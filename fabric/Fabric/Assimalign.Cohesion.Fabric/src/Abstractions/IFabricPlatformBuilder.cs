@@ -4,11 +4,20 @@ namespace Assimalign.Cohesion.Fabric;
 /// What a platform registers when it is configured.
 /// </summary>
 /// <remarks>
-/// It does not yet register the fabric areas' drivers; that registration must keep the root independent of the areas.
 /// The system driver that deploys the ResourceManager belongs to later platform-driver work.
 /// </remarks>
 public interface IFabricPlatformBuilder
 {
+    /// <summary>
+    /// Registers the platform's driver for a portable fabric resource type.
+    /// </summary>
+    /// <typeparam name="TDriver">The area driver contract implemented by the driver.</typeparam>
+    /// <param name="driver">The driver instance.</param>
+    /// <returns>This builder.</returns>
+    /// <exception cref="System.ArgumentNullException"><paramref name="driver"/> is null.</exception>
+    /// <exception cref="System.InvalidOperationException">Configuration has ended, the driver has no resource type, or the contract or resource type already has a driver.</exception>
+    IFabricPlatformBuilder AddDriver<TDriver>(TDriver driver) where TDriver : class, IFabricDriver;
+
     /// <summary>
     /// Registers a typed platform extension on a fabric resource type (escape-hatch tier T1).
     /// </summary>

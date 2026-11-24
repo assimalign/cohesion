@@ -18,6 +18,10 @@
   <data name="PlatformDefaultName" xml:space="preserve"><value>The platform's Name is the default value; a platform declares its name.</value></data>
   <data name="PlatformDefaultContractVersion" xml:space="preserve"><value>The platform '{0}' declares no contract version.</value></data>
   <data name="PlatformRegistrationCompleted" xml:space="preserve"><value>The platform '{0}' registered a component after its configuration ended. Register everything from Configure.</value></data>
+  <data name="PlatformDriverMissing" xml:space="preserve"><value>The platform '{0}' has no driver for required resource type '{1}'.</value></data>
+  <data name="PlatformDriverDuplicate" xml:space="preserve"><value>The platform '{0}' registers a driver for resource type '{1}' more than once.</value></data>
+  <data name="PlatformDriverContractDuplicate" xml:space="preserve"><value>The platform '{0}' already registered driver contract '{1}' and cannot register it for resource type '{2}'.</value></data>
+  <data name="PlatformDriverTypeMissing" xml:space="preserve"><value>The platform '{0}' registers driver contract '{1}' without a resource type.</value></data>
   <data name="NullTargetPlatform" xml:space="preserve"><value>A target platform is null. Write Platforms.InProcess, Platforms.Kubernetes or Platforms.Docker.</value></data>
   <data name="DuplicateTargetPlatform" xml:space="preserve"><value>Platform '{0}' is listed twice in CreateBuilder. List it once.</value></data>
   <data name="ApplicationAlreadyRun" xml:space="preserve"><value>RunAsync ran twice. It is the last line of an AppHost: write return await app.RunAsync(args); once.</value></data>

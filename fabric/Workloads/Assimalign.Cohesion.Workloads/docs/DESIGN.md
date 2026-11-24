@@ -70,11 +70,18 @@ flowchart TD
   settings rules. A mount continues to cross the area boundary through the root's
   `VolumeResource` in the AppHost and a `$ref` in the spec.
 
+## Driver registration
+
+`IWorkloadDriver<TExtension>` identifies `Cohesion.Workloads/workloads` through `IFabricDriver`.
+A platform registers its implementation with `AddDriver<IWorkloadDriver<TExtension>>(driver)`.
+This puts the driver in the platform registration under `WorkloadResourceTypes.Workloads`.
+Creating a platform registration with that resource type in its required list fails if the
+platform has no workload driver. See the [fabric root design](../../../Fabric/Assimalign.Cohesion.Fabric/docs/DESIGN.md).
+
 ## Later stages
 
-Stage 2B adds registration for the workload driver and its in-process implementation.
+The in-process workload driver and generated program bridge are the next runtime work.
 The workload resource provider belongs to the later ResourceManager work.
-See the [fabric root design](../../../Fabric/Assimalign.Cohesion.Fabric/docs/DESIGN.md).
 
 ## AOT posture
 

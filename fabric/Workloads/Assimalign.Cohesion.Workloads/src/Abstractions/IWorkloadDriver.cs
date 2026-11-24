@@ -14,8 +14,10 @@ namespace Assimalign.Cohesion.Workloads;
 /// The revision, workload-hash, and template-version logic that decides create, update, or
 /// nothing stays inside <see cref="ReconcileAsync"/>; the contract does not model it.
 /// </remarks>
-public interface IWorkloadDriver<TExtension> where TExtension : class
+public interface IWorkloadDriver<TExtension> : IFabricDriver where TExtension : class
 {
+    ResourceTypeName IFabricDriver.ResourceType => WorkloadResourceTypes.Workloads;
+
     /// <summary>
     /// Gets what the driver does with each portable field.
     /// </summary>

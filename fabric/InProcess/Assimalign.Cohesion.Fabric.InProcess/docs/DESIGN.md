@@ -54,9 +54,9 @@ flowchart LR
 
 ## Stage 2B
 
-Stage 2B adds area driver registration and an in-process `IWorkloadDriver<T>`. The driver
-will invoke the program through the generated bridge. In stage 2A, platform registration
-covers the classifier and extension. See the
+InProcess currently contributes its classifier and extension. A registration that requires
+`Cohesion.Workloads/workloads` fails until InProcess registers its workload driver. That driver
+will invoke the program through the generated bridge. See the
 [fabric root design](../../../Fabric/Assimalign.Cohesion.Fabric/docs/DESIGN.md).
 
 ## Non-goals

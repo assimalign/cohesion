@@ -9,7 +9,7 @@ namespace Assimalign.Cohesion.Fabric.InProcess;
 /// </summary>
 /// <remarks>
 /// This build registers the fault classifier and typed workload extension and publishes the workload
-/// capabilities. It does not run programs yet: driver registration, the workload driver and the program bridge come later.
+/// capabilities. Runtime workload support requires the in-process driver and generated program bridge.
 /// </remarks>
 public sealed class InProcessPlatform : FabricPlatform
 {

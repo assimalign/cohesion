@@ -49,6 +49,19 @@ flowchart LR
   `Configure`, refuses duplicate resource types, duplicate extension host types, another
   platform's extension, and registration after configuration ends.
 
+## Area driver registration
+
+Each area driver contract implements `IFabricDriver` and identifies the portable resource
+type it serves. A platform uses `AddDriver<TDriver>` in `Configure`, with the area contract
+as `TDriver`. Registration refuses a second driver for either the contract or the resource type.
+Consumers find the instance by resource type through `TryGetDriver`.
+
+The caller can pass the portable resource types it needs to `FabricPlatformRegistration.Create`.
+After `Configure` returns, creation checks that each requested type has a driver. The overload
+without a list is available to callers that only need the platform's contributions, such as its
+extensions. An extension registers the settings schema. A platform-native provider owns its
+own resource types. Driver coverage comes from `AddDriver<TDriver>`.
+
 ## AppHost declaration boundaries
 
 - **One import for authoring.** `CohesionApplication`, sections, declaration infrastructure,
@@ -105,14 +118,9 @@ principals already have their AppHost types in the root.
 
 | Piece | Waits on |
 | --- | --- |
-| Area driver registration, in-process workload driver, and generated program bridge | Stage 2B |
+| In-process workload driver and generated program bridge | Stage 2B |
 | ResourceManager store, API, and reconciliation | Stage 3 |
 | System driver and its registration contract | Platform drivers, phase 5 of the v2 design |
-
-Today `IFabricPlatformBuilder` registers extensions, platform-native providers, and fault
-classifiers. Stage 2B closes the driver-registration gap by adding a way to register area
-drivers while keeping the root free of area dependencies. The same stage supplies the
-in-process workload driver and program bridge that let the local platform start a program.
 
 ## AOT posture
 

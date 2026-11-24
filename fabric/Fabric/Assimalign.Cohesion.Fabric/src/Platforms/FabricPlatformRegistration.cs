@@ -1,13 +1,14 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 
 namespace Assimalign.Cohesion.Fabric;
 
 /// <summary>
 /// What one platform contributed when it was configured: its extensions, its platform-native
-/// providers, and its fault classifiers, checked for duplicates.
+/// providers, its area drivers, and its fault classifiers.
 /// </summary>
 /// <remarks>
 /// The ResourceManager and the AppHost each create one registration for the platform they
@@ -21,6 +22,7 @@ public sealed class FabricPlatformRegistration
     private readonly List<IFabricExtension> _extensions = [];
     private readonly List<IFabricResourceProvider> _resourceProviders = [];
     private readonly List<IFabricFaultClassifier> _faultClassifiers = [];
+    private readonly Dictionary<ResourceTypeName, IFabricDriver> _drivers = [];
 
     private FabricPlatformRegistration(IFabricPlatform platform)
     {
@@ -58,15 +60,36 @@ public sealed class FabricPlatformRegistration
     public IReadOnlyList<IFabricFaultClassifier> FaultClassifiers => _faultClassifiers;
 
     /// <summary>
-    /// Configures a platform and records what it registered.
+    /// Finds the registered driver for a portable fabric resource type.
+    /// </summary>
+    /// <param name="resourceType">The resource type to look up.</param>
+    /// <param name="driver">The registered driver if found, otherwise <see langword="null"/>.</param>
+    /// <returns><see langword="true"/> if the resource type has a driver.</returns>
+    public bool TryGetDriver(ResourceTypeName resourceType, [NotNullWhen(true)] out IFabricDriver? driver)
+        => _drivers.TryGetValue(resourceType, out driver);
+
+    /// <summary>
+    /// Configures a platform without requiring drivers for specific resource types.
     /// </summary>
     /// <param name="platform">The platform.</param>
     /// <returns>The registration.</returns>
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="platform"/> or a registered component is <see langword="null"/>.</exception>
-    /// <exception cref="InvalidOperationException">Thrown when the platform declares no name or contract version, registers a resource type or an extension host type twice, registers another platform's extension, or registers after configuration ended.</exception>
+    /// <exception cref="InvalidOperationException">Thrown when platform configuration is invalid.</exception>
     public static FabricPlatformRegistration Create(IFabricPlatform platform)
+        => Create(platform, []);
+
+    /// <summary>
+    /// Configures a platform and checks that it serves the required portable resource types.
+    /// </summary>
+    /// <param name="platform">The platform.</param>
+    /// <param name="requiredResourceTypes">The portable resource types the caller requires drivers for.</param>
+    /// <returns>The validated registration.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when an argument or a registered component is <see langword="null"/>.</exception>
+    /// <exception cref="InvalidOperationException">Thrown when platform configuration is invalid or a required resource type has no driver.</exception>
+    public static FabricPlatformRegistration Create(IFabricPlatform platform, IEnumerable<ResourceTypeName> requiredResourceTypes)
     {
         ArgumentNullException.ThrowIfNull(platform);
+        ArgumentNullException.ThrowIfNull(requiredResourceTypes);
 
         if (platform.Name == default)
         {
@@ -82,6 +105,15 @@ public sealed class FabricPlatformRegistration
         var builder = new Builder(registration);
         platform.Configure(builder);
         builder.Complete();
+
+        foreach (var resourceType in requiredResourceTypes)
+        {
+            if (!registration._drivers.ContainsKey(resourceType))
+            {
+                throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.PlatformDriverMissing, registration.Name, resourceType));
+            }
+        }
+
         return registration;
     }
 
@@ -90,6 +122,7 @@ public sealed class FabricPlatformRegistration
         private readonly FabricPlatformRegistration _registration;
         private readonly HashSet<ResourceTypeName> _resourceTypes = [];
         private readonly HashSet<ResourceTypeName> _extensionHosts = [];
+        private readonly HashSet<Type> _driverContracts = [];
         private bool _completed;
 
         public Builder(FabricPlatformRegistration registration)
@@ -98,6 +131,33 @@ public sealed class FabricPlatformRegistration
         }
 
         public void Complete() => _completed = true;
+
+        public IFabricPlatformBuilder AddDriver<TDriver>(TDriver driver) where TDriver : class, IFabricDriver
+        {
+            ArgumentNullException.ThrowIfNull(driver);
+            EnsureOpen();
+
+            var resourceType = driver.ResourceType;
+            var contract = typeof(TDriver);
+
+            if (resourceType == default)
+            {
+                throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.PlatformDriverTypeMissing, _registration.Name, contract));
+            }
+
+            if (_registration._drivers.ContainsKey(resourceType))
+            {
+                throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.PlatformDriverDuplicate, _registration.Name, resourceType));
+            }
+
+            if (!_driverContracts.Add(contract))
+            {
+                throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.PlatformDriverContractDuplicate, _registration.Name, contract, resourceType));
+            }
+
+            _registration._drivers.Add(resourceType, driver);
+            return this;
+        }
 
         public IFabricPlatformBuilder AddExtension<THub>(FabricExtension<THub> extension) where THub : class
         {

@@ -1,3 +1,4 @@
+using System;
 using System.Linq;
 using System.Text.Json;
 
@@ -23,6 +24,17 @@ public class InProcessPlatformTests
         var extension = registration.Extensions.Single();
         extension.HostType.ShouldBe(WorkloadResourceTypes.Workloads);
         extension.HubType.ShouldBe(typeof(InProcessWorkload));
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Fabric.InProcess] - Create: Should refuse required workloads until the driver exists")]
+    public void Create_RequiredWorkloads_ShouldThrow()
+    {
+        // Arrange
+        var platform = new InProcessPlatform();
+
+        // Act & Assert
+        Should.Throw<InvalidOperationException>(() => FabricPlatformRegistration.Create(platform, [WorkloadResourceTypes.Workloads])).Message
+            .ShouldBe("The platform 'inprocess' has no driver for required resource type 'Cohesion.Workloads/workloads'.");
     }
 
     [Theory(DisplayName = "Cohesion Test [Fabric.InProcess] - Classify: Should map the platform's reasons onto the catalog")]
