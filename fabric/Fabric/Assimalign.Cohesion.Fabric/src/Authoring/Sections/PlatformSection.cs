@@ -1,0 +1,57 @@
+using System;
+using System.ComponentModel;
+using System.Globalization;
+using System.Linq;
+
+namespace Assimalign.Cohesion.Fabric.Providers;
+
+/// <summary>
+/// Provides a scope for resources that apply only on one platform.
+/// </summary>
+public abstract class PlatformSection : IResourceScope
+{
+    private readonly CohesionApplicationBuilder _app;
+    private readonly Platform _platform;
+    private readonly bool _runsPrivileged;
+
+    /// <summary>
+    /// Creates the section for a platform targeted by the application.
+    /// </summary>
+    /// <param name="app">The application builder.</param>
+    /// <param name="platform">The platform associated with the declaration.</param>
+    /// <param name="runsPrivileged">Whether the platform can give a program host networking and extra capabilities.</param>
+    /// <exception cref="InvalidOperationException">The application does not target the platform.</exception>
+    /// <remarks>For use by provider, fabric or platform packages.</remarks>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    protected PlatformSection(CohesionApplicationBuilder app, Platform platform, bool runsPrivileged)
+    {
+        if (!app.TargetPlatforms.Contains(platform))
+        {
+            throw new InvalidOperationException(
+                string.Format(CultureInfo.CurrentCulture, ErrorMessages.UntargetedPlatformSection, app.Name, platform, platform.Word));
+        }
+        this._app = app;
+        this._platform = platform;
+        this._runsPrivileged = runsPrivileged;
+    }
+
+    /// <summary>
+    /// Registers a declaration that applies on this section’s platform.
+    /// </summary>
+    /// <param name="type">The resource type identifier.</param>
+    /// <param name="name">The name to use.</param>
+    /// <param name="declaration">The declaration to apply.</param>
+    /// <param name="predefined">The defaults provided by the resource type, when available.</param>
+    /// <returns>The identity of the registered resource.</returns>
+    /// <exception cref="ArgumentException">A name or declaration value is invalid.</exception>
+    /// <exception cref="InvalidOperationException">The declaration conflicts with the application, platform or another declaration.</exception>
+    /// <remarks>For use by provider, fabric or platform packages.</remarks>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    protected ResourceIdentity Declare(
+        ResourceTypeName type, string name, ResourceDeclaration declaration, Predefined? predefined = null)
+        => _app.Declare(type, name, declaration, predefined, _platform, _runsPrivileged);
+
+    ResourceIdentity IResourceScope.Declare(
+        ResourceTypeName type, string name, ResourceDeclaration declaration, Predefined? predefined)
+        => Declare(type, name, declaration, predefined);
+}

@@ -6,8 +6,7 @@ using System.Text.Json.Serialization;
 namespace Assimalign.Cohesion.Fabric;
 
 /// <summary>
-/// A structural reference from one resource's spec to another resource in the same application,
-/// written in JSON as <c>{ "$ref": "{Namespace}/{type}/{name}", "path": "outputs.url" }</c>.
+/// A structural reference to a resource in the current application or in another application.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -38,9 +37,14 @@ public sealed record FabricRef(ResourceTypeName Type, ResourceName Name, string?
     public const string PathPropertyName = "path";
 
     /// <summary>
-    /// Gets the reference target as written in JSON, <c>{Namespace}/{type}/{name}</c>.
+    /// Gets the owning application for an external resource. A null value uses the current application.
     /// </summary>
-    public string Target => $"{Type}/{Name}";
+    public string? Application { get; init; }
+
+    /// <summary>
+    /// Gets the JSON reference target with its type and name and, for an external resource, its application prefix.
+    /// </summary>
+    public string Target => Application is null ? $"{Type}/{Name}" : $"{Application}/{Type}/{Name}";
 
     /// <summary>
     /// Reads a reference from a JSON value, if the value is one.
@@ -74,12 +78,13 @@ public sealed record FabricRef(ResourceTypeName Type, ResourceName Name, string?
             throw new JsonException(ErrorMessages.FabricRefShapeInvalid);
         }
 
-        if (target.ValueKind != JsonValueKind.String || !TryParseTarget(target.GetString(), out var type, out var name))
+        if (target.ValueKind != JsonValueKind.String
+            || !TryParseTarget(target.GetString(), out var type, out var name, out var application))
         {
             throw new JsonException(ErrorMessages.FabricRefShapeInvalid);
         }
 
-        reference = new FabricRef(type, name, path);
+        reference = new FabricRef(type, name, path) { Application = application };
         return true;
     }
 
@@ -102,13 +107,53 @@ public sealed record FabricRef(ResourceTypeName Type, ResourceName Name, string?
         writer.WriteEndObject();
     }
 
-    private static bool TryParseTarget(string? value, out ResourceTypeName type, out ResourceName name)
+    private static bool TryParseTarget(
+        string? value, out ResourceTypeName type, out ResourceName name, out string? application)
     {
         type = default;
         name = default;
-        var last = value is null ? -1 : value.LastIndexOf('/');
-        return last > 0
-            && ResourceTypeName.TryCreate(value![..last], out type)
-            && ResourceName.TryCreate(value[(last + 1)..], out name);
+        application = null;
+        if (value is null)
+        {
+            return false;
+        }
+
+        var first = value.IndexOf('/');
+        var last = value.LastIndexOf('/');
+        if (first < 1 || first == last)
+        {
+            return false;
+        }
+
+        var typeStart = 0;
+        if (value.IndexOf('/', first + 1) != last)
+        {
+            if (!Internal.FabricGrammar.IsLabel(value.AsSpan(0, first)))
+            {
+                return false;
+            }
+
+            application = value[..first];
+            typeStart = first + 1;
+        }
+
+        if (!ResourceTypeName.TryCreate(value[typeStart..last], out type))
+        {
+            return false;
+        }
+
+        var targetName = value[(last + 1)..];
+        if (application is null && type.Value is "Cohesion.Environments/parameters" or "Cohesion.Environments/secrets")
+        {
+            if (!Internal.FabricGrammar.IsEnvironmentValueName(targetName))
+            {
+                return false;
+            }
+
+            name = ResourceName.FromEnvironmentValue(targetName);
+            return true;
+        }
+
+        return ResourceName.TryCreate(targetName, out name);
     }
 }

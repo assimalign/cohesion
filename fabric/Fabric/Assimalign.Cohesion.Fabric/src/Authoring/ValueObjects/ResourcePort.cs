@@ -1,0 +1,18 @@
+using System.ComponentModel;
+
+namespace Assimalign.Cohesion.Fabric.Providers;
+
+/// <summary>
+/// Describes a named port provided by a program.
+/// </summary>
+/// <param name="Name">The name of the port.</param>
+/// <param name="Number">The port number.</param>
+/// <param name="Protocol">The transport protocol.</param>
+/// <param name="Exposure">When the port can be exposed.</param>
+/// <remarks>For use by provider, fabric or platform packages.</remarks>
+[EditorBrowsable(EditorBrowsableState.Never)]
+public sealed record ResourcePort(
+    string Name,
+    int Number,
+    PortProtocol Protocol = PortProtocol.Tcp,
+    PortExposure Exposure = PortExposure.ByDefault);

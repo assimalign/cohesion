@@ -1,0 +1,39 @@
+using System;
+using System.ComponentModel;
+
+namespace Assimalign.Cohesion.Fabric.Providers;
+
+/// <summary>
+/// Creates references to resources owned by another application.
+/// </summary>
+/// <typeparam name="TResource">The resource type returned by the section or produced by the project.</typeparam>
+public sealed class ExistingSection<TResource> where TResource : Resource
+{
+    private readonly ExistingApplication _application;
+    private readonly ResourceTypeName _type;
+    private readonly Func<ResourceIdentity, TResource> _create;
+
+    /// <summary>
+    /// Creates a section that resolves references of one resource type.
+    /// </summary>
+    /// <param name="application">The application that owns the referenced resource.</param>
+    /// <param name="type">The resource type identifier.</param>
+    /// <param name="create">The factory that constructs the resource handle.</param>
+    /// <remarks>For use by provider, fabric or platform packages.</remarks>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public ExistingSection(
+        ExistingApplication application, ResourceTypeName type, Func<ResourceIdentity, TResource> create)
+    {
+        this._application = application;
+        this._type = type;
+        this._create = create;
+    }
+
+    /// <summary>
+    /// Creates a reference to a named resource in the other application.
+    /// </summary>
+    /// <param name="name">The name to use.</param>
+    /// <returns>The referenced resource handle.</returns>
+    /// <exception cref="ArgumentException">The name is invalid.</exception>
+    public TResource Get(string name) => _create(_application.Reference(_type, name));
+}

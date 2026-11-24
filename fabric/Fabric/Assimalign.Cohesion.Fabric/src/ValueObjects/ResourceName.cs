@@ -13,6 +13,9 @@ namespace Assimalign.Cohesion.Fabric;
 /// </remarks>
 public partial struct ResourceName
 {
+    // Environment references have their own grammar. Callers validate the name at their boundary.
+    internal static ResourceName FromEnvironmentValue(string value) => new(value, true);
+
     /// <summary>
     /// Gets a value indicating whether this is a composite's private child name (it contains a dot).
     /// </summary>

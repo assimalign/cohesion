@@ -52,6 +52,24 @@ internal static class FabricGrammar
         return true;
     }
 
+    internal static bool IsEnvironmentValueName(ReadOnlySpan<char> value)
+    {
+        if (value.IsEmpty || !char.IsAsciiLetter(value[0]))
+        {
+            return false;
+        }
+
+        foreach (var c in value[1..])
+        {
+            if (!char.IsAsciiLetterOrDigit(c) && c is not ('-' or '_' or '.'))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     /// <summary>
     /// Dot-separated PascalCase segments: each starts with an uppercase letter and holds only
     /// ASCII letters and digits.

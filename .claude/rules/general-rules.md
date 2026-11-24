@@ -49,6 +49,12 @@ become customer projects.
 - Internal types declare `{RootNamespace}.Internal`, whichever `Internal/` subfolder holds them.
 - Everything else defaults to the `RootNamespace`.
 
+A resource-provider package (`Assimalign.Cohesion.<Area>.ResourceProvider`) pins
+`Assimalign.Cohesion.Fabric.Providers` and declares all of its types in that namespace.
+The fabric root, fabric areas, and platform packages keep their own namespace pins. Their AppHost
+authoring types declare `Assimalign.Cohesion.Fabric.Providers` as a file-level exception. Any
+internal type in that shared namespace includes its area in its name to prevent collisions.
+
 ### Target framework
 - Libraries target `net10.0` — but the target framework is centrally managed via `TargetFrameworkLatest` in `build/Targets/Build.TargetFramework.props`, so per-project overrides are normally not needed.
 - Sanctioned exception: `analyzers/` projects (Roslyn analyzers/codefixes/generators) target `netstandard2.0` with `IsAotCompatible=false` via `analyzers/Directory.Build.props`, because Roslyn components load inside the compiler. Placement, naming and diagnostic tracking follow [analyzers.md](analyzers.md).
