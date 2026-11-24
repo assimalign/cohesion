@@ -5,6 +5,10 @@
 		<IsPackable>false</IsPackable>
 	</PropertyGroup>
 	<ItemGroup>
+		<Compile Include="$(CohesionRepositoryDirectory)build\TestSupport\FabricConsumerCompilation.cs" Link="Shared\FabricConsumerCompilation.cs" />
+	</ItemGroup>
+	<ItemGroup>
+		<CohesionPackageReference Include="Microsoft.CodeAnalysis.CSharp" />
 		<CohesionPackageReference Include="Microsoft.NET.Test.Sdk" />
 		<CohesionPackageReference Include="Shouldly" />
 		<CohesionPackageReference Include="xunit" />
@@ -13,5 +17,9 @@
 	</ItemGroup>
 	<ItemGroup>
 		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric" />
+		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.InProcess" />
+		<CohesionProjectReference Include="Assimalign.Cohesion.Networking" />
+		<CohesionProjectReference Include="Assimalign.Cohesion.Storage" />
+		<CohesionProjectReference Include="Assimalign.Cohesion.Workloads" />
 	</ItemGroup>
 </Project>

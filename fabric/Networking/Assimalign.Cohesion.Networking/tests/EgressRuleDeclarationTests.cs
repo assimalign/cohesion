@@ -1,0 +1,40 @@
+using System;
+
+using Assimalign.Cohesion.Fabric.Providers;
+using Assimalign.Cohesion.Networking.Tests.TestObjects;
+
+using Shouldly;
+using Xunit;
+
+namespace Assimalign.Cohesion.Networking.Tests;
+
+public sealed class EgressRuleDeclarationTests
+{
+    // guards #48 egress-port-out-of-range
+    [Fact(DisplayName = "Cohesion Test [Networking] - AddEgressRule: Should refuse port out of range")]
+    public void AddEgressRule_PortOutOfRange_ShouldRefuse()
+    {
+        // Arrange
+        var app = CreateApp();
+        var egress = app.Networking.AddEgressGateway("egress");
+
+        // Act
+        var exception = Should.Throw<InvalidOperationException>(() =>
+            app.Networking.AddEgressRule("out", new()
+            {
+                From = AddProgram(app),
+                Through = egress,
+                Host = "example.com",
+                Port = 0,
+            }));
+
+        // Assert
+        exception.Message.ShouldBe("'out': Port = 0 is not a port number. Write a number from 1 to 65535.");
+    }
+
+    private static CohesionApplicationBuilder CreateApp(string name = "reports")
+        => CohesionApplication.CreateBuilder(name, AuthoringTestPlatform.Local);
+
+    private static TestProgram AddProgram(CohesionApplicationBuilder app, string name = "api")
+        => app.TestPrograms.Add<Projects.Program>(name);
+}

@@ -1,0 +1,241 @@
+using System.Collections.Generic;
+
+using Assimalign.Cohesion.Fabric.Providers;
+
+namespace Assimalign.Cohesion.Fabric.Tests.TestObjects;
+
+public static class AuthoringTestProvider
+{
+    extension(IResourceScope scope)
+    {
+        public ProgramSection<TestProgram, TestProgramDeclaration> TestPrograms
+            => new(scope, TestProgram.Type, TestProgram.Defaults, identity => new TestProgram(identity));
+
+        public ProgramSection<TestStore, TestStoreDeclaration> TestStores
+            => new(scope, TestStore.Type, TestStore.Defaults, identity => new TestStore(identity));
+
+        public ProgramSection<TestTunnel, TestTunnelDeclaration> TestTunnel
+            => new(scope, TestTunnel.Type, TestTunnel.Defaults, identity => new TestTunnel(identity));
+
+        public ResourceSection<TestDependentResource, TestReferenceDeclaration> TestReferences
+            => new(scope, "Testing.References/resources", null, identity => new TestDependentResource(identity));
+    }
+
+    extension(ExistingApplication application)
+    {
+        public ExistingSection<TestStore> TestStores
+            => new(application, TestStore.Type, identity => new TestStore(identity));
+    }
+}
+
+public sealed class TestProgram(ResourceIdentity identity) : ProgramResource(identity, Defaults)
+{
+    internal static ResourceTypeName Type => "Testing.Programs/programs";
+    internal static Predefined Defaults { get; } = new()
+    {
+        Class = WorkloadClass.Stateless,
+        HasScale = true,
+        Ports = [new("http", 8080)],
+    };
+
+    public Output<string> Url => OutputOf<string>("url");
+}
+
+public sealed class TestProgramDeclaration : ProgramDeclaration
+{
+    public Scale Scale
+    {
+        set
+        {
+            Wrote();
+            SetScale(value);
+        }
+    }
+
+    public Settings Settings
+    {
+        set
+        {
+            Wrote();
+            SetSettings(value);
+        }
+    }
+
+    public WorkloadHatch WorkloadHatch
+    {
+        set
+        {
+            Wrote();
+            SetHatch(value);
+        }
+    }
+
+    public DeclarationList<string> OperableSettings
+    {
+        set
+        {
+            Wrote();
+            SetOperableSettings(value);
+        }
+    }
+
+    protected override IReadOnlyList<string> ReservedSettings => ["Authentication", "Cors"];
+
+    protected override IReadOnlyList<string> OperableByType => ["Cors:*"];
+}
+
+public sealed class TestStore(ResourceIdentity identity) : ProgramResource(identity, Defaults)
+{
+    internal static ResourceTypeName Type => "Testing.Stores/stores";
+    internal static Predefined Defaults { get; } = new()
+    {
+        Class = WorkloadClass.Stateful,
+        Stateful = true,
+        Ports = [new("sql", 5432)],
+    };
+
+    public Output<string> ConnectionSecret => OutputOf<string>("connectionSecret");
+}
+
+public sealed class TestStoreDeclaration : ProgramDeclaration
+{
+    private ByteSize? _storage;
+
+    public ByteSize Storage
+    {
+        set
+        {
+            Wrote();
+            _storage = Declared.NotNull(value, nameof(Storage));
+        }
+    }
+
+    public StatefulWorkloadHatch WorkloadHatch
+    {
+        set
+        {
+            Wrote();
+            SetHatch(value);
+        }
+    }
+
+    protected override void OnDeclare(DeclarationContext context)
+    {
+        base.OnDeclare(context);
+        context.ReportStorage(_storage);
+    }
+}
+
+public sealed class TestTunnel(ResourceIdentity identity) : ProgramResource(identity, Defaults)
+{
+    internal static ResourceTypeName Type => "Testing.TestTunnel/tunnels";
+    internal static Predefined Defaults { get; } = new()
+    {
+        Class = WorkloadClass.Stateless,
+        Needs = new(true, "NET_ADMIN"),
+    };
+}
+
+public sealed class TestTunnelDeclaration : ProgramDeclaration
+{
+    public UnscaledWorkloadHatch WorkloadHatch
+    {
+        set
+        {
+            Wrote();
+            SetHatch(value);
+        }
+    }
+}
+
+public sealed class TestReferenceDeclaration : ResourceDeclaration
+{
+    private ProgramResource? _appliesTo;
+    private TestStore? _database;
+
+    public ProgramResource AppliesTo
+    {
+        set
+        {
+            Wrote();
+            _appliesTo = Points(value, nameof(AppliesTo));
+        }
+    }
+
+    public TestStore Database
+    {
+        set
+        {
+            Wrote();
+            _database = Points(value, nameof(Database));
+        }
+    }
+
+    public DeclarationList<INetworkPeer> IngressOnlyFrom
+    {
+        set => Declared.List(value, nameof(IngressOnlyFrom));
+    }
+
+    protected override void OnDeclare(DeclarationContext context)
+    {
+        if (_appliesTo is not null)
+        {
+            context.Subject(_appliesTo, nameof(AppliesTo));
+        }
+        if (_database is not null)
+        {
+            context.ReportComposite("program");
+            context.Reference(_database);
+        }
+    }
+}
+
+public sealed class TestDependentResource(ResourceIdentity identity) : PhysicalResource(identity);
+
+public sealed class TestProgramProject : IProject<TestProgram>
+{
+    public static string Path => "TestProgram.csproj";
+}
+
+public sealed class TestTunnelProject : IProject<TestTunnel>
+{
+    public static string Path => "TestTunnel.csproj";
+}
+
+public static class Projects
+{
+    public static AppHostProject UsersAppHost { get; } = AppHostProject.Generated("Users.AppHost.csproj");
+    public static AppHostProject OrdersAppHost { get; } = AppHostProject.Generated("Orders.AppHost.csproj");
+    public static AppHostProject NetworkingAppHost { get; } = AppHostProject.Generated("Networking.AppHost.csproj");
+
+    public sealed class Program : IProject<TestProgram>
+    {
+        public static string Path => "TestProgram.csproj";
+    }
+
+    public sealed class Store : IProject<TestStore>
+    {
+        public static string Path => "TestStore.csproj";
+    }
+
+    public sealed class Workload : IProject<Providers.Workload>
+    {
+        public static string Path => "TestWorkload.csproj";
+    }
+}
+
+public sealed class TestPermissions : Permission.Group
+{
+    public static Permission StorageWrite => Define(TestStore.Type, "storage/write");
+    public static Permission StoreRead => Define(TestStore.Type, "read");
+    public static Permission SettingsWrite => Define(TestProgram.Type, "settings/write");
+}
+
+public sealed class TestStoreRoles : PredefinedRole.Group
+{
+    private TestStoreRoles() : base("Testing.Stores")
+    {
+    }
+
+    public static PredefinedRole Operator => new TestStoreRoles().Define("Operator");
+}
