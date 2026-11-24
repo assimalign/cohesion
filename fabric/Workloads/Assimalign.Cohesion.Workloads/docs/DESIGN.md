@@ -5,13 +5,15 @@
 The local environment, and portability in general, exist because a few things can be said once
 and run anywhere: what to run, ports, replicas, settings, probes. This area is that small portable
 core for workloads, plus the contract a platform implements to run one. Everything else about a
-workload belongs to a platform, as a typed block under `spec.platforms.<platform>`.
+workload can be supplied as a typed block under `spec.platforms.<platform>`. The area also
+owns the AppHost entry points for workload declarations and predefined program hatches.
 
 ## Validation flow
 
-A workload is checked against the platform's capabilities at emit (for each targeted platform)
-and at admission (for the environment's platform), then by the driver's own pure `Validate`, then
-live by `PreflightAsync` before the first apply, then observed by `ReconcileAsync`.
+The diagram shows the contract's validation and driver sequence. Capability checks evaluate
+the spec for a selected platform and environment policy. A runtime can then use the driver's
+pure `Validate`, live `PreflightAsync` before the first apply, and `ReconcileAsync` to observe
+the result. AppHost declaration checks run earlier, when a declaration is added.
 
 ```mermaid
 flowchart TD
@@ -38,10 +40,41 @@ flowchart TD
 - **Revision and workload-hash logic stays in the driver.** Deciding create, update, or nothing is
   each platform's business (today's platform rule 3), not this contract's.
 
-## Open
+## AppHost declarations
 
-How a platform registers its workload driver is not in the v2 design; see the fabric root's
-DESIGN.md. No workload resource provider exists yet for the same reason.
+- **One import for the authoring vocabulary.** `WorkloadsSection`, `ExistingWorkloadsSection`,
+  `Workload`, `WorkloadDeclaration`, `ProgramDeclaration`, `Mount`, the hatch types, and the
+  workload authorization catalogs live in `Assimalign.Cohesion.Fabric.Providers`. AppHosts get
+  their extensions through the same import as the root builder. The driver, spec, and capability
+  contracts retain the assembly's namespace under the
+  [namespace rule](../../../../.claude/rules/general-rules.md#every-project-pins-its-rootnamespace-and-code-declares-it).
+- **Typed sections, handles, and initializers.** Concrete sections and handles expose the
+  verbs and outputs specific to workloads. Concrete declarations, hatches, mounts, and ports
+  support target-typed construction. This is the authoring exception to interface-first.
+  Predefined program providers derive from `ProgramDeclaration` and `TierDeclaration` and
+  select the hatch that exposes the settings their type allows. Hidden provider hooks include
+  the protected `DeclaredSize` and `DeclaredHatch` accessors on `TierDeclaration`. The low-level
+  declaration's hidden `Storage` and `OperableSettings` members are compiler-error diagnostics.
+- **Two overloads per source.** `AddWorkload<TProject>(name, declaration)` and
+  `AddWorkload<TProject>(name, configure)` use a project marker implementing
+  `IProject<Workload>`. `AddWorkload(name, declaration)` and
+  `AddWorkload(name, image, configure)` use an image. Both callbacks are optional and synchronous.
+  Each form funnels into the same scope declaration checks.
+- **One workload port type.** The authoring `WorkloadPort` replaces the old spec-only type.
+  `WorkloadSpec.Ports` and its JSON context use that class, which validates the name and port
+  number at construction and keeps the wire key `port` for `Number`.
+- **Types catch shape errors and the line checks meaning.** The compiler rejects a project
+  marker for another resource type, a non-volume mount target, and hatch properties owned by
+  the predefined type. The declaration call checks program versus image, stateful class and
+  scale combinations, state required by mounts, duplicate mount paths and ports, and the
+  settings rules. A mount continues to cross the area boundary through the root's
+  `VolumeResource` in the AppHost and a `$ref` in the spec.
+
+## Later stages
+
+Stage 2B adds registration for the workload driver and its in-process implementation.
+The workload resource provider belongs to the later ResourceManager work.
+See the [fabric root design](../../../Fabric/Assimalign.Cohesion.Fabric/docs/DESIGN.md).
 
 ## AOT posture
 
@@ -49,4 +82,4 @@ Source-generated JSON only (`WorkloadsJsonContext`), with the fabric root's clos
 
 ## Non-goals
 
-No platform code, no authoring verbs, no exposure or storage types.
+Platform implementations, exposure, and storage have their own packages.

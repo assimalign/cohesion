@@ -11,6 +11,8 @@ public sealed class VolumeDeclaration : ResourceDeclaration
     private VolumeReclaim _reclaim;
 
     /// <summary>Sets the required storage capacity.</summary>
+    /// <exception cref="System.ArgumentException">The capacity is null.</exception>
+    /// <exception cref="System.InvalidOperationException">The member is already assigned or the declaration is closed.</exception>
     public required ByteSize Size
     {
         set
@@ -21,6 +23,7 @@ public sealed class VolumeDeclaration : ResourceDeclaration
     }
 
     /// <summary>Sets how workloads may mount the volume.</summary>
+    /// <exception cref="System.InvalidOperationException">The member is already assigned or the declaration is closed.</exception>
     public VolumeAccessMode AccessMode
     {
         set
@@ -31,6 +34,7 @@ public sealed class VolumeDeclaration : ResourceDeclaration
     }
 
     /// <summary>Sets what happens to the volume when it is no longer needed.</summary>
+    /// <exception cref="System.InvalidOperationException">The member is already assigned or the declaration is closed.</exception>
     public VolumeReclaim Reclaim
     {
         set
@@ -40,6 +44,8 @@ public sealed class VolumeDeclaration : ResourceDeclaration
         }
     }
 
+    /// <summary>Records the volume's access mode, capacity and reclaim policy.</summary>
+    /// <param name="context">The context for the volume.</param>
     protected override void OnDeclare(DeclarationContext context)
     {
         context.Tag("accessMode", _accessMode.ToString());

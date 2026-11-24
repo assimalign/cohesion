@@ -66,8 +66,14 @@ public class DeclarationMap<TValue> : SealableMap, IEnumerable<KeyValuePair<stri
     [EditorBrowsable(EditorBrowsableState.Never)]
     public IReadOnlyList<KeyValuePair<string, TValue>> Entries() => _items;
 
+    /// <summary>Provides the generic enumeration member required for initializer syntax.</summary>
+    /// <returns>This member always throws. Use <see cref="Entries"/> to inspect the map.</returns>
+    /// <exception cref="NotSupportedException">The map is enumerated through its collection interface.</exception>
     IEnumerator<KeyValuePair<string, TValue>> IEnumerable<KeyValuePair<string, TValue>>.GetEnumerator()
         => throw Written.Never();
 
+    /// <summary>Provides the nongeneric enumeration member required for initializer syntax.</summary>
+    /// <returns>This member always throws. Use <see cref="Entries"/> to inspect the map.</returns>
+    /// <exception cref="NotSupportedException">The map is enumerated through its collection interface.</exception>
     IEnumerator IEnumerable.GetEnumerator() => throw Written.Never();
 }

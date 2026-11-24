@@ -17,6 +17,8 @@ public abstract class ProgramDeclaration : BindableDeclaration, IProjectDeclarat
     private WorkloadHatchBase? _hatch;
 
     /// <summary>Sets the size selected from the environment's placement sizes.</summary>
+    /// <exception cref="System.ArgumentException">The size is null.</exception>
+    /// <exception cref="System.InvalidOperationException">The member is already assigned or the declaration is closed.</exception>
     public Size Size
     {
         set
@@ -27,8 +29,14 @@ public abstract class ProgramDeclaration : BindableDeclaration, IProjectDeclarat
     }
 
     void IProjectDeclaration.RunsProject(ProgramProject value) => _project = value;
+    /// <summary>Records the replica range exposed by a predefined program.</summary>
+    /// <param name="value">The allowed range of replica counts.</param>
+    /// <exception cref="System.ArgumentException">The replica range is null.</exception>
     protected void SetScale(Scale value) => _scale = Declared.NotNull(value, "Scale");
 
+    /// <summary>Seals the settings map and tracks any resource references it contains.</summary>
+    /// <param name="value">The program's settings.</param>
+    /// <exception cref="System.ArgumentException">The settings map is null.</exception>
     protected void SetSettings(Settings value)
     {
         _settings = Sealed.Map(value, "Settings");
@@ -38,12 +46,20 @@ public abstract class ProgramDeclaration : BindableDeclaration, IProjectDeclarat
         }
     }
 
+    /// <summary>Records the setting names or patterns the AppHost delegates to operators.</summary>
+    /// <param name="value">The settings that operators may change.</param>
+    /// <exception cref="System.ArgumentException">The list or one of its items is null.</exception>
     protected void SetOperableSettings(DeclarationList<string> value)
         => _operable = Declared.List(value, "OperableSettings");
 
+    /// <summary>Gets the setting names or patterns reserved by the predefined program.</summary>
     protected virtual IReadOnlyList<string> ReservedSettings => [];
+    /// <summary>Gets the setting names or patterns the predefined program already delegates to operators.</summary>
     protected virtual IReadOnlyList<string> OperableByType => [];
 
+    /// <summary>Attaches the workload hatch and seals its platform blocks.</summary>
+    /// <param name="value">The hatch supplying extra workload settings.</param>
+    /// <exception cref="System.ArgumentException">The hatch is null.</exception>
     protected void SetHatch(WorkloadHatchBase value)
     {
         Declared.NotNull(value, "WorkloadHatch")
@@ -51,8 +67,13 @@ public abstract class ProgramDeclaration : BindableDeclaration, IProjectDeclarat
         _hatch = value;
     }
 
+    /// <summary>Gets whether the predefined type supplies its program without an AppHost project.</summary>
     protected virtual bool BringsItsOwnProgram => false;
 
+    /// <summary>Reports the program source, sizing, settings and hatch options to the declaration context.</summary>
+    /// <param name="context">The context for the predefined program.</param>
+    /// <exception cref="System.ArgumentException">An operable setting contains reference text.</exception>
+    /// <exception cref="System.InvalidOperationException">The program source, instance count, settings, hatch ports or platform blocks conflict with the declaration rules.</exception>
     protected override void OnDeclare(DeclarationContext context)
     {
         if (!BringsItsOwnProgram)

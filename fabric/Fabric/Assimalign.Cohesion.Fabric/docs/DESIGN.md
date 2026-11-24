@@ -4,17 +4,15 @@
 
 An application is a resource. A stateful ResourceManager stores resources, reconciles them
 level-triggered through providers, and drives exactly one platform per environment. This
-assembly is the vocabulary all of those parts share, and nothing else: no store, no reconciler,
-no HTTP, no platform client. It references nothing outside the BCL, so the AppHost, the
-ResourceManager, the fabric areas, and `cohesion-platforms` can all take it.
-
-The source is the v2 design document (`application-model-redesign/APPLICATION_MODEL_RESOURCE_PROVIDERS.md`
-in the project files), sections 4, 5.4, and 7.
+assembly defines their shared vocabulary and hosts the AppHost builder. It references nothing
+outside the BCL, so the AppHost, the ResourceManager, the fabric areas, and
+`cohesion-platforms` can all take it.
 
 ## Where it sits
 
-The root references nothing. The fabric areas and the providers reference it, and the
-ResourceManager reaches providers and platforms only through it.
+The diagram shows which packages depend on the root. The fabric areas and provider packages
+reference it, and the ResourceManager reaches providers and platforms through its contracts.
+The in-process and out-of-process platforms build on the area contracts.
 
 ```mermaid
 flowchart LR
@@ -51,19 +49,70 @@ flowchart LR
   `Configure`, refuses duplicate resource types, duplicate extension host types, another
   platform's extension, and registration after configuration ends.
 
+## AppHost declaration boundaries
+
+- **One import for authoring.** `CohesionApplication`, sections, declaration infrastructure,
+  resource handles, typed references, and authorization types declare
+  `Assimalign.Cohesion.Fabric.Providers`. This file-level exception to each assembly's namespace
+  pin lets AppHosts pick up typed area and platform extensions with the same import as the
+  root builder. Assembly dependency rules still apply.
+  See the [namespace rule](../../../../.claude/rules/general-rules.md#every-project-pins-its-rootnamespace-and-code-declares-it).
+- **Concrete types for the authoring syntax.** Sections expose typed verbs, declaration objects
+  support target-typed `new() { ... }`, and concrete handles carry resource-specific members.
+  These types are the marked exception to interface-first. Interfaces such as `IResourceScope`,
+  `IProject<TResource>`, and `IPlatformBlock` give extensions a common contract across assemblies.
+- **Public seams for extension authors.** Members marked `EditorBrowsable(Never)` let shipped
+  and external providers create and validate declarations without access to root internals.
+  `ResourceSection` and `ProgramSection` constructors wire typed handles to the scope.
+  `Callback`, `Declared`, `DeclarationContext`, and the block helpers share checks and collect
+  declaration facts. Generated project markers use `AppHostProject.Generated` or
+  `ProgramProject.Of`. The builder's `Count` and `Describe` support verification. The shared
+  `Add(string, object)` exists to report a compile-time error and directs callers to typed verbs.
+- **Two ways to supply declaration data.** The generic resource and program section templates
+  each offer `Add` with a declaration object or with an optional synchronous
+  `Action<TDeclaration>`. The program form requires the project type in both overloads.
+  `Authorization.AddRoleDefinition` accepts a `RoleDefinitionDeclaration` or a description followed
+  by an optional callback. Assigning an existing role uses `AddRoleAssignment(Role, Principal)`.
+- **Checks run where the required information exists.** The compiler rejects missing
+  `required` members, wrong project kinds, assigning a secret handle to a portable property,
+  and reading write-only declarations. The declaration line checks values and graph rules such
+  as duplicate names, incompatible platform scopes, repeated callback writes, reused declarations,
+  reserved role names, and roles from a different builder. An `async void` callback can compile,
+  so the callback guard refuses it when invoked.
+
+## Runner seam
+
+`RunAsync` validates the command and option, checks unused declarations and application role
+scope, and hands a `FabricApplicationDefinition` to `IFabricApplicationRunner`. Invalid CLI
+arguments return exit code 2 before the runner is invoked. `FabricApplicationRunner.Register`
+is the SDK-facing registration point, hidden from IntelliSense and limited to one registration
+per process. The default runner prints a declaration summary and returns 0. The root owns this
+handoff so the area packages can describe resources without depending on runtime services.
+
+The diagram shows the handoff from the builder through the root contracts to the runner.
+
+```mermaid
+flowchart TD
+    Builder["CohesionApplicationBuilder.RunAsync"] --> Check["Check arguments and application declarations"]
+    Check --> Definition["FabricApplicationDefinition"]
+    Definition --> Runner["IFabricApplicationRunner"]
+```
+
 ## Deliberately absent
 
-These depend on open decisions in the v2 design's §15, so they are not guessed here:
+The v2 design is approved. Decisions 2, 4, and 9 in §15 are settled. Roles, permissions, and
+principals already have their AppHost types in the root.
 
 | Piece | Waits on |
 | --- | --- |
-| `IFabricPlatformBuilder.AddSystemDriver` and `IFabricSystemDriver` | Decision 2, how the ResourceManager is deployed |
-| `BuiltInRoleAttribute` and the permission model | Decision 4, grouping and permissions |
-| Tier entries and the program bridge | Decision 9, framework-owned tier entries |
+| Area driver registration, in-process workload driver, and generated program bridge | Stage 2B |
+| ResourceManager store, API, and reconciliation | Stage 3 |
+| System driver and its registration contract | Platform drivers, phase 5 of the v2 design |
 
-One gap is the design's, not a decision: `IFabricPlatformBuilder` has no way to register the
-fabric areas' drivers (`IWorkloadDriver<T>` and siblings), and the root cannot name them because
-it references no area (rule F4). It needs a design answer before a platform can run anything.
+Today `IFabricPlatformBuilder` registers extensions, platform-native providers, and fault
+classifiers. Stage 2B closes the driver-registration gap by adding a way to register area
+drivers while keeping the root free of area dependencies. The same stage supplies the
+in-process workload driver and program bridge that let the local platform start a program.
 
 ## AOT posture
 
@@ -72,6 +121,4 @@ No reflection. Every JSON contract is source-generated; value objects carry gene
 ## Non-goals
 
 - No store, reconciler, admission, or API surface: those belong to `ResourceManager.Hosting`.
-- No authoring verbs (`AddWorkload`, `ForKubernetes`): those belong to the AppHost's SDK and
-  each platform's contract package.
 - No platform code.

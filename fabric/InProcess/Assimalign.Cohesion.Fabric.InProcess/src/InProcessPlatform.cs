@@ -5,18 +5,11 @@ using Assimalign.Cohesion.Workloads;
 namespace Assimalign.Cohesion.Fabric.InProcess;
 
 /// <summary>
-/// The in-process platform: runs an application's programs inside one process, for local
-/// development. It implements the same contract as every other platform, which keeps the
-/// contract honest.
+/// The platform contract for running an application's programs in one process during local development.
 /// </summary>
 /// <remarks>
-/// <para>
-/// This build registers the platform's fault classifier and its typed workload extension, and
-/// publishes its workload capabilities. It does not run programs yet: that needs the program
-/// bridge that turns a program reference into an entry point the platform can call, which
-/// depends on the v2 design's decision 9 (framework-owned tier entries through SDK-generated
-/// programs), and a way for a platform to register its area drivers, which the design leaves open.
-/// </para>
+/// This build registers the fault classifier and typed workload extension and publishes the workload
+/// capabilities. It does not run programs yet: driver registration, the workload driver and the program bridge come later.
 /// </remarks>
 public sealed class InProcessPlatform : FabricPlatform
 {
@@ -52,7 +45,10 @@ public sealed class InProcessPlatform : FabricPlatform
     /// <inheritdoc />
     public override ApiVersion ContractVersion => PlatformContractVersion;
 
-    /// <inheritdoc />
+    /// <summary>Registers the in-process fault classifier and workload extension.</summary>
+    /// <param name="platform">The platform builder receiving the registrations.</param>
+    /// <exception cref="System.ArgumentNullException"><paramref name="platform"/> is null.</exception>
+    /// <exception cref="System.InvalidOperationException">Configuration has ended, the platform is different, or the workload extension is already registered.</exception>
     public override void Configure(IFabricPlatformBuilder platform)
     {
         System.ArgumentNullException.ThrowIfNull(platform);

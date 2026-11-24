@@ -4,16 +4,8 @@ namespace Assimalign.Cohesion.Fabric;
 /// What a platform registers when it is configured.
 /// </summary>
 /// <remarks>
-/// <para>
-/// The v2 design also lists <c>AddSystemDriver</c>, which deploys the ResourceManager itself.
-/// How the ResourceManager is deployed is not decided (the design's decision 2), so the member
-/// is not part of this contract yet.
-/// </para>
-/// <para>
-/// The design does not say how a platform registers the drivers of the fabric areas
-/// (<c>IWorkloadDriver&lt;T&gt;</c> and its siblings). This contract cannot name them, because
-/// the fabric root references no area (rule F4). That is an open question for the design.
-/// </para>
+/// It does not yet register the fabric areas' drivers; that registration must keep the root independent of the areas.
+/// The system driver that deploys the ResourceManager belongs to later platform-driver work.
 /// </remarks>
 public interface IFabricPlatformBuilder
 {
@@ -23,6 +15,8 @@ public interface IFabricPlatformBuilder
     /// <typeparam name="THub">The hub type every version of the extension converts to.</typeparam>
     /// <param name="extension">The extension.</param>
     /// <returns>This builder.</returns>
+    /// <exception cref="System.ArgumentNullException"><paramref name="extension"/> is null.</exception>
+    /// <exception cref="System.InvalidOperationException">Configuration has ended, the extension belongs to another platform, or an extension already handles its resource type.</exception>
     IFabricPlatformBuilder AddExtension<THub>(FabricExtension<THub> extension) where THub : class;
 
     /// <summary>
@@ -31,6 +25,8 @@ public interface IFabricPlatformBuilder
     /// </summary>
     /// <param name="provider">The provider.</param>
     /// <returns>This builder.</returns>
+    /// <exception cref="System.ArgumentNullException"><paramref name="provider"/> is null.</exception>
+    /// <exception cref="System.InvalidOperationException">Configuration has ended or a resource type is already registered.</exception>
     IFabricPlatformBuilder AddResourceType(IFabricResourceProvider provider);
 
     /// <summary>
@@ -38,5 +34,7 @@ public interface IFabricPlatformBuilder
     /// </summary>
     /// <param name="classifier">The classifier.</param>
     /// <returns>This builder.</returns>
+    /// <exception cref="System.ArgumentNullException"><paramref name="classifier"/> is null.</exception>
+    /// <exception cref="System.InvalidOperationException">Configuration has ended.</exception>
     IFabricPlatformBuilder AddFaultClassifier(IFabricFaultClassifier classifier);
 }

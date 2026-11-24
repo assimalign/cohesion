@@ -11,4 +11,20 @@ The Workloads fabric area: `Cohesion.Workloads/workloads`, something to run.
   portable field, and `WorkloadCapabilities.Check`, which turns that into validation findings.
 - `WorkloadsJsonContext`, the source-generated JSON contract.
 
+## AppHost authoring
+
+`WorkloadsSection` provides `AddWorkload<TProject>` for a program and `AddWorkload` for an image.
+Each accepts a `WorkloadDeclaration` object or an optional synchronous callback. The image
+callback form also takes the image name. Both return a typed `Workload` handle.
+`ExistingWorkloadsSection` looks up a workload in a referenced application, and
+`Permissions.Workloads` and `Roles.Workloads` supply the area's authorization names.
+
+The shared `Assimalign.Cohesion.Fabric.Providers` namespace puts those extensions in scope with
+the builder. It also holds `ProgramDeclaration` and the workload and tier hatch types used by
+predefined programs. The same `WorkloadPort` type serves authoring and `WorkloadSpec.Ports`.
+The compiler checks project and mount types. The declaration call checks the chosen source,
+state and scale, mount paths, and settings.
+Concrete declarations and hatches support target-typed initializers. Predefined program
+providers can read the declared tier size and hatch through IntelliSense-hidden accessors.
+
 References only the fabric root. See [DESIGN.md](DESIGN.md).

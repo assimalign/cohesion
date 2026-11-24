@@ -4,12 +4,14 @@
 
 Exposure intent is part of the portable core: "this port is public" is said once and each
 platform implements it (a Service and an Ingress on Kubernetes) or emulates it (a loopback port
-in process). This area holds only that intent.
+in process). The area owns the portable exposure spec and the AppHost vocabulary for exposure,
+gateways, and egress.
 
 ## Dependency direction
 
-The area references the fabric root and nothing else. It reaches a workload through a `$ref`,
-never through the Workloads area's types.
+The diagram shows the area references. Networking and Workloads each reference the root.
+Networking uses the root's `ProgramResource` and `PortName` at declaration time and reaches
+the target through a `$ref` in the spec.
 
 ```mermaid
 flowchart LR
@@ -22,9 +24,35 @@ The dotted edge is the reference COHFAB001 rejects (rule F4).
 
 ## Decisions
 
-- **Minimal on purpose.** Target, port, visibility. Routing through an owned gateway (a host, a
-  path, a gateway resource, egress) has been proposed in examples but not designed, so nothing
-  here commits to a shape. `ExposureSpec` uses init properties so it can be added without a break.
+- **Portable wire contract and typed declarations.** `ExposureSpec` carries the target, port,
+  and visibility. Its init properties leave room for wire additions. Gateway listener names
+  and outbound route intent are modeled by the AppHost declarations in stage 2A.
+  `ExposureVisibility` moved into the authoring namespace and remains the enum used by the
+  spec and source-generated JSON context.
+- **One import for the typed section.** `NetworkingSection`, `ExistingNetworkingSection`, the
+  four handles and declaration types, `GatewayListener`, and `NetworkingPermissions` use
+  `Assimalign.Cohesion.Fabric.Providers` so AppHosts discover the extensions with the builder.
+  The exposure wire contract keeps its assembly namespace under the
+  [namespace rule](../../../../.claude/rules/general-rules.md#every-project-pins-its-rootnamespace-and-code-declares-it).
+  Concrete sections expose area verbs, concrete handles expose outputs, and concrete
+  declarations support target-typed initializers. These are the authoring exceptions to
+  interface-first. The section calls the public, IntelliSense-hidden root helpers
+  `IResourceScope`, `Callback`, and `DeclarationContext`. These helpers are for extension authors.
+- **Two overloads per verb.** Each verb takes the resource name and either its declaration object
+  or the callback inputs below, followed by an optional synchronous callback.
+
+| Verb | Declaration object | Arguments before the callback |
+| --- | --- | --- |
+| `AddExposure` | `ExposureDeclaration` | `ProgramResource target` |
+| `AddGateway` | `GatewayDeclaration` | `DeclarationMap<GatewayListener> listeners` |
+| `AddEgressGateway` | `EgressGatewayDeclaration` | None |
+| `AddEgressRule` | `EgressRuleDeclaration` | `PhysicalResource from`, `EgressGateway through`, `PortableValue<string> host`, `int port` |
+
+The compiler refuses wrong handle types, missing required members, untyped port names, and
+declaration verbs on existing applications. The declaration line checks port ownership,
+availability and duplicates, listener names, duplicate host and port combinations, egress port
+ranges, and route combinations such as a path without a gateway or explicit visibility with
+a gateway.
 
 ## Non-goals
 

@@ -25,6 +25,7 @@ public static partial class InProcessAppHostExtensions
     extension(PlatformSection section)
     {
         /// <summary>Rejects nesting the in-process section inside a platform section.</summary>
+        /// <exception cref="NotSupportedException">The diagnostic-only getter is invoked.</exception>
         [Obsolete("A platform's section has no platform sections of its own. Write app.InProcess: what is "
             + "declared through it exists in process only.", true)]
         public InProcessSection InProcess => throw Written.Never();
@@ -33,6 +34,9 @@ public static partial class InProcessAppHostExtensions
     extension(WorkloadHatch hatch)
     {
         /// <summary>Sets the in-process configuration of the workload hatch.</summary>
+        /// <exception cref="ArgumentException">The assigned block is null.</exception>
+        /// <exception cref="InvalidOperationException">A block for this platform is already assigned or the hatch is sealed.</exception>
+        /// <exception cref="NotSupportedException">The getter is called.</exception>
         public InProcessWorkload InProcess
         {
             [Obsolete(Written.Block, true)]
@@ -44,6 +48,9 @@ public static partial class InProcessAppHostExtensions
     extension(WorkloadDeclaration workload)
     {
         /// <summary>Sets the in-process configuration of the workload.</summary>
+        /// <exception cref="ArgumentException">The assigned block is null.</exception>
+        /// <exception cref="InvalidOperationException">A block for this platform is already assigned or the declaration is sealed.</exception>
+        /// <exception cref="NotSupportedException">The getter is called.</exception>
         public InProcessWorkload InProcess
         {
             [Obsolete(Written.Block, true)]

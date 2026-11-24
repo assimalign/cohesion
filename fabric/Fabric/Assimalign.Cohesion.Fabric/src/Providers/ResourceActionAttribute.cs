@@ -6,8 +6,9 @@ namespace Assimalign.Cohesion.Fabric;
 /// Declares an action on a resource type an assembly's provider serves.
 /// </summary>
 /// <remarks>
-/// Built-in roles over these actions are part of the permission model, which is not settled
-/// (the v2 design's decision 4), so no role attribute ships yet.
+/// AppHost authorization uses typed <see cref="Providers.Permission"/> and
+/// <see cref="Providers.PredefinedRole"/> catalogs. This attribute describes an action on the
+/// provider's resource type.
 /// </remarks>
 [AttributeUsage(AttributeTargets.Assembly, AllowMultiple = true)]
 public sealed class ResourceActionAttribute : Attribute

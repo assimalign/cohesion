@@ -14,9 +14,12 @@ public abstract class TierDeclaration
     private TierHatch? _hatch;
 
     /// <summary>Sets the size selected from the environment's placement sizes.</summary>
+    /// <exception cref="ArgumentException">The size is null.</exception>
     public Size Size { init => _size = Declared.NotNull(value, "Size"); }
 
     /// <summary>Sets the platform configuration of the tier.</summary>
+    /// <exception cref="ArgumentException">The hatch is null.</exception>
+    /// <exception cref="NotSupportedException">The getter is called.</exception>
     public TierHatch WorkloadHatch
     {
         [Obsolete(Written.Block, true)]
@@ -29,9 +32,11 @@ public abstract class TierDeclaration
         }
     }
 
+    /// <summary>Gets the tier's explicit size, if one was supplied.</summary>
     [EditorBrowsable(EditorBrowsableState.Never)]
     protected Size? DeclaredSize => _size;
 
+    /// <summary>Gets the tier's supplied workload hatch, if any.</summary>
     [EditorBrowsable(EditorBrowsableState.Never)]
     protected TierHatch? DeclaredHatch => _hatch;
 }

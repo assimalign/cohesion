@@ -15,6 +15,9 @@ public sealed class GatewayDeclaration : BindableDeclaration
     private DeclarationMap<GatewayListener>? _listeners;
 
     /// <summary>Sets the gateway's listeners by name.</summary>
+    /// <exception cref="ArgumentException">The listener map is null.</exception>
+    /// <exception cref="InvalidOperationException">The member is already assigned or the declaration is closed.</exception>
+    /// <exception cref="NotSupportedException">The getter is called.</exception>
     public required DeclarationMap<GatewayListener> Listeners
     {
         [Obsolete(Written.Map, true)]
@@ -26,6 +29,10 @@ public sealed class GatewayDeclaration : BindableDeclaration
         }
     }
 
+    /// <summary>Validates and records the gateway listeners.</summary>
+    /// <param name="context">The context for the gateway.</param>
+    /// <exception cref="ArgumentException">A listener name is invalid.</exception>
+    /// <exception cref="InvalidOperationException">The map has no listeners, a host is invalid or unavailable in this scope, or listeners repeat a host and port.</exception>
     protected override void OnDeclare(DeclarationContext context)
     {
         var entries = _listeners!.Entries();

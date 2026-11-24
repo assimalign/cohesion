@@ -4,11 +4,12 @@
 
 The portable core of storage: how much, and who may mount it. A platform provisions it natively
 (a PersistentVolumeClaim) or emulates it (a directory under the content root in process).
+Storage also owns the AppHost vocabulary for declaring a volume and choosing its reclaim policy.
 
 ## Dependency direction
 
-The area references the fabric root only. Workloads mount volumes by `$ref`, so neither area
-references the other.
+The diagram shows Storage and Workloads referencing the root independently. An AppHost mount
+uses the root's `VolumeResource` handle, and the workload spec points to the volume by `$ref`.
 
 ```mermaid
 flowchart LR
@@ -21,9 +22,25 @@ The dotted edge is the reference COHFAB001 rejects (rule F4).
 
 ## Decisions
 
-- **Capacity is a number of bytes**, a primitive (`general-rules.md`: numbers stay primitives).
-- **Minimal on purpose.** Storage classes, snapshots, and backup are platform blocks or later
-  portable fields; `VolumeSpec` uses init properties so they can be added without a break.
+- **Capacity is a number of bytes on the wire.** `VolumeSpec` uses a primitive byte count.
+  At the declaration line, `ByteSize` validates a unit-bearing literal. Storage classes,
+  snapshots, and backup can be added as platform blocks or later portable fields.
+- **One access mode.** `VolumeAccessMode` moved into the authoring namespace so the declaration,
+  wire spec, and generated JSON context use the same enum.
+- **One import for the typed section.** `StorageSection`, `VolumeDeclaration`, `Volume`,
+  `VolumeReclaim`, and `StoragePermissions` use `Assimalign.Cohesion.Fabric.Providers`. AppHosts
+  discover `Storage` using the same import as the builder. The wire contract keeps the assembly
+  namespace under the
+  [namespace rule](../../../../.claude/rules/general-rules.md#every-project-pins-its-rootnamespace-and-code-declares-it).
+  The section, declaration, handle, and permission group are concrete so that the verb,
+  target-typed initializer, and named permissions stay typed. This is the authoring exception
+  to interface-first. Storage composition uses the public, IntelliSense-hidden root
+  `IResourceScope` and `Callback` APIs for provider authors.
+- **Two ways to supply a volume.** `AddVolume(name, declaration)` uses a `VolumeDeclaration`
+  object. `AddVolume(name, size, configure)` takes the `ByteSize` first and allows an optional
+  synchronous callback. Both return a `Volume`. The compiler refuses a missing required size
+  or an incompatible value type. The declaration line refuses invalid size literals, null
+  size or declaration objects, repeated writes, and duplicate names in the same scope.
 
 ## Non-goals
 

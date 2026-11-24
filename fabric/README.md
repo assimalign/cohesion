@@ -6,16 +6,19 @@ made of, independent of any resource area and any out-of-process platform:
 
 - **The fabric root** (`Fabric/`): the resource envelope and identity, structural `$ref` values, the
   platform-neutral fault contract, the resource-provider contract, and the compile-time platform
-  contract.
+  contract. It also holds the AppHost builder, declaration infrastructure, role and permission
+  vocabulary, and runner seam.
 - **The fabric areas** (`Workloads/`, `Networking/`, `Storage/`): the small portable core every
   platform implements, emulates, or rejects: what to run, ports, replicas, exposure, volumes.
+  Each area also owns its AppHost section, declaration types, and resource handles.
 - **The in-process platform** (`InProcess/`): local development through the same platform contract
-  as the Docker and Kubernetes platforms in `cohesion-platforms`.
+  as the Docker and Kubernetes platforms in `cohesion-platforms`. It owns the AppHost platform
+  target, platform section, and in-process workload block. Its program driver comes in stage 2B.
 
-The design is the v2 "application model as resource providers" document. Its layout is approved;
-its open decisions (deployment of the ResourceManager, permissions, tier entries, and others) are
-not, so the pieces that depend on them are absent rather than guessed. Each project's
-`docs/DESIGN.md` says which.
+The v2 application model design is approved. Stage 2A adds the AppHost authoring surface to the
+five existing projects. AppHosts import `Assimalign.Cohesion.Fabric.Providers` to use the builder,
+typed sections, and extensions from the assemblies they reference. Each assembly keeps its own
+namespace for its existing contracts. The project design docs describe the stage 2B and later work.
 
 ## Layering
 
@@ -44,11 +47,11 @@ The dotted edge is one that COHFAB001 rejects: a fabric area may not reference a
 
 | Project | Role | References |
 | --- | --- | --- |
-| [`Assimalign.Cohesion.Fabric`](Fabric/Assimalign.Cohesion.Fabric/docs/OVERVIEW.md) | Root contracts | Nothing |
-| [`Assimalign.Cohesion.Workloads`](Workloads/Assimalign.Cohesion.Workloads/docs/OVERVIEW.md) | Workload spec, driver contract, capabilities | Fabric root |
-| [`Assimalign.Cohesion.Networking`](Networking/Assimalign.Cohesion.Networking/docs/OVERVIEW.md) | Exposure spec | Fabric root |
-| [`Assimalign.Cohesion.Storage`](Storage/Assimalign.Cohesion.Storage/docs/OVERVIEW.md) | Volume spec | Fabric root |
-| [`Assimalign.Cohesion.Fabric.InProcess`](InProcess/Assimalign.Cohesion.Fabric.InProcess/docs/OVERVIEW.md) | In-process platform | The three areas |
+| [`Assimalign.Cohesion.Fabric`](Fabric/Assimalign.Cohesion.Fabric/docs/OVERVIEW.md) | Root contracts, AppHost builder, authorization, runner seam | Nothing |
+| [`Assimalign.Cohesion.Workloads`](Workloads/Assimalign.Cohesion.Workloads/docs/OVERVIEW.md) | Workload spec, driver contract, capabilities, workload authoring | Fabric root |
+| [`Assimalign.Cohesion.Networking`](Networking/Assimalign.Cohesion.Networking/docs/OVERVIEW.md) | Exposure spec and networking authoring | Fabric root |
+| [`Assimalign.Cohesion.Storage`](Storage/Assimalign.Cohesion.Storage/docs/OVERVIEW.md) | Volume spec and volume authoring | Fabric root |
+| [`Assimalign.Cohesion.Fabric.InProcess`](InProcess/Assimalign.Cohesion.Fabric.InProcess/docs/OVERVIEW.md) | In-process platform, target, section, and workload block | The three areas |
 
 Out-of-process platforms (`Fabric.<Platform>` contract packages and `Fabric.<Platform>.Drivers`)
 live in `cohesion-platforms`; `fabric/` holds no platform client (rule F2).

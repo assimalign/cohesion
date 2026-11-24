@@ -3,9 +3,8 @@
 `fabric/` is the application model's root: the resource envelope, `$ref`, the fault, provider,
 and platform contracts (`fabric/Fabric/`), the fabric areas (`fabric/Workloads/`,
 `fabric/Networking/`, `fabric/Storage/`), and the in-process platform (`fabric/InProcess/`). The
-design is the v2 "application model as resource providers" document (owner approved the layout
-2026-11-18; the design's §15 decisions are still open). Read `fabric/README.md` and the project's
-`docs/DESIGN.md` before changing a fabric project.
+v2 application model design is approved, including decisions 2, 4, and 9 in §15. Read
+`fabric/README.md` and the project's `docs/DESIGN.md` before changing a fabric project.
 
 ## Layout
 
@@ -59,5 +58,6 @@ are exempt. None has an opt-out property.
   `cohesion-platforms` pins: change them deliberately.
 - **Platforms add reasons, never fault codes.** `FaultCode` is closed.
 - **Identity is the uid.** Store an edge by `ResourceUid`, never by `ResourceId`.
-- **Open design decisions stay open.** Do not add the system driver (decision 2), built-in roles
-  (decision 4), or tier entries (decision 9) until the owner decides them.
+- **Build what the current step of the build-out asks for.** A piece a later step brings stays
+  absent rather than guessed, and the project's `docs/DESIGN.md` says that it is absent and what brings it.
+- **Fabric AppHost types share `Assimalign.Cohesion.Fabric.Providers`** under the [namespace rule](general-rules.md).

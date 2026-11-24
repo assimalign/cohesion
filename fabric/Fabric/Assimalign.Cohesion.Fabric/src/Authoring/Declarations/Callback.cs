@@ -42,7 +42,7 @@ public static class Callback
     /// <param name="configure">The optional synchronous callback that configures the declaration.</param>
     /// <returns>The sealed declaration.</returns>
     /// <exception cref="ArgumentException">The callback starts an async void operation.</exception>
-    /// <exception cref="InvalidOperationException">The declaration cannot be closed a second time.</exception>
+    /// <exception cref="InvalidOperationException">The callback rewrites a member, writes one supplied by the verb, or attempts to close an already closed declaration.</exception>
     public static T Run<T>(string name, T options, Action<T>? configure) where T : CallbackOptions
     {
         options.Given();

@@ -9,6 +9,10 @@ on:
       - "fabric/Fabric/**"
       - "!fabric/Fabric/**/*.slnx"
       - "!fabric/Fabric/**/*.md"
+      # Exposure consumer tests use Workloads declarations.
+      - "fabric/Workloads/**"
+      - "!fabric/Workloads/**/*.slnx"
+      - "!fabric/Workloads/**/*.md"
       - ".github/workflows/fabric-networking.yml" # When Pipeline File Changes
       # Shared build infrastructure that every project in this workflow compiles with.
       - ".github/actions/build/**"

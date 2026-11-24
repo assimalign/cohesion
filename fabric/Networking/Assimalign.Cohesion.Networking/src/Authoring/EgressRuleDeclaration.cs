@@ -16,6 +16,8 @@ public sealed class EgressRuleDeclaration : ResourceDeclaration
     private int _port;
 
     /// <summary>Sets the physical resource whose outbound traffic is allowed.</summary>
+    /// <exception cref="System.ArgumentException">The resource is null.</exception>
+    /// <exception cref="System.InvalidOperationException">The member is already assigned or the declaration is closed.</exception>
     public required PhysicalResource From
     {
         set
@@ -26,6 +28,8 @@ public sealed class EgressRuleDeclaration : ResourceDeclaration
     }
 
     /// <summary>Sets the egress gateway through which traffic leaves.</summary>
+    /// <exception cref="System.ArgumentException">The gateway is null.</exception>
+    /// <exception cref="System.InvalidOperationException">The member is already assigned or the declaration is closed.</exception>
     public required EgressGateway Through
     {
         set
@@ -36,6 +40,8 @@ public sealed class EgressRuleDeclaration : ResourceDeclaration
     }
 
     /// <summary>Sets the host name.</summary>
+    /// <exception cref="System.ArgumentException">The host is null.</exception>
+    /// <exception cref="System.InvalidOperationException">The member is already assigned or the declaration is closed.</exception>
     public required PortableValue<string> Host
     {
         set
@@ -46,6 +52,7 @@ public sealed class EgressRuleDeclaration : ResourceDeclaration
     }
 
     /// <summary>Sets the required destination port number.</summary>
+    /// <exception cref="System.InvalidOperationException">The member is already assigned or the declaration is closed.</exception>
     public required int Port
     {
         set
@@ -55,6 +62,9 @@ public sealed class EgressRuleDeclaration : ResourceDeclaration
         }
     }
 
+    /// <summary>Validates the egress source, gateway and destination and records the rule.</summary>
+    /// <param name="context">The context for the egress rule.</param>
+    /// <exception cref="System.InvalidOperationException">The source or a reference is unavailable in this scope, or the host or destination port is invalid.</exception>
     protected override void OnDeclare(DeclarationContext context)
     {
         context.Subject(_from!, "From");

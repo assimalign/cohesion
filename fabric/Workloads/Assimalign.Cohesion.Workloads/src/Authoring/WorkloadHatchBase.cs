@@ -11,6 +11,8 @@ public abstract class WorkloadHatchBase : PlatformBlockHolder
     private WorkloadPort[] _ports = [];
 
     /// <summary>Sets the extra ports the hatch adds to the workload.</summary>
+    /// <exception cref="ArgumentException">The list or one of its ports is null.</exception>
+    /// <exception cref="NotSupportedException">The getter is called.</exception>
     public DeclarationList<WorkloadPort> Ports
     {
         [Obsolete(Written.List, true)]

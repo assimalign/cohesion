@@ -36,7 +36,8 @@ public sealed record WorkloadSource
     /// </summary>
     /// <param name="program">The program's name.</param>
     /// <returns>The source.</returns>
-    /// <exception cref="ArgumentException">Thrown when <paramref name="program"/> is <see langword="null"/>, empty, or white space.</exception>
+    /// <exception cref="ArgumentNullException"><paramref name="program"/> is null.</exception>
+    /// <exception cref="ArgumentException"><paramref name="program"/> is empty or white space.</exception>
     public static WorkloadSource FromProgram(string program)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(program);
@@ -48,7 +49,8 @@ public sealed record WorkloadSource
     /// </summary>
     /// <param name="image">The image reference.</param>
     /// <returns>The source.</returns>
-    /// <exception cref="ArgumentException">Thrown when <paramref name="image"/> is <see langword="null"/>, empty, or white space.</exception>
+    /// <exception cref="ArgumentNullException"><paramref name="image"/> is null.</exception>
+    /// <exception cref="ArgumentException"><paramref name="image"/> is empty or white space.</exception>
     public static WorkloadSource FromImage(string image)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(image);

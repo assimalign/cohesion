@@ -60,6 +60,7 @@ public sealed record FabricValue<T> where T : notnull
     /// Converts a literal to a value.
     /// </summary>
     /// <param name="literal">The literal.</param>
+    /// <returns>A spec value containing the literal.</returns>
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="literal"/> is <see langword="null"/>.</exception>
     public static implicit operator FabricValue<T>(T literal) => FromLiteral(literal);
 
@@ -67,6 +68,7 @@ public sealed record FabricValue<T> where T : notnull
     /// Converts a reference to a value.
     /// </summary>
     /// <param name="reference">The reference.</param>
+    /// <returns>A spec value containing the reference.</returns>
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="reference"/> is <see langword="null"/>.</exception>
     public static implicit operator FabricValue<T>(FabricRef reference) => FromRef(reference);
 }
