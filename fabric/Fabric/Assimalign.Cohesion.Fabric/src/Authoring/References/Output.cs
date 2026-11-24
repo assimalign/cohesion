@@ -6,6 +6,7 @@ namespace Assimalign.Cohesion.Fabric.Providers;
 /// Represents a typed reference to a portable resource output.
 /// </summary>
 /// <typeparam name="T">The type of value carried by the declaration.</typeparam>
+// Deviates from the repo interface-first rule per design decision: the concrete output handle supports implicit conversion to declaration values.
 public sealed class Output<T> where T : notnull
 {
     internal Output(FabricRef reference, ResourceIdentity source)

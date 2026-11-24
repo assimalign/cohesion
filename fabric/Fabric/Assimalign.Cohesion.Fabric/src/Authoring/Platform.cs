@@ -5,6 +5,7 @@ namespace Assimalign.Cohesion.Fabric.Providers;
 /// <summary>
 /// Identifies a platform registered by a platform package.
 /// </summary>
+// Deviates from the repo interface-first rule per design decision: the authoring contract uses a concrete record for this value.
 public sealed record Platform
 {
     private Platform(string name, string word)

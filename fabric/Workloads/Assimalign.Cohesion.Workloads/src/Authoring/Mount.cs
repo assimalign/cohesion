@@ -8,6 +8,7 @@ namespace Assimalign.Cohesion.Fabric.Providers;
 /// <summary>
 /// Mounts a volume at an absolute path in a workload.
 /// </summary>
+// Deviates from the repo interface-first rule per design decision: an AppHost constructs a mount with target-typed new(...).
 public sealed class Mount
 {
     /// <summary>Initializes a volume mount.</summary>

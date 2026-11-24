@@ -3,6 +3,7 @@ namespace Assimalign.Cohesion.Fabric.Providers;
 /// <summary>
 /// Selects a size defined in the environment.
 /// </summary>
+// Deviates from the repo interface-first rule per design decision: the authoring contract uses a concrete record for this value.
 public sealed record Size
 {
     private Size(string name)

@@ -3,6 +3,7 @@ namespace Assimalign.Cohesion.Fabric.Providers;
 /// <summary>
 /// Declares the capacity, access mode and reclaim policy of a volume.
 /// </summary>
+// Deviates from the repo interface-first rule per design decision: an AppHost writes new() { ... }, so the declaration is a public concrete class.
 public sealed class VolumeDeclaration : ResourceDeclaration
 {
     private ByteSize? _size;

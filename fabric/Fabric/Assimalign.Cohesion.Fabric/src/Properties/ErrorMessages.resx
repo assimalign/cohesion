@@ -99,4 +99,5 @@
   <data name="ApplicationCustomRoleAreaMismatch" xml:space="preserve"><value>'{0}' at application scope covers the {1} resources of '{2}', and it declares none, so the line grants nothing. Give the role a base of an area or a permission of a type this application declares, or remove the line.</value></data>
   <data name="ApplicationRoleAreaMismatch" xml:space="preserve"><value>'{0}' at application scope covers the {1} resources of '{2}', and it declares none, so the line grants nothing. Write Roles.Operator for every resource, or put the role in the RoleAssignments of one resource.</value></data>
   <data name="ApplicationRoleTypeMismatch" xml:space="preserve"><value>'{0}' at application scope covers the {1} resources of '{2}', and it declares none, so the line grants nothing. Give the role a permission of a type this application declares, or remove the line.</value></data>
+  <data name="ApplicationRunnerAlreadyRegistered" xml:space="preserve"><value>An application runner is already registered.</value></data>
 </root>

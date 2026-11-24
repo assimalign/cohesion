@@ -9,6 +9,7 @@ namespace Assimalign.Cohesion.Fabric.Providers;
 /// </summary>
 /// <typeparam name="TResource">The resource type returned by the section or produced by the project.</typeparam>
 /// <typeparam name="TDeclaration">The declaration type accepted by the section.</typeparam>
+// Deviates from the repo interface-first rule per design decision: the authoring API exposes a concrete section to provide its typed verbs.
 public sealed class ProgramSection<TResource, TDeclaration>
     where TResource : PhysicalResource
     where TDeclaration : ResourceDeclaration, IProjectDeclaration, new()

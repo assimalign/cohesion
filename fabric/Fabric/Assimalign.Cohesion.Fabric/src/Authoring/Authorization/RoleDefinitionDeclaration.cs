@@ -7,10 +7,12 @@ namespace Assimalign.Cohesion.Fabric.Providers;
 /// <summary>
 /// Specifies the description, base role and permissions of a custom role.
 /// </summary>
+// Deviates from the repo interface-first rule per design decision: an AppHost writes new() { ... }, so the declaration is a public concrete class.
 public sealed class RoleDefinitionDeclaration : CallbackOptions
 {
     private PredefinedRole? _basedOn;
     private Permission[] _permissions = [];
+    private string _description = string.Empty;
 
     /// <summary>
     /// Creates a declaration to be populated with a description and role grants.
@@ -33,6 +35,7 @@ public sealed class RoleDefinitionDeclaration : CallbackOptions
             {
                 throw new ArgumentException(ErrorMessages.RoleDescriptionEmpty);
             }
+            _description = value;
         }
     }
 
@@ -75,5 +78,5 @@ public sealed class RoleDefinitionDeclaration : CallbackOptions
     internal CustomRole Define(CohesionApplicationBuilder app, string name)
         => _basedOn is null && _permissions.Length == 0
             ? throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.EmptyRoleDefinition, name))
-            : new(app, name, _basedOn, _permissions);
+            : new(app, name, _description, _basedOn, _permissions);
 }

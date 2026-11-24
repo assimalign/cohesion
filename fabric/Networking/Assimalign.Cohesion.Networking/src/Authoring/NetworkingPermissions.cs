@@ -3,6 +3,7 @@ namespace Assimalign.Cohesion.Fabric.Providers;
 /// <summary>
 /// Provides permissions for networking resources.
 /// </summary>
+// Deviates from the repo interface-first rule per design decision: the concrete group carries the area's named permission catalog.
 public sealed class NetworkingPermissions : Permission.Group
 {
     internal NetworkingPermissions()

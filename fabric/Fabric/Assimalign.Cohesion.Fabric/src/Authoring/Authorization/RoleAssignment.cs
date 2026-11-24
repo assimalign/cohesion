@@ -5,6 +5,7 @@ namespace Assimalign.Cohesion.Fabric.Providers;
 /// <summary>
 /// Pairs a role with the principal receiving it.
 /// </summary>
+// Deviates from the repo interface-first rule per design decision: an AppHost constructs a role assignment with target-typed new(...).
 public sealed class RoleAssignment
 {
     /// <summary>

@@ -5,6 +5,7 @@ namespace Assimalign.Cohesion.Fabric.Providers;
 /// <summary>
 /// Identifies a catalog permission that a custom role can grant.
 /// </summary>
+// Deviates from the repo interface-first rule per design decision: the authoring API passes concrete catalog permissions in role definitions.
 public sealed class Permission
 {
     private Permission(ResourceTypeName type, string name, bool sensitive)

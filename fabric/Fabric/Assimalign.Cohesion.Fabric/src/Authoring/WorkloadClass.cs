@@ -3,6 +3,7 @@ namespace Assimalign.Cohesion.Fabric.Providers;
 /// <summary>
 /// Selects a placement class from the environment.
 /// </summary>
+// Deviates from the repo interface-first rule per design decision: the authoring contract uses a concrete record for this value.
 public sealed record WorkloadClass
 {
     private WorkloadClass(string name)

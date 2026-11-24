@@ -7,6 +7,7 @@ namespace Assimalign.Cohesion.Fabric.Providers;
 /// Creates references to resources owned by another application.
 /// </summary>
 /// <typeparam name="TResource">The resource type returned by the section or produced by the project.</typeparam>
+// Deviates from the repo interface-first rule per design decision: the authoring API exposes a concrete section to provide its typed verbs.
 public sealed class ExistingSection<TResource> where TResource : Resource
 {
     private readonly ExistingApplication _application;

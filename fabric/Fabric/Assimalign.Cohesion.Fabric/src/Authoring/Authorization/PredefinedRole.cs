@@ -6,6 +6,7 @@ namespace Assimalign.Cohesion.Fabric.Providers;
 /// <summary>
 /// Identifies a role supplied by the ResourceManager or a provider.
 /// </summary>
+// Deviates from the repo interface-first rule per design decision: the authoring API uses a distinct predefined role as the base of a custom role.
 public sealed class PredefinedRole : Role
 {
     private PredefinedRole(string name, string? area) : base(name)

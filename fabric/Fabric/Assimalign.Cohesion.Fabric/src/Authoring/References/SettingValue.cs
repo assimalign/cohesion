@@ -6,6 +6,7 @@ namespace Assimalign.Cohesion.Fabric.Providers;
 /// <summary>
 /// Carries a literal or a reference assigned to a program setting.
 /// </summary>
+// Deviates from the repo interface-first rule per design decision: the concrete setting type supports implicit conversions from literals and references.
 public sealed class SettingValue
 {
     private SettingValue(FabricValue<string> value, bool secret, ResourceIdentity? source = null)

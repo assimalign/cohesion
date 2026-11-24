@@ -6,6 +6,7 @@ namespace Assimalign.Cohesion.Fabric.Providers;
 /// <summary>
 /// Declares volumes in the current resource scope.
 /// </summary>
+// Deviates from the repo interface-first rule per design decision: the authoring API exposes a concrete section to provide its typed verbs.
 public sealed class StorageSection
 {
     private readonly IResourceScope _scope;

@@ -9,6 +9,7 @@ namespace Assimalign.Cohesion.Fabric.Providers;
 /// <summary>
 /// Declares the listeners of a gateway.
 /// </summary>
+// Deviates from the repo interface-first rule per design decision: an AppHost writes new() { ... }, so the declaration is a public concrete class.
 public sealed class GatewayDeclaration : BindableDeclaration
 {
     private DeclarationMap<GatewayListener>? _listeners;

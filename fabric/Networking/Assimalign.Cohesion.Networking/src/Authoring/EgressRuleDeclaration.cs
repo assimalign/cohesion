@@ -7,6 +7,7 @@ namespace Assimalign.Cohesion.Fabric.Providers;
 /// <summary>
 /// Declares which outside host and port a resource may reach through an egress gateway.
 /// </summary>
+// Deviates from the repo interface-first rule per design decision: an AppHost writes new() { ... }, so the declaration is a public concrete class.
 public sealed class EgressRuleDeclaration : ResourceDeclaration
 {
     private PhysicalResource? _from;

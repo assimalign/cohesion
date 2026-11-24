@@ -5,6 +5,7 @@ namespace Assimalign.Cohesion.Fabric.Providers;
 /// <summary>
 /// Identifies a port and the resource type or instance that owns it.
 /// </summary>
+// Deviates from the repo interface-first rule per design decision: the concrete port handle carries the selected program and port name.
 public sealed class PortName
 {
     internal PortName(string name, ResourceTypeName ownerType, ResourceIdentity? owner)

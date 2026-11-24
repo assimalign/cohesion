@@ -5,6 +5,7 @@ namespace Assimalign.Cohesion.Fabric.Providers;
 /// <summary>
 /// Identifies the user or group receiving a role assignment.
 /// </summary>
+// Deviates from the repo interface-first rule per design decision: the authoring contract uses a concrete record for this value.
 public sealed record Principal
 {
     private Principal(string kind, string name)

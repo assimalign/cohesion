@@ -6,6 +6,7 @@ namespace Assimalign.Cohesion.Fabric.Providers;
 /// <summary>
 /// Specifies a fixed instance count or an inclusive range.
 /// </summary>
+// Deviates from the repo interface-first rule per design decision: the authoring contract uses a concrete record for this value.
 public sealed record Scale
 {
     private Scale(int min, int max)

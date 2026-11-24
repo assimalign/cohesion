@@ -9,6 +9,7 @@ namespace Assimalign.Cohesion.Fabric.Providers;
 /// <summary>
 /// Declares custom roles and application-wide role assignments.
 /// </summary>
+// Deviates from the repo interface-first rule per design decision: the authoring API exposes a concrete section to provide its typed verbs.
 public sealed class AuthorizationSection
 {
     private readonly CohesionApplicationBuilder _app;
@@ -20,8 +21,8 @@ public sealed class AuthorizationSection
         this._app = app;
     }
 
+    internal IReadOnlyList<CustomRole> Definitions => _definitions.AsReadOnly();
     internal int Count => _assignments.Count;
-    internal IReadOnlyList<CustomRole> Definitions => _definitions;
 
     /// <summary>
     /// Defines a custom role scoped to this application.

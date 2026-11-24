@@ -5,6 +5,7 @@ namespace Assimalign.Cohesion.Fabric.Providers;
 /// <summary>
 /// Identifies an environment secret that can be assigned to a setting.
 /// </summary>
+// Deviates from the repo interface-first rule per design decision: the concrete secret handle supports implicit conversion to setting values.
 public sealed class Secret
 {
     internal Secret(string name)

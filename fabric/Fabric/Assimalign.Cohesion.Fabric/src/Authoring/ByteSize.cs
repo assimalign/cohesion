@@ -8,6 +8,7 @@ namespace Assimalign.Cohesion.Fabric.Providers;
 /// <summary>
 /// Represents a positive whole-number size in a binary unit.
 /// </summary>
+// Deviates from the repo interface-first rule per design decision: the authoring contract uses a concrete record for this value.
 public sealed record ByteSize
 {
     private ByteSize(string value)

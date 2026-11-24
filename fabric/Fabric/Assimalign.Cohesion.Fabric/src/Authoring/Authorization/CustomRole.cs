@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 
@@ -6,21 +7,26 @@ namespace Assimalign.Cohesion.Fabric.Providers;
 /// <summary>
 /// Identifies a role defined by the current application.
 /// </summary>
+// Deviates from the repo interface-first rule per design decision: the authoring API returns a distinct custom role handle.
 public sealed class CustomRole : Role
 {
     private readonly PredefinedRole? _basedOn;
     private readonly Permission[] _permissions;
 
     internal CustomRole(
-        CohesionApplicationBuilder owner, string name, PredefinedRole? basedOn, Permission[] permissions)
+        CohesionApplicationBuilder owner, string name, string description, PredefinedRole? basedOn, Permission[] permissions)
         : base(name)
     {
         Owner = owner;
+        Description = description;
         this._basedOn = basedOn;
         this._permissions = permissions;
     }
 
     internal CohesionApplicationBuilder Owner { get; }
+    internal string Description { get; }
+    internal PredefinedRole? BasedOn => _basedOn;
+    internal IReadOnlyList<Permission> Permissions => Array.AsReadOnly(_permissions);
 
     internal override IReadOnlyList<string> Areas => _basedOn is { Area: null }
         ? []

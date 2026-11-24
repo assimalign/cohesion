@@ -10,4 +10,5 @@ namespace Assimalign.Cohesion.Fabric.Providers;
 /// <param name="Where">The text identifying the location of the block.</param>
 /// <remarks>For use by provider, fabric or platform packages.</remarks>
 [EditorBrowsable(EditorBrowsableState.Never)]
+// Deviates from the repo interface-first rule per design decision: the authoring contract uses a concrete record for this value.
 public sealed record BlockSite(Platform Platform, Predefined? Predefined, string Where);

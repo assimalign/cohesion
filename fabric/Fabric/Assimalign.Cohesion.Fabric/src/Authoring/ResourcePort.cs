@@ -11,6 +11,7 @@ namespace Assimalign.Cohesion.Fabric.Providers;
 /// <param name="Exposure">When the port can be exposed.</param>
 /// <remarks>For use by provider, fabric or platform packages.</remarks>
 [EditorBrowsable(EditorBrowsableState.Never)]
+// Deviates from the repo interface-first rule per design decision: the authoring contract uses a concrete record for this value.
 public sealed record ResourcePort(
     string Name,
     int Number,

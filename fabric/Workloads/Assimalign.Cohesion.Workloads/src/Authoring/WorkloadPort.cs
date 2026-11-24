@@ -9,6 +9,7 @@ namespace Assimalign.Cohesion.Fabric.Providers;
 /// <summary>
 /// Identifies a port a workload listens on.
 /// </summary>
+// Deviates from the repo interface-first rule per design decision: an AppHost constructs a workload port with target-typed new(...).
 public sealed class WorkloadPort
 {
     /// <summary>Initializes a workload port.</summary>

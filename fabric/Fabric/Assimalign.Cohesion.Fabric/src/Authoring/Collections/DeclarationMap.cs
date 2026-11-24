@@ -12,6 +12,7 @@ namespace Assimalign.Cohesion.Fabric.Providers;
 /// </summary>
 /// <typeparam name="TValue">The type of each map entry.</typeparam>
 [CollectionBuilder(typeof(MapBrackets), nameof(MapBrackets.Create))]
+// Deviates from the repo interface-first rule per design decision: an AppHost writes new() { ... }, so the declaration is a public concrete class.
 public class DeclarationMap<TValue> : SealableMap, IEnumerable<KeyValuePair<string, TValue>>
 {
     private readonly List<KeyValuePair<string, TValue>> _items = new();

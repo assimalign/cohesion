@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.Globalization;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace Assimalign.Cohesion.Fabric.Providers;
@@ -10,6 +11,7 @@ namespace Assimalign.Cohesion.Fabric.Providers;
 /// <summary>
 /// Records the declarations and dependencies of one application.
 /// </summary>
+// Deviates from the repo interface-first rule per design decision: an AppHost uses the concrete builder as the receiver for authoring sections.
 public sealed class CohesionApplicationBuilder : IResourceScope
 {
     private const string usage =
@@ -61,14 +63,14 @@ public sealed class CohesionApplicationBuilder : IResourceScope
     }
 
     /// <summary>
-    /// Prints the declarations for the requested command and completes with its exit code.
+    /// Runs the requested command using the recorded declarations.
     /// </summary>
     /// <param name="args">The command-line arguments.</param>
-    /// <returns>A completed task with the command’s exit code.</returns>
+    /// <returns>A task with the command’s exit code.</returns>
     /// <exception cref="InvalidOperationException">The builder has already run, a resource declaration was left unused, or an application role grants nothing.</exception>
     public Task<int> RunAsync(string[]? args)
     {
-        if (ReadArguments(args ?? [], out var command) is { } mistake)
+        if (ReadArguments(args ?? [], out var command, out var value) is { } mistake)
         {
             Console.WriteLine(mistake);
             Console.WriteLine(usage);
@@ -85,27 +87,14 @@ public sealed class CohesionApplicationBuilder : IResourceScope
         }
         Authorization.RefuseRolesOfAbsentAreas([.. _resources.Select(resource => resource.Identity.Type)]);
         _ran = true;
-        Console.WriteLine($"{command}: application {Name}, {_resources.Count} declarations, platforms "
-            + $"{string.Join(", ", TargetPlatforms)}, role assignments at application scope: "
-            + Authorization.Count);
-        foreach (var role in Authorization.Definitions)
-        {
-            Console.WriteLine("  " + role.Describe());
-        }
-        foreach (var resource in _resources)
-        {
-            Console.WriteLine("  " + resource.Describe());
-        }
-        foreach (var read in Environment.Reads())
-        {
-            Console.WriteLine($"  reads {read}: admitted only if its owner lists \"{Name}\" in AllowBind on it");
-        }
-        return Task.FromResult(0);
+        return FabricApplicationRunner.Current.RunAsync(
+            new(Name, TargetPlatforms, command, value, _resources, Authorization, Environment), CancellationToken.None);
     }
 
-    private string? ReadArguments(string[] args, out string command)
+    private string? ReadArguments(string[] args, out string command, out string? selectedValue)
     {
         command = args.Length == 0 ? "run" : args[0];
+        selectedValue = null;
         var option = command switch
         {
             "run" => null,
@@ -143,6 +132,7 @@ public sealed class CohesionApplicationBuilder : IResourceScope
             return $"'{value}' is not a platform of '{Name}'. Its platforms are: "
                 + $"{string.Join(", ", TargetPlatforms)}.";
         }
+        selectedValue = value;
         return null;
     }
 
@@ -210,10 +200,10 @@ public sealed class CohesionApplicationBuilder : IResourceScope
         var identity = new ResourceIdentity(this, null, type, new ResourceName(name), onlyOn);
         var context = new DeclarationContext(this, identity, predefined);
         declaration.Declare(context);
-        var sameName = _resources.Find(other => other.IsPhysical && other.Identity.Name.Value == name);
-        if (context.IsPhysical && sameName is not null)
+        var sameName = _resources.FindIndex(other => other.IsPhysical && other.Identity.Name.Value == name);
+        if (context.IsPhysical && sameName >= 0)
         {
-            throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.DuplicateProgramName, name, sameName.Identity.Type));
+            throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.DuplicateProgramName, name, _resources[sameName].Identity.Type));
         }
         identity.Ports = context.Ports;
         _resources.Add(context);

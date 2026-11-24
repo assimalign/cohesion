@@ -6,6 +6,7 @@ namespace Assimalign.Cohesion.Fabric.Providers;
 /// <summary>
 /// Represents a program exposure.
 /// </summary>
+// Deviates from the repo interface-first rule per design decision: the authoring API uses a concrete resource handle to expose its type-specific members.
 public sealed class Exposure : FabricResource
 {
     internal static ResourceTypeName Type => NetworkingResourceTypes.Exposures;

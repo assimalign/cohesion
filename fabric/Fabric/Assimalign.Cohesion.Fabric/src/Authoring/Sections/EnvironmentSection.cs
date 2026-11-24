@@ -10,6 +10,7 @@ namespace Assimalign.Cohesion.Fabric.Providers;
 /// <summary>
 /// Declares the environment values and external applications an application needs.
 /// </summary>
+// Deviates from the repo interface-first rule per design decision: the authoring API exposes a concrete section to provide its typed verbs.
 public sealed class EnvironmentSection
 {
     private readonly CohesionApplicationBuilder _app;
@@ -20,6 +21,7 @@ public sealed class EnvironmentSection
     {
         this._app = app;
     }
+
 
     /// <summary>
     /// Declares a dependency on an environment parameter.

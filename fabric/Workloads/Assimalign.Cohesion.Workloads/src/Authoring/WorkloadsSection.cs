@@ -6,6 +6,7 @@ namespace Assimalign.Cohesion.Fabric.Providers;
 /// <summary>
 /// Declares low-level workloads in the current resource scope.
 /// </summary>
+// Deviates from the repo interface-first rule per design decision: the authoring API exposes a concrete section to provide its typed verbs.
 public sealed class WorkloadsSection
 {
     private readonly IResourceScope _scope;

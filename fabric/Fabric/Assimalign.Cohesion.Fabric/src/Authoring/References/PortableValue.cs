@@ -7,6 +7,7 @@ namespace Assimalign.Cohesion.Fabric.Providers;
 /// Carries a literal, parameter or portable output for a declaration member.
 /// </summary>
 /// <typeparam name="T">The type of value carried by the declaration.</typeparam>
+// Deviates from the repo interface-first rule per design decision: the concrete value type supports implicit conversions from literals and references.
 public sealed class PortableValue<T> where T : notnull
 {
     private PortableValue(FabricValue<T> value, ResourceIdentity? source)

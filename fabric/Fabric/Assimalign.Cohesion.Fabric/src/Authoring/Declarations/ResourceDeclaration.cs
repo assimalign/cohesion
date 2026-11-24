@@ -49,6 +49,7 @@ public abstract class ResourceDeclaration : PlatformBlockHolder
 
     private protected virtual string[] BindNames => [];
 
+
     /// <summary>
     /// Reports the resource-specific declarations to the builder.
     /// </summary>

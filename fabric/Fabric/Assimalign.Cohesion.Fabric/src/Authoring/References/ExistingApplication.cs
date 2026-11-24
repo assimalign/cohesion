@@ -7,6 +7,7 @@ namespace Assimalign.Cohesion.Fabric.Providers;
 /// <summary>
 /// Identifies another application and the AppHost that supplies it for local runs.
 /// </summary>
+// Deviates from the repo interface-first rule per design decision: the concrete application handle is the receiver for external resource sections.
 public sealed class ExistingApplication
 {
     private readonly CohesionApplicationBuilder _app;

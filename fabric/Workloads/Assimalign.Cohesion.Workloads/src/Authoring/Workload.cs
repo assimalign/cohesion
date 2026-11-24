@@ -6,6 +6,7 @@ namespace Assimalign.Cohesion.Fabric.Providers;
 /// <summary>
 /// Represents a low-level workload declared from a program or image.
 /// </summary>
+// Deviates from the repo interface-first rule per design decision: the authoring API uses a concrete resource handle to expose its type-specific members.
 public sealed class Workload : ProgramResource
 {
     internal static ResourceTypeName Type => WorkloadResourceTypes.Workloads;

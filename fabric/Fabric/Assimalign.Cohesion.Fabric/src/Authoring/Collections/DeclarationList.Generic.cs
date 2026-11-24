@@ -10,6 +10,7 @@ namespace Assimalign.Cohesion.Fabric.Providers;
 /// </summary>
 /// <typeparam name="T">The type of value carried by the declaration.</typeparam>
 [CollectionBuilder(typeof(DeclarationList), nameof(DeclarationList.Create))]
+// Deviates from the repo interface-first rule per design decision: the concrete list controls collection-expression binding and initializer diagnostics.
 public sealed class DeclarationList<T> : IEnumerable<T>
 {
     internal DeclarationList(T[] items)
