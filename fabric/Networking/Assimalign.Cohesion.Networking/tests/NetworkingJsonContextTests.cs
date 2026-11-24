@@ -1,9 +1,10 @@
 using System.Text.Json;
 
-using Assimalign.Cohesion.Fabric;
-
 using Shouldly;
 using Xunit;
+
+using Assimalign.Cohesion.Fabric.Providers;
+using Assimalign.Cohesion.Fabric;
 
 namespace Assimalign.Cohesion.Networking.Tests;
 
@@ -23,6 +24,7 @@ public class NetworkingJsonContextTests
         exposure.Target.Type.ShouldBe(new ResourceTypeName("Cohesion.Workloads/workloads"));
         exposure.Port.ShouldBe("http");
         exposure.Visibility.ShouldBe(ExposureVisibility.Public);
+        JsonSerializer.Serialize(exposure.Visibility, NetworkingJsonContext.Default.ExposureVisibility).ShouldBe("\"public\"");
     }
 
     [Fact(DisplayName = "Cohesion Test [Networking] - NetworkingJsonContext: Should refuse an unknown field")]

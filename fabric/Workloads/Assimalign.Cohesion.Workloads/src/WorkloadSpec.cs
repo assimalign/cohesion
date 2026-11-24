@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Text.Json;
 
 using Assimalign.Cohesion.Fabric;
+using Assimalign.Cohesion.Fabric.Providers;
 
 namespace Assimalign.Cohesion.Workloads;
 

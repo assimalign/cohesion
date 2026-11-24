@@ -1,6 +1,8 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
+using Assimalign.Cohesion.Fabric.Providers;
+
 namespace Assimalign.Cohesion.Storage;
 
 /// <summary>
@@ -13,4 +15,5 @@ namespace Assimalign.Cohesion.Storage;
     UseStringEnumConverter = true,
     DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
 [JsonSerializable(typeof(VolumeSpec))]
+[JsonSerializable(typeof(VolumeAccessMode))]
 public sealed partial class StorageJsonContext : JsonSerializerContext;

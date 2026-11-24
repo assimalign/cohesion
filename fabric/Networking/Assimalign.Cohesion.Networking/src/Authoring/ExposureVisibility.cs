@@ -1,6 +1,6 @@
 using System.Text.Json.Serialization;
 
-namespace Assimalign.Cohesion.Networking;
+namespace Assimalign.Cohesion.Fabric.Providers;
 
 /// <summary>
 /// Who may reach an exposed port.

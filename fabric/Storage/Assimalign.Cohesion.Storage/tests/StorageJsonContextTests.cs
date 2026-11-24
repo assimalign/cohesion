@@ -3,6 +3,8 @@ using System.Text.Json;
 using Shouldly;
 using Xunit;
 
+using Assimalign.Cohesion.Fabric.Providers;
+
 namespace Assimalign.Cohesion.Storage.Tests;
 
 public class StorageJsonContextTests
@@ -17,6 +19,7 @@ public class StorageJsonContextTests
         volume.ShouldNotBeNull();
         volume.CapacityBytes.ShouldBe(10737418240);
         volume.AccessMode.ShouldBe(VolumeAccessMode.ReadWriteOnce);
+        JsonSerializer.Serialize(VolumeAccessMode.ReadWriteMany, StorageJsonContext.Default.VolumeAccessMode).ShouldBe("\"ReadWriteMany\"");
     }
 
     [Fact(DisplayName = "Cohesion Test [Storage] - StorageJsonContext: Should refuse a volume without a capacity")]

@@ -1,0 +1,18 @@
+using Assimalign.Cohesion.Fabric;
+
+namespace Assimalign.Cohesion.Fabric.Providers;
+
+/// <summary>
+/// Represents a shared entry point with named listeners.
+/// </summary>
+public sealed class Gateway : FabricResource, INetworkPeer
+{
+    internal static ResourceTypeName Type => "Cohesion.Networking/gateways";
+
+    internal Gateway(ResourceIdentity identity) : base(identity)
+    {
+    }
+
+    /// <summary>Gets the address output.</summary>
+    public Output<string> Address => OutputOf<string>("address");
+}

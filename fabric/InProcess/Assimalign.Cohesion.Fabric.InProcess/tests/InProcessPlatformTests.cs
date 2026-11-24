@@ -1,11 +1,11 @@
-using System;
 using System.Linq;
 using System.Text.Json;
 
-using Assimalign.Cohesion.Workloads;
-
 using Shouldly;
 using Xunit;
+
+using Assimalign.Cohesion.Fabric.Providers;
+using Assimalign.Cohesion.Workloads;
 
 namespace Assimalign.Cohesion.Fabric.InProcess.Tests;
 
@@ -22,7 +22,7 @@ public class InProcessPlatformTests
         registration.FaultClassifiers.Count.ShouldBe(1);
         var extension = registration.Extensions.Single();
         extension.HostType.ShouldBe(WorkloadResourceTypes.Workloads);
-        extension.HubType.ShouldBe(typeof(InProcessWorkloadSettings));
+        extension.HubType.ShouldBe(typeof(InProcessWorkload));
     }
 
     [Theory(DisplayName = "Cohesion Test [Fabric.InProcess] - Classify: Should map the platform's reasons onto the catalog")]
@@ -49,14 +49,18 @@ public class InProcessPlatformTests
     public void Read_WorkloadBlock_ShouldReadKnownVersionOnly()
     {
         // Arrange
-        var extension = (FabricExtension<InProcessWorkloadSettings>)FabricPlatformRegistration.Create(new InProcessPlatform()).Extensions.Single();
+        var extension = (FabricExtension<InProcessWorkload>)FabricPlatformRegistration.Create(new InProcessPlatform()).Extensions.Single();
         using var block = JsonDocument.Parse("""{ "contentRoot": "wwwroot" }""");
 
         // Act
         var settings = extension.Read(new ApiVersion("2026-12-01"), block.RootElement);
 
         // Assert
-        settings.ContentRoot.ShouldBe("wwwroot");
+        settings.ToString().ShouldBe("content root wwwroot");
+        using var unset = JsonDocument.Parse("""{ "contentRoot": null }""");
+        extension.Read(new ApiVersion("2026-12-01"), unset.RootElement).ToString().ShouldBe("content root ");
+        using var misspelled = JsonDocument.Parse("""{ "contentRooot": "wwwroot" }""");
+        Should.Throw<JsonException>(() => extension.Read(new ApiVersion("2026-12-01"), misspelled.RootElement));
         Should.Throw<JsonException>(() => extension.Read(new ApiVersion("2027-01-01"), block.RootElement));
     }
 

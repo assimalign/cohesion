@@ -1,6 +1,8 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
+using Assimalign.Cohesion.Fabric.Providers;
+
 namespace Assimalign.Cohesion.Networking;
 
 /// <summary>
@@ -13,4 +15,5 @@ namespace Assimalign.Cohesion.Networking;
     UseStringEnumConverter = true,
     DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
 [JsonSerializable(typeof(ExposureSpec))]
+[JsonSerializable(typeof(ExposureVisibility))]
 public sealed partial class NetworkingJsonContext : JsonSerializerContext;

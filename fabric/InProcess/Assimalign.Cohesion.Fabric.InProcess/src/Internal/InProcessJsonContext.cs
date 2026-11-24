@@ -1,6 +1,8 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
+using Assimalign.Cohesion.Fabric.Providers;
+
 namespace Assimalign.Cohesion.Fabric.InProcess.Internal;
 
 /// <summary>
@@ -11,5 +13,5 @@ namespace Assimalign.Cohesion.Fabric.InProcess.Internal;
     JsonSerializerDefaults.Web,
     UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
     DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
-[JsonSerializable(typeof(InProcessWorkloadSettings))]
+[JsonSerializable(typeof(InProcessWorkload))]
 internal sealed partial class InProcessJsonContext : JsonSerializerContext;

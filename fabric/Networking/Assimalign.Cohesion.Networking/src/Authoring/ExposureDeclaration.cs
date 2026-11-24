@@ -1,0 +1,165 @@
+using System;
+using System.Globalization;
+using System.Linq;
+
+using Assimalign.Cohesion.Networking;
+
+namespace Assimalign.Cohesion.Fabric.Providers;
+
+/// <summary>
+/// Declares how to make a program reachable.
+/// </summary>
+public sealed class ExposureDeclaration : ResourceDeclaration
+{
+    private ProgramResource? _target;
+    private PortName[]? _ports;
+    private ExposureVisibility? _visibility;
+    private Gateway? _gateway;
+    private PortableValue<string>? _host;
+    private string? _path;
+    private bool _stripPrefix;
+
+    /// <summary>Sets the program to expose.</summary>
+    public required ProgramResource Target
+    {
+        set
+        {
+            Wrote();
+            _target = Points(value, "Target");
+        }
+    }
+
+    /// <summary>Sets the typed ports to expose in place of the target's default ports.</summary>
+    public DeclarationList<PortName> Ports
+    {
+        [Obsolete(Written.List, true)]
+        get => throw Written.Never();
+        set
+        {
+            Wrote();
+            _ports = Declared.List(value, "Ports");
+        }
+    }
+
+    /// <summary>Sets who may reach a direct exposure.</summary>
+    public ExposureVisibility Visibility
+    {
+        set
+        {
+            Wrote();
+            _visibility = value;
+        }
+    }
+
+    /// <summary>Sets the gateway that routes traffic to the target.</summary>
+    public Gateway Gateway
+    {
+        set
+        {
+            Wrote();
+            _gateway = Points(value, "Gateway");
+        }
+    }
+
+    /// <summary>Sets the host name.</summary>
+    public PortableValue<string> Host
+    {
+        set
+        {
+            Wrote();
+            _host = Declared.NotNull(value, "Host");
+        }
+    }
+
+    /// <summary>Sets the absolute route path on the gateway.</summary>
+    public string Path
+    {
+        set
+        {
+            Wrote();
+            _path = Declared.NotNull(value, "Path");
+        }
+    }
+
+    /// <summary>Sets whether the gateway removes the route's path prefix.</summary>
+    public bool StripPrefix
+    {
+        set
+        {
+            Wrote();
+            _stripPrefix = value;
+        }
+    }
+
+    protected override void OnDeclare(DeclarationContext context)
+    {
+        context.Subject(_target!, "Target");
+        context.Reference(_gateway);
+        context.Reference(_host);
+        if (_path is not null && !_path.StartsWith('/'))
+        {
+            throw context.Refuse(string.Format(CultureInfo.CurrentCulture, ErrorMessages.ExposurePathInvalid, _path));
+        }
+        if (_gateway is null && (_path is not null || _host is not null || _stripPrefix))
+        {
+            throw context.Refuse(ErrorMessages.ExposureRouteRequiresGateway);
+        }
+        if (_gateway is not null && _visibility is not null)
+        {
+            throw context.Refuse(ErrorMessages.ExposureVisibilityWithGateway);
+        }
+        if (_stripPrefix && _path is null or "/")
+        {
+            throw context.Refuse(ErrorMessages.ExposureStripNeedsPrefix);
+        }
+        Names.Host(_host, context);
+        var known = "Its ports are: " + string.Join(", ", _target!.Ports.Select(port => port.Name)) + ".";
+        if (_ports is { Length: 0 })
+        {
+            throw context.Refuse(string.Format(CultureInfo.CurrentCulture, ErrorMessages.ExposurePortsEmpty, known));
+        }
+        foreach (var name in _ports ?? [])
+        {
+            var mine = name.OwnerType == _target.Identity.Type
+                && (name.Owner is null || name.Owner == _target.Identity);
+            var port = mine
+                ? _target.Ports.FirstOrDefault(candidate => candidate.Name == name.Name)
+                : null;
+            if (port is null)
+            {
+                var example = _target.Ports.Any(candidate => candidate.Name == name.Name)
+                    ? $"target.Port(\"{name.Name}\")"
+                    : "target.Port(\"name\")";
+                throw context.Refuse(string.Format(CultureInfo.CurrentCulture, ErrorMessages.ExposurePortOwnerInvalid,
+                    name.Name, name.Owner?.ToString() ?? name.OwnerType.Value, _target.Name, _target.Identity.Type, known, example));
+            }
+            if (port.Exposure == PortExposure.Never)
+            {
+                throw context.Refuse(string.Format(CultureInfo.CurrentCulture, ErrorMessages.ExposurePortNeverExposed, _target.Name, port.Name));
+            }
+            if (_ports!.Count(other => other.Name == name.Name) > 1)
+            {
+                throw context.Refuse(string.Format(CultureInfo.CurrentCulture, ErrorMessages.ExposurePortDuplicate, name.Name));
+            }
+        }
+        var taken = _ports is not null
+            ? _ports.Select(port => port.Name).ToArray()
+            : _target.Ports.Where(port => port.Exposure == PortExposure.ByDefault)
+                .Select(port => port.Name).ToArray();
+        if (taken.Length == 0)
+        {
+            throw context.Refuse(string.Format(CultureInfo.CurrentCulture, ErrorMessages.ExposureNoDefaultPorts, _target.Name, known));
+        }
+        if (_gateway is not null)
+        {
+            var route = $"host {_host?.Describe() ?? "(any)"} path {_path ?? "/"}";
+            context.Once($"route {_gateway.Identity} {route}", holder =>
+                string.Format(CultureInfo.CurrentCulture, ErrorMessages.ExposureRouteDuplicate, holder, route, _gateway.Name));
+        }
+        context.Fact($"exposes {_target.Name} ports {string.Join(", ", taken)} "
+            + (_ports is not null ? "(AppHost)" : "(the type's exposable ports)"));
+        context.Fact(_gateway is null
+            ? $"direct, {_visibility ?? ExposureVisibility.Internal}"
+            : $"on gateway {_gateway.Identity} path {_path ?? "/"}");
+    }
+}

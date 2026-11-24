@@ -2,14 +2,15 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Text.Json;
 
+using Assimalign.Cohesion.Fabric.Providers;
 using Assimalign.Cohesion.Workloads;
 
 namespace Assimalign.Cohesion.Fabric.InProcess.Internal;
 
 /// <summary>
-/// Reads <c>spec.platforms.inprocess</c> on a workload into <see cref="InProcessWorkloadSettings"/>.
+/// Reads <c>spec.platforms.inprocess</c> on a workload into <see cref="InProcessWorkload"/>.
 /// </summary>
-internal sealed class InProcessWorkloadExtension : FabricExtension<InProcessWorkloadSettings>
+internal sealed class InProcessWorkloadExtension : FabricExtension<InProcessWorkload>
 {
     private static readonly ApiVersion _version20261201 = new("2026-12-01");
 
@@ -19,14 +20,14 @@ internal sealed class InProcessWorkloadExtension : FabricExtension<InProcessWork
 
     public override IReadOnlyList<ApiVersion> ApiVersions { get; } = [_version20261201];
 
-    public override InProcessWorkloadSettings Read(ApiVersion version, JsonElement block)
+    public override InProcessWorkload Read(ApiVersion version, JsonElement block)
     {
         if (version != _version20261201)
         {
             throw new JsonException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.ExtensionVersionUnsupported, version));
         }
 
-        return block.Deserialize(InProcessJsonContext.Default.InProcessWorkloadSettings)
+        return block.Deserialize(InProcessJsonContext.Default.InProcessWorkload)
             ?? throw new JsonException(ErrorMessages.ExtensionBlockInvalid);
     }
 }

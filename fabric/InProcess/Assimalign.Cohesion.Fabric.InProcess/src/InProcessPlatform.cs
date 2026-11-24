@@ -1,4 +1,5 @@
 using Assimalign.Cohesion.Fabric.InProcess.Internal;
+using Assimalign.Cohesion.Fabric.Providers;
 using Assimalign.Cohesion.Workloads;
 
 namespace Assimalign.Cohesion.Fabric.InProcess;
@@ -23,6 +24,8 @@ public sealed class InProcessPlatform : FabricPlatform
     /// Gets the platform's name, <c>inprocess</c>.
     /// </summary>
     public static PlatformName PlatformName { get; } = new("inprocess");
+
+    internal static Platform AuthoringPlatform { get; } = Platform.Define(PlatformName.Value, "InProcess");
 
     /// <summary>
     /// Gets the platform contract version this build serves.

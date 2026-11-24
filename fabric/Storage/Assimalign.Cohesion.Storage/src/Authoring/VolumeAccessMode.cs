@@ -1,4 +1,4 @@
-namespace Assimalign.Cohesion.Storage;
+namespace Assimalign.Cohesion.Fabric.Providers;
 
 /// <summary>
 /// How workloads may mount a volume.
@@ -11,12 +11,7 @@ public enum VolumeAccessMode
     ReadWriteOnce,
 
     /// <summary>
-    /// Many instances mount it for reading.
-    /// </summary>
-    ReadOnlyMany,
-
-    /// <summary>
     /// Many instances mount it for reading and writing.
     /// </summary>
-    ReadWriteMany,
+    ReadWriteMany = 2,
 }
