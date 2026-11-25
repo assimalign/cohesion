@@ -1,5 +1,7 @@
 using System.ComponentModel;
 
+using Assimalign.Cohesion.Fabric.ResourceModel;
+
 namespace Assimalign.Cohesion.Fabric.Providers;
 
 /// <summary>

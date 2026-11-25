@@ -1,4 +1,4 @@
-using Assimalign.Cohesion.Fabric;
+using Assimalign.Cohesion.Fabric.ResourceModel;
 
 namespace Assimalign.Cohesion.Fabric.Providers;
 

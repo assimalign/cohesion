@@ -1,15 +1,7 @@
 # Assimalign.Cohesion.Workloads
 
-The Workloads fabric area: `Cohesion.Workloads/workloads`, something to run.
-
-- `WorkloadSpec`, the portable core (tier T0): source (program or image), replicas, ports,
-  settings (literal or `$ref`), stateful, one-shot, mounts (by `$ref` to a Storage volume),
-  readiness probe, and the typed platform blocks (tier T1) by platform.
-- `IWorkloadDriver<TExtension>`, the contract each platform implements, with `WorkloadView<T>` and
-  `WorkloadObservation`.
-- `WorkloadCapabilities`, `Support`, `SupportLevel`, `Isolation`: what a platform does with each
-  portable field, and `WorkloadCapabilities.Check`, which turns that into validation findings.
-- `WorkloadsJsonContext`, the source-generated JSON contract.
+The AppHost surface for `Cohesion.Workloads/workloads`. The [resource model](../../Assimalign.Cohesion.Workloads.ResourceModel/docs/OVERVIEW.md)
+holds the portable workload spec, driver contract, capabilities, and JSON context.
 
 ## AppHost authoring
 
@@ -21,10 +13,10 @@ callback form also takes the image name. Both return a typed `Workload` handle.
 
 The shared `Assimalign.Cohesion.Fabric.Providers` namespace puts those extensions in scope with
 the builder. Fabric.Programs holds `ProgramDeclaration`, `Predefined`, `Size`, `Scale`, and the hatches used by
-predefined programs. The same `WorkloadPort` type serves authoring and `WorkloadSpec.Ports`.
+predefined programs. `WorkloadPort` describes an AppHost port declaration.
 The compiler checks project and mount types. The declaration call checks the chosen source,
 state and scale, mount paths, and settings.
 Concrete declarations and hatches support target-typed initializers. Predefined program
 providers can read the declared tier size and hatch through IntelliSense-hidden accessors.
 
-References Fabric.Programs. See [DESIGN.md](DESIGN.md).
+References Fabric.Programs and Workloads.ResourceModel. See [DESIGN.md](DESIGN.md).

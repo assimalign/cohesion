@@ -38,14 +38,14 @@ The vocabulary references only the fabric root. Fabric.Authoring references both
 
 | Assembly | Role |
 | --- | --- |
-| Assimalign.Cohesion.Fabric | Wire and runtime contracts |
+| Assimalign.Cohesion.Fabric.ResourceModel | Wire and runtime contracts |
 | Assimalign.Cohesion.Fabric.Authorization | Roles, permissions, principals, assignments, locks and role checks |
 | Assimalign.Cohesion.Fabric.Authoring | Declarations, the authorization section and role definitions |
 
 ```mermaid
 flowchart LR
     Authoring["Fabric.Authoring"] --> Authorization["Fabric.Authorization"]
-    Authoring --> Root["Assimalign.Cohesion.Fabric"]
+    Authoring --> Root["Assimalign.Cohesion.Fabric.ResourceModel"]
     Authorization --> Root
 ```
 

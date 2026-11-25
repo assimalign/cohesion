@@ -3,6 +3,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Reflection;
 
+using Assimalign.Cohesion.Fabric.ResourceModel;
 using Assimalign.Cohesion.Fabric.Providers;
 
 using Shouldly;

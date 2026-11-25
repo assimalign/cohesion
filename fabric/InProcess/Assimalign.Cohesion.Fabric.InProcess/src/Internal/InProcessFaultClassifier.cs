@@ -1,6 +1,8 @@
 using System;
 using System.Globalization;
 
+using Assimalign.Cohesion.Fabric.ResourceModel;
+
 namespace Assimalign.Cohesion.Fabric.InProcess.Internal;
 
 /// <summary>

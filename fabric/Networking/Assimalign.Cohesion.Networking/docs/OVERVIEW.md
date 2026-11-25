@@ -1,8 +1,7 @@
 # Assimalign.Cohesion.Networking
 
-The Networking fabric area: `Cohesion.Networking/exposures`, who may reach a workload's port.
-`ExposureSpec` targets a workload through a `$ref` and names a port and an `ExposureVisibility`
-(internal or public). `NetworkingJsonContext` is its source-generated JSON contract.
+The AppHost surface for networking. The [resource model](../../Assimalign.Cohesion.Networking.ResourceModel/docs/OVERVIEW.md)
+holds the portable exposure spec, visibility enum, and JSON context.
 
 ## AppHost authoring
 
@@ -20,4 +19,4 @@ Programs' `ProgramResource.Ports`.
 Concrete declaration types support target-typed initializers. The section uses Authoring's
 public, IntelliSense-hidden declaration hooks for provider authors.
 
-References Fabric.Programs. See [DESIGN.md](DESIGN.md).
+References Fabric.Programs and Networking.ResourceModel. See [DESIGN.md](DESIGN.md).

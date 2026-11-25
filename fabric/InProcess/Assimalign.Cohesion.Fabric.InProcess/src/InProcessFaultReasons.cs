@@ -1,3 +1,5 @@
+using Assimalign.Cohesion.Fabric.ResourceModel;
+
 namespace Assimalign.Cohesion.Fabric.InProcess;
 
 /// <summary>

@@ -3,6 +3,8 @@ using System.ComponentModel;
 using System.Globalization;
 using System.Linq;
 
+using Assimalign.Cohesion.Fabric.ResourceModel;
+
 using ErrorMessages = Assimalign.Cohesion.Fabric.Authoring.ErrorMessages;
 
 namespace Assimalign.Cohesion.Fabric.Providers;

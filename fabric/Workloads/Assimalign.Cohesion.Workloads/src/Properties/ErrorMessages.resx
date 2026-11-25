@@ -4,12 +4,6 @@
   <resheader name="version"><value>2.0</value></resheader>
   <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
   <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
-  <data name="WorkloadSourceAmbiguous" xml:space="preserve"><value>A workload source names exactly one of a program or an image.</value></data>
-  <data name="CapabilityUnsupported" xml:space="preserve"><value>The platform '{0}' does not support {1}.</value></data>
-  <data name="CapabilityEmulationDenied" xml:space="preserve"><value>The platform '{0}' emulates {1}, and the environment's policy denies emulation.</value></data>
-  <data name="CapabilityEmulated" xml:space="preserve"><value>The platform '{0}' emulates {1}.</value></data>
-  <data name="ReplicasExceedMaximum" xml:space="preserve"><value>The workload asks for {0} replicas; the platform '{1}' runs at most {2}.</value></data>
-  <data name="ReplicasNegative" xml:space="preserve"><value>A workload runs zero or more replicas.</value></data>
   <data name="StatefulClassRedundant" xml:space="preserve"><value>Stateful = true already places it in the stateful class. Remove Class.</value></data>
   <data name="StatefulClassConflict" xml:space="preserve"><value>Stateful = true places it in the stateful class, and Class = WorkloadClass.{0} says another. Remove Class, or remove Stateful = true and its mounts.</value></data>
   <data name="StatefulClassRequiresState" xml:space="preserve"><value>Class = WorkloadClass.Stateful places it with the stateful workloads, and it is not stateful. Write Stateful = true in place of Class.</value></data>

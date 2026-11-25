@@ -2,6 +2,8 @@ using System;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
 
+using Assimalign.Cohesion.Fabric.ResourceModel;
+
 namespace Assimalign.Cohesion.Fabric.Providers;
 
 /// <summary>

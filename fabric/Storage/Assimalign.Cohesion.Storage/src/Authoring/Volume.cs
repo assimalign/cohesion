@@ -1,5 +1,5 @@
-using Assimalign.Cohesion.Fabric;
-using Assimalign.Cohesion.Storage;
+using Assimalign.Cohesion.Fabric.ResourceModel;
+using Assimalign.Cohesion.Storage.ResourceModel;
 
 namespace Assimalign.Cohesion.Fabric.Providers;
 

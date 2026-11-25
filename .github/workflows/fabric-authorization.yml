@@ -2,9 +2,9 @@ name: Fabric Authorization
 on:
   push:
     paths:
-      - "fabric/Fabric/Assimalign.Cohesion.Fabric/**"
-      - "!fabric/Fabric/Assimalign.Cohesion.Fabric/**/*.slnx"
-      - "!fabric/Fabric/Assimalign.Cohesion.Fabric/**/*.md"
+      - "fabric/Fabric/Assimalign.Cohesion.Fabric.ResourceModel/**"
+      - "!fabric/Fabric/Assimalign.Cohesion.Fabric.ResourceModel/**/*.slnx"
+      - "!fabric/Fabric/Assimalign.Cohesion.Fabric.ResourceModel/**/*.md"
       - "fabric/Fabric/Assimalign.Cohesion.Fabric.Authorization/**"
       - "!fabric/Fabric/Assimalign.Cohesion.Fabric.Authorization/**/*.slnx"
       - "!fabric/Fabric/Assimalign.Cohesion.Fabric.Authorization/**/*.md"

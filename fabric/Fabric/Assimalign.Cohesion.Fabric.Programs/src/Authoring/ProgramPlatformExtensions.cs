@@ -2,7 +2,7 @@ using System.ComponentModel;
 
 using Assimalign.Cohesion.Fabric.Providers;
 
-namespace Assimalign.Cohesion.Fabric;
+namespace Assimalign.Cohesion.Fabric.Programs;
 
 /// <summary>Reads program facts needed by platform validation.</summary>
 /// <remarks>Platform contracts import this namespace. AppHost declaration verbs use the Providers namespace.</remarks>

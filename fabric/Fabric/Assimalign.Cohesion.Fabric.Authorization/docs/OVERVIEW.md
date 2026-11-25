@@ -4,6 +4,6 @@ AppHost roles, permissions, principals, role assignments, resource locks, and as
 
 | References | Used by |
 | --- | --- |
-| Assimalign.Cohesion.Fabric | Assimalign.Cohesion.Fabric.Authoring |
+| Assimalign.Cohesion.Fabric.ResourceModel | Assimalign.Cohesion.Fabric.Authoring |
 
 See [DESIGN.md](DESIGN.md).

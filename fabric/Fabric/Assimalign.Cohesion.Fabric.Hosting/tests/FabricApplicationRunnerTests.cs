@@ -3,6 +3,7 @@ using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 
+using Assimalign.Cohesion.Fabric.ResourceModel;
 using Assimalign.Cohesion.DependencyInjection;
 using Assimalign.Cohesion.Fabric.Authoring;
 using Assimalign.Cohesion.Fabric.Providers;

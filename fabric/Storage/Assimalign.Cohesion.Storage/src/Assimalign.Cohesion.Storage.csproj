@@ -2,9 +2,10 @@
 	<PropertyGroup>
 		<RootNamespace>Assimalign.Cohesion.Storage</RootNamespace>
 		<Nullable>enable</Nullable>
-		<Description>The Storage fabric area: portable volume intent (capacity and access mode) that a workload mounts through a $ref and each platform provisions natively or emulates.</Description>
+		<Description>AppHost volume declarations, handles, and permissions.</Description>
 	</PropertyGroup>
 	<ItemGroup>
 		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Authoring" />
+		<CohesionProjectReference Include="Assimalign.Cohesion.Storage.ResourceModel" />
 	</ItemGroup>
 </Project>

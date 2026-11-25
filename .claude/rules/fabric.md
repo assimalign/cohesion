@@ -12,18 +12,21 @@ v2 application model design is approved, including decisions 2, 4, and 9 in §15
 fabric/
 ├── Directory.Build.props / .targets      same defaults as libraries/ (AOT, net10.0)
 ├── Fabric/
-│   ├── Assimalign.Cohesion.Fabric/            shared contracts
+│   ├── Assimalign.Cohesion.Fabric.ResourceModel/  shared resource model
 │   ├── Assimalign.Cohesion.Fabric.Authoring/  AppHost declaration contracts
 │   ├── Assimalign.Cohesion.Fabric.Authorization/ AppHost authorization vocabulary and role checks
 │   ├── Assimalign.Cohesion.Fabric.Hosting/    AppHost composition
 │   └── Assimalign.Cohesion.Fabric.Programs/   program vocabulary
 ├── Workloads/Assimalign.Cohesion.Workloads/
+├── Workloads/Assimalign.Cohesion.Workloads.ResourceModel/
 ├── Networking/Assimalign.Cohesion.Networking/
+├── Networking/Assimalign.Cohesion.Networking.ResourceModel/
 ├── Storage/Assimalign.Cohesion.Storage/
+├── Storage/Assimalign.Cohesion.Storage.ResourceModel/
 └── InProcess/Assimalign.Cohesion.Fabric.InProcess/
 ```
 
-Authorization references the fabric root. Authoring uses that vocabulary for its role definitions,
+Authorization references Fabric.ResourceModel. Authoring uses that vocabulary for its role definitions,
 assignments and resource locks.
 
 Each project has `{src,tests,docs}` like a library, resolves by name through
@@ -39,6 +42,7 @@ its own `.github/workflows/fabric-<name>.yml` and listed in `scripts/modules/Coh
 | **F3** | Inside `resources/`, only `Assimalign.Cohesion.ResourceManager.Hosting` and an area's `Assimalign.Cohesion.<Area>.ResourceProvider` may resolve a `fabric/**` assembly | **COHRES005** |
 | **F4** | Fabric areas do not reference each other; they meet through `$ref` | **COHFAB001** |
 | **F5** | A platform contract package never references a platform client | `cohesion-platforms` (not yet written) |
+| **F6** | The shared and area resource models sit below AppHost composition and platforms. The Fabric family has no dependency on other fabric folders | **COHFAB002** |
 | — | An `<Area>.ResourceProvider` resolves no `Hosting*` assembly and not its own area root | **COHRES006** (area root); COHRES001 and COHRES004 already refuse hosting assemblies to it |
 
 All are in `build/Targets/Build.Rules.targets` and check two layers: the project-reference graph
@@ -50,6 +54,10 @@ are exempt. None has an opt-out property.
   Authorization, Programs, and Hosting, which reference no area) and `InProcess/` (a platform,
   which implements all of them). A new platform folder under `fabric/` needs the same carve-out
   in the rule.
+- **COHFAB002** enforces three boundaries. Fabric.ResourceModel cannot reference any fabric/ project.
+  Each area ResourceModel can reference only Fabric.ResourceModel within fabric/. Projects in
+  fabric/Fabric/ cannot reference another fabric/ folder. The same boundaries apply to the
+  resolved assembly closure, including package and HintPath references.
 - **COHRES005** also exempts the ResourceManager area's own framework producers by exact identity,
   because its runtime framework carries `ResourceManager.Hosting` and with it the fabric closure.
 

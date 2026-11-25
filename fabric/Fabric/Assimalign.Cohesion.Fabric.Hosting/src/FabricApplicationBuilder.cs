@@ -7,6 +7,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
+using Assimalign.Cohesion.Fabric.ResourceModel;
 using Assimalign.Cohesion.Configuration;
 using Assimalign.Cohesion.Configuration.Json;
 using Assimalign.Cohesion.DependencyInjection;

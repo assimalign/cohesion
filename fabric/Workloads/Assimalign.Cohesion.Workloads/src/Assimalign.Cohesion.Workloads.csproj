@@ -2,9 +2,10 @@
 	<PropertyGroup>
 		<RootNamespace>Assimalign.Cohesion.Workloads</RootNamespace>
 		<Nullable>enable</Nullable>
-		<Description>The Workloads fabric area: the portable workload spec (what to run, replicas, ports, settings, probes), the workload driver contract each platform implements, and the capability model that makes every portable field Native, Emulated, or Unsupported on a platform.</Description>
+		<Description>AppHost workload declarations, handles, and permissions.</Description>
 	</PropertyGroup>
 	<ItemGroup>
 		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Programs" />
+		<CohesionProjectReference Include="Assimalign.Cohesion.Workloads.ResourceModel" />
 	</ItemGroup>
 </Project>

@@ -6,6 +6,8 @@ using System.Linq;
 
 using ErrorMessages = Assimalign.Cohesion.Fabric.Programs.ErrorMessages;
 
+using Assimalign.Cohesion.Fabric.ResourceModel;
+
 namespace Assimalign.Cohesion.Fabric.Providers;
 
 /// <summary>

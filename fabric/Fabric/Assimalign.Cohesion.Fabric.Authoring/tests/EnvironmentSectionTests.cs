@@ -2,6 +2,7 @@ using System;
 using System.Buffers;
 using System.Text.Json;
 
+using Assimalign.Cohesion.Fabric.ResourceModel;
 using Assimalign.Cohesion.Fabric.Providers;
 using Assimalign.Cohesion.Fabric.Hosting.Tests.TestObjects;
 

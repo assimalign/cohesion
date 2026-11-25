@@ -2,9 +2,9 @@ name: Fabric
 on:
   push:
     paths:
-      - "fabric/Fabric/Assimalign.Cohesion.Fabric/**"
-      - "!fabric/Fabric/Assimalign.Cohesion.Fabric/**/*.slnx"
-      - "!fabric/Fabric/Assimalign.Cohesion.Fabric/**/*.md"
+      - "fabric/Fabric/Assimalign.Cohesion.Fabric.ResourceModel/**"
+      - "!fabric/Fabric/Assimalign.Cohesion.Fabric.ResourceModel/**/*.slnx"
+      - "!fabric/Fabric/Assimalign.Cohesion.Fabric.ResourceModel/**/*.md"
       - "fabric/Fabric/Directory.Build.props"
       - "fabric/Fabric/Directory.Build.targets"
       - ".github/workflows/fabric-fabric.yml" # When Pipeline File Changes
@@ -53,7 +53,7 @@ jobs:
         # One leg per OS builds and tests the whole area: the inner list is a single matrix value
         # that .github/actions/build receives whole. The release inventory guard reads this list.
         projects: [[
-            "Assimalign.Cohesion.Fabric"
+            "Assimalign.Cohesion.Fabric.ResourceModel"
           ]]
     steps:
       - uses: actions/checkout@v7

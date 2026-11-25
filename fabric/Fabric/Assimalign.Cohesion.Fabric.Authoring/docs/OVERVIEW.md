@@ -11,6 +11,6 @@ declaration hook and a description label.
 Use `Authorization.AddRoleDefinition` with a declaration object or a description and an
 optional synchronous callback. `AddRoleAssignment` takes a role and a principal.
 
-References Fabric and Fabric.Authorization.
+References Fabric.ResourceModel and Fabric.Authorization.
 
 See [DESIGN.md](DESIGN.md).

@@ -2,9 +2,10 @@
 	<PropertyGroup>
 		<RootNamespace>Assimalign.Cohesion.Networking</RootNamespace>
 		<Nullable>enable</Nullable>
-		<Description>The Networking fabric area: exposure intent for a workload's port (internal or public), which each platform implements natively or emulates. Workloads are reached through $ref values, never a type reference.</Description>
+		<Description>AppHost declarations, handles, and permissions for exposures, gateways, and egress.</Description>
 	</PropertyGroup>
 	<ItemGroup>
 		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Programs" />
+		<CohesionProjectReference Include="Assimalign.Cohesion.Networking.ResourceModel" />
 	</ItemGroup>
 </Project>

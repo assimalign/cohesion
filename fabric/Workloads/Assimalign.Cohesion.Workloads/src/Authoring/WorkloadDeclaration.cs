@@ -3,7 +3,7 @@ using System.ComponentModel;
 using System.Globalization;
 using System.Linq;
 
-using Assimalign.Cohesion.Workloads;
+using ErrorMessages = Assimalign.Cohesion.Workloads.ErrorMessages;
 
 namespace Assimalign.Cohesion.Fabric.Providers;
 

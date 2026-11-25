@@ -1,8 +1,7 @@
 # Assimalign.Cohesion.Storage
 
-The Storage fabric area: `Cohesion.Storage/volumes`, storage that outlives the workloads that
-mount it. `VolumeSpec` holds a capacity and a `VolumeAccessMode`; a workload mounts a volume
-through a `$ref`. `StorageJsonContext` is its source-generated JSON contract.
+The AppHost surface for `Cohesion.Storage/volumes`. The [resource model](../../Assimalign.Cohesion.Storage.ResourceModel/docs/OVERVIEW.md)
+holds the portable volume spec, access mode, and JSON context.
 
 ## AppHost authoring
 
@@ -17,4 +16,4 @@ enum is shared by declarations and the spec.
 The concrete declaration supports a target-typed initializer. The section uses Authoring's
 public, IntelliSense-hidden declaration hooks for provider authors.
 
-References Fabric.Authoring. See [DESIGN.md](DESIGN.md).
+References Fabric.Authoring and Storage.ResourceModel. See [DESIGN.md](DESIGN.md).

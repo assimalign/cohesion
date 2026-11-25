@@ -4,16 +4,20 @@
 
 The portable core of storage: how much, and who may mount it. A platform provisions it natively
 (a PersistentVolumeClaim) or emulates it (a directory under the content root in process).
-Storage also owns the AppHost vocabulary for declaring a volume and choosing its reclaim policy.
+This project owns the AppHost vocabulary for declaring a volume and choosing its reclaim policy.
+[Storage.ResourceModel](../../Assimalign.Cohesion.Storage.ResourceModel/docs/DESIGN.md) holds the
+portable volume spec.
 
 ## Dependency direction
 
-The diagram shows Storage and Workloads reaching Authoring independently. An AppHost mount
-uses Authoring's `VolumeResource` handle, and the workload spec points to the volume by `$ref`.
+The diagram shows Storage and Workloads reaching Authoring independently. Storage also references
+its resource model, which references Fabric.ResourceModel. An AppHost mount uses Authoring's
+`VolumeResource` handle, and the workload spec points to the volume by `$ref`.
 
 ```mermaid
 flowchart LR
     Storage["Assimalign.Cohesion.Storage"] --> Authoring["Fabric.Authoring"]
+    Storage --> Model["Storage.ResourceModel"] --> Root["Fabric.ResourceModel"]
     Workloads["Assimalign.Cohesion.Workloads"] --> Programs["Fabric.Programs"] --> Authoring
     Workloads -.->|"COHFAB001 ✗"| Storage
 ```
@@ -25,8 +29,8 @@ The dotted edge is the reference COHFAB001 rejects (rule F4).
 - **Capacity is a number of bytes on the wire.** `VolumeSpec` uses a primitive byte count.
   At the declaration line, `ByteSize` validates a unit-bearing literal. Storage classes,
   snapshots, and backup can be added as platform blocks or later portable fields.
-- **One access mode.** `VolumeAccessMode` moved into the authoring namespace so the declaration,
-  wire spec, and generated JSON context use the same enum.
+- **One access mode.** `VolumeAccessMode` lives in Storage.ResourceModel and uses the Providers
+  namespace for AppHost declarations. The wire spec and generated JSON context use the same enum.
 - **One import for the typed section.** `StorageSection`, `VolumeDeclaration`, `Volume`,
   `VolumeReclaim`, and `StoragePermissions` use `Assimalign.Cohesion.Fabric.Providers`. AppHosts
   discover `Storage` using the same import as the builder. The wire contract keeps the assembly

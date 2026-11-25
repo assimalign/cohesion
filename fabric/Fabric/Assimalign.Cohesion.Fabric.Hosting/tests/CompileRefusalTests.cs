@@ -355,7 +355,7 @@ public sealed class CompileRefusalTests
 
             return await app.Build().RunAsync(args);
             """,
-            "Assimalign.Cohesion.Fabric.FabricValue<string> host = \"reports.example.com\";",
+            "Assimalign.Cohesion.Fabric.ResourceModel.FabricValue<string> host = \"reports.example.com\";",
             "PortableValue<string> host = \"reports.example.com\";"
         },
 

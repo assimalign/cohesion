@@ -57,7 +57,7 @@ flowchart LR
 Stage 2B adds area driver registration and an in-process `IWorkloadDriver<T>`. The driver
 will invoke the program through the generated bridge. In stage 2A, platform registration
 covers the classifier and extension. See the
-[fabric root design](../../../Fabric/Assimalign.Cohesion.Fabric/docs/DESIGN.md).
+[fabric root design](../../../Fabric/Assimalign.Cohesion.Fabric.ResourceModel/docs/DESIGN.md).
 
 ## Non-goals
 

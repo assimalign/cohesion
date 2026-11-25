@@ -64,7 +64,7 @@ on Authoring.
 
 | Assembly | Role |
 | --- | --- |
-| Assimalign.Cohesion.Fabric | Wire and runtime contracts shared with providers and platforms |
+| Assimalign.Cohesion.Fabric.ResourceModel | Wire and runtime contracts shared with providers and platforms |
 | Assimalign.Cohesion.Fabric.Authorization | Roles, permissions, principals, role assignments, resource locks and role checks |
 | Assimalign.Cohesion.Fabric.Authoring | AppHost contracts, declarations, and the authorization section |
 | Assimalign.Cohesion.Fabric.Programs | Project-backed declarations and workload hatches |
@@ -77,6 +77,6 @@ flowchart LR
     Hosting["Fabric.Hosting"] --> Authoring["Fabric.Authoring"]
     Programs["Fabric.Programs"] --> Authoring
     Authoring --> Authorization["Fabric.Authorization"]
-    Authoring --> Root["Assimalign.Cohesion.Fabric"]
+    Authoring --> Root["Assimalign.Cohesion.Fabric.ResourceModel"]
     Authorization --> Root
 ```

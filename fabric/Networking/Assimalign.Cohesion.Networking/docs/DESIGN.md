@@ -4,12 +4,14 @@
 
 Exposure intent is part of the portable core: "this port is public" is said once and each
 platform implements it (a Service and an Ingress on Kubernetes) or emulates it (a loopback port
-in process). The area owns the portable exposure spec and the AppHost vocabulary for exposure,
-gateways, and egress.
+in process). This project owns the AppHost vocabulary for exposure, gateways, and egress.
+[Networking.ResourceModel](../../Assimalign.Cohesion.Networking.ResourceModel/docs/DESIGN.md)
+holds the portable exposure spec.
 
 ## Dependency direction
 
-The diagram shows the area references. Networking and Workloads each reference Fabric.Programs.
+The diagram shows the area references. Networking references Fabric.Programs and its resource
+model, which references Fabric.ResourceModel. Workloads also references Fabric.Programs.
 Networking reads effective ports through `ProgramResource.Ports` and checks their ownership with
 `PortName`. Both types come from Programs.
 Its spec reaches the target through a `$ref`.
@@ -17,6 +19,7 @@ Its spec reaches the target through a `$ref`.
 ```mermaid
 flowchart LR
     Networking["Assimalign.Cohesion.Networking"] --> Programs["Fabric.Programs"]
+    Networking --> Model["Networking.ResourceModel"] --> Root["Fabric.ResourceModel"]
     Workloads["Assimalign.Cohesion.Workloads"] --> Programs
     Networking -.->|"COHFAB001 ✗"| Workloads
 ```
@@ -28,8 +31,8 @@ The dotted edge is the reference COHFAB001 rejects (rule F4).
 - **Portable wire contract and typed declarations.** `ExposureSpec` carries the target, port,
   and visibility. Its init properties leave room for wire additions. Gateway listener names
   and outbound route intent are modeled by the AppHost declarations in stage 2A.
-  `ExposureVisibility` moved into the authoring namespace and remains the enum used by the
-  spec and source-generated JSON context.
+  `ExposureVisibility` lives in Networking.ResourceModel and uses the Providers namespace for
+  AppHost declarations.
 - **One import for the typed section.** `NetworkingSection`, `ExistingNetworkingSection`, the
   four handles and declaration types, `GatewayListener`, and `NetworkingPermissions` use
   `Assimalign.Cohesion.Fabric.Providers` so AppHosts discover the extensions with the builder.
