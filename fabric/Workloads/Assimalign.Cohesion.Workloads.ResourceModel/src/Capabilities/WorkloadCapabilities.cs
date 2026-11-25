@@ -19,14 +19,14 @@ namespace Assimalign.Cohesion.Workloads.ResourceModel;
 /// <param name="Probes">Support for <see cref="WorkloadSpec.Readiness"/>.</param>
 /// <param name="Isolation">How far apart the platform runs workloads.</param>
 public sealed record WorkloadCapabilities(
-    Support ProgramSource,
-    Support ImageSource,
+    WorkloadSupport ProgramSource,
+    WorkloadSupport ImageSource,
     int MaxReplicas,
-    Support PersistentMounts,
-    Support Stateful,
-    Support OneShotTasks,
-    Support Probes,
-    Isolation Isolation)
+    WorkloadSupport PersistentMounts,
+    WorkloadSupport Stateful,
+    WorkloadSupport OneShotTasks,
+    WorkloadSupport Probes,
+    WorkloadIsolation Isolation)
 {
     /// <summary>
     /// Checks a workload spec against these capabilities, as stage 1 (emit) and stage 2
@@ -94,25 +94,25 @@ public sealed record WorkloadCapabilities(
         return items.Count == 0 ? FabricDiagnostics.None : new FabricDiagnostics(items);
     }
 
-    private static void Add(List<FabricDiagnostic> items, Support support, PlatformName platform, FabricEnvironmentPolicy policy, string field, string path)
+    private static void Add(List<FabricDiagnostic> items, WorkloadSupport support, PlatformName platform, FabricEnvironmentPolicy policy, string field, string path)
     {
         switch (support.Level)
         {
-            case SupportLevel.Unsupported:
+            case WorkloadSupportLevel.Unsupported:
                 items.Add(new FabricDiagnostic(
                     FabricDiagnosticSeverity.Error,
                     "CapabilityUnsupported",
                     string.Format(CultureInfo.CurrentCulture, ErrorMessages.CapabilityUnsupported, platform, field),
                     path));
                 break;
-            case SupportLevel.Emulated when !policy.AllowEmulation:
+            case WorkloadSupportLevel.Emulated when !policy.AllowEmulation:
                 items.Add(new FabricDiagnostic(
                     FabricDiagnosticSeverity.Error,
                     "CapabilityEmulationDenied",
                     string.Format(CultureInfo.CurrentCulture, ErrorMessages.CapabilityEmulationDenied, platform, field),
                     path));
                 break;
-            case SupportLevel.Emulated:
+            case WorkloadSupportLevel.Emulated:
                 items.Add(new FabricDiagnostic(
                     FabricDiagnosticSeverity.Warning,
                     "CapabilityEmulated",

@@ -1,4 +1,5 @@
 using System.Linq;
+using System.Text.Json;
 
 using Assimalign.Cohesion.Fabric.ResourceModel;
 
@@ -12,14 +13,14 @@ public class WorkloadCapabilitiesTests
     private static readonly PlatformName _platform = new("local");
 
     private static readonly WorkloadCapabilities _capabilities = new(
-        ProgramSource: Support.Native,
-        ImageSource: Support.Unsupported,
+        ProgramSource: WorkloadSupport.Native,
+        ImageSource: WorkloadSupport.Unsupported,
         MaxReplicas: 1,
-        PersistentMounts: Support.Emulated("A local directory."),
-        Stateful: Support.Native,
-        OneShotTasks: Support.Native,
-        Probes: Support.Native,
-        Isolation: Isolation.None);
+        PersistentMounts: WorkloadSupport.Emulated("A local directory."),
+        Stateful: WorkloadSupport.Native,
+        OneShotTasks: WorkloadSupport.Native,
+        Probes: WorkloadSupport.Native,
+        Isolation: WorkloadIsolation.None);
 
     [Fact(DisplayName = "Cohesion Test [Workloads] - Check: Should accept a spec the platform supports natively")]
     public void Check_NativeSpec_ShouldHaveNoFindings()
@@ -65,5 +66,23 @@ public class WorkloadCapabilitiesTests
         denied.HasErrors.ShouldBeTrue();
         allowed.Items.Single().Severity.ShouldBe(FabricDiagnosticSeverity.Warning);
         allowed.HasErrors.ShouldBeFalse();
+    }
+
+    /// <summary>
+    /// Checks the stored capability keys and the enum strings used by the renamed types.
+    /// </summary>
+    [Fact(DisplayName = "Cohesion Test [Workloads] - Capabilities JSON: Should preserve property names and enum strings")]
+    public void Serialize_Capabilities_ShouldPreserveWireNames()
+    {
+        // Act
+        var json = JsonSerializer.SerializeToElement(_capabilities, WorkloadsJsonContext.Default.WorkloadCapabilities);
+
+        // Assert
+        json.GetProperty("isolation").GetString().ShouldBe("None");
+        json.GetProperty("programSource").GetProperty("level").GetString().ShouldBe("Native");
+        json.GetProperty("imageSource").GetProperty("level").GetString().ShouldBe("Unsupported");
+        var mounts = json.GetProperty("persistentMounts");
+        mounts.GetProperty("level").GetString().ShouldBe("Emulated");
+        mounts.GetProperty("note").GetString().ShouldBe("A local directory.");
     }
 }

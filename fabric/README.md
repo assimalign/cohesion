@@ -57,7 +57,7 @@ flowchart LR
 
 | Project | Role | References |
 | --- | --- | --- |
-| [`Assimalign.Cohesion.Fabric.ResourceModel`](Fabric/Assimalign.Cohesion.Fabric.ResourceModel/docs/OVERVIEW.md) | Envelope, identity, references, faults, diagnostics, provider and platform contracts | None |
+| [`Assimalign.Cohesion.Fabric.ResourceModel`](Fabric/Assimalign.Cohesion.Fabric.ResourceModel/docs/OVERVIEW.md) | Envelope, identity, references, faults, diagnostics, `IFabricResourceProvider`, `FabricResourceProvider`, and `IFabricPlatformRegistry` | None |
 | [`Assimalign.Cohesion.Fabric.Authoring`](Fabric/Assimalign.Cohesion.Fabric.Authoring/docs/OVERVIEW.md) | Builder interfaces, declarations, authorization section and runner contracts | Fabric.ResourceModel, Fabric.Authorization |
 | [`Assimalign.Cohesion.Fabric.Authorization`](Fabric/Assimalign.Cohesion.Fabric.Authorization/docs/OVERVIEW.md) | Roles, permissions, principals, assignments, locks, and role checks | Fabric.ResourceModel |
 | [`Assimalign.Cohesion.Fabric.Programs`](Fabric/Assimalign.Cohesion.Fabric.Programs/docs/OVERVIEW.md) | Project-backed declarations and resources, tiers, hatches, sizing, scale and ports | Fabric.Authoring |

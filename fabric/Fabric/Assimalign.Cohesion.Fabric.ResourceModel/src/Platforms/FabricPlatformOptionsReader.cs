@@ -5,10 +5,10 @@ using System.Text.Json;
 namespace Assimalign.Cohesion.Fabric.ResourceModel;
 
 /// <summary>
-/// The base of a typed platform extension: reads each of its versions into one hub type.
+/// Reads every version of a platform options block into one options type.
 /// </summary>
-/// <typeparam name="THub">The hub type every version converts to.</typeparam>
-public abstract class FabricExtension<THub> : IFabricExtension where THub : class
+/// <typeparam name="TOptions">The options type every version converts to.</typeparam>
+public abstract class FabricPlatformOptionsReader<TOptions> : IFabricPlatformOptionsReader where TOptions : class
 {
     /// <inheritdoc />
     public abstract PlatformName Platform { get; }
@@ -20,14 +20,14 @@ public abstract class FabricExtension<THub> : IFabricExtension where THub : clas
     public abstract IReadOnlyList<ApiVersion> ApiVersions { get; }
 
     /// <inheritdoc />
-    public Type HubType => typeof(THub);
+    public Type HubType => typeof(TOptions);
 
     /// <summary>
-    /// Reads one version of the extension's block into the hub type. Unknown members are refused.
+    /// Reads one version of the block into the options type. Unknown members are refused.
     /// </summary>
     /// <param name="version">The block's version, one of <see cref="ApiVersions"/>.</param>
     /// <param name="block">The block, <c>spec.platforms.&lt;platform&gt;</c> without its <c>apiVersion</c>.</param>
-    /// <returns>The hub.</returns>
+    /// <returns>The platform options.</returns>
     /// <exception cref="JsonException">Thrown when the block is not a valid instance of <paramref name="version"/>.</exception>
-    public abstract THub Read(ApiVersion version, JsonElement block);
+    public abstract TOptions Read(ApiVersion version, JsonElement block);
 }

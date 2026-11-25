@@ -16,16 +16,16 @@ internal sealed class TestResourceProvider : IFabricResourceProvider
 
     public ResourceProviderManifest Manifest { get; }
 
-    public FabricDiagnostics Validate(ResourceView resource, FabricValidationContext context) => FabricDiagnostics.None;
+    public FabricDiagnostics Validate(ResourceView resource, ResourceValidationContext context) => FabricDiagnostics.None;
 
-    public FabricPlan Plan(ResourceView resource, FabricEnvironment environment) => FabricPlan.Empty;
+    public ResourcePlan Plan(ResourceView resource, FabricEnvironment environment) => ResourcePlan.Empty;
 
-    public ValueTask<ReconcileResult> ReconcileAsync(ReconcileContext context, CancellationToken cancellationToken = default)
-        => ValueTask.FromResult(new ReconcileResult(ProvisioningState.Succeeded, [], new Dictionary<string, JsonElement>(), [], [], null));
+    public ValueTask<ResourceReconcileResult> ReconcileAsync(ResourceOperationContext context, CancellationToken cancellationToken = default)
+        => ValueTask.FromResult(new ResourceReconcileResult(ProvisioningState.Succeeded, [], new Dictionary<string, JsonElement>(), [], [], null));
 
-    public ValueTask<ReleaseResult> ReleaseAsync(ReconcileContext context, CancellationToken cancellationToken = default)
-        => ValueTask.FromResult(new ReleaseResult(true, []));
+    public ValueTask<ResourceReleaseResult> ReleaseAsync(ResourceOperationContext context, CancellationToken cancellationToken = default)
+        => ValueTask.FromResult(new ResourceReleaseResult(true, []));
 
-    public ValueTask<ActionResult> InvokeActionAsync(ActionContext context, CancellationToken cancellationToken = default)
-        => ValueTask.FromResult(new ActionResult(true, new Dictionary<string, JsonElement>(), []));
+    public ValueTask<ResourceActionResult> InvokeActionAsync(ResourceActionContext context, CancellationToken cancellationToken = default)
+        => ValueTask.FromResult(new ResourceActionResult(true, new Dictionary<string, JsonElement>(), []));
 }

@@ -3,7 +3,7 @@ namespace Assimalign.Cohesion.Workloads.ResourceModel;
 /// <summary>
 /// How a platform implements one portable field.
 /// </summary>
-public enum SupportLevel
+public enum WorkloadSupportLevel
 {
     /// <summary>
     /// The platform implements the field itself.

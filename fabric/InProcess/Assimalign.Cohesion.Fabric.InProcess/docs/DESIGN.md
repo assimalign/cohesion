@@ -9,8 +9,8 @@ pair, which the removal deleted.
 
 ## What it registers
 
-Configuring the platform registers its fault classifier and workload extension. The extension
-reads `spec.platforms.inprocess` into `InProcessWorkload`. The platform publishes its workload
+Configuring the platform registers its fault classifier and workload options reader. The reader
+uses `FabricPlatformOptionsReader<InProcessWorkload>` to read `spec.platforms.inprocess`. The platform publishes its workload
 capabilities as a static value for validation. The diagram shows the contract dependencies.
 
 ```mermaid

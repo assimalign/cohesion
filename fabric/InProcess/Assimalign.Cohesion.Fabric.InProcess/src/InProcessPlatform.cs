@@ -31,14 +31,14 @@ public sealed class InProcessPlatform : FabricPlatform
     /// replica, no isolation, and mounts, state, and probes emulated.
     /// </summary>
     public static WorkloadCapabilities WorkloadCapabilities { get; } = new(
-        ProgramSource: Support.Native,
-        ImageSource: Support.Unsupported,
+        ProgramSource: WorkloadSupport.Native,
+        ImageSource: WorkloadSupport.Unsupported,
         MaxReplicas: 1,
-        PersistentMounts: Support.Emulated("A mount is a directory under the application's content root."),
-        Stateful: Support.Emulated("One instance; its state is a local directory that survives restarts."),
-        OneShotTasks: Support.Native,
-        Probes: Support.Emulated("Probed over loopback by the platform, not by an orchestrator."),
-        Isolation: Isolation.None);
+        PersistentMounts: WorkloadSupport.Emulated("A mount is a directory under the application's content root."),
+        Stateful: WorkloadSupport.Emulated("One instance; its state is a local directory that survives restarts."),
+        OneShotTasks: WorkloadSupport.Native,
+        Probes: WorkloadSupport.Emulated("Probed over loopback by the platform, not by an orchestrator."),
+        Isolation: WorkloadIsolation.None);
 
     /// <inheritdoc />
     public override PlatformName Name => PlatformName;
@@ -47,15 +47,15 @@ public sealed class InProcessPlatform : FabricPlatform
     public override ApiVersion ContractVersion => PlatformContractVersion;
 
     /// <summary>Registers the in-process fault classifier and workload extension.</summary>
-    /// <param name="platform">The platform builder receiving the registrations.</param>
+    /// <param name="platform">The platform registry receiving the registrations.</param>
     /// <exception cref="System.ArgumentNullException"><paramref name="platform"/> is null.</exception>
     /// <exception cref="System.InvalidOperationException">Configuration has ended, the platform is different, or the workload extension is already registered.</exception>
-    public override void Configure(IFabricPlatformBuilder platform)
+    public override void Configure(IFabricPlatformRegistry platform)
     {
         System.ArgumentNullException.ThrowIfNull(platform);
 
         platform
             .AddFaultClassifier(new InProcessFaultClassifier())
-            .AddExtension(new InProcessWorkloadExtension());
+            .AddOptionsReader(new InProcessWorkloadExtension());
     }
 }

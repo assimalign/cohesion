@@ -2,7 +2,7 @@ namespace Assimalign.Cohesion.Fabric.ResourceModel;
 
 /// <summary>
 /// Maps a platform's reasons onto Cohesion's <see cref="FaultCode"/> catalog. Each platform
-/// registers one through <see cref="IFabricPlatformBuilder.AddFaultClassifier"/>.
+/// registers one through <see cref="IFabricPlatformRegistry.AddFaultClassifier"/>.
 /// </summary>
 public interface IFabricFaultClassifier
 {

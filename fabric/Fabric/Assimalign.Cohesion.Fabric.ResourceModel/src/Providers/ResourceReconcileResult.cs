@@ -14,10 +14,10 @@ namespace Assimalign.Cohesion.Fabric.ResourceModel;
 /// <param name="Children">The private children the resource should have, each named <c>{self}.{suffix}</c>. The reconciler creates, updates, and removes children to match.</param>
 /// <param name="Faults">Every cause of a failed or stalled reconcile, not only the first.</param>
 /// <param name="RequeueAfter">When to reconcile again without a change, if at all.</param>
-public sealed record ReconcileResult(
+public sealed record ResourceReconcileResult(
     ProvisioningState State,
     IReadOnlyList<FabricCondition> Conditions,
     IReadOnlyDictionary<string, JsonElement> Outputs,
-    IReadOnlyList<ChildResource> Children,
+    IReadOnlyList<ResourcePlanChild> Children,
     IReadOnlyList<FabricFault> Faults,
     TimeSpan? RequeueAfter);

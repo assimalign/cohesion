@@ -9,4 +9,4 @@ namespace Assimalign.Cohesion.Fabric.ResourceModel;
 /// <param name="Succeeded">Whether the action completed.</param>
 /// <param name="Outputs">What the action returns to its caller.</param>
 /// <param name="Faults">The causes, when <paramref name="Succeeded"/> is <see langword="false"/>.</param>
-public sealed record ActionResult(bool Succeeded, IReadOnlyDictionary<string, JsonElement> Outputs, IReadOnlyList<FabricFault> Faults);
+public sealed record ResourceActionResult(bool Succeeded, IReadOnlyDictionary<string, JsonElement> Outputs, IReadOnlyList<FabricFault> Faults);

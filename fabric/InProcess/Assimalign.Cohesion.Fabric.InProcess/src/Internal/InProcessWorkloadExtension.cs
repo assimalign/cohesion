@@ -11,7 +11,7 @@ namespace Assimalign.Cohesion.Fabric.InProcess.Internal;
 /// <summary>
 /// Reads <c>spec.platforms.inprocess</c> on a workload into <see cref="InProcessWorkload"/>.
 /// </summary>
-internal sealed class InProcessWorkloadExtension : FabricExtension<InProcessWorkload>
+internal sealed class InProcessWorkloadExtension : FabricPlatformOptionsReader<InProcessWorkload>
 {
     private static readonly ApiVersion _version20261201 = new("2026-12-01");
 

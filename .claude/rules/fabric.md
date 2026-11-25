@@ -71,8 +71,9 @@ are exempt. None has an opt-out property.
   name is refused where a reference belongs.
 - **Specs grow; contracts stay small.** Spec types (`WorkloadSpec`, `ExposureSpec`, `VolumeSpec`)
   are init-property records so portable fields can be added. Driver and provider contracts
-  (`IFabricResourceProvider`, `IWorkloadDriver<T>`, `IFabricPlatform`) are a cross-repository API that
-  `cohesion-platforms` pins: change them deliberately.
+  (`IFabricResourceProvider`, `IWorkloadDriver<T>`, `IFabricPlatform`, `IFabricPlatformRegistry`)
+  are a cross-repository API that `cohesion-platforms` pins. Providers can use the guided
+  `FabricResourceProvider` base. Platforms register typed options readers through `AddOptionsReader`.
 - **Platforms add reasons, never fault codes.** `FaultCode` is closed.
 - **Identity is the uid.** Store an edge by `ResourceUid`, never by `ResourceId`.
 - **Build what the current step of the build-out asks for.** A piece a later step brings stays

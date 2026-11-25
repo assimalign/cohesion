@@ -9,4 +9,4 @@ namespace Assimalign.Cohesion.Fabric.ResourceModel;
 /// <param name="Released">Whether everything the resource owns on the platform is gone, so the provider's finalizer can be removed.</param>
 /// <param name="Faults">The causes, when <paramref name="Released"/> is <see langword="false"/>.</param>
 /// <param name="RequeueAfter">When to try again, if not released.</param>
-public sealed record ReleaseResult(bool Released, IReadOnlyList<FabricFault> Faults, TimeSpan? RequeueAfter = null);
+public sealed record ResourceReleaseResult(bool Released, IReadOnlyList<FabricFault> Faults, TimeSpan? RequeueAfter = null);

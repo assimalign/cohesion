@@ -18,7 +18,7 @@ namespace Assimalign.Cohesion.Fabric.ResourceModel;
 [DebuggerTypeProxy(typeof(DebugView))]
 public sealed class FabricPlatformRegistration
 {
-    private readonly List<IFabricExtension> _extensions = [];
+    private readonly List<IFabricPlatformOptionsReader> _extensions = [];
     private readonly List<IFabricResourceProvider> _resourceProviders = [];
     private readonly List<IFabricFaultClassifier> _faultClassifiers = [];
 
@@ -45,7 +45,7 @@ public sealed class FabricPlatformRegistration
     /// <summary>
     /// Gets the typed platform extensions, in registration order.
     /// </summary>
-    public IReadOnlyList<IFabricExtension> Extensions => _extensions;
+    public IReadOnlyList<IFabricPlatformOptionsReader> Extensions => _extensions;
 
     /// <summary>
     /// Gets the platform-native providers, in registration order.
@@ -85,7 +85,7 @@ public sealed class FabricPlatformRegistration
         return registration;
     }
 
-    private sealed class Builder : IFabricPlatformBuilder
+    private sealed class Builder : IFabricPlatformRegistry
     {
         private readonly FabricPlatformRegistration _registration;
         private readonly HashSet<ResourceTypeName> _resourceTypes = [];
@@ -99,7 +99,7 @@ public sealed class FabricPlatformRegistration
 
         public void Complete() => _completed = true;
 
-        public IFabricPlatformBuilder AddExtension<THub>(FabricExtension<THub> extension) where THub : class
+        public IFabricPlatformRegistry AddOptionsReader<TOptions>(FabricPlatformOptionsReader<TOptions> extension) where TOptions : class
         {
             ArgumentNullException.ThrowIfNull(extension);
             EnsureOpen();
@@ -118,7 +118,7 @@ public sealed class FabricPlatformRegistration
             return this;
         }
 
-        public IFabricPlatformBuilder AddResourceType(IFabricResourceProvider provider)
+        public IFabricPlatformRegistry AddResourceProvider(IFabricResourceProvider provider)
         {
             ArgumentNullException.ThrowIfNull(provider);
             EnsureOpen();
@@ -135,7 +135,7 @@ public sealed class FabricPlatformRegistration
             return this;
         }
 
-        public IFabricPlatformBuilder AddFaultClassifier(IFabricFaultClassifier classifier)
+        public IFabricPlatformRegistry AddFaultClassifier(IFabricFaultClassifier classifier)
         {
             ArgumentNullException.ThrowIfNull(classifier);
             EnsureOpen();
@@ -166,7 +166,7 @@ public sealed class FabricPlatformRegistration
 
         public ApiVersion ContractVersion => _registration.ContractVersion;
 
-        public IReadOnlyList<IFabricExtension> Extensions => _registration.Extensions;
+        public IReadOnlyList<IFabricPlatformOptionsReader> Extensions => _registration.Extensions;
 
         public IReadOnlyList<IFabricResourceProvider> ResourceProviders => _registration.ResourceProviders;
 

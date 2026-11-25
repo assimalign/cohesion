@@ -8,10 +8,10 @@ namespace Assimalign.Cohesion.Fabric.ResourceModel;
 /// </summary>
 /// <param name="Children">The private children.</param>
 /// <param name="Stages">The start order: each stage lists child suffixes that may start together, and a stage starts once the previous one is ready.</param>
-public sealed record FabricPlan(IReadOnlyList<ChildResource> Children, IReadOnlyList<IReadOnlyList<ResourceName>> Stages)
+public sealed record ResourcePlan(IReadOnlyList<ResourcePlanChild> Children, IReadOnlyList<IReadOnlyList<ResourceName>> Stages)
 {
     /// <summary>
     /// Gets the plan of a resource that has no children.
     /// </summary>
-    public static FabricPlan Empty { get; } = new([], []);
+    public static ResourcePlan Empty { get; } = new([], []);
 }

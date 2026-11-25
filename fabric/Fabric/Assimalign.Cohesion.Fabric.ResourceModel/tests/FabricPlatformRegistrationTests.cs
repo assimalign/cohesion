@@ -15,8 +15,8 @@ public class FabricPlatformRegistrationTests
         // Arrange
         var platform = new TestPlatform(builder => builder
             .AddFaultClassifier(new TestFaultClassifier())
-            .AddExtension(new TestExtension("test", "Cohesion.Workloads/workloads"))
-            .AddResourceType(new TestResourceProvider("Test.Core/manifests")));
+            .AddOptionsReader(new TestExtension("test", "Cohesion.Workloads/workloads"))
+            .AddResourceProvider(new TestResourceProvider("Test.Core/manifests")));
 
         // Act
         var registration = FabricPlatformRegistration.Create(platform);
@@ -34,8 +34,8 @@ public class FabricPlatformRegistrationTests
     {
         // Arrange
         var platform = new TestPlatform(builder => builder
-            .AddResourceType(new TestResourceProvider("Test.Core/manifests"))
-            .AddResourceType(new TestResourceProvider("Test.Core/manifests")));
+            .AddResourceProvider(new TestResourceProvider("Test.Core/manifests"))
+            .AddResourceProvider(new TestResourceProvider("Test.Core/manifests")));
 
         // Act & Assert
         Should.Throw<InvalidOperationException>(() => FabricPlatformRegistration.Create(platform)).Message.ShouldContain("Test.Core/manifests");
@@ -45,7 +45,7 @@ public class FabricPlatformRegistrationTests
     public void Create_ForeignExtension_ShouldThrow()
     {
         // Arrange
-        var platform = new TestPlatform(builder => builder.AddExtension(new TestExtension("other", "Cohesion.Workloads/workloads")));
+        var platform = new TestPlatform(builder => builder.AddOptionsReader(new TestExtension("other", "Cohesion.Workloads/workloads")));
 
         // Act & Assert
         Should.Throw<InvalidOperationException>(() => FabricPlatformRegistration.Create(platform));
@@ -55,7 +55,7 @@ public class FabricPlatformRegistrationTests
     public void Builder_AfterConfiguration_ShouldThrow()
     {
         // Arrange
-        IFabricPlatformBuilder? kept = null;
+        IFabricPlatformRegistry? kept = null;
         var platform = new TestPlatform(builder => kept = builder);
         FabricPlatformRegistration.Create(platform);
 

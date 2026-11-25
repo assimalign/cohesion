@@ -54,8 +54,12 @@ flowchart LR
   sentence, and the platform's own `PlatformDetail`, verbatim. Platforms add reasons through their
   `IFabricFaultClassifier`, never codes. A reconcile returns every cause, not the first.
 - **Unknown fields are fatal.** `FabricJsonContext` uses `UnmappedMemberHandling.Disallow`.
-- **Interface first, with guided bases.** `IFabricPlatform` and `IFabricExtension` are the
-  contracts; `FabricPlatform` and `FabricExtension<THub>` are the bases platforms derive from.
+- **Interface first, with guided bases.** Platforms can implement `IFabricPlatform` and
+  `IFabricPlatformOptionsReader` using `FabricPlatform` and `FabricPlatformOptionsReader<TOptions>`.
+  `IFabricResourceProvider` is the provider contract. `FabricResourceProvider` forwards its
+  members to protected abstract hooks for the manifest, validation, planning, reconciliation,
+  release, and actions. `ResourcePlan` and `ResourceReconcileResult` carry `ResourcePlanChild`
+  entries with a `Tier` for each child's place in a composite.
 - **One registration per platform.** `FabricPlatformRegistration.Create` runs a platform's
   `Configure`, refuses duplicate resource types, duplicate extension host types, another
   platform's extension, and registration after configuration ends.
@@ -68,7 +72,7 @@ flowchart LR
 | ResourceManager store, API, and reconciliation | Stage 3 |
 | System driver and its registration contract | Platform drivers, phase 5 of the v2 design |
 
-Today `IFabricPlatformBuilder` registers extensions, platform-native providers, and fault
+Today `IFabricPlatformRegistry` registers options readers, platform-native providers, and fault
 classifiers. Stage 2B closes the driver-registration gap by adding a way to register area
 drivers while keeping the root free of area dependencies. The same stage supplies the
 in-process workload driver and program bridge that let the local platform start a program.

@@ -10,7 +10,7 @@ namespace Assimalign.Cohesion.Fabric.ResourceModel;
 /// <param name="Action">The action name, as declared by <see cref="ResourceActionAttribute"/>.</param>
 /// <param name="Arguments">The action's arguments, if it takes any.</param>
 /// <param name="Operation">The operation the action reports under.</param>
-public sealed record ActionContext(
+public sealed record ResourceActionContext(
     ResourceView Resource,
     FabricEnvironment Environment,
     string Action,

@@ -5,22 +5,22 @@ namespace Assimalign.Cohesion.Workloads.ResourceModel;
 /// </summary>
 /// <param name="Level">The support level.</param>
 /// <param name="Note">What the emulation or the gap means in practice, if anything.</param>
-public readonly record struct Support(SupportLevel Level, string? Note = null)
+public readonly record struct WorkloadSupport(WorkloadSupportLevel Level, string? Note = null)
 {
     /// <summary>
     /// Gets native support.
     /// </summary>
-    public static Support Native { get; } = new(SupportLevel.Native);
+    public static WorkloadSupport Native { get; } = new(WorkloadSupportLevel.Native);
 
     /// <summary>
     /// Gets no support.
     /// </summary>
-    public static Support Unsupported { get; } = new(SupportLevel.Unsupported);
+    public static WorkloadSupport Unsupported { get; } = new(WorkloadSupportLevel.Unsupported);
 
     /// <summary>
     /// Creates emulated support.
     /// </summary>
     /// <param name="note">What the emulation means in practice.</param>
     /// <returns>The support.</returns>
-    public static Support Emulated(string note) => new(SupportLevel.Emulated, note);
+    public static WorkloadSupport Emulated(string note) => new(WorkloadSupportLevel.Emulated, note);
 }

@@ -22,5 +22,5 @@ public interface IFabricPlatform
     /// Registers what the platform contributes.
     /// </summary>
     /// <param name="platform">The builder to register on.</param>
-    void Configure(IFabricPlatformBuilder platform);
+    void Configure(IFabricPlatformRegistry platform);
 }

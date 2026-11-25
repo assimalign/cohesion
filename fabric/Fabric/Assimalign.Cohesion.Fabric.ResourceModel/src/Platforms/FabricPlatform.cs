@@ -12,5 +12,5 @@ public abstract class FabricPlatform : IFabricPlatform
     public abstract ApiVersion ContractVersion { get; }
 
     /// <inheritdoc />
-    public abstract void Configure(IFabricPlatformBuilder platform);
+    public abstract void Configure(IFabricPlatformRegistry platform);
 }

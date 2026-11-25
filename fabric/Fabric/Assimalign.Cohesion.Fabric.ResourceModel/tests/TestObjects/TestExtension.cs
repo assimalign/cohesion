@@ -5,7 +5,7 @@ namespace Assimalign.Cohesion.Fabric.ResourceModel.Tests.TestObjects;
 
 internal sealed class TestHub;
 
-internal sealed class TestExtension : FabricExtension<TestHub>
+internal sealed class TestExtension : FabricPlatformOptionsReader<TestHub>
 {
     public TestExtension(string platform, string hostType)
     {

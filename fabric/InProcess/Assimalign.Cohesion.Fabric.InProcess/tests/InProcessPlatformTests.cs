@@ -50,7 +50,7 @@ public class InProcessPlatformTests
     public void Read_WorkloadBlock_ShouldReadKnownVersionOnly()
     {
         // Arrange
-        var extension = (FabricExtension<InProcessWorkload>)FabricPlatformRegistration.Create(new InProcessPlatform()).Extensions.Single();
+        var extension = (FabricPlatformOptionsReader<InProcessWorkload>)FabricPlatformRegistration.Create(new InProcessPlatform()).Extensions.Single();
         using var block = JsonDocument.Parse("""{ "contentRoot": "wwwroot" }""");
 
         // Act

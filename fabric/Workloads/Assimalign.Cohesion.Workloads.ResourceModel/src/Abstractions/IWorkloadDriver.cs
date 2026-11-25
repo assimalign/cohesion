@@ -52,5 +52,5 @@ public interface IWorkloadDriver<TExtension> where TExtension : class
     /// <param name="workload">The workload.</param>
     /// <param name="cancellationToken">A token that cancels the release.</param>
     /// <returns>Whether the workload is released.</returns>
-    ValueTask<ReleaseResult> ReleaseAsync(WorkloadView<TExtension> workload, CancellationToken cancellationToken = default);
+    ValueTask<ResourceReleaseResult> ReleaseAsync(WorkloadView<TExtension> workload, CancellationToken cancellationToken = default);
 }

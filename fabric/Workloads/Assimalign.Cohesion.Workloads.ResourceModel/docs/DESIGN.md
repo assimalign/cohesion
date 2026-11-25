@@ -20,7 +20,8 @@ flowchart LR
 
 - Capability checks report unsupported fields as errors and allow emulation according to environment
   policy. Drivers validate the proposed state, preflight it against the live platform, and reconcile
-  it into a `WorkloadObservation`.
+  it into a `WorkloadObservation`. `WorkloadCapabilities` stores field support in `WorkloadSupport`
+  and `WorkloadSupportLevel` and exposes its `WorkloadIsolation` enum through the `isolation` JSON key.
 - Mounts use `FabricRef` to address volumes. The source factories select one program or image.
   Capability checks report `WorkloadSourceAmbiguous` if JSON yields both or neither.
 - `WorkloadSpec` can gain fields as drivers adopt them. The small driver contract is shared
