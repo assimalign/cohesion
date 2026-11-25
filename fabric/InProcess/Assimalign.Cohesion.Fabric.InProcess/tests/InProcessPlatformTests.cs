@@ -1,4 +1,3 @@
-using System;
 using System.Linq;
 using System.Text.Json;
 
@@ -26,21 +25,25 @@ public class InProcessPlatformTests
         extension.HubType.ShouldBe(typeof(InProcessWorkload));
     }
 
-    [Fact(DisplayName = "Cohesion Test [Fabric.InProcess] - Create: Should refuse required workloads until the driver exists")]
-    public void Create_RequiredWorkloads_ShouldThrow()
+    [Fact(DisplayName = "Cohesion Test [Fabric.InProcess] - Create: Should register the required workload driver")]
+    public void Create_RequiredWorkloads_ShouldRegisterDriver()
     {
         // Arrange
         var platform = new InProcessPlatform();
 
-        // Act & Assert
-        Should.Throw<InvalidOperationException>(() => FabricPlatformRegistration.Create(platform, [WorkloadResourceTypes.Workloads])).Message
-            .ShouldBe("The platform 'inprocess' has no driver for required resource type 'Cohesion.Workloads/workloads'.");
+        // Act
+        var registration = FabricPlatformRegistration.Create(platform, [WorkloadResourceTypes.Workloads]);
+
+        // Assert
+        registration.TryGetDriver(WorkloadResourceTypes.Workloads, out var driver).ShouldBeTrue();
+        driver.ShouldBeAssignableTo<IWorkloadDriver<InProcessWorkload>>().Capabilities.ShouldBe(InProcessPlatform.WorkloadCapabilities);
     }
 
     [Theory(DisplayName = "Cohesion Test [Fabric.InProcess] - Classify: Should map the platform's reasons onto the catalog")]
     [InlineData(InProcessFaultReasons.EntryPointThrew, FaultCode.WorkloadCrashing)]
     [InlineData(InProcessFaultReasons.EntryPointExited, FaultCode.WorkloadCrashing)]
     [InlineData(InProcessFaultReasons.ProgramMissing, FaultCode.ConfigInvalid)]
+    [InlineData(InProcessFaultReasons.WorkloadInvalid, FaultCode.ConfigInvalid)]
     [InlineData("SomethingNew", FaultCode.PlatformError)]
     public void Classify_Reason_ShouldMapToCode(string reason, FaultCode expected)
     {

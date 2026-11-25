@@ -15,10 +15,11 @@ namespace Assimalign.Cohesion.Workloads;
 public sealed record WorkloadSource
 {
     [JsonConstructor]
-    internal WorkloadSource(string? program, string? image)
+    internal WorkloadSource(string? program, string? image, string? tier = null)
     {
         Program = program;
         Image = image;
+        Tier = tier;
     }
 
     /// <summary>
@@ -32,6 +33,12 @@ public sealed record WorkloadSource
     public string? Image { get; }
 
     /// <summary>
+    /// Gets the program's named tier, or <see langword="null"/> for its primary entry.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Tier { get; }
+
+    /// <summary>
     /// Creates a program source.
     /// </summary>
     /// <param name="program">The program's name.</param>
@@ -42,6 +49,21 @@ public sealed record WorkloadSource
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(program);
         return new WorkloadSource(program, null);
+    }
+
+    /// <summary>
+    /// Creates a program source for a named tier.
+    /// </summary>
+    /// <param name="program">The program's name.</param>
+    /// <param name="tier">The tier's name.</param>
+    /// <returns>The source.</returns>
+    /// <exception cref="ArgumentNullException">An argument is null.</exception>
+    /// <exception cref="ArgumentException">An argument is empty or white space.</exception>
+    public static WorkloadSource FromProgram(string program, string tier)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(program);
+        ArgumentException.ThrowIfNullOrWhiteSpace(tier);
+        return new WorkloadSource(program, null, tier);
     }
 
     /// <summary>

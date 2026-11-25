@@ -8,5 +8,7 @@
   <data name="ExtensionBlockInvalid" xml:space="preserve"><value>The in-process workload extension block is not a valid object.</value></data>
   <data name="WorkloadCrashed" xml:space="preserve"><value>The workload '{0}' stopped: its entry point threw or exited.</value></data>
   <data name="ProgramMissing" xml:space="preserve"><value>The workload '{0}' names a program this process does not contain.</value></data>
+  <data name="WorkloadInvalid" xml:space="preserve"><value>The workload '{0}' cannot run in this process as configured.</value></data>
+  <data name="ProgramExited" xml:space="preserve"><value>The program returned exit code {0}.</value></data>
   <data name="PlatformFailed" xml:space="preserve"><value>The in-process platform reported '{1}' for the workload '{0}'.</value></data>
 </root>

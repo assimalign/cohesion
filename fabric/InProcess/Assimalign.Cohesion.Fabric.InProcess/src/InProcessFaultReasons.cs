@@ -19,4 +19,9 @@ public static class InProcessFaultReasons
     /// The workload names a program the process does not contain.
     /// </summary>
     public const string ProgramMissing = "ProgramMissing";
+
+    /// <summary>
+    /// The workload spec cannot run on this platform.
+    /// </summary>
+    public const string WorkloadInvalid = "WorkloadInvalid";
 }

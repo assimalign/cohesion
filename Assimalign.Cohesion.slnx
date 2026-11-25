@@ -193,6 +193,9 @@
 		<File Path="fabric/InProcess/Assimalign.Cohesion.Fabric.InProcess/docs/DESIGN.md" />
 		<File Path="fabric/InProcess/Assimalign.Cohesion.Fabric.InProcess/docs/OVERVIEW.md" />
 	</Folder>
+	<Folder Name="/cohesion/fabric/InProcess/Assimalign.Cohesion.Fabric.InProcess/fixtures/">
+		<Project Path="fabric/InProcess/Assimalign.Cohesion.Fabric.InProcess/fixtures/Assimalign.Cohesion.Fabric.InProcess.WorkloadFixture/Assimalign.Cohesion.Fabric.InProcess.WorkloadFixture.csproj" />
+	</Folder>
 	<Folder Name="/cohesion/fabric/InProcess/Assimalign.Cohesion.Fabric.InProcess/src/">
 		<Project Path="fabric/InProcess/Assimalign.Cohesion.Fabric.InProcess/src/Assimalign.Cohesion.Fabric.InProcess.csproj" />
 	</Folder>

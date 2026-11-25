@@ -1,3 +1,8 @@
+using System;
+using System.Collections.Frozen;
+using System.Collections.Generic;
+using System.Threading.Tasks;
+
 using Assimalign.Cohesion.Fabric.InProcess.Internal;
 using Assimalign.Cohesion.Fabric.Providers;
 using Assimalign.Cohesion.Workloads;
@@ -7,12 +12,36 @@ namespace Assimalign.Cohesion.Fabric.InProcess;
 /// <summary>
 /// The platform contract for running an application's programs in one process during local development.
 /// </summary>
-/// <remarks>
-/// This build registers the fault classifier and typed workload extension and publishes the workload
-/// capabilities. Runtime workload support requires the in-process driver and generated program bridge.
-/// </remarks>
 public sealed class InProcessPlatform : FabricPlatform
 {
+    private readonly FrozenDictionary<string, Func<string?, string[], Task<int>>> _programs;
+
+    /// <summary>
+    /// Creates an in-process platform with no program bindings.
+    /// </summary>
+    public InProcessPlatform()
+    {
+        _programs = FrozenDictionary<string, Func<string?, string[], Task<int>>>.Empty;
+    }
+
+    /// <summary>
+    /// Creates an in-process platform with the program bridges supplied by the application.
+    /// </summary>
+    /// <param name="programs">Maps workload program names to generated <c>RunTierAsync</c> method groups.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="programs"/> is null or contains a null bridge.</exception>
+    /// <exception cref="ArgumentException">A program name is empty or white space.</exception>
+    public InProcessPlatform(IReadOnlyDictionary<string, Func<string?, string[], Task<int>>> programs)
+    {
+        ArgumentNullException.ThrowIfNull(programs);
+        foreach (var program in programs)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(program.Key, nameof(programs));
+            ArgumentNullException.ThrowIfNull(program.Value, nameof(programs));
+        }
+
+        _programs = programs.ToFrozenDictionary(StringComparer.Ordinal);
+    }
+
     /// <summary>
     /// Gets the platform's name, <c>inprocess</c>.
     /// </summary>
@@ -45,16 +74,18 @@ public sealed class InProcessPlatform : FabricPlatform
     /// <inheritdoc />
     public override ApiVersion ContractVersion => PlatformContractVersion;
 
-    /// <summary>Registers the in-process fault classifier and workload extension.</summary>
+    /// <summary>Registers the in-process fault classifier, workload extension, and driver.</summary>
     /// <param name="platform">The platform builder receiving the registrations.</param>
     /// <exception cref="System.ArgumentNullException"><paramref name="platform"/> is null.</exception>
     /// <exception cref="System.InvalidOperationException">Configuration has ended, the platform is different, or the workload extension is already registered.</exception>
     public override void Configure(IFabricPlatformBuilder platform)
     {
-        System.ArgumentNullException.ThrowIfNull(platform);
+        ArgumentNullException.ThrowIfNull(platform);
 
+        var classifier = new InProcessFaultClassifier();
         platform
-            .AddFaultClassifier(new InProcessFaultClassifier())
-            .AddExtension(new InProcessWorkloadExtension());
+            .AddFaultClassifier(classifier)
+            .AddExtension(new InProcessWorkloadExtension())
+            .AddDriver<IWorkloadDriver<InProcessWorkload>>(new InProcessWorkloadDriver(_programs, classifier));
     }
 }

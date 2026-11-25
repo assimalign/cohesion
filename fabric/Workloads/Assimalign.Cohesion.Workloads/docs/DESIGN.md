@@ -37,7 +37,8 @@ flowchart TD
 - **Mounts reach Storage by `$ref`.** `WorkloadMount.Volume` is a `FabricRef`, so the area does
   not reference Storage (rule F4).
 - **A source names exactly one of a program or an image.** The factories enforce it; a source read
-  from JSON can break it, and `Check` reports `WorkloadSourceAmbiguous`.
+  from JSON can break it, and `Check` reports `WorkloadSourceAmbiguous`. A program source may
+  also name its tier. Omitting the tier selects the program's primary entry.
 - **Revision and workload-hash logic stays in the driver.** Deciding create, update, or nothing is
   each platform's business (today's platform rule 3), not this contract's.
 
@@ -81,7 +82,6 @@ platform has no workload driver. See the [fabric root design](../../../Fabric/As
 
 ## Later stages
 
-The in-process workload driver and generated program bridge are the next runtime work.
 The workload resource provider belongs to the later ResourceManager work.
 
 ## AOT posture

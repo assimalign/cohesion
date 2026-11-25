@@ -48,6 +48,11 @@ public sealed record WorkloadCapabilities(
             items.Add(new FabricDiagnostic(FabricDiagnosticSeverity.Error, "WorkloadSourceAmbiguous", ErrorMessages.WorkloadSourceAmbiguous, "spec.source"));
         }
 
+        if (spec.Source.Tier is { } tier && (spec.Source.Program is null || string.IsNullOrWhiteSpace(tier)))
+        {
+            items.Add(new FabricDiagnostic(FabricDiagnosticSeverity.Error, "WorkloadTierInvalid", ErrorMessages.WorkloadTierInvalid, "spec.source.tier"));
+        }
+
         if (spec.Source.Program is not null)
         {
             Add(items, ProgramSource, platform, policy, "program sources", "spec.source.program");

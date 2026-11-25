@@ -29,6 +29,11 @@ internal sealed class InProcessFaultClassifier : IFabricFaultClassifier
                 FaultDisposition.NeedsChange,
                 string.Format(CultureInfo.CurrentCulture, ErrorMessages.ProgramMissing, resource),
                 detail),
+            InProcessFaultReasons.WorkloadInvalid => new FabricFault(
+                FaultCode.ConfigInvalid,
+                FaultDisposition.NeedsChange,
+                string.Format(CultureInfo.CurrentCulture, ErrorMessages.WorkloadInvalid, resource),
+                detail),
             _ => new FabricFault(
                 FaultCode.PlatformError,
                 FaultDisposition.NeedsChange,
