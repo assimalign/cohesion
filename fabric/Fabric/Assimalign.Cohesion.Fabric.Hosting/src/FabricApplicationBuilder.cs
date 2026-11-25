@@ -2,10 +2,17 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using System.Threading;
+using System.Threading.Tasks;
 
+using Assimalign.Cohesion.Configuration;
+using Assimalign.Cohesion.Configuration.Json;
 using Assimalign.Cohesion.DependencyInjection;
+using Assimalign.Cohesion.FileSystem;
+using Assimalign.Cohesion.Hosting;
+using Assimalign.Cohesion.Logging;
 
 using ErrorMessages = Assimalign.Cohesion.Fabric.Hosting.ErrorMessages;
 
@@ -19,6 +26,8 @@ public sealed class FabricApplicationBuilder : IFabricApplicationBuilder
     private readonly List<DeclarationContext> _resources = new();
     private readonly Dictionary<ResourceDeclaration, string> _waiting = new();
     private readonly Dictionary<string, string> _claims = new();
+    private readonly HostEnvironment _hostEnvironment;
+    private readonly PhysicalFileSystem _contentRoot;
     private int _isBuilt;
 
     internal FabricApplicationBuilder(string name, Platform[] targetPlatforms)
@@ -33,6 +42,30 @@ public sealed class FabricApplicationBuilder : IFabricApplicationBuilder
         TargetPlatforms = Array.AsReadOnly(targetPlatforms);
         Environment = new EnvironmentSection(this);
         Authorization = new AuthorizationSection(this);
+        var root = FileSystemPath.Parse(AppEnvironment.GetValue(AppEnvironment.Variables.ContentRoot) ?? AppContext.BaseDirectory);
+        _hostEnvironment = new HostEnvironment(AppEnvironment.GetValue(AppEnvironment.Variables.Environment) ?? "production")
+        {
+            ContentRootPath = root,
+        };
+        _contentRoot = new PhysicalFileSystem(new PhysicalFileSystemOptions { Root = root, IsReadOnly = true });
+        Configuration = new ConfigurationManager();
+        Logging = new LoggerFactoryBuilder();
+
+        try
+        {
+            Configuration
+                .AddJsonFile(_contentRoot, "appsettings.json", optional: true)
+                .AddJsonFile(_contentRoot, $"appsettings.{_hostEnvironment.Name}.json", optional: true)
+                .AddEnvironmentVariables("COHESION_CONFIG__");
+        }
+        catch
+        {
+            using (_contentRoot)
+            {
+                Configuration.Dispose();
+            }
+            throw;
+        }
     }
 
     /// <summary>
@@ -40,6 +73,17 @@ public sealed class FabricApplicationBuilder : IFabricApplicationBuilder
     /// factories or instances. Registration closes when the application is built.
     /// </summary>
     public ServiceProviderBuilder Services { get; }
+
+    /// <summary>
+    /// Gets the host configuration. Optional appsettings files are loaded from the content root,
+    /// followed by variables prefixed with <c>COHESION_CONFIG__</c>.
+    /// </summary>
+    public ConfigurationManager Configuration { get; }
+
+    /// <summary>
+    /// Gets the logging builder used to create the application's logger factory.
+    /// </summary>
+    public LoggerFactoryBuilder Logging { get; }
 
     /// <summary>
     /// Gets the application name.
@@ -84,20 +128,39 @@ public sealed class FabricApplicationBuilder : IFabricApplicationBuilder
         {
             throw new InvalidOperationException(ErrorMessages.ApplicationAlreadyBuilt);
         }
-        if (Services.Container is ServiceContainer container)
+        IServiceProvider? provider = null;
+        ILoggerFactory? loggerFactory = null;
+        try
         {
-            container.MakeReadOnly();
-        }
+            if (_waiting.Count > 0)
+            {
+                var (declaration, resource) = _waiting.First();
+                throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.UnusedDeclaration, declaration.GetDeclarationTypeName(), resource));
+            }
+            Authorization.RefuseRolesOfAbsentAreas([.. _resources.Select(resource => resource.Identity.Type)]);
 
-        if (_waiting.Count > 0)
+            loggerFactory = Logging.Build();
+            Services.AddSingleton<IHostEnvironment>(_hostEnvironment);
+            Services.AddSingleton<IConfiguration>(Configuration);
+            Services.AddSingleton<ILoggerFactory>(loggerFactory);
+            (Services.Container as ServiceContainer)?.MakeReadOnly();
+            provider = ((IServiceProviderBuilder)Services).Build();
+            return new FabricApplication(new FabricApplicationContext(this, provider, _hostEnvironment, loggerFactory, _contentRoot));
+        }
+        catch (Exception failure)
         {
-            var (declaration, resource) = _waiting.First();
-            throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.UnusedDeclaration, declaration.GetDeclarationTypeName(), resource));
+            (Services.Container as ServiceContainer)?.MakeReadOnly();
+            try
+            {
+                Task.Run(async () => await FabricApplicationContext.DisposeCompositionAsync(
+                    provider, loggerFactory, Configuration, _contentRoot).ConfigureAwait(false)).GetAwaiter().GetResult();
+            }
+            catch (Exception cleanupFailure)
+            {
+                throw new AggregateException(failure, cleanupFailure);
+            }
+            throw;
         }
-        Authorization.RefuseRolesOfAbsentAreas([.. _resources.Select(resource => resource.Identity.Type)]);
-
-        var provider = ((IServiceProviderBuilder)Services).Build();
-        return new FabricApplication(new FabricApplicationContext(this, provider));
     }
 
     IFabricApplication IFabricApplicationBuilder.Build() => Build();

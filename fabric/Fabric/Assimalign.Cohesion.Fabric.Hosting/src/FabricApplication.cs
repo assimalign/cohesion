@@ -60,7 +60,7 @@ public sealed class FabricApplication : Host<FabricApplicationContext>, IFabricA
         {
             if (disposing)
             {
-                await Context.DisposeServiceProviderAsync().ConfigureAwait(false);
+                await Context.DisposeCompositionAsync().ConfigureAwait(false);
             }
         }
     }

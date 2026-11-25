@@ -244,29 +244,7 @@ public sealed class DeclarationContext
 
     internal void Access(ResourceLock? resourceLock, RoleAssignment[] roles, string[] allowBind)
     {
-        var area = Names.Area(Identity.Type);
-        for (var index = 0; index < roles.Length; index++)
-        {
-            var role = roles[index].Role;
-            _app.Authorization.Mine(role);
-            if (role is CustomRole custom && !custom.Covers(area))
-            {
-                throw Refuse(string.Format(CultureInfo.CurrentCulture, ErrorMessages.CustomRoleAreaMismatch, role.Name, Identity.Type, string.Join(" and ", custom.Reach), string.Join(" or ", custom.Reach)));
-            }
-            if (!role.Covers(area))
-            {
-                throw Refuse(string.Format(CultureInfo.CurrentCulture, ErrorMessages.RoleAreaMismatch, role.Name, role.Areas[0], Identity.Type, area));
-            }
-            if (role is CustomRole typed && !typed.Grants(Identity.Type))
-            {
-                var types = typed.TypesOf(area);
-                throw Refuse(string.Format(CultureInfo.CurrentCulture, ErrorMessages.CustomRoleTypeMismatch, role.Name, Identity.Type, area, string.Join(" and ", types), string.Join(" or ", types)));
-            }
-            if (roles.Take(index).Any(roles[index].Same))
-            {
-                throw Refuse(string.Format(CultureInfo.CurrentCulture, ErrorMessages.DuplicateResourceRoleAssignment, role.Name, roles[index].Principal.Kind, roles[index].Principal.Name));
-            }
-        }
+        _app.Authorization.RefuseResourceAssignments(Identity.Type, roles, Refuse);
         for (var index = 0; index < allowBind.Length; index++)
         {
             var name = Names.Check(allowBind[index], "an application name in AllowBind");

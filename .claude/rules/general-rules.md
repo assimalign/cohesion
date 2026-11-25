@@ -51,9 +51,10 @@ become customer projects.
 
 A resource-provider package (`Assimalign.Cohesion.<Area>.ResourceProvider`) pins
 `Assimalign.Cohesion.Fabric.Providers` and declares all of its types in that namespace.
-The fabric root, Fabric.Authoring, Fabric.Programs, Fabric.Hosting, fabric areas, and platform
-packages keep their own namespace pins. Their AppHost authoring types declare `Assimalign.Cohesion.Fabric.Providers` as a file-level exception. Any
-internal type in that shared namespace includes its area in its name to prevent collisions.
+The fabric root, Fabric.Authoring, Fabric.Authorization, Fabric.Programs, Fabric.Hosting, fabric
+areas, and platform packages keep their own namespace pins. Their AppHost authoring types declare
+`Assimalign.Cohesion.Fabric.Providers` as a file-level exception. Any internal type in that shared
+namespace includes its area in its name to prevent collisions.
 
 ### Target framework
 - Libraries target `net10.0` — but the target framework is centrally managed via `TargetFrameworkLatest` in `build/Targets/Build.TargetFramework.props`, so per-project overrides are normally not needed.

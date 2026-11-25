@@ -5,7 +5,7 @@ ResourceManager (one per environment) with opt-in providers. `fabric/` holds wha
 made of, independent of any resource area and any out-of-process platform:
 
 - **The fabric family** (`Fabric/`) includes the shared wire and provider contracts, the AppHost
-  authoring and program vocabulary, and the hosting project that builds and runs an AppHost.
+  authoring, authorization and program vocabulary, and the hosting project that builds and runs an AppHost.
 - **The fabric areas** (`Workloads/`, `Networking/`, `Storage/`): the small portable core every
   platform implements, emulates, or rejects: what to run, ports, replicas, exposure, volumes.
   Each area also owns its AppHost section, declaration types, and resource handles.
@@ -25,16 +25,19 @@ other contracts.
 resource document, never through a type reference. The rules are in
 [`.claude/rules/fabric.md`](../.claude/rules/fabric.md) and are enforced by the build.
 
-The arrows show direct project references. Authoring depends on the root. Programs and Hosting
-depend on Authoring. Workloads and Networking use Programs. Storage uses Authoring. InProcess
-uses all three areas. Hosting also references the shared Hosting and DependencyInjection libraries.
+The arrows show direct project references. Authorization depends on the root. Authoring uses both.
+Programs and Hosting depend on Authoring. Workloads and Networking use Programs. Storage uses
+Authoring. InProcess uses all three areas. Hosting also references the shared Configuration,
+DependencyInjection, FileSystem.Physical, Hosting and Logging libraries.
 
 ```mermaid
 flowchart LR
     Authoring["Fabric.Authoring"] --> Root["Assimalign.Cohesion.Fabric"]
+    Authoring --> Authorization["Fabric.Authorization"]
+    Authorization --> Root
     Programs["Fabric.Programs"] --> Authoring
     Hosting["Fabric.Hosting"] --> Authoring
-    Hosting --> Dependencies["Hosting and DependencyInjection libraries"]
+    Hosting --> Dependencies["Configuration, DependencyInjection, FileSystem.Physical, Hosting and Logging"]
     Workloads["Workloads"] --> Programs
     Networking["Networking"] --> Programs
     Storage["Storage"] --> Authoring
@@ -49,9 +52,10 @@ The dotted edge is one that COHFAB001 rejects: a fabric area may not reference a
 | Project | Role | References |
 | --- | --- | --- |
 | [`Assimalign.Cohesion.Fabric`](Fabric/Assimalign.Cohesion.Fabric/docs/OVERVIEW.md) | Envelope, references, provider and platform contracts | None |
-| [`Assimalign.Cohesion.Fabric.Authoring`](Fabric/Assimalign.Cohesion.Fabric.Authoring/docs/OVERVIEW.md) | Builder interfaces, declarations, authorization and runner contracts | Fabric |
+| [`Assimalign.Cohesion.Fabric.Authoring`](Fabric/Assimalign.Cohesion.Fabric.Authoring/docs/OVERVIEW.md) | Builder interfaces, declarations, authorization section and runner contracts | Fabric, Fabric.Authorization |
+| [`Assimalign.Cohesion.Fabric.Authorization`](Fabric/Assimalign.Cohesion.Fabric.Authorization/docs/OVERVIEW.md) | Roles, permissions, principals, assignments, locks, and role checks | Fabric |
 | [`Assimalign.Cohesion.Fabric.Programs`](Fabric/Assimalign.Cohesion.Fabric.Programs/docs/OVERVIEW.md) | Project-backed declarations and resources, tiers, hatches, sizing, scale and ports | Fabric.Authoring |
-| [`Assimalign.Cohesion.Fabric.Hosting`](Fabric/Assimalign.Cohesion.Fabric.Hosting/docs/OVERVIEW.md) | AppHost builder, application and printing runner | Fabric.Authoring, DependencyInjection, Hosting |
+| [`Assimalign.Cohesion.Fabric.Hosting`](Fabric/Assimalign.Cohesion.Fabric.Hosting/docs/OVERVIEW.md) | AppHost builder, application and printing runner | Fabric.Authoring, Configuration, Configuration.EnvironmentVariables, Configuration.Json, DependencyInjection, FileSystem.Physical, Hosting, Logging |
 | [`Assimalign.Cohesion.Workloads`](Workloads/Assimalign.Cohesion.Workloads/docs/OVERVIEW.md) | Workload spec, driver contract, capabilities, workload authoring | Fabric.Programs |
 | [`Assimalign.Cohesion.Networking`](Networking/Assimalign.Cohesion.Networking/docs/OVERVIEW.md) | Exposure spec and networking authoring | Fabric.Programs |
 | [`Assimalign.Cohesion.Storage`](Storage/Assimalign.Cohesion.Storage/docs/OVERVIEW.md) | Volume spec and volume authoring | Fabric.Authoring |

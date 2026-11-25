@@ -4,12 +4,13 @@ Shared AppHost declarations and interfaces. Providers extend `IFabricApplication
 `IResourceScope` to expose typed sections. `IFabricApplication` represents the built application.
 
 The package also holds callbacks, sealing collections, portable values, environment references,
-authorization, resource identities, and the runner contract. Resource kinds can supply a
+the authorization section, resource identities, and the runner contract. The authorization
+vocabulary (roles, permissions, principals, assignments and locks) is in Fabric.Authorization. Resource kinds can supply a
 declaration hook and a description label.
 
 Use `Authorization.AddRoleDefinition` with a declaration object or a description and an
 optional synchronous callback. `AddRoleAssignment` takes a role and a principal.
 
-References Fabric.
+References Fabric and Fabric.Authorization.
 
 See [DESIGN.md](DESIGN.md).

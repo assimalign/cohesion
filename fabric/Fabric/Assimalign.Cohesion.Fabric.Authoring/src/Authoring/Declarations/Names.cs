@@ -43,8 +43,6 @@ public static class Names
             ? throw new ArgumentException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.MissingDeclarationName, what))
             : name;
 
-    internal static string Area(ResourceTypeName type) => type.Value.Split('/')[0];
-
     /// <summary>
     /// Checks the spelling of a literal host name.
     /// </summary>

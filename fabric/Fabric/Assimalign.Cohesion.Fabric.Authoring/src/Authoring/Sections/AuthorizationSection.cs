@@ -2,7 +2,6 @@ using System;
 using System.ComponentModel;
 using System.Collections.Generic;
 using System.Globalization;
-using System.Linq;
 using System.Runtime.CompilerServices;
 
 using ErrorMessages = Assimalign.Cohesion.Fabric.Authoring.ErrorMessages;
@@ -15,7 +14,10 @@ namespace Assimalign.Cohesion.Fabric.Providers;
 // Deviates from the repo interface-first rule per design decision: the authoring API exposes a concrete section to provide its typed verbs.
 public sealed class AuthorizationSection
 {
+    private static readonly ConditionalWeakTable<IFabricApplicationBuilder, object> _ownerTokens = new();
+
     private readonly IFabricApplicationBuilder _app;
+    private readonly object _ownerToken;
     private readonly List<RoleAssignment> _assignments = new();
     private readonly List<CustomRole> _definitions = new();
 
@@ -25,6 +27,7 @@ public sealed class AuthorizationSection
     public AuthorizationSection(IFabricApplicationBuilder app)
     {
         this._app = app;
+        _ownerToken = _ownerTokens.GetOrCreateValue(app);
     }
 
     internal IReadOnlyList<CustomRole> Definitions => _definitions.AsReadOnly();
@@ -59,17 +62,14 @@ public sealed class AuthorizationSection
     {
         _app.RefuseAfterBuild("A role definition");
         Names.Check(name, "a role name");
-        if (Roles.Reserved(name) is { } predefined)
-        {
-            throw new ArgumentException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.ReservedRoleName, name, predefined));
-        }
+        Roles.CheckName(name);
         var declaration = read();
         if (_definitions.Exists(other => other.Name == name))
         {
             throw new InvalidOperationException(
                 string.Format(CultureInfo.CurrentCulture, ErrorMessages.DuplicateRoleDefinition, name, _app.Name));
         }
-        var role = declaration.Define(_app, name);
+        var role = declaration.Define(_ownerToken, _app.Name, name);
         _definitions.Add(role);
         return role;
     }
@@ -85,41 +85,18 @@ public sealed class AuthorizationSection
     {
         _app.RefuseAfterBuild("A role assignment");
         var assignment = new RoleAssignment(role, principal);
-        Mine(role);
-        if (_assignments.Exists(assignment.Same))
-        {
-            throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.DuplicateApplicationRoleAssignment, role.Name, principal.Kind, principal.Name));
-        }
+        RoleChecks.CheckApplicationAssignment(assignment, _assignments, _ownerToken, _app.Name);
         _assignments.Add(assignment);
     }
 
-    internal void Mine(Role role)
-    {
-        if (role is CustomRole { Owner: var owner } && !ReferenceEquals(owner, _app))
-        {
-            throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.ForeignBuilderRole, role.Name, owner.Name, _app.Name));
-        }
-    }
+    internal void RefuseResourceAssignments(
+        ResourceTypeName type, RoleAssignment[] assignments, Func<string, InvalidOperationException> refuse)
+        => RoleChecks.RefuseResourceAssignments(type, assignments, _ownerToken, _app.Name, refuse);
 
     /// <summary>Validates the application roles against the resource types declared by the application.</summary>
     /// <param name="types">The resource types in the application.</param>
     /// <exception cref="InvalidOperationException">A role grants no declared resource type.</exception>
     [EditorBrowsable(EditorBrowsableState.Never)]
     public void RefuseRolesOfAbsentAreas(IReadOnlyList<ResourceTypeName> declaredTypes)
-    {
-        var declaredAreas = declaredTypes.Select(type => Names.Area(type)).ToArray();
-        var absent = _assignments.Find(a => a.Role.Areas.Count > 0 && !a.Role.Areas.Any(declaredAreas.Contains));
-        if (absent is not null)
-        {
-            throw new InvalidOperationException(absent.Role is CustomRole
-            ? string.Format(CultureInfo.CurrentCulture, ErrorMessages.ApplicationCustomRoleAreaMismatch, absent.Role.Name, string.Join(" and ", absent.Role.Areas), _app.Name)
-            : string.Format(CultureInfo.CurrentCulture, ErrorMessages.ApplicationRoleAreaMismatch, absent.Role.Name, string.Join(" and ", absent.Role.Areas), _app.Name));
-        }
-
-        if (_assignments.Find(a => a.Role is CustomRole { Areas.Count: > 0 } custom
-            && !declaredTypes.Any(custom.Grants)) is { Role: CustomRole idle })
-        {
-            throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.ApplicationRoleTypeMismatch, idle.Name, string.Join(" and ", idle.Reach), _app.Name));
-        }
-    }
+        => RoleChecks.RefuseRolesOfAbsentAreas(_assignments, declaredTypes, _app.Name);
 }

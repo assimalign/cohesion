@@ -1,4 +1,9 @@
+using System;
+using System.ComponentModel;
+using System.Globalization;
 using System.Linq;
+
+using ErrorMessages = Assimalign.Cohesion.Fabric.Authorization.ErrorMessages;
 
 namespace Assimalign.Cohesion.Fabric.Providers;
 
@@ -40,9 +45,17 @@ public static class Roles
         internal static PredefinedRole Role(string name) => new Own().Define(name);
     }
 
-    internal static string? Reserved(string name)
+    /// <summary>Validates that the name is available for a custom role.</summary>
+    /// <param name="name">The proposed role name.</param>
+    /// <exception cref="ArgumentException">The name is reserved for a predefined role.</exception>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public static void CheckName(string name)
     {
         static string Plain(string text) => text.Replace(" ", "").Replace("-", "").ToLowerInvariant();
-        return _ownNames.FirstOrDefault(predefined => Plain(predefined) == Plain(name));
+        var plainName = Plain(name);
+        if (_ownNames.FirstOrDefault(predefined => Plain(predefined) == plainName) is { } predefined)
+        {
+            throw new ArgumentException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.ReservedRoleName, name, predefined));
+        }
     }
 }

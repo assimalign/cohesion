@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using Assimalign.Cohesion.DependencyInjection;
 using Assimalign.Cohesion.Fabric.Authoring;
 using Assimalign.Cohesion.Fabric.Providers;
+using Assimalign.Cohesion.Logging;
 
 using Shouldly;
 using Xunit;
@@ -34,7 +35,9 @@ public class FabricApplicationRunnerTests
         try
         {
             Console.SetOut(output);
-            await using IFabricApplication app = builder.Build();
+            await using var app = builder.Build();
+            var loggerFactory = app.Context.ServiceProvider.GetRequiredService<ILoggerFactory>();
+            loggerFactory.Providers.ShouldBeEmpty();
             (await app.RunAsync(null)).ShouldBe(0);
         }
         finally

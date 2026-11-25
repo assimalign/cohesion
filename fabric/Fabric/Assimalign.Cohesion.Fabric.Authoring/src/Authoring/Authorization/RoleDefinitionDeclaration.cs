@@ -77,8 +77,8 @@ public sealed class RoleDefinitionDeclaration : CallbackOptions
         }
     }
 
-    internal CustomRole Define(IFabricApplicationBuilder app, string name)
+    internal CustomRole Define(object ownerToken, string ownerName, string name)
         => _basedOn is null && _permissions.Length == 0
             ? throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.EmptyRoleDefinition, name))
-            : new(app, name, _description, _basedOn, _permissions);
+            : new(ownerToken, ownerName, name, _description, _basedOn, _permissions);
 }

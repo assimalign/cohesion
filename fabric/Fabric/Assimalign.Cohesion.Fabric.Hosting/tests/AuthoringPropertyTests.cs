@@ -24,6 +24,7 @@ public sealed class AuthoringPropertyTests(ITestOutputHelper output)
         [
             typeof(FabricRef).Assembly,
             typeof(IFabricApplicationBuilder).Assembly,
+            typeof(Role).Assembly,
             typeof(ProgramResource).Assembly,
             typeof(FabricApplication).Assembly,
             typeof(Workload).Assembly,
