@@ -108,6 +108,27 @@ The SDK pin check in `sdks/Assimalign.Cohesion.Sdk/Targets/Assimalign.Cohesion.S
 
 No installer required. Resource consumers get the hosting kernel and their area framework through the chain `Sdk.<Domain>` → `Sdk` (base) → `Microsoft.NET.Sdk`. Direct base-SDK consumers get build tooling only and choose packages/frameworks explicitly.
 
+### Program tier entries
+
+A program that uses `Assimalign.Cohesion.SourceGeneration` can declare one item per named entry.
+Use `Include` for the tier name, `Entry` for the qualified declaring type and method,
+and `Stateful` to describe the tier's state requirement for publishing.
+
+```xml
+<ItemGroup>
+  <CohesionTierEntry Include="worker"
+                     Entry="Example.Service.TierEntries.RunWorkerAsync"
+                     Stateful="false" />
+</ItemGroup>
+```
+
+The repository build forwards the items as compiler-visible `AdditionalFiles` metadata.
+The generator emits a public `ProgramBridge.RunTierAsync(string? tier, string[] args)` in
+`Assimalign.Cohesion.Generated.<assembly name>`. It calls the named entry or, when the tier
+is null or empty, the program's own `Main`. A program with only a primary entry can opt in with
+`CohesionGenerateProgramBridge=true`. COHTIER0001 is a build error when a tier entry cannot
+be called as `public static Task<int> Method(string[] args)`. `Stateful` is metadata for publishers.
+
 ## Each SDK auto-includes one or more `<FrameworkReference>`s
 
 | Consumer SDK | Auto-included frameworks |

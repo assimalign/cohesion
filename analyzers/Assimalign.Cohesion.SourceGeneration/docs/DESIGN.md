@@ -26,6 +26,16 @@ ships the analyzer; the App targeting pack supplies it to SDK consumers. In-repo
 reference `CohesionAnalyzerReference Include="Assimalign.Cohesion.SourceGeneration"` when they call
 projected verbs. The analyzer targets netstandard2.0; consuming projects use C# 14 and .NET 10.
 
+## Program bridge
+
+`ProgramBridgeGenerator` serves executables using Core's program runtime contract. The build
+supplies the tier name and entry method through compiler-visible additional-file metadata. The
+generator resolves tier methods against the program's compilation and emits direct calls.
+It uses the compiler's entry-point symbol for the primary call and emits an `UnsafeAccessor`
+when the compiler-generated or private entry point is inaccessible. The bridge returns the exit
+code for integer-returning entries and zero on successful completion of void or `Task` entries.
+The public static method lets a platform bind the bridge as a delegate at compile time.
+
 ## Closed target catalog
 
 The schema is version 2. Constructor arguments are:
