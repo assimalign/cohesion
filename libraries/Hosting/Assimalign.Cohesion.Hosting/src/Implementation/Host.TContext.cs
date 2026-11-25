@@ -113,6 +113,7 @@ public abstract class Host<TContext> : IHost, IHostRunDispatcher where TContext 
                 cancellationToken.Register(Context.Shutdown);
 
             await OnStartingAsync(cancellationToken).ConfigureAwait(false);
+            Context.Agent.StartConnection();
             _startFailureHookException = null;
             serviceStartupEntered = true;
 

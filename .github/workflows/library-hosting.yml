@@ -4,6 +4,7 @@ on:
     paths:
       - "build/TestSupport/**"
       - "libraries/Hosting/**"
+      - "libraries/Core/Assimalign.Cohesion.Core/src/AppEnvironment*.cs"
       - "!libraries/Hosting/**/*.slnx"
       - "!libraries/Hosting/**/*.md"
       - ".github/workflows/library-hosting.yml" # When Pipeline File Changes
@@ -52,7 +53,8 @@ jobs:
         # One leg per OS builds and tests the whole area: the inner list is a single matrix value
         # that .github/actions/build receives whole. The release inventory guard reads this list.
         projects: [[
-            "Assimalign.Cohesion.Hosting"
+            "Assimalign.Cohesion.Hosting",
+            "Assimalign.Cohesion.Hosting.Agent"
           ]]
     steps:
       - uses: actions/checkout@v7
