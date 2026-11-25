@@ -20,7 +20,7 @@ public abstract class ProgramResource : PhysicalResource
     /// <param name="predefined">The defaults provided by the resource type, when available.</param>
     protected ProgramResource(ResourceIdentity identity, Predefined predefined) : base(identity)
     {
-        Ports = identity.Ports ?? predefined.Ports;
+        Ports = ProgramDeclarationContext.Find(identity)?.Ports ?? predefined.Ports;
     }
 
     /// <summary>

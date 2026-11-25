@@ -14,11 +14,13 @@ namespace Assimalign.Cohesion.Fabric.Providers;
 public sealed class FabricApplicationContext : HostContext
 {
     private readonly FabricApplicationBuilder _builder;
+    private readonly IReadOnlyList<(ResourceIdentity Identity, string Description)> _resources;
     private int _isServiceProviderDisposed;
 
     internal FabricApplicationContext(FabricApplicationBuilder builder, IServiceProvider serviceProvider)
     {
         _builder = builder;
+        _resources = builder.DescribeResources();
         ServiceProvider = serviceProvider;
     }
 
@@ -35,7 +37,7 @@ public sealed class FabricApplicationContext : HostContext
     internal IReadOnlyList<Platform> TargetPlatforms => _builder.TargetPlatforms;
 
     internal FabricApplicationDefinition Definition(string command, string? optionValue)
-        => new(Name, TargetPlatforms, command, optionValue, _builder.Resources, _builder.Authorization, _builder.Environment);
+        => new(Name, TargetPlatforms, command, optionValue, _resources, _builder.Authorization, _builder.Environment);
 
     internal ValueTask DisposeServiceProviderAsync()
     {

@@ -7,9 +7,21 @@
 from `ProgramDeclaration` and `TierDeclaration` and select the hatch that exposes their supported
 settings. Concrete hatches and mounts support target-typed initialization.
 
-`PhysicalResource` covers single programs and composites. `ProgramResource` gives a single
-program typed access to its effective ports. `WorkloadPort` serves both the AppHost declaration
-and the workload wire spec. Mounts use Authoring's `VolumeResource` handle.
+Programs owns `Predefined`, `PlatformNeeds`, `Size`, `Scale`, `WorkloadClass`, and the port
+types `ResourcePort`, `PortProtocol`, `PortExposure`, and `PortName`. `Predefined` implements
+Authoring's defaults hook. It validates platform requirements before the declaration runs and
+initializes the program's declared facts. `ProgramDeclaration` and provider hooks validate
+the source, settings, sizing, and port conflicts. At completion Programs claims the physical
+name within the application and renders the class or composite label. Tier blocks receive the
+tier's defaults at their attachment site.
+
+`PhysicalResource` covers single programs and composites. `ProgramResource.Ports` holds
+the effective ports for a single program, including hatch ports. Networking uses those ports
+and checks typed `PortName` ownership. Programs supplies extension properties on
+`DeclarationContext`, `ResourceIdentity`, and `BlockSite` for providers and platforms that
+read scale or program defaults. The platform readbacks use the Fabric contract namespace
+so their names do not affect AppHost compiler diagnostics. `WorkloadPort` serves both
+the AppHost declaration and the workload wire spec. Mounts use Authoring's `VolumeResource` handle.
 
 ## Family map
 

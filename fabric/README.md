@@ -50,7 +50,7 @@ The dotted edge is one that COHFAB001 rejects: a fabric area may not reference a
 | --- | --- | --- |
 | [`Assimalign.Cohesion.Fabric`](Fabric/Assimalign.Cohesion.Fabric/docs/OVERVIEW.md) | Envelope, references, provider and platform contracts | None |
 | [`Assimalign.Cohesion.Fabric.Authoring`](Fabric/Assimalign.Cohesion.Fabric.Authoring/docs/OVERVIEW.md) | Builder interfaces, declarations, authorization and runner contracts | Fabric |
-| [`Assimalign.Cohesion.Fabric.Programs`](Fabric/Assimalign.Cohesion.Fabric.Programs/docs/OVERVIEW.md) | Project-backed declarations, program resources and workload hatches | Fabric.Authoring |
+| [`Assimalign.Cohesion.Fabric.Programs`](Fabric/Assimalign.Cohesion.Fabric.Programs/docs/OVERVIEW.md) | Project-backed declarations and resources, tiers, hatches, sizing, scale and ports | Fabric.Authoring |
 | [`Assimalign.Cohesion.Fabric.Hosting`](Fabric/Assimalign.Cohesion.Fabric.Hosting/docs/OVERVIEW.md) | AppHost builder, application and printing runner | Fabric.Authoring, DependencyInjection, Hosting |
 | [`Assimalign.Cohesion.Workloads`](Workloads/Assimalign.Cohesion.Workloads/docs/OVERVIEW.md) | Workload spec, driver contract, capabilities, workload authoring | Fabric.Programs |
 | [`Assimalign.Cohesion.Networking`](Networking/Assimalign.Cohesion.Networking/docs/OVERVIEW.md) | Exposure spec and networking authoring | Fabric.Programs |

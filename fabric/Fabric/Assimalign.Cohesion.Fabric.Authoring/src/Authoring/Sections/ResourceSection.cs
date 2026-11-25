@@ -16,7 +16,7 @@ public sealed class ResourceSection<TResource, TDeclaration>
 {
     private readonly IResourceScope _scope;
     private readonly ResourceTypeName _type;
-    private readonly Predefined? _predefined;
+    private readonly IResourceDeclarationDefaults? _defaults;
     private readonly Func<ResourceIdentity, TResource> _create;
 
     /// <summary>
@@ -24,19 +24,19 @@ public sealed class ResourceSection<TResource, TDeclaration>
     /// </summary>
     /// <param name="scope">The scope in which the resource is declared.</param>
     /// <param name="type">The resource type identifier.</param>
-    /// <param name="predefined">The defaults provided by the resource type, when available.</param>
+    /// <param name="defaults">The defaults provided by the resource type, when available.</param>
     /// <param name="create">The factory that constructs the resource handle.</param>
     /// <remarks>For use by provider, fabric or platform packages.</remarks>
     [EditorBrowsable(EditorBrowsableState.Never)]
     public ResourceSection(
         IResourceScope scope,
         ResourceTypeName type,
-        Predefined? predefined,
+        IResourceDeclarationDefaults? defaults,
         Func<ResourceIdentity, TResource> create)
     {
         this._scope = scope;
         this._type = type;
-        this._predefined = predefined;
+        this._defaults = defaults;
         this._create = create;
     }
 
@@ -50,7 +50,7 @@ public sealed class ResourceSection<TResource, TDeclaration>
     /// <exception cref="InvalidOperationException">The declaration conflicts with the application or another declaration.</exception>
     [OverloadResolutionPriority(1)]
     public TResource Add(string name, TDeclaration declaration)
-        => _create(_scope.Declare(_type, name, Callback.Object(name, declaration), _predefined));
+        => _create(_scope.Declare(_type, name, Callback.Object(name, declaration), _defaults));
 
     /// <summary>
     /// Declares a resource backed by the provider configured by an optional callback.
@@ -61,5 +61,5 @@ public sealed class ResourceSection<TResource, TDeclaration>
     /// <exception cref="ArgumentException">The declaration input is invalid or the callback is async.</exception>
     /// <exception cref="InvalidOperationException">The declaration conflicts with the application or another declaration.</exception>
     public TResource Add(string name, Action<TDeclaration>? configure = null)
-        => _create(_scope.Declare(_type, name, Callback.Run(name, new TDeclaration(), configure), _predefined));
+        => _create(_scope.Declare(_type, name, Callback.Run(name, new TDeclaration(), configure), _defaults));
 }

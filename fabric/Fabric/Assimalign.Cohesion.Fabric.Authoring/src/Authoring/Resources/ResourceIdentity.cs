@@ -49,16 +49,6 @@ public sealed class ResourceIdentity
     /// </summary>
     public Platform? OnlyOn { get; }
     internal bool IsFabric { get; set; }
-    /// <summary>Gets the effective ports recorded when declaring a program.</summary>
-    [EditorBrowsable(EditorBrowsableState.Never)]
-    public IReadOnlyList<ResourcePort>? Ports { get; internal set; }
-    /// <summary>
-    /// Gets the effective scale reported for the program, if any.
-    /// </summary>
-    /// <remarks>For platform packages validating settings against a workload’s instance range.</remarks>
-    [EditorBrowsable(EditorBrowsableState.Never)]
-    public Scale? Scale { get; internal set; }
-
     /// <summary>
     /// Reads a value attached to the resource identity by its provider.
     /// </summary>
@@ -70,5 +60,5 @@ public sealed class ResourceIdentity
     internal void SetTag(string key, string value) => _tags[key] = value;
 
     /// <inheritdoc />
-public override string ToString() => Application is null ? $"{Type}/{Name}" : $"{Application}/{Type}/{Name}";
+    public override string ToString() => Application is null ? $"{Type}/{Name}" : $"{Application}/{Type}/{Name}";
 }

@@ -10,9 +10,6 @@
   <data name="UnusedDeclaration" xml:space="preserve"><value>A declaration ({0}) that names '{1}' was written and never passed to an Add verb, so it declares nothing. Pass it to its section's Add verb, or remove it.</value></data>
   <data name="NullDeclaration" xml:space="preserve"><value>The declaration of '{0}' is null. Write new() {{ ... }} or options =&gt; {{ ... }} after the name.</value></data>
   <data name="DuplicateResourceDeclaration" xml:space="preserve"><value>{0}/{1} is declared twice in application '{2}'. Give the second resource another name.</value></data>
-  <data name="UnscopedPlatformRequirements" xml:space="preserve"><value>'{0}' needs {1} from its platform, which not every platform can give. Declare it through a platform's section, for example app.Kubernetes.{2}.Add&lt;Projects.X&gt;("{0}", ...).</value></data>
-  <data name="UnsupportedPlatformRequirements" xml:space="preserve"><value>The {0} platform cannot give '{1}' {2}. Declare it through a platform that can.</value></data>
-  <data name="DuplicateProgramName" xml:space="preserve"><value>'{0}' is already the name of {1}. Two programs of one application cannot share a name: their workloads, DNS names and telemetry would collide. Give this one another name.</value></data>
   <data name="ApplicationAlreadyBuilt" xml:space="preserve"><value>Build ran twice. Build the application once, after the declarations.</value></data>
   <data name="DeclarationAfterBuild" xml:space="preserve"><value>{0} is written below Build. Move this line above Build.</value></data>
 </root>

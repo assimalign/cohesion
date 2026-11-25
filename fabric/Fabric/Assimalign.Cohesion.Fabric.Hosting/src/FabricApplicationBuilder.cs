@@ -102,7 +102,8 @@ public sealed class FabricApplicationBuilder : IFabricApplicationBuilder
 
     IFabricApplication IFabricApplicationBuilder.Build() => Build();
 
-    internal IReadOnlyList<DeclarationContext> Resources => _resources;
+    internal (ResourceIdentity Identity, string Description)[] DescribeResources()
+        => _resources.Select(resource => (resource.Identity, resource.Describe())).ToArray();
 
     /// <summary>
     /// Gets the number of resources recorded by the builder.
@@ -140,15 +141,15 @@ public sealed class FabricApplicationBuilder : IFabricApplicationBuilder
     string? IFabricApplicationBuilder.Claim(string key, string holder) => _claims.TryAdd(key, holder) ? null : _claims[key];
 
     ResourceIdentity IResourceScope.Declare(
-        ResourceTypeName type, string name, ResourceDeclaration declaration, Predefined? predefined)
-        => Declare(type, name, declaration, predefined, onlyOn: null, runsPrivileged: false);
+        ResourceTypeName type, string name, ResourceDeclaration declaration, IResourceDeclarationDefaults? defaults)
+        => Declare(type, name, declaration, defaults, onlyOn: null, runsPrivileged: false);
 
     ResourceIdentity IFabricApplicationBuilder.Declare(ResourceTypeName type, string name,
-        ResourceDeclaration declaration, Predefined? predefined, Platform onlyOn, bool runsPrivileged)
-        => Declare(type, name, declaration, predefined, onlyOn, runsPrivileged);
+        ResourceDeclaration declaration, IResourceDeclarationDefaults? defaults, Platform onlyOn, bool runsPrivileged)
+        => Declare(type, name, declaration, defaults, onlyOn, runsPrivileged);
 
     private ResourceIdentity Declare(ResourceTypeName type, string name, ResourceDeclaration declaration,
-        Predefined? predefined, Platform? onlyOn, bool runsPrivileged)
+        IResourceDeclarationDefaults? defaults, Platform? onlyOn, bool runsPrivileged)
     {
         ((IFabricApplicationBuilder)this).RefuseAfterBuild($"The declaration of '{name}'");
         Names.Check(name, "a resource name");
@@ -162,25 +163,9 @@ public sealed class FabricApplicationBuilder : IFabricApplicationBuilder
             throw new InvalidOperationException(
                 string.Format(CultureInfo.CurrentCulture, ErrorMessages.DuplicateResourceDeclaration, type, name, Name));
         }
-        var needs = predefined?.Needs;
-        if (needs is not null && onlyOn is null)
-        {
-            throw new InvalidOperationException(
-                string.Format(CultureInfo.CurrentCulture, ErrorMessages.UnscopedPlatformRequirements, name, needs, type.Value.Split('.', '/')[1]));
-        }
-        if (needs is not null && !runsPrivileged)
-        {
-            throw new InvalidOperationException(
-                string.Format(CultureInfo.CurrentCulture, ErrorMessages.UnsupportedPlatformRequirements, onlyOn, name, needs));
-        }
         var identity = new ResourceIdentity(this, null, type, new ResourceName(name), onlyOn);
-        var context = new DeclarationContext(this, identity, predefined);
+        var context = new DeclarationContext(this, identity, defaults, runsPrivileged);
         declaration.Declare(context);
-        var sameName = _resources.FindIndex(other => other.IsPhysical && other.Identity.Name.Value == name);
-        if (context.IsPhysical && sameName >= 0)
-        {
-            throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.DuplicateProgramName, name, _resources[sameName].Identity.Type));
-        }
         _resources.Add(context);
         return identity;
     }

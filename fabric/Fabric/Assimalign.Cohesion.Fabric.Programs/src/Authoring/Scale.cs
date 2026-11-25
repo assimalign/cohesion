@@ -1,7 +1,7 @@
 using System;
 using System.Globalization;
 
-using ErrorMessages = Assimalign.Cohesion.Fabric.Authoring.ErrorMessages;
+using ErrorMessages = Assimalign.Cohesion.Fabric.Programs.ErrorMessages;
 
 namespace Assimalign.Cohesion.Fabric.Providers;
 

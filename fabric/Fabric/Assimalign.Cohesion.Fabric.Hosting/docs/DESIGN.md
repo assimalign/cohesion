@@ -11,7 +11,7 @@ builder even when validation fails.
 `FabricApplication` derives from `Host<FabricApplicationContext>` and owns the provider through its
 context. Disposal releases factory-owned services. `RunAsync(args)` validates the command line,
 returns 2 for a usage mistake, and executes the selected command with the registered
-`IFabricApplicationRunner`. When no runner is registered, it prints the recorded declarations and
+`IFabricApplicationRunner`. When no runner is registered, it prints the resource descriptions captured by `Build` and
 returns 0. Command execution ends when the runner returns.
 
 ## Dependencies
@@ -19,6 +19,15 @@ returns 0. Command execution ends when the runner returns.
 Assimalign.Cohesion.Fabric.Hosting also references the shared Assimalign.Cohesion.Hosting and
 Assimalign.Cohesion.DependencyInjection libraries. The AppHost declaration projects expose
 their contracts independently of the container.
+
+## Open questions
+
+- How should the application SDK register its runner without a line in the AppHost? One option
+  is an SDK-generated builder façade whose `CreateBuilder` registers the runner factory before
+  returning the builder. Another is a compile-time interceptor at the `CreateBuilder` call site.
+  Both options avoid reflection.
+- Should Fabric.Hosting be the only project under `fabric/` allowed to reference
+  `Assimalign.Cohesion.Hosting` or `Assimalign.Cohesion.DependencyInjection`? This is a proposal.
 
 ## Family map
 

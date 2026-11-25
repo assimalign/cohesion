@@ -17,7 +17,7 @@ namespace Assimalign.Cohesion.Fabric.Authoring;
 /// </remarks>
 public sealed class FabricApplicationDefinition
 {
-    private readonly IReadOnlyList<DeclarationContext> _resources;
+    private readonly IReadOnlyList<(ResourceIdentity Identity, string Description)> _resources;
     private readonly AuthorizationSection _authorization;
     private readonly EnvironmentSection _environment;
 
@@ -26,7 +26,7 @@ public sealed class FabricApplicationDefinition
     /// <param name="targetPlatforms">The platforms the application targets.</param>
     /// <param name="command">The command selected by the AppHost.</param>
     /// <param name="optionValue">The command option, if any.</param>
-    /// <param name="resources">The declarations recorded at build time.</param>
+    /// <param name="resources">The resource identities and descriptions recorded at build time.</param>
     /// <param name="authorization">The built application authorization section.</param>
     /// <param name="environment">The built application environment section.</param>
     [EditorBrowsable(EditorBrowsableState.Never)]
@@ -35,7 +35,7 @@ public sealed class FabricApplicationDefinition
         IReadOnlyList<Platform> targetPlatforms,
         string command,
         string? optionValue,
-        IReadOnlyList<DeclarationContext> resources,
+        IReadOnlyList<(ResourceIdentity Identity, string Description)> resources,
         AuthorizationSection authorization,
         EnvironmentSection environment)
     {
@@ -87,7 +87,7 @@ public sealed class FabricApplicationDefinition
     /// <summary>Formats the recorded resource declarations for diagnostics.</summary>
     /// <returns>The declaration descriptions.</returns>
     [EditorBrowsable(EditorBrowsableState.Never)]
-    public IEnumerable<string> DescribeResources() => _resources.Select(resource => resource.Describe());
+    public IEnumerable<string> DescribeResources() => _resources.Select(resource => resource.Description);
 
     /// <summary>Lists the requests to read resources from external applications.</summary>
     /// <returns>The external resource names in request order.</returns>

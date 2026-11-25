@@ -7,7 +7,7 @@ and run anywhere: what to run, ports, replicas, settings, probes. This area is t
 core for workloads, plus the contract a platform implements to run one. Everything else about a
 workload can be supplied as a typed block under `spec.platforms.<platform>`. The area also
 owns the AppHost entry points for low-level workload declarations. Fabric.Programs supplies
-predefined program declarations and hatches.
+predefined program declarations, sizing, scale, placement classes, ports, and hatches.
 
 ## Validation flow
 

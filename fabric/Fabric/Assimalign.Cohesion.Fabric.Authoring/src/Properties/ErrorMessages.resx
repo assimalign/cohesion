@@ -12,7 +12,6 @@
   <data name="DuplicateApplicationReference" xml:space="preserve"><value>Application '{0}' is referenced twice. Keep the first statement in a variable and use it again.</value></data>
   <data name="MissingAppHostStandIn" xml:space="preserve"><value>Application '{0}' has no stand-in: localStandIn is null. Write localStandIn: Projects.&lt;its AppHost project&gt;.</value></data>
   <data name="DuplicateAppHostStandIn" xml:space="preserve"><value>This AppHost project is already the stand-in of '{0}', so it cannot be the stand-in of '{1}' too. Each application has its own AppHost: write the project that declares '{1}'.</value></data>
-  <data name="UnknownPredefinedPort" xml:space="preserve"><value>{0} predefines no port named '{1}'.</value></data>
   <data name="ClosedDeclarationWrite" xml:space="preserve"><value>'{0}' is already declared, and a declared resource cannot change. Write {1} in the object or the callback that declares it.</value></data>
   <data name="ClosedDeclaration" xml:space="preserve"><value>'{0}' is already declared, and a declared resource cannot change.</value></data>
   <data name="RequiredCallbackArgumentRewrite" xml:space="preserve"><value>{0} is an argument of the verb in the callback overload, so the callback does not write it. Remove options.{0} from the callback.</value></data>
@@ -23,24 +22,12 @@
   <data name="DuplicatePlatformBlock" xml:space="preserve"><value>{0} is written twice in one place. The second block would replace the first: write one block with every member.</value></data>
   <data name="InvalidResourceLock" xml:space="preserve"><value>Lock = {0} is not a lock. Write ResourceLock.CannotDelete or ResourceLock.ReadOnly, or remove the line for no lock.</value></data>
   <data name="ResourceDeclarationRefusal" xml:space="preserve"><value>'{0}': {1}</value></data>
-  <data name="ProgramSourceMissing" xml:space="preserve"><value>a program has one source, a project as the verb's type argument (AddWorkload&lt;Projects.X&gt;) or Image = "...". This one has neither.</value></data>
-  <data name="ProgramSourcesConflict" xml:space="preserve"><value>a program has one source, a project as the verb's type argument (AddWorkload&lt;Projects.X&gt;) or Image = "...". This one has both: remove one.</value></data>
-  <data name="ImageNameInvalid" xml:space="preserve"><value>Image = "{0}" is not an image. Write its registry, name and tag, for example "ghcr.io/bookstore/archiver:1.4".</value></data>
-  <data name="InstanceCountInvalid" xml:space="preserve"><value>Instances = {0} is not a count. Write 1 or more.</value></data>
-  <data name="DuplicatePredefinedPort" xml:space="preserve"><value>the type already predefines port {0} {1}/{2}. {3} adds ports the type does not have: remove this one.</value></data>
-  <data name="DuplicateDeclaredPort" xml:space="preserve"><value>{0} has port {1} {2}/{3} and port {4} {5}/{6}. A name, and a number with its protocol, is written once.</value></data>
   <data name="PortableResourcePlatformReference" xml:space="preserve"><value>'{0}' exists on {1} only, and this resource is declared for every platform. Declare '{0}' through app, or this one through app.{2} too.</value></data>
   <data name="ResourcePlatformReferenceMismatch" xml:space="preserve"><value>'{0}' exists on {1} only, and this resource is declared for {2} only. Declare '{0}' through app, or through app.{3}.</value></data>
   <data name="PlatformBlockReferenceMismatch" xml:space="preserve"><value>{0} in its {1} block reads '{2}', which exists on {3} only. A {1} block is read on {4} only: declare '{5}' through app, or through app.{1}.</value></data>
   <data name="ForeignBuilderResource" xml:space="preserve"><value>'{0}' was declared by the builder of application '{1}', not by '{2}'. Reference it as another application's resource: app.Environment.Application("{1}", localStandIn: ...) and then Get("{0}").</value></data>
   <data name="ExternalResourceSubject" xml:space="preserve"><value>{0} = '{1}' belongs to application '{2}'. This file can read another application's resource, and only its owner declares what acts on it: write this declaration in the AppHost of '{2}'.</value></data>
   <data name="DuplicateNormalizedSetting" xml:space="preserve"><value>Settings has "{0}" and "{1}", which are one setting to the program: "__" reads as ":" and case does not count. Keep one.</value></data>
-  <data name="OperableSettingsWildcard" xml:space="preserve"><value>OperableSettings = ["*"] would make every setting operable, wiring included. Name a key ("Checkout:MaxLines") or a section ("Checkout:*").</value></data>
-  <data name="OperableSettingPatternInvalid" xml:space="preserve"><value>"{0}" in OperableSettings is not a key pattern. Write an exact key ("Checkout:MaxLines"), or whole segments followed by ":*" ("Checkout:*").</value></data>
-  <data name="ReservedOperableSetting" xml:space="preserve"><value>"{0}" in OperableSettings is in the section {1}, which {2} reserves: its own host reads it, and only the type's provider lists an operable key there. Remove it.</value></data>
-  <data name="ListedReservedOperableSetting" xml:space="preserve"><value>"{0}" in OperableSettings is in the section {1}, which {2} reserves: its own host reads it, and only the type's provider lists an operable key there. It lists {3}. Remove this one.</value></data>
-  <data name="DuplicateOperableSetting" xml:space="preserve"><value>OperableSettings has "{0}" and "{1}", which are one pattern to the program: "__" reads as ":" and case does not count. Keep one.</value></data>
-  <data name="OperableSettingReferencesResource" xml:space="preserve"><value>OperableSettings lists "{0}", and Settings sets "{1}" to a reference (an output, a parameter or a secret). That is wiring, and wiring takes the type's write permission: remove the key from OperableSettings.</value></data>
   <data name="UntargetedPlatformBlock" xml:space="preserve"><value>it has a {0} block, and application '{1}' does not target {2}. Add Platforms.{0} to CreateBuilder, or remove the block.</value></data>
   <data name="UnusedPlatformBlock" xml:space="preserve"><value>it is declared for {0} only, so its {1} block would never be read. Remove it.</value></data>
   <data name="CustomRoleAreaMismatch" xml:space="preserve"><value>the role '{0}' grants nothing on a {1}: its base and its permissions are of {2}. Give the role a permission of {1}, or assign it on a resource of {3}.</value></data>
@@ -60,8 +47,6 @@
   <data name="DeclarationNameInvalid" xml:space="preserve"><value>'{0}' is not {1}. Write lowercase letters, digits and hyphens, starting with a letter, at most 63 characters, for example "{2}".</value></data>
   <data name="MissingDeclarationName" xml:space="preserve"><value>{0} is empty. Write its name.</value></data>
   <data name="HostNameInvalid" xml:space="preserve"><value>Host = "{0}" is not a host name. Write a name such as "reports.example.com": the port is Port, the path is Path, and the scheme is the listener's.</value></data>
-  <data name="ScaleRangeInvalid" xml:space="preserve"><value>Scale.Between({0}, {1}) is not a range. Write the smaller count first, and 1 or more: Scale.Between({2}, {3}).</value></data>
-  <data name="ScaleCountInvalid" xml:space="preserve"><value>Scale = {0} is not a count. Write 1 or more, or Scale.Between(min, max).</value></data>
   <data name="ByteSizeInvalid" xml:space="preserve"><value>'{0}' is not a size. Write a whole number and Ki, Mi, Gi or Ti, for example "50Gi".</value></data>
   <data name="RoleAssignmentIncomplete" xml:space="preserve"><value>A role assignment has a role and a principal, and one of the two is null. Write new(Roles.Reader, Principal.Group("name")).</value></data>
   <data name="RoleDescriptionEmpty" xml:space="preserve"><value>Description is empty. Say in one sentence what the role is for.</value></data>

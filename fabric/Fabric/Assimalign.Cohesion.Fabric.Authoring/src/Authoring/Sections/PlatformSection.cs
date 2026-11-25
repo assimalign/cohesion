@@ -21,7 +21,7 @@ public abstract class PlatformSection : IResourceScope
     /// </summary>
     /// <param name="app">The application builder.</param>
     /// <param name="platform">The platform associated with the declaration.</param>
-    /// <param name="runsPrivileged">Whether the platform can give a program host networking and extra capabilities.</param>
+    /// <param name="runsPrivileged">Whether the platform can satisfy elevated requirements.</param>
     /// <exception cref="InvalidOperationException">The application does not target the platform.</exception>
     /// <remarks>For use by provider, fabric or platform packages.</remarks>
     [EditorBrowsable(EditorBrowsableState.Never)]
@@ -43,17 +43,17 @@ public abstract class PlatformSection : IResourceScope
     /// <param name="type">The resource type identifier.</param>
     /// <param name="name">The name to use.</param>
     /// <param name="declaration">The declaration to apply.</param>
-    /// <param name="predefined">The defaults provided by the resource type, when available.</param>
+    /// <param name="defaults">The defaults provided by the resource type, when available.</param>
     /// <returns>The identity of the registered resource.</returns>
     /// <exception cref="ArgumentException">A name or declaration value is invalid.</exception>
     /// <exception cref="InvalidOperationException">The declaration conflicts with the application, platform or another declaration.</exception>
     /// <remarks>For use by provider, fabric or platform packages.</remarks>
     [EditorBrowsable(EditorBrowsableState.Never)]
     protected ResourceIdentity Declare(
-        ResourceTypeName type, string name, ResourceDeclaration declaration, Predefined? predefined = null)
-        => _app.Declare(type, name, declaration, predefined, _platform, _runsPrivileged);
+        ResourceTypeName type, string name, ResourceDeclaration declaration, IResourceDeclarationDefaults? defaults = null)
+        => _app.Declare(type, name, declaration, defaults, _platform, _runsPrivileged);
 
     ResourceIdentity IResourceScope.Declare(
-        ResourceTypeName type, string name, ResourceDeclaration declaration, Predefined? predefined)
-        => Declare(type, name, declaration, predefined);
+        ResourceTypeName type, string name, ResourceDeclaration declaration, IResourceDeclarationDefaults? defaults)
+        => Declare(type, name, declaration, defaults);
 }

@@ -16,23 +16,25 @@ namespace Assimalign.Cohesion.Fabric.Providers;
 public sealed class DeclarationContext
 {
     private readonly IFabricApplicationBuilder _app;
-    private readonly List<ResourcePort> _ports = new();
+    private readonly IResourceDeclarationDefaults? _defaults;
     private readonly List<string> _facts = new();
     private readonly Dictionary<string, string[]> _remembered = new();
-    private WorkloadClass? _declaredClass;
-    private string? _composite;
+    private Func<DeclarationContext, string?>? _complete;
+    private string? _kind;
 
     /// <summary>Creates a context that records facts and references for a resource declaration.</summary>
     /// <param name="app">The owning application builder.</param>
     /// <param name="identity">The identity of the resource being declared.</param>
-    /// <param name="predefined">The resource-type defaults, if any.</param>
+    /// <param name="defaults">The resource-type declaration hook, if any.</param>
+    /// <param name="runsPrivileged">Whether the scope supports elevated requirements.</param>
     [EditorBrowsable(EditorBrowsableState.Never)]
-    public DeclarationContext(IFabricApplicationBuilder app, ResourceIdentity identity, Predefined? predefined)
+    public DeclarationContext(IFabricApplicationBuilder app, ResourceIdentity identity,
+        IResourceDeclarationDefaults? defaults, bool runsPrivileged = false)
     {
-        this._app = app;
+        _app = app;
         Identity = identity;
-        Predefined = predefined;
-        _ports.AddRange(predefined?.Ports ?? []);
+        _defaults = defaults;
+        defaults?.Configure(this, runsPrivileged);
     }
 
     /// <summary>
@@ -41,23 +43,6 @@ public sealed class DeclarationContext
     /// <remarks>For use by provider, fabric or platform packages.</remarks>
     [EditorBrowsable(EditorBrowsableState.Never)]
     public ResourceIdentity Identity { get; }
-    /// <summary>
-    /// Gets the type defaults used for this declaration.
-    /// </summary>
-    /// <remarks>For use by provider, fabric or platform packages.</remarks>
-    [EditorBrowsable(EditorBrowsableState.Never)]
-    public Predefined? Predefined { get; }
-    internal IReadOnlyList<ResourcePort> Ports => _ports.AsReadOnly();
-    /// <summary>Gets whether the declaration describes a physical resource.</summary>
-    [EditorBrowsable(EditorBrowsableState.Never)]
-    public bool IsPhysical => Predefined is not null || _composite is not null;
-
-    /// <summary>
-    /// Gets the final instance range reported by the declaration, if any.
-    /// </summary>
-    /// <remarks>For use by provider, fabric or platform packages.</remarks>
-    [EditorBrowsable(EditorBrowsableState.Never)]
-    public Scale? Scale { get; private set; }
 
     /// <summary>
     /// Creates a refusal that names the resource.
@@ -67,71 +52,6 @@ public sealed class DeclarationContext
     /// <remarks>For use by provider, fabric or platform packages.</remarks>
     [EditorBrowsable(EditorBrowsableState.Never)]
     public InvalidOperationException Refuse(string message) => new(string.Format(CultureInfo.CurrentCulture, ErrorMessages.ResourceDeclarationRefusal, Identity.Name, message));
-
-    /// <summary>
-    /// Validates that the program has a single source and that a supplied image name is well formed.
-    /// </summary>
-    /// <param name="project">The program project, if supplied.</param>
-    /// <param name="image">The program image, if supplied.</param>
-    /// <exception cref="InvalidOperationException">The declaration supplies neither or both sources, or the image name is invalid.</exception>
-    /// <remarks>For use by provider, fabric or platform packages.</remarks>
-    [EditorBrowsable(EditorBrowsableState.Never)]
-    public void Source(Project? project, string? image)
-    {
-        if ((project is null) == (image is null))
-        {
-            throw Refuse(project is null
-        ? ErrorMessages.ProgramSourceMissing
-        : ErrorMessages.ProgramSourcesConflict);
-        }
-        if (image is not null && (image.Length == 0 || image.Any(char.IsWhiteSpace)))
-        {
-            throw Refuse(string.Format(CultureInfo.CurrentCulture, ErrorMessages.ImageNameInvalid, image));
-        }
-    }
-
-    /// <summary>
-    /// Records the placement class supplied by the declaration.
-    /// </summary>
-    /// <param name="workloadClass">The placement class selected for the workload.</param>
-    /// <remarks>For use by provider, fabric or platform packages.</remarks>
-    [EditorBrowsable(EditorBrowsableState.Never)]
-    public void ReportClass(WorkloadClass? workloadClass) => _declaredClass = workloadClass;
-
-    /// <summary>
-    /// Records the tier names of a composite resource.
-    /// </summary>
-    /// <param name="tiers">The names of the composite tiers.</param>
-    /// <remarks>For use by provider, fabric or platform packages.</remarks>
-    [EditorBrowsable(EditorBrowsableState.Never)]
-    public void ReportComposite(params string[] tiers) => _composite = string.Join(" and ", tiers);
-
-    /// <summary>
-    /// Reports the effective size and its origin.
-    /// </summary>
-    /// <param name="size">The declared workload size, if supplied.</param>
-    /// <param name="tier">The defaults of the tier, if applicable.</param>
-    /// <param name="prefix">The prefix for the reported value.</param>
-    /// <remarks>For use by provider, fabric or platform packages.</remarks>
-    [EditorBrowsable(EditorBrowsableState.Never)]
-    public void ReportSize(Size? size, Predefined? tier = null, string prefix = "")
-        => _facts.Add($"{prefix}size {size ?? (tier ?? Predefined)?.Size ?? Size.Small} "
-            + (size is null ? "(type default)" : "(AppHost)"));
-
-    /// <summary>
-    /// Records the effective scale and reports its origin.
-    /// </summary>
-    /// <param name="scale">The declared instance count or range, if supplied.</param>
-    /// <param name="prefix">The prefix for the reported value.</param>
-    /// <remarks>For use by provider, fabric or platform packages.</remarks>
-    [EditorBrowsable(EditorBrowsableState.Never)]
-    public void ReportScale(Scale? scale, string prefix = "")
-    {
-        Scale = scale ?? 1;
-        Identity.Scale = prefix.Length == 0 ? Scale : Identity.Scale;
-        _facts.Add($"{prefix}instances {Scale} {(scale is null ? "(type default)" : "(AppHost)")}"
-            + InProcessRule("1"));
-    }
 
     /// <summary>
     /// Formats the rule when the declaration applies to the in-process platform.
@@ -145,63 +65,6 @@ public sealed class DeclarationContext
             && Identity.OnlyOn is not { Name: not "inprocess" }
                 ? $"; in process {rule} (platform rule)"
                 : "";
-
-    /// <summary>
-    /// Records the instance count and whether the declaration overrides it.
-    /// </summary>
-    /// <param name="instances">The instance count supplied by the declaration, if any.</param>
-    /// <exception cref="InvalidOperationException">The instance count is less than one.</exception>
-    /// <remarks>For use by provider, fabric or platform packages.</remarks>
-    [EditorBrowsable(EditorBrowsableState.Never)]
-    public void ReportInstances(int? instances)
-    {
-        if (instances is < 1)
-        {
-            throw Refuse(string.Format(CultureInfo.CurrentCulture, ErrorMessages.InstanceCountInvalid, instances));
-        }
-        Identity.Scale = instances ?? 1;
-        _facts.Add($"instances {instances ?? 1} {(instances is null ? "(type)" : "(hatch)")}" + InProcessRule("1"));
-    }
-
-    /// <summary>
-    /// Reports the effective storage size and its origin.
-    /// </summary>
-    /// <param name="storage">The requested storage size, if supplied.</param>
-    /// <param name="tier">The defaults of the tier, if applicable.</param>
-    /// <param name="prefix">The prefix for the reported value.</param>
-    /// <remarks>For use by provider, fabric or platform packages.</remarks>
-    [EditorBrowsable(EditorBrowsableState.Never)]
-    public void ReportStorage(ByteSize? storage, Predefined? tier = null, string prefix = "")
-    {
-        if ((storage ?? (tier ?? Predefined)?.Storage) is { } size)
-        {
-            _facts.Add($"{prefix}storage {size} {(storage is null ? "(type default)" : "(AppHost)")}");
-        }
-    }
-
-    /// <summary>
-    /// Validates and records additional ports.
-    /// </summary>
-    /// <param name="added">The ports contributed by the declaration.</param>
-    /// <param name="where">The location described by the diagnostic.</param>
-    /// <exception cref="InvalidOperationException">A port name or number/protocol pair is already used.</exception>
-    /// <remarks>For use by provider, fabric or platform packages.</remarks>
-    [EditorBrowsable(EditorBrowsableState.Never)]
-    public void AddPorts(IEnumerable<ResourcePort> added, string where)
-    {
-        foreach (var port in added)
-        {
-            var same = _ports.FirstOrDefault(other => other.Name == port.Name
-                || (other.Number == port.Number && other.Protocol == port.Protocol));
-            if (same is not null)
-            {
-                throw Refuse(Predefined?.Ports.Contains(same) == true
-                ? string.Format(CultureInfo.CurrentCulture, ErrorMessages.DuplicatePredefinedPort, same.Name, same.Number, same.Protocol, where)
-                : string.Format(CultureInfo.CurrentCulture, ErrorMessages.DuplicateDeclaredPort, where, same.Name, same.Number, same.Protocol, port.Name, port.Number, port.Protocol));
-            }
-            _ports.Add(port);
-        }
-    }
 
     /// <summary>
     /// Validates that the referenced resource is available to this declaration.
@@ -292,11 +155,18 @@ public sealed class DeclarationContext
     [EditorBrowsable(EditorBrowsableState.Never)]
     public void Once(string key, Func<string, string> refuse)
     {
-        if (_app.Claim(key, Identity.Name.Value) is { } holder)
+        if (Claim(key, Identity.Name.Value) is { } holder)
         {
             throw Refuse(refuse(holder));
         }
     }
+
+    /// <summary>Reserves a key under the supplied holder.</summary>
+    /// <param name="key">The key to reserve.</param>
+    /// <param name="holder">The holder to record for a new claim.</param>
+    /// <returns>The previous holder, or null if this call reserved the key.</returns>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public string? Claim(string key, string holder) => _app.Claim(key, holder);
 
     /// <summary>
     /// Attaches a value to the identity of the current resource.
@@ -346,83 +216,15 @@ public sealed class DeclarationContext
     }
 
     /// <summary>
-    /// Validates the operable setting patterns and reports affected keys.
-    /// </summary>
-    /// <param name="listed">The patterns supplied by the AppHost.</param>
-    /// <param name="settings">The settings assigned to the declaration, if any.</param>
-    /// <param name="byType">The patterns made operable by the resource type.</param>
-    /// <param name="reserved">The setting sections reserved by the resource type.</param>
-    /// <exception cref="InvalidOperationException">A pattern is malformed, redundant, reserved, or names a setting that holds a reference.</exception>
-    /// <exception cref="ArgumentException">A pattern contains reference text.</exception>
-    /// <remarks>For use by provider, fabric or platform packages.</remarks>
-    [EditorBrowsable(EditorBrowsableState.Never)]
-    public void ReportOperableSettings(
-        IReadOnlyList<string> listed,
-        Settings? settings,
-        IReadOnlyList<string> byType,
-        IReadOnlyList<string> reserved)
-    {
-        static string Key(string key) => key.Replace("__", ":");
-        static bool Covers(string pattern, string key)
-            => Key(pattern).EndsWith(":*")
-                ? Key(key).StartsWith(Key(pattern)[..^1], StringComparison.OrdinalIgnoreCase)
-                : string.Equals(Key(pattern), Key(key), StringComparison.OrdinalIgnoreCase);
-        var wiring = (settings?.Entries() ?? []).Where(entry => entry.Value.Value.Ref is not null)
-            .Select(entry => entry.Key).ToArray();
-        for (var index = 0; index < listed.Count; index++)
-        {
-            var pattern = Declared.Literal(listed[index]);
-            if (Key(pattern) == "*")
-            {
-                throw Refuse(ErrorMessages.OperableSettingsWildcard);
-            }
-            var segments = Key(pattern).Split(':');
-            var named = segments[^1] == "*" ? segments[..^1] : segments;
-            if (named.Length == 0 || named.Any(segment => segment.Length == 0 || segment.Contains('*')
-                || segment.Any(char.IsWhiteSpace)))
-            {
-                throw Refuse(string.Format(CultureInfo.CurrentCulture, ErrorMessages.OperableSettingPatternInvalid, pattern));
-            }
-            if (reserved.Contains(named[0], StringComparer.OrdinalIgnoreCase))
-            {
-                var typeLists = byType.Where(key => string.Equals(Key(key).Split(':')[0], named[0],
-                    StringComparison.OrdinalIgnoreCase)).ToArray();
-                throw Refuse(typeLists.Length == 0
-                ? string.Format(CultureInfo.CurrentCulture, ErrorMessages.ReservedOperableSetting, pattern, named[0], Identity.Type)
-                : string.Format(CultureInfo.CurrentCulture, ErrorMessages.ListedReservedOperableSetting, pattern, named[0], Identity.Type, string.Join(" and ", typeLists)));
-            }
-            if (listed.Take(index).FirstOrDefault(other => string.Equals(Key(other), Key(pattern),
-                StringComparison.OrdinalIgnoreCase)) is { } first)
-            {
-                throw Refuse(string.Format(CultureInfo.CurrentCulture, ErrorMessages.DuplicateOperableSetting, first, pattern));
-            }
-            if (segments[^1] != "*" && wiring.FirstOrDefault(key => Covers(pattern, key)) is { } reference)
-            {
-                throw Refuse(string.Format(CultureInfo.CurrentCulture, ErrorMessages.OperableSettingReferencesResource, pattern, reference));
-            }
-        }
-        if (byType.Count + listed.Count == 0)
-        {
-            return;
-        }
-        var patterns = byType.Concat(listed).ToArray();
-        var wired = wiring.Where(key => patterns.Any(pattern => Covers(pattern, key))).ToArray();
-        _facts.Add("operable settings "
-            + string.Join(" and ", byType.Select(key => $"{key} (type)")
-                .Concat(listed.Select(key => $"{key} (AppHost)")))
-            + (wired.Length == 0 ? "" : $"; set to a reference, so not operable: {string.Join(" and ", wired)}"));
-    }
-
-    /// <summary>
     /// Validates and applies the platform blocks attached at this site.
     /// </summary>
     /// <param name="holder">The object holding the attached blocks, if supplied.</param>
     /// <param name="prefix">The prefix for the reported value.</param>
-    /// <param name="tier">The defaults of the tier, if applicable.</param>
+    /// <param name="data">The declaration-specific data for this site, if supplied.</param>
     /// <exception cref="InvalidOperationException">A block targets an unavailable platform or refuses the declaration.</exception>
     /// <remarks>For use by provider, fabric or platform packages.</remarks>
     [EditorBrowsable(EditorBrowsableState.Never)]
-    public void Blocks(PlatformBlockHolder? holder, string prefix = "", Predefined? tier = null)
+    public void Blocks(PlatformBlockHolder? holder, string prefix = "", object? data = null)
     {
         foreach (var (platform, block) in holder?.Blocks() ?? [])
         {
@@ -435,7 +237,7 @@ public sealed class DeclarationContext
             {
                 throw Refuse(string.Format(CultureInfo.CurrentCulture, ErrorMessages.UnusedPlatformBlock, only, word));
             }
-            block.Declare(this, new(platform, tier ?? Predefined, prefix + word + " block"));
+            block.Declare(this, new(platform, data ?? _defaults, prefix + word + " block"));
             _facts.Add($"{prefix}{word} block");
         }
     }
@@ -501,14 +303,23 @@ public sealed class DeclarationContext
     [EditorBrowsable(EditorBrowsableState.Never)]
     public void Fact(string fact) => _facts.Add(fact);
 
+    /// <summary>Sets the hook that finalizes the kind-specific declaration.</summary>
+    /// <param name="complete">The hook that validates the completed declaration and returns its description label.</param>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public void CompleteWith(Func<DeclarationContext, string?> complete) => _complete = complete;
+
+    internal void Complete()
+    {
+        _kind = _complete?.Invoke(this);
+        _complete = null;
+    }
+
     /// <summary>Formats the facts recorded by this declaration.</summary>
     /// <returns>The declaration description.</returns>
     [EditorBrowsable(EditorBrowsableState.Never)]
     public string Describe()
     {
-        var kind = _composite is not null ? $"physical, a composite of {_composite}"
-            : Predefined is null ? (Identity.IsFabric ? "fabric" : "virtual")
-            : $"physical, class {_declaredClass ?? Predefined.Class}";
+        var kind = _kind ?? (Identity.IsFabric ? "fabric" : "virtual");
         var where = Identity.OnlyOn is { } platform ? $"{platform} only" : "every platform";
         return $"{Identity}: {kind}, {where}{string.Concat(_facts.Select(fact => ", " + fact))}";
     }

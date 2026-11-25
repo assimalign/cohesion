@@ -4,7 +4,7 @@ using System.ComponentModel;
 using System.Globalization;
 using System.Linq;
 
-using ErrorMessages = Assimalign.Cohesion.Fabric.Authoring.ErrorMessages;
+using ErrorMessages = Assimalign.Cohesion.Fabric.Programs.ErrorMessages;
 
 namespace Assimalign.Cohesion.Fabric.Providers;
 
@@ -14,7 +14,7 @@ namespace Assimalign.Cohesion.Fabric.Providers;
 /// <remarks>For use by provider, fabric or platform packages.</remarks>
 [EditorBrowsable(EditorBrowsableState.Never)]
 // Deviates from the repo interface-first rule per design decision: the authoring contract uses a concrete record for this value.
-public sealed record Predefined
+public sealed record Predefined : IResourceDeclarationDefaults
 {
     /// <summary>
     /// Gets or initializes the resource placement class.
@@ -48,6 +48,25 @@ public sealed record Predefined
     /// Gets or initializes the platform privileges the type requires.
     /// </summary>
     public PlatformNeeds? Needs { get; init; }
+
+    void IResourceDeclarationDefaults.Configure(DeclarationContext context, bool runsPrivileged)
+    {
+        if (Needs is { } needs)
+        {
+            var identity = context.Identity;
+            if (identity.OnlyOn is null)
+            {
+                throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture,
+                    ErrorMessages.UnscopedPlatformRequirements, identity.Name, needs, identity.Type.Value.Split('.', '/')[1]));
+            }
+            if (!runsPrivileged)
+            {
+                throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture,
+                    ErrorMessages.UnsupportedPlatformRequirements, identity.OnlyOn, identity.Name, needs));
+            }
+        }
+        ProgramDeclarationContext.For(context, this);
+    }
 
     /// <summary>
     /// Gets a typed handle to a port defined by the type.

@@ -129,6 +129,6 @@ public abstract class ResourceDeclaration : PlatformBlockHolder
         context.Access(_resourceLock, _roleAssignments, BindNames);
         _declaredAs = context.Identity.Name.Value;
         SealBlocks(string.Format(CultureInfo.CurrentCulture, ErrorMessages.ClosedDeclaration, _declaredAs));
-        context.Identity.Ports = context.Ports;
+        context.Complete();
     }
 }

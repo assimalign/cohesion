@@ -27,7 +27,7 @@ public class FabricApplicationRunnerTests
     public async Task RunAsync_NoRegisteredRunner_ShouldPrintDeclarations()
     {
         var builder = FabricApplication.CreateBuilder("sample", _platform);
-        ((IResourceScope)builder).Declare(_resourceType, "first", new TestDeclaration(), predefined: null);
+        ((IResourceScope)builder).Declare(_resourceType, "first", new TestDeclaration());
         var original = Console.Out;
         using var output = new StringWriter();
 
@@ -60,7 +60,7 @@ public class FabricApplicationRunnerTests
         var builder = FabricApplication.CreateBuilder("sample", _platform);
         builder.Services.AddSingleton<IFabricApplicationRunner>(runner);
         var declaration = new TestDeclaration();
-        var resource = ((IResourceScope)builder).Declare(_resourceType, "first", declaration, predefined: null);
+        var resource = ((IResourceScope)builder).Declare(_resourceType, "first", declaration);
 
         // Act
         await using IFabricApplication app = builder.Build();

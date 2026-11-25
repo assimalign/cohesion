@@ -12,8 +12,7 @@ public sealed class PortName
     /// <param name="name">The port name.</param>
     /// <param name="ownerType">The resource type that defines the port.</param>
     /// <param name="owner">The resource instance, if known.</param>
-    [EditorBrowsable(EditorBrowsableState.Never)]
-    public PortName(string name, ResourceTypeName ownerType, ResourceIdentity? owner)
+    internal PortName(string name, ResourceTypeName ownerType, ResourceIdentity? owner)
     {
         Name = name;
         OwnerType = ownerType;

@@ -10,7 +10,8 @@ gateways, and egress.
 ## Dependency direction
 
 The diagram shows the area references. Networking and Workloads each reference Fabric.Programs.
-Networking uses `ProgramResource` from Programs and `PortName` from Authoring at declaration time.
+Networking reads effective ports through `ProgramResource.Ports` and checks their ownership with
+`PortName`. Both types come from Programs.
 Its spec reaches the target through a `$ref`.
 
 ```mermaid

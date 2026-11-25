@@ -63,7 +63,7 @@ public interface IFabricApplicationBuilder : IResourceScope
     /// <param name="type">The resource type identifier.</param>
     /// <param name="name">The name to use.</param>
     /// <param name="declaration">The declaration to apply.</param>
-    /// <param name="predefined">The defaults provided by the resource type, when available.</param>
+    /// <param name="defaults">The defaults provided by the resource type, when available.</param>
     /// <param name="onlyOn">The platform of the declaration.</param>
     /// <param name="runsPrivileged">Whether the platform can satisfy elevated requirements.</param>
     /// <returns>The identity of the registered resource.</returns>
@@ -71,5 +71,5 @@ public interface IFabricApplicationBuilder : IResourceScope
     /// <exception cref="InvalidOperationException">The declaration conflicts with the application, platform or another declaration.</exception>
     [EditorBrowsable(EditorBrowsableState.Never)]
     ResourceIdentity Declare(ResourceTypeName type, string name, ResourceDeclaration declaration,
-        Predefined? predefined, Platform onlyOn, bool runsPrivileged);
+        IResourceDeclarationDefaults? defaults, Platform onlyOn, bool runsPrivileged);
 }
