@@ -32,9 +32,9 @@ public sealed class EgressRuleDeclarationTests
         exception.Message.ShouldBe("'out': Port = 0 is not a port number. Write a number from 1 to 65535.");
     }
 
-    private static CohesionApplicationBuilder CreateApp(string name = "reports")
-        => CohesionApplication.CreateBuilder(name, AuthoringTestPlatform.Local);
+    private static FabricApplicationBuilder CreateApp(string name = "reports")
+        => FabricApplication.CreateBuilder(name, AuthoringTestPlatform.Local);
 
-    private static TestProgram AddProgram(CohesionApplicationBuilder app, string name = "api")
+    private static TestProgram AddProgram(FabricApplicationBuilder app, string name = "api")
         => app.TestPrograms.Add<Projects.Program>(name);
 }

@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+  <data name="UnknownProgramPort" xml:space="preserve"><value>'{0}' has no port named '{1}'. Its ports are: {2}.</value></data>
+  <data name="NoProgramPorts" xml:space="preserve"><value>'{0}' has no port named '{1}'. It has no ports.</value></data>
+  <data name="WorkloadHatchAlreadyAttached" xml:space="preserve"><value>This hatch is already part of a declaration, which cannot change.</value></data>
+  <data name="WorkloadPortNumberInvalid" xml:space="preserve"><value>{0} is not a port number. Write a number from 1 to 65535.</value></data>
+  <data name="MountIncomplete" xml:space="preserve"><value>A mount has a volume and a path, and one of the two is null. Write new(volume, "/var/lib/data").</value></data>
+  <data name="MountPathInvalid" xml:space="preserve"><value>'{0}' is not a mount path. Write an absolute path, for example "/var/lib/data".</value></data>
+  <data name="ProgramSourceMissing" xml:space="preserve"><value>a program has one source, a project as the verb's type argument (AddWorkload&lt;Projects.X&gt;) or Image = "...". This one has neither.</value></data>
+  <data name="ProgramSourcesConflict" xml:space="preserve"><value>a program has one source, a project as the verb's type argument (AddWorkload&lt;Projects.X&gt;) or Image = "...". This one has both: remove one.</value></data>
+  <data name="ImageNameInvalid" xml:space="preserve"><value>Image = "{0}" is not an image. Write its registry, name and tag, for example "ghcr.io/bookstore/archiver:1.4".</value></data>
+  <data name="InstanceCountInvalid" xml:space="preserve"><value>Instances = {0} is not a count. Write 1 or more.</value></data>
+  <data name="DuplicatePredefinedPort" xml:space="preserve"><value>the type already predefines port {0} {1}/{2}. {3} adds ports the type does not have: remove this one.</value></data>
+  <data name="DuplicateDeclaredPort" xml:space="preserve"><value>{0} has port {1} {2}/{3} and port {4} {5}/{6}. A name, and a number with its protocol, is written once.</value></data>
+  <data name="UnknownPredefinedPort" xml:space="preserve"><value>{0} predefines no port named '{1}'.</value></data>
+  <data name="OperableSettingsWildcard" xml:space="preserve"><value>OperableSettings = ["*"] would make every setting operable, wiring included. Name a key ("Checkout:MaxLines") or a section ("Checkout:*").</value></data>
+  <data name="OperableSettingPatternInvalid" xml:space="preserve"><value>"{0}" in OperableSettings is not a key pattern. Write an exact key ("Checkout:MaxLines"), or whole segments followed by ":*" ("Checkout:*").</value></data>
+  <data name="ReservedOperableSetting" xml:space="preserve"><value>"{0}" in OperableSettings is in the section {1}, which {2} reserves: its own host reads it, and only the type's provider lists an operable key there. Remove it.</value></data>
+  <data name="ListedReservedOperableSetting" xml:space="preserve"><value>"{0}" in OperableSettings is in the section {1}, which {2} reserves: its own host reads it, and only the type's provider lists an operable key there. It lists {3}. Remove this one.</value></data>
+  <data name="DuplicateOperableSetting" xml:space="preserve"><value>OperableSettings has "{0}" and "{1}", which are one pattern to the program: "__" reads as ":" and case does not count. Keep one.</value></data>
+  <data name="OperableSettingReferencesResource" xml:space="preserve"><value>OperableSettings lists "{0}", and Settings sets "{1}" to a reference (an output, a parameter or a secret). That is wiring, and wiring takes the type's write permission: remove the key from OperableSettings.</value></data>
+  <data name="ScaleRangeInvalid" xml:space="preserve"><value>Scale.Between({0}, {1}) is not a range. Write the smaller count first, and 1 or more: Scale.Between({2}, {3}).</value></data>
+  <data name="ScaleCountInvalid" xml:space="preserve"><value>Scale = {0} is not a count. Write 1 or more, or Scale.Between(min, max).</value></data>
+  <data name="UnscopedPlatformRequirements" xml:space="preserve"><value>'{0}' needs {1} from its platform, which not every platform can give. Declare it through a platform's section, for example app.Kubernetes.{2}.Add&lt;Projects.X&gt;("{0}", ...).</value></data>
+  <data name="UnsupportedPlatformRequirements" xml:space="preserve"><value>The {0} platform cannot give '{1}' {2}. Declare it through a platform that can.</value></data>
+  <data name="DuplicateProgramName" xml:space="preserve"><value>'{0}' is already the name of {1}. Two programs of one application cannot share a name: their workloads, DNS names and telemetry would collide. Give this one another name.</value></data>
+</root>

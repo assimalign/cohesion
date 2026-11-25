@@ -6,7 +6,8 @@ The local environment, and portability in general, exist because a few things ca
 and run anywhere: what to run, ports, replicas, settings, probes. This area is that small portable
 core for workloads, plus the contract a platform implements to run one. Everything else about a
 workload can be supplied as a typed block under `spec.platforms.<platform>`. The area also
-owns the AppHost entry points for workload declarations and predefined program hatches.
+owns the AppHost entry points for low-level workload declarations. Fabric.Programs supplies
+predefined program declarations, sizing, scale, placement classes, ports, and hatches.
 
 ## Validation flow
 
@@ -45,7 +46,7 @@ flowchart TD
 - **One import for the authoring vocabulary.** `WorkloadsSection`, `ExistingWorkloadsSection`,
   `Workload`, `WorkloadDeclaration`, `ProgramDeclaration`, `Mount`, the hatch types, and the
   workload authorization catalogs live in `Assimalign.Cohesion.Fabric.Providers`. AppHosts get
-  their extensions through the same import as the root builder. The driver, spec, and capability
+  their extensions through the same import as the fabric builder. The driver, spec, and capability
   contracts retain the assembly's namespace under the
   [namespace rule](../../../../.claude/rules/general-rules.md#every-project-pins-its-rootnamespace-and-code-declares-it).
 - **Typed sections, handles, and initializers.** Concrete sections and handles expose the

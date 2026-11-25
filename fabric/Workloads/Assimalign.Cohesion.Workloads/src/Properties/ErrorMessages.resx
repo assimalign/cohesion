@@ -10,8 +10,6 @@
   <data name="CapabilityEmulated" xml:space="preserve"><value>The platform '{0}' emulates {1}.</value></data>
   <data name="ReplicasExceedMaximum" xml:space="preserve"><value>The workload asks for {0} replicas; the platform '{1}' runs at most {2}.</value></data>
   <data name="ReplicasNegative" xml:space="preserve"><value>A workload runs zero or more replicas.</value></data>
-  <data name="WorkloadHatchAlreadyAttached" xml:space="preserve"><value>This hatch is already part of a declaration, which cannot change.</value></data>
-  <data name="WorkloadPortNumberInvalid" xml:space="preserve"><value>{0} is not a port number. Write a number from 1 to 65535.</value></data>
   <data name="StatefulClassRedundant" xml:space="preserve"><value>Stateful = true already places it in the stateful class. Remove Class.</value></data>
   <data name="StatefulClassConflict" xml:space="preserve"><value>Stateful = true places it in the stateful class, and Class = WorkloadClass.{0} says another. Remove Class, or remove Stateful = true and its mounts.</value></data>
   <data name="StatefulClassRequiresState" xml:space="preserve"><value>Class = WorkloadClass.Stateful places it with the stateful workloads, and it is not stateful. Write Stateful = true in place of Class.</value></data>
@@ -19,6 +17,4 @@
   <data name="MountPathDuplicate" xml:space="preserve"><value>Mounts puts '{0}' and '{1}' at {2}. One path holds one volume: give the second another path.</value></data>
   <data name="MountVolumeAlreadyUsed" xml:space="preserve"><value>volume '{0}' is ReadWriteOnce, and '{1}' already mounts it. Give this workload a volume of its own, or write AccessMode = VolumeAccessMode.ReadWriteMany on the volume.</value></data>
   <data name="MountRequiresState" xml:space="preserve"><value>it mounts a volume, so it is stateful. Write Stateful = true.</value></data>
-  <data name="MountIncomplete" xml:space="preserve"><value>A mount has a volume and a path, and one of the two is null. Write new(volume, "/var/lib/data").</value></data>
-  <data name="MountPathInvalid" xml:space="preserve"><value>'{0}' is not a mount path. Write an absolute path, for example "/var/lib/data".</value></data>
 </root>

@@ -51,8 +51,8 @@ become customer projects.
 
 A resource-provider package (`Assimalign.Cohesion.<Area>.ResourceProvider`) pins
 `Assimalign.Cohesion.Fabric.Providers` and declares all of its types in that namespace.
-The fabric root, fabric areas, and platform packages keep their own namespace pins. Their AppHost
-authoring types declare `Assimalign.Cohesion.Fabric.Providers` as a file-level exception. Any
+The fabric root, Fabric.Authoring, Fabric.Programs, Fabric.Hosting, fabric areas, and platform
+packages keep their own namespace pins. Their AppHost authoring types declare `Assimalign.Cohesion.Fabric.Providers` as a file-level exception. Any
 internal type in that shared namespace includes its area in its name to prevent collisions.
 
 ### Target framework

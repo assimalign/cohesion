@@ -13,6 +13,9 @@ on:
       - "fabric/Workloads/**"
       - "!fabric/Workloads/**/*.slnx"
       - "!fabric/Workloads/**/*.md"
+      - "libraries/Core/**"
+      - "libraries/DependencyInjection/**"
+      - "libraries/Hosting/**"
       - ".github/workflows/fabric-networking.yml" # When Pipeline File Changes
       # Shared build infrastructure that every project in this workflow compiles with.
       - ".github/actions/build/**"

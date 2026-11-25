@@ -1,3 +1,5 @@
+using System.ComponentModel;
+
 using Assimalign.Cohesion.Fabric.Internal;
 
 namespace Assimalign.Cohesion.Fabric;
@@ -13,8 +15,22 @@ namespace Assimalign.Cohesion.Fabric;
 /// </remarks>
 public partial struct ResourceName
 {
-    // Environment references have their own grammar. Callers validate the name at their boundary.
-    internal static ResourceName FromEnvironmentValue(string value) => new(value, true);
+    /// <summary>Creates the name used by a parameter or secret reference when its spelling is valid.</summary>
+    /// <param name="value">The candidate name.</param>
+    /// <param name="name">The resource name used by the environment reference.</param>
+    /// <returns>Whether the name follows the environment value grammar.</returns>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public static bool TryCreateEnvironmentValue(string value, out ResourceName name)
+    {
+        if (!FabricGrammar.IsEnvironmentValueName(value))
+        {
+            name = default;
+            return false;
+        }
+
+        name = new(value, true);
+        return true;
+    }
 
     /// <summary>
     /// Gets a value indicating whether this is a composite's private child name (it contains a dot).

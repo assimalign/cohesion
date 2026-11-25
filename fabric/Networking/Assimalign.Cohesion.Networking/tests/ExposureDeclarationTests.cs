@@ -299,12 +299,12 @@ public sealed class ExposureDeclarationTests
         app.Describe("orders-metrics").ShouldContain("ports metrics (AppHost)", Case.Sensitive);
     }
 
-    private static CohesionApplicationBuilder CreateApp(string name = "reports")
-        => CohesionApplication.CreateBuilder(name, AuthoringTestPlatform.Local);
+    private static FabricApplicationBuilder CreateApp(string name = "reports")
+        => FabricApplication.CreateBuilder(name, AuthoringTestPlatform.Local);
 
-    private static TestProgram AddProgram(CohesionApplicationBuilder app, string name = "api")
+    private static TestProgram AddProgram(FabricApplicationBuilder app, string name = "api")
         => app.TestPrograms.Add<Projects.Program>(name);
 
-    private static Gateway AddGateway(CohesionApplicationBuilder app)
+    private static Gateway AddGateway(FabricApplicationBuilder app)
         => app.Networking.AddGateway("edge", new() { Listeners = new() { ["https"] = new() { Port = 443 } } });
 }

@@ -12,13 +12,13 @@ public static class AuthoringTestPlatform
         public static Platform TestNetwork => Scoped;
     }
 
-    extension(CohesionApplicationBuilder app)
+    extension(IFabricApplicationBuilder app)
     {
         public TestNetworkSection TestNetwork => new(app);
     }
 }
 
-public sealed class TestNetworkSection(CohesionApplicationBuilder app)
+public sealed class TestNetworkSection(IFabricApplicationBuilder app)
     : PlatformSection(app, AuthoringTestPlatform.Scoped, runsPrivileged: false)
 {
     public TestNetworkPolicy AddNetworkPolicy(string name, TestNetworkPolicyDeclaration declaration)

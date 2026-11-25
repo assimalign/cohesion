@@ -13,7 +13,7 @@ The shared `Assimalign.Cohesion.Fabric.Providers` namespace brings `Platforms.In
 uses the same declaring verbs and overloads as the area sections. The compiler refuses
 nesting platform sections or setting an in-process block directly on a predefined program.
 Accessing the section requires the application to target `Platforms.InProcess`.
-The concrete block supports a target-typed initializer and uses the root's public,
+The concrete block supports a target-typed initializer and uses Authoring's public,
 IntelliSense-hidden platform authoring hooks.
 
 References the three fabric areas. See [DESIGN.md](DESIGN.md).

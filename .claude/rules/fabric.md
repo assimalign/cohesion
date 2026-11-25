@@ -1,7 +1,7 @@
 # Fabric (`fabric/**`)
 
 `fabric/` is the application model's root: the resource envelope, `$ref`, the fault, provider,
-and platform contracts (`fabric/Fabric/`), the fabric areas (`fabric/Workloads/`,
+and platform contracts, plus the AppHost family (`fabric/Fabric/`), the fabric areas (`fabric/Workloads/`,
 `fabric/Networking/`, `fabric/Storage/`), and the in-process platform (`fabric/InProcess/`). The
 v2 application model design is approved, including decisions 2, 4, and 9 in §15. Read
 `fabric/README.md` and the project's `docs/DESIGN.md` before changing a fabric project.
@@ -11,7 +11,11 @@ v2 application model design is approved, including decisions 2, 4, and 9 in §15
 ```
 fabric/
 ├── Directory.Build.props / .targets      same defaults as libraries/ (AOT, net10.0)
-├── Fabric/Assimalign.Cohesion.Fabric/     the root
+├── Fabric/
+│   ├── Assimalign.Cohesion.Fabric/            shared contracts
+│   ├── Assimalign.Cohesion.Fabric.Authoring/  AppHost declaration contracts
+│   ├── Assimalign.Cohesion.Fabric.Hosting/    AppHost composition
+│   └── Assimalign.Cohesion.Fabric.Programs/   program vocabulary
 ├── Workloads/Assimalign.Cohesion.Workloads/
 ├── Networking/Assimalign.Cohesion.Networking/
 ├── Storage/Assimalign.Cohesion.Storage/
@@ -20,7 +24,7 @@ fabric/
 
 Each project has `{src,tests,docs}` like a library, resolves by name through
 `CohesionProjectReference` and `CohesionSharedSource` (both index `fabric\**`), and is built by
-its own `.github/workflows/fabric-<area>.yml` and listed in `scripts/modules/CohesionPackaging.psm1`.
+its own `.github/workflows/fabric-<name>.yml` and listed in `scripts/modules/CohesionPackaging.psm1`.
 
 ## Rules
 
@@ -38,8 +42,8 @@ by the referenced project's path, then the resolved assembly closure by name, wh
 package-delivered or `HintPath` copy. Harness folders (`tests`, `examples`, `samples`, `fixtures`)
 are exempt. None has an opt-out property.
 
-- **COHFAB001** treats every folder under `fabric/` as an area except `Fabric/` (the root, which
-  references no area) and `InProcess/` (a platform, which implements all of them). A new platform
+- **COHFAB001** treats every folder under `fabric/` as an area except `Fabric/` (the root, Authoring,
+  Programs, and Hosting, which reference no area) and `InProcess/` (a platform, which implements all of them). A new platform
   folder under `fabric/` needs the same carve-out in the rule.
 - **COHRES005** also exempts the ResourceManager area's own framework producers by exact identity,
   because its runtime framework carries `ResourceManager.Hosting` and with it the fabric closure.

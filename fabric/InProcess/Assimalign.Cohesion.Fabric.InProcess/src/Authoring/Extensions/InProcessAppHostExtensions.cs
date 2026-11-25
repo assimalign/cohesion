@@ -15,7 +15,7 @@ public static partial class InProcessAppHostExtensions
         public static Platform InProcess => InProcessPlatform.AuthoringPlatform;
     }
 
-    extension(CohesionApplicationBuilder app)
+    extension(IFabricApplicationBuilder app)
     {
         /// <summary>Gets the section for declarations scoped to the in-process platform.</summary>
         /// <exception cref="InvalidOperationException">The application does not target the in-process platform.</exception>

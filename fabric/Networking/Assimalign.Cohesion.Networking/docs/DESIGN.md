@@ -9,14 +9,15 @@ gateways, and egress.
 
 ## Dependency direction
 
-The diagram shows the area references. Networking and Workloads each reference the root.
-Networking uses the root's `ProgramResource` and `PortName` at declaration time and reaches
-the target through a `$ref` in the spec.
+The diagram shows the area references. Networking and Workloads each reference Fabric.Programs.
+Networking reads effective ports through `ProgramResource.Ports` and checks their ownership with
+`PortName`. Both types come from Programs.
+Its spec reaches the target through a `$ref`.
 
 ```mermaid
 flowchart LR
-    Networking["Assimalign.Cohesion.Networking"] --> Root["Assimalign.Cohesion.Fabric"]
-    Workloads["Assimalign.Cohesion.Workloads"] --> Root
+    Networking["Assimalign.Cohesion.Networking"] --> Programs["Fabric.Programs"]
+    Workloads["Assimalign.Cohesion.Workloads"] --> Programs
     Networking -.->|"COHFAB001 ✗"| Workloads
 ```
 
@@ -36,7 +37,7 @@ The dotted edge is the reference COHFAB001 rejects (rule F4).
   [namespace rule](../../../../.claude/rules/general-rules.md#every-project-pins-its-rootnamespace-and-code-declares-it).
   Concrete sections expose area verbs, concrete handles expose outputs, and concrete
   declarations support target-typed initializers. These are the authoring exceptions to
-  interface-first. The section calls the public, IntelliSense-hidden root helpers
+  interface-first. The section calls the public, IntelliSense-hidden Authoring helpers
   `IResourceScope`, `Callback`, and `DeclarationContext`. These helpers are for extension authors.
 - **Two overloads per verb.** Each verb takes the resource name and either its declaration object
   or the callback inputs below, followed by an optional synchronous callback.

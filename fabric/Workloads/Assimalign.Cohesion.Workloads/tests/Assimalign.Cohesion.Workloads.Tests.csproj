@@ -17,5 +17,6 @@
 	</ItemGroup>
 	<ItemGroup>
 		<CohesionProjectReference Include="Assimalign.Cohesion.Workloads" />
+		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Hosting" />
 	</ItemGroup>
 </Project>
