@@ -21,6 +21,9 @@ on:
       - "libraries/Core/**"
       - "libraries/DependencyInjection/**"
       - "libraries/Hosting/**"
+      - "libraries/Configuration/**"
+      - "libraries/FileSystem/**"
+      - "libraries/Logging/**"
       - ".github/workflows/fabric-hosting.yml" # When Pipeline File Changes
       # Shared build infrastructure that every project in this workflow compiles with.
       - ".github/actions/build/**"

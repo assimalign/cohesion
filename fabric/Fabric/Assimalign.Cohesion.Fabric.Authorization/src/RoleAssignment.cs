@@ -1,6 +1,6 @@
 using System;
 
-using ErrorMessages = Assimalign.Cohesion.Fabric.Authoring.ErrorMessages;
+using ErrorMessages = Assimalign.Cohesion.Fabric.Authorization.ErrorMessages;
 
 namespace Assimalign.Cohesion.Fabric.Providers;
 

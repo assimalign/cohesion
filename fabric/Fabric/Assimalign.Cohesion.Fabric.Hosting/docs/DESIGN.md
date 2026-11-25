@@ -14,10 +14,38 @@ returns 2 for a usage mistake, and executes the selected command with the regist
 `IFabricApplicationRunner`. When no runner is registered, it prints the resource descriptions captured by `Build` and
 returns 0. Command execution ends when the runner returns.
 
+## Configuration and logging
+
+The builder carries a `ConfigurationManager Configuration` and a `LoggerFactoryBuilder Logging`, as
+every area's hosting module does. `Build` registers `IConfiguration`, `ILoggerFactory` and
+`IHostEnvironment` in `Services`, and the application disposes the provider, then the logger
+factory, the configuration manager and the content file system.
+
+Configuration reads, in order, an optional `appsettings.json`, an optional
+`appsettings.{environment}.json` from the content root, and `COHESION_CONFIG__` environment
+variables; a later source wins. The content root comes from `COHESION_CONTENT_ROOT`, otherwise the
+application's base directory. An AppHost can read a value while it declares, for example
+`builder.Configuration["Orders:Instances"]`.
+
+There is no command-line source. An AppHost's arguments are its commands (`emit`, `what-if`,
+`deploy`), and they reach the application only at `RunAsync`, after `Build` has composed
+configuration. `CreateBuilder` keeps the application name and target platforms only.
+
+The logger factory has no provider by default. The printed run is program output written to
+standard output by the default runner, not log output, so adding a logging provider never changes
+what a run prints.
+
+**Two environments, two names.** `builder.Environment` is the AppHost's declaration section for
+parameters, secrets and other applications, and keeps that name. The host environment that selects
+`appsettings.{environment}.json` is `app.Context.Environment` (an `IHostEnvironment`, also in
+`Services`), named from `COHESION_ENVIRONMENT` and `production` when unset. It is not a member of
+the builder, so the two never meet on one name.
+
 ## Dependencies
 
 Assimalign.Cohesion.Fabric.Hosting also references the shared Assimalign.Cohesion.Hosting and
-Assimalign.Cohesion.DependencyInjection libraries. The AppHost declaration projects expose
+Assimalign.Cohesion.DependencyInjection libraries, and Configuration (with its Json and
+EnvironmentVariables sources), FileSystem.Physical and Logging. The AppHost declaration projects expose
 their contracts independently of the container.
 
 ## Open questions
@@ -31,14 +59,16 @@ their contracts independently of the container.
 
 ## Family map
 
-Authoring builds on Fabric. Programs and Hosting independently build on Authoring.
+Authorization builds on Fabric. Authoring builds on both. Programs and Hosting independently build
+on Authoring.
 
 | Assembly | Role |
 | --- | --- |
 | Assimalign.Cohesion.Fabric | Wire and runtime contracts shared with providers and platforms |
-| Assimalign.Cohesion.Fabric.Authoring | AppHost contracts, declarations, and authorization |
+| Assimalign.Cohesion.Fabric.Authorization | Roles, permissions, principals, role assignments, resource locks and role checks |
+| Assimalign.Cohesion.Fabric.Authoring | AppHost contracts, declarations, and the authorization section |
 | Assimalign.Cohesion.Fabric.Programs | Project-backed declarations and workload hatches |
-| Assimalign.Cohesion.Fabric.Hosting | AppHost composition and command execution |
+| Assimalign.Cohesion.Fabric.Hosting | AppHost composition, configuration, logging, and command execution |
 
 The arrows show the family references.
 
@@ -46,5 +76,7 @@ The arrows show the family references.
 flowchart LR
     Hosting["Fabric.Hosting"] --> Authoring["Fabric.Authoring"]
     Programs["Fabric.Programs"] --> Authoring
+    Authoring --> Authorization["Fabric.Authorization"]
     Authoring --> Root["Assimalign.Cohesion.Fabric"]
+    Authorization --> Root
 ```

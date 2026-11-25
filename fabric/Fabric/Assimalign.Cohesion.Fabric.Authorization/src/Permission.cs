@@ -12,7 +12,7 @@ public sealed class Permission
     {
         Name = $"{type}/{name}";
         Type = type;
-        Area = Names.Area(type);
+        Area = RoleChecks.Area(type);
         IsSensitive = sensitive;
     }
 

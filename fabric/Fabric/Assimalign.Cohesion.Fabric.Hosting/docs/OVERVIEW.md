@@ -10,6 +10,9 @@ await using IFabricApplication app = builder.Build();
 return await app.RunAsync(args);
 ```
 
-References Fabric.Authoring, DependencyInjection, and Hosting.
+The builder also carries `Configuration` (appsettings files and `COHESION_CONFIG__` variables)
+and `Logging`, as the area hosting modules do.
+
+References Fabric.Authoring, DependencyInjection, Hosting, Configuration and Logging.
 
 See [DESIGN.md](DESIGN.md).

@@ -165,6 +165,15 @@
 	<Folder Name="/cohesion/fabric/Fabric/Assimalign.Cohesion.Fabric.Authoring/tests/">
 		<Project Path="fabric/Fabric/Assimalign.Cohesion.Fabric.Authoring/tests/Assimalign.Cohesion.Fabric.Authoring.Tests.csproj" />
 	</Folder>
+	<Folder Name="/cohesion/fabric/Fabric/Assimalign.Cohesion.Fabric.Authorization/docs/">
+		<File Path="fabric/Fabric/Assimalign.Cohesion.Fabric.Authorization/docs/OVERVIEW.md" />
+	</Folder>
+	<Folder Name="/cohesion/fabric/Fabric/Assimalign.Cohesion.Fabric.Authorization/src/">
+		<Project Path="fabric/Fabric/Assimalign.Cohesion.Fabric.Authorization/src/Assimalign.Cohesion.Fabric.Authorization.csproj" />
+	</Folder>
+	<Folder Name="/cohesion/fabric/Fabric/Assimalign.Cohesion.Fabric.Authorization/tests/">
+		<Project Path="fabric/Fabric/Assimalign.Cohesion.Fabric.Authorization/tests/Assimalign.Cohesion.Fabric.Authorization.Tests.csproj" />
+	</Folder>
 	<Folder Name="/cohesion/fabric/Fabric/Assimalign.Cohesion.Fabric.Hosting/docs/">
 		<File Path="fabric/Fabric/Assimalign.Cohesion.Fabric.Hosting/docs/DESIGN.md" />
 		<File Path="fabric/Fabric/Assimalign.Cohesion.Fabric.Hosting/docs/OVERVIEW.md" />

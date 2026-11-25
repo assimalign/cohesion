@@ -14,6 +14,7 @@ fabric/
 ├── Fabric/
 │   ├── Assimalign.Cohesion.Fabric/            shared contracts
 │   ├── Assimalign.Cohesion.Fabric.Authoring/  AppHost declaration contracts
+│   ├── Assimalign.Cohesion.Fabric.Authorization/ AppHost authorization vocabulary and role checks
 │   ├── Assimalign.Cohesion.Fabric.Hosting/    AppHost composition
 │   └── Assimalign.Cohesion.Fabric.Programs/   program vocabulary
 ├── Workloads/Assimalign.Cohesion.Workloads/
@@ -21,6 +22,9 @@ fabric/
 ├── Storage/Assimalign.Cohesion.Storage/
 └── InProcess/Assimalign.Cohesion.Fabric.InProcess/
 ```
+
+Authorization references the fabric root. Authoring uses that vocabulary for its role definitions,
+assignments and resource locks.
 
 Each project has `{src,tests,docs}` like a library, resolves by name through
 `CohesionProjectReference` and `CohesionSharedSource` (both index `fabric\**`), and is built by
@@ -43,8 +47,9 @@ package-delivered or `HintPath` copy. Harness folders (`tests`, `examples`, `sam
 are exempt. None has an opt-out property.
 
 - **COHFAB001** treats every folder under `fabric/` as an area except `Fabric/` (the root, Authoring,
-  Programs, and Hosting, which reference no area) and `InProcess/` (a platform, which implements all of them). A new platform
-  folder under `fabric/` needs the same carve-out in the rule.
+  Authorization, Programs, and Hosting, which reference no area) and `InProcess/` (a platform,
+  which implements all of them). A new platform folder under `fabric/` needs the same carve-out
+  in the rule.
 - **COHRES005** also exempts the ResourceManager area's own framework producers by exact identity,
   because its runtime framework carries `ResourceManager.Hosting` and with it the fabric closure.
 
