@@ -41,6 +41,7 @@ public sealed class DatabaseHealthEndpointTests
         if (managed)
         {
             variables[AppEnvironment.Variables.ControlPlaneEndpoint] = "https://control.test:443";
+            variables[AppEnvironment.Variables.Resource] = "test/Cohesion.Database/databases/sample";
         }
         using var environment = AppEnvironment.Enter(AppEnvironmentScope.Create(variables, guard.Token));
         DatabaseApplicationBuilder builder = DatabaseApplication.CreateBuilder();
@@ -78,6 +79,7 @@ public sealed class DatabaseHealthEndpointTests
         {
             [AppEnvironment.Variables.Platform] = "test",
             [AppEnvironment.Variables.ControlPlaneEndpoint] = "https://control.test:443",
+            [AppEnvironment.Variables.Resource] = "test/Cohesion.Database/databases/sample",
             [AppEnvironment.Variables.Endpoint("http", "HOST")] = "127.0.0.1",
             [AppEnvironment.Variables.Endpoint("http", "PORT")] = "5740",
             [AppEnvironment.Variables.Endpoint("http", "SCHEME")] = "http",
@@ -108,6 +110,7 @@ public sealed class DatabaseHealthEndpointTests
         {
             [AppEnvironment.Variables.Platform] = "test",
             [AppEnvironment.Variables.ControlPlaneEndpoint] = "https://control.test:443",
+            [AppEnvironment.Variables.Resource] = "test/Cohesion.Database/databases/sample",
             [AppEnvironment.Variables.Endpoint("http", "HOST")] = host,
             [AppEnvironment.Variables.Endpoint("http", "PORT")] = "5740",
             [AppEnvironment.Variables.Endpoint("http", "SCHEME")] = scheme,
