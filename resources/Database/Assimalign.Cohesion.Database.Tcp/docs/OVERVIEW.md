@@ -3,15 +3,11 @@
 Reference Assimalign.Cohesion.Database.Tcp and import Assimalign.Cohesion.Database to call
 options.Listen(endpoint) on SQL, Documents, Graph, Blob or KeyValue server options. The generic
 extension returns the concrete options type. App.Database includes this package publicly;
-Connections.Tcp remains an implementation dependency. Explicit listeners win. When omitted and
-`COHESION_GATEWAY` is nonblank, server creation reads the model's named endpoint (`sql`,
-`documents`, `graph`, `kv` or `blob`) through `AppEnvironment.TryGetEndpoint`. It uses plain TCP
-and the same address validation as `Listen(Uri)`. Without a valid assignment, the existing
-missing-listener refusal remains.
+Connections.Tcp remains an implementation dependency. Configure each server with `Listen(Uri)`
+or supply a compatible listener directly.
 
-Two servers on one engine, or on two engines of the same model, need explicit distinct listeners;
-otherwise Start fails with AddressAlreadyInUse and rolls back the first bind. A coded Build refusal
-needs an approved composition seam exposing the model-neutral endpoint metadata.
+Two servers need distinct bind addresses. A duplicate bind fails startup with
+`AddressAlreadyInUse` and the host rolls back the first bind.
 
 Use an absolute resolved endpoint URI with an explicit positive port. IP literals, localhost and
 wildcards bind directly; DNS hosts and port zero are refused. The server owns the listener after

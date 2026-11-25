@@ -5,7 +5,7 @@ namespace Assimalign.Cohesion;
 public static partial class AppEnvironment
 {
     /// <summary>
-    /// Defines the frozen version 1 environment-variable contract shared by Cohesion gateways and resources.
+    /// Defines the version 2 environment-variable contract shared by Cohesion platforms and programs.
     /// </summary>
     /// <remarks>
     /// <para>
@@ -16,8 +16,7 @@ public static partial class AppEnvironment
     /// elsewhere in the <c>src/</c> trees of <c>libraries/Core</c> and <c>libraries/Hosting</c>.
     /// </para>
     /// <para>
-    /// This class is the contract's only .NET home. Changes to <see cref="AppEnvironment"/> must keep it
-    /// where it is and as it is.
+    /// This class is the contract's only .NET home.
     /// </para>
     /// </remarks>
     public static class Variables
@@ -25,11 +24,17 @@ public static partial class AppEnvironment
         /// <summary>Gets the application identity variable.</summary>
         public const string Application = "COHESION_APPLICATION";
 
-        /// <summary>Gets the resource identity variable.</summary>
+        /// <summary>Gets the variable containing the full resource identifier.</summary>
         public const string Resource = "COHESION_RESOURCE";
 
-        /// <summary>Gets the gateway topology variable.</summary>
-        public const string Gateway = "COHESION_GATEWAY";
+        /// <summary>Gets the variable naming the platform running the program.</summary>
+        public const string Platform = "COHESION_PLATFORM";
+
+        /// <summary>Gets the variable naming the tier running the program.</summary>
+        public const string Tier = "COHESION_TIER";
+
+        /// <summary>Gets the variable identifying the running revision of the tier.</summary>
+        public const string Revision = "COHESION_REVISION";
 
         /// <summary>Gets the application environment-name variable.</summary>
         public const string Environment = "COHESION_ENVIRONMENT";
@@ -37,8 +42,11 @@ public static partial class AppEnvironment
         /// <summary>Gets the resource content-root variable.</summary>
         public const string ContentRoot = "COHESION_CONTENT_ROOT";
 
-        /// <summary>Gets the application public trust-key variable.</summary>
-        public const string ApplicationTrustKey = "COHESION_APPLICATION_TRUST_KEY";
+        /// <summary>Gets the tier variable pattern.</summary>
+        public const string TierVariablePattern = "COHESION_TIER_<TIER>_<NAME>";
+
+        /// <summary>Gets the tier settings variable pattern.</summary>
+        public const string TierSettingPattern = "COHESION_TIER_<TIER>_SETTING__<KEY>";
 
         /// <summary>Gets the declared endpoint host variable pattern.</summary>
         public const string EndpointHostPattern = "COHESION_ENDPOINT_<EP>_HOST";
@@ -70,10 +78,10 @@ public static partial class AppEnvironment
         /// <summary>Gets the configuration bridge variable pattern.</summary>
         public const string ConfigurationPattern = "COHESION_CONFIG__<Section>__<Key>";
 
-        /// <summary>Gets the bootstrap credential file-path variable.</summary>
+        /// <summary>Gets the variable naming the file containing the kernel agent's bootstrap credential.</summary>
         public const string BootstrapTokenPath = "COHESION_BOOTSTRAP_TOKEN_PATH";
 
-        /// <summary>Gets the transport trust-anchor bundle file-path variable.</summary>
+        /// <summary>Gets the variable naming the kernel agent's transport trust-anchor bundle file.</summary>
         public const string TrustBundlePath = "COHESION_TRUST_BUNDLE_PATH";
 
         /// <summary>Gets the Windows graceful-stop event variable.</summary>
@@ -91,20 +99,38 @@ public static partial class AppEnvironment
         /// <summary>Gets the optional structured log format variable.</summary>
         public const string LogFormat = "COHESION_LOG_FORMAT";
 
-        /// <summary>Gets the variable naming the URL a resource instance publishes its manifest to.</summary>
-        public const string ManifestEndpoint = "COHESION_MANIFEST_ENDPOINT";
-
-        /// <summary>Gets the variable naming the URL a resource instance serves its control plane on.</summary>
+        /// <summary>Gets the variable naming the control-plane address the kernel agent connects to.</summary>
+        /// <remarks>The kernel agent treats a program as managed when this variable is set.</remarks>
         public const string ControlPlaneEndpoint = "COHESION_CONTROL_PLANE_ENDPOINT";
-
-        /// <summary>
-        /// Gets the variable naming the deployment that started a resource instance, which the instance
-        /// repeats in the manifest it publishes.
-        /// </summary>
-        public const string Deployment = "COHESION_DEPLOYMENT";
 
         // The prefix every variable of the contract starts with. Internal: it names no variable.
         internal const string Prefix = "COHESION_";
+
+        /// <summary>Builds a tier environment-variable name.</summary>
+        /// <param name="tier">The tier name.</param>
+        /// <param name="name">The variable name within the tier.</param>
+        /// <returns>The tier variable name with both components normalized.</returns>
+        /// <exception cref="ArgumentException">The tier or variable name is null, empty, or whitespace.</exception>
+        public static string TierVariable(string tier, string name)
+        {
+            return TierVariablePattern
+                .Replace("<TIER>", NormalizeName(tier), StringComparison.Ordinal)
+                .Replace("<NAME>", NormalizeName(name), StringComparison.Ordinal);
+        }
+
+        /// <summary>Builds a tier settings environment-variable name.</summary>
+        /// <param name="tier">The tier name.</param>
+        /// <param name="key">The settings key, with path components separated by colons.</param>
+        /// <returns>The tier settings variable name with normalized components joined by double underscores.</returns>
+        /// <exception cref="ArgumentException">The tier, key, or a key component is null, empty, or whitespace.</exception>
+        public static string TierSetting(string tier, string key)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(key);
+
+            return TierSettingPattern
+                .Replace("<TIER>", NormalizeName(tier), StringComparison.Ordinal)
+                .Replace("<KEY>", string.Join("__", Array.ConvertAll(key.Split(':'), NormalizeName)), StringComparison.Ordinal);
+        }
 
         /// <summary>
         /// Builds a declared-endpoint environment-variable name.

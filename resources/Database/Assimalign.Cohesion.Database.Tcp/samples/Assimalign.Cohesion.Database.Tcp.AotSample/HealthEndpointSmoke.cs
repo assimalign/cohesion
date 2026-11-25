@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.Net;
 using System.Net.Http;
 using System.Net.Sockets;
@@ -18,17 +17,13 @@ internal static class HealthEndpointSmoke
         using var reservation = new TcpListener(IPAddress.Loopback, 0);
         reservation.Start();
         int port = ((IPEndPoint)reservation.LocalEndpoint).Port;
-        using var environment = AppEnvironment.Enter(AppEnvironmentScope.Create(new Dictionary<string, string>
-        {
-            [AppEnvironment.Variables.Gateway] = "aot-smoke",
-            [AppEnvironment.Variables.Endpoint("http", "HOST")] = "127.0.0.1",
-            [AppEnvironment.Variables.Endpoint("http", "PORT")] = port.ToString(System.Globalization.CultureInfo.InvariantCulture),
-            [AppEnvironment.Variables.Endpoint("http", "SCHEME")] = "http",
-        }, cancellationToken));
-        await using DatabaseApplication application = DatabaseApplication.CreateBuilder().Build(cancellationToken);
+        var endpoint = new Uri($"http://127.0.0.1:{port}");
+        await using DatabaseApplication application = DatabaseApplication.CreateBuilder()
+            .AddHealthEndpoint(endpoint)
+            .Build(cancellationToken);
         reservation.Stop();
         await ((IHost)application).StartAsync(cancellationToken);
-        using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
+        using var client = new HttpClient { BaseAddress = endpoint };
         foreach (string path in new[] { "/cohesion/v1/readyz", "/cohesion/v1/livez" })
         {
             using HttpResponseMessage response = await client.GetAsync(path, cancellationToken);

@@ -2,10 +2,8 @@
 
 The multi-model OLTP database engine family for Cohesion: five independent database engines — **SQL**, **Documents**, **Graph**, **Blob**, and **KeyValuePair** — sharing one durable kernel (storage, write-ahead logging, transactions, indexing). A hosted database is an ordinary customer-owned `Sdk.Database` executable whose `Program.cs` composes its engines, code-first schema, servers, and provisioning. See [DESIGN.md](../../docs/resources/Database/DESIGN.md) for the architecture, requirements, and decision log; sequencing lives in [docs/programs/DATABASE_PROGRAM_PLAN.md](../../docs/programs/DATABASE_PROGRAM_PLAN.md).
 
-A model server without an explicit listener reads its named runtime endpoint (`sql`, `documents`,
-`graph`, `kv` or `blob`) when `COHESION_GATEWAY` is nonblank. For HTTP health, the same variable
-enables the `http` assignment. A bindable plain HTTP assignment takes precedence over
-`builder.AddHealthEndpoint(uri)`. Unsuitable assignments are reported and skipped.
+A model server requires a configured listener. For TCP, configure it with Database.Tcp's
+`Listen(Uri)`. Enable HTTP health with `builder.AddHealthEndpoint(uri)`.
 Hosting's health observations cover each engine and database, plus the database.accepting host
 accept gate. Offline databases are Unhealthy; provisioning and held schemas are Degraded with
 their existing refusal details. Each check evaluates only its engine, or the host accept gate,

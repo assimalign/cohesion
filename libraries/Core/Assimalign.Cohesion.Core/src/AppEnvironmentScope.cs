@@ -13,8 +13,8 @@ namespace Assimalign.Cohesion;
 /// <remarks>
 /// <para>
 /// A process gives each program in it one set of environment variables and one set of shutdown
-/// signals. A host of programs, such as a gateway that runs its resources in its own process, gives
-/// each program a scope instead. It enters the scope (<see cref="AppEnvironment.Enter"/>) on the flow
+/// signals. An in-process platform gives each program a scope. It enters the scope
+/// (<see cref="AppEnvironment.Enter"/>) on the flow
 /// it runs the program on. The program, and the work it starts, then read the scope's variables
 /// through <see cref="AppEnvironment"/>, and a host it runs stops when <see cref="Shutdown"/> is
 /// signaled, not on the process's signals.
@@ -22,7 +22,7 @@ namespace Assimalign.Cohesion;
 /// <para>
 /// The runtime contract (<see cref="AppEnvironment.Variables"/>) belongs to the scope alone. Inside
 /// it, a contract variable the scope does not set reads as unset, whatever the process sets, so
-/// one program never reads another's gateway, endpoints, or configuration. Every other variable,
+/// one program has its own platform identity, endpoints, and configuration. Every other variable,
 /// such as <c>PATH</c>, reads through to the process.
 /// </para>
 /// </remarks>

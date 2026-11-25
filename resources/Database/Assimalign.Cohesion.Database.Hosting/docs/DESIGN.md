@@ -46,31 +46,11 @@ same-area libraries except `Database.Testing`, `Database.Refs`, `Database.Runtim
 example, sample and fixture projects. `COHRES004` keeps shared `Hosting` libraries out of the
 area root and feature libraries. The old model's Database integration was removed in #1869.
 
-## Platform binding and HTTP health (#1790)
+## HTTP health listener
 
-When `COHESION_GATEWAY` is nonblank, each model server's options snapshot defaults a missing
-listener from its named runtime endpoint (`sql`, `documents`, `graph`, `kv` or `blob`). An
-explicit `Listener` or `Listen(Uri)` wins. The common root resolves the endpoint during model
-validation, after the timer and session-limit checks and before the missing-listener refusal.
-Hosting receives an already constructed server. The root privately uses `Connections.Tcp` and
-shares the stateless binder with `Database.Tcp`. Hosting adds no model reference or public composition seam. See the
-[root design](../../Assimalign.Cohesion.Database/docs/DESIGN.md#named-platform-endpoints-1790).
-
-The concrete builder's AddHealthEndpoint(Uri) configures one plain HTTP listener; the last call
-wins. Registration validates an endpoint URI, literal IP address or localhost and refuses HTTPS
-without a certificate source. At Build, when `COHESION_GATEWAY` is nonblank, an `http` assignment
-with a plain HTTP scheme and a literal IP address or localhost overrides that value (#1790).
-Event 19 names both endpoints when the assignment replaces a different explicit endpoint.
-A malformed or missing assignment is
-unset under Core's TryGetEndpoint contract; absent an explicit value, no listener is composed.
-An assignment with an unsupported scheme or DNS bind host is skipped with informational event 18,
-which names the assignment, its endpoint and scheme. The explicit endpoint is kept, or no health
-listener is composed, so an unusable implicit health assignment cannot prevent engine availability.
-Explicit `AddHealthEndpoint` input remains strictly validated. With `COHESION_GATEWAY` unset or
-blank, only an explicit `AddHealthEndpoint` call configures a health listener.
-
-`AppEnvironment.TryGetEndpoint` reads the bind scheme from the runtime contract. The name `http`
-alone does not determine that scheme.
+Hosting receives already-constructed model servers with listeners configured by the application.
+The concrete builder's `AddHealthEndpoint(Uri)` opts into one plain HTTP health listener. The last
+call wins. Registration validates the URI and requires a literal IP address or localhost.
 
 Build registers the internal DatabaseAdminEndpointService as a singleton IHostService factory in
 Services, before closing the container. The factory runs after the engine/server registry exists,
@@ -427,8 +407,6 @@ The module raises its own events through one internal event source, named for th
 | 15 | `AdminEndpointFailed` | Error | `endpoint` (scheme and authority only), `operation` (`Start`, `Stop`, `Dispose`), `exceptionType`, `exceptionMessage` |
 | 16 | `HealthDegraded` | Warning | `hostId`, `engineName`, `database`, `reason` (`Provisioning`/`Offline`/`Open failed`), `cause` (offline cause or empty), `operation`, `objectName`, `position`, `stepCount`, `rowsProcessed`, `totalRows`, `failureCode`, `detail` (4,096 characters) |
 | 17 | `HealthRestored` | Informational | same as 16; the condition and last observed progress that cleared |
-| 18 | `HealthEndpointAssignmentSkipped` | Informational | `assignment` (`http`), `endpoint` (scheme and authority only), `scheme` |
-| 19 | `HealthEndpointOverridden` | Informational | `explicitEndpoint`, `platformEndpoint` (scheme and authority only) |
 
 Health transition tracing (#1349, #1790) observes database health through the open-instance inventory,
 failed-open records and provisioning state, with no SQL dependency or new public seam. The first enabled observation

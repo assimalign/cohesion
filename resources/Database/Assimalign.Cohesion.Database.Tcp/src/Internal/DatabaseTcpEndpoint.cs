@@ -4,7 +4,6 @@ using System.Net;
 
 using Assimalign.Cohesion.Connections.Tcp;
 
-// Deviates from the repo RootNamespace rule: this stateless helper is compiled into Database and Database.Tcp (general-rules.md, shared source).
 namespace Assimalign.Cohesion.Database.Internal;
 
 internal static class DatabaseTcpEndpoint

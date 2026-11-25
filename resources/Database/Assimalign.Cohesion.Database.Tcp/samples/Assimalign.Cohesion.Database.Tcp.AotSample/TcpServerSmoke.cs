@@ -49,32 +49,32 @@ internal static class TcpServerSmoke
     }
 
     internal static async Task<(IPEndPoint Endpoint, ProtocolMessageType[] Responses)> RunAsync(int model, CancellationToken token,
-        bool usePlatformEndpoint = false, bool explicitListener = false)
+        bool withPlatformAssignment = false)
     {
         // Keep the selected positive endpoint reserved throughout engine/database setup. Resource
         // endpoint URIs require a positive port; release only immediately before the listener bind.
         using var reservation = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
         reservation.Bind(new IPEndPoint(IPAddress.Loopback, 0));
         int port = ((IPEndPoint)reservation.LocalEndPoint!).Port;
-        // Keep the unused platform port occupied when testing explicit precedence. If the
-        // fallback takes precedence by mistake, binding must fail instead of passing by chance.
+        // Keep the assigned port occupied so an implicit bind would fail.
         using var other = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
         other.Bind(new IPEndPoint(IPAddress.Loopback, 0));
-        int assignedPort = explicitListener ? ((IPEndPoint)other.LocalEndPoint!).Port : port;
-        using var environment = usePlatformEndpoint ? AppEnvironment.Enter(AppEnvironmentScope.Create(new Dictionary<string, string>
+        int assignedPort = ((IPEndPoint)other.LocalEndPoint!).Port;
+        using var environment = withPlatformAssignment ? AppEnvironment.Enter(AppEnvironmentScope.Create(new Dictionary<string, string>
         {
-            [AppEnvironment.Variables.Gateway] = "test",
+            [AppEnvironment.Variables.Platform] = "test",
+            [AppEnvironment.Variables.ControlPlaneEndpoint] = "https://control.test:443",
             [AppEnvironment.Variables.Endpoint(Endpoints[model], "HOST")] = "127.0.0.1",
             [AppEnvironment.Variables.Endpoint(Endpoints[model], "PORT")] = assignedPort.ToString(System.Globalization.CultureInfo.InvariantCulture),
             [AppEnvironment.Variables.Endpoint(Endpoints[model], "SCHEME")] = "cohesion-db",
         }, token)) : null;
-        var (engine, listener) = Create(model, new Uri($"cohesion-db://127.0.0.1:{port}"), !usePlatformEndpoint || explicitListener);
+        var (engine, listener) = Create(model, new Uri($"cohesion-db://127.0.0.1:{port}"));
         await using var owned = engine;
         await engine.CreateDatabaseAsync("app", token);
         var server = engine.Servers.Single();
         reservation.Dispose();
         await server.StartAsync(token);
-        var endpoint = (IPEndPoint?)listener?.EndPoint ?? new IPEndPoint(IPAddress.Loopback, port);
+        var endpoint = (IPEndPoint)listener!.EndPoint;
         await using var transport = await new TcpConnectionFactory().ConnectAsync(endpoint, token);
         var family = model switch
         {

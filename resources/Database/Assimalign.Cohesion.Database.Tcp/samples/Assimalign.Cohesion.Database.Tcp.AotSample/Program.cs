@@ -15,11 +15,11 @@ for (int model = 0; model < TcpServerSmoke.Models.Length; model++)
 Console.WriteLine("Database.Tcp NativeAOT: 5/5 model servers passed.");
 for (int model = 0; model < TcpServerSmoke.Models.Length; model++)
 {
-    var result = await TcpServerSmoke.RunAsync(model, timeout.Token, usePlatformEndpoint: true);
+    var result = await TcpServerSmoke.RunAsync(model, timeout.Token, withPlatformAssignment: true);
     if (!result.Responses.SequenceEqual(new[] { ProtocolMessageType.Authenticate, ProtocolMessageType.Ready, ProtocolMessageType.Pong }))
-    { throw new InvalidOperationException("A platform endpoint failed its TCP handshake/Ping smoke."); }
+    { throw new InvalidOperationException("An explicit listener failed its TCP handshake/Ping smoke with a platform endpoint assignment present."); }
 }
-Console.WriteLine("Database.Tcp NativeAOT: 5/5 named platform endpoints passed.");
+Console.WriteLine("Database.Tcp NativeAOT: 5/5 explicit listeners passed with platform assignments present.");
 await HealthEndpointSmoke.RunAsync(timeout.Token);
-Console.WriteLine("Database.Tcp NativeAOT: managed HTTP readiness/liveness and listener release passed.");
+Console.WriteLine("Database.Tcp NativeAOT: explicit HTTP readiness/liveness and listener release passed.");
 await KeyValueFunctionSmoke.RunAsync(timeout.Token);

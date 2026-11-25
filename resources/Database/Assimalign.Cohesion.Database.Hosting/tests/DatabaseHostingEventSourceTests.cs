@@ -321,8 +321,6 @@ public sealed partial class DatabaseHostingEventSourceTests
                 log.ApplicationStopped(application.Context, started);
                 log.ApplicationDisposeFailed(application.Context, 1, failure);
                 log.AdminEndpointFailed(endpoint, "Start", failure);
-                log.HealthEndpointAssignmentSkipped(endpoint);
-                log.HealthEndpointOverridden(endpoint, endpoint);
             }
             return started;
         }

@@ -262,11 +262,9 @@ public sealed class DatabaseApplicationBuilder : IDatabaseApplicationBuilder
     /// <param name="endpoint">A plain HTTP endpoint with a literal IP address or localhost.</param>
     /// <returns>This builder.</returns>
     /// <remarks>
-    /// The last call replaces the previous endpoint. When the runtime environment names a gateway
-    /// and assigns a plain HTTP endpoint with a bindable host, that platform endpoint wins.
-    /// Unsupported platform assignments are reported and skipped. Without either configuration,
-    /// no health listener is created. The listener starts before model servers and stops after
-    /// they drain. Namespaced health routes accept loopback peers only.
+    /// The last call replaces the previous endpoint. Health listening is opt-in. The listener
+    /// starts before model servers and stops after they drain. Namespaced health routes accept
+    /// loopback peers only.
     /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="endpoint"/> is null.</exception>
     /// <exception cref="ArgumentException"><paramref name="endpoint"/> is not an endpoint URI.</exception>
@@ -349,9 +347,8 @@ public sealed class DatabaseApplicationBuilder : IDatabaseApplicationBuilder
             options.Environment = Environment.Name;
             options.ContentRootPath = Environment.ContentRootPath;
 
-            Uri? healthEndpoint = ResolveHealthEndpoint();
             var composer = new EngineComposer(this, cancellationToken);
-            ServiceProvider services = BuildServiceProvider(loggerFactory, composer, healthEndpoint, options);
+            ServiceProvider services = BuildServiceProvider(loggerFactory, composer, _healthEndpoint, options);
             ownership.Infrastructure.Add(services);
 
             _context = new DatabaseApplicationContext(Environment, Configuration, services, loggerFactory, cancellationToken);
@@ -389,36 +386,6 @@ public sealed class DatabaseApplicationBuilder : IDatabaseApplicationBuilder
 
             throw;
         }
-    }
-
-    // The configured endpoint, unless the runtime environment names a gateway and assigns a bindable
-    // plain HTTP endpoint, which wins.
-    private Uri? ResolveHealthEndpoint()
-    {
-        Uri? healthEndpoint = _healthEndpoint;
-        if (!string.IsNullOrWhiteSpace(AppEnvironment.GetValue(AppEnvironment.Variables.Gateway))
-            && AppEnvironment.TryGetEndpoint("http", out Uri? platformEndpoint))
-        {
-            if (DatabaseAdminEndpointService.CanBindPlatformEndpoint(platformEndpoint))
-            {
-                if (healthEndpoint is not null && healthEndpoint != platformEndpoint)
-                {
-                    DatabaseHostingEventSource.Log.HealthEndpointOverridden(healthEndpoint, platformEndpoint);
-                }
-                healthEndpoint = platformEndpoint;
-            }
-            else
-            {
-                DatabaseHostingEventSource.Log.HealthEndpointAssignmentSkipped(platformEndpoint);
-            }
-        }
-
-        if (healthEndpoint is not null)
-        {
-            _ = DatabaseAdminEndpointService.GetBindEndPoint(healthEndpoint);
-        }
-
-        return healthEndpoint;
     }
 
     // Resolves the IHostService aggregate once, in registration order, and checks what the container

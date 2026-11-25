@@ -1540,41 +1540,14 @@ The coordinator owns the horizon/apply gate; models supply their current manager
 interfaces, model-specific vacuum loops or root access to index-page internals. Blob has no
 B-tree manager. Indexing DESIGN owns the physical rollback decision #1393 and pruning details.
 
-## Named platform endpoints (#1790)
+## Explicit server listeners
 
-Server creation snapshots options before validation. When that snapshot has no Listener and
-`COHESION_GATEWAY` is nonblank, `DatabaseServerOptions` reads the current `AppEnvironment` flow
-with `TryGetEndpoint`. SQL uses `sql`, Documents `documents`, Graph `graph`, KeyValuePair `kv`,
-and Blob `blob`. An explicit `Listener`, including one set by `Listen(Uri)`, wins without reading
-the assigned endpoint. If `COHESION_GATEWAY` is blank or unset, the assignment is missing or
-malformed, or the model name has no mapping, server creation without an explicit listener fails
-with `CK08001`. An assigned DNS bind host fails with `CK07101`. Each model validates its timers
-and the common session limit before resolving a listener.
-
-This follows Web.Hosting's HttpServerConfiguration.GetPlatformEndPoint
-(resources/Web/Assimalign.Cohesion.Web.Hosting/src/Internal/HttpServerConfiguration.cs:853-874):
-read the runtime contract from the current AppEnvironment flow: the scope when inside one,
-otherwise the process environment. Database also requires a nonblank `COHESION_GATEWAY` for fallback.
-The root
-privately references Connections.Tcp; the existing App.Database runtime-private membership already
-carries it. Models keep their generic Connections surface and gain no transport reference, public
-member or hosting dependency. The common stateless binder lives in Database/shared/EndpointBinding,
-compiled by Database and Database.Tcp, preserving Listen's IdnHost/literal-address policy.
-As with Listen(Uri), a scheme is endpoint metadata, not transport selection: this default is plain
-TCP and does not configure TLS. A secured or different transport needs an explicit Listener.
-The listener is inert until server start; the server owns its bind, drain and terminal disposal.
-The caller's original options remain unchanged and can be reused in another environment scope.
-TCP construction is behind a non-inlined internal factory, so generic-listener and missing-listener
-paths remain usable without deploying TCP.
-
-One assignment supplies one bind address per model: two AddServer calls on one engine, or servers
-on two engines of the same model, need explicit distinct listeners. DatabaseServer exposes neither
-its listener nor its assignment origin for Build validation, so a coded Build refusal needs an
-approved composition seam; currently Start reports AddressAlreadyInUse and the host rolls back,
-releasing the first listener.
-
-Five-model tests assign the named runtime values directly and complete handshake and `Ping`,
-including under NativeAOT.
+Server creation snapshots the options, validates the timer and session limits, and refuses a
+missing listener with `CK08001`. To configure plain TCP, call Database.Tcp's `Listen(Uri)`.
+For TLS or another transport, supply a listener configured for it. The server owns the bind, drain,
+and terminal disposal of the listener. Multiple servers on the same host need distinct bind
+addresses. A duplicate bind reports `AddressAlreadyInUse`, and host startup rolls back the bind
+that succeeded.
 
 ## Shared server options and TCP composition (#1391, D7 B)
 
