@@ -16,7 +16,7 @@ These types and extensions share `Assimalign.Cohesion.Fabric.Providers` with the
 `ExposureVisibility` serves both `ExposureDeclaration` and `ExposureSpec`. The compiler checks
 that an exposure targets a program and that gateway and port arguments are typed. The declaration
 call checks routes, gateway listeners, and the target's available ports.
-Concrete declaration types support target-typed initializers. The section uses the root's
+Concrete declaration types support target-typed initializers. The section uses Authoring's
 public, IntelliSense-hidden declaration hooks for provider authors.
 
-References only the fabric root. See [DESIGN.md](DESIGN.md).
+References Fabric.Programs. See [DESIGN.md](DESIGN.md).

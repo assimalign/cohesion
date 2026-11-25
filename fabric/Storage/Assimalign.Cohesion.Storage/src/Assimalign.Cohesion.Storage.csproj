@@ -5,6 +5,6 @@
 		<Description>The Storage fabric area: portable volume intent (capacity and access mode) that a workload mounts through a $ref and each platform provisions natively or emulates.</Description>
 	</PropertyGroup>
 	<ItemGroup>
-		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric" />
+		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Authoring" />
 	</ItemGroup>
 </Project>

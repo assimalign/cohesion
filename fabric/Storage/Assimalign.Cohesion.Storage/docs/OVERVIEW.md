@@ -14,7 +14,7 @@ types and extensions use the builder's `Assimalign.Cohesion.Fabric.Providers` na
 The compiler requires a size in an initializer or in the callback overload's arguments.
 The authoring call checks capacity literals and declaration rules. One `VolumeAccessMode`
 enum is shared by declarations and the spec.
-The concrete declaration supports a target-typed initializer. The section uses the root's
+The concrete declaration supports a target-typed initializer. The section uses Authoring's
 public, IntelliSense-hidden declaration hooks for provider authors.
 
-References only the fabric root. See [DESIGN.md](DESIGN.md).
+References Fabric.Authoring. See [DESIGN.md](DESIGN.md).

@@ -7,7 +7,7 @@ namespace Assimalign.Cohesion.Fabric;
 /// </summary>
 /// <remarks>
 /// AppHost authorization uses typed <see cref="Providers.Permission"/> and
-/// <see cref="Providers.PredefinedRole"/> catalogs. This attribute describes an action on the
+/// AppHost predefined role catalogs. This attribute describes an action on the
 /// provider's resource type.
 /// </remarks>
 [AttributeUsage(AttributeTargets.Assembly, AllowMultiple = true)]

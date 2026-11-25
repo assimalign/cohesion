@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+  <data name="UnknownProgramPort" xml:space="preserve"><value>'{0}' has no port named '{1}'. Its ports are: {2}.</value></data>
+  <data name="NoProgramPorts" xml:space="preserve"><value>'{0}' has no port named '{1}'. It has no ports.</value></data>
+  <data name="WorkloadHatchAlreadyAttached" xml:space="preserve"><value>This hatch is already part of a declaration, which cannot change.</value></data>
+  <data name="WorkloadPortNumberInvalid" xml:space="preserve"><value>{0} is not a port number. Write a number from 1 to 65535.</value></data>
+  <data name="MountIncomplete" xml:space="preserve"><value>A mount has a volume and a path, and one of the two is null. Write new(volume, "/var/lib/data").</value></data>
+  <data name="MountPathInvalid" xml:space="preserve"><value>'{0}' is not a mount path. Write an absolute path, for example "/var/lib/data".</value></data>
+</root>

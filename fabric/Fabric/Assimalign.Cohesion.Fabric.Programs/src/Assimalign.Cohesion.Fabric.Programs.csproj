@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+	<PropertyGroup>
+		<RootNamespace>Assimalign.Cohesion.Fabric.Programs</RootNamespace>
+		<Nullable>enable</Nullable>
+		<Description>Project-backed programs, workload hatches, and program resource handles.</Description>
+	</PropertyGroup>
+	<ItemGroup>
+		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Authoring" />
+	</ItemGroup>
+</Project>

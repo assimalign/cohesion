@@ -67,6 +67,6 @@ public sealed class GatewayDeclarationTests
             + "listener: change one Port, or give each listener its own Host.");
     }
 
-    private static CohesionApplicationBuilder CreateApp(string name = "reports")
-        => CohesionApplication.CreateBuilder(name, AuthoringTestPlatform.Local);
+    private static FabricApplicationBuilder CreateApp(string name = "reports")
+        => FabricApplication.CreateBuilder(name, AuthoringTestPlatform.Local);
 }

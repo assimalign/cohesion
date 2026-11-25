@@ -29,11 +29,11 @@ not an edge.
 
 | | Count |
 | --- | --- |
-| Projects indexed | 557 |
-| Shipped library/resource projects | 221 |
+| Projects indexed | 563 |
+| Shipped library/resource projects | 224 |
 | Library areas | 21 |
 | Resource areas | 18 |
-| Declared project references | 550 |
+| Declared project references | 555 |
 | Declared shared-source links | 80 |
 
 ## Ambiguous project names
@@ -91,7 +91,7 @@ An `sdks/Assimalign.Cohesion.Sdk.<Area>` project may reference resources in its 
 
 | Area | References |
 | --- | --- |
-| `fabric/Fabric` | _(none)_ |
+| `fabric/Fabric` | libraries/DependencyInjection, libraries/Hosting |
 | `fabric/InProcess` | fabric/Networking, fabric/Storage, fabric/Workloads |
 | `fabric/Networking` | fabric/Fabric |
 | `fabric/Storage` | fabric/Fabric |
@@ -140,11 +140,27 @@ An `sdks/Assimalign.Cohesion.Sdk.<Area>` project may reference resources in its 
 
 ### `fabric/Fabric`
 
-1 shipped project.
+4 shipped projects.
+
+Intra-area references:
+
+```mermaid
+flowchart LR
+    N0["Fabric"]
+    N1["Fabric.Authoring"]
+    N2["Fabric.Hosting"]
+    N3["Fabric.Programs"]
+    N1 --> N0
+    N2 --> N1
+    N3 --> N1
+```
 
 | Project | References | Private references | Shared source | Packages |
 | --- | --- | --- | --- | --- |
 | `Assimalign.Cohesion.Fabric` | — | — | — | — |
+| `Assimalign.Cohesion.Fabric.Authoring` | `Assimalign.Cohesion.Fabric` | — | — | — |
+| `Assimalign.Cohesion.Fabric.Hosting` | `Assimalign.Cohesion.DependencyInjection`<br>`Assimalign.Cohesion.Fabric.Authoring`<br>`Assimalign.Cohesion.Hosting` | — | — | — |
+| `Assimalign.Cohesion.Fabric.Programs` | `Assimalign.Cohesion.Fabric.Authoring` | — | — | — |
 
 ### `fabric/InProcess`
 
@@ -160,7 +176,7 @@ An `sdks/Assimalign.Cohesion.Sdk.<Area>` project may reference resources in its 
 
 | Project | References | Private references | Shared source | Packages |
 | --- | --- | --- | --- | --- |
-| `Assimalign.Cohesion.Networking` | `Assimalign.Cohesion.Fabric` | — | — | — |
+| `Assimalign.Cohesion.Networking` | `Assimalign.Cohesion.Fabric.Programs` | — | — | — |
 
 ### `fabric/Storage`
 
@@ -168,7 +184,7 @@ An `sdks/Assimalign.Cohesion.Sdk.<Area>` project may reference resources in its 
 
 | Project | References | Private references | Shared source | Packages |
 | --- | --- | --- | --- | --- |
-| `Assimalign.Cohesion.Storage` | `Assimalign.Cohesion.Fabric` | — | — | — |
+| `Assimalign.Cohesion.Storage` | `Assimalign.Cohesion.Fabric.Authoring` | — | — | — |
 
 ### `fabric/Workloads`
 
@@ -176,7 +192,7 @@ An `sdks/Assimalign.Cohesion.Sdk.<Area>` project may reference resources in its 
 
 | Project | References | Private references | Shared source | Packages |
 | --- | --- | --- | --- | --- |
-| `Assimalign.Cohesion.Workloads` | `Assimalign.Cohesion.Fabric` | — | — | — |
+| `Assimalign.Cohesion.Workloads` | `Assimalign.Cohesion.Fabric.Programs` | — | — | — |
 
 ### `libraries/Amqp`
 
@@ -1039,10 +1055,10 @@ warning, not a problem in itself: these are the assemblies whose contracts cost 
 | `Assimalign.Cohesion.Connections.Tcp` | 34 | Assimalign.Cohesion.Amqp.Connections.AotSample, Assimalign.Cohesion.Amqp.Connections.Tests, Assimalign.Cohesion.Connections.Tcp.Tests, Assimalign.Cohesion.Database, … |
 | `Assimalign.Cohesion.Connections.InMemory` | 31 | Assimalign.Cohesion.Amqp.Connections.Tests, Assimalign.Cohesion.Amqp.Tests, Assimalign.Cohesion.Connections.InMemory.Tests, Assimalign.Cohesion.Connections.Security.Tests, … |
 | `Assimalign.Cohesion.Web.Hosting` | 30 | Assimalign.Cohesion.ConfigurationStore.Hosting, Assimalign.Cohesion.Database.Hosting, Assimalign.Cohesion.IdentityHub.Hosting, Assimalign.Cohesion.LogSpace.Hosting, … |
+| `Assimalign.Cohesion.Hosting` | 26 | Assimalign.Cohesion.ApiManager.Hosting, Assimalign.Cohesion.ConfigurationStore.Hosting, Assimalign.Cohesion.Database.Hosting, Assimalign.Cohesion.Database.Testing, … |
 | `Assimalign.Cohesion.Http.Streaming` | 26 | Assimalign.Cohesion.Http.Connections.Tests, Assimalign.Cohesion.Http.Proxy, Assimalign.Cohesion.Http.ServerSentEvents, Assimalign.Cohesion.Http.ServerSentEvents.Examples.Sse, … |
 | `Assimalign.Cohesion.Web.Testing` | 26 | Assimalign.Cohesion.Web.Antiforgery.Tests, Assimalign.Cohesion.Web.Api.Tests, Assimalign.Cohesion.Web.Authentication.Bearer.Tests, Assimalign.Cohesion.Web.Authentication.Cookie.Tests, … |
-| `Assimalign.Cohesion.Hosting` | 25 | Assimalign.Cohesion.ApiManager.Hosting, Assimalign.Cohesion.ConfigurationStore.Hosting, Assimalign.Cohesion.Database.Hosting, Assimalign.Cohesion.Database.Testing, … |
-| `Assimalign.Cohesion.DependencyInjection` | 23 | Assimalign.Cohesion.ApiManager.Hosting, Assimalign.Cohesion.ConfigurationStore.Hosting, Assimalign.Cohesion.Database.Hosting, Assimalign.Cohesion.DependencyInjection.Tests, … |
+| `Assimalign.Cohesion.DependencyInjection` | 24 | Assimalign.Cohesion.ApiManager.Hosting, Assimalign.Cohesion.ConfigurationStore.Hosting, Assimalign.Cohesion.Database.Hosting, Assimalign.Cohesion.DependencyInjection.Tests, … |
 | `Assimalign.Cohesion.Http.Forwarded` | 22 | Assimalign.Cohesion.Http.Antiforgery, Assimalign.Cohesion.Http.Antiforgery.Tests, Assimalign.Cohesion.Http.Forwarded.Tests, Assimalign.Cohesion.Http.Proxy, … |
 | `Assimalign.Cohesion.Web.Server` | 22 | Assimalign.Cohesion.Web.Antiforgery, Assimalign.Cohesion.Web.Authentication.Bearer, Assimalign.Cohesion.Web.Authentication.Certificate, Assimalign.Cohesion.Web.Authentication.Cookie, … |
 | `Assimalign.Cohesion.Http.Connections` | 21 | Assimalign.Cohesion.Connections.NamedPipes.Tests, Assimalign.Cohesion.Connections.Tcp.Tests, Assimalign.Cohesion.Http.Connections.Examples.Http1, Assimalign.Cohesion.Http.Connections.Examples.Http2, … |
@@ -1059,7 +1075,7 @@ warning, not a problem in itself: these are the assemblies whose contracts cost 
 
 ## Harnesses
 
-257 test, sample, example, and fixture projects are indexed for fan-in but excluded from the
+260 test, sample, example, and fixture projects are indexed for fan-in but excluded from the
 area graphs above: they consume the shipped assemblies rather than forming part of the product
 graph, and the dependency guards exempt them by path.
 
@@ -1074,7 +1090,7 @@ membership is an item list, not a project reference: App's kernel roots in
 | `examples/` | 5 |
 | `fixtures/` | 16 |
 | `samples/` | 12 |
-| `tests/` | 224 |
+| `tests/` | 227 |
 
 Samples, which live in the repository-root `samples/` tree:
 

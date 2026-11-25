@@ -42,7 +42,7 @@ flowchart LR
   [namespace rule](../../../../.claude/rules/general-rules.md#every-project-pins-its-rootnamespace-and-code-declares-it).
   The concrete section and block are the authoring exception to interface-first. The section
   supplies an area-extension receiver and the block supports `new() { ContentRoot = ... }`.
-  The platform uses the public, IntelliSense-hidden root hooks on `PlatformSection`,
+  The platform uses the public, IntelliSense-hidden Authoring hooks on `PlatformSection`,
   `IPlatformBlock`, and `PlatformBlockHolder` that are intended for platform authors.
 - **Scope by composing the area verbs.** `app.InProcess` reuses each area's declaration-object
   and optional synchronous callback overloads and scopes their resources to in-process.

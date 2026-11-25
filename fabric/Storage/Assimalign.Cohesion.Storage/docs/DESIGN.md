@@ -8,13 +8,13 @@ Storage also owns the AppHost vocabulary for declaring a volume and choosing its
 
 ## Dependency direction
 
-The diagram shows Storage and Workloads referencing the root independently. An AppHost mount
-uses the root's `VolumeResource` handle, and the workload spec points to the volume by `$ref`.
+The diagram shows Storage and Workloads reaching Authoring independently. An AppHost mount
+uses Authoring's `VolumeResource` handle, and the workload spec points to the volume by `$ref`.
 
 ```mermaid
 flowchart LR
-    Storage["Assimalign.Cohesion.Storage"] --> Root["Assimalign.Cohesion.Fabric"]
-    Workloads["Assimalign.Cohesion.Workloads"] --> Root
+    Storage["Assimalign.Cohesion.Storage"] --> Authoring["Fabric.Authoring"]
+    Workloads["Assimalign.Cohesion.Workloads"] --> Programs["Fabric.Programs"] --> Authoring
     Workloads -.->|"COHFAB001 ✗"| Storage
 ```
 
@@ -34,7 +34,7 @@ The dotted edge is the reference COHFAB001 rejects (rule F4).
   [namespace rule](../../../../.claude/rules/general-rules.md#every-project-pins-its-rootnamespace-and-code-declares-it).
   The section, declaration, handle, and permission group are concrete so that the verb,
   target-typed initializer, and named permissions stay typed. This is the authoring exception
-  to interface-first. Storage composition uses the public, IntelliSense-hidden root
+  to interface-first. Storage composition uses the public, IntelliSense-hidden Authoring
   `IResourceScope` and `Callback` APIs for provider authors.
 - **Two ways to supply a volume.** `AddVolume(name, declaration)` uses a `VolumeDeclaration`
   object. `AddVolume(name, size, configure)` takes the `ByteSize` first and allows an optional

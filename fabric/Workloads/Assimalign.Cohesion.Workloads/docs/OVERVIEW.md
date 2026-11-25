@@ -20,11 +20,11 @@ callback form also takes the image name. Both return a typed `Workload` handle.
 `Permissions.Workloads` and `Roles.Workloads` supply the area's authorization names.
 
 The shared `Assimalign.Cohesion.Fabric.Providers` namespace puts those extensions in scope with
-the builder. It also holds `ProgramDeclaration` and the workload and tier hatch types used by
+the builder. Fabric.Programs holds `ProgramDeclaration` and the workload and tier hatch types used by
 predefined programs. The same `WorkloadPort` type serves authoring and `WorkloadSpec.Ports`.
 The compiler checks project and mount types. The declaration call checks the chosen source,
 state and scale, mount paths, and settings.
 Concrete declarations and hatches support target-typed initializers. Predefined program
 providers can read the declared tier size and hatch through IntelliSense-hidden accessors.
 
-References only the fabric root. See [DESIGN.md](DESIGN.md).
+References Fabric.Programs. See [DESIGN.md](DESIGN.md).

@@ -200,6 +200,9 @@ $script:CohesionReleaseLibrary = @(
 
     # fabric/ (the application model's root, .claude/rules/fabric.md)
     'fabric/Fabric/Assimalign.Cohesion.Fabric'
+    'fabric/Fabric/Assimalign.Cohesion.Fabric.Authoring'
+    'fabric/Fabric/Assimalign.Cohesion.Fabric.Hosting'
+    'fabric/Fabric/Assimalign.Cohesion.Fabric.Programs'
     'fabric/InProcess/Assimalign.Cohesion.Fabric.InProcess'
     'fabric/Networking/Assimalign.Cohesion.Networking'
     'fabric/Storage/Assimalign.Cohesion.Storage'

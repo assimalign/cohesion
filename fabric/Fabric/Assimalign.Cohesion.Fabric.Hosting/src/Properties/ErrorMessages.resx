@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+  <data name="NullTargetPlatform" xml:space="preserve"><value>A target platform is null. Write Platforms.InProcess, Platforms.Kubernetes or Platforms.Docker.</value></data>
+  <data name="DuplicateTargetPlatform" xml:space="preserve"><value>Platform '{0}' is listed twice in CreateBuilder. List it once.</value></data>
+  <data name="ApplicationAlreadyRun" xml:space="preserve"><value>RunAsync ran twice. It is the last line of an AppHost: write return await app.RunAsync(args); once.</value></data>
+  <data name="UnusedDeclaration" xml:space="preserve"><value>A declaration ({0}) that names '{1}' was written and never passed to an Add verb, so it declares nothing. Pass it to its section's Add verb, or remove it.</value></data>
+  <data name="NullDeclaration" xml:space="preserve"><value>The declaration of '{0}' is null. Write new() {{ ... }} or options =&gt; {{ ... }} after the name.</value></data>
+  <data name="DuplicateResourceDeclaration" xml:space="preserve"><value>{0}/{1} is declared twice in application '{2}'. Give the second resource another name.</value></data>
+  <data name="UnscopedPlatformRequirements" xml:space="preserve"><value>'{0}' needs {1} from its platform, which not every platform can give. Declare it through a platform's section, for example app.Kubernetes.{2}.Add&lt;Projects.X&gt;("{0}", ...).</value></data>
+  <data name="UnsupportedPlatformRequirements" xml:space="preserve"><value>The {0} platform cannot give '{1}' {2}. Declare it through a platform that can.</value></data>
+  <data name="DuplicateProgramName" xml:space="preserve"><value>'{0}' is already the name of {1}. Two programs of one application cannot share a name: their workloads, DNS names and telemetry would collide. Give this one another name.</value></data>
+  <data name="ApplicationAlreadyBuilt" xml:space="preserve"><value>Build ran twice. Build the application once, after the declarations.</value></data>
+  <data name="DeclarationAfterBuild" xml:space="preserve"><value>{0} is written below Build. Move this line above Build.</value></data>
+</root>

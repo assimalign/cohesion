@@ -18,14 +18,14 @@ public sealed class CompileRefusalTests
         {
             "08-expose-a-fabric-resource", "CS0029",
             """
-            var app = CohesionApplication.CreateBuilder("orders", Platform.Define("testlocal", "TestLocal"));
+            var app = FabricApplication.CreateBuilder("orders", Platform.Define("testlocal", "TestLocal"));
 
             var networkingApp = app.Environment.Application("networking", localStandIn: Projects.NetworkingAppHost);
             var publicGateway = networkingApp.Networking.GetGateway("public");
 
             /* case */
 
-            return await app.RunAsync(args);
+            return await app.Build().RunAsync(args);
             """,
             "app.Networking.AddExposure(\"orders-public\", new() { Target = publicGateway });",
             "app.Networking.AddExposure(\"orders-public\", new() { Target = app.TestPrograms.Add<Projects.Program>(\"orders-api\"), Gateway = publicGateway });"
@@ -35,7 +35,7 @@ public sealed class CompileRefusalTests
         {
             "09-kubernetes-resource-in-portable-property", "CS0029",
             """
-            var app = CohesionApplication.CreateBuilder("orders", Platforms.TestNetwork);
+            var app = FabricApplication.CreateBuilder("orders", Platforms.TestNetwork);
 
             var ordersApi = app.TestPrograms.Add<Projects.Program>("orders-api");
 
@@ -43,7 +43,7 @@ public sealed class CompileRefusalTests
 
             /* case */
 
-            return await app.RunAsync(args);
+            return await app.Build().RunAsync(args);
             """,
             "app.Networking.AddExposure(\"orders-public\", new() { Target = policy });",
             "app.Networking.AddExposure(\"orders-public\", new() { Target = ordersApi });"
@@ -53,14 +53,14 @@ public sealed class CompileRefusalTests
         {
             "12-declare-into-existing-application", "CS1061",
             """
-            var app = CohesionApplication.CreateBuilder("orders", Platform.Define("testlocal", "TestLocal"));
+            var app = FabricApplication.CreateBuilder("orders", Platform.Define("testlocal", "TestLocal"));
 
             var networkingApp = app.Environment.Application("networking", localStandIn: Projects.NetworkingAppHost);
             var publicGateway = networkingApp.Networking.GetGateway("public");
 
             /* case */
 
-            return await app.RunAsync(args);
+            return await app.Build().RunAsync(args);
             """,
             "networkingApp.Networking.AddEgressGateway(\"orders-egress\");",
             "app.Networking.AddEgressGateway(\"orders-egress\");"
@@ -70,11 +70,11 @@ public sealed class CompileRefusalTests
         {
             "14-missing-required-property", "CS9035",
             """
-            var app = CohesionApplication.CreateBuilder("orders", Platform.Define("testlocal", "TestLocal"));
+            var app = FabricApplication.CreateBuilder("orders", Platform.Define("testlocal", "TestLocal"));
 
             /* case */
 
-            return await app.RunAsync(args);
+            return await app.Build().RunAsync(args);
             """,
             "app.Networking.AddExposure(\"orders-public\", new() { Path = \"/api/orders\" });",
             "app.Networking.AddExposure(\"orders-public\", new() { Target = app.TestPrograms.Add<Projects.Program>(\"orders-api\") });"
@@ -84,13 +84,13 @@ public sealed class CompileRefusalTests
         {
             "30-composite-as-exposure-target", "CS0029",
             """
-            var app = CohesionApplication.CreateBuilder("identity", Platform.Define("testlocal", "TestLocal"));
+            var app = FabricApplication.CreateBuilder("identity", Platform.Define("testlocal", "TestLocal"));
 
             var hub = app.TestComposites.Add("identity");
 
             /* case */
 
-            return await app.RunAsync(args);
+            return await app.Build().RunAsync(args);
             """,
             "app.Networking.AddExposure(\"identity-public\", new() { Target = hub });",
             "app.Networking.AddExposure(\"identity-public\", new() { Target = app.TestPrograms.Add<Projects.Program>(\"identity-api\") });"
@@ -100,13 +100,13 @@ public sealed class CompileRefusalTests
         {
             "39-port-name-is-typed", "CS0029",
             """
-            var app = CohesionApplication.CreateBuilder("orders", Platform.Define("testlocal", "TestLocal"));
+            var app = FabricApplication.CreateBuilder("orders", Platform.Define("testlocal", "TestLocal"));
 
             var ordersApi = app.TestPrograms.Add<Projects.Program>("orders-api");
 
             /* case */
 
-            return await app.RunAsync(args);
+            return await app.Build().RunAsync(args);
             """,
             "app.Networking.AddExposure(\"orders-public\", new() { Target = ordersApi, Ports = [\"http\"] });",
             "app.Networking.AddExposure(\"orders-public\", new() { Target = ordersApi, Ports = [ordersApi.Port(\"http\")] });"
@@ -116,11 +116,11 @@ public sealed class CompileRefusalTests
         {
             "44-string-where-a-resource-belongs", "CS0029",
             """
-            var app = CohesionApplication.CreateBuilder("orders", Platform.Define("testlocal", "TestLocal"));
+            var app = FabricApplication.CreateBuilder("orders", Platform.Define("testlocal", "TestLocal"));
 
             /* case */
 
-            return await app.RunAsync(args);
+            return await app.Build().RunAsync(args);
             """,
             "app.Networking.AddExposure(\"orders-public\", new() { Target = \"orders-api\" });",
             "app.Networking.AddExposure(\"orders-public\", new() { Target = app.TestPrograms.Add<Projects.Program>(\"orders-api\") });"
@@ -130,11 +130,11 @@ public sealed class CompileRefusalTests
         {
             "54-allowbind-on-an-exposure", "CS0117",
             """
-            var app = CohesionApplication.CreateBuilder("reports", Platform.Define("testlocal", "TestLocal"));
+            var app = FabricApplication.CreateBuilder("reports", Platform.Define("testlocal", "TestLocal"));
             var api = app.TestPrograms.Add<Projects.Program>("reports-api");
             /* case */
 
-            return await app.RunAsync(args);
+            return await app.Build().RunAsync(args);
             """,
             "app.Networking.AddExposure(\"public\", new() { Target = api, AllowBind = [\"orders\"] });",
             "app.Networking.AddExposure(\"public\", new() { Target = api });"
@@ -144,13 +144,13 @@ public sealed class CompileRefusalTests
         {
             "75-callback-without-the-required-argument", "CS1660",
             """
-            var app = CohesionApplication.CreateBuilder("orders", Platform.Define("testlocal", "TestLocal"));
+            var app = FabricApplication.CreateBuilder("orders", Platform.Define("testlocal", "TestLocal"));
 
             /* case */
                 options.Path = "/api/orders";
             });
 
-            return await app.RunAsync(args);
+            return await app.Build().RunAsync(args);
             """,
             """
             app.Networking.AddExposure("orders-public", options =>
@@ -168,11 +168,11 @@ public sealed class CompileRefusalTests
         {
             "76-gateway-listeners-with-no-callback", "CS0021 CS9035",
             """
-            var app = CohesionApplication.CreateBuilder("orders", Platform.Define("testlocal", "TestLocal"));
+            var app = FabricApplication.CreateBuilder("orders", Platform.Define("testlocal", "TestLocal"));
 
             /* case */
 
-            return await app.RunAsync(args);
+            return await app.Build().RunAsync(args);
             """,
             "app.Networking.AddGateway(\"public\", new() { [\"https\"] = new() { Port = 443 } });",
             "app.Networking.AddGateway(\"public\", new() { [\"https\"] = new() { Port = 443 } }, _ => { });"

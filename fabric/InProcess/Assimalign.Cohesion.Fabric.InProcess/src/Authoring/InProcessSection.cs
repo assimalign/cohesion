@@ -8,7 +8,7 @@ namespace Assimalign.Cohesion.Fabric.Providers;
 // Deviates from the repo interface-first rule per design decision: the authoring API exposes a concrete section to provide its typed verbs.
 public sealed class InProcessSection : PlatformSection
 {
-    internal InProcessSection(CohesionApplicationBuilder app)
+    internal InProcessSection(IFabricApplicationBuilder app)
         : base(app, InProcessPlatform.AuthoringPlatform, runsPrivileged: false)
     {
     }

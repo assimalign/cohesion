@@ -18,14 +18,14 @@ public sealed class CompileRefusalTests
         {
             "06-hatch-cannot-change-what-the-type-owns", "CS0117",
             """
-            var app = CohesionApplication.CreateBuilder("orders", Platform.Define("testlocal", "TestLocal"));
+            var app = FabricApplication.CreateBuilder("orders", Platform.Define("testlocal", "TestLocal"));
 
             app.TestStatefulPrograms.Add<Projects.Program>("orders-db", new()
             {
             /* case */
             });
 
-            return await app.RunAsync(args);
+            return await app.Build().RunAsync(args);
             """,
             "    WorkloadHatch = new() { Stateful = false },",
             "    WorkloadHatch = new() { Ports = [new(\"sql\", 5432)] },"
@@ -35,7 +35,7 @@ public sealed class CompileRefusalTests
         {
             "31-gateway-as-a-mount", "CS1503",
             """
-            var app = CohesionApplication.CreateBuilder("orders", Platform.Define("testlocal", "TestLocal"));
+            var app = FabricApplication.CreateBuilder("orders", Platform.Define("testlocal", "TestLocal"));
 
             FabricResource publicGateway = null!;
 
@@ -46,7 +46,7 @@ public sealed class CompileRefusalTests
             /* case */
             });
 
-            return await app.RunAsync(args);
+            return await app.Build().RunAsync(args);
             """,
             "    Mounts = [new(publicGateway, \"/data\")],",
             "    Mounts = [new(TestVolume.Add(app, \"data\"), \"/data\")],"
@@ -56,7 +56,7 @@ public sealed class CompileRefusalTests
         {
             "33-hatch-does-not-repeat-scale", "CS0117",
             """
-            var app = CohesionApplication.CreateBuilder("orders", Platform.Define("testlocal", "TestLocal"));
+            var app = FabricApplication.CreateBuilder("orders", Platform.Define("testlocal", "TestLocal"));
 
             app.TestPrograms.Add<Projects.Program>("orders-api", new()
             {
@@ -64,7 +64,7 @@ public sealed class CompileRefusalTests
             /* case */
             });
 
-            return await app.RunAsync(args);
+            return await app.Build().RunAsync(args);
             """,
             "    WorkloadHatch = new() { Scale = 3 },",
             "    WorkloadHatch = new() { Ports = [new(\"metrics\", 9090)] },"
@@ -74,14 +74,14 @@ public sealed class CompileRefusalTests
         {
             "34-hatch-instances-on-a-type-with-scale", "CS0117",
             """
-            var app = CohesionApplication.CreateBuilder("orders", Platform.Define("testlocal", "TestLocal"));
+            var app = FabricApplication.CreateBuilder("orders", Platform.Define("testlocal", "TestLocal"));
 
             app.TestPrograms.Add<Projects.Program>("orders-api", new()
             {
             /* case */
             });
 
-            return await app.RunAsync(args);
+            return await app.Build().RunAsync(args);
             """,
             "    WorkloadHatch = new() { Instances = 3 },",
             "    WorkloadHatch = new() { Ports = [new(\"metrics\", 9090)] },"
@@ -91,11 +91,11 @@ public sealed class CompileRefusalTests
         {
             "50-area-project-for-a-low-level-workload", "CS0311",
             """
-            var app = CohesionApplication.CreateBuilder("reports", Platform.Define("testlocal", "TestLocal"));
+            var app = FabricApplication.CreateBuilder("reports", Platform.Define("testlocal", "TestLocal"));
 
             /* case */
 
-            return await app.RunAsync(args);
+            return await app.Build().RunAsync(args);
             """,
             "app.Workloads.AddWorkload<Projects.Program>(\"job\");",
             "app.Workloads.AddWorkload<Projects.Workload>(\"job\");"
@@ -105,11 +105,11 @@ public sealed class CompileRefusalTests
         {
             "51-apphost-project-for-a-low-level-workload", "CS0426",
             """
-            var app = CohesionApplication.CreateBuilder("reports", Platform.Define("testlocal", "TestLocal"));
+            var app = FabricApplication.CreateBuilder("reports", Platform.Define("testlocal", "TestLocal"));
 
             /* case */
 
-            return await app.RunAsync(args);
+            return await app.Build().RunAsync(args);
             """,
             "app.Workloads.AddWorkload<Projects.OrdersAppHost>(\"job\");",
             "app.Workloads.AddWorkload<Projects.Workload>(\"job\");"
@@ -119,7 +119,7 @@ public sealed class CompileRefusalTests
         {
             "58-storage-on-a-low-level-workload", "CS0619",
             """
-            var app = CohesionApplication.CreateBuilder("reports", Platform.Define("testlocal", "TestLocal"));
+            var app = FabricApplication.CreateBuilder("reports", Platform.Define("testlocal", "TestLocal"));
 
             app.Workloads.AddWorkload("job", new()
             {
@@ -128,7 +128,7 @@ public sealed class CompileRefusalTests
             /* case */
             });
 
-            return await app.RunAsync(args);
+            return await app.Build().RunAsync(args);
             """,
             "    Storage = \"10Gi\",",
             "    Mounts = [new(TestVolume.Add(app, \"data\"), \"/data\")],"
@@ -138,7 +138,7 @@ public sealed class CompileRefusalTests
         {
             "66-operable-settings-on-a-low-level-workload", "CS0619",
             """
-            var app = CohesionApplication.CreateBuilder("reports", Platform.Define("testlocal", "TestLocal"));
+            var app = FabricApplication.CreateBuilder("reports", Platform.Define("testlocal", "TestLocal"));
 
             app.Workloads.AddWorkload("job", new()
             {
@@ -147,7 +147,7 @@ public sealed class CompileRefusalTests
             /* case */
             });
 
-            return await app.RunAsync(args);
+            return await app.Build().RunAsync(args);
             """,
             "    OperableSettings = [\"Export:*\"],",
             ""

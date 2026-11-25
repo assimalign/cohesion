@@ -2,23 +2,11 @@ name: Fabric
 on:
   push:
     paths:
-      - "build/TestSupport/**"
-      - "fabric/Fabric/**"
-      - "!fabric/Fabric/**/*.slnx"
-      - "!fabric/Fabric/**/*.md"
-      # The AppHost consumer tests compile against all four of these assemblies.
-      - "fabric/InProcess/**"
-      - "!fabric/InProcess/**/*.slnx"
-      - "!fabric/InProcess/**/*.md"
-      - "fabric/Networking/**"
-      - "!fabric/Networking/**/*.slnx"
-      - "!fabric/Networking/**/*.md"
-      - "fabric/Storage/**"
-      - "!fabric/Storage/**/*.slnx"
-      - "!fabric/Storage/**/*.md"
-      - "fabric/Workloads/**"
-      - "!fabric/Workloads/**/*.slnx"
-      - "!fabric/Workloads/**/*.md"
+      - "fabric/Fabric/Assimalign.Cohesion.Fabric/**"
+      - "!fabric/Fabric/Assimalign.Cohesion.Fabric/**/*.slnx"
+      - "!fabric/Fabric/Assimalign.Cohesion.Fabric/**/*.md"
+      - "fabric/Fabric/Directory.Build.props"
+      - "fabric/Fabric/Directory.Build.targets"
       - ".github/workflows/fabric-fabric.yml" # When Pipeline File Changes
       # Shared build infrastructure that every project in this workflow compiles with.
       - ".github/actions/build/**"

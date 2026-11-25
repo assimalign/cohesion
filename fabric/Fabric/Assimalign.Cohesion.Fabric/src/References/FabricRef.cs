@@ -145,13 +145,7 @@ public sealed record FabricRef(ResourceTypeName Type, ResourceName Name, string?
         var targetName = value[(last + 1)..];
         if (application is null && type.Value is "Cohesion.Environments/parameters" or "Cohesion.Environments/secrets")
         {
-            if (!Internal.FabricGrammar.IsEnvironmentValueName(targetName))
-            {
-                return false;
-            }
-
-            name = ResourceName.FromEnvironmentValue(targetName);
-            return true;
+            return ResourceName.TryCreateEnvironmentValue(targetName, out name);
         }
 
         return ResourceName.TryCreate(targetName, out name);
