@@ -4,12 +4,12 @@ using System.Threading;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Configuration;
-using Assimalign.Cohesion.Fabric.Authoring;
+using Assimalign.Cohesion.Fabric;
 using Assimalign.Cohesion.FileSystem;
 using Assimalign.Cohesion.Hosting;
 using Assimalign.Cohesion.Logging;
 
-namespace Assimalign.Cohesion.Fabric.Providers;
+namespace Assimalign.Cohesion.Fabric.Hosting;
 
 /// <summary>
 /// Provides the services and declarations of a built fabric application.

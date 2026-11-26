@@ -3,7 +3,6 @@ using System.Text.Json;
 using Shouldly;
 using Xunit;
 
-using Assimalign.Cohesion.Fabric.Providers;
 
 namespace Assimalign.Cohesion.Storage.ResourceModel.Tests;
 

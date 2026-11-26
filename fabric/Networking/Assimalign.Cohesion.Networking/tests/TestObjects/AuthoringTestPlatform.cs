@@ -1,3 +1,4 @@
+using Assimalign.Cohesion.Fabric;
 using Assimalign.Cohesion.Fabric.Providers;
 
 namespace Assimalign.Cohesion.Networking.Tests.TestObjects;

@@ -1,6 +1,6 @@
 using System.ComponentModel;
 
-namespace Assimalign.Cohesion.Fabric.Providers;
+namespace Assimalign.Cohesion.Fabric;
 
 /// <summary>
 /// Receives the program project specified on a declaring verb.

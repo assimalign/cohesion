@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+	<PropertyGroup>
+		<RootNamespace>Assimalign.Cohesion.Fabric.Tests</RootNamespace>
+		<Nullable>enable</Nullable>
+		<IsPackable>false</IsPackable>
+	</PropertyGroup>
+	<ItemGroup>
+		<Compile Include="..\..\Assimalign.Cohesion.Fabric.Hosting\tests\TestObjects\AuthoringTestApp.cs" Link="TestObjects\AuthoringTestApp.cs" />
+		<Compile Include="..\..\Assimalign.Cohesion.Fabric.Hosting\tests\TestObjects\AuthoringTestPlatform.cs" Link="TestObjects\AuthoringTestPlatform.cs" />
+		<Compile Include="..\..\Assimalign.Cohesion.Fabric.Hosting\tests\TestObjects\AuthoringTestProvider.cs" Link="TestObjects\AuthoringTestProvider.cs" />
+	</ItemGroup>
+	<ItemGroup>
+		<CohesionPackageReference Include="Microsoft.NET.Test.Sdk" />
+		<CohesionPackageReference Include="Shouldly" />
+		<CohesionPackageReference Include="xunit" />
+		<CohesionPackageReference Include="xunit.runner.visualstudio" />
+		<CohesionPackageReference Include="coverlet.collector" />
+	</ItemGroup>
+	<ItemGroup>
+		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric" />
+		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Hosting" />
+		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.InProcess" />
+		<CohesionProjectReference Include="Assimalign.Cohesion.Networking" />
+		<CohesionProjectReference Include="Assimalign.Cohesion.Storage" />
+		<CohesionProjectReference Include="Assimalign.Cohesion.Workloads" />
+	</ItemGroup>
+</Project>

@@ -31,16 +31,15 @@ The dotted edge is the reference COHFAB001 rejects (rule F4).
 - **Portable wire contract and typed declarations.** `ExposureSpec` carries the target, port,
   and visibility. Its init properties leave room for wire additions. Gateway listener names
   and outbound route intent are modeled by the AppHost declarations in stage 2A.
-  `ExposureVisibility` lives in Networking.ResourceModel and uses the Providers namespace for
-  AppHost declarations.
+  `ExposureVisibility` uses the Networking.ResourceModel namespace.
 - **One import for the typed section.** `NetworkingSection`, `ExistingNetworkingSection`, the
   four handles and declaration types, `GatewayListener`, and `NetworkingPermissions` use
-  `Assimalign.Cohesion.Fabric.Providers` so AppHosts discover the extensions with the builder.
+  `Assimalign.Cohesion.Fabric.Providers` so AppHosts discover the area extensions through that import.
   The exposure wire contract keeps its assembly namespace under the
   [namespace rule](../../../../.claude/rules/general-rules.md#every-project-pins-its-rootnamespace-and-code-declares-it).
   Concrete sections expose area verbs, concrete handles expose outputs, and concrete
   declarations support target-typed initializers. These are the authoring exceptions to
-  interface-first. The section calls the public, IntelliSense-hidden Authoring helpers
+  interface-first. The section calls the public, IntelliSense-hidden Fabric helpers
   `IResourceScope`, `Callback`, and `DeclarationContext`. These helpers are for extension authors.
 - **Two overloads per verb.** Each verb takes the resource name and either its declaration object
   or the callback inputs below, followed by an optional synchronous callback.

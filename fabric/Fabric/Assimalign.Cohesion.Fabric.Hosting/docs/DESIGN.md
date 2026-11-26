@@ -46,7 +46,9 @@ the builder, so the two never meet on one name.
 Assimalign.Cohesion.Fabric.Hosting also references the shared Assimalign.Cohesion.Hosting and
 Assimalign.Cohesion.DependencyInjection libraries, and Configuration (with its Json and
 EnvironmentVariables sources), FileSystem.Physical and Logging. The AppHost declaration projects expose
-their contracts independently of the container.
+their contracts independently of the container. COHFAB003 reserves the shared hosting and
+dependency-injection assemblies for Fabric.Hosting and keeps this package out of the shipped
+Fabric dependency graph.
 
 ## Open questions
 
@@ -54,29 +56,23 @@ their contracts independently of the container.
   is an SDK-generated builder façade whose `CreateBuilder` registers the runner factory before
   returning the builder. Another is a compile-time interceptor at the `CreateBuilder` call site.
   Both options avoid reflection.
-- Should Fabric.Hosting be the only project under `fabric/` allowed to reference
-  `Assimalign.Cohesion.Hosting` or `Assimalign.Cohesion.DependencyInjection`? This is a proposal.
 
 ## Family map
 
-Authorization builds on Fabric. Authoring builds on both. Programs and Hosting independently build
-on Authoring.
+Fabric depends on Fabric.ResourceModel. Fabric.Programs and Fabric.Hosting each depend on Fabric.
 
 | Assembly | Role |
 | --- | --- |
 | Assimalign.Cohesion.Fabric.ResourceModel | Wire and runtime contracts shared with providers and platforms |
-| Assimalign.Cohesion.Fabric.Authorization | Roles, permissions, principals, role assignments, resource locks and role checks |
-| Assimalign.Cohesion.Fabric.Authoring | AppHost contracts, declarations, and the authorization section |
+| Assimalign.Cohesion.Fabric | AppHost contracts, declarations, and authorization |
 | Assimalign.Cohesion.Fabric.Programs | Project-backed declarations and workload hatches |
 | Assimalign.Cohesion.Fabric.Hosting | AppHost composition, configuration, logging, and command execution |
 
-The arrows show the family references.
+The arrows show the direct references among the Fabric projects.
 
 ```mermaid
 flowchart LR
-    Hosting["Fabric.Hosting"] --> Authoring["Fabric.Authoring"]
-    Programs["Fabric.Programs"] --> Authoring
-    Authoring --> Authorization["Fabric.Authorization"]
-    Authoring --> Root["Assimalign.Cohesion.Fabric.ResourceModel"]
-    Authorization --> Root
+    Hosting["Fabric.Hosting"] --> Fabric["Assimalign.Cohesion.Fabric"]
+    Programs["Fabric.Programs"] --> Fabric
+    Fabric --> Model["Fabric.ResourceModel"]
 ```

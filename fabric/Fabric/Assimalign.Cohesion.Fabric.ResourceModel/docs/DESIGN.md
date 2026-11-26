@@ -20,15 +20,13 @@ flowchart LR
     Root["Assimalign.Cohesion.Fabric.ResourceModel"]
     Areas["Workloads, Networking"] --> Programs["Fabric.Programs"]
     Areas --> AreaModels["Workloads.ResourceModel, Networking.ResourceModel"]
-    Storage["Storage"] --> Authoring["Fabric.Authoring"]
+    Storage["Storage"] --> Fabric["Assimalign.Cohesion.Fabric"]
     Storage --> StorageModel["Storage.ResourceModel"]
     AreaModels --> Root
     StorageModel --> Root
-    Programs --> Authoring
-    Hosting["Fabric.Hosting"] --> Authoring
-    Authoring --> Root
-    Authoring --> Authorization["Fabric.Authorization"]
-    Authorization --> Root
+    Programs --> Fabric
+    Hosting["Fabric.Hosting"] --> Fabric
+    Fabric --> Root
     InProcess["Fabric.InProcess"] --> Areas
     InProcess --> Storage
     Platforms["Out-of-process platform packages"] --> AreaModels

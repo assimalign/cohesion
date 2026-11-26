@@ -1,0 +1,15 @@
+# Assimalign.Cohesion.Fabric
+
+Shared AppHost declarations, builder interfaces, and authorization. Providers extend
+`IFabricApplicationBuilder` or `IResourceScope` to expose typed sections. `IFabricApplication`
+represents the built application, and `IFabricApplicationRunner` executes the selected command.
+
+The package also holds callbacks, sealing collections, portable values, environment references,
+resource identities, roles, permissions, principals, assignments, and resource locks. Resource
+kinds can supply a declaration hook and a description label.
+
+Use `Authorization.AddRoleDefinition` with a declaration object or a description and an
+optional synchronous callback. `AddRoleAssignment` takes a role and a principal.
+
+The package declares `Assimalign.Cohesion.Fabric` and references Fabric.ResourceModel.
+See [DESIGN.md](DESIGN.md) for the declaration and authorization lifecycle.

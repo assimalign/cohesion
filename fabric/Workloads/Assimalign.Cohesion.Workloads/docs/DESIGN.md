@@ -18,10 +18,10 @@ flowchart LR
 
 ## AppHost declarations
 
-- **One import for the authoring vocabulary.** `WorkloadsSection`, `ExistingWorkloadsSection`,
-  `Workload`, `WorkloadDeclaration`, `ProgramDeclaration`, `Mount`, the hatch types, and the
-  workload authorization catalogs live in `Assimalign.Cohesion.Fabric.Providers`. AppHosts get
-  their extensions through the same import as the fabric builder under the
+- **AppHost namespaces.** `WorkloadsSection`, `ExistingWorkloadsSection`, `Workload`,
+  `WorkloadDeclaration`, and the workload authorization catalogs use
+  `Assimalign.Cohesion.Fabric.Providers`. The shared `ProgramDeclaration`, `Mount`, and
+  hatch types use `Assimalign.Cohesion.Fabric` under the
   [namespace rule](../../../../.claude/rules/general-rules.md#every-project-pins-its-rootnamespace-and-code-declares-it).
 - **Typed sections, handles, and initializers.** Concrete sections and handles expose the
   verbs and outputs specific to workloads. Concrete declarations, hatches, mounts, and ports

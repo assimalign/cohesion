@@ -1,5 +1,8 @@
 using System;
 
+using Assimalign.Cohesion.Networking.ResourceModel;
+using Assimalign.Cohesion.Fabric.Hosting;
+using Assimalign.Cohesion.Fabric;
 using Assimalign.Cohesion.Fabric.Providers;
 using Assimalign.Cohesion.Networking.Tests.TestObjects;
 

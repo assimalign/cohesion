@@ -1,6 +1,6 @@
 # Assimalign.Cohesion.Fabric.ResourceModel
 
-The fabric root: the contracts every part of the new application model shares. The
+The shared contracts for the application model. The
 ResourceManager, the AppHost, each fabric area, each area's resource provider, and each platform
 build on it.
 
@@ -17,7 +17,7 @@ build on it.
 | Platforms | `IFabricPlatform`, `FabricPlatform`, `IFabricPlatformRegistry`, `IFabricPlatformOptionsReader`, `FabricPlatformOptionsReader<TOptions>`, `FabricPlatformRegistration` |
 | JSON | `FabricJsonContext`, `FabricRefJsonConverter`, `FabricStringValueJsonConverter` |
 
-The [fabric project map](../../../README.md) links to AppHost authoring, programs, and hosting.
+The [fabric project map](../../../README.md) links to the Fabric root, Programs, and Hosting.
 
 ## Dependencies
 

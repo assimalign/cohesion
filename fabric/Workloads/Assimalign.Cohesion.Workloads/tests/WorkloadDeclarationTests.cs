@@ -1,5 +1,7 @@
 using System;
 
+using Assimalign.Cohesion.Fabric.Hosting;
+using Assimalign.Cohesion.Fabric;
 using Assimalign.Cohesion.Fabric.Providers;
 using Assimalign.Cohesion.Workloads.Tests.TestObjects;
 

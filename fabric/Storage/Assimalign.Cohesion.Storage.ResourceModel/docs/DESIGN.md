@@ -20,9 +20,7 @@ flowchart LR
 
 - Capacity on the wire is a byte count. Workload mounts address volumes through a structural
   `$ref`.
-- `VolumeAccessMode` is a file-level namespace exception. It stays in
-  `Assimalign.Cohesion.Fabric.Providers` so AppHosts can continue to write
-  `VolumeAccessMode.ReadWriteOnce` with the shared Providers import.
+- `VolumeAccessMode` is declared in `Assimalign.Cohesion.Storage.ResourceModel` alongside the wire spec.
 
 ## AOT posture
 

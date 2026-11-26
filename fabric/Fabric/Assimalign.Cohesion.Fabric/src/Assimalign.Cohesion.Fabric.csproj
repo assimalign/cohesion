@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+	<PropertyGroup>
+		<RootNamespace>Assimalign.Cohesion.Fabric</RootNamespace>
+		<Nullable>enable</Nullable>
+		<Description>Shared AppHost declarations, builder contracts, and authorization.</Description>
+	</PropertyGroup>
+	<ItemGroup>
+		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.ResourceModel" />	</ItemGroup>
+</Project>

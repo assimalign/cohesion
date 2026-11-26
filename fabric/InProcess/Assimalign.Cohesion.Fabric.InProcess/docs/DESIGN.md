@@ -35,14 +35,14 @@ flowchart LR
   supports target-typed AppHost initialization and is the type read by the source-generated
   JSON context. The wire field can be omitted. An explicit null passed to the AppHost setter
   is refused.
-- **One import for platform authoring.** `InProcessAppHostExtensions`, `InProcessSection`, and
+- **Platform AppHost types.** `InProcessAppHostExtensions`, `InProcessSection`, and
   `InProcessWorkload` use `Assimalign.Cohesion.Fabric.Providers` so the platform target, section,
-  and workload block are available with the builder. The runtime contracts keep the platform
+  and workload block are available through the Providers import. The runtime contracts keep the platform
   assembly's namespace under the
   [namespace rule](../../../../.claude/rules/general-rules.md#every-project-pins-its-rootnamespace-and-code-declares-it).
   The concrete section and block are the authoring exception to interface-first. The section
   supplies an area-extension receiver and the block supports `new() { ContentRoot = ... }`.
-  The platform uses the public, IntelliSense-hidden Authoring hooks on `PlatformSection`,
+  The platform uses the public, IntelliSense-hidden Fabric hooks on `PlatformSection`,
   `IPlatformBlock`, and `PlatformBlockHolder` that are intended for platform authors.
 - **Scope by composing the area verbs.** `app.InProcess` reuses each area's declaration-object
   and optional synchronous callback overloads and scopes their resources to in-process.

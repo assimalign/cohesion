@@ -5,7 +5,7 @@
 		<Description>AppHost volume declarations, handles, and permissions.</Description>
 	</PropertyGroup>
 	<ItemGroup>
-		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Authoring" />
+		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric" />
 		<CohesionProjectReference Include="Assimalign.Cohesion.Storage.ResourceModel" />
 	</ItemGroup>
 </Project>

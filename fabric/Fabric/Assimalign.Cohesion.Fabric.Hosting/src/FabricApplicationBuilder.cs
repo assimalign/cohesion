@@ -15,9 +15,7 @@ using Assimalign.Cohesion.FileSystem;
 using Assimalign.Cohesion.Hosting;
 using Assimalign.Cohesion.Logging;
 
-using ErrorMessages = Assimalign.Cohesion.Fabric.Hosting.ErrorMessages;
-
-namespace Assimalign.Cohesion.Fabric.Providers;
+namespace Assimalign.Cohesion.Fabric.Hosting;
 
 /// <summary>
 /// Records the declarations and dependencies of one application.

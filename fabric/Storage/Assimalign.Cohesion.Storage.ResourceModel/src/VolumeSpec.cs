@@ -1,4 +1,3 @@
-using Assimalign.Cohesion.Fabric.Providers;
 
 namespace Assimalign.Cohesion.Storage.ResourceModel;
 

@@ -13,8 +13,7 @@ fabric/
 ├── Directory.Build.props / .targets      same defaults as libraries/ (AOT, net10.0)
 ├── Fabric/
 │   ├── Assimalign.Cohesion.Fabric.ResourceModel/  shared resource model
-│   ├── Assimalign.Cohesion.Fabric.Authoring/  AppHost declaration contracts
-│   ├── Assimalign.Cohesion.Fabric.Authorization/ AppHost authorization vocabulary and role checks
+│   ├── Assimalign.Cohesion.Fabric/            AppHost declarations and authorization
 │   ├── Assimalign.Cohesion.Fabric.Hosting/    AppHost composition
 │   └── Assimalign.Cohesion.Fabric.Programs/   program vocabulary
 ├── Workloads/Assimalign.Cohesion.Workloads/
@@ -26,8 +25,7 @@ fabric/
 └── InProcess/Assimalign.Cohesion.Fabric.InProcess/
 ```
 
-Authorization references Fabric.ResourceModel. Authoring uses that vocabulary for its role definitions,
-assignments and resource locks.
+Fabric references Fabric.ResourceModel and owns AppHost declarations, role definitions, assignments, and locks.
 
 Each project has `{src,tests,docs}` like a library, resolves by name through
 `CohesionProjectReference` and `CohesionSharedSource` (both index `fabric\**`), and is built by
@@ -43,6 +41,7 @@ its own `.github/workflows/fabric-<name>.yml` and listed in `scripts/modules/Coh
 | **F4** | Fabric areas do not reference each other; they meet through `$ref` | **COHFAB001** |
 | **F5** | A platform contract package never references a platform client | `cohesion-platforms` (not yet written) |
 | **F6** | The shared and area resource models sit below AppHost composition and platforms. The Fabric family has no dependency on other fabric folders | **COHFAB002** |
+| **F7** | Within `fabric/`, only Fabric.Hosting may depend on shared Hosting, Hosting.* or DependencyInjection. Shipped fabric projects cannot depend on Fabric.Hosting | **COHFAB003** |
 | — | An `<Area>.ResourceProvider` resolves no `Hosting*` assembly and not its own area root | **COHRES006** (area root); COHRES001 and COHRES004 already refuse hosting assemblies to it |
 
 All are in `build/Targets/Build.Rules.targets` and check two layers: the project-reference graph
@@ -50,14 +49,19 @@ by the referenced project's path, then the resolved assembly closure by name, wh
 package-delivered or `HintPath` copy. Harness folders (`tests`, `examples`, `samples`, `fixtures`)
 are exempt. None has an opt-out property.
 
-- **COHFAB001** treats every folder under `fabric/` as an area except `Fabric/` (the root, Authoring,
-  Authorization, Programs, and Hosting, which reference no area) and `InProcess/` (a platform,
+- **COHFAB001** treats every folder under `fabric/` as an area except `Fabric/` (the resource model, root,
+  Programs, and Hosting, which reference no area) and `InProcess/` (a platform,
   which implements all of them). A new platform folder under `fabric/` needs the same carve-out
   in the rule.
 - **COHFAB002** enforces three boundaries. Fabric.ResourceModel cannot reference any fabric/ project.
   Each area ResourceModel can reference only Fabric.ResourceModel within fabric/. Projects in
   fabric/Fabric/ cannot reference another fabric/ folder. The same boundaries apply to the
   resolved assembly closure, including package and HintPath references.
+- **COHFAB003** allows only `Assimalign.Cohesion.Fabric.Hosting` under `fabric/` to resolve
+  `Assimalign.Cohesion.Hosting`, `Assimalign.Cohesion.Hosting.*`, or
+  `Assimalign.Cohesion.DependencyInjection`. It also bars shipped fabric projects from referencing
+  `Assimalign.Cohesion.Fabric.Hosting`. Both clauses apply to the project-reference graph and the
+  resolved assembly closure.
 - **COHRES005** also exempts the ResourceManager area's own framework producers by exact identity,
   because its runtime framework carries `ResourceManager.Hosting` and with it the fabric closure.
 
@@ -78,4 +82,7 @@ are exempt. None has an opt-out property.
 - **Identity is the uid.** Store an edge by `ResourceUid`, never by `ResourceId`.
 - **Build what the current step of the build-out asks for.** A piece a later step brings stays
   absent rather than guessed, and the project's `docs/DESIGN.md` says that it is absent and what brings it.
-- **Fabric AppHost types share `Assimalign.Cohesion.Fabric.Providers`** under the [namespace rule](general-rules.md).
+- The Fabric root and Programs use `Assimalign.Cohesion.Fabric`. The concrete AppHost builder,
+  application, and context use `Assimalign.Cohesion.Fabric.Hosting`. Area and InProcess AppHost
+  types use `Assimalign.Cohesion.Fabric.Providers`. Resource models and InProcess runtime types
+  use their assembly namespaces. See the [namespace rule](general-rules.md).

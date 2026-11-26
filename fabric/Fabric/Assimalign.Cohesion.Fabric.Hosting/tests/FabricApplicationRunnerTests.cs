@@ -5,7 +5,7 @@ using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Fabric.ResourceModel;
 using Assimalign.Cohesion.DependencyInjection;
-using Assimalign.Cohesion.Fabric.Authoring;
+using Assimalign.Cohesion.Fabric;
 using Assimalign.Cohesion.Fabric.Providers;
 using Assimalign.Cohesion.Logging;
 

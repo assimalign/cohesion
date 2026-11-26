@@ -1,4 +1,4 @@
-namespace Assimalign.Cohesion.Fabric.Providers;
+namespace Assimalign.Cohesion.Fabric;
 
 /// <summary>
 /// Identifies a program project for the resource type it builds.

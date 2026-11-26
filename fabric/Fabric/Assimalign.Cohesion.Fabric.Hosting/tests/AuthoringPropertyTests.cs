@@ -25,7 +25,6 @@ public sealed class AuthoringPropertyTests(ITestOutputHelper output)
         [
             typeof(FabricRef).Assembly,
             typeof(IFabricApplicationBuilder).Assembly,
-            typeof(Role).Assembly,
             typeof(ProgramResource).Assembly,
             typeof(FabricApplication).Assembly,
             typeof(Workload).Assembly,
@@ -37,7 +36,9 @@ public sealed class AuthoringPropertyTests(ITestOutputHelper output)
 
         // Act
         var publicTypes = assemblies.SelectMany(assembly => assembly.GetExportedTypes())
-            .Where(type => type.Namespace == typeof(FabricApplication).Namespace)
+            .Where(type => type.Namespace == typeof(IFabricApplicationBuilder).Namespace
+                || type.Namespace == typeof(FabricApplication).Namespace
+                || type.Namespace == typeof(Workload).Namespace)
             .Except(providerMetadata)
             .ToArray();
 

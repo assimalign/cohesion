@@ -1,6 +1,8 @@
 using System;
 using System.Linq;
 
+using Assimalign.Cohesion.Fabric.Hosting;
+using Assimalign.Cohesion.Fabric;
 using Assimalign.Cohesion.Testing;
 
 using Shouldly;

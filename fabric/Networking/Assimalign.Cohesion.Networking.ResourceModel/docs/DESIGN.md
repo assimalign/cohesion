@@ -19,9 +19,7 @@ flowchart LR
 ## Decisions
 
 - The exposure target is a structural `$ref`. Networking and Workloads remain independent.
-- `ExposureVisibility` is a file-level namespace exception. It stays in
-  `Assimalign.Cohesion.Fabric.Providers` so AppHosts can continue to write
-  `ExposureVisibility.Public` with the shared Providers import.
+- `ExposureVisibility` is declared in `Assimalign.Cohesion.Networking.ResourceModel` alongside the wire spec.
 
 ## AOT posture
 

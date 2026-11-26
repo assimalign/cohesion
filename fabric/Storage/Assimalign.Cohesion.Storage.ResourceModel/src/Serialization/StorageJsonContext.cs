@@ -1,7 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
-using Assimalign.Cohesion.Fabric.Providers;
 
 namespace Assimalign.Cohesion.Storage.ResourceModel;
 

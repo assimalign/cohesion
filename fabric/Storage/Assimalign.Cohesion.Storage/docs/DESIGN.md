@@ -10,15 +10,15 @@ portable volume spec.
 
 ## Dependency direction
 
-The diagram shows Storage and Workloads reaching Authoring independently. Storage also references
-its resource model, which references Fabric.ResourceModel. An AppHost mount uses Authoring's
+The diagram shows Storage and Workloads reaching Fabric independently. Storage also references
+its resource model, which references Fabric.ResourceModel. An AppHost mount uses Fabric's
 `VolumeResource` handle, and the workload spec points to the volume by `$ref`.
 
 ```mermaid
 flowchart LR
-    Storage["Assimalign.Cohesion.Storage"] --> Authoring["Fabric.Authoring"]
+    Storage["Assimalign.Cohesion.Storage"] --> Fabric["Fabric"]
     Storage --> Model["Storage.ResourceModel"] --> Root["Fabric.ResourceModel"]
-    Workloads["Assimalign.Cohesion.Workloads"] --> Programs["Fabric.Programs"] --> Authoring
+    Workloads["Assimalign.Cohesion.Workloads"] --> Programs["Fabric.Programs"] --> Fabric
     Workloads -.->|"COHFAB001 ✗"| Storage
 ```
 
@@ -29,16 +29,16 @@ The dotted edge is the reference COHFAB001 rejects (rule F4).
 - **Capacity is a number of bytes on the wire.** `VolumeSpec` uses a primitive byte count.
   At the declaration line, `ByteSize` validates a unit-bearing literal. Storage classes,
   snapshots, and backup can be added as platform blocks or later portable fields.
-- **One access mode.** `VolumeAccessMode` lives in Storage.ResourceModel and uses the Providers
-  namespace for AppHost declarations. The wire spec and generated JSON context use the same enum.
+- **One access mode.** `VolumeAccessMode` uses the Storage.ResourceModel namespace.
+  AppHost declarations and the wire spec use the same enum.
 - **One import for the typed section.** `StorageSection`, `VolumeDeclaration`, `Volume`,
   `VolumeReclaim`, and `StoragePermissions` use `Assimalign.Cohesion.Fabric.Providers`. AppHosts
-  discover `Storage` using the same import as the builder. The wire contract keeps the assembly
+  discover `Storage` through the Providers import. The wire contract keeps the assembly
   namespace under the
   [namespace rule](../../../../.claude/rules/general-rules.md#every-project-pins-its-rootnamespace-and-code-declares-it).
   The section, declaration, handle, and permission group are concrete so that the verb,
   target-typed initializer, and named permissions stay typed. This is the authoring exception
-  to interface-first. Storage composition uses the public, IntelliSense-hidden Authoring
+  to interface-first. Storage composition uses the public, IntelliSense-hidden Fabric
   `IResourceScope` and `Callback` APIs for provider authors.
 - **Two ways to supply a volume.** `AddVolume(name, declaration)` uses a `VolumeDeclaration`
   object. `AddVolume(name, size, configure)` takes the `ByteSize` first and allows an optional
