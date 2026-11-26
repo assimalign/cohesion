@@ -13,8 +13,7 @@ public abstract class DeclarationMap
     /// Seals the map under the specified declaration member name.
     /// </summary>
     /// <param name="member">The name of the declaration member.</param>
-    [EditorBrowsable(EditorBrowsableState.Never)]
-    public void MakeReadOnly(string member) => SealedAs ??= member;
+    internal void MakeReadOnly(string member) => SealedAs ??= member;
 
     /// <summary>
     /// Freezes the supplied map under the declaration member name.

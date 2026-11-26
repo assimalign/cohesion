@@ -42,8 +42,7 @@ public abstract class PlatformOptionsCollection : Declaration
     /// <typeparam name="T">The type of value carried by the declaration.</typeparam>
     /// <param name="platform">The target associated with the declaration.</param>
     /// <returns>The options of the requested type, or null when absent.</returns>
-    [EditorBrowsable(EditorBrowsableState.Never)]
-    public T? GetPlatformOptions<T>(FabricApplicationTarget platform) where T : class
+    internal T? GetPlatformOptions<T>(FabricApplicationTarget platform) where T : class
         => _options.TryGetValue(platform, out var options) ? options as T : null;
 
     /// <summary>

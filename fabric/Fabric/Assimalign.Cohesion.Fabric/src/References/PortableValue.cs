@@ -27,8 +27,7 @@ public sealed class PortableValue<T> where T : notnull
     /// <summary>
     /// Gets the originating resource identity for an output reference.
     /// </summary>
-    [EditorBrowsable(EditorBrowsableState.Never)]
-    public ResourceIdentity? Source { get; }
+    internal ResourceIdentity? Source { get; }
 
     /// <summary>
     /// Converts a literal to a portable value.
