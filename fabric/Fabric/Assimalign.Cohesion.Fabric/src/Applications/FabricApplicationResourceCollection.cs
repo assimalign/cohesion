@@ -9,55 +9,30 @@ using Assimalign.Cohesion.Fabric.ResourceModel;
 
 namespace Assimalign.Cohesion.Fabric;
 
-/// <summary>Records and validates AppHost declarations for an application builder.</summary>
-public abstract class FabricApplicationBuilderBase : IFabricApplicationBuilder
+/// <summary>Records and validates an application's resource declarations.</summary>
+public abstract class FabricApplicationResourceCollection : IFabricApplicationResourceCollection
 {
     private readonly List<DeclarationContext> _resources = new();
     private readonly Dictionary<ResourceDeclaration, string> _waiting = new();
     private readonly Dictionary<string, string> _claims = new();
     private int _isBuilt;
 
-    /// <summary>Initializes a builder with its application name and target platforms.</summary>
-    /// <param name="name">The name of the application.</param>
-    /// <param name="targetPlatforms">The platforms targeted by the application.</param>
-    protected FabricApplicationBuilderBase(string name, FabricApplicationTarget[] targetPlatforms)
-    {
-        Name = name;
-        TargetPlatforms = Array.AsReadOnly(targetPlatforms);
-        Environment = new EnvironmentSection(this);
-        Authorization = new AuthorizationSection(this);
-    }
+    /// <summary>Gets the owning application's name for declaration diagnostics.</summary>
+    protected internal abstract string ApplicationName { get; }
 
-    /// <summary>
-    /// Gets the application name.
-    /// </summary>
-    public string Name { get; }
+    /// <summary>Gets the owning application's targets for declaration validation.</summary>
+    protected internal abstract IReadOnlyList<FabricApplicationTarget> ApplicationTargets { get; }
 
-    /// <summary>
-    /// Gets the fixed list of target platforms.
-    /// </summary>
-    public IReadOnlyList<FabricApplicationTarget> TargetPlatforms { get; }
+    /// <summary>Gets the section used to validate role assignments.</summary>
+    protected internal abstract AuthorizationSection ApplicationAuthorization { get; }
 
-    /// <summary>
-    /// Gets the section that declares environment and application dependencies.
-    /// </summary>
-    public EnvironmentSection Environment { get; }
+    /// <summary>Creates the environment section for this application's declarations.</summary>
+    /// <returns>The environment section.</returns>
+    protected EnvironmentSection CreateEnvironmentSection() => new(this);
 
-    /// <summary>
-    /// Gets the section for application-level roles and assignments.
-    /// </summary>
-    public AuthorizationSection Authorization { get; }
-
-    void IFabricApplicationBuilder.Add(string name, object declaration)
-    {
-    }
-
-    /// <summary>Builds the application and closes it to further declarations.</summary>
-    /// <returns>The built application.</returns>
-    /// <exception cref="InvalidOperationException">The builder has already built, a declaration was left unused, or a role grants nothing.</exception>
-    public abstract IFabricApplication Build();
-
-    IFabricApplication IFabricApplicationBuilder.Build() => Build();
+    /// <summary>Creates the authorization section for this application's declarations.</summary>
+    /// <returns>The authorization section.</returns>
+    protected AuthorizationSection CreateAuthorizationSection() => new(this);
 
     /// <summary>Closes the builder to further declarations.</summary>
     /// <exception cref="InvalidOperationException">The builder has already built an application.</exception>
@@ -78,7 +53,7 @@ public abstract class FabricApplicationBuilderBase : IFabricApplicationBuilder
             var (declaration, resource) = _waiting.First();
             throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.UnusedDeclaration, declaration.GetDeclarationTypeName(), resource));
         }
-        Authorization.RefuseRolesOfAbsentAreas([.. _resources.Select(resource => resource.Identity.Type)]);
+        ApplicationAuthorization.RefuseRolesOfAbsentAreas([.. _resources.Select(resource => resource.Identity.Type)]);
     }
 
     /// <summary>Gets the number of recorded resource declarations.</summary>
@@ -95,9 +70,7 @@ public abstract class FabricApplicationBuilderBase : IFabricApplicationBuilder
     protected (ResourceIdentity Identity, string Description)[] DescribeResources()
         => _resources.Select(resource => (resource.Identity, resource.Describe())).ToArray();
 
-    void IFabricApplicationBuilder.RefuseAfterBuild(string what) => RefuseAfterBuild(what);
-
-    private void RefuseAfterBuild(string what)
+    internal void RefuseAfterBuild(string what)
     {
         if (Volatile.Read(ref _isBuilt) != 0)
         {
@@ -106,25 +79,29 @@ public abstract class FabricApplicationBuilderBase : IFabricApplicationBuilder
         }
     }
 
-    void IFabricApplicationBuilder.Wait(ResourceDeclaration declaration, string resource)
+    internal void Wait(ResourceDeclaration declaration, string resource)
     {
         RefuseAfterBuild($"The declaration that refers to '{resource}'");
         _waiting.TryAdd(declaration, resource);
     }
 
-    void IFabricApplicationBuilder.Arrived(ResourceDeclaration declaration) => _waiting.Remove(declaration);
+    internal void Arrived(ResourceDeclaration declaration) => _waiting.Remove(declaration);
 
-    string? IFabricApplicationBuilder.Claim(string key, string holder) => _claims.TryAdd(key, holder) ? null : _claims[key];
+    internal string? Claim(string key, string holder) => _claims.TryAdd(key, holder) ? null : _claims[key];
 
     ResourceIdentity IFabricApplicationResourceCollection.Declare(
         ResourceTypeName type, string name, ResourceDeclaration declaration, IResourceDeclarationInitializer? defaults)
         => Declare(type, name, declaration, defaults, onlyOn: null, runsPrivileged: false);
 
-    ResourceIdentity IFabricApplicationBuilder.Declare(ResourceTypeName type, string name,
-        ResourceDeclaration declaration, IResourceDeclarationInitializer? defaults, FabricApplicationTarget onlyOn, bool runsPrivileged)
-        => Declare(type, name, declaration, defaults, onlyOn, runsPrivileged);
-
-    private ResourceIdentity Declare(ResourceTypeName type, string name, ResourceDeclaration declaration,
+    /// <summary>Registers a resource declaration with its platform scope.</summary>
+    /// <param name="type">The resource type identifier.</param>
+    /// <param name="name">The resource name.</param>
+    /// <param name="declaration">The declaration to apply.</param>
+    /// <param name="defaults">The resource type's initializer, if available.</param>
+    /// <param name="onlyOn">The target for a platform-specific declaration.</param>
+    /// <param name="runsPrivileged">Whether the scope can satisfy elevated requirements.</param>
+    /// <returns>The identity of the registered resource.</returns>
+    protected ResourceIdentity Declare(ResourceTypeName type, string name, ResourceDeclaration declaration,
         IResourceDeclarationInitializer? defaults, FabricApplicationTarget? onlyOn, bool runsPrivileged)
     {
         RefuseAfterBuild($"The declaration of '{name}'");
@@ -137,7 +114,7 @@ public abstract class FabricApplicationBuilderBase : IFabricApplicationBuilder
         if (_resources.Exists(other => other.Identity.Type == type && other.Identity.Name.Value == name))
         {
             throw new InvalidOperationException(
-                string.Format(CultureInfo.CurrentCulture, ErrorMessages.DuplicateResourceDeclaration, type, name, Name));
+                string.Format(CultureInfo.CurrentCulture, ErrorMessages.DuplicateResourceDeclaration, type, name, ApplicationName));
         }
         var identity = new ResourceIdentity(this, null, type, new ResourceName(name), onlyOn);
         var context = new DeclarationContext(this, identity, defaults, runsPrivileged);

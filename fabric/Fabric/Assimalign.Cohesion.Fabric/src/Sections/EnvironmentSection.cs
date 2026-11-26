@@ -13,13 +13,13 @@ namespace Assimalign.Cohesion.Fabric;
 // Deviates from the repo interface-first rule per design decision: the authoring API exposes a concrete section to provide its typed verbs.
 public sealed class EnvironmentSection
 {
-    private readonly IFabricApplicationBuilder _app;
+    private readonly FabricApplicationResourceCollection _app;
     private readonly List<ExternalApplication> _applications = new();
     private readonly Dictionary<string, string> _values = new();
 
-    /// <summary>Creates the environment section owned by the application builder.</summary>
-    /// <param name="app">The owning builder.</param>
-    internal EnvironmentSection(IFabricApplicationBuilder app)
+    /// <summary>Creates the environment section for the application.</summary>
+    /// <param name="app">The application's resource collection.</param>
+    internal EnvironmentSection(FabricApplicationResourceCollection app)
     {
         this._app = app;
     }
@@ -70,7 +70,7 @@ public sealed class EnvironmentSection
     public ExternalApplication Application(string name, AppHostProject localStandIn)
     {
         _app.RefuseAfterBuild($"The application reference '{name}'");
-        if (name == _app.Name)
+        if (name == _app.ApplicationName)
         {
             throw new InvalidOperationException(
                 string.Format(CultureInfo.CurrentCulture, ErrorMessages.ApplicationSelfReference, name));

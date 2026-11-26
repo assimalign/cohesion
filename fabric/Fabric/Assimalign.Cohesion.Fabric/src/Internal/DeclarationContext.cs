@@ -11,7 +11,7 @@ namespace Assimalign.Cohesion.Fabric.Internal;
 /// <remarks>For use by provider, fabric or platform packages.</remarks>
 internal sealed class DeclarationContext : IResourceDeclarationContext
 {
-    private readonly IFabricApplicationBuilder _app;
+    private readonly FabricApplicationResourceCollection _app;
     private readonly IResourceDeclarationInitializer? _defaults;
     private readonly List<string> _facts = new();
     private readonly Dictionary<string, string[]> _remembered = new();
@@ -23,7 +23,7 @@ internal sealed class DeclarationContext : IResourceDeclarationContext
     /// <param name="identity">The identity of the resource being declared.</param>
     /// <param name="defaults">The resource-type declaration hook, if any.</param>
     /// <param name="runsPrivileged">Whether the scope supports elevated requirements.</param>
-    internal DeclarationContext(IFabricApplicationBuilder app, ResourceIdentity identity,
+    internal DeclarationContext(FabricApplicationResourceCollection app, ResourceIdentity identity,
         IResourceDeclarationInitializer? defaults, bool runsPrivileged = false)
     {
         _app = app;
@@ -53,7 +53,7 @@ internal sealed class DeclarationContext : IResourceDeclarationContext
     /// <returns>The formatted platform rule, or an empty string when it does not apply.</returns>
     /// <remarks>For use by provider, fabric or platform packages.</remarks>
     public string InProcessRule(string rule)
-        => _app.TargetPlatforms.Any(platform => platform.Name == "inprocess")
+        => _app.ApplicationTargets.Any(platform => platform.Name == "inprocess")
             && Identity.OnlyOn is not { Name: not "inprocess" }
                 ? $"; in process {rule} (platform rule)"
                 : "";
@@ -111,7 +111,7 @@ internal sealed class DeclarationContext : IResourceDeclarationContext
     {
         if (target is not null && !ReferenceEquals(target.Owner, _app))
         {
-            throw Refuse(string.Format(CultureInfo.CurrentCulture, ErrorMessages.ForeignBuilderResource, target.Name, target.Owner.Name, _app.Name));
+            throw Refuse(string.Format(CultureInfo.CurrentCulture, ErrorMessages.ForeignBuilderResource, target.Name, target.Owner.ApplicationName, _app.ApplicationName));
         }
         return target;
     }
@@ -209,9 +209,9 @@ internal sealed class DeclarationContext : IResourceDeclarationContext
         foreach (var (platform, platformOptions) in options?.GetOptions() ?? [])
         {
             var word = platform.Word;
-            if (!_app.TargetPlatforms.Contains(platform))
+            if (!_app.ApplicationTargets.Contains(platform))
             {
-                throw Refuse(string.Format(CultureInfo.CurrentCulture, ErrorMessages.UntargetedPlatformBlock, word, _app.Name, platform));
+                throw Refuse(string.Format(CultureInfo.CurrentCulture, ErrorMessages.UntargetedPlatformBlock, word, _app.ApplicationName, platform));
             }
             if (Identity.OnlyOn is { } only && only != platform)
             {
@@ -224,11 +224,11 @@ internal sealed class DeclarationContext : IResourceDeclarationContext
 
     internal void Access(ResourceLock? resourceLock, RoleAssignment[] roles, string[] allowBind)
     {
-        _app.Authorization.RefuseResourceAssignments(Identity.Type, roles, Refuse);
+        _app.ApplicationAuthorization.RefuseResourceAssignments(Identity.Type, roles, Refuse);
         for (var index = 0; index < allowBind.Length; index++)
         {
             var name = FabricDeclarationException.ThrowIfInvalidName(allowBind[index], "an application name in AllowBind");
-            if (name == _app.Name)
+            if (name == _app.ApplicationName)
             {
                 throw Refuse(string.Format(CultureInfo.CurrentCulture, ErrorMessages.AllowBindSelfGrant, name));
             }

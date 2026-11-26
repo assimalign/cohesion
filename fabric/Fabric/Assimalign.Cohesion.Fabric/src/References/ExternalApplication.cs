@@ -12,10 +12,10 @@ namespace Assimalign.Cohesion.Fabric;
 // Deviates from the repo interface-first rule per design decision: the concrete application handle is the receiver for external resource sections.
 public sealed class ExternalApplication
 {
-    private readonly IFabricApplicationBuilder _app;
+    private readonly FabricApplicationResourceCollection _app;
     private readonly List<string> _reads = new();
 
-    internal ExternalApplication(IFabricApplicationBuilder app, string name, AppHostProject localStandIn)
+    internal ExternalApplication(FabricApplicationResourceCollection app, string name, AppHostProject localStandIn)
     {
         this._app = app;
         Name = name;

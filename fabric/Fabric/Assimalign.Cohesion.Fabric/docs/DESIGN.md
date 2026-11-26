@@ -21,10 +21,12 @@ implements the common access controls on `IResourceDeclaration`. `BindableDeclar
 adds binding grants to the declarations that support them. Concrete initializer types
 and value conversions remain part of the declaration syntax.
 
-`FabricApplicationBuilderBase` owns the registration and validation state. It creates the
-internal declaration context, which reaches providers and platforms as
-`IResourceDeclarationContext`. The base also creates the environment and authorization
-sections and supplies Hosting with formatted declaration snapshots.
+`FabricApplicationResourceCollection` implements `IFabricApplicationResourceCollection` and owns
+the registered resources, pending declarations, and name and port claims. It creates the internal
+declaration context, which reaches providers and platforms as `IResourceDeclarationContext`.
+The collection uses the application name, targets, and authorization section supplied by the derived
+builder to validate declarations. It provides protected factories for the environment and authorization
+sections and gives Hosting formatted declaration snapshots.
 
 An environment application depends on `AppHostProject`. Volumes use `ByteSize`.
 `IFabricApplicationResourceCollection.Declare` takes a resource type, name, declaration, and optional
@@ -41,7 +43,7 @@ descriptions through `FabricApplicationDefinition`.
 
 ## Authorization lifecycle
 
-`AuthorizationSection` creates one opaque owner token per builder and accepts a `RoleDefinition`. A custom role captures that
+`AuthorizationSection` creates one opaque owner token per application collection and accepts a `RoleDefinition`. A custom role captures that
 token and its application name. The root checks ownership, duplicate assignments, and resource
 eligibility as the AppHost declares them. Build checks that application assignments reach declared
 resources. The ResourceManager decides whether the deploy sender can grant the resolved rights.

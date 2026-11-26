@@ -37,26 +37,6 @@ public interface IFabricApplicationBuilder : IFabricApplicationResourceCollectio
     [EditorBrowsable(EditorBrowsableState.Never)]
     void Add(string name, object declaration);
 
-    /// <summary>Refuses a write after the application has been built.</summary>
-    /// <param name="what">The subject of the write.</param>
-    /// <exception cref="InvalidOperationException">The application has already been built.</exception>
-    internal void RefuseAfterBuild(string what);
-
-    /// <summary>Tracks a declaration that references a resource until an Add verb receives it.</summary>
-    /// <param name="declaration">The declaration to track.</param>
-    /// <param name="resource">The referenced resource name.</param>
-    internal void Wait(ResourceDeclaration declaration, string resource);
-
-    /// <summary>Removes the declaration from the builder's pending declarations.</summary>
-    /// <param name="declaration">The declaration that arrived at an Add verb.</param>
-    internal void Arrived(ResourceDeclaration declaration);
-
-    /// <summary>Reserves a name or reference that only one resource may use.</summary>
-    /// <param name="key">The item being reserved.</param>
-    /// <param name="holder">The name of the resource reserving it.</param>
-    /// <returns>The resource that already holds the claim, or null on success.</returns>
-    internal string? Claim(string key, string holder);
-
     /// <summary>Registers a declaration for a single platform.</summary>
     /// <param name="type">The resource type identifier.</param>
     /// <param name="name">The name to use.</param>
@@ -67,6 +47,6 @@ public interface IFabricApplicationBuilder : IFabricApplicationResourceCollectio
     /// <returns>The identity of the registered resource.</returns>
     /// <exception cref="ArgumentException">A name or declaration value is invalid.</exception>
     /// <exception cref="InvalidOperationException">The declaration conflicts with the application, platform or another declaration.</exception>
-    internal ResourceIdentity Declare(ResourceTypeName type, string name, ResourceDeclaration declaration,
+    protected internal ResourceIdentity Declare(ResourceTypeName type, string name, ResourceDeclaration declaration,
         IResourceDeclarationInitializer? defaults, FabricApplicationTarget onlyOn, bool runsPrivileged);
 }

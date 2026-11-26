@@ -2,11 +2,13 @@
 
 ## Build and execution
 
-The concrete builder implements `IFabricApplicationBuilder` through the root's
-`FabricApplicationBuilderBase`, which registers and validates declarations. `Build` closes
-registration and creates one service provider with build and scope validation and dynamic code
-disabled. Hosting uses factory and instance registrations. The first build attempt closes the
-builder even when validation fails.
+`FabricApplicationBuilder` implements `IFabricApplicationBuilder` and derives from the root's
+`FabricApplicationResourceCollection`, which registers and validates declarations. The builder owns
+the application name and targets and creates its environment and authorization sections using the
+collection's protected factories. It forwards platform-scoped declarations to the same collection.
+`Build` closes registration and creates one service provider with build and scope validation and
+dynamic code disabled. Hosting uses factory and instance registrations. The first build attempt
+closes the builder even when validation fails.
 
 `FabricApplication` derives from `Host<FabricApplicationContext>` and owns the provider through its
 context. `IFabricApplication.Context` exposes the same instance through `IFabricApplicationContext`.

@@ -13,13 +13,13 @@ public sealed class ResourceIdentity
     private readonly Dictionary<string, string> _tags = new();
 
     /// <summary>Creates the identity used by a declaration or external reference.</summary>
-    /// <param name="owner">The builder that owns the identity.</param>
+    /// <param name="owner">The collection that owns the identity.</param>
     /// <param name="application">The name of an external application, if any.</param>
     /// <param name="type">The resource type identifier.</param>
     /// <param name="name">The resource name.</param>
     /// <param name="onlyOn">The sole platform of a platform-specific resource, if any.</param>
     internal ResourceIdentity(
-        IFabricApplicationBuilder owner,
+        FabricApplicationResourceCollection owner,
         string? application,
         ResourceTypeName type,
         ResourceName name,
@@ -32,7 +32,7 @@ public sealed class ResourceIdentity
         OnlyOn = onlyOn;
     }
 
-    internal IFabricApplicationBuilder Owner { get; }
+    internal FabricApplicationResourceCollection Owner { get; }
     /// <summary>
     /// Gets the owning application name for an external resource.
     /// </summary>

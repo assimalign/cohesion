@@ -12,7 +12,7 @@ namespace Assimalign.Cohesion.Fabric;
 /// </summary>
 public abstract class ResourceDeclaration : PlatformOptionsCollection, IResourceDeclaration
 {
-    private readonly List<IFabricApplicationBuilder> _waitingIn = new();
+    private readonly List<FabricApplicationResourceCollection> _waitingIn = new();
     private string? _declaredAs;
     private ResourceLock? _resourceLock;
     private RoleAssignment[] _roleAssignments = [];

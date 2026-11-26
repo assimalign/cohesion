@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.IO;
 using System.Threading.Tasks;
@@ -6,6 +7,7 @@ using System.Threading.Tasks;
 using Assimalign.Cohesion.Configuration;
 using Assimalign.Cohesion.Configuration.Json;
 using Assimalign.Cohesion.DependencyInjection;
+using Assimalign.Cohesion.Fabric.ResourceModel;
 using Assimalign.Cohesion.FileSystem;
 using Assimalign.Cohesion.Hosting;
 using Assimalign.Cohesion.Logging;
@@ -15,13 +17,17 @@ namespace Assimalign.Cohesion.Fabric.Hosting;
 /// <summary>
 /// Records the declarations and dependencies of one application.
 /// </summary>
-public sealed class FabricApplicationBuilder : FabricApplicationBuilderBase
+public sealed class FabricApplicationBuilder : FabricApplicationResourceCollection, IFabricApplicationBuilder
 {
     private readonly HostEnvironment _hostEnvironment;
     private readonly PhysicalFileSystem _contentRoot;
 
-    internal FabricApplicationBuilder(string name, FabricApplicationTarget[] targetPlatforms) : base(name, targetPlatforms)
+    internal FabricApplicationBuilder(string name, FabricApplicationTarget[] targetPlatforms)
     {
+        Name = name;
+        TargetPlatforms = Array.AsReadOnly(targetPlatforms);
+        Environment = CreateEnvironmentSection();
+        Authorization = CreateAuthorizationSection();
         Services = new ServiceProviderBuilder(new ServiceProviderOptions
         {
             EnableDynamicCode = false,
@@ -53,6 +59,31 @@ public sealed class FabricApplicationBuilder : FabricApplicationBuilderBase
             throw;
         }
     }
+
+    /// <inheritdoc />
+    public string Name { get; }
+
+    /// <inheritdoc />
+    public IReadOnlyList<FabricApplicationTarget> TargetPlatforms { get; }
+
+    /// <inheritdoc />
+    public EnvironmentSection Environment { get; }
+
+    /// <inheritdoc />
+    public AuthorizationSection Authorization { get; }
+
+    /// <inheritdoc />
+    protected override string ApplicationName => Name;
+
+    /// <inheritdoc />
+    protected override IReadOnlyList<FabricApplicationTarget> ApplicationTargets => TargetPlatforms;
+
+    /// <inheritdoc />
+    protected override AuthorizationSection ApplicationAuthorization => Authorization;
+
+    ResourceIdentity IFabricApplicationBuilder.Declare(ResourceTypeName type, string name,
+        ResourceDeclaration declaration, IResourceDeclarationInitializer? defaults, FabricApplicationTarget onlyOn, bool runsPrivileged)
+        => Declare(type, name, declaration, defaults, onlyOn, runsPrivileged);
 
     /// <summary>
     /// Gets the application's service registrations. Register runners and their dependencies with
@@ -89,7 +120,7 @@ public sealed class FabricApplicationBuilder : FabricApplicationBuilderBase
     /// </summary>
     /// <returns>The built application.</returns>
     /// <exception cref="InvalidOperationException">The builder has already built, a declaration was left unused, or a role grants nothing.</exception>
-    public override FabricApplication Build()
+    public FabricApplication Build()
     {
         CloseDeclarations();
         IServiceProvider? provider = null;
@@ -122,6 +153,8 @@ public sealed class FabricApplicationBuilder : FabricApplicationBuilderBase
             throw;
         }
     }
+
+    IFabricApplication IFabricApplicationBuilder.Build() => Build();
 
     /// <summary>
     /// Gets the number of resources recorded by the builder.

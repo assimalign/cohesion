@@ -14,16 +14,16 @@ namespace Assimalign.Cohesion.Fabric;
 // Deviates from the repo interface-first rule per design decision: the authoring API exposes a concrete section to provide its typed verbs.
 public sealed class AuthorizationSection
 {
-    private static readonly ConditionalWeakTable<IFabricApplicationBuilder, object> _ownerTokens = new();
+    private static readonly ConditionalWeakTable<FabricApplicationResourceCollection, object> _ownerTokens = new();
 
-    private readonly IFabricApplicationBuilder _app;
+    private readonly FabricApplicationResourceCollection _app;
     private readonly object _ownerToken;
     private readonly List<RoleAssignment> _assignments = new();
     private readonly List<CustomRole> _definitions = new();
 
-    /// <summary>Creates the authorization section owned by the application builder.</summary>
-    /// <param name="app">The owning builder.</param>
-    internal AuthorizationSection(IFabricApplicationBuilder app)
+    /// <summary>Creates the authorization section for the application.</summary>
+    /// <param name="app">The application's resource collection.</param>
+    internal AuthorizationSection(FabricApplicationResourceCollection app)
     {
         this._app = app;
         _ownerToken = _ownerTokens.GetOrCreateValue(app);
@@ -66,9 +66,9 @@ public sealed class AuthorizationSection
         if (_definitions.Exists(other => other.Name == name))
         {
             throw new InvalidOperationException(
-                string.Format(CultureInfo.CurrentCulture, ErrorMessages.DuplicateRoleDefinition, name, _app.Name));
+                string.Format(CultureInfo.CurrentCulture, ErrorMessages.DuplicateRoleDefinition, name, _app.ApplicationName));
         }
-        var role = declaration.Define(_ownerToken, _app.Name, name);
+        var role = declaration.Define(_ownerToken, _app.ApplicationName, name);
         _definitions.Add(role);
         return role;
     }
@@ -84,17 +84,17 @@ public sealed class AuthorizationSection
     {
         _app.RefuseAfterBuild("A role assignment");
         var assignment = new RoleAssignment(role, principal);
-        RoleChecks.CheckApplicationAssignment(assignment, _assignments, _ownerToken, _app.Name);
+        RoleChecks.CheckApplicationAssignment(assignment, _assignments, _ownerToken, _app.ApplicationName);
         _assignments.Add(assignment);
     }
 
     internal void RefuseResourceAssignments(
         ResourceTypeName type, RoleAssignment[] assignments, Func<string, InvalidOperationException> refuse)
-        => RoleChecks.RefuseResourceAssignments(type, assignments, _ownerToken, _app.Name, refuse);
+        => RoleChecks.RefuseResourceAssignments(type, assignments, _ownerToken, _app.ApplicationName, refuse);
 
     /// <summary>Validates the application roles against the resource types declared by the application.</summary>
     /// <param name="types">The resource types in the application.</param>
     /// <exception cref="InvalidOperationException">A role grants no declared resource type.</exception>
     internal void RefuseRolesOfAbsentAreas(IReadOnlyList<ResourceTypeName> declaredTypes)
-        => RoleChecks.RefuseRolesOfAbsentAreas(_assignments, declaredTypes, _app.Name);
+        => RoleChecks.RefuseRolesOfAbsentAreas(_assignments, declaredTypes, _app.ApplicationName);
 }
