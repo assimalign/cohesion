@@ -12,11 +12,11 @@ public abstract class TierDeclaration
     private TierHatch? _hatch;
 
     /// <summary>Sets the size selected from the environment's placement sizes.</summary>
-    /// <exception cref="ArgumentException">The size is null.</exception>
-    public Size Size { init => _size = FabricDeclarationException.ThrowIfNull(value, "Size"); }
+    /// <exception cref="FabricDeclarationException">The size is null.</exception>
+    public Size Size { init => _size = FabricDeclarationException.ThrowIfNullDeclarationMember(value, "Size"); }
 
     /// <summary>Sets the platform configuration of the tier.</summary>
-    /// <exception cref="ArgumentException">The hatch is null.</exception>
+    /// <exception cref="FabricDeclarationException">The hatch is null.</exception>
     /// <exception cref="NotSupportedException">The getter is called.</exception>
     public TierHatch WorkloadHatch
     {
@@ -24,7 +24,7 @@ public abstract class TierDeclaration
         get => throw DeclarationObsoleteMessages.Never();
         init
         {
-            FabricDeclarationException.ThrowIfNull(value, "WorkloadHatch")
+            FabricDeclarationException.ThrowIfNullDeclarationMember(value, "WorkloadHatch")
                 .SealPlatformOptions(ErrorMessages.WorkloadHatchAlreadyAttached);
             _hatch = value;
         }

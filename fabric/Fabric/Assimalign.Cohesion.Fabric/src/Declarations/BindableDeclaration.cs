@@ -12,7 +12,7 @@ public abstract class BindableDeclaration : ResourceDeclaration
     /// <summary>
     /// Sets the names of the applications that may reference this resource.
     /// </summary>
-    /// <exception cref="ArgumentException">The list or one of its items is null.</exception>
+    /// <exception cref="FabricDeclarationException">The list or one of its items is null.</exception>
     /// <exception cref="InvalidOperationException">The member is already written or the declaration is closed.</exception>
     /// <exception cref="NotSupportedException">The getter is called.</exception>
     public DeclarationList<string> AllowBind

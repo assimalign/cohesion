@@ -37,6 +37,6 @@ public sealed class ExternalResourceSection<TResource> where TResource : Resourc
     /// </summary>
     /// <param name="name">The name to use.</param>
     /// <returns>The referenced resource handle.</returns>
-    /// <exception cref="ArgumentException">The name is invalid.</exception>
+    /// <exception cref="FabricDeclarationException">The name is invalid.</exception>
     public TResource Get(string name) => _create(_application.Reference(_type, name));
 }

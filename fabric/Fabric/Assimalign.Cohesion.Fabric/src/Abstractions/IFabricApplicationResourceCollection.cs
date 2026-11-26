@@ -18,7 +18,8 @@ public interface IFabricApplicationResourceCollection
     /// <param name="declaration">The declaration to apply.</param>
     /// <param name="defaults">The defaults provided by the resource type, when available.</param>
     /// <returns>The identity of the registered resource.</returns>
-    /// <exception cref="ArgumentException">A name or declaration value is invalid.</exception>
+    /// <exception cref="ArgumentException">A declaration argument is invalid.</exception>
+    /// <exception cref="FabricDeclarationException">The resource name or a shared declaration value is invalid.</exception>
     /// <exception cref="InvalidOperationException">The declaration conflicts with the application, platform or another declaration.</exception>
     /// <remarks>For use by provider packages when implementing a declaring verb.</remarks>
     [EditorBrowsable(EditorBrowsableState.Never)]

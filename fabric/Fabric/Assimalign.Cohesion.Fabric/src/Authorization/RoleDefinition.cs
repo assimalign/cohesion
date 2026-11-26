@@ -24,14 +24,15 @@ public sealed class RoleDefinition : Declaration
     /// <summary>
     /// Sets the purpose of the role.
     /// </summary>
-    /// <exception cref="ArgumentException">The description is null, blank or contains reference text.</exception>
+    /// <exception cref="ArgumentException">The description is blank.</exception>
+    /// <exception cref="FabricDeclarationException">The description is null or contains reference text.</exception>
     /// <exception cref="InvalidOperationException">The member is already written or the declaration is closed.</exception>
     public required string Description
     {
         set
         {
             Wrote();
-            if (string.IsNullOrWhiteSpace(FabricDeclarationException.ThrowIfLiteralContainsReference(FabricDeclarationException.ThrowIfNull(value, "Description"))))
+            if (string.IsNullOrWhiteSpace(FabricDeclarationException.ThrowIfLiteralContainsReference(FabricDeclarationException.ThrowIfNullDeclarationMember(value, "Description"))))
             {
                 throw new ArgumentException(ErrorMessages.RoleDescriptionEmpty);
             }
@@ -42,21 +43,22 @@ public sealed class RoleDefinition : Declaration
     /// <summary>
     /// Sets the predefined base role.
     /// </summary>
-    /// <exception cref="ArgumentException">The base role is null.</exception>
+    /// <exception cref="FabricDeclarationException">The base role is null.</exception>
     /// <exception cref="InvalidOperationException">The member is already written or the declaration is closed.</exception>
     public PredefinedRole BasedOn
     {
         set
         {
             Wrote();
-            _basedOn = FabricDeclarationException.ThrowIfNull(value, "BasedOn");
+            _basedOn = FabricDeclarationException.ThrowIfNullDeclarationMember(value, "BasedOn");
         }
     }
 
     /// <summary>
     /// Sets the catalog permissions added by the role.
     /// </summary>
-    /// <exception cref="ArgumentException">The list contains null or duplicate permissions, or the list is null.</exception>
+    /// <exception cref="ArgumentException">The list contains duplicate permissions.</exception>
+    /// <exception cref="FabricDeclarationException">The list or one of its permissions is null.</exception>
     /// <exception cref="InvalidOperationException">The member is already written or the declaration is closed.</exception>
     /// <exception cref="NotSupportedException">The getter is called.</exception>
     public DeclarationList<Permission> Permissions

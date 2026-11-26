@@ -23,11 +23,11 @@ public abstract class DeclarationMap
     /// <param name="map">The map being assigned.</param>
     /// <param name="member">The name of the declaration member.</param>
     /// <returns>The frozen map.</returns>
-    /// <exception cref="System.ArgumentException">The map is null.</exception>
+    /// <exception cref="FabricDeclarationException">The map is null.</exception>
     [EditorBrowsable(EditorBrowsableState.Never)]
     public static TMap Freeze<TMap>(TMap? map, string member) where TMap : DeclarationMap
     {
-        var known = FabricDeclarationException.ThrowIfNull(map, member);
+        var known = FabricDeclarationException.ThrowIfNullDeclarationMember(map, member);
         known.MakeReadOnly(member);
         return known;
     }

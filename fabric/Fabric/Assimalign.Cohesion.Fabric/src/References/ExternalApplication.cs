@@ -38,7 +38,7 @@ public sealed class ExternalApplication
     /// <param name="type">The resource type identifier.</param>
     /// <param name="name">The name to use.</param>
     /// <returns>The identity of the referenced resource.</returns>
-    /// <exception cref="ArgumentException">The resource name is invalid.</exception>
+    /// <exception cref="FabricDeclarationException">The resource name is invalid.</exception>
     /// <remarks>For provider and fabric packages implementing a resource lookup.</remarks>
     [EditorBrowsable(EditorBrowsableState.Never)]
     public ResourceIdentity Reference(ResourceTypeName type, string name)

@@ -35,7 +35,7 @@ public static partial class InProcessFabricApplicationExtensions
     extension(WorkloadHatch hatch)
     {
         /// <summary>Sets the in-process configuration of the workload hatch.</summary>
-        /// <exception cref="ArgumentException">The assigned block is null.</exception>
+        /// <exception cref="FabricDeclarationException">The assigned block is null.</exception>
         /// <exception cref="InvalidOperationException">A block for this platform is already assigned or the hatch is sealed.</exception>
         /// <exception cref="NotSupportedException">The getter is called.</exception>
         public InProcessWorkloadOptions InProcess
@@ -49,7 +49,7 @@ public static partial class InProcessFabricApplicationExtensions
     extension(WorkloadDeclaration workload)
     {
         /// <summary>Sets the in-process configuration of the workload.</summary>
-        /// <exception cref="ArgumentException">The assigned block is null.</exception>
+        /// <exception cref="FabricDeclarationException">The assigned block is null.</exception>
         /// <exception cref="InvalidOperationException">A block for this platform is already assigned or the declaration is sealed.</exception>
         /// <exception cref="NotSupportedException">The getter is called.</exception>
         public InProcessWorkloadOptions InProcess

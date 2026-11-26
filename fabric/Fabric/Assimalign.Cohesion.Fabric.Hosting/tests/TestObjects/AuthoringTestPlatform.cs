@@ -30,5 +30,5 @@ internal sealed class TestClusterBlock : IPlatformOptions
 
 public sealed class TestClusterOutput(string name, string source)
 {
-    public override string ToString() => FabricDeclarationException.MarkReference($"the TestCluster output '{name}' of '{source}'");
+    public override string ToString() => DeclarationTextMarker.Mark($"the TestCluster output '{name}' of '{source}'");
 }

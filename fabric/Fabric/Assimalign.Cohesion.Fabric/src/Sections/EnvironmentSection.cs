@@ -30,7 +30,8 @@ public sealed class EnvironmentSection
     /// </summary>
     /// <param name="name">The name to use.</param>
     /// <returns>The parameter handle.</returns>
-    /// <exception cref="ArgumentException">The parameter name is invalid.</exception>
+    /// <exception cref="ArgumentException">The nonempty parameter name does not follow the name grammar.</exception>
+    /// <exception cref="FabricDeclarationException">The parameter name is empty.</exception>
     /// <exception cref="InvalidOperationException">A secret already uses the name.</exception>
     public Parameter Parameter(string name) => new(Value(name, "parameter"));
 
@@ -39,7 +40,8 @@ public sealed class EnvironmentSection
     /// </summary>
     /// <param name="name">The name to use.</param>
     /// <returns>The secret handle.</returns>
-    /// <exception cref="ArgumentException">The secret name is invalid.</exception>
+    /// <exception cref="ArgumentException">The nonempty secret name does not follow the name grammar.</exception>
+    /// <exception cref="FabricDeclarationException">The secret name is empty.</exception>
     /// <exception cref="InvalidOperationException">A parameter already uses the name.</exception>
     public Secret Secret(string name) => new(Value(name, "secret"));
 
@@ -65,7 +67,8 @@ public sealed class EnvironmentSection
     /// <param name="name">The name to use.</param>
     /// <param name="localStandIn">The AppHost project applied for a local run.</param>
     /// <returns>The external application handle.</returns>
-    /// <exception cref="ArgumentException">The name is invalid or the local stand-in is null.</exception>
+    /// <exception cref="ArgumentException">The local stand-in is null.</exception>
+    /// <exception cref="FabricDeclarationException">The application name is invalid.</exception>
     /// <exception cref="InvalidOperationException">The application references itself, repeats a reference, or reuses the same stand-in project.</exception>
     public ExternalApplication Application(string name, AppHostProject localStandIn)
     {

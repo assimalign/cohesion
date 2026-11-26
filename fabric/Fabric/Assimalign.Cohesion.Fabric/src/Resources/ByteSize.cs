@@ -34,6 +34,7 @@ public sealed record ByteSize
     /// <param name="value">The value to check or record.</param>
     /// <returns>The converted value, or null when the input is null.</returns>
     /// <exception cref="ArgumentException">The literal does not contain a positive whole number and a supported binary unit.</exception>
+    /// <exception cref="FabricDeclarationException">The literal contains the marked text of a reference.</exception>
     public static implicit operator ByteSize(string value)
     {
         if (value is null)

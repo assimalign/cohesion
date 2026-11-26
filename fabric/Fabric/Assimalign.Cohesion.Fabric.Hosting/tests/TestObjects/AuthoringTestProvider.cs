@@ -107,7 +107,7 @@ public sealed class TestStoreDeclaration : ProgramDeclaration
         set
         {
             Wrote();
-            _storage = FabricDeclarationException.ThrowIfNull(value, nameof(Storage));
+            _storage = FabricDeclarationException.ThrowIfNullDeclarationMember(value, nameof(Storage));
         }
     }
 

@@ -1,5 +1,3 @@
-using System;
-
 using Assimalign.Cohesion.Fabric;
 
 namespace Assimalign.Cohesion.Fabric.Providers;
@@ -20,6 +18,6 @@ public sealed class ExternalWorkloadsSection
     /// <summary>References a workload in another application.</summary>
     /// <param name="name">The name of the resource.</param>
     /// <returns>The referenced workload.</returns>
-    /// <exception cref="ArgumentException">A supplied name or declaration value is invalid.</exception>
+    /// <exception cref="FabricDeclarationException">The resource name is invalid.</exception>
     public Workload GetWorkload(string name) => new(_application.Reference(Workload.Type, name));
 }

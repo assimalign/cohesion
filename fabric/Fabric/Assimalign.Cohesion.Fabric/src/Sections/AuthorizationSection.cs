@@ -38,7 +38,8 @@ public sealed class AuthorizationSection
     /// <param name="name">The name to use.</param>
     /// <param name="declaration">The declaration to apply.</param>
     /// <returns>The custom role that can be assigned in this application.</returns>
-    /// <exception cref="ArgumentException">The role name is invalid or reserved, or the declaration input is invalid.</exception>
+    /// <exception cref="ArgumentException">The role name is reserved or the declaration input is invalid.</exception>
+    /// <exception cref="FabricDeclarationException">The role name or a shared declaration value is invalid.</exception>
     /// <exception cref="InvalidOperationException">The builder ran, the role is duplicated, or the role grants no permissions.</exception>
     [OverloadResolutionPriority(1)]
     public CustomRole AddRoleDefinition(string name, RoleDefinition declaration)
@@ -51,7 +52,8 @@ public sealed class AuthorizationSection
     /// <param name="description">The purpose of the role.</param>
     /// <param name="configure">The optional synchronous callback that configures the declaration.</param>
     /// <returns>The custom role that can be assigned in this application.</returns>
-    /// <exception cref="ArgumentException">The role name is invalid or reserved, or the declaration input is invalid.</exception>
+    /// <exception cref="ArgumentException">The role name is reserved or the declaration input is invalid.</exception>
+    /// <exception cref="FabricDeclarationException">The role name or a shared declaration value is invalid.</exception>
     /// <exception cref="InvalidOperationException">The builder ran, the role is duplicated, or the role grants no permissions.</exception>
     public CustomRole AddRoleDefinition(
         string name, string description, Action<RoleDefinition>? configure = null)

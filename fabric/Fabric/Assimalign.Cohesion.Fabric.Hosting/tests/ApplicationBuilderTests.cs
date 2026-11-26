@@ -39,7 +39,7 @@ public sealed class ApplicationBuilderTests
         var app = CreateApp();
 
         // Act
-        var exception = Should.Throw<ArgumentException>(() =>
+        var exception = Should.Throw<FabricDeclarationException>(() =>
             app.TestStores.Add<Projects.Store>("Orders_DB"));
 
         // Assert
@@ -53,7 +53,7 @@ public sealed class ApplicationBuilderTests
     public void CreateBuilder_InvalidApplicationName_ShouldRefuse()
     {
         // Act
-        var exception = Should.Throw<ArgumentException>(() =>
+        var exception = Should.Throw<FabricDeclarationException>(() =>
             FabricApplication.CreateBuilder("Reports App", Platforms.InProcess));
 
         // Assert

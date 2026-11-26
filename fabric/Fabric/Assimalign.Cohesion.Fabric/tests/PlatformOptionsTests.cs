@@ -131,7 +131,7 @@ public sealed class PlatformOptionsTests
         var declaration = new GatewayDeclaration { Listeners = new() { ["https"] = new() { Port = 443 } } };
 
         // Act
-        var exception = Should.Throw<ArgumentException>(() =>
+        var exception = Should.Throw<FabricDeclarationException>(() =>
             declaration.SetPlatformOptions(Platforms.TestCluster, null!));
 
         // Assert

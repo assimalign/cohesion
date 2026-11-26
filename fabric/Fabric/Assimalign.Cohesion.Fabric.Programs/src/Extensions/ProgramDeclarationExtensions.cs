@@ -134,7 +134,7 @@ public static class ProgramDeclarationExtensions
         /// <param name="byType">The patterns made operable by the resource type.</param>
         /// <param name="reserved">The setting sections reserved by the resource type.</param>
         /// <exception cref="InvalidOperationException">A pattern is malformed, redundant, reserved, or names a setting that holds a reference.</exception>
-        /// <exception cref="ArgumentException">A pattern contains reference text.</exception>
+        /// <exception cref="FabricDeclarationException">A pattern contains reference text.</exception>
         /// <remarks>For use by provider, fabric or platform packages.</remarks>
         [EditorBrowsable(EditorBrowsableState.Never)]
         public void ReportOperableSettings(

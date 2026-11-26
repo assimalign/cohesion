@@ -25,8 +25,8 @@ public sealed class GatewayListener
     }
 
     /// <summary>Sets the host name.</summary>
-    /// <exception cref="ArgumentException">The host is null.</exception>
-    public PortableValue<string> Host { init => _host = FabricDeclarationException.ThrowIfNull(value, "Host"); }
+    /// <exception cref="FabricDeclarationException">The host is null.</exception>
+    public PortableValue<string> Host { init => _host = FabricDeclarationException.ThrowIfNullDeclarationMember(value, "Host"); }
 
     internal int DeclaredPort => _port;
     internal PortableValue<string>? DeclaredHost => _host;

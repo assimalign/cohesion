@@ -14,14 +14,14 @@ public sealed class VolumeDeclaration : ResourceDeclaration
     private VolumeReclaim _reclaim;
 
     /// <summary>Sets the required storage capacity.</summary>
-    /// <exception cref="System.ArgumentException">The capacity is null.</exception>
+    /// <exception cref="FabricDeclarationException">The capacity is null.</exception>
     /// <exception cref="System.InvalidOperationException">The member is already assigned or the declaration is closed.</exception>
     public required ByteSize Size
     {
         set
         {
             Wrote();
-            _size = FabricDeclarationException.ThrowIfNull(value, "Size");
+            _size = FabricDeclarationException.ThrowIfNullDeclarationMember(value, "Size");
         }
     }
 

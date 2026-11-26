@@ -28,19 +28,19 @@ public sealed class WorkloadDeclaration : BindableDeclaration, IProgramDeclarati
     void IProgramDeclaration.RunsProject(ProgramProject value) => _project = value;
 
     /// <summary>Sets the container image the workload runs.</summary>
-    /// <exception cref="ArgumentException">The image is null.</exception>
+    /// <exception cref="FabricDeclarationException">The image is null.</exception>
     /// <exception cref="InvalidOperationException">The member is already assigned or the declaration is closed.</exception>
     public string Image
     {
         set
         {
             Wrote();
-            _image = FabricDeclarationException.ThrowIfNull(value, "Image");
+            _image = FabricDeclarationException.ThrowIfNullDeclarationMember(value, "Image");
         }
     }
 
     /// <summary>Sets the ports declared for the workload.</summary>
-    /// <exception cref="ArgumentException">The list or one of its ports is null.</exception>
+    /// <exception cref="FabricDeclarationException">The list or one of its ports is null.</exception>
     /// <exception cref="InvalidOperationException">The member is already assigned or the declaration is closed.</exception>
     /// <exception cref="NotSupportedException">The getter is called.</exception>
     public DeclarationList<ProgramPort> Ports
@@ -55,19 +55,19 @@ public sealed class WorkloadDeclaration : BindableDeclaration, IProgramDeclarati
     }
 
     /// <summary>Sets the instance range for the workload.</summary>
-    /// <exception cref="ArgumentException">The replica range is null.</exception>
+    /// <exception cref="FabricDeclarationException">The replica range is null.</exception>
     /// <exception cref="InvalidOperationException">The member is already assigned or the declaration is closed.</exception>
     public Scale Scale
     {
         set
         {
             Wrote();
-            _scale = FabricDeclarationException.ThrowIfNull(value, "Scale");
+            _scale = FabricDeclarationException.ThrowIfNullDeclarationMember(value, "Scale");
         }
     }
 
     /// <summary>Sets the configuration values delivered to the workload.</summary>
-    /// <exception cref="ArgumentException">The settings map is null.</exception>
+    /// <exception cref="FabricDeclarationException">The settings map is null.</exception>
     /// <exception cref="InvalidOperationException">The member is already assigned or the declaration is closed.</exception>
     /// <exception cref="NotSupportedException">The getter is called.</exception>
     public Settings Settings
@@ -97,7 +97,7 @@ public sealed class WorkloadDeclaration : BindableDeclaration, IProgramDeclarati
     }
 
     /// <summary>Sets the volumes and paths the workload mounts.</summary>
-    /// <exception cref="ArgumentException">The list or one of its mounts is null.</exception>
+    /// <exception cref="FabricDeclarationException">The list or one of its mounts is null.</exception>
     /// <exception cref="InvalidOperationException">The member is already assigned or the declaration is closed.</exception>
     /// <exception cref="NotSupportedException">The getter is called.</exception>
     public DeclarationList<Mount> Mounts
@@ -116,26 +116,26 @@ public sealed class WorkloadDeclaration : BindableDeclaration, IProgramDeclarati
     }
 
     /// <summary>Sets the placement class of the workload.</summary>
-    /// <exception cref="ArgumentException">The placement class is null.</exception>
+    /// <exception cref="FabricDeclarationException">The placement class is null.</exception>
     /// <exception cref="InvalidOperationException">The member is already assigned or the declaration is closed.</exception>
     public WorkloadClass Class
     {
         set
         {
             Wrote();
-            _workloadClass = FabricDeclarationException.ThrowIfNull(value, "Class");
+            _workloadClass = FabricDeclarationException.ThrowIfNullDeclarationMember(value, "Class");
         }
     }
 
     /// <summary>Sets the size selected from the environment's placement sizes.</summary>
-    /// <exception cref="ArgumentException">The size is null.</exception>
+    /// <exception cref="FabricDeclarationException">The size is null.</exception>
     /// <exception cref="InvalidOperationException">The member is already assigned or the declaration is closed.</exception>
     public Size Size
     {
         set
         {
             Wrote();
-            _size = FabricDeclarationException.ThrowIfNull(value, "Size");
+            _size = FabricDeclarationException.ThrowIfNullDeclarationMember(value, "Size");
         }
     }
 

@@ -55,10 +55,12 @@ package until provider catalogs can generate them.
 
 ## Errors and AOT
 
-`DeclarationName` and `DeclarationHostName` hold the name grammars. Static members on
-`FabricDeclarationException` format refusals from `Properties/ErrorMessages.resx` at the declaration
-boundary, preserving `ArgumentException` and `InvalidOperationException` for callers. Callbacks and
-typed provider hooks run directly. Roles and permissions are values compared by name.
+`DeclarationName` and `DeclarationHostName` hold the name grammars. The shared declaration
+checks throw `FabricDeclarationException`, derived from the Fabric root `FabricException`, with
+messages from `Properties/ErrorMessages.resx`. This includes the guidance for explicitly assigning
+null to a declaration member. `DeclarationTextMarker` encodes rendered references so the literal
+check can identify them. Callbacks and typed provider hooks run directly. Roles and permissions are
+values compared by name.
 
 ## Family map
 

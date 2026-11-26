@@ -15,7 +15,8 @@ public sealed class ProgramPort
     /// <param name="name">The port name.</param>
     /// <param name="number">The port number.</param>
     /// <param name="protocol">The transport protocol.</param>
-    /// <exception cref="ArgumentException">The name or port number is invalid.</exception>
+    /// <exception cref="ArgumentException">The port number is invalid.</exception>
+    /// <exception cref="FabricDeclarationException">The port name is invalid.</exception>
     public ProgramPort(string name, int number, PortProtocol protocol = PortProtocol.Tcp)
     {
         if (number is < 1 or > 65535)

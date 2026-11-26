@@ -92,7 +92,7 @@ public sealed class DeclarationValueTests
         var app = CreateApp();
 
         // Act
-        var exception = Should.Throw<ArgumentException>(() =>
+        var exception = Should.Throw<FabricDeclarationException>(() =>
             app.TestPrograms.Add<Projects.Program>("api", new() { Settings = null! }));
 
         // Assert
@@ -109,7 +109,7 @@ public sealed class DeclarationValueTests
         var app = CreateApp();
 
         // Act
-        var exception = Should.Throw<ArgumentException>(() =>
+        var exception = Should.Throw<FabricDeclarationException>(() =>
             app.TestPrograms.Add<Projects.Program>("api", new()
             {
                 WorkloadHatch = null!,
@@ -129,7 +129,7 @@ public sealed class DeclarationValueTests
         var app = CreateApp();
 
         // Act
-        var exception = Should.Throw<ArgumentException>(() =>
+        var exception = Should.Throw<FabricDeclarationException>(() =>
             app.Networking.AddGateway("edge", new() { Listeners = null! }));
 
         // Assert
@@ -146,7 +146,7 @@ public sealed class DeclarationValueTests
         var app = CreateApp();
 
         // Act
-        var exception = Should.Throw<ArgumentException>(() =>
+        var exception = Should.Throw<FabricDeclarationException>(() =>
             app.Networking.AddExposure("public", new() { Target = null! }));
 
         // Assert
@@ -160,7 +160,7 @@ public sealed class DeclarationValueTests
     public void List_NullItem_ShouldRefuse()
     {
         // Act
-        var exception = Should.Throw<ArgumentException>(() =>
+        var exception = Should.Throw<FabricDeclarationException>(() =>
             new TestReferenceDeclaration { IngressOnlyFrom = [null!] });
 
         // Assert
@@ -178,7 +178,7 @@ public sealed class DeclarationValueTests
         string unset = null!;
 
         // Act
-        var exception = Should.Throw<ArgumentException>(() =>
+        var exception = Should.Throw<FabricDeclarationException>(() =>
             app.Networking.AddEgressRule("out", new() { From = api, Through = egress, Host = unset, Port = 443 }));
 
         // Assert
@@ -195,7 +195,7 @@ public sealed class DeclarationValueTests
         var app = CreateApp();
 
         // Act
-        var exception = Should.Throw<ArgumentException>(() =>
+        var exception = Should.Throw<FabricDeclarationException>(() =>
             app.Networking.AddEgressGateway("egress", new() { AllowBind = null! }));
 
         // Assert
@@ -232,7 +232,7 @@ public sealed class DeclarationValueTests
         var domain = app.Environment.Parameter("publicDomain");
 
         // Act
-        var exception = Should.Throw<ArgumentException>(() =>
+        var exception = Should.Throw<FabricDeclarationException>(() =>
             app.Networking.AddExposure("public", new()
             {
                 Target = AddProgram(app),
@@ -256,7 +256,7 @@ public sealed class DeclarationValueTests
         var key = app.Environment.Secret("signingKey");
 
         // Act
-        var exception = Should.Throw<ArgumentException>(() =>
+        var exception = Should.Throw<FabricDeclarationException>(() =>
             app.TestPrograms.Add<Projects.Program>("api", new() { Settings = new() { ["Key"] = $"{key}" } }));
 
         // Assert
@@ -275,7 +275,7 @@ public sealed class DeclarationValueTests
         var data = app.TestStores.Add<Projects.Store>("db");
 
         // Act
-        var exception = Should.Throw<ArgumentException>(() =>
+        var exception = Should.Throw<FabricDeclarationException>(() =>
             app.TestPrograms.Add<Projects.Program>("api", new()
             {
                 Settings = new() { ["Db"] = data.ConnectionSecret + ";Timeout=30" },
@@ -297,7 +297,7 @@ public sealed class DeclarationValueTests
         var api = AddProgram(app);
 
         // Act
-        var exception = Should.Throw<ArgumentException>(() =>
+        var exception = Should.Throw<FabricDeclarationException>(() =>
             app.TestPrograms.Add<Projects.Program>("web", new() { Settings = new() { ["Api"] = api.ToString() } }));
 
         // Assert
@@ -318,7 +318,7 @@ public sealed class DeclarationValueTests
         var edge = AddGateway(app);
 
         // Act
-        var exception = Should.Throw<ArgumentException>(() =>
+        var exception = Should.Throw<FabricDeclarationException>(() =>
             app.Networking.AddExposure("public", new() { Target = api, Gateway = edge, Host = tls.ToString() }));
 
         // Assert
@@ -372,7 +372,7 @@ public sealed class DeclarationValueTests
         var app = CreateApp();
 
         // Act
-        var exception = Should.Throw<ArgumentException>(() =>
+        var exception = Should.Throw<FabricDeclarationException>(() =>
             app.Networking.AddGateway("edge", new()
             {
                 Listeners = new() { ["HTTPS main"] = new() { Port = 443 } },
@@ -392,7 +392,7 @@ public sealed class DeclarationValueTests
         var app = CreateApp();
 
         // Act
-        var exception = Should.Throw<InvalidOperationException>(() =>
+        var exception = Should.Throw<FabricDeclarationException>(() =>
             app.Networking.AddExposure("public", new()
             {
                 Target = AddProgram(app),
@@ -414,7 +414,7 @@ public sealed class DeclarationValueTests
         var app = CreateApp();
 
         // Act
-        var exception = Should.Throw<InvalidOperationException>(() =>
+        var exception = Should.Throw<FabricDeclarationException>(() =>
             app.Networking.AddEgressRule("out", new()
             {
                 From = AddProgram(app),
@@ -434,7 +434,7 @@ public sealed class DeclarationValueTests
     public void NotNull_NullStoreDependency_ShouldRefuse()
     {
         // Act
-        var exception = Should.Throw<ArgumentException>(() =>
+        var exception = Should.Throw<FabricDeclarationException>(() =>
             new TestReferenceDeclaration { Database = null! });
 
         // Assert

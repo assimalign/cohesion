@@ -11,7 +11,7 @@ public abstract class ProgramHatch : PlatformOptionsCollection
     private ProgramPort[] _ports = [];
 
     /// <summary>Sets the extra ports the hatch adds to the workload.</summary>
-    /// <exception cref="ArgumentException">The list or one of its ports is null.</exception>
+    /// <exception cref="FabricDeclarationException">The list or one of its ports is null.</exception>
     /// <exception cref="NotSupportedException">The getter is called.</exception>
     public DeclarationList<ProgramPort> Ports
     {

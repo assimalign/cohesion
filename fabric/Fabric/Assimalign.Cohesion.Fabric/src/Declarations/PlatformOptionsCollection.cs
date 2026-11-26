@@ -18,7 +18,7 @@ public abstract class PlatformOptionsCollection : Declaration
     /// </summary>
     /// <param name="platform">The target associated with the declaration.</param>
     /// <param name="options">The platform options to attach.</param>
-    /// <exception cref="ArgumentException">The options are null.</exception>
+    /// <exception cref="FabricDeclarationException">The options are null.</exception>
     /// <exception cref="InvalidOperationException">The target already has options or the collection is sealed.</exception>
     [EditorBrowsable(EditorBrowsableState.Never)]
     public void SetPlatformOptions(FabricApplicationTarget platform, IPlatformOptions options)
@@ -29,7 +29,7 @@ public abstract class PlatformOptionsCollection : Declaration
             throw new InvalidOperationException(
                 string.Format(CultureInfo.CurrentCulture, ErrorMessages.SealedPlatformBlock, _sealedBecause, word));
         }
-        FabricDeclarationException.ThrowIfNull(options, word);
+        FabricDeclarationException.ThrowIfNullDeclarationMember(options, word);
         if (!_options.TryAdd(platform, options))
         {
             throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.DuplicatePlatformBlock, word));

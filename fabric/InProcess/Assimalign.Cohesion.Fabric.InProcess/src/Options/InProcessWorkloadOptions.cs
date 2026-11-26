@@ -1,4 +1,3 @@
-using System;
 using System.Text.Json.Serialization;
 
 using Assimalign.Cohesion.Fabric;
@@ -14,9 +13,9 @@ public sealed class InProcessWorkloadOptions : PlatformOptions
     private string? _contentRoot;
 
     /// <summary>Sets the directory the program runs with, relative to the application.</summary>
-    /// <exception cref="ArgumentException">The content root is null.</exception>
+    /// <exception cref="FabricDeclarationException">The content root is null.</exception>
     [JsonIgnore]
-    public string ContentRoot { init => _contentRoot = FabricDeclarationException.ThrowIfNull(value, "ContentRoot"); }
+    public string ContentRoot { init => _contentRoot = FabricDeclarationException.ThrowIfNullDeclarationMember(value, "ContentRoot"); }
 
     // The wire value is optional, while an explicit null in an AppHost is a declaration error.
     [JsonInclude]

@@ -46,5 +46,5 @@ public abstract class Resource : IResource
     protected Output<T> OutputOf<T>(string name) where T : notnull => new(OutputRef(name), Identity);
 
     /// <inheritdoc />
-    public override string ToString() => FabricDeclarationException.MarkReference($"the resource '{Name}'");
+    public override string ToString() => DeclarationTextMarker.Mark($"the resource '{Name}'");
 }

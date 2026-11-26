@@ -45,7 +45,8 @@ public interface IFabricApplicationBuilder : IFabricApplicationResourceCollectio
     /// <param name="onlyOn">The platform of the declaration.</param>
     /// <param name="runsPrivileged">Whether the platform can satisfy elevated requirements.</param>
     /// <returns>The identity of the registered resource.</returns>
-    /// <exception cref="ArgumentException">A name or declaration value is invalid.</exception>
+    /// <exception cref="ArgumentException">A declaration argument is invalid.</exception>
+    /// <exception cref="FabricDeclarationException">The resource name or a shared declaration value is invalid.</exception>
     /// <exception cref="InvalidOperationException">The declaration conflicts with the application, platform or another declaration.</exception>
     protected internal ResourceIdentity Declare(ResourceTypeName type, string name, ResourceDeclaration declaration,
         IResourceDeclarationInitializer? defaults, FabricApplicationTarget onlyOn, bool runsPrivileged);

@@ -23,7 +23,8 @@ public sealed class WorkloadsSection
     /// <param name="name">The name of the resource.</param>
     /// <param name="declaration">The declaration of the resource.</param>
     /// <returns>The declared workload.</returns>
-    /// <exception cref="ArgumentException">A supplied name or declaration value is invalid.</exception>
+    /// <exception cref="ArgumentException">A declaration argument is invalid.</exception>
+    /// <exception cref="FabricDeclarationException">The resource name or a shared declaration value is invalid.</exception>
     /// <exception cref="InvalidOperationException">The declaration is refused in this scope.</exception>
     [OverloadResolutionPriority(1)]
     public Workload AddWorkload<TProject>(string name, WorkloadDeclaration declaration)
@@ -35,7 +36,8 @@ public sealed class WorkloadsSection
     /// <param name="name">The name of the resource.</param>
     /// <param name="configure">The callback that configures the resource before it is declared.</param>
     /// <returns>The declared workload.</returns>
-    /// <exception cref="ArgumentException">A supplied name or declaration value is invalid.</exception>
+    /// <exception cref="ArgumentException">A declaration argument is invalid.</exception>
+    /// <exception cref="FabricDeclarationException">The resource name or a shared declaration value is invalid.</exception>
     /// <exception cref="InvalidOperationException">The declaration is refused in this scope.</exception>
     public Workload AddWorkload<TProject>(string name, Action<WorkloadDeclaration>? configure = null)
         where TProject : IProgramProject<Workload>
@@ -45,7 +47,8 @@ public sealed class WorkloadsSection
     /// <param name="name">The name of the resource.</param>
     /// <param name="declaration">The declaration of the resource.</param>
     /// <returns>The declared workload.</returns>
-    /// <exception cref="ArgumentException">A supplied name or declaration value is invalid.</exception>
+    /// <exception cref="ArgumentException">A declaration argument is invalid.</exception>
+    /// <exception cref="FabricDeclarationException">The resource name or a shared declaration value is invalid.</exception>
     /// <exception cref="InvalidOperationException">The declaration is refused in this scope.</exception>
     [OverloadResolutionPriority(1)]
     public Workload AddWorkload(string name, WorkloadDeclaration declaration)
@@ -56,7 +59,8 @@ public sealed class WorkloadsSection
     /// <param name="image">The image the workload runs.</param>
     /// <param name="configure">The callback that configures the resource before it is declared.</param>
     /// <returns>The declared workload.</returns>
-    /// <exception cref="ArgumentException">A supplied name or declaration value is invalid.</exception>
+    /// <exception cref="ArgumentException">A declaration argument is invalid.</exception>
+    /// <exception cref="FabricDeclarationException">The resource name or a shared declaration value is invalid.</exception>
     /// <exception cref="InvalidOperationException">The declaration is refused in this scope.</exception>
     public Workload AddWorkload(string name, string image, Action<WorkloadDeclaration>? configure = null)
         => Declare(name, DeclarationCallback.Run(name, new() { Image = image }, configure), project: null);

@@ -126,7 +126,7 @@ public sealed class AuthorizationTests
     public void AddRoleDefinition_InvalidRoleName_ShouldRefuse()
     {
         // Act
-        var exception = Should.Throw<ArgumentException>(() =>
+        var exception = Should.Throw<FabricDeclarationException>(() =>
             Keeper(CreateApp(), "Reports DB Keeper"));
 
         // Assert
@@ -254,7 +254,7 @@ public sealed class AuthorizationTests
         var app = CreateApp();
 
         // Act
-        var exception = Should.Throw<ArgumentException>(() =>
+        var exception = Should.Throw<FabricDeclarationException>(() =>
             app.Authorization.AddRoleDefinition("db-keeper", new()
             {
                 Description = "Grow the volume.",

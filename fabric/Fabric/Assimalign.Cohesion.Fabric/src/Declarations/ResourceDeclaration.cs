@@ -36,7 +36,7 @@ public abstract class ResourceDeclaration : PlatformOptionsCollection, IResource
     /// <summary>
     /// Sets the role assignments scoped to the resource.
     /// </summary>
-    /// <exception cref="ArgumentException">The list or one of its items is null.</exception>
+    /// <exception cref="FabricDeclarationException">The list or one of its items is null.</exception>
     /// <exception cref="InvalidOperationException">The member is already written or the declaration is closed.</exception>
     /// <exception cref="NotSupportedException">The getter is called.</exception>
     public DeclarationList<RoleAssignment> RoleAssignments
@@ -68,12 +68,12 @@ public abstract class ResourceDeclaration : PlatformOptionsCollection, IResource
     /// <param name="resource">The resource referenced by the declaration.</param>
     /// <param name="member">The name of the declaration member.</param>
     /// <returns>The referenced resource.</returns>
-    /// <exception cref="ArgumentException">The referenced resource is null.</exception>
+    /// <exception cref="FabricDeclarationException">The referenced resource is null.</exception>
     /// <remarks>For use by provider, fabric or platform packages.</remarks>
     [EditorBrowsable(EditorBrowsableState.Never)]
     protected T Points<T>(T? resource, string member) where T : class
     {
-        var known = FabricDeclarationException.ThrowIfNull(resource, member);
+        var known = FabricDeclarationException.ThrowIfNullDeclarationMember(resource, member);
         NamesResource((known as Resource)?.Identity);
         return known;
     }

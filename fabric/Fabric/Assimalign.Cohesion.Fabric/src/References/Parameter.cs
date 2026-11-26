@@ -29,5 +29,5 @@ public sealed class Parameter
     public FabricRef Ref => new("Cohesion.Environments/parameters", _name);
 
     /// <inheritdoc />
-public override string ToString() => FabricDeclarationException.MarkReference($"the parameter '{Name}'");
+public override string ToString() => DeclarationTextMarker.Mark($"the parameter '{Name}'");
 }

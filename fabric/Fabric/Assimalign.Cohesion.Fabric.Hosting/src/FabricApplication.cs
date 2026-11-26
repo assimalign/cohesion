@@ -72,7 +72,8 @@ public sealed class FabricApplication : Host<FabricApplicationContext>, IFabricA
     /// <param name="targetPlatform">The first platform targeted by the application.</param>
     /// <param name="moreTargetPlatforms">Additional platforms targeted by the application.</param>
     /// <returns>A builder for the application.</returns>
-    /// <exception cref="ArgumentException">A platform is null or duplicated, or the application name is invalid.</exception>
+    /// <exception cref="ArgumentException">A platform is null or duplicated.</exception>
+    /// <exception cref="FabricDeclarationException">The application name is invalid.</exception>
     public static FabricApplicationBuilder CreateBuilder(
         string name, FabricApplicationTarget targetPlatform, params FabricApplicationTarget[] moreTargetPlatforms)
     {

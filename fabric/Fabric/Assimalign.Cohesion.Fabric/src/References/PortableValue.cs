@@ -35,7 +35,7 @@ public sealed class PortableValue<T> where T : notnull
     /// </summary>
     /// <param name="literal">The literal value.</param>
     /// <returns>The converted value, or null when the input is null.</returns>
-    /// <exception cref="ArgumentException">The literal contains the marked text of a reference.</exception>
+    /// <exception cref="FabricDeclarationException">The literal contains the marked text of a reference.</exception>
     public static implicit operator PortableValue<T>(T literal)
         => literal is null ? null! : new(FabricValue<T>.FromLiteral(FabricDeclarationException.ThrowIfLiteralContainsReference(literal)), null);
 
@@ -64,5 +64,5 @@ public sealed class PortableValue<T> where T : notnull
 
     /// <inheritdoc />
 public override string ToString()
-        => Value.Ref is { } reference ? FabricDeclarationException.MarkReference($"a reference to {reference.Target}") : $"{Value.Literal}";
+        => Value.Ref is { } reference ? DeclarationTextMarker.Mark($"a reference to {reference.Target}") : $"{Value.Literal}";
 }
