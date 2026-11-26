@@ -7,13 +7,14 @@ using System.Threading;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Fabric.Providers;
-using Assimalign.Cohesion.Workloads;
+using Assimalign.Cohesion.Fabric.ResourceModel;
+using Assimalign.Cohesion.Workloads.ResourceModel;
 
 namespace Assimalign.Cohesion.Fabric.InProcess.Internal;
 
 internal sealed class InProcessWorkloadDriver(
     IReadOnlyDictionary<string, Func<string?, string[], Task<int>>> programs,
-    IFabricFaultClassifier classifier) : IWorkloadDriver<InProcessWorkload>
+    IFabricFaultClassifier classifier) : IWorkloadDriver<InProcessWorkloadOptions>
 {
     private static readonly TimeSpan _pollInterval = TimeSpan.FromMilliseconds(100);
     private readonly object _gate = new();
@@ -21,17 +22,17 @@ internal sealed class InProcessWorkloadDriver(
 
     public WorkloadCapabilities Capabilities => InProcessPlatform.WorkloadCapabilities;
 
-    public FabricDiagnostics Validate(WorkloadView<InProcessWorkload> workload)
+    public FabricDiagnostics Validate(WorkloadView<InProcessWorkloadOptions> workload)
         => Capabilities.Check(workload.Spec, InProcessPlatform.PlatformName, workload.Environment.Policy);
 
-    public ValueTask<FabricDiagnostics> PreflightAsync(WorkloadView<InProcessWorkload> workload, CancellationToken cancellationToken)
+    public ValueTask<FabricDiagnostics> PreflightAsync(WorkloadView<InProcessWorkloadOptions> workload, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         return ValueTask.FromResult(Validate(workload));
     }
 
     public ValueTask<WorkloadObservation> ReconcileAsync(
-        WorkloadView<InProcessWorkload> workload, FabricOperation operation, CancellationToken cancellationToken)
+        WorkloadView<InProcessWorkloadOptions> workload, FabricOperation operation, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         lock (_gate)
@@ -40,7 +41,7 @@ internal sealed class InProcessWorkloadDriver(
         }
     }
 
-    private WorkloadObservation Reconcile(WorkloadView<InProcessWorkload> workload)
+    private WorkloadObservation Reconcile(WorkloadView<InProcessWorkloadOptions> workload)
     {
         var resource = workload.Resource;
         _workloads.TryGetValue(resource.Uid, out var tracked);
@@ -94,7 +95,7 @@ internal sealed class InProcessWorkloadDriver(
         return Observe(tracked.Run, resource.Uid);
     }
 
-    public ValueTask<ReleaseResult> ReleaseAsync(WorkloadView<InProcessWorkload> workload, CancellationToken cancellationToken)
+    public ValueTask<ResourceReleaseResult> ReleaseAsync(WorkloadView<InProcessWorkloadOptions> workload, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         lock (_gate)
@@ -106,14 +107,14 @@ internal sealed class InProcessWorkloadDriver(
                 run.Stop();
                 if (!run.IsComplete)
                 {
-                    return ValueTask.FromResult(new ReleaseResult(false, [], _pollInterval));
+                    return ValueTask.FromResult(new ResourceReleaseResult(false, [], _pollInterval));
                 }
 
                 run.Dispose();
             }
 
             _workloads.Remove(uid);
-            return ValueTask.FromResult(new ReleaseResult(true, []));
+            return ValueTask.FromResult(new ResourceReleaseResult(true, []));
         }
     }
 
@@ -180,7 +181,7 @@ internal sealed class InProcessWorkloadDriver(
         private readonly CancellationTokenSource _shutdown = new();
         private Task? _stop;
 
-        internal Run(WorkloadView<InProcessWorkload> workload, Func<string?, string[], Task<int>> bridge)
+        internal Run(WorkloadView<InProcessWorkloadOptions> workload, Func<string?, string[], Task<int>> bridge)
         {
             var resource = workload.Resource;
             var source = workload.Spec.Source;

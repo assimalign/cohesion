@@ -9,17 +9,21 @@ pair, which the removal deleted.
 
 ## What it registers
 
-Configuring the platform registers its fault classifier, workload driver, and workload extension. The extension
-reads `spec.platforms.inprocess` into `InProcessWorkload`. The platform publishes its workload
-capabilities as a static value for validation. The diagram shows the contract dependencies.
+Configuring the platform registers its fault classifier, workload options reader, and workload driver. The reader
+uses `FabricPlatformOptionsReader<InProcessWorkloadOptions>` to read `spec.platforms.inprocess`.
+The platform publishes its workload capabilities as a static value for validation.
+
+## Family map
+
+InProcess references all three area providers for AppHost composition. It references
+Workloads.ResourceModel directly for the workload driver contract, capabilities, and resource type. It references Core for the runtime scope.
 
 ```mermaid
 flowchart LR
-    Platform["InProcessPlatform"] --> Classifier["InProcessFaultClassifier"]
-    Platform --> Driver["InProcessWorkloadDriver"]
-    Platform --> Extension["InProcessWorkloadExtension"]
-    Extension --> Block["InProcessWorkload"]
-    Platform --> Capabilities["WorkloadCapabilities"]
+    Platform["Fabric.InProcess"] --> Workloads["Workloads.ResourceProvider"]
+    Platform --> Networking["Networking.ResourceProvider"]
+    Platform --> Storage["Storage.ResourceProvider"]
+    Platform --> Model["Workloads.ResourceModel"]
 ```
 
 ## Decisions
@@ -30,32 +34,30 @@ flowchart LR
 - **Unknown reasons need a change.** The classifier maps an unknown reason to `PlatformError`
   with `NeedsChange`: in process there is no remote API whose failures clear by themselves, so
   retrying an unknown cause only loops.
-- **Extension version 2026-12-01.** One block field, `contentRoot`. Unknown fields and unknown
+- **Options version 2026-12-01.** One options field, `contentRoot`. Unknown fields and unknown
   versions are refused.
-- **One block for both paths.** `InProcessWorkload` replaces `InProcessWorkloadSettings`. It
-  supports target-typed AppHost initialization and is the type read by the source-generated
-  JSON context. The wire field can be omitted. An explicit null passed to the AppHost setter
+- **Shared options type.** `InProcessWorkloadOptions` supports target-typed AppHost initialization,
+  and the source-generated JSON context reads the same type. The wire field can be omitted. An explicit null passed to the AppHost setter
   is refused.
-- **One import for platform authoring.** `InProcessAppHostExtensions`, `InProcessSection`, and
-  `InProcessWorkload` use `Assimalign.Cohesion.Fabric.Providers` so the platform target, section,
-  and workload block are available with the builder. The runtime contracts keep the platform
+- **Platform AppHost types.** `InProcessFabricApplicationExtensions`, `InProcessSection`, and
+  `InProcessWorkloadOptions` use `Assimalign.Cohesion.Fabric.Providers` so the platform target, section,
+  and workload options are available through the Providers import. The runtime contracts keep the platform
   assembly's namespace under the
   [namespace rule](../../../../.claude/rules/general-rules.md#every-project-pins-its-rootnamespace-and-code-declares-it).
-  The concrete section and block are the authoring exception to interface-first. The section
-  supplies an area-extension receiver and the block supports `new() { ContentRoot = ... }`.
-  The platform uses the public, IntelliSense-hidden Authoring hooks on `PlatformSection`,
-  `IPlatformBlock`, and `PlatformBlockHolder` that are intended for platform authors.
-- **Scope by composing the area verbs.** `app.InProcess` reuses each area's declaration-object
-  and optional synchronous callback overloads and scopes their resources to in-process.
-  The compiler refuses nested platform sections, reads of a write-only block, and direct
-  blocks on predefined programs. The settable block attaches to a `WorkloadDeclaration`
+  The concrete section and options are the declaration exceptions to interface-first. The section
+  supplies an area-extension receiver and the options support `new() { ContentRoot = ... }`.
+  The platform uses the public, IntelliSense-hidden Fabric hooks on `FabricApplicationTargetSection`,
+  `IPlatformOptions`, and `PlatformOptionsCollection` that are intended for platform authors.
+- **Target in-process by composing the area verbs.** `app.InProcess` reuses each area's declaration-object
+  and optional synchronous callback overloads and targets their resources to in-process.
+  The compiler refuses nested target sections, reads of write-only options, and options assigned
+  directly to a program declaration that takes a hatch. The settable options attach to a `WorkloadDeclaration`
   or a `WorkloadHatch`.
-  Access to the section checks the application's targets. Duplicate blocks and declarations
-  with a block for an unselected platform are refused on the declaration line.
+  Access to the section checks the application's targets. Duplicate options and options for an unselected target are refused on the declaration line.
 
 ## Workload lifecycle
 
-The platform registers `IWorkloadDriver<InProcessWorkload>` for `Cohesion.Workloads/workloads`.
+Through the Fabric.ResourceModel registry, the platform registers `IWorkloadDriver<InProcessWorkloadOptions>` for `Cohesion.Workloads/workloads`.
 The application supplies generated bridge method groups when constructing the platform. The driver
 looks up `spec.source.program` in that map and passes the optional `spec.source.tier` to the bridge.
 

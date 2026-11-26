@@ -3,8 +3,9 @@ using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 
+using Assimalign.Cohesion.Fabric.ResourceModel;
 using Assimalign.Cohesion.DependencyInjection;
-using Assimalign.Cohesion.Fabric.Authoring;
+using Assimalign.Cohesion.Fabric;
 using Assimalign.Cohesion.Fabric.Providers;
 using Assimalign.Cohesion.Logging;
 
@@ -22,13 +23,13 @@ public class FabricApplicationRunnerCollection
 public class FabricApplicationRunnerTests
 {
     private static readonly ResourceTypeName _resourceType = new("Cohesion.Test/resources");
-    private static readonly Platform _platform = Platform.Define("test", "Test");
+    private static readonly FabricApplicationTarget _platform = FabricApplicationTarget.Define("test", "Test");
 
     [Fact(DisplayName = "Cohesion Test [Fabric] - RunAsync: Should print declarations with the default runner")]
     public async Task RunAsync_NoRegisteredRunner_ShouldPrintDeclarations()
     {
         var builder = FabricApplication.CreateBuilder("sample", _platform);
-        ((IResourceScope)builder).Declare(_resourceType, "first", new TestDeclaration());
+        ((IFabricApplicationResourceCollection)builder).Declare(_resourceType, "first", new TestDeclaration());
         var original = Console.Out;
         using var output = new StringWriter();
 
@@ -63,7 +64,7 @@ public class FabricApplicationRunnerTests
         var builder = FabricApplication.CreateBuilder("sample", _platform);
         builder.Services.AddSingleton<IFabricApplicationRunner>(runner);
         var declaration = new TestDeclaration();
-        var resource = ((IResourceScope)builder).Declare(_resourceType, "first", declaration);
+        var resource = ((IFabricApplicationResourceCollection)builder).Declare(_resourceType, "first", declaration);
 
         // Act
         await using IFabricApplication app = builder.Build();
@@ -129,7 +130,7 @@ public class FabricApplicationRunnerTests
 
     private sealed class TestDeclaration : ResourceDeclaration
     {
-        protected override void OnDeclare(DeclarationContext context) => context.Fact("test declaration");
+        protected override void OnDeclare(IResourceDeclarationContext context) => context.Fact("test declaration");
     }
 
     private sealed class TestRunner : IFabricApplicationRunner, IDisposable

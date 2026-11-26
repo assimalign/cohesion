@@ -3,15 +3,15 @@ using Assimalign.Cohesion.Fabric.Providers;
 namespace Assimalign.Cohesion.Fabric.Hosting.Tests.TestObjects;
 
 public sealed class TestClusterSection(IFabricApplicationBuilder app)
-    : PlatformSection(app, AuthoringTestPlatform.Cluster, runsPrivileged: true);
+    : FabricApplicationTargetSection(app, AuthoringTestPlatform.Cluster, runsPrivileged: true);
 
 public static class AuthoringTestPlatform
 {
-    internal static Platform Cluster { get; } = Platform.Define("testcluster", "TestCluster");
+    internal static FabricApplicationTarget Cluster { get; } = FabricApplicationTarget.Define("testcluster", "TestCluster");
 
     extension(Platforms)
     {
-        public static Platform TestCluster => Cluster;
+        public static FabricApplicationTarget TestCluster => Cluster;
     }
 
     extension(IFabricApplicationBuilder app)
@@ -20,15 +20,15 @@ public static class AuthoringTestPlatform
     }
 }
 
-internal sealed class TestClusterBlock : IPlatformBlock
+internal sealed class TestClusterBlock : IPlatformOptions
 {
     internal Output<string>? StaticAddress { get; init; }
 
-    public void Declare(DeclarationContext context, BlockSite site)
-        => context.ReferenceFromBlock(StaticAddress?.Source, site, nameof(StaticAddress));
+    public void Declare(IResourceDeclarationContext context, PlatformOptionsContext site)
+        => context.ReferenceFromPlatformOptions(StaticAddress?.Source, site, nameof(StaticAddress));
 }
 
 public sealed class TestClusterOutput(string name, string source)
 {
-    public override string ToString() => Declared.Mark($"the TestCluster output '{name}' of '{source}'");
+    public override string ToString() => DeclarationTextMarker.Mark($"the TestCluster output '{name}' of '{source}'");
 }

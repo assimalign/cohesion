@@ -3,6 +3,7 @@ on:
   push:
     paths:
       - "build/TestSupport/**"
+      # Includes the ResourceModel and ResourceProvider projects and their shared build files.
       - "fabric/Workloads/**"
       - "!fabric/Workloads/**/*.slnx"
       - "!fabric/Workloads/**/*.md"
@@ -22,6 +23,7 @@ on:
       - "fabric/Directory.Build.targets"
       - "build/Build.props"
       - "build/Build.targets"
+      - "build/TestSupport/FabricConsumerCompilation.cs"
       - "build/Targets/**"
       - "build/Tasks/**"
   workflow_dispatch:
@@ -58,7 +60,8 @@ jobs:
         # One leg per OS builds and tests the whole area: the inner list is a single matrix value
         # that .github/actions/build receives whole. The release inventory guard reads this list.
         projects: [[
-            "Assimalign.Cohesion.Workloads"
+            "Assimalign.Cohesion.Workloads.ResourceModel",
+            "Assimalign.Cohesion.Workloads.ResourceProvider"
           ]]
     steps:
       - uses: actions/checkout@v7

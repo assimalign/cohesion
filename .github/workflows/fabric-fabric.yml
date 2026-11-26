@@ -2,11 +2,26 @@ name: Fabric
 on:
   push:
     paths:
-      - "fabric/Fabric/Assimalign.Cohesion.Fabric/**"
-      - "!fabric/Fabric/Assimalign.Cohesion.Fabric/**/*.slnx"
-      - "!fabric/Fabric/Assimalign.Cohesion.Fabric/**/*.md"
+      - "fabric/Fabric/**"
+      - "!fabric/Fabric/**/*.slnx"
+      - "!fabric/Fabric/**/*.md"
+      - "fabric/InProcess/**"
+      - "!fabric/InProcess/**/*.slnx"
+      - "!fabric/InProcess/**/*.md"
+      - "fabric/Networking/**"
+      - "!fabric/Networking/**/*.slnx"
+      - "!fabric/Networking/**/*.md"
+      - "fabric/Storage/**"
+      - "!fabric/Storage/**/*.slnx"
+      - "!fabric/Storage/**/*.md"
+      - "fabric/Workloads/**"
+      - "!fabric/Workloads/**/*.slnx"
+      - "!fabric/Workloads/**/*.md"
       - "fabric/Fabric/Directory.Build.props"
       - "fabric/Fabric/Directory.Build.targets"
+      - "libraries/Core/**"
+      - "libraries/DependencyInjection/**"
+      - "libraries/Hosting/**"
       - ".github/workflows/fabric-fabric.yml" # When Pipeline File Changes
       # Shared build infrastructure that every project in this workflow compiles with.
       - ".github/actions/build/**"
@@ -53,7 +68,8 @@ jobs:
         # One leg per OS builds and tests the whole area: the inner list is a single matrix value
         # that .github/actions/build receives whole. The release inventory guard reads this list.
         projects: [[
-            "Assimalign.Cohesion.Fabric"
+            "Assimalign.Cohesion.Fabric",
+            "Assimalign.Cohesion.Fabric.ResourceModel"
           ]]
     steps:
       - uses: actions/checkout@v7

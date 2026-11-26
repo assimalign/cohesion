@@ -4,8 +4,9 @@ using System.Text.Json;
 using Shouldly;
 using Xunit;
 
+using Assimalign.Cohesion.Fabric.ResourceModel;
 using Assimalign.Cohesion.Fabric.Providers;
-using Assimalign.Cohesion.Workloads;
+using Assimalign.Cohesion.Workloads.ResourceModel;
 
 namespace Assimalign.Cohesion.Fabric.InProcess.Tests;
 
@@ -22,7 +23,7 @@ public class InProcessPlatformTests
         registration.FaultClassifiers.Count.ShouldBe(1);
         var extension = registration.Extensions.Single();
         extension.HostType.ShouldBe(WorkloadResourceTypes.Workloads);
-        extension.HubType.ShouldBe(typeof(InProcessWorkload));
+        extension.HubType.ShouldBe(typeof(InProcessWorkloadOptions));
     }
 
     [Fact(DisplayName = "Cohesion Test [Fabric.InProcess] - Create: Should register the required workload driver")]
@@ -36,7 +37,7 @@ public class InProcessPlatformTests
 
         // Assert
         registration.TryGetDriver(WorkloadResourceTypes.Workloads, out var driver).ShouldBeTrue();
-        driver.ShouldBeAssignableTo<IWorkloadDriver<InProcessWorkload>>().Capabilities.ShouldBe(InProcessPlatform.WorkloadCapabilities);
+        driver.ShouldBeAssignableTo<IWorkloadDriver<InProcessWorkloadOptions>>().Capabilities.ShouldBe(InProcessPlatform.WorkloadCapabilities);
     }
 
     [Theory(DisplayName = "Cohesion Test [Fabric.InProcess] - Classify: Should map the platform's reasons onto the catalog")]
@@ -64,7 +65,7 @@ public class InProcessPlatformTests
     public void Read_WorkloadBlock_ShouldReadKnownVersionOnly()
     {
         // Arrange
-        var extension = (FabricExtension<InProcessWorkload>)FabricPlatformRegistration.Create(new InProcessPlatform()).Extensions.Single();
+        var extension = (FabricPlatformOptionsReader<InProcessWorkloadOptions>)FabricPlatformRegistration.Create(new InProcessPlatform()).Extensions.Single();
         using var block = JsonDocument.Parse("""{ "contentRoot": "wwwroot" }""");
 
         // Act

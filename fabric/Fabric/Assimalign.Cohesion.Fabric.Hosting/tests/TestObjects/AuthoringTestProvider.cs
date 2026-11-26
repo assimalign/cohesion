@@ -1,12 +1,13 @@
 using System.Collections.Generic;
 
+using Assimalign.Cohesion.Fabric.ResourceModel;
 using Assimalign.Cohesion.Fabric.Providers;
 
 namespace Assimalign.Cohesion.Fabric.Hosting.Tests.TestObjects;
 
 public static class AuthoringTestProvider
 {
-    extension(IResourceScope scope)
+    extension(IFabricApplicationResourceCollection scope)
     {
         public ProgramSection<TestProgram, TestProgramDeclaration> TestPrograms
             => new(scope, TestProgram.Type, TestProgram.Defaults, identity => new TestProgram(identity));
@@ -21,9 +22,9 @@ public static class AuthoringTestProvider
             => new(scope, "Testing.References/resources", null, identity => new TestDependentResource(identity));
     }
 
-    extension(ExistingApplication application)
+    extension(ExternalApplication application)
     {
-        public ExistingSection<TestStore> TestStores
+        public ExternalResourceSection<TestStore> TestStores
             => new(application, TestStore.Type, identity => new TestStore(identity));
     }
 }
@@ -31,7 +32,7 @@ public static class AuthoringTestProvider
 public sealed class TestProgram(ResourceIdentity identity) : ProgramResource(identity, Defaults)
 {
     internal static ResourceTypeName Type => "Testing.Programs/programs";
-    internal static Predefined Defaults { get; } = new()
+    internal static ProgramDescriptor Defaults { get; } = new()
     {
         Class = WorkloadClass.Stateless,
         HasScale = true,
@@ -87,7 +88,7 @@ public sealed class TestProgramDeclaration : ProgramDeclaration
 public sealed class TestStore(ResourceIdentity identity) : ProgramResource(identity, Defaults)
 {
     internal static ResourceTypeName Type => "Testing.Stores/stores";
-    internal static Predefined Defaults { get; } = new()
+    internal static ProgramDescriptor Defaults { get; } = new()
     {
         Class = WorkloadClass.Stateful,
         Stateful = true,
@@ -106,7 +107,7 @@ public sealed class TestStoreDeclaration : ProgramDeclaration
         set
         {
             Wrote();
-            _storage = Declared.NotNull(value, nameof(Storage));
+            _storage = FabricDeclarationException.ThrowIfNullDeclarationMember(value, nameof(Storage));
         }
     }
 
@@ -119,7 +120,7 @@ public sealed class TestStoreDeclaration : ProgramDeclaration
         }
     }
 
-    protected override void OnDeclare(DeclarationContext context)
+    protected override void OnDeclare(IResourceDeclarationContext context)
     {
         base.OnDeclare(context);
         context.ReportStorage(_storage);
@@ -129,7 +130,7 @@ public sealed class TestStoreDeclaration : ProgramDeclaration
 public sealed class TestTunnel(ResourceIdentity identity) : ProgramResource(identity, Defaults)
 {
     internal static ResourceTypeName Type => "Testing.TestTunnel/tunnels";
-    internal static Predefined Defaults { get; } = new()
+    internal static ProgramDescriptor Defaults { get; } = new()
     {
         Class = WorkloadClass.Stateless,
         Needs = new(true, "NET_ADMIN"),
@@ -171,12 +172,12 @@ public sealed class TestReferenceDeclaration : ResourceDeclaration
         }
     }
 
-    public DeclarationList<INetworkPeer> IngressOnlyFrom
+    public DeclarationList<INetworkEndpointResource> IngressOnlyFrom
     {
-        set => Declared.List(value, nameof(IngressOnlyFrom));
+        set => FabricDeclarationException.ThrowIfInvalidList(value, nameof(IngressOnlyFrom));
     }
 
-    protected override void OnDeclare(DeclarationContext context)
+    protected override void OnDeclare(IResourceDeclarationContext context)
     {
         if (_appliesTo is not null)
         {
@@ -192,12 +193,12 @@ public sealed class TestReferenceDeclaration : ResourceDeclaration
 
 public sealed class TestDependentResource(ResourceIdentity identity) : PhysicalResource(identity);
 
-public sealed class TestProgramProject : IProject<TestProgram>
+public sealed class TestProgramProject : IProgramProject<TestProgram>
 {
     public static string Path => "TestProgram.csproj";
 }
 
-public sealed class TestTunnelProject : IProject<TestTunnel>
+public sealed class TestTunnelProject : IProgramProject<TestTunnel>
 {
     public static string Path => "TestTunnel.csproj";
 }
@@ -208,17 +209,17 @@ public static class Projects
     public static AppHostProject OrdersAppHost { get; } = AppHostProject.Generated("Orders.AppHost.csproj");
     public static AppHostProject NetworkingAppHost { get; } = AppHostProject.Generated("Networking.AppHost.csproj");
 
-    public sealed class Program : IProject<TestProgram>
+    public sealed class Program : IProgramProject<TestProgram>
     {
         public static string Path => "TestProgram.csproj";
     }
 
-    public sealed class Store : IProject<TestStore>
+    public sealed class Store : IProgramProject<TestStore>
     {
         public static string Path => "TestStore.csproj";
     }
 
-    public sealed class Workload : IProject<Providers.Workload>
+    public sealed class Workload : IProgramProject<Providers.Workload>
     {
         public static string Path => "TestWorkload.csproj";
     }

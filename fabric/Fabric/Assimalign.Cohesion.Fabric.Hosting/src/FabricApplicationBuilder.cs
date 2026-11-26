@@ -1,47 +1,39 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
-using System.Globalization;
 using System.IO;
-using System.Linq;
-using System.Threading;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Configuration;
 using Assimalign.Cohesion.Configuration.Json;
 using Assimalign.Cohesion.DependencyInjection;
+using Assimalign.Cohesion.Fabric.ResourceModel;
 using Assimalign.Cohesion.FileSystem;
 using Assimalign.Cohesion.Hosting;
 using Assimalign.Cohesion.Logging;
 
-using ErrorMessages = Assimalign.Cohesion.Fabric.Hosting.ErrorMessages;
-
-namespace Assimalign.Cohesion.Fabric.Providers;
+namespace Assimalign.Cohesion.Fabric.Hosting;
 
 /// <summary>
 /// Records the declarations and dependencies of one application.
 /// </summary>
-public sealed class FabricApplicationBuilder : IFabricApplicationBuilder
+public sealed class FabricApplicationBuilder : FabricApplicationResourceCollection, IFabricApplicationBuilder
 {
-    private readonly List<DeclarationContext> _resources = new();
-    private readonly Dictionary<ResourceDeclaration, string> _waiting = new();
-    private readonly Dictionary<string, string> _claims = new();
     private readonly HostEnvironment _hostEnvironment;
     private readonly PhysicalFileSystem _contentRoot;
-    private int _isBuilt;
 
-    internal FabricApplicationBuilder(string name, Platform[] targetPlatforms)
+    internal FabricApplicationBuilder(string name, FabricApplicationTarget[] targetPlatforms)
     {
+        Name = name;
+        TargetPlatforms = Array.AsReadOnly(targetPlatforms);
+        Environment = CreateEnvironmentSection();
+        Authorization = CreateAuthorizationSection();
         Services = new ServiceProviderBuilder(new ServiceProviderOptions
         {
             EnableDynamicCode = false,
             ValidateOnBuild = true,
             ValidateScopes = true,
         });
-        Name = name;
-        TargetPlatforms = Array.AsReadOnly(targetPlatforms);
-        Environment = new EnvironmentSection(this);
-        Authorization = new AuthorizationSection(this);
         var root = FileSystemPath.Parse(AppEnvironment.GetValue(AppEnvironment.Variables.ContentRoot) ?? AppContext.BaseDirectory);
         _hostEnvironment = new HostEnvironment(AppEnvironment.GetValue(AppEnvironment.Variables.Environment) ?? "production")
         {
@@ -68,6 +60,31 @@ public sealed class FabricApplicationBuilder : IFabricApplicationBuilder
         }
     }
 
+    /// <inheritdoc />
+    public string Name { get; }
+
+    /// <inheritdoc />
+    public IReadOnlyList<FabricApplicationTarget> TargetPlatforms { get; }
+
+    /// <inheritdoc />
+    public EnvironmentSection Environment { get; }
+
+    /// <inheritdoc />
+    public AuthorizationSection Authorization { get; }
+
+    /// <inheritdoc />
+    protected override string ApplicationName => Name;
+
+    /// <inheritdoc />
+    protected override IReadOnlyList<FabricApplicationTarget> ApplicationTargets => TargetPlatforms;
+
+    /// <inheritdoc />
+    protected override AuthorizationSection ApplicationAuthorization => Authorization;
+
+    ResourceIdentity IFabricApplicationBuilder.Declare(ResourceTypeName type, string name,
+        ResourceDeclaration declaration, IResourceDeclarationInitializer? defaults, FabricApplicationTarget onlyOn, bool runsPrivileged)
+        => Declare(type, name, declaration, defaults, onlyOn, runsPrivileged);
+
     /// <summary>
     /// Gets the application's service registrations. Register runners and their dependencies with
     /// factories or instances. Registration closes when the application is built.
@@ -84,25 +101,6 @@ public sealed class FabricApplicationBuilder : IFabricApplicationBuilder
     /// Gets the logging builder used to create the application's logger factory.
     /// </summary>
     public LoggerFactoryBuilder Logging { get; }
-
-    /// <summary>
-    /// Gets the application name.
-    /// </summary>
-    public string Name { get; }
-    /// <summary>
-    /// Gets the fixed list of target platforms.
-    /// </summary>
-    public IReadOnlyList<Platform> TargetPlatforms { get; }
-
-    /// <summary>
-    /// Gets the section that declares environment and application dependencies.
-    /// </summary>
-    public EnvironmentSection Environment { get; }
-
-    /// <summary>
-    /// Gets the section for application-level roles and assignments.
-    /// </summary>
-    public AuthorizationSection Authorization { get; }
 
     /// <summary>
     /// Reports a compiler error for a declaration made without a section.
@@ -124,20 +122,12 @@ public sealed class FabricApplicationBuilder : IFabricApplicationBuilder
     /// <exception cref="InvalidOperationException">The builder has already built, a declaration was left unused, or a role grants nothing.</exception>
     public FabricApplication Build()
     {
-        if (Interlocked.Exchange(ref _isBuilt, 1) != 0)
-        {
-            throw new InvalidOperationException(ErrorMessages.ApplicationAlreadyBuilt);
-        }
+        CloseDeclarations();
         IServiceProvider? provider = null;
         ILoggerFactory? loggerFactory = null;
         try
         {
-            if (_waiting.Count > 0)
-            {
-                var (declaration, resource) = _waiting.First();
-                throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.UnusedDeclaration, declaration.GetDeclarationTypeName(), resource));
-            }
-            Authorization.RefuseRolesOfAbsentAreas([.. _resources.Select(resource => resource.Identity.Type)]);
+            ValidateDeclarations();
 
             loggerFactory = Logging.Build();
             Services.AddSingleton<IHostEnvironment>(_hostEnvironment);
@@ -145,7 +135,8 @@ public sealed class FabricApplicationBuilder : IFabricApplicationBuilder
             Services.AddSingleton<ILoggerFactory>(loggerFactory);
             (Services.Container as ServiceContainer)?.MakeReadOnly();
             provider = ((IServiceProviderBuilder)Services).Build();
-            return new FabricApplication(new FabricApplicationContext(this, provider, _hostEnvironment, loggerFactory, _contentRoot));
+            return new FabricApplication(new FabricApplicationContext(
+                this, provider, _hostEnvironment, loggerFactory, _contentRoot, DescribeResources()));
         }
         catch (Exception failure)
         {
@@ -165,15 +156,13 @@ public sealed class FabricApplicationBuilder : IFabricApplicationBuilder
 
     IFabricApplication IFabricApplicationBuilder.Build() => Build();
 
-    internal (ResourceIdentity Identity, string Description)[] DescribeResources()
-        => _resources.Select(resource => (resource.Identity, resource.Describe())).ToArray();
-
     /// <summary>
     /// Gets the number of resources recorded by the builder.
     /// </summary>
     /// <remarks>For verification tools that inspect the builder’s recorded state.</remarks>
     [EditorBrowsable(EditorBrowsableState.Never)]
-    public int Count => _resources.Count;
+    public int Count => ResourceCount;
+
     /// <summary>
     /// Formats the recorded declaration for the named resource.
     /// </summary>
@@ -182,54 +171,5 @@ public sealed class FabricApplicationBuilder : IFabricApplicationBuilder
     /// <exception cref="InvalidOperationException">The name does not identify exactly one declaration.</exception>
     /// <remarks>For verification tools that inspect the builder’s recorded state.</remarks>
     [EditorBrowsable(EditorBrowsableState.Never)]
-    public string Describe(string name) => _resources.Single(r => r.Identity.Name.Value == name).Describe();
-
-    void IFabricApplicationBuilder.RefuseAfterBuild(string what)
-    {
-        if (Volatile.Read(ref _isBuilt) != 0)
-        {
-            throw new InvalidOperationException(
-                string.Format(CultureInfo.CurrentCulture, ErrorMessages.DeclarationAfterBuild, what));
-        }
-    }
-
-    void IFabricApplicationBuilder.Wait(ResourceDeclaration declaration, string resource)
-    {
-        ((IFabricApplicationBuilder)this).RefuseAfterBuild($"The declaration that refers to '{resource}'");
-        _waiting.TryAdd(declaration, resource);
-    }
-
-    void IFabricApplicationBuilder.Arrived(ResourceDeclaration declaration) => _waiting.Remove(declaration);
-
-    string? IFabricApplicationBuilder.Claim(string key, string holder) => _claims.TryAdd(key, holder) ? null : _claims[key];
-
-    ResourceIdentity IResourceScope.Declare(
-        ResourceTypeName type, string name, ResourceDeclaration declaration, IResourceDeclarationDefaults? defaults)
-        => Declare(type, name, declaration, defaults, onlyOn: null, runsPrivileged: false);
-
-    ResourceIdentity IFabricApplicationBuilder.Declare(ResourceTypeName type, string name,
-        ResourceDeclaration declaration, IResourceDeclarationDefaults? defaults, Platform onlyOn, bool runsPrivileged)
-        => Declare(type, name, declaration, defaults, onlyOn, runsPrivileged);
-
-    private ResourceIdentity Declare(ResourceTypeName type, string name, ResourceDeclaration declaration,
-        IResourceDeclarationDefaults? defaults, Platform? onlyOn, bool runsPrivileged)
-    {
-        ((IFabricApplicationBuilder)this).RefuseAfterBuild($"The declaration of '{name}'");
-        Names.Check(name, "a resource name");
-        if (declaration is null)
-        {
-            throw new ArgumentException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.NullDeclaration, name));
-        }
-        declaration.Arrived();
-        if (_resources.Exists(other => other.Identity.Type == type && other.Identity.Name.Value == name))
-        {
-            throw new InvalidOperationException(
-                string.Format(CultureInfo.CurrentCulture, ErrorMessages.DuplicateResourceDeclaration, type, name, Name));
-        }
-        var identity = new ResourceIdentity(this, null, type, new ResourceName(name), onlyOn);
-        var context = new DeclarationContext(this, identity, defaults, runsPrivileged);
-        declaration.Declare(context);
-        _resources.Add(context);
-        return identity;
-    }
+    public string Describe(string name) => DescribeResource(name);
 }

@@ -2,44 +2,22 @@
 	<PropertyGroup>
 		<RootNamespace>Assimalign.Cohesion.Fabric</RootNamespace>
 		<Nullable>enable</Nullable>
-		<Description>The application model's fabric root: the resource envelope and identity, structural $ref values, the platform-neutral fault contract, the resource-provider contract, and the compile-time platform contract that the ResourceManager, the AppHost, the fabric areas, and every platform build on.</Description>
+		<Description>Shared AppHost declarations, builder contracts, and authorization.</Description>
 	</PropertyGroup>
 	<ItemGroup>
-		<CohesionValueType Include="ValueObjects\ResourceUid.cs"
-						   ObjectRuntimeType="Guid"
-						   ObjectNamespace="Assimalign.Cohesion.Fabric"
-						   ObjectAccessModifier="public"
-						   ObjectHasImplicitOperators="true"
-						   ObjectHasIsValidMethod="true" />
-		<CohesionValueType Include="ValueObjects\ResourceId.cs"
+		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.ResourceModel" />	</ItemGroup>
+	<ItemGroup>
+		<CohesionValueType Include="ValueObjects\DeclarationName.cs"
 						   ObjectRuntimeType="String"
 						   ObjectNamespace="Assimalign.Cohesion.Fabric"
-						   ObjectAccessModifier="public"
-						   ObjectHasImplicitOperators="true"
+						   ObjectAccessModifier="internal"
+						   ObjectComparison="Ordinal"
 						   ObjectHasIsValidMethod="true" />
-		<CohesionValueType Include="ValueObjects\ResourceName.cs"
+		<CohesionValueType Include="ValueObjects\DeclarationHostName.cs"
 						   ObjectRuntimeType="String"
 						   ObjectNamespace="Assimalign.Cohesion.Fabric"
-						   ObjectAccessModifier="public"
-						   ObjectHasImplicitOperators="true"
-						   ObjectHasIsValidMethod="true" />
-		<CohesionValueType Include="ValueObjects\ResourceTypeName.cs"
-						   ObjectRuntimeType="String"
-						   ObjectNamespace="Assimalign.Cohesion.Fabric"
-						   ObjectAccessModifier="public"
-						   ObjectHasImplicitOperators="true"
-						   ObjectHasIsValidMethod="true" />
-		<CohesionValueType Include="ValueObjects\PlatformName.cs"
-						   ObjectRuntimeType="String"
-						   ObjectNamespace="Assimalign.Cohesion.Fabric"
-						   ObjectAccessModifier="public"
-						   ObjectHasImplicitOperators="true"
-						   ObjectHasIsValidMethod="true" />
-		<CohesionValueType Include="ValueObjects\ApiVersion.cs"
-						   ObjectRuntimeType="String"
-						   ObjectNamespace="Assimalign.Cohesion.Fabric"
-						   ObjectAccessModifier="public"
-						   ObjectHasImplicitOperators="true"
+						   ObjectAccessModifier="internal"
+						   ObjectComparison="OrdinalIgnoreCase"
 						   ObjectHasIsValidMethod="true" />
 	</ItemGroup>
 </Project>

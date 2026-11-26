@@ -3,9 +3,10 @@ using System.Collections.Frozen;
 using System.Collections.Generic;
 using System.Threading.Tasks;
 
+using Assimalign.Cohesion.Fabric.ResourceModel;
 using Assimalign.Cohesion.Fabric.InProcess.Internal;
 using Assimalign.Cohesion.Fabric.Providers;
-using Assimalign.Cohesion.Workloads;
+using Assimalign.Cohesion.Workloads.ResourceModel;
 
 namespace Assimalign.Cohesion.Fabric.InProcess;
 
@@ -47,7 +48,7 @@ public sealed class InProcessPlatform : FabricPlatform
     /// </summary>
     public static PlatformName PlatformName { get; } = new("inprocess");
 
-    internal static Platform AuthoringPlatform { get; } = Platform.Define(PlatformName.Value, "InProcess");
+    internal static FabricApplicationTarget AuthoringPlatform { get; } = FabricApplicationTarget.Define(PlatformName.Value, "InProcess");
 
     /// <summary>
     /// Gets the platform contract version this build serves.
@@ -59,14 +60,14 @@ public sealed class InProcessPlatform : FabricPlatform
     /// replica, no isolation, and mounts, state, and probes emulated.
     /// </summary>
     public static WorkloadCapabilities WorkloadCapabilities { get; } = new(
-        ProgramSource: Support.Native,
-        ImageSource: Support.Unsupported,
+        ProgramSource: WorkloadSupport.Native,
+        ImageSource: WorkloadSupport.Unsupported,
         MaxReplicas: 1,
-        PersistentMounts: Support.Emulated("A mount is a directory under the application's content root."),
-        Stateful: Support.Emulated("One instance; its state is a local directory that survives restarts."),
-        OneShotTasks: Support.Native,
-        Probes: Support.Emulated("Probed over loopback by the platform, not by an orchestrator."),
-        Isolation: Isolation.None);
+        PersistentMounts: WorkloadSupport.Emulated("A mount is a directory under the application's content root."),
+        Stateful: WorkloadSupport.Emulated("One instance; its state is a local directory that survives restarts."),
+        OneShotTasks: WorkloadSupport.Native,
+        Probes: WorkloadSupport.Emulated("Probed over loopback by the platform, not by an orchestrator."),
+        Isolation: WorkloadIsolation.None);
 
     /// <inheritdoc />
     public override PlatformName Name => PlatformName;
@@ -74,18 +75,18 @@ public sealed class InProcessPlatform : FabricPlatform
     /// <inheritdoc />
     public override ApiVersion ContractVersion => PlatformContractVersion;
 
-    /// <summary>Registers the in-process fault classifier, workload extension, and driver.</summary>
-    /// <param name="platform">The platform builder receiving the registrations.</param>
+    /// <summary>Registers the in-process fault classifier, workload options reader, and driver.</summary>
+    /// <param name="platform">The platform registry receiving the registrations.</param>
     /// <exception cref="System.ArgumentNullException"><paramref name="platform"/> is null.</exception>
-    /// <exception cref="System.InvalidOperationException">Configuration has ended, the platform is different, or the workload extension is already registered.</exception>
-    public override void Configure(IFabricPlatformBuilder platform)
+    /// <exception cref="System.InvalidOperationException">Configuration has ended, the platform is different, or the workload options reader or driver is already registered.</exception>
+    public override void Configure(IFabricPlatformRegistry platform)
     {
         ArgumentNullException.ThrowIfNull(platform);
 
         var classifier = new InProcessFaultClassifier();
         platform
             .AddFaultClassifier(classifier)
-            .AddExtension(new InProcessWorkloadExtension())
-            .AddDriver<IWorkloadDriver<InProcessWorkload>>(new InProcessWorkloadDriver(_programs, classifier));
+            .AddOptionsReader(new InProcessWorkloadExtension())
+            .AddDriver<IWorkloadDriver<InProcessWorkloadOptions>>(new InProcessWorkloadDriver(_programs, classifier));
     }
 }

@@ -3,6 +3,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Reflection;
 
+using Assimalign.Cohesion.Fabric.ResourceModel;
 using Assimalign.Cohesion.Fabric.Providers;
 
 using Shouldly;
@@ -24,7 +25,6 @@ public sealed class AuthoringPropertyTests(ITestOutputHelper output)
         [
             typeof(FabricRef).Assembly,
             typeof(IFabricApplicationBuilder).Assembly,
-            typeof(Role).Assembly,
             typeof(ProgramResource).Assembly,
             typeof(FabricApplication).Assembly,
             typeof(Workload).Assembly,
@@ -32,11 +32,13 @@ public sealed class AuthoringPropertyTests(ITestOutputHelper output)
             typeof(Volume).Assembly,
             typeof(InProcessSection).Assembly,
         ];
-        Type[] providerMetadata = [typeof(Predefined), typeof(ResourcePort), typeof(PlatformNeeds), typeof(BlockSite)];
+        Type[] providerMetadata = [typeof(ProgramDescriptor), typeof(ProgramPortDescriptor), typeof(ProgramPrivileges), typeof(PlatformOptionsContext)];
 
         // Act
         var publicTypes = assemblies.SelectMany(assembly => assembly.GetExportedTypes())
-            .Where(type => type.Namespace == typeof(FabricApplication).Namespace)
+            .Where(type => type.Namespace == typeof(IFabricApplicationBuilder).Namespace
+                || type.Namespace == typeof(FabricApplication).Namespace
+                || type.Namespace == typeof(Workload).Namespace)
             .Except(providerMetadata)
             .ToArray();
 

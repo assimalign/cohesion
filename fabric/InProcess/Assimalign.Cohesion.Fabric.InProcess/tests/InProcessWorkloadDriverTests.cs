@@ -6,8 +6,9 @@ using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Fabric.InProcess.WorkloadFixture;
 using Assimalign.Cohesion.Fabric.Providers;
+using Assimalign.Cohesion.Fabric.ResourceModel;
 using Assimalign.Cohesion.Generated.Assimalign.Cohesion.Fabric.InProcess.WorkloadFixture;
-using Assimalign.Cohesion.Workloads;
+using Assimalign.Cohesion.Workloads.ResourceModel;
 
 using Shouldly;
 
@@ -194,7 +195,7 @@ public class InProcessWorkloadDriverTests
         (await driver.ReleaseAsync(replacement, timeout.Token)).Released.ShouldBeTrue();
     }
 
-    private static IWorkloadDriver<InProcessWorkload> CreateDriver()
+    private static IWorkloadDriver<InProcessWorkloadOptions> CreateDriver()
     {
         var platform = new InProcessPlatform(new Dictionary<string, Func<string?, string[], Task<int>>>
         {
@@ -202,10 +203,10 @@ public class InProcessWorkloadDriverTests
         });
         var registration = FabricPlatformRegistration.Create(platform, [WorkloadResourceTypes.Workloads]);
         registration.TryGetDriver(WorkloadResourceTypes.Workloads, out var driver).ShouldBeTrue();
-        return driver.ShouldBeAssignableTo<IWorkloadDriver<InProcessWorkload>>();
+        return driver.ShouldBeAssignableTo<IWorkloadDriver<InProcessWorkloadOptions>>();
     }
 
-    private static WorkloadView<InProcessWorkload> CreateWorkload(WorkloadSource source)
+    private static WorkloadView<InProcessWorkloadOptions> CreateWorkload(WorkloadSource source)
         => new(
             new ResourceView(new ResourceId("/environments/local/applications/test/providers/Cohesion.Workloads/workloads/fixture"),
                 ResourceUid.CreateVersion7(), WorkloadResourceTypes.Workloads, InProcessPlatform.PlatformContractVersion, 7, null, default),
@@ -215,7 +216,7 @@ public class InProcessWorkloadDriverTests
                 InProcessPlatform.PlatformContractVersion, new FabricEnvironmentPolicy(), new Dictionary<string, string>()));
 
     private static ValueTask<WorkloadObservation> ReconcileAsync(
-        IWorkloadDriver<InProcessWorkload> driver, WorkloadView<InProcessWorkload> workload, CancellationToken cancellationToken)
+        IWorkloadDriver<InProcessWorkloadOptions> driver, WorkloadView<InProcessWorkloadOptions> workload, CancellationToken cancellationToken)
         => driver.ReconcileAsync(workload,
             new FabricOperation(new ResourceId("/environments/local/operations/test"), workload.Resource.Generation, DateTimeOffset.UtcNow),
             cancellationToken);
@@ -223,7 +224,7 @@ public class InProcessWorkloadDriverTests
     private static JsonElement Status(WorkloadObservation observation) => observation.Outputs["platform.inprocess"];
 
     private static async Task<WorkloadObservation> ObserveUntilAsync(
-        IWorkloadDriver<InProcessWorkload> driver, WorkloadView<InProcessWorkload> workload, string status, CancellationToken cancellationToken)
+        IWorkloadDriver<InProcessWorkloadOptions> driver, WorkloadView<InProcessWorkloadOptions> workload, string status, CancellationToken cancellationToken)
     {
         while (true)
         {
@@ -237,7 +238,7 @@ public class InProcessWorkloadDriverTests
         }
     }
 
-    private static async Task ReleaseAsync(IWorkloadDriver<InProcessWorkload> driver, WorkloadView<InProcessWorkload> workload)
+    private static async Task ReleaseAsync(IWorkloadDriver<InProcessWorkloadOptions> driver, WorkloadView<InProcessWorkloadOptions> workload)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         while (true)

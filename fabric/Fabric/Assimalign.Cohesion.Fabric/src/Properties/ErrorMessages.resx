@@ -4,22 +4,63 @@
   <resheader name="version"><value>2.0</value></resheader>
   <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
   <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
-  <data name="ResourceUidInvalid" xml:space="preserve"><value>A resource uid is a non-empty version 7 UUID that the ResourceManager assigns at create.</value></data>
-  <data name="ResourceIdInvalid" xml:space="preserve"><value>A resource id is an address of the form /environments/{env}[/groups/{group}|/applications/{app}[/providers/{Namespace}/{type}/{name}]|/operations/{operation}], with lowercase names.</value></data>
-  <data name="ResourceNameInvalid" xml:space="preserve"><value>A resource name is 1 to 63 lowercase letters, digits, and hyphens per dot-separated segment, starting with a letter and not ending with a hyphen.</value></data>
-  <data name="ResourceTypeNameInvalid" xml:space="preserve"><value>A resource type name is {Namespace}/{type}: dot-separated PascalCase namespace segments, a slash, and a camelCase type, such as Cohesion.Workloads/workloads.</value></data>
-  <data name="PlatformNameInvalid" xml:space="preserve"><value>A platform name is 1 to 63 lowercase letters, digits, and hyphens, starting with a letter, such as kubernetes.</value></data>
-  <data name="ApiVersionInvalid" xml:space="preserve"><value>An API version is a calendar date in the form yyyy-MM-dd, optionally followed by -preview.</value></data>
-  <data name="FabricValueAmbiguous" xml:space="preserve"><value>A fabric value holds either a literal or a $ref, never both and never neither.</value></data>
-  <data name="FabricRefShapeInvalid" xml:space="preserve"><value>A $ref object has a string '$ref' member, an optional string 'path' member, and no other members.</value></data>
-  <data name="PlatformResourceTypeDuplicate" xml:space="preserve"><value>The platform '{0}' registers the resource type '{1}' more than once.</value></data>
-  <data name="PlatformExtensionDuplicate" xml:space="preserve"><value>The platform '{0}' registers the extension for host type '{1}' more than once.</value></data>
-  <data name="PlatformExtensionForeign" xml:space="preserve"><value>The platform '{0}' cannot register an extension that belongs to the platform '{1}'.</value></data>
-  <data name="PlatformDefaultName" xml:space="preserve"><value>The platform's Name is the default value; a platform declares its name.</value></data>
-  <data name="PlatformDefaultContractVersion" xml:space="preserve"><value>The platform '{0}' declares no contract version.</value></data>
-  <data name="PlatformRegistrationCompleted" xml:space="preserve"><value>The platform '{0}' registered a component after its configuration ended. Register everything from Configure.</value></data>
-  <data name="PlatformDriverMissing" xml:space="preserve"><value>The platform '{0}' has no driver for required resource type '{1}'.</value></data>
-  <data name="PlatformDriverDuplicate" xml:space="preserve"><value>The platform '{0}' registers a driver for resource type '{1}' more than once.</value></data>
-  <data name="PlatformDriverContractDuplicate" xml:space="preserve"><value>The platform '{0}' already registered driver contract '{1}' and cannot register it for resource type '{2}'.</value></data>
-  <data name="PlatformDriverTypeMissing" xml:space="preserve"><value>The platform '{0}' registers driver contract '{1}' without a resource type.</value></data>
+  <data name="NullDeclaration" xml:space="preserve"><value>The declaration of '{0}' is null. Write new() {{ ... }} or options =&gt; {{ ... }} after the name.</value></data>
+  <data name="UntargetedPlatformSection" xml:space="preserve"><value>Application '{0}' does not target {1}, so app.{2} declares nothing. Add Platforms.{2} to CreateBuilder, or remove this line.</value></data>
+  <data name="EnvironmentValueNameInvalid" xml:space="preserve"><value>'{0}' is not a {1} name. Write letters, digits, '-', '_' and '.', starting with a letter, for example "publicHost".</value></data>
+  <data name="EnvironmentValueKindConflict" xml:space="preserve"><value>'{0}' is already a {1} of this AppHost, so it cannot be a {2} too: an environment holds one value under one name. Give one of the two another name.</value></data>
+  <data name="ApplicationSelfReference" xml:space="preserve"><value>Application '{0}' cannot reference itself. Its own resources are the values Add returned.</value></data>
+  <data name="DuplicateApplicationReference" xml:space="preserve"><value>Application '{0}' is referenced twice. Keep the first statement in a variable and use it again.</value></data>
+  <data name="MissingAppHostStandIn" xml:space="preserve"><value>Application '{0}' has no stand-in: localStandIn is null. Write localStandIn: Projects.&lt;its AppHost project&gt;.</value></data>
+  <data name="DuplicateAppHostStandIn" xml:space="preserve"><value>This AppHost project is already the stand-in of '{0}', so it cannot be the stand-in of '{1}' too. Each application has its own AppHost: write the project that declares '{1}'.</value></data>
+  <data name="ClosedDeclarationWrite" xml:space="preserve"><value>'{0}' is already declared, and a declared resource cannot change. Write {1} in the object or the callback that declares it.</value></data>
+  <data name="ClosedDeclaration" xml:space="preserve"><value>'{0}' is already declared, and a declared resource cannot change.</value></data>
+  <data name="RequiredCallbackArgumentRewrite" xml:space="preserve"><value>{0} is an argument of the verb in the callback overload, so the callback does not write it. Remove options.{0} from the callback.</value></data>
+  <data name="DuplicateDeclarationMember" xml:space="preserve"><value>{0} is written twice in one declaration. The second line would replace the first: keep one of the two.</value></data>
+  <data name="DeclarationObjectReused" xml:space="preserve"><value>This object already declared '{0}'. One object declares one resource: write new() {{ ... }} for '{1}'.</value></data>
+  <data name="AsyncDeclarationCallback" xml:space="preserve"><value>The callback of '{0}' is async. A resource is declared before the verb returns, and what an async callback writes after its first await would be lost: remove async, and read what the callback needs above the verb.</value></data>
+  <data name="SealedPlatformBlock" xml:space="preserve"><value>{0} Write {1} = new() {{ ... }} where the block or the declaration that holds it is written.</value></data>
+  <data name="DuplicatePlatformBlock" xml:space="preserve"><value>{0} is written twice in one place. The second block would replace the first: write one block with every member.</value></data>
+  <data name="InvalidResourceLock" xml:space="preserve"><value>Lock = {0} is not a lock. Write ResourceLock.CannotDelete or ResourceLock.ReadOnly, or remove the line for no lock.</value></data>
+  <data name="ResourceDeclarationRefusal" xml:space="preserve"><value>'{0}': {1}</value></data>
+  <data name="PortableResourcePlatformReference" xml:space="preserve"><value>'{0}' exists on {1} only, and this resource is declared for every platform. Declare '{0}' through app, or this one through app.{2} too.</value></data>
+  <data name="ResourcePlatformReferenceMismatch" xml:space="preserve"><value>'{0}' exists on {1} only, and this resource is declared for {2} only. Declare '{0}' through app, or through app.{3}.</value></data>
+  <data name="PlatformBlockReferenceMismatch" xml:space="preserve"><value>{0} in its {1} block reads '{2}', which exists on {3} only. A {1} block is read on {4} only: declare '{5}' through app, or through app.{1}.</value></data>
+  <data name="ForeignBuilderResource" xml:space="preserve"><value>'{0}' was declared by the builder of application '{1}', not by '{2}'. Reference it as another application's resource: app.Environment.Application("{1}", localStandIn: ...) and then Get("{0}").</value></data>
+  <data name="ExternalResourceSubject" xml:space="preserve"><value>{0} = '{1}' belongs to application '{2}'. This file can read another application's resource, and only its owner declares what acts on it: write this declaration in the AppHost of '{2}'.</value></data>
+  <data name="DuplicateNormalizedSetting" xml:space="preserve"><value>Settings has "{0}" and "{1}", which are one setting to the program: "__" reads as ":" and case does not count. Keep one.</value></data>
+  <data name="UntargetedPlatformBlock" xml:space="preserve"><value>it has a {0} block, and application '{1}' does not target {2}. Add Platforms.{0} to CreateBuilder, or remove the block.</value></data>
+  <data name="UnusedPlatformBlock" xml:space="preserve"><value>it is declared for {0} only, so its {1} block would never be read. Remove it.</value></data>
+  <data name="AllowBindSelfGrant" xml:space="preserve"><value>AllowBind names '{0}', which is this application. Its own file reads its resources without a grant: remove the name.</value></data>
+  <data name="DuplicateAllowBindGrant" xml:space="preserve"><value>AllowBind names '{0}' twice. Keep one of the two.</value></data>
+  <data name="DeclarationReadUnsupported" xml:space="preserve"><value>A declaration is not read back.</value></data>
+  <data name="ReferenceTextUsedAsLiteral" xml:space="preserve"><value>This text holds {0}. It was built with $"...", + or ToString(). Write the reference alone after the =, and let the program build the text from its own settings.</value></data>
+  <data name="NullDeclarationMember" xml:space="preserve"><value>{0} = null is not a way to leave {0} out. Remove the line. If the value comes from a variable, the variable is null when the AppHost runs.</value></data>
+  <data name="NullDeclarationListItem" xml:space="preserve"><value>{0} holds null. Write every entry, or remove the null one.</value></data>
+  <data name="SealedDeclarationMap" xml:space="preserve"><value>This {0} map is already part of a declaration, which cannot change. Write ["{1}"] inside the new() {{ ... }} that creates it.</value></data>
+  <data name="EmptyDeclarationMapKey" xml:space="preserve"><value>A key is empty. Write a name between the brackets.</value></data>
+  <data name="NullDeclarationMapValue" xml:space="preserve"><value>["{0}"] = null: an entry needs a value. Write the value, or remove the entry. If the value comes from a variable, the variable is null when the AppHost runs (an environment variable that is not set?).</value></data>
+  <data name="DuplicateDeclarationMapKey" xml:space="preserve"><value>'{0}' is set twice in one new() {{ ... }}. Keep one of the two lines.</value></data>
+  <data name="DeclarationNameInvalid" xml:space="preserve"><value>'{0}' is not {1}. Write lowercase letters, digits and hyphens, starting with a letter, at most 63 characters, for example "{2}".</value></data>
+  <data name="MissingDeclarationName" xml:space="preserve"><value>{0} is empty. Write its name.</value></data>
+  <data name="HostNameInvalid" xml:space="preserve"><value>Host = "{0}" is not a host name. Write a name such as "reports.example.com": the port is Port, the path is Path, and the scheme is the listener's.</value></data>
+  <data name="ByteSizeInvalid" xml:space="preserve"><value>'{0}' is not a size. Write a whole number and Ki, Mi, Gi or Ti, for example "50Gi".</value></data>
+  <data name="RoleDescriptionEmpty" xml:space="preserve"><value>Description is empty. Say in one sentence what the role is for.</value></data>
+  <data name="DuplicateRolePermission" xml:space="preserve"><value>Permissions names {0} twice. Keep one of the two.</value></data>
+  <data name="EmptyRoleDefinition" xml:space="preserve"><value>'{0}': a role with no BasedOn and no Permissions grants nothing. Write BasedOn = Roles.Reader or another predefined role, or name a permission, for example Permissions = [Permissions.Database.Read].</value></data>
+  <data name="DuplicateRoleDefinition" xml:space="preserve"><value>The role '{0}' is defined twice in application '{1}'. Give the second role another name.</value></data>
+  <data name="CustomRoleAreaMismatch" xml:space="preserve"><value>the role '{0}' grants nothing on a {1}: its base and its permissions are of {2}. Give the role a permission of {1}, or assign it on a resource of {3}.</value></data>
+  <data name="RoleAreaMismatch" xml:space="preserve"><value>the role '{0}' is a role of {1} resources, and this resource is a {2}. Write a role of every area (Roles.Operator, Roles.Reader) or a role of {3}.</value></data>
+  <data name="CustomRoleTypeMismatch" xml:space="preserve"><value>the role '{0}' grants nothing on a {1}: its permissions of {2} are of {3}. Give the role a permission of {1}, or assign it on a resource of {4}.</value></data>
+  <data name="DuplicateResourceRoleAssignment" xml:space="preserve"><value>RoleAssignments gives '{0}' to {1} '{2}' twice. Keep one of the two.</value></data>
+  <data name="RoleAssignmentIncomplete" xml:space="preserve"><value>A role assignment has a role and a principal, and one of the two is null. Write new(Roles.Reader, Principal.Group("name")).</value></data>
+  <data name="ReservedRoleName" xml:space="preserve"><value>'{0}' is the predefined role '{1}' when case, spaces and hyphens are ignored (RoleNameReserved). Nobody redefines a predefined role: give this one a name of its own, and put the words in Description.</value></data>
+  <data name="DuplicateApplicationRoleAssignment" xml:space="preserve"><value>'{0}' is given to {1} '{2}' twice at application scope. Keep one of the two lines.</value></data>
+  <data name="ForeignBuilderRole" xml:space="preserve"><value>The role '{0}' was defined by the builder of application '{1}', not by '{2}'. An assignment names a custom role only from the application that defines it: define the role in this file, or assign a predefined role.</value></data>
+  <data name="ApplicationCustomRoleAreaMismatch" xml:space="preserve"><value>'{0}' at application scope covers the {1} resources of '{2}', and it declares none, so the line grants nothing. Give the role a base of an area or a permission of a type this application declares, or remove the line.</value></data>
+  <data name="ApplicationRoleAreaMismatch" xml:space="preserve"><value>'{0}' at application scope covers the {1} resources of '{2}', and it declares none, so the line grants nothing. Write Roles.Operator for every resource, or put the role in the RoleAssignments of one resource.</value></data>
+  <data name="ApplicationRoleTypeMismatch" xml:space="preserve"><value>'{0}' at application scope covers the {1} resources of '{2}', and it declares none, so the line grants nothing. Give the role a permission of a type this application declares, or remove the line.</value></data>
+  <data name="UnusedDeclaration" xml:space="preserve"><value>A declaration ({0}) that names '{1}' was written and never passed to an Add verb, so it declares nothing. Pass it to its section's Add verb, or remove it.</value></data>
+  <data name="DuplicateResourceDeclaration" xml:space="preserve"><value>{0}/{1} is declared twice in application '{2}'. Give the second resource another name.</value></data>
+  <data name="ApplicationAlreadyBuilt" xml:space="preserve"><value>Build ran twice. Build the application once, after the declarations.</value></data>
+  <data name="DeclarationAfterBuild" xml:space="preserve"><value>{0} is written below Build. Move this line above Build.</value></data>
 </root>

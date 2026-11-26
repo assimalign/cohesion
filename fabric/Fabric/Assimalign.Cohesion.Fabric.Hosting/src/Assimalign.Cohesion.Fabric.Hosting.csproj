@@ -5,7 +5,7 @@
 		<Description>AppHost composition and command execution.</Description>
 	</PropertyGroup>
 	<ItemGroup>
-		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Authoring" />
+		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric" />
 		<CohesionProjectReference Include="Assimalign.Cohesion.Configuration" />
 		<CohesionProjectReference Include="Assimalign.Cohesion.Configuration.EnvironmentVariables" />
 		<CohesionProjectReference Include="Assimalign.Cohesion.Configuration.Json" />

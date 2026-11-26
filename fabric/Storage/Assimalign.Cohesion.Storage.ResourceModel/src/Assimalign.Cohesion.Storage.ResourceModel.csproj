@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+	<PropertyGroup>
+		<RootNamespace>Assimalign.Cohesion.Storage.ResourceModel</RootNamespace>
+		<Nullable>enable</Nullable>
+		<Description>The portable Storage resource contract for the application model.</Description>
+	</PropertyGroup>
+	<ItemGroup>
+		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.ResourceModel" />
+	</ItemGroup>
+</Project>

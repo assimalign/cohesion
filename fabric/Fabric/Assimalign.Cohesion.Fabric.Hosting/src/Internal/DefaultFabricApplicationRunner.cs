@@ -2,7 +2,7 @@ using System;
 using System.Threading;
 using System.Threading.Tasks;
 
-using Assimalign.Cohesion.Fabric.Authoring;
+using Assimalign.Cohesion.Fabric;
 
 namespace Assimalign.Cohesion.Fabric.Hosting.Internal;
 

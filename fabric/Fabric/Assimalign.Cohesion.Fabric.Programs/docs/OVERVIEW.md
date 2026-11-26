@@ -1,10 +1,11 @@
 # Assimalign.Cohesion.Fabric.Programs
 
 Project-backed resources, tiers, and workload hatches for AppHosts. Programs also owns
-predefined defaults, platform needs, placement classes, sizing, scale, and typed ports.
+program descriptors, privileges, placement classes, sizing, scale, and typed ports.
 `ProgramSection` uses a project marker to select the source and offers both an initializer and a
-synchronous callback. Its platform, provider, and area callers share the AppHost namespace.
+synchronous callback. Program types share the `Assimalign.Cohesion.Fabric` namespace with the declarations they extend.
 
-References Fabric.Authoring.
+References Fabric. The Workloads and Networking ResourceProviders use these declarations and
+program handles. See the [fabric project map](../../../README.md).
 
 See [DESIGN.md](DESIGN.md).

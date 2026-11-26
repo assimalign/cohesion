@@ -1,24 +1,17 @@
 # Assimalign.Cohesion.Fabric
 
-The fabric root: the contracts every part of the new application model shares. The
-ResourceManager, the AppHost, each fabric area, each area's resource provider, and each platform
-build on it.
+Shared AppHost declarations, builder interfaces, and authorization. Providers extend
+`IFabricApplicationBuilder` or `IFabricApplicationResourceCollection` to expose typed sections. `IFabricApplication`
+represents the built application, and `IFabricApplicationRunner` executes the selected command.
+The three area ResourceProviders supply the typed AppHost sections in the
+[fabric project map](../../../README.md).
 
-## What it holds
+The package also holds callbacks, sealing collections, portable values, environment references,
+resource identities, roles, permissions, principals, assignments, and resource locks. Resource
+kinds can supply a declaration hook and a description label.
 
-| Group | Types |
-| --- | --- |
-| Identity | `ResourceId` (the address), `ResourceUid` (the identity, UUIDv7), `ResourceName`, `ResourceTypeName`, `PlatformName`, `ApiVersion` |
-| Resource model | `ResourceEnvelope`, `ResourceMetadata`, `ResourceStatus`, `FabricCondition`, `ProvisioningState`, `ResourceVisibility`, `ManagedFieldsEntry` |
-| References | `FabricRef`, `FabricValue<T>` |
-| Faults | `FabricFault`, `FaultCode`, `FaultDisposition`, `PlatformDetail`, `PlatformEvent`, `IFabricFaultClassifier` |
-| Validation | `FabricDiagnostic`, `FabricDiagnostics`, `FabricValidationContext` |
-| Providers | `IFabricResourceProvider` and its inputs and results, `ResourceTypeAttribute`, `ResourceActionAttribute` |
-| Platforms | `IFabricPlatform`, `FabricPlatform`, `IFabricPlatformBuilder`, `IFabricExtension`, `FabricExtension<THub>`, `FabricPlatformRegistration` |
-| JSON | `FabricJsonContext`, `FabricRefJsonConverter`, `FabricStringValueJsonConverter` |
+Use `Authorization.AddRoleDefinition` with a declaration object or a description and an
+optional synchronous callback. `AddRoleAssignment` takes a role and a principal.
 
-The [fabric project map](../../../README.md) links to AppHost authoring, programs, and hosting.
-
-## Dependencies
-
-None outside the BCL. See [DESIGN.md](DESIGN.md) for the decisions and what is deliberately absent.
+The package declares `Assimalign.Cohesion.Fabric` and references Fabric.ResourceModel.
+See [DESIGN.md](DESIGN.md) for the declaration and authorization lifecycle.

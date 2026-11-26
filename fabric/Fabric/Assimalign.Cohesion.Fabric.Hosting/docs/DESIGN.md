@@ -2,14 +2,17 @@
 
 ## Build and execution
 
-The concrete builder implements `IFabricApplicationBuilder`. It records declarations, tracks
-references that need an Add verb, and validates application roles at build time. `Build` closes
-registration and creates one service provider with build and scope validation and dynamic code
-disabled. Hosting uses factory and instance registrations. The first build attempt closes the
-builder even when validation fails.
+`FabricApplicationBuilder` implements `IFabricApplicationBuilder` and derives from the root's
+`FabricApplicationResourceCollection`, which registers and validates declarations. The builder owns
+the application name and targets and creates its environment and authorization sections using the
+collection's protected factories. It forwards platform-scoped declarations to the same collection.
+`Build` closes registration and creates one service provider with build and scope validation and
+dynamic code disabled. Hosting uses factory and instance registrations. The first build attempt
+closes the builder even when validation fails.
 
 `FabricApplication` derives from `Host<FabricApplicationContext>` and owns the provider through its
-context. Disposal releases factory-owned services. `RunAsync(args)` validates the command line,
+context. `IFabricApplication.Context` exposes the same instance through `IFabricApplicationContext`.
+Disposal releases factory-owned services. `RunAsync(args)` validates the command line,
 returns 2 for a usage mistake, and executes the selected command with the registered
 `IFabricApplicationRunner`. When no runner is registered, it prints the resource descriptions captured by `Build` and
 returns 0. Command execution ends when the runner returns.
@@ -46,7 +49,10 @@ the builder, so the two never meet on one name.
 Assimalign.Cohesion.Fabric.Hosting also references the shared Assimalign.Cohesion.Hosting and
 Assimalign.Cohesion.DependencyInjection libraries, and Configuration (with its Json and
 EnvironmentVariables sources), FileSystem.Physical and Logging. The AppHost declaration projects expose
-their contracts independently of the container.
+their contracts independently of the container. AppHosts compose Hosting with the area
+ResourceProviders and the chosen platform from the [fabric project map](../../../README.md).
+COHFAB003 reserves the shared hosting and dependency-injection assemblies for Fabric.Hosting
+and keeps this package out of the other fabric projects' dependency graphs.
 
 ## Open questions
 
@@ -54,29 +60,23 @@ their contracts independently of the container.
   is an SDK-generated builder façade whose `CreateBuilder` registers the runner factory before
   returning the builder. Another is a compile-time interceptor at the `CreateBuilder` call site.
   Both options avoid reflection.
-- Should Fabric.Hosting be the only project under `fabric/` allowed to reference
-  `Assimalign.Cohesion.Hosting` or `Assimalign.Cohesion.DependencyInjection`? This is a proposal.
 
 ## Family map
 
-Authorization builds on Fabric. Authoring builds on both. Programs and Hosting independently build
-on Authoring.
+Fabric depends on Fabric.ResourceModel. Fabric.Programs and Fabric.Hosting each depend on Fabric.
 
 | Assembly | Role |
 | --- | --- |
-| Assimalign.Cohesion.Fabric | Wire and runtime contracts shared with providers and platforms |
-| Assimalign.Cohesion.Fabric.Authorization | Roles, permissions, principals, role assignments, resource locks and role checks |
-| Assimalign.Cohesion.Fabric.Authoring | AppHost contracts, declarations, and the authorization section |
+| Assimalign.Cohesion.Fabric.ResourceModel | Wire and runtime contracts shared with providers and platforms |
+| Assimalign.Cohesion.Fabric | AppHost contracts, declarations, and authorization |
 | Assimalign.Cohesion.Fabric.Programs | Project-backed declarations and workload hatches |
 | Assimalign.Cohesion.Fabric.Hosting | AppHost composition, configuration, logging, and command execution |
 
-The arrows show the family references.
+The arrows show the direct references among the Fabric projects.
 
 ```mermaid
 flowchart LR
-    Hosting["Fabric.Hosting"] --> Authoring["Fabric.Authoring"]
-    Programs["Fabric.Programs"] --> Authoring
-    Authoring --> Authorization["Fabric.Authorization"]
-    Authoring --> Root["Assimalign.Cohesion.Fabric"]
-    Authorization --> Root
+    Hosting["Fabric.Hosting"] --> Fabric["Assimalign.Cohesion.Fabric"]
+    Programs["Fabric.Programs"] --> Fabric
+    Fabric --> Model["Fabric.ResourceModel"]
 ```

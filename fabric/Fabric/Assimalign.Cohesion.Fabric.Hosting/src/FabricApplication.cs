@@ -4,13 +4,11 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
-using Assimalign.Cohesion.Fabric.Authoring;
+using Assimalign.Cohesion.Fabric;
 using Assimalign.Cohesion.Fabric.Hosting.Internal;
 using Assimalign.Cohesion.Hosting;
 
-using ErrorMessages = Assimalign.Cohesion.Fabric.Hosting.ErrorMessages;
-
-namespace Assimalign.Cohesion.Fabric.Providers;
+namespace Assimalign.Cohesion.Fabric.Hosting;
 
 /// <summary>
 /// Hosts a built fabric application.
@@ -29,6 +27,8 @@ public sealed class FabricApplication : Host<FabricApplicationContext>, IFabricA
 
     /// <summary>Gets the fabric application context.</summary>
     public override FabricApplicationContext Context { get; }
+
+    IFabricApplicationContext IFabricApplication.Context => Context;
 
     /// <inheritdoc />
     public Task<int> RunAsync(string[]? args)
@@ -72,11 +72,12 @@ public sealed class FabricApplication : Host<FabricApplicationContext>, IFabricA
     /// <param name="targetPlatform">The first platform targeted by the application.</param>
     /// <param name="moreTargetPlatforms">Additional platforms targeted by the application.</param>
     /// <returns>A builder for the application.</returns>
-    /// <exception cref="ArgumentException">A platform is null or duplicated, or the application name is invalid.</exception>
+    /// <exception cref="ArgumentException">A platform is null or duplicated.</exception>
+    /// <exception cref="FabricDeclarationException">The application name is invalid.</exception>
     public static FabricApplicationBuilder CreateBuilder(
-        string name, Platform targetPlatform, params Platform[] moreTargetPlatforms)
+        string name, FabricApplicationTarget targetPlatform, params FabricApplicationTarget[] moreTargetPlatforms)
     {
-        Platform[] platforms = [targetPlatform, .. moreTargetPlatforms];
+        FabricApplicationTarget[] platforms = [targetPlatform, .. moreTargetPlatforms];
         if (platforms.Any(platform => platform is null))
         {
             throw new ArgumentException(ErrorMessages.NullTargetPlatform);
@@ -86,7 +87,7 @@ public sealed class FabricApplication : Host<FabricApplicationContext>, IFabricA
         {
             throw new ArgumentException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.DuplicateTargetPlatform, twice.Key));
         }
-        return new(Names.Check(name, "an application name"), platforms);
+        return new(FabricDeclarationException.ThrowIfInvalidName(name, "an application name"), platforms);
     }
 
     private string? ReadArguments(string[] args, out string command, out string? selectedValue)

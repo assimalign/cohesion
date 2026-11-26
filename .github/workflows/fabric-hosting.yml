@@ -34,6 +34,7 @@ on:
       - "fabric/Directory.Build.targets"
       - "build/Build.props"
       - "build/Build.targets"
+      - "build/TestSupport/FabricConsumerCompilation.cs"
       - "build/Targets/**"
       - "build/Tasks/**"
   workflow_dispatch:
