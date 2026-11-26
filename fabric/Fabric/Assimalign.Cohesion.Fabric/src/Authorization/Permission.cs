@@ -29,14 +29,12 @@ public sealed class Permission
     /// <summary>
     /// Gets the area of the resource type the permission covers.
     /// </summary>
-    [EditorBrowsable(EditorBrowsableState.Never)]
-    public string Area { get; }
+    internal string Area { get; }
 
     /// <summary>
     /// Gets whether the permission represents a sensitive action.
     /// </summary>
-    [EditorBrowsable(EditorBrowsableState.Never)]
-    public bool IsSensitive { get; }
+    internal bool IsSensitive { get; }
 
     /// <summary>
     /// Provides a base for permission groups contributed by provider packages.

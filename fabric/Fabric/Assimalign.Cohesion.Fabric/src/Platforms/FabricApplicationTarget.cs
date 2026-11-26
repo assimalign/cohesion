@@ -23,8 +23,7 @@ public sealed record FabricApplicationTarget
     /// Gets the identifier as it appears in AppHost code.
     /// </summary>
     /// <remarks>For platform packages formatting authoring diagnostics.</remarks>
-    [EditorBrowsable(EditorBrowsableState.Never)]
-    public string Word { get; }
+    internal string Word { get; }
 
     /// <summary>
     /// Registers a platform identity and its AppHost member name.

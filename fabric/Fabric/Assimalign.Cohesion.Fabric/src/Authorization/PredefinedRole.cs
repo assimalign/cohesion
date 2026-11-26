@@ -17,8 +17,7 @@ public sealed class PredefinedRole : Role
     /// <summary>
     /// Gets the area the role applies to, if limited to one area.
     /// </summary>
-    [EditorBrowsable(EditorBrowsableState.Never)]
-    public string? Area { get; }
+    internal string? Area { get; }
 
     internal override IReadOnlyList<string> Areas => Area is null ? [] : [Area];
 

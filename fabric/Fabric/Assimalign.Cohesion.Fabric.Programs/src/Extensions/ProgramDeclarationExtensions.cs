@@ -16,8 +16,7 @@ public static class ProgramDeclarationExtensions
     extension(IResourceDeclarationContext context)
     {
         /// <summary>Gets the defaults supplied by the program type, if any.</summary>
-        [EditorBrowsable(EditorBrowsableState.Never)]
-        public ProgramDescriptor? ProgramDescriptor => ProgramDeclarationContext.Find(context.Identity)?.Defaults;
+        internal ProgramDescriptor? ProgramDescriptor => ProgramDeclarationContext.Find(context.Identity)?.Defaults;
 
         /// <summary>
         /// Validates that the program has a single source and that a supplied image name is well formed.
@@ -91,8 +90,7 @@ public static class ProgramDeclarationExtensions
         /// <param name="instances">The instance count supplied by the declaration, if any.</param>
         /// <exception cref="InvalidOperationException">The instance count is less than one.</exception>
         /// <remarks>For use by provider, fabric or platform packages.</remarks>
-        [EditorBrowsable(EditorBrowsableState.Never)]
-        public void ReportInstances(int? instances)
+        internal void ReportInstances(int? instances)
         {
             if (instances is < 1)
             {
