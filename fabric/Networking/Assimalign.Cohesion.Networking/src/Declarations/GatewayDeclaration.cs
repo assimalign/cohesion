@@ -22,12 +22,12 @@ public sealed class GatewayDeclaration : BindableDeclaration
     /// <exception cref="NotSupportedException">The getter is called.</exception>
     public required DeclarationMap<GatewayListener> Listeners
     {
-        [Obsolete(Written.Map, true)]
-        get => throw Written.Never();
+        [Obsolete(DeclarationObsoleteMessages.Map, true)]
+        get => throw DeclarationObsoleteMessages.Never();
         set
         {
             Wrote();
-            _listeners = Sealed.Map(value, "Listeners");
+            _listeners = DeclarationMap.Freeze(value, "Listeners");
         }
     }
 
@@ -45,9 +45,9 @@ public sealed class GatewayDeclaration : BindableDeclaration
         for (var index = 0; index < entries.Count; index++)
         {
             var (name, listener) = entries[index];
-            Names.Check(name, "a listener name");
+            FabricDeclarationException.ThrowIfInvalidName(name, "a listener name");
             context.Reference(listener.DeclaredHost);
-            Names.Host(listener.DeclaredHost, context, wildcard: true);
+            FabricDeclarationException.ThrowIfInvalidHost(listener.DeclaredHost, context, wildcard: true);
             var same = entries.Take(index).FirstOrDefault(other => other.Value.ToString() == listener.ToString());
             if (same.Key is not null)
             {

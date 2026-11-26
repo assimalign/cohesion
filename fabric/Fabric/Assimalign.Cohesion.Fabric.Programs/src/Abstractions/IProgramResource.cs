@@ -9,7 +9,7 @@ public interface IProgramResource : IPhysicalResource
 {
     /// <summary>Gets the effective port definitions of the program.</summary>
     [EditorBrowsable(EditorBrowsableState.Never)]
-    IReadOnlyList<ResourcePort> Ports { get; }
+    IReadOnlyList<ProgramPortDescriptor> Ports { get; }
 
     /// <summary>Gets a typed handle to a port of this resource.</summary>
     /// <param name="name">The name of the port.</param>

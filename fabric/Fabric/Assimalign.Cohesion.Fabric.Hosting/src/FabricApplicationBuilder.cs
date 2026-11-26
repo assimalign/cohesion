@@ -20,7 +20,7 @@ public sealed class FabricApplicationBuilder : FabricApplicationBuilderBase
     private readonly HostEnvironment _hostEnvironment;
     private readonly PhysicalFileSystem _contentRoot;
 
-    internal FabricApplicationBuilder(string name, Platform[] targetPlatforms) : base(name, targetPlatforms)
+    internal FabricApplicationBuilder(string name, FabricApplicationTarget[] targetPlatforms) : base(name, targetPlatforms)
     {
         Services = new ServiceProviderBuilder(new ServiceProviderOptions
         {

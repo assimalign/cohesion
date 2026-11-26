@@ -17,7 +17,7 @@ public static class ProgramDeclarationExtensions
     {
         /// <summary>Gets the defaults supplied by the program type, if any.</summary>
         [EditorBrowsable(EditorBrowsableState.Never)]
-        public Predefined? Predefined => ProgramDeclarationContext.Find(context.Identity)?.Defaults;
+        public ProgramDescriptor? ProgramDescriptor => ProgramDeclarationContext.Find(context.Identity)?.Defaults;
 
         /// <summary>
         /// Validates that the program has a single source and that a supplied image name is well formed.
@@ -61,8 +61,8 @@ public static class ProgramDeclarationExtensions
         /// <param name="prefix">The prefix for the reported value.</param>
         /// <remarks>For use by provider, fabric or platform packages.</remarks>
         [EditorBrowsable(EditorBrowsableState.Never)]
-        public void ReportSize(Size? size, Predefined? tier = null, string prefix = "")
-            => context.Fact($"{prefix}size {size ?? (tier ?? context.Predefined)?.Size ?? Size.Small} "
+        public void ReportSize(Size? size, ProgramDescriptor? tier = null, string prefix = "")
+            => context.Fact($"{prefix}size {size ?? (tier ?? context.ProgramDescriptor)?.Size ?? Size.Small} "
                 + (size is null ? "(type default)" : "(AppHost)"));
 
         /// <summary>
@@ -110,9 +110,9 @@ public static class ProgramDeclarationExtensions
         /// <param name="prefix">The prefix for the reported value.</param>
         /// <remarks>For use by provider, fabric or platform packages.</remarks>
         [EditorBrowsable(EditorBrowsableState.Never)]
-        public void ReportStorage(ByteSize? storage, Predefined? tier = null, string prefix = "")
+        public void ReportStorage(ByteSize? storage, ProgramDescriptor? tier = null, string prefix = "")
         {
-            if ((storage ?? (tier ?? context.Predefined)?.Storage) is { } size)
+            if ((storage ?? (tier ?? context.ProgramDescriptor)?.Storage) is { } size)
             {
                 context.Fact($"{prefix}storage {size} {(storage is null ? "(type default)" : "(AppHost)")}");
             }
@@ -123,7 +123,7 @@ public static class ProgramDeclarationExtensions
         /// <param name="where">The location described by the diagnostic.</param>
         /// <exception cref="InvalidOperationException">A port name or number/protocol pair is already used.</exception>
         [EditorBrowsable(EditorBrowsableState.Never)]
-        public void AddPorts(IEnumerable<ResourcePort> added, string where)
+        public void AddPorts(IEnumerable<ProgramPortDescriptor> added, string where)
             => ProgramDeclarationContext.For(context).AddPorts(context, added, where);
 
         /// <summary>
@@ -152,7 +152,7 @@ public static class ProgramDeclarationExtensions
                 .Select(entry => entry.Key).ToArray();
             for (var index = 0; index < listed.Count; index++)
             {
-                var pattern = Declared.Literal(listed[index]);
+                var pattern = FabricDeclarationException.ThrowIfLiteralContainsReference(listed[index]);
                 if (Key(pattern) == "*")
                 {
                     throw context.Refuse(ErrorMessages.OperableSettingsWildcard);

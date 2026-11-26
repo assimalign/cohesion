@@ -6,4 +6,18 @@
 	</PropertyGroup>
 	<ItemGroup>
 		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.ResourceModel" />	</ItemGroup>
+	<ItemGroup>
+		<CohesionValueType Include="ValueObjects\DeclarationName.cs"
+						   ObjectRuntimeType="String"
+						   ObjectNamespace="Assimalign.Cohesion.Fabric"
+						   ObjectAccessModifier="internal"
+						   ObjectComparison="Ordinal"
+						   ObjectHasIsValidMethod="true" />
+		<CohesionValueType Include="ValueObjects\DeclarationHostName.cs"
+						   ObjectRuntimeType="String"
+						   ObjectNamespace="Assimalign.Cohesion.Fabric"
+						   ObjectAccessModifier="internal"
+						   ObjectComparison="OrdinalIgnoreCase"
+						   ObjectHasIsValidMethod="true" />
+	</ItemGroup>
 </Project>

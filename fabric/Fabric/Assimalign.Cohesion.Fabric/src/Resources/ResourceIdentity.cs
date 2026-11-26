@@ -23,7 +23,7 @@ public sealed class ResourceIdentity
         string? application,
         ResourceTypeName type,
         ResourceName name,
-        Platform? onlyOn)
+        FabricApplicationTarget? onlyOn)
     {
         Owner = owner;
         Application = application;
@@ -48,7 +48,7 @@ public sealed class ResourceIdentity
     /// <summary>
     /// Gets the sole platform of a platform-specific resource, if any.
     /// </summary>
-    public Platform? OnlyOn { get; }
+    public FabricApplicationTarget? OnlyOn { get; }
     internal bool IsFabric { get; set; }
     /// <summary>
     /// Reads a value attached to the resource identity by its provider.

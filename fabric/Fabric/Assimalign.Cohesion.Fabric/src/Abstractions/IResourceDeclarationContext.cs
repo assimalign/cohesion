@@ -65,15 +65,15 @@ public interface IResourceDeclarationContext
     void Reference(ResourceIdentity? target);
 
     /// <summary>
-    /// Validates a resource reference made from a platform block.
+    /// Validates a resource reference made from platform options.
     /// </summary>
     /// <param name="target">The resource identity being referenced.</param>
-    /// <param name="site">The platform and location of the block.</param>
+    /// <param name="site">The platform and location of the options.</param>
     /// <param name="member">The name of the declaration member.</param>
     /// <exception cref="InvalidOperationException">The target is from another builder or is unavailable on the block’s platform.</exception>
     /// <remarks>For use by provider, fabric or platform packages.</remarks>
     [EditorBrowsable(EditorBrowsableState.Never)]
-    void ReferenceFromBlock(ResourceIdentity? target, BlockSite site, string member);
+    void ReferenceFromPlatformOptions(ResourceIdentity? target, PlatformOptionsContext site, string member);
 
     /// <summary>
     /// Validates that the subject belongs to the current application and is available on the target platforms.
@@ -112,7 +112,7 @@ public interface IResourceDeclarationContext
     void Tag(string key, string value);
 
     /// <summary>
-    /// Records names for use by platform blocks.
+    /// Records names for use by platform options.
     /// </summary>
     /// <param name="kind">The category used to store the names.</param>
     /// <param name="names">The names to record.</param>
@@ -139,15 +139,15 @@ public interface IResourceDeclarationContext
     void ReportSettings(Settings? settings);
 
     /// <summary>
-    /// Validates and applies the platform blocks attached at this site.
+    /// Validates and applies the attached platform options.
     /// </summary>
-    /// <param name="holder">The object holding the attached blocks, if supplied.</param>
+    /// <param name="options">The collection of options, if supplied.</param>
     /// <param name="prefix">The prefix for the reported value.</param>
-    /// <param name="data">The declaration-specific data for this site, if supplied.</param>
-    /// <exception cref="InvalidOperationException">A block targets an unavailable platform or refuses the declaration.</exception>
+    /// <param name="data">The declaration-specific data for the options, if supplied.</param>
+    /// <exception cref="InvalidOperationException">The options target an unavailable platform or refuse the declaration.</exception>
     /// <remarks>For use by provider, fabric or platform packages.</remarks>
     [EditorBrowsable(EditorBrowsableState.Never)]
-    void Blocks(PlatformBlockHolder? holder, string prefix = "", object? data = null);
+    void ApplyPlatformOptions(PlatformOptionsCollection? options, string prefix = "", object? data = null);
 
     /// <summary>
     /// Adds a detail to the printed declaration.

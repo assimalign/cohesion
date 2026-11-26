@@ -18,7 +18,7 @@ public abstract class ProgramResource : PhysicalResource, IProgramResource
     /// </summary>
     /// <param name="identity">The identity of the resource.</param>
     /// <param name="predefined">The defaults provided by the resource type, when available.</param>
-    protected ProgramResource(ResourceIdentity identity, Predefined predefined) : base(identity)
+    protected ProgramResource(ResourceIdentity identity, ProgramDescriptor predefined) : base(identity)
     {
         Ports = ProgramDeclarationContext.Find(identity)?.Ports ?? predefined.Ports;
     }
@@ -27,7 +27,7 @@ public abstract class ProgramResource : PhysicalResource, IProgramResource
     /// Gets the effective port definitions of the program.
     /// </summary>
     [EditorBrowsable(EditorBrowsableState.Never)]
-    public IReadOnlyList<ResourcePort> Ports { get; }
+    public IReadOnlyList<ProgramPortDescriptor> Ports { get; }
 
     /// <summary>
     /// Gets a typed handle to a port of this resource.

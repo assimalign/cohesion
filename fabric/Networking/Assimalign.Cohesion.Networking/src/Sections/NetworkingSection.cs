@@ -11,9 +11,9 @@ namespace Assimalign.Cohesion.Fabric.Providers;
 // Deviates from the repo interface-first rule per design decision: the authoring API exposes a concrete section to provide its typed verbs.
 public sealed class NetworkingSection
 {
-    private readonly IResourceScope _scope;
+    private readonly IFabricApplicationResourceCollection _scope;
 
-    internal NetworkingSection(IResourceScope scope)
+    internal NetworkingSection(IFabricApplicationResourceCollection scope)
     {
         _scope = scope;
     }
@@ -26,7 +26,7 @@ public sealed class NetworkingSection
     /// <exception cref="InvalidOperationException">The declaration is refused in this scope.</exception>
     [OverloadResolutionPriority(1)]
     public Exposure AddExposure(string name, ExposureDeclaration declaration)
-        => new(_scope.Declare(Exposure.Type, name, Callback.Object(name, declaration)));
+        => new(_scope.Declare(Exposure.Type, name, DeclarationCallback.Object(name, declaration)));
 
     /// <summary>Declares an exposure.</summary>
     /// <param name="name">The name of the resource.</param>
@@ -37,7 +37,7 @@ public sealed class NetworkingSection
     /// <exception cref="InvalidOperationException">The declaration is refused in this scope.</exception>
     public Exposure AddExposure(
         string name, ProgramResource target, Action<ExposureDeclaration>? configure = null)
-        => new(_scope.Declare(Exposure.Type, name, Callback.Run(name, new() { Target = target }, configure)));
+        => new(_scope.Declare(Exposure.Type, name, DeclarationCallback.Run(name, new() { Target = target }, configure)));
 
     /// <summary>Declares a gateway.</summary>
     /// <param name="name">The name of the resource.</param>
@@ -47,7 +47,7 @@ public sealed class NetworkingSection
     /// <exception cref="InvalidOperationException">The declaration is refused in this scope.</exception>
     [OverloadResolutionPriority(1)]
     public Gateway AddGateway(string name, GatewayDeclaration declaration)
-        => new(_scope.Declare(Gateway.Type, name, Callback.Object(name, declaration)));
+        => new(_scope.Declare(Gateway.Type, name, DeclarationCallback.Object(name, declaration)));
 
     /// <summary>Declares a gateway.</summary>
     /// <param name="name">The name of the resource.</param>
@@ -59,7 +59,7 @@ public sealed class NetworkingSection
     public Gateway AddGateway(
         string name, DeclarationMap<GatewayListener> listeners, Action<GatewayDeclaration>? configure = null)
         => new(_scope.Declare(
-            Gateway.Type, name, Callback.Run(name, new() { Listeners = listeners }, configure)));
+            Gateway.Type, name, DeclarationCallback.Run(name, new() { Listeners = listeners }, configure)));
 
     /// <summary>Declares an egress gateway.</summary>
     /// <param name="name">The name of the resource.</param>
@@ -69,7 +69,7 @@ public sealed class NetworkingSection
     /// <exception cref="InvalidOperationException">The declaration is refused in this scope.</exception>
     [OverloadResolutionPriority(1)]
     public EgressGateway AddEgressGateway(string name, EgressGatewayDeclaration declaration)
-        => new(_scope.Declare(EgressGateway.Type, name, Callback.Object(name, declaration)));
+        => new(_scope.Declare(EgressGateway.Type, name, DeclarationCallback.Object(name, declaration)));
 
     /// <summary>Declares an egress gateway.</summary>
     /// <param name="name">The name of the resource.</param>
@@ -78,7 +78,7 @@ public sealed class NetworkingSection
     /// <exception cref="ArgumentException">A supplied name or declaration value is invalid.</exception>
     /// <exception cref="InvalidOperationException">The declaration is refused in this scope.</exception>
     public EgressGateway AddEgressGateway(string name, Action<EgressGatewayDeclaration>? configure = null)
-        => new(_scope.Declare(EgressGateway.Type, name, Callback.Run(name, new(), configure)));
+        => new(_scope.Declare(EgressGateway.Type, name, DeclarationCallback.Run(name, new(), configure)));
 
     /// <summary>Declares an egress rule.</summary>
     /// <param name="name">The name of the resource.</param>
@@ -88,7 +88,7 @@ public sealed class NetworkingSection
     /// <exception cref="InvalidOperationException">The declaration is refused in this scope.</exception>
     [OverloadResolutionPriority(1)]
     public EgressRule AddEgressRule(string name, EgressRuleDeclaration declaration)
-        => new(_scope.Declare(EgressRule.Type, name, Callback.Object(name, declaration)));
+        => new(_scope.Declare(EgressRule.Type, name, DeclarationCallback.Object(name, declaration)));
 
     /// <summary>Declares an egress rule.</summary>
     /// <param name="name">The name of the resource.</param>
@@ -110,5 +110,5 @@ public sealed class NetworkingSection
         => new(_scope.Declare(
             EgressRule.Type,
             name,
-            Callback.Run(name, new() { From = from, Through = through, Host = host, Port = port }, configure)));
+            DeclarationCallback.Run(name, new() { From = from, Through = through, Host = host, Port = port }, configure)));
 }

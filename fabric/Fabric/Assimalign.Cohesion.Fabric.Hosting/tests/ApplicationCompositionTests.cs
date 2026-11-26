@@ -17,7 +17,7 @@ namespace Assimalign.Cohesion.Fabric.Hosting.Tests;
 
 public sealed class ApplicationCompositionTests
 {
-    private static readonly Platform _platform = Platform.Define("test", "Test");
+    private static readonly FabricApplicationTarget _platform = FabricApplicationTarget.Define("test", "Test");
 
     [Fact(DisplayName = "Cohesion Test [Fabric] - Configuration: Should load prefixed environment variables")]
     public async Task CreateBuilder_ScopedEnvironmentVariables_ShouldLoadConfiguration()

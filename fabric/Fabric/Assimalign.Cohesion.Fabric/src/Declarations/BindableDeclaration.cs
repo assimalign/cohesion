@@ -17,11 +17,11 @@ public abstract class BindableDeclaration : ResourceDeclaration
     /// <exception cref="NotSupportedException">The getter is called.</exception>
     public DeclarationList<string> AllowBind
     {
-        [Obsolete(Written.List, true)] get => throw Written.Never();
+        [Obsolete(DeclarationObsoleteMessages.List, true)] get => throw DeclarationObsoleteMessages.Never();
         set
         {
             Wrote();
-            _allowBind = Declared.List(value, "AllowBind");
+            _allowBind = FabricDeclarationException.ThrowIfInvalidList(value, "AllowBind");
         }
     }
 

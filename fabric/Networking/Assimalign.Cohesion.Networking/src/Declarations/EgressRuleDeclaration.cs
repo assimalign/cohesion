@@ -49,7 +49,7 @@ public sealed class EgressRuleDeclaration : ResourceDeclaration
         set
         {
             Wrote();
-            _host = Declared.NotNull(value, "Host");
+            _host = FabricDeclarationException.ThrowIfNull(value, "Host");
         }
     }
 
@@ -72,7 +72,7 @@ public sealed class EgressRuleDeclaration : ResourceDeclaration
         context.Subject(_from!, "From");
         context.Reference(_through);
         context.Reference(_host);
-        Names.Host(_host, context);
+        FabricDeclarationException.ThrowIfInvalidHost(_host, context);
         if (_port is < 1 or > 65535)
         {
             throw context.Refuse(string.Format(CultureInfo.CurrentCulture, ErrorMessages.NetworkingPortNumberInvalid, _port));

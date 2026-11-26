@@ -156,7 +156,7 @@ public sealed class EnvironmentSectionTests
     public void WriteTo_EnvironmentValue_ShouldPreserveName(bool isSecret, string target)
     {
         // Arrange
-        var app = FabricApplication.CreateBuilder("orders", Platform.Define("test", "Test"));
+        var app = FabricApplication.CreateBuilder("orders", FabricApplicationTarget.Define("test", "Test"));
         var reference = isSecret
             ? app.Environment.Secret("checkout_Upstream.v2").Ref
             : app.Environment.Parameter("checkout_Upstream.v2").Ref;

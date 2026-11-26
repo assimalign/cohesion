@@ -1,79 +1,34 @@
-using System;
-using System.Collections;
-using System.Collections.Generic;
 using System.ComponentModel;
-using System.Globalization;
-using System.Runtime.CompilerServices;
 
 namespace Assimalign.Cohesion.Fabric;
 
 /// <summary>
-/// Stores entries assigned to a declaration map and seals them after assignment.
+/// Provides the sealing mechanism shared by declaration maps.
 /// </summary>
-/// <typeparam name="TValue">The type of each map entry.</typeparam>
-[CollectionBuilder(typeof(MapBrackets), nameof(MapBrackets.Create))]
-// Deviates from the repo interface-first rule per design decision: an AppHost writes new() { ... }, so the declaration is a public concrete class.
-public class DeclarationMap<TValue> : SealableMap, IEnumerable<KeyValuePair<string, TValue>>
+public abstract class DeclarationMap
 {
-    private readonly List<KeyValuePair<string, TValue>> _items = new();
+    private protected string? SealedAs { get; private set; }
 
     /// <summary>
-    /// Sets the value of a named map entry.
+    /// Seals the map under the specified declaration member name.
     /// </summary>
-    /// <param name="key">The key for the entry.</param>
-    /// <exception cref="ArgumentException">The key is empty or duplicated, or the value is null.</exception>
-    /// <exception cref="InvalidOperationException">The map is sealed.</exception>
-    /// <exception cref="NotSupportedException">The getter is called.</exception>
-    public TValue this[string key]
-    {
-        [Obsolete(Written.Entry, true)] get => throw Written.Never();
-        set
-        {
-            if (SealedAs is not null)
-            {
-                throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.SealedDeclarationMap, SealedAs, key));
-            }
-            if (string.IsNullOrWhiteSpace(key))
-            {
-                throw new ArgumentException(ErrorMessages.EmptyDeclarationMapKey);
-            }
-            if (value is null)
-            {
-                throw new ArgumentException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.NullDeclarationMapValue, key));
-            }
-            if (_items.Exists(item => item.Key == key))
-            {
-                throw new ArgumentException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.DuplicateDeclarationMapKey, key));
-            }
-            Check(key, value);
-            _items.Add(new(key, value));
-        }
-    }
-
-    /// <summary>
-    /// Validates a key and value before they are added.
-    /// </summary>
-    /// <param name="key">The key for the entry.</param>
-    /// <param name="value">The value to check or record.</param>
-    protected virtual void Check(string key, TValue value)
-    {
-    }
-
-    /// <summary>
-    /// Returns the entries recorded for use by the package.
-    /// </summary>
-    /// <returns>The configured entries.</returns>
+    /// <param name="member">The name of the declaration member.</param>
     [EditorBrowsable(EditorBrowsableState.Never)]
-    public IReadOnlyList<KeyValuePair<string, TValue>> Entries() => _items;
+    public void MakeReadOnly(string member) => SealedAs ??= member;
 
-    /// <summary>Provides the generic enumeration member required for initializer syntax.</summary>
-    /// <returns>This member always throws. Use <see cref="Entries"/> to inspect the map.</returns>
-    /// <exception cref="NotSupportedException">The map is enumerated through its collection interface.</exception>
-    IEnumerator<KeyValuePair<string, TValue>> IEnumerable<KeyValuePair<string, TValue>>.GetEnumerator()
-        => throw Written.Never();
-
-    /// <summary>Provides the nongeneric enumeration member required for initializer syntax.</summary>
-    /// <returns>This member always throws. Use <see cref="Entries"/> to inspect the map.</returns>
-    /// <exception cref="NotSupportedException">The map is enumerated through its collection interface.</exception>
-    IEnumerator IEnumerable.GetEnumerator() => throw Written.Never();
+    /// <summary>
+    /// Freezes the supplied map under the declaration member name.
+    /// </summary>
+    /// <typeparam name="TMap">The type of the declaration map.</typeparam>
+    /// <param name="map">The map being assigned.</param>
+    /// <param name="member">The name of the declaration member.</param>
+    /// <returns>The frozen map.</returns>
+    /// <exception cref="System.ArgumentException">The map is null.</exception>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public static TMap Freeze<TMap>(TMap? map, string member) where TMap : DeclarationMap
+    {
+        var known = FabricDeclarationException.ThrowIfNull(map, member);
+        known.MakeReadOnly(member);
+        return known;
+    }
 }

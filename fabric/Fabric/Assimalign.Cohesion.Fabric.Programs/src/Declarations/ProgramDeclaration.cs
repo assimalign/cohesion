@@ -5,14 +5,14 @@ namespace Assimalign.Cohesion.Fabric;
 /// <summary>
 /// Provides the authoring base for a physical resource that runs a program.
 /// </summary>
-public abstract class ProgramDeclaration : BindableDeclaration, IProjectDeclaration
+public abstract class ProgramDeclaration : BindableDeclaration, IProgramDeclaration
 {
     private ProgramProject? _project;
     private Size? _size;
     private Scale? _scale;
     private Settings? _settings;
     private string[] _operable = [];
-    private WorkloadHatchBase? _hatch;
+    private ProgramHatch? _hatch;
 
     /// <summary>Sets the size selected from the environment's placement sizes.</summary>
     /// <exception cref="System.ArgumentException">The size is null.</exception>
@@ -22,11 +22,11 @@ public abstract class ProgramDeclaration : BindableDeclaration, IProjectDeclarat
         set
         {
             Wrote();
-            _size = Declared.NotNull(value, "Size");
+            _size = FabricDeclarationException.ThrowIfNull(value, "Size");
         }
     }
 
-    void IProjectDeclaration.RunsProject(ProgramProject project) => RunsProject(project);
+    void IProgramDeclaration.RunsProject(ProgramProject project) => RunsProject(project);
 
     /// <summary>Records the program project selected by the declaring verb.</summary>
     /// <param name="project">The selected program project.</param>
@@ -35,14 +35,14 @@ public abstract class ProgramDeclaration : BindableDeclaration, IProjectDeclarat
     /// <summary>Records the replica range exposed by a predefined program.</summary>
     /// <param name="value">The allowed range of replica counts.</param>
     /// <exception cref="System.ArgumentException">The replica range is null.</exception>
-    protected void SetScale(Scale value) => _scale = Declared.NotNull(value, "Scale");
+    protected void SetScale(Scale value) => _scale = FabricDeclarationException.ThrowIfNull(value, "Scale");
 
     /// <summary>Seals the settings map and tracks any resource references it contains.</summary>
     /// <param name="value">The program's settings.</param>
     /// <exception cref="System.ArgumentException">The settings map is null.</exception>
     protected void SetSettings(Settings value)
     {
-        _settings = Sealed.Map(value, "Settings");
+        _settings = DeclarationMap.Freeze(value, "Settings");
         foreach (var (_, setting) in _settings.Entries())
         {
             NamesResource(setting.Source);
@@ -53,7 +53,7 @@ public abstract class ProgramDeclaration : BindableDeclaration, IProjectDeclarat
     /// <param name="value">The settings that operators may change.</param>
     /// <exception cref="System.ArgumentException">The list or one of its items is null.</exception>
     protected void SetOperableSettings(DeclarationList<string> value)
-        => _operable = Declared.List(value, "OperableSettings");
+        => _operable = FabricDeclarationException.ThrowIfInvalidList(value, "OperableSettings");
 
     /// <summary>Gets the setting names or patterns reserved by the predefined program.</summary>
     protected virtual IReadOnlyList<string> ReservedSettings => [];
@@ -63,10 +63,10 @@ public abstract class ProgramDeclaration : BindableDeclaration, IProjectDeclarat
     /// <summary>Attaches the workload hatch and seals its platform blocks.</summary>
     /// <param name="value">The hatch supplying extra workload settings.</param>
     /// <exception cref="System.ArgumentException">The hatch is null.</exception>
-    protected void SetHatch(WorkloadHatchBase value)
+    protected void SetHatch(ProgramHatch value)
     {
-        Declared.NotNull(value, "WorkloadHatch")
-            .SealBlocks(ErrorMessages.WorkloadHatchAlreadyAttached);
+        FabricDeclarationException.ThrowIfNull(value, "WorkloadHatch")
+            .SealPlatformOptions(ErrorMessages.WorkloadHatchAlreadyAttached);
         _hatch = value;
     }
 
@@ -84,7 +84,7 @@ public abstract class ProgramDeclaration : BindableDeclaration, IProjectDeclarat
             context.Source(_project, image: null);
         }
         context.ReportSize(_size);
-        if (context.Predefined?.HasScale == true)
+        if (context.ProgramDescriptor?.HasScale == true)
         {
             context.ReportScale(_scale);
         }

@@ -20,7 +20,7 @@ public abstract class FabricApplicationBuilderBase : IFabricApplicationBuilder
     /// <summary>Initializes a builder with its application name and target platforms.</summary>
     /// <param name="name">The name of the application.</param>
     /// <param name="targetPlatforms">The platforms targeted by the application.</param>
-    protected FabricApplicationBuilderBase(string name, Platform[] targetPlatforms)
+    protected FabricApplicationBuilderBase(string name, FabricApplicationTarget[] targetPlatforms)
     {
         Name = name;
         TargetPlatforms = Array.AsReadOnly(targetPlatforms);
@@ -36,7 +36,7 @@ public abstract class FabricApplicationBuilderBase : IFabricApplicationBuilder
     /// <summary>
     /// Gets the fixed list of target platforms.
     /// </summary>
-    public IReadOnlyList<Platform> TargetPlatforms { get; }
+    public IReadOnlyList<FabricApplicationTarget> TargetPlatforms { get; }
 
     /// <summary>
     /// Gets the section that declares environment and application dependencies.
@@ -116,19 +116,19 @@ public abstract class FabricApplicationBuilderBase : IFabricApplicationBuilder
 
     string? IFabricApplicationBuilder.Claim(string key, string holder) => _claims.TryAdd(key, holder) ? null : _claims[key];
 
-    ResourceIdentity IResourceScope.Declare(
-        ResourceTypeName type, string name, ResourceDeclaration declaration, IResourceDeclarationDefaults? defaults)
+    ResourceIdentity IFabricApplicationResourceCollection.Declare(
+        ResourceTypeName type, string name, ResourceDeclaration declaration, IResourceDeclarationInitializer? defaults)
         => Declare(type, name, declaration, defaults, onlyOn: null, runsPrivileged: false);
 
     ResourceIdentity IFabricApplicationBuilder.Declare(ResourceTypeName type, string name,
-        ResourceDeclaration declaration, IResourceDeclarationDefaults? defaults, Platform onlyOn, bool runsPrivileged)
+        ResourceDeclaration declaration, IResourceDeclarationInitializer? defaults, FabricApplicationTarget onlyOn, bool runsPrivileged)
         => Declare(type, name, declaration, defaults, onlyOn, runsPrivileged);
 
     private ResourceIdentity Declare(ResourceTypeName type, string name, ResourceDeclaration declaration,
-        IResourceDeclarationDefaults? defaults, Platform? onlyOn, bool runsPrivileged)
+        IResourceDeclarationInitializer? defaults, FabricApplicationTarget? onlyOn, bool runsPrivileged)
     {
         RefuseAfterBuild($"The declaration of '{name}'");
-        Names.Check(name, "a resource name");
+        FabricDeclarationException.ThrowIfInvalidName(name, "a resource name");
         if (declaration is null)
         {
             throw new ArgumentException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.NullDeclaration, name));

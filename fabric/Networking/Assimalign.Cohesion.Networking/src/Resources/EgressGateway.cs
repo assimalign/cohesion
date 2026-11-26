@@ -7,7 +7,7 @@ namespace Assimalign.Cohesion.Fabric.Providers;
 /// Represents a shared exit point for outbound traffic.
 /// </summary>
 // Deviates from the repo interface-first rule per design decision: the authoring API uses a concrete resource handle to expose its type-specific members.
-public sealed class EgressGateway : FabricResource, INetworkPeer
+public sealed class EgressGateway : FabricResource, INetworkEndpointResource
 {
     internal static ResourceTypeName Type => "Cohesion.Networking/egressGateways";
 

@@ -9,9 +9,9 @@ using Assimalign.Cohesion.Workloads.ResourceModel;
 namespace Assimalign.Cohesion.Fabric.InProcess.Internal;
 
 /// <summary>
-/// Reads <c>spec.platforms.inprocess</c> on a workload into <see cref="InProcessWorkload"/>.
+/// Reads <c>spec.platforms.inprocess</c> on a workload into <see cref="InProcessWorkloadOptions"/>.
 /// </summary>
-internal sealed class InProcessWorkloadExtension : FabricPlatformOptionsReader<InProcessWorkload>
+internal sealed class InProcessWorkloadExtension : FabricPlatformOptionsReader<InProcessWorkloadOptions>
 {
     private static readonly ApiVersion _version20261201 = new("2026-12-01");
 
@@ -21,14 +21,14 @@ internal sealed class InProcessWorkloadExtension : FabricPlatformOptionsReader<I
 
     public override IReadOnlyList<ApiVersion> ApiVersions { get; } = [_version20261201];
 
-    public override InProcessWorkload Read(ApiVersion version, JsonElement block)
+    public override InProcessWorkloadOptions Read(ApiVersion version, JsonElement block)
     {
         if (version != _version20261201)
         {
             throw new JsonException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.ExtensionVersionUnsupported, version));
         }
 
-        return block.Deserialize(InProcessJsonContext.Default.InProcessWorkload)
+        return block.Deserialize(InProcessJsonContext.Default.InProcessWorkloadOptions)
             ?? throw new JsonException(ErrorMessages.ExtensionBlockInvalid);
     }
 }

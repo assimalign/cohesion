@@ -29,5 +29,5 @@ public sealed class Secret
     public FabricRef Ref => new("Cohesion.Environments/secrets", _name);
 
     /// <inheritdoc />
-public override string ToString() => Declared.Mark($"the secret '{Name}'");
+public override string ToString() => FabricDeclarationException.MarkReference($"the secret '{Name}'");
 }

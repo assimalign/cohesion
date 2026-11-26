@@ -41,8 +41,8 @@ public sealed class AuthorizationSection
     /// <exception cref="ArgumentException">The role name is invalid or reserved, or the declaration input is invalid.</exception>
     /// <exception cref="InvalidOperationException">The builder ran, the role is duplicated, or the role grants no permissions.</exception>
     [OverloadResolutionPriority(1)]
-    public CustomRole AddRoleDefinition(string name, RoleDefinitionDeclaration declaration)
-        => Define(name, () => Callback.Object(name, declaration));
+    public CustomRole AddRoleDefinition(string name, RoleDefinition declaration)
+        => Define(name, () => DeclarationCallback.Object(name, declaration));
 
     /// <summary>
     /// Defines a custom role from its description and an optional configuration callback.
@@ -54,13 +54,13 @@ public sealed class AuthorizationSection
     /// <exception cref="ArgumentException">The role name is invalid or reserved, or the declaration input is invalid.</exception>
     /// <exception cref="InvalidOperationException">The builder ran, the role is duplicated, or the role grants no permissions.</exception>
     public CustomRole AddRoleDefinition(
-        string name, string description, Action<RoleDefinitionDeclaration>? configure = null)
-        => Define(name, () => Callback.Run(name, new() { Description = description }, configure));
+        string name, string description, Action<RoleDefinition>? configure = null)
+        => Define(name, () => DeclarationCallback.Run(name, new() { Description = description }, configure));
 
-    private CustomRole Define(string name, Func<RoleDefinitionDeclaration> read)
+    private CustomRole Define(string name, Func<RoleDefinition> read)
     {
         _app.RefuseAfterBuild("A role definition");
-        Names.Check(name, "a role name");
+        FabricDeclarationException.ThrowIfInvalidName(name, "a role name");
         Roles.CheckName(name);
         var declaration = read();
         if (_definitions.Exists(other => other.Name == name))

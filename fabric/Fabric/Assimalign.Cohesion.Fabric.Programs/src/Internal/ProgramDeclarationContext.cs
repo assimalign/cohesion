@@ -9,25 +9,25 @@ namespace Assimalign.Cohesion.Fabric.Internal;
 internal sealed class ProgramDeclarationContext
 {
     private static readonly ConditionalWeakTable<ResourceIdentity, ProgramDeclarationContext> _programs = new();
-    private readonly List<ResourcePort> _ports;
+    private readonly List<ProgramPortDescriptor> _ports;
 
-    private ProgramDeclarationContext(Predefined? defaults)
+    private ProgramDeclarationContext(ProgramDescriptor? defaults)
     {
         Defaults = defaults;
         _ports = [.. defaults?.Ports ?? []];
     }
 
-    internal Predefined? Defaults { get; }
+    internal ProgramDescriptor? Defaults { get; }
     internal WorkloadClass? Class { get; set; }
     internal string? Composite { get; set; }
     internal Scale? Scale { get; set; }
     internal Scale? ResourceScale { get; set; }
-    internal IReadOnlyList<ResourcePort>? Ports { get; private set; }
+    internal IReadOnlyList<ProgramPortDescriptor>? Ports { get; private set; }
 
     internal static ProgramDeclarationContext? Find(ResourceIdentity identity)
         => _programs.TryGetValue(identity, out var program) ? program : null;
 
-    internal static ProgramDeclarationContext For(IResourceDeclarationContext context, Predefined? defaults = null)
+    internal static ProgramDeclarationContext For(IResourceDeclarationContext context, ProgramDescriptor? defaults = null)
     {
         if (Find(context.Identity) is { } program)
         {
@@ -40,7 +40,7 @@ internal sealed class ProgramDeclarationContext
         return program;
     }
 
-    internal void AddPorts(IResourceDeclarationContext context, IEnumerable<ResourcePort> added, string where)
+    internal void AddPorts(IResourceDeclarationContext context, IEnumerable<ProgramPortDescriptor> added, string where)
     {
         foreach (var port in added)
         {

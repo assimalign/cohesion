@@ -13,9 +13,9 @@ public sealed class Workload : ProgramResource
     internal static ResourceTypeName Type => WorkloadResourceTypes.Workloads;
 
     /// <summary>Gets the defaults supplied by the workload type.</summary>
-    public static Predefined Predefines { get; } = new() { Class = WorkloadClass.Stateless, HasScale = true };
+    public static ProgramDescriptor Descriptor { get; } = new() { Class = WorkloadClass.Stateless, HasScale = true };
 
-    internal Workload(ResourceIdentity identity) : base(identity, Predefines)
+    internal Workload(ResourceIdentity identity) : base(identity, Descriptor)
     {
     }
 

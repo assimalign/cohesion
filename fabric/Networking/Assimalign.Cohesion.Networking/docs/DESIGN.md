@@ -32,15 +32,15 @@ The dotted edge is the reference COHFAB001 rejects (rule F4).
   and visibility. Its init properties leave room for wire additions. Gateway listener names
   and outbound route intent are modeled by the AppHost declarations in stage 2A.
   `ExposureVisibility` uses the Networking.ResourceModel namespace.
-- **One import for the typed section.** `NetworkingSection`, `ExistingNetworkingSection`, the
+- **One import for the typed section.** `NetworkingSection`, `ExternalNetworkingSection`, the
   four handles and declaration types, `GatewayListener`, and `NetworkingPermissions` use
   `Assimalign.Cohesion.Fabric.Providers` so AppHosts discover the area extensions through that import.
   The exposure wire contract keeps its assembly namespace under the
   [namespace rule](../../../../.claude/rules/general-rules.md#every-project-pins-its-rootnamespace-and-code-declares-it).
   Concrete sections expose area verbs, concrete handles expose outputs, and concrete
-  declarations support target-typed initializers. These are the authoring exceptions to
+  declarations support target-typed initializers. These are the declaration exceptions to
   interface-first. The section calls the public, IntelliSense-hidden Fabric helpers
-  `IResourceScope`, `Callback`, and `IResourceDeclarationContext`. These helpers are for extension authors.
+  `IFabricApplicationResourceCollection`, `DeclarationCallback`, and `IResourceDeclarationContext`. These helpers are for extension authors.
 - **Two overloads per verb.** Each verb takes the resource name and either its declaration object
   or the callback inputs below, followed by an optional synchronous callback.
 
@@ -52,7 +52,7 @@ The dotted edge is the reference COHFAB001 rejects (rule F4).
 | `AddEgressRule` | `EgressRuleDeclaration` | `PhysicalResource from`, `EgressGateway through`, `PortableValue<string> host`, `int port` |
 
 The compiler refuses wrong handle types, missing required members, untyped port names, and
-declaration verbs on existing applications. The declaration line checks port ownership,
+declaration verbs on external applications. The declaration line checks port ownership,
 availability and duplicates, listener names, duplicate host and port combinations, egress port
 ranges, and route combinations such as a path without a gateway or explicit visibility with
 a gateway.

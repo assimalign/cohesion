@@ -3,11 +3,11 @@
 The AppHost surface for networking. The [resource model](../../Assimalign.Cohesion.Networking.ResourceModel/docs/OVERVIEW.md)
 holds the portable exposure spec, visibility enum, and JSON context.
 
-## AppHost authoring
+## AppHost declarations
 
 `NetworkingSection` declares exposures, gateways, egress gateways, and egress rules. Each
 `Add` verb accepts a declaration object or its required inputs followed by an optional
-synchronous callback. The returned handles are typed. `ExistingNetworkingSection` looks up
+synchronous callback. The returned handles are typed. `ExternalNetworkingSection` looks up
 gateways and egress gateways in a referenced application. `Permissions.Networking` supplies
 the area's permission names.
 

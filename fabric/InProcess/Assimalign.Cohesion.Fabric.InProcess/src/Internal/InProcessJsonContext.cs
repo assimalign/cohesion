@@ -13,5 +13,5 @@ namespace Assimalign.Cohesion.Fabric.InProcess.Internal;
     JsonSerializerDefaults.Web,
     UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
     DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
-[JsonSerializable(typeof(InProcessWorkload))]
+[JsonSerializable(typeof(InProcessWorkloadOptions))]
 internal sealed partial class InProcessJsonContext : JsonSerializerContext;

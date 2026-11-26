@@ -13,11 +13,11 @@ namespace Assimalign.Cohesion.Fabric.Providers;
 /// Declares the source and portable settings of a low-level workload.
 /// </summary>
 // Deviates from the repo interface-first rule per design decision: an AppHost writes new() { ... }, so the declaration is a public concrete class.
-public sealed class WorkloadDeclaration : BindableDeclaration, IProjectDeclaration
+public sealed class WorkloadDeclaration : BindableDeclaration, IProgramDeclaration
 {
     private ProgramProject? _project;
     private string? _image;
-    private WorkloadPort[] _ports = [];
+    private ProgramPort[] _ports = [];
     private Scale? _scale;
     private Settings? _settings;
     private bool _stateful;
@@ -25,7 +25,7 @@ public sealed class WorkloadDeclaration : BindableDeclaration, IProjectDeclarati
     private WorkloadClass? _workloadClass;
     private Size? _size;
 
-    void IProjectDeclaration.RunsProject(ProgramProject value) => _project = value;
+    void IProgramDeclaration.RunsProject(ProgramProject value) => _project = value;
 
     /// <summary>Sets the container image the workload runs.</summary>
     /// <exception cref="ArgumentException">The image is null.</exception>
@@ -35,7 +35,7 @@ public sealed class WorkloadDeclaration : BindableDeclaration, IProjectDeclarati
         set
         {
             Wrote();
-            _image = Declared.NotNull(value, "Image");
+            _image = FabricDeclarationException.ThrowIfNull(value, "Image");
         }
     }
 
@@ -43,14 +43,14 @@ public sealed class WorkloadDeclaration : BindableDeclaration, IProjectDeclarati
     /// <exception cref="ArgumentException">The list or one of its ports is null.</exception>
     /// <exception cref="InvalidOperationException">The member is already assigned or the declaration is closed.</exception>
     /// <exception cref="NotSupportedException">The getter is called.</exception>
-    public DeclarationList<WorkloadPort> Ports
+    public DeclarationList<ProgramPort> Ports
     {
-        [Obsolete(Written.List, true)]
-        get => throw Written.Never();
+        [Obsolete(DeclarationObsoleteMessages.List, true)]
+        get => throw DeclarationObsoleteMessages.Never();
         set
         {
             Wrote();
-            _ports = Declared.List(value, "Ports");
+            _ports = FabricDeclarationException.ThrowIfInvalidList(value, "Ports");
         }
     }
 
@@ -62,7 +62,7 @@ public sealed class WorkloadDeclaration : BindableDeclaration, IProjectDeclarati
         set
         {
             Wrote();
-            _scale = Declared.NotNull(value, "Scale");
+            _scale = FabricDeclarationException.ThrowIfNull(value, "Scale");
         }
     }
 
@@ -72,12 +72,12 @@ public sealed class WorkloadDeclaration : BindableDeclaration, IProjectDeclarati
     /// <exception cref="NotSupportedException">The getter is called.</exception>
     public Settings Settings
     {
-        [Obsolete(Written.Map, true)]
-        get => throw Written.Never();
+        [Obsolete(DeclarationObsoleteMessages.Map, true)]
+        get => throw DeclarationObsoleteMessages.Never();
         set
         {
             Wrote();
-            _settings = Sealed.Map(value, "Settings");
+            _settings = DeclarationMap.Freeze(value, "Settings");
             foreach (var (_, setting) in _settings.Entries())
             {
                 NamesResource(setting.Source);
@@ -102,12 +102,12 @@ public sealed class WorkloadDeclaration : BindableDeclaration, IProjectDeclarati
     /// <exception cref="NotSupportedException">The getter is called.</exception>
     public DeclarationList<Mount> Mounts
     {
-        [Obsolete(Written.List, true)]
-        get => throw Written.Never();
+        [Obsolete(DeclarationObsoleteMessages.List, true)]
+        get => throw DeclarationObsoleteMessages.Never();
         set
         {
             Wrote();
-            _mounts = Declared.List(value, "Mounts");
+            _mounts = FabricDeclarationException.ThrowIfInvalidList(value, "Mounts");
             foreach (var mount in _mounts)
             {
                 NamesResource(mount.Volume.Identity);
@@ -123,7 +123,7 @@ public sealed class WorkloadDeclaration : BindableDeclaration, IProjectDeclarati
         set
         {
             Wrote();
-            _workloadClass = Declared.NotNull(value, "Class");
+            _workloadClass = FabricDeclarationException.ThrowIfNull(value, "Class");
         }
     }
 
@@ -135,7 +135,7 @@ public sealed class WorkloadDeclaration : BindableDeclaration, IProjectDeclarati
         set
         {
             Wrote();
-            _size = Declared.NotNull(value, "Size");
+            _size = FabricDeclarationException.ThrowIfNull(value, "Size");
         }
     }
 

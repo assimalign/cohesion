@@ -9,13 +9,13 @@ namespace Assimalign.Cohesion.Fabric;
 /// <summary>
 /// Declares a fabric application and builds it for execution.
 /// </summary>
-public interface IFabricApplicationBuilder : IResourceScope
+public interface IFabricApplicationBuilder : IFabricApplicationResourceCollection
 {
     /// <summary>Gets the application name.</summary>
     string Name { get; }
 
     /// <summary>Gets the fixed list of target platforms.</summary>
-    IReadOnlyList<Platform> TargetPlatforms { get; }
+    IReadOnlyList<FabricApplicationTarget> TargetPlatforms { get; }
 
     /// <summary>Gets the section that declares environment and application dependencies.</summary>
     EnvironmentSection Environment { get; }
@@ -68,5 +68,5 @@ public interface IFabricApplicationBuilder : IResourceScope
     /// <exception cref="ArgumentException">A name or declaration value is invalid.</exception>
     /// <exception cref="InvalidOperationException">The declaration conflicts with the application, platform or another declaration.</exception>
     internal ResourceIdentity Declare(ResourceTypeName type, string name, ResourceDeclaration declaration,
-        IResourceDeclarationDefaults? defaults, Platform onlyOn, bool runsPrivileged);
+        IResourceDeclarationInitializer? defaults, FabricApplicationTarget onlyOn, bool runsPrivileged);
 }

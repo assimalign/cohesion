@@ -5,12 +5,12 @@ namespace Assimalign.Cohesion.Networking.Tests.TestObjects;
 
 public static class AuthoringTestPlatform
 {
-    internal static Platform Local { get; } = Platform.Define("testlocal", "TestLocal");
-    internal static Platform Scoped { get; } = Platform.Define("testnetwork", "TestNetwork");
+    internal static FabricApplicationTarget Local { get; } = FabricApplicationTarget.Define("testlocal", "TestLocal");
+    internal static FabricApplicationTarget Scoped { get; } = FabricApplicationTarget.Define("testnetwork", "TestNetwork");
 
     extension(Platforms)
     {
-        public static Platform TestNetwork => Scoped;
+        public static FabricApplicationTarget TestNetwork => Scoped;
     }
 
     extension(IFabricApplicationBuilder app)
@@ -20,7 +20,7 @@ public static class AuthoringTestPlatform
 }
 
 public sealed class TestNetworkSection(IFabricApplicationBuilder app)
-    : PlatformSection(app, AuthoringTestPlatform.Scoped, runsPrivileged: false)
+    : FabricApplicationTargetSection(app, AuthoringTestPlatform.Scoped, runsPrivileged: false)
 {
     public TestNetworkPolicy AddNetworkPolicy(string name, TestNetworkPolicyDeclaration declaration)
         => new(Declare("Testing.Network/policies", name, declaration));

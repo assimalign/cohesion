@@ -16,9 +16,9 @@ public sealed class ResourceSection<TResource, TDeclaration>
     where TResource : Resource
     where TDeclaration : ResourceDeclaration, new()
 {
-    private readonly IResourceScope _scope;
+    private readonly IFabricApplicationResourceCollection _scope;
     private readonly ResourceTypeName _type;
-    private readonly IResourceDeclarationDefaults? _defaults;
+    private readonly IResourceDeclarationInitializer? _defaults;
     private readonly Func<ResourceIdentity, TResource> _create;
 
     /// <summary>
@@ -31,9 +31,9 @@ public sealed class ResourceSection<TResource, TDeclaration>
     /// <remarks>For use by provider, fabric or platform packages.</remarks>
     [EditorBrowsable(EditorBrowsableState.Never)]
     public ResourceSection(
-        IResourceScope scope,
+        IFabricApplicationResourceCollection scope,
         ResourceTypeName type,
-        IResourceDeclarationDefaults? defaults,
+        IResourceDeclarationInitializer? defaults,
         Func<ResourceIdentity, TResource> create)
     {
         this._scope = scope;
@@ -52,7 +52,7 @@ public sealed class ResourceSection<TResource, TDeclaration>
     /// <exception cref="InvalidOperationException">The declaration conflicts with the application or another declaration.</exception>
     [OverloadResolutionPriority(1)]
     public TResource Add(string name, TDeclaration declaration)
-        => _create(_scope.Declare(_type, name, Callback.Object(name, declaration), _defaults));
+        => _create(_scope.Declare(_type, name, DeclarationCallback.Object(name, declaration), _defaults));
 
     /// <summary>
     /// Declares a resource backed by the provider configured by an optional callback.
@@ -63,5 +63,5 @@ public sealed class ResourceSection<TResource, TDeclaration>
     /// <exception cref="ArgumentException">The declaration input is invalid or the callback is async.</exception>
     /// <exception cref="InvalidOperationException">The declaration conflicts with the application or another declaration.</exception>
     public TResource Add(string name, Action<TDeclaration>? configure = null)
-        => _create(_scope.Declare(_type, name, Callback.Run(name, new TDeclaration(), configure), _defaults));
+        => _create(_scope.Declare(_type, name, DeclarationCallback.Run(name, new TDeclaration(), configure), _defaults));
 }

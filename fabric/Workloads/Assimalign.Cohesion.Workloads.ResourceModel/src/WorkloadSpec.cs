@@ -29,7 +29,7 @@ public sealed record WorkloadSpec
     /// <summary>
     /// Gets the ports the workload listens on.
     /// </summary>
-    public IReadOnlyList<WorkloadPortSpec> Ports { get; init; } = [];
+    public IReadOnlyList<WorkloadPort> Ports { get; init; } = [];
 
     /// <summary>
     /// Gets the configuration the workload receives, by configuration key. A value is a literal or

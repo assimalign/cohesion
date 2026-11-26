@@ -42,8 +42,8 @@ public sealed record ByteSize
         }
         var unit = value is { Length: > 2 } ? value[^2..] : "";
         var ok = unit is "Ki" or "Mi" or "Gi" or "Ti" && value[..^2].All(char.IsAsciiDigit) && value[0] != '0';
-        return ok ? new(Declared.Literal(value)) : throw new ArgumentException(
-            string.Format(CultureInfo.CurrentCulture, ErrorMessages.ByteSizeInvalid, Declared.Literal(value)));
+        return ok ? new(FabricDeclarationException.ThrowIfLiteralContainsReference(value)) : throw new ArgumentException(
+            string.Format(CultureInfo.CurrentCulture, ErrorMessages.ByteSizeInvalid, FabricDeclarationException.ThrowIfLiteralContainsReference(value)));
     }
 
     /// <inheritdoc />

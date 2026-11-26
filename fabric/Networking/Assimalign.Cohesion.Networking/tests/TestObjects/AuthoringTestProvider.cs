@@ -6,7 +6,7 @@ namespace Assimalign.Cohesion.Networking.Tests.TestObjects;
 
 public static class AuthoringTestProvider
 {
-    extension(IResourceScope scope)
+    extension(IFabricApplicationResourceCollection scope)
     {
         public ProgramSection<TestProgram, TestProgramDeclaration> TestPrograms
             => new(scope, TestProgram.Type, TestProgram.Defaults, identity => new TestProgram(identity));
@@ -22,7 +22,7 @@ public static class AuthoringTestProvider
 public sealed class TestProgram(ResourceIdentity identity) : ProgramResource(identity, Defaults)
 {
     internal static ResourceTypeName Type => "Testing.Programs/programs";
-    internal static Predefined Defaults { get; } = new()
+    internal static ProgramDescriptor Defaults { get; } = new()
     {
         Class = WorkloadClass.Stateless,
         Ports = [new("http", 8080)],
@@ -34,10 +34,10 @@ public sealed class TestProgram(ResourceIdentity identity) : ProgramResource(ide
 public sealed class TestService(ResourceIdentity identity) : ProgramResource(identity, Defaults)
 {
     internal static ResourceTypeName Type => "Testing.Services/services";
-    internal static Predefined Defaults { get; } = new()
+    internal static ProgramDescriptor Defaults { get; } = new()
     {
         Class = WorkloadClass.Stateless,
-        Ports = [new("sql", 5432, Exposure: PortExposure.Never), new("admin", 9000, Exposure: PortExposure.WhenNamed)],
+        Ports = [new("sql", 5432, Exposure: ProgramPortExposure.Never), new("admin", 9000, Exposure: ProgramPortExposure.WhenNamed)],
     };
 
     public static PortName Sql => Defaults.Port(Type, "sql");
@@ -59,12 +59,12 @@ public static class Projects
 {
     public static AppHostProject NetworkingAppHost { get; } = AppHostProject.Generated("Networking.AppHost.csproj");
 
-    public sealed class Program : IProject<TestProgram>
+    public sealed class Program : IProgramProject<TestProgram>
     {
         public static string Path => "TestProgram.csproj";
     }
 
-    public sealed class Service : IProject<TestService>
+    public sealed class Service : IProgramProject<TestService>
     {
         public static string Path => "TestService.csproj";
     }

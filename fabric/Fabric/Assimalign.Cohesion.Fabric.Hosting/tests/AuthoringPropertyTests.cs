@@ -32,7 +32,7 @@ public sealed class AuthoringPropertyTests(ITestOutputHelper output)
             typeof(Volume).Assembly,
             typeof(InProcessSection).Assembly,
         ];
-        Type[] providerMetadata = [typeof(Predefined), typeof(ResourcePort), typeof(PlatformNeeds), typeof(BlockSite)];
+        Type[] providerMetadata = [typeof(ProgramDescriptor), typeof(ProgramPortDescriptor), typeof(ProgramPrivileges), typeof(PlatformOptionsContext)];
 
         // Act
         var publicTypes = assemblies.SelectMany(assembly => assembly.GetExportedTypes())

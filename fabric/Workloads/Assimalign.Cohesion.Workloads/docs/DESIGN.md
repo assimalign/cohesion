@@ -3,7 +3,7 @@
 ## Design intent
 
 This project owns the AppHost entry points for low-level workload declarations. Fabric.Programs
-supplies predefined program declarations, sizing, scale, placement classes, ports, and hatches.
+supplies program declarations and descriptors, sizing, scale, placement classes, ports, and hatches.
 [Workloads.ResourceModel](../../Assimalign.Cohesion.Workloads.ResourceModel/docs/DESIGN.md) holds
 the portable spec and driver contract.
 
@@ -18,28 +18,28 @@ flowchart LR
 
 ## AppHost declarations
 
-- **AppHost namespaces.** `WorkloadsSection`, `ExistingWorkloadsSection`, `Workload`,
+- **AppHost namespaces.** `WorkloadsSection`, `ExternalWorkloadsSection`, `Workload`,
   `WorkloadDeclaration`, and the workload authorization catalogs use
   `Assimalign.Cohesion.Fabric.Providers`. The shared `ProgramDeclaration`, `Mount`, and
   hatch types use `Assimalign.Cohesion.Fabric` under the
   [namespace rule](../../../../.claude/rules/general-rules.md#every-project-pins-its-rootnamespace-and-code-declares-it).
 - **Typed sections, handles, and initializers.** Concrete sections and handles expose the
   verbs and outputs specific to workloads. Concrete declarations, hatches, mounts, and ports
-  support target-typed construction. This is the authoring exception to interface-first.
-  Predefined program providers derive from `ProgramDeclaration` and `TierDeclaration` and
+  support target-typed construction. This is the declaration exception to interface-first.
+  Program providers derive from `ProgramDeclaration` and `TierDeclaration` and
   select the hatch that exposes the settings their type allows. Hidden provider hooks include
   the protected `DeclaredSize` and `DeclaredHatch` accessors on `TierDeclaration`. The low-level
   declaration's hidden `Storage` and `OperableSettings` members are compiler-error diagnostics.
 - **Two overloads per source.** `AddWorkload<TProject>(name, declaration)` and
   `AddWorkload<TProject>(name, configure)` use a project marker implementing
-  `IProject<Workload>`. `AddWorkload(name, declaration)` and
+  `IProgramProject<Workload>`. `AddWorkload(name, declaration)` and
   `AddWorkload(name, image, configure)` use an image. Both callbacks are optional and synchronous.
-  Each form funnels into the same scope declaration checks.
-- **AppHost ports.** Fabric.Programs supplies `WorkloadPort` and its declaration validation.
-  `WorkloadSpec.Ports` uses the portable `WorkloadPortSpec` in Workloads.ResourceModel.
+  Each form funnels into the same resource collection checks.
+- **AppHost ports.** Fabric.Programs supplies `ProgramPort` and its declaration validation.
+  `WorkloadSpec.Ports` uses the portable `WorkloadPort` in Workloads.ResourceModel.
 - **Types catch shape errors and the line checks meaning.** The compiler rejects a project
   marker for another resource type, a non-volume mount target, and hatch properties owned by
-  the predefined type. The declaration call checks program versus image, stateful class and
+  the program descriptor. The declaration call checks program versus image, stateful class and
   scale combinations, state required by mounts, duplicate mount paths and ports, and the
   settings rules. A mount continues to cross the area boundary through the root's
   `VolumeResource` in the AppHost and a `$ref` in the spec.

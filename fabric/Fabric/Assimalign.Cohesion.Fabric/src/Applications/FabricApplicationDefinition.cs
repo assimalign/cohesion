@@ -31,7 +31,7 @@ public sealed class FabricApplicationDefinition
     [EditorBrowsable(EditorBrowsableState.Never)]
     public FabricApplicationDefinition(
         string name,
-        IReadOnlyList<Platform> targetPlatforms,
+        IReadOnlyList<FabricApplicationTarget> targetPlatforms,
         string command,
         string? optionValue,
         IReadOnlyList<(ResourceIdentity Identity, string Description)> resources,
@@ -56,7 +56,7 @@ public sealed class FabricApplicationDefinition
     /// <summary>
     /// Gets the platforms the application targets.
     /// </summary>
-    public IReadOnlyList<Platform> TargetPlatforms { get; }
+    public IReadOnlyList<FabricApplicationTarget> TargetPlatforms { get; }
 
     /// <summary>
     /// Gets the command: <c>run</c>, <c>emit</c>, <c>what-if</c> or <c>deploy</c>.

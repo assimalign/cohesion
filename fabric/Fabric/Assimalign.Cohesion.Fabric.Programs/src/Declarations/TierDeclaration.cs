@@ -13,19 +13,19 @@ public abstract class TierDeclaration
 
     /// <summary>Sets the size selected from the environment's placement sizes.</summary>
     /// <exception cref="ArgumentException">The size is null.</exception>
-    public Size Size { init => _size = Declared.NotNull(value, "Size"); }
+    public Size Size { init => _size = FabricDeclarationException.ThrowIfNull(value, "Size"); }
 
     /// <summary>Sets the platform configuration of the tier.</summary>
     /// <exception cref="ArgumentException">The hatch is null.</exception>
     /// <exception cref="NotSupportedException">The getter is called.</exception>
     public TierHatch WorkloadHatch
     {
-        [Obsolete(Written.Block, true)]
-        get => throw Written.Never();
+        [Obsolete(DeclarationObsoleteMessages.ObjectInitializer, true)]
+        get => throw DeclarationObsoleteMessages.Never();
         init
         {
-            Declared.NotNull(value, "WorkloadHatch")
-                .SealBlocks(ErrorMessages.WorkloadHatchAlreadyAttached);
+            FabricDeclarationException.ThrowIfNull(value, "WorkloadHatch")
+                .SealPlatformOptions(ErrorMessages.WorkloadHatchAlreadyAttached);
             _hatch = value;
         }
     }

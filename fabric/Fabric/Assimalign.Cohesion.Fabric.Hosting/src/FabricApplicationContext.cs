@@ -44,11 +44,11 @@ public sealed class FabricApplicationContext : HostContext, IFabricApplicationCo
     public IServiceProvider ServiceProvider { get; }
 
     internal string Name => _builder.Name;
-    internal IReadOnlyList<Platform> TargetPlatforms => _builder.TargetPlatforms;
+    internal IReadOnlyList<FabricApplicationTarget> TargetPlatforms => _builder.TargetPlatforms;
 
     string IFabricApplicationContext.Name => Name;
 
-    IReadOnlyList<Platform> IFabricApplicationContext.TargetPlatforms => TargetPlatforms;
+    IReadOnlyList<FabricApplicationTarget> IFabricApplicationContext.TargetPlatforms => TargetPlatforms;
 
     internal FabricApplicationDefinition Definition(string command, string? optionValue)
         => new(Name, TargetPlatforms, command, optionValue, _resources, _builder.Authorization, _builder.Environment);

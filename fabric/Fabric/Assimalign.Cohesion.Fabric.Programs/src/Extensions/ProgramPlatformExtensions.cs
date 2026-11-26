@@ -14,11 +14,11 @@ public static class ProgramPlatformExtensions
     public static Scale? GetScale(this IResourceDeclarationContext context)
         => ProgramDeclarationContext.Find(context.Identity)?.Scale;
 
-    /// <summary>Gets the defaults for the program or tier that owns the block.</summary>
-    /// <param name="site">The attachment site of the block.</param>
-    /// <returns>The program or tier defaults, when available.</returns>
+    /// <summary>Gets the descriptor for the program or tier that owns the options.</summary>
+    /// <param name="site">The context of the platform options.</param>
+    /// <returns>The program or tier descriptor, when available.</returns>
     [EditorBrowsable(EditorBrowsableState.Never)]
-    public static Predefined? GetPredefined(this BlockSite site) => site.Data as Predefined;
+    public static ProgramDescriptor? GetProgramDescriptor(this PlatformOptionsContext site) => site.Data as ProgramDescriptor;
 
     /// <summary>Gets the effective instance range of the declared program, if any.</summary>
     /// <param name="identity">The identity of the declared program.</param>

@@ -20,7 +20,7 @@ public sealed class CompileRefusalTests
         {
             "08-expose-a-fabric-resource", "CS0029",
             """
-            var app = FabricApplication.CreateBuilder("orders", Platform.Define("testlocal", "TestLocal"));
+            var app = FabricApplication.CreateBuilder("orders", FabricApplicationTarget.Define("testlocal", "TestLocal"));
 
             var networkingApp = app.Environment.Application("networking", localStandIn: Projects.NetworkingAppHost);
             var publicGateway = networkingApp.Networking.GetGateway("public");
@@ -55,7 +55,7 @@ public sealed class CompileRefusalTests
         {
             "12-declare-into-existing-application", "CS1061",
             """
-            var app = FabricApplication.CreateBuilder("orders", Platform.Define("testlocal", "TestLocal"));
+            var app = FabricApplication.CreateBuilder("orders", FabricApplicationTarget.Define("testlocal", "TestLocal"));
 
             var networkingApp = app.Environment.Application("networking", localStandIn: Projects.NetworkingAppHost);
             var publicGateway = networkingApp.Networking.GetGateway("public");
@@ -72,7 +72,7 @@ public sealed class CompileRefusalTests
         {
             "14-missing-required-property", "CS9035",
             """
-            var app = FabricApplication.CreateBuilder("orders", Platform.Define("testlocal", "TestLocal"));
+            var app = FabricApplication.CreateBuilder("orders", FabricApplicationTarget.Define("testlocal", "TestLocal"));
 
             /* case */
 
@@ -86,7 +86,7 @@ public sealed class CompileRefusalTests
         {
             "30-composite-as-exposure-target", "CS0029",
             """
-            var app = FabricApplication.CreateBuilder("identity", Platform.Define("testlocal", "TestLocal"));
+            var app = FabricApplication.CreateBuilder("identity", FabricApplicationTarget.Define("testlocal", "TestLocal"));
 
             var hub = app.TestComposites.Add("identity");
 
@@ -102,7 +102,7 @@ public sealed class CompileRefusalTests
         {
             "39-port-name-is-typed", "CS0029",
             """
-            var app = FabricApplication.CreateBuilder("orders", Platform.Define("testlocal", "TestLocal"));
+            var app = FabricApplication.CreateBuilder("orders", FabricApplicationTarget.Define("testlocal", "TestLocal"));
 
             var ordersApi = app.TestPrograms.Add<Projects.Program>("orders-api");
 
@@ -118,7 +118,7 @@ public sealed class CompileRefusalTests
         {
             "44-string-where-a-resource-belongs", "CS0029",
             """
-            var app = FabricApplication.CreateBuilder("orders", Platform.Define("testlocal", "TestLocal"));
+            var app = FabricApplication.CreateBuilder("orders", FabricApplicationTarget.Define("testlocal", "TestLocal"));
 
             /* case */
 
@@ -132,7 +132,7 @@ public sealed class CompileRefusalTests
         {
             "54-allowbind-on-an-exposure", "CS0117",
             """
-            var app = FabricApplication.CreateBuilder("reports", Platform.Define("testlocal", "TestLocal"));
+            var app = FabricApplication.CreateBuilder("reports", FabricApplicationTarget.Define("testlocal", "TestLocal"));
             var api = app.TestPrograms.Add<Projects.Program>("reports-api");
             /* case */
 
@@ -146,7 +146,7 @@ public sealed class CompileRefusalTests
         {
             "75-callback-without-the-required-argument", "CS1660",
             """
-            var app = FabricApplication.CreateBuilder("orders", Platform.Define("testlocal", "TestLocal"));
+            var app = FabricApplication.CreateBuilder("orders", FabricApplicationTarget.Define("testlocal", "TestLocal"));
 
             /* case */
                 options.Path = "/api/orders";
@@ -170,7 +170,7 @@ public sealed class CompileRefusalTests
         {
             "76-gateway-listeners-with-no-callback", "CS0021 CS9035",
             """
-            var app = FabricApplication.CreateBuilder("orders", Platform.Define("testlocal", "TestLocal"));
+            var app = FabricApplication.CreateBuilder("orders", FabricApplicationTarget.Define("testlocal", "TestLocal"));
 
             /* case */
 

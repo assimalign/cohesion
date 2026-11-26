@@ -10,7 +10,7 @@ namespace Assimalign.Cohesion.Fabric;
 /// <summary>
 /// Provides common resource declaration behavior and access controls.
 /// </summary>
-public abstract class ResourceDeclaration : PlatformBlockHolder, IResourceDeclaration
+public abstract class ResourceDeclaration : PlatformOptionsCollection, IResourceDeclaration
 {
     private readonly List<IFabricApplicationBuilder> _waitingIn = new();
     private string? _declaredAs;
@@ -41,11 +41,11 @@ public abstract class ResourceDeclaration : PlatformBlockHolder, IResourceDeclar
     /// <exception cref="NotSupportedException">The getter is called.</exception>
     public DeclarationList<RoleAssignment> RoleAssignments
     {
-        [Obsolete(Written.List, true)] get => throw Written.Never();
+        [Obsolete(DeclarationObsoleteMessages.List, true)] get => throw DeclarationObsoleteMessages.Never();
         set
         {
             Wrote();
-            _roleAssignments = Declared.List(value, "RoleAssignments");
+            _roleAssignments = FabricDeclarationException.ThrowIfInvalidList(value, "RoleAssignments");
         }
     }
 
@@ -73,7 +73,7 @@ public abstract class ResourceDeclaration : PlatformBlockHolder, IResourceDeclar
     [EditorBrowsable(EditorBrowsableState.Never)]
     protected T Points<T>(T? resource, string member) where T : class
     {
-        var known = Declared.NotNull(resource, member);
+        var known = FabricDeclarationException.ThrowIfNull(resource, member);
         NamesResource((known as Resource)?.Identity);
         return known;
     }
@@ -121,10 +121,10 @@ public abstract class ResourceDeclaration : PlatformBlockHolder, IResourceDeclar
                 string.Format(CultureInfo.CurrentCulture, ErrorMessages.DeclarationObjectReused, _declaredAs, context.Identity.Name));
         }
         OnDeclare(context);
-        context.Blocks(this);
+        context.ApplyPlatformOptions(this);
         context.Access(_resourceLock, _roleAssignments, BindNames);
         _declaredAs = context.Identity.Name.Value;
-        SealBlocks(string.Format(CultureInfo.CurrentCulture, ErrorMessages.ClosedDeclaration, _declaredAs));
+        SealPlatformOptions(string.Format(CultureInfo.CurrentCulture, ErrorMessages.ClosedDeclaration, _declaredAs));
         context.Complete();
     }
 }

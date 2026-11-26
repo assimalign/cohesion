@@ -41,12 +41,12 @@ public sealed class ExposureDeclaration : ResourceDeclaration
     /// <exception cref="NotSupportedException">The getter is called.</exception>
     public DeclarationList<PortName> Ports
     {
-        [Obsolete(Written.List, true)]
-        get => throw Written.Never();
+        [Obsolete(DeclarationObsoleteMessages.List, true)]
+        get => throw DeclarationObsoleteMessages.Never();
         set
         {
             Wrote();
-            _ports = Declared.List(value, "Ports");
+            _ports = FabricDeclarationException.ThrowIfInvalidList(value, "Ports");
         }
     }
 
@@ -81,7 +81,7 @@ public sealed class ExposureDeclaration : ResourceDeclaration
         set
         {
             Wrote();
-            _host = Declared.NotNull(value, "Host");
+            _host = FabricDeclarationException.ThrowIfNull(value, "Host");
         }
     }
 
@@ -93,7 +93,7 @@ public sealed class ExposureDeclaration : ResourceDeclaration
         set
         {
             Wrote();
-            _path = Declared.NotNull(value, "Path");
+            _path = FabricDeclarationException.ThrowIfNull(value, "Path");
         }
     }
 
@@ -132,7 +132,7 @@ public sealed class ExposureDeclaration : ResourceDeclaration
         {
             throw context.Refuse(ErrorMessages.ExposureStripNeedsPrefix);
         }
-        Names.Host(_host, context);
+        FabricDeclarationException.ThrowIfInvalidHost(_host, context);
         var known = "Its ports are: " + string.Join(", ", _target!.Ports.Select(port => port.Name)) + ".";
         if (_ports is { Length: 0 })
         {
@@ -153,7 +153,7 @@ public sealed class ExposureDeclaration : ResourceDeclaration
                 throw context.Refuse(string.Format(CultureInfo.CurrentCulture, ErrorMessages.ExposurePortOwnerInvalid,
                     name.Name, name.Owner?.ToString() ?? name.OwnerType.Value, _target.Name, _target.Identity.Type, known, example));
             }
-            if (port.Exposure == PortExposure.Never)
+            if (port.Exposure == ProgramPortExposure.Never)
             {
                 throw context.Refuse(string.Format(CultureInfo.CurrentCulture, ErrorMessages.ExposurePortNeverExposed, _target.Name, port.Name));
             }
@@ -164,7 +164,7 @@ public sealed class ExposureDeclaration : ResourceDeclaration
         }
         var taken = _ports is not null
             ? _ports.Select(port => port.Name).ToArray()
-            : _target.Ports.Where(port => port.Exposure == PortExposure.ByDefault)
+            : _target.Ports.Where(port => port.Exposure == ProgramPortExposure.ByDefault)
                 .Select(port => port.Name).ToArray();
         if (taken.Length == 0)
         {

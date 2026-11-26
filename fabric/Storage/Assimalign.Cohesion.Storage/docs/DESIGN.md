@@ -28,7 +28,7 @@ The dotted edge is the reference COHFAB001 rejects (rule F4).
 
 - **Capacity is a number of bytes on the wire.** `VolumeSpec` uses a primitive byte count.
   At the declaration line, `ByteSize` validates a unit-bearing literal. Storage classes,
-  snapshots, and backup can be added as platform blocks or later portable fields.
+  snapshots, and backup can be added as platform options or later portable fields.
 - **One access mode.** `VolumeAccessMode` uses the Storage.ResourceModel namespace.
   AppHost declarations and the wire spec use the same enum.
 - **One import for the typed section.** `StorageSection`, `VolumeDeclaration`, `Volume`,
@@ -37,14 +37,14 @@ The dotted edge is the reference COHFAB001 rejects (rule F4).
   namespace under the
   [namespace rule](../../../../.claude/rules/general-rules.md#every-project-pins-its-rootnamespace-and-code-declares-it).
   The section, declaration, handle, and permission group are concrete so that the verb,
-  target-typed initializer, and named permissions stay typed. This is the authoring exception
+  target-typed initializer, and named permissions stay typed. This is the declaration exception
   to interface-first. Storage composition uses the public, IntelliSense-hidden Fabric
-  `IResourceScope` and `Callback` APIs for provider authors.
+  `IFabricApplicationResourceCollection` and `DeclarationCallback` APIs for provider authors.
 - **Two ways to supply a volume.** `AddVolume(name, declaration)` uses a `VolumeDeclaration`
   object. `AddVolume(name, size, configure)` takes the `ByteSize` first and allows an optional
   synchronous callback. Both return a `Volume`. The compiler refuses a missing required size
   or an incompatible value type. The declaration line refuses invalid size literals, null
-  size or declaration objects, repeated writes, and duplicate names in the same scope.
+  size or declaration objects, repeated writes, and duplicate names in the same resource collection.
 
 ## Non-goals
 

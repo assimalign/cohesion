@@ -3,7 +3,7 @@
 ## Design intent
 
 Workloads.ResourceModel defines the portable desired state and the contract a platform implements to
-run it. Typed platform blocks in `spec.platforms.<platform>` carry platform-specific settings.
+run it. Typed platform options in `spec.platforms.<platform>` carry platform-specific settings.
 
 ## Family map
 
@@ -26,10 +26,10 @@ flowchart LR
   Capability checks report `WorkloadSourceAmbiguous` if JSON yields both or neither.
 - `WorkloadSpec` can gain fields as drivers adopt them. The small driver contract is shared
   across platforms. Drivers own revision and workload-hash decisions.
-- `WorkloadPortSpec` and `WorkloadPortProtocol` describe listening ports without a dependency on
+- `WorkloadPort` and `WorkloadPortProtocol` describe listening ports without a dependency on
   Fabric.Programs. Port validation keeps the same name grammar and number range. JSON keeps the
   `port` key, uses `Tcp` and `Udp`, and omits the default protocol. AppHosts use
-  Fabric.Programs' `WorkloadPort` and `PortProtocol`.
+  Fabric.Programs' `ProgramPort` and `PortProtocol`.
 
 ## AOT posture
 

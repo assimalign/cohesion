@@ -35,7 +35,7 @@ its own `.github/workflows/fabric-<name>.yml` and listed in `scripts/modules/Coh
 
 | Rule | Says | Enforced by |
 | --- | --- | --- |
-| **F1** | `fabric/` never references `resources/`; it may reference `libraries/` | **COHLIB001**, whose scope includes `fabric/**` |
+| **F1** | `fabric/` never references `resources/`; it may reference `libraries/` | **COHLIB001**, which includes `fabric/**` |
 | **F2** | `fabric/` holds no platform client and no out-of-process driver; only the in-process platform | Review |
 | **F3** | Inside `resources/`, only `Assimalign.Cohesion.ResourceManager.Hosting` and an area's `Assimalign.Cohesion.<Area>.ResourceProvider` may resolve a `fabric/**` assembly | **COHRES005** |
 | **F4** | Fabric areas do not reference each other; they meet through `$ref` | **COHFAB001** |
@@ -64,6 +64,27 @@ are exempt. None has an opt-out property.
   resolved assembly closure.
 - **COHRES005** also exempts the ResourceManager area's own framework producers by exact identity,
   because its runtime framework carries `ResourceManager.Hosting` and with it the fabric closure.
+
+## Declaration glossary
+
+| Term | Use in Fabric |
+| --- | --- |
+| Application target | `FabricApplicationTarget` identifies a platform selected by the application. `Platforms` supplies targets. `FabricApplicationTargetSection` declares resources for one target. |
+| Resource collection | `IFabricApplicationResourceCollection` receives declarations from area sections. |
+| Network endpoint resource | `INetworkEndpointResource` identifies a resource that can participate in networking declarations. |
+| Platform options | `IPlatformOptions` and `PlatformOptions` define the platform hook. Name concrete types `<Platform><Kind>Options`, such as `InProcessWorkloadOptions`. |
+| Platform options collection and context | `PlatformOptionsCollection` holds one options object per target. `PlatformOptionsContext` carries the target, location, and declaration data used to apply the options. |
+| External application and resource section | `ExternalApplication`, `ExternalResourceSection<T>`, and `External<Area>Section` provide typed references to resources in another application. |
+| Declaration and initializer | `Declaration` implements `IDeclaration`. `DeclarationCallback` applies an object or synchronous callback. An `IResourceDeclarationInitializer` supplies initial facts before resource validation. |
+| Program descriptor | `ProgramDescriptor` holds fixed program facts, including `ProgramPrivileges` and `ProgramPortDescriptor` entries with a `ProgramPortExposure`. An AppHost adds a `ProgramPort`, and the workload wire contract stores a `WorkloadPort`. |
+| Declaration collections | `DeclarationMap` freezes maps, and `DeclarationMap<TValue>` holds typed entries. `DeclarationMapFactory` and `DeclarationListFactory` support compiler binding. |
+| Refusals and declaration names | `FabricDeclarationException` supplies refusals. `DeclarationName` and `DeclarationHostName` validate the two declaration grammars. `DeclarationObsoleteMessages` supplies compiler diagnostics. |
+
+The Fabric root keeps interfaces in `Abstractions/`, the target and guided options in `Platforms/`,
+declarations and provider hooks in `Declarations/`, and maps and factories in `Collections/`.
+Declaration refusals belong in `Exceptions/` and name grammars in `ValueObjects/`.
+Area extension names are `<Area>FabricApplicationExtensions`, `<Area>RolesExtensions`, or
+`<Area>PermissionsExtensions` according to the receiver.
 
 ## Code rules specific to fabric
 

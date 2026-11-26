@@ -23,7 +23,7 @@ public class InProcessPlatformTests
         registration.FaultClassifiers.Count.ShouldBe(1);
         var extension = registration.Extensions.Single();
         extension.HostType.ShouldBe(WorkloadResourceTypes.Workloads);
-        extension.HubType.ShouldBe(typeof(InProcessWorkload));
+        extension.HubType.ShouldBe(typeof(InProcessWorkloadOptions));
     }
 
     [Theory(DisplayName = "Cohesion Test [Fabric.InProcess] - Classify: Should map the platform's reasons onto the catalog")]
@@ -50,7 +50,7 @@ public class InProcessPlatformTests
     public void Read_WorkloadBlock_ShouldReadKnownVersionOnly()
     {
         // Arrange
-        var extension = (FabricPlatformOptionsReader<InProcessWorkload>)FabricPlatformRegistration.Create(new InProcessPlatform()).Extensions.Single();
+        var extension = (FabricPlatformOptionsReader<InProcessWorkloadOptions>)FabricPlatformRegistration.Create(new InProcessPlatform()).Extensions.Single();
         using var block = JsonDocument.Parse("""{ "contentRoot": "wwwroot" }""");
 
         // Act

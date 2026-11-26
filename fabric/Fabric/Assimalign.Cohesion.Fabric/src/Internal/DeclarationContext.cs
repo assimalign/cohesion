@@ -12,7 +12,7 @@ namespace Assimalign.Cohesion.Fabric.Internal;
 internal sealed class DeclarationContext : IResourceDeclarationContext
 {
     private readonly IFabricApplicationBuilder _app;
-    private readonly IResourceDeclarationDefaults? _defaults;
+    private readonly IResourceDeclarationInitializer? _defaults;
     private readonly List<string> _facts = new();
     private readonly Dictionary<string, string[]> _remembered = new();
     private Func<IResourceDeclarationContext, string?>? _complete;
@@ -24,7 +24,7 @@ internal sealed class DeclarationContext : IResourceDeclarationContext
     /// <param name="defaults">The resource-type declaration hook, if any.</param>
     /// <param name="runsPrivileged">Whether the scope supports elevated requirements.</param>
     internal DeclarationContext(IFabricApplicationBuilder app, ResourceIdentity identity,
-        IResourceDeclarationDefaults? defaults, bool runsPrivileged = false)
+        IResourceDeclarationInitializer? defaults, bool runsPrivileged = false)
     {
         _app = app;
         Identity = identity;
@@ -99,7 +99,7 @@ internal sealed class DeclarationContext : IResourceDeclarationContext
     /// <param name="member">The name of the declaration member.</param>
     /// <exception cref="InvalidOperationException">The target is from another builder or is unavailable on the block’s platform.</exception>
     /// <remarks>For use by provider, fabric or platform packages.</remarks>
-    public void ReferenceFromBlock(ResourceIdentity? target, BlockSite site, string member)
+    public void ReferenceFromPlatformOptions(ResourceIdentity? target, PlatformOptionsContext site, string member)
     {
         if (Mine(target) is { OnlyOn: { } platform } && platform != site.Platform)
         {
@@ -197,16 +197,16 @@ internal sealed class DeclarationContext : IResourceDeclarationContext
     }
 
     /// <summary>
-    /// Validates and applies the platform blocks attached at this site.
+    /// Validates and applies the attached platform options.
     /// </summary>
-    /// <param name="holder">The object holding the attached blocks, if supplied.</param>
+    /// <param name="options">The collection of options, if supplied.</param>
     /// <param name="prefix">The prefix for the reported value.</param>
-    /// <param name="data">The declaration-specific data for this site, if supplied.</param>
-    /// <exception cref="InvalidOperationException">A block targets an unavailable platform or refuses the declaration.</exception>
+    /// <param name="data">The declaration-specific data for the options, if supplied.</param>
+    /// <exception cref="InvalidOperationException">The options target an unavailable platform or refuse the declaration.</exception>
     /// <remarks>For use by provider, fabric or platform packages.</remarks>
-    public void Blocks(PlatformBlockHolder? holder, string prefix = "", object? data = null)
+    public void ApplyPlatformOptions(PlatformOptionsCollection? options, string prefix = "", object? data = null)
     {
-        foreach (var (platform, block) in holder?.Blocks() ?? [])
+        foreach (var (platform, platformOptions) in options?.GetOptions() ?? [])
         {
             var word = platform.Word;
             if (!_app.TargetPlatforms.Contains(platform))
@@ -217,7 +217,7 @@ internal sealed class DeclarationContext : IResourceDeclarationContext
             {
                 throw Refuse(string.Format(CultureInfo.CurrentCulture, ErrorMessages.UnusedPlatformBlock, only, word));
             }
-            block.Declare(this, new(platform, data ?? _defaults, prefix + word + " block"));
+            platformOptions.Declare(this, new(platform, data ?? _defaults, prefix + word + " block"));
             _facts.Add($"{prefix}{word} block");
         }
     }
@@ -227,7 +227,7 @@ internal sealed class DeclarationContext : IResourceDeclarationContext
         _app.Authorization.RefuseResourceAssignments(Identity.Type, roles, Refuse);
         for (var index = 0; index < allowBind.Length; index++)
         {
-            var name = Names.Check(allowBind[index], "an application name in AllowBind");
+            var name = FabricDeclarationException.ThrowIfInvalidName(allowBind[index], "an application name in AllowBind");
             if (name == _app.Name)
             {
                 throw Refuse(string.Format(CultureInfo.CurrentCulture, ErrorMessages.AllowBindSelfGrant, name));

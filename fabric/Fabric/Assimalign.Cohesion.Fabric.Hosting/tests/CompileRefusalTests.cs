@@ -145,7 +145,7 @@ public sealed class CompileRefusalTests
         {
             "16-widen-platforms-later", "CS1061",
             """
-            var third = Platform.Define("third", "Third");
+            var third = FabricApplicationTarget.Define("third", "Third");
             /* case */
 
             return await app.Build().RunAsync(args);
@@ -240,7 +240,7 @@ public sealed class CompileRefusalTests
             {
                 public static class OtherProviderExtensions
                 {
-                    extension(IResourceScope scope)
+                    extension(IFabricApplicationResourceCollection scope)
                     {
             /* case */
                     }

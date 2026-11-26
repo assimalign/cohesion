@@ -31,5 +31,5 @@ public sealed class Output<T> where T : notnull
 
     /// <inheritdoc />
 public override string ToString()
-        => Declared.Mark($"the output '{Ref.Path?.Split('/')[^1]}' of '{Source.Name}'");
+        => FabricDeclarationException.MarkReference($"the output '{Ref.Path?.Split('/')[^1]}' of '{Source.Name}'");
 }

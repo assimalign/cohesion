@@ -21,7 +21,7 @@ public sealed class VolumeDeclaration : ResourceDeclaration
         set
         {
             Wrote();
-            _size = Declared.NotNull(value, "Size");
+            _size = FabricDeclarationException.ThrowIfNull(value, "Size");
         }
     }
 

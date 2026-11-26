@@ -2,27 +2,28 @@
 
 ## Program declarations
 
-`IProject<TResource>` constrains the project type accepted by each typed program verb.
-`IProjectDeclaration` gives the section a way to assign the selected project.
+`IProgramProject<TResource>` constrains the project type accepted by each typed program verb.
+`IProgramDeclaration` gives the section a way to assign the selected project.
 `ProgramDeclaration` forwards that contract to its protected project hook. Providers derive
 from `ProgramDeclaration` and `TierDeclaration` and select the hatch that exposes their supported
 settings. Concrete hatches and mounts support target-typed initialization.
 
-Programs owns `Predefined`, `PlatformNeeds`, `Size`, `Scale`, `WorkloadClass`, and the port
-types `ResourcePort`, `PortProtocol`, `PortExposure`, and `PortName`. `Predefined` implements
-the Fabric defaults hook. It validates platform requirements before the declaration runs and
+Programs owns `ProgramDescriptor`, `ProgramPrivileges`, `Size`, `Scale`, `WorkloadClass`, and the port
+types `ProgramPortDescriptor`, `PortProtocol`, `ProgramPortExposure`, and `PortName`. `ProgramDescriptor`
+implements `IResourceDeclarationInitializer`. It validates platform requirements before the declaration runs and
 initializes the program's declared facts. `ProgramDeclaration` and provider hooks validate
 the source, settings, sizing, and port conflicts. At completion Programs claims the physical
-name within the application and renders the class or composite label. Tier blocks receive the
-tier's defaults at their attachment site.
+name within the application and renders the class or composite label. Platform options on a tier
+receive its descriptor through `PlatformOptionsContext`.
 
 `IPhysicalResource` and `IProgramResource` describe physical and single-program resources.
 `PhysicalResource` covers single programs and composites. `ProgramResource.Ports` holds
 the effective ports for a single program, including hatch ports. Networking uses those ports
 and checks typed `PortName` ownership. Providers and platforms call `GetScale` on
-`IResourceDeclarationContext` or `ResourceIdentity` and `GetPredefined` on `BlockSite` to read
-program facts. Method names keep the `Scale` property lookup on the AppHost surface unchanged.
-`WorkloadPort` describes an AppHost port. Workloads.ResourceModel owns the wire spec.
+`IResourceDeclarationContext` or `ResourceIdentity` and `GetProgramDescriptor` on
+`PlatformOptionsContext` to read program facts. Method names keep the `Scale` property lookup on the AppHost surface unchanged.
+`ProgramPort` describes a port declared by an AppHost. Workloads.ResourceModel owns the stored
+`WorkloadPort` record and its `WorkloadPortProtocol` enum.
 Mounts use Fabric's `VolumeResource` handle.
 
 ## Family map

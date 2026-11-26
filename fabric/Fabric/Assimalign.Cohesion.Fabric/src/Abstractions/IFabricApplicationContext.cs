@@ -10,7 +10,7 @@ public interface IFabricApplicationContext
     string Name { get; }
 
     /// <summary>Gets the fixed list of target platforms.</summary>
-    IReadOnlyList<Platform> TargetPlatforms { get; }
+    IReadOnlyList<FabricApplicationTarget> TargetPlatforms { get; }
 
     /// <summary>Gets the built application's service provider.</summary>
     IServiceProvider ServiceProvider { get; }

@@ -20,7 +20,7 @@ public sealed class ProgramProject : Project
     /// <remarks>For packages implementing declaring verbs with a project type argument.</remarks>
     [EditorBrowsable(EditorBrowsableState.Never)]
     public static ProgramProject Of<TProject, TResource>()
-        where TProject : IProject<TResource>
+        where TProject : IProgramProject<TResource>
         where TResource : PhysicalResource
         => new(TProject.Path);
 }

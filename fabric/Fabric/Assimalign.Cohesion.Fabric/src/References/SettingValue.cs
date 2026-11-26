@@ -42,7 +42,7 @@ public sealed class SettingValue
     /// <returns>The converted value, or null when the input is null.</returns>
     /// <exception cref="ArgumentException">The literal contains the marked text of a reference.</exception>
     public static implicit operator SettingValue(string literal)
-        => literal is null ? null! : new(FabricValue<string>.FromLiteral(Declared.Literal(literal)), false);
+        => literal is null ? null! : new(FabricValue<string>.FromLiteral(FabricDeclarationException.ThrowIfLiteralContainsReference(literal)), false);
 
     /// <summary>
     /// Converts a parameter to a structural reference.

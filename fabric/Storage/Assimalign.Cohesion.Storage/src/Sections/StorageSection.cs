@@ -11,9 +11,9 @@ namespace Assimalign.Cohesion.Fabric.Providers;
 // Deviates from the repo interface-first rule per design decision: the authoring API exposes a concrete section to provide its typed verbs.
 public sealed class StorageSection
 {
-    private readonly IResourceScope _scope;
+    private readonly IFabricApplicationResourceCollection _scope;
 
-    internal StorageSection(IResourceScope scope)
+    internal StorageSection(IFabricApplicationResourceCollection scope)
     {
         _scope = scope;
     }
@@ -26,7 +26,7 @@ public sealed class StorageSection
     /// <exception cref="InvalidOperationException">The declaration is refused in this scope.</exception>
     [OverloadResolutionPriority(1)]
     public Volume AddVolume(string name, VolumeDeclaration declaration)
-        => new(_scope.Declare(Volume.Type, name, Callback.Object(name, declaration)));
+        => new(_scope.Declare(Volume.Type, name, DeclarationCallback.Object(name, declaration)));
 
     /// <summary>Declares a volume.</summary>
     /// <param name="name">The name of the resource.</param>
@@ -36,5 +36,5 @@ public sealed class StorageSection
     /// <exception cref="ArgumentException">A supplied name or declaration value is invalid.</exception>
     /// <exception cref="InvalidOperationException">The declaration is refused in this scope.</exception>
     public Volume AddVolume(string name, ByteSize size, Action<VolumeDeclaration>? configure = null)
-        => new(_scope.Declare(Volume.Type, name, Callback.Run(name, new() { Size = size }, configure)));
+        => new(_scope.Declare(Volume.Type, name, DeclarationCallback.Run(name, new() { Size = size }, configure)));
 }

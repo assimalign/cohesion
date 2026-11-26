@@ -5,7 +5,7 @@ namespace Assimalign.Cohesion.Workloads.Tests.TestObjects;
 
 public sealed class TestVolume(ResourceIdentity identity) : VolumeResource(identity)
 {
-    public static TestVolume Add(IResourceScope scope, string name)
+    public static TestVolume Add(IFabricApplicationResourceCollection scope, string name)
         => new ResourceSection<TestVolume, TestVolumeDeclaration>(
             scope, "Testing.Storage/volumes", null, identity => new TestVolume(identity)).Add(name);
 }
@@ -18,19 +18,19 @@ public sealed class TestVolumeDeclaration : ResourceDeclaration
 
 public sealed class TestProgram(ResourceIdentity identity) : ProgramResource(identity, Defaults)
 {
-    private static Predefined Defaults { get; } = new() { Class = WorkloadClass.Stateless };
+    private static ProgramDescriptor Defaults { get; } = new() { Class = WorkloadClass.Stateless };
 }
 
 public static class Projects
 {
     public static AppHostProject OrdersAppHost { get; } = AppHostProject.Generated("Orders.AppHost.csproj");
 
-    public sealed class Workload : IProject<Assimalign.Cohesion.Fabric.Providers.Workload>
+    public sealed class Workload : IProgramProject<Assimalign.Cohesion.Fabric.Providers.Workload>
     {
         public static string Path => "TestWorkload.csproj";
     }
 
-    public sealed class Program : IProject<TestProgram>
+    public sealed class Program : IProgramProject<TestProgram>
     {
         public static string Path => "TestProgram.csproj";
     }
@@ -38,7 +38,7 @@ public static class Projects
 
 public static class AuthoringTestProvider
 {
-    extension(IResourceScope scope)
+    extension(IFabricApplicationResourceCollection scope)
     {
         public ProgramSection<TestProgram, TestProgramDeclaration> TestPrograms
             => new(scope, "Testing.Programs/programs", null, identity => new TestProgram(identity));

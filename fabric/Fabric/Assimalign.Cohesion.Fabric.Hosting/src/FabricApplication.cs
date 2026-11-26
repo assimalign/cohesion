@@ -74,9 +74,9 @@ public sealed class FabricApplication : Host<FabricApplicationContext>, IFabricA
     /// <returns>A builder for the application.</returns>
     /// <exception cref="ArgumentException">A platform is null or duplicated, or the application name is invalid.</exception>
     public static FabricApplicationBuilder CreateBuilder(
-        string name, Platform targetPlatform, params Platform[] moreTargetPlatforms)
+        string name, FabricApplicationTarget targetPlatform, params FabricApplicationTarget[] moreTargetPlatforms)
     {
-        Platform[] platforms = [targetPlatform, .. moreTargetPlatforms];
+        FabricApplicationTarget[] platforms = [targetPlatform, .. moreTargetPlatforms];
         if (platforms.Any(platform => platform is null))
         {
             throw new ArgumentException(ErrorMessages.NullTargetPlatform);
@@ -86,7 +86,7 @@ public sealed class FabricApplication : Host<FabricApplicationContext>, IFabricA
         {
             throw new ArgumentException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.DuplicateTargetPlatform, twice.Key));
         }
-        return new(Names.Check(name, "an application name"), platforms);
+        return new(FabricDeclarationException.ThrowIfInvalidName(name, "an application name"), platforms);
     }
 
     private string? ReadArguments(string[] args, out string command, out string? selectedValue)

@@ -1,7 +1,7 @@
 # Assimalign.Cohesion.Fabric
 
 Shared AppHost declarations, builder interfaces, and authorization. Providers extend
-`IFabricApplicationBuilder` or `IResourceScope` to expose typed sections. `IFabricApplication`
+`IFabricApplicationBuilder` or `IFabricApplicationResourceCollection` to expose typed sections. `IFabricApplication`
 represents the built application, and `IFabricApplicationRunner` executes the selected command.
 
 The package also holds callbacks, sealing collections, portable values, environment references,

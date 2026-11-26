@@ -19,7 +19,7 @@ public sealed class InProcessPlatform : FabricPlatform
     /// </summary>
     public static PlatformName PlatformName { get; } = new("inprocess");
 
-    internal static Platform AuthoringPlatform { get; } = Platform.Define(PlatformName.Value, "InProcess");
+    internal static FabricApplicationTarget AuthoringPlatform { get; } = FabricApplicationTarget.Define(PlatformName.Value, "InProcess");
 
     /// <summary>
     /// Gets the platform contract version this build serves.

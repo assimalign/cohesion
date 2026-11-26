@@ -5,5 +5,5 @@ namespace Assimalign.Cohesion.Workloads.Tests.TestObjects;
 
 internal static class AuthoringTestPlatform
 {
-    internal static Platform Local { get; } = Platform.Define("testlocal", "TestLocal");
+    internal static FabricApplicationTarget Local { get; } = FabricApplicationTarget.Define("testlocal", "TestLocal");
 }

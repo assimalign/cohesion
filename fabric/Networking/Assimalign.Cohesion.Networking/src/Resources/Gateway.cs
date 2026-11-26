@@ -7,7 +7,7 @@ namespace Assimalign.Cohesion.Fabric.Providers;
 /// Represents a shared entry point with named listeners.
 /// </summary>
 // Deviates from the repo interface-first rule per design decision: the authoring API uses a concrete resource handle to expose its type-specific members.
-public sealed class Gateway : FabricResource, INetworkPeer
+public sealed class Gateway : FabricResource, INetworkEndpointResource
 {
     internal static ResourceTypeName Type => "Cohesion.Networking/gateways";
 

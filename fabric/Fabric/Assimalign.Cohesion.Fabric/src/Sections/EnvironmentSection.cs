@@ -14,7 +14,7 @@ namespace Assimalign.Cohesion.Fabric;
 public sealed class EnvironmentSection
 {
     private readonly IFabricApplicationBuilder _app;
-    private readonly List<ExistingApplication> _applications = new();
+    private readonly List<ExternalApplication> _applications = new();
     private readonly Dictionary<string, string> _values = new();
 
     /// <summary>Creates the environment section owned by the application builder.</summary>
@@ -46,7 +46,7 @@ public sealed class EnvironmentSection
     private ResourceName Value(string name, string kind)
     {
         _app.RefuseAfterBuild($"The {kind} '{name}'");
-        Names.NotEmpty(name, $"A {kind}'s name");
+        FabricDeclarationException.ThrowIfNameEmpty(name, $"A {kind}'s name");
         if (!ResourceName.TryCreateEnvironmentValue(name, out var resourceName))
         {
             throw new ArgumentException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.EnvironmentValueNameInvalid, name, kind));
@@ -67,7 +67,7 @@ public sealed class EnvironmentSection
     /// <returns>The external application handle.</returns>
     /// <exception cref="ArgumentException">The name is invalid or the local stand-in is null.</exception>
     /// <exception cref="InvalidOperationException">The application references itself, repeats a reference, or reuses the same stand-in project.</exception>
-    public ExistingApplication Application(string name, AppHostProject localStandIn)
+    public ExternalApplication Application(string name, AppHostProject localStandIn)
     {
         _app.RefuseAfterBuild($"The application reference '{name}'");
         if (name == _app.Name)
@@ -88,7 +88,7 @@ public sealed class EnvironmentSection
         {
             throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.DuplicateAppHostStandIn, taken.Name, name));
         }
-        var application = new ExistingApplication(_app, Names.Check(name, "an application name"), localStandIn);
+        var application = new ExternalApplication(_app, FabricDeclarationException.ThrowIfInvalidName(name, "an application name"), localStandIn);
         _applications.Add(application);
         return application;
     }
