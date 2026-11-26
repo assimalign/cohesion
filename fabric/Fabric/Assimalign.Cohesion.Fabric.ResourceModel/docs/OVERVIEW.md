@@ -1,8 +1,8 @@
 # Assimalign.Cohesion.Fabric.ResourceModel
 
-The shared contracts for the application model. The
-ResourceManager, the AppHost, each fabric area, each area's resource provider, and each platform
-build on it.
+The shared wire and runtime contracts for the application model. The Fabric root and the three
+area ResourceModels reference this assembly directly. Providers, platforms, and the ResourceManager
+build on its contracts.
 
 ## What it holds
 
@@ -17,7 +17,7 @@ build on it.
 | Platforms | `IFabricPlatform`, `FabricPlatform`, `IFabricPlatformRegistry`, `IFabricPlatformOptionsReader`, `FabricPlatformOptionsReader<TOptions>`, `FabricPlatformRegistration` |
 | JSON | `FabricJsonContext`, `FabricRefJsonConverter`, `FabricStringValueJsonConverter` |
 
-The [fabric project map](../../../README.md) links to the Fabric root, Programs, and Hosting.
+The [fabric project map](../../../README.md) shows the 11 projects that compose the fabric.
 
 ## Dependencies
 

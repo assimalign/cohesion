@@ -18,7 +18,7 @@ receive its descriptor through `PlatformOptionsContext`.
 
 `IPhysicalResource` and `IProgramResource` describe physical and single-program resources.
 `PhysicalResource` covers single programs and composites. `ProgramResource.Ports` holds
-the effective ports for a single program, including hatch ports. Networking uses those ports
+the effective ports for a single program, including hatch ports. Networking.ResourceProvider uses those ports
 and checks typed `PortName` ownership. Providers and platforms call `GetScale` on
 `IResourceDeclarationContext` or `ResourceIdentity` and `GetProgramDescriptor` on
 `PlatformOptionsContext` to read program facts. Method names keep the `Scale` property lookup on the AppHost surface unchanged.
@@ -29,6 +29,8 @@ Mounts use Fabric's `VolumeResource` handle.
 ## Family map
 
 Fabric depends on Fabric.ResourceModel. Fabric.Programs and Fabric.Hosting each depend on Fabric.
+Workloads.ResourceProvider and Networking.ResourceProvider reference Fabric.Programs.
+The [fabric project map](../../../README.md) shows the complete set of references.
 
 | Assembly | Role |
 | --- | --- |

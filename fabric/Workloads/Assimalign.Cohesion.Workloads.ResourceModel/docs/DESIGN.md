@@ -7,12 +7,13 @@ run it. Typed platform options in `spec.platforms.<platform>` carry platform-spe
 
 ## Family map
 
-The Workloads AppHost project references Workloads.ResourceModel, which depends on Fabric.ResourceModel.
-The diagram shows the contract references within this family.
+The Workloads provider references Workloads.ResourceModel, which depends on Fabric.ResourceModel.
+InProcess also references this model for its workload capability profile and options registration.
 
 ```mermaid
 flowchart LR
-    Area["Assimalign.Cohesion.Workloads"] --> Model["Assimalign.Cohesion.Workloads.ResourceModel"]
+    Area["Assimalign.Cohesion.Workloads.ResourceProvider"] --> Model["Assimalign.Cohesion.Workloads.ResourceModel"]
+    InProcess["Fabric.InProcess"] --> Model
     Model --> FabricModel["Assimalign.Cohesion.Fabric.ResourceModel"]
 ```
 

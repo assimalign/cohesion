@@ -11,14 +11,19 @@ pair, which the removal deleted.
 
 Configuring the platform registers its fault classifier and workload options reader. The reader
 uses `FabricPlatformOptionsReader<InProcessWorkloadOptions>` to read `spec.platforms.inprocess`.
-The platform publishes its workload capabilities as a static value for validation. The diagram shows the contract dependencies.
+The platform publishes its workload capabilities as a static value for validation.
+
+## Family map
+
+InProcess references all three area providers for AppHost composition. It references
+Workloads.ResourceModel directly for workload capabilities and the workload resource type.
 
 ```mermaid
 flowchart LR
-    Platform["InProcessPlatform"] --> Classifier["InProcessFaultClassifier"]
-    Platform --> Extension["InProcessWorkloadExtension"]
-    Extension --> Options["InProcessWorkloadOptions"]
-    Platform --> Capabilities["WorkloadCapabilities"]
+    Platform["Fabric.InProcess"] --> Workloads["Workloads.ResourceProvider"]
+    Platform --> Networking["Networking.ResourceProvider"]
+    Platform --> Storage["Storage.ResourceProvider"]
+    Platform --> Model["Workloads.ResourceModel"]
 ```
 
 ## Decisions

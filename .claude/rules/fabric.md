@@ -16,20 +16,26 @@ fabric/
 │   ├── Assimalign.Cohesion.Fabric/            AppHost declarations and authorization
 │   ├── Assimalign.Cohesion.Fabric.Hosting/    AppHost composition
 │   └── Assimalign.Cohesion.Fabric.Programs/   program vocabulary
-├── Workloads/Assimalign.Cohesion.Workloads/
 ├── Workloads/Assimalign.Cohesion.Workloads.ResourceModel/
-├── Networking/Assimalign.Cohesion.Networking/
+├── Workloads/Assimalign.Cohesion.Workloads.ResourceProvider/
 ├── Networking/Assimalign.Cohesion.Networking.ResourceModel/
-├── Storage/Assimalign.Cohesion.Storage/
+├── Networking/Assimalign.Cohesion.Networking.ResourceProvider/
 ├── Storage/Assimalign.Cohesion.Storage.ResourceModel/
+├── Storage/Assimalign.Cohesion.Storage.ResourceProvider/
 └── InProcess/Assimalign.Cohesion.Fabric.InProcess/
 ```
 
 Fabric references Fabric.ResourceModel and owns AppHost declarations, role definitions, assignments, and locks.
+Each area's ResourceModel owns the stored spec and runtime vocabulary. Its ResourceProvider owns the
+AppHost section, declarations, handles, roles, permissions, and extensions. The Workloads and
+Networking providers reference their own ResourceModel and Fabric.Programs. The Storage provider
+references its own ResourceModel and Fabric. InProcess references all three providers and
+Workloads.ResourceModel.
 
 Each project has `{src,tests,docs}` like a library, resolves by name through
-`CohesionProjectReference` and `CohesionSharedSource` (both index `fabric\**`), and is built by
-its own `.github/workflows/fabric-<name>.yml` and listed in `scripts/modules/CohesionPackaging.psm1`.
+`CohesionProjectReference` and `CohesionSharedSource` (both index `fabric\**`), and appears in
+`scripts/modules/CohesionPackaging.psm1`. Each `.github/workflows/fabric-<area>.yml` builds and
+tests both projects in its area.
 
 ## Rules
 
@@ -51,8 +57,9 @@ are exempt. None has an opt-out property.
 
 - **COHFAB001** treats every folder under `fabric/` as an area except `Fabric/` (the resource model, root,
   Programs, and Hosting, which reference no area) and `InProcess/` (a platform,
-  which implements all of them). A new platform folder under `fabric/` needs the same carve-out
-  in the rule.
+  which implements all of them). The ResourceModel and ResourceProvider in one folder share the
+  same area identity. An area provider may reference its own ResourceModel. A new platform folder
+  under `fabric/` needs the same carve-out in the rule.
 - **COHFAB002** enforces three boundaries. Fabric.ResourceModel cannot reference any fabric/ project.
   Each area ResourceModel can reference only Fabric.ResourceModel within fabric/. Projects in
   fabric/Fabric/ cannot reference another fabric/ folder. The same boundaries apply to the
@@ -78,7 +85,7 @@ are exempt. None has an opt-out property.
 | Declaration and initializer | `Declaration` implements `IDeclaration`. `DeclarationCallback` applies an object or synchronous callback. An `IResourceDeclarationInitializer` supplies initial facts before resource validation. |
 | Program descriptor | `ProgramDescriptor` holds fixed program facts, including `ProgramPrivileges` and `ProgramPortDescriptor` entries with a `ProgramPortExposure`. An AppHost adds a `ProgramPort`, and the workload wire contract stores a `WorkloadPort`. |
 | Declaration collections | `DeclarationMap` freezes maps, and `DeclarationMap<TValue>` holds typed entries. `DeclarationMapFactory` and `DeclarationListFactory` support compiler binding. |
-| Refusals and declaration names | `FabricDeclarationException` supplies refusals. `DeclarationName` and `DeclarationHostName` validate the two declaration grammars. `DeclarationObsoleteMessages` supplies compiler diagnostics. |
+| Refusals and declaration names | Shared declaration checks throw `FabricDeclarationException`. `DeclarationName` and `DeclarationHostName` validate the two declaration grammars. `DeclarationObsoleteMessages` supplies compiler diagnostics. |
 
 The Fabric root keeps interfaces in `Abstractions/`, the target and guided options in `Platforms/`,
 declarations and provider hooks in `Declarations/`, and maps and factories in `Collections/`.
@@ -107,3 +114,5 @@ Area extension names are `<Area>FabricApplicationExtensions`, `<Area>RolesExtens
   application, and context use `Assimalign.Cohesion.Fabric.Hosting`. Area and InProcess AppHost
   types use `Assimalign.Cohesion.Fabric.Providers`. Resource models and InProcess runtime types
   use their assembly namespaces. See the [namespace rule](general-rules.md).
+- Each ResourceModel owns its wire enums. Networking and Storage ResourceProviders own their
+  AppHost enums and map them to the stored enums for the emit stage.

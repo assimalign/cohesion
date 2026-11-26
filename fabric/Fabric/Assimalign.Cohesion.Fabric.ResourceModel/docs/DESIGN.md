@@ -10,28 +10,31 @@ outside the BCL, so the AppHost, the ResourceManager, the fabric areas, and
 
 ## Where it sits
 
-The diagram shows which packages depend on the shared model. Each area resource model references
-it directly. Area AppHost projects use both their resource model and the Fabric AppHost family.
-The in-process platform uses the three area projects. The ResourceManager and future area
-providers use the shared contracts. COHFAB002 enforces the model boundaries.
+Each area ResourceModel and the Fabric root reference the shared model directly. The area
+ResourceProviders compose their models with Fabric or Fabric.Programs. Fabric.Hosting composes
+AppHosts through Fabric. InProcess uses the three area providers and Workloads.ResourceModel.
+The diagram shows these direct references within fabric.
 
 ```mermaid
 flowchart LR
-    Root["Assimalign.Cohesion.Fabric.ResourceModel"]
-    Areas["Workloads, Networking"] --> Programs["Fabric.Programs"]
-    Areas --> AreaModels["Workloads.ResourceModel, Networking.ResourceModel"]
-    Storage["Storage"] --> Fabric["Assimalign.Cohesion.Fabric"]
-    Storage --> StorageModel["Storage.ResourceModel"]
-    AreaModels --> Root
-    StorageModel --> Root
-    Programs --> Fabric
+    Root["Fabric.ResourceModel"]
+    Fabric["Assimalign.Cohesion.Fabric"] --> Root
+    Programs["Fabric.Programs"] --> Fabric
     Hosting["Fabric.Hosting"] --> Fabric
-    Fabric --> Root
-    InProcess["Fabric.InProcess"] --> Areas
+    Workloads["Workloads.ResourceProvider"] --> Programs
+    Workloads --> WorkloadModel["Workloads.ResourceModel"] --> Root
+    Networking["Networking.ResourceProvider"] --> Programs
+    Networking --> NetworkModel["Networking.ResourceModel"] --> Root
+    Storage["Storage.ResourceProvider"] --> Fabric
+    Storage --> StorageModel["Storage.ResourceModel"] --> Root
+    InProcess["Fabric.InProcess"] --> Workloads
+    InProcess --> Networking
     InProcess --> Storage
-    Platforms["Out-of-process platform packages"] --> AreaModels
-    Platforms --> StorageModel
+    InProcess --> WorkloadModel
 ```
+
+COHFAB002 enforces the model boundaries. External platform packages consume the area models
+for their runtime contracts.
 
 ## Decisions
 

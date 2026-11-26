@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+  <data name="ExposurePathInvalid" xml:space="preserve"><value>Path = "{0}" is not a path. Start it with "/": Path = "/{0}".</value></data>
+  <data name="ExposureRouteRequiresGateway" xml:space="preserve"><value>Host, Path and StripPrefix route on a gateway. Add Gateway = ..., or remove them.</value></data>
+  <data name="ExposureVisibilityWithGateway" xml:space="preserve"><value>Visibility says who reaches an address of the exposure's own, and this one is on a gateway, whose listener decides. Remove Visibility.</value></data>
+  <data name="ExposureStripNeedsPrefix" xml:space="preserve"><value>StripPrefix = true has no prefix to strip. Write Path = "/something", or remove it.</value></data>
+  <data name="ExposurePortsEmpty" xml:space="preserve"><value>Ports = [] exposes nothing. Remove Ports to expose the ports the type marks as exposable, or name them: Ports = [target.Port("name")]. {0}</value></data>
+  <data name="ExposurePortNeverExposed" xml:space="preserve"><value>the type of '{0}' keeps port '{1}' off every exposure. Remove it from Ports.</value></data>
+  <data name="ExposurePortDuplicate" xml:space="preserve"><value>port '{0}' is written twice in Ports. Keep one of the two.</value></data>
+  <data name="ExposureNoDefaultPorts" xml:space="preserve"><value>the type of '{0}' marks no port as exposable, so there is nothing to expose by default. Name the ports: Ports = [target.Port("name")]. {1}</value></data>
+  <data name="ExposureRouteDuplicate" xml:space="preserve"><value>exposure '{0}' already takes {1} on gateway '{2}'. A host and a path is one route: change Host or Path.</value></data>
+  <data name="ExposurePortOwnerInvalid" xml:space="preserve"><value>port '{0}' of {1} is not a port of the target '{2}' ({3}). {4} Write a port of the target itself: Ports = [{5}].</value></data>
+  <data name="GatewayListenerRequired" xml:space="preserve"><value>a gateway needs a listener. Write Listeners = new() { ["https"] = new() { Port = 443 } }.</value></data>
+  <data name="GatewayListenerDuplicate" xml:space="preserve"><value>listeners '{0}' and '{1}' both take port {2} for the same host. A port and a host is one listener: change one Port, or give each listener its own Host.</value></data>
+  <data name="NetworkingPortNumberInvalid" xml:space="preserve"><value>Port = {0} is not a port number. Write a number from 1 to 65535.</value></data>
+  <data name="ExposureVisibilityInvalid" xml:space="preserve"><value>Value must be a declared exposure visibility.</value></data>
+</root>

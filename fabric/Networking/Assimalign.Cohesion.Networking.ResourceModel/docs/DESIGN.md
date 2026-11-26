@@ -7,12 +7,12 @@ using its own routing and publication mechanisms.
 
 ## Family map
 
-The Networking AppHost project references Networking.ResourceModel, which depends on Fabric.ResourceModel.
+The Networking provider references Networking.ResourceModel, which depends on Fabric.ResourceModel.
 The diagram shows the contract references within this family.
 
 ```mermaid
 flowchart LR
-    Area["Assimalign.Cohesion.Networking"] --> Model["Assimalign.Cohesion.Networking.ResourceModel"]
+    Area["Assimalign.Cohesion.Networking.ResourceProvider"] --> Model["Assimalign.Cohesion.Networking.ResourceModel"]
     Model --> FabricModel["Assimalign.Cohesion.Fabric.ResourceModel"]
 ```
 

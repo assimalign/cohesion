@@ -1,6 +1,5 @@
 using System.Text.Json.Serialization;
 
-// File-level namespace exception: AppHosts use this enum through their shared Providers import.
 namespace Assimalign.Cohesion.Networking.ResourceModel;
 
 /// <summary>

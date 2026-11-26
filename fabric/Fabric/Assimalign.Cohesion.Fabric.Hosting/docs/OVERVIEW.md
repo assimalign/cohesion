@@ -18,6 +18,9 @@ The builder also carries `Configuration` (appsettings files and `COHESION_CONFIG
 and `Logging`, as the area hosting modules do.
 
 The concrete builder, application, and context use `Assimalign.Cohesion.Fabric.Hosting`.
-References Fabric, DependencyInjection, Hosting, Configuration and Logging.
+References Fabric, Configuration and its EnvironmentVariables and Json sources,
+DependencyInjection, FileSystem.Physical, Hosting, and Logging. AppHosts reference
+[InProcess and the area providers](../../../README.md) to make their targets and declaration
+verbs available.
 
 See [DESIGN.md](DESIGN.md).

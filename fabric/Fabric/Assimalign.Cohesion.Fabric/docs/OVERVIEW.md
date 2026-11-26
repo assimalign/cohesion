@@ -3,6 +3,8 @@
 Shared AppHost declarations, builder interfaces, and authorization. Providers extend
 `IFabricApplicationBuilder` or `IFabricApplicationResourceCollection` to expose typed sections. `IFabricApplication`
 represents the built application, and `IFabricApplicationRunner` executes the selected command.
+The three area ResourceProviders supply the typed AppHost sections in the
+[fabric project map](../../../README.md).
 
 The package also holds callbacks, sealing collections, portable values, environment references,
 resource identities, roles, permissions, principals, assignments, and resource locks. Resource

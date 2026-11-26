@@ -4,5 +4,5 @@
 `NetworkingResourceTypes` supplies the area's resource type ids. `NetworkingJsonContext`
 reads and writes the portable exposure spec.
 
-The project references Fabric.ResourceModel. The [Networking AppHost project](../../Assimalign.Cohesion.Networking/docs/OVERVIEW.md)
-uses these contracts for declarations. See [DESIGN.md](DESIGN.md).
+The project references Fabric.ResourceModel. The [Networking provider](../../Assimalign.Cohesion.Networking.ResourceProvider/docs/OVERVIEW.md)
+owns the AppHost declarations and visibility enum. See [DESIGN.md](DESIGN.md).

@@ -65,6 +65,9 @@ values compared by name.
 ## Family map
 
 Fabric depends on Fabric.ResourceModel. Fabric.Programs and Fabric.Hosting each depend on Fabric.
+Storage.ResourceProvider uses Fabric directly. The Workloads and Networking providers reach it
+through Fabric.Programs. See the [fabric project map](../../../README.md) for the area packages
+and the InProcess platform.
 
 | Assembly | Role |
 | --- | --- |

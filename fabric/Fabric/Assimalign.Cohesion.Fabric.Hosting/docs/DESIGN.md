@@ -49,9 +49,10 @@ the builder, so the two never meet on one name.
 Assimalign.Cohesion.Fabric.Hosting also references the shared Assimalign.Cohesion.Hosting and
 Assimalign.Cohesion.DependencyInjection libraries, and Configuration (with its Json and
 EnvironmentVariables sources), FileSystem.Physical and Logging. The AppHost declaration projects expose
-their contracts independently of the container. COHFAB003 reserves the shared hosting and
-dependency-injection assemblies for Fabric.Hosting and keeps this package out of the shipped
-Fabric dependency graph.
+their contracts independently of the container. AppHosts compose Hosting with the area
+ResourceProviders and the chosen platform from the [fabric project map](../../../README.md).
+COHFAB003 reserves the shared hosting and dependency-injection assemblies for Fabric.Hosting
+and keeps this package out of the other fabric projects' dependency graphs.
 
 ## Open questions
 

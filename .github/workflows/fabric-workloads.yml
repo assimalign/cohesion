@@ -3,7 +3,7 @@ on:
   push:
     paths:
       - "build/TestSupport/**"
-      # Includes the AppHost and ResourceModel projects and their shared build files.
+      # Includes the ResourceModel and ResourceProvider projects and their shared build files.
       - "fabric/Workloads/**"
       - "!fabric/Workloads/**/*.slnx"
       - "!fabric/Workloads/**/*.md"
@@ -60,8 +60,8 @@ jobs:
         # One leg per OS builds and tests the whole area: the inner list is a single matrix value
         # that .github/actions/build receives whole. The release inventory guard reads this list.
         projects: [[
-            "Assimalign.Cohesion.Workloads",
-            "Assimalign.Cohesion.Workloads.ResourceModel"
+            "Assimalign.Cohesion.Workloads.ResourceModel",
+            "Assimalign.Cohesion.Workloads.ResourceProvider"
           ]]
     steps:
       - uses: actions/checkout@v7

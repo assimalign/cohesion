@@ -7,12 +7,12 @@ workloads that mount it.
 
 ## Family map
 
-The Storage AppHost project references Storage.ResourceModel, which depends on Fabric.ResourceModel.
+The Storage provider references Storage.ResourceModel, which depends on Fabric.ResourceModel.
 The diagram shows the contract references within this family.
 
 ```mermaid
 flowchart LR
-    Area["Assimalign.Cohesion.Storage"] --> Model["Assimalign.Cohesion.Storage.ResourceModel"]
+    Area["Assimalign.Cohesion.Storage.ResourceProvider"] --> Model["Assimalign.Cohesion.Storage.ResourceModel"]
     Model --> FabricModel["Assimalign.Cohesion.Fabric.ResourceModel"]
 ```
 
