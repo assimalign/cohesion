@@ -34,6 +34,6 @@ public sealed class TestNetworkPolicyDeclaration : ResourceDeclaration
 
     public required ProgramResource AppliesTo { set => _subject = Points(value, nameof(AppliesTo)); }
 
-    protected override void OnDeclare(DeclarationContext context)
+    protected override void OnDeclare(IResourceDeclarationContext context)
         => context.Subject(_subject!, nameof(AppliesTo));
 }

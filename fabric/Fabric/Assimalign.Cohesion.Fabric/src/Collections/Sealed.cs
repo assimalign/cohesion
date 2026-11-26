@@ -8,6 +8,7 @@ namespace Assimalign.Cohesion.Fabric;
 /// </summary>
 /// <remarks>For use by provider, fabric or platform packages.</remarks>
 [EditorBrowsable(EditorBrowsableState.Never)]
+// Deviates from the repo interface-first rule per design decision: declaration setters use a static helper to seal typed maps.
 public static class Sealed
 {
     /// <summary>

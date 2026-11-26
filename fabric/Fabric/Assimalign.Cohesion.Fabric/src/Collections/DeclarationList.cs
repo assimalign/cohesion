@@ -7,6 +7,7 @@ namespace Assimalign.Cohesion.Fabric;
 /// Carries a snapshot of the items assigned to a declaration list.
 /// </summary>
 [EditorBrowsable(EditorBrowsableState.Never)]
+// Deviates from the repo interface-first rule per design decision: the collection builder named by DeclarationList<T> uses a static factory.
 public static class DeclarationList
 {
     /// <summary>

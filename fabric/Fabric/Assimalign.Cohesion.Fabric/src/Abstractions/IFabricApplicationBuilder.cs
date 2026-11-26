@@ -40,26 +40,22 @@ public interface IFabricApplicationBuilder : IResourceScope
     /// <summary>Refuses a write after the application has been built.</summary>
     /// <param name="what">The subject of the write.</param>
     /// <exception cref="InvalidOperationException">The application has already been built.</exception>
-    [EditorBrowsable(EditorBrowsableState.Never)]
-    void RefuseAfterBuild(string what);
+    internal void RefuseAfterBuild(string what);
 
     /// <summary>Tracks a declaration that references a resource until an Add verb receives it.</summary>
     /// <param name="declaration">The declaration to track.</param>
     /// <param name="resource">The referenced resource name.</param>
-    [EditorBrowsable(EditorBrowsableState.Never)]
-    void Wait(ResourceDeclaration declaration, string resource);
+    internal void Wait(ResourceDeclaration declaration, string resource);
 
     /// <summary>Removes the declaration from the builder's pending declarations.</summary>
     /// <param name="declaration">The declaration that arrived at an Add verb.</param>
-    [EditorBrowsable(EditorBrowsableState.Never)]
-    void Arrived(ResourceDeclaration declaration);
+    internal void Arrived(ResourceDeclaration declaration);
 
     /// <summary>Reserves a name or reference that only one resource may use.</summary>
     /// <param name="key">The item being reserved.</param>
     /// <param name="holder">The name of the resource reserving it.</param>
     /// <returns>The resource that already holds the claim, or null on success.</returns>
-    [EditorBrowsable(EditorBrowsableState.Never)]
-    string? Claim(string key, string holder);
+    internal string? Claim(string key, string holder);
 
     /// <summary>Registers a declaration for a single platform.</summary>
     /// <param name="type">The resource type identifier.</param>
@@ -71,7 +67,6 @@ public interface IFabricApplicationBuilder : IResourceScope
     /// <returns>The identity of the registered resource.</returns>
     /// <exception cref="ArgumentException">A name or declaration value is invalid.</exception>
     /// <exception cref="InvalidOperationException">The declaration conflicts with the application, platform or another declaration.</exception>
-    [EditorBrowsable(EditorBrowsableState.Never)]
-    ResourceIdentity Declare(ResourceTypeName type, string name, ResourceDeclaration declaration,
+    internal ResourceIdentity Declare(ResourceTypeName type, string name, ResourceDeclaration declaration,
         IResourceDeclarationDefaults? defaults, Platform onlyOn, bool runsPrivileged);
 }

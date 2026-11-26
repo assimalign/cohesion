@@ -59,4 +59,8 @@
   <data name="ApplicationCustomRoleAreaMismatch" xml:space="preserve"><value>'{0}' at application scope covers the {1} resources of '{2}', and it declares none, so the line grants nothing. Give the role a base of an area or a permission of a type this application declares, or remove the line.</value></data>
   <data name="ApplicationRoleAreaMismatch" xml:space="preserve"><value>'{0}' at application scope covers the {1} resources of '{2}', and it declares none, so the line grants nothing. Write Roles.Operator for every resource, or put the role in the RoleAssignments of one resource.</value></data>
   <data name="ApplicationRoleTypeMismatch" xml:space="preserve"><value>'{0}' at application scope covers the {1} resources of '{2}', and it declares none, so the line grants nothing. Give the role a permission of a type this application declares, or remove the line.</value></data>
+  <data name="UnusedDeclaration" xml:space="preserve"><value>A declaration ({0}) that names '{1}' was written and never passed to an Add verb, so it declares nothing. Pass it to its section's Add verb, or remove it.</value></data>
+  <data name="DuplicateResourceDeclaration" xml:space="preserve"><value>{0}/{1} is declared twice in application '{2}'. Give the second resource another name.</value></data>
+  <data name="ApplicationAlreadyBuilt" xml:space="preserve"><value>Build ran twice. Build the application once, after the declarations.</value></data>
+  <data name="DeclarationAfterBuild" xml:space="preserve"><value>{0} is written below Build. Move this line above Build.</value></data>
 </root>

@@ -1,5 +1,4 @@
 using System;
-using System.ComponentModel;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
@@ -20,8 +19,7 @@ public sealed class EnvironmentSection
 
     /// <summary>Creates the environment section owned by the application builder.</summary>
     /// <param name="app">The owning builder.</param>
-    [EditorBrowsable(EditorBrowsableState.Never)]
-    public EnvironmentSection(IFabricApplicationBuilder app)
+    internal EnvironmentSection(IFabricApplicationBuilder app)
     {
         this._app = app;
     }

@@ -2,14 +2,15 @@
 
 ## Build and execution
 
-The concrete builder implements `IFabricApplicationBuilder`. It records declarations, tracks
-references that need an Add verb, and validates application roles at build time. `Build` closes
+The concrete builder implements `IFabricApplicationBuilder` through the root's
+`FabricApplicationBuilderBase`, which registers and validates declarations. `Build` closes
 registration and creates one service provider with build and scope validation and dynamic code
 disabled. Hosting uses factory and instance registrations. The first build attempt closes the
 builder even when validation fails.
 
 `FabricApplication` derives from `Host<FabricApplicationContext>` and owns the provider through its
-context. Disposal releases factory-owned services. `RunAsync(args)` validates the command line,
+context. `IFabricApplication.Context` exposes the same instance through `IFabricApplicationContext`.
+Disposal releases factory-owned services. `RunAsync(args)` validates the command line,
 returns 2 for a usage mistake, and executes the selected command with the registered
 `IFabricApplicationRunner`. When no runner is registered, it prints the resource descriptions captured by `Build` and
 returns 0. Command execution ends when the runner returns.

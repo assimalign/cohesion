@@ -67,7 +67,7 @@ public sealed class EgressRuleDeclaration : ResourceDeclaration
     /// <summary>Validates the egress source, gateway and destination and records the rule.</summary>
     /// <param name="context">The context for the egress rule.</param>
     /// <exception cref="System.InvalidOperationException">The source or a reference is unavailable in this scope, or the host or destination port is invalid.</exception>
-    protected override void OnDeclare(DeclarationContext context)
+    protected override void OnDeclare(IResourceDeclarationContext context)
     {
         context.Subject(_from!, "From");
         context.Reference(_through);

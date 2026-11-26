@@ -27,7 +27,7 @@ internal sealed class ProgramDeclarationContext
     internal static ProgramDeclarationContext? Find(ResourceIdentity identity)
         => _programs.TryGetValue(identity, out var program) ? program : null;
 
-    internal static ProgramDeclarationContext For(DeclarationContext context, Predefined? defaults = null)
+    internal static ProgramDeclarationContext For(IResourceDeclarationContext context, Predefined? defaults = null)
     {
         if (Find(context.Identity) is { } program)
         {
@@ -40,7 +40,7 @@ internal sealed class ProgramDeclarationContext
         return program;
     }
 
-    internal void AddPorts(DeclarationContext context, IEnumerable<ResourcePort> added, string where)
+    internal void AddPorts(IResourceDeclarationContext context, IEnumerable<ResourcePort> added, string where)
     {
         foreach (var port in added)
         {
@@ -56,7 +56,7 @@ internal sealed class ProgramDeclarationContext
         }
     }
 
-    private string? Complete(DeclarationContext context)
+    private string? Complete(IResourceDeclarationContext context)
     {
         Ports = _ports.AsReadOnly();
         if (Defaults is null && Composite is null)

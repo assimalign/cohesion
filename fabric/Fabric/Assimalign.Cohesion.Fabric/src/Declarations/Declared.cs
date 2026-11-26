@@ -11,6 +11,7 @@ namespace Assimalign.Cohesion.Fabric;
 /// </summary>
 /// <remarks>For use by provider, fabric or platform packages.</remarks>
 [EditorBrowsable(EditorBrowsableState.Never)]
+// Deviates from the repo interface-first rule per design decision: declaration setters use static helpers to validate and return typed values.
 public static class Declared
 {
     private const char fence = '';

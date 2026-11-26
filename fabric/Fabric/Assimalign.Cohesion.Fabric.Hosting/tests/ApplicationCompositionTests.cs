@@ -74,11 +74,15 @@ public sealed class ApplicationCompositionTests
         builder.Logging.SetMinimumLevel(LogLevel.Warning);
 
         var app = builder.Build();
-        var services = app.Context.ServiceProvider;
+        var context = ((IFabricApplication)app).Context;
+        var services = context.ServiceProvider;
         var configuration = services.GetRequiredService<IConfiguration>();
         var loggerFactory = services.GetRequiredService<ILoggerFactory>();
         await using (app)
         {
+            context.ShouldBeSameAs(app.Context);
+            context.Name.ShouldBe(builder.Name);
+            context.TargetPlatforms.ShouldBeSameAs(builder.TargetPlatforms);
             services.GetRequiredService<IHostEnvironment>().ShouldBeSameAs(app.Context.Environment);
             configuration.ShouldBeSameAs(builder.Configuration);
             services.GetRequiredService<ILoggerFactory>().ShouldBeSameAs(loggerFactory);

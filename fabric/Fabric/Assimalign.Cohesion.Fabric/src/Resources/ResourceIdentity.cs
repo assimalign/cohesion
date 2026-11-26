@@ -18,8 +18,7 @@ public sealed class ResourceIdentity
     /// <param name="type">The resource type identifier.</param>
     /// <param name="name">The resource name.</param>
     /// <param name="onlyOn">The sole platform of a platform-specific resource, if any.</param>
-    [EditorBrowsable(EditorBrowsableState.Never)]
-    public ResourceIdentity(
+    internal ResourceIdentity(
         IFabricApplicationBuilder owner,
         string? application,
         ResourceTypeName type,

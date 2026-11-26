@@ -120,7 +120,7 @@ public sealed class TestStoreDeclaration : ProgramDeclaration
         }
     }
 
-    protected override void OnDeclare(DeclarationContext context)
+    protected override void OnDeclare(IResourceDeclarationContext context)
     {
         base.OnDeclare(context);
         context.ReportStorage(_storage);
@@ -177,7 +177,7 @@ public sealed class TestReferenceDeclaration : ResourceDeclaration
         set => Declared.List(value, nameof(IngressOnlyFrom));
     }
 
-    protected override void OnDeclare(DeclarationContext context)
+    protected override void OnDeclare(IResourceDeclarationContext context)
     {
         if (_appliesTo is not null)
         {

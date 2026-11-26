@@ -130,7 +130,7 @@ public class FabricApplicationRunnerTests
 
     private sealed class TestDeclaration : ResourceDeclaration
     {
-        protected override void OnDeclare(DeclarationContext context) => context.Fact("test declaration");
+        protected override void OnDeclare(IResourceDeclarationContext context) => context.Fact("test declaration");
     }
 
     private sealed class TestRunner : IFabricApplicationRunner, IDisposable

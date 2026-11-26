@@ -1,5 +1,4 @@
 using System;
-using System.ComponentModel;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Runtime.CompilerServices;
@@ -24,8 +23,7 @@ public sealed class AuthorizationSection
 
     /// <summary>Creates the authorization section owned by the application builder.</summary>
     /// <param name="app">The owning builder.</param>
-    [EditorBrowsable(EditorBrowsableState.Never)]
-    public AuthorizationSection(IFabricApplicationBuilder app)
+    internal AuthorizationSection(IFabricApplicationBuilder app)
     {
         this._app = app;
         _ownerToken = _ownerTokens.GetOrCreateValue(app);
@@ -97,7 +95,6 @@ public sealed class AuthorizationSection
     /// <summary>Validates the application roles against the resource types declared by the application.</summary>
     /// <param name="types">The resource types in the application.</param>
     /// <exception cref="InvalidOperationException">A role grants no declared resource type.</exception>
-    [EditorBrowsable(EditorBrowsableState.Never)]
-    public void RefuseRolesOfAbsentAreas(IReadOnlyList<ResourceTypeName> declaredTypes)
+    internal void RefuseRolesOfAbsentAreas(IReadOnlyList<ResourceTypeName> declaredTypes)
         => RoleChecks.RefuseRolesOfAbsentAreas(_assignments, declaredTypes, _app.Name);
 }

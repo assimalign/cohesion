@@ -12,6 +12,7 @@ namespace Assimalign.Cohesion.Fabric;
 /// </summary>
 /// <remarks>For use by provider, fabric or platform packages.</remarks>
 [EditorBrowsable(EditorBrowsableState.Never)]
+// Deviates from the repo interface-first rule per design decision: declaration hooks use static helpers to validate resource names and host literals.
 public static class Names
 {
     /// <summary>
@@ -52,7 +53,7 @@ public static class Names
     /// <exception cref="InvalidOperationException">The literal is not a host name.</exception>
     /// <remarks>For use by provider, fabric or platform packages.</remarks>
     [EditorBrowsable(EditorBrowsableState.Never)]
-    public static void Host(PortableValue<string>? host, DeclarationContext context, bool wildcard = false)
+    public static void Host(PortableValue<string>? host, IResourceDeclarationContext context, bool wildcard = false)
     {
         if (host?.Value.Literal is not { } text)
         {

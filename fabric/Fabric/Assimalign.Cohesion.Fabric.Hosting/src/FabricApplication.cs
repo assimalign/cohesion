@@ -28,6 +28,8 @@ public sealed class FabricApplication : Host<FabricApplicationContext>, IFabricA
     /// <summary>Gets the fabric application context.</summary>
     public override FabricApplicationContext Context { get; }
 
+    IFabricApplicationContext IFabricApplication.Context => Context;
+
     /// <inheritdoc />
     public Task<int> RunAsync(string[]? args)
     {

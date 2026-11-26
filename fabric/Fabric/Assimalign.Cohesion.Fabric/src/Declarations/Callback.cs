@@ -12,6 +12,7 @@ namespace Assimalign.Cohesion.Fabric;
 /// </summary>
 /// <remarks>For use by provider, fabric or platform packages.</remarks>
 [EditorBrowsable(EditorBrowsableState.Never)]
+// Deviates from the repo interface-first rule per design decision: declaring verbs use static helpers to apply concrete declaration objects and synchronous callbacks.
 public static class Callback
 {
     /// <summary>

@@ -8,6 +8,9 @@ namespace Assimalign.Cohesion.Fabric;
 /// </summary>
 public interface IFabricApplication : IDisposable, IAsyncDisposable
 {
+    /// <summary>Gets the context of the built application.</summary>
+    IFabricApplicationContext Context { get; }
+
     /// <summary>
     /// Runs the requested command with the application's validated declarations.
     /// </summary>

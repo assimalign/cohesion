@@ -40,7 +40,7 @@ The dotted edge is the reference COHFAB001 rejects (rule F4).
   Concrete sections expose area verbs, concrete handles expose outputs, and concrete
   declarations support target-typed initializers. These are the authoring exceptions to
   interface-first. The section calls the public, IntelliSense-hidden Fabric helpers
-  `IResourceScope`, `Callback`, and `DeclarationContext`. These helpers are for extension authors.
+  `IResourceScope`, `Callback`, and `IResourceDeclarationContext`. These helpers are for extension authors.
 - **Two overloads per verb.** Each verb takes the resource name and either its declaration object
   or the callback inputs below, followed by an optional synchronous callback.
 

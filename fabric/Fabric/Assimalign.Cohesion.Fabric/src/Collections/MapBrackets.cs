@@ -9,6 +9,7 @@ namespace Assimalign.Cohesion.Fabric;
 /// </summary>
 /// <remarks>For use by provider, fabric or platform packages.</remarks>
 [EditorBrowsable(EditorBrowsableState.Never)]
+// Deviates from the repo interface-first rule per design decision: the compiler diagnostic for map initialization uses a shared static constant.
 public static class MapBrackets
 {
     /// <summary>

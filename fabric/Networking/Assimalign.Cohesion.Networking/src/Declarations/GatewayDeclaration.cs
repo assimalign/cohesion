@@ -35,7 +35,7 @@ public sealed class GatewayDeclaration : BindableDeclaration
     /// <param name="context">The context for the gateway.</param>
     /// <exception cref="ArgumentException">A listener name is invalid.</exception>
     /// <exception cref="InvalidOperationException">The map has no listeners, a host is invalid or unavailable in this scope, or listeners repeat a host and port.</exception>
-    protected override void OnDeclare(DeclarationContext context)
+    protected override void OnDeclare(IResourceDeclarationContext context)
     {
         var entries = _listeners!.Entries();
         if (entries.Count == 0)

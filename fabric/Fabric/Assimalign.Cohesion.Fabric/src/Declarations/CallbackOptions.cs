@@ -9,7 +9,7 @@ namespace Assimalign.Cohesion.Fabric;
 /// <summary>
 /// Enforces single assignment and sealing for inputs to a declaring verb.
 /// </summary>
-public abstract class CallbackOptions
+public abstract class CallbackOptions : IDeclaration
 {
     private readonly HashSet<string> _written = new();
     private readonly HashSet<string> _given = new();

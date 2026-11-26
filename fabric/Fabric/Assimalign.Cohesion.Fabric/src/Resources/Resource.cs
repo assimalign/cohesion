@@ -7,7 +7,7 @@ namespace Assimalign.Cohesion.Fabric;
 /// <summary>
 /// Provides the base for declared and referenced resources.
 /// </summary>
-public abstract class Resource
+public abstract class Resource : IResource
 {
     /// <summary>
     /// Initializes the resource with its identity.
@@ -46,5 +46,5 @@ public abstract class Resource
     protected Output<T> OutputOf<T>(string name) where T : notnull => new(OutputRef(name), Identity);
 
     /// <inheritdoc />
-public override string ToString() => Declared.Mark($"the resource '{Name}'");
+    public override string ToString() => Declared.Mark($"the resource '{Name}'");
 }

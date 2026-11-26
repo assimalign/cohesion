@@ -11,7 +11,7 @@ namespace Assimalign.Cohesion.Fabric;
 /// <summary>
 /// Provides the base for a single program with named ports.
 /// </summary>
-public abstract class ProgramResource : PhysicalResource
+public abstract class ProgramResource : PhysicalResource, IProgramResource
 {
     /// <summary>
     /// Initializes a single-program resource and selects its declared or predefined ports.

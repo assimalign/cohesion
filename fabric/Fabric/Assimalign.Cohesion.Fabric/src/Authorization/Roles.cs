@@ -7,6 +7,7 @@ namespace Assimalign.Cohesion.Fabric;
 /// <summary>
 /// Exposes predefined application roles and hosts provider role groups.
 /// </summary>
+// Deviates from the repo interface-first rule per design decision: built-in roles and area extensions use a static catalog receiver.
 public static class Roles
 {
     private static readonly string[] _ownNames =

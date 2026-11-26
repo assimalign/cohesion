@@ -26,7 +26,12 @@ public abstract class ProgramDeclaration : BindableDeclaration, IProjectDeclarat
         }
     }
 
-    void IProjectDeclaration.RunsProject(ProgramProject value) => _project = value;
+    void IProjectDeclaration.RunsProject(ProgramProject project) => RunsProject(project);
+
+    /// <summary>Records the program project selected by the declaring verb.</summary>
+    /// <param name="project">The selected program project.</param>
+    protected virtual void RunsProject(ProgramProject project) => _project = project;
+
     /// <summary>Records the replica range exposed by a predefined program.</summary>
     /// <param name="value">The allowed range of replica counts.</param>
     /// <exception cref="System.ArgumentException">The replica range is null.</exception>
@@ -72,7 +77,7 @@ public abstract class ProgramDeclaration : BindableDeclaration, IProjectDeclarat
     /// <param name="context">The context for the predefined program.</param>
     /// <exception cref="System.ArgumentException">An operable setting contains reference text.</exception>
     /// <exception cref="System.InvalidOperationException">The program source, instance count, settings, hatch ports or platform blocks conflict with the declaration rules.</exception>
-    protected override void OnDeclare(DeclarationContext context)
+    protected override void OnDeclare(IResourceDeclarationContext context)
     {
         if (!BringsItsOwnProgram)
         {

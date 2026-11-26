@@ -12,5 +12,5 @@ public interface IResourceDeclarationDefaults
     /// <param name="context">The context for the resource being declared.</param>
     /// <param name="runsPrivileged">Whether the scope supports elevated requirements.</param>
     [EditorBrowsable(EditorBrowsableState.Never)]
-    void Configure(DeclarationContext context, bool runsPrivileged);
+    void Configure(IResourceDeclarationContext context, bool runsPrivileged);
 }

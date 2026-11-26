@@ -111,7 +111,7 @@ public sealed class ExposureDeclaration : ResourceDeclaration
     /// <summary>Validates the target, selected ports and routing options and records the exposure.</summary>
     /// <param name="context">The context for the exposure.</param>
     /// <exception cref="InvalidOperationException">A reference is unavailable in this scope, a route is invalid or already claimed, or the target has no eligible ports or cannot expose a selected port.</exception>
-    protected override void OnDeclare(DeclarationContext context)
+    protected override void OnDeclare(IResourceDeclarationContext context)
     {
         context.Subject(_target!, "Target");
         context.Reference(_gateway);

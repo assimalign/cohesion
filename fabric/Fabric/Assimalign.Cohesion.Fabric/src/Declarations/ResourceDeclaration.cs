@@ -3,12 +3,14 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.Globalization;
 
+using Assimalign.Cohesion.Fabric.Internal;
+
 namespace Assimalign.Cohesion.Fabric;
 
 /// <summary>
 /// Provides common resource declaration behavior and access controls.
 /// </summary>
-public abstract class ResourceDeclaration : PlatformBlockHolder
+public abstract class ResourceDeclaration : PlatformBlockHolder, IResourceDeclaration
 {
     private readonly List<IFabricApplicationBuilder> _waitingIn = new();
     private string? _declaredAs;
@@ -49,14 +51,13 @@ public abstract class ResourceDeclaration : PlatformBlockHolder
 
     private protected virtual string[] BindNames => [];
 
-
     /// <summary>
     /// Reports the resource-specific declarations to the builder.
     /// </summary>
     /// <param name="context">The context receiving the declaration.</param>
     /// <remarks>For use by provider, fabric or platform packages.</remarks>
     [EditorBrowsable(EditorBrowsableState.Never)]
-    protected virtual void OnDeclare(DeclarationContext context)
+    protected virtual void OnDeclare(IResourceDeclarationContext context)
     {
     }
 
@@ -93,8 +94,7 @@ public abstract class ResourceDeclaration : PlatformBlockHolder
 
     /// <summary>Gets the declaration type name for diagnostics.</summary>
     /// <returns>The unqualified type name.</returns>
-    [EditorBrowsable(EditorBrowsableState.Never)]
-    public string GetDeclarationTypeName()
+    internal string GetDeclarationTypeName()
     {
         // Use the base diagnostic representation so overrides cannot change the reported type name.
         var qualifiedName = base.ToString()!;
@@ -104,8 +104,7 @@ public abstract class ResourceDeclaration : PlatformBlockHolder
     }
 
     /// <summary>Removes this object from the pending declarations when an Add verb receives it.</summary>
-    [EditorBrowsable(EditorBrowsableState.Never)]
-    public void Arrived()
+    internal void Arrived()
     {
         _waitingIn.ForEach(builder => builder.Arrived(this));
         _waitingIn.Clear();
@@ -114,8 +113,7 @@ public abstract class ResourceDeclaration : PlatformBlockHolder
     /// <summary>Applies the declaration to its resource and seals it.</summary>
     /// <param name="context">The context receiving the declaration.</param>
     /// <exception cref="InvalidOperationException">The declaration was already used or contains a conflict.</exception>
-    [EditorBrowsable(EditorBrowsableState.Never)]
-    public void Declare(DeclarationContext context)
+    internal void Declare(DeclarationContext context)
     {
         if (_declaredAs is not null)
         {

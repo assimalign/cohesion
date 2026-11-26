@@ -50,7 +50,7 @@ public sealed record Predefined : IResourceDeclarationDefaults
     /// </summary>
     public PlatformNeeds? Needs { get; init; }
 
-    void IResourceDeclarationDefaults.Configure(DeclarationContext context, bool runsPrivileged)
+    void IResourceDeclarationDefaults.Configure(IResourceDeclarationContext context, bool runsPrivileged)
     {
         if (Needs is { } needs)
         {

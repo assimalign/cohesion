@@ -22,7 +22,7 @@ public abstract class WorkloadHatchBase : PlatformBlockHolder
 
     internal virtual int? DeclaredInstances => null;
 
-    internal void Declare(DeclarationContext context)
+    internal void Declare(IResourceDeclarationContext context)
     {
         context.AddPorts(_ports.Select(port => port.AsExtra()), "The hatch");
         if (_ports.Length > 0)

@@ -9,7 +9,7 @@ namespace Assimalign.Cohesion.Fabric.Providers;
 /// Configures a workload for the in-process platform.
 /// </summary>
 // Deviates from the repo interface-first rule per design decision: an AppHost writes new() { ... }, so the declaration is a public concrete class.
-public sealed class InProcessWorkload : IPlatformBlock
+public sealed class InProcessWorkload : PlatformBlock
 {
     private string? _contentRoot;
 
@@ -25,10 +25,6 @@ public sealed class InProcessWorkload : IPlatformBlock
     {
         get => _contentRoot;
         init => _contentRoot = value;
-    }
-
-    void IPlatformBlock.Declare(DeclarationContext context, BlockSite site)
-    {
     }
 
     /// <inheritdoc />

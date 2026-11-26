@@ -52,7 +52,7 @@ public sealed class TestComposite(ResourceIdentity identity) : PhysicalResource(
 
 public sealed class TestCompositeDeclaration : ResourceDeclaration
 {
-    protected override void OnDeclare(DeclarationContext context) => context.ReportComposite("front", "back");
+    protected override void OnDeclare(IResourceDeclarationContext context) => context.ReportComposite("front", "back");
 }
 
 public static class Projects

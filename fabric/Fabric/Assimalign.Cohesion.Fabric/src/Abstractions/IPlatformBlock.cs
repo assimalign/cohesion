@@ -14,5 +14,5 @@ public interface IPlatformBlock
     /// <param name="site">The platform and location of the block.</param>
     /// <remarks>For platform packages that contribute blocks to declarations.</remarks>
     [EditorBrowsable(EditorBrowsableState.Never)]
-    void Declare(DeclarationContext context, BlockSite site);
+    void Declare(IResourceDeclarationContext context, BlockSite site);
 }

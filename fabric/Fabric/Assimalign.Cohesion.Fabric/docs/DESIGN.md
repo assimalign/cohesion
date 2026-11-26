@@ -13,12 +13,26 @@ AppHost declarations, handles, and sections use `Assimalign.Cohesion.Fabric`.
 The scope exposes the declaration operation through `IResourceScope.Declare`. Hidden provider
 hooks validate references and record declaration facts without exposing assignable values.
 
+`IResource`, `IFabricResource` and `IVolumeResource` define the handle contracts. Providers
+derive from `Resource`, `FabricResource` or `VolumeResource` and use those bases in the
+authoring signatures. `CallbackOptions` implements `IDeclaration`, and `ResourceDeclaration`
+implements the common access controls on `IResourceDeclaration`. `BindableDeclaration`
+adds binding grants to the declarations that support them. Concrete initializer types
+and value conversions remain part of the authoring syntax.
+
+`FabricApplicationBuilderBase` owns the registration and validation state. It creates the
+internal declaration context, which reaches providers and platforms as
+`IResourceDeclarationContext`. The base also creates the environment and authorization
+sections and supplies Hosting with formatted declaration snapshots.
+
 An environment application depends on `AppHostProject`. Volumes use `ByteSize`.
 `IResourceScope.Declare` takes a resource type, name, declaration, and optional
 `IResourceDeclarationDefaults` hook. A platform section also supplies its platform and whether
 it can satisfy elevated requirements. The hook runs before the declaration validates its settings.
 A declaration can register a completion hook to validate the result and supply its description
 label. Platform blocks can carry declaration-specific data through `BlockSite`.
+Platform authors can derive from `PlatformBlock` and override `OnDeclare` when a block
+needs to validate or report its settings.
 
 `ResourceIdentity` carries the address, scope, and provider tags. The runner receives the
 application identity, command, platforms, and resource identities with their formatted

@@ -1,23 +1,21 @@
 using System;
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Globalization;
 using System.Linq;
 
-namespace Assimalign.Cohesion.Fabric;
+namespace Assimalign.Cohesion.Fabric.Internal;
 
 /// <summary>
 /// Lets packages validate and record a resource declaration as its verb runs.
 /// </summary>
 /// <remarks>For use by provider, fabric or platform packages.</remarks>
-[EditorBrowsable(EditorBrowsableState.Never)]
-public sealed class DeclarationContext
+internal sealed class DeclarationContext : IResourceDeclarationContext
 {
     private readonly IFabricApplicationBuilder _app;
     private readonly IResourceDeclarationDefaults? _defaults;
     private readonly List<string> _facts = new();
     private readonly Dictionary<string, string[]> _remembered = new();
-    private Func<DeclarationContext, string?>? _complete;
+    private Func<IResourceDeclarationContext, string?>? _complete;
     private string? _kind;
 
     /// <summary>Creates a context that records facts and references for a resource declaration.</summary>
@@ -25,8 +23,7 @@ public sealed class DeclarationContext
     /// <param name="identity">The identity of the resource being declared.</param>
     /// <param name="defaults">The resource-type declaration hook, if any.</param>
     /// <param name="runsPrivileged">Whether the scope supports elevated requirements.</param>
-    [EditorBrowsable(EditorBrowsableState.Never)]
-    public DeclarationContext(IFabricApplicationBuilder app, ResourceIdentity identity,
+    internal DeclarationContext(IFabricApplicationBuilder app, ResourceIdentity identity,
         IResourceDeclarationDefaults? defaults, bool runsPrivileged = false)
     {
         _app = app;
@@ -39,7 +36,6 @@ public sealed class DeclarationContext
     /// Gets the identity of the resource being declared.
     /// </summary>
     /// <remarks>For use by provider, fabric or platform packages.</remarks>
-    [EditorBrowsable(EditorBrowsableState.Never)]
     public ResourceIdentity Identity { get; }
 
     /// <summary>
@@ -48,7 +44,6 @@ public sealed class DeclarationContext
     /// <param name="message">The reason the declaration is refused.</param>
     /// <returns>The exception describing the refusal.</returns>
     /// <remarks>For use by provider, fabric or platform packages.</remarks>
-    [EditorBrowsable(EditorBrowsableState.Never)]
     public InvalidOperationException Refuse(string message) => new(string.Format(CultureInfo.CurrentCulture, ErrorMessages.ResourceDeclarationRefusal, Identity.Name, message));
 
     /// <summary>
@@ -57,7 +52,6 @@ public sealed class DeclarationContext
     /// <param name="rule">The in-process rule to report.</param>
     /// <returns>The formatted platform rule, or an empty string when it does not apply.</returns>
     /// <remarks>For use by provider, fabric or platform packages.</remarks>
-    [EditorBrowsable(EditorBrowsableState.Never)]
     public string InProcessRule(string rule)
         => _app.TargetPlatforms.Any(platform => platform.Name == "inprocess")
             && Identity.OnlyOn is not { Name: not "inprocess" }
@@ -70,7 +64,6 @@ public sealed class DeclarationContext
     /// <param name="resource">The resource referenced by the declaration.</param>
     /// <exception cref="InvalidOperationException">The target is from another builder or is unavailable on a target platform.</exception>
     /// <remarks>For use by provider, fabric or platform packages.</remarks>
-    [EditorBrowsable(EditorBrowsableState.Never)]
     public void Reference(Resource? resource) => Reference(resource?.Identity);
 
     /// <summary>
@@ -80,7 +73,6 @@ public sealed class DeclarationContext
     /// <param name="value">The portable value whose source is being referenced.</param>
     /// <exception cref="InvalidOperationException">The target is from another builder or is unavailable on a target platform.</exception>
     /// <remarks>For use by provider, fabric or platform packages.</remarks>
-    [EditorBrowsable(EditorBrowsableState.Never)]
     public void Reference<T>(PortableValue<T>? value) where T : notnull => Reference(value?.Source);
 
     /// <summary>
@@ -89,7 +81,6 @@ public sealed class DeclarationContext
     /// <param name="target">The resource identity being referenced.</param>
     /// <exception cref="InvalidOperationException">The target is from another builder or is unavailable on a target platform.</exception>
     /// <remarks>For use by provider, fabric or platform packages.</remarks>
-    [EditorBrowsable(EditorBrowsableState.Never)]
     public void Reference(ResourceIdentity? target)
     {
         if (Mine(target) is { OnlyOn: { } platform } && Identity.OnlyOn != platform)
@@ -108,7 +99,6 @@ public sealed class DeclarationContext
     /// <param name="member">The name of the declaration member.</param>
     /// <exception cref="InvalidOperationException">The target is from another builder or is unavailable on the block’s platform.</exception>
     /// <remarks>For use by provider, fabric or platform packages.</remarks>
-    [EditorBrowsable(EditorBrowsableState.Never)]
     public void ReferenceFromBlock(ResourceIdentity? target, BlockSite site, string member)
     {
         if (Mine(target) is { OnlyOn: { } platform } && platform != site.Platform)
@@ -133,7 +123,6 @@ public sealed class DeclarationContext
     /// <param name="member">The name of the declaration member.</param>
     /// <exception cref="InvalidOperationException">The subject is external to the application or unavailable on a target platform.</exception>
     /// <remarks>For use by provider, fabric or platform packages.</remarks>
-    [EditorBrowsable(EditorBrowsableState.Never)]
     public void Subject(Resource subject, string member)
     {
         Reference(subject);
@@ -150,7 +139,6 @@ public sealed class DeclarationContext
     /// <param name="refuse">A function that describes the conflict using the first resource name.</param>
     /// <exception cref="InvalidOperationException">A resource already claimed the key.</exception>
     /// <remarks>For use by provider, fabric or platform packages.</remarks>
-    [EditorBrowsable(EditorBrowsableState.Never)]
     public void Once(string key, Func<string, string> refuse)
     {
         if (Claim(key, Identity.Name.Value) is { } holder)
@@ -163,7 +151,6 @@ public sealed class DeclarationContext
     /// <param name="key">The key to reserve.</param>
     /// <param name="holder">The holder to record for a new claim.</param>
     /// <returns>The previous holder, or null if this call reserved the key.</returns>
-    [EditorBrowsable(EditorBrowsableState.Never)]
     public string? Claim(string key, string holder) => _app.Claim(key, holder);
 
     /// <summary>
@@ -172,7 +159,6 @@ public sealed class DeclarationContext
     /// <param name="key">The key for the entry.</param>
     /// <param name="value">The portable value whose source is being referenced.</param>
     /// <remarks>For use by provider, fabric or platform packages.</remarks>
-    [EditorBrowsable(EditorBrowsableState.Never)]
     public void Tag(string key, string value) => Identity.SetTag(key, value);
 
     /// <summary>
@@ -181,7 +167,6 @@ public sealed class DeclarationContext
     /// <param name="kind">The category used to store the names.</param>
     /// <param name="names">The names to record.</param>
     /// <remarks>For use by provider, fabric or platform packages.</remarks>
-    [EditorBrowsable(EditorBrowsableState.Never)]
     public void Remember(string kind, IEnumerable<string> names) => _remembered[kind] = [.. names];
 
     /// <summary>
@@ -190,7 +175,6 @@ public sealed class DeclarationContext
     /// <param name="kind">The category used to store the names.</param>
     /// <returns>The recorded names, or null when the category is absent.</returns>
     /// <remarks>For use by provider, fabric or platform packages.</remarks>
-    [EditorBrowsable(EditorBrowsableState.Never)]
     public IReadOnlyList<string>? Remembered(string kind) => _remembered.GetValueOrDefault(kind);
 
     /// <summary>
@@ -199,7 +183,6 @@ public sealed class DeclarationContext
     /// <param name="settings">The settings assigned to the declaration, if any.</param>
     /// <exception cref="InvalidOperationException">Two keys normalize to the same key, or a referenced resource is unavailable.</exception>
     /// <remarks>For use by provider, fabric or platform packages.</remarks>
-    [EditorBrowsable(EditorBrowsableState.Never)]
     public void ReportSettings(Settings? settings)
     {
         var keys = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -221,7 +204,6 @@ public sealed class DeclarationContext
     /// <param name="data">The declaration-specific data for this site, if supplied.</param>
     /// <exception cref="InvalidOperationException">A block targets an unavailable platform or refuses the declaration.</exception>
     /// <remarks>For use by provider, fabric or platform packages.</remarks>
-    [EditorBrowsable(EditorBrowsableState.Never)]
     public void Blocks(PlatformBlockHolder? holder, string prefix = "", object? data = null)
     {
         foreach (var (platform, block) in holder?.Blocks() ?? [])
@@ -276,13 +258,11 @@ public sealed class DeclarationContext
     /// </summary>
     /// <param name="fact">The text to include in the resource description.</param>
     /// <remarks>For use by provider, fabric or platform packages.</remarks>
-    [EditorBrowsable(EditorBrowsableState.Never)]
     public void Fact(string fact) => _facts.Add(fact);
 
     /// <summary>Sets the hook that finalizes the kind-specific declaration.</summary>
     /// <param name="complete">The hook that validates the completed declaration and returns its description label.</param>
-    [EditorBrowsable(EditorBrowsableState.Never)]
-    public void CompleteWith(Func<DeclarationContext, string?> complete) => _complete = complete;
+    public void CompleteWith(Func<IResourceDeclarationContext, string?> complete) => _complete = complete;
 
     internal void Complete()
     {
@@ -292,8 +272,7 @@ public sealed class DeclarationContext
 
     /// <summary>Formats the facts recorded by this declaration.</summary>
     /// <returns>The declaration description.</returns>
-    [EditorBrowsable(EditorBrowsableState.Never)]
-    public string Describe()
+    internal string Describe()
     {
         var kind = _kind ?? (Identity.IsFabric ? "fabric" : "virtual");
         var where = Identity.OnlyOn is { } platform ? $"{platform} only" : "every platform";

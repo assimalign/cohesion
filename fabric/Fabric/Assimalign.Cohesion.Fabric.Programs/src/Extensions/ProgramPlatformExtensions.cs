@@ -11,7 +11,7 @@ public static class ProgramPlatformExtensions
     /// <param name="context">The declaration reporting the instance range.</param>
     /// <returns>The reported instance range, when available.</returns>
     [EditorBrowsable(EditorBrowsableState.Never)]
-    public static Scale? GetScale(this DeclarationContext context)
+    public static Scale? GetScale(this IResourceDeclarationContext context)
         => ProgramDeclarationContext.Find(context.Identity)?.Scale;
 
     /// <summary>Gets the defaults for the program or tier that owns the block.</summary>

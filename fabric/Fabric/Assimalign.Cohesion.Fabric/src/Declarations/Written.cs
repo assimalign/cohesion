@@ -8,6 +8,7 @@ namespace Assimalign.Cohesion.Fabric;
 /// </summary>
 /// <remarks>For use by provider, fabric or platform packages.</remarks>
 [EditorBrowsable(EditorBrowsableState.Never)]
+// Deviates from the repo interface-first rule per design decision: compiler diagnostics for unsupported getters use shared static constants.
 public static class Written
 {
     private const string once = " A declaration is written once and is not read back or changed on a later line.";

@@ -13,7 +13,7 @@ namespace Assimalign.Cohesion.Fabric;
 /// </summary>
 public static class ProgramDeclarationExtensions
 {
-    extension(DeclarationContext context)
+    extension(IResourceDeclarationContext context)
     {
         /// <summary>Gets the defaults supplied by the program type, if any.</summary>
         [EditorBrowsable(EditorBrowsableState.Never)]

@@ -24,7 +24,7 @@ internal sealed class TestClusterBlock : IPlatformBlock
 {
     internal Output<string>? StaticAddress { get; init; }
 
-    public void Declare(DeclarationContext context, BlockSite site)
+    public void Declare(IResourceDeclarationContext context, BlockSite site)
         => context.ReferenceFromBlock(StaticAddress?.Source, site, nameof(StaticAddress));
 }
 

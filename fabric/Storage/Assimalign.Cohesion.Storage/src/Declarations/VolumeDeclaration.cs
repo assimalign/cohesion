@@ -49,7 +49,7 @@ public sealed class VolumeDeclaration : ResourceDeclaration
 
     /// <summary>Records the volume's access mode, capacity and reclaim policy.</summary>
     /// <param name="context">The context for the volume.</param>
-    protected override void OnDeclare(DeclarationContext context)
+    protected override void OnDeclare(IResourceDeclarationContext context)
     {
         context.Tag("accessMode", _accessMode.ToString());
         context.Fact($"{_size}, {_accessMode}, reclaim {_reclaim}");

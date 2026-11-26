@@ -170,7 +170,7 @@ public sealed class WorkloadDeclaration : BindableDeclaration, IProjectDeclarati
     /// <summary>Validates and records the workload source, scaling, ports, settings and mounts.</summary>
     /// <param name="context">The context for the workload.</param>
     /// <exception cref="InvalidOperationException">The source, state, placement class, scale, ports, settings or mounts conflict with the declaration rules.</exception>
-    protected override void OnDeclare(DeclarationContext context)
+    protected override void OnDeclare(IResourceDeclarationContext context)
     {
         context.Source(_project, _image);
         if (_stateful && _workloadClass is not null)

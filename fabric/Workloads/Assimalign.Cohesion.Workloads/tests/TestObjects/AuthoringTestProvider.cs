@@ -12,7 +12,7 @@ public sealed class TestVolume(ResourceIdentity identity) : VolumeResource(ident
 
 public sealed class TestVolumeDeclaration : ResourceDeclaration
 {
-    protected override void OnDeclare(DeclarationContext context)
+    protected override void OnDeclare(IResourceDeclarationContext context)
         => context.Tag("accessMode", "ReadWriteOnce");
 }
 
