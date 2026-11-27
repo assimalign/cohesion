@@ -1,5 +1,4 @@
 using System;
-using System.ComponentModel;
 using System.Globalization;
 using System.Linq;
 
@@ -25,8 +24,7 @@ public sealed record ByteSize
     /// Gets the size in bytes.
     /// </summary>
     /// <exception cref="OverflowException">The size is too large to represent in bytes.</exception>
-    [EditorBrowsable(EditorBrowsableState.Never)]
-    public decimal Bytes => decimal.Parse(Value[..^2]) * (1L << ("KMGT".IndexOf(Value[^2]) * 10 + 10));
+    public decimal Bytes => decimal.Parse(Value[..^2], CultureInfo.InvariantCulture) * (1L << ("KMGT".IndexOf(Value[^2]) * 10 + 10));
 
     /// <summary>
     /// Converts a size literal to a binary size.

@@ -160,7 +160,7 @@ public sealed class OperableSettingsTests
         });
 
         // Assert
-        app.Describe("checkout").ShouldContain("set to a reference, so not operable: Checkout:Upstream", Case.Sensitive);
+        DeclaredApplication.Capture(app).Describe("checkout").ShouldContain("set to a reference, so not operable: Checkout:Upstream", Case.Sensitive);
     }
 
     // guards #189 an-operable-section-written-with-two-underscores-leaves-out-a-key-set-to-a-reference
@@ -179,6 +179,6 @@ public sealed class OperableSettingsTests
         });
 
         // Assert
-        app.Describe("checkout-env").ShouldContain("set to a reference, so not operable: Checkout:Upstream", Case.Sensitive);
+        DeclaredApplication.Capture(app).Describe("checkout-env").ShouldContain("set to a reference, so not operable: Checkout:Upstream", Case.Sensitive);
     }
 }

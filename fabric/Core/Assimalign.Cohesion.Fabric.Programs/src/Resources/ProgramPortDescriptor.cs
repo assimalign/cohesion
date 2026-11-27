@@ -1,5 +1,3 @@
-using System.ComponentModel;
-
 namespace Assimalign.Cohesion.Fabric;
 
 /// <summary>
@@ -10,10 +8,16 @@ namespace Assimalign.Cohesion.Fabric;
 /// <param name="Protocol">The transport protocol.</param>
 /// <param name="Exposure">When the port can be exposed.</param>
 /// <remarks>For use by provider, fabric or platform packages.</remarks>
-[EditorBrowsable(EditorBrowsableState.Never)]
 // Deviates from the repo interface-first rule per design decision: the authoring contract uses a concrete record for this value.
 public sealed record ProgramPortDescriptor(
     string Name,
     int Number,
     PortProtocol Protocol = PortProtocol.Tcp,
-    ProgramPortExposure Exposure = ProgramPortExposure.ByDefault);
+    ProgramPortExposure Exposure = ProgramPortExposure.ByDefault)
+{
+    /// <summary>Creates a descriptor for an AppHost port that can be exposed when named.</summary>
+    /// <param name="port">The port declared by the AppHost.</param>
+    /// <returns>The port descriptor.</returns>
+    public static ProgramPortDescriptor Create(ProgramPort port)
+        => new(port.Name, port.Number, port.Protocol, ProgramPortExposure.WhenNamed);
+}

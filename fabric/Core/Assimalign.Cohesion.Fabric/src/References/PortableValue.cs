@@ -10,24 +10,20 @@ namespace Assimalign.Cohesion.Fabric;
 /// </summary>
 /// <typeparam name="T">The type of value carried by the declaration.</typeparam>
 // Deviates from the repo interface-first rule per design decision: the concrete value type supports implicit conversions from literals and references.
-public sealed class PortableValue<T> where T : notnull
+public sealed class PortableValue<T> : IDeclaredValue<T> where T : notnull
 {
+    private readonly FabricValue<T> _value;
+    private readonly ResourceIdentity? _source;
+
     private PortableValue(FabricValue<T> value, ResourceIdentity? source)
     {
-        Value = value;
-        Source = source;
+        _value = value;
+        _source = source;
     }
 
-    /// <summary>
-    /// Gets the structural value used by provider packages.
-    /// </summary>
-    [EditorBrowsable(EditorBrowsableState.Never)]
-    public FabricValue<T> Value { get; }
+    FabricValue<T> IDeclaredValue<T>.Value => _value;
 
-    /// <summary>
-    /// Gets the originating resource identity for an output reference.
-    /// </summary>
-    internal ResourceIdentity? Source { get; }
+    ResourceIdentity? IDeclaredValue<T>.Source => _source;
 
     /// <summary>
     /// Converts a literal to a portable value.
@@ -44,7 +40,7 @@ public sealed class PortableValue<T> where T : notnull
     /// <param name="parameter">The environment parameter to reference.</param>
     /// <returns>The converted value, or null when the input is null.</returns>
     public static implicit operator PortableValue<T>(Parameter parameter)
-        => parameter is null ? null! : new(FabricValue<T>.FromRef(parameter.Ref), null);
+        => parameter is null ? null! : new(FabricValue<T>.FromRef(((IDeclaredReference)parameter).Ref), null);
 
     /// <summary>
     /// Converts an output to a reference to its source resource.
@@ -52,16 +48,18 @@ public sealed class PortableValue<T> where T : notnull
     /// <param name="output">The resource output to reference.</param>
     /// <returns>The converted value, or null when the input is null.</returns>
     public static implicit operator PortableValue<T>(Output<T> output)
-        => output is null ? null! : new(FabricValue<T>.FromRef(output.Ref), output.Source);
+    {
+        if (output is null)
+        {
+            return null!;
+        }
+        IDeclaredReference reference = output;
+        return new(FabricValue<T>.FromRef(reference.Ref), reference.Source);
+    }
 
-    /// <summary>
-    /// Formats the target of a reference or the supplied literal.
-    /// </summary>
-    /// <returns>The formatted description.</returns>
-    [EditorBrowsable(EditorBrowsableState.Never)]
-    public string Describe() => Value.Ref is { } reference ? reference.Target : $"{Value.Literal}";
+    string IDeclaredValue<T>.Describe() => _value.Ref is { } reference ? reference.Target : $"{_value.Literal}";
 
     /// <inheritdoc />
 public override string ToString()
-        => Value.Ref is { } reference ? DeclarationTextMarker.Mark($"a reference to {reference.Target}") : $"{Value.Literal}";
+        => _value.Ref is { } reference ? DeclarationTextMarker.Mark($"a reference to {reference.Target}") : $"{_value.Literal}";
 }

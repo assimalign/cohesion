@@ -1,5 +1,4 @@
 using System;
-using System.ComponentModel;
 using System.Globalization;
 using System.Linq;
 
@@ -24,7 +23,6 @@ public abstract class FabricApplicationTargetSection : IFabricApplicationResourc
     /// <param name="runsPrivileged">Whether the platform can satisfy elevated requirements.</param>
     /// <exception cref="InvalidOperationException">The application does not target the platform.</exception>
     /// <remarks>For use by provider, fabric or platform packages.</remarks>
-    [EditorBrowsable(EditorBrowsableState.Never)]
     protected FabricApplicationTargetSection(IFabricApplicationBuilder app, FabricApplicationTarget platform, bool runsPrivileged)
     {
         if (!app.TargetPlatforms.Contains(platform))
@@ -49,10 +47,13 @@ public abstract class FabricApplicationTargetSection : IFabricApplicationResourc
     /// <exception cref="FabricDeclarationException">The resource name or a shared declaration value is invalid.</exception>
     /// <exception cref="InvalidOperationException">The declaration conflicts with the application, platform or another declaration.</exception>
     /// <remarks>For use by provider, fabric or platform packages.</remarks>
-    [EditorBrowsable(EditorBrowsableState.Never)]
     protected ResourceIdentity Declare(
         ResourceTypeName type, string name, ResourceDeclaration declaration, IResourceDeclarationInitializer? defaults = null)
         => _app.Declare(type, name, declaration, defaults, _platform, _runsPrivileged);
+
+    ResourceSection<TResource, TDeclaration> IFabricApplicationResourceCollection.CreateResourceSection<TResource, TDeclaration>(
+        ResourceTypeName type, IResourceDeclarationInitializer? defaults, Func<ResourceIdentity, TResource> create)
+        => new(this, type, defaults, create);
 
     ResourceIdentity IFabricApplicationResourceCollection.Declare(
         ResourceTypeName type, string name, ResourceDeclaration declaration, IResourceDeclarationInitializer? defaults)

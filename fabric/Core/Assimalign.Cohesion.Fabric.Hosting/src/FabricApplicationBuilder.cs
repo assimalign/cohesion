@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.IO;
 using System.Threading.Tasks;
 
@@ -103,19 +102,6 @@ public sealed class FabricApplicationBuilder : FabricApplicationResourceCollecti
     public LoggerFactoryBuilder Logging { get; }
 
     /// <summary>
-    /// Reports a compiler error for a declaration made without a section.
-    /// </summary>
-    /// <param name="name">The name to use.</param>
-    /// <param name="declaration">The declaration to apply.</param>
-    [Obsolete("A resource is declared through its section: app.Web.Add<Projects.X>(name, new() { ... }), "
-        + "app.Database.Add<Projects.X>(name, new() { ... }), app.Networking.AddExposure(name, new() { ... }).",
-        true)]
-    [EditorBrowsable(EditorBrowsableState.Never)]
-    public void Add(string name, object declaration)
-    {
-    }
-
-    /// <summary>
     /// Validates the declarations, closes service registration, and builds the fabric application.
     /// </summary>
     /// <returns>The built application.</returns>
@@ -155,21 +141,4 @@ public sealed class FabricApplicationBuilder : FabricApplicationResourceCollecti
     }
 
     IFabricApplication IFabricApplicationBuilder.Build() => Build();
-
-    /// <summary>
-    /// Gets the number of resources recorded by the builder.
-    /// </summary>
-    /// <remarks>For verification tools that inspect the builder’s recorded state.</remarks>
-    [EditorBrowsable(EditorBrowsableState.Never)]
-    public int Count => ResourceCount;
-
-    /// <summary>
-    /// Formats the recorded declaration for the named resource.
-    /// </summary>
-    /// <param name="name">The name to use.</param>
-    /// <returns>The formatted description.</returns>
-    /// <exception cref="InvalidOperationException">The name does not identify exactly one declaration.</exception>
-    /// <remarks>For verification tools that inspect the builder’s recorded state.</remarks>
-    [EditorBrowsable(EditorBrowsableState.Never)]
-    public string Describe(string name) => DescribeResource(name);
 }

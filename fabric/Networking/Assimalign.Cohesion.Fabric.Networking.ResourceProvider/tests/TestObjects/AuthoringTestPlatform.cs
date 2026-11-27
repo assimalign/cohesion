@@ -5,8 +5,8 @@ namespace Assimalign.Cohesion.Fabric.Networking.ResourceProvider.Tests.TestObjec
 
 public static class AuthoringTestPlatform
 {
-    internal static FabricApplicationTarget Local { get; } = FabricApplicationTarget.Define("testlocal", "TestLocal");
-    internal static FabricApplicationTarget Scoped { get; } = FabricApplicationTarget.Define("testnetwork", "TestNetwork");
+    internal static FabricApplicationTarget Local { get; } = FabricApplicationTarget.Create("testlocal", "TestLocal");
+    internal static FabricApplicationTarget Scoped { get; } = FabricApplicationTarget.Create("testnetwork", "TestNetwork");
 
     extension(Platforms)
     {

@@ -27,6 +27,16 @@
   <Folder Name="/Assimalign.Cohesion.SourceGeneration.Database/tests/">
     <Project Path="Assimalign.Cohesion.SourceGeneration.Database/tests/Assimalign.Cohesion.SourceGeneration.Database.Tests.csproj" />
   </Folder>
+  <Folder Name="/Assimalign.Cohesion.SourceGeneration.Fabric/docs/">
+    <File Path="Assimalign.Cohesion.SourceGeneration.Fabric/docs/DESIGN.md" />
+    <File Path="Assimalign.Cohesion.SourceGeneration.Fabric/docs/OVERVIEW.md" />
+  </Folder>
+  <Folder Name="/Assimalign.Cohesion.SourceGeneration.Fabric/src/">
+    <Project Path="Assimalign.Cohesion.SourceGeneration.Fabric/src/Assimalign.Cohesion.SourceGeneration.Fabric.csproj" />
+  </Folder>
+  <Folder Name="/Assimalign.Cohesion.SourceGeneration.Fabric/tests/">
+    <Project Path="Assimalign.Cohesion.SourceGeneration.Fabric/tests/Assimalign.Cohesion.SourceGeneration.Fabric.Tests.csproj" />
+  </Folder>
   <Folder Name="/Assimalign.Cohesion.SourceGeneration.Web/" />
   <Folder Name="/Assimalign.Cohesion.SourceGeneration.Web/src/">
     <Project Path="Assimalign.Cohesion.SourceGeneration.Web/src/Assimalign.Cohesion.SourceGeneration.Web.csproj" />

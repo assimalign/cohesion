@@ -9,13 +9,15 @@ holds the portable workload spec, driver contract, capabilities, and JSON contex
 Each accepts a `WorkloadDeclaration` object or an optional synchronous callback. The image
 callback form also takes the image name. Both return a typed `Workload` handle.
 `ExternalWorkloadsSection` looks up a workload in a referenced application, and
-`Permissions.Workloads` and `Roles.Workloads` supply the area's authorization names.
+`Permission.WorkloadsRestart` and `PredefinedRole.WorkloadsOperator` are examples of the area's
+static authorization members.
 
 The shared `Assimalign.Cohesion.Fabric.Providers` namespace makes those extensions available to the
 builder. Fabric.Programs holds `ProgramDeclaration`, `ProgramDescriptor`, `Size`, `Scale`, and the
 hatches used by provider-defined programs. `ProgramPort` describes an AppHost port declaration.
 The compiler checks project and mount types. The declaration call checks the chosen source,
 state and scale, mount paths, and settings.
-Concrete declarations and hatches support target-typed initializers. Program providers can read the declared tier size and hatch through IntelliSense-hidden accessors.
+Concrete declarations and hatches support target-typed initializers. Program providers can read a
+tier's declared size and hatch through `ProgramPlatformExtensions`.
 
 References Fabric.Programs and Fabric.Workloads.ResourceModel. See [DESIGN.md](DESIGN.md).

@@ -1,9 +1,7 @@
 using System;
-using System.Collections;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Globalization;
-using System.Runtime.CompilerServices;
 
 namespace Assimalign.Cohesion.Fabric;
 
@@ -11,9 +9,8 @@ namespace Assimalign.Cohesion.Fabric;
 /// Stores entries assigned to a declaration map and seals them after assignment.
 /// </summary>
 /// <typeparam name="TValue">The type of each map entry.</typeparam>
-[CollectionBuilder(typeof(DeclarationMapFactory), nameof(DeclarationMapFactory.Create))]
 // Deviates from the repo interface-first rule per design decision: an AppHost writes new() { ... }, so the declaration is a public concrete class.
-public class DeclarationMap<TValue> : DeclarationMap, IEnumerable<KeyValuePair<string, TValue>>
+public class DeclarationMap<TValue> : DeclarationMap, IDeclarationMap<TValue>
 {
     private readonly List<KeyValuePair<string, TValue>> _items = new();
 
@@ -23,10 +20,8 @@ public class DeclarationMap<TValue> : DeclarationMap, IEnumerable<KeyValuePair<s
     /// <param name="key">The key for the entry.</param>
     /// <exception cref="ArgumentException">The key is empty or duplicated, or the value is null.</exception>
     /// <exception cref="InvalidOperationException">The map is sealed.</exception>
-    /// <exception cref="NotSupportedException">The getter is called.</exception>
     public TValue this[string key]
     {
-        [Obsolete(DeclarationObsoleteMessages.Entry, true)] get => throw DeclarationObsoleteMessages.Never();
         set
         {
             if (SealedAs is not null)
@@ -59,21 +54,7 @@ public class DeclarationMap<TValue> : DeclarationMap, IEnumerable<KeyValuePair<s
     {
     }
 
-    /// <summary>
-    /// Returns the entries recorded for use by the package.
-    /// </summary>
-    /// <returns>The configured entries.</returns>
-    [EditorBrowsable(EditorBrowsableState.Never)]
-    public IReadOnlyList<KeyValuePair<string, TValue>> Entries() => _items;
+    IReadOnlyList<KeyValuePair<string, TValue>> IDeclarationMap<TValue>.Entries() => _items;
 
-    /// <summary>Provides the generic enumeration member required for initializer syntax.</summary>
-    /// <returns>This member always throws. Use <see cref="Entries"/> to inspect the map.</returns>
-    /// <exception cref="NotSupportedException">The map is enumerated through its collection interface.</exception>
-    IEnumerator<KeyValuePair<string, TValue>> IEnumerable<KeyValuePair<string, TValue>>.GetEnumerator()
-        => throw DeclarationObsoleteMessages.Never();
-
-    /// <summary>Provides the nongeneric enumeration member required for initializer syntax.</summary>
-    /// <returns>This member always throws. Use <see cref="Entries"/> to inspect the map.</returns>
-    /// <exception cref="NotSupportedException">The map is enumerated through its collection interface.</exception>
-    IEnumerator IEnumerable.GetEnumerator() => throw DeclarationObsoleteMessages.Never();
+    void IDeclarationMap<TValue>.Freeze(string member) => MakeReadOnly(member);
 }

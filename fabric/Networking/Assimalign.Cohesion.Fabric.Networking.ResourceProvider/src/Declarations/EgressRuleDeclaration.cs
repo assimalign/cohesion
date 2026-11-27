@@ -79,6 +79,6 @@ public sealed class EgressRuleDeclaration : ResourceDeclaration
             throw context.Refuse(string.Format(CultureInfo.CurrentCulture, NetworkingErrorMessages.NetworkingPortNumberInvalid, _port));
         }
         context.Fact($"from {_from!.Name} through {_through!.Identity} to "
-            + $"{_host!.Describe()}:{_port}");
+            + $"{((IDeclaredValue<string>)_host!).Describe()}:{_port}");
     }
 }

@@ -63,7 +63,7 @@ public sealed class AuthorizationSection
     {
         _app.RefuseAfterBuild("A role definition");
         FabricDeclarationException.ThrowIfInvalidName(name, "a role name");
-        Roles.CheckName(name);
+        PredefinedRole.CheckName(name);
         var declaration = read();
         if (_definitions.Exists(other => other.Name == name))
         {

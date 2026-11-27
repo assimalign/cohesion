@@ -1,5 +1,7 @@
 using System;
 using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Fabric.Hosting;
 using Assimalign.Cohesion.Fabric;
@@ -20,7 +22,7 @@ public sealed class CompileRefusalTests
         {
             "06-hatch-cannot-change-what-the-type-owns", "CS0117",
             """
-            var app = FabricApplication.CreateBuilder("orders", FabricApplicationTarget.Define("testlocal", "TestLocal"));
+            var app = FabricApplication.CreateBuilder("orders", FabricApplicationTarget.Create("testlocal", "TestLocal"));
 
             app.TestStatefulPrograms.Add<Projects.Program>("orders-db", new()
             {
@@ -37,7 +39,7 @@ public sealed class CompileRefusalTests
         {
             "31-gateway-as-a-mount", "CS1503",
             """
-            var app = FabricApplication.CreateBuilder("orders", FabricApplicationTarget.Define("testlocal", "TestLocal"));
+            var app = FabricApplication.CreateBuilder("orders", FabricApplicationTarget.Create("testlocal", "TestLocal"));
 
             FabricResource publicGateway = null!;
 
@@ -58,7 +60,7 @@ public sealed class CompileRefusalTests
         {
             "33-hatch-does-not-repeat-scale", "CS0117",
             """
-            var app = FabricApplication.CreateBuilder("orders", FabricApplicationTarget.Define("testlocal", "TestLocal"));
+            var app = FabricApplication.CreateBuilder("orders", FabricApplicationTarget.Create("testlocal", "TestLocal"));
 
             app.TestPrograms.Add<Projects.Program>("orders-api", new()
             {
@@ -76,7 +78,7 @@ public sealed class CompileRefusalTests
         {
             "34-hatch-instances-on-a-type-with-scale", "CS0117",
             """
-            var app = FabricApplication.CreateBuilder("orders", FabricApplicationTarget.Define("testlocal", "TestLocal"));
+            var app = FabricApplication.CreateBuilder("orders", FabricApplicationTarget.Create("testlocal", "TestLocal"));
 
             app.TestPrograms.Add<Projects.Program>("orders-api", new()
             {
@@ -93,7 +95,7 @@ public sealed class CompileRefusalTests
         {
             "50-area-project-for-a-low-level-workload", "CS0311",
             """
-            var app = FabricApplication.CreateBuilder("reports", FabricApplicationTarget.Define("testlocal", "TestLocal"));
+            var app = FabricApplication.CreateBuilder("reports", FabricApplicationTarget.Create("testlocal", "TestLocal"));
 
             /* case */
 
@@ -107,7 +109,7 @@ public sealed class CompileRefusalTests
         {
             "51-apphost-project-for-a-low-level-workload", "CS0426",
             """
-            var app = FabricApplication.CreateBuilder("reports", FabricApplicationTarget.Define("testlocal", "TestLocal"));
+            var app = FabricApplication.CreateBuilder("reports", FabricApplicationTarget.Create("testlocal", "TestLocal"));
 
             /* case */
 
@@ -119,9 +121,9 @@ public sealed class CompileRefusalTests
 
         // negative #58 58-storage-on-a-low-level-workload.cs
         {
-            "58-storage-on-a-low-level-workload", "CS0619",
+            "58-storage-on-a-low-level-workload", "COHFAB104 CS0117",
             """
-            var app = FabricApplication.CreateBuilder("reports", FabricApplicationTarget.Define("testlocal", "TestLocal"));
+            var app = FabricApplication.CreateBuilder("reports", FabricApplicationTarget.Create("testlocal", "TestLocal"));
 
             app.Workloads.AddWorkload("job", new()
             {
@@ -138,9 +140,9 @@ public sealed class CompileRefusalTests
 
         // negative #66 66-operable-settings-on-a-low-level-workload.cs
         {
-            "66-operable-settings-on-a-low-level-workload", "CS0619",
+            "66-operable-settings-on-a-low-level-workload", "COHFAB104 CS0117",
             """
-            var app = FabricApplication.CreateBuilder("reports", FabricApplicationTarget.Define("testlocal", "TestLocal"));
+            var app = FabricApplication.CreateBuilder("reports", FabricApplicationTarget.Create("testlocal", "TestLocal"));
 
             app.Workloads.AddWorkload("job", new()
             {
@@ -159,7 +161,7 @@ public sealed class CompileRefusalTests
 
     [Theory(DisplayName = "Cohesion Test [Workloads] - Compile: Should refuse invalid AppHost source and accept the corrected source")]
     [MemberData(nameof(Cases))]
-    public void Compile_InvalidAppHostSource_ShouldReportExpectedErrors(
+    public async Task Compile_InvalidAppHostSource_ShouldReportExpectedErrors(
         string caseName, string expectedCodes, string program, string invalid, string corrected)
     {
         // Arrange
@@ -167,12 +169,24 @@ public sealed class CompileRefusalTests
         var control = program.Replace("/* case */", corrected, StringComparison.Ordinal);
 
         // Act
-        var errors = _compiler.Errors(source);
-        var controlErrors = _compiler.Errors(control);
+        var errors = await _compiler.ErrorsAsync(source, CancellationToken.None);
+        var controlErrors = await _compiler.ErrorsAsync(control, CancellationToken.None);
 
         // Assert
         controlErrors.ShouldBeEmpty(caseName);
         errors.Select(error => error.Id).Distinct().OrderBy(id => id, StringComparer.Ordinal)
             .ShouldBe(expectedCodes.Split(' '), Case.Sensitive, string.Join(Environment.NewLine, errors.Select(error => error.ToString())));
+
+        var expectedMessage = caseName switch
+        {
+            "58-storage-on-a-low-level-workload" => "A low-level workload has no Storage member. Declare a volume with app.Storage.AddVolume(name, new() { Size = \"10Gi\" }) and mount it: Stateful = true, Mounts = [new(volume, \"/var/lib/data\")].",
+            "66-operable-settings-on-a-low-level-workload" => "A low-level workload has no OperableSettings member: what a setting does there depends on an image the ResourceManager knows nothing about. Changing one of its settings takes the type's write permission, or a deploy.",
+            _ => null
+        };
+        if (expectedMessage is not null)
+        {
+            errors.Where(error => error.Id == "COHFAB104").ShouldHaveSingleItem().GetMessage()
+                .ShouldBe(expectedMessage);
+        }
     }
 }

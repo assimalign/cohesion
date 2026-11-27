@@ -1,4 +1,3 @@
-using System.ComponentModel;
 
 using Assimalign.Cohesion.Fabric.Internal;
 using Assimalign.Cohesion.Fabric.ResourceModel;
@@ -11,12 +10,12 @@ namespace Assimalign.Cohesion.Fabric;
 // Deviates from the repo interface-first rule per design decision: the authoring API passes concrete catalog permissions in role definitions.
 public sealed class Permission
 {
-    private Permission(ResourceTypeName type, string name, bool sensitive)
+    private Permission(ResourceTypeName type, string name, bool isSensitive)
     {
         Name = $"{type}/{name}";
         Type = type;
         Area = RoleChecks.Area(type);
-        IsSensitive = sensitive;
+        IsSensitive = isSensitive;
     }
 
     /// <summary>
@@ -37,19 +36,12 @@ public sealed class Permission
     internal bool IsSensitive { get; }
 
     /// <summary>
-    /// Provides a base for permission groups contributed by provider packages.
+    /// Creates a catalog permission for a resource type.
     /// </summary>
-    [EditorBrowsable(EditorBrowsableState.Never)]
-    public abstract class Group
-    {
-        /// <summary>
-        /// Defines a permission for a resource type.
-        /// </summary>
-        /// <param name="type">The resource type that owns the permission.</param>
-        /// <param name="name">The catalog path relative to the resource type.</param>
-        /// <param name="sensitive">Whether the permission represents a sensitive action.</param>
-        /// <returns>The permission that can be added to custom roles.</returns>
-        protected static Permission Define(ResourceTypeName type, string name, bool sensitive = false)
-            => new(type, name, sensitive);
-    }
+    /// <param name="type">The resource type that owns the permission.</param>
+    /// <param name="name">The catalog path relative to the resource type.</param>
+    /// <param name="isSensitive">Whether the permission represents a sensitive action.</param>
+    /// <returns>The permission that can be added to custom roles.</returns>
+    public static Permission Create(ResourceTypeName type, string name, bool isSensitive = false)
+        => new(type, name, isSensitive);
 }

@@ -324,6 +324,26 @@ Positional **records** (`record Foo(int X)`, `record struct Foo(int X)`) are not
 constructors in this sense: their parameters generate properties, `Deconstruct`, and positional
 patterns, so they stay.
 
+### `EditorBrowsableAttribute`
+Never use `[EditorBrowsable]`. A member that has to be hidden from IntelliSense means the
+abstraction is wrong: the member is on a type whose callers should not see it. Fix the shape
+instead, in this order:
+- **Delete it** when it existed only for a refusal, a test, or a stand-in.
+- **Make it `internal`** when every caller is in the same assembly (`InternalsVisibleTo` stays for
+  tests).
+- **Keep it `protected`** when it is a hook only derived types call.
+- **Make it plain public** when it is honest information about the object, or API on a type only
+  provider or platform authors use.
+- **Move it to the type's own interface, implemented explicitly**, when another assembly needs it on
+  a type whose callers should not see it (name the interface `I<TypeName>`; the caller casts to it).
+  `fabric/` is the precedent: `IDeclarationMap<T>`, `IPlatformOptionsCollection`,
+  `IDeclaredValue<T>` and `IDeclaredReference` (see [fabric.md](fabric.md)).
+
+Fabric follows this rule. `web-area.md` still prescribes an `[EditorBrowsable(Never)]`
+`<Feature>Components` class for a required-argument component integration, and a few libraries and
+one generator still use or emit the attribute; a follow-up work item covers the rest of the
+repository.
+
 ## Naming conventions
 
 ### Types

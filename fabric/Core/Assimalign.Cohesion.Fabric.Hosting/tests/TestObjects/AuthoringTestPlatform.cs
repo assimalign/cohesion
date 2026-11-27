@@ -7,7 +7,7 @@ public sealed class TestClusterSection(IFabricApplicationBuilder app)
 
 public static class AuthoringTestPlatform
 {
-    internal static FabricApplicationTarget Cluster { get; } = FabricApplicationTarget.Define("testcluster", "TestCluster");
+    internal static FabricApplicationTarget Cluster { get; } = FabricApplicationTarget.Create("testcluster", "TestCluster");
 
     extension(Platforms)
     {
@@ -25,7 +25,7 @@ internal sealed class TestClusterBlock : IPlatformOptions
     internal Output<string>? StaticAddress { get; init; }
 
     public void Declare(IResourceDeclarationContext context, PlatformOptionsContext site)
-        => context.ReferenceFromPlatformOptions(StaticAddress?.Source, site, nameof(StaticAddress));
+        => context.ReferenceFromPlatformOptions(((IDeclaredReference?)StaticAddress)?.Source, site, nameof(StaticAddress));
 }
 
 public sealed class TestClusterOutput(string name, string source)

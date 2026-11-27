@@ -1,5 +1,3 @@
-using System.ComponentModel;
-
 using Assimalign.Cohesion.Fabric.ResourceModel;
 
 namespace Assimalign.Cohesion.Fabric;
@@ -25,9 +23,8 @@ public sealed class Secret
     /// <summary>
     /// Gets the structural reference to the secret.
     /// </summary>
-    [EditorBrowsable(EditorBrowsableState.Never)]
-    public FabricRef Ref => new("Cohesion.Environments/secrets", _name);
+    internal FabricRef Ref => new("Cohesion.Environments/secrets", _name);
 
     /// <inheritdoc />
-public override string ToString() => DeclarationTextMarker.Mark($"the secret '{Name}'");
+    public override string ToString() => DeclarationTextMarker.Mark($"the secret '{Name}'");
 }

@@ -77,21 +77,42 @@ are exempt. None has an opt-out property.
 | Term | Use in Fabric |
 | --- | --- |
 | Application target | `FabricApplicationTarget` identifies a platform selected by the application. `Platforms` supplies targets. `FabricApplicationTargetSection` declares resources for one target. |
-| Resource collection | `IFabricApplicationResourceCollection` receives declarations from area sections. |
+| Resource collection | `IFabricApplicationResourceCollection` registers declarations and creates typed sections in the application or target scope. |
 | Network endpoint resource | `INetworkEndpointResource` identifies a resource that can participate in networking declarations. |
 | Platform options | `IPlatformOptions` and `PlatformOptions` define the platform hook. Name concrete types `<Platform><Kind>Options`, such as `InProcessWorkloadOptions`. |
 | Platform options collection and context | `PlatformOptionsCollection` holds one options object per target. `PlatformOptionsContext` carries the target, location, and declaration data used to apply the options. |
 | External application and resource section | `ExternalApplication`, `ExternalResourceSection<T>`, and `External<Area>Section` provide typed references to resources in another application. |
 | Declaration and initializer | `Declaration` implements `IDeclaration`. `DeclarationCallback` applies an object or synchronous callback. An `IResourceDeclarationInitializer` supplies initial facts before resource validation. |
 | Program descriptor | `ProgramDescriptor` holds fixed program facts, including `ProgramPrivileges` and `ProgramPortDescriptor` entries with a `ProgramPortExposure`. An AppHost adds a `ProgramPort`, and the workload wire contract stores a `WorkloadPort`. |
-| Declaration collections | `DeclarationMap` freezes maps, and `DeclarationMap<TValue>` holds typed entries. `DeclarationMapFactory` and `DeclarationListFactory` support compiler binding. |
-| Refusals and declaration names | Shared declaration checks throw `FabricDeclarationException`. `DeclarationName` and `DeclarationHostName` validate the two declaration grammars. `DeclarationObsoleteMessages` supplies compiler diagnostics. |
+| Declaration collections | `IDeclarationMap<T>` reads and freezes `DeclarationMap<T>` and `Settings`. `DeclarationListFactory.Create` supports list collection expressions. |
+| Refusals and declaration names | Shared declaration checks throw `FabricDeclarationException`. `DeclarationName` and `DeclarationHostName` validate the two declaration grammars. `Assimalign.Cohesion.SourceGeneration.Fabric` reports `COHFAB101`–`COHFAB104` alongside compiler errors for unsupported AppHost spellings. |
 
 The Fabric root keeps interfaces in `Abstractions/`, the target and guided options in `Platforms/`,
 declarations and provider hooks in `Declarations/`, and maps and factories in `Collections/`.
 Declaration refusals belong in `Exceptions/` and name grammars in `ValueObjects/`.
-Area extension names are `<Area>FabricApplicationExtensions`, `<Area>RolesExtensions`, or
-`<Area>PermissionsExtensions` according to the receiver.
+Use `<Area>FabricApplicationExtensions` for section extensions and
+`<Area>AuthorizationExtensions` for static extensions on `PredefinedRole` and `Permission`.
+Prefix each authorization member with its area, as in `PredefinedRole.WorkloadsOperator` and
+`Permission.NetworkingGatewayRead`. Providers create the values with `PredefinedRole.Create`
+and `Permission.Create`.
+
+## Provider and platform authoring
+
+- Use `IFabricApplicationResourceCollection.Declare` or `CreateResourceSection` for the application
+  or a target section. Fabric.Programs adds `CreateProgramSection<TDeclaration, TResource>` on
+  the same interface. Use `IExternalApplicationResourceCollection.Reference` or
+  `CreateExternalResourceSection` for lookups in another application.
+- Cast to `IDeclarationMap<T>` to call `Freeze` and `Entries`, and to
+  `IPlatformOptionsCollection` to call `SetPlatformOptions` and `SealPlatformOptions`.
+  `IDeclaredValue<T>` exposes `Value`, `Source`, and `Describe` on portable and setting values.
+  `IDeclaredReference` exposes `Ref` and `Source` on outputs and parameters.
+- Platform packages publish a named target using `FabricApplicationTarget.Create`.
+  Generated project catalogs expose their private `AppHostProject` derivatives through
+  properties typed as `AppHostProject`. Use `ProgramPortDescriptor.Create` for an AppHost-added
+  program port and read `ByteSize.Bytes` when platform validation needs a byte count.
+- State provider contracts through explicit interface implementations on write-only declarations
+  and handles. Keep protected hooks available to derived types. Fabric does not use
+  `EditorBrowsableAttribute`.
 
 ## Code rules specific to fabric
 

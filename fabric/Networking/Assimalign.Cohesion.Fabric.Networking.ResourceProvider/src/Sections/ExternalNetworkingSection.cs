@@ -8,7 +8,7 @@ namespace Assimalign.Cohesion.Fabric.Providers;
 // Deviates from the repo interface-first rule per design decision: the authoring API exposes a concrete section to provide its typed verbs.
 public sealed class ExternalNetworkingSection
 {
-    private readonly ExternalApplication _application;
+    private readonly IExternalApplicationResourceCollection _application;
 
     internal ExternalNetworkingSection(ExternalApplication application)
     {

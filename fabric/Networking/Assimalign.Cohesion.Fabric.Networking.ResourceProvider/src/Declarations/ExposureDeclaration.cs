@@ -37,11 +37,8 @@ public sealed class ExposureDeclaration : ResourceDeclaration
     /// <summary>Sets the typed ports to expose in place of the target's default ports.</summary>
     /// <exception cref="FabricDeclarationException">The list or one of its ports is null.</exception>
     /// <exception cref="InvalidOperationException">The member is already assigned or the declaration is closed.</exception>
-    /// <exception cref="NotSupportedException">The getter is called.</exception>
     public DeclarationList<PortName> Ports
     {
-        [Obsolete(DeclarationObsoleteMessages.List, true)]
-        get => throw DeclarationObsoleteMessages.Never();
         set
         {
             Wrote();
@@ -172,7 +169,7 @@ public sealed class ExposureDeclaration : ResourceDeclaration
         }
         if (_gateway is not null)
         {
-            var route = $"host {_host?.Describe() ?? "(any)"} path {_path ?? "/"}";
+            var route = $"host {((IDeclaredValue<string>?)_host)?.Describe() ?? "(any)"} path {_path ?? "/"}";
             context.Once($"route {_gateway.Identity} {route}", holder =>
                 string.Format(CultureInfo.CurrentCulture, NetworkingErrorMessages.ExposureRouteDuplicate, holder, route, _gateway.Name));
         }

@@ -1,5 +1,4 @@
 using System;
-using System.ComponentModel;
 using System.Globalization;
 using System.Linq;
 
@@ -42,11 +41,8 @@ public sealed class WorkloadDeclaration : BindableDeclaration, IProgramDeclarati
     /// <summary>Sets the ports declared for the workload.</summary>
     /// <exception cref="FabricDeclarationException">The list or one of its ports is null.</exception>
     /// <exception cref="InvalidOperationException">The member is already assigned or the declaration is closed.</exception>
-    /// <exception cref="NotSupportedException">The getter is called.</exception>
     public DeclarationList<ProgramPort> Ports
     {
-        [Obsolete(DeclarationObsoleteMessages.List, true)]
-        get => throw DeclarationObsoleteMessages.Never();
         set
         {
             Wrote();
@@ -69,18 +65,18 @@ public sealed class WorkloadDeclaration : BindableDeclaration, IProgramDeclarati
     /// <summary>Sets the configuration values delivered to the workload.</summary>
     /// <exception cref="FabricDeclarationException">The settings map is null.</exception>
     /// <exception cref="InvalidOperationException">The member is already assigned or the declaration is closed.</exception>
-    /// <exception cref="NotSupportedException">The getter is called.</exception>
     public Settings Settings
     {
-        [Obsolete(DeclarationObsoleteMessages.Map, true)]
-        get => throw DeclarationObsoleteMessages.Never();
         set
         {
             Wrote();
-            _settings = DeclarationMap.Freeze(value, "Settings");
-            foreach (var (_, setting) in _settings.Entries())
+            var settings = FabricDeclarationException.ThrowIfNullDeclarationMember(value, "Settings");
+            IDeclarationMap<SettingValue> map = settings;
+            map.Freeze("Settings");
+            _settings = settings;
+            foreach (var (_, setting) in map.Entries())
             {
-                NamesResource(setting.Source);
+                NamesResource(((IDeclaredValue<string>)setting).Source);
             }
         }
     }
@@ -99,11 +95,8 @@ public sealed class WorkloadDeclaration : BindableDeclaration, IProgramDeclarati
     /// <summary>Sets the volumes and paths the workload mounts.</summary>
     /// <exception cref="FabricDeclarationException">The list or one of its mounts is null.</exception>
     /// <exception cref="InvalidOperationException">The member is already assigned or the declaration is closed.</exception>
-    /// <exception cref="NotSupportedException">The getter is called.</exception>
     public DeclarationList<Mount> Mounts
     {
-        [Obsolete(DeclarationObsoleteMessages.List, true)]
-        get => throw DeclarationObsoleteMessages.Never();
         set
         {
             Wrote();
@@ -139,34 +132,6 @@ public sealed class WorkloadDeclaration : BindableDeclaration, IProgramDeclarati
         }
     }
 
-    /// <summary>Rejects the storage shorthand on a low-level workload.</summary>
-    /// <exception cref="InvalidOperationException">The member is already assigned or the declaration is closed.</exception>
-    [Obsolete("A low-level workload has no Storage member. Declare a volume with app.Storage.AddVolume(name, "
-        + "new() { Size = \"10Gi\" }) and mount it: Stateful = true, Mounts = [new(volume, "
-        + "\"/var/lib/data\")].", true)]
-    [EditorBrowsable(EditorBrowsableState.Never)]
-    public ByteSize Storage
-    {
-        set
-        {
-            Wrote();
-        }
-    }
-
-    /// <summary>Rejects operable settings on a low-level workload.</summary>
-    /// <exception cref="InvalidOperationException">The member is already assigned or the declaration is closed.</exception>
-    [Obsolete("A low-level workload has no OperableSettings member: what a setting does there depends on an image "
-        + "the ResourceManager knows nothing about. Changing one of its settings takes the type's write "
-        + "permission, or a deploy.", true)]
-    [EditorBrowsable(EditorBrowsableState.Never)]
-    public DeclarationList<string> OperableSettings
-    {
-        set
-        {
-            Wrote();
-        }
-    }
-
     /// <summary>Validates and records the workload source, scaling, ports, settings and mounts.</summary>
     /// <param name="context">The context for the workload.</param>
     /// <exception cref="InvalidOperationException">The source, state, placement class, scale, ports, settings or mounts conflict with the declaration rules.</exception>
@@ -190,7 +155,7 @@ public sealed class WorkloadDeclaration : BindableDeclaration, IProgramDeclarati
             throw context.Refuse(WorkloadsErrorMessages.StatefulScaleTooHigh);
         }
         context.ReportScale(_scale);
-        context.AddPorts(_ports.Select(port => port.AsExtra()), "Ports");
+        context.AddPorts(_ports.Select(ProgramPortDescriptor.Create), "Ports");
         context.ReportSettings(_settings);
         for (var index = 0; index < _mounts.Length; index++)
         {

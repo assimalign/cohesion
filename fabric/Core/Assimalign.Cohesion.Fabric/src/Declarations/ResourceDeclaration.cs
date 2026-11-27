@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Globalization;
 
 using Assimalign.Cohesion.Fabric.Internal;
@@ -38,10 +37,8 @@ public abstract class ResourceDeclaration : PlatformOptionsCollection, IResource
     /// </summary>
     /// <exception cref="FabricDeclarationException">The list or one of its items is null.</exception>
     /// <exception cref="InvalidOperationException">The member is already written or the declaration is closed.</exception>
-    /// <exception cref="NotSupportedException">The getter is called.</exception>
     public DeclarationList<RoleAssignment> RoleAssignments
     {
-        [Obsolete(DeclarationObsoleteMessages.List, true)] get => throw DeclarationObsoleteMessages.Never();
         set
         {
             Wrote();
@@ -56,7 +53,6 @@ public abstract class ResourceDeclaration : PlatformOptionsCollection, IResource
     /// </summary>
     /// <param name="context">The context receiving the declaration.</param>
     /// <remarks>For use by provider, fabric or platform packages.</remarks>
-    [EditorBrowsable(EditorBrowsableState.Never)]
     protected virtual void OnDeclare(IResourceDeclarationContext context)
     {
     }
@@ -70,7 +66,6 @@ public abstract class ResourceDeclaration : PlatformOptionsCollection, IResource
     /// <returns>The referenced resource.</returns>
     /// <exception cref="FabricDeclarationException">The referenced resource is null.</exception>
     /// <remarks>For use by provider, fabric or platform packages.</remarks>
-    [EditorBrowsable(EditorBrowsableState.Never)]
     protected T Points<T>(T? resource, string member) where T : class
     {
         var known = FabricDeclarationException.ThrowIfNullDeclarationMember(resource, member);
@@ -82,7 +77,6 @@ public abstract class ResourceDeclaration : PlatformOptionsCollection, IResource
     /// Tracks this declaration until it is registered with its resource’s application.
     /// </summary>
     /// <param name="identity">The identity of the resource.</param>
-    [EditorBrowsable(EditorBrowsableState.Never)]
     protected void NamesResource(ResourceIdentity? identity)
     {
         if (identity is not null && _declaredAs is null && !_waitingIn.Contains(identity.Owner))
@@ -124,7 +118,7 @@ public abstract class ResourceDeclaration : PlatformOptionsCollection, IResource
         context.ApplyPlatformOptions(this);
         context.Access(_resourceLock, _roleAssignments, BindNames);
         _declaredAs = context.Identity.Name.Value;
-        SealPlatformOptions(string.Format(CultureInfo.CurrentCulture, ErrorMessages.ClosedDeclaration, _declaredAs));
+        ((IPlatformOptionsCollection)this).SealPlatformOptions(string.Format(CultureInfo.CurrentCulture, ErrorMessages.ClosedDeclaration, _declaredAs));
         context.Complete();
     }
 }

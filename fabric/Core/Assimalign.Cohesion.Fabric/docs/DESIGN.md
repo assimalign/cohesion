@@ -14,7 +14,7 @@ Area sections declare resources through `IFabricApplicationResourceCollection.De
 hooks validate references and record declaration facts. `DeclarationCallback` accepts the initializer or
 runs the callback, then closes the declaration.
 
-`IResource`, `IFabricResource` and `IVolumeResource` define the handle contracts. Providers
+`IResource` defines the handle contract. Providers
 derive from `Resource`, `FabricResource` or `VolumeResource` and use those bases in the
 declaration signatures. `Declaration` implements `IDeclaration`, and `ResourceDeclaration`
 implements the common access controls on `IResourceDeclaration`. `BindableDeclaration`
@@ -41,6 +41,24 @@ target, location, and any declaration data in `PlatformOptionsContext`.
 application identity, command, platforms, and resource identities with their formatted
 descriptions through `FabricApplicationDefinition`.
 
+## Provider and platform authoring
+
+`IFabricApplicationResourceCollection` is implemented explicitly by
+`FabricApplicationResourceCollection` and `FabricApplicationTargetSection`. Its `Declare` and
+`CreateResourceSection` methods preserve the scope of the section. Cast an `ExternalApplication`
+to `IExternalApplicationResourceCollection` for `Reference` and `CreateExternalResourceSection`.
+The section factories supply the scope required by the internal constructors. A generated project
+catalog can return an `AppHostProject` using a private derived type with the project's path.
+
+Use `IDeclarationMap<T>.Freeze` and `Entries` for a `DeclarationMap<T>`, including `Settings`.
+Validate a supplied map with `FabricDeclarationException.ThrowIfNullDeclarationMember` before
+freezing it. `IPlatformOptionsCollection.SetPlatformOptions` attaches the options and
+`SealPlatformOptions` closes the collection. `IDeclaredValue<T>` gives providers the value, source,
+and formatted description of a `PortableValue<T>` or `SettingValue`. `IDeclaredReference` gives
+providers the reference and optional source of an `Output<T>` or `Parameter`. Platforms
+publish targets with `FabricApplicationTarget.Create` and read `ByteSize.Bytes` when
+validation needs to compare byte counts.
+
 ## Authorization lifecycle
 
 `AuthorizationSection` creates one opaque owner token per application collection and accepts a `RoleDefinition`. A custom role captures that
@@ -48,12 +66,22 @@ token and its application name. The root checks ownership, duplicate assignments
 eligibility as the AppHost declares them. Build checks that application assignments reach declared
 resources. The ResourceManager decides whether the deploy sender can grant the resolved rights.
 
-The constructor and formatter for `CustomRole`, the name check on `Roles`, and the assignment
-checks are internal. The runner can enumerate the resulting role descriptions through
-`FabricApplicationDefinition`. Each area supplies its role and permission groups in its own
-package until provider catalogs can generate them.
+The constructor and formatter for `CustomRole`, the reserved-name check on `PredefinedRole`,
+and the assignment checks are internal. The runner can enumerate the resulting role descriptions
+through `FabricApplicationDefinition`.
+
+`PredefinedRole` exposes `Owner`, `Contributor`, `Reader`, and `Operator`. Each provider supplies
+area-prefixed static extension members on `PredefinedRole` or `Permission` from its own package.
+For example, `PredefinedRole.WorkloadsOperator` uses `PredefinedRole.Create(area, name)` to form
+`Cohesion.Workloads Operator`. `Permission.NetworkingGatewayRead` uses
+`Permission.Create(type, name, isSensitive)` to join the resource type and catalog path with `/`.
+The permission factory defaults `isSensitive` to `false`.
 
 ## Errors and AOT
+
+Assignable declaration properties expose only a setter or init accessor. AppHosts write lists with
+collection expressions and maps with indexer initializers. Unsupported spellings produce ordinary
+compiler errors. A fabric analyzer will restore the tailored messages.
 
 `DeclarationName` and `DeclarationHostName` hold the name grammars. The shared declaration
 checks throw `FabricDeclarationException`, derived from the Fabric root `FabricException`, with
@@ -61,6 +89,11 @@ messages from `Properties/ErrorMessages.resx`. This includes the guidance for ex
 null to a declaration member. `DeclarationTextMarker` encodes rendered references so the literal
 check can identify them. Callbacks and typed provider hooks run directly. Roles and permissions are
 values compared by name.
+
+## Open points
+
+An AppHost can target a name that no registered platform serves, and the built-in runner does not check for platform coverage.
+An AppHost can also build a predefined role or a permission with `PredefinedRole.Create` or `Permission.Create`: Build refuses one whose area or type the application does not declare, but accepts an unknown role or permission name inside a declared area or type, and nothing checks either against what a provider ships.
 
 ## Family map
 

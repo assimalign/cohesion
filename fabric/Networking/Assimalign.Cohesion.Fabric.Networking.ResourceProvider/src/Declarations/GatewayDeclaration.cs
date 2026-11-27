@@ -19,15 +19,14 @@ public sealed class GatewayDeclaration : BindableDeclaration
     /// <summary>Sets the gateway's listeners by name.</summary>
     /// <exception cref="FabricDeclarationException">The listener map is null.</exception>
     /// <exception cref="InvalidOperationException">The member is already assigned or the declaration is closed.</exception>
-    /// <exception cref="NotSupportedException">The getter is called.</exception>
     public required DeclarationMap<GatewayListener> Listeners
     {
-        [Obsolete(DeclarationObsoleteMessages.Map, true)]
-        get => throw DeclarationObsoleteMessages.Never();
         set
         {
             Wrote();
-            _listeners = DeclarationMap.Freeze(value, "Listeners");
+            var listeners = FabricDeclarationException.ThrowIfNullDeclarationMember(value, "Listeners");
+            ((IDeclarationMap<GatewayListener>)listeners).Freeze("Listeners");
+            _listeners = listeners;
         }
     }
 
@@ -37,7 +36,7 @@ public sealed class GatewayDeclaration : BindableDeclaration
     /// <exception cref="InvalidOperationException">The map has no listeners, a host reference is unavailable in this scope, or listeners repeat a host and port.</exception>
     protected override void OnDeclare(IResourceDeclarationContext context)
     {
-        var entries = _listeners!.Entries();
+        var entries = ((IDeclarationMap<GatewayListener>)_listeners!).Entries();
         if (entries.Count == 0)
         {
             throw context.Refuse(NetworkingErrorMessages.GatewayListenerRequired);

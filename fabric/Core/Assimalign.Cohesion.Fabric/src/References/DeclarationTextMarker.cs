@@ -1,11 +1,8 @@
-using System.ComponentModel;
-
 namespace Assimalign.Cohesion.Fabric;
 
 /// <summary>
 /// Marks rendered declaration references so they can be detected in literal text.
 /// </summary>
-[EditorBrowsable(EditorBrowsableState.Never)]
 public static class DeclarationTextMarker
 {
     private const char _referenceFence = '\uE000';
@@ -13,7 +10,6 @@ public static class DeclarationTextMarker
     /// <summary>Formats a reference marker for diagnostic display.</summary>
     /// <param name="what">A phrase naming the input.</param>
     /// <returns>The text marked as a reference.</returns>
-    [EditorBrowsable(EditorBrowsableState.Never)]
     public static string Mark(string what)
         => $"{_referenceFence}{what} (a reference: it has no text while the AppHost runs){_referenceFence}";
 

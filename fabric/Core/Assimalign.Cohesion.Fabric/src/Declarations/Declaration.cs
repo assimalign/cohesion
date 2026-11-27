@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 
@@ -20,7 +19,6 @@ public abstract class Declaration : IDeclaration
     /// </summary>
     /// <param name="member">The name of the declaration member.</param>
     /// <exception cref="InvalidOperationException">The member was already assigned, was supplied by the verb, or belongs to a sealed declaration.</exception>
-    [EditorBrowsable(EditorBrowsableState.Never)]
     protected void Wrote([CallerMemberName] string member = "")
     {
         if (_closedAs is not null)

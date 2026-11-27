@@ -19,7 +19,7 @@ public sealed class PlatformOptionsTests
         // Arrange
         var app = CreateLocalApp();
         var declaration = new GatewayDeclaration { Listeners = new() { ["https"] = new() { Port = 443 } } };
-        declaration.SetPlatformOptions(Platforms.TestCluster, new TestClusterBlock());
+        ((IPlatformOptionsCollection)declaration).SetPlatformOptions(Platforms.TestCluster, new TestClusterBlock());
 
         // Act
         var exception = Should.Throw<InvalidOperationException>(() =>
@@ -38,7 +38,7 @@ public sealed class PlatformOptionsTests
         // Arrange
         var app = CreateLocalApp();
         var hatch = new WorkloadHatch();
-        hatch.SetPlatformOptions(Platforms.TestCluster, new TestClusterBlock());
+        ((IPlatformOptionsCollection)hatch).SetPlatformOptions(Platforms.TestCluster, new TestClusterBlock());
 
         // Act
         var exception = Should.Throw<InvalidOperationException>(() =>
@@ -57,7 +57,7 @@ public sealed class PlatformOptionsTests
         // Arrange
         var app = CreateApp();
         var declaration = new GatewayDeclaration { Listeners = new() { ["https"] = new() { Port = 443 } } };
-        declaration.SetPlatformOptions(Platforms.TestCluster, new TestClusterBlock());
+        ((IPlatformOptionsCollection)declaration).SetPlatformOptions(Platforms.TestCluster, new TestClusterBlock());
 
         // Act
         var exception = Should.Throw<InvalidOperationException>(() =>
@@ -97,7 +97,7 @@ public sealed class PlatformOptionsTests
 
         // Act
         var exception = Should.Throw<InvalidOperationException>(() =>
-            kept!.SetPlatformOptions(Platforms.TestCluster, new TestClusterBlock()));
+            ((IPlatformOptionsCollection)kept!).SetPlatformOptions(Platforms.TestCluster, new TestClusterBlock()));
 
         // Assert
         exception.Message.ShouldBe(
@@ -115,7 +115,7 @@ public sealed class PlatformOptionsTests
 
         // Act
         var exception = Should.Throw<InvalidOperationException>(() =>
-            kept.SetPlatformOptions(Platforms.TestCluster, new TestClusterBlock()));
+            ((IPlatformOptionsCollection)kept).SetPlatformOptions(Platforms.TestCluster, new TestClusterBlock()));
 
         // Assert
         exception.Message.ShouldBe(
@@ -132,7 +132,7 @@ public sealed class PlatformOptionsTests
 
         // Act
         var exception = Should.Throw<FabricDeclarationException>(() =>
-            declaration.SetPlatformOptions(Platforms.TestCluster, null!));
+            ((IPlatformOptionsCollection)declaration).SetPlatformOptions(Platforms.TestCluster, null!));
 
         // Assert
         exception.Message.ShouldBe(
@@ -148,7 +148,7 @@ public sealed class PlatformOptionsTests
         var app = CreateApp();
         var local = app.InProcess.TestPrograms.Add<Projects.Program>("local");
         var declaration = new ExposureDeclaration { Target = AddProgram(app) };
-        declaration.SetPlatformOptions(Platforms.TestCluster, new TestClusterBlock { StaticAddress = local.Url });
+        ((IPlatformOptionsCollection)declaration).SetPlatformOptions(Platforms.TestCluster, new TestClusterBlock { StaticAddress = local.Url });
 
         // Act
         var exception = Should.Throw<InvalidOperationException>(() =>

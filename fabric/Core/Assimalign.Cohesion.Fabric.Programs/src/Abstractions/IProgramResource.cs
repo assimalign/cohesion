@@ -1,14 +1,12 @@
 using System;
 using System.Collections.Generic;
-using System.ComponentModel;
 
 namespace Assimalign.Cohesion.Fabric;
 
 /// <summary>Identifies a single program with named ports.</summary>
-public interface IProgramResource : IPhysicalResource
+public interface IProgramResource : IResource, INetworkEndpointResource
 {
     /// <summary>Gets the effective port definitions of the program.</summary>
-    [EditorBrowsable(EditorBrowsableState.Never)]
     IReadOnlyList<ProgramPortDescriptor> Ports { get; }
 
     /// <summary>Gets a typed handle to a port of this resource.</summary>

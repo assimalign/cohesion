@@ -2,6 +2,9 @@ name: Fabric Programs
 on:
   push:
     paths:
+      - "analyzers/Assimalign.Cohesion.SourceGeneration.Fabric/src/**"
+      - "analyzers/Directory.Build.props"
+      - "analyzers/Directory.Build.targets"
       - "fabric/Core/**"
       - "!fabric/Core/**/*.slnx"
       - "!fabric/Core/**/*.md"

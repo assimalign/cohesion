@@ -153,7 +153,7 @@ public sealed class ApplicationBuilderTests
 
         // Act
         var exception = Should.Throw<InvalidOperationException>(() =>
-            app.Authorization.AddRoleAssignment(Roles.Operator, Principal.Group("late")));
+            app.Authorization.AddRoleAssignment(PredefinedRole.Operator, Principal.Group("late")));
 
         // Assert
         exception.Message.ShouldBe(
@@ -209,9 +209,11 @@ public sealed class ApplicationBuilderTests
         networking.Networking.AddEgressGateway("egress");
 
         // Assert
-        orders.Count.ShouldBe(1);
-        networking.Count.ShouldBe(1);
-        orders.Describe("orders-api").ShouldContain("Testing.Programs/programs/orders-api", Case.Sensitive);
-        networking.Describe("egress").ShouldContain("Cohesion.Networking/egressGateways/egress", Case.Sensitive);
+        var ordersDeclarations = DeclaredApplication.Capture(orders);
+        var networkingDeclarations = DeclaredApplication.Capture(networking);
+        ordersDeclarations.Count.ShouldBe(1);
+        networkingDeclarations.Count.ShouldBe(1);
+        ordersDeclarations.Describe("orders-api").ShouldContain("Testing.Programs/programs/orders-api", Case.Sensitive);
+        networkingDeclarations.Describe("egress").ShouldContain("Cohesion.Networking/egressGateways/egress", Case.Sensitive);
     }
 }

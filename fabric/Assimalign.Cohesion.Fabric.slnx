@@ -4,6 +4,12 @@
 		<Platform Name="x64" />
 		<Platform Name="x86" />
 	</Configurations>
+	<Folder Name="/analyzers/Assimalign.Cohesion.SourceGeneration.Fabric/src/">
+		<Project Path="../analyzers/Assimalign.Cohesion.SourceGeneration.Fabric/src/Assimalign.Cohesion.SourceGeneration.Fabric.csproj" />
+	</Folder>
+	<Folder Name="/analyzers/Assimalign.Cohesion.SourceGeneration.Fabric/tests/">
+		<Project Path="../analyzers/Assimalign.Cohesion.SourceGeneration.Fabric/tests/Assimalign.Cohesion.SourceGeneration.Fabric.Tests.csproj" />
+	</Folder>
 	<Folder Name="/fabric/">
 		<File Path="Directory.Build.props" />
 		<File Path="Directory.Build.targets" />

@@ -1,5 +1,3 @@
-using System.ComponentModel;
-
 namespace Assimalign.Cohesion.Fabric;
 
 /// <summary>
@@ -13,6 +11,5 @@ public interface IPlatformOptions
     /// <param name="context">The context receiving the declaration.</param>
     /// <param name="site">The platform and location of the options.</param>
     /// <remarks>For platform packages that contribute options to declarations.</remarks>
-    [EditorBrowsable(EditorBrowsableState.Never)]
     void Declare(IResourceDeclarationContext context, PlatformOptionsContext site);
 }

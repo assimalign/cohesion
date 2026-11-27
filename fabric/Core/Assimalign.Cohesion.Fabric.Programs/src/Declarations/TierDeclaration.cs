@@ -1,5 +1,4 @@
 using System;
-using System.ComponentModel;
 
 namespace Assimalign.Cohesion.Fabric;
 
@@ -17,24 +16,19 @@ public abstract class TierDeclaration
 
     /// <summary>Sets the platform configuration of the tier.</summary>
     /// <exception cref="FabricDeclarationException">The hatch is null.</exception>
-    /// <exception cref="NotSupportedException">The getter is called.</exception>
     public TierHatch WorkloadHatch
     {
-        [Obsolete(DeclarationObsoleteMessages.ObjectInitializer, true)]
-        get => throw DeclarationObsoleteMessages.Never();
         init
         {
-            FabricDeclarationException.ThrowIfNullDeclarationMember(value, "WorkloadHatch")
-                .SealPlatformOptions(ErrorMessages.WorkloadHatchAlreadyAttached);
+            var hatch = FabricDeclarationException.ThrowIfNullDeclarationMember(value, "WorkloadHatch");
+            ((IPlatformOptionsCollection)hatch).SealPlatformOptions(ErrorMessages.WorkloadHatchAlreadyAttached);
             _hatch = value;
         }
     }
 
     /// <summary>Gets the tier's explicit size, if one was supplied.</summary>
-    [EditorBrowsable(EditorBrowsableState.Never)]
-    protected Size? DeclaredSize => _size;
+    internal Size? DeclaredSize => _size;
 
     /// <summary>Gets the tier's supplied workload hatch, if any.</summary>
-    [EditorBrowsable(EditorBrowsableState.Never)]
-    protected TierHatch? DeclaredHatch => _hatch;
+    internal TierHatch? DeclaredHatch => _hatch;
 }

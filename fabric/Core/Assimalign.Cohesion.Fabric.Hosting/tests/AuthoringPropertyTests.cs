@@ -14,10 +14,19 @@ namespace Assimalign.Cohesion.Fabric.Hosting.Tests;
 
 [UnconditionalSuppressMessage("Trimming", "IL2026", Justification = "The xUnit host inspects the untrimmed product assemblies.")]
 [UnconditionalSuppressMessage("Trimming", "IL2070", Justification = "The xUnit host inspects the untrimmed product assemblies.")]
-public sealed class AuthoringPropertyTests(ITestOutputHelper output)
+public sealed class AuthoringPropertyTests
 {
+    private readonly ITestOutputHelper _output;
+
+    /// <summary>Initializes the test with xUnit output.</summary>
+    /// <param name="output">The test output.</param>
+    public AuthoringPropertyTests(ITestOutputHelper output)
+    {
+        _output = output;
+    }
+
     // guards #193 no-property-an-apphost-assigns-can-be-read
-    [Fact(DisplayName = "Cohesion Test [Fabric] - GetProperties: AppHost assignments should have no readable getter")]
+    [Fact(DisplayName = "Cohesion Test [Fabric] - GetProperties: Assignable AppHost properties should have no getter")]
     public void GetProperties_PublicAssignableSurface_ShouldRefuseReads()
     {
         // Arrange
@@ -45,13 +54,13 @@ public sealed class AuthoringPropertyTests(ITestOutputHelper output)
         var properties = publicTypes
             .SelectMany(type => type.GetProperties(BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly))
             .Where(property => property.SetMethod is { IsPublic: true })
-            .Select(property => (Name: $"{property.DeclaringType!.Name}.{property.Name}", Getter: property.GetGetMethod()));
+            .Select(property => (Name: $"{property.DeclaringType!.Name}.{property.Name}", Getter: property.GetMethod));
 
         // Extension property accessors are exposed as static methods on the extension container.
         var extensions = publicTypes.SelectMany(type =>
         {
-            var methods = type.GetMethods(BindingFlags.Public | BindingFlags.Static | BindingFlags.DeclaredOnly);
-            return methods.Where(method => method.Name.StartsWith("set_", StringComparison.Ordinal))
+            var methods = type.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.DeclaredOnly);
+            return methods.Where(method => method.IsPublic && method.Name.StartsWith("set_", StringComparison.Ordinal))
                 .Select(setter => (
                     Name: $"{type.Name}.{setter.Name[4..]}",
                     Getter: methods.FirstOrDefault(getter =>
@@ -61,18 +70,12 @@ public sealed class AuthoringPropertyTests(ITestOutputHelper output)
         });
 
         var assignable = properties.Concat(extensions).ToArray();
-        var withoutGetter = assignable.Count(property => property.Getter is null);
-        var errorGetters = assignable.Count(property => property.Getter?.GetCustomAttribute<ObsoleteAttribute>() is { IsError: true });
+        var withGetter = assignable.Where(property => property.Getter is not null).Select(property => property.Name).ToArray();
 
-        output.WriteLine($"Assignable properties {assignable.Length}, no public getter {withoutGetter}, error getter {errorGetters}.");
+        _output.WriteLine($"{assignable.Length} assignable properties, {assignable.Length - withGetter.Length} without a getter, {withGetter.Length} with a getter.");
 
         // Assert
-        assignable.Where(property => property.Getter is not null
-            && property.Getter.GetCustomAttribute<ObsoleteAttribute>() is not { IsError: true })
-            .Select(property => property.Name).ShouldBeEmpty();
-        // The fabric assemblies contribute 31 setter-only properties and 15 error getters.
-        withoutGetter.ShouldBeGreaterThanOrEqualTo(31);
-        errorGetters.ShouldBeGreaterThanOrEqualTo(15);
-        assignable.Length.ShouldBe(withoutGetter + errorGetters);
+        withGetter.ShouldBeEmpty();
+        assignable.Length.ShouldBeGreaterThanOrEqualTo(43);
     }
 }

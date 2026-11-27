@@ -16,7 +16,7 @@ the source, settings, sizing, and port conflicts. At completion Programs claims 
 name within the application and renders the class or composite label. Platform options on a tier
 receive its descriptor through `PlatformOptionsContext`.
 
-`IPhysicalResource` and `IProgramResource` describe physical and single-program resources.
+`IProgramResource` describes a single-program resource; `PhysicalResource` implements `IResource` and `INetworkEndpointResource` directly.
 `PhysicalResource` covers single programs and composites. `ProgramResource.Ports` holds
 the effective ports for a single program, including hatch ports. Fabric.Networking.ResourceProvider uses those ports
 and checks typed `PortName` ownership. Providers and platforms call `GetScale` on
@@ -25,6 +25,15 @@ and checks typed `PortName` ownership. Providers and platforms call `GetScale` o
 `ProgramPort` describes a port declared by an AppHost. Fabric.Workloads.ResourceModel owns the stored
 `WorkloadPort` record and its `WorkloadPortProtocol` enum.
 Mounts use Fabric's `VolumeResource` handle.
+
+## Provider and platform authoring
+
+Providers create a sealed `ProgramSection` with `CreateProgramSection<TDeclaration, TResource>`
+on `IFabricApplicationResourceCollection`. `ProgramPortDescriptor.Create` converts an AppHost-added
+`ProgramPort` to a descriptor with `ProgramPortExposure.WhenNamed`. Read settings through
+`IDeclarationMap<SettingValue>` and `IDeclaredValue<string>`, and seal a program or tier hatch through
+`IPlatformOptionsCollection`. Composite providers read explicitly supplied tier values through
+`ProgramPlatformExtensions.GetDeclaredSize` and `GetDeclaredHatch`.
 
 ## Family map
 

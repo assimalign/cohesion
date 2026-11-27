@@ -12,11 +12,8 @@ public abstract class ProgramHatch : PlatformOptionsCollection
 
     /// <summary>Sets the extra ports the hatch adds to the workload.</summary>
     /// <exception cref="FabricDeclarationException">The list or one of its ports is null.</exception>
-    /// <exception cref="NotSupportedException">The getter is called.</exception>
     public DeclarationList<ProgramPort> Ports
     {
-        [Obsolete(DeclarationObsoleteMessages.List, true)]
-        get => throw DeclarationObsoleteMessages.Never();
         init => _ports = FabricDeclarationException.ThrowIfInvalidList(value, "Ports");
     }
 
@@ -24,7 +21,7 @@ public abstract class ProgramHatch : PlatformOptionsCollection
 
     internal void Declare(IResourceDeclarationContext context)
     {
-        context.AddPorts(_ports.Select(port => port.AsExtra()), "The hatch");
+        context.AddPorts(_ports.Select(ProgramPortDescriptor.Create), "The hatch");
         if (_ports.Length > 0)
         {
             context.Fact($"hatch ports {string.Join(", ", _ports.Select(port => port.Name))}");

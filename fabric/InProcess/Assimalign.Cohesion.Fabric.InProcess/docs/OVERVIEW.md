@@ -12,11 +12,12 @@ from program names to generated `ProgramBridge.RunTierAsync` delegates when it c
 
 The shared `Assimalign.Cohesion.Fabric.Providers` namespace exposes `Platforms.InProcess`,
 `app.InProcess`, and the options extensions. The target section
-uses the same declaring verbs and overloads as the area sections. The compiler refuses
-nesting target sections or setting in-process options directly on a program that takes a hatch.
+uses the same declaring verbs and overloads as the area sections. Nested target sections and
+options assigned directly to a program declaration produce ordinary compiler errors.
+A fabric analyzer will restore the tailored messages.
 Accessing the section requires the application to target `Platforms.InProcess`.
-The concrete options type supports a target-typed initializer and uses Fabric's public,
-IntelliSense-hidden platform declaration hooks.
+The concrete options type supports a target-typed initializer. The platform attaches options through
+`IPlatformOptionsCollection`.
 
 References Fabric.Workloads.ResourceProvider, Fabric.Networking.ResourceProvider, and Fabric.Storage.ResourceProvider
 for the declaration verbs, Fabric.Workloads.ResourceModel for the workload contracts, and Core for the runtime scope. See [DESIGN.md](DESIGN.md) for the workload lifecycle and observations.

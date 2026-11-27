@@ -24,13 +24,13 @@ public sealed class AuthorizationTests
         var exception = Should.Throw<InvalidOperationException>(() =>
             app.TestPrograms.Add<Projects.Program>("api", new()
             {
-                RoleAssignments = [new(TestStoreRoles.Operator, Principal.Group("dba"))],
+                RoleAssignments = [new(PredefinedRole.TestStoreOperator, Principal.Group("dba"))],
             }));
 
         // Assert
         exception.Message.ShouldBe(
             "'api': the role 'Testing.Stores Operator' is a role of Testing.Stores resources, and this resource is "
-            + "a Testing.Programs/programs. Write a role of every area (Roles.Operator, Roles.Reader) or a role of "
+            + "a Testing.Programs/programs. Write a role of every area (PredefinedRole.Operator, PredefinedRole.Reader) or a role of "
             + "Testing.Programs.");
     }
 
@@ -45,7 +45,7 @@ public sealed class AuthorizationTests
         var exception = Should.Throw<InvalidOperationException>(() =>
             app.TestPrograms.Add<Projects.Program>("api", new()
             {
-                RoleAssignments = [new(Roles.Reader, Principal.Group("team")), new(Roles.Reader, Principal.Group("team"))],
+                RoleAssignments = [new(PredefinedRole.Reader, Principal.Group("team")), new(PredefinedRole.Reader, Principal.Group("team"))],
             }));
 
         // Assert
@@ -58,11 +58,11 @@ public sealed class AuthorizationTests
     {
         // Arrange
         var app = CreateApp();
-        app.Authorization.AddRoleAssignment(Roles.Reader, Principal.Group("team"));
+        app.Authorization.AddRoleAssignment(PredefinedRole.Reader, Principal.Group("team"));
 
         // Act
         var exception = Should.Throw<InvalidOperationException>(() =>
-            app.Authorization.AddRoleAssignment(Roles.Reader, Principal.Group("team")));
+            app.Authorization.AddRoleAssignment(PredefinedRole.Reader, Principal.Group("team")));
 
         // Assert
         exception.Message.ShouldBe(
@@ -76,7 +76,7 @@ public sealed class AuthorizationTests
         // Arrange
         var app = CreateApp();
         AddProgram(app);
-        app.Authorization.AddRoleAssignment(Roles.Workloads.Operator, Principal.Group("team"));
+        app.Authorization.AddRoleAssignment(PredefinedRole.WorkloadsOperator, Principal.Group("team"));
 
         // Act
         var exception = Should.Throw<InvalidOperationException>(() =>
@@ -85,7 +85,7 @@ public sealed class AuthorizationTests
         // Assert
         exception.Message.ShouldBe(
             "'Cohesion.Workloads Operator' at application scope covers the Cohesion.Workloads resources of "
-            + "'reports', and it declares none, so the line grants nothing. Write Roles.Operator for every resource, "
+            + "'reports', and it declares none, so the line grants nothing. Write PredefinedRole.Operator for every resource, "
             + "or put the role in the RoleAssignments of one resource.");
     }
 
@@ -147,7 +147,7 @@ public sealed class AuthorizationTests
             app.Authorization.AddRoleDefinition("access-administrator", new()
             {
                 Description = "Hand out roles in reports.",
-                BasedOn = Roles.Reader,
+                BasedOn = PredefinedRole.Reader,
             }));
 
         // Assert
@@ -187,9 +187,9 @@ public sealed class AuthorizationTests
 
         // Assert
         exception.Message.ShouldBe(
-            "'nothing-yet': a role with no BasedOn and no Permissions grants nothing. Write BasedOn = Roles.Reader "
+            "'nothing-yet': a role with no BasedOn and no Permissions grants nothing. Write BasedOn = PredefinedRole.Reader "
             + "or another predefined role, or name a permission, for example Permissions = "
-            + "[Permissions.Database.Read].");
+            + "[Permission.DatabaseRead].");
     }
 
     // guards #147 role-with-an-empty-description
@@ -204,7 +204,7 @@ public sealed class AuthorizationTests
             app.Authorization.AddRoleDefinition("reader-again", new()
                 {
                     Description = " ",
-                    BasedOn = Roles.Reader,
+                    BasedOn = PredefinedRole.Reader,
                 }));
 
         // Assert
@@ -223,7 +223,7 @@ public sealed class AuthorizationTests
             app.Authorization.AddRoleDefinition("db-grower", new()
             {
                 Description = "Grow the volume.",
-                Permissions = [TestPermissions.StorageWrite, TestPermissions.StorageWrite],
+                Permissions = [Permission.TestStorageWrite, Permission.TestStorageWrite],
             }));
 
         // Assert
@@ -259,7 +259,7 @@ public sealed class AuthorizationTests
             {
                 Description = "Grow the volume.",
                 BasedOn = null!,
-                Permissions = [TestPermissions.StorageWrite],
+                Permissions = [Permission.TestStorageWrite],
             }));
 
         // Assert
@@ -417,7 +417,7 @@ public sealed class AuthorizationTests
         var role = mixed.Authorization.AddRoleDefinition("program-and-store", new()
         {
             Description = "Tune the program and read its store.",
-            Permissions = [TestPermissions.SettingsWrite, TestPermissions.StoreRead],
+            Permissions = [Permission.TestSettingsWrite, Permission.TestStoreRead],
         });
 
         // Act
@@ -425,21 +425,21 @@ public sealed class AuthorizationTests
         mixed.TestStores.Add<Projects.Store>("store", new() { RoleAssignments = [new(role, Principal.Group("tuners"))] });
 
         // Assert
-        mixed.Count.ShouldBe(2);
+        DeclaredApplication.Capture(mixed).Count.ShouldBe(2);
     }
 
     private static CustomRole Keeper(FabricApplicationBuilder app, string name = "db-keeper")
         => app.Authorization.AddRoleDefinition(name, new()
         {
             Description = "Operate the store and grow its volume.",
-            BasedOn = TestStoreRoles.Operator,
-            Permissions = [TestPermissions.StorageWrite],
+            BasedOn = PredefinedRole.TestStoreOperator,
+            Permissions = [Permission.TestStorageWrite],
         });
 
     private static CustomRole GatewayReader(FabricApplicationBuilder app)
         => app.Authorization.AddRoleDefinition("gateway-reader", new()
         {
             Description = "Read the gateways.",
-            Permissions = [Permissions.Networking.GatewayRead],
+            Permissions = [Permission.NetworkingGatewayRead],
         });
 }

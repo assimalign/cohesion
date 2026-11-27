@@ -1,5 +1,3 @@
-using System.ComponentModel;
-
 namespace Assimalign.Cohesion.Fabric;
 
 /// <summary>
@@ -32,9 +30,8 @@ public sealed record FabricApplicationTarget
     /// <param name="word">The member name exposed by the platform package.</param>
     /// <returns>The defined platform or catalog member.</returns>
     /// <remarks>For platform packages that publish a member on <see cref="Platforms"/>.</remarks>
-    [EditorBrowsable(EditorBrowsableState.Never)]
-    public static FabricApplicationTarget Define(string name, string word) => new(name, word);
+    public static FabricApplicationTarget Create(string name, string word) => new(name, word);
 
     /// <inheritdoc />
-public override string ToString() => Name;
+    public override string ToString() => Name;
 }

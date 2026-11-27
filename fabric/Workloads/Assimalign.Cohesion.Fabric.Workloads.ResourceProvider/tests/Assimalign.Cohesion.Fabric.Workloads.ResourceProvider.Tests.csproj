@@ -19,4 +19,7 @@
 		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Workloads.ResourceProvider" />
 		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Hosting" />
 	</ItemGroup>
+	<ItemGroup>
+		<CohesionAnalyzerAsProjectReference Include="Assimalign.Cohesion.SourceGeneration.Fabric" />
+	</ItemGroup>
 </Project>

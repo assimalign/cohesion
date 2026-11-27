@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Globalization;
 using System.Linq;
 
@@ -13,7 +12,6 @@ namespace Assimalign.Cohesion.Fabric;
 /// Provides the defaults and requirements published by a resource type.
 /// </summary>
 /// <remarks>For use by provider, fabric or platform packages.</remarks>
-[EditorBrowsable(EditorBrowsableState.Never)]
 // Deviates from the repo interface-first rule per design decision: the authoring contract uses a concrete record for this value.
 public sealed record ProgramDescriptor : IResourceDeclarationInitializer
 {
@@ -77,7 +75,6 @@ public sealed record ProgramDescriptor : IResourceDeclarationInitializer
     /// <returns>The typed port handle.</returns>
     /// <exception cref="ArgumentException">The type has no port with the supplied name.</exception>
     /// <remarks>For use by provider, fabric or platform packages.</remarks>
-    [EditorBrowsable(EditorBrowsableState.Never)]
     public PortName Port(ResourceTypeName type, string name)
         => Ports.Any(port => port.Name == name)
             ? new(name, type, null)

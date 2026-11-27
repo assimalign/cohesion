@@ -46,13 +46,14 @@ flowchart LR
   [namespace rule](../../../../.claude/rules/general-rules.md#every-project-pins-its-rootnamespace-and-code-declares-it).
   The concrete section and options are the declaration exceptions to interface-first. The section
   supplies an area-extension receiver and the options support `new() { ContentRoot = ... }`.
-  The platform uses the public, IntelliSense-hidden Fabric hooks on `FabricApplicationTargetSection`,
-  `IPlatformOptions`, and `PlatformOptionsCollection` that are intended for platform authors.
+  Platform packages publish targets using `FabricApplicationTarget.Create`, derive their
+  sections from `FabricApplicationTargetSection`, and attach `IPlatformOptions` blocks using
+  `IPlatformOptionsCollection.SetPlatformOptions`.
 - **Target in-process by composing the area verbs.** `app.InProcess` reuses each area's declaration-object
   and optional synchronous callback overloads and targets their resources to in-process.
-  The compiler refuses nested target sections, reads of write-only options, and options assigned
-  directly to a program declaration that takes a hatch. The settable options attach to a `WorkloadDeclaration`
-  or a `WorkloadHatch`.
+  Nested target sections, reads of write-only options, and options assigned directly to a program
+  declaration produce ordinary compiler errors. A fabric analyzer will restore the tailored messages.
+  The settable options attach to a `WorkloadDeclaration` or a `WorkloadHatch`.
   Access to the section checks the application's targets. Duplicate options and options for an unselected target are refused on the declaration line.
 
 ## Workload lifecycle

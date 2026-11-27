@@ -1,3 +1,6 @@
 <Project>
+	<ItemGroup Condition="$(MSBuildProjectName.EndsWith('.Tests'))">
+		<CohesionAnalyzerReference Include="Assimalign.Cohesion.SourceGeneration.Fabric" />
+	</ItemGroup>
 	<Import Project="..\Directory.Build.targets" />
 </Project>

@@ -42,10 +42,13 @@ public abstract class ProgramDeclaration : BindableDeclaration, IProgramDeclarat
     /// <exception cref="FabricDeclarationException">The settings map is null.</exception>
     protected void SetSettings(Settings value)
     {
-        _settings = DeclarationMap.Freeze(value, "Settings");
-        foreach (var (_, setting) in _settings.Entries())
+        var settings = FabricDeclarationException.ThrowIfNullDeclarationMember(value, "Settings");
+        IDeclarationMap<SettingValue> map = settings;
+        map.Freeze("Settings");
+        _settings = settings;
+        foreach (var (_, setting) in map.Entries())
         {
-            NamesResource(setting.Source);
+            NamesResource(((IDeclaredValue<string>)setting).Source);
         }
     }
 
@@ -65,8 +68,8 @@ public abstract class ProgramDeclaration : BindableDeclaration, IProgramDeclarat
     /// <exception cref="FabricDeclarationException">The hatch is null.</exception>
     protected void SetHatch(ProgramHatch value)
     {
-        FabricDeclarationException.ThrowIfNullDeclarationMember(value, "WorkloadHatch")
-            .SealPlatformOptions(ErrorMessages.WorkloadHatchAlreadyAttached);
+        var hatch = FabricDeclarationException.ThrowIfNullDeclarationMember(value, "WorkloadHatch");
+        ((IPlatformOptionsCollection)hatch).SealPlatformOptions(ErrorMessages.WorkloadHatchAlreadyAttached);
         _hatch = value;
     }
 

@@ -38,9 +38,4 @@ public sealed class ProgramPort
     /// <summary>Gets the transport protocol.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public PortProtocol Protocol { get; }
-
-    /// <summary>Converts this declaration to an additional program port.</summary>
-    /// <returns>The equivalent port with explicit exposure.</returns>
-    [EditorBrowsable(EditorBrowsableState.Never)]
-    public ProgramPortDescriptor AsExtra() => new(Name, Number, Protocol, ProgramPortExposure.WhenNamed);
 }
