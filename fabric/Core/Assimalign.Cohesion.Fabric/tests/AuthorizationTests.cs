@@ -30,7 +30,7 @@ public sealed class AuthorizationTests
         // Assert
         exception.Message.ShouldBe(
             "'api': the role 'Testing.Stores Operator' is a role of Testing.Stores resources, and this resource is "
-            + "a Testing.Programs/programs. Write a role of every area (Roles.Operator, Roles.Reader) or a role of "
+            + "a Testing.Programs/programs. Write a role of every area (PredefinedRole.Operator, PredefinedRole.Reader) or a role of "
             + "Testing.Programs.");
     }
 
@@ -85,7 +85,7 @@ public sealed class AuthorizationTests
         // Assert
         exception.Message.ShouldBe(
             "'Cohesion.Workloads Operator' at application scope covers the Cohesion.Workloads resources of "
-            + "'reports', and it declares none, so the line grants nothing. Write Roles.Operator for every resource, "
+            + "'reports', and it declares none, so the line grants nothing. Write PredefinedRole.Operator for every resource, "
             + "or put the role in the RoleAssignments of one resource.");
     }
 
@@ -187,9 +187,9 @@ public sealed class AuthorizationTests
 
         // Assert
         exception.Message.ShouldBe(
-            "'nothing-yet': a role with no BasedOn and no Permissions grants nothing. Write BasedOn = Roles.Reader "
+            "'nothing-yet': a role with no BasedOn and no Permissions grants nothing. Write BasedOn = PredefinedRole.Reader "
             + "or another predefined role, or name a permission, for example Permissions = "
-            + "[Permissions.Database.Read].");
+            + "[Permission.DatabaseRead].");
     }
 
     // guards #147 role-with-an-empty-description

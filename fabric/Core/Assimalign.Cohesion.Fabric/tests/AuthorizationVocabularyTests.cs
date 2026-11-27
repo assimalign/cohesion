@@ -21,7 +21,7 @@ public sealed class AuthorizationVocabularyTests
     public void RoleAssignment_MissingRoleOrPrincipal_ShouldRefuse()
     {
         const string message = "A role assignment has a role and a principal, and one of the two is null. "
-            + "Write new(Roles.Reader, Principal.Group(\"name\")).";
+            + "Write new(PredefinedRole.Reader, Principal.Group(\"name\")).";
 
         Should.Throw<ArgumentException>(() => new RoleAssignment(null!, Principal.Group("readers"))).Message.ShouldBe(message);
         Should.Throw<ArgumentException>(() => new RoleAssignment(PredefinedRole.Reader, null!)).Message.ShouldBe(message);
