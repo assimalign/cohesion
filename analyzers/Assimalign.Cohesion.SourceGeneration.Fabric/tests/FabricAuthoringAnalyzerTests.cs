@@ -55,7 +55,6 @@ public sealed class FabricAuthoringAnalyzerTests
     [InlineData("var section = new KubernetesSection(); var x = section.InProcess;", "COHFAB103", "InProcess")]
     [InlineData("FabricApplicationTargetSection section = new KubernetesSection(); var x = section.Kubernetes;", "COHFAB103", "Kubernetes")]
     [InlineData("var section = new KubernetesSection(); var x = section.Offsite;", "COHFAB103", "Offsite")]
-    [InlineData("var section = new KubernetesSection(); section.AddExposure(\"name\", new());", "COHFAB103", "AddExposure")]
     [InlineData("IFabricApplicationBuilder app = null!; app.AddNetworkPolicy(\"name\", new());", "COHFAB103", "AddNetworkPolicy")]
     [InlineData("var section = new NetworkingSection(); section.AddNetworkPolicy(\"name\", new(), x => { });", "COHFAB103", "AddNetworkPolicy")]
     [InlineData("var d = new Example { InProcess = new() };", "COHFAB104", "InProcess")]
@@ -66,7 +65,6 @@ public sealed class FabricAuthoringAnalyzerTests
     [InlineData("var d = new WorkloadDeclaration { Storage = 1 };", "COHFAB104", "Storage")]
     [InlineData("Declare(new() { Storage = 1 }); static void Declare(WorkloadDeclaration declaration) { }", "COHFAB104", "Storage")]
     [InlineData("var d = new WorkloadDeclaration { OperableSettings = [] };", "COHFAB104", "OperableSettings")]
-    [InlineData("var d = new IdentityHubDeclaration { Database = new() };", "COHFAB104", "Database")]
     public async Task Analyze_InvalidSpelling_ShouldReportErrorAtSpelling(string source, string id, string offendingText)
     {
         var diagnostics = await AnalyzeAsync(source);

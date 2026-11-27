@@ -22,13 +22,22 @@ flowchart LR
 - `COHFAB102` uses the context's destination type to distinguish Fabric collections from ordinary C#
   collections. It checks `DeclarationList<T>`, `DeclarationMap<T>`, and `Settings` by type identity.
   The design copy's `PodTemplatePatches` relies on the compiler for bracket syntax.
-- `COHFAB103` and `COHFAB104` check syntax and the receiver type when a member fails to bind. The
-  design copy's `KubernetesSection` and `IdentityHubDeclaration` are matched by their name in
-  `Assimalign.Cohesion.Fabric.Providers`. Nested section checks cover `InProcess`, `Kubernetes`,
+- `COHFAB103` and `COHFAB104` check syntax and the receiver type when a member fails to bind. They
+  match only receiver types fabric owns. Nested section checks cover `InProcess`, `Kubernetes`,
   `Docker`, and other provider `<Name>Section` types that derive from `FabricApplicationTargetSection`.
 
 Refusals are located on the member name when the syntax has one, on the bracketed indexer for a
 map entry, or on the value expression for standalone collection mistakes.
+
+## Moves with its owner
+
+Two refusal messages are not reported here because the receiver types belong outside fabric. Each
+message ships with the package that owns its type once that type exists there; the mechanism is
+not decided. Until then the compiler's own error stands for these spellings.
+
+- `AddExposure` on the Kubernetes platform section, owned by the Kubernetes platform package in
+  `cohesion-platforms`: "An exposure is a portable type: write app.Networking.AddExposure(name, new() { ... }), or app.Kubernetes.Networking.AddExposure(name, new() { ... }) for Kubernetes only."
+- `Database` written directly on an IdentityHub declaration, owned by the IdentityHub area: "A hub names its database inside its Store block: write Store = new() { Database = ... } with what app.Database.Add returned. A hub that names no database gets a private one."
 
 ## Delivery and tests
 

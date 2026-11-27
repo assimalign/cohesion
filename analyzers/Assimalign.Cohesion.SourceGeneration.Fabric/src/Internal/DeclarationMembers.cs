@@ -29,9 +29,7 @@ internal static class DeclarationMembers
             return name == "Storage" ? RefusalMessages.WorkloadStorage : RefusalMessages.WorkloadOperableSettings;
         }
 
-        return name == "Database" && FabricTypes.Is(receiver, "IdentityHubDeclaration", FabricTypes.Providers)
-            ? RefusalMessages.IdentityHubDatabase
-            : null;
+        return null;
     }
 
     // These portable declarations and hatches have Kubernetes blocks when the platform is in scope.

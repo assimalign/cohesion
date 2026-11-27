@@ -69,7 +69,6 @@ internal static class FabricModel
             public sealed class OffsiteSection : FabricApplicationTargetSection { }
             public sealed class NetworkingSection { }
             public sealed class WorkloadDeclaration : Declaration { public Ignition Kubernetes { init { } } }
-            public sealed class IdentityHubDeclaration : Declaration { }
             public sealed class PodTemplatePatches : DeclarationMap<int> { }
         }
         """;

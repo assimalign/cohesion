@@ -17,7 +17,6 @@ internal static class RefusalMessages
     internal const string NestedPlatform = "A platform's section has no platform sections of its own.";
     internal const string NestedInProcess = NestedPlatform + " Write app.InProcess: what is declared through it exists in process only.";
     internal const string NestedKubernetes = NestedPlatform + " Write app.Kubernetes: what is declared through it exists on Kubernetes only.";
-    internal const string KubernetesExposure = "An exposure is a portable type: write app.Networking.AddExposure(name, new() { ... }), or app.Kubernetes.Networking.AddExposure(name, new() { ... }) for Kubernetes only.";
     internal const string BuilderNetworkPolicy = "A network policy is a Kubernetes type: write app.Kubernetes.AddNetworkPolicy(name, new() { ... }).";
     internal const string BuilderNetworkPolicyCallback = "A network policy is a Kubernetes type: write app.Kubernetes.AddNetworkPolicy(name, appliesTo, options => { ... }).";
     internal const string NetworkingNetworkPolicy = "A network policy is a Kubernetes type, so it is not in the portable Networking section: write app.Kubernetes.AddNetworkPolicy(name, new() { ... }).";
@@ -30,5 +29,4 @@ internal static class RefusalMessages
     internal const string UnsupportedKubernetes = "This resource type has no Kubernetes block. The places that have one are the WorkloadHatch of a program or a tier, a low-level workload, a gateway, an exposure and a volume.";
     internal const string WorkloadStorage = "A low-level workload has no Storage member. Declare a volume with app.Storage.AddVolume(name, new() { Size = \"10Gi\" }) and mount it: Stateful = true, Mounts = [new(volume, \"/var/lib/data\")].";
     internal const string WorkloadOperableSettings = "A low-level workload has no OperableSettings member: what a setting does there depends on an image the ResourceManager knows nothing about. Changing one of its settings takes the type's write permission, or a deploy.";
-    internal const string IdentityHubDatabase = "A hub names its database inside its Store block: write Store = new() { Database = ... } with what app.Database.Add returned. A hub that names no database gets a private one.";
 }

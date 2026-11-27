@@ -21,7 +21,7 @@ internal static class DeclarationSections
             };
         }
 
-        if (memberName is not ("Add" or "AddExposure" or "AddNetworkPolicy")
+        if (memberName is not ("Add" or "AddNetworkPolicy")
             || name is not IdentifierNameSyntax
             || name.Parent?.Parent is not InvocationExpressionSyntax invocation
             || invocation.Expression != name.Parent
@@ -40,11 +40,6 @@ internal static class DeclarationSections
             {
                 return RefusalMessages.BuilderAdd;
             }
-        }
-
-        if (memberName == "AddExposure" && FabricTypes.Is(receiver, "KubernetesSection", FabricTypes.Providers))
-        {
-            return RefusalMessages.KubernetesExposure;
         }
 
         if (memberName == "AddNetworkPolicy")
