@@ -281,7 +281,7 @@
 		<_CohesionFabricResourceModelName>Assimalign.Cohesion.Fabric.ResourceModel</_CohesionFabricResourceModelName>
 		<_CohesionFabricResourceModelProjectPath>$(_CohesionFabricDirectoryNormalized)Core/$(_CohesionFabricResourceModelName)/src/$(_CohesionFabricResourceModelName).csproj</_CohesionFabricResourceModelProjectPath>
 		<_CohesionFabricLayer Condition="'$(MSBuildProjectName)' == '$(_CohesionFabricResourceModelName)'">RootModel</_CohesionFabricLayer>
-		<_CohesionFabricLayer Condition="'$(_CohesionFabricArea)' != 'Core' AND '$(MSBuildProjectName)' == 'Assimalign.Cohesion.$(_CohesionFabricArea).ResourceModel'">AreaModel</_CohesionFabricLayer>
+		<_CohesionFabricLayer Condition="'$(_CohesionFabricArea)' != 'Core' AND '$(MSBuildProjectName)' == 'Assimalign.Cohesion.Fabric.$(_CohesionFabricArea).ResourceModel'">AreaModel</_CohesionFabricLayer>
 		<_CohesionFabricLayer Condition="'$(_CohesionFabricArea)' == 'Core' AND '$(_CohesionFabricLayer)' == ''">FabricFamily</_CohesionFabricLayer>
 		<_CohesionFabricLayerRequirement Condition="'$(_CohesionFabricLayer)' == 'RootModel'">Fabric.ResourceModel cannot depend on any fabric/ project.</_CohesionFabricLayerRequirement>
 		<_CohesionFabricLayerRequirement Condition="'$(_CohesionFabricLayer)' == 'AreaModel'">An area resource model can depend on only Fabric.ResourceModel within fabric/.</_CohesionFabricLayerRequirement>

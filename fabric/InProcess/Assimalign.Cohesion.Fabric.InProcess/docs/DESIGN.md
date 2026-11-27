@@ -16,14 +16,14 @@ The platform publishes its workload capabilities as a static value for validatio
 ## Family map
 
 InProcess references all three area providers for AppHost composition. It references
-Workloads.ResourceModel directly for workload capabilities and the workload resource type.
+Fabric.Workloads.ResourceModel directly for workload capabilities and the workload resource type.
 
 ```mermaid
 flowchart LR
-    Platform["Fabric.InProcess"] --> Workloads["Workloads.ResourceProvider"]
-    Platform --> Networking["Networking.ResourceProvider"]
-    Platform --> Storage["Storage.ResourceProvider"]
-    Platform --> Model["Workloads.ResourceModel"]
+    Platform["Fabric.InProcess"] --> Workloads["Fabric.Workloads.ResourceProvider"]
+    Platform --> Networking["Fabric.Networking.ResourceProvider"]
+    Platform --> Storage["Fabric.Storage.ResourceProvider"]
+    Platform --> Model["Fabric.Workloads.ResourceModel"]
 ```
 
 ## Decisions

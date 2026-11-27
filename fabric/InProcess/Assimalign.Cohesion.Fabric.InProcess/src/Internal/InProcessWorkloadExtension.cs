@@ -4,7 +4,7 @@ using System.Text.Json;
 
 using Assimalign.Cohesion.Fabric.ResourceModel;
 using Assimalign.Cohesion.Fabric.Providers;
-using Assimalign.Cohesion.Workloads.ResourceModel;
+using Assimalign.Cohesion.Fabric.Workloads.ResourceModel;
 
 namespace Assimalign.Cohesion.Fabric.InProcess.Internal;
 

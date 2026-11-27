@@ -18,8 +18,8 @@
 	<ItemGroup>
 		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Hosting" />
 		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.InProcess" />
-		<CohesionProjectReference Include="Assimalign.Cohesion.Networking.ResourceProvider" />
-		<CohesionProjectReference Include="Assimalign.Cohesion.Storage.ResourceProvider" />
-		<CohesionProjectReference Include="Assimalign.Cohesion.Workloads.ResourceProvider" />
+		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Networking.ResourceProvider" />
+		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Storage.ResourceProvider" />
+		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Workloads.ResourceProvider" />
 	</ItemGroup>
 </Project>

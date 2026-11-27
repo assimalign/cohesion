@@ -204,12 +204,12 @@ $script:CohesionReleaseLibrary = @(
     'fabric/Core/Assimalign.Cohesion.Fabric.Programs'
     'fabric/Core/Assimalign.Cohesion.Fabric.ResourceModel'
     'fabric/InProcess/Assimalign.Cohesion.Fabric.InProcess'
-    'fabric/Networking/Assimalign.Cohesion.Networking.ResourceModel'
-    'fabric/Networking/Assimalign.Cohesion.Networking.ResourceProvider'
-    'fabric/Storage/Assimalign.Cohesion.Storage.ResourceModel'
-    'fabric/Storage/Assimalign.Cohesion.Storage.ResourceProvider'
-    'fabric/Workloads/Assimalign.Cohesion.Workloads.ResourceModel'
-    'fabric/Workloads/Assimalign.Cohesion.Workloads.ResourceProvider'
+    'fabric/Networking/Assimalign.Cohesion.Fabric.Networking.ResourceModel'
+    'fabric/Networking/Assimalign.Cohesion.Fabric.Networking.ResourceProvider'
+    'fabric/Storage/Assimalign.Cohesion.Fabric.Storage.ResourceModel'
+    'fabric/Storage/Assimalign.Cohesion.Fabric.Storage.ResourceProvider'
+    'fabric/Workloads/Assimalign.Cohesion.Fabric.Workloads.ResourceModel'
+    'fabric/Workloads/Assimalign.Cohesion.Fabric.Workloads.ResourceProvider'
 
     # resources/ApiManager
     'resources/ApiManager/Assimalign.Cohesion.ApiManager'

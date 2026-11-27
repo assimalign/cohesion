@@ -16,12 +16,12 @@ fabric/
 │   ├── Assimalign.Cohesion.Fabric/            AppHost declarations and authorization
 │   ├── Assimalign.Cohesion.Fabric.Hosting/    AppHost composition
 │   └── Assimalign.Cohesion.Fabric.Programs/   program vocabulary
-├── Workloads/Assimalign.Cohesion.Workloads.ResourceModel/
-├── Workloads/Assimalign.Cohesion.Workloads.ResourceProvider/
-├── Networking/Assimalign.Cohesion.Networking.ResourceModel/
-├── Networking/Assimalign.Cohesion.Networking.ResourceProvider/
-├── Storage/Assimalign.Cohesion.Storage.ResourceModel/
-├── Storage/Assimalign.Cohesion.Storage.ResourceProvider/
+├── Workloads/Assimalign.Cohesion.Fabric.Workloads.ResourceModel/
+├── Workloads/Assimalign.Cohesion.Fabric.Workloads.ResourceProvider/
+├── Networking/Assimalign.Cohesion.Fabric.Networking.ResourceModel/
+├── Networking/Assimalign.Cohesion.Fabric.Networking.ResourceProvider/
+├── Storage/Assimalign.Cohesion.Fabric.Storage.ResourceModel/
+├── Storage/Assimalign.Cohesion.Fabric.Storage.ResourceProvider/
 └── InProcess/Assimalign.Cohesion.Fabric.InProcess/
 ```
 
@@ -30,7 +30,7 @@ Each area's ResourceModel owns the stored spec and runtime vocabulary. Its Resou
 AppHost section, declarations, handles, roles, permissions, and extensions. The Workloads and
 Networking providers reference their own ResourceModel and Fabric.Programs. The Storage provider
 references its own ResourceModel and Fabric. InProcess references all three providers and
-Workloads.ResourceModel.
+Fabric.Workloads.ResourceModel.
 
 Each project has `{src,tests,docs}` like a library, resolves by name through
 `CohesionProjectReference` and `CohesionSharedSource` (both index `fabric\**`), and appears in

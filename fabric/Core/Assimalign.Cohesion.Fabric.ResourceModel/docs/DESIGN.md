@@ -12,7 +12,7 @@ outside the BCL, so the AppHost, the ResourceManager, the fabric areas, and
 
 Each area ResourceModel and the Fabric root reference the shared model directly. The area
 ResourceProviders compose their models with Fabric or Fabric.Programs. Fabric.Hosting composes
-AppHosts through Fabric. InProcess uses the three area providers and Workloads.ResourceModel.
+AppHosts through Fabric. InProcess uses the three area providers and Fabric.Workloads.ResourceModel.
 The diagram shows these direct references within fabric.
 
 ```mermaid
@@ -21,12 +21,12 @@ flowchart LR
     Fabric["Assimalign.Cohesion.Fabric"] --> Root
     Programs["Fabric.Programs"] --> Fabric
     Hosting["Fabric.Hosting"] --> Fabric
-    Workloads["Workloads.ResourceProvider"] --> Programs
-    Workloads --> WorkloadModel["Workloads.ResourceModel"] --> Root
-    Networking["Networking.ResourceProvider"] --> Programs
-    Networking --> NetworkModel["Networking.ResourceModel"] --> Root
-    Storage["Storage.ResourceProvider"] --> Fabric
-    Storage --> StorageModel["Storage.ResourceModel"] --> Root
+    Workloads["Fabric.Workloads.ResourceProvider"] --> Programs
+    Workloads --> WorkloadModel["Fabric.Workloads.ResourceModel"] --> Root
+    Networking["Fabric.Networking.ResourceProvider"] --> Programs
+    Networking --> NetworkModel["Fabric.Networking.ResourceModel"] --> Root
+    Storage["Fabric.Storage.ResourceProvider"] --> Fabric
+    Storage --> StorageModel["Fabric.Storage.ResourceModel"] --> Root
     InProcess["Fabric.InProcess"] --> Workloads
     InProcess --> Networking
     InProcess --> Storage

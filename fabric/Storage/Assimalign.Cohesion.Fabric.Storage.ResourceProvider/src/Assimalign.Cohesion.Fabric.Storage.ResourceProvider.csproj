@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+	<PropertyGroup>
+		<RootNamespace>Assimalign.Cohesion.Fabric.Providers</RootNamespace>
+		<CohesionErrorMessagesClassName>StorageErrorMessages</CohesionErrorMessagesClassName>
+		<CohesionErrorMessagesNamespace>$(RootNamespace).Internal</CohesionErrorMessagesNamespace>
+		<Nullable>enable</Nullable>
+		<Description>AppHost volume declarations, handles, and permissions.</Description>
+	</PropertyGroup>
+	<ItemGroup>
+		<InternalsVisibleTo Include="Assimalign.Cohesion.Fabric.Storage.ResourceProvider.Tests" />
+		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric" />
+		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Storage.ResourceModel" />
+	</ItemGroup>
+</Project>

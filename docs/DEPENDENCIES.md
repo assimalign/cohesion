@@ -168,7 +168,7 @@ flowchart LR
 
 | Project | References | Private references | Shared source | Packages |
 | --- | --- | --- | --- | --- |
-| `Assimalign.Cohesion.Fabric.InProcess` | `Assimalign.Cohesion.Networking.ResourceProvider`<br>`Assimalign.Cohesion.Storage.ResourceProvider`<br>`Assimalign.Cohesion.Workloads.ResourceModel`<br>`Assimalign.Cohesion.Workloads.ResourceProvider` | — | — | — |
+| `Assimalign.Cohesion.Fabric.InProcess` | `Assimalign.Cohesion.Fabric.Networking.ResourceProvider`<br>`Assimalign.Cohesion.Fabric.Storage.ResourceProvider`<br>`Assimalign.Cohesion.Fabric.Workloads.ResourceModel`<br>`Assimalign.Cohesion.Fabric.Workloads.ResourceProvider` | — | — | — |
 
 ### `fabric/Networking`
 
@@ -178,15 +178,15 @@ Intra-area references:
 
 ```mermaid
 flowchart LR
-    N0["Networking.ResourceModel"]
-    N1["Networking.ResourceProvider"]
+    N0["Fabric.Networking.ResourceModel"]
+    N1["Fabric.Networking.ResourceProvider"]
     N1 --> N0
 ```
 
 | Project | References | Private references | Shared source | Packages |
 | --- | --- | --- | --- | --- |
-| `Assimalign.Cohesion.Networking.ResourceModel` | `Assimalign.Cohesion.Fabric.ResourceModel` | — | — | — |
-| `Assimalign.Cohesion.Networking.ResourceProvider` | `Assimalign.Cohesion.Fabric.Programs`<br>`Assimalign.Cohesion.Networking.ResourceModel` | — | — | — |
+| `Assimalign.Cohesion.Fabric.Networking.ResourceModel` | `Assimalign.Cohesion.Fabric.ResourceModel` | — | — | — |
+| `Assimalign.Cohesion.Fabric.Networking.ResourceProvider` | `Assimalign.Cohesion.Fabric.Networking.ResourceModel`<br>`Assimalign.Cohesion.Fabric.Programs` | — | — | — |
 
 ### `fabric/Storage`
 
@@ -196,15 +196,15 @@ Intra-area references:
 
 ```mermaid
 flowchart LR
-    N0["Storage.ResourceModel"]
-    N1["Storage.ResourceProvider"]
+    N0["Fabric.Storage.ResourceModel"]
+    N1["Fabric.Storage.ResourceProvider"]
     N1 --> N0
 ```
 
 | Project | References | Private references | Shared source | Packages |
 | --- | --- | --- | --- | --- |
-| `Assimalign.Cohesion.Storage.ResourceModel` | `Assimalign.Cohesion.Fabric.ResourceModel` | — | — | — |
-| `Assimalign.Cohesion.Storage.ResourceProvider` | `Assimalign.Cohesion.Fabric`<br>`Assimalign.Cohesion.Storage.ResourceModel` | — | — | — |
+| `Assimalign.Cohesion.Fabric.Storage.ResourceModel` | `Assimalign.Cohesion.Fabric.ResourceModel` | — | — | — |
+| `Assimalign.Cohesion.Fabric.Storage.ResourceProvider` | `Assimalign.Cohesion.Fabric`<br>`Assimalign.Cohesion.Fabric.Storage.ResourceModel` | — | — | — |
 
 ### `fabric/Workloads`
 
@@ -214,15 +214,15 @@ Intra-area references:
 
 ```mermaid
 flowchart LR
-    N0["Workloads.ResourceModel"]
-    N1["Workloads.ResourceProvider"]
+    N0["Fabric.Workloads.ResourceModel"]
+    N1["Fabric.Workloads.ResourceProvider"]
     N1 --> N0
 ```
 
 | Project | References | Private references | Shared source | Packages |
 | --- | --- | --- | --- | --- |
-| `Assimalign.Cohesion.Workloads.ResourceModel` | `Assimalign.Cohesion.Fabric.ResourceModel` | — | — | — |
-| `Assimalign.Cohesion.Workloads.ResourceProvider` | `Assimalign.Cohesion.Fabric.Programs`<br>`Assimalign.Cohesion.Workloads.ResourceModel` | — | — | — |
+| `Assimalign.Cohesion.Fabric.Workloads.ResourceModel` | `Assimalign.Cohesion.Fabric.ResourceModel` | — | — | — |
+| `Assimalign.Cohesion.Fabric.Workloads.ResourceProvider` | `Assimalign.Cohesion.Fabric.Programs`<br>`Assimalign.Cohesion.Fabric.Workloads.ResourceModel` | — | — | — |
 
 ### `libraries/Amqp`
 
