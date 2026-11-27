@@ -1,16 +1,23 @@
 using System;
+using System.Collections.Immutable;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Threading;
+using System.Threading.Tasks;
+
+using Assimalign.Cohesion.SourceGeneration.Fabric;
 
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.Diagnostics;
 
 namespace Assimalign.Cohesion.Testing;
 
 internal sealed class FabricConsumerCompilation
 {
     private static readonly CSharpParseOptions _parseOptions = new(LanguageVersion.CSharp14);
+    private static readonly ImmutableArray<DiagnosticAnalyzer> _analyzers = [new FabricAuthoringAnalyzer()];
     private readonly CSharpCompilation _compilation;
     private readonly string _imports;
 
@@ -32,10 +39,12 @@ internal sealed class FabricConsumerCompilation
             + $"using {testAssembly.GetName().Name}.TestObjects;\n\n";
     }
 
-    internal Diagnostic[] Errors(string source)
+    internal async Task<Diagnostic[]> ErrorsAsync(string source, CancellationToken cancellationToken)
     {
         var tree = CSharpSyntaxTree.ParseText(_imports + source, _parseOptions, path: "AppHost.cs");
-        return _compilation.AddSyntaxTrees(tree).GetDiagnostics()
+        var compilation = _compilation.AddSyntaxTrees(tree).WithAnalyzers(_analyzers);
+        var diagnostics = await compilation.GetAllDiagnosticsAsync(cancellationToken);
+        return diagnostics
             .Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error)
             .ToArray();
     }

@@ -75,5 +75,8 @@ flowchart LR
 | [`Assimalign.Cohesion.Fabric.Storage.ResourceModel`](Storage/Assimalign.Cohesion.Fabric.Storage.ResourceModel/docs/OVERVIEW.md) | Volume spec, access mode, and JSON context | Fabric.ResourceModel |
 | [`Assimalign.Cohesion.Fabric.InProcess`](InProcess/Assimalign.Cohesion.Fabric.InProcess/docs/OVERVIEW.md) | In-process platform, target, section, and workload options | Fabric.Workloads.ResourceProvider, Fabric.Networking.ResourceProvider, Fabric.Storage.ResourceProvider, Fabric.Workloads.ResourceModel |
 
+The build-time [Fabric authoring analyzer](../analyzers/Assimalign.Cohesion.SourceGeneration.Fabric/docs/OVERVIEW.md)
+adds AppHost spelling diagnostics alongside compiler errors. Fabric test projects load it as a compiler analyzer.
+
 Out-of-process platforms (`Fabric.<Platform>` contract packages and `Fabric.<Platform>.Drivers`)
 live in `cohesion-platforms`; `fabric/` holds no platform client (rule F2).

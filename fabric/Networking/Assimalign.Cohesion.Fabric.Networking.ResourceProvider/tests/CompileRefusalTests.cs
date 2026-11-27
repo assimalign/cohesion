@@ -1,5 +1,7 @@
 using System;
 using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Fabric.Hosting;
 using Assimalign.Cohesion.Fabric;
@@ -184,7 +186,7 @@ public sealed class CompileRefusalTests
 
     [Theory(DisplayName = "Cohesion Test [Networking] - Compile: Should refuse invalid AppHost source and accept the corrected source")]
     [MemberData(nameof(Cases))]
-    public void Compile_InvalidAppHostSource_ShouldReportExpectedErrors(
+    public async Task Compile_InvalidAppHostSource_ShouldReportExpectedErrors(
         string caseName, string expectedCodes, string program, string invalid, string corrected)
     {
         // Arrange
@@ -192,8 +194,8 @@ public sealed class CompileRefusalTests
         var control = program.Replace("/* case */", corrected, StringComparison.Ordinal);
 
         // Act
-        var errors = _compiler.Errors(source);
-        var controlErrors = _compiler.Errors(control);
+        var errors = await _compiler.ErrorsAsync(source, CancellationToken.None);
+        var controlErrors = await _compiler.ErrorsAsync(control, CancellationToken.None);
 
         // Assert
         controlErrors.ShouldBeEmpty(caseName);

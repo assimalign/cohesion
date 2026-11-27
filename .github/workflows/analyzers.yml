@@ -93,6 +93,7 @@ jobs:
             "Assimalign.Cohesion.SourceGeneration.ObjectMapping",
             "Assimalign.Cohesion.SourceGeneration",
             "Assimalign.Cohesion.SourceGeneration.Database",
+            "Assimalign.Cohesion.SourceGeneration.Fabric",
             "Assimalign.Cohesion.SourceGeneration.Web"
           ]]
     steps:

@@ -22,4 +22,7 @@
 		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Storage.ResourceProvider" />
 		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Workloads.ResourceProvider" />
 	</ItemGroup>
+	<ItemGroup>
+		<CohesionAnalyzerAsProjectReference Include="Assimalign.Cohesion.SourceGeneration.Fabric" />
+	</ItemGroup>
 </Project>

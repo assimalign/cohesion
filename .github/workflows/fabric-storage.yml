@@ -2,6 +2,9 @@ name: Storage
 on:
   push:
     paths:
+      - "analyzers/Assimalign.Cohesion.SourceGeneration.Fabric/src/**"
+      - "analyzers/Directory.Build.props"
+      - "analyzers/Directory.Build.targets"
       - "build/TestSupport/**"
       # Includes the ResourceModel and ResourceProvider projects and their shared build files.
       - "fabric/Storage/**"

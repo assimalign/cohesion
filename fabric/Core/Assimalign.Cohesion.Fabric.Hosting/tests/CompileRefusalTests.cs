@@ -1,5 +1,7 @@
 using System;
 using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Testing;
 
@@ -186,7 +188,7 @@ public sealed class CompileRefusalTests
 
         // negative #21 21-bare-brace-on-a-list.cs
         {
-            "21-bare-brace-on-a-list", "CS0154 CS1061",
+            "21-bare-brace-on-a-list", "COHFAB101 CS0154 CS1061",
             """
             var app = FabricApplication.CreateBuilder("networking", Platforms.InProcess, Platforms.TestCluster);
 
@@ -200,7 +202,7 @@ public sealed class CompileRefusalTests
 
         // negative #36 36-new-for-a-list.cs
         {
-            "36-new-for-a-list", "CS1061 CS1729",
+            "36-new-for-a-list", "COHFAB102 CS1061 CS1729",
             """
             var app = FabricApplication.CreateBuilder("networking", Platforms.InProcess, Platforms.TestCluster);
 
@@ -279,7 +281,7 @@ public sealed class CompileRefusalTests
 
         // negative #48 48-kept-list-for-a-list.cs
         {
-            "48-kept-list-for-a-list", "CS0029",
+            "48-kept-list-for-a-list", "COHFAB102 CS0029",
             """
             var app = FabricApplication.CreateBuilder("reports", Platforms.InProcess, Platforms.TestCluster);
 
@@ -295,7 +297,7 @@ public sealed class CompileRefusalTests
 
         // negative #49 49-brackets-for-a-map.cs
         {
-            "49-brackets-for-a-map", "CS9174",
+            "49-brackets-for-a-map", "COHFAB102 CS9174",
             """
             var app = FabricApplication.CreateBuilder("reports", Platforms.InProcess, Platforms.TestCluster);
 
@@ -309,7 +311,7 @@ public sealed class CompileRefusalTests
 
         // negative #55 55-add-on-the-application.cs
         {
-            "55-add-on-the-application", "CS0117 CS0119 CS1061",
+            "55-add-on-the-application", "COHFAB103 CS0117 CS0119 CS1061",
             """
             var app = FabricApplication.CreateBuilder("reports", Platforms.InProcess, Platforms.TestCluster);
 
@@ -558,7 +560,7 @@ public sealed class CompileRefusalTests
 
     [Theory(DisplayName = "Cohesion Test [Fabric] - Compile: Should refuse invalid AppHost source and accept the corrected source")]
     [MemberData(nameof(Cases))]
-    public void Compile_InvalidAppHostSource_ShouldReportExpectedErrors(
+    public async Task Compile_InvalidAppHostSource_ShouldReportExpectedErrors(
         string caseName, string expectedCodes, string program, string invalid, string corrected)
     {
         // Arrange
@@ -566,12 +568,27 @@ public sealed class CompileRefusalTests
         var control = program.Replace("/* case */", corrected, StringComparison.Ordinal);
 
         // Act
-        var errors = _compiler.Errors(source);
-        var controlErrors = _compiler.Errors(control);
+        var errors = await _compiler.ErrorsAsync(source, CancellationToken.None);
+        var controlErrors = await _compiler.ErrorsAsync(control, CancellationToken.None);
 
         // Assert
         controlErrors.ShouldBeEmpty(caseName);
         errors.Select(error => error.Id).Distinct().OrderBy(id => id, StringComparer.Ordinal)
             .ShouldBe(expectedCodes.Split(' '), Case.Sensitive, string.Join(Environment.NewLine, errors.Select(error => error.ToString())));
+
+        var expectedMessage = caseName switch
+        {
+            "21-bare-brace-on-a-list" => "After the = of a list write [first, second], or [.. kept] to copy a kept collection. A declaration is written once and is not read back or changed on a later line.",
+            "36-new-for-a-list" => "A list is written in brackets: [first, second]. new() is for a block or a map.",
+            "48-kept-list-for-a-list" => "A kept collection is copied when the declaration is written, so a later change to it would be ignored: write [.. kept] to make the copy visible.",
+            "49-brackets-for-a-map" => "A map is written new() { [\"key\"] = value }. Brackets are for a list.",
+            "55-add-on-the-application" => "A resource is declared through its section: app.Web.Add<Projects.X>(name, new() { ... }), app.Database.Add<Projects.X>(name, new() { ... }), app.Networking.AddExposure(name, new() { ... }).",
+            _ => null
+        };
+        if (expectedMessage is not null)
+        {
+            errors.Where(error => error.Id.StartsWith("COHFAB", StringComparison.Ordinal)).ShouldHaveSingleItem()
+                .GetMessage().ShouldBe(expectedMessage);
+        }
     }
 }

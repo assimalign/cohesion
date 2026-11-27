@@ -85,7 +85,7 @@ are exempt. None has an opt-out property.
 | Declaration and initializer | `Declaration` implements `IDeclaration`. `DeclarationCallback` applies an object or synchronous callback. An `IResourceDeclarationInitializer` supplies initial facts before resource validation. |
 | Program descriptor | `ProgramDescriptor` holds fixed program facts, including `ProgramPrivileges` and `ProgramPortDescriptor` entries with a `ProgramPortExposure`. An AppHost adds a `ProgramPort`, and the workload wire contract stores a `WorkloadPort`. |
 | Declaration collections | `IDeclarationMap<T>` reads and freezes `DeclarationMap<T>` and `Settings`. `DeclarationListFactory.Create` supports list collection expressions. |
-| Refusals and declaration names | Shared declaration checks throw `FabricDeclarationException`. `DeclarationName` and `DeclarationHostName` validate the two declaration grammars. Unsupported AppHost spellings produce ordinary compiler errors. A fabric analyzer will restore the tailored messages. |
+| Refusals and declaration names | Shared declaration checks throw `FabricDeclarationException`. `DeclarationName` and `DeclarationHostName` validate the two declaration grammars. `Assimalign.Cohesion.SourceGeneration.Fabric` reports `COHFAB101`–`COHFAB104` alongside compiler errors for unsupported AppHost spellings. |
 
 The Fabric root keeps interfaces in `Abstractions/`, the target and guided options in `Platforms/`,
 declarations and provider hooks in `Declarations/`, and maps and factories in `Collections/`.
