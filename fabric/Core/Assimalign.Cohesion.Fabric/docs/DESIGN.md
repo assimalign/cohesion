@@ -56,7 +56,7 @@ freezing it. `IPlatformOptionsCollection.SetPlatformOptions` attaches the option
 `SealPlatformOptions` closes the collection. `IDeclaredValue<T>` gives providers the value, source,
 and formatted description of a `PortableValue<T>` or `SettingValue`. `IDeclaredReference` gives
 providers the reference and optional source of an `Output<T>` or `Parameter`. Platforms
-publish targets with `FabricApplicationTarget.Create` and use `ByteSizeConversions.ToBytes` when
+publish targets with `FabricApplicationTarget.Create` and read `ByteSize.Bytes` when
 validation needs to compare byte counts.
 
 ## Authorization lifecycle
@@ -93,6 +93,7 @@ values compared by name.
 ## Open points
 
 An AppHost can target a name that no registered platform serves, and the built-in runner does not check for platform coverage.
+An AppHost can also build a predefined role or a permission with `PredefinedRole.Create` or `Permission.Create`: Build refuses one whose area or type the application does not declare, but accepts an unknown role or permission name inside a declared area or type, and nothing checks either against what a provider ships.
 
 ## Family map
 

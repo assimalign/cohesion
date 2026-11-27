@@ -49,7 +49,7 @@ The dotted edge is the reference COHFAB001 rejects (rule F4).
   stay typed. This is the declaration exception to interface-first. Storage composition uses the
   `IFabricApplicationResourceCollection.Declare` and `DeclarationCallback` APIs for provider
   authors. A provider exposing a generic typed resource section uses `CreateResourceSection`.
-  Platform validation can convert a declared size with `ByteSizeConversions.ToBytes`.
+  Platform validation can read a declared size in bytes from `ByteSize.Bytes`.
 - **Two ways to supply a volume.** `AddVolume(name, declaration)` uses a `VolumeDeclaration`
   object. `AddVolume(name, size, configure)` takes the `ByteSize` first and allows an optional
   synchronous callback. Both return a `Volume`. The compiler refuses a missing required size

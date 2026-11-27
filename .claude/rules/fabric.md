@@ -109,7 +109,7 @@ and `Permission.Create`.
 - Platform packages publish a named target using `FabricApplicationTarget.Create`.
   Generated project catalogs expose their private `AppHostProject` derivatives through
   properties typed as `AppHostProject`. Use `ProgramPortDescriptor.Create` for an AppHost-added
-  program port and `ByteSizeConversions.ToBytes` when platform validation needs a byte count.
+  program port and read `ByteSize.Bytes` when platform validation needs a byte count.
 - State provider contracts through explicit interface implementations on write-only declarations
   and handles. Keep protected hooks available to derived types. Fabric does not use
   `EditorBrowsableAttribute`.
