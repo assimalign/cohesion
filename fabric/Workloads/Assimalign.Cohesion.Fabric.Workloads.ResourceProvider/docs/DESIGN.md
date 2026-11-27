@@ -37,8 +37,9 @@ flowchart LR
   support target-typed construction. This is the declaration exception to interface-first.
   Program providers derive from `ProgramDeclaration` and `TierDeclaration` and
   select the hatch that exposes the settings their type allows. Hidden provider hooks include
-  the protected `DeclaredSize` and `DeclaredHatch` accessors on `TierDeclaration`. The low-level
-  declaration's hidden `Storage` and `OperableSettings` members are compiler-error diagnostics.
+  the protected `DeclaredSize` and `DeclaredHatch` accessors on `TierDeclaration`.
+  Assigning `Storage` or `OperableSettings` on a low-level workload
+  produces an ordinary compiler error. A fabric analyzer will restore the tailored messages.
 - **Two overloads per source.** `AddWorkload<TProject>(name, declaration)` and
   `AddWorkload<TProject>(name, configure)` use a project marker implementing
   `IProgramProject<Workload>`. `AddWorkload(name, declaration)` and

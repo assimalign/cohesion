@@ -32,7 +32,6 @@
   <data name="UnusedPlatformBlock" xml:space="preserve"><value>it is declared for {0} only, so its {1} block would never be read. Remove it.</value></data>
   <data name="AllowBindSelfGrant" xml:space="preserve"><value>AllowBind names '{0}', which is this application. Its own file reads its resources without a grant: remove the name.</value></data>
   <data name="DuplicateAllowBindGrant" xml:space="preserve"><value>AllowBind names '{0}' twice. Keep one of the two.</value></data>
-  <data name="DeclarationReadUnsupported" xml:space="preserve"><value>A declaration is not read back.</value></data>
   <data name="ReferenceTextUsedAsLiteral" xml:space="preserve"><value>This text holds {0}. It was built with $"...", + or ToString(). Write the reference alone after the =, and let the program build the text from its own settings.</value></data>
   <data name="NullDeclarationMember" xml:space="preserve"><value>{0} = null is not a way to leave {0} out. Remove the line. If the value comes from a variable, the variable is null when the AppHost runs.</value></data>
   <data name="NullDeclarationListItem" xml:space="preserve"><value>{0} holds null. Write every entry, or remove the null one.</value></data>

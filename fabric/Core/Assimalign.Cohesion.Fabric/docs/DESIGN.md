@@ -55,6 +55,10 @@ package until provider catalogs can generate them.
 
 ## Errors and AOT
 
+Assignable declaration properties expose only a setter or init accessor. AppHosts write lists with
+collection expressions and maps with indexer initializers. Unsupported spellings produce ordinary
+compiler errors. A fabric analyzer will restore the tailored messages.
+
 `DeclarationName` and `DeclarationHostName` hold the name grammars. The shared declaration
 checks throw `FabricDeclarationException`, derived from the Fabric root `FabricException`, with
 messages from `Properties/ErrorMessages.resx`. This includes the guidance for explicitly assigning

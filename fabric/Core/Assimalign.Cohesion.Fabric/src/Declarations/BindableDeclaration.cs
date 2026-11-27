@@ -14,10 +14,8 @@ public abstract class BindableDeclaration : ResourceDeclaration
     /// </summary>
     /// <exception cref="FabricDeclarationException">The list or one of its items is null.</exception>
     /// <exception cref="InvalidOperationException">The member is already written or the declaration is closed.</exception>
-    /// <exception cref="NotSupportedException">The getter is called.</exception>
     public DeclarationList<string> AllowBind
     {
-        [Obsolete(DeclarationObsoleteMessages.List, true)] get => throw DeclarationObsoleteMessages.Never();
         set
         {
             Wrote();

@@ -84,8 +84,8 @@ are exempt. None has an opt-out property.
 | External application and resource section | `ExternalApplication`, `ExternalResourceSection<T>`, and `External<Area>Section` provide typed references to resources in another application. |
 | Declaration and initializer | `Declaration` implements `IDeclaration`. `DeclarationCallback` applies an object or synchronous callback. An `IResourceDeclarationInitializer` supplies initial facts before resource validation. |
 | Program descriptor | `ProgramDescriptor` holds fixed program facts, including `ProgramPrivileges` and `ProgramPortDescriptor` entries with a `ProgramPortExposure`. An AppHost adds a `ProgramPort`, and the workload wire contract stores a `WorkloadPort`. |
-| Declaration collections | `DeclarationMap` freezes maps, and `DeclarationMap<TValue>` holds typed entries. `DeclarationMapFactory` and `DeclarationListFactory` support compiler binding. |
-| Refusals and declaration names | Shared declaration checks throw `FabricDeclarationException`. `DeclarationName` and `DeclarationHostName` validate the two declaration grammars. `DeclarationObsoleteMessages` supplies compiler diagnostics. |
+| Declaration collections | `DeclarationMap` freezes maps, and `DeclarationMap<TValue>` holds typed entries. `DeclarationListFactory.Create` supports list collection expressions. |
+| Refusals and declaration names | Shared declaration checks throw `FabricDeclarationException`. `DeclarationName` and `DeclarationHostName` validate the two declaration grammars. Unsupported AppHost spellings produce ordinary compiler errors. A fabric analyzer will restore the tailored messages. |
 
 The Fabric root keeps interfaces in `Abstractions/`, the target and guided options in `Platforms/`,
 declarations and provider hooks in `Declarations/`, and maps and factories in `Collections/`.

@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.ComponentModel;
 
 using Assimalign.Cohesion.Fabric.ResourceModel;
 
@@ -27,15 +26,6 @@ public interface IFabricApplicationBuilder : IFabricApplicationResourceCollectio
     /// <returns>The built application.</returns>
     /// <exception cref="InvalidOperationException">The builder has already built, a declaration was left unused, or a role grants nothing.</exception>
     IFabricApplication Build();
-
-    /// <summary>Reports a compiler error for a declaration made without a section.</summary>
-    /// <param name="name">The name to use.</param>
-    /// <param name="declaration">The declaration to apply.</param>
-    [Obsolete("A resource is declared through its section: app.Web.Add<Projects.X>(name, new() { ... }), "
-        + "app.Database.Add<Projects.X>(name, new() { ... }), app.Networking.AddExposure(name, new() { ... }).",
-        true)]
-    [EditorBrowsable(EditorBrowsableState.Never)]
-    void Add(string name, object declaration);
 
     /// <summary>Registers a declaration for a single platform.</summary>
     /// <param name="type">The resource type identifier.</param>

@@ -60,10 +60,8 @@ public sealed class RoleDefinition : Declaration
     /// <exception cref="ArgumentException">The list contains duplicate permissions.</exception>
     /// <exception cref="FabricDeclarationException">The list or one of its permissions is null.</exception>
     /// <exception cref="InvalidOperationException">The member is already written or the declaration is closed.</exception>
-    /// <exception cref="NotSupportedException">The getter is called.</exception>
     public DeclarationList<Permission> Permissions
     {
-        [Obsolete(DeclarationObsoleteMessages.List, true)] get => throw DeclarationObsoleteMessages.Never();
         set
         {
             Wrote();

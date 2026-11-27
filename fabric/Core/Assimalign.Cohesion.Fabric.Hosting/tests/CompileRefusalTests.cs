@@ -186,7 +186,7 @@ public sealed class CompileRefusalTests
 
         // negative #21 21-bare-brace-on-a-list.cs
         {
-            "21-bare-brace-on-a-list", "CS0619 CS1063",
+            "21-bare-brace-on-a-list", "CS0154 CS1061",
             """
             var app = FabricApplication.CreateBuilder("networking", Platforms.InProcess, Platforms.TestCluster);
 
@@ -200,7 +200,7 @@ public sealed class CompileRefusalTests
 
         // negative #36 36-new-for-a-list.cs
         {
-            "36-new-for-a-list", "CS0619 CS1063",
+            "36-new-for-a-list", "CS1061 CS1729",
             """
             var app = FabricApplication.CreateBuilder("networking", Platforms.InProcess, Platforms.TestCluster);
 
@@ -279,7 +279,7 @@ public sealed class CompileRefusalTests
 
         // negative #48 48-kept-list-for-a-list.cs
         {
-            "48-kept-list-for-a-list", "CS0619",
+            "48-kept-list-for-a-list", "CS0029",
             """
             var app = FabricApplication.CreateBuilder("reports", Platforms.InProcess, Platforms.TestCluster);
 
@@ -295,7 +295,7 @@ public sealed class CompileRefusalTests
 
         // negative #49 49-brackets-for-a-map.cs
         {
-            "49-brackets-for-a-map", "CS0619",
+            "49-brackets-for-a-map", "CS9174",
             """
             var app = FabricApplication.CreateBuilder("reports", Platforms.InProcess, Platforms.TestCluster);
 
@@ -309,7 +309,7 @@ public sealed class CompileRefusalTests
 
         // negative #55 55-add-on-the-application.cs
         {
-            "55-add-on-the-application", "CS0117 CS0119 CS0619",
+            "55-add-on-the-application", "CS0117 CS0119 CS1061",
             """
             var app = FabricApplication.CreateBuilder("reports", Platforms.InProcess, Platforms.TestCluster);
 

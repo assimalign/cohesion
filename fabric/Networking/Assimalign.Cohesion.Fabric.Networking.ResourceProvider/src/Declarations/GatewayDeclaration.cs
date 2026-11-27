@@ -19,11 +19,8 @@ public sealed class GatewayDeclaration : BindableDeclaration
     /// <summary>Sets the gateway's listeners by name.</summary>
     /// <exception cref="FabricDeclarationException">The listener map is null.</exception>
     /// <exception cref="InvalidOperationException">The member is already assigned or the declaration is closed.</exception>
-    /// <exception cref="NotSupportedException">The getter is called.</exception>
     public required DeclarationMap<GatewayListener> Listeners
     {
-        [Obsolete(DeclarationObsoleteMessages.Map, true)]
-        get => throw DeclarationObsoleteMessages.Never();
         set
         {
             Wrote();

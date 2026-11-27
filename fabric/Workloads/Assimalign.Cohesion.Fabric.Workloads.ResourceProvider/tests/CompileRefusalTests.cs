@@ -119,7 +119,7 @@ public sealed class CompileRefusalTests
 
         // negative #58 58-storage-on-a-low-level-workload.cs
         {
-            "58-storage-on-a-low-level-workload", "CS0619",
+            "58-storage-on-a-low-level-workload", "CS0117",
             """
             var app = FabricApplication.CreateBuilder("reports", FabricApplicationTarget.Define("testlocal", "TestLocal"));
 
@@ -138,7 +138,7 @@ public sealed class CompileRefusalTests
 
         // negative #66 66-operable-settings-on-a-low-level-workload.cs
         {
-            "66-operable-settings-on-a-low-level-workload", "CS0619",
+            "66-operable-settings-on-a-low-level-workload", "CS0117",
             """
             var app = FabricApplication.CreateBuilder("reports", FabricApplicationTarget.Define("testlocal", "TestLocal"));
 

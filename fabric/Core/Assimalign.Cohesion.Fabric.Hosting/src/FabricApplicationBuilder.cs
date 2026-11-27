@@ -103,19 +103,6 @@ public sealed class FabricApplicationBuilder : FabricApplicationResourceCollecti
     public LoggerFactoryBuilder Logging { get; }
 
     /// <summary>
-    /// Reports a compiler error for a declaration made without a section.
-    /// </summary>
-    /// <param name="name">The name to use.</param>
-    /// <param name="declaration">The declaration to apply.</param>
-    [Obsolete("A resource is declared through its section: app.Web.Add<Projects.X>(name, new() { ... }), "
-        + "app.Database.Add<Projects.X>(name, new() { ... }), app.Networking.AddExposure(name, new() { ... }).",
-        true)]
-    [EditorBrowsable(EditorBrowsableState.Never)]
-    public void Add(string name, object declaration)
-    {
-    }
-
-    /// <summary>
     /// Validates the declarations, closes service registration, and builds the fabric application.
     /// </summary>
     /// <returns>The built application.</returns>

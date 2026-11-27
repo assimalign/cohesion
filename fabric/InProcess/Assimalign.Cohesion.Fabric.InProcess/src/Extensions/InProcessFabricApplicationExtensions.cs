@@ -23,25 +23,13 @@ public static partial class InProcessFabricApplicationExtensions
         public InProcessSection InProcess => new(app);
     }
 
-    extension(FabricApplicationTargetSection section)
-    {
-        /// <summary>Rejects nesting the in-process section inside a platform section.</summary>
-        /// <exception cref="NotSupportedException">The diagnostic-only getter is invoked.</exception>
-        [Obsolete("A platform's section has no platform sections of its own. Write app.InProcess: what is "
-            + "declared through it exists in process only.", true)]
-        public InProcessSection InProcess => throw DeclarationObsoleteMessages.Never();
-    }
-
     extension(WorkloadHatch hatch)
     {
         /// <summary>Sets the in-process configuration of the workload hatch.</summary>
         /// <exception cref="FabricDeclarationException">The assigned block is null.</exception>
         /// <exception cref="InvalidOperationException">A block for this platform is already assigned or the hatch is sealed.</exception>
-        /// <exception cref="NotSupportedException">The getter is called.</exception>
         public InProcessWorkloadOptions InProcess
         {
-            [Obsolete(DeclarationObsoleteMessages.ObjectInitializer, true)]
-            get => throw DeclarationObsoleteMessages.Never();
             set => hatch.SetPlatformOptions(InProcessPlatform.AuthoringPlatform, value);
         }
     }
@@ -51,25 +39,9 @@ public static partial class InProcessFabricApplicationExtensions
         /// <summary>Sets the in-process configuration of the workload.</summary>
         /// <exception cref="FabricDeclarationException">The assigned block is null.</exception>
         /// <exception cref="InvalidOperationException">A block for this platform is already assigned or the declaration is sealed.</exception>
-        /// <exception cref="NotSupportedException">The getter is called.</exception>
         public InProcessWorkloadOptions InProcess
         {
-            [Obsolete(DeclarationObsoleteMessages.ObjectInitializer, true)]
-            get => throw DeclarationObsoleteMessages.Never();
             set => workload.SetPlatformOptions(InProcessPlatform.AuthoringPlatform, value);
-        }
-    }
-
-    extension(ProgramDeclaration declaration)
-    {
-        /// <summary>Rejects an in-process block written directly on a predefined program.</summary>
-        [Obsolete("A program's InProcess block is written in its hatch: WorkloadHatch = new() { InProcess = "
-            + "new() { ... } }.", true)]
-        public InProcessWorkloadOptions InProcess
-        {
-            set
-            {
-            }
         }
     }
 }

@@ -17,11 +17,8 @@ public abstract class TierDeclaration
 
     /// <summary>Sets the platform configuration of the tier.</summary>
     /// <exception cref="FabricDeclarationException">The hatch is null.</exception>
-    /// <exception cref="NotSupportedException">The getter is called.</exception>
     public TierHatch WorkloadHatch
     {
-        [Obsolete(DeclarationObsoleteMessages.ObjectInitializer, true)]
-        get => throw DeclarationObsoleteMessages.Never();
         init
         {
             FabricDeclarationException.ThrowIfNullDeclarationMember(value, "WorkloadHatch")

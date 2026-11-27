@@ -50,9 +50,9 @@ flowchart LR
   `IPlatformOptions`, and `PlatformOptionsCollection` that are intended for platform authors.
 - **Target in-process by composing the area verbs.** `app.InProcess` reuses each area's declaration-object
   and optional synchronous callback overloads and targets their resources to in-process.
-  The compiler refuses nested target sections, reads of write-only options, and options assigned
-  directly to a program declaration that takes a hatch. The settable options attach to a `WorkloadDeclaration`
-  or a `WorkloadHatch`.
+  Nested target sections, reads of write-only options, and options assigned directly to a program
+  declaration produce ordinary compiler errors. A fabric analyzer will restore the tailored messages.
+  The settable options attach to a `WorkloadDeclaration` or a `WorkloadHatch`.
   Access to the section checks the application's targets. Duplicate options and options for an unselected target are refused on the declaration line.
 
 ## Stage 2B

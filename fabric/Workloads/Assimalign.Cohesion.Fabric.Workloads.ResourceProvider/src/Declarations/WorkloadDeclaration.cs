@@ -1,5 +1,4 @@
 using System;
-using System.ComponentModel;
 using System.Globalization;
 using System.Linq;
 
@@ -42,11 +41,8 @@ public sealed class WorkloadDeclaration : BindableDeclaration, IProgramDeclarati
     /// <summary>Sets the ports declared for the workload.</summary>
     /// <exception cref="FabricDeclarationException">The list or one of its ports is null.</exception>
     /// <exception cref="InvalidOperationException">The member is already assigned or the declaration is closed.</exception>
-    /// <exception cref="NotSupportedException">The getter is called.</exception>
     public DeclarationList<ProgramPort> Ports
     {
-        [Obsolete(DeclarationObsoleteMessages.List, true)]
-        get => throw DeclarationObsoleteMessages.Never();
         set
         {
             Wrote();
@@ -69,11 +65,8 @@ public sealed class WorkloadDeclaration : BindableDeclaration, IProgramDeclarati
     /// <summary>Sets the configuration values delivered to the workload.</summary>
     /// <exception cref="FabricDeclarationException">The settings map is null.</exception>
     /// <exception cref="InvalidOperationException">The member is already assigned or the declaration is closed.</exception>
-    /// <exception cref="NotSupportedException">The getter is called.</exception>
     public Settings Settings
     {
-        [Obsolete(DeclarationObsoleteMessages.Map, true)]
-        get => throw DeclarationObsoleteMessages.Never();
         set
         {
             Wrote();
@@ -99,11 +92,8 @@ public sealed class WorkloadDeclaration : BindableDeclaration, IProgramDeclarati
     /// <summary>Sets the volumes and paths the workload mounts.</summary>
     /// <exception cref="FabricDeclarationException">The list or one of its mounts is null.</exception>
     /// <exception cref="InvalidOperationException">The member is already assigned or the declaration is closed.</exception>
-    /// <exception cref="NotSupportedException">The getter is called.</exception>
     public DeclarationList<Mount> Mounts
     {
-        [Obsolete(DeclarationObsoleteMessages.List, true)]
-        get => throw DeclarationObsoleteMessages.Never();
         set
         {
             Wrote();
@@ -136,34 +126,6 @@ public sealed class WorkloadDeclaration : BindableDeclaration, IProgramDeclarati
         {
             Wrote();
             _size = FabricDeclarationException.ThrowIfNullDeclarationMember(value, "Size");
-        }
-    }
-
-    /// <summary>Rejects the storage shorthand on a low-level workload.</summary>
-    /// <exception cref="InvalidOperationException">The member is already assigned or the declaration is closed.</exception>
-    [Obsolete("A low-level workload has no Storage member. Declare a volume with app.Storage.AddVolume(name, "
-        + "new() { Size = \"10Gi\" }) and mount it: Stateful = true, Mounts = [new(volume, "
-        + "\"/var/lib/data\")].", true)]
-    [EditorBrowsable(EditorBrowsableState.Never)]
-    public ByteSize Storage
-    {
-        set
-        {
-            Wrote();
-        }
-    }
-
-    /// <summary>Rejects operable settings on a low-level workload.</summary>
-    /// <exception cref="InvalidOperationException">The member is already assigned or the declaration is closed.</exception>
-    [Obsolete("A low-level workload has no OperableSettings member: what a setting does there depends on an image "
-        + "the ResourceManager knows nothing about. Changing one of its settings takes the type's write "
-        + "permission, or a deploy.", true)]
-    [EditorBrowsable(EditorBrowsableState.Never)]
-    public DeclarationList<string> OperableSettings
-    {
-        set
-        {
-            Wrote();
         }
     }
 
