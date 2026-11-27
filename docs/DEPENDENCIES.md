@@ -91,11 +91,11 @@ An `sdks/Assimalign.Cohesion.Sdk.<Area>` project may reference resources in its 
 
 | Area | References |
 | --- | --- |
-| `fabric/Fabric` | libraries/Configuration, libraries/DependencyInjection, libraries/FileSystem, libraries/Hosting, libraries/Logging |
+| `fabric/Core` | libraries/Configuration, libraries/DependencyInjection, libraries/FileSystem, libraries/Hosting, libraries/Logging |
 | `fabric/InProcess` | fabric/Networking, fabric/Storage, fabric/Workloads |
-| `fabric/Networking` | fabric/Fabric |
-| `fabric/Storage` | fabric/Fabric |
-| `fabric/Workloads` | fabric/Fabric |
+| `fabric/Networking` | fabric/Core |
+| `fabric/Storage` | fabric/Core |
+| `fabric/Workloads` | fabric/Core |
 | `libraries/Amqp` | libraries/Connections, libraries/Core |
 | `libraries/Cache` | libraries/Core |
 | `libraries/Configuration` | libraries/Core, libraries/FileSystem |
@@ -138,7 +138,7 @@ An `sdks/Assimalign.Cohesion.Sdk.<Area>` project may reference resources in its 
 
 ## Areas
 
-### `fabric/Fabric`
+### `fabric/Core`
 
 4 shipped projects.
 

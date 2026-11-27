@@ -7,9 +7,9 @@ on:
       - "fabric/Networking/**"
       - "!fabric/Networking/**/*.slnx"
       - "!fabric/Networking/**/*.md"
-      - "fabric/Fabric/**"
-      - "!fabric/Fabric/**/*.slnx"
-      - "!fabric/Fabric/**/*.md"
+      - "fabric/Core/**"
+      - "!fabric/Core/**/*.slnx"
+      - "!fabric/Core/**/*.md"
       # Exposure consumer tests use Workloads declarations.
       - "fabric/Workloads/**"
       - "!fabric/Workloads/**/*.slnx"

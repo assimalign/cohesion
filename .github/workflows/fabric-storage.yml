@@ -7,9 +7,9 @@ on:
       - "fabric/Storage/**"
       - "!fabric/Storage/**/*.slnx"
       - "!fabric/Storage/**/*.md"
-      - "fabric/Fabric/**"
-      - "!fabric/Fabric/**/*.slnx"
-      - "!fabric/Fabric/**/*.md"
+      - "fabric/Core/**"
+      - "!fabric/Core/**/*.slnx"
+      - "!fabric/Core/**/*.md"
       - ".github/workflows/fabric-storage.yml" # When Pipeline File Changes
       # Shared build infrastructure that every project in this workflow compiles with.
       - ".github/actions/build/**"

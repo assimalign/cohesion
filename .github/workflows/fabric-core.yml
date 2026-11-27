@@ -1,10 +1,10 @@
-name: Fabric
+name: Fabric Core
 on:
   push:
     paths:
-      - "fabric/Fabric/**"
-      - "!fabric/Fabric/**/*.slnx"
-      - "!fabric/Fabric/**/*.md"
+      - "fabric/Core/**"
+      - "!fabric/Core/**/*.slnx"
+      - "!fabric/Core/**/*.md"
       - "fabric/InProcess/**"
       - "!fabric/InProcess/**/*.slnx"
       - "!fabric/InProcess/**/*.md"
@@ -17,12 +17,12 @@ on:
       - "fabric/Workloads/**"
       - "!fabric/Workloads/**/*.slnx"
       - "!fabric/Workloads/**/*.md"
-      - "fabric/Fabric/Directory.Build.props"
-      - "fabric/Fabric/Directory.Build.targets"
+      - "fabric/Core/Directory.Build.props"
+      - "fabric/Core/Directory.Build.targets"
       - "libraries/Core/**"
       - "libraries/DependencyInjection/**"
       - "libraries/Hosting/**"
-      - ".github/workflows/fabric-fabric.yml" # When Pipeline File Changes
+      - ".github/workflows/fabric-core.yml" # When Pipeline File Changes
       # Shared build infrastructure that every project in this workflow compiles with.
       - ".github/actions/build/**"
       - "global.json"
@@ -79,5 +79,5 @@ jobs:
         name: Build and test
         with:
           area: 'fabric'
-          category: 'Fabric'
+          category: 'Core'
           projects: ${{ toJSON(matrix.projects) }}

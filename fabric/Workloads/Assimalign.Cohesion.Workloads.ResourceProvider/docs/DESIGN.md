@@ -57,7 +57,7 @@ flowchart LR
 
 Stage 2B adds registration for the workload driver and its in-process implementation.
 The emit stage produces the stored workload spec. ResourceManager reconciliation comes later.
-See the [shared resource model design](../../../Fabric/Assimalign.Cohesion.Fabric.ResourceModel/docs/DESIGN.md).
+See the [shared resource model design](../../../Core/Assimalign.Cohesion.Fabric.ResourceModel/docs/DESIGN.md).
 
 ## Non-goals
 

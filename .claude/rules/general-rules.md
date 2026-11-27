@@ -49,7 +49,7 @@ become customer projects.
 - Internal types declare `{RootNamespace}.Internal`, whichever `Internal/` subfolder holds them.
 - Everything else defaults to the `RootNamespace`.
 
-The Fabric root and Fabric.Programs pin and declare `Assimalign.Cohesion.Fabric`. Fabric.Hosting
+Under `fabric/Core/`, the Fabric root and Fabric.Programs pin and declare `Assimalign.Cohesion.Fabric`. Fabric.Hosting
 pins and declares `Assimalign.Cohesion.Fabric.Hosting`, including the concrete AppHost builder,
 application, and context. Area AppHost types and the InProcess target, section, and options
 declare `Assimalign.Cohesion.Fabric.Providers`. Each fabric `Assimalign.Cohesion.<Area>.ResourceProvider`
