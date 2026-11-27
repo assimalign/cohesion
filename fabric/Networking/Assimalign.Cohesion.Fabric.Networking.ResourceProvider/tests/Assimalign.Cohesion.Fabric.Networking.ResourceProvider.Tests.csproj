@@ -5,6 +5,9 @@
 		<IsPackable>false</IsPackable>
 	</PropertyGroup>
 	<ItemGroup>
+		<Compile Include="..\..\..\Core\Assimalign.Cohesion.Fabric.Hosting\tests\TestObjects\DeclaredApplication.cs" Link="TestObjects\DeclaredApplication.cs" />
+	</ItemGroup>
+	<ItemGroup>
 		<Compile Include="$(CohesionRepositoryDirectory)build\TestSupport\FabricConsumerCompilation.cs" Link="Shared\FabricConsumerCompilation.cs" />
 	</ItemGroup>
 	<ItemGroup>

@@ -14,8 +14,8 @@ uses the same declaring verbs and overloads as the area sections. Nested target 
 options assigned directly to a program declaration produce ordinary compiler errors.
 A fabric analyzer will restore the tailored messages.
 Accessing the section requires the application to target `Platforms.InProcess`.
-The concrete options type supports a target-typed initializer and uses Fabric's public,
-IntelliSense-hidden platform declaration hooks.
+The concrete options type supports a target-typed initializer. The platform attaches options through
+`IPlatformOptionsCollection`.
 
 References Fabric.Workloads.ResourceProvider, Fabric.Networking.ResourceProvider, and Fabric.Storage.ResourceProvider
 for the declaration verbs, and Fabric.Workloads.ResourceModel for the workload contracts. See [DESIGN.md](DESIGN.md).

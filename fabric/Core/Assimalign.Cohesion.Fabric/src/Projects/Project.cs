@@ -1,5 +1,3 @@
-using System.ComponentModel;
-
 namespace Assimalign.Cohesion.Fabric;
 
 /// <summary>
@@ -9,7 +7,6 @@ public abstract class Project
 {
     /// <summary>Initializes a project handle.</summary>
     /// <param name="path">The project path.</param>
-    [EditorBrowsable(EditorBrowsableState.Never)]
     protected Project(string path)
     {
         Path = path;

@@ -30,7 +30,7 @@ public static partial class InProcessFabricApplicationExtensions
         /// <exception cref="InvalidOperationException">A block for this platform is already assigned or the hatch is sealed.</exception>
         public InProcessWorkloadOptions InProcess
         {
-            set => hatch.SetPlatformOptions(InProcessPlatform.AuthoringPlatform, value);
+            set => ((IPlatformOptionsCollection)hatch).SetPlatformOptions(InProcessPlatform.AuthoringPlatform, value);
         }
     }
 
@@ -41,7 +41,7 @@ public static partial class InProcessFabricApplicationExtensions
         /// <exception cref="InvalidOperationException">A block for this platform is already assigned or the declaration is sealed.</exception>
         public InProcessWorkloadOptions InProcess
         {
-            set => workload.SetPlatformOptions(InProcessPlatform.AuthoringPlatform, value);
+            set => ((IPlatformOptionsCollection)workload).SetPlatformOptions(InProcessPlatform.AuthoringPlatform, value);
         }
     }
 }

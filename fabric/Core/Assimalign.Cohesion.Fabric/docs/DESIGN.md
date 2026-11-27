@@ -41,6 +41,24 @@ target, location, and any declaration data in `PlatformOptionsContext`.
 application identity, command, platforms, and resource identities with their formatted
 descriptions through `FabricApplicationDefinition`.
 
+## Provider and platform authoring
+
+`IFabricApplicationResourceCollection` is implemented explicitly by
+`FabricApplicationResourceCollection` and `FabricApplicationTargetSection`. Its `Declare` and
+`CreateResourceSection` methods preserve the scope of the section. Cast an `ExternalApplication`
+to `IExternalApplicationResourceCollection` for `Reference` and `CreateExternalResourceSection`.
+The section factories supply the scope required by the internal constructors. A generated project
+catalog can return an `AppHostProject` using a private derived type with the project's path.
+
+Use `IDeclarationMap<T>.Freeze` and `Entries` for a `DeclarationMap<T>`, including `Settings`.
+Validate a supplied map with `FabricDeclarationException.ThrowIfNullDeclarationMember` before
+freezing it. `IPlatformOptionsCollection.SetPlatformOptions` attaches the options and
+`SealPlatformOptions` closes the collection. `IDeclaredValue<T>` gives providers the value, source,
+and formatted description of a `PortableValue<T>` or `SettingValue`. `IDeclaredReference` gives
+providers the reference and optional source of an `Output<T>` or `Parameter`. Platforms
+publish targets with `FabricApplicationTarget.Create` and use `ByteSizeConversions.ToBytes` when
+validation needs to compare byte counts.
+
 ## Authorization lifecycle
 
 `AuthorizationSection` creates one opaque owner token per application collection and accepts a `RoleDefinition`. A custom role captures that
@@ -71,6 +89,10 @@ messages from `Properties/ErrorMessages.resx`. This includes the guidance for ex
 null to a declaration member. `DeclarationTextMarker` encodes rendered references so the literal
 check can identify them. Callbacks and typed provider hooks run directly. Roles and permissions are
 values compared by name.
+
+## Open points
+
+An AppHost can target a name that no registered platform serves, and the built-in runner does not check for platform coverage.
 
 ## Family map
 

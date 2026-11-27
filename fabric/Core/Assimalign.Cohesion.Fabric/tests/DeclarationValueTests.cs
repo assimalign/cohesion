@@ -456,6 +456,6 @@ public sealed class DeclarationValueTests
         binders.Add("anyone-added-later");
 
         // Assert
-        app.Describe("egress").ShouldEndWith("AllowBind orders", Case.Sensitive);
+        DeclaredApplication.Capture(app).Describe("egress").ShouldEndWith("AllowBind orders", Case.Sensitive);
     }
 }

@@ -9,27 +9,22 @@ namespace Assimalign.Cohesion.Fabric;
 /// </summary>
 /// <typeparam name="T">The type of value carried by the declaration.</typeparam>
 // Deviates from the repo interface-first rule per design decision: the concrete output handle supports implicit conversion to declaration values.
-public sealed class Output<T> where T : notnull
+public sealed class Output<T> : IDeclaredReference where T : notnull
 {
+    private readonly FabricRef _reference;
+    private readonly ResourceIdentity _source;
+
     internal Output(FabricRef reference, ResourceIdentity source)
     {
-        Ref = reference;
-        Source = source;
+        _reference = reference;
+        _source = source;
     }
 
-    /// <summary>
-    /// Gets the structural reference to the output.
-    /// </summary>
-    [EditorBrowsable(EditorBrowsableState.Never)]
-    public FabricRef Ref { get; }
+    FabricRef IDeclaredReference.Ref => _reference;
 
-    /// <summary>
-    /// Gets the identity of the resource that produces the output.
-    /// </summary>
-    [EditorBrowsable(EditorBrowsableState.Never)]
-    public ResourceIdentity Source { get; }
+    ResourceIdentity? IDeclaredReference.Source => _source;
 
     /// <inheritdoc />
 public override string ToString()
-        => DeclarationTextMarker.Mark($"the output '{Ref.Path?.Split('/')[^1]}' of '{Source.Name}'");
+        => DeclarationTextMarker.Mark($"the output '{_reference.Path?.Split('/')[^1]}' of '{_source.Name}'");
 }

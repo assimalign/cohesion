@@ -17,6 +17,7 @@ builder. Fabric.Programs holds `ProgramDeclaration`, `ProgramDescriptor`, `Size`
 hatches used by provider-defined programs. `ProgramPort` describes an AppHost port declaration.
 The compiler checks project and mount types. The declaration call checks the chosen source,
 state and scale, mount paths, and settings.
-Concrete declarations and hatches support target-typed initializers. Program providers can read the declared tier size and hatch through IntelliSense-hidden accessors.
+Concrete declarations and hatches support target-typed initializers. Program providers can read a
+tier's declared size and hatch through `ProgramPlatformExtensions`.
 
 References Fabric.Programs and Fabric.Workloads.ResourceModel. See [DESIGN.md](DESIGN.md).

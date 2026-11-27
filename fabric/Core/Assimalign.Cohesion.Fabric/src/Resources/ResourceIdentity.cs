@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 
 using Assimalign.Cohesion.Fabric.ResourceModel;
 
@@ -55,7 +54,6 @@ public sealed class ResourceIdentity
     /// </summary>
     /// <param name="key">The key for the entry.</param>
     /// <returns>The associated tag value, or null when no tag exists.</returns>
-    [EditorBrowsable(EditorBrowsableState.Never)]
     public string? Tag(string key) => _tags.GetValueOrDefault(key);
 
     internal void SetTag(string key, string value) => _tags[key] = value;

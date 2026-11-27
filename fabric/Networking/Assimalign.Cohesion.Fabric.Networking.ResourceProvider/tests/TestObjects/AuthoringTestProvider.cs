@@ -9,13 +9,13 @@ public static class AuthoringTestProvider
     extension(IFabricApplicationResourceCollection scope)
     {
         public ProgramSection<TestProgram, TestProgramDeclaration> TestPrograms
-            => new(scope, TestProgram.Type, TestProgram.Defaults, identity => new TestProgram(identity));
+            => scope.CreateProgramSection<TestProgramDeclaration, TestProgram>(TestProgram.Type, TestProgram.Defaults, identity => new TestProgram(identity));
 
         public ProgramSection<TestService, TestProgramDeclaration> TestServices
-            => new(scope, TestService.Type, TestService.Defaults, identity => new TestService(identity));
+            => scope.CreateProgramSection<TestProgramDeclaration, TestService>(TestService.Type, TestService.Defaults, identity => new TestService(identity));
 
         public ResourceSection<TestComposite, TestCompositeDeclaration> TestComposites
-            => new(scope, "Testing.Programs/composites", null, identity => new TestComposite(identity));
+            => scope.CreateResourceSection<TestComposite, TestCompositeDeclaration>("Testing.Programs/composites", null, identity => new TestComposite(identity));
     }
 }
 
@@ -57,7 +57,14 @@ public sealed class TestCompositeDeclaration : ResourceDeclaration
 
 public static class Projects
 {
-    public static AppHostProject NetworkingAppHost { get; } = AppHostProject.Generated("Networking.AppHost.csproj");
+    private sealed class LocalAppHostProject : AppHostProject
+    {
+        internal LocalAppHostProject(string path) : base(path)
+        {
+        }
+    }
+
+    public static AppHostProject NetworkingAppHost { get; } = new LocalAppHostProject("Networking.AppHost.csproj");
 
     public sealed class Program : IProgramProject<TestProgram>
     {

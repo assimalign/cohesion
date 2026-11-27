@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Globalization;
 using System.Linq;
 
@@ -26,7 +25,6 @@ public abstract class ProgramResource : PhysicalResource, IProgramResource
     /// <summary>
     /// Gets the effective port definitions of the program.
     /// </summary>
-    [EditorBrowsable(EditorBrowsableState.Never)]
     public IReadOnlyList<ProgramPortDescriptor> Ports { get; }
 
     /// <summary>

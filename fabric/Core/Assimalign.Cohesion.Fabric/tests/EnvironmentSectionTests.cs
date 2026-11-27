@@ -132,7 +132,7 @@ public sealed class EnvironmentSectionTests
         networking.Networking.GetGateway("public");
 
         // Assert
-        orders.Count.ShouldBe(1);
+        DeclaredApplication.Capture(orders).Count.ShouldBe(1);
     }
 
     // guards #182 reference-into-another-application-names-it
@@ -147,7 +147,7 @@ public sealed class EnvironmentSectionTests
         var gateway = networking.Networking.GetGateway("public");
 
         // Assert
-        gateway.Address.Ref.Target.ShouldBe("networking/Cohesion.Networking/gateways/public");
+        ((IDeclaredReference)gateway.Address).Ref.Target.ShouldBe("networking/Cohesion.Networking/gateways/public");
     }
 
     [Theory(DisplayName = "Cohesion Test [Fabric] - FabricRef: Should preserve environment value names")]
@@ -156,10 +156,10 @@ public sealed class EnvironmentSectionTests
     public void WriteTo_EnvironmentValue_ShouldPreserveName(bool isSecret, string target)
     {
         // Arrange
-        var app = FabricApplication.CreateBuilder("orders", FabricApplicationTarget.Define("test", "Test"));
+        var app = FabricApplication.CreateBuilder("orders", FabricApplicationTarget.Create("test", "Test"));
         var reference = isSecret
-            ? app.Environment.Secret("checkout_Upstream.v2").Ref
-            : app.Environment.Parameter("checkout_Upstream.v2").Ref;
+            ? ((IDeclaredValue<string>)(SettingValue)app.Environment.Secret("checkout_Upstream.v2")).Value.Ref!
+            : ((IDeclaredReference)app.Environment.Parameter("checkout_Upstream.v2")).Ref;
         var bytes = new ArrayBufferWriter<byte>();
         using var writer = new Utf8JsonWriter(bytes);
 

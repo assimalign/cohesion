@@ -17,7 +17,8 @@ Fabric.Networking.ResourceModel owns the stored visibility in `ExposureSpec`. Th
 that an exposure targets a program and that gateway and port arguments are typed. The declaration
 call checks routes and gateway listeners, and reads the target's available ports from
 Programs' `ProgramResource.Ports`.
-Concrete declaration types support target-typed initializers. The section uses Fabric's
-public, IntelliSense-hidden declaration hooks for provider authors.
+Concrete declaration types support target-typed initializers. The sections use
+`IFabricApplicationResourceCollection` to declare resources and
+`IExternalApplicationResourceCollection` to look them up in another application.
 
 References Fabric.Programs and Fabric.Networking.ResourceModel. See [DESIGN.md](DESIGN.md).

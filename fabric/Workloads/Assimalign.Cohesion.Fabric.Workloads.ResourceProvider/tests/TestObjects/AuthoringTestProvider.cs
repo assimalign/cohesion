@@ -6,8 +6,8 @@ namespace Assimalign.Cohesion.Fabric.Workloads.ResourceProvider.Tests.TestObject
 public sealed class TestVolume(ResourceIdentity identity) : VolumeResource(identity)
 {
     public static TestVolume Add(IFabricApplicationResourceCollection scope, string name)
-        => new ResourceSection<TestVolume, TestVolumeDeclaration>(
-            scope, "Testing.Storage/volumes", null, identity => new TestVolume(identity)).Add(name);
+        => scope.CreateResourceSection<TestVolume, TestVolumeDeclaration>(
+            "Testing.Storage/volumes", null, identity => new TestVolume(identity)).Add(name);
 }
 
 public sealed class TestVolumeDeclaration : ResourceDeclaration
@@ -23,7 +23,14 @@ public sealed class TestProgram(ResourceIdentity identity) : ProgramResource(ide
 
 public static class Projects
 {
-    public static AppHostProject OrdersAppHost { get; } = AppHostProject.Generated("Orders.AppHost.csproj");
+    private sealed class LocalAppHostProject : AppHostProject
+    {
+        internal LocalAppHostProject(string path) : base(path)
+        {
+        }
+    }
+
+    public static AppHostProject OrdersAppHost { get; } = new LocalAppHostProject("Orders.AppHost.csproj");
 
     public sealed class Workload : IProgramProject<Assimalign.Cohesion.Fabric.Providers.Workload>
     {
@@ -41,10 +48,10 @@ public static class AuthoringTestProvider
     extension(IFabricApplicationResourceCollection scope)
     {
         public ProgramSection<TestProgram, TestProgramDeclaration> TestPrograms
-            => new(scope, "Testing.Programs/programs", null, identity => new TestProgram(identity));
+            => scope.CreateProgramSection<TestProgramDeclaration, TestProgram>("Testing.Programs/programs", null, identity => new TestProgram(identity));
 
         public ProgramSection<TestProgram, TestStatefulProgramDeclaration> TestStatefulPrograms
-            => new(scope, "Testing.Programs/statefulPrograms", null, identity => new TestProgram(identity));
+            => scope.CreateProgramSection<TestStatefulProgramDeclaration, TestProgram>("Testing.Programs/statefulPrograms", null, identity => new TestProgram(identity));
     }
 }
 

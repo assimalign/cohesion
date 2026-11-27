@@ -21,7 +21,7 @@ public abstract class ProgramHatch : PlatformOptionsCollection
 
     internal void Declare(IResourceDeclarationContext context)
     {
-        context.AddPorts(_ports.Select(port => port.AsExtra()), "The hatch");
+        context.AddPorts(_ports.Select(ProgramPortDescriptor.Create), "The hatch");
         if (_ports.Length > 0)
         {
             context.Fact($"hatch ports {string.Join(", ", _ports.Select(port => port.Name))}");

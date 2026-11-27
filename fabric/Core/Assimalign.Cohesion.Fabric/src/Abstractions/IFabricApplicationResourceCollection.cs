@@ -1,5 +1,4 @@
 using System;
-using System.ComponentModel;
 
 using Assimalign.Cohesion.Fabric.ResourceModel;
 
@@ -22,7 +21,18 @@ public interface IFabricApplicationResourceCollection
     /// <exception cref="FabricDeclarationException">The resource name or a shared declaration value is invalid.</exception>
     /// <exception cref="InvalidOperationException">The declaration conflicts with the application, platform or another declaration.</exception>
     /// <remarks>For use by provider packages when implementing a declaring verb.</remarks>
-    [EditorBrowsable(EditorBrowsableState.Never)]
     ResourceIdentity Declare(
         ResourceTypeName type, string name, ResourceDeclaration declaration, IResourceDeclarationInitializer? defaults = null);
+
+    /// <summary>Creates a section that declares provider-backed resources in this scope.</summary>
+    /// <typeparam name="TResource">The resource handle type.</typeparam>
+    /// <typeparam name="TDeclaration">The declaration type accepted by the section.</typeparam>
+    /// <param name="type">The resource type identifier.</param>
+    /// <param name="defaults">The provider's initializer, if available.</param>
+    /// <param name="create">The factory that constructs the resource handle.</param>
+    /// <returns>The section for this scope.</returns>
+    ResourceSection<TResource, TDeclaration> CreateResourceSection<TResource, TDeclaration>(
+        ResourceTypeName type, IResourceDeclarationInitializer? defaults, Func<ResourceIdentity, TResource> create)
+        where TResource : Resource
+        where TDeclaration : ResourceDeclaration, new();
 }

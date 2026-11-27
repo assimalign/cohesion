@@ -50,8 +50,10 @@ COHFAB001 rejects the dotted reference from the Networking provider to the Workl
   [namespace rule](../../../../.claude/rules/general-rules.md#every-project-pins-its-rootnamespace-and-code-declares-it).
   Concrete sections expose area verbs, concrete handles expose outputs, and concrete
   declarations support target-typed initializers. These are the declaration exceptions to
-  interface-first. The section calls the public, IntelliSense-hidden Fabric helpers
-  `IFabricApplicationResourceCollection`, `DeclarationCallback`, and `IResourceDeclarationContext`. These helpers are for extension authors.
+  interface-first. Providers use `IFabricApplicationResourceCollection.Declare`,
+  `DeclarationCallback`, and `IResourceDeclarationContext` to compose a declaration. External
+  lookups use `IExternalApplicationResourceCollection.Reference`. Gateway listeners are sealed
+  and read through `IDeclarationMap<GatewayListener>`, and `IDeclaredValue<string>` formats the host.
 - **Two overloads per verb.** Each verb takes the resource name and either its declaration object
   or the callback inputs below, followed by an optional synchronous callback.
 

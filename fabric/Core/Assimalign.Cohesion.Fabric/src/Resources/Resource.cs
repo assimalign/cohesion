@@ -1,5 +1,3 @@
-using System.ComponentModel;
-
 using Assimalign.Cohesion.Fabric.ResourceModel;
 
 namespace Assimalign.Cohesion.Fabric;
@@ -26,7 +24,6 @@ public abstract class Resource : IResource
     /// <summary>
     /// Gets the identity used to build references to the resource.
     /// </summary>
-    [EditorBrowsable(EditorBrowsableState.Never)]
     public ResourceIdentity Identity { get; }
 
     /// <summary>

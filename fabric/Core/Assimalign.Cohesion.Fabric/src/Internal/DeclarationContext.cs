@@ -73,7 +73,7 @@ internal sealed class DeclarationContext : IResourceDeclarationContext
     /// <param name="value">The portable value whose source is being referenced.</param>
     /// <exception cref="InvalidOperationException">The target is from another builder or is unavailable on a target platform.</exception>
     /// <remarks>For use by provider, fabric or platform packages.</remarks>
-    public void Reference<T>(PortableValue<T>? value) where T : notnull => Reference(value?.Source);
+    public void Reference<T>(PortableValue<T>? value) where T : notnull => Reference(((IDeclaredValue<T>?)value)?.Source);
 
     /// <summary>
     /// Validates that the referenced resource is available to this declaration.
@@ -186,13 +186,13 @@ internal sealed class DeclarationContext : IResourceDeclarationContext
     public void ReportSettings(Settings? settings)
     {
         var keys = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var (key, value) in settings?.Entries() ?? [])
+        foreach (var (key, value) in ((IDeclarationMap<SettingValue>?)settings)?.Entries() ?? [])
         {
             if (!keys.TryAdd(key.Replace("__", ":"), key))
             {
                 throw Refuse(string.Format(CultureInfo.CurrentCulture, ErrorMessages.DuplicateNormalizedSetting, keys[key.Replace("__", ":")], key));
             }
-            Reference(value.Source);
+            Reference(((IDeclaredValue<string>)value).Source);
         }
     }
 

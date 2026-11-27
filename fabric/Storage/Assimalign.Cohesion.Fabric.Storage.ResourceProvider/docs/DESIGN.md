@@ -47,8 +47,9 @@ The dotted edge is the reference COHFAB001 rejects (rule F4).
   [namespace rule](../../../../.claude/rules/general-rules.md#every-project-pins-its-rootnamespace-and-code-declares-it).
   The section, declaration, and handle are concrete so that the verb and target-typed initializer
   stay typed. This is the declaration exception to interface-first. Storage composition uses the
-  public, IntelliSense-hidden Fabric
-  `IFabricApplicationResourceCollection` and `DeclarationCallback` APIs for provider authors.
+  `IFabricApplicationResourceCollection.Declare` and `DeclarationCallback` APIs for provider
+  authors. A provider exposing a generic typed resource section uses `CreateResourceSection`.
+  Platform validation can convert a declared size with `ByteSizeConversions.ToBytes`.
 - **Two ways to supply a volume.** `AddVolume(name, declaration)` uses a `VolumeDeclaration`
   object. `AddVolume(name, size, configure)` takes the `ByteSize` first and allows an optional
   synchronous callback. Both return a `Volume`. The compiler refuses a missing required size

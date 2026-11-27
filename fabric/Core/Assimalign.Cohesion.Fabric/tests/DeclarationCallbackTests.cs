@@ -42,7 +42,7 @@ public sealed class DeclarationCallbackTests
 
         // Assert
         resource.Name.ShouldBe("api");
-        app.Describe("api").ShouldContain("instances 1 (type default)", Case.Sensitive);
+        DeclaredApplication.Capture(app).Describe("api").ShouldContain("instances 1 (type default)", Case.Sensitive);
     }
 
     // guards #19 project-type-written-by-hand-is-accepted
@@ -226,7 +226,7 @@ public sealed class DeclarationCallbackTests
 
         // Assert
         runs.ShouldBe(2);
-        app.Count.ShouldBe(2);
+        DeclaredApplication.Capture(app).Count.ShouldBe(2);
     }
 
     // guards #77 null-declaration
@@ -260,6 +260,6 @@ public sealed class DeclarationCallbackTests
 
         // Assert
         exception.ShouldBeSameAs(failure);
-        app.Count.ShouldBe(1);
+        DeclaredApplication.Capture(app).Count.ShouldBe(1);
     }
 }

@@ -425,7 +425,7 @@ public sealed class AuthorizationTests
         mixed.TestStores.Add<Projects.Store>("store", new() { RoleAssignments = [new(role, Principal.Group("tuners"))] });
 
         // Assert
-        mixed.Count.ShouldBe(2);
+        DeclaredApplication.Capture(mixed).Count.ShouldBe(2);
     }
 
     private static CustomRole Keeper(FabricApplicationBuilder app, string name = "db-keeper")

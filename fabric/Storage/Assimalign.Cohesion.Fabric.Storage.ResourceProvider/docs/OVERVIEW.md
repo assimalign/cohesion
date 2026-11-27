@@ -13,7 +13,7 @@ The declaration types and extensions use the builder's `Assimalign.Cohesion.Fabr
 The compiler requires a size in an initializer or in the callback overload's arguments.
 The declaration call checks capacity literals and declaration rules. The provider owns the
 AppHost `VolumeAccessMode`. Fabric.Storage.ResourceModel owns the stored access mode.
-The concrete declaration supports a target-typed initializer. The section uses Fabric's
-public, IntelliSense-hidden declaration hooks for provider authors.
+The concrete declaration supports a target-typed initializer. The section registers declarations
+through `IFabricApplicationResourceCollection`.
 
 References Fabric and Fabric.Storage.ResourceModel. See [DESIGN.md](DESIGN.md).

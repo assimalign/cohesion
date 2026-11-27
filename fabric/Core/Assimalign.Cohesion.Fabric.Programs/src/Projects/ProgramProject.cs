@@ -1,5 +1,3 @@
-using System.ComponentModel;
-
 namespace Assimalign.Cohesion.Fabric;
 
 /// <summary>
@@ -18,7 +16,6 @@ public sealed class ProgramProject : Project
     /// <typeparam name="TResource">The resource type returned by the section or produced by the project.</typeparam>
     /// <returns>The program project handle.</returns>
     /// <remarks>For packages implementing declaring verbs with a project type argument.</remarks>
-    [EditorBrowsable(EditorBrowsableState.Never)]
     public static ProgramProject Of<TProject, TResource>()
         where TProject : IProgramProject<TResource>
         where TResource : PhysicalResource

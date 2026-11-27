@@ -10,22 +10,22 @@ public static partial class AuthoringTestProvider
     extension(IFabricApplicationResourceCollection scope)
     {
         public ProgramSection<TestProgram, TestProgramDeclaration> TestPrograms
-            => new(scope, TestProgram.Type, TestProgram.Defaults, identity => new TestProgram(identity));
+            => scope.CreateProgramSection<TestProgramDeclaration, TestProgram>(TestProgram.Type, TestProgram.Defaults, identity => new TestProgram(identity));
 
         public ProgramSection<TestStore, TestStoreDeclaration> TestStores
-            => new(scope, TestStore.Type, TestStore.Defaults, identity => new TestStore(identity));
+            => scope.CreateProgramSection<TestStoreDeclaration, TestStore>(TestStore.Type, TestStore.Defaults, identity => new TestStore(identity));
 
         public ProgramSection<TestTunnel, TestTunnelDeclaration> TestTunnel
-            => new(scope, TestTunnel.Type, TestTunnel.Defaults, identity => new TestTunnel(identity));
+            => scope.CreateProgramSection<TestTunnelDeclaration, TestTunnel>(TestTunnel.Type, TestTunnel.Defaults, identity => new TestTunnel(identity));
 
         public ResourceSection<TestDependentResource, TestReferenceDeclaration> TestReferences
-            => new(scope, "Testing.References/resources", null, identity => new TestDependentResource(identity));
+            => scope.CreateResourceSection<TestDependentResource, TestReferenceDeclaration>("Testing.References/resources", null, identity => new TestDependentResource(identity));
     }
 
     extension(ExternalApplication application)
     {
         public ExternalResourceSection<TestStore> TestStores
-            => new(application, TestStore.Type, identity => new TestStore(identity));
+            => ((IExternalApplicationResourceCollection)application).CreateExternalResourceSection(TestStore.Type, identity => new TestStore(identity));
     }
 
     extension(PredefinedRole)
@@ -223,9 +223,16 @@ public sealed class TestTunnelProject : IProgramProject<TestTunnel>
 
 public static class Projects
 {
-    public static AppHostProject UsersAppHost { get; } = AppHostProject.Generated("Users.AppHost.csproj");
-    public static AppHostProject OrdersAppHost { get; } = AppHostProject.Generated("Orders.AppHost.csproj");
-    public static AppHostProject NetworkingAppHost { get; } = AppHostProject.Generated("Networking.AppHost.csproj");
+    private sealed class LocalAppHostProject : AppHostProject
+    {
+        internal LocalAppHostProject(string path) : base(path)
+        {
+        }
+    }
+
+    public static AppHostProject UsersAppHost { get; } = new LocalAppHostProject("Users.AppHost.csproj");
+    public static AppHostProject OrdersAppHost { get; } = new LocalAppHostProject("Orders.AppHost.csproj");
+    public static AppHostProject NetworkingAppHost { get; } = new LocalAppHostProject("Networking.AppHost.csproj");
 
     public sealed class Program : IProgramProject<TestProgram>
     {

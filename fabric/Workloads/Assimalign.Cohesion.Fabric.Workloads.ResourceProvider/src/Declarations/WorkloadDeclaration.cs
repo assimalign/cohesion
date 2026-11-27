@@ -70,10 +70,13 @@ public sealed class WorkloadDeclaration : BindableDeclaration, IProgramDeclarati
         set
         {
             Wrote();
-            _settings = DeclarationMap.Freeze(value, "Settings");
-            foreach (var (_, setting) in _settings.Entries())
+            var settings = FabricDeclarationException.ThrowIfNullDeclarationMember(value, "Settings");
+            IDeclarationMap<SettingValue> map = settings;
+            map.Freeze("Settings");
+            _settings = settings;
+            foreach (var (_, setting) in map.Entries())
             {
-                NamesResource(setting.Source);
+                NamesResource(((IDeclaredValue<string>)setting).Source);
             }
         }
     }
@@ -152,7 +155,7 @@ public sealed class WorkloadDeclaration : BindableDeclaration, IProgramDeclarati
             throw context.Refuse(WorkloadsErrorMessages.StatefulScaleTooHigh);
         }
         context.ReportScale(_scale);
-        context.AddPorts(_ports.Select(port => port.AsExtra()), "Ports");
+        context.AddPorts(_ports.Select(ProgramPortDescriptor.Create), "Ports");
         context.ReportSettings(_settings);
         for (var index = 0; index < _mounts.Length; index++)
         {

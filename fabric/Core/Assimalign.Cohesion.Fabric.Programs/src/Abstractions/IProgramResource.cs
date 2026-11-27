@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.ComponentModel;
 
 namespace Assimalign.Cohesion.Fabric;
 
@@ -8,7 +7,6 @@ namespace Assimalign.Cohesion.Fabric;
 public interface IProgramResource : IResource, INetworkEndpointResource
 {
     /// <summary>Gets the effective port definitions of the program.</summary>
-    [EditorBrowsable(EditorBrowsableState.Never)]
     IReadOnlyList<ProgramPortDescriptor> Ports { get; }
 
     /// <summary>Gets a typed handle to a port of this resource.</summary>

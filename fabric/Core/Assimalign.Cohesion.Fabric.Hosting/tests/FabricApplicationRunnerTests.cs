@@ -23,7 +23,7 @@ public class FabricApplicationRunnerCollection
 public class FabricApplicationRunnerTests
 {
     private static readonly ResourceTypeName _resourceType = new("Cohesion.Test/resources");
-    private static readonly FabricApplicationTarget _platform = FabricApplicationTarget.Define("test", "Test");
+    private static readonly FabricApplicationTarget _platform = FabricApplicationTarget.Create("test", "Test");
 
     [Fact(DisplayName = "Cohesion Test [Fabric] - RunAsync: Should print declarations with the default runner")]
     public async Task RunAsync_NoRegisteredRunner_ShouldPrintDeclarations()

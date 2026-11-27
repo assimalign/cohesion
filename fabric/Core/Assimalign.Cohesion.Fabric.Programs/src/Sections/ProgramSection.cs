@@ -1,5 +1,4 @@
 using System;
-using System.ComponentModel;
 using System.Runtime.CompilerServices;
 
 using Assimalign.Cohesion.Fabric.ResourceModel;
@@ -29,8 +28,7 @@ public sealed class ProgramSection<TResource, TDeclaration>
     /// <param name="predefined">The defaults provided by the resource type, when available.</param>
     /// <param name="create">The factory that constructs the resource handle.</param>
     /// <remarks>For use by provider, fabric or platform packages.</remarks>
-    [EditorBrowsable(EditorBrowsableState.Never)]
-    public ProgramSection(
+    internal ProgramSection(
         IFabricApplicationResourceCollection scope,
         ResourceTypeName type,
         ProgramDescriptor? predefined,

@@ -1,5 +1,3 @@
-using System.ComponentModel;
-
 using Assimalign.Cohesion.Fabric.ResourceModel.Internal;
 
 namespace Assimalign.Cohesion.Fabric.ResourceModel;
@@ -19,7 +17,6 @@ public partial struct ResourceName
     /// <param name="value">The candidate name.</param>
     /// <param name="name">The resource name used by the environment reference.</param>
     /// <returns>Whether the name follows the environment value grammar.</returns>
-    [EditorBrowsable(EditorBrowsableState.Never)]
     public static bool TryCreateEnvironmentValue(string value, out ResourceName name)
     {
         if (!FabricGrammar.IsEnvironmentValueName(value))

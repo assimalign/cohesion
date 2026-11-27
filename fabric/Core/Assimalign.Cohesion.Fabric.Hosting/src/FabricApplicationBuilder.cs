@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.IO;
 using System.Threading.Tasks;
 
@@ -142,21 +141,4 @@ public sealed class FabricApplicationBuilder : FabricApplicationResourceCollecti
     }
 
     IFabricApplication IFabricApplicationBuilder.Build() => Build();
-
-    /// <summary>
-    /// Gets the number of resources recorded by the builder.
-    /// </summary>
-    /// <remarks>For verification tools that inspect the builder’s recorded state.</remarks>
-    [EditorBrowsable(EditorBrowsableState.Never)]
-    public int Count => ResourceCount;
-
-    /// <summary>
-    /// Formats the recorded declaration for the named resource.
-    /// </summary>
-    /// <param name="name">The name to use.</param>
-    /// <returns>The formatted description.</returns>
-    /// <exception cref="InvalidOperationException">The name does not identify exactly one declaration.</exception>
-    /// <remarks>For verification tools that inspect the builder’s recorded state.</remarks>
-    [EditorBrowsable(EditorBrowsableState.Never)]
-    public string Describe(string name) => DescribeResource(name);
 }

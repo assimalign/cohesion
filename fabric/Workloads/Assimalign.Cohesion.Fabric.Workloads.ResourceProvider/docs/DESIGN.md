@@ -36,8 +36,8 @@ flowchart LR
   verbs and outputs specific to workloads. Concrete declarations, hatches, mounts, and ports
   support target-typed construction. This is the declaration exception to interface-first.
   Program providers derive from `ProgramDeclaration` and `TierDeclaration` and
-  select the hatch that exposes the settings their type allows. Hidden provider hooks include
-  the protected `DeclaredSize` and `DeclaredHatch` accessors on `TierDeclaration`.
+  select the hatch that exposes the settings their type allows. Composite providers inspect those
+  assignments through `ProgramPlatformExtensions.GetDeclaredSize` and `GetDeclaredHatch`.
   Assigning `Storage` or `OperableSettings` on a low-level workload
   produces an ordinary compiler error. A fabric analyzer will restore the tailored messages.
 - **Two overloads per source.** `AddWorkload<TProject>(name, declaration)` and
@@ -46,7 +46,11 @@ flowchart LR
   `AddWorkload(name, image, configure)` use an image. Both callbacks are optional and synchronous.
   Each form funnels into the same resource collection checks.
 - **AppHost ports.** Fabric.Programs supplies `ProgramPort` and its declaration validation.
-  `WorkloadSpec.Ports` uses the portable `WorkloadPort` in Fabric.Workloads.ResourceModel.
+  The provider uses `ProgramPortDescriptor.Create` for extra ports. `WorkloadSpec.Ports` uses the
+  portable `WorkloadPort` in Fabric.Workloads.ResourceModel.
+- **Provider registration.** The section registers through `IFabricApplicationResourceCollection`
+  and looks up external workloads through `IExternalApplicationResourceCollection`. Settings use
+  `IDeclarationMap<SettingValue>` and `IDeclaredValue<string>`.
 - **Types catch shape errors and the line checks meaning.** The compiler rejects a project
   marker for another resource type, a non-volume mount target, and hatch properties owned by
   the program descriptor. The declaration call checks program versus image, stateful class and

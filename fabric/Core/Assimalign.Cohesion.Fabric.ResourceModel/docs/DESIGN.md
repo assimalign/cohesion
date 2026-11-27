@@ -65,6 +65,9 @@ for their runtime contracts.
   `Configure`, refuses duplicate resource types, duplicate extension host types, another
   platform's extension, and registration after configuration ends.
 
+Resource references and environment declarations share the environment name grammar through
+`ResourceName.TryCreateEnvironmentValue`.
+
 ## Deliberately absent
 
 | Piece | Waits on |

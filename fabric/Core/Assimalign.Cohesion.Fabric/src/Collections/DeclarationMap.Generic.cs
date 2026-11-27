@@ -10,7 +10,7 @@ namespace Assimalign.Cohesion.Fabric;
 /// </summary>
 /// <typeparam name="TValue">The type of each map entry.</typeparam>
 // Deviates from the repo interface-first rule per design decision: an AppHost writes new() { ... }, so the declaration is a public concrete class.
-public class DeclarationMap<TValue> : DeclarationMap
+public class DeclarationMap<TValue> : DeclarationMap, IDeclarationMap<TValue>
 {
     private readonly List<KeyValuePair<string, TValue>> _items = new();
 
@@ -54,10 +54,7 @@ public class DeclarationMap<TValue> : DeclarationMap
     {
     }
 
-    /// <summary>
-    /// Returns the entries recorded for use by the package.
-    /// </summary>
-    /// <returns>The configured entries.</returns>
-    [EditorBrowsable(EditorBrowsableState.Never)]
-    public IReadOnlyList<KeyValuePair<string, TValue>> Entries() => _items;
+    IReadOnlyList<KeyValuePair<string, TValue>> IDeclarationMap<TValue>.Entries() => _items;
+
+    void IDeclarationMap<TValue>.Freeze(string member) => MakeReadOnly(member);
 }

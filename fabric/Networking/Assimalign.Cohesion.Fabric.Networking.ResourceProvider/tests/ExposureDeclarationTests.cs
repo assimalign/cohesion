@@ -1,6 +1,7 @@
 using System;
 
 using Assimalign.Cohesion.Fabric.Hosting;
+using Assimalign.Cohesion.Fabric.Hosting.Tests.TestObjects;
 using Assimalign.Cohesion.Fabric;
 using Assimalign.Cohesion.Fabric.Providers;
 using Assimalign.Cohesion.Fabric.Networking.ResourceProvider.Tests.TestObjects;
@@ -280,7 +281,7 @@ public sealed class ExposureDeclarationTests
         app.Networking.AddExposure("orders-public", new() { Target = api, Gateway = gateway, Path = "/api/orders" });
 
         // Assert
-        app.Describe("orders-public").ShouldContain("ports http (the type's exposable ports)", Case.Sensitive);
+        DeclaredApplication.Capture(app).Describe("orders-public").ShouldContain("ports http (the type's exposable ports)", Case.Sensitive);
     }
 
     // guards #184 exposure-takes-an-extra-port-when-it-names-it
@@ -298,7 +299,7 @@ public sealed class ExposureDeclarationTests
         app.Networking.AddExposure("orders-metrics", new() { Target = api, Ports = [api.Port("metrics")] });
 
         // Assert
-        app.Describe("orders-metrics").ShouldContain("ports metrics (AppHost)", Case.Sensitive);
+        DeclaredApplication.Capture(app).Describe("orders-metrics").ShouldContain("ports metrics (AppHost)", Case.Sensitive);
     }
 
     private static FabricApplicationBuilder CreateApp(string name = "reports")

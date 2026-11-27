@@ -145,7 +145,7 @@ public sealed class CompileRefusalTests
         {
             "16-widen-platforms-later", "CS1061",
             """
-            var third = FabricApplicationTarget.Define("third", "Third");
+            var third = FabricApplicationTarget.Create("third", "Third");
             /* case */
 
             return await app.Build().RunAsync(args);

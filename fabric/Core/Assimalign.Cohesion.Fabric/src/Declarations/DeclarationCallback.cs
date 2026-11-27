@@ -1,5 +1,4 @@
 using System;
-using System.ComponentModel;
 using System.Globalization;
 using System.Threading;
 
@@ -11,7 +10,6 @@ namespace Assimalign.Cohesion.Fabric;
 /// Executes and seals declaration inputs for provider packages.
 /// </summary>
 /// <remarks>For use by provider, fabric or platform packages.</remarks>
-[EditorBrowsable(EditorBrowsableState.Never)]
 // Deviates from the repo interface-first rule per design decision: declaring verbs use static helpers to apply concrete declaration objects and synchronous callbacks.
 public static class DeclarationCallback
 {

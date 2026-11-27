@@ -1,5 +1,3 @@
-using System.ComponentModel;
-
 using Assimalign.Cohesion.Fabric.ResourceModel;
 
 namespace Assimalign.Cohesion.Fabric;
@@ -33,6 +31,5 @@ public sealed class PortName
     /// Gets the resource identity when this handle refers to a specific instance.
     /// </summary>
     /// <remarks>For fabric packages checking which resource supplied the port.</remarks>
-    [EditorBrowsable(EditorBrowsableState.Never)]
     public ResourceIdentity? Owner { get; }
 }

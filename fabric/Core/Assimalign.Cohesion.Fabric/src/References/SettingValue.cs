@@ -9,31 +9,28 @@ namespace Assimalign.Cohesion.Fabric;
 /// Carries a literal or a reference assigned to a program setting.
 /// </summary>
 // Deviates from the repo interface-first rule per design decision: the concrete setting type supports implicit conversions from literals and references.
-public sealed class SettingValue
+public sealed class SettingValue : IDeclaredValue<string>
 {
+    private readonly FabricValue<string> _value;
+    private readonly ResourceIdentity? _source;
+
     private SettingValue(FabricValue<string> value, bool secret, ResourceIdentity? source = null)
     {
-        Value = value;
+        _value = value;
         IsSecret = secret;
-        Source = source;
+        _source = source;
     }
 
-    /// <summary>
-    /// Gets the underlying literal or structural reference.
-    /// </summary>
-    [EditorBrowsable(EditorBrowsableState.Never)]
-    public FabricValue<string> Value { get; }
+    FabricValue<string> IDeclaredValue<string>.Value => _value;
 
     /// <summary>
     /// Gets whether the setting refers to an environment secret.
     /// </summary>
     public bool IsSecret { get; }
 
-    /// <summary>
-    /// Gets the originating resource identity for an output reference.
-    /// </summary>
-    [EditorBrowsable(EditorBrowsableState.Never)]
-    public ResourceIdentity? Source { get; }
+    ResourceIdentity? IDeclaredValue<string>.Source => _source;
+
+    string IDeclaredValue<string>.Describe() => _value.Ref is { } reference ? reference.Target : $"{_value.Literal}";
 
     /// <summary>
     /// Converts a literal to a setting value.
@@ -50,7 +47,7 @@ public sealed class SettingValue
     /// <param name="parameter">The environment parameter to reference.</param>
     /// <returns>The converted value, or null when the input is null.</returns>
     public static implicit operator SettingValue(Parameter parameter)
-        => parameter is null ? null! : new(FabricValue<string>.FromRef(parameter.Ref), false);
+        => parameter is null ? null! : new(FabricValue<string>.FromRef(((IDeclaredReference)parameter).Ref), false);
 
     /// <summary>
     /// Converts an output to a reference to its source resource.
@@ -58,7 +55,14 @@ public sealed class SettingValue
     /// <param name="output">The resource output to reference.</param>
     /// <returns>The converted value, or null when the input is null.</returns>
     public static implicit operator SettingValue(Output<string> output)
-        => output is null ? null! : new(FabricValue<string>.FromRef(output.Ref), false, output.Source);
+    {
+        if (output is null)
+        {
+            return null!;
+        }
+        IDeclaredReference reference = output;
+        return new(FabricValue<string>.FromRef(reference.Ref), false, reference.Source);
+    }
 
     /// <summary>
     /// Converts a secret to a setting reference.

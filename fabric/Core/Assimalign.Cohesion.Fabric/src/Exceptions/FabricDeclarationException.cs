@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Globalization;
 using System.Linq;
 
@@ -20,7 +19,6 @@ public sealed class FabricDeclarationException : FabricException
     /// <param name="literal">The literal value.</param>
     /// <returns>The validated literal.</returns>
     /// <exception cref="FabricDeclarationException">The literal contains the marked text of a reference.</exception>
-    [EditorBrowsable(EditorBrowsableState.Never)]
     public static T ThrowIfLiteralContainsReference<T>(T literal)
     {
         if (literal is string text && DeclarationTextMarker.IsMarked(text, out var reference))
@@ -40,7 +38,6 @@ public sealed class FabricDeclarationException : FabricException
     /// <param name="member">The name of the declaration member.</param>
     /// <returns>The validated value.</returns>
     /// <exception cref="FabricDeclarationException">The value is null.</exception>
-    [EditorBrowsable(EditorBrowsableState.Never)]
     public static T ThrowIfNullDeclarationMember<T>(T? value, string member) where T : class
         => value ?? throw new FabricDeclarationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.NullDeclarationMember, member));
 
@@ -52,7 +49,6 @@ public sealed class FabricDeclarationException : FabricException
     /// <param name="member">The name of the declaration member.</param>
     /// <returns>The validated items.</returns>
     /// <exception cref="FabricDeclarationException">The list or one of its items is null.</exception>
-    [EditorBrowsable(EditorBrowsableState.Never)]
     public static T[] ThrowIfInvalidList<T>(DeclarationList<T>? list, string member)
     {
         var items = ThrowIfNullDeclarationMember(list, member).Items;
@@ -67,7 +63,6 @@ public sealed class FabricDeclarationException : FabricException
     /// <param name="what">A phrase naming the input.</param>
     /// <returns>The validated name.</returns>
     /// <exception cref="FabricDeclarationException">The name is invalid.</exception>
-    [EditorBrowsable(EditorBrowsableState.Never)]
     public static string ThrowIfInvalidName(string name, string what)
         => DeclarationName.TryCreate(name, out var valid)
             ? valid.Value
@@ -85,10 +80,9 @@ public sealed class FabricDeclarationException : FabricException
     /// <param name="context">The context receiving the declaration.</param>
     /// <param name="wildcard">Whether a leading wildcard is allowed.</param>
     /// <exception cref="FabricDeclarationException">The literal is not a host name.</exception>
-    [EditorBrowsable(EditorBrowsableState.Never)]
     public static void ThrowIfInvalidHost(PortableValue<string>? host, IResourceDeclarationContext context, bool wildcard = false)
     {
-        if (host?.Value.Literal is not { } text)
+        if (((IDeclaredValue<string>?)host)?.Value.Literal is not { } text)
         {
             return;
         }

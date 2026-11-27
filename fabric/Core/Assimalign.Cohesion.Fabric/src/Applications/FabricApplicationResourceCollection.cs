@@ -56,15 +56,6 @@ public abstract class FabricApplicationResourceCollection : IFabricApplicationRe
         ApplicationAuthorization.RefuseRolesOfAbsentAreas([.. _resources.Select(resource => resource.Identity.Type)]);
     }
 
-    /// <summary>Gets the number of recorded resource declarations.</summary>
-    protected int ResourceCount => _resources.Count;
-
-    /// <summary>Formats the recorded declaration for the named resource.</summary>
-    /// <param name="name">The name of the resource.</param>
-    /// <returns>The formatted description.</returns>
-    /// <exception cref="InvalidOperationException">The name does not identify exactly one declaration.</exception>
-    protected string DescribeResource(string name) => _resources.Single(resource => resource.Identity.Name.Value == name).Describe();
-
     /// <summary>Gets the identities and formatted descriptions of the recorded resources.</summary>
     /// <returns>The recorded resources in declaration order.</returns>
     protected (ResourceIdentity Identity, string Description)[] DescribeResources()
@@ -88,6 +79,10 @@ public abstract class FabricApplicationResourceCollection : IFabricApplicationRe
     internal void Arrived(ResourceDeclaration declaration) => _waiting.Remove(declaration);
 
     internal string? Claim(string key, string holder) => _claims.TryAdd(key, holder) ? null : _claims[key];
+
+    ResourceSection<TResource, TDeclaration> IFabricApplicationResourceCollection.CreateResourceSection<TResource, TDeclaration>(
+        ResourceTypeName type, IResourceDeclarationInitializer? defaults, Func<ResourceIdentity, TResource> create)
+        => new(this, type, defaults, create);
 
     ResourceIdentity IFabricApplicationResourceCollection.Declare(
         ResourceTypeName type, string name, ResourceDeclaration declaration, IResourceDeclarationInitializer? defaults)

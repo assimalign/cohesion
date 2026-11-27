@@ -169,7 +169,7 @@ public sealed class ExposureDeclaration : ResourceDeclaration
         }
         if (_gateway is not null)
         {
-            var route = $"host {_host?.Describe() ?? "(any)"} path {_path ?? "/"}";
+            var route = $"host {((IDeclaredValue<string>?)_host)?.Describe() ?? "(any)"} path {_path ?? "/"}";
             context.Once($"route {_gateway.Identity} {route}", holder =>
                 string.Format(CultureInfo.CurrentCulture, NetworkingErrorMessages.ExposureRouteDuplicate, holder, route, _gateway.Name));
         }

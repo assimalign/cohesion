@@ -24,7 +24,9 @@ public sealed class GatewayDeclaration : BindableDeclaration
         set
         {
             Wrote();
-            _listeners = DeclarationMap.Freeze(value, "Listeners");
+            var listeners = FabricDeclarationException.ThrowIfNullDeclarationMember(value, "Listeners");
+            ((IDeclarationMap<GatewayListener>)listeners).Freeze("Listeners");
+            _listeners = listeners;
         }
     }
 
@@ -34,7 +36,7 @@ public sealed class GatewayDeclaration : BindableDeclaration
     /// <exception cref="InvalidOperationException">The map has no listeners, a host reference is unavailable in this scope, or listeners repeat a host and port.</exception>
     protected override void OnDeclare(IResourceDeclarationContext context)
     {
-        var entries = _listeners!.Entries();
+        var entries = ((IDeclarationMap<GatewayListener>)_listeners!).Entries();
         if (entries.Count == 0)
         {
             throw context.Refuse(NetworkingErrorMessages.GatewayListenerRequired);

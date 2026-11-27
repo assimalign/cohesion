@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Globalization;
 using System.Linq;
 
@@ -25,7 +24,6 @@ public static class ProgramDeclarationExtensions
         /// <param name="image">The program image, if supplied.</param>
         /// <exception cref="InvalidOperationException">The declaration supplies neither or both sources, or the image name is invalid.</exception>
         /// <remarks>For use by provider, fabric or platform packages.</remarks>
-        [EditorBrowsable(EditorBrowsableState.Never)]
         public void Source(Project? project, string? image)
         {
             if ((project is null) == (image is null))
@@ -42,13 +40,11 @@ public static class ProgramDeclarationExtensions
 
         /// <summary>Records the workload's placement class.</summary>
         /// <param name="workloadClass">The class selected for the workload.</param>
-        [EditorBrowsable(EditorBrowsableState.Never)]
         public void ReportClass(WorkloadClass? workloadClass)
             => ProgramDeclarationContext.For(context).Class = workloadClass;
 
         /// <summary>Records the tier names of a composite resource.</summary>
         /// <param name="tiers">The names of the composite tiers.</param>
-        [EditorBrowsable(EditorBrowsableState.Never)]
         public void ReportComposite(params string[] tiers)
             => ProgramDeclarationContext.For(context).Composite = string.Join(" and ", tiers);
 
@@ -59,7 +55,6 @@ public static class ProgramDeclarationExtensions
         /// <param name="tier">The defaults of the tier, if applicable.</param>
         /// <param name="prefix">The prefix for the reported value.</param>
         /// <remarks>For use by provider, fabric or platform packages.</remarks>
-        [EditorBrowsable(EditorBrowsableState.Never)]
         public void ReportSize(Size? size, ProgramDescriptor? tier = null, string prefix = "")
             => context.Fact($"{prefix}size {size ?? (tier ?? context.ProgramDescriptor)?.Size ?? Size.Small} "
                 + (size is null ? "(type default)" : "(AppHost)"));
@@ -70,7 +65,6 @@ public static class ProgramDeclarationExtensions
         /// <param name="scale">The declared instance count or range, if supplied.</param>
         /// <param name="prefix">The prefix for the reported value.</param>
         /// <remarks>For use by provider, fabric or platform packages.</remarks>
-        [EditorBrowsable(EditorBrowsableState.Never)]
         public void ReportScale(Scale? scale, string prefix = "")
         {
             var program = ProgramDeclarationContext.For(context);
@@ -107,7 +101,6 @@ public static class ProgramDeclarationExtensions
         /// <param name="tier">The defaults of the tier, if applicable.</param>
         /// <param name="prefix">The prefix for the reported value.</param>
         /// <remarks>For use by provider, fabric or platform packages.</remarks>
-        [EditorBrowsable(EditorBrowsableState.Never)]
         public void ReportStorage(ByteSize? storage, ProgramDescriptor? tier = null, string prefix = "")
         {
             if ((storage ?? (tier ?? context.ProgramDescriptor)?.Storage) is { } size)
@@ -120,7 +113,6 @@ public static class ProgramDeclarationExtensions
         /// <param name="added">The ports contributed by the declaration.</param>
         /// <param name="where">The location described by the diagnostic.</param>
         /// <exception cref="InvalidOperationException">A port name or number/protocol pair is already used.</exception>
-        [EditorBrowsable(EditorBrowsableState.Never)]
         public void AddPorts(IEnumerable<ProgramPortDescriptor> added, string where)
             => ProgramDeclarationContext.For(context).AddPorts(context, added, where);
 
@@ -134,7 +126,6 @@ public static class ProgramDeclarationExtensions
         /// <exception cref="InvalidOperationException">A pattern is malformed, redundant, reserved, or names a setting that holds a reference.</exception>
         /// <exception cref="FabricDeclarationException">A pattern contains reference text.</exception>
         /// <remarks>For use by provider, fabric or platform packages.</remarks>
-        [EditorBrowsable(EditorBrowsableState.Never)]
         public void ReportOperableSettings(
             IReadOnlyList<string> listed,
             Settings? settings,
@@ -146,7 +137,8 @@ public static class ProgramDeclarationExtensions
                 => Key(pattern).EndsWith(":*")
                     ? Key(key).StartsWith(Key(pattern)[..^1], StringComparison.OrdinalIgnoreCase)
                     : string.Equals(Key(pattern), Key(key), StringComparison.OrdinalIgnoreCase);
-            var wiring = (settings?.Entries() ?? []).Where(entry => entry.Value.Value.Ref is not null)
+            var wiring = (((IDeclarationMap<SettingValue>?)settings)?.Entries() ?? [])
+                .Where(entry => ((IDeclaredValue<string>)entry.Value).Value.Ref is not null)
                 .Select(entry => entry.Key).ToArray();
             for (var index = 0; index < listed.Count; index++)
             {

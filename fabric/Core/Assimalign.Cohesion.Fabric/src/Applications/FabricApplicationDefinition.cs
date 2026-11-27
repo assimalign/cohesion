@@ -1,8 +1,6 @@
 using System;
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Linq;
-
 
 namespace Assimalign.Cohesion.Fabric;
 
@@ -28,7 +26,6 @@ public sealed class FabricApplicationDefinition
     /// <param name="resources">The resource identities and descriptions recorded at build time.</param>
     /// <param name="authorization">The built application authorization section.</param>
     /// <param name="environment">The built application environment section.</param>
-    [EditorBrowsable(EditorBrowsableState.Never)]
     public FabricApplicationDefinition(
         string name,
         IReadOnlyList<FabricApplicationTarget> targetPlatforms,
@@ -75,21 +72,17 @@ public sealed class FabricApplicationDefinition
     public IReadOnlyList<ResourceIdentity> Resources { get; }
 
     /// <summary>Gets the number of assignments at application scope.</summary>
-    [EditorBrowsable(EditorBrowsableState.Never)]
     public int RoleAssignmentCount => _authorization.Count;
 
     /// <summary>Formats the application role definitions for diagnostics.</summary>
     /// <returns>The role descriptions.</returns>
-    [EditorBrowsable(EditorBrowsableState.Never)]
     public IEnumerable<string> DescribeRoleDefinitions() => _authorization.Definitions.Select(role => role.Describe());
 
     /// <summary>Formats the recorded resource declarations for diagnostics.</summary>
     /// <returns>The declaration descriptions.</returns>
-    [EditorBrowsable(EditorBrowsableState.Never)]
     public IEnumerable<string> DescribeResources() => _resources.Select(resource => resource.Description);
 
     /// <summary>Lists the requests to read resources from external applications.</summary>
     /// <returns>The external resource names in request order.</returns>
-    [EditorBrowsable(EditorBrowsableState.Never)]
     public IEnumerable<string> EnvironmentReads() => _environment.Reads();
 }

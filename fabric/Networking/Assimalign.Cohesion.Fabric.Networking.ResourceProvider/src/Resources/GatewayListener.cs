@@ -32,5 +32,5 @@ public sealed class GatewayListener
     internal PortableValue<string>? DeclaredHost => _host;
 
     /// <inheritdoc />
-    public override string ToString() => $"{_port} {_host?.Describe()}";
+    public override string ToString() => $"{_port} {((IDeclaredValue<string>?)_host)?.Describe()}";
 }

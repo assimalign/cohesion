@@ -5,7 +5,9 @@
 `FabricApplicationBuilder` implements `IFabricApplicationBuilder` and derives from the root's
 `FabricApplicationResourceCollection`, which registers and validates declarations. The builder owns
 the application name and targets and creates its environment and authorization sections using the
-collection's protected factories. It forwards platform-scoped declarations to the same collection.
+collection's protected factories. Area providers register declarations or use `CreateResourceSection`
+through the collection's explicit `IFabricApplicationResourceCollection` implementation. The builder
+forwards platform-scoped declarations to the same collection.
 `Build` closes registration and creates one service provider with build and scope validation and
 dynamic code disabled. Hosting uses factory and instance registrations. The first build attempt
 closes the builder even when validation fails.
