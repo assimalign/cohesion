@@ -8,8 +8,8 @@ holds the portable exposure spec, visibility enum, and JSON context.
 `NetworkingSection` declares exposures, gateways, egress gateways, and egress rules. Each
 `Add` verb accepts a declaration object or its required inputs followed by an optional
 synchronous callback. The returned handles are typed. `ExternalNetworkingSection` looks up
-gateways and egress gateways in a referenced application. `Permissions.Networking` supplies
-the area's permission names.
+gateways and egress gateways in a referenced application. Static members such as
+`Permission.NetworkingGatewayRead` supply the area's permission names.
 
 Networking's AppHost types and extensions use `Assimalign.Cohesion.Fabric.Providers`.
 The provider's `ExposureVisibility` is the AppHost vocabulary for `ExposureDeclaration`.

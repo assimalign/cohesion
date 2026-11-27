@@ -153,7 +153,7 @@ public sealed class ApplicationBuilderTests
 
         // Act
         var exception = Should.Throw<InvalidOperationException>(() =>
-            app.Authorization.AddRoleAssignment(Roles.Operator, Principal.Group("late")));
+            app.Authorization.AddRoleAssignment(PredefinedRole.Operator, Principal.Group("late")));
 
         // Assert
         exception.Message.ShouldBe(

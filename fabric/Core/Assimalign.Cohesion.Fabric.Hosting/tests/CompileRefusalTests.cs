@@ -382,14 +382,14 @@ public sealed class CompileRefusalTests
             var keeper = app.Authorization.AddRoleDefinition("reports-db-keeper", new()
             {
                 Description = "Operate reports-db and grow its volume.",
-                BasedOn = TestStoreRoles.Operator,
-                Permissions = [TestPermissions.StorageWrite],
+                BasedOn = PredefinedRole.TestStoreOperator,
+                Permissions = [Permission.TestStorageWrite],
             });
             var backup = app.Authorization.AddRoleDefinition("reports-db-backup", new()
             {
                 Description = "What the keeper does, and a backup on request.",
             /* case */
-                Permissions = [TestPermissions.StoreRead],
+                Permissions = [Permission.TestStoreRead],
             });
 
             app.TestStores.Add<Projects.Store>("reports-db");
@@ -397,7 +397,7 @@ public sealed class CompileRefusalTests
             return await app.Build().RunAsync(args);
             """,
             "    BasedOn = keeper,",
-            "    BasedOn = TestStoreRoles.Operator,"
+            "    BasedOn = PredefinedRole.TestStoreOperator,"
         },
 
         // negative #64 64-permission-as-text.cs
@@ -409,7 +409,7 @@ public sealed class CompileRefusalTests
             var keeper = app.Authorization.AddRoleDefinition("reports-db-keeper", new()
             {
                 Description = "Operate reports-db and grow its volume.",
-                BasedOn = TestStoreRoles.Operator,
+                BasedOn = PredefinedRole.TestStoreOperator,
             /* case */
             });
 
@@ -418,7 +418,7 @@ public sealed class CompileRefusalTests
             return await app.Build().RunAsync(args);
             """,
             "    Permissions = [\"Testing.Stores/stores/storage/write\"],",
-            "    Permissions = [TestPermissions.StorageWrite],"
+            "    Permissions = [Permission.TestStorageWrite],"
         },
 
         // negative #65 65-guarded-permission.cs
@@ -430,7 +430,7 @@ public sealed class CompileRefusalTests
             var admin = app.Authorization.AddRoleDefinition("reports-admin", new()
             {
                 Description = "Read reports and hand out any right.",
-                BasedOn = Roles.Reader,
+                BasedOn = PredefinedRole.Reader,
             /* case */
             });
 
@@ -438,8 +438,8 @@ public sealed class CompileRefusalTests
 
             return await app.Build().RunAsync(args);
             """,
-            "    Permissions = [Permissions.Authorization.Escalate],",
-            "    Permissions = [TestPermissions.SettingsWrite],"
+            "    Permissions = [Permission.AuthorizationEscalate],",
+            "    Permissions = [Permission.TestSettingsWrite],"
         },
 
         // negative #67 67-role-definition-without-a-description.cs
@@ -451,8 +451,8 @@ public sealed class CompileRefusalTests
             var keeper = app.Authorization.AddRoleDefinition("reports-db-keeper", new()
             {
             /* case */
-                BasedOn = TestStoreRoles.Operator,
-                Permissions = [TestPermissions.StorageWrite],
+                BasedOn = PredefinedRole.TestStoreOperator,
+                Permissions = [Permission.TestStorageWrite],
             });
 
             app.TestStores.Add<Projects.Store>("reports-db");
@@ -478,7 +478,7 @@ public sealed class CompileRefusalTests
             return await app.Build().RunAsync(args);
             """,
             "",
-            "var reportsDbKeeper = Roles.Operator;"
+            "var reportsDbKeeper = PredefinedRole.Operator;"
         },
 
         // negative #73 73-hub-above-the-database-it-names.cs

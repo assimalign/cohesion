@@ -28,7 +28,7 @@ flowchart LR
 ## AppHost declarations
 
 - **AppHost namespaces.** `WorkloadsSection`, `ExternalWorkloadsSection`, `Workload`,
-  `WorkloadDeclaration`, and the workload authorization catalogs use
+  `WorkloadDeclaration`, and `WorkloadsAuthorizationExtensions` use
   `Assimalign.Cohesion.Fabric.Providers`. The shared `ProgramDeclaration`, `Mount`, and
   hatch types use `Assimalign.Cohesion.Fabric` under the
   [namespace rule](../../../../.claude/rules/general-rules.md#every-project-pins-its-rootnamespace-and-code-declares-it).
@@ -53,6 +53,10 @@ flowchart LR
   scale combinations, state required by mounts, duplicate mount paths and ports, and the
   settings rules. A mount continues to cross the area boundary through the root's
   `VolumeResource` in the AppHost and a `$ref` in the spec.
+
+`WorkloadsAuthorizationExtensions` adds `PredefinedRole.WorkloadsOperator` using
+`PredefinedRole.Create` with `Cohesion.Workloads` as the area. It adds static members such as
+`Permission.WorkloadsRestart` using `Permission.Create` with the workload resource type.
 
 ## Later stages
 

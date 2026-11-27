@@ -41,19 +41,23 @@ The dotted edge is the reference COHFAB001 rejects (rule F4).
   `StorageVolumeAccessModeMapping.ToStored` when it produces `VolumeSpec`.
   The stored access mode strings are `ReadWriteOnce` and `ReadWriteMany`.
 - **One import for the typed section.** `StorageSection`, `VolumeDeclaration`, `Volume`,
-  `VolumeReclaim`, and `StoragePermissions` use `Assimalign.Cohesion.Fabric.Providers`. AppHosts
-  discover `Storage` through the Providers import. The wire contract keeps the assembly
+  `VolumeReclaim`, and `StorageAuthorizationExtensions` use `Assimalign.Cohesion.Fabric.Providers`.
+  AppHosts discover `Storage` through the Providers import. The wire contract keeps the assembly
   namespace under the
   [namespace rule](../../../../.claude/rules/general-rules.md#every-project-pins-its-rootnamespace-and-code-declares-it).
-  The section, declaration, handle, and permission group are concrete so that the verb,
-  target-typed initializer, and named permissions stay typed. This is the declaration exception
-  to interface-first. Storage composition uses the public, IntelliSense-hidden Fabric
+  The section, declaration, and handle are concrete so that the verb and target-typed initializer
+  stay typed. This is the declaration exception to interface-first. Storage composition uses the
+  public, IntelliSense-hidden Fabric
   `IFabricApplicationResourceCollection` and `DeclarationCallback` APIs for provider authors.
 - **Two ways to supply a volume.** `AddVolume(name, declaration)` uses a `VolumeDeclaration`
   object. `AddVolume(name, size, configure)` takes the `ByteSize` first and allows an optional
   synchronous callback. Both return a `Volume`. The compiler refuses a missing required size
   or an incompatible value type. The declaration line refuses invalid size literals, null
   size or declaration objects, repeated writes, and duplicate names in the same resource collection.
+
+`StorageAuthorizationExtensions` adds `Permission.StorageRead`, `Permission.StoragePause`, and
+`Permission.StorageResume` using `Permission.Create` with the volume resource type. Pause and resume
+pass `isSensitive: true`.
 
 ## Non-goals
 

@@ -12,6 +12,9 @@ kinds can supply a declaration hook and a description label.
 
 Use `Authorization.AddRoleDefinition` with a declaration object or a description and an
 optional synchronous callback. `AddRoleAssignment` takes a role and a principal.
+Use `PredefinedRole.Reader` for a built-in role. Providers add static members such as
+`PredefinedRole.WorkloadsOperator` and `Permission.NetworkingGatewayRead` using the
+`PredefinedRole.Create` and `Permission.Create` factories.
 
 Unsupported AppHost spellings produce ordinary compiler errors. A fabric analyzer will restore
 the tailored messages.

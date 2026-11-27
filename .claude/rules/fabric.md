@@ -90,8 +90,11 @@ are exempt. None has an opt-out property.
 The Fabric root keeps interfaces in `Abstractions/`, the target and guided options in `Platforms/`,
 declarations and provider hooks in `Declarations/`, and maps and factories in `Collections/`.
 Declaration refusals belong in `Exceptions/` and name grammars in `ValueObjects/`.
-Area extension names are `<Area>FabricApplicationExtensions`, `<Area>RolesExtensions`, or
-`<Area>PermissionsExtensions` according to the receiver.
+Use `<Area>FabricApplicationExtensions` for section extensions and
+`<Area>AuthorizationExtensions` for static extensions on `PredefinedRole` and `Permission`.
+Prefix each authorization member with its area, as in `PredefinedRole.WorkloadsOperator` and
+`Permission.NetworkingGatewayRead`. Providers create the values with `PredefinedRole.Create`
+and `Permission.Create`.
 
 ## Code rules specific to fabric
 

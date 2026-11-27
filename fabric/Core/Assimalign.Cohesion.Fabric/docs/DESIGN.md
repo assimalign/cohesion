@@ -48,10 +48,16 @@ token and its application name. The root checks ownership, duplicate assignments
 eligibility as the AppHost declares them. Build checks that application assignments reach declared
 resources. The ResourceManager decides whether the deploy sender can grant the resolved rights.
 
-The constructor and formatter for `CustomRole`, the name check on `Roles`, and the assignment
-checks are internal. The runner can enumerate the resulting role descriptions through
-`FabricApplicationDefinition`. Each area supplies its role and permission groups in its own
-package until provider catalogs can generate them.
+The constructor and formatter for `CustomRole`, the reserved-name check on `PredefinedRole`,
+and the assignment checks are internal. The runner can enumerate the resulting role descriptions
+through `FabricApplicationDefinition`.
+
+`PredefinedRole` exposes `Owner`, `Contributor`, `Reader`, and `Operator`. Each provider supplies
+area-prefixed static extension members on `PredefinedRole` or `Permission` from its own package.
+For example, `PredefinedRole.WorkloadsOperator` uses `PredefinedRole.Create(area, name)` to form
+`Cohesion.Workloads Operator`. `Permission.NetworkingGatewayRead` uses
+`Permission.Create(type, name, isSensitive)` to join the resource type and catalog path with `/`.
+The permission factory defaults `isSensitive` to `false`.
 
 ## Errors and AOT
 

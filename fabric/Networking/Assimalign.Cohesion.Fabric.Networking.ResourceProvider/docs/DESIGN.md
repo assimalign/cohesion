@@ -44,7 +44,7 @@ COHFAB001 rejects the dotted reference from the Networking provider to the Workl
   `NetworkingExposureVisibilityMapping.ToStored` when it produces `ExposureSpec`.
   The stored visibility strings are `internal` and `public`.
 - **One import for the typed section.** `NetworkingSection`, `ExternalNetworkingSection`, the
-  four handles and declaration types, `GatewayListener`, and `NetworkingPermissions` use
+  four handles and declaration types, `GatewayListener`, and `NetworkingAuthorizationExtensions` use
   `Assimalign.Cohesion.Fabric.Providers` so AppHosts discover the area extensions through that import.
   The exposure wire contract keeps its assembly namespace under the
   [namespace rule](../../../../.claude/rules/general-rules.md#every-project-pins-its-rootnamespace-and-code-declares-it).
@@ -67,6 +67,10 @@ declaration verbs on external applications. The declaration line checks port own
 availability and duplicates, listener names, duplicate host and port combinations, egress port
 ranges, and route combinations such as a path without a gateway or explicit visibility with
 a gateway.
+
+`NetworkingAuthorizationExtensions` adds static members such as `Permission.NetworkingGatewayRead`.
+Each uses `Permission.Create` with its resource type and catalog path. Pause and resume permissions
+pass `isSensitive: true`.
 
 ## Non-goals
 

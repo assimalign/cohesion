@@ -24,6 +24,6 @@ public sealed class AuthorizationVocabularyTests
             + "Write new(Roles.Reader, Principal.Group(\"name\")).";
 
         Should.Throw<ArgumentException>(() => new RoleAssignment(null!, Principal.Group("readers"))).Message.ShouldBe(message);
-        Should.Throw<ArgumentException>(() => new RoleAssignment(Roles.Reader, null!)).Message.ShouldBe(message);
+        Should.Throw<ArgumentException>(() => new RoleAssignment(PredefinedRole.Reader, null!)).Message.ShouldBe(message);
     }
 }

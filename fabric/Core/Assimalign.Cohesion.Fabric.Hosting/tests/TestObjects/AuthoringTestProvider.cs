@@ -5,7 +5,7 @@ using Assimalign.Cohesion.Fabric.Providers;
 
 namespace Assimalign.Cohesion.Fabric.Hosting.Tests.TestObjects;
 
-public static class AuthoringTestProvider
+public static partial class AuthoringTestProvider
 {
     extension(IFabricApplicationResourceCollection scope)
     {
@@ -26,6 +26,24 @@ public static class AuthoringTestProvider
     {
         public ExternalResourceSection<TestStore> TestStores
             => new(application, TestStore.Type, identity => new TestStore(identity));
+    }
+
+    extension(PredefinedRole)
+    {
+        /// <summary>Gets the predefined operator role for test stores.</summary>
+        public static PredefinedRole TestStoreOperator => PredefinedRole.Create("Testing.Stores", "Operator");
+    }
+
+    extension(Permission)
+    {
+        /// <summary>Gets the permission to write storage on a test store.</summary>
+        public static Permission TestStorageWrite => Permission.Create(TestStore.Type, "storage/write");
+
+        /// <summary>Gets the permission to read a test store.</summary>
+        public static Permission TestStoreRead => Permission.Create(TestStore.Type, "read");
+
+        /// <summary>Gets the permission to write settings on a test program.</summary>
+        public static Permission TestSettingsWrite => Permission.Create(TestProgram.Type, "settings/write");
     }
 }
 
@@ -223,20 +241,4 @@ public static class Projects
     {
         public static string Path => "TestWorkload.csproj";
     }
-}
-
-public sealed class TestPermissions : Permission.Group
-{
-    public static Permission StorageWrite => Define(TestStore.Type, "storage/write");
-    public static Permission StoreRead => Define(TestStore.Type, "read");
-    public static Permission SettingsWrite => Define(TestProgram.Type, "settings/write");
-}
-
-public sealed class TestStoreRoles : PredefinedRole.Group
-{
-    private TestStoreRoles() : base("Testing.Stores")
-    {
-    }
-
-    public static PredefinedRole Operator => new TestStoreRoles().Define("Operator");
 }
