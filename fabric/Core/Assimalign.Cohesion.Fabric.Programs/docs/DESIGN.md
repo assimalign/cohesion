@@ -16,7 +16,7 @@ the source, settings, sizing, and port conflicts. At completion Programs claims 
 name within the application and renders the class or composite label. Platform options on a tier
 receive its descriptor through `PlatformOptionsContext`.
 
-`IPhysicalResource` and `IProgramResource` describe physical and single-program resources.
+`IProgramResource` describes a single-program resource; `PhysicalResource` implements `IResource` and `INetworkEndpointResource` directly.
 `PhysicalResource` covers single programs and composites. `ProgramResource.Ports` holds
 the effective ports for a single program, including hatch ports. Fabric.Networking.ResourceProvider uses those ports
 and checks typed `PortName` ownership. Providers and platforms call `GetScale` on

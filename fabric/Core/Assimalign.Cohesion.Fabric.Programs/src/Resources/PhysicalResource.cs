@@ -3,7 +3,7 @@ namespace Assimalign.Cohesion.Fabric;
 /// <summary>
 /// Provides the base for resources backed by one or more programs.
 /// </summary>
-public abstract class PhysicalResource : Resource, IPhysicalResource
+public abstract class PhysicalResource : Resource, INetworkEndpointResource
 {
     /// <summary>
     /// Initializes a program-backed resource.

@@ -3,7 +3,7 @@ namespace Assimalign.Cohesion.Fabric;
 /// <summary>
 /// Provides the base for portable resources implemented by the target platform.
 /// </summary>
-public abstract class FabricResource : Resource, IFabricResource
+public abstract class FabricResource : Resource
 {
     /// <summary>
     /// Initializes a resource implemented by the target platform.

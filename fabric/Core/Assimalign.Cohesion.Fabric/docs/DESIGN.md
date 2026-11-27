@@ -14,7 +14,7 @@ Area sections declare resources through `IFabricApplicationResourceCollection.De
 hooks validate references and record declaration facts. `DeclarationCallback` accepts the initializer or
 runs the callback, then closes the declaration.
 
-`IResource`, `IFabricResource` and `IVolumeResource` define the handle contracts. Providers
+`IResource` defines the handle contract. Providers
 derive from `Resource`, `FabricResource` or `VolumeResource` and use those bases in the
 declaration signatures. `Declaration` implements `IDeclaration`, and `ResourceDeclaration`
 implements the common access controls on `IResourceDeclaration`. `BindableDeclaration`
