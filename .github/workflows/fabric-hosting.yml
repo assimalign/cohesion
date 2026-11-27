@@ -3,9 +3,9 @@ on:
   push:
     paths:
       - "build/TestSupport/**"
-      - "fabric/Fabric/**"
-      - "!fabric/Fabric/**/*.slnx"
-      - "!fabric/Fabric/**/*.md"
+      - "fabric/Core/**"
+      - "!fabric/Core/**/*.slnx"
+      - "!fabric/Core/**/*.md"
       - "fabric/InProcess/**"
       - "!fabric/InProcess/**/*.slnx"
       - "!fabric/InProcess/**/*.md"
@@ -81,5 +81,5 @@ jobs:
         name: Build and test
         with:
           area: 'fabric'
-          category: 'Fabric'
+          category: 'Core'
           projects: ${{ toJSON(matrix.projects) }}

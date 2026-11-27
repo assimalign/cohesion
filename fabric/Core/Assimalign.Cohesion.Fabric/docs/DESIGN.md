@@ -1,0 +1,88 @@
+# Assimalign.Cohesion.Fabric Design
+
+## Design intent
+
+Fabric defines the contracts that an AppHost, a resource provider, and a platform use to
+record declarations before the application runs. Declarations and authorization share one
+assembly because `ResourceDeclaration` carries `Lock` and `RoleAssignments` directly.
+
+## Declaration lifecycle
+
+`ResourceSection` offers an initializer and a synchronous callback overload. The shared
+AppHost declarations, handles, and sections use `Assimalign.Cohesion.Fabric`.
+Area sections declare resources through `IFabricApplicationResourceCollection.Declare`. Provider
+hooks validate references and record declaration facts. `DeclarationCallback` accepts the initializer or
+runs the callback, then closes the declaration.
+
+`IResource`, `IFabricResource` and `IVolumeResource` define the handle contracts. Providers
+derive from `Resource`, `FabricResource` or `VolumeResource` and use those bases in the
+declaration signatures. `Declaration` implements `IDeclaration`, and `ResourceDeclaration`
+implements the common access controls on `IResourceDeclaration`. `BindableDeclaration`
+adds binding grants to the declarations that support them. Concrete initializer types
+and value conversions remain part of the declaration syntax.
+
+`FabricApplicationResourceCollection` implements `IFabricApplicationResourceCollection` and owns
+the registered resources, pending declarations, and name and port claims. It creates the internal
+declaration context, which reaches providers and platforms as `IResourceDeclarationContext`.
+The collection uses the application name, targets, and authorization section supplied by the derived
+builder to validate declarations. It provides protected factories for the environment and authorization
+sections and gives Hosting formatted declaration snapshots.
+
+An environment application depends on `AppHostProject`. Volumes use `ByteSize`.
+`IFabricApplicationResourceCollection.Declare` takes a resource type, name, declaration, and optional
+`IResourceDeclarationInitializer` hook. A `FabricApplicationTargetSection` also supplies the target and whether
+it can satisfy elevated requirements. The hook runs before the declaration validates its settings.
+A declaration can register a completion hook to validate the result and supply its description
+label. `PlatformOptionsCollection` stores one options object per target. Platform packages can derive
+from `PlatformOptions` and override `OnDeclare` to validate or report their settings. They receive the
+target, location, and any declaration data in `PlatformOptionsContext`.
+
+`ResourceIdentity` carries the address, owning application, target restriction, and provider tags. The runner receives the
+application identity, command, platforms, and resource identities with their formatted
+descriptions through `FabricApplicationDefinition`.
+
+## Authorization lifecycle
+
+`AuthorizationSection` creates one opaque owner token per application collection and accepts a `RoleDefinition`. A custom role captures that
+token and its application name. The root checks ownership, duplicate assignments, and resource
+eligibility as the AppHost declares them. Build checks that application assignments reach declared
+resources. The ResourceManager decides whether the deploy sender can grant the resolved rights.
+
+The constructor and formatter for `CustomRole`, the name check on `Roles`, and the assignment
+checks are internal. The runner can enumerate the resulting role descriptions through
+`FabricApplicationDefinition`. Each area supplies its role and permission groups in its own
+package until provider catalogs can generate them.
+
+## Errors and AOT
+
+`DeclarationName` and `DeclarationHostName` hold the name grammars. The shared declaration
+checks throw `FabricDeclarationException`, derived from the Fabric root `FabricException`, with
+messages from `Properties/ErrorMessages.resx`. This includes the guidance for explicitly assigning
+null to a declaration member. `DeclarationTextMarker` encodes rendered references so the literal
+check can identify them. Callbacks and typed provider hooks run directly. Roles and permissions are
+values compared by name.
+
+## Family map
+
+Fabric depends on Fabric.ResourceModel. Fabric.Programs and Fabric.Hosting each depend on Fabric.
+Fabric.Storage.ResourceProvider uses Fabric directly. The Workloads and Networking providers reach it
+through Fabric.Programs. See the [fabric project map](../../../README.md) for the area packages
+and the InProcess platform.
+
+| Assembly | Role |
+| --- | --- |
+| Assimalign.Cohesion.Fabric.ResourceModel | Wire and runtime contracts shared with providers and platforms |
+| Assimalign.Cohesion.Fabric | AppHost contracts, declarations, and authorization |
+| Assimalign.Cohesion.Fabric.Programs | Project-backed declarations and workload hatches |
+| Assimalign.Cohesion.Fabric.Hosting | AppHost composition, configuration, logging, and command execution |
+
+The arrows show the direct references among the Fabric projects.
+
+```mermaid
+flowchart LR
+    Hosting["Fabric.Hosting"] --> Fabric["Assimalign.Cohesion.Fabric"]
+    Programs["Fabric.Programs"] --> Fabric
+    Fabric --> Model["Fabric.ResourceModel"]
+```
+
+The AppHost references [Fabric.ResourceModel](../../Assimalign.Cohesion.Fabric.ResourceModel/docs/DESIGN.md#area-driver-registration), which owns the platform registry and driver registration contracts.

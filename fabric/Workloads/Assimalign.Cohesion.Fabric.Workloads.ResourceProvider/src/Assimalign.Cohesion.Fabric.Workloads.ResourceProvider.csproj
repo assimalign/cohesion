@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+	<PropertyGroup>
+		<RootNamespace>Assimalign.Cohesion.Fabric.Providers</RootNamespace>
+		<CohesionErrorMessagesClassName>WorkloadsErrorMessages</CohesionErrorMessagesClassName>
+		<CohesionErrorMessagesNamespace>$(RootNamespace).Internal</CohesionErrorMessagesNamespace>
+		<Nullable>enable</Nullable>
+		<Description>AppHost workload declarations, handles, and permissions.</Description>
+	</PropertyGroup>
+	<ItemGroup>
+		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Programs" />
+		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Workloads.ResourceModel" />
+	</ItemGroup>
+</Project>

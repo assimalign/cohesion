@@ -18,5 +18,5 @@ Accessing the section requires the application to target `Platforms.InProcess`.
 The concrete options type supports a target-typed initializer and uses Fabric's public,
 IntelliSense-hidden platform declaration hooks.
 
-References Workloads.ResourceProvider, Networking.ResourceProvider, and Storage.ResourceProvider
-for the declaration verbs, Workloads.ResourceModel for the workload contracts, and Core for the runtime scope. See [DESIGN.md](DESIGN.md) for the workload lifecycle and observations.
+References Fabric.Workloads.ResourceProvider, Fabric.Networking.ResourceProvider, and Fabric.Storage.ResourceProvider
+for the declaration verbs, Fabric.Workloads.ResourceModel for the workload contracts, and Core for the runtime scope. See [DESIGN.md](DESIGN.md) for the workload lifecycle and observations.

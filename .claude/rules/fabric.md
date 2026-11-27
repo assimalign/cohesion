@@ -1,7 +1,7 @@
 # Fabric (`fabric/**`)
 
 `fabric/` is the application model's root: the resource envelope, `$ref`, the fault, provider,
-and platform contracts, plus the AppHost family (`fabric/Fabric/`), the fabric areas (`fabric/Workloads/`,
+and platform contracts, plus the AppHost family (`fabric/Core/`), the fabric areas (`fabric/Workloads/`,
 `fabric/Networking/`, `fabric/Storage/`), and the in-process platform (`fabric/InProcess/`). The
 v2 application model design is approved, including decisions 2, 4, and 9 in §15. Read
 `fabric/README.md` and the project's `docs/DESIGN.md` before changing a fabric project.
@@ -11,17 +11,17 @@ v2 application model design is approved, including decisions 2, 4, and 9 in §15
 ```
 fabric/
 ├── Directory.Build.props / .targets      same defaults as libraries/ (AOT, net10.0)
-├── Fabric/
+├── Core/
 │   ├── Assimalign.Cohesion.Fabric.ResourceModel/  shared resource model
 │   ├── Assimalign.Cohesion.Fabric/            AppHost declarations and authorization
 │   ├── Assimalign.Cohesion.Fabric.Hosting/    AppHost composition
 │   └── Assimalign.Cohesion.Fabric.Programs/   program vocabulary
-├── Workloads/Assimalign.Cohesion.Workloads.ResourceModel/
-├── Workloads/Assimalign.Cohesion.Workloads.ResourceProvider/
-├── Networking/Assimalign.Cohesion.Networking.ResourceModel/
-├── Networking/Assimalign.Cohesion.Networking.ResourceProvider/
-├── Storage/Assimalign.Cohesion.Storage.ResourceModel/
-├── Storage/Assimalign.Cohesion.Storage.ResourceProvider/
+├── Workloads/Assimalign.Cohesion.Fabric.Workloads.ResourceModel/
+├── Workloads/Assimalign.Cohesion.Fabric.Workloads.ResourceProvider/
+├── Networking/Assimalign.Cohesion.Fabric.Networking.ResourceModel/
+├── Networking/Assimalign.Cohesion.Fabric.Networking.ResourceProvider/
+├── Storage/Assimalign.Cohesion.Fabric.Storage.ResourceModel/
+├── Storage/Assimalign.Cohesion.Fabric.Storage.ResourceProvider/
 └── InProcess/Assimalign.Cohesion.Fabric.InProcess/
 ```
 
@@ -30,7 +30,7 @@ Each area's ResourceModel owns the stored spec and runtime vocabulary. Its Resou
 AppHost section, declarations, handles, roles, permissions, and extensions. The Workloads and
 Networking providers reference their own ResourceModel and Fabric.Programs. The Storage provider
 references its own ResourceModel and Fabric. InProcess references all three providers and
-Workloads.ResourceModel.
+Fabric.Workloads.ResourceModel.
 
 Each project has `{src,tests,docs}` like a library, resolves by name through
 `CohesionProjectReference` and `CohesionSharedSource` (both index `fabric\**`), and appears in
@@ -55,14 +55,14 @@ by the referenced project's path, then the resolved assembly closure by name, wh
 package-delivered or `HintPath` copy. Harness folders (`tests`, `examples`, `samples`, `fixtures`)
 are exempt. None has an opt-out property.
 
-- **COHFAB001** treats every folder under `fabric/` as an area except `Fabric/` (the resource model, root,
+- **COHFAB001** treats every folder under `fabric/` as an area except `Core/` (the resource model, root,
   Programs, and Hosting, which reference no area) and `InProcess/` (a platform,
   which implements all of them). The ResourceModel and ResourceProvider in one folder share the
   same area identity. An area provider may reference its own ResourceModel. A new platform folder
   under `fabric/` needs the same carve-out in the rule.
 - **COHFAB002** enforces three boundaries. Fabric.ResourceModel cannot reference any fabric/ project.
   Each area ResourceModel can reference only Fabric.ResourceModel within fabric/. Projects in
-  fabric/Fabric/ cannot reference another fabric/ folder. The same boundaries apply to the
+  fabric/Core/ cannot reference another fabric/ folder. The same boundaries apply to the
   resolved assembly closure, including package and HintPath references.
 - **COHFAB003** allows only `Assimalign.Cohesion.Fabric.Hosting` under `fabric/` to resolve
   `Assimalign.Cohesion.Hosting`, `Assimalign.Cohesion.Hosting.*`, or

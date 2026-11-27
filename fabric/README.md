@@ -4,7 +4,7 @@ The application model's root. An application is itself a resource, run by an ARM
 ResourceManager (one per environment) with opt-in providers. `fabric/` holds what that model is
 made of, independent of any resource area and any out-of-process platform:
 
-- **The fabric family** (`Fabric/`) includes the shared wire and provider contracts, the AppHost
+- **The fabric family** (`Core/`) includes the shared wire and provider contracts, the AppHost
   declarations, authorization and program vocabulary, and the hosting project that builds and runs an AppHost.
 - **The fabric areas** (`Workloads/`, `Networking/`, `Storage/`) each have a ResourceModel for
   their portable spec and runtime vocabulary, and a ResourceProvider for their AppHost sections,
@@ -28,7 +28,7 @@ resource document, never through a type reference. The rules are in
 
 `COHFAB002` keeps the resource models below the AppHost and platform projects. Fabric.ResourceModel
 has no fabric dependencies. Each area resource model can depend on Fabric.ResourceModel within
-`fabric/`. Projects under `fabric/Fabric/` stay within that folder for their fabric dependencies.
+`fabric/`. Projects under `fabric/Core/` stay within that folder for their fabric dependencies.
 The rule checks both project paths and the resolved assembly closure. Harness projects are exempt.
 
 `COHFAB003` reserves `Assimalign.Cohesion.Hosting`, its `Hosting.*` assemblies, and
@@ -46,12 +46,12 @@ flowchart LR
     Fabric["Assimalign.Cohesion.Fabric"] --> Model["Fabric.ResourceModel"]
     Programs["Fabric.Programs"] --> Fabric
     Hosting["Fabric.Hosting"] --> Fabric
-    Workloads["Workloads.ResourceProvider"] --> Programs
-    Workloads --> WorkloadModel["Workloads.ResourceModel"]
-    Networking["Networking.ResourceProvider"] --> Programs
-    Networking --> NetworkModel["Networking.ResourceModel"]
-    Storage["Storage.ResourceProvider"] --> Fabric
-    Storage --> StorageModel["Storage.ResourceModel"]
+    Workloads["Fabric.Workloads.ResourceProvider"] --> Programs
+    Workloads --> WorkloadModel["Fabric.Workloads.ResourceModel"]
+    Networking["Fabric.Networking.ResourceProvider"] --> Programs
+    Networking --> NetworkModel["Fabric.Networking.ResourceModel"]
+    Storage["Fabric.Storage.ResourceProvider"] --> Fabric
+    Storage --> StorageModel["Fabric.Storage.ResourceModel"]
     WorkloadModel --> Model
     NetworkModel --> Model
     StorageModel --> Model
@@ -63,17 +63,17 @@ flowchart LR
 
 | Project | Role | References |
 | --- | --- | --- |
-| [`Assimalign.Cohesion.Fabric.ResourceModel`](Fabric/Assimalign.Cohesion.Fabric.ResourceModel/docs/OVERVIEW.md) | Envelope, identity, references, faults, diagnostics, `IFabricResourceProvider`, `FabricResourceProvider`, `IFabricDriver`, and `IFabricPlatformRegistry` | None |
-| [`Assimalign.Cohesion.Fabric`](Fabric/Assimalign.Cohesion.Fabric/docs/OVERVIEW.md) | Builder interfaces, declarations, runner contracts, roles, permissions, assignments, and locks | Fabric.ResourceModel |
-| [`Assimalign.Cohesion.Fabric.Programs`](Fabric/Assimalign.Cohesion.Fabric.Programs/docs/OVERVIEW.md) | Project-backed declarations and resources, tiers, hatches, sizing, scale and ports | Fabric |
-| [`Assimalign.Cohesion.Fabric.Hosting`](Fabric/Assimalign.Cohesion.Fabric.Hosting/docs/OVERVIEW.md) | AppHost builder, application and printing runner | Fabric, Configuration, Configuration.EnvironmentVariables, Configuration.Json, DependencyInjection, FileSystem.Physical, Hosting, Logging |
-| [`Assimalign.Cohesion.Workloads.ResourceProvider`](Workloads/Assimalign.Cohesion.Workloads.ResourceProvider/docs/OVERVIEW.md) | AppHost workload declarations | Fabric.Programs, Workloads.ResourceModel |
-| [`Assimalign.Cohesion.Workloads.ResourceModel`](Workloads/Assimalign.Cohesion.Workloads.ResourceModel/docs/OVERVIEW.md) | Workload spec, driver contract, capabilities, and JSON context | Fabric.ResourceModel |
-| [`Assimalign.Cohesion.Networking.ResourceProvider`](Networking/Assimalign.Cohesion.Networking.ResourceProvider/docs/OVERVIEW.md) | AppHost networking declarations | Fabric.Programs, Networking.ResourceModel |
-| [`Assimalign.Cohesion.Networking.ResourceModel`](Networking/Assimalign.Cohesion.Networking.ResourceModel/docs/OVERVIEW.md) | Exposure spec, visibility, and JSON context | Fabric.ResourceModel |
-| [`Assimalign.Cohesion.Storage.ResourceProvider`](Storage/Assimalign.Cohesion.Storage.ResourceProvider/docs/OVERVIEW.md) | AppHost volume declarations | Fabric, Storage.ResourceModel |
-| [`Assimalign.Cohesion.Storage.ResourceModel`](Storage/Assimalign.Cohesion.Storage.ResourceModel/docs/OVERVIEW.md) | Volume spec, access mode, and JSON context | Fabric.ResourceModel |
-| [`Assimalign.Cohesion.Fabric.InProcess`](InProcess/Assimalign.Cohesion.Fabric.InProcess/docs/OVERVIEW.md) | In-process platform, target, section, workload options, and driver | Workloads.ResourceProvider, Networking.ResourceProvider, Storage.ResourceProvider, Workloads.ResourceModel, Core |
+| [`Assimalign.Cohesion.Fabric.ResourceModel`](Core/Assimalign.Cohesion.Fabric.ResourceModel/docs/OVERVIEW.md) | Envelope, identity, references, faults, diagnostics, `IFabricResourceProvider`, `FabricResourceProvider`, `IFabricDriver`, and `IFabricPlatformRegistry` | None |
+| [`Assimalign.Cohesion.Fabric`](Core/Assimalign.Cohesion.Fabric/docs/OVERVIEW.md) | Builder interfaces, declarations, runner contracts, roles, permissions, assignments, and locks | Fabric.ResourceModel |
+| [`Assimalign.Cohesion.Fabric.Programs`](Core/Assimalign.Cohesion.Fabric.Programs/docs/OVERVIEW.md) | Project-backed declarations and resources, tiers, hatches, sizing, scale and ports | Fabric |
+| [`Assimalign.Cohesion.Fabric.Hosting`](Core/Assimalign.Cohesion.Fabric.Hosting/docs/OVERVIEW.md) | AppHost builder, application and printing runner | Fabric, Configuration, Configuration.EnvironmentVariables, Configuration.Json, DependencyInjection, FileSystem.Physical, Hosting, Logging |
+| [`Assimalign.Cohesion.Fabric.Workloads.ResourceProvider`](Workloads/Assimalign.Cohesion.Fabric.Workloads.ResourceProvider/docs/OVERVIEW.md) | AppHost workload declarations | Fabric.Programs, Fabric.Workloads.ResourceModel |
+| [`Assimalign.Cohesion.Fabric.Workloads.ResourceModel`](Workloads/Assimalign.Cohesion.Fabric.Workloads.ResourceModel/docs/OVERVIEW.md) | Workload spec, driver contract, capabilities, and JSON context | Fabric.ResourceModel |
+| [`Assimalign.Cohesion.Fabric.Networking.ResourceProvider`](Networking/Assimalign.Cohesion.Fabric.Networking.ResourceProvider/docs/OVERVIEW.md) | AppHost networking declarations | Fabric.Programs, Fabric.Networking.ResourceModel |
+| [`Assimalign.Cohesion.Fabric.Networking.ResourceModel`](Networking/Assimalign.Cohesion.Fabric.Networking.ResourceModel/docs/OVERVIEW.md) | Exposure spec, visibility, and JSON context | Fabric.ResourceModel |
+| [`Assimalign.Cohesion.Fabric.Storage.ResourceProvider`](Storage/Assimalign.Cohesion.Fabric.Storage.ResourceProvider/docs/OVERVIEW.md) | AppHost volume declarations | Fabric, Fabric.Storage.ResourceModel |
+| [`Assimalign.Cohesion.Fabric.Storage.ResourceModel`](Storage/Assimalign.Cohesion.Fabric.Storage.ResourceModel/docs/OVERVIEW.md) | Volume spec, access mode, and JSON context | Fabric.ResourceModel |
+| [`Assimalign.Cohesion.Fabric.InProcess`](InProcess/Assimalign.Cohesion.Fabric.InProcess/docs/OVERVIEW.md) | In-process platform, target, section, workload options, and driver | Fabric.Workloads.ResourceProvider, Fabric.Networking.ResourceProvider, Fabric.Storage.ResourceProvider, Fabric.Workloads.ResourceModel, Core |
 
 Out-of-process platforms (`Fabric.<Platform>` contract packages and `Fabric.<Platform>.Drivers`)
 live in `cohesion-platforms`; `fabric/` holds no platform client (rule F2).

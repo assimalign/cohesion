@@ -8,7 +8,7 @@ using Assimalign.Cohesion.Fabric.InProcess.WorkloadFixture;
 using Assimalign.Cohesion.Fabric.Providers;
 using Assimalign.Cohesion.Fabric.ResourceModel;
 using Assimalign.Cohesion.Generated.Assimalign.Cohesion.Fabric.InProcess.WorkloadFixture;
-using Assimalign.Cohesion.Workloads.ResourceModel;
+using Assimalign.Cohesion.Fabric.Workloads.ResourceModel;
 
 using Shouldly;
 

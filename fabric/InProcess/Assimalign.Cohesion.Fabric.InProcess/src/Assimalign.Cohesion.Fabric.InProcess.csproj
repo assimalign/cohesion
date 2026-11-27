@@ -6,9 +6,9 @@
 	</PropertyGroup>
 	<ItemGroup>
 		<CohesionProjectReference Include="Assimalign.Cohesion.Core" />
-		<CohesionProjectReference Include="Assimalign.Cohesion.Workloads.ResourceProvider" />
-		<CohesionProjectReference Include="Assimalign.Cohesion.Workloads.ResourceModel" />
-		<CohesionProjectReference Include="Assimalign.Cohesion.Networking.ResourceProvider" />
-		<CohesionProjectReference Include="Assimalign.Cohesion.Storage.ResourceProvider" />
+		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Workloads.ResourceProvider" />
+		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Workloads.ResourceModel" />
+		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Networking.ResourceProvider" />
+		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Storage.ResourceProvider" />
 	</ItemGroup>
 </Project>

@@ -7,9 +7,9 @@ on:
       - "fabric/Workloads/**"
       - "!fabric/Workloads/**/*.slnx"
       - "!fabric/Workloads/**/*.md"
-      - "fabric/Fabric/**"
-      - "!fabric/Fabric/**/*.slnx"
-      - "!fabric/Fabric/**/*.md"
+      - "fabric/Core/**"
+      - "!fabric/Core/**/*.slnx"
+      - "!fabric/Core/**/*.md"
       - "libraries/Core/**"
       - "libraries/DependencyInjection/**"
       - "libraries/Hosting/**"
@@ -60,8 +60,8 @@ jobs:
         # One leg per OS builds and tests the whole area: the inner list is a single matrix value
         # that .github/actions/build receives whole. The release inventory guard reads this list.
         projects: [[
-            "Assimalign.Cohesion.Workloads.ResourceModel",
-            "Assimalign.Cohesion.Workloads.ResourceProvider"
+            "Assimalign.Cohesion.Fabric.Workloads.ResourceModel",
+            "Assimalign.Cohesion.Fabric.Workloads.ResourceProvider"
           ]]
     steps:
       - uses: actions/checkout@v7
