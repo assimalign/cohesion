@@ -1,27 +1,33 @@
 ﻿using System;
-using System.Collections.Generic;
-using System.Text;
+using System.Linq;
 
 namespace Assimalign.Cohesion.Fabric;
 
-public sealed class IdentityRoleDefinitionResource : RoleDefinition, IResource
+/// <summary>Represents an application role that can be used in a resource binding.</summary>
+public sealed class IdentityRoleDefinitionResource : IdentityResource
 {
+    private static readonly ResourceCategory _category = new("Cohesion.Identity", "RoleDefinition");
 
-    public IdentityRoleDefinitionResource()
+    /// <summary>Creates a role resource from its name and permissions.</summary>
+    public IdentityRoleDefinitionResource(ResourceName name, RoleDefinition definition)
+        : base(name, _category)
     {
-
+        ArgumentNullException.ThrowIfNull(definition);
+        Definition = new RoleDefinition
+        {
+            Permissions = Array.AsReadOnly(definition.Permissions.ToArray()),
+        };
     }
 
+    /// <summary>Gets the role definition captured by this declaration.</summary>
+    public RoleDefinition Definition { get; }
 
-    public ResourceId Id => throw new NotImplementedException();
-
-    public ResourceName Name => throw new NotImplementedException();
-
-    public ResourceCategory Category => throw new NotImplementedException();
-
-    public ResourceTenantInfo Tenant => throw new NotImplementedException();
-
-    public ResourceApplicationInfo Application => throw new NotImplementedException();
-
-    public IResourceBindingCollection Bindings => throw new NotImplementedException();
+    /// <summary>Gets the resource ID used for a role definition with the supplied name.</summary>
+    /// <param name="name">The name of the role definition.</param>
+    /// <returns>The typed resource ID.</returns>
+    public static ResourceId GetId(ResourceName name)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        return GetResourceId(_category, name);
+    }
 }

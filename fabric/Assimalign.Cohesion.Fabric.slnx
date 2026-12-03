@@ -16,17 +16,24 @@
 		<File Path="Core/Directory.Build.props" />
 		<File Path="Core/Directory.Build.targets" />
 	</Folder>
+	<Folder Name="/fabric/Core/Assimalign.Cohesion.Fabric/" />
+	<Folder Name="/fabric/Core/Assimalign.Cohesion.Fabric/src/">
+		<Project Path="Core/Assimalign.Cohesion.Fabric/src/Assimalign.Cohesion.Fabric.csproj" />
+	</Folder>
 	<Folder Name="/fabric/Core/Assimalign.Cohesion.Fabric.Application/" />
 	<Folder Name="/fabric/Core/Assimalign.Cohesion.Fabric.Application/src/">
 		<Project Path="Core/Assimalign.Cohesion.Fabric.Application/src/Assimalign.Cohesion.Fabric.Application.csproj" />
 	</Folder>
+	<Folder Name="/fabric/Core/Assimalign.Cohesion.Fabric.Hosting/" />
+	<Folder Name="/fabric/Core/Assimalign.Cohesion.Fabric.Hosting/docs/">
+		<File Path="Core/Assimalign.Cohesion.Fabric.Hosting/docs/DESIGN.md" />
+	</Folder>
+	<Folder Name="/fabric/Core/Assimalign.Cohesion.Fabric.Hosting/src/">
+		<Project Path="Core/Assimalign.Cohesion.Fabric.Hosting/src/Assimalign.Cohesion.Fabric.Hosting.csproj" />
+	</Folder>
 	<Folder Name="/fabric/Core/Assimalign.Cohesion.Fabric.ResourceManager/" />
 	<Folder Name="/fabric/Core/Assimalign.Cohesion.Fabric.ResourceManager/src/">
 		<Project Path="Core/Assimalign.Cohesion.Fabric.ResourceManager/src/Assimalign.Cohesion.Fabric.ResourceManager.csproj" />
-	</Folder>
-	<Folder Name="/fabric/Core/Assimalign.Cohesion.Fabric/" />
-	<Folder Name="/fabric/Core/Assimalign.Cohesion.Fabric/src/">
-		<Project Path="Core/Assimalign.Cohesion.Fabric/src/Assimalign.Cohesion.Fabric.csproj" />
 	</Folder>
 	<Folder Name="/fabric/Identity/" />
 	<Folder Name="/fabric/Identity/Assimalign.Cohesion.Fabric.Identity/" />
@@ -212,17 +219,17 @@
 	<Folder Name="/fabric/_playground/Playground.Web/">
 		<Project Path="_playground/Playground.Web/Playground.Web.csproj" />
 	</Folder>
-	<Folder Name="/fabric/refs/">
-		<Project Path="../libraries/Configuration/Assimalign.Cohesion.Configuration.EnvironmentVariables/src/Assimalign.Cohesion.Configuration.EnvironmentVariables.csproj" />
-		<Project Path="../libraries/Configuration/Assimalign.Cohesion.Configuration.FileSystem/src/Assimalign.Cohesion.Configuration.FileSystem.csproj" />
-		<Project Path="../libraries/Configuration/Assimalign.Cohesion.Configuration.Json/src/Assimalign.Cohesion.Configuration.Json.csproj" />
-		<Project Path="../libraries/Configuration/Assimalign.Cohesion.Configuration/src/Assimalign.Cohesion.Configuration.csproj" />
+	<Folder Name="/fabric/refs/" >
 		<Project Path="../libraries/Core/Assimalign.Cohesion.Core/src/Assimalign.Cohesion.Core.csproj" />
+		<Project Path="../libraries/Hosting/Assimalign.Cohesion.Hosting/src/Assimalign.Cohesion.Hosting.csproj" />
+		<Project Path="../libraries/Hosting/Assimalign.Cohesion.Hosting.Agent/src/Assimalign.Cohesion.Hosting.Agent.csproj" />
+		<Project Path="../libraries/Configuration/Assimalign.Cohesion.Configuration/src/Assimalign.Cohesion.Configuration.csproj" />
+		<Project Path="../libraries/Configuration/Assimalign.Cohesion.Configuration.EnvironmentVariables/src/Assimalign.Cohesion.Configuration.EnvironmentVariables.csproj" />
+		<Project Path="../libraries/Configuration/Assimalign.Cohesion.Configuration.Json/src/Assimalign.Cohesion.Configuration.Json.csproj" />
+		<Project Path="../libraries/Configuration/Assimalign.Cohesion.Configuration.FileSystem/src/Assimalign.Cohesion.Configuration.FileSystem.csproj" />
+		<Project Path="../libraries/FileSystem/Assimalign.Cohesion.FileSystem/src/Assimalign.Cohesion.FileSystem.csproj" />
 		<Project Path="../libraries/DependencyInjection/Assimalign.Cohesion.DependencyInjection/src/Assimalign.Cohesion.DependencyInjection.csproj" />
 		<Project Path="../libraries/FileSystem/Assimalign.Cohesion.FileSystem.Physical/src/Assimalign.Cohesion.FileSystem.Physical.csproj" />
-		<Project Path="../libraries/FileSystem/Assimalign.Cohesion.FileSystem/src/Assimalign.Cohesion.FileSystem.csproj" />
-		<Project Path="../libraries/Hosting/Assimalign.Cohesion.Hosting.Agent/src/Assimalign.Cohesion.Hosting.Agent.csproj" />
-		<Project Path="../libraries/Hosting/Assimalign.Cohesion.Hosting/src/Assimalign.Cohesion.Hosting.csproj" />
 		<Project Path="../libraries/Logging/Assimalign.Cohesion.Logging/src/Assimalign.Cohesion.Logging.csproj" />
 	</Folder>
 </Solution>

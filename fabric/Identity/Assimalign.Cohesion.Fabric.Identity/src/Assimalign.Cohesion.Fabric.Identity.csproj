@@ -2,7 +2,7 @@
 	<PropertyGroup>
 		<RootNamespace>Assimalign.Cohesion.Fabric</RootNamespace>
 		<Nullable>enable</Nullable>
-		<Description></Description>
+		<Description>Portable role and role assignment resources for Cohesion Fabric.</Description>
 	</PropertyGroup>
 	<ItemGroup>
 		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric" />

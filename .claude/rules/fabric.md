@@ -64,7 +64,8 @@ are exempt. None has an opt-out property.
   `Assimalign.Cohesion.Hosting`, `Assimalign.Cohesion.Hosting.*`, or
   `Assimalign.Cohesion.DependencyInjection`. It also bars shipped fabric projects from referencing
   `Assimalign.Cohesion.Fabric.Hosting`. Both clauses apply to the project-reference graph and the
-  resolved assembly closure.
+  resolved assembly closure. Non-packable executables in `fabric/_playground/` are AppHost
+  consumers and are exempt from COHFAB003.
 - **COHRES005** also exempts the ResourceManager area's own framework producers by exact identity,
   because its runtime framework carries `ResourceManager.Hosting` and with it the fabric closure.
 

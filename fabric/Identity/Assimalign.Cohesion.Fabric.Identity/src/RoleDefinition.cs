@@ -1,10 +1,10 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Text;
+﻿using System.Collections.Generic;
 
 namespace Assimalign.Cohesion.Fabric;
 
-
-public class RoleDefinition
+/// <summary>Declares the permissions granted by a role.</summary>
+public sealed class RoleDefinition
 {
+    /// <summary>Gets the permission names included in this role.</summary>
+    public IReadOnlyList<string> Permissions { get; init; } = [];
 }

@@ -1,50 +1,36 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Text;
+using System;
 
 namespace Assimalign.Cohesion.Fabric;
 
-/// <summary>
-/// 
-/// </summary>
+/// <summary>Identifies an area and resource type.</summary>
 public partial class ResourceCategory
 {
-
     private ResourceCategory(string value)
     {
-        Value = Parse(value, out string ns, out string type);
-        Namespace = ns;
-        Type = type;
+        ArgumentException.ThrowIfNullOrWhiteSpace(value);
+        var separator = value.IndexOf('/');
+        if (separator <= 0 || separator == value.Length - 1 || value.IndexOf('/', separator + 1) >= 0 ||
+            value.AsSpan().ContainsAny(" \t\r\n"))
+        {
+            throw new FormatException("A resource category must have the form namespace/type.");
+        }
+
+        Value = value;
+        Namespace = value[..separator];
+        Type = value[(separator + 1)..];
     }
 
-    public ResourceCategory(string ns, string type) 
+    /// <summary>Creates a resource category from its namespace and type.</summary>
+    /// <param name="ns">The namespace that owns the type.</param>
+    /// <param name="type">The name of the resource type.</param>
+    public ResourceCategory(string ns, string type)
         : this(string.Join('/', ns, type))
     {
     }
 
-    /// <summary>
-    /// 
-    /// </summary>
+    /// <summary>Gets the namespace that owns the type.</summary>
     public string Namespace { get; }
 
-    /// <summary>
-    /// 
-    /// </summary>
+    /// <summary>Gets the name of the resource type.</summary>
     public string Type { get; }
-
-
-    private static string Parse(string value, out string ns, out string type)
-    {
-        ArgumentNullException.ThrowIfNullOrEmpty(value);
-
-        // Count the number of leading and trailing slashes
-        int trim = 0;
-
-        var span = value.AsSpan();
-
-
-        ns = string.Empty;
-        type = string.Empty;
-        return string.Empty;
-    }
 }

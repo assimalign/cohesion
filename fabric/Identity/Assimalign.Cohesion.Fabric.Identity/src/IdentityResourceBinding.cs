@@ -1,33 +1,33 @@
 ﻿using System;
-using System.Collections.Generic;
-using System.Text;
 
 namespace Assimalign.Cohesion.Fabric;
 
-public sealed class IdentityResourceBinding : IIdentityResourceBinding
+/// <summary>Grants a role to a principal on the resource to which the binding is attached.</summary>
+public sealed class IdentityResourceBinding : IResourceBinding
 {
-    private readonly Action<IResource> _configure;
-    private IdentityResourceBinding(Action<IResource> configure)
+    private readonly ResourceName _name;
+    private readonly IdentityRoleDefinitionResource _role;
+    private readonly string _principal;
+
+    private IdentityResourceBinding(ResourceName name, IdentityRoleDefinitionResource role, string principal)
     {
-        _configure = configure;
+        _name = name;
+        _role = role;
+        _principal = principal;
     }
 
-
-    public IdentityAuthorizationResource Bounded => throw new NotImplementedException();
-    IResource IResourceBinding.Bounded => Bounded;
-
-    void IResourceBinding.Bind(IResource resource)
+    /// <summary>Creates an assignment binding for an existing role and a named principal.</summary>
+    public static IdentityResourceBinding Create(ResourceName name, IdentityRoleDefinitionResource role, string principal)
     {
-        _configure.Invoke(resource);
+        ArgumentNullException.ThrowIfNull(role);
+        ArgumentException.ThrowIfNullOrWhiteSpace(principal);
+        return new(name, role, principal);
     }
 
-    public static IIdentityResourceBinding Create<TResource>(Action<TResource> configure) where TResource : IResource
+    /// <inheritdoc />
+    public IResource Bind(IResource resource)
     {
-        ArgumentNullException.ThrowIfNull(configure);
-
-        return new IdentityResourceBinding(resource =>
-        {
-            configure.Invoke((TResource)resource);
-        });
+        ArgumentNullException.ThrowIfNull(resource);
+        return new IdentityRoleAssignmentResource(_name, _role, resource, _principal);
     }
 }

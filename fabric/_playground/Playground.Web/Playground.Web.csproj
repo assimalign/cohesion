@@ -1,9 +1,13 @@
 <Project Sdk="Microsoft.NET.Sdk">
 	<PropertyGroup>
-		<RootNamespace>Assimalign.Cohesion.Fabric.Web</RootNamespace>
+		<RootNamespace>Playground.Web</RootNamespace>
 		<Nullable>enable</Nullable>
+		<OutputType>Exe</OutputType>
+		<IsPackable>false</IsPackable>
+		<CohesionGenerateProgramBridge>true</CohesionGenerateProgramBridge>
 	</PropertyGroup>
 	<ItemGroup>
-		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Application" />
+		<CohesionAnalyzerReference Include="Assimalign.Cohesion.SourceGeneration" />
+		<AssemblyMetadata Include="CohesionProgramProjectPath" Value="$([MSBuild]::MakeRelative('$(CohesionRepositoryDirectory)', '$(MSBuildProjectFullPath)').Replace('\', '/'))" />
 	</ItemGroup>
 </Project>

@@ -1,25 +1,19 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 
 namespace Assimalign.Cohesion.Fabric.ResourceManager;
 
+/// <summary>Plans and operates the resources of one category.</summary>
 public interface IResourceManagerProvider
 {
-    /// <summary>
-    /// 
-    /// </summary>
-    IResourceDefinition Definition { get; }
+    /// <summary>Gets the category this provider operates.</summary>
+    ResourceCategory Category { get; }
 
-    /// <summary>
-    /// 
-    /// </summary>
-    /// <param name="state"></param>
-    /// <param name="cancellationToken"></param>
-    /// <returns></returns>
-    Task<ResourcePlan> PlanAsync(ResourceDesiredState state, CancellationToken cancellationToken = default);
+    /// <summary>Plans the steps needed for the desired resource.</summary>
+    /// <param name="resource">The typed resource from the application manifest.</param>
+    /// <param name="cancellationToken">A token that cancels planning.</param>
+    /// <returns>The plan for the resource.</returns>
+    Task<ResourcePlan> PlanAsync(IResource resource, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Converges the platform toward the resource's spec and reports what it observed.
@@ -35,13 +29,14 @@ public interface IResourceManagerProvider
     /// <param name="context">What the release observes.</param>
     /// <param name="cancellationToken">A token that cancels the release.</param>
     /// <returns>Whether the resource is released.</returns>
-    ValueTask<ResourceReleaseResult> ReleaseAsync(ResourceOperationContext context, CancellationToken cancellationToken = default);
+    ValueTask<bool> ReleaseAsync(ResourceOperationContext context, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Runs one of the provider's declared actions.
     /// </summary>
-    /// <param name="context">The invocation.</param>
+    /// <param name="context">The resource operation context.</param>
+    /// <param name="action">The name of the action.</param>
     /// <param name="cancellationToken">A token that cancels the action.</param>
-    /// <returns>The outcome.</returns>
-    ValueTask<ResourceActionResult> InvokeActionAsync(ResourceActionContext context, CancellationToken cancellationToken = default);
+    /// <returns>A task that completes when the action has run.</returns>
+    ValueTask InvokeActionAsync(ResourceOperationContext context, string action, CancellationToken cancellationToken = default);
 }

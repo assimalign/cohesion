@@ -1,19 +1,17 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Text;
+﻿namespace Assimalign.Cohesion.Fabric;
 
-namespace Assimalign.Cohesion.Fabric;
-
+/// <summary>Provides Identity declarations on application builders and resources.</summary>
 public static class IdentityApplicationExtensions
 {
     extension(IApplicationBuilder builder)
     {
-        public IdentityManager Identity  
-        {
-            get
-            {
-                return new IdentityManager(builder);
-            }
-        }
+        /// <summary>Gets the Identity section for the application.</summary>
+        public IdentityManager Identity => new(builder);
+    }
+
+    extension(IResource resource)
+    {
+        /// <summary>Gets the role assignments scoped to the resource.</summary>
+        public ResourceRoleAssignments RoleAssignments => new(resource);
     }
 }

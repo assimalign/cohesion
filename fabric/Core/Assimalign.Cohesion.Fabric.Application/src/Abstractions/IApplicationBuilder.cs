@@ -1,64 +1,31 @@
 using System;
-using System.Collections.Generic;
 
 namespace Assimalign.Cohesion.Fabric;
 
-/// <summary>
-/// Declares a fabric application and builds it for execution.
-/// </summary>
+/// <summary>Collects declarations for a Fabric application.</summary>
 public interface IApplicationBuilder
 {
-    /// <summary>
-    /// 
-    /// </summary>
-    /// <param name="resource"></param>
-    /// <returns></returns>
-    IApplicationBuilder AddResource(IApplicationResource resource);
+    /// <summary>Registers another application's manifest for use by resource declarations.</summary>
+    /// <param name="manifest">The application manifest to import.</param>
+    /// <returns>The application builder.</returns>
+    IApplicationBuilder AddApplication(ApplicationManifest manifest);
 
-    /// <summary>
-    /// 
-    /// </summary>
-    /// <param name="configure"></param>
-    /// <returns></returns>
-    IApplicationBuilder AddResource(Func<IApplicationContext, IApplicationResourceDeclaration> configure);
+    /// <summary>Queues an application manifest lookup to run before resource declarations.</summary>
+    /// <param name="resolve">The callback that supplies the application manifest.</param>
+    /// <returns>The application builder.</returns>
+    IApplicationBuilder AddApplication(Func<IApplicationContext, ApplicationManifest> resolve);
 
+    /// <summary>Registers a resource for the application's manifest.</summary>
+    /// <param name="resource">The resource's desired state.</param>
+    /// <returns>The application builder.</returns>
+    IApplicationBuilder AddResource(IResource resource);
 
-    /// <summary>
-    /// Gets the fixed list of target platforms.
-    /// </summary>
-    //IReadOnlyList<FabricApplicationTarget> TargetPlatforms { get; }
+    /// <summary>Queues a callback to create a resource during application build.</summary>
+    /// <param name="configure">The synchronous callback that supplies the resource.</param>
+    /// <returns>The application builder.</returns>
+    IApplicationBuilder AddResource(Func<IApplicationContext, IResource> configure);
 
-    /// <summary>
-    /// Registers a declaration for a single platform.
-    /// </summary>
-    /// <param name="type">The resource type identifier.</param>
-    /// <param name="name">The name to use.</param>
-    /// <param name="declaration">The declaration to apply.</param>
-    /// <param name="defaults">The defaults provided by the resource type, when available.</param>
-    /// <param name="onlyOn">The platform of the declaration.</param>
-    /// <param name="runsPrivileged">Whether the platform can satisfy elevated requirements.</param>
-    /// <returns>The identity of the registered resource.</returns>
-    /// <exception cref="ArgumentException">A declaration argument is invalid.</exception>
-    /// <exception cref="FabricDeclarationException">The resource name or a shared declaration value is invalid.</exception>
-    /// <exception cref="InvalidOperationException">The declaration conflicts with the application, platform or another declaration.</exception>
-    //protected internal ResourceIdentity Declare(
-    //    ResourceTypeName type, 
-    //    string name, 
-    //    ResourceDeclaration declaration,
-    //    IFabricResourceDeclarationInitializer? defaults, 
-    //    FabricApplicationTarget onlyOn, 
-    //    bool runsPrivileged);
-
-
-    /*
-     
-     
-     
-     */
-    /// <summary>
-    /// Builds the application and closes it to further declarations.
-    /// </summary>
-    /// <returns>The built application.</returns>
-    /// <exception cref="InvalidOperationException">The builder has already built, a declaration was left unused, or a role grants nothing.</exception>
+    /// <summary>Resolves imported manifests, then processes resource declarations in registration order.</summary>
+    /// <returns>The application, ready to start.</returns>
     IApplication Build();
 }

@@ -2,7 +2,7 @@
 	<PropertyGroup>
 		<RootNamespace>Assimalign.Cohesion.Fabric</RootNamespace>
 		<Nullable>enable</Nullable>
-		<Description>Project-backed programs, workload hatches, and program resource handles.</Description>
+		<Description>Shared contracts and desired state for project-backed Fabric resources.</Description>
 	</PropertyGroup>
 	<ItemGroup>
 	  <Compile Remove="Declarations\**" />
@@ -29,11 +29,9 @@
 	</ItemGroup>
 	<ItemGroup>
 	  <Compile Remove="Abstractions\IProgramDeclaration.cs" />
+	  <Compile Remove="ProgramResourceIdentity.cs" />
 	</ItemGroup>
 	<ItemGroup>
-		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Identity" />
-		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Storage" />
-		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Networking" />
-		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Workloads" />
+		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric" />
 	</ItemGroup>
 </Project>

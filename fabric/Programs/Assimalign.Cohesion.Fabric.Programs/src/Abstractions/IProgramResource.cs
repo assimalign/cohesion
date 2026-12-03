@@ -1,17 +1,11 @@
-using System;
-using System.Collections.Generic;
-
 namespace Assimalign.Cohesion.Fabric;
 
-/// <summary>Identifies a single program with named ports.</summary>
+/// <summary>Exposes the project details of a program-backed resource.</summary>
 public interface IProgramResource : IResource
 {
-    /// <summary>Gets the effective port definitions of the program.</summary>
-    //IReadOnlyList<ProgramPortDescriptor> Ports { get; }
+    /// <summary>Gets the path to the program project.</summary>
+    string ProjectPath { get; }
 
-    /// <summary>Gets a typed handle to a port of this resource.</summary>
-    /// <param name="name">The name of the port.</param>
-    /// <returns>The typed port handle.</returns>
-    /// <exception cref="ArgumentException">The resource has no port with the supplied name.</exception>
-    //PortName Port(string name);
+    /// <summary>Gets the program assembly name, when known.</summary>
+    string? AssemblyName { get; }
 }

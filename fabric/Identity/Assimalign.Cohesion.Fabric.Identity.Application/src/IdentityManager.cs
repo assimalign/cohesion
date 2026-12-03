@@ -1,9 +1,8 @@
 ﻿using System;
-using System.Collections.Generic;
-using System.Text;
 
 namespace Assimalign.Cohesion.Fabric;
 
+/// <summary>Declares Identity resources for an AppHost.</summary>
 public sealed class IdentityManager
 {
     private readonly IApplicationBuilder _builder;
@@ -13,9 +12,14 @@ public sealed class IdentityManager
         _builder = builder;
     }
 
-
-    public void AddRoleDefinition(string name)
+    /// <summary>Registers a role definition to create during application build.</summary>
+    /// <param name="name">The role name.</param>
+    /// <param name="definition">The role definition.</param>
+    /// <returns>The application builder.</returns>
+    public IApplicationBuilder AddRoleDefinition(ResourceName name,
+        RoleDefinition? definition = null)
     {
-
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        return _builder.AddResource(_ => new IdentityRoleDefinitionResource(name, definition ?? new RoleDefinition()));
     }
 }

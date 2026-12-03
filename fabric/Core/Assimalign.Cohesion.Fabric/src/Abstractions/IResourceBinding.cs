@@ -1,22 +1,10 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Text;
-
 namespace Assimalign.Cohesion.Fabric;
 
-/// <summary>
-/// Extends an existing resource
-/// </summary>
+/// <summary>Contributes a typed prerequisite for an existing declaration.</summary>
 public interface IResourceBinding
 {
-    /// <summary>
-    /// 
-    /// </summary>
-    IResource Bounded { get; }
-
-    /// <summary>
-    /// 
-    /// </summary>
-    /// <param name="resource">The incoming resource to bind to.</param>
-    void Bind(IResource resource);
+    /// <summary>Builds or selects the resource that must be applied first.</summary>
+    /// <param name="resource">The resource to which the binding is attached.</param>
+    /// <returns>The typed prerequisite.</returns>
+    IResource Bind(IResource resource);
 }

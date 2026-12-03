@@ -276,8 +276,9 @@
 		<_CohesionFabricLayerRequirement Condition="'$(_CohesionFabricLayer)' == 'AreaModel'">An area resource model can depend on the shared Fabric model and other area resource models.</_CohesionFabricLayerRequirement>
 		<_CohesionFabricLayerRequirement Condition="'$(_CohesionFabricLayer)' == 'FabricFamily'">A project under fabric/Core/ cannot depend on another fabric/ folder.</_CohesionFabricLayerRequirement>
 	</PropertyGroup>
-	<!-- COHFAB003 reuses the repository-relative scope and harness exclusions from COHLIB001. -->
-	<PropertyGroup Condition="'$(_CohesionLibraryRuleApplies)' == 'true' AND $(_CohesionRepositoryRelativeDirectory.ToLowerInvariant().StartsWith('fabric/'))">
+	<!-- A non-packable Fabric playground executable is an AppHost consumer. -->
+	<PropertyGroup Condition="'$(_CohesionLibraryRuleApplies)' == 'true' AND $(_CohesionRepositoryRelativeDirectory.ToLowerInvariant().StartsWith('fabric/'))
+			AND !($(_CohesionRepositoryRelativeDirectory.ToLowerInvariant().StartsWith('fabric/_playground/')) AND '$(OutputType)' == 'Exe' AND '$(IsPackable)' == 'false')">
 		<_CohesionFabricHostingRuleApplies>true</_CohesionFabricHostingRuleApplies>
 		<_CohesionFabricHostingName>Assimalign.Cohesion.Fabric.Hosting</_CohesionFabricHostingName>
 		<_CohesionFabricHostingProject>$(_CohesionFabricDirectoryNormalized)Core/$(_CohesionFabricHostingName)/src/$(_CohesionFabricHostingName).csproj</_CohesionFabricHostingProject>

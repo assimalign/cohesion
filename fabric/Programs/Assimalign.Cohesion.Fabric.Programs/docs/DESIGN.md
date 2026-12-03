@@ -1,5 +1,15 @@
 # Assimalign.Cohesion.Fabric.Programs Design
 
+## Typed program resources
+
+`ProgramResource` supplies the common desired state for a project-backed Fabric resource. It carries the project path and assembly name alongside the resource ID, category, and bindings. Programs depends on base Fabric. Web adds its own desired settings by deriving from `ProgramResource`.
+
+AppHost sections use `IProgramProject<TResource>` to select a project and queue the resource configuration with the application builder. In the playground, the SDK emits the project path as assembly metadata and the existing program generator emits a callable bridge. The AppHost supplies a typed project descriptor that reads that metadata. The manifest carries the project metadata as data.
+
+## Earlier declaration scaffold
+
+The following sections describe the earlier program declaration, port, and workload types retained in this folder.
+
 ## Program declarations
 
 `IProgramProject<TResource>` constrains the project type accepted by each typed program verb.

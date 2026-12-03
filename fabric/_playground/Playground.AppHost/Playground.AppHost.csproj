@@ -1,10 +1,15 @@
 <Project Sdk="Microsoft.NET.Sdk">
 	<PropertyGroup>
-		<RootNamespace>Assimalign.Cohesion.Fabric.Web</RootNamespace>
+		<RootNamespace>Playground.AppHost</RootNamespace>
+		<OutputType>Exe</OutputType>
+		<IsPackable>false</IsPackable>
 		<Nullable>enable</Nullable>
 	</PropertyGroup>
 	<ItemGroup>
-		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Application" />
+		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Hosting" />
 		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Identity.Application" />
+		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.ResourceManager" />
+		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Web.Application" />
+		<ProjectReference Include="..\Playground.Web\Playground.Web.csproj" />
 	</ItemGroup>
 </Project>
