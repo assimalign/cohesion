@@ -1,0 +1,31 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+	<PropertyGroup>
+		<RootNamespace>Assimalign.Cohesion.Fabric.Workloads</RootNamespace>
+		<Nullable>enable</Nullable>
+		<Description>The portable Workloads resource contract for the application model.</Description>
+	</PropertyGroup>
+	<ItemGroup>
+	  <Compile Remove="Capabilities\**" />
+	  <Compile Remove="Drivers\**" />
+	  <Compile Remove="Serialization\**" />
+	  <EmbeddedResource Remove="Capabilities\**" />
+	  <EmbeddedResource Remove="Drivers\**" />
+	  <EmbeddedResource Remove="Serialization\**" />
+	  <None Remove="Capabilities\**" />
+	  <None Remove="Drivers\**" />
+	  <None Remove="Serialization\**" />
+	</ItemGroup>
+	<ItemGroup>
+	  <Compile Remove="Abstractions\IWorkloadDriver.cs" />
+	  <Compile Remove="WorkloadMount.cs" />
+	  <Compile Remove="WorkloadPort.cs" />
+	  <Compile Remove="WorkloadPortProtocol.cs" />
+	  <Compile Remove="WorkloadProbe.cs" />
+	  <Compile Remove="WorkloadResourceTypes.cs" />
+	  <Compile Remove="WorkloadSource.cs" />
+	  <Compile Remove="WorkloadSpec.cs" />
+	</ItemGroup>
+	<ItemGroup>
+		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric" />
+	</ItemGroup>
+</Project>

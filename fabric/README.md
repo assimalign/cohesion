@@ -22,13 +22,14 @@ runtime types use their assembly namespaces.
 
 `fabric/` sits between `libraries/` and `resources/`: it may reference `libraries/`, never
 `resources/`, and inside `resources/` only the ResourceManager's hosting module and an area's
-`<Area>.ResourceProvider` may reference it. The fabric areas meet through `$ref` values in the
-resource document, never through a type reference. The rules are in
+`<Area>.ResourceProvider` may reference it. Fabric projects may reference peer areas within
+the layering and hosting boundaries. Resource documents use `$ref` for relationships between
+resource instances. The rules are in
 [`.claude/rules/fabric.md`](../.claude/rules/fabric.md) and are enforced by the build.
 
-`COHFAB002` keeps the resource models below the AppHost and platform projects. Fabric.ResourceModel
-has no fabric dependencies. Each area resource model can depend on Fabric.ResourceModel within
-`fabric/`. Projects under `fabric/Core/` stay within that folder for their fabric dependencies.
+`COHFAB002` keeps the shared Fabric resource model independent of other Fabric projects.
+Area models may depend on the shared model and peer area models. Other projects under
+`fabric/Core/` stay within that folder for their Fabric dependencies.
 The rule checks both project paths and the resolved assembly closure. Harness projects are exempt.
 
 `COHFAB003` reserves `Assimalign.Cohesion.Hosting`, its `Hosting.*` assemblies, and

@@ -44,7 +44,7 @@ tests both projects in its area.
 | **F1** | `fabric/` never references `resources/`; it may reference `libraries/` | **COHLIB001**, which includes `fabric/**` |
 | **F2** | `fabric/` holds no platform client and no out-of-process driver; only the in-process platform | Review |
 | **F3** | Inside `resources/`, only `Assimalign.Cohesion.ResourceManager.Hosting` and an area's `Assimalign.Cohesion.<Area>.ResourceProvider` may resolve a `fabric/**` assembly | **COHRES005** |
-| **F4** | Fabric areas do not reference each other; they meet through `$ref` | **COHFAB001** |
+| **F4** | Fabric areas may reference other areas within the layering and hosting boundaries. Resource documents express resource relationships through `$ref`. | **COHFAB002**, **COHFAB003** |
 | **F5** | A platform contract package never references a platform client | `cohesion-platforms` (not yet written) |
 | **F6** | The shared and area resource models sit below AppHost composition and platforms. The Fabric family has no dependency on other fabric folders | **COHFAB002** |
 | **F7** | Within `fabric/`, only Fabric.Hosting may depend on shared Hosting, Hosting.* or DependencyInjection. Shipped fabric projects cannot depend on Fabric.Hosting | **COHFAB003** |
@@ -55,15 +55,11 @@ by the referenced project's path, then the resolved assembly closure by name, wh
 package-delivered or `HintPath` copy. Harness folders (`tests`, `examples`, `samples`, `fixtures`)
 are exempt. None has an opt-out property.
 
-- **COHFAB001** treats every folder under `fabric/` as an area except `Core/` (the resource model, root,
-  Programs, and Hosting, which reference no area) and `InProcess/` (a platform,
-  which implements all of them). The ResourceModel and ResourceProvider in one folder share the
-  same area identity. An area provider may reference its own ResourceModel. A new platform folder
-  under `fabric/` needs the same carve-out in the rule.
-- **COHFAB002** enforces three boundaries. Fabric.ResourceModel cannot reference any fabric/ project.
-  Each area ResourceModel can reference only Fabric.ResourceModel within fabric/. Projects in
-  fabric/Core/ cannot reference another fabric/ folder. The same boundaries apply to the
-  resolved assembly closure, including package and HintPath references.
+- **COHFAB002** keeps the shared Fabric resource model independent of other Fabric projects.
+  Area models may reference the shared model and peer area models. Other projects in
+  `fabric/Core/` stay within Core for Fabric dependencies. The rule recognizes the current
+  model project names and their legacy `.ResourceModel` names. It also checks the resolved
+  assembly closure, including package and HintPath references.
 - **COHFAB003** allows only `Assimalign.Cohesion.Fabric.Hosting` under `fabric/` to resolve
   `Assimalign.Cohesion.Hosting`, `Assimalign.Cohesion.Hosting.*`, or
   `Assimalign.Cohesion.DependencyInjection`. It also bars shipped fabric projects from referencing

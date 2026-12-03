@@ -1,23 +1,73 @@
-<Project Sdk="Microsoft.NET.Sdk">
+﻿<Project Sdk="Microsoft.NET.Sdk">
 	<PropertyGroup>
 		<RootNamespace>Assimalign.Cohesion.Fabric</RootNamespace>
 		<Nullable>enable</Nullable>
-		<Description>Shared AppHost declarations, builder contracts, and authorization.</Description>
+		<Description>Core fabric declarations and resource model value objects.</Description>
 	</PropertyGroup>
 	<ItemGroup>
-		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.ResourceModel" />	</ItemGroup>
+		<CohesionProjectReference Include="Assimalign.Cohesion.Core" />
+	</ItemGroup>
 	<ItemGroup>
-		<CohesionValueType Include="ValueObjects\DeclarationName.cs"
-						   ObjectRuntimeType="String"
-						   ObjectNamespace="Assimalign.Cohesion.Fabric"
-						   ObjectAccessModifier="internal"
-						   ObjectComparison="Ordinal"
-						   ObjectHasIsValidMethod="true" />
-		<CohesionValueType Include="ValueObjects\DeclarationHostName.cs"
-						   ObjectRuntimeType="String"
-						   ObjectNamespace="Assimalign.Cohesion.Fabric"
-						   ObjectAccessModifier="internal"
-						   ObjectComparison="OrdinalIgnoreCase"
-						   ObjectHasIsValidMethod="true" />
+
+		
+		<CohesionValueType
+			Include="ValueObjects\ResourceId.cs"
+			ObjectRuntimeType="String"
+			ObjectNamespace="Assimalign.Cohesion.Fabric"
+			ObjectAccessModifier="public"
+			ObjectHasImplicitOperators="true"
+			ObjectHasIsValidMethod="false" />
+		
+		<CohesionValueType 
+			Include="ValueObjects\ResourceName.cs"
+			ObjectRuntimeType="String"
+			ObjectNamespace="Assimalign.Cohesion.Fabric"
+			ObjectAccessModifier="public" 
+			ObjectHasImplicitOperators="true" 
+			ObjectHasIsValidMethod="false" />
+		
+		<CohesionValueType 
+			Include="ValueObjects\ResourceCategory.cs"
+			ObjectKind="Class" 
+			ObjectRuntimeType="String" 
+			ObjectNamespace="Assimalign.Cohesion.Fabric" 
+			ObjectAccessModifier="public" 
+			ObjectHasImplicitOperators="true" 
+			ObjectComparison="OrdinalIgnoreCase" 
+			ObjectHasIsValidMethod="false" />
+
+		<CohesionValueType
+			Include="ValueObjects\ApplicationId.cs"
+			ObjectRuntimeType="Guid"
+			ObjectNamespace="Assimalign.Cohesion.Fabric"
+			ObjectAccessModifier="public"
+			ObjectHasImplicitOperators="true"
+			ObjectHasIsValidMethod="false" />
+
+		<CohesionValueType
+			Include="ValueObjects\ApplicationName.cs"
+			ObjectRuntimeType="string"
+			ObjectNamespace="Assimalign.Cohesion.Fabric"
+			ObjectAccessModifier="public"
+			ObjectHasImplicitOperators="true"
+			ObjectHasIsValidMethod="false" />
+
+		<CohesionValueType
+			Include="ValueObjects\TenantId.cs"
+			ObjectRuntimeType="Guid"
+			ObjectNamespace="Assimalign.Cohesion.Fabric"
+			ObjectAccessModifier="public"
+			ObjectHasImplicitOperators="true"
+			ObjectHasIsValidMethod="false" />
+
+		<CohesionValueType
+			Include="ValueObjects\TenantName.cs"
+			ObjectRuntimeType="String"
+			ObjectNamespace="Assimalign.Cohesion.Fabric"
+			ObjectAccessModifier="public"
+			ObjectHasImplicitOperators="true"
+			ObjectHasIsValidMethod="false" />
+
+
 	</ItemGroup>
 </Project>

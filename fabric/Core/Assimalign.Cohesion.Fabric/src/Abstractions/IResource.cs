@@ -1,11 +1,29 @@
+using System.Threading.Tasks;
+
 namespace Assimalign.Cohesion.Fabric;
 
-/// <summary>Identifies a declared or referenced resource.</summary>
+/// <summary>
+/// Represents a resource and it's state
+/// </summary>
 public interface IResource
 {
-    /// <summary>Gets the name of the resource.</summary>
-    string Name { get; }
+    /// <summary>
+    /// Gets the uni
+    /// </summary>
+    ResourceId Id { get; }
 
-    /// <summary>Gets the identity used to build references to the resource.</summary>
-    ResourceIdentity Identity { get; }
+    /// <summary>
+    /// Gets the name of the resource.
+    /// </summary>
+    ResourceName Name { get; }
+
+    /// <summary>
+    /// Gets the category of the resource.
+    /// </summary>
+    ResourceCategory Category { get; }
+
+    /// <summary>
+    /// 
+    /// </summary>
+    IResourceBindingCollection Bindings { get; }
 }

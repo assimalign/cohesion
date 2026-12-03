@@ -16,7 +16,7 @@ public class InProcessPlatformTests
     public void Create_InProcessPlatform_ShouldRegister()
     {
         // Act
-        var registration = FabricPlatformRegistration.Create(new InProcessPlatform());
+        var registration = PlatformRegistration.Create(new InProcessPlatform());
 
         // Assert
         registration.Name.ShouldBe(new PlatformName("inprocess"));
@@ -33,7 +33,7 @@ public class InProcessPlatformTests
         var platform = new InProcessPlatform();
 
         // Act
-        var registration = FabricPlatformRegistration.Create(platform, [WorkloadResourceTypes.Workloads]);
+        var registration = PlatformRegistration.Create(platform, [WorkloadResourceTypes.Workloads]);
 
         // Assert
         registration.TryGetDriver(WorkloadResourceTypes.Workloads, out var driver).ShouldBeTrue();
@@ -49,7 +49,7 @@ public class InProcessPlatformTests
     public void Classify_Reason_ShouldMapToCode(string reason, FaultCode expected)
     {
         // Arrange
-        var classifier = FabricPlatformRegistration.Create(new InProcessPlatform()).FaultClassifiers.Single();
+        var classifier = PlatformRegistration.Create(new InProcessPlatform()).FaultClassifiers.Single();
         var detail = new PlatformDetail(InProcessPlatform.PlatformName, reason, null, "boom", [], "Unhandled exception.");
 
         // Act
@@ -65,19 +65,19 @@ public class InProcessPlatformTests
     public void Read_WorkloadBlock_ShouldReadKnownVersionOnly()
     {
         // Arrange
-        var extension = (FabricPlatformOptionsReader<InProcessWorkloadOptions>)FabricPlatformRegistration.Create(new InProcessPlatform()).Extensions.Single();
+        var extension = (FabricPlatformOptionsReader<InProcessWorkloadOptions>)PlatformRegistration.Create(new InProcessPlatform()).Extensions.Single();
         using var block = JsonDocument.Parse("""{ "contentRoot": "wwwroot" }""");
 
         // Act
-        var settings = extension.Read(new ApiVersion("2026-12-01"), block.RootElement);
+        var settings = extension.Read(new PlatformApiVersion("2026-12-01"), block.RootElement);
 
         // Assert
         settings.ToString().ShouldBe("content root wwwroot");
         using var unset = JsonDocument.Parse("""{ "contentRoot": null }""");
-        extension.Read(new ApiVersion("2026-12-01"), unset.RootElement).ToString().ShouldBe("content root ");
+        extension.Read(new PlatformApiVersion("2026-12-01"), unset.RootElement).ToString().ShouldBe("content root ");
         using var misspelled = JsonDocument.Parse("""{ "contentRooot": "wwwroot" }""");
-        Should.Throw<JsonException>(() => extension.Read(new ApiVersion("2026-12-01"), misspelled.RootElement));
-        Should.Throw<JsonException>(() => extension.Read(new ApiVersion("2027-01-01"), block.RootElement));
+        Should.Throw<JsonException>(() => extension.Read(new PlatformApiVersion("2026-12-01"), misspelled.RootElement));
+        Should.Throw<JsonException>(() => extension.Read(new PlatformApiVersion("2027-01-01"), block.RootElement));
     }
 
     [Fact(DisplayName = "Cohesion Test [Fabric.InProcess] - WorkloadCapabilities: Should refuse images and more than one replica")]

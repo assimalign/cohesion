@@ -201,7 +201,7 @@ public class InProcessWorkloadDriverTests
         {
             [ProgramName] = ProgramBridge.RunTierAsync,
         });
-        var registration = FabricPlatformRegistration.Create(platform, [WorkloadResourceTypes.Workloads]);
+        var registration = PlatformRegistration.Create(platform, [WorkloadResourceTypes.Workloads]);
         registration.TryGetDriver(WorkloadResourceTypes.Workloads, out var driver).ShouldBeTrue();
         return driver.ShouldBeAssignableTo<IWorkloadDriver<InProcessWorkloadOptions>>();
     }

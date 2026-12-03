@@ -1,0 +1,18 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+	<PropertyGroup>
+		<RootNamespace>Assimalign.Cohesion.Fabric.Storage</RootNamespace>
+		<Nullable>enable</Nullable>
+		<Description>The portable Storage resource contract for the application model.</Description>
+	</PropertyGroup>
+	<ItemGroup>
+	  <Compile Remove="Serialization\**" />
+	  <EmbeddedResource Remove="Serialization\**" />
+	  <None Remove="Serialization\**" />
+	</ItemGroup>
+	<ItemGroup>
+	  <Compile Remove="StorageResourceTypes.cs" />
+	</ItemGroup>
+	<ItemGroup>
+		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric" />
+	</ItemGroup>
+</Project>

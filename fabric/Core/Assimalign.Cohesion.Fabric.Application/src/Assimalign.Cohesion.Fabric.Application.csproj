@@ -1,0 +1,27 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+	<PropertyGroup>
+		<RootNamespace>Assimalign.Cohesion.Fabric</RootNamespace>
+		<Nullable>enable</Nullable>
+		<Description>Shared AppHost declarations, builder contracts, and authorization.</Description>
+	</PropertyGroup>
+	<ItemGroup>
+		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric" />
+	</ItemGroup>
+	<ItemGroup>
+		
+		<CohesionValueType 
+			Include="ValueObjects\DeclarationName.cs"
+			ObjectRuntimeType="String"
+			ObjectNamespace="Assimalign.Cohesion.Fabric"
+			ObjectAccessModifier="internal"
+			ObjectComparison="Ordinal"
+			ObjectHasIsValidMethod="true" />
+		<CohesionValueType 
+			Include="ValueObjects\DeclarationHostName.cs"
+			ObjectRuntimeType="String"
+			ObjectNamespace="Assimalign.Cohesion.Fabric"
+			ObjectAccessModifier="internal"
+			ObjectComparison="OrdinalIgnoreCase"
+			ObjectHasIsValidMethod="true" />
+	</ItemGroup>
+</Project>

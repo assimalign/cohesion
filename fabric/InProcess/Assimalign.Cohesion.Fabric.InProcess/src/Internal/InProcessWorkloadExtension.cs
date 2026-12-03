@@ -13,15 +13,15 @@ namespace Assimalign.Cohesion.Fabric.InProcess.Internal;
 /// </summary>
 internal sealed class InProcessWorkloadExtension : FabricPlatformOptionsReader<InProcessWorkloadOptions>
 {
-    private static readonly ApiVersion _version20261201 = new("2026-12-01");
+    private static readonly PlatformApiVersion _version20261201 = new("2026-12-01");
 
     public override PlatformName Platform => InProcessPlatform.PlatformName;
 
     public override ResourceTypeName HostType => WorkloadResourceTypes.Workloads;
 
-    public override IReadOnlyList<ApiVersion> ApiVersions { get; } = [_version20261201];
+    public override IReadOnlyList<PlatformApiVersion> ApiVersions { get; } = [_version20261201];
 
-    public override InProcessWorkloadOptions Read(ApiVersion version, JsonElement block)
+    public override InProcessWorkloadOptions Read(PlatformApiVersion version, JsonElement block)
     {
         if (version != _version20261201)
         {

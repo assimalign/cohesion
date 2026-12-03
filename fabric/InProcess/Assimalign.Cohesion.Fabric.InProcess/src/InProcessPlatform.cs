@@ -53,7 +53,7 @@ public sealed class InProcessPlatform : FabricPlatform
     /// <summary>
     /// Gets the platform contract version this build serves.
     /// </summary>
-    public static ApiVersion PlatformContractVersion { get; } = new("2026-12-01");
+    public static PlatformApiVersion PlatformContractVersion { get; } = new("2026-12-01");
 
     /// <summary>
     /// Gets what the platform does with each portable workload field: programs only, one
@@ -73,7 +73,7 @@ public sealed class InProcessPlatform : FabricPlatform
     public override PlatformName Name => PlatformName;
 
     /// <inheritdoc />
-    public override ApiVersion ContractVersion => PlatformContractVersion;
+    public override PlatformApiVersion Version => PlatformContractVersion;
 
     /// <summary>Registers the in-process fault classifier, workload options reader, and driver.</summary>
     /// <param name="platform">The platform registry receiving the registrations.</param>
