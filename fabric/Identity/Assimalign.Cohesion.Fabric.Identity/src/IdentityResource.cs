@@ -5,7 +5,7 @@ using Internal;
 /// <summary>
 /// Represents an application identity with a stable principal ID.
 /// </summary>
-public sealed class IdentityResource : BindableResource<IdentityResourceProperties>
+public sealed class IdentityResource : Resource<IdentityResourceProperties>
 {
     /// <summary>
     /// Creates an identity resource with a supplied principal ID.

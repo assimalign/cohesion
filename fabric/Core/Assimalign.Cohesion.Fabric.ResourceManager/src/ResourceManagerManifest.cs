@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.Linq;
 
 namespace Assimalign.Cohesion.Fabric.ResourceManager;
@@ -10,9 +9,9 @@ namespace Assimalign.Cohesion.Fabric.ResourceManager;
 /// </summary>
 public sealed class ResourceManagerManifest
 {
-    private ResourceManagerManifest(List<ResourceModelEntry> applyEntries)
+    private ResourceManagerManifest(IReadOnlyList<ResourceModelEntry> applyEntries)
     {
-        ApplyEntries = applyEntries.AsReadOnly();
+        ApplyEntries = applyEntries;
         ApplyOrder = Array.AsReadOnly<IResource>([.. applyEntries.Select(static entry => entry.Resource)]);
     }
 
@@ -37,89 +36,6 @@ public sealed class ResourceManagerManifest
     {
         ArgumentNullException.ThrowIfNull(manifest);
 
-        var entries = manifest.Entries;
-        var indices = new Dictionary<ResourceId, int>(entries.Count);
-        for (var index = 0; index < entries.Count; index++)
-        {
-            if (entries[index]?.Resource is not IResource resource)
-            {
-                throw new ArgumentException(ErrorMessages.ManifestResourceMissing, nameof(manifest));
-            }
-            if (!indices.TryAdd(resource.Id, index))
-            {
-                throw new ArgumentException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.ManifestResourceDuplicate,
-                    resource.Id), nameof(manifest));
-            }
-        }
-
-        var prerequisites = new List<int>?[entries.Count];
-        for (var index = 0; index < entries.Count; index++)
-        {
-            var entry = entries[index];
-            if (entry.DependsOn.Count == 0)
-            {
-                continue;
-            }
-
-            var prerequisiteIndices = new List<int>(entry.DependsOn.Count);
-            foreach (var prerequisite in entry.DependsOn)
-            {
-                if (!indices.TryGetValue(prerequisite, out var prerequisiteIndex))
-                {
-                    throw new ArgumentException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.ManifestDependencyEndpointMissing,
-                        entry.Resource.Id, prerequisite), nameof(manifest));
-                }
-                prerequisiteIndices.Add(prerequisiteIndex);
-            }
-            prerequisiteIndices.Sort();
-            prerequisites[index] = prerequisiteIndices;
-        }
-
-        var order = new List<ResourceModelEntry>(entries.Count);
-        var states = new VisitState[entries.Count];
-        var pending = new Stack<(int Index, bool Complete)>();
-        for (var index = 0; index < entries.Count; index++)
-        {
-            pending.Push((index, false));
-            while (pending.TryPop(out var visit))
-            {
-                var resourceIndex = visit.Index;
-                if (visit.Complete)
-                {
-                    states[resourceIndex] = VisitState.Applied;
-                    order.Add(entries[resourceIndex]);
-                    continue;
-                }
-                if (states[resourceIndex] == VisitState.Applied)
-                {
-                    continue;
-                }
-                if (states[resourceIndex] == VisitState.Visiting)
-                {
-                    throw new ArgumentException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.ManifestDependencyCycle,
-                        entries[resourceIndex].Resource.Id), nameof(manifest));
-                }
-
-                states[resourceIndex] = VisitState.Visiting;
-                pending.Push((resourceIndex, true));
-
-                if (prerequisites[resourceIndex] is { } dependencies)
-                {
-                    for (var prerequisite = dependencies.Count - 1; prerequisite >= 0; prerequisite--)
-                    {
-                        pending.Push((dependencies[prerequisite], false));
-                    }
-                }
-            }
-        }
-
-        return new ResourceManagerManifest(order);
-    }
-
-    private enum VisitState
-    {
-        Unvisited,
-        Visiting,
-        Applied,
+        return new ResourceManagerManifest(manifest.GetApplyOrder());
     }
 }

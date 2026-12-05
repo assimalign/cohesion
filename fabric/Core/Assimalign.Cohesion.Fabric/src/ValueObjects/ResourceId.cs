@@ -21,11 +21,6 @@ public partial struct ResourceId
         Value = $"{category.Value}/{name.Value}";
     }
 
-    public ResourceId(TenantName tenantName, ApplicationName applicationName, ResourceName resourceName)
-        : this($"{FromApplication(tenantName, applicationName)}/{Uri.EscapeDataString(resourceName.Value)}")
-    {
-    }
-
     private ResourceId(string value) => Value = value;
 
     public static ResourceId FromTenant(TenantName tenantName)

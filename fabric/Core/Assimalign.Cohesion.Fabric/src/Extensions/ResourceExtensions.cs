@@ -1,11 +1,13 @@
 using System;
-using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 
 namespace Assimalign.Cohesion.Fabric;
 
+/// <summary>
+/// Provides typed lookup operations for resources, bindings, and models.
+/// </summary>
 public static class ResourceExtensions
 {
     extension(IBindableResource resource)
@@ -34,10 +36,11 @@ public static class ResourceExtensions
     extension(IResourceModel model)
     {
         /// <summary>
-        /// 
+        /// Gets the model's resources of the requested type in declaration order.
         /// </summary>
-        /// <typeparam name="TResource"></typeparam>
-        /// <returns></returns>
+        /// <typeparam name="TResource">The resource type to find.</typeparam>
+        /// <returns>The resources assignable to <typeparamref name="TResource"/>.</returns>
+        /// <exception cref="ArgumentNullException">The model is <see langword="null"/>.</exception>
         public IEnumerable<TResource> GetResourceOfType<TResource>() where TResource : IResource
         {
             ArgumentNullException.ThrowIfNull(model);
@@ -48,30 +51,11 @@ public static class ResourceExtensions
             {
                 IResourceModelEntry entry = entries[i];
 
-                if (entry is TResource resource)
+                if (entry.Resource is TResource resource)
                 {
                     yield return resource;
                 }
             }
-        }
-    }
-
-
-
-    extension(IResourceModelBuilder builder)
-    {
-        public IResourceModelBuilder AddResource<TResource>(ResourceName name,
-            Action<IResourceModelContext, TResource> configure) where TResource : Resource, new()
-        {
-            ArgumentNullException.ThrowIfNull(builder);
-            ArgumentException.ThrowIfNullOrWhiteSpace(name.Value, nameof(name));
-            ArgumentNullException.ThrowIfNull(configure);
-            return builder.AddResource(context =>
-            {
-                var resource = new TResource { Name = name };
-                configure(context, resource);
-                return resource;
-            });
         }
     }
 }

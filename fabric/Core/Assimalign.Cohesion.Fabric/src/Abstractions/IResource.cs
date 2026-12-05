@@ -23,7 +23,7 @@ public interface IResource
     ResourceCategory Category { get; }
 
     /// <summary>
-    /// 
+    /// Gets the desired properties, if the resource has properties.
     /// </summary>
     IResourceProperties? Properties { get; }
 }
