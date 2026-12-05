@@ -1,32 +1,33 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Text;
-
 namespace Assimalign.Cohesion.Fabric.Internal;
 
-internal class IdentityRoleAssignmentResourceBinding : ResourceBinding<IdentityRoleAssignmentResource>
+/// <summary>
+/// Adds a role assignment that is applied after its identity and its role definition.
+/// </summary>
+internal sealed class IdentityRoleAssignmentResourceBinding : ResourceBinding<IdentityRoleAssignmentResource>
 {
-    private readonly IdentityRoleAssignmentResource _init;
+    private readonly IdentityResource _identity;
+    private readonly ResourceId _roleId;
+    private readonly ResourceId _scopeId;
 
-
-    public IdentityRoleAssignmentResourceBinding(IdentityRoleAssignmentResource reference) : base()
+    internal IdentityRoleAssignmentResourceBinding(IdentityResource identity, IdentityRoleAssignmentResource reference,
+        ResourceId roleId, ResourceId scopeId) : base(reference)
     {
+        _identity = identity;
+        _roleId = roleId;
+        _scopeId = scopeId;
     }
 
-
-    public override IdentityRoleAssignmentResource Reference => base.Reference;
-
+    public override ResourceBindingOrder Order => ResourceBindingOrder.OwnerFirst;
 
     protected override void Configure(IResourceModelContext context)
     {
-        
-    }
-
-
-    public static IdentityRoleAssignmentResourceBinding Create<TState>(
-        Func<TState, IResourceModelContext, IdentityRoleAssignmentResource> configure,
-        TState state)
-    {
-
+        context.Require<IdentityRoleDefinitionResource>(_roleId);
+        _identity.AssignPrincipal(context);
+        Reference.Properties = new IdentityRoleAssignmentResourceProperties
+        {
+            IdentityId = _identity.Properties.IdentityId,
+            RoleId = _roleId,
+            ScopeId = _scopeId,
+        };
     }
 }

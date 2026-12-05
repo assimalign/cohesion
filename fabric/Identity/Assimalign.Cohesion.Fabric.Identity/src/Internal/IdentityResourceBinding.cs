@@ -1,21 +1,13 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Text;
-
 namespace Assimalign.Cohesion.Fabric.Internal;
 
-internal class IdentityResourceBinding<T> : ResourceBinding<T> where T : IResource
+/// <summary>
+/// Attaches an identity to the resource that runs as it; the identity is applied first.
+/// </summary>
+internal sealed class IdentityResourceBinding : ResourceBinding<IdentityResource>
 {
-    private readonly Action<IResourceModelContext, T> _configure;
-
-    public IdentityResourceBinding(T reference, Action<IResourceModelContext, T> configure) : base(reference)
+    internal IdentityResourceBinding(IdentityResource identity) : base(identity)
     {
-        _configure = configure;
     }
 
-
-    protected override void Configure(IResourceModelContext context)
-    {
-        _configure.Invoke(context, Reference);
-    }
+    protected override void Configure(IResourceModelContext context) => Reference.AssignPrincipal(context);
 }

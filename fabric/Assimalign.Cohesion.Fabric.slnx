@@ -55,6 +55,9 @@
 	<Folder Name="/fabric/Identity/Assimalign.Cohesion.Fabric.Identity/src/">
 		<Project Path="Identity/Assimalign.Cohesion.Fabric.Identity/src/Assimalign.Cohesion.Fabric.Identity.csproj" />
 	</Folder>
+	<Folder Name="/fabric/Identity/Assimalign.Cohesion.Fabric.Identity/tests/">
+		<Project Path="Identity/Assimalign.Cohesion.Fabric.Identity/tests/Assimalign.Cohesion.Fabric.Identity.Tests.csproj" />
+	</Folder>
 	<Folder Name="/fabric/Identity/Assimalign.Cohesion.Fabric.Identity.ResourceManager/" />
 	<!-- Earlier AppHost projects are kept as solution items until their contracts are migrated. -->
 	<Folder Name="/fabric/InProcess/">
