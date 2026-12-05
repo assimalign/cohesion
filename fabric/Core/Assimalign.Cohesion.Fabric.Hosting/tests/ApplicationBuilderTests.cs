@@ -53,9 +53,6 @@ public sealed class ApplicationBuilderTests
         builder.ConfigureModel((context, step) =>
         {
             configuringContext = context;
-            context.Tenant.Name.Value.ShouldBe("tenant");
-            context.Application.Name.Value.ShouldBe("application");
-            context.Runner.ShouldBeSameAs(runner);
             Should.Throw<InvalidOperationException>(() => context.Model);
             step.AddResource(new TestResource("resource"));
         });
@@ -67,11 +64,11 @@ public sealed class ApplicationBuilderTests
         // Assert
         application.Context.ShouldBeSameAs(configuringContext);
         application.Context.Model.Entries.Count.ShouldBe(1);
-        application.Context.Model.Tenant.ShouldBeSameAs(application.Context.Tenant);
-        application.Context.Model.Application.ShouldBeSameAs(application.Context.Application);
+        application.Context.Model.Tenant.Name.Value.ShouldBe("tenant");
+        application.Context.Model.Application.Name.Value.ShouldBe("application");
     }
 
-    [Fact(DisplayName = "Cohesion Test [Fabric.Hosting] - Build: Should create a fresh context when a failed build is retried")]
+    [Fact(DisplayName = "Cohesion Test [Fabric.Hosting] - Build: Should create a fresh context on retry and refuse a model-only build with ConfigureModel steps")]
     public void Build_AfterFailedConfiguration_ShouldUseFreshContext()
     {
         // Arrange
@@ -93,15 +90,14 @@ public sealed class ApplicationBuilderTests
         Should.Throw<InvalidOperationException>(() => builder.Build());
         fail = false;
         using var application = builder.Build();
-        var modelOnly = builder.Model.Build();
+        var modelOnly = Should.Throw<InvalidOperationException>(() => builder.Model.Build());
 
         // Assert
         failedContext.ShouldNotBeNull();
         Should.Throw<InvalidOperationException>(() => failedContext.Model);
         application.Context.ShouldNotBeSameAs(failedContext);
         application.Context.Model.Entries.Single().Resource.Name.Value.ShouldBe("successful");
-        modelOnly.Entries.Select(entry => entry.Resource.Id)
-            .ShouldBe(application.Context.Model.Entries.Select(entry => entry.Resource.Id));
+        modelOnly.Message.ShouldNotBeNullOrWhiteSpace();
     }
 
     [Fact(DisplayName = "Cohesion Test [Fabric.Hosting] - StartAsync: Should pass the built resource model to the runner")]
@@ -122,9 +118,9 @@ public sealed class ApplicationBuilderTests
 
     private sealed class TestRunner : IApplicationRunner
     {
-        internal IResourceModel? Model { get; private set; }
+        internal ResourceModel? Model { get; private set; }
 
-        public Task RunAsync(IResourceModel model, CancellationToken cancellationToken)
+        public Task RunAsync(ResourceModel model, CancellationToken cancellationToken = default)
         {
             Model = model;
             return Task.CompletedTask;

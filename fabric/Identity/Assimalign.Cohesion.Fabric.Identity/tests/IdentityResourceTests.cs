@@ -73,7 +73,7 @@ public sealed class IdentityResourceTests
     }
 
     [Fact]
-    public void Build_WithRoleAssignmentOnOwner_ShouldApplyIdentityRoleOwnerThenAssignment()
+    public void Build_WithRoleAssignmentOnOwner_ShouldRecordPrerequisites()
     {
         // Arrange
         var role = new IdentityRoleDefinitionResource("reader");
@@ -84,14 +84,11 @@ public sealed class IdentityResourceTests
 
         // Act
         var model = builder.Build();
-        var order = model.GetApplyOrder().Select(entry => entry.Resource.Id.Value).ToArray();
 
         // Assert
-        order.ShouldBe([
-            "cohesion.identity/identity/storefront",
-            "test.app/app/storefront",
-            "cohesion.identity/roleDefinition/reader",
-            "cohesion.identity/roleAssignment/storefront-reader"]);
+        model.Entries.Single(entry => entry.Resource == app).DependsOn.ShouldBe([identity.Id]);
+        model.Entries.Single(entry => entry.Resource == identity).DependsOn.ShouldBeEmpty();
+        model.Entries.Single(entry => entry.Resource == role).DependsOn.ShouldBeEmpty();
         var assignment = model.Entries.Single(entry => entry.Resource is IdentityRoleAssignmentResource);
         assignment.DependsOn.ShouldBe([identity.Id, role.Id], ignoreOrder: true);
     }

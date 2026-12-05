@@ -18,35 +18,36 @@ public interface IResourceModelBuilder
     IResourceModelBuilder AddResource(Func<IResourceModelContext, IResource> configure);
 
     /// <summary>
-    /// Registers a callback to run during build at its position among local resource declarations.
-    /// </summary>
-    /// <param name="configure">The callback that receives the current context and a builder for this step's declarations.</param>
-    /// <returns>The model builder.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="configure"/> is <see langword="null"/>.</exception>
-    /// <remarks>
-    /// After the callback returns, the builder processes its registrations before continuing to the next
-    /// declaration. External model resolvers run first within the root builder and within each deferred step.
-    /// </remarks>
-    IResourceModelBuilder Configure(Action<IResourceModelContext, IResourceModelBuilder> configure);
-
-    /// <summary>
     /// Imports a model whose resources declarations can reference.
     /// </summary>
     IResourceModelBuilder AddExternalModel(IResourceModel model);
 
     /// <summary>
-    /// Registers a model resolver to run before local resource declarations.
+    /// Registers a model resolver to run during build before every local resource declaration.
     /// </summary>
+    /// <remarks>
+    /// Every external model, including one registered by a deferred step, resolves before the first local
+    /// declaration runs, in the order the registrations appear once deferred steps are expanded.
+    /// </remarks>
     IResourceModelBuilder AddExternalModel(Func<IResourceModelContext, IResourceModel> configure);
 
     /// <summary>
     /// Resolves imports, configures local resources and bindings, and builds the resource model.
     /// </summary>
-    /// <returns>The validated model in declaration order.</returns>
+    /// <returns>The model in declaration order.</returns>
     /// <remarks>
-    /// After local declarations are processed, the builder snapshots each resource's binding list when
-    /// it begins expanding that resource, once per resource in the build. Binding references are registered
-    /// with the same rule and expanded in registration order. The model retains the original resource objects.
+    /// <para>
+    /// Build runs in three passes over the registrations. It first runs each deferred step in order and puts
+    /// the step's registrations at the step's position. It then resolves every external model in that order,
+    /// and finally runs the resource declarations in that order.
+    /// </para>
+    /// <para>
+    /// After local declarations, the builder copies each resource's binding list when it begins expanding
+    /// that resource. A binding added to a resource during expansion fails the build. A deferred callback or
+    /// factory should bind only on a resource it creates, or through an operation that is safe to repeat,
+    /// because each build runs it again. The model retains the original resource objects.
+    /// </para>
     /// </remarks>
+    /// <exception cref="InvalidOperationException">A resource's bindings changed while the build expanded them.</exception>
     IResourceModel Build();
 }

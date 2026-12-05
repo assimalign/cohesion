@@ -11,19 +11,13 @@ namespace Assimalign.Cohesion.Fabric.Hosting;
 public sealed class ApplicationBuilder : IApplicationBuilder
 {
     private readonly Lock _buildLock = new();
-    private readonly ResourceModelBuilder _model;
-    private readonly TenantInfo _tenant;
-    private readonly ApplicationInfo _application;
     private readonly IApplicationRunner _runner;
     private ApplicationContext? _buildContext;
 
     private ApplicationBuilder(TenantName tenant, ApplicationName application, IApplicationRunner runner)
     {
-        _tenant = new TenantInfo(tenant);
-        _application = new ApplicationInfo(application);
         _runner = runner;
-        _model = new ResourceModelBuilder(_tenant, _application);
-        Model = new ApplicationModelBuilder(this);
+        Model = new ResourceModelBuilder(new TenantInfo(tenant), new ApplicationInfo(application));
     }
 
     /// <summary>
@@ -43,7 +37,11 @@ public sealed class ApplicationBuilder : IApplicationBuilder
     /// <summary>
     /// Gets the model builder used to declare the application's resources directly.
     /// </summary>
-    public IResourceModelBuilder Model { get; }
+    /// <remarks>
+    /// <see cref="ConfigureModel"/> registers deferred steps on this builder. Calling <c>Model.Build()</c>
+    /// directly throws when such steps exist, because they run only inside <see cref="Build"/>.
+    /// </remarks>
+    public ResourceModelBuilder Model { get; }
 
     /// <inheritdoc />
     public IApplicationBuilder ConfigureModel(Action<IApplicationContext, IResourceModelBuilder> configure)
@@ -52,28 +50,28 @@ public sealed class ApplicationBuilder : IApplicationBuilder
         lock (_buildLock)
         {
             ThrowIfBuilding();
-            _model.Configure((_, builder) => configure(_buildContext!, builder));
+            Model.Configure(builder => configure(
+                _buildContext ?? throw new InvalidOperationException(ApplicationErrorMessages.ConfigureModelOutsideBuild),
+                builder));
         }
         return this;
     }
 
     /// <inheritdoc />
-    public IApplication Build() => new Application(BuildModel());
-
-    private ApplicationContext BuildModel()
+    public IApplication Build()
     {
         ApplicationContext context;
         lock (_buildLock)
         {
             ThrowIfBuilding();
-            context = new ApplicationContext(_tenant, _application, _runner);
+            context = new ApplicationContext(_runner);
             _buildContext = context;
         }
 
         try
         {
-            context.SetModel(_model.Build());
-            return context;
+            context.SetModel(Model.Build());
+            return new Application(context);
         }
         finally
         {
@@ -90,47 +88,5 @@ public sealed class ApplicationBuilder : IApplicationBuilder
         {
             throw new InvalidOperationException(ApplicationErrorMessages.ApplicationBuildInProgress);
         }
-    }
-
-    private sealed class ApplicationModelBuilder : IResourceModelBuilder
-    {
-        private readonly ApplicationBuilder _owner;
-
-        internal ApplicationModelBuilder(ApplicationBuilder owner)
-        {
-            _owner = owner;
-        }
-
-        public IResourceModelBuilder AddResource(IResource resource)
-        {
-            _owner._model.AddResource(resource);
-            return this;
-        }
-
-        public IResourceModelBuilder AddResource(Func<IResourceModelContext, IResource> configure)
-        {
-            _owner._model.AddResource(configure);
-            return this;
-        }
-
-        public IResourceModelBuilder Configure(Action<IResourceModelContext, IResourceModelBuilder> configure)
-        {
-            _owner._model.Configure(configure);
-            return this;
-        }
-
-        public IResourceModelBuilder AddExternalModel(IResourceModel model)
-        {
-            _owner._model.AddExternalModel(model);
-            return this;
-        }
-
-        public IResourceModelBuilder AddExternalModel(Func<IResourceModelContext, IResourceModel> configure)
-        {
-            _owner._model.AddExternalModel(configure);
-            return this;
-        }
-
-        public IResourceModel Build() => _owner.BuildModel().Model;
     }
 }

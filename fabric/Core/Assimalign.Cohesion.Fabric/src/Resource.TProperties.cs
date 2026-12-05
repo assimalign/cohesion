@@ -25,5 +25,5 @@ public abstract class Resource<TProperties> : Resource, IResource where TPropert
         }
     }
 
-    IResourceProperties IResource.Properties => Properties;
+    IResourceProperties? IResource.Properties => _properties;
 }

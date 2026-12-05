@@ -8,22 +8,21 @@ namespace Assimalign.Cohesion.Fabric.Hosting;
 
 internal sealed class ApplicationContext : HostContext, IApplicationContext
 {
-    private IResourceModel? _model;
+    private ResourceModel? _model;
 
-    internal ApplicationContext(TenantInfo tenant, ApplicationInfo application, IApplicationRunner runner)
+    internal ApplicationContext(IApplicationRunner runner)
     {
-        Tenant = tenant;
-        Application = application;
         Runner = runner;
     }
 
-    public TenantInfo Tenant { get; }
-    public ApplicationInfo Application { get; }
     public IApplicationRunner Runner { get; }
-    public IResourceModel Model => _model ?? throw new InvalidOperationException(ApplicationErrorMessages.ApplicationModelUnavailable);
+
+    public ResourceModel Model => _model ?? throw new InvalidOperationException(ApplicationErrorMessages.ApplicationModelUnavailable);
+
+    IResourceModel IApplicationContext.Model => Model;
 
     public override IHostEnvironment Environment { get; } = new HostEnvironment(AppEnvironment.GetEnvironmentName());
     public override IEnumerable<IHostService> HostedServices => [];
 
-    internal void SetModel(IResourceModel model) => _model = model;
+    internal void SetModel(ResourceModel model) => _model = model;
 }

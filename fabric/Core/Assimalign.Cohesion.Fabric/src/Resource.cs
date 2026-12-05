@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Threading;
 
 namespace Assimalign.Cohesion.Fabric;
 
@@ -10,8 +9,6 @@ namespace Assimalign.Cohesion.Fabric;
 public abstract class Resource : IBindableResource
 {
     private readonly List<IResourceBinding> _bindings = [];
-    private readonly Lock _idLock = new();
-    private ResourceId? _id;
 
     /// <summary>
     /// Initializes a resource.
@@ -22,16 +19,7 @@ public abstract class Resource : IBindableResource
     }
 
     /// <inheritdoc />
-    public virtual ResourceId Id
-    {
-        get
-        {
-            lock (_idLock)
-            {
-                return _id ??= new ResourceId(Name, Category);
-            }
-        }
-    }
+    public virtual ResourceId Id => new(Name, Category);
 
     /// <inheritdoc />
     public abstract ResourceName Name { get; }

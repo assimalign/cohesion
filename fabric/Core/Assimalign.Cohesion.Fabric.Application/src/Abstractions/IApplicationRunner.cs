@@ -14,5 +14,5 @@ public interface IApplicationRunner
     /// <param name="model">The typed application resource model.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>A task representing submission.</returns>
-    Task RunAsync(IResourceModel model, CancellationToken cancellationToken = default);
+    Task RunAsync(ResourceModel model, CancellationToken cancellationToken = default);
 }

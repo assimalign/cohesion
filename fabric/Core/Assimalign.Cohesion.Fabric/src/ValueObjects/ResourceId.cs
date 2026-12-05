@@ -9,7 +9,6 @@ namespace Assimalign.Cohesion.Fabric;
 /// <code>
 /// /tenants/{tenantId}
 /// /tenants/{tenantId}/applications/{applicationId}
-/// /tenants/{tenantId}/applications/{applicationId}/providers/{Namespace}/{type}/{name}
 /// /tenants/{tenantId}/operations/{operation}
 /// </code>
 public partial struct ResourceId

@@ -16,6 +16,7 @@ public sealed class ResourceTests
         var resource = new TypedResource("typed");
 
         Should.Throw<InvalidOperationException>(() => resource.Properties);
+        ((IResource)resource).Properties.ShouldBeNull();
         ((IResource)new TestResource("untyped")).Properties.ShouldBeNull();
     }
 
@@ -34,8 +35,8 @@ public sealed class ResourceTests
         ((IResource)resource).Properties.ShouldBeSameAs(properties);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Fabric] - Id: Should derive and cache the local identifier")]
-    public void Id_WhenRead_ShouldDeriveOnce()
+    [Fact(DisplayName = "Cohesion Test [Fabric] - Id: Should derive the local identifier from the current name and category")]
+    public void Id_WhenRead_ShouldDeriveFromNameAndCategory()
     {
         // Arrange
         var resource = new CountingResource();
@@ -47,7 +48,7 @@ public sealed class ResourceTests
         // Assert
         first.ShouldBe(new ResourceId("counted", TestResource.TestCategory));
         second.ShouldBe(first);
-        resource.NameReads.ShouldBe(1);
+        resource.NameReads.ShouldBe(2);
     }
 
     [Fact(DisplayName = "Cohesion Test [Fabric] - GetResourceOfType: Should return matching resources in declaration order")]

@@ -50,6 +50,9 @@
 	<Folder Name="/fabric/Core/Assimalign.Cohesion.Fabric.ResourceManager/src/">
 		<Project Path="Core/Assimalign.Cohesion.Fabric.ResourceManager/src/Assimalign.Cohesion.Fabric.ResourceManager.csproj" />
 	</Folder>
+	<Folder Name="/fabric/Core/Assimalign.Cohesion.Fabric.ResourceManager/tests/">
+		<Project Path="Core/Assimalign.Cohesion.Fabric.ResourceManager/tests/Assimalign.Cohesion.Fabric.ResourceManager.Tests.csproj" />
+	</Folder>
 	<Folder Name="/fabric/Identity/" />
 	<Folder Name="/fabric/Identity/Assimalign.Cohesion.Fabric.Identity/" />
 	<Folder Name="/fabric/Identity/Assimalign.Cohesion.Fabric.Identity/src/">
