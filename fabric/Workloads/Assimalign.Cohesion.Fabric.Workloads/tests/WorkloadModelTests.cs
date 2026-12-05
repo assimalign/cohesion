@@ -30,8 +30,8 @@ public sealed class WorkloadModelTests
 
         configured.ShouldBeTrue();
         var resource = model.Entries[0].Resource.ShouldBeOfType<ProgramWorkloadResource>();
-        resource.ProjectPath.ShouldBe(TestProject.Path);
-        resource.AssemblyName.ShouldBe(TestProject.AssemblyName);
+        resource.Properties.Program.ProjectPath.ShouldBe(TestProject.Path);
+        resource.Properties.Program.AssemblyName.ShouldBe(TestProject.AssemblyName);
         resource.Source.Program.ShouldBe(TestProject.AssemblyName);
         resource.Source.Tier.ShouldBe("batch");
         resource.Spec.OneShot.ShouldBeTrue();
@@ -113,5 +113,16 @@ public sealed class WorkloadModelTests
         public static string AssemblyName => "Test.Jobs";
     }
 
-    private sealed class TestResource(ResourceName name, ResourceCategory category) : Resource(name, category);
+    private sealed class TestResource : Resource
+    {
+        public TestResource(ResourceName name, ResourceCategory category)
+        {
+            Name = name;
+            Category = category;
+        }
+
+        public override ResourceName Name { get; }
+
+        public override ResourceCategory Category { get; }
+    }
 }

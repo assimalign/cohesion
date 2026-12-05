@@ -9,14 +9,22 @@ namespace Assimalign.Cohesion.Fabric.Storage.ResourceModel;
 /// </summary>
 public sealed class VolumeResource : Resource
 {
+    /// <inheritdoc />
+    public override ResourceName Name { get; }
+
+    /// <inheritdoc />
+    public override ResourceCategory Category { get; }
+
     /// <summary>
     /// Creates a volume from its name and desired state.
     /// </summary>
     /// <param name="name">The volume name.</param>
     /// <param name="spec">The desired capacity, access mode, and reclaim policy.</param>
     public VolumeResource(ResourceName name, VolumeSpec spec)
-        : base(name, StorageResourceTypes.Volumes)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(name.Value, nameof(name));
+        Name = name;
+        Category = StorageResourceTypes.Volumes;
         ArgumentNullException.ThrowIfNull(spec);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(spec.CapacityBytes);
         if (!Enum.IsDefined(spec.AccessMode))

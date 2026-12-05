@@ -79,5 +79,10 @@ public sealed class NetworkingModelTests
     private static IReadOnlyDictionary<string, GatewayListener> Listeners() =>
         new Dictionary<string, GatewayListener> { ["https"] = new() { Port = 443 } };
 
-    private sealed class TestResource() : Resource("api", new ResourceCategory("test", "services"));
+    private sealed class TestResource : Resource
+    {
+        public override ResourceName Name { get; } = "api";
+
+        public override ResourceCategory Category { get; } = new("test", "services");
+    }
 }

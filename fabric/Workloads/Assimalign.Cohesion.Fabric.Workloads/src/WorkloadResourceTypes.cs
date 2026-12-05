@@ -6,7 +6,7 @@ namespace Assimalign.Cohesion.Fabric.Workloads;
 public static class WorkloadResourceTypes
 {
     /// <summary>
-    /// <c>Cohesion.Workloads/workloads</c>: something to run.
+    /// <c>cohesion.workloads/workload</c>: something to run.
     /// </summary>
-    public static ResourceCategory Workloads { get; } = new("Cohesion.Workloads", "workloads");
+    public static ResourceCategory Workloads { get; } = new("cohesion.workloads", "workload");
 }

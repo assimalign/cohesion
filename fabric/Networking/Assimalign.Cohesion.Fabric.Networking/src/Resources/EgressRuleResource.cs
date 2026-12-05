@@ -7,6 +7,12 @@ namespace Assimalign.Cohesion.Fabric.Networking;
 /// </summary>
 public sealed class EgressRuleResource : Resource
 {
+    /// <inheritdoc />
+    public override ResourceName Name { get; }
+
+    /// <inheritdoc />
+    public override ResourceCategory Category { get; }
+
     /// <summary>
     /// Creates a rule for an outbound destination.
     /// </summary>
@@ -16,8 +22,10 @@ public sealed class EgressRuleResource : Resource
         NetworkingGatewayReference<EgressGatewayResource> through,
         ResourceValue<string> host,
         int port)
-        : base(name, NetworkingResourceTypes.EgressRules)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(name.Value, nameof(name));
+        Name = name;
+        Category = NetworkingResourceTypes.EgressRules;
         ArgumentNullException.ThrowIfNull(from);
         ArgumentNullException.ThrowIfNull(through);
         ArgumentNullException.ThrowIfNull(host);

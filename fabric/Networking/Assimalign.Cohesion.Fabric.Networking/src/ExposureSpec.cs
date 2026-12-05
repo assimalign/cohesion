@@ -3,7 +3,7 @@ using Assimalign.Cohesion.Fabric.ResourceModel;
 namespace Assimalign.Cohesion.Fabric.Networking.ResourceModel;
 
 /// <summary>
-/// The desired state of a <c>Cohesion.Networking/exposures</c> resource: who may reach one of a
+/// The desired state of a <c>cohesion.networking/exposure</c> resource: who may reach one of a
 /// workload's ports.
 /// </summary>
 /// <remarks>

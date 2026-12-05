@@ -59,5 +59,10 @@ public sealed class NetworkingResourceTests
         Should.Throw<ArgumentOutOfRangeException>(() => new EgressRuleResource("port", source, gateway, reference, 0));
     }
 
-    private sealed class TestResource() : Resource("api", new ResourceCategory("test", "services"));
+    private sealed class TestResource : Resource
+    {
+        public override ResourceName Name { get; } = "api";
+
+        public override ResourceCategory Category { get; } = new("test", "services");
+    }
 }

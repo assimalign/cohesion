@@ -3,7 +3,7 @@ using System.Text.Json.Serialization;
 namespace Assimalign.Cohesion.Fabric.Storage.ResourceModel;
 
 /// <summary>
-/// The desired state of a <c>Cohesion.Storage/volumes</c> resource: storage that outlives the
+/// The desired state of a <c>cohesion.storage/volume</c> resource: storage that outlives the
 /// workloads that mount it.
 /// </summary>
 /// <remarks>

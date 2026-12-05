@@ -1,3 +1,5 @@
+using System;
+
 namespace Assimalign.Cohesion.Fabric.Networking;
 
 /// <summary>
@@ -5,10 +7,19 @@ namespace Assimalign.Cohesion.Fabric.Networking;
 /// </summary>
 public sealed class EgressGatewayResource : Resource
 {
+    /// <inheritdoc />
+    public override ResourceName Name { get; }
+
+    /// <inheritdoc />
+    public override ResourceCategory Category { get; }
+
     /// <summary>
     /// Creates an outbound gateway.
     /// </summary>
-    public EgressGatewayResource(ResourceName name) : base(name, NetworkingResourceTypes.EgressGateways)
+    public EgressGatewayResource(ResourceName name)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(name.Value, nameof(name));
+        Name = name;
+        Category = NetworkingResourceTypes.EgressGateways;
     }
 }

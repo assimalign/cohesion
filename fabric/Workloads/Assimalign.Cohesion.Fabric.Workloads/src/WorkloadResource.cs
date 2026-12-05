@@ -1,3 +1,5 @@
+using System;
+
 namespace Assimalign.Cohesion.Fabric.Workloads;
 
 /// <summary>
@@ -5,11 +7,20 @@ namespace Assimalign.Cohesion.Fabric.Workloads;
 /// </summary>
 public sealed class WorkloadResource : Resource, IWorkloadResource
 {
+    /// <inheritdoc />
+    public override ResourceName Name { get; }
+
+    /// <inheritdoc />
+    public override ResourceCategory Category { get; }
+
     /// <summary>
     /// Creates a workload that runs an image.
     /// </summary>
-    public WorkloadResource(ResourceName name, string image) : base(name, WorkloadResourceTypes.Workloads)
+    public WorkloadResource(ResourceName name, string image)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(name.Value, nameof(name));
+        Name = name;
+        Category = WorkloadResourceTypes.Workloads;
         Source = WorkloadSource.FromImage(image);
     }
 

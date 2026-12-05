@@ -58,5 +58,10 @@ public sealed class WorkloadResourceProviderTests
             CancellationToken cancellationToken = default) => throw new NotSupportedException();
     }
 
-    private sealed class OtherResource() : Resource("other", new ResourceCategory("Test.Workloads", "other"));
+    private sealed class OtherResource : Resource
+    {
+        public override ResourceName Name { get; } = "other";
+
+        public override ResourceCategory Category { get; } = new("Test.Workloads", "other");
+    }
 }

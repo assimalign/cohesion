@@ -6,22 +6,22 @@ namespace Assimalign.Cohesion.Fabric.Networking;
 public static class NetworkingResourceTypes
 {
     /// <summary>
-    /// <c>Cohesion.Networking/exposures</c>: who may reach a workload's port.
+    /// <c>cohesion.networking/exposure</c>: who may reach a workload's port.
     /// </summary>
-    public static ResourceCategory Exposures { get; } = new("Cohesion.Networking", "exposures");
+    public static ResourceCategory Exposures { get; } = new("cohesion.networking", "exposure");
 
     /// <summary>
     /// The category for entry points with named listeners.
     /// </summary>
-    public static ResourceCategory Gateways { get; } = new("Cohesion.Networking", "gateways");
+    public static ResourceCategory Gateways { get; } = new("cohesion.networking", "gateway");
 
     /// <summary>
     /// The category for shared outbound gateways.
     /// </summary>
-    public static ResourceCategory EgressGateways { get; } = new("Cohesion.Networking", "egressGateways");
+    public static ResourceCategory EgressGateways { get; } = new("cohesion.networking", "egressGateway");
 
     /// <summary>
     /// The category for rules that authorize outbound traffic.
     /// </summary>
-    public static ResourceCategory EgressRules { get; } = new("Cohesion.Networking", "egressRules");
+    public static ResourceCategory EgressRules { get; } = new("cohesion.networking", "egressRule");
 }

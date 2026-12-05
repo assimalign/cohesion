@@ -8,6 +8,12 @@ namespace Assimalign.Cohesion.Fabric.Networking;
 /// </summary>
 public sealed class ExposureResource : Resource
 {
+    /// <inheritdoc />
+    public override ResourceName Name { get; }
+
+    /// <inheritdoc />
+    public override ResourceCategory Category { get; }
+
     /// <summary>
     /// Creates a direct exposure or a route through a gateway.
     /// </summary>
@@ -20,8 +26,10 @@ public sealed class ExposureResource : Resource
         ResourceValue<string>? host = null,
         string? path = null,
         bool stripPrefix = false)
-        : base(name, NetworkingResourceTypes.Exposures)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(name.Value, nameof(name));
+        Name = name;
+        Category = NetworkingResourceTypes.Exposures;
         ArgumentNullException.ThrowIfNull(target);
         ArgumentNullException.ThrowIfNull(ports);
         if (ports.Count == 0)

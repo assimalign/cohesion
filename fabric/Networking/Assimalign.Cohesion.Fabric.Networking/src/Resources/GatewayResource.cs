@@ -9,12 +9,20 @@ namespace Assimalign.Cohesion.Fabric.Networking;
 /// </summary>
 public sealed class GatewayResource : Resource
 {
+    /// <inheritdoc />
+    public override ResourceName Name { get; }
+
+    /// <inheritdoc />
+    public override ResourceCategory Category { get; }
+
     /// <summary>
     /// Creates a gateway with one or more listeners.
     /// </summary>
     public GatewayResource(ResourceName name, IReadOnlyDictionary<string, GatewayListener> listeners)
-        : base(name, NetworkingResourceTypes.Gateways)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(name.Value, nameof(name));
+        Name = name;
+        Category = NetworkingResourceTypes.Gateways;
         ArgumentNullException.ThrowIfNull(listeners);
         if (listeners.Count == 0)
         {
