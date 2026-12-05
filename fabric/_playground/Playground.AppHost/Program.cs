@@ -43,38 +43,30 @@ var withIdentity = Array.IndexOf(args, "--with-identity") >= 0;
 const string readerRole = "storefront-reader";
 if (withIdentity)
 {
-    builder.Model.Identity.AddRoleDefinition(readerRole, new RoleDefinition { Permissions = ["web.read"] });
+    var role = new IdentityRoleDefinitionResource(readerRole);
+    role.Properties.Permissions.Add(new RoleDefinitionPermission { Value = "web.read" });
+    builder.Model.AddResource(role);
 }
 
 builder.Model.Web.Add<Projects.PlaygroundWeb>("storefront", (context, web) =>
 {
-    web.Identity.AddRoleAssignment()
-
-
-
-    web.Settings.Cors = new WebResourceCorsSettings { AllowedOrigins = ["https://example.test"] };
+    web.Properties.Cors.AllowedOrigins.Add("https://example.test");
     if (withExternalUrl)
     {
         var catalog = context.RemoteModels.Single(manifest =>
             manifest.Tenant.Id.Equals(tenantId) && manifest.Application.Id.Equals(catalogId));
-        var catalogWeb = catalog.Web.Get(WebResource.GetId("catalog-api"));
-        web.Settings.UpstreamUrl = catalogWeb.ReferenceUrl(catalog.Tenant.Name, catalog.Application.Name);
+        var catalogWeb = catalog.GetResourceOfType<WebResource>().Single(resource => resource.Name == "catalog-api");
+        web.Properties.UpstreamUrl = catalogWeb.ReferenceUrl(catalog.Tenant.Name, catalog.Application.Name);
     }
     else
     {
-        web.Settings.UpstreamUrl = new ResourceValue<Uri>.Literal(new Uri("https://catalog.example.test"));
+        web.Properties.UpstreamUrl = new ResourceValue<Uri>.Literal(new Uri("https://catalog.example.test"));
     }
 
     if (withIdentity)
     {
-        var role = context.Require<IdentityRoleDefinitionResource>(IdentityRoleDefinitionResource.GetId(readerRole));
-        web.WithIdentity(context, "storefront-operations").RoleAssignments
-            .AddRole("storefront-reader-grant", role, web);
-    }
-
-    if (withCorsAction)
-    {
-        web.Actions.Add(WebResourceActions.SetCors);
+        web.WithIdentity("storefront-operations", identity => identity.AddRoleAssignment(
+            "storefront-reader-grant", IdentityRoleDefinitionResource.GetId(readerRole), web.Id));
     }
 });
 

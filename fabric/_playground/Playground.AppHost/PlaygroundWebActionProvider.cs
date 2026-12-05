@@ -12,16 +12,16 @@ namespace Playground.AppHost;
 
 internal sealed class PlaygroundWebActionProvider : IResourceActionProvider
 {
-    public ResourceCategory Category { get; } = new("Cohesion.Web", "App");
+    public ResourceCategory Category { get; } = ResourceCategory.WebApp;
 
-    public IReadOnlyList<ResourceActionDefinition> Actions { get; } = [WebResourceActions.SetCors];
+    public IReadOnlyList<ResourceActionDefinition> Actions { get; } = [PlaygroundWebActions.SetCors];
 
     public ValueTask<ResourceActionResult> InvokeActionAsync(ResourceActionContext context, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(context);
         cancellationToken.ThrowIfCancellationRequested();
         if (context.Resource is not WebResource ||
-            context.Request.Action != WebResourceActions.SetCors.Name ||
+            context.Request.Action != WebResourceActions.SetCorsName ||
             context.Request.Input is not SetCorsRequest request)
         {
             throw new ArgumentException("The Web action provider requires a SetCors request for a Web resource.", nameof(context));
@@ -45,12 +45,13 @@ internal sealed class PlaygroundWebActionProvider : IResourceActionProvider
         }
 
         var request = new SetCorsRequest(origins);
-        var updated = new WebResource(web.Name, web.ProjectPath, web.AssemblyName, new WebResourceSettings
+        var updated = new WebResource(web.Name);
+        updated.Properties.Program = web.Properties.Program;
+        updated.Properties.UpstreamUrl = web.Properties.UpstreamUrl;
+        foreach (var origin in request.AllowedOrigins)
         {
-            Cors = new WebResourceCorsSettings { AllowedOrigins = request.AllowedOrigins },
-            UpstreamUrl = web.Settings.UpstreamUrl,
-        });
-        updated.Actions.AddRange(web.Actions);
+            updated.Properties.Cors.AllowedOrigins.Add(origin);
+        }
         foreach (var binding in web.Bindings)
         {
             updated.Bind(binding);

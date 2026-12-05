@@ -56,29 +56,29 @@ public sealed class WebResource : ProgramResource<WebResourceProperties> //, IRe
     //    return GetResourceId(_category, name);
     //}
 
-    ///// <summary>
-    ///// Creates a reference to this resource's base URL in the given application.
-    ///// </summary>
-    ///// <param name="tenant">The owning application's tenant.</param>
-    ///// <param name="application">The owning application's name.</param>
-    ///// <returns>The typed output reference.</returns>
-    //public ResourceValue<Uri> ReferenceUrl(TenantName tenant, ApplicationName application)
-    //    => CreateUrlReference(tenant, application, Id);
+    /// <summary>
+    /// Creates a reference to this resource's base URL in the given application.
+    /// </summary>
+    /// <param name="tenant">The owning application's tenant.</param>
+    /// <param name="application">The owning application's name.</param>
+    /// <returns>The typed output reference.</returns>
+    public ResourceValue<Uri> ReferenceUrl(TenantName tenant, ApplicationName application)
+        => CreateUrlReference(tenant, application, Id);
 
-    ///// <summary>
-    ///// Creates a reference to the base URL of a Web resource in the given application.
-    ///// </summary>
-    ///// <param name="tenant">The owning application's tenant.</param>
-    ///// <param name="application">The owning application's name.</param>
-    ///// <param name="name">The name of the Web resource.</param>
-    ///// <returns>The typed output reference.</returns>
-    //public static ResourceValue<Uri> ReferenceUrl(TenantName tenant, ApplicationName application, ResourceName name)
-    //    => CreateUrlReference(tenant, application, GetId(name));
+    /// <summary>
+    /// Creates a reference to the base URL of a Web resource in the given application.
+    /// </summary>
+    /// <param name="tenant">The owning application's tenant.</param>
+    /// <param name="application">The owning application's name.</param>
+    /// <param name="name">The name of the Web resource.</param>
+    /// <returns>The typed output reference.</returns>
+    public static ResourceValue<Uri> ReferenceUrl(TenantName tenant, ApplicationName application, ResourceName name)
+        => CreateUrlReference(tenant, application, GetId(name));
 
-    //private static ResourceValue<Uri> CreateUrlReference(TenantName tenant, ApplicationName application, ResourceId id)
-    //{
-    //    ArgumentException.ThrowIfNullOrWhiteSpace(tenant);
-    //    ArgumentException.ThrowIfNullOrWhiteSpace(application);
-    //    return new ResourceValue<Uri>.Output(new ResourceOutputReference(tenant, application, id, "url"));
-    //}
+    private static ResourceValue<Uri> CreateUrlReference(TenantName tenant, ApplicationName application, ResourceId id)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(tenant);
+        ArgumentException.ThrowIfNullOrWhiteSpace(application);
+        return new ResourceValue<Uri>.Output(new ResourceOutputReference(tenant, application, id, "url"));
+    }
 }

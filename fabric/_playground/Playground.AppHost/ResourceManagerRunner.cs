@@ -11,14 +11,25 @@ using Assimalign.Cohesion.Fabric.Web;
 
 namespace Playground.AppHost;
 
-internal sealed class ResourceManagerRunner(bool withKubernetesRoute, bool withCorsAction) : IApplicationRunner
+internal sealed class ResourceManagerRunner : IApplicationRunner
 {
+    private readonly bool _withKubernetesRoute;
+    private readonly bool _withCorsAction;
+
+    internal ResourceManagerRunner(bool withKubernetesRoute, bool withCorsAction)
+    {
+        _withKubernetesRoute = withKubernetesRoute;
+        _withCorsAction = withCorsAction;
+    }
+
     public async Task RunAsync(ResourceModel manifest, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var selected = withKubernetesRoute ? manifest.SelectPlatform("kubernetes") : manifest;
+        var selected = _withKubernetesRoute ? manifest.SelectPlatform("kubernetes") : manifest;
         var plan = ResourceManagerManifest.Create(selected);
-        var publication = withCorsAction ? ApplicationActionManifest.Create(selected) : null;
+        var publication = _withCorsAction
+            ? ApplicationActionManifest.Create(selected, PlaygroundWebActions.For(WebResource.GetId("storefront")))
+            : null;
 
         Console.WriteLine("Manifest resources:");
         foreach (var entry in manifest.Entries)
@@ -36,12 +47,12 @@ internal sealed class ResourceManagerRunner(bool withKubernetesRoute, bool withC
             switch (resource)
             {
                 case IdentityRoleAssignmentResource assignment:
-                    Console.WriteLine($"    Assigned identity: {assignment.IdentityId}");
-                    Console.WriteLine($"    Role: {assignment.RoleId}");
-                    Console.WriteLine($"    Scope: {assignment.ScopeId}");
+                    Console.WriteLine($"    Assigned identity: {assignment.Properties.IdentityId}");
+                    Console.WriteLine($"    Role: {assignment.Properties.RoleId}");
+                    Console.WriteLine($"    Scope: {assignment.Properties.ScopeId}");
                     break;
                 case IdentityResource identity:
-                    Console.WriteLine($"    Identity ID: {identity.IdentityId}");
+                    Console.WriteLine($"    Identity ID: {identity.Properties.IdentityId}");
                     break;
             }
             if (publication is not null && publication.Actions.TryGetValue(resource.Id, out var actions))
@@ -51,15 +62,15 @@ internal sealed class ResourceManagerRunner(bool withKubernetesRoute, bool withC
                     Console.WriteLine($"    Exposed action: {action.Name}");
                 }
             }
-            if (resource is IProgramResource program)
+            if (resource.Properties is ProgramResourceProperties program)
             {
-                Console.WriteLine($"    Project: {program.ProjectPath}");
-                Console.WriteLine($"    Assembly: {program.AssemblyName}");
+                Console.WriteLine($"    Project: {program.Program.ProjectPath}");
+                Console.WriteLine($"    Assembly: {program.Program.AssemblyName}");
             }
             if (resource is WebResource web)
             {
-                Console.WriteLine($"    Web origins: {string.Join(", ", web.Settings.Cors.AllowedOrigins)}");
-                switch (web.Settings.UpstreamUrl)
+                Console.WriteLine($"    Web origins: {string.Join(", ", web.Properties.Cors.AllowedOrigins)}");
+                switch (web.Properties.UpstreamUrl)
                 {
                     case ResourceValue<Uri>.Literal literal:
                         Console.WriteLine($"    Upstream URL (literal): {literal.Value}");
@@ -72,8 +83,8 @@ internal sealed class ResourceManagerRunner(bool withKubernetesRoute, bool withC
             }
         }
 
-        PrintApplyOrder(withKubernetesRoute ? "Kubernetes apply order:" : "Apply order:", plan);
-        if (withKubernetesRoute)
+        PrintApplyOrder(_withKubernetesRoute ? "Kubernetes apply order:" : "Apply order:", plan);
+        if (_withKubernetesRoute)
         {
             PrintApplyOrder("Docker apply order:", ResourceManagerManifest.Create(manifest.SelectPlatform("docker")));
         }
@@ -98,17 +109,17 @@ internal sealed class ResourceManagerRunner(bool withKubernetesRoute, bool withC
         var manifest = publication.Manifest;
         var resource = WebResource.GetId("storefront");
         var deployment = ResourceManagerApplication.Create([new PlaygroundWebActionProvider()],
-            request => request.Resource.Equals(resource) && request.Action == WebResourceActions.SetCors.Name);
+            request => request.Resource.Equals(resource) && request.Action == WebResourceActions.SetCorsName);
         var revision = deployment.Deploy(publication);
         var request = new ResourceActionRequest(manifest.Tenant.Id, manifest.Application.Id, resource, revision,
-            WebResourceActions.SetCors.Name, new SetCorsRequest(["https://override.example.test"]));
+            WebResourceActions.SetCorsName, new SetCorsRequest(["https://override.example.test"]));
 
         await deployment.InvokeActionAsync(request, cancellationToken).ConfigureAwait(false);
         var changed = (WebResource)deployment.GetResource(resource);
-        Console.WriteLine($"Web origins after action: {string.Join(", ", changed.Settings.Cors.AllowedOrigins)}");
+        Console.WriteLine($"Web origins after action: {string.Join(", ", changed.Properties.Cors.AllowedOrigins)}");
 
         deployment.Deploy(publication);
         var redeployed = (WebResource)deployment.GetResource(resource);
-        Console.WriteLine($"Web origins after redeploy: {string.Join(", ", redeployed.Settings.Cors.AllowedOrigins)}");
+        Console.WriteLine($"Web origins after redeploy: {string.Join(", ", redeployed.Properties.Cors.AllowedOrigins)}");
     }
 }

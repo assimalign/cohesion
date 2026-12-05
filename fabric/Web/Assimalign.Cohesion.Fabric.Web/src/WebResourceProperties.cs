@@ -8,4 +8,9 @@ public sealed class WebResourceProperties : ProgramResourceProperties
 {
 
     public WebCorsProperties Cors { get; set; } = new();
+
+    /// <summary>
+    /// Gets or sets the upstream URL, either a literal or an output of another resource resolved at deployment.
+    /// </summary>
+    public ResourceValue<Uri>? UpstreamUrl { get; set; }
 }
