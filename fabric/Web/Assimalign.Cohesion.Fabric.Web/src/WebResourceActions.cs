@@ -4,7 +4,7 @@ namespace Assimalign.Cohesion.Fabric.Web;
 /// Names the actions a Web resource can expose and the spec paths they write.
 /// </summary>
 /// <remarks>
-/// The action definitions are built by their consumers, so this package carries no action mechanism.
+/// This package references no Actions type.
 /// </remarks>
 public static class WebResourceActions
 {

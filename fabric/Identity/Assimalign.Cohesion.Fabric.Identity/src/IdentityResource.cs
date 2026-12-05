@@ -48,7 +48,9 @@ public sealed class IdentityResource : Resource<IdentityResourceProperties>
     /// <remarks>
     /// The assignment is applied after the identity and the role definition. The scope is recorded by ID
     /// and adds no apply prerequisite. Repeating the call with the same name, role and scope keeps the
-    /// existing assignment, so a callback that runs on every build can declare it.
+    /// existing assignment, so a callback that runs on every build can declare it. Identity names and
+    /// assignment names must be unique in a model, and <c>WithIdentity()</c> with no name uses the resource's
+    /// name.
     /// </remarks>
     public IdentityResource AddRoleAssignment(ResourceName assignmentName, ResourceId roleId, ResourceId scopeId)
     {

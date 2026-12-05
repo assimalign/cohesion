@@ -78,7 +78,10 @@ public static class IdentityModelExtensions
         /// <remarks>
         /// A resource has at most one identity. The identity is applied before the resource, and its
         /// principal ID is assigned when the model is built. Repeating the call with the same name returns the
-        /// identity already attached, so a callback that runs on every build can attach it.
+        /// identity already attached, so a callback that runs on every build can attach it. Identity names and
+        /// assignment names must be unique in a model, and <c>WithIdentity()</c> with no name uses the resource's
+        /// name. Because it returns the identity, a one-line factory such as
+        /// <c>context => new WebResource(name).WithIdentity()</c> would add the identity and not the resource.
         /// </remarks>
         public IdentityResource WithIdentity(ResourceName name)
         {

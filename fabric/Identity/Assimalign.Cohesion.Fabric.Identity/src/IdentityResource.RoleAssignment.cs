@@ -17,6 +17,7 @@ public sealed class IdentityRoleAssignmentResource : Resource<IdentityRoleAssign
         ArgumentException.ThrowIfNullOrWhiteSpace(name.Value, nameof(name));
         Name = name;
         Category = ResourceCategory.IdentityRoleAssignment;
+        Properties = new IdentityRoleAssignmentResourceProperties();
     }
 
     /// <inheritdoc />

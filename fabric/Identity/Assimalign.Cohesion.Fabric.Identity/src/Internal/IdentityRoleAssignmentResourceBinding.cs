@@ -27,11 +27,9 @@ internal sealed class IdentityRoleAssignmentResourceBinding : ResourceBinding<Id
     {
         context.Require<IdentityRoleDefinitionResource>(_roleId);
         _identity.AssignPrincipal(context);
-        Reference.Properties = new IdentityRoleAssignmentResourceProperties
-        {
-            IdentityId = _identity.Properties.IdentityId,
-            RoleId = _roleId,
-            ScopeId = _scopeId,
-        };
+        var properties = Reference.Properties;
+        properties.IdentityId = _identity.Properties.IdentityId;
+        properties.RoleId = _roleId;
+        properties.ScopeId = _scopeId;
     }
 }
