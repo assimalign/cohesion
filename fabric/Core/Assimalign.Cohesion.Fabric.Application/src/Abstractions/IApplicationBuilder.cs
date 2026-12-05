@@ -8,7 +8,7 @@ namespace Assimalign.Cohesion.Fabric;
 public interface IApplicationBuilder
 {
     /// <summary>
-    /// Registers model configuration to run with the application context during build.
+    /// Registers model configuration to run with the application context at its declaration position during build.
     /// </summary>
     /// <param name="configure">The model configuration callback.</param>
     /// <returns>The application builder.</returns>

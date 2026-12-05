@@ -6,6 +6,7 @@
   <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
   <data name="DuplicateManifestResource" xml:space="preserve"><value>The application manifest contains distinct resources with ID '{0}'.</value></data>
   <data name="ApplicationBuildInProgress" xml:space="preserve"><value>The application builder is already processing its declarations.</value></data>
+  <data name="ApplicationModelUnavailable" xml:space="preserve"><value>The application model is available after a successful build.</value></data>
   <data name="DeclarationUnavailable" xml:space="preserve"><value>Resource '{0}' has not been configured in this application.</value></data>
   <data name="DeclarationTypeMismatch" xml:space="preserve"><value>Resource '{0}' has type '{1}'. The declaration requires '{2}'.</value></data>
   <data name="DuplicateApplicationManifest" xml:space="preserve"><value>More than one manifest was supplied for tenant '{0}' and application '{1}'.</value></data>

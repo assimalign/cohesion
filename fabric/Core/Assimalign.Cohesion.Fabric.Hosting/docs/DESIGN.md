@@ -1,6 +1,6 @@
 # Fabric AppHost lifecycle
 
-Hosting exposes `ApplicationBuilder.Model` for direct declarations in the AppHost. Hosts that compose through the application interface can use `IApplicationBuilder.ConfigureModel((application, model) => ...)` to register declarations with access to the application context. Each build runs those callbacks against a fresh copy of the model builder's registrations.
+Hosting exposes `ApplicationBuilder.Model` for direct declarations in the AppHost. `ConfigureModel((application, model) => ...)` registers a deferred step at that point in the declaration order. Each build creates a fresh application context, which exposes the tenant, application, and runner while declarations are configured. The context's `Model` becomes available after the model build succeeds.
 
 ```csharp
 var builder = ApplicationBuilder.Create(tenant, "storefront", runner);
@@ -17,9 +17,9 @@ await using var application = builder.Build();
 await application.StartAsync();
 ```
 
-During build, imported models are resolved in registration order before local resource callbacks run. Each successful import is visible to later callbacks through `IResourceModelContext.RemoteModels`. A resource declaration can call `Require<T>()` to read an earlier local declaration and record it as an apply prerequisite.
+During build, root imports resolve in registration order before local resource callbacks run. Each deferred step runs in source order. After its callback returns, imports registered in the step resolve first, then its local declarations run before the builder continues. Imports are visible through `IResourceModelContext.RemoteModels`. A resource declaration can call `Require<T>()` to read an earlier local declaration and record it as an apply prerequisite.
 
-A bindable resource can attach an `IResourceBinding`. The model builder runs the binding's configuration callback and adds its referenced resource to the model. By default the owner depends on the reference. A binding can put its owner first when the referenced resource needs the owner to exist. Each model entry holds its typed resource and local `DependsOn` IDs.
+A resource can attach an `IResourceBinding`. After local declarations finish, the model builder walks the resources in registration order. It snapshots each resource's bindings when expansion of that resource begins, then runs those binding callbacks and registers their references. A newly registered reference is expanded in turn. By default the owner depends on the reference. A binding can put its owner first when the referenced resource needs the owner to exist. Each model entry holds its original resource instance and a snapshot of its local `DependsOn` IDs. Changes to the resource's own settable state are visible across builds when the caller reuses that instance.
 
 Identity exposes this through a fluent extension. In a Web declaration, `web.WithIdentity(context, "storefront-operations").RoleAssignments.AddRole("storefront-reader-grant", role, web)` attaches an identity and grants it a role. Each resource can attach one identity, which can receive multiple grants. The Web resource depends on the identity. The grant depends on the identity and the role definition, and carries the Web resource ID as its scope.
 
