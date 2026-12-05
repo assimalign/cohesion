@@ -52,4 +52,4 @@ a separate decision.
 - Role assignment names must be unique across a model, not only per identity.
 - An identity added with the base `AddResource` and no grant has no principal.
 - `ResourceLock` is declared but nothing applies it yet.
-- Validation of identity resources waits for the validator the owner plans.
+- Validation of identity resources waits for the planned per-package validator.
