@@ -17,6 +17,9 @@
 	<Folder Name="/fabric/Actions/Assimalign.Cohesion.Fabric.Actions/src/">
 		<Project Path="Actions/Assimalign.Cohesion.Fabric.Actions/src/Assimalign.Cohesion.Fabric.Actions.csproj" />
 	</Folder>
+	<Folder Name="/fabric/Actions/Assimalign.Cohesion.Fabric.Actions/tests/">
+		<Project Path="Actions/Assimalign.Cohesion.Fabric.Actions/tests/Assimalign.Cohesion.Fabric.Actions.Tests.csproj" />
+	</Folder>
 	<Folder Name="/fabric/Actions/Assimalign.Cohesion.Fabric.Actions.ResourceManager/" />
 	<Folder Name="/fabric/Actions/Assimalign.Cohesion.Fabric.Actions.ResourceManager/src/">
 		<Project Path="Actions/Assimalign.Cohesion.Fabric.Actions.ResourceManager/src/Assimalign.Cohesion.Fabric.Actions.ResourceManager.csproj" />

@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.Globalization;
+using System.Linq;
 
 namespace Assimalign.Cohesion.Fabric.Actions;
 
@@ -60,5 +62,51 @@ public sealed class ApplicationActionManifest
 
         return new ApplicationActionManifest(manifest,
             new ReadOnlyDictionary<ResourceId, IReadOnlyList<ResourceActionDefinition>>(actions));
+    }
+
+    /// <summary>
+    /// Snapshots action definitions declared beside the manifest, keyed by resource ID.
+    /// </summary>
+    /// <param name="manifest">The application manifest to publish.</param>
+    /// <param name="actions">The action definitions each resource exposes, keyed by the resource ID.</param>
+    /// <returns>The manifest and its read-only action catalog.</returns>
+    /// <exception cref="ArgumentNullException">
+    /// <paramref name="manifest"/>, <paramref name="actions"/>, a definition list, or a definition is <see langword="null"/>.
+    /// </exception>
+    /// <exception cref="ArgumentException">A key names no resource in <paramref name="manifest"/>.</exception>
+    /// <remarks>
+    /// The resources themselves carry no actions in this form. Resources with an empty list are omitted.
+    /// </remarks>
+    public static ApplicationActionManifest Create(ResourceModel manifest,
+        IReadOnlyDictionary<ResourceId, IReadOnlyList<ResourceActionDefinition>> actions)
+    {
+        ArgumentNullException.ThrowIfNull(manifest);
+        ArgumentNullException.ThrowIfNull(actions);
+        var resources = new HashSet<ResourceId>(manifest.Entries.Select(static entry => entry.Resource.Id));
+        var snapshots = new Dictionary<ResourceId, IReadOnlyList<ResourceActionDefinition>>(actions.Count);
+        foreach (var (resourceId, declared) in actions)
+        {
+            if (!resources.Contains(resourceId))
+            {
+                throw new ArgumentException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.ActionResourceMissing,
+                    resourceId), nameof(actions));
+            }
+
+            ArgumentNullException.ThrowIfNull(declared, nameof(actions));
+            if (declared.Count == 0)
+            {
+                continue;
+            }
+
+            ResourceActionDefinition[] snapshot = [.. declared];
+            foreach (var action in snapshot)
+            {
+                ArgumentNullException.ThrowIfNull(action, nameof(actions));
+            }
+            snapshots.Add(resourceId, Array.AsReadOnly(snapshot));
+        }
+
+        return new ApplicationActionManifest(manifest,
+            new ReadOnlyDictionary<ResourceId, IReadOnlyList<ResourceActionDefinition>>(snapshots));
     }
 }
