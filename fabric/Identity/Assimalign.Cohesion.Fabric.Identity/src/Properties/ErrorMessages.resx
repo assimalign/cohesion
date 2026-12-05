@@ -4,6 +4,7 @@
   <resheader name="version"><value>2.0</value></resheader>
   <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
   <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
-  <data name="IdentityAlreadyAttached" xml:space="preserve"><value>Resource '{0}' already has an identity.</value></data>
+  <data name="IdentityAlreadyAttached" xml:space="preserve"><value>Resource '{0}' already has identity '{1}'.</value></data>
+  <data name="IdentityRoleAssignmentConflict" xml:space="preserve"><value>Identity '{0}' already has role assignment '{1}' with a different role or scope.</value></data>
   <data name="IdentityPrincipalUnassigned" xml:space="preserve"><value>The principal ID of identity '{0}' is assigned when the model is built.</value></data>
 </root>

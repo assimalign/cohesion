@@ -17,6 +17,10 @@ internal sealed class IdentityRoleAssignmentResourceBinding : ResourceBinding<Id
         _scopeId = scopeId;
     }
 
+    internal ResourceName AssignmentName => Reference.Name;
+
+    internal bool Grants(ResourceId roleId, ResourceId scopeId) => _roleId == roleId && _scopeId == scopeId;
+
     public override ResourceBindingOrder Order => ResourceBindingOrder.OwnerFirst;
 
     protected override void Configure(IResourceModelContext context)

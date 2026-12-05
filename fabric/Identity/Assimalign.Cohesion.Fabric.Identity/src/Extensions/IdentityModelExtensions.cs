@@ -61,7 +61,7 @@ public static class IdentityModelExtensions
         /// <param name="configure">An optional callback that configures the identity.</param>
         /// <returns>The resource.</returns>
         /// <exception cref="ArgumentNullException">The resource is <see langword="null"/>.</exception>
-        /// <exception cref="InvalidOperationException">The resource already has an identity.</exception>
+        /// <exception cref="InvalidOperationException">The resource already has an identity with another name.</exception>
         public TResource WithIdentity(Action<IdentityResource>? configure = null)
         {
             ArgumentNullException.ThrowIfNull(resource);
@@ -76,18 +76,26 @@ public static class IdentityModelExtensions
         /// <returns>The resource.</returns>
         /// <exception cref="ArgumentNullException">The resource is <see langword="null"/>.</exception>
         /// <exception cref="ArgumentException"><paramref name="name"/> is empty or whitespace.</exception>
-        /// <exception cref="InvalidOperationException">The resource already has an identity.</exception>
+        /// <exception cref="InvalidOperationException">The resource already has an identity with another name.</exception>
         /// <remarks>
         /// A resource has at most one identity. The identity is applied before the resource, and its
-        /// principal ID is assigned when the model is built.
+        /// principal ID is assigned when the model is built. Repeating the call with the same name runs
+        /// <paramref name="configure"/> on the existing identity, so a callback that runs on every build can attach it.
         /// </remarks>
         public TResource WithIdentity(ResourceName name, Action<IdentityResource>? configure = null)
         {
             ArgumentNullException.ThrowIfNull(resource);
-            if (resource.TryGetIdentity(out _))
+            ArgumentException.ThrowIfNullOrWhiteSpace(name.Value, nameof(name));
+            if (resource.TryGetIdentity(out var existing))
             {
-                throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture,
-                    IdentityErrorMessages.IdentityAlreadyAttached, resource.Id));
+                if (existing.Name != name)
+                {
+                    throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture,
+                        IdentityErrorMessages.IdentityAlreadyAttached, resource.Id, existing.Name));
+                }
+
+                configure?.Invoke(existing);
+                return resource;
             }
 
             var identity = new IdentityResource(name);
