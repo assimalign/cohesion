@@ -15,6 +15,8 @@ public sealed class EgressGateway : FabricResource, INetworkEndpointResource
     {
     }
 
-    /// <summary>Gets the outbound addresses output.</summary>
+    /// <summary>
+    /// Gets the outbound addresses output.
+    /// </summary>
     public Output<string> Addresses => OutputOf<string>("addresses");
 }

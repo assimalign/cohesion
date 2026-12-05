@@ -15,7 +15,9 @@ public sealed record ProgramPortDescriptor(
     PortProtocol Protocol = PortProtocol.Tcp,
     ProgramPortExposure Exposure = ProgramPortExposure.ByDefault)
 {
-    /// <summary>Creates a descriptor for an AppHost port that can be exposed when named.</summary>
+    /// <summary>
+    /// Creates a descriptor for an AppHost port that can be exposed when named.
+    /// </summary>
     /// <param name="port">The port declared by the AppHost.</param>
     /// <returns>The port descriptor.</returns>
     public static ProgramPortDescriptor Create(ProgramPort port)

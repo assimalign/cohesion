@@ -1,6 +1,6 @@
 using System;
 
-namespace Assimalign.Cohesion.Fabric.Workloads.ResourceModel;
+namespace Assimalign.Cohesion.Fabric.Workloads;
 
 /// <summary>
 /// An HTTP probe on one of the workload's ports.

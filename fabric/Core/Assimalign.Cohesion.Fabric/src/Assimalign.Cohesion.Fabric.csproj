@@ -8,66 +8,12 @@
 		<CohesionProjectReference Include="Assimalign.Cohesion.Core" />
 	</ItemGroup>
 	<ItemGroup>
-
-		
-		<CohesionValueType
-			Include="ValueObjects\ResourceId.cs"
-			ObjectRuntimeType="String"
-			ObjectNamespace="Assimalign.Cohesion.Fabric"
-			ObjectAccessModifier="public"
-			ObjectHasImplicitOperators="true"
-			ObjectHasIsValidMethod="false" />
-		
-		<CohesionValueType 
-			Include="ValueObjects\ResourceName.cs"
-			ObjectRuntimeType="String"
-			ObjectNamespace="Assimalign.Cohesion.Fabric"
-			ObjectAccessModifier="public" 
-			ObjectHasImplicitOperators="true" 
-			ObjectHasIsValidMethod="false" />
-		
-		<CohesionValueType 
-			Include="ValueObjects\ResourceCategory.cs"
-			ObjectKind="Class" 
-			ObjectRuntimeType="String" 
-			ObjectNamespace="Assimalign.Cohesion.Fabric" 
-			ObjectAccessModifier="public" 
-			ObjectHasImplicitOperators="true" 
-			ObjectComparison="OrdinalIgnoreCase" 
-			ObjectHasIsValidMethod="false" />
-
-		<CohesionValueType
-			Include="ValueObjects\ApplicationId.cs"
-			ObjectRuntimeType="Guid"
-			ObjectNamespace="Assimalign.Cohesion.Fabric"
-			ObjectAccessModifier="public"
-			ObjectHasImplicitOperators="true"
-			ObjectHasIsValidMethod="false" />
-
-		<CohesionValueType
-			Include="ValueObjects\ApplicationName.cs"
-			ObjectRuntimeType="string"
-			ObjectNamespace="Assimalign.Cohesion.Fabric"
-			ObjectAccessModifier="public"
-			ObjectHasImplicitOperators="true"
-			ObjectHasIsValidMethod="false" />
-
-		<CohesionValueType
-			Include="ValueObjects\TenantId.cs"
-			ObjectRuntimeType="Guid"
-			ObjectNamespace="Assimalign.Cohesion.Fabric"
-			ObjectAccessModifier="public"
-			ObjectHasImplicitOperators="true"
-			ObjectHasIsValidMethod="false" />
-
-		<CohesionValueType
-			Include="ValueObjects\TenantName.cs"
-			ObjectRuntimeType="String"
-			ObjectNamespace="Assimalign.Cohesion.Fabric"
-			ObjectAccessModifier="public"
-			ObjectHasImplicitOperators="true"
-			ObjectHasIsValidMethod="false" />
-
-
+		<CohesionValueType Include="ValueObjects\ResourceId.cs" ObjectRuntimeType="String" ObjectNamespace="Assimalign.Cohesion.Fabric" ObjectAccessModifier="public" ObjectHasImplicitOperators="true" ObjectHasIsValidMethod="false" />
+		<CohesionValueType Include="ValueObjects\ResourceName.cs" ObjectRuntimeType="String" ObjectNamespace="Assimalign.Cohesion.Fabric" ObjectAccessModifier="public" ObjectHasImplicitOperators="true" ObjectHasIsValidMethod="false" />
+		<CohesionValueType Include="ValueObjects\ResourceCategory.cs" ObjectKind="Class" ObjectRuntimeType="String" ObjectNamespace="Assimalign.Cohesion.Fabric" ObjectAccessModifier="public" ObjectHasImplicitOperators="true" ObjectComparison="OrdinalIgnoreCase" ObjectHasIsValidMethod="false" />
+		<CohesionValueType Include="ValueObjects\ApplicationId.cs" ObjectRuntimeType="Guid" ObjectNamespace="Assimalign.Cohesion.Fabric" ObjectAccessModifier="public" ObjectHasImplicitOperators="true" ObjectHasIsValidMethod="false" />
+		<CohesionValueType Include="ValueObjects\ApplicationName.cs" ObjectRuntimeType="string" ObjectNamespace="Assimalign.Cohesion.Fabric" ObjectAccessModifier="public" ObjectHasImplicitOperators="true" ObjectHasIsValidMethod="false" />
+		<CohesionValueType Include="ValueObjects\TenantId.cs" ObjectRuntimeType="Guid" ObjectNamespace="Assimalign.Cohesion.Fabric" ObjectAccessModifier="public" ObjectHasImplicitOperators="true" ObjectHasIsValidMethod="false" />
+		<CohesionValueType Include="ValueObjects\TenantName.cs" ObjectRuntimeType="String" ObjectNamespace="Assimalign.Cohesion.Fabric" ObjectAccessModifier="public" ObjectHasImplicitOperators="true" ObjectHasIsValidMethod="false" />
 	</ItemGroup>
 </Project>

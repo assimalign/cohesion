@@ -5,6 +5,5 @@
 	</PropertyGroup>
 	<ItemGroup>
 		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Web" />
-        <CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Application" />
 	</ItemGroup>
 </Project>

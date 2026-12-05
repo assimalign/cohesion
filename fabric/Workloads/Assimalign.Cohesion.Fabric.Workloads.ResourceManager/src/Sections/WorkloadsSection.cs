@@ -18,7 +18,9 @@ public sealed class WorkloadsSection
         _scope = scope;
     }
 
-    /// <summary>Declares a workload.</summary>
+    /// <summary>
+    /// Declares a workload.
+    /// </summary>
     /// <typeparam name="TProject">The project the workload runs.</typeparam>
     /// <param name="name">The name of the resource.</param>
     /// <param name="declaration">The declaration of the resource.</param>
@@ -31,7 +33,9 @@ public sealed class WorkloadsSection
         where TProject : IProgramProject<Workload>
         => Declare(name, DeclarationCallback.Object(name, declaration), ProgramProject.Of<TProject, Workload>());
 
-    /// <summary>Declares a workload.</summary>
+    /// <summary>
+    /// Declares a workload.
+    /// </summary>
     /// <typeparam name="TProject">The project the workload runs.</typeparam>
     /// <param name="name">The name of the resource.</param>
     /// <param name="configure">The callback that configures the resource before it is declared.</param>
@@ -43,7 +47,9 @@ public sealed class WorkloadsSection
         where TProject : IProgramProject<Workload>
         => Declare(name, DeclarationCallback.Run(name, new(), configure), ProgramProject.Of<TProject, Workload>());
 
-    /// <summary>Declares a workload.</summary>
+    /// <summary>
+    /// Declares a workload.
+    /// </summary>
     /// <param name="name">The name of the resource.</param>
     /// <param name="declaration">The declaration of the resource.</param>
     /// <returns>The declared workload.</returns>
@@ -54,7 +60,9 @@ public sealed class WorkloadsSection
     public Workload AddWorkload(string name, WorkloadDeclaration declaration)
         => Declare(name, DeclarationCallback.Object(name, declaration), project: null);
 
-    /// <summary>Declares a workload.</summary>
+    /// <summary>
+    /// Declares a workload.
+    /// </summary>
     /// <param name="name">The name of the resource.</param>
     /// <param name="image">The image the workload runs.</param>
     /// <param name="configure">The callback that configures the resource before it is declared.</param>

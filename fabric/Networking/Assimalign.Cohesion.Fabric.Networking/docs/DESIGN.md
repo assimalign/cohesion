@@ -1,27 +1,20 @@
-# Assimalign.Cohesion.Fabric.Networking.ResourceModel Design
+# Assimalign.Cohesion.Fabric.Networking Design
 
 ## Design intent
 
-Fabric.Networking.ResourceModel defines portable exposure intent. A platform can realize that intent
-using its own routing and publication mechanisms.
+Fabric.Networking defines desired state for exposing a resource and routing inbound and
+outbound traffic. Each platform can realize that intent with its own networking primitives.
 
 ## Family map
 
-The Networking provider references Fabric.Networking.ResourceModel, which depends on Fabric.ResourceModel.
-The diagram shows the contract references within this family.
-
-```mermaid
-flowchart LR
-    Area["Assimalign.Cohesion.Fabric.Networking.ResourceProvider"] --> Model["Assimalign.Cohesion.Fabric.Networking.ResourceModel"]
-    Model --> FabricModel["Assimalign.Cohesion.Fabric.ResourceModel"]
-```
+Fabric.Networking depends on base Fabric for resources, model building, and typed output
+references. An exposure can target a resource from any area through `IResource`. A routed
+exposure and an egress rule use typed gateway references.
 
 ## Decisions
 
-- The exposure target is a structural `$ref`. Networking and Workloads remain independent.
-- `ExposureVisibility` is declared in `Assimalign.Cohesion.Fabric.Networking.ResourceModel` alongside the wire spec.
-
-## AOT posture
-
-`NetworkingJsonContext` uses source-generated serialization with camelCase property names, string
-enums, and unknown-member rejection.
+- `NetworkingSection` configures the model in declaration order and records local prerequisites.
+- Gateway listeners, exposure routes, and egress destinations validate their desired settings.
+- Imported gateways carry tenant and application IDs alongside the typed resource.
+- Hosts can be literals or references to resource outputs. A deployment adapter resolves output
+  values and serializes the desired state as required by its platform.

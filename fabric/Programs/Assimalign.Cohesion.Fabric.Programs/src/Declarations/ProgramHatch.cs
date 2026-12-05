@@ -10,7 +10,9 @@ public abstract class ProgramHatch : PlatformOptionsCollection
 {
     private ProgramPort[] _ports = [];
 
-    /// <summary>Sets the extra ports the hatch adds to the workload.</summary>
+    /// <summary>
+    /// Sets the extra ports the hatch adds to the workload.
+    /// </summary>
     /// <exception cref="FabricDeclarationException">The list or one of its ports is null.</exception>
     public DeclarationList<ProgramPort> Ports
     {

@@ -15,7 +15,9 @@ public sealed class ExternalWorkloadsSection
         _application = application;
     }
 
-    /// <summary>References a workload in another application.</summary>
+    /// <summary>
+    /// References a workload in another application.
+    /// </summary>
     /// <param name="name">The name of the resource.</param>
     /// <returns>The referenced workload.</returns>
     /// <exception cref="FabricDeclarationException">The resource name is invalid.</exception>

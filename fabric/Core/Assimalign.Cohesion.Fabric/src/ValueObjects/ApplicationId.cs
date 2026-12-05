@@ -17,4 +17,10 @@ public partial struct ApplicationId
     }
 
 
+    public static ApplicationId FromName(ApplicationName name)
+    {
+        return new ApplicationId(Guid.AsDeterministicGuid(name));
+    }
+
+
 }

@@ -4,7 +4,7 @@
 		<CohesionErrorMessagesClassName>StorageErrorMessages</CohesionErrorMessagesClassName>
 		<CohesionErrorMessagesNamespace>$(RootNamespace).Internal</CohesionErrorMessagesNamespace>
 		<Nullable>enable</Nullable>
-		<Description>AppHost volume declarations, handles, and permissions.</Description>
+		<Description>Declares Storage volumes in the Fabric resource model builder.</Description>
 	</PropertyGroup>
 	<ItemGroup>
 		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric" />

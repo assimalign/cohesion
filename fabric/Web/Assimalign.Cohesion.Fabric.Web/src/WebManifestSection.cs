@@ -6,18 +6,22 @@ using Assimalign.Cohesion.Fabric.Web.Internal;
 
 namespace Assimalign.Cohesion.Fabric.Web;
 
-/// <summary>Looks up Web resources declared in an application manifest.</summary>
+/// <summary>
+/// Looks up Web resources declared in an application manifest.
+/// </summary>
 public sealed class WebManifestSection
 {
-    private readonly ApplicationManifest _manifest;
+    private readonly IResourceModel _manifest;
 
-    internal WebManifestSection(ApplicationManifest manifest)
+    internal WebManifestSection(IResourceModel manifest)
     {
         ArgumentNullException.ThrowIfNull(manifest);
         _manifest = manifest;
     }
 
-    /// <summary>Gets a Web resource by its ID within the manifest.</summary>
+    /// <summary>
+    /// Gets a Web resource by its ID within the manifest.
+    /// </summary>
     /// <param name="id">The ID of the Web resource to find.</param>
     /// <returns>The Web resource declared in the manifest.</returns>
     /// <exception cref="ArgumentException">The resource ID is empty or whitespace.</exception>

@@ -22,7 +22,9 @@ public sealed class ExposureDeclaration : ResourceDeclaration
     private string? _path;
     private bool _stripPrefix;
 
-    /// <summary>Sets the program to expose.</summary>
+    /// <summary>
+    /// Sets the program to expose.
+    /// </summary>
     /// <exception cref="FabricDeclarationException">The target is null.</exception>
     /// <exception cref="InvalidOperationException">The member is already assigned or the declaration is closed.</exception>
     public required ProgramResource Target
@@ -34,7 +36,9 @@ public sealed class ExposureDeclaration : ResourceDeclaration
         }
     }
 
-    /// <summary>Sets the typed ports to expose in place of the target's default ports.</summary>
+    /// <summary>
+    /// Sets the typed ports to expose in place of the target's default ports.
+    /// </summary>
     /// <exception cref="FabricDeclarationException">The list or one of its ports is null.</exception>
     /// <exception cref="InvalidOperationException">The member is already assigned or the declaration is closed.</exception>
     public DeclarationList<PortName> Ports
@@ -46,7 +50,9 @@ public sealed class ExposureDeclaration : ResourceDeclaration
         }
     }
 
-    /// <summary>Sets who may reach a direct exposure.</summary>
+    /// <summary>
+    /// Sets who may reach a direct exposure.
+    /// </summary>
     /// <exception cref="InvalidOperationException">The member is already assigned or the declaration is closed.</exception>
     public ExposureVisibility Visibility
     {
@@ -57,7 +63,9 @@ public sealed class ExposureDeclaration : ResourceDeclaration
         }
     }
 
-    /// <summary>Sets the gateway that routes traffic to the target.</summary>
+    /// <summary>
+    /// Sets the gateway that routes traffic to the target.
+    /// </summary>
     /// <exception cref="FabricDeclarationException">The gateway is null.</exception>
     /// <exception cref="InvalidOperationException">The member is already assigned or the declaration is closed.</exception>
     public Gateway Gateway
@@ -69,7 +77,9 @@ public sealed class ExposureDeclaration : ResourceDeclaration
         }
     }
 
-    /// <summary>Sets the host name.</summary>
+    /// <summary>
+    /// Sets the host name.
+    /// </summary>
     /// <exception cref="FabricDeclarationException">The host is null.</exception>
     /// <exception cref="InvalidOperationException">The member is already assigned or the declaration is closed.</exception>
     public PortableValue<string> Host
@@ -81,7 +91,9 @@ public sealed class ExposureDeclaration : ResourceDeclaration
         }
     }
 
-    /// <summary>Sets the absolute route path on the gateway.</summary>
+    /// <summary>
+    /// Sets the absolute route path on the gateway.
+    /// </summary>
     /// <exception cref="FabricDeclarationException">The path is null.</exception>
     /// <exception cref="InvalidOperationException">The member is already assigned or the declaration is closed.</exception>
     public string Path
@@ -93,7 +105,9 @@ public sealed class ExposureDeclaration : ResourceDeclaration
         }
     }
 
-    /// <summary>Sets whether the gateway removes the route's path prefix.</summary>
+    /// <summary>
+    /// Sets whether the gateway removes the route's path prefix.
+    /// </summary>
     /// <exception cref="InvalidOperationException">The member is already assigned or the declaration is closed.</exception>
     public bool StripPrefix
     {
@@ -104,7 +118,9 @@ public sealed class ExposureDeclaration : ResourceDeclaration
         }
     }
 
-    /// <summary>Validates the target, selected ports and routing options and records the exposure.</summary>
+    /// <summary>
+    /// Validates the target, selected ports and routing options and records the exposure.
+    /// </summary>
     /// <param name="context">The context for the exposure.</param>
     /// <exception cref="InvalidOperationException">A reference is unavailable in this scope, a route is invalid or already claimed, or the target has no eligible ports or cannot expose a selected port.</exception>
     /// <exception cref="FabricDeclarationException">The host is invalid.</exception>

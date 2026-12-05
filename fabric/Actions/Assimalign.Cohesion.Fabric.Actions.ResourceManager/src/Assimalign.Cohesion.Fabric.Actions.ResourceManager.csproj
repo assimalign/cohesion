@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+	<PropertyGroup>
+		<RootNamespace>Assimalign.Cohesion.Fabric.Actions.ResourceManager</RootNamespace>
+		<Nullable>enable</Nullable>
+	</PropertyGroup>
+	<ItemGroup>
+		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Actions" />
+		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.ResourceManager" />
+	</ItemGroup>
+</Project>

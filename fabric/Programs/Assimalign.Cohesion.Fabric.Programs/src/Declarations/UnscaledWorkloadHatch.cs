@@ -8,7 +8,9 @@ public sealed class UnscaledWorkloadHatch : ProgramHatch
 {
     private int? _instances;
 
-    /// <summary>Sets the number of instances of the workload.</summary>
+    /// <summary>
+    /// Sets the number of instances of the workload.
+    /// </summary>
     public int Instances { init => _instances = value; }
 
     internal override int? DeclaredInstances => _instances;

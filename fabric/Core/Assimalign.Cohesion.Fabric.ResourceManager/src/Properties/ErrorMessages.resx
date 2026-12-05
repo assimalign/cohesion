@@ -6,6 +6,6 @@
   <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
   <data name="ManifestResourceMissing" xml:space="preserve"><value>The application manifest contains a missing resource.</value></data>
   <data name="ManifestResourceDuplicate" xml:space="preserve"><value>The application manifest declares resource ID '{0}' more than once.</value></data>
-  <data name="ManifestDependencyEndpointMissing" xml:space="preserve"><value>The dependency from resource '{0}' to prerequisite '{1}' must name two declared resources.</value></data>
+  <data name="ManifestDependencyEndpointMissing" xml:space="preserve"><value>The dependency from resource '{0}' to prerequisite '{1}' must name two resources in the manifest.</value></data>
   <data name="ManifestDependencyCycle" xml:space="preserve"><value>The application manifest contains a dependency cycle involving resource '{0}'.</value></data>
 </root>

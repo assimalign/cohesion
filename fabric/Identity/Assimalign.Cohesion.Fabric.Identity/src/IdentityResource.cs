@@ -1,33 +1,43 @@
-﻿namespace Assimalign.Cohesion.Fabric;
+namespace Assimalign.Cohesion.Fabric;
 
-/// <summary>Represents a named Identity resource in an application.</summary>
-public abstract class IdentityResource : IResource
+using Internal;
+
+/// <summary>
+/// Represents an application identity with a stable principal ID.
+/// </summary>
+public sealed class IdentityResource : BindableResource<IdentityResourceProperties>
 {
-    protected IdentityResource(ResourceName name, ResourceCategory category)
+    /// <summary>
+    /// Creates an identity resource with a supplied principal ID.
+    /// </summary>
+    public IdentityResource(ResourceName name)
     {
         Name = name;
-        Category = category;
-        Id = GetResourceId(category, name);
+        Category = ResourceCategory.Identity;
+        Properties = new IdentityResourceProperties(this);
     }
 
     /// <inheritdoc />
-    public ResourceId Id { get; }
+    public override ResourceName Name { get; }
 
     /// <inheritdoc />
-    public ResourceName Name { get; }
+    public override ResourceCategory Category { get; } 
 
-    /// <inheritdoc />
-    public ResourceCategory Category { get; }
+    /// <summary>
+    /// 
+    /// </summary>
+    /// <param name="assignmentName"></param>
+    /// <param name="roleId"></param>
+    public void AddRoleAssignment(ResourceName assignmentName, ResourceId roleId)
+    {
+        Bind(new IdentityResourceBinding<IdentityRoleAssignmentResource>(
+            new IdentityRoleAssignmentResource(assignmentName),
+            (context, reference) =>
+            {
 
-    /// <summary>Gets the bindings attached to this resource.</summary>
-    public ResourceBindingCollection Bindings { get; } = new();
+                var definition = context.Require<IdentityRoleDefinitionResource>(roleId);
 
-    IResourceBindingCollection IResource.Bindings => Bindings;
-
-    /// <summary>Creates the resource ID used by declarations and references.</summary>
-    /// <param name="category">The resource category.</param>
-    /// <param name="name">The resource name.</param>
-    /// <returns>The resource ID.</returns>
-    protected static ResourceId GetResourceId(ResourceCategory category, ResourceName name)
-        => (ResourceId)$"{category.Value}/{name.Value}";
+                reference.Properties.IdentityId = this.Properties.IdentityId;
+            }));
+    }
 }

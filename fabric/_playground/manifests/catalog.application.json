@@ -1,0 +1,23 @@
+{
+  "tenant": {
+    "name": "playground",
+    "id": "3adefd26-77ec-5968-8dcf-c94b5630d1de"
+  },
+  "application": {
+    "name": "catalog",
+    "id": "4a4ea16a-854b-5b67-9da5-f145ace9c4e2"
+  },
+  "resources": [
+    {
+      "id": "/tenants/playground/applications/catalog/providers/Cohesion.Web/App/catalog-api",
+      "type": "Cohesion.Web/App",
+      "apiVersion": "2026-12-01",
+      "spec": {
+        "source": {
+          "projectPath": "fabric/_playground/Playground.Web/Playground.Web.csproj",
+          "assemblyName": "Playground.Web"
+        }
+      }
+    }
+  ]
+}

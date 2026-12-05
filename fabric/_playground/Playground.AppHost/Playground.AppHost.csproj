@@ -6,8 +6,11 @@
 		<Nullable>enable</Nullable>
 	</PropertyGroup>
 	<ItemGroup>
+		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Actions" />
+		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Actions.ResourceManager" />
 		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Hosting" />
-		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Identity.Application" />
+		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Identity" />
+		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Platforms" />
 		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.ResourceManager" />
 		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Web.Application" />
 		<ProjectReference Include="..\Playground.Web\Playground.Web.csproj" />

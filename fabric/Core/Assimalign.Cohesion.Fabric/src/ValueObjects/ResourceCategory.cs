@@ -2,7 +2,9 @@ using System;
 
 namespace Assimalign.Cohesion.Fabric;
 
-/// <summary>Identifies an area and resource type.</summary>
+/// <summary>
+/// Identifies an area and resource type.
+/// </summary>
 public partial class ResourceCategory
 {
     private ResourceCategory(string value)
@@ -20,7 +22,9 @@ public partial class ResourceCategory
         Type = value[(separator + 1)..];
     }
 
-    /// <summary>Creates a resource category from its namespace and type.</summary>
+    /// <summary>
+    /// Creates a resource category from its namespace and type.
+    /// </summary>
     /// <param name="ns">The namespace that owns the type.</param>
     /// <param name="type">The name of the resource type.</param>
     public ResourceCategory(string ns, string type)
@@ -28,9 +32,13 @@ public partial class ResourceCategory
     {
     }
 
-    /// <summary>Gets the namespace that owns the type.</summary>
+    /// <summary>
+    /// Gets the namespace that owns the type.
+    /// </summary>
     public string Namespace { get; }
 
-    /// <summary>Gets the name of the resource type.</summary>
+    /// <summary>
+    /// Gets the name of the resource type.
+    /// </summary>
     public string Type { get; }
 }

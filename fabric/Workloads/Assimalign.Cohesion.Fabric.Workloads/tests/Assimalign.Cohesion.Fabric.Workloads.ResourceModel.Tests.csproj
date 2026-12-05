@@ -12,6 +12,8 @@
 		<CohesionPackageReference Include="coverlet.collector" />
 	</ItemGroup>
 	<ItemGroup>
-		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Workloads.ResourceModel" />
+		<!-- The original cases cover the retired JSON contract and platform capability model. -->
+		<Compile Remove="WorkloadCapabilitiesTests.cs;WorkloadsJsonContextTests.cs" />
+		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Workloads" />
 	</ItemGroup>
 </Project>

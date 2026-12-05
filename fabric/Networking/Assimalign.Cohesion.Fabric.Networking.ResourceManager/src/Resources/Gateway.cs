@@ -15,6 +15,8 @@ public sealed class Gateway : FabricResource, INetworkEndpointResource
     {
     }
 
-    /// <summary>Gets the address output.</summary>
+    /// <summary>
+    /// Gets the address output.
+    /// </summary>
     public Output<string> Address => OutputOf<string>("address");
 }

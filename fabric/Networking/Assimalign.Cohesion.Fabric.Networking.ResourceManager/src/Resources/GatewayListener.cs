@@ -16,7 +16,9 @@ public sealed class GatewayListener
     private int _port;
     private PortableValue<string>? _host;
 
-    /// <summary>Sets the required listener port number.</summary>
+    /// <summary>
+    /// Sets the required listener port number.
+    /// </summary>
     /// <exception cref="ArgumentException">The port is outside the range 1 to 65535.</exception>
     public required int Port
     {
@@ -24,7 +26,9 @@ public sealed class GatewayListener
             string.Format(CultureInfo.CurrentCulture, NetworkingErrorMessages.NetworkingPortNumberInvalid, value));
     }
 
-    /// <summary>Sets the host name.</summary>
+    /// <summary>
+    /// Sets the host name.
+    /// </summary>
     /// <exception cref="FabricDeclarationException">The host is null.</exception>
     public PortableValue<string> Host { init => _host = FabricDeclarationException.ThrowIfNullDeclarationMember(value, "Host"); }
 

@@ -11,7 +11,9 @@ namespace Assimalign.Cohesion.Fabric;
 // Deviates from the repo interface-first rule per design decision: an AppHost constructs a workload port with target-typed new(...).
 public sealed class ProgramPort
 {
-    /// <summary>Initializes a workload port.</summary>
+    /// <summary>
+    /// Initializes a workload port.
+    /// </summary>
     /// <param name="name">The port name.</param>
     /// <param name="number">The port number.</param>
     /// <param name="protocol">The transport protocol.</param>
@@ -28,14 +30,20 @@ public sealed class ProgramPort
         Protocol = protocol;
     }
 
-    /// <summary>Gets the port name.</summary>
+    /// <summary>
+    /// Gets the port name.
+    /// </summary>
     public string Name { get; }
 
-    /// <summary>Gets the port number.</summary>
+    /// <summary>
+    /// Gets the port number.
+    /// </summary>
     [JsonPropertyName("port")]
     public int Number { get; }
 
-    /// <summary>Gets the transport protocol.</summary>
+    /// <summary>
+    /// Gets the transport protocol.
+    /// </summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public PortProtocol Protocol { get; }
 }

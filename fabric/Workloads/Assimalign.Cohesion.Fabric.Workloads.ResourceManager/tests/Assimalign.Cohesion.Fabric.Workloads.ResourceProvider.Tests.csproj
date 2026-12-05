@@ -5,10 +5,10 @@
 		<IsPackable>false</IsPackable>
 	</PropertyGroup>
 	<ItemGroup>
-		<Compile Include="$(CohesionRepositoryDirectory)build\TestSupport\FabricConsumerCompilation.cs" Link="Shared\FabricConsumerCompilation.cs" />
+		<!-- These cases exercised the retired AppHost declarations and their compiler fixtures. -->
+		<Compile Remove="CompileRefusalTests.cs;WorkloadDeclarationTests.cs;TestObjects\**" />
 	</ItemGroup>
 	<ItemGroup>
-		<CohesionPackageReference Include="Microsoft.CodeAnalysis.CSharp" />
 		<CohesionPackageReference Include="Microsoft.NET.Test.Sdk" />
 		<CohesionPackageReference Include="Shouldly" />
 		<CohesionPackageReference Include="xunit" />
@@ -17,9 +17,5 @@
 	</ItemGroup>
 	<ItemGroup>
 		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Workloads.ResourceProvider" />
-		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Hosting" />
-	</ItemGroup>
-	<ItemGroup>
-		<CohesionAnalyzerAsProjectReference Include="Assimalign.Cohesion.SourceGeneration.Fabric" />
 	</ItemGroup>
 </Project>

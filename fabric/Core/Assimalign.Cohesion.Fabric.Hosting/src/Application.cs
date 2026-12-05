@@ -7,12 +7,12 @@ namespace Assimalign.Cohesion.Fabric.Hosting;
 
 internal sealed class Application : Host<ApplicationContext>, IApplication
 {
-    private readonly ApplicationManifest _manifest;
+    private readonly ResourceModel _model;
 
-    internal Application(ApplicationContext context, ApplicationManifest manifest) : base(new Options())
+    internal Application(ApplicationContext context, ResourceModel model) : base(new Options())
     {
         Context = context;
-        _manifest = manifest;
+        _model = model;
     }
 
     public override ApplicationContext Context { get; }
@@ -26,7 +26,7 @@ internal sealed class Application : Host<ApplicationContext>, IApplication
         => ((IHost)this).StopAsync(cancellationToken);
 
     protected override Task OnStartingAsync(CancellationToken cancellationToken = default)
-        => Context.Runner.RunAsync(_manifest, cancellationToken);
+        => Context.Runner.RunAsync(_model, cancellationToken);
 
     private sealed class Options : HostOptions<ApplicationContext>;
 }

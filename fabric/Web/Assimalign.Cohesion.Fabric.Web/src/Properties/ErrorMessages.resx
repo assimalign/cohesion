@@ -7,4 +7,5 @@
   <data name="ManifestResourceDuplicate" xml:space="preserve"><value>The application manifest declares resource ID '{0}' more than once.</value></data>
   <data name="ManifestResourceMissing" xml:space="preserve"><value>The application manifest has no resource with ID '{0}'.</value></data>
   <data name="ManifestResourceTypeMismatch" xml:space="preserve"><value>Resource '{0}' has type '{1}'. The Web section requires a Web resource.</value></data>
+  <data name="InvalidCorsOrigin" xml:space="preserve"><value>A CORS origin must be an absolute HTTP or HTTPS origin with a host and optional port.</value></data>
 </root>

@@ -12,13 +12,17 @@ public sealed class Workload : ProgramResource
 {
     internal static ResourceTypeName Type => WorkloadResourceTypes.Workloads;
 
-    /// <summary>Gets the defaults supplied by the workload type.</summary>
+    /// <summary>
+    /// Gets the defaults supplied by the workload type.
+    /// </summary>
     public static ProgramDescriptor Descriptor { get; } = new() { Class = WorkloadClass.Stateless, HasScale = true };
 
     internal Workload(ResourceIdentity identity) : base(identity, Descriptor)
     {
     }
 
-    /// <summary>Gets the workload's URL output.</summary>
+    /// <summary>
+    /// Gets the workload's URL output.
+    /// </summary>
     public Output<string> Url => OutputOf<string>("url");
 }

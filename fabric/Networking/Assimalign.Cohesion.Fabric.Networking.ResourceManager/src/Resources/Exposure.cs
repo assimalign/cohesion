@@ -16,6 +16,8 @@ public sealed class Exposure : FabricResource
     {
     }
 
-    /// <summary>Gets the address output.</summary>
+    /// <summary>
+    /// Gets the address output.
+    /// </summary>
     public Output<string> Address => OutputOf<string>("address");
 }

@@ -12,20 +12,26 @@ public static partial class InProcessFabricApplicationExtensions
 {
     extension(Platforms)
     {
-        /// <summary>Gets the in-process platform target.</summary>
+        /// <summary>
+        /// Gets the in-process platform target.
+        /// </summary>
         public static FabricApplicationTarget InProcess => InProcessPlatform.AuthoringPlatform;
     }
 
     extension(IFabricApplicationBuilder app)
     {
-        /// <summary>Gets the section for declarations scoped to the in-process platform.</summary>
+        /// <summary>
+        /// Gets the section for declarations scoped to the in-process platform.
+        /// </summary>
         /// <exception cref="InvalidOperationException">The application does not target the in-process platform.</exception>
         public InProcessSection InProcess => new(app);
     }
 
     extension(WorkloadHatch hatch)
     {
-        /// <summary>Sets the in-process configuration of the workload hatch.</summary>
+        /// <summary>
+        /// Sets the in-process configuration of the workload hatch.
+        /// </summary>
         /// <exception cref="FabricDeclarationException">The assigned block is null.</exception>
         /// <exception cref="InvalidOperationException">A block for this platform is already assigned or the hatch is sealed.</exception>
         public InProcessWorkloadOptions InProcess
@@ -36,7 +42,9 @@ public static partial class InProcessFabricApplicationExtensions
 
     extension(WorkloadDeclaration workload)
     {
-        /// <summary>Sets the in-process configuration of the workload.</summary>
+        /// <summary>
+        /// Sets the in-process configuration of the workload.
+        /// </summary>
         /// <exception cref="FabricDeclarationException">The assigned block is null.</exception>
         /// <exception cref="InvalidOperationException">A block for this platform is already assigned or the declaration is sealed.</exception>
         public InProcessWorkloadOptions InProcess

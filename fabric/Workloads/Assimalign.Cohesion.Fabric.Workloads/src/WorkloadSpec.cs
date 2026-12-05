@@ -1,28 +1,14 @@
-using System;
 using System.Collections.Generic;
-using System.Text.Json;
 
-using Assimalign.Cohesion.Fabric.ResourceModel;
-
-namespace Assimalign.Cohesion.Fabric.Workloads.ResourceModel;
+namespace Assimalign.Cohesion.Fabric.Workloads;
 
 /// <summary>
-/// The desired state of a <c>Cohesion.Workloads/workloads</c> resource: the portable core (tier
-/// T0) every platform implements, emulates, or rejects, plus the typed platform blocks (tier T1).
+/// Desired settings shared by image and project workloads.
 /// </summary>
-/// <remarks>
-/// Init properties rather than a positional record, so the spec can gain portable fields without
-/// breaking callers. A field moves into the portable core once two platforms implement it natively.
-/// </remarks>
 public sealed record WorkloadSpec
 {
     /// <summary>
-    /// Gets what the workload runs.
-    /// </summary>
-    public required WorkloadSource Source { get; init; }
-
-    /// <summary>
-    /// Gets how many instances run. A platform's <see cref="WorkloadCapabilities.MaxReplicas"/> bounds it.
+    /// Gets how many instances run.
     /// </summary>
     public int Replicas { get; init; } = 1;
 
@@ -33,9 +19,9 @@ public sealed record WorkloadSpec
 
     /// <summary>
     /// Gets the configuration the workload receives, by configuration key. A value is a literal or
-    /// a <c>$ref</c> to another resource's output.
+    /// a reference to another resource's output.
     /// </summary>
-    public IReadOnlyDictionary<string, FabricValue<string>> Settings { get; init; } = new Dictionary<string, FabricValue<string>>();
+    public IReadOnlyDictionary<string, ResourceValue<string>> Settings { get; init; } = new Dictionary<string, ResourceValue<string>>();
 
     /// <summary>
     /// Gets a value indicating whether each instance keeps a stable identity and storage across restarts.
@@ -56,10 +42,4 @@ public sealed record WorkloadSpec
     /// Gets the readiness probe, if any.
     /// </summary>
     public WorkloadProbe? Readiness { get; init; }
-
-    /// <summary>
-    /// Gets the typed platform blocks, by platform. A driver sees only its own platform's block,
-    /// and each block carries its own <c>apiVersion</c>.
-    /// </summary>
-    public IReadOnlyDictionary<PlatformName, JsonElement> Platforms { get; init; } = new Dictionary<PlatformName, JsonElement>();
 }

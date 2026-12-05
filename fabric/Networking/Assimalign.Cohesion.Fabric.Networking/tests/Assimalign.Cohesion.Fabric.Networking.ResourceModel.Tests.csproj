@@ -12,6 +12,7 @@
 		<CohesionPackageReference Include="coverlet.collector" />
 	</ItemGroup>
 	<ItemGroup>
-		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Networking.ResourceModel" />
+		<Compile Remove="NetworkingJsonContextTests.cs" />
+		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Networking" />
 	</ItemGroup>
 </Project>

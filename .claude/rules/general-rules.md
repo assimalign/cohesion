@@ -70,6 +70,16 @@ their area in their name to prevent collisions.
 ```
 These are also centrally managed. Don't duplicate per project unless the project genuinely needs to deviate.
 
+### XML documentation summaries
+
+Always put the opening `<summary>` tag, the summary text, and the closing `</summary>` tag on separate `///` lines. Never write an inline `<summary>`, even for a single sentence.
+
+```csharp
+/// <summary>
+/// Your summary.
+/// </summary>
+```
+
 ### Markdown files use UPPERCASE
 - ✅ `README.md`, `CONTRIBUTING.md`, `LICENSE`
 - ❌ `readme.md`, `contributing.md`

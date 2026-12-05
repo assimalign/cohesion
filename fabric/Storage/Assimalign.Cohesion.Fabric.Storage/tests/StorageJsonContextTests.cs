@@ -18,6 +18,7 @@ public class StorageJsonContextTests
         volume.ShouldNotBeNull();
         volume.CapacityBytes.ShouldBe(10737418240);
         volume.AccessMode.ShouldBe(VolumeAccessMode.ReadWriteOnce);
+        volume.Reclaim.ShouldBe(VolumeReclaim.Delete);
         JsonSerializer.Serialize(VolumeAccessMode.ReadWriteMany, StorageJsonContext.Default.VolumeAccessMode).ShouldBe("\"ReadWriteMany\"");
     }
 

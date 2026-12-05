@@ -16,7 +16,9 @@ public sealed class GatewayDeclaration : BindableDeclaration
 {
     private DeclarationMap<GatewayListener>? _listeners;
 
-    /// <summary>Sets the gateway's listeners by name.</summary>
+    /// <summary>
+    /// Sets the gateway's listeners by name.
+    /// </summary>
     /// <exception cref="FabricDeclarationException">The listener map is null.</exception>
     /// <exception cref="InvalidOperationException">The member is already assigned or the declaration is closed.</exception>
     public required DeclarationMap<GatewayListener> Listeners
@@ -30,7 +32,9 @@ public sealed class GatewayDeclaration : BindableDeclaration
         }
     }
 
-    /// <summary>Validates and records the gateway listeners.</summary>
+    /// <summary>
+    /// Validates and records the gateway listeners.
+    /// </summary>
     /// <param name="context">The context for the gateway.</param>
     /// <exception cref="FabricDeclarationException">A listener name or host is invalid.</exception>
     /// <exception cref="InvalidOperationException">The map has no listeners, a host reference is unavailable in this scope, or listeners repeat a host and port.</exception>

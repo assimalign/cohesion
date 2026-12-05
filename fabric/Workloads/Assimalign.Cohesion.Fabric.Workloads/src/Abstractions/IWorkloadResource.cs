@@ -1,12 +1,17 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Text;
-
-namespace Assimalign.Cohesion.Fabric.Workloads;
+﻿namespace Assimalign.Cohesion.Fabric.Workloads;
 
 /// <summary>
-/// Represents a resource with configurable worloads
+/// Represents the desired state of a workload.
 /// </summary>
 public interface IWorkloadResource : IResource
 {
+    /// <summary>
+    /// Gets the program or image to run.
+    /// </summary>
+    WorkloadSource Source { get; }
+
+    /// <summary>
+    /// Gets the workload settings.
+    /// </summary>
+    WorkloadSpec Spec { get; }
 }

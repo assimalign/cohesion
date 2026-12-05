@@ -1,33 +1,25 @@
-﻿using System;
+using System;
 using System.Linq;
 
 namespace Assimalign.Cohesion.Fabric;
 
-/// <summary>Represents an application role that can be used in a resource binding.</summary>
-public sealed class IdentityRoleDefinitionResource : IdentityResource
+/// <summary>
+/// Represents an application role that can be used in a resource binding.
+/// </summary>
+public sealed class IdentityRoleDefinitionResource : Resource<IdentityRoleDefinitionResourceProperties>
 {
-    private static readonly ResourceCategory _category = new("Cohesion.Identity", "RoleDefinition");
-
-    /// <summary>Creates a role resource from its name and permissions.</summary>
-    public IdentityRoleDefinitionResource(ResourceName name, RoleDefinition definition)
-        : base(name, _category)
+    /// <summary>
+    /// Creates an identity resource with a supplied principal ID.
+    /// </summary>
+    public IdentityRoleDefinitionResource(ResourceName name)
     {
-        ArgumentNullException.ThrowIfNull(definition);
-        Definition = new RoleDefinition
-        {
-            Permissions = Array.AsReadOnly(definition.Permissions.ToArray()),
-        };
+        Name = name;
+        Category = ResourceCategory.IdentityRoleDefinition;
     }
 
-    /// <summary>Gets the role definition captured by this declaration.</summary>
-    public RoleDefinition Definition { get; }
+    /// <inheritdoc />
+    public override ResourceName Name { get; }
 
-    /// <summary>Gets the resource ID used for a role definition with the supplied name.</summary>
-    /// <param name="name">The name of the role definition.</param>
-    /// <returns>The typed resource ID.</returns>
-    public static ResourceId GetId(ResourceName name)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(name);
-        return GetResourceId(_category, name);
-    }
+    /// <inheritdoc />
+    public override ResourceCategory Category { get; }
 }

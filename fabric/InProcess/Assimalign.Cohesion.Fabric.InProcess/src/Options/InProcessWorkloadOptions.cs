@@ -12,7 +12,9 @@ public sealed class InProcessWorkloadOptions : PlatformOptions
 {
     private string? _contentRoot;
 
-    /// <summary>Sets the directory the program runs with, relative to the application.</summary>
+    /// <summary>
+    /// Sets the directory the program runs with, relative to the application.
+    /// </summary>
     /// <exception cref="FabricDeclarationException">The content root is null.</exception>
     [JsonIgnore]
     public string ContentRoot { init => _contentRoot = FabricDeclarationException.ThrowIfNullDeclarationMember(value, "ContentRoot"); }

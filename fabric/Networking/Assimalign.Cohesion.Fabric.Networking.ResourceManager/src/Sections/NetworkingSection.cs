@@ -18,7 +18,9 @@ public sealed class NetworkingSection
         _scope = scope;
     }
 
-    /// <summary>Declares an exposure.</summary>
+    /// <summary>
+    /// Declares an exposure.
+    /// </summary>
     /// <param name="name">The name of the resource.</param>
     /// <param name="declaration">The declaration of the resource.</param>
     /// <returns>The declared exposure.</returns>
@@ -29,7 +31,9 @@ public sealed class NetworkingSection
     public Exposure AddExposure(string name, ExposureDeclaration declaration)
         => new(_scope.Declare(Exposure.Type, name, DeclarationCallback.Object(name, declaration)));
 
-    /// <summary>Declares an exposure.</summary>
+    /// <summary>
+    /// Declares an exposure.
+    /// </summary>
     /// <param name="name">The name of the resource.</param>
     /// <param name="target">The program to expose.</param>
     /// <param name="configure">The callback that configures the resource before it is declared.</param>
@@ -41,7 +45,9 @@ public sealed class NetworkingSection
         string name, ProgramResource target, Action<ExposureDeclaration>? configure = null)
         => new(_scope.Declare(Exposure.Type, name, DeclarationCallback.Run(name, new() { Target = target }, configure)));
 
-    /// <summary>Declares a gateway.</summary>
+    /// <summary>
+    /// Declares a gateway.
+    /// </summary>
     /// <param name="name">The name of the resource.</param>
     /// <param name="declaration">The declaration of the resource.</param>
     /// <returns>The declared gateway.</returns>
@@ -52,7 +58,9 @@ public sealed class NetworkingSection
     public Gateway AddGateway(string name, GatewayDeclaration declaration)
         => new(_scope.Declare(Gateway.Type, name, DeclarationCallback.Object(name, declaration)));
 
-    /// <summary>Declares a gateway.</summary>
+    /// <summary>
+    /// Declares a gateway.
+    /// </summary>
     /// <param name="name">The name of the resource.</param>
     /// <param name="listeners">The gateway's named listeners.</param>
     /// <param name="configure">The callback that configures the resource before it is declared.</param>
@@ -65,7 +73,9 @@ public sealed class NetworkingSection
         => new(_scope.Declare(
             Gateway.Type, name, DeclarationCallback.Run(name, new() { Listeners = listeners }, configure)));
 
-    /// <summary>Declares an egress gateway.</summary>
+    /// <summary>
+    /// Declares an egress gateway.
+    /// </summary>
     /// <param name="name">The name of the resource.</param>
     /// <param name="declaration">The declaration of the resource.</param>
     /// <returns>The declared egress gateway.</returns>
@@ -76,7 +86,9 @@ public sealed class NetworkingSection
     public EgressGateway AddEgressGateway(string name, EgressGatewayDeclaration declaration)
         => new(_scope.Declare(EgressGateway.Type, name, DeclarationCallback.Object(name, declaration)));
 
-    /// <summary>Declares an egress gateway.</summary>
+    /// <summary>
+    /// Declares an egress gateway.
+    /// </summary>
     /// <param name="name">The name of the resource.</param>
     /// <param name="configure">The callback that configures the resource before it is declared.</param>
     /// <returns>The declared egress gateway.</returns>
@@ -86,7 +98,9 @@ public sealed class NetworkingSection
     public EgressGateway AddEgressGateway(string name, Action<EgressGatewayDeclaration>? configure = null)
         => new(_scope.Declare(EgressGateway.Type, name, DeclarationCallback.Run(name, new(), configure)));
 
-    /// <summary>Declares an egress rule.</summary>
+    /// <summary>
+    /// Declares an egress rule.
+    /// </summary>
     /// <param name="name">The name of the resource.</param>
     /// <param name="declaration">The declaration of the resource.</param>
     /// <returns>The declared egress rule.</returns>
@@ -97,7 +111,9 @@ public sealed class NetworkingSection
     public EgressRule AddEgressRule(string name, EgressRuleDeclaration declaration)
         => new(_scope.Declare(EgressRule.Type, name, DeclarationCallback.Object(name, declaration)));
 
-    /// <summary>Declares an egress rule.</summary>
+    /// <summary>
+    /// Declares an egress rule.
+    /// </summary>
     /// <param name="name">The name of the resource.</param>
     /// <param name="from">The resource whose outbound traffic is allowed.</param>
     /// <param name="through">The gateway the traffic uses.</param>

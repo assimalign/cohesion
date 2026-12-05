@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 
 namespace Assimalign.Cohesion.Fabric.Storage.ResourceModel;
 
@@ -6,8 +7,7 @@ namespace Assimalign.Cohesion.Fabric.Storage.ResourceModel;
 /// workloads that mount it.
 /// </summary>
 /// <remarks>
-/// A workload mounts a volume through a <c>$ref</c>, so the Storage and Workloads areas do not
-/// reference each other (rule F4). Init properties, so the spec can grow without breaking callers.
+/// Workloads can reference the volume by its resource ID.
 /// </remarks>
 public sealed record VolumeSpec
 {
@@ -20,4 +20,10 @@ public sealed record VolumeSpec
     /// Gets how workloads may mount the volume.
     /// </summary>
     public VolumeAccessMode AccessMode { get; init; } = VolumeAccessMode.ReadWriteOnce;
+
+    /// <summary>
+    /// Gets what happens to the volume when it is released.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public VolumeReclaim Reclaim { get; init; } = VolumeReclaim.Delete;
 }

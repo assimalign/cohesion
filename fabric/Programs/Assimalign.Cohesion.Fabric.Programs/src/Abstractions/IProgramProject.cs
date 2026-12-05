@@ -11,6 +11,8 @@ public interface IProgramProject<TResource> where TResource : ProgramResource
     /// </summary>
     static abstract string Path { get; }
 
-    /// <summary>Gets the name of the program assembly, when known.</summary>
+    /// <summary>
+    /// Gets the name of the program assembly, when known.
+    /// </summary>
     static virtual string? AssemblyName => null;
 }

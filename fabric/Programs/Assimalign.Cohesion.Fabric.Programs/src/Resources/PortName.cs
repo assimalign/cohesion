@@ -8,7 +8,9 @@ namespace Assimalign.Cohesion.Fabric;
 // Deviates from the repo interface-first rule per design decision: the concrete port handle carries the selected program and port name.
 public sealed class PortName
 {
-    /// <summary>Creates a typed handle to a declared or predefined port.</summary>
+    /// <summary>
+    /// Creates a typed handle to a declared or predefined port.
+    /// </summary>
     /// <param name="name">The port name.</param>
     /// <param name="ownerType">The resource type that defines the port.</param>
     /// <param name="owner">The resource instance, if known.</param>

@@ -26,7 +26,9 @@ public sealed class WorkloadDeclaration : BindableDeclaration, IProgramDeclarati
 
     void IProgramDeclaration.RunsProject(ProgramProject value) => _project = value;
 
-    /// <summary>Sets the container image the workload runs.</summary>
+    /// <summary>
+    /// Sets the container image the workload runs.
+    /// </summary>
     /// <exception cref="FabricDeclarationException">The image is null.</exception>
     /// <exception cref="InvalidOperationException">The member is already assigned or the declaration is closed.</exception>
     public string Image
@@ -38,7 +40,9 @@ public sealed class WorkloadDeclaration : BindableDeclaration, IProgramDeclarati
         }
     }
 
-    /// <summary>Sets the ports declared for the workload.</summary>
+    /// <summary>
+    /// Sets the ports declared for the workload.
+    /// </summary>
     /// <exception cref="FabricDeclarationException">The list or one of its ports is null.</exception>
     /// <exception cref="InvalidOperationException">The member is already assigned or the declaration is closed.</exception>
     public DeclarationList<ProgramPort> Ports
@@ -50,7 +54,9 @@ public sealed class WorkloadDeclaration : BindableDeclaration, IProgramDeclarati
         }
     }
 
-    /// <summary>Sets the instance range for the workload.</summary>
+    /// <summary>
+    /// Sets the instance range for the workload.
+    /// </summary>
     /// <exception cref="FabricDeclarationException">The replica range is null.</exception>
     /// <exception cref="InvalidOperationException">The member is already assigned or the declaration is closed.</exception>
     public Scale Scale
@@ -62,7 +68,9 @@ public sealed class WorkloadDeclaration : BindableDeclaration, IProgramDeclarati
         }
     }
 
-    /// <summary>Sets the configuration values delivered to the workload.</summary>
+    /// <summary>
+    /// Sets the configuration values delivered to the workload.
+    /// </summary>
     /// <exception cref="FabricDeclarationException">The settings map is null.</exception>
     /// <exception cref="InvalidOperationException">The member is already assigned or the declaration is closed.</exception>
     public Settings Settings
@@ -81,7 +89,9 @@ public sealed class WorkloadDeclaration : BindableDeclaration, IProgramDeclarati
         }
     }
 
-    /// <summary>Sets whether the workload keeps state across restarts.</summary>
+    /// <summary>
+    /// Sets whether the workload keeps state across restarts.
+    /// </summary>
     /// <exception cref="InvalidOperationException">The member is already assigned or the declaration is closed.</exception>
     public bool Stateful
     {
@@ -92,7 +102,9 @@ public sealed class WorkloadDeclaration : BindableDeclaration, IProgramDeclarati
         }
     }
 
-    /// <summary>Sets the volumes and paths the workload mounts.</summary>
+    /// <summary>
+    /// Sets the volumes and paths the workload mounts.
+    /// </summary>
     /// <exception cref="FabricDeclarationException">The list or one of its mounts is null.</exception>
     /// <exception cref="InvalidOperationException">The member is already assigned or the declaration is closed.</exception>
     public DeclarationList<Mount> Mounts
@@ -108,7 +120,9 @@ public sealed class WorkloadDeclaration : BindableDeclaration, IProgramDeclarati
         }
     }
 
-    /// <summary>Sets the placement class of the workload.</summary>
+    /// <summary>
+    /// Sets the placement class of the workload.
+    /// </summary>
     /// <exception cref="FabricDeclarationException">The placement class is null.</exception>
     /// <exception cref="InvalidOperationException">The member is already assigned or the declaration is closed.</exception>
     public WorkloadClass Class
@@ -120,7 +134,9 @@ public sealed class WorkloadDeclaration : BindableDeclaration, IProgramDeclarati
         }
     }
 
-    /// <summary>Sets the size selected from the environment's placement sizes.</summary>
+    /// <summary>
+    /// Sets the size selected from the environment's placement sizes.
+    /// </summary>
     /// <exception cref="FabricDeclarationException">The size is null.</exception>
     /// <exception cref="InvalidOperationException">The member is already assigned or the declaration is closed.</exception>
     public Size Size
@@ -132,7 +148,9 @@ public sealed class WorkloadDeclaration : BindableDeclaration, IProgramDeclarati
         }
     }
 
-    /// <summary>Validates and records the workload source, scaling, ports, settings and mounts.</summary>
+    /// <summary>
+    /// Validates and records the workload source, scaling, ports, settings and mounts.
+    /// </summary>
     /// <param name="context">The context for the workload.</param>
     /// <exception cref="InvalidOperationException">The source, state, placement class, scale, ports, settings or mounts conflict with the declaration rules.</exception>
     protected override void OnDeclare(IFabricResourceDeclarationContext context)

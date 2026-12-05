@@ -1,7 +1,18 @@
-# Assimalign.Cohesion.Fabric.Storage.ResourceModel
+# Assimalign.Cohesion.Fabric.Storage
 
-`VolumeSpec` describes capacity and access mode. `StorageResourceTypes` supplies the volume
-resource type id. `StorageJsonContext` reads and writes the portable volume spec.
+A `VolumeResource` represents the desired state of a volume that workloads can mount. Its
+`VolumeSpec` describes capacity, access mode, and reclaim policy. `StorageJsonContext` can read
+and write the spec.
 
-The project references Fabric.ResourceModel. The [Storage provider](../../Assimalign.Cohesion.Fabric.Storage.ResourceProvider/docs/OVERVIEW.md)
-owns the AppHost declarations and access mode enum. See [DESIGN.md](DESIGN.md).
+Reference `Assimalign.Cohesion.Fabric.Storage.Application` to declare a volume through the
+`Storage` extension property on a resource model builder. The callback runs when the model builds.
+
+```csharp
+builder.Model.Storage.AddVolume("orders-data", "10Gi", volume =>
+{
+    volume.Reclaim = VolumeReclaim.Retain;
+});
+```
+
+Use the callback overload that receives `IResourceModelContext` when the volume depends on
+another resource in the model.

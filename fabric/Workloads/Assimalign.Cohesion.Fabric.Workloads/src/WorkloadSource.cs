@@ -1,21 +1,13 @@
 using System;
-using System.Text.Json.Serialization;
 
-namespace Assimalign.Cohesion.Fabric.Workloads.ResourceModel;
+namespace Assimalign.Cohesion.Fabric.Workloads;
 
 /// <summary>
 /// What a workload runs: a program the platform builds or loads, or an image.
 /// </summary>
-/// <remarks>
-/// A platform declares which sources it supports through
-/// <see cref="WorkloadCapabilities.ProgramSource"/> and <see cref="WorkloadCapabilities.ImageSource"/>.
-/// The in-process platform runs programs; container platforms run images. A source read from
-/// JSON can name both or neither; <see cref="WorkloadCapabilities.Check"/> refuses it.
-/// </remarks>
 public sealed record WorkloadSource
 {
-    [JsonConstructor]
-    internal WorkloadSource(string? program, string? image, string? tier = null)
+    private WorkloadSource(string? program, string? image, string? tier = null)
     {
         Program = program;
         Image = image;
@@ -35,7 +27,6 @@ public sealed record WorkloadSource
     /// <summary>
     /// Gets the program's named tier, or <see langword="null"/> for its primary entry.
     /// </summary>
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Tier { get; }
 
     /// <summary>

@@ -1,14 +1,14 @@
-using System.Threading.Tasks;
+using System;
 
 namespace Assimalign.Cohesion.Fabric;
 
 /// <summary>
-/// Represents a resource and it's state
+/// Represents a typed resource and its desired state.
 /// </summary>
 public interface IResource
 {
     /// <summary>
-    /// Gets the uni
+    /// Gets the resource identifier.
     /// </summary>
     ResourceId Id { get; }
 
@@ -25,5 +25,5 @@ public interface IResource
     /// <summary>
     /// 
     /// </summary>
-    IResourceBindingCollection Bindings { get; }
+    IResourceProperties? Properties { get; }
 }

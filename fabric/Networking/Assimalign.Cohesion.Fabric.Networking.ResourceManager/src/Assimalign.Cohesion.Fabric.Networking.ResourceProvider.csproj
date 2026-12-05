@@ -1,14 +1,14 @@
 <Project Sdk="Microsoft.NET.Sdk">
 	<PropertyGroup>
 		<RootNamespace>Assimalign.Cohesion.Fabric.Providers</RootNamespace>
-		<CohesionErrorMessagesClassName>NetworkingErrorMessages</CohesionErrorMessagesClassName>
-		<CohesionErrorMessagesNamespace>$(RootNamespace).Internal</CohesionErrorMessagesNamespace>
 		<Nullable>enable</Nullable>
-		<Description>AppHost declarations, handles, and permissions for exposures, gateways, and egress.</Description>
+		<IsPackable>false</IsPackable>
+		<Description>Reserved for Networking resource providers. The networking declarations are in Fabric.Networking.</Description>
 	</PropertyGroup>
 	<ItemGroup>
-		<InternalsVisibleTo Include="Assimalign.Cohesion.Fabric.Networking.ResourceProvider.Tests" />
-		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Programs" />
-		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Networking.ResourceModel" />
+		<!-- Preserve the previous AppHost implementation as reference. -->
+		<Compile Remove="Declarations\**;Extensions\**;Internal\**;Resources\**;Sections\**" />
+		<EmbeddedResource Remove="Properties\ErrorMessages.resx" />
+		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Networking" />
 	</ItemGroup>
 </Project>

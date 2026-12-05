@@ -14,7 +14,9 @@ public static class ProgramDeclarationExtensions
 {
     extension(IFabricResourceDeclarationContext context)
     {
-        /// <summary>Gets the defaults supplied by the program type, if any.</summary>
+        /// <summary>
+        /// Gets the defaults supplied by the program type, if any.
+        /// </summary>
         internal ProgramDescriptor? ProgramDescriptor => ProgramDeclarationContext.Find(context.Identity)?.Defaults;
 
         /// <summary>
@@ -38,12 +40,16 @@ public static class ProgramDeclarationExtensions
             }
         }
 
-        /// <summary>Records the workload's placement class.</summary>
+        /// <summary>
+        /// Records the workload's placement class.
+        /// </summary>
         /// <param name="workloadClass">The class selected for the workload.</param>
         public void ReportClass(WorkloadClass? workloadClass)
             => ProgramDeclarationContext.For(context).Class = workloadClass;
 
-        /// <summary>Records the tier names of a composite resource.</summary>
+        /// <summary>
+        /// Records the tier names of a composite resource.
+        /// </summary>
         /// <param name="tiers">The names of the composite tiers.</param>
         public void ReportComposite(params string[] tiers)
             => ProgramDeclarationContext.For(context).Composite = string.Join(" and ", tiers);
@@ -109,7 +115,9 @@ public static class ProgramDeclarationExtensions
             }
         }
 
-        /// <summary>Validates and records additional ports.</summary>
+        /// <summary>
+        /// Validates and records additional ports.
+        /// </summary>
         /// <param name="added">The ports contributed by the declaration.</param>
         /// <param name="where">The location described by the diagnostic.</param>
         /// <exception cref="InvalidOperationException">A port name or number/protocol pair is already used.</exception>

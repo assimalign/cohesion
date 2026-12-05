@@ -9,7 +9,9 @@ namespace Assimalign.Cohesion.Fabric;
 // Deviates from the repo interface-first rule per design decision: an AppHost constructs a mount with target-typed new(...).
 public sealed class Mount
 {
-    /// <summary>Initializes a volume mount.</summary>
+    /// <summary>
+    /// Initializes a volume mount.
+    /// </summary>
     /// <param name="volume">The volume to mount.</param>
     /// <param name="path">The absolute path at which to mount the volume.</param>
     /// <exception cref="ArgumentException">The volume or path is null, or the path is relative.</exception>
@@ -24,9 +26,13 @@ public sealed class Mount
             string.Format(CultureInfo.CurrentCulture, ErrorMessages.MountPathInvalid, path));
     }
 
-    /// <summary>Gets the volume to mount.</summary>
+    /// <summary>
+    /// Gets the volume to mount.
+    /// </summary>
     public VolumeResource Volume { get; }
 
-    /// <summary>Gets the absolute mount path.</summary>
+    /// <summary>
+    /// Gets the absolute mount path.
+    /// </summary>
     public string Path { get; }
 }

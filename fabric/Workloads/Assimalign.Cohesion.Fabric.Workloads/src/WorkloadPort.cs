@@ -1,17 +1,17 @@
 using System;
 using System.Globalization;
-using System.Text.Json.Serialization;
+using System.Linq;
 
-using Assimalign.Cohesion.Fabric.ResourceModel;
-
-namespace Assimalign.Cohesion.Fabric.Workloads.ResourceModel;
+namespace Assimalign.Cohesion.Fabric.Workloads;
 
 /// <summary>
 /// Describes a port a workload listens on.
 /// </summary>
 public sealed record WorkloadPort
 {
-    /// <summary>Initializes a workload port.</summary>
+    /// <summary>
+    /// Initializes a workload port.
+    /// </summary>
     /// <param name="name">The port name.</param>
     /// <param name="number">The port number.</param>
     /// <param name="protocol">The transport protocol.</param>
@@ -23,9 +23,15 @@ public sealed record WorkloadPort
             throw new ArgumentException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.WorkloadPortNumberInvalid, number));
         }
 
-        if (!ResourceName.IsValid(name, out _) || name.Contains('.'))
+        if (name is null || name.Length is < 1 or > 63 || !char.IsAsciiLetterLower(name[0]) ||
+            !name.All(static character => char.IsAsciiLetterLower(character) || char.IsAsciiDigit(character) || character == '-'))
         {
             throw new ArgumentException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.WorkloadPortNameInvalid, name));
+        }
+
+        if (!Enum.IsDefined(protocol))
+        {
+            throw new ArgumentOutOfRangeException(nameof(protocol));
         }
 
         Name = name;
@@ -33,14 +39,18 @@ public sealed record WorkloadPort
         Protocol = protocol;
     }
 
-    /// <summary>Gets the port name.</summary>
+    /// <summary>
+    /// Gets the port name.
+    /// </summary>
     public string Name { get; }
 
-    /// <summary>Gets the port number.</summary>
-    [JsonPropertyName("port")]
+    /// <summary>
+    /// Gets the port number.
+    /// </summary>
     public int Number { get; }
 
-    /// <summary>Gets the transport protocol.</summary>
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    /// <summary>
+    /// Gets the transport protocol.
+    /// </summary>
     public WorkloadPortProtocol Protocol { get; }
 }

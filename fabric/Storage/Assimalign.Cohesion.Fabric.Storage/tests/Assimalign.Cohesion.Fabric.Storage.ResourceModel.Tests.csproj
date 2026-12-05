@@ -12,6 +12,6 @@
 		<CohesionPackageReference Include="coverlet.collector" />
 	</ItemGroup>
 	<ItemGroup>
-		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Storage.ResourceModel" />
+		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Storage" />
 	</ItemGroup>
 </Project>

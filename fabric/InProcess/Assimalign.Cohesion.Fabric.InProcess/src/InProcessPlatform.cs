@@ -75,7 +75,9 @@ public sealed class InProcessPlatform : FabricPlatform
     /// <inheritdoc />
     public override PlatformApiVersion Version => PlatformContractVersion;
 
-    /// <summary>Registers the in-process fault classifier, workload options reader, and driver.</summary>
+    /// <summary>
+    /// Registers the in-process fault classifier, workload options reader, and driver.
+    /// </summary>
     /// <param name="platform">The platform registry receiving the registrations.</param>
     /// <exception cref="System.ArgumentNullException"><paramref name="platform"/> is null.</exception>
     /// <exception cref="System.InvalidOperationException">Configuration has ended, the platform is different, or the workload options reader or driver is already registered.</exception>
