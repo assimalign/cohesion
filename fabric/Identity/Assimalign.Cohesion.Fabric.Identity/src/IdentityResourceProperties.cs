@@ -22,9 +22,13 @@ public class IdentityResourceProperties : ResourceProperties
     /// Gets the principal ID used in role assignments.
     /// </summary>
     /// <remarks>
-    /// The ID is derived from the owning tenant, application, and identity resource ID when the model is built.
+    /// The ID is derived from the owning tenant, application, and identity resource ID when a model that declares
+    /// the identity through <c>AddIdentity</c>, <c>WithIdentity</c> or a role assignment is built.
     /// </remarks>
-    /// <exception cref="InvalidOperationException">The identity has yet to be built into a model.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The identity has no principal ID yet: no model that declares it through <c>AddIdentity</c>, <c>WithIdentity</c>
+    /// or a role assignment has been built. A build that adds it only as a plain resource assigns none.
+    /// </exception>
     public IdentityId IdentityId
     {
         get => _identityId ?? throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture,

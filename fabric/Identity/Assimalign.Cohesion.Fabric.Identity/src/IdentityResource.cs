@@ -13,6 +13,11 @@ public sealed class IdentityResource : Resource<IdentityResourceProperties>
     /// <summary>
     /// Creates an identity resource.
     /// </summary>
+    /// <remarks>
+    /// The identity has no principal ID until a model that declares it through <c>AddIdentity</c>,
+    /// <c>WithIdentity</c> or a role assignment is built. Adding it to a model only as a plain resource assigns
+    /// none, and reading <see cref="IdentityResourceProperties.IdentityId"/> then throws.
+    /// </remarks>
     /// <param name="name">The identity name.</param>
     /// <exception cref="ArgumentException"><paramref name="name"/> is empty or whitespace.</exception>
     public IdentityResource(ResourceName name)

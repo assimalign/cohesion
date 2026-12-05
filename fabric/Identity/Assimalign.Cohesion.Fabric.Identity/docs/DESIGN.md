@@ -17,8 +17,9 @@ flowchart LR
 Arrows point from a prerequisite to the resource applied after it.
 
 - `WithIdentity` binds one identity to a resource with `ReferenceFirst`, so the identity is
-  applied before the resource that runs as it. A repeated `WithIdentity` with the same name reuses
-  the attached identity and runs its callback again; another name throws. A repeated
+  applied before the resource that runs as it. A repeated `WithIdentity` with the same name returns
+  the attached identity; another name throws. `WithIdentity` returns the identity, so a grant
+  chains on it: `web.WithIdentity("ops").AddRoleAssignment(...)`. A repeated
   `AddRoleAssignment` with the same name, role and scope keeps the existing grant; the same name with
   a different role or scope throws. Both are safe in a callback that runs on every build.
 - `AddRoleAssignment` binds the assignment to its identity with `OwnerFirst` and requires the role
@@ -31,7 +32,11 @@ Arrows point from a prerequisite to the resource applied after it.
 A principal ID is the deterministic GUID of `{tenantId}/{applicationId}/{resourceId}`
 (`IdentityId.FromResource`). It is assigned during model build, from the build's tenant and
 application, so the same identity name in another tenant or application gets another principal.
-Reading `IdentityResourceProperties.IdentityId` before a build throws.
+The build assigns it only to an identity declared through `AddIdentity`, `WithIdentity` or a role
+assignment. An identity added with the base `AddResource` and no grant builds without a principal,
+and reading `IdentityResourceProperties.IdentityId` throws, before or after a build, with a message
+that names the three declarations. Closing that gap needs a hook in base Fabric, which is left to
+a separate decision.
 
 ## Absent pieces
 

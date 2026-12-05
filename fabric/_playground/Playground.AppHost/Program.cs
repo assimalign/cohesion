@@ -65,8 +65,8 @@ builder.Model.Web.Add<Projects.PlaygroundWeb>("storefront", (context, web) =>
 
     if (withIdentity)
     {
-        web.WithIdentity("storefront-operations", identity => identity.AddRoleAssignment(
-            "storefront-reader-grant", IdentityRoleDefinitionResource.GetId(readerRole), web.Id));
+        web.WithIdentity("storefront-operations").AddRoleAssignment(
+            "storefront-reader-grant", IdentityRoleDefinitionResource.GetId(readerRole), web.Id);
     }
 });
 

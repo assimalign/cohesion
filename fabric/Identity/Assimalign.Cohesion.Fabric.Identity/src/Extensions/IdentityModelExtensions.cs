@@ -53,76 +53,60 @@ public static class IdentityModelExtensions
         }
     }
 
-    extension<TResource>(TResource resource) where TResource : IBindableResource
+    extension(IBindableResource resource)
     {
         /// <summary>
         /// Attaches an identity, named after the resource, that the resource runs as.
         /// </summary>
-        /// <param name="configure">An optional callback that configures the identity.</param>
-        /// <returns>The resource.</returns>
+        /// <returns>The attached identity, not the resource.</returns>
         /// <exception cref="ArgumentNullException">The resource is <see langword="null"/>.</exception>
         /// <exception cref="InvalidOperationException">The resource already has an identity with another name.</exception>
-        public TResource WithIdentity(Action<IdentityResource>? configure = null)
+        public IdentityResource WithIdentity()
         {
             ArgumentNullException.ThrowIfNull(resource);
-            return resource.WithIdentity(resource.Name, configure);
+            return resource.WithIdentity(resource.Name);
         }
 
         /// <summary>
         /// Attaches a named identity that the resource runs as.
         /// </summary>
         /// <param name="name">The identity name.</param>
-        /// <param name="configure">An optional callback that configures the identity.</param>
-        /// <returns>The resource.</returns>
+        /// <returns>The attached identity, not the resource.</returns>
         /// <exception cref="ArgumentNullException">The resource is <see langword="null"/>.</exception>
         /// <exception cref="ArgumentException"><paramref name="name"/> is empty or whitespace.</exception>
         /// <exception cref="InvalidOperationException">The resource already has an identity with another name.</exception>
         /// <remarks>
         /// A resource has at most one identity. The identity is applied before the resource, and its
-        /// principal ID is assigned when the model is built. Repeating the call with the same name runs
-        /// <paramref name="configure"/> on the existing identity, so a callback that runs on every build can attach it.
+        /// principal ID is assigned when the model is built. Repeating the call with the same name returns the
+        /// identity already attached, so a callback that runs on every build can attach it.
         /// </remarks>
-        public TResource WithIdentity(ResourceName name, Action<IdentityResource>? configure = null)
+        public IdentityResource WithIdentity(ResourceName name)
         {
             ArgumentNullException.ThrowIfNull(resource);
             ArgumentException.ThrowIfNullOrWhiteSpace(name.Value, nameof(name));
             if (resource.TryGetIdentity(out var existing))
             {
-                if (existing.Name != name)
-                {
-                    throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture,
+                return existing.Name == name ? existing
+                    : throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture,
                         IdentityErrorMessages.IdentityAlreadyAttached, resource.Id, existing.Name));
-                }
-
-                configure?.Invoke(existing);
-                return resource;
             }
 
             var identity = new IdentityResource(name);
-            configure?.Invoke(identity);
             resource.Bind(new IdentityResourceBinding(identity));
-            return resource;
+            return identity;
         }
-    }
 
-    extension(IBindableResource resource)
-    {
         /// <summary>
-        /// Gets the identity attached to the resource, if it has one.
+        /// Gets the identity attached to the resource by <c>WithIdentity</c>, if it has one.
         /// </summary>
         /// <param name="identity">The attached identity.</param>
-        /// <returns><see langword="true"/> when the resource has an identity.</returns>
-        /// <exception cref="ArgumentNullException">The resource is <see langword="null"/>.</exception>
-        public bool TryGetIdentity([NotNullWhen(true)] out IdentityResource? identity)
+        /// <returns><see langword="true"/> when the resource has an attached identity.</returns>
+        internal bool TryGetIdentity([NotNullWhen(true)] out IdentityResource? identity)
         {
-            ArgumentNullException.ThrowIfNull(resource);
-            foreach (var binding in resource.Bindings)
+            if (resource.TryGetBinding<IdentityResourceBinding>(out var binding))
             {
-                if (binding.Reference is IdentityResource attached)
-                {
-                    identity = attached;
-                    return true;
-                }
+                identity = binding.Reference;
+                return true;
             }
 
             identity = null;

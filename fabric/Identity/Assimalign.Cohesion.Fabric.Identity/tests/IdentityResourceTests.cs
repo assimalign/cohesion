@@ -18,14 +18,14 @@ public sealed class IdentityResourceTests
     public void Build_WithAttachedIdentity_ShouldDerivePinnedPrincipalId()
     {
         // Arrange
-        var app = new TestAppResource("storefront").WithIdentity();
+        var app = new TestAppResource("storefront");
+        var identity = app.WithIdentity();
         var builder = CreateBuilder(_tenantId).AddResource(app);
 
         // Act
         builder.Build();
 
         // Assert
-        app.TryGetIdentity(out var identity).ShouldBeTrue();
         identity.Id.Value.ShouldBe("cohesion.identity/identity/storefront");
         ((Guid)identity.Properties.IdentityId).ShouldBe(new Guid("a96b1740-4665-5e8d-8ee0-7792305da9cc"));
     }
@@ -34,14 +34,14 @@ public sealed class IdentityResourceTests
     public void Build_InAnotherTenant_ShouldDeriveDifferentPrincipalId()
     {
         // Arrange
-        var app = new TestAppResource("storefront").WithIdentity();
+        var app = new TestAppResource("storefront");
+        var identity = app.WithIdentity();
         var builder = CreateBuilder(_otherTenantId).AddResource(app);
 
         // Act
         builder.Build();
 
         // Assert
-        app.TryGetIdentity(out var identity).ShouldBeTrue();
         ((Guid)identity.Properties.IdentityId).ShouldBe(new Guid("a7c4091b-2dba-5f2a-aebb-48a755b9fae1"));
     }
 
@@ -59,10 +59,26 @@ public sealed class IdentityResourceTests
     }
 
     [Fact]
+    public void IdentityId_AfterBuildAsPlainResource_ShouldThrow()
+    {
+        // Arrange
+        var identity = new IdentityResource("orphan");
+        var builder = CreateBuilder(_tenantId).AddResource(identity);
+        builder.Build();
+
+        // Act
+        Action read = () => _ = identity.Properties.IdentityId;
+
+        // Assert
+        read.ShouldThrow<InvalidOperationException>().Message.ShouldContain("WithIdentity", Case.Sensitive);
+    }
+
+    [Fact]
     public void WithIdentity_WhenResourceHasIdentity_ShouldRefuseSecondIdentity()
     {
         // Arrange
-        var app = new TestAppResource("storefront").WithIdentity();
+        var app = new TestAppResource("storefront");
+        app.WithIdentity();
 
         // Act
         var attach = () => app.WithIdentity("storefront-operations");
@@ -77,9 +93,9 @@ public sealed class IdentityResourceTests
     {
         // Arrange
         var role = new IdentityRoleDefinitionResource("reader");
-        IdentityResource? identity = null;
-        var app = new TestAppResource("storefront").WithIdentity(attached => identity = attached);
-        identity!.AddRoleAssignment("storefront-reader", role.Id, app.Id);
+        var app = new TestAppResource("storefront");
+        var identity = app.WithIdentity();
+        identity.AddRoleAssignment("storefront-reader", role.Id, app.Id);
         var builder = CreateBuilder(_tenantId).AddResource(app).AddResource(role);
 
         // Act
@@ -120,8 +136,9 @@ public sealed class IdentityResourceTests
     public void Build_WithUndeclaredRole_ShouldRefuseModel()
     {
         // Arrange
-        var app = new TestAppResource("storefront").WithIdentity(identity =>
-            identity.AddRoleAssignment("storefront-reader", IdentityRoleDefinitionResource.GetId("reader"), "test.app/app/storefront"));
+        var app = new TestAppResource("storefront");
+        app.WithIdentity().AddRoleAssignment(
+            "storefront-reader", IdentityRoleDefinitionResource.GetId("reader"), "test.app/app/storefront");
         var builder = CreateBuilder(_tenantId).AddResource(app);
 
         // Act
@@ -136,8 +153,8 @@ public sealed class IdentityResourceTests
     {
         // Arrange
         var role = new IdentityRoleDefinitionResource("reader");
-        var app = new TestAppResource("storefront").WithIdentity(identity =>
-            identity.AddRoleAssignment("storefront-reader", role.Id, "test.app/app/storefront"));
+        var app = new TestAppResource("storefront");
+        app.WithIdentity().AddRoleAssignment("storefront-reader", role.Id, "test.app/app/storefront");
         var builder = CreateBuilder(_tenantId).AddResource(app).AddResource(role);
 
         // Act
@@ -153,12 +170,11 @@ public sealed class IdentityResourceTests
     public void WithIdentity_WithSameName_ShouldReuseAttachedIdentity()
     {
         // Arrange
-        IdentityResource? first = null;
-        IdentityResource? second = null;
-        var app = new TestAppResource("storefront").WithIdentity(identity => first = identity);
+        var app = new TestAppResource("storefront");
+        var first = app.WithIdentity();
 
         // Act
-        app.WithIdentity("storefront", identity => second = identity);
+        var second = app.WithIdentity("storefront");
 
         // Assert
         second.ShouldBeSameAs(first);
@@ -203,7 +219,11 @@ public sealed class IdentityResourceTests
         var app = new TestAppResource("storefront");
         var builder = CreateBuilder(_tenantId)
             .AddResource(role)
-            .AddResource(_ => app.WithIdentity(identity => identity.AddRoleAssignment("storefront-reader", role.Id, app.Id)));
+            .AddResource(_ =>
+            {
+                app.WithIdentity().AddRoleAssignment("storefront-reader", role.Id, app.Id);
+                return app;
+            });
 
         // Act
         var first = builder.Build();
@@ -216,7 +236,7 @@ public sealed class IdentityResourceTests
             second.Entries[index].DependsOn.ShouldBe(first.Entries[index].DependsOn);
         }
         app.Bindings.Count.ShouldBe(1);
-        app.TryGetIdentity(out var identity).ShouldBeTrue();
+        var identity = second.GetResourceOfType<IdentityResource>().Single();
         identity.Bindings.Count.ShouldBe(1);
     }
 
