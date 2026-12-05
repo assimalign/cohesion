@@ -26,10 +26,11 @@ public sealed class WebApplicationSection
         Action<IResourceModelContext, WebResource> configure) where TProject : IProgramProject<WebResource>
     {
         ArgumentNullException.ThrowIfNull(configure);
-        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        ArgumentException.ThrowIfNullOrWhiteSpace(name.Value, nameof(name));
         return _builder.AddResource(context =>
         {
-            var resource = new WebResource(name, TProject.Path, TProject.AssemblyName);
+            var resource = new WebResource(name);
+            resource.Properties.Program = new ProgramInfo { ProjectPath = TProject.Path, AssemblyName = TProject.AssemblyName };
             configure(context, resource);
             return resource;
         });

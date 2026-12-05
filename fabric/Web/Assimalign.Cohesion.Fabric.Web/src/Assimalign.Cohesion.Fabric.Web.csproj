@@ -6,8 +6,6 @@
 		<CohesionErrorMessagesNamespace>$(RootNamespace).Internal</CohesionErrorMessagesNamespace>
 	</PropertyGroup>
 	<ItemGroup>
-		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Actions" />
 		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Programs" />
-		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Identity" />
 	</ItemGroup>
 </Project>

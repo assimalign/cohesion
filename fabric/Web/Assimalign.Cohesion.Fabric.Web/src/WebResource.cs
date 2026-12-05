@@ -1,8 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
 
-using Assimalign.Cohesion.Fabric.Actions;
-
 namespace Assimalign.Cohesion.Fabric.Web;
 
 /// <summary>
@@ -10,12 +8,25 @@ namespace Assimalign.Cohesion.Fabric.Web;
 /// </summary>
 public sealed class WebResource : ProgramResource<WebResourceProperties> //, IResourceWithActions
 {
-    
+    /// <summary>
+    /// Creates a Web resource with default properties.
+    /// </summary>
+    /// <param name="name">The resource name.</param>
+    /// <exception cref="ArgumentException"><paramref name="name"/> is empty or whitespace.</exception>
     public WebResource(ResourceName name)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(name.Value, nameof(name));
         Name = name;
         Category = ResourceCategory.WebApp;
+        Properties = new WebResourceProperties();
     }
+
+    /// <summary>
+    /// Gets the model ID of a Web resource with the supplied name.
+    /// </summary>
+    /// <param name="name">The resource name.</param>
+    /// <returns>The resource ID.</returns>
+    public static ResourceId GetId(ResourceName name) => new(name, ResourceCategory.WebApp);
 
     /// <inheritdoc />
     public override ResourceName Name { get; }
