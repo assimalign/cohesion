@@ -1,6 +1,6 @@
 <Project>
     <PropertyGroup>
-        <TargetFrameworkLatest>net11.0</TargetFrameworkLatest>
+        <TargetFrameworkLatest>net10.0</TargetFrameworkLatest>
         <TargetFrameworkForAnalyzers>netstandard2.0</TargetFrameworkForAnalyzers>
         <TargetFrameworkForLibraries>$(TargetFrameworkLatest)</TargetFrameworkForLibraries>
         <TargetFrameworkForResources>$(TargetFrameworkLatest)</TargetFrameworkForResources>
@@ -16,7 +16,7 @@
 		<RollForward>LatestPatch</RollForward>
     </PropertyGroup>
     <PropertyGroup>
-        <LangVersion>Latest</LangVersion>
+        <LangVersion>Preview</LangVersion>
         <!--
             Repo-wide opt-in to runtime preview APIs (emits [assembly: RequiresPreviewFeatures]).
             This is the documented default (see .claude/rules/general-rules.md). It must live here because the attribute
