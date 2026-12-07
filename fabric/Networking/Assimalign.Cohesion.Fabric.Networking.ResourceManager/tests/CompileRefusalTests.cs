@@ -3,14 +3,14 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
-using Assimalign.Cohesion.Fabric.Hosting;
+using Assimalign.Cohesion.Fabric.Application.Hosting;
 using Assimalign.Cohesion.Fabric;
 using Assimalign.Cohesion.Testing;
 
 using Shouldly;
 using Xunit;
 
-namespace Assimalign.Cohesion.Fabric.Networking.ResourceProvider.Tests;
+namespace Assimalign.Cohesion.Fabric.Networking.ResourceManager.Tests;
 
 public sealed class CompileRefusalTests
 {

@@ -1,5 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
+
+using Assimalign.Cohesion.Fabric.Serialization;
 
 namespace Assimalign.Cohesion.Fabric;
 
@@ -53,6 +56,20 @@ public abstract class Resource : IBindableResource
     /// </summary>
     /// <param name="binding">The binding being added.</param>
     protected virtual void OnBind(IResourceBinding binding) { }
+
+    /// <summary>
+    /// Writes the resource's properties.
+    /// </summary>
+    /// <param name="writer">The writer, positioned inside the resource's properties object.</param>
+    /// <remarks>
+    /// A model serializer calls this for each resource it writes; the method writes property names and values only.
+    /// A type that a model serializer reads back also implements <see cref="IResourceReadable{TSelf}"/>, whose
+    /// <c>Read</c> accepts what this writes. The base method throws: a type that is never serialized does not
+    /// override it.
+    /// </remarks>
+    /// <exception cref="NotSupportedException">The resource type does not write its properties.</exception>
+    protected internal virtual void WriteProperties(ResourceModelWriter writer)
+        => throw new NotSupportedException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.ResourceNotWritable, GetType().FullName));
 
     /// <summary>
     /// Creates the definition that registers this resource in a built model.

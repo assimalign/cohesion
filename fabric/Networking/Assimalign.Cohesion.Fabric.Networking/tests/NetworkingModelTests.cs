@@ -6,7 +6,7 @@ using Assimalign.Cohesion.Fabric.Networking;
 using Shouldly;
 using Xunit;
 
-namespace Assimalign.Cohesion.Fabric.Networking.ResourceModel.Tests;
+namespace Assimalign.Cohesion.Fabric.Networking.Tests;
 
 public sealed class NetworkingModelTests
 {

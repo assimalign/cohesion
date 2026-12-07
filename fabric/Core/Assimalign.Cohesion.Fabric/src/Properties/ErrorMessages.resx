@@ -20,4 +20,23 @@
   <data name="ResourcePropertyNotWritable" xml:space="preserve"><value>The property '{0}' of the resource '{1}' is not writable.</value></data>
   <data name="ResourcePropertyChangeRepeated" xml:space="preserve"><value>The property '{0}' of the resource '{1}' is named more than once.</value></data>
   <data name="ResourcePropertyChangeValueInvalid" xml:space="preserve"><value>The value for the property '{0}' must be a '{1}'.</value></data>
+  <data name="SerializerCategoryDuplicate" xml:space="preserve"><value>A resource type for category '{0}' is already in the serializer context.</value></data>
+  <data name="ModelResourceNotWritable" xml:space="preserve"><value>The resource '{0}' does not derive from Resource, so the model serializer cannot write it.</value></data>
+
+  <data name="ModelJsonInvalid" xml:space="preserve"><value>The resource model document is not valid JSON: {0}</value></data>
+
+  <data name="ModelFieldMissing" xml:space="preserve"><value>The resource model document lacks the required field '{0}'.</value></data>
+  <data name="ModelFieldInvalid" xml:space="preserve"><value>The field '{0}' of the resource model document has a value of the wrong kind.</value></data>
+  <data name="ModelCategoryUnknown" xml:space="preserve"><value>The category '{0}' of the resource '{1}' is not in the serializer context.</value></data>
+  <data name="ModelResourceUnreadable" xml:space="preserve"><value>The properties of the resource '{0}' could not be read: {1}</value></data>
+  <data name="ModelResourceMismatch" xml:space="preserve"><value>Reading the resource '{0}' returned a resource with another ID.</value></data>
+  <data name="ModelResourceDuplicate" xml:space="preserve"><value>The resource '{0}' appears more than once in the resource model document.</value></data>
+  <data name="ModelReferenceMissing" xml:space="preserve"><value>The resource '{0}' refers to '{1}', which is not in the resource model document.</value></data>
+  <data name="ModelBindingTargetMissing" xml:space="preserve"><value>A binding of the resource '{0}' names no resource.</value></data>
+  <data name="ResourceNotWritable" xml:space="preserve"><value>The resource type '{0}' does not write its properties, so a model serializer cannot write it.</value></data>
+  <data name="ModelPropertyNotRead" xml:space="preserve"><value>The property '{0}' at '{1}' was never read.</value></data>
+  <data name="ModelValueKindInvalid" xml:space="preserve"><value>The value at '{0}' is not {1}.</value></data>
+  <data name="ModelValueUnknown" xml:space="preserve"><value>The value '{0}' of the property '{1}' is neither a literal nor an output.</value></data>
+  <data name="ModelReferenceInvalid" xml:space="preserve"><value>The output reference at '{0}' is not valid: {1}</value></data>
+  <data name="ModelOutputAddressInvalid" xml:space="preserve"><value>'{0}' is not a resource address: expected tenants/{{tenant}}/applications/{{application}}/providers/{{namespace}}/{{type}}/resources/{{name}}.</value></data>
 </root>

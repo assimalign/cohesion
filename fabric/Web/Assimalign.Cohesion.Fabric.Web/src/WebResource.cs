@@ -1,12 +1,14 @@
 ﻿using System;
 using System.Collections.Generic;
 
+using Assimalign.Cohesion.Fabric.Serialization;
+
 namespace Assimalign.Cohesion.Fabric.Web;
 
 /// <summary>
 /// Represents a Web application and its desired settings.
 /// </summary>
-public sealed class WebResource : ProgramResource<WebResourceProperties> //, IResourceWithActions
+public sealed class WebResource : ProgramResource<WebResourceProperties>, IResourceReadable<WebResource> //, IResourceWithActions
 {
     /// <summary>
     /// Creates a Web resource with default properties.
@@ -28,30 +30,54 @@ public sealed class WebResource : ProgramResource<WebResourceProperties> //, IRe
     public override ResourceCategory Category { get; }
 
     /// <inheritdoc />
+    static ResourceCategory IResourceReadable<WebResource>.Category => ResourceCategory.WebApp;
+
+    /// <inheritdoc />
+    static WebResource IResourceReadable<WebResource>.Read(ResourceAddress address, ResourceModelReader reader)
+    {
+        var web = new WebResource(address.Resource.Name);
+        var properties = web.Properties;
+        if (reader.TryReadProperty("program", out var program) && !program.IsNull)
+        {
+            properties.Program = new ProgramInfo
+            {
+                ProjectPath = program.ReadString("projectPath"),
+                AssemblyName = program.ReadString("assemblyName"),
+            };
+        }
+        if (reader.TryReadProperty("cors", out var cors) && !cors.IsNull &&
+            cors.TryReadProperty("allowedOrigins", out var origins) && !origins.IsNull)
+        {
+            foreach (var origin in origins.ReadItems())
+            {
+                properties.Cors.AllowedOrigins.Add(origin.ReadString());
+            }
+        }
+        properties.UpstreamUrl = reader.ReadValue("upstreamUrl", static value => new Uri(value.ReadString(), UriKind.RelativeOrAbsolute));
+        return web;
+    }
+
+    /// <inheritdoc />
+    protected override void WriteProperties(ResourceModelWriter writer)
+    {
+        writer.WriteStartObject("program");
+        writer.WriteString("projectPath", Properties.Program.ProjectPath);
+        writer.WriteString("assemblyName", Properties.Program.AssemblyName);
+        writer.WriteEndObject();
+        writer.WriteStartObject("cors");
+        writer.WriteStartArray("allowedOrigins");
+        foreach (var origin in Properties.Cors.AllowedOrigins)
+        {
+            writer.WriteString(origin);
+        }
+        writer.WriteEndArray();
+        writer.WriteEndObject();
+        writer.WriteValue("upstreamUrl", Properties.UpstreamUrl, static (target, url) => target.WriteString(url.OriginalString));
+    }
+
+    /// <inheritdoc />
     protected override ResourceDefinition CreateDefinition(IReadOnlyList<ResourceId> dependsOn)
         => new WebResourceDefinition(this, dependsOn);
-
-
-
-
-
-    ///// <summary>
-    ///// Gets the actions exposed for this Web resource.
-    ///// </summary>
-    //public List<ResourceActionDefinition> Actions { get; } = [];
-
-    //IReadOnlyList<ResourceActionDefinition> IResourceWithActions.Actions => Actions;
-
-    ///// <summary>
-    ///// Gets the resource ID used for a Web resource with the supplied name.
-    ///// </summary>
-    ///// <param name="name">The name of the Web resource.</param>
-    ///// <returns>The typed resource ID.</returns>
-    //public static ResourceId GetId(ResourceName name)
-    //{
-    //    ArgumentException.ThrowIfNullOrWhiteSpace(name);
-    //    return GetResourceId(_category, name);
-    //}
 
     /// <summary>
     /// Creates a reference to this resource's base URL in the given application.

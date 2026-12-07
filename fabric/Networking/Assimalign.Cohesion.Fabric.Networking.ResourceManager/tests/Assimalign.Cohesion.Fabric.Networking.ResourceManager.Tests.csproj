@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+	<PropertyGroup>
+		<RootNamespace>Assimalign.Cohesion.Fabric.Networking.ResourceManager.Tests</RootNamespace>
+		<Nullable>enable</Nullable>
+		<IsPackable>false</IsPackable>
+	</PropertyGroup>
+	<ItemGroup>
+		<Compile Include="..\..\..\Core\Assimalign.Cohesion.Fabric.Application.Hosting\tests\TestObjects\DeclaredApplication.cs" Link="TestObjects\DeclaredApplication.cs" />
+	</ItemGroup>
+	<ItemGroup>
+		<Compile Include="$(CohesionRepositoryDirectory)build\TestSupport\FabricConsumerCompilation.cs" Link="Shared\FabricConsumerCompilation.cs" />
+	</ItemGroup>
+	<ItemGroup>
+		<CohesionPackageReference Include="Microsoft.CodeAnalysis.CSharp" />
+		<CohesionPackageReference Include="Microsoft.NET.Test.Sdk" />
+		<CohesionPackageReference Include="Shouldly" />
+		<CohesionPackageReference Include="xunit" />
+		<CohesionPackageReference Include="xunit.runner.visualstudio" />
+		<CohesionPackageReference Include="coverlet.collector" />
+	</ItemGroup>
+	<ItemGroup>
+		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Networking.ResourceManager" />
+		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Application.Hosting" />
+		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Workloads.ResourceManager" />
+	</ItemGroup>
+	<ItemGroup>
+		<CohesionAnalyzerAsProjectReference Include="Assimalign.Cohesion.SourceGeneration.Fabric" />
+	</ItemGroup>
+</Project>

@@ -8,7 +8,7 @@ using Assimalign.Cohesion.Fabric.Workloads.ResourceManager;
 using Shouldly;
 using Xunit;
 
-namespace Assimalign.Cohesion.Fabric.Workloads.ResourceProvider.Tests;
+namespace Assimalign.Cohesion.Fabric.Workloads.ResourceManager.Tests;
 
 public sealed class WorkloadResourceProviderTests
 {

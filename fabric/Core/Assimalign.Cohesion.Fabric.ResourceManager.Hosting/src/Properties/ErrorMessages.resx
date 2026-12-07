@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+  <data name="PlatformMissing" xml:space="preserve"><value>A resource manager needs a platform. Call AddPlatform before Build.</value></data>
+  <data name="PlatformDuplicate" xml:space="preserve"><value>A resource manager deploys to one platform. AddPlatform was called more than once.</value></data>
+  <data name="ProviderDuplicate" xml:space="preserve"><value>More than one provider operates category '{0}'.</value></data>
+  <data name="BuilderAlreadyBuilt" xml:space="preserve"><value>The resource manager builder has already built its resource manager.</value></data>
+  <data name="DeploymentMissing" xml:space="preserve"><value>Application '{0}' has no deployment in this resource manager.</value></data>
+  <data name="RevisionChanged" xml:space="preserve"><value>The request's deployment revision is no longer current.</value></data>
+  <data name="ResourceMissing" xml:space="preserve"><value>Resource '{0}' is not present in the current deployment.</value></data>
+  <data name="ProviderMissing" xml:space="preserve"><value>No provider operates category '{1}' of resource '{0}'.</value></data>
+  <data name="ChildNested" xml:space="preserve"><value>Child resource '{0}' planned children of its own. One level of children is supported.</value></data>
+  <data name="ReconcileFailed" xml:space="preserve"><value>Resource '{0}' failed to reconcile.</value></data>
+  <data name="ReleaseIncomplete" xml:space="preserve"><value>Resource '{0}' was not released.</value></data>
+  <data name="ActionNotExposed" xml:space="preserve"><value>Action '{0}' is not declared for resource '{1}'.</value></data>
+  <data name="ActionInputMismatch" xml:space="preserve"><value>Action '{0}' expects input of type '{1}'.</value></data>
+  <data name="AccessProviderDuplicate" xml:space="preserve"><value>A resource manager has one access provider. AddAccessProvider was called more than once.</value></data>
+  <data name="AccessProviderMissing" xml:space="preserve"><value>A caller-checked client needs an access provider. Call AddAccessProvider before Build.</value></data>
+  <data name="AccessDenied" xml:space="preserve"><value>The caller does not have permission '{0}' on '{1}'.</value></data>
+</root>

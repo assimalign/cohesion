@@ -1,6 +1,8 @@
-# Assimalign.Cohesion.Fabric.Networking.ResourceProvider
+# Assimalign.Cohesion.Fabric.Networking.ResourceManager
 
-The AppHost surface for networking. The [resource model](../../Assimalign.Cohesion.Fabric.Networking.ResourceModel/docs/OVERVIEW.md)
+> **Status, 2026-12-07.** This project is parked and is not built. This document describes the removed AppHost surface.
+
+The AppHost surface for networking. The [resource model](../../Assimalign.Cohesion.Fabric.Networking/docs/OVERVIEW.md)
 holds the portable exposure spec, visibility enum, and JSON context.
 
 ## AppHost declarations

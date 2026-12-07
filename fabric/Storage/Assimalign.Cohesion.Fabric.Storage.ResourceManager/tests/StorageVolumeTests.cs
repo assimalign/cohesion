@@ -6,7 +6,7 @@ using Assimalign.Cohesion.Fabric.Storage.ResourceModel;
 using Shouldly;
 using Xunit;
 
-namespace Assimalign.Cohesion.Fabric.Storage.ResourceProvider.Tests;
+namespace Assimalign.Cohesion.Fabric.Storage.ResourceManager.Tests;
 
 /// <summary>
 /// Verifies that declaring a volume preserves its typed desired state.

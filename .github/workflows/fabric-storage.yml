@@ -5,14 +5,13 @@ on:
       - "analyzers/Assimalign.Cohesion.SourceGeneration.Fabric/src/**"
       - "analyzers/Directory.Build.props"
       - "analyzers/Directory.Build.targets"
-      - "build/TestSupport/**"
-      # Includes the ResourceModel and ResourceProvider projects and their shared build files.
       - "fabric/Storage/**"
       - "!fabric/Storage/**/*.slnx"
       - "!fabric/Storage/**/*.md"
       - "fabric/Core/**"
       - "!fabric/Core/**/*.slnx"
       - "!fabric/Core/**/*.md"
+      - "libraries/Core/**"
       - ".github/workflows/fabric-storage.yml" # When Pipeline File Changes
       # Shared build infrastructure that every project in this workflow compiles with.
       - ".github/actions/build/**"
@@ -59,8 +58,9 @@ jobs:
         # One leg per OS builds and tests the whole area: the inner list is a single matrix value
         # that .github/actions/build receives whole. The release inventory guard reads this list.
         projects: [[
-            "Assimalign.Cohesion.Fabric.Storage.ResourceModel",
-            "Assimalign.Cohesion.Fabric.Storage.ResourceProvider"
+            "Assimalign.Cohesion.Fabric.Storage",
+            "Assimalign.Cohesion.Fabric.Storage.Application",
+            "Assimalign.Cohesion.Fabric.Storage.ResourceManager"
           ]]
     steps:
       - uses: actions/checkout@v7

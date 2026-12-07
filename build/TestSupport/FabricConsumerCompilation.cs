@@ -35,7 +35,7 @@ internal sealed class FabricConsumerCompilation
 
         _imports = "using Assimalign.Cohesion.Fabric.Providers;\n"
             + "using Assimalign.Cohesion.Fabric;\n"
-            + "using Assimalign.Cohesion.Fabric.Hosting;\n"
+            + "using Assimalign.Cohesion.Fabric.Application.Hosting;\n"
             + $"using {testAssembly.GetName().Name}.TestObjects;\n\n";
     }
 

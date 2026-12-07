@@ -1,14 +1,14 @@
 using System;
 
-using Assimalign.Cohesion.Fabric.Hosting;
+using Assimalign.Cohesion.Fabric.Application.Hosting;
 using Assimalign.Cohesion.Fabric;
 using Assimalign.Cohesion.Fabric.Providers;
-using Assimalign.Cohesion.Fabric.Workloads.ResourceProvider.Tests.TestObjects;
+using Assimalign.Cohesion.Fabric.Workloads.ResourceManager.Tests.TestObjects;
 
 using Shouldly;
 using Xunit;
 
-namespace Assimalign.Cohesion.Fabric.Workloads.ResourceProvider.Tests;
+namespace Assimalign.Cohesion.Fabric.Workloads.ResourceManager.Tests;
 
 public sealed class WorkloadDeclarationTests
 {

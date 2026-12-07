@@ -5,24 +5,13 @@ on:
       - "analyzers/Assimalign.Cohesion.SourceGeneration.Fabric/src/**"
       - "analyzers/Directory.Build.props"
       - "analyzers/Directory.Build.targets"
+      - "fabric/Programs/**"
+      - "!fabric/Programs/**/*.slnx"
+      - "!fabric/Programs/**/*.md"
       - "fabric/Core/**"
       - "!fabric/Core/**/*.slnx"
       - "!fabric/Core/**/*.md"
-      - "fabric/InProcess/**"
-      - "!fabric/InProcess/**/*.slnx"
-      - "!fabric/InProcess/**/*.md"
-      - "fabric/Networking/**"
-      - "!fabric/Networking/**/*.slnx"
-      - "!fabric/Networking/**/*.md"
-      - "fabric/Storage/**"
-      - "!fabric/Storage/**/*.slnx"
-      - "!fabric/Storage/**/*.md"
-      - "fabric/Workloads/**"
-      - "!fabric/Workloads/**/*.slnx"
-      - "!fabric/Workloads/**/*.md"
       - "libraries/Core/**"
-      - "libraries/DependencyInjection/**"
-      - "libraries/Hosting/**"
       - ".github/workflows/fabric-programs.yml" # When Pipeline File Changes
       # Shared build infrastructure that every project in this workflow compiles with.
       - ".github/actions/build/**"
@@ -79,5 +68,5 @@ jobs:
         name: Build and test
         with:
           area: 'fabric'
-          category: 'Core'
+          category: 'Programs'
           projects: ${{ toJSON(matrix.projects) }}

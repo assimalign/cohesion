@@ -12,7 +12,18 @@ public sealed class IdentityRoleDefinitionResourceProperties : ResourcePropertie
         _resource = resource;
     }
 
-    public RoleId RoleId => Guid.AsDeterministicGuid(string.Join('/', _resource.Category, _resource.Name));
+    internal void AssignRoleId(IResourceModelContext context)
+        => AssignRoleId(new ResourceAddress(context.Application, _resource.Id));
+
+    internal void AssignRoleId(ResourceAddress address)
+        => RoleId = Guid.AsDeterministicGuid(address.Value);
+
+    /// <summary>
+    /// Gets the role's ID, derived from the role's address (application included) when a model that declares the
+    /// role through <c>AddRoleDefinition</c> or grants it through a role assignment is built. A build that adds it
+    /// only as a plain resource and grants it nowhere assigns none, and the ID stays <see langword="default"/>.
+    /// </summary>
+    public RoleId RoleId { get; internal set; }
 
     /// <summary>
     /// 

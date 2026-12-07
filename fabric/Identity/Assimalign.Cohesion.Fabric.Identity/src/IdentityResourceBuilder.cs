@@ -57,6 +57,7 @@ public sealed class IdentityResourceBuilder
         _builder.AddResource(context =>
         {
             var role = new IdentityRoleDefinitionResource(name);
+            role.Properties.AssignRoleId(context);
             configure?.Invoke(context, role);
             return role;
         });
@@ -87,10 +88,11 @@ public sealed class IdentityResourceBuilder
         return _builder.AddResource(context =>
         {
             var identity = context.Require<IdentityResource>(identityId);
-            context.Require<IdentityRoleDefinitionResource>(roleId);
+            context.Require<IdentityRoleDefinitionResource>(roleId).Properties.AssignRoleId(context);
             identity.AssignPrincipal(context);
             var assignment = new IdentityRoleAssignmentResource(name);
             assignment.Properties.IdentityId = identity.Properties.IdentityId;
+            assignment.Properties.IdentityResourceId = identity.Id;
             assignment.Properties.RoleId = roleId;
             assignment.Properties.ScopeId = scopeId;
             return assignment;

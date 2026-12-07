@@ -42,4 +42,9 @@ public sealed record WorkloadSpec
     /// Gets the readiness probe, if any.
     /// </summary>
     public WorkloadProbe? Readiness { get; init; }
+
+    /// <summary>
+    /// Gets the ID of the identity the workload runs as, if any.
+    /// </summary>
+    public ResourceId? Identity { get; init; }
 }

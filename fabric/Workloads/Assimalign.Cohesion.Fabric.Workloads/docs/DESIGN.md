@@ -1,20 +1,21 @@
-# Assimalign.Cohesion.Fabric.Workloads.ResourceModel Design
+# Assimalign.Cohesion.Fabric.Workloads Design
+
+> **Status, 2026-12-07.** Parts of this document describe the removed AppHost surface. The code they describe is kept under `Compile Remove` as reference and is not built. `fabric/README.md` lists what ships.
 
 ## Design intent
 
-Fabric.Workloads.ResourceModel defines the portable desired state and the contract a platform implements to
+Fabric.Workloads defines the portable desired state and the contract a platform implements to
 run it. Typed platform options in `spec.platforms.<platform>` carry platform-specific settings.
 
 ## Family map
 
-The Workloads provider references Fabric.Workloads.ResourceModel, which depends on Fabric.ResourceModel.
-InProcess also references this model for its workload capability profile and options registration.
+Fabric.Workloads.ResourceManager references Fabric.Workloads, which depends on Fabric and Fabric.Programs.
 
 ```mermaid
 flowchart LR
-    Area["Assimalign.Cohesion.Fabric.Workloads.ResourceProvider"] --> Model["Assimalign.Cohesion.Fabric.Workloads.ResourceModel"]
-    InProcess["Fabric.InProcess"] --> Model
-    Model --> FabricModel["Assimalign.Cohesion.Fabric.ResourceModel"]
+    Area["Assimalign.Cohesion.Fabric.Workloads.ResourceManager"] --> Model["Assimalign.Cohesion.Fabric.Workloads"]
+    Model --> FabricModel["Assimalign.Cohesion.Fabric"]
+    Model --> Programs["Assimalign.Cohesion.Fabric.Programs"]
 ```
 
 ## Decisions
@@ -38,7 +39,7 @@ Fabric.Workloads.ResourceModel owns `IWorkloadDriver<TExtension>`. It implements
 identifies `Cohesion.Workloads/workloads`. Platforms register their implementation with
 `IFabricPlatformRegistry.AddDriver<IWorkloadDriver<TExtension>>(driver)`. Callers can require
 `WorkloadResourceTypes.Workloads` when creating the platform registration and then use `TryGetDriver`
-to retrieve the driver. See the [shared registration contract](../../../Core/Assimalign.Cohesion.Fabric.ResourceModel/docs/DESIGN.md#area-driver-registration).
+to retrieve the driver.
 
 `WorkloadSource.Tier` holds the optional program tier at `spec.source.tier`. When the tier is omitted,
 the generated bridge selects the program's primary entry.

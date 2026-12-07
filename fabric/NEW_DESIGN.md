@@ -1,9 +1,0 @@
-
-
-
-# Design Strategy
-
-## Prerequisite
-
-
-

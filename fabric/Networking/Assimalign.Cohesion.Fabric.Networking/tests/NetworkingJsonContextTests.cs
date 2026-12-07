@@ -5,7 +5,7 @@ using Xunit;
 
 using Assimalign.Cohesion.Fabric.ResourceModel;
 
-namespace Assimalign.Cohesion.Fabric.Networking.ResourceModel.Tests;
+namespace Assimalign.Cohesion.Fabric.Networking.Tests;
 
 public class NetworkingJsonContextTests
 {

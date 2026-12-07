@@ -8,7 +8,7 @@ using Xunit;
 
 using StoredExposureVisibility = Assimalign.Cohesion.Fabric.Networking.ResourceModel.ExposureVisibility;
 
-namespace Assimalign.Cohesion.Fabric.Networking.ResourceProvider.Tests;
+namespace Assimalign.Cohesion.Fabric.Networking.ResourceManager.Tests;
 
 /// <summary>
 /// Verifies the exposure visibility vocabulary at the provider boundary.

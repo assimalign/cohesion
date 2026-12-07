@@ -5,21 +5,13 @@ on:
       - "analyzers/Assimalign.Cohesion.SourceGeneration.Fabric/src/**"
       - "analyzers/Directory.Build.props"
       - "analyzers/Directory.Build.targets"
-      - "build/TestSupport/**"
-      # Includes the ResourceModel and ResourceProvider projects and their shared build files.
       - "fabric/Networking/**"
       - "!fabric/Networking/**/*.slnx"
       - "!fabric/Networking/**/*.md"
       - "fabric/Core/**"
       - "!fabric/Core/**/*.slnx"
       - "!fabric/Core/**/*.md"
-      # Exposure consumer tests use Workloads declarations.
-      - "fabric/Workloads/**"
-      - "!fabric/Workloads/**/*.slnx"
-      - "!fabric/Workloads/**/*.md"
       - "libraries/Core/**"
-      - "libraries/DependencyInjection/**"
-      - "libraries/Hosting/**"
       - ".github/workflows/fabric-networking.yml" # When Pipeline File Changes
       # Shared build infrastructure that every project in this workflow compiles with.
       - ".github/actions/build/**"
@@ -30,7 +22,6 @@ on:
       - "fabric/Directory.Build.targets"
       - "build/Build.props"
       - "build/Build.targets"
-      - "build/TestSupport/FabricConsumerCompilation.cs"
       - "build/Targets/**"
       - "build/Tasks/**"
   workflow_dispatch:
@@ -67,8 +58,7 @@ jobs:
         # One leg per OS builds and tests the whole area: the inner list is a single matrix value
         # that .github/actions/build receives whole. The release inventory guard reads this list.
         projects: [[
-            "Assimalign.Cohesion.Fabric.Networking.ResourceModel",
-            "Assimalign.Cohesion.Fabric.Networking.ResourceProvider"
+            "Assimalign.Cohesion.Fabric.Networking"
           ]]
     steps:
       - uses: actions/checkout@v7

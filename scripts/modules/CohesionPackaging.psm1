@@ -201,16 +201,23 @@ $script:CohesionReleaseLibrary = @(
 
     # fabric/ (the application model's root, .claude/rules/fabric.md)
     'fabric/Core/Assimalign.Cohesion.Fabric'
-    'fabric/Core/Assimalign.Cohesion.Fabric.Hosting'
-    'fabric/Core/Assimalign.Cohesion.Fabric.Programs'
-    'fabric/Core/Assimalign.Cohesion.Fabric.ResourceModel'
-    'fabric/InProcess/Assimalign.Cohesion.Fabric.InProcess'
-    'fabric/Networking/Assimalign.Cohesion.Fabric.Networking.ResourceModel'
-    'fabric/Networking/Assimalign.Cohesion.Fabric.Networking.ResourceProvider'
-    'fabric/Storage/Assimalign.Cohesion.Fabric.Storage.ResourceModel'
-    'fabric/Storage/Assimalign.Cohesion.Fabric.Storage.ResourceProvider'
-    'fabric/Workloads/Assimalign.Cohesion.Fabric.Workloads.ResourceModel'
-    'fabric/Workloads/Assimalign.Cohesion.Fabric.Workloads.ResourceProvider'
+    'fabric/Core/Assimalign.Cohesion.Fabric.Application'
+    'fabric/Core/Assimalign.Cohesion.Fabric.Application.Hosting'
+    'fabric/Core/Assimalign.Cohesion.Fabric.Platforms'
+    'fabric/Core/Assimalign.Cohesion.Fabric.ResourceManager'
+    'fabric/Core/Assimalign.Cohesion.Fabric.ResourceManager.Hosting'
+    'fabric/Identity/Assimalign.Cohesion.Fabric.Identity'
+    'fabric/Identity/Assimalign.Cohesion.Fabric.Identity.ResourceManager'
+    'fabric/Networking/Assimalign.Cohesion.Fabric.Networking'
+    'fabric/Programs/Assimalign.Cohesion.Fabric.Programs'
+    'fabric/Storage/Assimalign.Cohesion.Fabric.Storage'
+    'fabric/Storage/Assimalign.Cohesion.Fabric.Storage.Application'
+    'fabric/Storage/Assimalign.Cohesion.Fabric.Storage.ResourceManager'
+    'fabric/Web/Assimalign.Cohesion.Fabric.Web'
+    'fabric/Web/Assimalign.Cohesion.Fabric.Web.Application'
+    'fabric/Web/Assimalign.Cohesion.Fabric.Web.ResourceManager'
+    'fabric/Workloads/Assimalign.Cohesion.Fabric.Workloads'
+    'fabric/Workloads/Assimalign.Cohesion.Fabric.Workloads.ResourceManager'
 
     # resources/ApiManager
     'resources/ApiManager/Assimalign.Cohesion.ApiManager'
@@ -452,6 +459,7 @@ $script:CohesionReleaseUnpublishedDependency = @(
 # than project names so two same-named projects cannot hide behind one matrix entry. Every entry
 # needs a reason; Assert-CohesionReleaseInventory rejects blank and stale entries.
 $script:CohesionCiMatrixExclusion = [ordered]@{
+    'fabric/InProcess/Assimalign.Cohesion.Fabric.InProcess/src/Assimalign.Cohesion.Fabric.InProcess.csproj' = 'Written against the removed AppHost contracts and does not build; kept out of CI and the release until it is ported to the resource model or removed.'
     'libraries/Connections/Assimalign.Cohesion.Connections.NamedPipes/src/Assimalign.Cohesion.Connections.NamedPipes.csproj' = 'Pre-existing project predates the matrix guard; CI and release onboarding require a separate work item.'
     'libraries/Http/Assimalign.Cohesion.Http.Connections/examples/Assimalign.Cohesion.Http.Connections.Examples.Http1/Assimalign.Cohesion.Http.Connections.Examples.Http1.csproj' = 'Example project is not an independently shipped CI matrix entry.'
     'libraries/Http/Assimalign.Cohesion.Http.Connections/examples/Assimalign.Cohesion.Http.Connections.Examples.Http2/Assimalign.Cohesion.Http.Connections.Examples.Http2.csproj' = 'Example project is not an independently shipped CI matrix entry.'

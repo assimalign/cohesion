@@ -1,9 +1,0 @@
-<Project Sdk="Microsoft.NET.Sdk">
-	<PropertyGroup>
-		<RootNamespace>Assimalign.Cohesion.Fabric.Web</RootNamespace>
-		<Nullable>enable</Nullable>
-	</PropertyGroup>
-	<ItemGroup>
-        <CohesionProjectReference Include="Assimalign.Cohesion.Fabric.ResourceManager" />
-	</ItemGroup>
-</Project>

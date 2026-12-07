@@ -6,7 +6,7 @@ using Xunit;
 
 using Assimalign.Cohesion.Fabric.ResourceModel;
 
-namespace Assimalign.Cohesion.Fabric.Workloads.ResourceModel.Tests;
+namespace Assimalign.Cohesion.Fabric.Workloads.Tests;
 
 public class WorkloadsJsonContextTests
 {

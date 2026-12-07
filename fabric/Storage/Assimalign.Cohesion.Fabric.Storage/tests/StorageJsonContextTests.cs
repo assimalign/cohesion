@@ -1,10 +1,12 @@
 using System.Text.Json;
 
+using Assimalign.Cohesion.Fabric.Storage.ResourceModel;
+
 using Shouldly;
 using Xunit;
 
 
-namespace Assimalign.Cohesion.Fabric.Storage.ResourceModel.Tests;
+namespace Assimalign.Cohesion.Fabric.Storage.Tests;
 
 public class StorageJsonContextTests
 {

@@ -29,11 +29,11 @@ not an edge.
 
 | | Count |
 | --- | --- |
-| Projects indexed | 574 |
-| Shipped library/resource projects | 228 |
+| Projects indexed | 587 |
+| Shipped library/resource projects | 237 |
 | Library areas | 21 |
 | Resource areas | 18 |
-| Declared project references | 569 |
+| Declared project references | 586 |
 | Declared shared-source links | 78 |
 
 ## Ambiguous project names
@@ -91,11 +91,14 @@ An `sdks/Assimalign.Cohesion.Sdk.<Area>` project may reference resources in its 
 
 | Area | References |
 | --- | --- |
-| `fabric/Core` | libraries/Configuration, libraries/DependencyInjection, libraries/FileSystem, libraries/Hosting, libraries/Logging |
-| `fabric/InProcess` | fabric/Networking, fabric/Storage, fabric/Workloads, libraries/Core |
+| `fabric/Core` | libraries/Configuration, libraries/Core, libraries/DependencyInjection, libraries/Hosting, libraries/Logging |
+| `fabric/Identity` | fabric/Core |
+| `fabric/InProcess` | libraries/Core |
 | `fabric/Networking` | fabric/Core |
+| `fabric/Programs` | fabric/Core |
 | `fabric/Storage` | fabric/Core |
-| `fabric/Workloads` | fabric/Core |
+| `fabric/Web` | fabric/Core, fabric/Identity, fabric/Programs, fabric/Workloads |
+| `fabric/Workloads` | fabric/Core, fabric/Programs |
 | `libraries/Amqp` | libraries/Connections, libraries/Core |
 | `libraries/Cache` | libraries/Core |
 | `libraries/Configuration` | libraries/Core, libraries/FileSystem |
@@ -140,27 +143,53 @@ An `sdks/Assimalign.Cohesion.Sdk.<Area>` project may reference resources in its 
 
 ### `fabric/Core`
 
-4 shipped projects.
+6 shipped projects.
 
 Intra-area references:
 
 ```mermaid
 flowchart LR
     N0["Fabric"]
-    N1["Fabric.Hosting"]
-    N2["Fabric.Programs"]
-    N3["Fabric.ResourceModel"]
-    N0 --> N3
+    N1["Fabric.Application"]
+    N2["Fabric.Application.Hosting"]
+    N3["Fabric.Platforms"]
+    N4["Fabric.ResourceManager"]
+    N5["Fabric.ResourceManager.Hosting"]
     N1 --> N0
-    N2 --> N0
+    N2 --> N1
+    N3 --> N0
+    N4 --> N0
+    N4 --> N3
+    N5 --> N3
+    N5 --> N4
 ```
 
 | Project | References | Private references | Shared source | Packages |
 | --- | --- | --- | --- | --- |
-| `Assimalign.Cohesion.Fabric` | `Assimalign.Cohesion.Fabric.ResourceModel` | — | — | — |
-| `Assimalign.Cohesion.Fabric.Hosting` | `Assimalign.Cohesion.Configuration`<br>`Assimalign.Cohesion.Configuration.EnvironmentVariables`<br>`Assimalign.Cohesion.Configuration.Json`<br>`Assimalign.Cohesion.DependencyInjection`<br>`Assimalign.Cohesion.Fabric`<br>`Assimalign.Cohesion.FileSystem.Physical`<br>`Assimalign.Cohesion.Hosting`<br>`Assimalign.Cohesion.Logging` | — | — | — |
-| `Assimalign.Cohesion.Fabric.Programs` | `Assimalign.Cohesion.Fabric` | — | — | — |
-| `Assimalign.Cohesion.Fabric.ResourceModel` | — | — | — | — |
+| `Assimalign.Cohesion.Fabric` | `Assimalign.Cohesion.Core` | — | — | — |
+| `Assimalign.Cohesion.Fabric.Application` | `Assimalign.Cohesion.Fabric` | — | — | — |
+| `Assimalign.Cohesion.Fabric.Application.Hosting` | `Assimalign.Cohesion.Configuration`<br>`Assimalign.Cohesion.DependencyInjection`<br>`Assimalign.Cohesion.Fabric.Application`<br>`Assimalign.Cohesion.Hosting`<br>`Assimalign.Cohesion.Logging` | — | — | — |
+| `Assimalign.Cohesion.Fabric.Platforms` | `Assimalign.Cohesion.Fabric` | — | — | — |
+| `Assimalign.Cohesion.Fabric.ResourceManager` | `Assimalign.Cohesion.Fabric`<br>`Assimalign.Cohesion.Fabric.Platforms` | — | — | — |
+| `Assimalign.Cohesion.Fabric.ResourceManager.Hosting` | `Assimalign.Cohesion.Fabric.Platforms`<br>`Assimalign.Cohesion.Fabric.ResourceManager`<br>`Assimalign.Cohesion.Hosting` | — | — | — |
+
+### `fabric/Identity`
+
+2 shipped projects.
+
+Intra-area references:
+
+```mermaid
+flowchart LR
+    N0["Fabric.Identity"]
+    N1["Fabric.Identity.ResourceManager"]
+    N1 --> N0
+```
+
+| Project | References | Private references | Shared source | Packages |
+| --- | --- | --- | --- | --- |
+| `Assimalign.Cohesion.Fabric.Identity` | `Assimalign.Cohesion.Fabric` | — | — | — |
+| `Assimalign.Cohesion.Fabric.Identity.ResourceManager` | `Assimalign.Cohesion.Fabric.Identity`<br>`Assimalign.Cohesion.Fabric.ResourceManager` | — | — | — |
 
 ### `fabric/InProcess`
 
@@ -178,33 +207,65 @@ Intra-area references:
 
 ```mermaid
 flowchart LR
-    N0["Fabric.Networking.ResourceModel"]
-    N1["Fabric.Networking.ResourceProvider"]
+    N0["Fabric.Networking"]
+    N1["Fabric.Networking.ResourceManager"]
     N1 --> N0
 ```
 
 | Project | References | Private references | Shared source | Packages |
 | --- | --- | --- | --- | --- |
-| `Assimalign.Cohesion.Fabric.Networking.ResourceModel` | `Assimalign.Cohesion.Fabric.ResourceModel` | — | — | — |
-| `Assimalign.Cohesion.Fabric.Networking.ResourceProvider` | `Assimalign.Cohesion.Fabric.Networking.ResourceModel`<br>`Assimalign.Cohesion.Fabric.Programs` | — | — | — |
+| `Assimalign.Cohesion.Fabric.Networking` | `Assimalign.Cohesion.Fabric` | — | — | — |
+| `Assimalign.Cohesion.Fabric.Networking.ResourceManager` | `Assimalign.Cohesion.Fabric.Networking` | — | — | — |
+
+### `fabric/Programs`
+
+1 shipped project.
+
+| Project | References | Private references | Shared source | Packages |
+| --- | --- | --- | --- | --- |
+| `Assimalign.Cohesion.Fabric.Programs` | `Assimalign.Cohesion.Fabric` | — | — | — |
 
 ### `fabric/Storage`
 
-2 shipped projects.
+3 shipped projects.
 
 Intra-area references:
 
 ```mermaid
 flowchart LR
-    N0["Fabric.Storage.ResourceModel"]
-    N1["Fabric.Storage.ResourceProvider"]
+    N0["Fabric.Storage"]
+    N1["Fabric.Storage.Application"]
+    N2["Fabric.Storage.ResourceManager"]
     N1 --> N0
+    N2 --> N0
 ```
 
 | Project | References | Private references | Shared source | Packages |
 | --- | --- | --- | --- | --- |
-| `Assimalign.Cohesion.Fabric.Storage.ResourceModel` | `Assimalign.Cohesion.Fabric.ResourceModel` | — | — | — |
-| `Assimalign.Cohesion.Fabric.Storage.ResourceProvider` | `Assimalign.Cohesion.Fabric`<br>`Assimalign.Cohesion.Fabric.Storage.ResourceModel` | — | — | — |
+| `Assimalign.Cohesion.Fabric.Storage` | `Assimalign.Cohesion.Fabric` | — | — | — |
+| `Assimalign.Cohesion.Fabric.Storage.Application` | `Assimalign.Cohesion.Fabric`<br>`Assimalign.Cohesion.Fabric.Storage` | — | — | — |
+| `Assimalign.Cohesion.Fabric.Storage.ResourceManager` | `Assimalign.Cohesion.Fabric.ResourceManager`<br>`Assimalign.Cohesion.Fabric.Storage` | — | — | — |
+
+### `fabric/Web`
+
+3 shipped projects.
+
+Intra-area references:
+
+```mermaid
+flowchart LR
+    N0["Fabric.Web"]
+    N1["Fabric.Web.Application"]
+    N2["Fabric.Web.ResourceManager"]
+    N1 --> N0
+    N2 --> N0
+```
+
+| Project | References | Private references | Shared source | Packages |
+| --- | --- | --- | --- | --- |
+| `Assimalign.Cohesion.Fabric.Web` | `Assimalign.Cohesion.Fabric.Programs` | — | — | — |
+| `Assimalign.Cohesion.Fabric.Web.Application` | `Assimalign.Cohesion.Fabric.Web` | — | — | — |
+| `Assimalign.Cohesion.Fabric.Web.ResourceManager` | `Assimalign.Cohesion.Fabric`<br>`Assimalign.Cohesion.Fabric.Identity`<br>`Assimalign.Cohesion.Fabric.Programs`<br>`Assimalign.Cohesion.Fabric.ResourceManager`<br>`Assimalign.Cohesion.Fabric.Web`<br>`Assimalign.Cohesion.Fabric.Workloads` | — | — | — |
 
 ### `fabric/Workloads`
 
@@ -214,15 +275,15 @@ Intra-area references:
 
 ```mermaid
 flowchart LR
-    N0["Fabric.Workloads.ResourceModel"]
-    N1["Fabric.Workloads.ResourceProvider"]
+    N0["Fabric.Workloads"]
+    N1["Fabric.Workloads.ResourceManager"]
     N1 --> N0
 ```
 
 | Project | References | Private references | Shared source | Packages |
 | --- | --- | --- | --- | --- |
-| `Assimalign.Cohesion.Fabric.Workloads.ResourceModel` | `Assimalign.Cohesion.Fabric.ResourceModel` | — | — | — |
-| `Assimalign.Cohesion.Fabric.Workloads.ResourceProvider` | `Assimalign.Cohesion.Fabric.Programs`<br>`Assimalign.Cohesion.Fabric.Workloads.ResourceModel` | — | — | — |
+| `Assimalign.Cohesion.Fabric.Workloads` | `Assimalign.Cohesion.Fabric`<br>`Assimalign.Cohesion.Fabric.Programs` | — | — | — |
+| `Assimalign.Cohesion.Fabric.Workloads.ResourceManager` | `Assimalign.Cohesion.Fabric.ResourceManager`<br>`Assimalign.Cohesion.Fabric.Workloads` | — | — | — |
 
 ### `libraries/Amqp`
 
@@ -1088,14 +1149,14 @@ warning, not a problem in itself: these are the assemblies whose contracts cost 
 | Assembly | Referenced by | Top referrers |
 | --- | --- | --- |
 | `Assimalign.Cohesion.Http` | 91 | Assimalign.Cohesion.ConfigurationStore.Hosting.Tests, Assimalign.Cohesion.Connections.NamedPipes.Tests, Assimalign.Cohesion.Connections.Tcp.Tests, Assimalign.Cohesion.Database.Hosting.Tests, … |
-| `Assimalign.Cohesion.Core` | 88 | Assimalign.Cohesion.Amqp, Assimalign.Cohesion.Amqp.Connections, Assimalign.Cohesion.ApiManager, Assimalign.Cohesion.Caching, … |
+| `Assimalign.Cohesion.Core` | 89 | Assimalign.Cohesion.Amqp, Assimalign.Cohesion.Amqp.Connections, Assimalign.Cohesion.ApiManager, Assimalign.Cohesion.Caching, … |
 | `Assimalign.Cohesion.Web` | 64 | Assimalign.Cohesion.ConfigurationStore.Hosting.Tests, Assimalign.Cohesion.Database, Assimalign.Cohesion.Database.Hosting.Tests, Assimalign.Cohesion.IdentityHub.Hosting, … |
 | `Assimalign.Cohesion.Connections` | 46 | Assimalign.Cohesion.Amqp, Assimalign.Cohesion.Amqp.Connections, Assimalign.Cohesion.Amqp.Connections.Tests, Assimalign.Cohesion.Connections.InMemory, … |
 | `Assimalign.Cohesion.Web.Routing` | 37 | Assimalign.Cohesion.IntegrationCheck, Assimalign.Cohesion.SourceGeneration.Web.Tests, Assimalign.Cohesion.Web.Antiforgery, Assimalign.Cohesion.Web.Antiforgery.Tests, … |
 | `Assimalign.Cohesion.Connections.Tcp` | 33 | Assimalign.Cohesion.Amqp.Connections.AotSample, Assimalign.Cohesion.Amqp.Connections.Tests, Assimalign.Cohesion.Connections.Tcp.Tests, Assimalign.Cohesion.Database.Blob.Client.Tests, … |
 | `Assimalign.Cohesion.Connections.InMemory` | 31 | Assimalign.Cohesion.Amqp.Connections.Tests, Assimalign.Cohesion.Amqp.Tests, Assimalign.Cohesion.Connections.InMemory.Tests, Assimalign.Cohesion.Connections.Security.Tests, … |
 | `Assimalign.Cohesion.Web.Hosting` | 30 | Assimalign.Cohesion.ConfigurationStore.Hosting, Assimalign.Cohesion.Database.Hosting, Assimalign.Cohesion.IdentityHub.Hosting, Assimalign.Cohesion.LogSpace.Hosting, … |
-| `Assimalign.Cohesion.Hosting` | 26 | Assimalign.Cohesion.ApiManager.Hosting, Assimalign.Cohesion.ConfigurationStore.Hosting, Assimalign.Cohesion.Database.Hosting, Assimalign.Cohesion.Database.Testing, … |
+| `Assimalign.Cohesion.Hosting` | 27 | Assimalign.Cohesion.ApiManager.Hosting, Assimalign.Cohesion.ConfigurationStore.Hosting, Assimalign.Cohesion.Database.Hosting, Assimalign.Cohesion.Database.Testing, … |
 | `Assimalign.Cohesion.Http.Streaming` | 26 | Assimalign.Cohesion.Http.Connections.Tests, Assimalign.Cohesion.Http.Proxy, Assimalign.Cohesion.Http.ServerSentEvents, Assimalign.Cohesion.Http.ServerSentEvents.Examples.Sse, … |
 | `Assimalign.Cohesion.Web.Testing` | 26 | Assimalign.Cohesion.Web.Antiforgery.Tests, Assimalign.Cohesion.Web.Api.Tests, Assimalign.Cohesion.Web.Authentication.Bearer.Tests, Assimalign.Cohesion.Web.Authentication.Cookie.Tests, … |
 | `Assimalign.Cohesion.DependencyInjection` | 24 | Assimalign.Cohesion.ApiManager.Hosting, Assimalign.Cohesion.ConfigurationStore.Hosting, Assimalign.Cohesion.Database.Hosting, Assimalign.Cohesion.DependencyInjection.Tests, … |
@@ -1115,7 +1176,7 @@ warning, not a problem in itself: these are the assemblies whose contracts cost 
 
 ## Harnesses
 
-266 test, sample, example, and fixture projects are indexed for fan-in but excluded from the
+270 test, sample, example, and fixture projects are indexed for fan-in but excluded from the
 area graphs above: they consume the shipped assemblies rather than forming part of the product
 graph, and the dependency guards exempt them by path.
 
@@ -1130,7 +1191,7 @@ membership is an item list, not a project reference: App's kernel roots in
 | `examples/` | 5 |
 | `fixtures/` | 17 |
 | `samples/` | 12 |
-| `tests/` | 232 |
+| `tests/` | 236 |
 
 Samples, which live in the repository-root `samples/` tree:
 

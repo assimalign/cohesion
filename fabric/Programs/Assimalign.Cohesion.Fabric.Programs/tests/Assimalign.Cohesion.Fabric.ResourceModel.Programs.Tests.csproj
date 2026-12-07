@@ -5,12 +5,12 @@
 		<IsPackable>false</IsPackable>
 	</PropertyGroup>
 	<ItemGroup>
-		<Compile Include="..\..\Assimalign.Cohesion.Fabric.Hosting\tests\TestObjects\DeclaredApplication.cs" Link="TestObjects\DeclaredApplication.cs" />
+		<Compile Include="..\..\Assimalign.Cohesion.Fabric.Application.Hosting\tests\TestObjects\DeclaredApplication.cs" Link="TestObjects\DeclaredApplication.cs" />
 	</ItemGroup>
 	<ItemGroup>
-		<Compile Include="..\..\Assimalign.Cohesion.Fabric.Hosting\tests\TestObjects\AuthoringTestApp.cs" Link="TestObjects\AuthoringTestApp.cs" />
-		<Compile Include="..\..\Assimalign.Cohesion.Fabric.Hosting\tests\TestObjects\AuthoringTestPlatform.cs" Link="TestObjects\AuthoringTestPlatform.cs" />
-		<Compile Include="..\..\Assimalign.Cohesion.Fabric.Hosting\tests\TestObjects\AuthoringTestProvider.cs" Link="TestObjects\AuthoringTestProvider.cs" />
+		<Compile Include="..\..\Assimalign.Cohesion.Fabric.Application.Hosting\tests\TestObjects\AuthoringTestApp.cs" Link="TestObjects\AuthoringTestApp.cs" />
+		<Compile Include="..\..\Assimalign.Cohesion.Fabric.Application.Hosting\tests\TestObjects\AuthoringTestPlatform.cs" Link="TestObjects\AuthoringTestPlatform.cs" />
+		<Compile Include="..\..\Assimalign.Cohesion.Fabric.Application.Hosting\tests\TestObjects\AuthoringTestProvider.cs" Link="TestObjects\AuthoringTestProvider.cs" />
 	</ItemGroup>
 	<ItemGroup>
 		<CohesionPackageReference Include="Microsoft.NET.Test.Sdk" />
@@ -21,9 +21,9 @@
 	</ItemGroup>
 	<ItemGroup>
 		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Programs" />
-		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Hosting" />
+		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Application.Hosting" />
 		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.InProcess" />
-		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Networking.ResourceProvider" />
-		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Workloads.ResourceProvider" />
+		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Networking.ResourceManager" />
+		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Workloads.ResourceManager" />
 	</ItemGroup>
 </Project>

@@ -4,7 +4,7 @@ using System.Collections.Generic;
 using Shouldly;
 using Xunit;
 
-namespace Assimalign.Cohesion.Fabric.Workloads.ResourceModel.Tests;
+namespace Assimalign.Cohesion.Fabric.Workloads.Tests;
 
 public sealed class WorkloadModelTests
 {

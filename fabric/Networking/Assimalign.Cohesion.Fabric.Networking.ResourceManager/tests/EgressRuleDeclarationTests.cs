@@ -1,13 +1,13 @@
 using System;
 
-using Assimalign.Cohesion.Fabric.Hosting;
+using Assimalign.Cohesion.Fabric.Application.Hosting;
 using Assimalign.Cohesion.Fabric.Providers;
-using Assimalign.Cohesion.Fabric.Networking.ResourceProvider.Tests.TestObjects;
+using Assimalign.Cohesion.Fabric.Networking.ResourceManager.Tests.TestObjects;
 
 using Shouldly;
 using Xunit;
 
-namespace Assimalign.Cohesion.Fabric.Networking.ResourceProvider.Tests;
+namespace Assimalign.Cohesion.Fabric.Networking.ResourceManager.Tests;
 
 public sealed class EgressRuleDeclarationTests
 {

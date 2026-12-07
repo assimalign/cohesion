@@ -117,8 +117,8 @@ public sealed class IdentityResourceTests
         var scope = new TestAppResource("catalog");
         var builder = CreateBuilder(_tenantId)
             .AddResource(role)
-            .AddResource(scope)
-            .AddIdentity("worker", (_, identity) => identity.AddRoleAssignment("worker-reader", role.Id, scope.Id));
+            .AddResource(scope);
+        builder.Identity.AddIdentity("worker", (_, identity) => identity.AddRoleAssignment("worker-reader", role.Id, scope.Id));
 
         // Act
         var model = builder.Build();

@@ -49,13 +49,12 @@ become customer projects.
 - Internal types declare `{RootNamespace}.Internal`, whichever `Internal/` subfolder holds them.
 - Everything else defaults to the `RootNamespace`.
 
-Under `fabric/Core/`, the Fabric root and Fabric.Programs pin and declare `Assimalign.Cohesion.Fabric`. Fabric.Hosting
-pins and declares `Assimalign.Cohesion.Fabric.Hosting`, including the concrete AppHost builder,
-application, and context. Area AppHost types and the InProcess target, section, and options
-declare `Assimalign.Cohesion.Fabric.Providers`. Each fabric `Assimalign.Cohesion.Fabric.<Area>.ResourceProvider`
-package pins that shared namespace. Fabric and area resource models and the InProcess runtime
-use their assembly names as namespaces. Internal types in the shared Providers namespace include
-their area in their name to prevent collisions.
+Under `fabric/`, the Fabric root, Fabric.Application, Fabric.Identity and Fabric.Programs pin and declare
+`Assimalign.Cohesion.Fabric`, and Fabric.Web.Application pins `Assimalign.Cohesion.Fabric.Web`. Fabric.Storage
+pins `Assimalign.Cohesion.Fabric.Storage.ResourceModel`, and Fabric.Storage.Application pins the retired
+`Assimalign.Cohesion.Fabric.Providers`. Every other fabric project pins its assembly name. Files kept out of
+the build under `<Compile Remove>` may still declare the retired namespaces. Internal types in a shared
+namespace include their area in their name to prevent collisions.
 
 ### Target framework
 - Libraries target `net10.0` — but the target framework is centrally managed via `TargetFrameworkLatest` in `build/Targets/Build.TargetFramework.props`, so per-project overrides are normally not needed.
@@ -104,10 +103,10 @@ Always put the opening `<summary>` tag, the summary text, and the closing `</sum
   `StronglyTypedNamespace` and `StronglyTypedFileName`. It generates an **internal** `ErrorMessages`
   class in the project's `RootNamespace` under `$(IntermediateOutputPath)`. A project only adds the
   resource file; no checked-in `Designer.cs`, Visual Studio `Generator` or `LastGenOutput` metadata.
-  A project that shares its `RootNamespace` with other assemblies (the fabric `<Area>.ResourceProvider`
-  packages in `Assimalign.Cohesion.Fabric.Providers`) sets `CohesionErrorMessagesClassName` and
+  A project that shares its `RootNamespace` with other assemblies (such as Fabric.Identity, which
+  shares `Assimalign.Cohesion.Fabric`) sets `CohesionErrorMessagesClassName` and
   `CohesionErrorMessagesNamespace` in its csproj, so the accessor carries its area in its name in
-  `{RootNamespace}.Internal` (`NetworkingErrorMessages`), as the namespace rule asks of internal types.
+  `{RootNamespace}.Internal` (`IdentityErrorMessages`), as the namespace rule asks of internal types.
 - Read `ErrorMessages.<Name>`. For parameters use
   `string.Format(CultureInfo.CurrentCulture, ErrorMessages.<Name>, args...)`, with numbered
   placeholders and the existing text preserved. Keep messages that omit request input that way.
@@ -346,8 +345,6 @@ instead, in this order:
   provider or platform authors use.
 - **Move it to the type's own interface, implemented explicitly**, when another assembly needs it on
   a type whose callers should not see it (name the interface `I<TypeName>`; the caller casts to it).
-  `fabric/` is the precedent: `IDeclarationMap<T>`, `IPlatformOptionsCollection`,
-  `IDeclaredValue<T>` and `IDeclaredReference` (see [fabric.md](fabric.md)).
 
 Fabric follows this rule. `web-area.md` still prescribes an `[EditorBrowsable(Never)]`
 `<Feature>Components` class for a required-argument component integration, and a few libraries and

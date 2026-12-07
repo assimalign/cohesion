@@ -12,6 +12,11 @@ public class IdentityRoleAssignmentResourceProperties : ResourceProperties
     public IdentityId IdentityId { get; set; }
 
     /// <summary>
+    /// Gets the ID of the identity resource receiving the grant.
+    /// </summary>
+    public ResourceId IdentityResourceId { get; set; }
+
+    /// <summary>
     /// Gets the ID of the role granted by the assignment.
     /// </summary>
     public ResourceId RoleId { get; set; }

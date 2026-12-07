@@ -1,7 +1,7 @@
 using Assimalign.Cohesion.Fabric;
 using Assimalign.Cohesion.Fabric.Providers;
 
-namespace Assimalign.Cohesion.Fabric.Workloads.ResourceProvider.Tests.TestObjects;
+namespace Assimalign.Cohesion.Fabric.Workloads.ResourceManager.Tests.TestObjects;
 
 public sealed class TestVolume(ResourceIdentity identity) : VolumeResource(identity)
 {

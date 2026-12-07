@@ -1,10 +1,12 @@
-# Assimalign.Cohesion.Fabric.Workloads.ResourceProvider Design
+# Assimalign.Cohesion.Fabric.Workloads.ResourceManager Design
+
+> **Status, 2026-12-07.** Parts of this document describe the removed AppHost surface. The code they describe is kept under `Compile Remove` as reference and is not built. `fabric/README.md` lists what ships.
 
 ## Design intent
 
 This project owns the AppHost entry points for low-level workload declarations. Fabric.Programs
 supplies program declarations and descriptors, sizing, scale, placement classes, ports, and hatches.
-[Fabric.Workloads.ResourceModel](../../Assimalign.Cohesion.Fabric.Workloads.ResourceModel/docs/DESIGN.md) holds
+[Fabric.Workloads](../../Assimalign.Cohesion.Fabric.Workloads/docs/DESIGN.md) holds
 the portable spec and driver contract.
 
 ## Family map
@@ -13,17 +15,17 @@ The diagram shows the AppHost references and the resource model's shared depende
 
 ```mermaid
 flowchart LR
-    Workloads["Assimalign.Cohesion.Fabric.Workloads.ResourceProvider"] --> Programs["Fabric.Programs"]
-    Workloads --> Model["Fabric.Workloads.ResourceModel"]
-    Model --> Root["Fabric.ResourceModel"]
+    Workloads["Assimalign.Cohesion.Fabric.Workloads.ResourceManager"] --> Programs["Fabric.Programs"]
+    Workloads --> Model["Fabric.Workloads"]
+    Model --> Root["Fabric"]
 ```
 
 | Assembly | Role |
 | --- | --- |
-| Assimalign.Cohesion.Fabric.Workloads.ResourceProvider | AppHost workload declarations, handles, roles, and permissions |
-| Assimalign.Cohesion.Fabric.Workloads.ResourceModel | Portable workload spec and driver contract |
+| Assimalign.Cohesion.Fabric.Workloads.ResourceManager | AppHost workload declarations, handles, roles, and permissions |
+| Assimalign.Cohesion.Fabric.Workloads | Portable workload spec and driver contract |
 | Assimalign.Cohesion.Fabric.Programs | Shared program declarations, descriptors, and hatches |
-| Assimalign.Cohesion.Fabric.ResourceModel | Shared wire and runtime contracts |
+| Assimalign.Cohesion.Fabric | Shared resource model |
 
 ## AppHost declarations
 
@@ -47,7 +49,7 @@ flowchart LR
   Each form funnels into the same resource collection checks.
 - **AppHost ports.** Fabric.Programs supplies `ProgramPort` and its declaration validation.
   The provider uses `ProgramPortDescriptor.Create` for extra ports. `WorkloadSpec.Ports` uses the
-  portable `WorkloadPort` in Fabric.Workloads.ResourceModel.
+  portable `WorkloadPort` in Fabric.Workloads.
 - **Provider registration.** The section registers through `IFabricApplicationResourceCollection`
   and looks up external workloads through `IExternalApplicationResourceCollection`. Settings use
   `IDeclarationMap<SettingValue>` and `IDeclaredValue<string>`.
@@ -64,9 +66,8 @@ flowchart LR
 
 ## Later stages
 
-The [workload driver contract and its registration](../../Assimalign.Cohesion.Fabric.Workloads.ResourceModel/docs/DESIGN.md#driver-registration) are defined in Fabric.Workloads.ResourceModel.
+The [workload driver contract and its registration](../../Assimalign.Cohesion.Fabric.Workloads/docs/DESIGN.md#driver-registration) are defined in Fabric.Workloads.
 The emit stage produces the stored workload spec. ResourceManager reconciliation comes later.
-See the [shared resource model design](../../../Core/Assimalign.Cohesion.Fabric.ResourceModel/docs/DESIGN.md).
 
 ## Non-goals
 

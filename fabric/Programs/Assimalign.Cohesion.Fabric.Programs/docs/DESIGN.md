@@ -1,10 +1,12 @@
 # Assimalign.Cohesion.Fabric.Programs Design
 
+> **Status, 2026-12-07.** Parts of this document describe the removed AppHost surface. The code they describe is kept under `Compile Remove` as reference and is not built. `fabric/README.md` lists what ships.
+
 ## Typed program resources
 
 `ProgramResource` supplies the common desired state for a project-backed Fabric resource. It carries the project path and assembly name alongside the resource ID, category, and bindings. Programs depends on base Fabric. Web adds its own desired settings by deriving from `ProgramResource`.
 
-AppHost sections use `IProgramProject<TResource>` to select a project and queue the resource configuration with the application builder. In the playground, the SDK emits the project path as assembly metadata and the existing program generator emits a callable bridge. The AppHost supplies a typed project descriptor that reads that metadata. The manifest carries the project metadata as data.
+AppHost sections use `IProgramProject<TResource>` to select a project and queue the resource configuration with the application builder. The AppHost supplies a typed project descriptor that reads that metadata. The manifest carries the project metadata as data.
 
 ## Earlier declaration scaffold
 
@@ -28,11 +30,11 @@ receive its descriptor through `PlatformOptionsContext`.
 
 `IProgramResource` describes a single-program resource; `PhysicalResource` implements `IResource` and `INetworkEndpointResource` directly.
 `PhysicalResource` covers single programs and composites. `ProgramResource.Ports` holds
-the effective ports for a single program, including hatch ports. Fabric.Networking.ResourceProvider uses those ports
+the effective ports for a single program, including hatch ports. Fabric.Networking.ResourceManager uses those ports
 and checks typed `PortName` ownership. Providers and platforms call `GetScale` on
 `IResourceDeclarationContext` or `ResourceIdentity` and `GetProgramDescriptor` on
 `PlatformOptionsContext` to read program facts. Method names keep the `Scale` property lookup on the AppHost surface unchanged.
-`ProgramPort` describes a port declared by an AppHost. Fabric.Workloads.ResourceModel owns the stored
+`ProgramPort` describes a port declared by an AppHost. Fabric.Workloads owns the stored
 `WorkloadPort` record and its `WorkloadPortProtocol` enum.
 Mounts use Fabric's `VolumeResource` handle.
 
@@ -47,22 +49,19 @@ on `IFabricApplicationResourceCollection`. `ProgramPortDescriptor.Create` conver
 
 ## Family map
 
-Fabric depends on Fabric.ResourceModel. Fabric.Programs and Fabric.Hosting each depend on Fabric.
-Fabric.Workloads.ResourceProvider and Fabric.Networking.ResourceProvider reference Fabric.Programs.
+Fabric.Programs depends on Fabric. Fabric.Workloads, Fabric.Web and Fabric.Web.ResourceManager reference Fabric.Programs.
 The [fabric project map](../../../README.md) shows the complete set of references.
 
 | Assembly | Role |
 | --- | --- |
-| Assimalign.Cohesion.Fabric.ResourceModel | Wire and runtime contracts shared with providers and platforms |
-| Assimalign.Cohesion.Fabric | AppHost contracts, declarations, and authorization |
+| Assimalign.Cohesion.Fabric | Shared resource model |
 | Assimalign.Cohesion.Fabric.Programs | Project-backed declarations and workload hatches |
-| Assimalign.Cohesion.Fabric.Hosting | AppHost composition, configuration, logging, and command execution |
 
 The arrows show the direct references among the Fabric projects.
 
 ```mermaid
 flowchart LR
-    Hosting["Fabric.Hosting"] --> Fabric["Assimalign.Cohesion.Fabric"]
-    Programs["Fabric.Programs"] --> Fabric
-    Fabric --> Model["Fabric.ResourceModel"]
+    Programs["Fabric.Programs"] --> Fabric["Assimalign.Cohesion.Fabric"]
+    Workloads["Fabric.Workloads"] --> Programs
+    Web["Fabric.Web"] --> Programs
 ```

@@ -6,7 +6,7 @@ using Assimalign.Cohesion.Fabric.ResourceModel;
 using Shouldly;
 using Xunit;
 
-namespace Assimalign.Cohesion.Fabric.Workloads.ResourceModel.Tests;
+namespace Assimalign.Cohesion.Fabric.Workloads.Tests;
 
 public class WorkloadCapabilitiesTests
 {

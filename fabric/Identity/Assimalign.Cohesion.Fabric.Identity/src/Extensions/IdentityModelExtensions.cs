@@ -125,12 +125,16 @@ public static class IdentityModelExtensions
         /// </summary>
         /// <param name="identity">The attached identity.</param>
         /// <returns><see langword="true"/> when the resource has an attached identity.</returns>
-        internal bool TryGetIdentity([NotNullWhen(true)] out IdentityResource? identity)
+        public bool TryGetIdentity([NotNullWhen(true)] out IdentityResource? identity)
         {
-            if (resource.TryGetBinding<IdentityResourceBinding>(out var binding))
+            ArgumentNullException.ThrowIfNull(resource);
+            foreach (var binding in resource.Bindings)
             {
-                identity = binding.Reference;
-                return true;
+                if (binding.Reference is IdentityResource attached)
+                {
+                    identity = attached;
+                    return true;
+                }
             }
 
             identity = null;

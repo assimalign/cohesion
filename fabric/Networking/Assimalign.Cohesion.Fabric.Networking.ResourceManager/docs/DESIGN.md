@@ -1,11 +1,13 @@
-# Assimalign.Cohesion.Fabric.Networking.ResourceProvider Design
+# Assimalign.Cohesion.Fabric.Networking.ResourceManager Design
+
+> **Status, 2026-12-07.** This project is parked and is not built. This document describes the removed AppHost surface.
 
 ## Design intent
 
 Exposure intent is part of the portable core: "this port is public" is said once and each
 platform implements it (a Service and an Ingress on Kubernetes) or emulates it (a loopback port
 in process). This project owns the AppHost vocabulary for exposure, gateways, and egress.
-[Fabric.Networking.ResourceModel](../../Assimalign.Cohesion.Fabric.Networking.ResourceModel/docs/DESIGN.md)
+[Fabric.Networking](../../Assimalign.Cohesion.Fabric.Networking/docs/DESIGN.md)
 holds the portable exposure spec.
 
 ## Family map
@@ -19,14 +21,14 @@ Its spec reaches the target through a `$ref`.
 
 ```mermaid
 flowchart LR
-    Networking["Assimalign.Cohesion.Fabric.Networking.ResourceProvider"] --> Programs["Fabric.Programs"]
+    Networking["Assimalign.Cohesion.Fabric.Networking.ResourceManager"] --> Programs["Fabric.Programs"]
     Networking --> Model["Fabric.Networking.ResourceModel"] --> Root["Fabric.ResourceModel"]
     Workloads["Fabric.Workloads.ResourceModel"] --> Root
 ```
 
 | Assembly | Role |
 | --- | --- |
-| Assimalign.Cohesion.Fabric.Networking.ResourceProvider | AppHost declarations, handles, and permissions |
+| Assimalign.Cohesion.Fabric.Networking.ResourceManager | AppHost declarations, handles, and permissions |
 | Assimalign.Cohesion.Fabric.Networking.ResourceModel | Portable exposure spec and JSON contract |
 | Assimalign.Cohesion.Fabric.Programs | Shared program and port declarations |
 | Assimalign.Cohesion.Fabric.ResourceModel | Shared wire and runtime contracts |

@@ -1,9 +1,9 @@
 using System;
 
 using Assimalign.Cohesion.Fabric.Providers;
-using Assimalign.Cohesion.Fabric.Hosting.Tests.TestObjects;
+using Assimalign.Cohesion.Fabric.Application.Hosting.Tests.TestObjects;
 
-using static Assimalign.Cohesion.Fabric.Hosting.Tests.TestObjects.AuthoringTestApp;
+using static Assimalign.Cohesion.Fabric.Application.Hosting.Tests.TestObjects.AuthoringTestApp;
 
 using Shouldly;
 using Xunit;

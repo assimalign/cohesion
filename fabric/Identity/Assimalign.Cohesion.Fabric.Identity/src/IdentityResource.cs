@@ -2,13 +2,14 @@ using System;
 using System.Globalization;
 
 using Assimalign.Cohesion.Fabric.Internal;
+using Assimalign.Cohesion.Fabric.Serialization;
 
 namespace Assimalign.Cohesion.Fabric;
 
 /// <summary>
 /// Represents an application identity with a principal ID scoped to its tenant and application.
 /// </summary>
-public sealed class IdentityResource : Resource<IdentityResourceProperties>
+public sealed class IdentityResource : Resource<IdentityResourceProperties>, IResourceReadable<IdentityResource>
 {
     /// <summary>
     /// Creates an identity resource.
@@ -33,6 +34,23 @@ public sealed class IdentityResource : Resource<IdentityResourceProperties>
 
     /// <inheritdoc />
     public override ResourceCategory Category { get; }
+
+    /// <inheritdoc />
+    static ResourceCategory IResourceReadable<IdentityResource>.Category => ResourceCategory.Identity;
+
+    /// <inheritdoc />
+    /// <remarks>The principal ID is not read: it is computed again from <paramref name="address"/>.</remarks>
+    static IdentityResource IResourceReadable<IdentityResource>.Read(ResourceAddress address, ResourceModelReader reader)
+    {
+        var identity = new IdentityResource(address.Resource.Name);
+        identity.Properties.Description = reader.ReadString("description");
+        identity.Properties.IdentityId = IdentityId.FromResource(address);
+        return identity;
+    }
+
+    /// <inheritdoc />
+    protected override void WriteProperties(ResourceModelWriter writer)
+        => writer.WriteString("description", Properties.Description);
 
     /// <summary>
     /// Grants a declared role to this identity on a scope.

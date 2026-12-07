@@ -1,4 +1,4 @@
-# Assimalign.Cohesion.Fabric.Storage.ResourceProvider
+# Assimalign.Cohesion.Fabric.Storage.ResourceManager
 
 `VolumeResourceProvider` is the base class for a platform that provisions volumes through
 ResourceManager. Implement the typed `PlanAsync` and the provider's `ReconcileAsync` and

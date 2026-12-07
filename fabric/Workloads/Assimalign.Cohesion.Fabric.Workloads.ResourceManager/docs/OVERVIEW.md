@@ -1,6 +1,8 @@
-# Assimalign.Cohesion.Fabric.Workloads.ResourceProvider
+# Assimalign.Cohesion.Fabric.Workloads.ResourceManager
 
-The AppHost surface for `Cohesion.Workloads/workloads`. The [resource model](../../Assimalign.Cohesion.Fabric.Workloads.ResourceModel/docs/OVERVIEW.md)
+> **Status, 2026-12-07.** Parts of this document describe the removed AppHost surface. The code they describe is kept under `Compile Remove` as reference and is not built. `fabric/README.md` lists what ships.
+
+The AppHost surface for `Cohesion.Workloads/workloads`. The [resource model](../../Assimalign.Cohesion.Fabric.Workloads/docs/OVERVIEW.md)
 holds the portable workload spec, driver contract, capabilities, and JSON context.
 
 ## AppHost declarations
@@ -20,4 +22,4 @@ state and scale, mount paths, and settings.
 Concrete declarations and hatches support target-typed initializers. Program providers can read a
 tier's declared size and hatch through `ProgramPlatformExtensions`.
 
-References Fabric.Programs and Fabric.Workloads.ResourceModel. See [DESIGN.md](DESIGN.md).
+References Fabric.ResourceManager and Fabric.Workloads. See [DESIGN.md](DESIGN.md).
