@@ -12,7 +12,7 @@
 		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Identity" />
 		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Platforms" />
 		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.ResourceManager" />
-		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Web.Application" />
+		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Web" />
 		<ProjectReference Include="..\Playground.Web\Playground.Web.csproj" />
 	</ItemGroup>
 </Project>

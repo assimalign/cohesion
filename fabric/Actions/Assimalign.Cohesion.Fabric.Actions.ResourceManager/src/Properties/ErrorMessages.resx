@@ -9,10 +9,9 @@
   <data name="ActionUnauthorized" xml:space="preserve"><value>The caller is not authorized to invoke this resource action.</value></data>
   <data name="ActionNotExposed" xml:space="preserve"><value>Action '{0}' is not exposed for resource '{1}'.</value></data>
   <data name="ActionInputMismatch" xml:space="preserve"><value>Action '{0}' expects input of type '{1}'.</value></data>
-  <data name="ActionSpecChangeInvalid" xml:space="preserve"><value>Action '{0}' proposed an unauthorized or repeated change to '{1}'.</value></data>
-  <data name="ActionResourceReplacementInvalid" xml:space="preserve"><value>A spec-changing action must return a detached resource with the same identity and type.</value></data>
   <data name="ActionResourceChanged" xml:space="preserve"><value>The resource changed while the action was running.</value></data>
   <data name="ActionDeploymentMissing" xml:space="preserve"><value>The requested tenant and application have no deployment in this ResourceManager application.</value></data>
   <data name="ActionRevisionChanged" xml:space="preserve"><value>The action's deployment revision is no longer current.</value></data>
   <data name="ActionResourceMissing" xml:space="preserve"><value>Resource '{0}' is not present in the selected deployment.</value></data>
+  <data name="ChangeUnauthorized" xml:space="preserve"><value>The caller is not authorized to change the resource.</value></data>
 </root>

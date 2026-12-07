@@ -57,7 +57,7 @@ public sealed class ResourceTests
         // Arrange
         var first = new TypedResource("first");
         var second = new TypedResource("second");
-        var model = new ResourceModelBuilder(new TenantInfo("tenant"), new ApplicationInfo("application"))
+        var model = new ResourceModelBuilder(new ApplicationId(new TenantId("tenant"), "application"))
             .AddResource(first)
             .AddResource(new TestResource("other"))
             .AddResource(second)

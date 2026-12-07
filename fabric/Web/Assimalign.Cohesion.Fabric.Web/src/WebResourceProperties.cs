@@ -6,7 +6,9 @@ namespace Assimalign.Cohesion.Fabric.Web;
 
 public sealed class WebResourceProperties : ProgramResourceProperties
 {
-
+    /// <summary>
+    /// 
+    /// </summary>
     public WebCorsProperties Cors { get; set; } = new();
 
     /// <summary>

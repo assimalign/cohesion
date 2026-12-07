@@ -6,7 +6,8 @@ namespace Assimalign.Cohesion.Fabric;
 /// A resource with typed desired properties.
 /// </summary>
 /// <typeparam name="TProperties">The type of the resource properties.</typeparam>
-public abstract class Resource<TProperties> : Resource, IResource where TProperties : ResourceProperties
+public abstract class Resource<TProperties> : Resource, IResource 
+    where TProperties : ResourceProperties
 {
     private TProperties? _properties;
 
@@ -26,4 +27,17 @@ public abstract class Resource<TProperties> : Resource, IResource where TPropert
     }
 
     IResourceProperties? IResource.Properties => _properties;
+
+    internal override Resource Detach()
+    {
+        var copy = (Resource<TProperties>)base.Detach();
+        copy._properties = (TProperties?)_properties?.Detach();
+        return copy;
+    }
+
+
+    public virtual void Configure(Action<TProperties> configure)
+    {
+        configure.Invoke(Properties);
+    }
 }

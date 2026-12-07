@@ -11,19 +11,18 @@ public sealed class ResourceModelContext : IResourceModelContext
     private readonly List<IResource> _resources = [];
     private readonly Dictionary<ResourceId, IResource> _resourcesById = [];
     private readonly List<IResourceModel> _remoteModels = [];
-    private readonly Dictionary<(TenantId Tenant, ApplicationId Application), IResourceModel> _remoteModelsById = [];
+    private readonly Dictionary<ApplicationId, IResourceModel> _remoteModelsById = [];
     private List<ResourceId>? _dependencies;
 
-    internal ResourceModelContext(TenantInfo tenant, ApplicationInfo application)
+    internal ResourceModelContext(ApplicationId application)
     {
-        Tenant = tenant;
         Application = application;
         Resources = _resources.AsReadOnly();
         RemoteModels = _remoteModels.AsReadOnly();
     }
 
-    public TenantInfo Tenant { get; }
-    public ApplicationInfo Application { get; }
+    public TenantId Tenant => Application.Tenant;
+    public ApplicationId Application { get; }
     public IReadOnlyList<IResource> Resources { get; }
     public IReadOnlyList<IResourceModel> RemoteModels { get; }
 
@@ -58,14 +57,14 @@ public sealed class ResourceModelContext : IResourceModelContext
     internal void AddExternalModel(IResourceModel model)
     {
         ArgumentNullException.ThrowIfNull(model);
-        var key = (model.Tenant.Id, model.Application.Id);
+        var key = model.Application;
         if (_remoteModelsById.TryAdd(key, model))
         {
             _remoteModels.Add(model);
         }
         else if (!ReferenceEquals(_remoteModelsById[key], model))
         {
-            throw new InvalidOperationException($"More than one model was supplied for '{key.Item1}/{key.Item2}'.");
+            throw new InvalidOperationException($"More than one model was supplied for '{key}'.");
         }
     }
 

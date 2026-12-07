@@ -10,9 +10,8 @@ namespace Assimalign.Cohesion.Fabric.Identity.Tests;
 
 public sealed class IdentityResourceTests
 {
-    private static readonly Guid _tenantId = new("11111111-1111-1111-1111-111111111111");
-    private static readonly Guid _otherTenantId = new("33333333-3333-3333-3333-333333333333");
-    private static readonly Guid _applicationId = new("22222222-2222-2222-2222-222222222222");
+    private static readonly TenantId _tenantId = new("contoso");
+    private static readonly TenantId _otherTenantId = new("fabrikam");
 
     [Fact]
     public void Build_WithAttachedIdentity_ShouldDerivePinnedPrincipalId()
@@ -27,7 +26,7 @@ public sealed class IdentityResourceTests
 
         // Assert
         identity.Id.Value.ShouldBe("cohesion.identity/identity/storefront");
-        ((Guid)identity.Properties.IdentityId).ShouldBe(new Guid("a96b1740-4665-5e8d-8ee0-7792305da9cc"));
+        ((Guid)identity.Properties.IdentityId).ShouldBe(new Guid("10f6cd62-cdfb-547b-b508-af140a8c51aa"));
     }
 
     [Fact]
@@ -42,7 +41,8 @@ public sealed class IdentityResourceTests
         builder.Build();
 
         // Assert
-        ((Guid)identity.Properties.IdentityId).ShouldBe(new Guid("a7c4091b-2dba-5f2a-aebb-48a755b9fae1"));
+        ((Guid)identity.Properties.IdentityId).ShouldBe(new Guid("0b7a8a6a-f701-5891-bb32-00ef4dc6e6e0"));
+        ((Guid)identity.Properties.IdentityId).ShouldNotBe(new Guid("10f6cd62-cdfb-547b-b508-af140a8c51aa"));
     }
 
     [Fact]
@@ -102,10 +102,10 @@ public sealed class IdentityResourceTests
         var model = builder.Build();
 
         // Assert
-        model.Entries.Single(entry => entry.Resource == app).DependsOn.ShouldBe([identity.Id]);
-        model.Entries.Single(entry => entry.Resource == identity).DependsOn.ShouldBeEmpty();
-        model.Entries.Single(entry => entry.Resource == role).DependsOn.ShouldBeEmpty();
-        var assignment = model.Entries.Single(entry => entry.Resource is IdentityRoleAssignmentResource);
+        model.Definitions.Single(entry => entry.Resource == app).DependsOn.ShouldBe([identity.Id]);
+        model.Definitions.Single(entry => entry.Resource == identity).DependsOn.ShouldBeEmpty();
+        model.Definitions.Single(entry => entry.Resource == role).DependsOn.ShouldBeEmpty();
+        var assignment = model.Definitions.Single(entry => entry.Resource is IdentityRoleAssignmentResource);
         assignment.DependsOn.ShouldBe([identity.Id, role.Id], ignoreOrder: true);
     }
 
@@ -129,7 +129,7 @@ public sealed class IdentityResourceTests
         assignment.Properties.IdentityId.ShouldBe(identity.Properties.IdentityId);
         assignment.Properties.RoleId.ShouldBe(role.Id);
         assignment.Properties.ScopeId.ShouldBe(scope.Id);
-        model.Entries.Single(entry => entry.Resource == assignment).DependsOn.ShouldNotContain(scope.Id);
+        model.Definitions.Single(entry => entry.Resource == assignment).DependsOn.ShouldNotContain(scope.Id);
     }
 
     [Fact]
@@ -138,7 +138,7 @@ public sealed class IdentityResourceTests
         // Arrange
         var app = new TestAppResource("storefront");
         app.WithIdentity().AddRoleAssignment(
-            "storefront-reader", IdentityRoleDefinitionResource.GetId("reader"), "test.app/app/storefront");
+            "storefront-reader", ResourceId.GetIdentityRoleDefinitionId("reader"), "test.app/app/storefront");
         var builder = CreateBuilder(_tenantId).AddResource(app);
 
         // Act
@@ -230,19 +230,206 @@ public sealed class IdentityResourceTests
         var second = builder.Build();
 
         // Assert
-        second.Entries.Select(entry => entry.Resource).ShouldBe(first.Entries.Select(entry => entry.Resource));
-        for (var index = 0; index < first.Entries.Count; index++)
+        second.Definitions.Select(entry => entry.Resource).ShouldBe(first.Definitions.Select(entry => entry.Resource));
+        for (var index = 0; index < first.Definitions.Count; index++)
         {
-            second.Entries[index].DependsOn.ShouldBe(first.Entries[index].DependsOn);
+            second.Definitions[index].DependsOn.ShouldBe(first.Definitions[index].DependsOn);
         }
         app.Bindings.Count.ShouldBe(1);
         var identity = second.GetResourceOfType<IdentityResource>().Single();
         identity.Bindings.Count.ShouldBe(1);
     }
 
-    private static ResourceModelBuilder CreateBuilder(Guid tenantId)
-        => new(new TenantInfo("contoso", tenantId), new ApplicationInfo("storefront", _applicationId));
+    [Fact]
+    public void Build_WithRequiredRoleReference_ShouldGrantConfiguredRole()
+    {
+        // Arrange
+        var builder = CreateBuilder(_tenantId);
+        var reader = AddReaderRole(builder);
+        IdentityRoleDefinitionResource? required = null;
+        builder.AddResource(context =>
+        {
+            var definition = context.Require(reader);
+            required = definition;
+            var resource = new TestAppResource("storefront");
+            resource.WithIdentity("storefront-operations").AddRoleAssignment(definition, resource.Id);
+            return resource;
+        });
+
+        // Act
+        var model = builder.Build();
+
+        // Assert
+        var role = model.GetResourceOfType<IdentityRoleDefinitionResource>().Single();
+        var app = model.GetResourceOfType<TestAppResource>().Single();
+        var identity = model.GetResourceOfType<IdentityResource>().Single();
+        var assignment = model.GetResourceOfType<IdentityRoleAssignmentResource>().Single();
+        required.ShouldBeSameAs(role);
+        reader.Id.ShouldBe(role.Id);
+        role.Properties.Permissions.Count.ShouldBe(1);
+        model.Definitions.Single(entry => entry.Resource == role).DependsOn.ShouldBeEmpty();
+        model.Definitions.Single(entry => entry.Resource == identity).DependsOn.ShouldBeEmpty();
+        model.Definitions.Single(entry => entry.Resource == app).DependsOn.ShouldBe([role.Id, identity.Id], ignoreOrder: true);
+        model.Definitions.Single(entry => entry.Resource == assignment).DependsOn.ShouldBe([identity.Id, role.Id], ignoreOrder: true);
+        assignment.Name.Value.ShouldBe("storefront-operations-storefront-reader");
+        assignment.Properties.IdentityId.ShouldBe(identity.Properties.IdentityId);
+        assignment.Properties.RoleId.ShouldBe(role.Id);
+        assignment.Properties.ScopeId.ShouldBe(app.Id);
+    }
+
+    [Fact]
+    public void Build_WithRequiredRoleReferenceTwice_ShouldRepeatModelWithFreshRole()
+    {
+        // Arrange
+        var builder = CreateBuilder(_tenantId);
+        var reader = AddReaderRole(builder);
+        builder.AddResource(context =>
+        {
+            var definition = context.Require(reader);
+            var resource = new TestAppResource("storefront");
+            resource.WithIdentity("storefront-operations").AddRoleAssignment(definition, resource.Id);
+            return resource;
+        });
+
+        // Act
+        var first = builder.Build();
+        var second = builder.Build();
+
+        // Assert
+        Describe(second).ShouldBe(Describe(first));
+        var firstRole = first.GetResourceOfType<IdentityRoleDefinitionResource>().Single();
+        var secondRole = second.GetResourceOfType<IdentityRoleDefinitionResource>().Single();
+        secondRole.ShouldNotBeSameAs(firstRole);
+        secondRole.Properties.Permissions.Count.ShouldBe(1);
+        second.GetResourceOfType<IdentityRoleAssignmentResource>().Single().Name.Value
+            .ShouldBe("storefront-operations-storefront-reader");
+    }
+
+    [Fact]
+    public void Build_WithRoleReferenceInsteadOfRole_ShouldBuildSameModel()
+    {
+        // Arrange
+        var byRole = CreateBuilder(_tenantId);
+        var byRoleReader = AddReaderRole(byRole);
+        byRole.AddResource(context =>
+        {
+            var definition = context.Require(byRoleReader);
+            var resource = new TestAppResource("storefront");
+            resource.WithIdentity("storefront-operations").AddRoleAssignment(definition, resource.Id);
+            return resource;
+        });
+        var byReference = CreateBuilder(_tenantId);
+        var byReferenceReader = AddReaderRole(byReference);
+        byReference.AddResource(context =>
+        {
+            context.Require(byReferenceReader);
+            var resource = new TestAppResource("storefront");
+            resource.WithIdentity("storefront-operations").AddRoleAssignment(byReferenceReader, resource.Id);
+            return resource;
+        });
+
+        // Act
+        var expected = byRole.Build();
+        var actual = byReference.Build();
+
+        // Assert
+        Describe(actual).ShouldBe(Describe(expected));
+        var expectedAssignment = expected.GetResourceOfType<IdentityRoleAssignmentResource>().Single();
+        var actualAssignment = actual.GetResourceOfType<IdentityRoleAssignmentResource>().Single();
+        actualAssignment.Name.ShouldBe(expectedAssignment.Name);
+        actualAssignment.Properties.RoleId.ShouldBe(expectedAssignment.Properties.RoleId);
+        actualAssignment.Properties.ScopeId.ShouldBe(expectedAssignment.Properties.ScopeId);
+        actualAssignment.Properties.IdentityId.ShouldBe(expectedAssignment.Properties.IdentityId);
+    }
+
+    [Fact]
+    public void AddRoleAssignment_WithRoleReferenceAndName_ShouldUseGivenName()
+    {
+        // Arrange
+        var role = new IdentityRoleDefinitionResource("reader");
+        var builder = CreateBuilder(_tenantId)
+            .AddResource(role)
+            .AddResource(_ =>
+            {
+                var app = new TestAppResource("storefront");
+                app.WithIdentity("worker").AddRoleAssignment(role, app.Id, "worker-can-read");
+                return app;
+            });
+
+        // Act
+        var model = builder.Build();
+
+        // Assert
+        model.GetResourceOfType<IdentityRoleAssignmentResource>().Single().Name.Value.ShouldBe("worker-can-read");
+    }
+
+    [Fact]
+    public void AddRoleAssignment_WithDerivedNameOnSecondScope_ShouldThrowConflict()
+    {
+        // Arrange
+        var role = new IdentityRoleDefinitionResource("reader");
+        var first = new TestAppResource("storefront");
+        var second = new TestAppResource("catalog");
+        var identity = new IdentityResource("worker").AddRoleAssignment(role, first.Id);
+
+        // Act
+        Action add = () => identity.AddRoleAssignment(role, second.Id);
+
+        // Assert
+        add.ShouldThrow<InvalidOperationException>().Message.ShouldContain("worker-reader");
+        identity.Bindings.Count.ShouldBe(1);
+    }
+
+    [Fact]
+    public void AddRoleAssignment_WithExplicitNameOnSecondScope_ShouldAddAssignment()
+    {
+        // Arrange
+        var role = new IdentityRoleDefinitionResource("reader");
+        var catalog = new TestAppResource("catalog");
+        var builder = CreateBuilder(_tenantId)
+            .AddResource(role)
+            .AddResource(catalog)
+            .AddResource(_ =>
+            {
+                var app = new TestAppResource("storefront");
+                app.WithIdentity("worker")
+                    .AddRoleAssignment(role, app.Id)
+                    .AddRoleAssignment(role, catalog.Id, "worker-reader-catalog");
+                return app;
+            });
+
+        // Act
+        var model = builder.Build();
+
+        // Assert
+        model.GetResourceOfType<IdentityRoleAssignmentResource>().Select(assignment => assignment.Name.Value)
+            .ShouldBe(["worker-reader", "worker-reader-catalog"], ignoreOrder: true);
+    }
+
+    [Fact]
+    public void AddRoleAssignment_WithTooLongDerivedName_ShouldThrowFormatException()
+    {
+        // Arrange
+        var role = new IdentityRoleDefinitionResource(new string('r', 32));
+        var identity = new IdentityResource(new string('i', 32));
+
+        // Act
+        Action add = () => identity.AddRoleAssignment(role, role.Id);
+
+        // Assert
+        var exception = add.ShouldThrow<FormatException>();
+        exception.Message.ShouldContain($"{new string('i', 32)}-{new string('r', 32)}");
+        exception.Message.ShouldContain("Pass an assignment name");
+        identity.Bindings.Count.ShouldBe(0);
+    }
+
+    private static ResourceReference<IdentityRoleDefinitionResource> AddReaderRole(ResourceModelBuilder builder)
+        => builder.Identity.AddRoleDefinition("storefront-reader", (_, role) =>
+            role.Properties.Permissions.Add(new RoleDefinitionPermission { Value = "web.read" }));
+
+    private static ResourceModelBuilder CreateBuilder(TenantId tenantId)
+        => new(new ApplicationId(tenantId, "storefront"));
 
     private static string[] Describe(ResourceModel model)
-        => [.. model.Entries.Select(entry => $"{entry.Resource.Id}<-{string.Join(',', entry.DependsOn.Select(id => id.Value).Order())}")];
+        => [.. model.Definitions.Select(entry => $"{entry.Resource.Id}<-{string.Join(',', entry.DependsOn.Select(id => id.Value).Order())}")];
 }

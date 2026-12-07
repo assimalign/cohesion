@@ -8,4 +8,7 @@
 	<ItemGroup>
 		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Programs" />
 	</ItemGroup>
+	<ItemGroup>
+	  <Folder Include="Internal\" />
+	</ItemGroup>
 </Project>

@@ -13,36 +13,20 @@ public sealed class ResourceModelBuilder : IResourceModelBuilder
 {
     private readonly Lock _gate = new();
     private readonly List<Registration> _registrations = [];
-    private readonly TenantInfo _tenant;
-    private readonly ApplicationInfo _application;
+    private readonly ApplicationId _application;
 
     /// <summary>
-    /// Creates a builder for the owning tenant and application.
+    /// Creates a builder for the owning application.
     /// </summary>
-    /// <param name="tenant">The owning tenant.</param>
-    /// <param name="application">The owning application.</param>
-    /// <exception cref="ArgumentNullException">The tenant or application is <see langword="null"/>.</exception>
-    public ResourceModelBuilder(TenantInfo tenant, ApplicationInfo application)
+    /// <param name="application">The owning application, which names its tenant.</param>
+    /// <exception cref="ArgumentException">The application ID has no value.</exception>
+    public ResourceModelBuilder(ApplicationId application)
     {
-        ArgumentNullException.ThrowIfNull(tenant);
-        ArgumentNullException.ThrowIfNull(application);
-        _tenant = tenant;
+        ArgumentException.ThrowIfNullOrWhiteSpace(application.Value, nameof(application));
         _application = application;
     }
 
-    /// <inheritdoc cref="IResourceModelBuilder.AddResource(IResource)" />
-    public ResourceModelBuilder AddResource(IResource resource)
-    {
-        ArgumentNullException.ThrowIfNull(resource);
-        return AddResource(_ => resource);
-    }
 
-    /// <inheritdoc cref="IResourceModelBuilder.AddResource(Func{IResourceModelContext, IResource})" />
-    public ResourceModelBuilder AddResource(Func<IResourceModelContext, IResource> configure)
-    {
-        ArgumentNullException.ThrowIfNull(configure);
-        return Register(Registration.ForResource(configure));
-    }
 
     /// <summary>
     /// Registers a callback that runs during build and declares registrations at this position.
@@ -61,15 +45,29 @@ public sealed class ResourceModelBuilder : IResourceModelBuilder
         return Register(Registration.ForStep(configure));
     }
 
-    /// <inheritdoc cref="IResourceModelBuilder.AddExternalModel(IResourceModel)" />
-    public ResourceModelBuilder AddExternalModel(IResourceModel model)
+    /// <inheritdoc cref="IResourceModelBuilder.AddResource(IResource)" />
+    public ResourceModelBuilder AddResource(IResource resource)
     {
-        ArgumentNullException.ThrowIfNull(model);
-        return AddExternalModel(_ => model);
+        ArgumentNullException.ThrowIfNull(resource);
+        return AddResource(_ => resource);
     }
 
-    /// <inheritdoc cref="IResourceModelBuilder.AddExternalModel(Func{IResourceModelContext, IResourceModel})" />
-    public ResourceModelBuilder AddExternalModel(Func<IResourceModelContext, IResourceModel> configure)
+    /// <inheritdoc cref="IResourceModelBuilder.AddResource(Func{IResourceModelContext, IResource})" />
+    public ResourceModelBuilder AddResource(Func<IResourceModelContext, IResource> configure)
+    {
+        ArgumentNullException.ThrowIfNull(configure);
+        return Register(Registration.ForResource(configure));
+    }
+
+    /// <inheritdoc cref="IResourceModelBuilder.AddRemoteModel(IResourceModel)" />
+    public ResourceModelBuilder AddRemoteModel(IResourceModel model)
+    {
+        ArgumentNullException.ThrowIfNull(model);
+        return AddRemoteModel(_ => model);
+    }
+
+    /// <inheritdoc cref="IResourceModelBuilder.AddRemoteModel(Func{IResourceModelContext, IResourceModel})" />
+    public ResourceModelBuilder AddRemoteModel(Func<IResourceModelContext, IResourceModel> configure)
     {
         ArgumentNullException.ThrowIfNull(configure);
         return Register(Registration.ForExternalModel(configure));
@@ -81,7 +79,7 @@ public sealed class ResourceModelBuilder : IResourceModelBuilder
         var registrations = new List<Registration>();
         Expand(Snapshot(), registrations);
 
-        var build = new BuildState(new ResourceModelContext(_tenant, _application));
+        var build = new BuildState(new ResourceModelContext(_application));
         foreach (var registration in registrations)
         {
             if (registration.ExternalModel is { } externalModel)
@@ -103,8 +101,8 @@ public sealed class ResourceModelBuilder : IResourceModelBuilder
 
     IResourceModelBuilder IResourceModelBuilder.AddResource(IResource resource) => AddResource(resource);
     IResourceModelBuilder IResourceModelBuilder.AddResource(Func<IResourceModelContext, IResource> configure) => AddResource(configure);
-    IResourceModelBuilder IResourceModelBuilder.AddExternalModel(IResourceModel model) => AddExternalModel(model);
-    IResourceModelBuilder IResourceModelBuilder.AddExternalModel(Func<IResourceModelContext, IResourceModel> configure) => AddExternalModel(configure);
+    IResourceModelBuilder IResourceModelBuilder.AddRemoteModel(IResourceModel model) => AddRemoteModel(model);
+    IResourceModelBuilder IResourceModelBuilder.AddRemoteModel(Func<IResourceModelContext, IResourceModel> configure) => AddRemoteModel(configure);
     IResourceModel IResourceModelBuilder.Build() => Build();
 
     private ResourceModelBuilder Register(Registration registration)
@@ -130,7 +128,7 @@ public sealed class ResourceModelBuilder : IResourceModelBuilder
         {
             if (registration.Step is { } step)
             {
-                var builder = new ResourceModelBuilder(_tenant, _application);
+                var builder = new ResourceModelBuilder(_application);
                 step(builder);
                 Expand(builder.Snapshot(), flattened);
             }
@@ -196,8 +194,8 @@ public sealed class ResourceModelBuilder : IResourceModelBuilder
                 }
             }
 
-            return new ResourceModel(Context.Tenant, Context.Application,
-                [.. Context.Resources.Select(resource => new ResourceModelEntry(resource, [.. _dependencies[resource.Id].Distinct()]))]);
+            return new ResourceModel(Context.Application,
+                [.. Context.Resources.Select(resource => Define(resource, [.. _dependencies[resource.Id].Distinct()]))]);
         }
 
         private void ExpandBinding(IBindableResource resource, IResourceBinding binding)
@@ -231,6 +229,20 @@ public sealed class ResourceModelBuilder : IResourceModelBuilder
                 _dependencies.Add(resource.Id, []);
             }
             return _dependencies[resource.Id];
+        }
+
+        private static ResourceDefinition Define(IResource resource, IReadOnlyList<ResourceId> dependsOn)
+        {
+            var definition = resource is Resource typed
+                ? typed.CreateDefinition(dependsOn)
+                : new ResourceDefinition(resource, dependsOn);
+            if (definition is null || !ReferenceEquals(definition.Resource, resource))
+            {
+                throw new InvalidOperationException(
+                    string.Format(CultureInfo.CurrentCulture,
+                    ErrorMessages.ResourceDefinitionInvalid, resource.Id));
+            }
+            return definition;
         }
     }
 }

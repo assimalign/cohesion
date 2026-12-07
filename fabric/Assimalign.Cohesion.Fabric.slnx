@@ -24,6 +24,9 @@
 	<Folder Name="/fabric/Actions/Assimalign.Cohesion.Fabric.Actions.ResourceManager/src/">
 		<Project Path="Actions/Assimalign.Cohesion.Fabric.Actions.ResourceManager/src/Assimalign.Cohesion.Fabric.Actions.ResourceManager.csproj" />
 	</Folder>
+	<Folder Name="/fabric/Actions/Assimalign.Cohesion.Fabric.Actions.ResourceManager/tests/">
+		<Project Path="Actions/Assimalign.Cohesion.Fabric.Actions.ResourceManager/tests/Assimalign.Cohesion.Fabric.Actions.ResourceManager.Tests.csproj" />
+	</Folder>
 	<Folder Name="/fabric/Core/">
 		<File Path="Core/Directory.Build.props" />
 		<File Path="Core/Directory.Build.targets" />
@@ -164,9 +167,7 @@
 		<Project Path="Web/Assimalign.Cohesion.Fabric.Web/src/Assimalign.Cohesion.Fabric.Web.csproj" />
 	</Folder>
 	<Folder Name="/fabric/Web/Assimalign.Cohesion.Fabric.Web.Application/" />
-	<Folder Name="/fabric/Web/Assimalign.Cohesion.Fabric.Web.Application/src/">
-		<Project Path="Web/Assimalign.Cohesion.Fabric.Web.Application/src/Assimalign.Cohesion.Fabric.Web.Application.csproj" />
-	</Folder>
+	<Folder Name="/fabric/Web/Assimalign.Cohesion.Fabric.Web.Application/src/" />
 	<Folder Name="/fabric/Web/Assimalign.Cohesion.Fabric.Web.ResourceManager/" />
 	<Folder Name="/fabric/Web/Assimalign.Cohesion.Fabric.Web.ResourceManager/src/">
 		<Project Path="Web/Assimalign.Cohesion.Fabric.Web.ResourceManager/src/Assimalign.Cohesion.Fabric.Web.ResourceManager.csproj" />
@@ -245,7 +246,7 @@
 	<Folder Name="/fabric/_playground/Playground.Web/">
 		<Project Path="_playground/Playground.Web/Playground.Web.csproj" />
 	</Folder>
-	<Folder Name="/fabric/refs/" >
+	<Folder Name="/fabric/refs/">
 		<Project Path="../libraries/Core/Assimalign.Cohesion.Core/src/Assimalign.Cohesion.Core.csproj" />
 		<Project Path="../libraries/Hosting/Assimalign.Cohesion.Hosting/src/Assimalign.Cohesion.Hosting.csproj" />
 		<Project Path="../libraries/Hosting/Assimalign.Cohesion.Hosting.Agent/src/Assimalign.Cohesion.Hosting.Agent.csproj" />

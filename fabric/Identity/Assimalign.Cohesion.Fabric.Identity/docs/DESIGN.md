@@ -29,12 +29,23 @@ Arrows point from a prerequisite to the resource applied after it.
   assignment's properties object is created with the resource, and each build writes the grant's
   values onto it.
 - `AddIdentity` declares a standalone identity on a model builder.
+- `AddRoleDefinition` declares a role on a model builder and returns a
+  `ResourceReference<IdentityRoleDefinitionResource>`, not the role: the role is created again on
+  each build, so the reference carries only its ID. A later declaration's callback resolves it with
+  `context.Require(reader)`, which returns the configured role and records it as a prerequisite.
+- `AddRoleAssignment(role, scopeId)` takes that reference or the role resource itself. Without an
+  assignment name it names the assignment `{identity}-{role}` and grants through the named
+  overload, so the same repeat and conflict rules apply. A derived name is the same on every scope:
+  granting one role to one identity on a second scope needs an explicit name, and a derived name
+  that breaks the name rule (longer than 63 characters) throws and asks for one.
 
 ## Principal IDs
 
-A principal ID is the deterministic GUID of `{tenantId}/{applicationId}/{resourceId}`
-(`IdentityId.FromResource`). It is assigned during model build, from the build's tenant and
-application, so the same identity name in another tenant or application gets another principal.
+A principal ID is the deterministic GUID of the identity's `ResourceAddress`,
+`tenants/{tenant}/applications/{application}/providers/{namespace}/{type}/resources/{name}`
+(`IdentityId.FromResource`). Tenant and application names are unique, so the address is too. It
+is assigned during model build, from the build's application, so the same identity name in
+another tenant or application gets another principal.
 The ID is stored on the identity object and written again on each build, so one resource object
 must not be registered in two applications.
 The build assigns it only to an identity declared through `AddIdentity`, `WithIdentity` or a role

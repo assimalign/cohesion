@@ -29,8 +29,8 @@ public sealed class NetworkingModelTests
 
         var model = builder.Build();
 
-        model.Entries.Single(entry => entry.Resource is ExposureResource).DependsOn.ShouldBe([api.Id, gatewayId]);
-        model.Entries.Single(entry => entry.Resource is EgressRuleResource).DependsOn.ShouldBe([api.Id, egressId]);
+        model.Definitions.Single(entry => entry.Resource is ExposureResource).DependsOn.ShouldBe([api.Id, gatewayId]);
+        model.Definitions.Single(entry => entry.Resource is EgressRuleResource).DependsOn.ShouldBe([api.Id, egressId]);
     }
 
     [Fact]
@@ -41,7 +41,7 @@ public sealed class NetworkingModelTests
         var gatewayId = new ResourceId("shared", NetworkingResourceTypes.Gateways);
         var api = new TestResource();
         var builder = CreateBuilder("web");
-        builder.AddExternalModel(_ => edge.Build());
+        builder.AddRemoteModel(_ => edge.Build());
         builder.AddResource(api);
         builder.Networking.AddExposure(context => new(
             "route", context.Require(api.Id), ["http"],
@@ -49,14 +49,14 @@ public sealed class NetworkingModelTests
 
         var model = builder.Build();
 
-        model.Entries.Count.ShouldBe(2);
-        var entry = model.Entries.Single(item => item.Resource is ExposureResource);
+        model.Definitions.Count.ShouldBe(2);
+        var entry = model.Definitions.Single(item => item.Resource is ExposureResource);
         entry.DependsOn.ShouldBe([api.Id]);
         var gateway = ((ExposureResource)entry.Resource).GatewayReference;
         gateway.ShouldNotBeNull();
         gateway.Resource.Id.ShouldBe(gatewayId);
-        gateway.Tenant.ShouldBe(edge.Build().Tenant.Id);
-        gateway.Application.ShouldBe(edge.Build().Application.Id);
+        gateway.Tenant.ShouldBe(edge.Build().Tenant);
+        gateway.Application.ShouldBe(edge.Build().Application);
     }
 
     [Fact]
@@ -74,7 +74,7 @@ public sealed class NetworkingModelTests
     }
 
     private static IResourceModelBuilder CreateBuilder(ApplicationName applicationName) =>
-        new ResourceModelBuilder(new TenantInfo("tenant"), new ApplicationInfo(applicationName));
+        new ResourceModelBuilder(new ApplicationId(new TenantId("tenant"), applicationName));
 
     private static IReadOnlyDictionary<string, GatewayListener> Listeners() =>
         new Dictionary<string, GatewayListener> { ["https"] = new() { Port = 443 } };

@@ -21,18 +21,15 @@ public sealed class WebResource : ProgramResource<WebResourceProperties> //, IRe
         Properties = new WebResourceProperties();
     }
 
-    /// <summary>
-    /// Gets the model ID of a Web resource with the supplied name.
-    /// </summary>
-    /// <param name="name">The resource name.</param>
-    /// <returns>The resource ID.</returns>
-    public static ResourceId GetId(ResourceName name) => new(name, ResourceCategory.WebApp);
-
     /// <inheritdoc />
     public override ResourceName Name { get; }
 
     /// <inheritdoc />
     public override ResourceCategory Category { get; }
+
+    /// <inheritdoc />
+    protected override ResourceDefinition CreateDefinition(IReadOnlyList<ResourceId> dependsOn)
+        => new WebResourceDefinition(this, dependsOn);
 
 
 
@@ -73,7 +70,7 @@ public sealed class WebResource : ProgramResource<WebResourceProperties> //, IRe
     /// <param name="name">The name of the Web resource.</param>
     /// <returns>The typed output reference.</returns>
     public static ResourceValue<Uri> ReferenceUrl(TenantName tenant, ApplicationName application, ResourceName name)
-        => CreateUrlReference(tenant, application, GetId(name));
+        => CreateUrlReference(tenant, application, ResourceId.GetWebAppId(name));
 
     private static ResourceValue<Uri> CreateUrlReference(TenantName tenant, ApplicationName application, ResourceId id)
     {

@@ -29,7 +29,7 @@ public sealed class WorkloadModelTests
         var model = builder.Build();
 
         configured.ShouldBeTrue();
-        var resource = model.Entries[0].Resource.ShouldBeOfType<ProgramWorkloadResource>();
+        var resource = model.Definitions[0].Resource.ShouldBeOfType<ProgramWorkloadResource>();
         resource.Properties.Program.ProjectPath.ShouldBe(TestProject.Path);
         resource.Properties.Program.AssemblyName.ShouldBe(TestProject.AssemblyName);
         resource.Source.Program.ShouldBe(TestProject.AssemblyName);
@@ -67,7 +67,7 @@ public sealed class WorkloadModelTests
 
         var model = builder.Build();
 
-        var entry = model.Entries[2];
+        var entry = model.Definitions[2];
         var resource = entry.Resource.ShouldBeOfType<WorkloadResource>();
         resource.Source.Image.ShouldBe("example.com/jobs:1");
         resource.Spec.Settings["Catalog"].ShouldBe(new ResourceValue<string>.Output(remote));
@@ -105,7 +105,7 @@ public sealed class WorkloadModelTests
     }
 
     private static IResourceModelBuilder CreateBuilder()
-        => new ResourceModelBuilder(new TenantInfo("test"), new ApplicationInfo("reports"));
+        => new ResourceModelBuilder(new ApplicationId(new TenantId("test"), "reports"));
 
     private sealed class TestProject : IProgramProject<ProgramWorkloadResource>
     {

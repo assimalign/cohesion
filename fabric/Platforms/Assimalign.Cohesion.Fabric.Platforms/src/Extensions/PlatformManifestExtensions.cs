@@ -26,9 +26,9 @@ public static class PlatformManifestExtensions
                 ArgumentException.ThrowIfNullOrWhiteSpace(selectedPlatform.Value, nameof(platform));
             }
 
-            var entries = new List<ResourceModelEntry>(manifest.Entries.Count);
+            var entries = new List<ResourceDefinition>(manifest.Definitions.Count);
             var resourceIds = new HashSet<ResourceId>();
-            foreach (var entry in manifest.Entries)
+            foreach (var entry in manifest.Definitions)
             {
                 if (entry?.Resource is not IResource resource)
                 {
@@ -52,7 +52,7 @@ public static class PlatformManifestExtensions
                 entries.Add(entry);
             }
 
-            return new ResourceModel(manifest.Tenant, manifest.Application, entries);
+            return new ResourceModel(manifest.Application, entries);
         }
     }
 }

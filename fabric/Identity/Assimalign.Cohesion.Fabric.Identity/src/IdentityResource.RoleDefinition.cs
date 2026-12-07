@@ -25,11 +25,4 @@ public sealed class IdentityRoleDefinitionResource : Resource<IdentityRoleDefini
 
     /// <inheritdoc />
     public override ResourceCategory Category { get; }
-
-    /// <summary>
-    /// Gets the model ID of a role definition with the supplied name.
-    /// </summary>
-    /// <param name="name">The role name.</param>
-    /// <returns>The resource ID.</returns>
-    public static ResourceId GetId(ResourceName name) => new(name, ResourceCategory.IdentityRoleDefinition);
 }

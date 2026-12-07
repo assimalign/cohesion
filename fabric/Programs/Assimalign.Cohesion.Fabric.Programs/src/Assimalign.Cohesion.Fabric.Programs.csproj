@@ -8,6 +8,7 @@
 	  <Compile Remove="Declarations\**" />
 	  <Compile Remove="Extensions\**" />
 	  <Compile Remove="Internal\**" />
+	  <Compile Remove="NewFolder\**" />
 	  <Compile Remove="Platforms\**" />
 	  <Compile Remove="Projects\**" />
 	  <Compile Remove="Resources\**" />
@@ -15,6 +16,7 @@
 	  <EmbeddedResource Remove="Declarations\**" />
 	  <EmbeddedResource Remove="Extensions\**" />
 	  <EmbeddedResource Remove="Internal\**" />
+	  <EmbeddedResource Remove="NewFolder\**" />
 	  <EmbeddedResource Remove="Platforms\**" />
 	  <EmbeddedResource Remove="Projects\**" />
 	  <EmbeddedResource Remove="Resources\**" />
@@ -22,6 +24,7 @@
 	  <None Remove="Declarations\**" />
 	  <None Remove="Extensions\**" />
 	  <None Remove="Internal\**" />
+	  <None Remove="NewFolder\**" />
 	  <None Remove="Platforms\**" />
 	  <None Remove="Projects\**" />
 	  <None Remove="Resources\**" />

@@ -5,7 +5,7 @@ using Assimalign.Cohesion.Hosting;
 
 namespace Assimalign.Cohesion.Fabric.Hosting;
 
-internal sealed class Application : Host<ApplicationContext>, IApplication
+public sealed class Application : Host<ApplicationContext>, IApplication
 {
     internal Application(ApplicationContext context) : base(new Options())
     {

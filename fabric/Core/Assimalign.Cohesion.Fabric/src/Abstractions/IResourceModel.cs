@@ -10,15 +10,15 @@ public interface IResourceModel
     /// <summary>
     /// The tenant that the application belongs to.
     /// </summary>
-    TenantInfo Tenant { get; }
+    TenantId Tenant { get; }
 
     /// <summary>
     /// The application that the resource model represents.
     /// </summary>
-    ApplicationInfo Application { get; }
+    ApplicationId Application { get; }
 
     /// <summary>
-    /// 
+    /// A collection of all the resource definitions.
     /// </summary>
-    IReadOnlyList<IResourceModelEntry> Entries { get; }
+    IReadOnlyList<IResourceDefinition> Definitions { get; }
 }

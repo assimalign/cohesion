@@ -10,12 +10,12 @@ public interface IResourceModelContext
     /// <summary>
     /// Gets the model's owning tenant.
     /// </summary>
-    TenantInfo Tenant { get; }
+    TenantId Tenant { get; }
 
     /// <summary>
     /// Gets the model's owning application.
     /// </summary>
-    ApplicationInfo Application { get; }
+    ApplicationId Application { get; }
 
     /// <summary>
     /// Gets the local resources already configured during this build.

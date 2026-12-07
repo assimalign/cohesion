@@ -15,9 +15,9 @@ public sealed class ApplicationActionManifestTests
     {
         // Arrange
         var resource = new TestResource("storefront");
-        var model = new ResourceModel(new TenantInfo("tenant"), new ApplicationInfo("application"),
-            [new ResourceModelEntry(resource, [])]);
-        var action = new ResourceActionDefinition("set-cors", typeof(string), ["spec.cors.allowedOrigins"]);
+        var model = new ResourceModel(new ApplicationId(new TenantId("tenant"), "application"),
+            [new ResourceDefinition(resource, [])]);
+        var action = new ResourceActionDefinition("set-cors", typeof(string));
         var declared = new List<ResourceActionDefinition> { action };
         var unknown = new ResourceId("missing", TestResource.TestCategory);
 

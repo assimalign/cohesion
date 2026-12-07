@@ -18,7 +18,7 @@ public sealed class StorageVolumeTests
     [InlineData(VolumeAccessMode.ReadWriteMany)]
     public void AddVolume_WithConfiguration_ShouldPreserveSpec(VolumeAccessMode accessMode)
     {
-        var builder = new ResourceModelBuilder(new TenantInfo("tenant"), new ApplicationInfo("app"));
+        var builder = new ResourceModelBuilder(new ApplicationId(new TenantId("tenant"), "app"));
         var configured = false;
 
         builder.Storage.AddVolume("data", "10Gi", volume =>
@@ -29,7 +29,7 @@ public sealed class StorageVolumeTests
         });
         configured.ShouldBeFalse();
 
-        var entry = Assert.Single(builder.Build().Entries);
+        var entry = Assert.Single(builder.Build().Definitions);
         configured.ShouldBeTrue();
         var volume = entry.Resource.ShouldBeOfType<VolumeResource>();
         volume.Id.ShouldBe(VolumeResource.GetId("data"));
@@ -41,11 +41,11 @@ public sealed class StorageVolumeTests
     [Fact(DisplayName = "Cohesion Test [Storage] - AddVolume: Should accept a target-typed declaration")]
     public void AddVolume_WithInitializer_ShouldPreserveCapacity()
     {
-        var builder = new ResourceModelBuilder(new TenantInfo("tenant"), new ApplicationInfo("app"));
+        var builder = new ResourceModelBuilder(new ApplicationId(new TenantId("tenant"), "app"));
 
         builder.Storage.AddVolume("data", new() { Size = "10Gi" });
 
-        var entry = Assert.Single(builder.Build().Entries);
+        var entry = Assert.Single(builder.Build().Definitions);
         var volume = entry.Resource.ShouldBeOfType<VolumeResource>();
         volume.Spec.CapacityBytes.ShouldBe(10L << 30);
     }

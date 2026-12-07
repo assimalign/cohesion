@@ -8,19 +8,17 @@ namespace Assimalign.Cohesion.Fabric;
 /// </summary>
 public sealed class ResourceModel : IResourceModel
 {
-    public ResourceModel(TenantInfo tenant, ApplicationInfo application, IReadOnlyList<ResourceModelEntry> entries)
+    public ResourceModel(ApplicationId application, IReadOnlyList<ResourceDefinition> entries)
     {
-        ArgumentNullException.ThrowIfNull(tenant);
-        ArgumentNullException.ThrowIfNull(application);
+        ArgumentException.ThrowIfNullOrWhiteSpace(application.Value, nameof(application));
         ArgumentNullException.ThrowIfNull(entries);
-        Tenant = tenant;
         Application = application;
-        Entries = Array.AsReadOnly<ResourceModelEntry>([.. entries]);
+        Definitions = Array.AsReadOnly<ResourceDefinition>([.. entries]);
     }
 
-    public TenantInfo Tenant { get; }
-    public ApplicationInfo Application { get; }
-    public IReadOnlyList<ResourceModelEntry> Entries { get; }
+    public TenantId Tenant => Application.Tenant;
+    public ApplicationId Application { get; }
+    public IReadOnlyList<ResourceDefinition> Definitions { get; }
 
-    IReadOnlyList<IResourceModelEntry> IResourceModel.Entries => Entries;
+    IReadOnlyList<IResourceDefinition> IResourceModel.Definitions => Definitions;
 }

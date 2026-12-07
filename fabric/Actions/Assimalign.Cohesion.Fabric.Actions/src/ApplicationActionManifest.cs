@@ -37,7 +37,7 @@ public sealed class ApplicationActionManifest
     {
         ArgumentNullException.ThrowIfNull(manifest);
         var actions = new Dictionary<ResourceId, IReadOnlyList<ResourceActionDefinition>>();
-        foreach (var entry in manifest.Entries)
+        foreach (var entry in manifest.Definitions)
         {
             ArgumentNullException.ThrowIfNull(entry, nameof(manifest));
             if (entry.Resource is not IResourceWithActions resource)
@@ -82,7 +82,7 @@ public sealed class ApplicationActionManifest
     {
         ArgumentNullException.ThrowIfNull(manifest);
         ArgumentNullException.ThrowIfNull(actions);
-        var resources = new HashSet<ResourceId>(manifest.Entries.Select(static entry => entry.Resource.Id));
+        var resources = new HashSet<ResourceId>(manifest.Definitions.Select(static entry => entry.Resource.Id));
         var snapshots = new Dictionary<ResourceId, IReadOnlyList<ResourceActionDefinition>>(actions.Count);
         foreach (var (resourceId, declared) in actions)
         {

@@ -94,9 +94,9 @@ public sealed class NetworkingSection
         }
 
         if (!context.RemoteModels.Any(model =>
-            model.Tenant.Id == gateway.Tenant &&
-            model.Application.Id == gateway.Application &&
-            model.Entries.Any(entry => ReferenceEquals(entry.Resource, gateway.Resource))))
+            model.Tenant == gateway.Tenant &&
+            model.Application == gateway.Application &&
+            model.Definitions.Any(entry => ReferenceEquals(entry.Resource, gateway.Resource))))
         {
             throw new InvalidOperationException(
                 $"Gateway '{gateway.Resource.Id}' does not belong to a model imported from '{gateway.Tenant}/{gateway.Application}'.");

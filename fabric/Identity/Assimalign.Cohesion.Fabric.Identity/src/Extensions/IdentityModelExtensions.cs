@@ -11,6 +11,40 @@ namespace Assimalign.Cohesion.Fabric;
 /// </summary>
 public static class IdentityModelExtensions
 {
+    extension(ResourceId)
+    {
+        /// <summary>
+        /// Generates am Identity ResourceId
+        /// </summary>
+        /// <param name="name">The name of the identity</param>
+        /// <returns></returns>
+        public static ResourceId GetIdentityId(ResourceName name)
+        {
+            return new ResourceId(name, ResourceCategory.Identity);
+        }
+
+        /// <summary>
+        /// 
+        /// </summary>
+        /// <param name="name"></param>
+        /// <returns></returns>
+        public static ResourceId GetIdentityRoleAssignmentId(ResourceName name)
+        {
+            return new ResourceId(name, ResourceCategory.IdentityRoleAssignment);
+        }
+
+        /// <summary>
+        /// 
+        /// </summary>
+        /// <param name="name"></param>
+        /// <returns></returns>
+        public static ResourceId GetIdentityRoleDefinitionId(ResourceName name)
+        {
+            return new ResourceId(name, ResourceCategory.IdentityRoleDefinition);
+        }
+    }
+
+
     extension(ResourceCategory)
     {
         /// <summary>
@@ -31,25 +65,12 @@ public static class IdentityModelExtensions
 
     extension(IResourceModelBuilder builder)
     {
-        /// <summary>
-        /// Declares a standalone identity whose principal ID is assigned during build.
-        /// </summary>
-        /// <param name="name">The identity name.</param>
-        /// <param name="configure">An optional callback that configures the identity during build.</param>
-        /// <returns>The model builder.</returns>
-        /// <exception cref="ArgumentNullException">The builder is <see langword="null"/>.</exception>
-        /// <exception cref="ArgumentException"><paramref name="name"/> is empty or whitespace.</exception>
-        public IResourceModelBuilder AddIdentity(ResourceName name, Action<IResourceModelContext, IdentityResource>? configure = null)
+        public IdentityResourceBuilder Identity
         {
-            ArgumentNullException.ThrowIfNull(builder);
-            ArgumentException.ThrowIfNullOrWhiteSpace(name.Value, nameof(name));
-            return builder.AddResource(context =>
+            get
             {
-                var identity = new IdentityResource(name);
-                identity.AssignPrincipal(context);
-                configure?.Invoke(context, identity);
-                return identity;
-            });
+                return new IdentityResourceBuilder(builder);
+            }
         }
     }
 

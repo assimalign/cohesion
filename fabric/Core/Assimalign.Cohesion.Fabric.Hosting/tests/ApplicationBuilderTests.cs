@@ -20,13 +20,13 @@ public sealed class ApplicationBuilderTests
         var third = new TestResource("third");
         var fourth = new TestResource("fourth");
 
-        builder.Model.AddResource(first);
+        builder._model.AddResource(first);
         builder.ConfigureModel((_, step) => step.AddResource(context =>
         {
             context.Require(first.Id);
             return second;
         }));
-        builder.Model.AddResource(context =>
+        builder._model.AddResource(context =>
         {
             context.Require(second.Id);
             return third;
@@ -37,7 +37,7 @@ public sealed class ApplicationBuilderTests
         using var application = builder.Build();
 
         // Assert
-        var entries = application.Context.Model.Entries;
+        var entries = application.Context.Model.Definitions;
         entries.Select(entry => entry.Resource).ShouldBe([first, second, third, fourth]);
         entries[1].DependsOn.ShouldBe([first.Id]);
         entries[2].DependsOn.ShouldBe([second.Id]);
@@ -63,7 +63,7 @@ public sealed class ApplicationBuilderTests
 
         // Assert
         application.Context.ShouldBeSameAs(configuringContext);
-        application.Context.Model.Entries.Count.ShouldBe(1);
+        application.Context.Model.Definitions.Count.ShouldBe(1);
         application.Context.Model.Tenant.Name.Value.ShouldBe("tenant");
         application.Context.Model.Application.Name.Value.ShouldBe("application");
     }
@@ -90,13 +90,13 @@ public sealed class ApplicationBuilderTests
         Should.Throw<InvalidOperationException>(() => builder.Build());
         fail = false;
         using var application = builder.Build();
-        var modelOnly = Should.Throw<InvalidOperationException>(() => builder.Model.Build());
+        var modelOnly = Should.Throw<InvalidOperationException>(() => builder._model.Build());
 
         // Assert
         failedContext.ShouldNotBeNull();
         Should.Throw<InvalidOperationException>(() => failedContext.Model);
         application.Context.ShouldNotBeSameAs(failedContext);
-        application.Context.Model.Entries.Single().Resource.Name.Value.ShouldBe("successful");
+        application.Context.Model.Definitions.Single().Resource.Name.Value.ShouldBe("successful");
         modelOnly.Message.ShouldNotBeNullOrWhiteSpace();
     }
 
@@ -106,7 +106,7 @@ public sealed class ApplicationBuilderTests
         // Arrange
         var runner = new TestRunner();
         var builder = ApplicationBuilder.Create("tenant", "application", runner);
-        builder.Model.AddResource(new TestResource("resource"));
+        builder._model.AddResource(new TestResource("resource"));
         await using var application = builder.Build();
 
         // Act

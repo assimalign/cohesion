@@ -20,7 +20,7 @@ public interface IResourceModelBuilder
     /// <summary>
     /// Imports a model whose resources declarations can reference.
     /// </summary>
-    IResourceModelBuilder AddExternalModel(IResourceModel model);
+    IResourceModelBuilder AddRemoteModel(IResourceModel model);
 
     /// <summary>
     /// Registers a model resolver to run during build before every local resource declaration.
@@ -29,7 +29,7 @@ public interface IResourceModelBuilder
     /// Every external model, including one registered by a deferred step, resolves before the first local
     /// declaration runs, in the order the registrations appear once deferred steps are expanded.
     /// </remarks>
-    IResourceModelBuilder AddExternalModel(Func<IResourceModelContext, IResourceModel> configure);
+    IResourceModelBuilder AddRemoteModel(Func<IResourceModelContext, IResourceModel> configure);
 
     /// <summary>
     /// Resolves imports, configures local resources and bindings, and builds the resource model.

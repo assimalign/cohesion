@@ -97,30 +97,5 @@
         }
       ]
     }
-  },
-  "actions": {
-    "/tenants/playground/applications/storefront/providers/Cohesion.Web/App/storefront": [
-      {
-        "name": "set-cors",
-        "inputSchema": {
-          "type": "object",
-          "properties": {
-            "allowedOrigins": {
-              "type": "array",
-              "items": {
-                "type": "string"
-              }
-            }
-          },
-          "required": [
-            "allowedOrigins"
-          ],
-          "additionalProperties": false
-        },
-        "writableSpecPaths": [
-          "spec.cors.allowedOrigins"
-        ]
-      }
-    ]
   }
 }

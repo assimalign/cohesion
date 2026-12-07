@@ -8,16 +8,17 @@ namespace Assimalign.Cohesion.Fabric.Hosting;
 /// <summary>
 /// Configures a resource model and builds the application that runs it.
 /// </summary>
-public sealed class ApplicationBuilder : IApplicationBuilder
+public sealed class ApplicationBuilder : IApplicationBuilder, IResourceModelBuilder
 {
     private readonly Lock _buildLock = new();
     private readonly IApplicationRunner _runner;
+    private readonly ResourceModelBuilder _model;
     private ApplicationContext? _buildContext;
 
     private ApplicationBuilder(TenantName tenant, ApplicationName application, IApplicationRunner runner)
     {
         _runner = runner;
-        Model = new ResourceModelBuilder(new TenantInfo(tenant), new ApplicationInfo(application));
+        _model = new ResourceModelBuilder(new ApplicationId(new TenantId(tenant), application));
     }
 
     /// <summary>
@@ -41,24 +42,12 @@ public sealed class ApplicationBuilder : IApplicationBuilder
     /// <see cref="ConfigureModel"/> registers deferred steps on this builder. Calling <c>Model.Build()</c>
     /// directly throws when such steps exist, because they run only inside <see cref="Build"/>.
     /// </remarks>
-    public ResourceModelBuilder Model { get; }
+    
+
+    
 
     /// <inheritdoc />
-    public IApplicationBuilder ConfigureModel(Action<IApplicationContext, IResourceModelBuilder> configure)
-    {
-        ArgumentNullException.ThrowIfNull(configure);
-        lock (_buildLock)
-        {
-            ThrowIfBuilding();
-            Model.Configure(builder => configure(
-                _buildContext ?? throw new InvalidOperationException(ApplicationErrorMessages.ConfigureModelOutsideBuild),
-                builder));
-        }
-        return this;
-    }
-
-    /// <inheritdoc />
-    public IApplication Build()
+    public Application Build()
     {
         ApplicationContext context;
         lock (_buildLock)
@@ -70,7 +59,7 @@ public sealed class ApplicationBuilder : IApplicationBuilder
 
         try
         {
-            context.SetModel(Model.Build());
+            context.SetModel(_model.Build());
             return new Application(context);
         }
         finally
@@ -82,11 +71,56 @@ public sealed class ApplicationBuilder : IApplicationBuilder
         }
     }
 
+
     private void ThrowIfBuilding()
     {
         if (_buildContext is not null)
         {
             throw new InvalidOperationException(ApplicationErrorMessages.ApplicationBuildInProgress);
         }
+    }
+
+    IApplication IApplicationBuilder.Build()
+    {
+        return Build();
+    }
+
+    /// <inheritdoc />
+    IApplicationBuilder IApplicationBuilder.ConfigureModel(Action<IApplicationContext, IResourceModelBuilder> configure)
+    {
+        ArgumentNullException.ThrowIfNull(configure);
+        lock (_buildLock)
+        {
+            ThrowIfBuilding();
+            _model.Configure(builder => configure(
+                _buildContext ?? throw new InvalidOperationException(ApplicationErrorMessages.ConfigureModelOutsideBuild),
+                builder));
+        }
+        return this;
+    }
+
+    IResourceModelBuilder IResourceModelBuilder.AddResource(IResource resource)
+    {
+        return ((IResourceModelBuilder)_model).AddResource(resource);
+    }
+
+    IResourceModelBuilder IResourceModelBuilder.AddResource(Func<IResourceModelContext, IResource> configure)
+    {
+        return ((IResourceModelBuilder)_model).AddResource(configure);
+    }
+
+    IResourceModelBuilder IResourceModelBuilder.AddRemoteModel(IResourceModel model)
+    {
+        return ((IResourceModelBuilder)_model).AddRemoteModel(model);
+    }
+
+    IResourceModelBuilder IResourceModelBuilder.AddRemoteModel(Func<IResourceModelContext, IResourceModel> configure)
+    {
+        return ((IResourceModelBuilder)_model).AddRemoteModel(configure);
+    }
+
+    IResourceModel IResourceModelBuilder.Build()
+    {
+        return ((IResourceModelBuilder)_model).Build();
     }
 }

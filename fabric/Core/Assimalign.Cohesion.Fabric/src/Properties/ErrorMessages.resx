@@ -7,4 +7,17 @@
   <data name="ResourcePropertiesUnassigned" xml:space="preserve"><value>The resource properties have yet to be assigned.</value></data>
   <data name="BindingDeploymentOrderInvalid" xml:space="preserve"><value>Binding '{0}' on resource '{1}' specifies an unsupported deployment order.</value></data>
   <data name="BindingsChangedDuringBuild" xml:space="preserve"><value>Resource '{0}' gained or lost a binding while the model build expanded its bindings.</value></data>
+  <data name="ResourceDefinitionInvalid" xml:space="preserve"><value>Resource '{0}' created no definition, or a definition that wraps a different resource.</value></data>
+  <data name="TenantNameInvalid" xml:space="preserve"><value>'{0}' is not a valid tenant name: use 1-63 lowercase letters, digits or hyphens, starting with a letter and not ending with a hyphen.</value></data>
+  <data name="ApplicationNameInvalid" xml:space="preserve"><value>'{0}' is not a valid application name: use 1-63 lowercase letters, digits or hyphens, starting with a letter and not ending with a hyphen.</value></data>
+  <data name="ResourceNameInvalid" xml:space="preserve"><value>'{0}' is not a valid resource name: use 1-63 lowercase letters, digits or hyphens, starting with a letter and not ending with a hyphen.</value></data>
+  <data name="ResourceIdInvalid" xml:space="preserve"><value>'{0}' is not a resource ID: expected {{namespace}}/{{type}}/{{name}}.</value></data>
+  <data name="ResourceNamespaceReserved" xml:space="preserve"><value>Category '{0}' uses the namespace 'tenants', which is reserved for tenant and application IDs.</value></data>
+  <data name="TenantIdInvalid" xml:space="preserve"><value>'{0}' is not a tenant ID: expected tenants/{{tenant}}.</value></data>
+  <data name="ApplicationIdInvalid" xml:space="preserve"><value>'{0}' is not an application ID: expected tenants/{{tenant}}/applications/{{application}}.</value></data>
+  <data name="ResourceChangeEmpty" xml:space="preserve"><value>A change must name at least one property.</value></data>
+  <data name="ResourceStateChangeNotAllowed" xml:space="preserve"><value>The resource '{0}' does not allow state change.</value></data>
+  <data name="ResourcePropertyNotWritable" xml:space="preserve"><value>The property '{0}' of the resource '{1}' is not writable.</value></data>
+  <data name="ResourcePropertyChangeRepeated" xml:space="preserve"><value>The property '{0}' of the resource '{1}' is named more than once.</value></data>
+  <data name="ResourcePropertyChangeValueInvalid" xml:space="preserve"><value>The value for the property '{0}' must be a '{1}'.</value></data>
 </root>

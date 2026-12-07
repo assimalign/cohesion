@@ -6,7 +6,7 @@ using Assimalign.Cohesion.Hosting;
 
 namespace Assimalign.Cohesion.Fabric.Hosting;
 
-internal sealed class ApplicationContext : HostContext, IApplicationContext
+public sealed class ApplicationContext : HostContext, IApplicationContext
 {
     private ResourceModel? _model;
 

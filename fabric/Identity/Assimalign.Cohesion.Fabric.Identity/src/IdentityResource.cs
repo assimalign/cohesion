@@ -70,9 +70,56 @@ public sealed class IdentityResource : Resource<IdentityResourceProperties>
         return this;
     }
 
+    /// <summary>
+    /// Grants a declared role to this identity on a scope, naming the assignment after the identity and the role
+    /// unless a name is given.
+    /// </summary>
+    /// <param name="role">
+    /// The role definition declared in the same model: the reference <c>AddRoleDefinition</c> returns, or the
+    /// role resource itself.
+    /// </param>
+    /// <param name="scopeId">The ID of the resource on which the role is granted.</param>
+    /// <param name="assignmentName">
+    /// The name of the role assignment resource. When omitted it is <c>{identity name}-{role name}</c>.
+    /// </param>
+    /// <returns>The identity.</returns>
+    /// <exception cref="ArgumentException">The role or scope ID is empty or whitespace.</exception>
+    /// <exception cref="FormatException">
+    /// No assignment name is given and the derived name does not follow the name rule, for example because it is
+    /// longer than 63 characters.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">
+    /// The identity already has an assignment with this name for a different role or scope.
+    /// </exception>
+    /// <remarks>
+    /// The same repeat and conflict rules apply as for
+    /// <see cref="AddRoleAssignment(ResourceName, ResourceId, ResourceId)"/>. A derived name is the same for every
+    /// scope, so granting one role to the identity on a second scope needs an explicit assignment name.
+    /// </remarks>
+    public IdentityResource AddRoleAssignment(ResourceReference<IdentityRoleDefinitionResource> role, ResourceId scopeId, ResourceName? assignmentName = null)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(role.Id.Value, nameof(role));
+        ArgumentException.ThrowIfNullOrWhiteSpace(scopeId.Value, nameof(scopeId));
+        return AddRoleAssignment(assignmentName ?? DeriveAssignmentName(role.Id), role.Id, scopeId);
+    }
+
     internal static IdentityId GetPrincipalId(IResourceModelContext context, ResourceId identityId)
-        => IdentityId.FromResource(context.Tenant.Id, context.Application.Id, identityId);
+        => IdentityId.FromResource(new ResourceAddress(context.Application, identityId));
 
     internal void AssignPrincipal(IResourceModelContext context)
         => Properties.IdentityId = GetPrincipalId(context, Id);
+
+    private ResourceName DeriveAssignmentName(ResourceId roleId)
+    {
+        var derived = $"{Name.Value}-{roleId.Name.Value}";
+        try
+        {
+            return new ResourceName(derived);
+        }
+        catch (FormatException exception)
+        {
+            throw new FormatException(string.Format(CultureInfo.CurrentCulture,
+                IdentityErrorMessages.IdentityAssignmentNameInvalid, derived), exception);
+        }
+    }
 }

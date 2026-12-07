@@ -65,8 +65,8 @@ public sealed class ResourceManagerManifestTests
         // Arrange
         var resource = new TestResource("resource");
         var missing = new ResourceId("missing", resource.Category);
-        var model = new ResourceModel(new TenantInfo("tenant"), new ApplicationInfo("application"),
-            [new ResourceModelEntry(resource, [missing])]);
+        var model = new ResourceModel(new ApplicationId(new TenantId("tenant"), "application"),
+            [new ResourceDefinition(resource, [missing])]);
 
         // Act
         var exception = Should.Throw<ArgumentException>(() => ResourceManagerManifest.Create(model));
@@ -76,5 +76,5 @@ public sealed class ResourceManagerManifestTests
         exception.Message.ShouldContain(missing.Value);
     }
 
-    private static ResourceModelBuilder CreateBuilder() => new(new TenantInfo("tenant"), new ApplicationInfo("application"));
+    private static ResourceModelBuilder CreateBuilder() => new(new ApplicationId(new TenantId("tenant"), "application"));
 }

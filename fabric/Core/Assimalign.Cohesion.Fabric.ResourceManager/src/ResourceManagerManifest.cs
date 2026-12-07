@@ -10,7 +10,7 @@ namespace Assimalign.Cohesion.Fabric.ResourceManager;
 /// </summary>
 public sealed class ResourceManagerManifest
 {
-    private ResourceManagerManifest(List<ResourceModelEntry> applyEntries)
+    private ResourceManagerManifest(List<ResourceDefinition> applyEntries)
     {
         ApplyEntries = applyEntries.AsReadOnly();
         ApplyOrder = Array.AsReadOnly<IResource>([.. applyEntries.Select(static entry => entry.Resource)]);
@@ -19,7 +19,7 @@ public sealed class ResourceManagerManifest
     /// <summary>
     /// Gets the manifest entries in dependency order.
     /// </summary>
-    public IReadOnlyList<ResourceModelEntry> ApplyEntries { get; }
+    public IReadOnlyList<ResourceDefinition> ApplyEntries { get; }
 
     /// <summary>
     /// Gets the resources in dependency order.
@@ -37,7 +37,7 @@ public sealed class ResourceManagerManifest
     {
         ArgumentNullException.ThrowIfNull(manifest);
 
-        var entries = manifest.Entries;
+        var entries = manifest.Definitions;
         var indices = new Dictionary<ResourceId, int>(entries.Count);
         for (var index = 0; index < entries.Count; index++)
         {
@@ -75,7 +75,7 @@ public sealed class ResourceManagerManifest
             prerequisites[index] = prerequisiteIndices;
         }
 
-        var order = new List<ResourceModelEntry>(entries.Count);
+        var order = new List<ResourceDefinition>(entries.Count);
         var states = new VisitState[entries.Count];
         var pending = new Stack<(int Index, bool Complete)>();
         for (var index = 0; index < entries.Count; index++)
