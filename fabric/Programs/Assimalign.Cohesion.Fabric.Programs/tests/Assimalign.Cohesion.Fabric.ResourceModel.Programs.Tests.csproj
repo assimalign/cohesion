@@ -22,7 +22,6 @@
 	<ItemGroup>
 		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Programs" />
 		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Application.Hosting" />
-		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.InProcess" />
 		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Networking.ResourceManager" />
 		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Workloads.ResourceManager" />
 	</ItemGroup>

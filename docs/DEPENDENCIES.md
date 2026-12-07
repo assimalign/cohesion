@@ -29,11 +29,11 @@ not an edge.
 
 | | Count |
 | --- | --- |
-| Projects indexed | 587 |
-| Shipped library/resource projects | 237 |
+| Projects indexed | 584 |
+| Shipped library/resource projects | 236 |
 | Library areas | 21 |
 | Resource areas | 18 |
-| Declared project references | 586 |
+| Declared project references | 581 |
 | Declared shared-source links | 78 |
 
 ## Ambiguous project names
@@ -93,7 +93,6 @@ An `sdks/Assimalign.Cohesion.Sdk.<Area>` project may reference resources in its 
 | --- | --- |
 | `fabric/Core` | libraries/Configuration, libraries/Core, libraries/DependencyInjection, libraries/Hosting, libraries/Logging |
 | `fabric/Identity` | fabric/Core |
-| `fabric/InProcess` | libraries/Core |
 | `fabric/Networking` | fabric/Core |
 | `fabric/Programs` | fabric/Core |
 | `fabric/Storage` | fabric/Core |
@@ -190,14 +189,6 @@ flowchart LR
 | --- | --- | --- | --- | --- |
 | `Assimalign.Cohesion.Fabric.Identity` | `Assimalign.Cohesion.Fabric` | — | — | — |
 | `Assimalign.Cohesion.Fabric.Identity.ResourceManager` | `Assimalign.Cohesion.Fabric.Identity`<br>`Assimalign.Cohesion.Fabric.ResourceManager` | — | — | — |
-
-### `fabric/InProcess`
-
-1 shipped project.
-
-| Project | References | Private references | Shared source | Packages |
-| --- | --- | --- | --- | --- |
-| `Assimalign.Cohesion.Fabric.InProcess` | `Assimalign.Cohesion.Core`<br>`Assimalign.Cohesion.Fabric.Networking.ResourceProvider`<br>`Assimalign.Cohesion.Fabric.Storage.ResourceProvider`<br>`Assimalign.Cohesion.Fabric.Workloads.ResourceModel`<br>`Assimalign.Cohesion.Fabric.Workloads.ResourceProvider` | — | — | — |
 
 ### `fabric/Networking`
 
@@ -1149,7 +1140,7 @@ warning, not a problem in itself: these are the assemblies whose contracts cost 
 | Assembly | Referenced by | Top referrers |
 | --- | --- | --- |
 | `Assimalign.Cohesion.Http` | 91 | Assimalign.Cohesion.ConfigurationStore.Hosting.Tests, Assimalign.Cohesion.Connections.NamedPipes.Tests, Assimalign.Cohesion.Connections.Tcp.Tests, Assimalign.Cohesion.Database.Hosting.Tests, … |
-| `Assimalign.Cohesion.Core` | 89 | Assimalign.Cohesion.Amqp, Assimalign.Cohesion.Amqp.Connections, Assimalign.Cohesion.ApiManager, Assimalign.Cohesion.Caching, … |
+| `Assimalign.Cohesion.Core` | 87 | Assimalign.Cohesion.Amqp, Assimalign.Cohesion.Amqp.Connections, Assimalign.Cohesion.ApiManager, Assimalign.Cohesion.Caching, … |
 | `Assimalign.Cohesion.Web` | 64 | Assimalign.Cohesion.ConfigurationStore.Hosting.Tests, Assimalign.Cohesion.Database, Assimalign.Cohesion.Database.Hosting.Tests, Assimalign.Cohesion.IdentityHub.Hosting, … |
 | `Assimalign.Cohesion.Connections` | 46 | Assimalign.Cohesion.Amqp, Assimalign.Cohesion.Amqp.Connections, Assimalign.Cohesion.Amqp.Connections.Tests, Assimalign.Cohesion.Connections.InMemory, … |
 | `Assimalign.Cohesion.Web.Routing` | 37 | Assimalign.Cohesion.IntegrationCheck, Assimalign.Cohesion.SourceGeneration.Web.Tests, Assimalign.Cohesion.Web.Antiforgery, Assimalign.Cohesion.Web.Antiforgery.Tests, … |
@@ -1176,7 +1167,7 @@ warning, not a problem in itself: these are the assemblies whose contracts cost 
 
 ## Harnesses
 
-270 test, sample, example, and fixture projects are indexed for fan-in but excluded from the
+268 test, sample, example, and fixture projects are indexed for fan-in but excluded from the
 area graphs above: they consume the shipped assemblies rather than forming part of the product
 graph, and the dependency guards exempt them by path.
 
@@ -1189,9 +1180,9 @@ membership is an item list, not a project reference: App's kernel roots in
 | Kind | Count |
 | --- | --- |
 | `examples/` | 5 |
-| `fixtures/` | 17 |
+| `fixtures/` | 16 |
 | `samples/` | 12 |
-| `tests/` | 236 |
+| `tests/` | 235 |
 
 Samples, which live in the repository-root `samples/` tree:
 

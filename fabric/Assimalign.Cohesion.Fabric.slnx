@@ -71,26 +71,6 @@
 	<Folder Name="/fabric/Identity/Assimalign.Cohesion.Fabric.Identity.ResourceManager/tests/">
 		<Project Path="Identity/Assimalign.Cohesion.Fabric.Identity.ResourceManager/tests/Assimalign.Cohesion.Fabric.Identity.ResourceManager.Tests.csproj" />
 	</Folder>
-	<Folder Name="/fabric/InProcess/">
-		<File Path="InProcess/Directory.Build.props" />
-		<File Path="InProcess/Directory.Build.targets" />
-	</Folder>
-	<!-- Parked: written against the removed AppHost surface; kept as solution items and not built. -->
-	<Folder Name="/fabric/InProcess/Assimalign.Cohesion.Fabric.InProcess/" />
-	<Folder Name="/fabric/InProcess/Assimalign.Cohesion.Fabric.InProcess/docs/">
-		<File Path="InProcess/Assimalign.Cohesion.Fabric.InProcess/docs/DESIGN.md" />
-		<File Path="InProcess/Assimalign.Cohesion.Fabric.InProcess/docs/OVERVIEW.md" />
-	</Folder>
-	<Folder Name="/fabric/InProcess/Assimalign.Cohesion.Fabric.InProcess/fixtures/" />
-	<Folder Name="/fabric/InProcess/Assimalign.Cohesion.Fabric.InProcess/fixtures/Assimalign.Cohesion.Fabric.InProcess.WorkloadFixture/">
-		<File Path="InProcess/Assimalign.Cohesion.Fabric.InProcess/fixtures/Assimalign.Cohesion.Fabric.InProcess.WorkloadFixture/Assimalign.Cohesion.Fabric.InProcess.WorkloadFixture.csproj" />
-	</Folder>
-	<Folder Name="/fabric/InProcess/Assimalign.Cohesion.Fabric.InProcess/src/">
-		<File Path="InProcess/Assimalign.Cohesion.Fabric.InProcess/src/Assimalign.Cohesion.Fabric.InProcess.csproj" />
-	</Folder>
-	<Folder Name="/fabric/InProcess/Assimalign.Cohesion.Fabric.InProcess/tests/">
-		<File Path="InProcess/Assimalign.Cohesion.Fabric.InProcess/tests/Assimalign.Cohesion.Fabric.InProcess.Tests.csproj" />
-	</Folder>
 	<Folder Name="/fabric/Networking/">
 		<File Path="Networking/Directory.Build.props" />
 		<File Path="Networking/Directory.Build.targets" />

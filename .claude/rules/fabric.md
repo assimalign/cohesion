@@ -20,7 +20,6 @@ fabric/
 │   ├── Assimalign.Cohesion.Fabric.ResourceManager/          resource manager contracts
 │   └── Assimalign.Cohesion.Fabric.ResourceManager.Hosting/  resource manager on the shared host
 ├── Identity/     Fabric.Identity, Fabric.Identity.ResourceManager
-├── InProcess/    Fabric.InProcess (parked)
 ├── Networking/   Fabric.Networking, Fabric.Networking.ResourceManager (parked)
 ├── Programs/     Fabric.Programs
 ├── Storage/      Fabric.Storage, Fabric.Storage.Application, Fabric.Storage.ResourceManager
@@ -122,12 +121,16 @@ still may not reference Fabric.Application.Hosting.
 | --- | --- | --- |
 | Fabric.Networking.ResourceManager (src and tests) | Solution items only, not built, not packable, not in a workflow | Written against the removed AppHost surface |
 | Fabric.Programs tests (`Assimalign.Cohesion.Fabric.ResourceModel.Programs.Tests`) | Solution item only, not built, not run by CI | Written against the removed AppHost surface |
-| Fabric.InProcess (src, tests and fixture) | Solution items only, not built, no workflow, excluded from the release inventory with a reason | Written against removed types, does not build, and references projects that no longer exist |
 
 Both solution files carry the parked projects as `File` entries under a `Parked` comment. The
 Programs test project keeps its old file name so `.github/actions/build`, which builds
 `<name>/tests/<name>.Tests.csproj` when it exists, does not pick it up. A parked project comes back
 by rewriting it against the current model and then following the checklist below.
+
+**Removed, to be written again.** The in-process platform project, `Fabric.InProcess`, was removed
+on 2026-12-07 because it was written against the removed model and did not build. A local platform
+is to be written again on this model at a later date (decided 2026-12-07). The COHFAB002 area model
+pattern in `Build.Rules.targets` still excludes an `InProcess` folder, and no such folder exists now.
 
 ## Wiring a new fabric project
 

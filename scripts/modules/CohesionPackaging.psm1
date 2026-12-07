@@ -459,7 +459,6 @@ $script:CohesionReleaseUnpublishedDependency = @(
 # than project names so two same-named projects cannot hide behind one matrix entry. Every entry
 # needs a reason; Assert-CohesionReleaseInventory rejects blank and stale entries.
 $script:CohesionCiMatrixExclusion = [ordered]@{
-    'fabric/InProcess/Assimalign.Cohesion.Fabric.InProcess/src/Assimalign.Cohesion.Fabric.InProcess.csproj' = 'Written against the removed AppHost contracts and does not build; kept out of CI and the release until it is ported to the resource model or removed.'
     'libraries/Connections/Assimalign.Cohesion.Connections.NamedPipes/src/Assimalign.Cohesion.Connections.NamedPipes.csproj' = 'Pre-existing project predates the matrix guard; CI and release onboarding require a separate work item.'
     'libraries/Http/Assimalign.Cohesion.Http.Connections/examples/Assimalign.Cohesion.Http.Connections.Examples.Http1/Assimalign.Cohesion.Http.Connections.Examples.Http1.csproj' = 'Example project is not an independently shipped CI matrix entry.'
     'libraries/Http/Assimalign.Cohesion.Http.Connections/examples/Assimalign.Cohesion.Http.Connections.Examples.Http2/Assimalign.Cohesion.Http.Connections.Examples.Http2.csproj' = 'Example project is not an independently shipped CI matrix entry.'

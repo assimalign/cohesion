@@ -20,7 +20,6 @@ Names drop the `Assimalign.Cohesion.` prefix.
 | `Core/Fabric.ResourceManager.Hosting` | Runs the resource manager on the shared host | Shipped |
 | `Identity/Fabric.Identity` | Identity, role definition and role assignment resources | Shipped |
 | `Identity/Fabric.Identity.ResourceManager` | Identity provider for the resource manager | Shipped |
-| `InProcess/Fabric.InProcess` | In-process platform from the earlier design | Parked |
 | `Networking/Fabric.Networking` | Networking resource contract | Shipped |
 | `Networking/Fabric.Networking.ResourceManager` | Reserved for networking providers | Parked |
 | `Programs/Fabric.Programs` | Contracts for project-backed resources | Shipped |
@@ -94,14 +93,15 @@ against the removed AppHost surface, is not built, and is not run by CI.
 
 - `Networking/Fabric.Networking.ResourceManager`, source and tests.
 - The Programs tests, `Assimalign.Cohesion.Fabric.ResourceModel.Programs.Tests`.
-- `InProcess/Fabric.InProcess`, source, tests and fixture. It is written against removed types, does
-  not build, and references projects that no longer exist.
 
 ## Not here yet
 
 - No application runner outside tests: nothing in this repository implements
   `IApplicationRunner` except test doubles.
 - No platform implementation in this repository. Platforms live in `cohesion-platforms`.
+- No local platform. The in-process platform project was removed on 2026-12-07 because it was
+  written against the removed model and did not build. A local platform is to be written again on
+  this model at a later date (decided 2026-12-07).
 
 ## Design
 
