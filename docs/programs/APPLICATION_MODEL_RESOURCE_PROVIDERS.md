@@ -19,14 +19,19 @@
 > to you.
 >
 > **Where the code is, as of 2026-12-07.** *In the branch* means committed on `feature/fabric-runtime` before the
-> commit that carries this revision. *Applied* means it came into the branch with that commit: it was in your working
-> tree from 2026-12-07, and it was compiled and tested in a copy outside your tree first. Your tree itself was never
-> built. *Not built* means no code exists anywhere.
+> commit the pull request was opened on. *Applied* means it came into the branch with that commit: it was in your
+> working tree from 2026-12-07, and it was compiled and tested in a copy outside your tree first. Your tree itself was
+> never built. *Not built* means no code exists anywhere.
 >
 > **The last pass, 2026-12-07.** You settled the three exemptions in the build rules and asked for the branch to be
 > finished for a pull request (§1.1). `Fabric.Platforms` moved under `fabric/Core/`, the playground is deleted, three
 > project files are renamed, and the solutions, the workflows and the release inventory describe the tree as it is
 > (§12). Where this document shows the playground's code, it shows it as it last ran.
+>
+> **After the pull request opened, 2026-12-07.** Its first checks showed what the half move to .NET 11 breaks, and you
+> answered both questions I had put to you (§1.1). The branch is back on the .NET 10 SDK and target framework, and the
+> `InProcess` project is deleted (§12.2, §12.5). Both came in with commits after the one the pull request was opened
+> on.
 
 ## How to read this
 
@@ -77,8 +82,8 @@ Each point is **[Certain]** unless it says otherwise.
 7. **Two behaviours of the deploy loop are known gaps.** A reconcile that fails partway leaves the earlier resources
    applied on the platform, stores nothing and does not move the revision. A change made outside a deploy does not
    raise the revision, so two callers who read the same revision can both change a resource (§5.3).
-8. **No local platform exists.** The `InProcess` project is written against removed types and does not build. It stays
-   in the tree as source that no solution, workflow or release builds (§12.2). Nothing starts a program on a
+8. **No local platform exists.** The `InProcess` project was written against removed types and did not build. It is
+   deleted, and you wrote that "we will need to reimplement at a later date" (§12.2). Nothing starts a program on a
    developer's machine.
 9. **A resource manager checks no tenant.** You decided that a resource manager serves exactly one tenant. The code
    keys its state by tenant and application and accepts any tenant (§4.3).
@@ -94,18 +99,17 @@ Each point is **[Certain]** unless it says otherwise.
     Workloads, its resource manager project and Programs still describe drivers, capabilities and declarations, under
     a status line that says the code is kept out of the build. The root project, `Fabric.Application`,
     `Fabric.Platforms`, both resource manager projects in `Core`, Web and four more have no document at all.
-13. **Three sets of code are parked, and nineteen tests of Programs do not run.** `Fabric.InProcess`, the source and
-    the tests of `Fabric.Networking.ResourceManager` and the tests of `Fabric.Programs` are written against the
-    removed AppHost surface. No solution, workflow or release builds them (§12.5). Six shipped projects have no test
-    project at all. **[Likely]** The fabric workflows pass on this commit: every project they name builds and tests
-    clean in the copy, 180 tests in twelve test projects, and CI itself has not run, because the branch was never
-    pushed before.
+13. **Two sets of code are parked, and nineteen tests of Programs do not run.** The source and the tests of
+    `Fabric.Networking.ResourceManager` and the tests of `Fabric.Programs` are written against the removed AppHost
+    surface. No solution, workflow or release builds them (§12.5). Six shipped projects have no test project at all.
+    **[Certain]** The seven fabric workflows passed on the commit the pull request was opened on. On .NET 10, every
+    project they name builds and tests clean in the copy, 180 tests in twelve test projects.
 14. **Nothing builds an image.** The document carries a program's project path and assembly name. Nothing turns a
     project into something a cluster can pull, so a real workload provider has nothing to run (§11.5).
-15. **The branch moves the repository to .NET 11 by half.** Your checkpoint commit of 2026-12-03 changed the SDK and
-    the target framework, and nothing else. The version became `11.0.0-preview.1`, one release policy test fails on
-    it, and the SDK packaging, the release policy and `cohesion-platforms` still state .NET 10 (§12.5). Whether the
-    move stays in this pull request is your decision, and I asked it on 2026-12-07.
+15. **The move to .NET 11 is not in this branch.** Your checkpoint commit of 2026-12-03 changed the SDK and the target
+    framework, and nothing else, and checks of the pull request failed on that. Decided on 2026-12-07: both files are
+    back on main's values, and the move gets its own pull request. That pull request also has to move the SDK
+    packaging, the release policy with its tests, and `cohesion-platforms` (§12.5).
 
 ---
 
@@ -162,7 +166,9 @@ proposal here adds a type or a layer only when a caller needs it.
 | 12-07 21:44 | "Let's finish this up so we can open a pull request and merge this into main then begin the cohesion-platforms work to start implementing the Kubernetes and Docker functionality" | The branch is finished for a pull request into main. The platform packages come next | §12.5, §13 |
 | 12-07 21:51 | "Try deleting again" | By my reading, the folder `fabric/_playground` and its entries in the fabric solution file | §12.2 |
 | 12-07 21:51 | "Go ahead with rewriting the fabric rule document and README" | `.claude/rules/fabric.md` and `fabric/README.md` are rewritten onto this model | §12.4 |
-| 12-07 21:52 | "Once done you can go ahead and commit everything on feature/fabric-runtime, push it and open the pull request" | One commit carries everything applied, this revision included, and the pull request into main is opened | The status block |
+| 12-07 21:52 | "Once done you can go ahead and commit everything on feature/fabric-runtime, push it and open the pull request" | One commit carries everything applied, and the pull request into main is opened on it | The status block |
+| 12-07 23:05 | "Yes for item 1" | Item 1 was my question whether `global.json` and the target framework go back to .NET 10 on this branch, so that .NET 11 gets its own pull request. They do | §12.5 |
+| 12-07 23:06 | "Delete it InProcess but we will need to reimplement at a later date" | `fabric/InProcess` is deleted. A local platform is written again later | §12.2, §13 |
 
 Your message of 18:12 went on: "The reason I moved away from environment is cause as an enterprise I may have multiple
 PROD environments that represents specific boundaries. A good example is having a tenant PROD tenant that separates
@@ -1032,7 +1038,7 @@ Open, with no code:
 - **An SDK for an AppHost and for a resource manager program.** November named `Sdk.Application` and
   `Sdk.ResourceManager`. The playground's projects referenced the fabric projects directly.
 - **The platform packages' names.** On 2026-11-24 you gave provider packages the root namespace
-  `Assimalign.Cohesion.Fabric.Providers`. InProcess still declares it, and nothing builds InProcess.
+  `Assimalign.Cohesion.Fabric.Providers`. InProcess declared it, and InProcess is deleted.
   `Fabric.Storage.Application` still pins it as its root namespace, the one shipped project that does. Networking's
   resource manager project, which compiles none of its files, took its project's name with the renames (§12.2). The
   December projects are named `Assimalign.Cohesion.Fabric.<Area>`.
@@ -1681,7 +1687,8 @@ call that returns a deployed model and its outputs (§5.2).
 
 **[Certain]** Nothing runs locally today. The playground was the only local run: the AppHost built a resource manager
 in its own process, every provider was a mock that printed, and nothing started. It is deleted (§12.2). The in-process
-platform that ran programs on threads was written against removed types and never built against this model (§0).
+platform that ran programs on threads was written against removed types, never built against this model, and is
+deleted (§0).
 
 **Mine:** a local run is a tenant like any other. The AppHost's process builds a `ResourceManagerHost` with a local
 platform and deploys to it, exactly as the playground did, and the local platform's workload provider starts each
@@ -1771,7 +1778,6 @@ fabric/
 │   ├── Assimalign.Cohesion.Fabric.ResourceManager/           provider, platform, client, access check, verbs
 │   └── Assimalign.Cohesion.Fabric.ResourceManager.Hosting/   ResourceManagerBuilder, ResourceManagerHost
 ├── Identity/                                                 Fabric.Identity, Fabric.Identity.ResourceManager
-├── InProcess/                                                source only, built by nothing
 ├── Networking/                                               Fabric.Networking, Fabric.Networking.ResourceManager (parked)
 ├── Programs/                                                 Fabric.Programs: ProgramResource, IProgramProject, AddProject
 ├── Storage/                                                  Fabric.Storage, Fabric.Storage.Application, Fabric.Storage.ResourceManager
@@ -1779,7 +1785,7 @@ fabric/
 └── Workloads/                                                Fabric.Workloads, Fabric.Workloads.ResourceManager
 ```
 
-Twenty projects have source. Eighteen are built and shipped, and two are parked (§12.5). Most have `tests` and `docs`
+Nineteen projects have source. Eighteen are built and shipped, and one is parked (§12.5). Most have `tests` and `docs`
 beside `src`, like a library.
 
 **What changed on 2026-12-07.** Each was made in a copy outside your tree first. All **[Certain]**:
@@ -1794,10 +1800,11 @@ beside `src`, like a library.
   tests. The test projects of the three area models were still named `...ResourceModel.Tests`. All are renamed, with
   their root namespaces, references, solution entries and workflow entries. Code in the area models still declares
   namespaces that end in `.ResourceModel`. They are yours, and they are left as they are.
-- **`InProcess` stays as source. Mine.** It is written against removed types, it does not build, and it references
-  four projects that no longer exist. You did not name it when you deleted the playground, so its folder is untouched.
-  No solution builds its project, its workflow is deleted, and the release inventory lists it as excluded with the
-  reason. Deleting it or porting it is open (§15.5).
+- **`InProcess` is deleted.** Decided: "Delete it InProcess but we will need to reimplement at a later date". It was
+  written against removed types, it did not build, and it referenced four projects that no longer exist. I had kept it
+  as source, built by nothing, because you had not named it. Its folder is gone with its 21 files, and so are its
+  entries in both solution files, its line in the release inventory and the reference to it in the tests of Programs.
+  A local platform on this model is step 9 of §13.
 - **`Fabric.Hosting` is `Fabric.Application.Hosting`.** Decided (§1.1). The folder, both project files and every
   reference carry the new name.
 - **`fabric/_old` is gone.** It held the earlier projects, and two project files in it shared a name with a live
@@ -1813,13 +1820,13 @@ One thing about the layout is unfinished, **[Certain]**:
 
 ### 12.3 The build rules
 
-The rules live in `build/Targets/Build.Rules.targets` and fail the build. **[Certain]**, as the commit that carries
-this revision has them: three boundary rules apply inside `fabric/`.
+The rules live in `build/Targets/Build.Rules.targets` and fail the build. **[Certain]**, as the branch has them: three
+boundary rules apply inside `fabric/`.
 
 | Rule | Says | In this branch |
 | --- | --- | --- |
 | **COHLIB001** | No project under `libraries/`, `fabric/` or `sdks/` references or resolves a project under `resources/` | Unchanged |
-| **COHFAB002** | The shared model references no other fabric project. An area's model may reference the shared model and other areas' models. Every other project under `fabric/Core/` stays inside Core | As it is in your last commit. The exemption I had added, so that Core could reference `Fabric.Platforms` in a folder of its own, went with the move |
+| **COHFAB002** | The shared model references no other fabric project. An area's model may reference the shared model and other areas' models. Every other project under `fabric/Core/` stays inside Core | As it is in your last commit. The exemption I had added, so that Core could reference `Fabric.Platforms` in a folder of its own, went with the move. The pattern that finds an area's model still sets a folder named `InProcess` apart, and no such folder exists now |
 | **COHFAB003** | Inside `fabric/`, only the two hosting projects depend on the shared host libraries and on dependency injection, and no shipped fabric project references the AppHost's hosting project | One exemption, which you accepted: `Fabric.ResourceManager.Hosting`, "the resource manager's composition root", may use the shared host. Decided: "As for the shared host that is fine". The playground's exemption went with the playground. The rule names `Fabric.Application.Hosting` after the rename, and its comment and its error texts name both hosting projects |
 
 **What the rules do not say yet.** Each follows from a decision, and none is written:
@@ -1855,7 +1862,7 @@ copy:
   namespaces the project files pin. An example that named the `...ResourceProvider` packages names `Fabric.Identity`.
   A sentence that held up four removed declaration interfaces as a precedent is deleted. `.claude/CLAUDE.md` changed
   by one line, about what lives under `fabric/Core/`.
-- **`fabric/README.md` is rewritten** as the area's card: a map of the twenty projects with the role of each and
+- **`fabric/README.md` is rewritten** as the area's card: a map of the nineteen projects with the role of each and
   whether it ships, one diagram of the references between the project families, the dependency rules in words, the
   parked code, what is not there yet, and a link to this document.
 - **Project documents: false statements fixed, stale passages marked.** In the documents of the AppHost's hosting
@@ -1886,11 +1893,11 @@ redone on 2026-12-07 for the tree of §12.2. All **[Certain]**, built and run in
 - **Seven workflows build eighteen projects.** `fabric-core.yml` builds the six Core projects. `fabric-identity.yml`
   and `fabric-web.yml` are new. `fabric-networking.yml`, `fabric-programs.yml`, `fabric-storage.yml` and
   `fabric-workloads.yml` build their area's projects. `fabric-hosting.yml` is deleted, because `fabric-core.yml`
-  builds its project. `fabric-inprocess.yml` is deleted, because its project does not build.
+  builds its project. `fabric-inprocess.yml` is deleted with its project.
 - **The release inventory lists eighteen fabric projects:** every project with source except
   `Fabric.Networking.ResourceManager`. The inventory check passes in both directions, and each of the eighteen packs
   with every dependency in the inventory. A package ships only if a workflow builds and tests it, so fabric can ship
-  from this commit on.
+  from this branch on.
 - **Six of the eighteen have no test project:** `Fabric.Application`, `Fabric.Platforms`, `Fabric.Programs`,
   `Fabric.Storage.Application`, `Fabric.Web.Application` and `Fabric.Web.ResourceManager`. Their workflows build them
   and test nothing.
@@ -1899,11 +1906,9 @@ redone on 2026-12-07 for the tree of §12.2. All **[Certain]**, built and run in
   `Build` explicitly, and `Application` implements `StartAsync` explicitly, so the tests now call them through the
   interface. No assertion changed.
 
-**Parked code.** Three sets are written against removed types. **[Certain]** None is built, by a solution, a workflow
-or a release:
+**Parked code.** Two sets are written against removed types. **[Certain]** None is built, by a solution, a workflow or
+a release:
 
-- **`Fabric.InProcess`,** the in-process platform of the earlier model, with its tests and its fixture. It references
-  four projects that no longer exist (§12.2).
 - **`Fabric.Networking.ResourceManager`, source and tests.** Its project file removes every source file from the
   build, with the comment "Preserve the previous AppHost implementation as reference". That is your project file. The
   project is not packable, and the release inventory lists it as excluded with a reason.
@@ -1914,19 +1919,23 @@ or a release:
 
 Porting or deleting them is open (§15.5).
 
-**The branch moves the SDK and the target framework to .NET 11, and nothing else.** **[Certain]** Your checkpoint
-commit of 2026-12-03 set `global.json` to SDK 11.0.100 and `build/Targets/Build.TargetFramework.props` to `net11.0`
-with the language version `Latest`. The version follows the target framework, so it is `11.0.0-preview.1`, and the
-release policy test that expects `10.0.0-preview.1` fails. It is the only failing test of the 140 script tests. The
-SDK packaging, the release policy and `cohesion-platforms` still state .NET 10. Fabric builds on .NET 10 with no
-error, so nothing in it needs the move. I asked you on 2026-12-07 whether the move belongs in this pull request, and I
-left both files as you committed them. **[Likely]** The check that runs those tests is red on the pull request until
-you decide.
+**The branch is back on .NET 10.** **[Certain]** Your checkpoint commit of 2026-12-03 set `global.json` to SDK
+11.0.100 and `build/Targets/Build.TargetFramework.props` to `net11.0` with the language version `Latest`, and nothing
+else followed. The version follows the target framework, so it became `11.0.0-preview.1`. On the commit the pull
+request was opened on, six workflows failed, and all six pass on main: the release policy tests, the CLI, the
+templates, the CI packages, the SDK smoke and Database. Two fail where a test expects `10.0.0-preview.1`, and two on a
+`net10.0` test project that cannot reference `net11.0` projects. **[Likely]** The templates and the CI packages fail
+for the same reason: their consumers are pinned to .NET 10 and could not find the reference assemblies of the
+frameworks the branch built. **[Certain]** Every other workflow passed, the seven of fabric among them. Decided on
+2026-12-07: "Yes for item 1", to my question whether both files go back so that .NET 11 gets its own pull request.
+Both files have main's content again. In the copy, on SDK 10.0.404, the fabric solution builds with no error, the 180
+fabric tests pass, the 140 script tests pass, the CLI's 25 tests pass, and the framework closure tests that failed on
+the pull request pass. The move itself is open. Besides those two files it has to change the SDK packaging, the
+release policy with its tests, and `cohesion-platforms` (§15.5).
 
-**`docs/DEPENDENCIES.md` is generated again** from the tree of §12.2, and its own check passes. It reads 587 project
-files, 36 of them under `fabric/`, tests included. **[Certain]** Four references name no project. All four are in
-`Fabric.InProcess`, which names projects as they were called in late November. The graph leaves them out, and nothing
-builds InProcess, so nothing reports them.
+**`docs/DEPENDENCIES.md` is generated again** from the tree of §12.2, and its own check passes. It reads 584 project
+files in 46 areas. **[Certain]** The four references that named no project were in `Fabric.InProcess` and went with
+it.
 
 **Found and left alone.** **[Certain]** The root solution lists one file outside fabric that is not on disk,
 `.github/workflows/library-application-model.yml`. It was so before this branch.
@@ -1954,7 +1963,7 @@ after one `dotnet run`. The order below is mine, and each step names what it pro
 
 | # | Step | Proves | Needs first |
 | --- | --- | --- | --- |
-| 1 | Finish the branch. Done on 2026-12-07 with the commit that carries this revision (§12.5). Your review in the pull request and the merge are left | The branch holds one model, and main can build the fabric packages | Your merge |
+| 1 | Finish the branch. Done on 2026-12-07: the commit the pull request was opened on, then the return to .NET 10 and the removal of `InProcess` (§12.5). Your review in the pull request and the merge are left | The branch holds one model, and main can build the fabric packages | Your merge |
 | 2 | A resource manager is told its tenant and refuses another | Your decision that one resource manager serves one tenant | Your word on how it is told (§9.6) |
 | 3 | The types of Workloads, Storage and Networking read and write themselves | A model with a volume or a gateway can travel (§0) | Nothing |
 | 4 | A project becomes an image | A workload has something to run (§11.5) | A decision on who publishes: the AppHost's runner, an SDK target or the pipeline |
@@ -1962,7 +1971,7 @@ after one `dotnet run`. The order below is mine, and each step names what it pro
 | 6 | The listener, the HTTP client, and the wire form of a change and a verb | A model crosses a process boundary outside a test (§5.2) | The framework pair, or public references (§5.1) |
 | 7 | The database store, with a version number in the document | A resource manager survives a restart and an upgrade (§5.3, §7.7) | Your answers on the two gaps of §5.3 |
 | 8 | Installing a resource manager on a cluster | A tenant can be created by someone who is not us (§9) | Steps 5 to 7 |
-| 9 | A local platform | A local run starts programs (§11.3) | Step 3 |
+| 9 | A local platform, written again on this model. `InProcess` is deleted, and you wrote that "we will need to reimplement at a later date" | A local run starts programs (§11.3) | Step 3 |
 | 10 | `Fabric.Database` and `Fabric.IdentityHub` | A resource with a stateful child (§8) | Steps 5 and 7, and the default lock |
 | 11 | The SDKs, the hold, predefined roles, a preview of a deploy | What November decided and December has not reached | Each has its own section |
 
@@ -1976,7 +1985,7 @@ starting there:
 - **`cohesion-platforms` consumes this repository as packages, at one pinned CI build. [Certain]** Its main branch
   still holds the gateway pairs of the model before v2, and its pin is a build from before the December model. The
   first thing it needs is a CI build of main after the merge, and its pin moved to that build. It targets `net10.0`,
-  and a package built from this branch as it stands targets `net11.0`, which a `net10.0` project cannot reference.
+  and so does this branch again (§12.5).
 - **A platform package can be written and run without step 3. [Likely]** It brings a workload provider derived from
   `WorkloadResourceProvider` and a platform, and a test builds a `ResourceManagerHost` with both in its own process,
   as the playground did with mocks. A model that holds a workload still cannot be written to a document, so it cannot
@@ -2049,6 +2058,8 @@ Each row is your decision. §1 has the words.
 | 13 | The tenant replaces the environment. A resource manager serves exactly one tenant. A tenant is a hard boundary, and the application is the unit of separation inside it | 2026-12-07 | §4.3 |
 | 14 | `Fabric.Platforms` is a Core project. The resource manager's hosting project may use the shared host. The playground is deleted | 2026-12-07 | §12.2, §12.3 |
 | 15 | The branch is finished for a pull request into main: the rule document and the README are rewritten, one commit carries everything, and the platform packages come next | 2026-12-07 | §12.4, §12.5, §13 |
+| 16 | This branch stays on .NET 10, and the move to .NET 11 gets its own pull request | 2026-12-07 | §12.5 |
+| 17 | `fabric/InProcess` is deleted. A local platform is implemented again at a later date | 2026-12-07 | §12.2, §13 |
 
 ### 15.2 Mine, until you say otherwise
 
@@ -2079,7 +2090,6 @@ answer.
 | M19 | The order of work | §13 |
 | M20 | The three `...ResourceProvider` project files take their folder's name, `...ResourceManager`, and the three `...ResourceModel.Tests` projects take their area's | §12.2 |
 | M21 | Code written against the removed AppHost surface is parked, out of CI and out of the release, and neither ported nor deleted | §12.5 |
-| M22 | `InProcess` stays in the tree as source, built by nothing, until you name it | §12.2 |
 
 ### 15.3 Decided in November: what stands
 
@@ -2130,8 +2140,7 @@ The rows of November's table that carried those decisions are in the archived te
 
 ### 15.5 Open
 
-Nobody decided these. One is a question to you now, the move to .NET 11. The others are not. Each is written where it
-belongs:
+Nobody decided these, and none is a question to you now. Each is written where it belongs:
 
 - The agent in a running program (§5.5), and what applies a resource outside a deploy (§6.2).
 - A reconcile that fails partway, and the revision after a change (§5.3).
@@ -2145,9 +2154,11 @@ belongs:
 - The names of the platform packages and the SDKs (§7.8). NativeAOT for a resource manager with a platform package
   (§7.9).
 - The parked code: Networking's resource manager project with its tests, and the tests of Programs (§12.5).
-- `InProcess`: delete it or port it (§12.2).
-- The move to .NET 11: in this pull request or in its own, and with it the SDK packaging, the release policy and its
-  tests, and `cohesion-platforms` (§12.5). This one is a question to you, asked on 2026-12-07.
+- The local platform that replaces `InProcess`: what it runs, and when it is written (§11.3, step 9 of §13).
+- When the move to .NET 11 is made, in its own pull request: the SDK and the target framework, the SDK packaging, the
+  release policy and its tests, and `cohesion-platforms` (§12.5).
+- Rewriting the documents of Workloads, its resource manager project and Programs, and writing the ten that are
+  missing (§12.4).
 - An `Application` project for each area, or none (§12.2).
 
 ---
