@@ -14,30 +14,33 @@ public static partial class IdentityModelExtensions
     extension(ResourceId)
     {
         /// <summary>
-        /// Generates am Identity ResourceId
+        /// Gets the resource ID of the identity with the supplied name.
         /// </summary>
-        /// <param name="name">The name of the identity</param>
-        /// <returns></returns>
+        /// <param name="name">The name of the identity.</param>
+        /// <returns>The resource ID in the <c>cohesion.identity/identity</c> category.</returns>
+        /// <exception cref="ArgumentException"><paramref name="name"/> is empty or whitespace.</exception>
         public static ResourceId GetIdentityId(ResourceName name)
         {
             return new ResourceId(name, ResourceCategory.Identity);
         }
 
         /// <summary>
-        /// 
+        /// Gets the resource ID of the role assignment with the supplied name.
         /// </summary>
-        /// <param name="name"></param>
-        /// <returns></returns>
+        /// <param name="name">The name of the role assignment.</param>
+        /// <returns>The resource ID in the <c>cohesion.identity/roleAssignment</c> category.</returns>
+        /// <exception cref="ArgumentException"><paramref name="name"/> is empty or whitespace.</exception>
         public static ResourceId GetIdentityRoleAssignmentId(ResourceName name)
         {
             return new ResourceId(name, ResourceCategory.IdentityRoleAssignment);
         }
 
         /// <summary>
-        /// 
+        /// Gets the resource ID of the role definition with the supplied name.
         /// </summary>
-        /// <param name="name"></param>
-        /// <returns></returns>
+        /// <param name="name">The name of the role definition.</param>
+        /// <returns>The resource ID in the <c>cohesion.identity/roleDefinition</c> category.</returns>
+        /// <exception cref="ArgumentException"><paramref name="name"/> is empty or whitespace.</exception>
         public static ResourceId GetIdentityRoleDefinitionId(ResourceName name)
         {
             return new ResourceId(name, ResourceCategory.IdentityRoleDefinition);
@@ -65,6 +68,9 @@ public static partial class IdentityModelExtensions
 
     extension(IResourceModelBuilder builder)
     {
+        /// <summary>
+        /// Gets the section that declares identities, role definitions and role assignments on the model.
+        /// </summary>
         public IdentityResourceBuilder Identity
         {
             get
@@ -125,6 +131,7 @@ public static partial class IdentityModelExtensions
         /// </summary>
         /// <param name="identity">The attached identity.</param>
         /// <returns><see langword="true"/> when the resource has an attached identity.</returns>
+        /// <exception cref="ArgumentNullException">The resource is <see langword="null"/>.</exception>
         public bool TryGetIdentity([NotNullWhen(true)] out IdentityResource? identity)
         {
             ArgumentNullException.ThrowIfNull(resource);

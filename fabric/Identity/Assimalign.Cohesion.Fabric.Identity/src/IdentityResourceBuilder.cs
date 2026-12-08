@@ -4,6 +4,10 @@ using System.Text;
 
 namespace Assimalign.Cohesion.Fabric;
 
+/// <summary>
+/// Declares identities, role definitions and role assignments on a model. A model builder exposes it as
+/// <c>builder.Identity</c>.
+/// </summary>
 public sealed class IdentityResourceBuilder
 {
     private readonly IResourceModelBuilder _builder;
@@ -18,9 +22,14 @@ public sealed class IdentityResourceBuilder
     /// </summary>
     /// <param name="name">The identity name.</param>
     /// <param name="configure">An optional callback that configures the identity during build.</param>
-    /// <returns>The model builder.</returns>
-    /// <exception cref="ArgumentNullException">The builder is <see langword="null"/>.</exception>
+    /// <returns>
+    /// A reference to the identity. A later declaration resolves it with <c>context.Require(reference)</c> to get
+    /// the configured identity.
+    /// </returns>
     /// <exception cref="ArgumentException"><paramref name="name"/> is empty or whitespace.</exception>
+    /// <remarks>
+    /// The identity is created on each build, so the reference carries only the identity's ID.
+    /// </remarks>
     public ResourceReference<IdentityResource> AddIdentity(ResourceName name, Action<IResourceModelContext, IdentityResource>? configure = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name.Value, nameof(name));
