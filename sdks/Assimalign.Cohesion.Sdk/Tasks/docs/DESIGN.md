@@ -88,6 +88,18 @@ closure of the hosting-kernel roots in `libraries/App/Assimalign.Cohesion.App.pr
 umbrella assembly. Connections is a kernel root because every area hosting module depends on it.
 Other libraries are consumed as ordinary packages.
 
+Since .NET 11, `Microsoft.NETCore.App` itself carries `Microsoft.Extensions.*.Abstractions`,
+`Options`, `Primitives` and the Logging and Options source generators.
+`Targets/Assimalign.Cohesion.Sdk.FrameworkExtensions.targets` removes them from the compile
+references and the analyzers after the targeting pack resolves (owner decision, 2026-12-08: the
+partial hide), so a consumer that names one of their types fails with CS0234. The hide is partial
+because a shared framework cannot be subset: the assemblies stay in it at run time. Only items whose
+`FrameworkReferenceName` is `Microsoft.NETCore.App` are removed, so a package that brings
+`Microsoft.Extensions.*` is untouched. `CohesionHideFrameworkExtensions=false` turns it off for a
+project. The rejected alternative was to let the types through and rely on review: the editor
+would offer `ILogger` and `IServiceCollection` beside Cohesion's own logging and container on every
+completion.
+
 ## Diagnostics
 
 | Code | Severity | Contract |

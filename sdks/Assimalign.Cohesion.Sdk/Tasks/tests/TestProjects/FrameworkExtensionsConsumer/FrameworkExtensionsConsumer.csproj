@@ -1,0 +1,7 @@
+<Project Sdk="Assimalign.Cohesion.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>FrameworkExtensionsConsumer</RootNamespace>
+  </PropertyGroup>
+
+</Project>
