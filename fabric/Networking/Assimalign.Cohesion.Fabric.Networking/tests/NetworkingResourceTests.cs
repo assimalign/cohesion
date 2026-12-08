@@ -13,7 +13,7 @@ namespace Assimalign.Cohesion.Fabric.Networking.Tests;
 public sealed class NetworkingResourceTests
 {
     private static readonly ResourceId _target = new("api", new("test", "services"));
-    private static readonly ResourceId _gatewayId = new("shared", ResourceCategory.NetworkingGateway);
+    private static readonly ResourceId _gatewayId = new("shared", ResourceCategory.Gateway);
 
     [Fact]
     public async Task Gateway_SnapshotsNamedListenersAndRejectsDuplicateEndpoints()
@@ -149,7 +149,7 @@ public sealed class NetworkingResourceTests
     {
         var rule = new EgressRuleResource("outbound");
         rule.Properties.From = _target;
-        rule.Properties.Through = new(new ResourceId("internet", ResourceCategory.NetworkingEgressGateway));
+        rule.Properties.Through = new(new ResourceId("internet", ResourceCategory.EgressGateway));
         rule.Properties.Host = new ResourceValue<string>.Literal("api.example.com");
         rule.Properties.Port = 443;
         configure?.Invoke(rule.Properties);

@@ -8,29 +8,29 @@ namespace Assimalign.Cohesion.Fabric.Storage.Tests;
 public sealed class StorageResourceExtensionsTests
 {
     [Fact(DisplayName = "Cohesion Test [Storage] - ResourceCategory: Should name the volume category cohesion.storage/volume")]
-    public void StorageVolume_ShouldBeTheVolumeCategory()
+    public void Volume_ShouldBeTheVolumeCategory()
     {
         // Act
-        var category = ResourceCategory.StorageVolume;
+        var category = ResourceCategory.Volume;
 
         // Assert
         category.Namespace.ShouldBe("cohesion.storage");
         category.Type.ShouldBe("volume");
-        category.ShouldBe(ResourceCategory.StorageVolume);
+        category.ShouldBe(ResourceCategory.Volume);
     }
 
     [Fact(DisplayName = "Cohesion Test [Storage] - ResourceId: Should give a volume the ID its resource carries")]
-    public void GetStorageVolumeId_ShouldMatchTheResource()
+    public void GetVolumeId_ShouldMatchTheResource()
     {
         // Arrange
         var volume = new VolumeResource("data");
 
         // Act
-        var id = ResourceId.GetStorageVolumeId("data");
+        var id = ResourceId.GetVolumeId("data");
 
         // Assert
         id.ShouldBe(volume.Id);
         id.Name.ShouldBe(new ResourceName("data"));
-        id.Category.ShouldBe(ResourceCategory.StorageVolume);
+        id.Category.ShouldBe(ResourceCategory.Volume);
     }
 }

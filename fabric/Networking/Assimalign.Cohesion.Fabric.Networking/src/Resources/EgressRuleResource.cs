@@ -28,7 +28,7 @@ public sealed class EgressRuleResource : Resource<EgressRuleResourceProperties>,
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name.Value, nameof(name));
         Name = name;
-        Category = ResourceCategory.NetworkingEgressRule;
+        Category = ResourceCategory.EgressRule;
         Properties = new EgressRuleResourceProperties();
     }
 
@@ -38,7 +38,7 @@ public sealed class EgressRuleResource : Resource<EgressRuleResourceProperties>,
     /// <inheritdoc />
     public override ResourceCategory Category { get; }
 
-    static ResourceCategory IResourceReadable<EgressRuleResource>.Category => ResourceCategory.NetworkingEgressRule;
+    static ResourceCategory IResourceReadable<EgressRuleResource>.Category => ResourceCategory.EgressRule;
 
     static EgressRuleResource IResourceReadable<EgressRuleResource>.Read(ResourceAddress address, ResourceModelReader reader)
     {

@@ -106,7 +106,10 @@ Every area model shows itself the same way (decided 2026-12-08), from one class,
 - A resource ID helper is a static extension method on `ResourceId`.
 - The area's section is an extension property on `IResourceModelBuilder`. A program resource's section is a
   `ProgramResourceBuilder<TResource, TProperties>`; an area whose resources are not programs returns its own
-  section type.
+  section type. Workloads has its own section, because a workload declared from an image has no program, and
+  declares a project with the same method name, `AddProject`.
+- A category member and its helper are named for the type alone (`Volume`, `GetVolumeId`). `WebApp` and the
+  Identity members keep the names they were given.
 
 ```csharp
 builder.Web.AddProject<Projects.Storefront>("storefront", (context, web) =>
@@ -115,8 +118,8 @@ builder.Web.AddProject<Projects.Storefront>("storefront", (context, web) =>
 });
 builder.Storage.AddVolume("orders-data", "10Gi");
 
-var volume = ResourceId.GetStorageVolumeId("orders-data");   // cohesion.storage/volume, orders-data
-var category = ResourceCategory.WebApp;                      // cohesion.web/app
+var volume = ResourceId.GetVolumeId("orders-data");   // cohesion.storage/volume, orders-data
+var category = ResourceCategory.WebApp;               // cohesion.web/app
 ```
 
 | Area | Category member | Category | ID helper | Section |
@@ -124,11 +127,11 @@ var category = ResourceCategory.WebApp;                      // cohesion.web/app
 | Identity | `Identity` | `cohesion.identity/identity` | `GetIdentityId` | `builder.Identity` |
 | Identity | `IdentityRoleDefinition` | `cohesion.identity/roleDefinition` | `GetIdentityRoleDefinitionId` | |
 | Identity | `IdentityRoleAssignment` | `cohesion.identity/roleAssignment` | `GetIdentityRoleAssignmentId` | |
-| Networking | `NetworkingExposure` | `cohesion.networking/exposure` | `GetNetworkingExposureId` | `builder.Networking` |
-| Networking | `NetworkingGateway` | `cohesion.networking/gateway` | `GetNetworkingGatewayId` | |
-| Networking | `NetworkingEgressGateway` | `cohesion.networking/egressGateway` | `GetNetworkingEgressGatewayId` | |
-| Networking | `NetworkingEgressRule` | `cohesion.networking/egressRule` | `GetNetworkingEgressRuleId` | |
-| Storage | `StorageVolume` | `cohesion.storage/volume` | `GetStorageVolumeId` | `builder.Storage` |
+| Networking | `Exposure` | `cohesion.networking/exposure` | `GetExposureId` | `builder.Networking` |
+| Networking | `Gateway` | `cohesion.networking/gateway` | `GetGatewayId` | |
+| Networking | `EgressGateway` | `cohesion.networking/egressGateway` | `GetEgressGatewayId` | |
+| Networking | `EgressRule` | `cohesion.networking/egressRule` | `GetEgressRuleId` | |
+| Storage | `Volume` | `cohesion.storage/volume` | `GetVolumeId` | `builder.Storage` |
 | Web | `WebApp` | `cohesion.web/app` | `GetWebAppId` | `builder.Web` |
 | Workloads | `Workload` | `cohesion.workloads/workload` | `GetWorkloadId` | `builder.Workloads` |
 

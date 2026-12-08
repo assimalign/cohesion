@@ -37,7 +37,7 @@ public sealed class WorkloadsModelSection
     /// <summary>
     /// Adds a workload that runs a program project.
     /// </summary>
-    public IResourceModelBuilder Add<TProject>(ResourceName name,
+    public IResourceModelBuilder AddProject<TProject>(ResourceName name,
         Action<IResourceModelContext, WorkloadResource>? configure = null)
         where TProject : IProgramProject<WorkloadResource>
     {

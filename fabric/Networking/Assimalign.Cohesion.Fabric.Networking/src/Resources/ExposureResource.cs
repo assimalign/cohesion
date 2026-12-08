@@ -32,7 +32,7 @@ public sealed class ExposureResource : Resource<ExposureResourceProperties>, IRe
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name.Value, nameof(name));
         Name = name;
-        Category = ResourceCategory.NetworkingExposure;
+        Category = ResourceCategory.Exposure;
         Properties = new ExposureResourceProperties();
     }
 
@@ -42,7 +42,7 @@ public sealed class ExposureResource : Resource<ExposureResourceProperties>, IRe
     /// <inheritdoc />
     public override ResourceCategory Category { get; }
 
-    static ResourceCategory IResourceReadable<ExposureResource>.Category => ResourceCategory.NetworkingExposure;
+    static ResourceCategory IResourceReadable<ExposureResource>.Category => ResourceCategory.Exposure;
 
     static ExposureResource IResourceReadable<ExposureResource>.Read(ResourceAddress address, ResourceModelReader reader)
     {

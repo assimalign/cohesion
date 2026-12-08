@@ -13,7 +13,7 @@ public sealed class WorkloadModelTests
     {
         var builder = CreateBuilder();
         var configured = false;
-        builder.Workloads.Add<TestProject>("jobs", (_, workload) =>
+        builder.Workloads.AddProject<TestProject>("jobs", (_, workload) =>
         {
             configured = true;
             workload.Properties.Tier = "batch";

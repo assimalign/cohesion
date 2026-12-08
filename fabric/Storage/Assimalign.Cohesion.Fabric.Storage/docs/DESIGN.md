@@ -3,10 +3,10 @@
 `VolumeResource` derives from Fabric's `Resource<VolumeResourceProperties>`, the same shape as the web resource. Its
 category is `cohesion.storage/volume`. `VolumeResourceProperties` holds the capacity in bytes, the access mode and the
 reclaim policy, all settable. A declaration or binding can reference the volume by
-`ResourceId.GetStorageVolumeId(name)`.
+`ResourceId.GetVolumeId(name)`.
 
 **The category and the ID helper are static extension members.** `StorageResourceExtensions` adds
-`ResourceCategory.StorageVolume` and `ResourceId.GetStorageVolumeId(name)`, and the `Storage` section of a model
+`ResourceCategory.Volume` and `ResourceId.GetVolumeId(name)`, and the `Storage` section of a model
 builder. The class declares the `Assimalign.Cohesion.Fabric` namespace, so a caller that already imports the model
 needs no second import to name them.
 

@@ -40,13 +40,15 @@
 > model, and a diagnostic names its resource (§5.4, §11.2). The port is in the branch with commits of 2026-12-08. It
 > was built and tested in a copy outside your tree first, like the changes of 2026-12-07.
 >
-> **The design rules of 2026-12-08.** After the port you gave four rules for a fabric area (§1.1, §12.6). A resource
+> **The design rules of 2026-12-08.** After the port you gave four rules for a fabric area (§1.1, §12.7). A resource
 > ID helper and a category are static extension members. A program resource is declared through the program resource
 > builder. An area's resource manager project is named `Fabric.ResourceManager.<Area>`, which you extended by card to
 > the folder and the project file. Storage, Networking and Workloads now follow the first three, as Web and Identity
 > did by your hand, and the five resource manager projects are renamed. You removed `Fabric.Web.Application`, and
 > `Fabric.Storage.Application` is removed with these changes: its section and `VolumeSize` are in `Fabric.Storage`.
-> They came in through a pull request into this branch, built and tested on .NET 10 before it was opened.
+> They came in through a pull request into this branch, built and tested on .NET 10 before it was opened. In the same
+> pull request you chose the short category names (`Volume`, `Gateway`), kept Workloads as a section of its own, and
+> chose that a project's SDK says which resource the project backs (§1.1, §11.2, §12.7).
 
 ## How to read this
 
@@ -215,11 +217,16 @@ proposal here adds a type or a layer only when a caller needs it.
 | 12-08 11:22 | "Yes to all three items" | The items were my three questions: whether an AppHost also runs the checks before it deploys, whether a workload's properties are flat like the Web resource's, and which properties may change through the API, where I had named a volume's capacity and a workload's replica count. All three are yes. The merge of the two workload types, and the list of exactly those two properties, are my reading (§15.2) | §4.4, §6.1, §11.2 |
 | 12-08 11:41 | "Yea I agree with that" | To my question whether the resource manager puts the resource id on each diagnostic of a deploy. It does | §5.4 |
 | 12-08 14:43 | "Do we still need `Assimalign.Cohesion.Fabric.Storage.Application`?" | A question. My answer was no, and the project is removed. You have not answered, so the removal is mine (§15.2) | §12.2 |
-| 12-08 14:43 | "ResourceId helpers should be created as a static type extension method." | Rule 1. Your example was `GetWebAppId` inside `extension(ResourceId)` | §12.6 |
-| 12-08 14:43 | "ResourceCategory should be defined as a static typed static extension member." | Rule 2. Your example was `WebApp` inside `extension(ResourceCategory)` | §12.6 |
-| 12-08 14:43 | "Use the following pattern when defining resource extension members for programs" | Rule 3. Your example was `builder.Web`, a property that returns `ProgramResourceBuilder<WebResource, WebResourceProperties>` | §12.6 |
-| 12-08 14:43 | "For `Assimalign.Cohesion.Fabric.<Area>.ResourceManager` the output assembly should be inverted to `Assimalign.Cohesion.Fabric.ResourceManager.<Area>`. This will make the import cleaner" | Rule 4 | §12.2, §12.6 |
+| 12-08 14:43 | "ResourceId helpers should be created as a static type extension method." | Rule 1. Your example was `GetWebAppId` inside `extension(ResourceId)` | §12.7 |
+| 12-08 14:43 | "ResourceCategory should be defined as a static typed static extension member." | Rule 2. Your example was `WebApp` inside `extension(ResourceCategory)` | §12.7 |
+| 12-08 14:43 | "Use the following pattern when defining resource extension members for programs" | Rule 3. Your example was `builder.Web`, a property that returns `ProgramResourceBuilder<WebResource, WebResourceProperties>` | §12.7 |
+| 12-08 14:43 | "For `Assimalign.Cohesion.Fabric.<Area>.ResourceManager` the output assembly should be inverted to `Assimalign.Cohesion.Fabric.ResourceManager.<Area>`. This will make the import cleaner" | Rule 4 | §12.2, §12.7 |
 | 12-08 15:01 | Card: "Rename folders and projects too" | The folder, the project file, the assembly, the root namespace and the package all take the inverted name. I had asked because the build reads a project's file name as its assembly name in three places | §12.2 |
+| 12-08 16:05 | "Shorten the prefix" | A category member and its ID helper are named for the type alone: `Volume`, `Gateway`, `Exposure`, `EgressGateway`, `EgressRule`. I had asked whether the names keep the area in front. That `WebApp` and the three Identity names stay is my reading (§15.2) | §12.7 |
+| 12-08 16:05 | "In my opinion if there is a scenario where Workloads can be used outside of the Programs dependency then keep it separate. Otherwise it can be combined. I'll default to your recommendation." | Workloads keeps its own section. The scenario exists: a workload declared from an image has no program. Its project method is renamed `AddProject` | §12.7 |
+| 12-08 16:05 | "I'm fin retiring it, but won't we need a part of it where it code gens project path that is used for Programs? If so should we not retarget it." | On the fabric analyzer project. Nothing generates a project type today. The project stays as the home of that generator, and its four diagnostics, which match no type that exists, leave in the same change. The plan is mine (§15.2) | §11.2 |
+| 12-08 16:05 | "Yes" | To my question whether the backfill of the rule gaps starts, with the defects first | §12.4 |
+| 12-08 16:08 | Card: "The project's SDK says it" | How a program project says which resource it backs. A project built with the Web SDK is a Web program, and the AppHost build reads that from each project it references. The options you passed over: the AppHost's reference says it, and any project fits any program | §11.2 |
 
 Your message of 18:12 went on: "The reason I moved away from environment is cause as an enterprise I may have multiple
 PROD environments that represents specific boundaries. A good example is having a tenant PROD tenant that separates
@@ -320,7 +327,7 @@ one does not, stores the model and raises the revision (§5.1).
 | The model | `fabric/Core/Assimalign.Cohesion.Fabric` | Names, ids and the address; `Resource` and its properties; definitions, references and bindings; the model and its builder; validation; the serializer | In the branch. The serializer is applied |
 | The AppHost | `Fabric.Application` and `Fabric.Application.Hosting`, which was `Fabric.Hosting` until 2026-12-07 | `IApplicationRunner`; `ApplicationBuilder`, `Application` | In the branch. The rename is applied |
 | Programs | `Fabric.Programs` | `ProgramResource`, `IProgramProject<TResource>`, `AddProject<TProject>` | In the branch |
-| An area's model | `fabric/<Area>/Assimalign.Cohesion.Fabric.<Area>` | The area's resource types, its categories and resource ID helpers (§12.6), and the section an AppHost writes: `builder.Web`, `builder.Identity`, `builder.Workloads`, `builder.Networking`, `builder.Storage` | In the branch |
+| An area's model | `fabric/<Area>/Assimalign.Cohesion.Fabric.<Area>` | The area's resource types, its categories and resource ID helpers (§12.7), and the section an AppHost writes: `builder.Web`, `builder.Identity`, `builder.Workloads`, `builder.Networking`, `builder.Storage` | In the branch |
 | Resource manager contracts | `Fabric.ResourceManager` | The provider, the platform, the client, the plan, the access check, verbs | The provider and the change request are in the branch. The rest is applied |
 | Resource manager host | `Fabric.ResourceManager.Hosting` | `ResourceManagerBuilder`, `ResourceManagerHost`, the deploy loop, the store | Applied |
 | An area's provider | `fabric/<Area>/Assimalign.Cohesion.Fabric.ResourceManager.<Area>` | What turns the area's resource into children and outputs | Web and Identity: applied. Workloads and Storage: an abstract base each, in the branch. Networking: not built |
@@ -1801,8 +1808,10 @@ What each part is:
   logic in the callback, which I foresee as a need eventually" (2026-11-24).
 - **A program's project is the verb's type argument.** `Projects.PlaygroundWeb` implements
   `IProgramProject<WebResource>`: a project path and an assembly name. The compiler refuses a project of the wrong
-  kind for the section. The playground wrote that type by hand. Generating it is the job of an SDK, which is not built
-  (§7.8).
+  kind for the section. The playground wrote that type by hand, and nothing generates it today. Decided on
+  2026-12-08: the project's SDK says which resource the project backs. A project built with the Web SDK is a Web
+  program, and the AppHost build reads that from each project it references, so an AppHost writes nothing extra.
+  The generator is not built, and neither are the SDKs for an AppHost and a resource manager program (§7.8).
 - **A property is a value or a reference.** `ResourceValue<T>` holds a literal, as `UpstreamUrl` does above, or points
   at another resource's output (§4.2).
 - **A reference is typed.** `AddRoleDefinition` returns a `ResourceReference<IdentityRoleDefinitionResource>`. A later
@@ -1995,7 +2004,7 @@ beside `src`, like a library.
   its files need no import for the resource manager contracts or for the model. Thirteen files lost one. What it
   costs: the namespace no longer sits under the area's, so a file there imports its area's model, which it did not
   before. Three files gained one.
-- **`Fabric.Web.Application` is removed.** Your commit of 2026-12-08. Its section is the `Web` property of §12.6.
+- **`Fabric.Web.Application` is removed.** Your commit of 2026-12-08. Its section is the `Web` property of §12.7.
 - **`Fabric.Storage.Application` is removed. Mine.** You asked whether it is still needed, and I answered no. Its
   section, `builder.Storage`, and `VolumeSize` are in `Fabric.Storage`, with their tests. `StoragePermissions`, a
   class of permission names nothing read, and `VolumeDeclaration`, the object form `new() { Size = "10Gi" }`, are
@@ -2062,9 +2071,9 @@ copy:
   it, and `fabric/README.md` has a section on it. The rule about hidden JSON now names one exception, the generated
   value types, because `StorageJsonContext` is gone.
 - **The design rules are in the rule file.** On 2026-12-08 `.claude/rules/fabric.md` gained a section with the four
-  rules of §12.6 and your three examples, and its naming section states the inverted name. `fabric/README.md` gained a
+  rules of §12.7 and your three examples, and its naming section states the inverted name. `fabric/README.md` gained a
   section with a table of every category, ID helper and section. The paragraph on fabric namespaces in
-  `general-rules.md` names the one exception the rules make (§12.6).
+  `general-rules.md` names the one exception the rules make (§12.7).
 - **Eight shipped projects have no document:** the root project, `Fabric.Application`, `Fabric.Platforms`,
   `Fabric.ResourceManager`, `Fabric.ResourceManager.Hosting`, `Fabric.ResourceManager.Identity`, `Fabric.Web` and
   `Fabric.ResourceManager.Web`.
@@ -2148,7 +2157,7 @@ program reads from its resource manager at run time is open with the agent (§5.
 
 ---
 
-### 12.6 The design rules for an area
+### 12.7 The design rules for an area
 
 Decided on 2026-12-08 (§1.1). You gave four rules and an example for each of the first three. Web and Identity
 already had the first three by your hand. Storage, Networking and Workloads have them with the pull request of
@@ -2208,30 +2217,36 @@ kinds of member:
 | Identity | `Identity` | `cohesion.identity/identity` | `GetIdentityId` | `builder.Identity` |
 | Identity | `IdentityRoleDefinition` | `cohesion.identity/roleDefinition` | `GetIdentityRoleDefinitionId` | |
 | Identity | `IdentityRoleAssignment` | `cohesion.identity/roleAssignment` | `GetIdentityRoleAssignmentId` | |
-| Networking | `NetworkingExposure` | `cohesion.networking/exposure` | `GetNetworkingExposureId` | `builder.Networking` |
-| Networking | `NetworkingGateway` | `cohesion.networking/gateway` | `GetNetworkingGatewayId` | |
-| Networking | `NetworkingEgressGateway` | `cohesion.networking/egressGateway` | `GetNetworkingEgressGatewayId` | |
-| Networking | `NetworkingEgressRule` | `cohesion.networking/egressRule` | `GetNetworkingEgressRuleId` | |
-| Storage | `StorageVolume` | `cohesion.storage/volume` | `GetStorageVolumeId` | `builder.Storage` |
+| Networking | `Exposure` | `cohesion.networking/exposure` | `GetExposureId` | `builder.Networking` |
+| Networking | `Gateway` | `cohesion.networking/gateway` | `GetGatewayId` | |
+| Networking | `EgressGateway` | `cohesion.networking/egressGateway` | `GetEgressGatewayId` | |
+| Networking | `EgressRule` | `cohesion.networking/egressRule` | `GetEgressRuleId` | |
+| Storage | `Volume` | `cohesion.storage/volume` | `GetVolumeId` | `builder.Storage` |
 | Web | `WebApp` | `cohesion.web/app` | `GetWebAppId` | `builder.Web` |
 | Workloads | `Workload` | `cohesion.workloads/workload` | `GetWorkloadId` | `builder.Workloads` |
 
 No category string changed, so no document changes and no stored state is affected.
 
-**Four readings in that table are mine:**
+**Decided on 2026-12-08, after these rules were first built:**
 
-- **The names.** You named `WebApp` and the three of Identity. I named the other six after them: the area, then the
-  type, and the word once where the two repeat (`Workload`, as you wrote `Identity`). A second, independent read of
-  the rules chose the type alone (`Volume`, `Gateway`, `Exposure`). Every category is a member of the one type
-  `ResourceCategory`, so the short names share one list, and the first area that adds its own gateway or volume
-  would have to break one.
+- **A name is the type alone.** You named `WebApp` and the three of Identity. I had named the other six after them,
+  the area and then the type (`StorageVolume`, `NetworkingGateway`). A second, independent read of the rules chose
+  the type alone, and so did you: "Shorten the prefix". Five members and their helpers were renamed to the names in
+  the table. `Workload` already was the type alone. The cost is known: every category is a member of the one type
+  `ResourceCategory`, so the short names share one list, and a second area with a gateway or a volume of its own
+  needs another name for it.
+- **Workloads keeps its own section.** Your rule: separate when a workload can be used without a program, combined
+  otherwise. It can be. `WorkloadResource` runs an image or a project, so it derives from
+  `Resource<WorkloadResourceProperties>`, and its `Program` is null for an image. The section's project method is
+  now `AddProject<TProject>`, so a project is declared with the same call in Web and in Workloads.
+
+**Four readings are still mine:**
+
+- **`WebApp` and the three Identity names are unchanged.** Your word was about the area I had put in front. Yours
+  carry the area too, and by the same rule they would read `App`, `RoleDefinition` and `RoleAssignment`. They are
+  your hand, so they stay until you say otherwise.
 - **Rule 3 covers programs only.** Your sentence says "for programs". A volume, a gateway and an exposure are not
-  programs. A workload is not one either: `WorkloadResource` runs an image or a project, so it derives from
-  `Resource<WorkloadResourceProperties>` and not from `ProgramResource`. Those three areas keep a section type of
-  their own behind the same kind of property. The second read applied the rule to Workloads as well. That would make
-  `WorkloadResource` a program resource whose program is optional, because an image has no project. The smaller
-  step is to rename the section's project overload from `Add<TProject>` to `AddProject<TProject>`, so a project is
-  declared with one call in both areas. Neither is done.
+  programs, so Storage and Networking keep a section type of their own behind the same kind of property.
 - **The class declares the namespace `Assimalign.Cohesion.Fabric`.** Yours for Web does, in a project whose root
   namespace is `Assimalign.Cohesion.Fabric.Web`. The general rule says a file under `Extensions/` declares its
   project's root namespace. I wrote the exception into both rule files, and each class says so in a comment.
@@ -2354,8 +2369,11 @@ Each row is your decision. §1 has the words.
 | 19 | An AppHost runs every resource's checks before it deploys | 2026-12-08 | §7.5, §11.2 |
 | 20 | A workload's properties are flat, like the Web resource's. Properties of a workload and of a volume may change through the API | 2026-12-08 | §4.4, §6.1 |
 | 21 | The resource manager puts the resource id on each diagnostic of a deploy | 2026-12-08 | §5.4 |
-| 22 | Four design rules for a fabric area: a resource ID helper and a category are static extension members, a program resource is declared through the program resource builder, and the resource manager project is `Fabric.ResourceManager.<Area>` | 2026-12-08 | §12.6 |
+| 22 | Four design rules for a fabric area: a resource ID helper and a category are static extension members, a program resource is declared through the program resource builder, and the resource manager project is `Fabric.ResourceManager.<Area>` | 2026-12-08 | §12.7 |
 | 23 | The inverted name applies to the folder, the project file, the assembly, the root namespace and the package | 2026-12-08 | §12.2 |
+| 24 | A category member and its ID helper are named for the type alone, without the area | 2026-12-08 | §12.7 |
+| 25 | Workloads keeps its own section, because a workload can run without a program | 2026-12-08 | §12.7 |
+| 26 | A program project's SDK says which resource the project backs, and the AppHost build reads it from each referenced project | 2026-12-08 | §11.2 |
 
 ### 15.2 Mine, until you say otherwise
 
@@ -2394,9 +2412,10 @@ answer.
 | M27 | A gateway reference that names the application being built is local | §4.4 |
 | M28 | The shape of a resource type is a bullet in `.claude/rules/fabric.md` | §12.4 |
 | M29 | `Fabric.Storage.Application` is removed. Its section and `VolumeSize` are in `Fabric.Storage`, and `StoragePermissions` and `VolumeDeclaration` are gone | §12.2 |
-| M30 | The six category names I chose, and `Get<Category>Id` for each helper | §12.6 |
-| M31 | The program resource builder is for programs. Storage, Networking and Workloads keep their own section types | §12.6 |
-| M32 | An area's extension class declares `Assimalign.Cohesion.Fabric`, as an exception to the namespace rule | §12.6 |
+| M30 | `WebApp` and the three Identity names stay as you wrote them when the other names lost their area. Each helper is `Get<Category>Id` | §12.7 |
+| M31 | The program resource builder is for programs. Storage and Networking keep their own section types | §12.7 |
+| M32 | An area's extension class declares `Assimalign.Cohesion.Fabric`, as an exception to the namespace rule | §12.7 |
+| M33 | The generator of project types lives in the fabric analyzer project, and that project's four diagnostics leave in the same change | §11.2 |
 
 ### 15.3 Decided in November: what stands
 

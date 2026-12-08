@@ -167,9 +167,12 @@ the reference.
    ```
 
    The resource type, its provider and its tests read the member. No area has a `<Area>ResourceTypes`
-   class, and no shipped code repeats the category's two strings. The names in the tree say the area and
-   then the type (`WebApp`, `StorageVolume`, `NetworkingGateway`, `IdentityRoleDefinition`), and say it
-   once where the two repeat (`Identity`, `Workload`).
+   class, and no shipped code repeats the category's two strings. A new member is named for the type
+   alone, without the area (`Volume`, `Gateway`, `Exposure`, `EgressGateway`, `EgressRule`, `Workload`;
+   decided 2026-12-08). `WebApp`, `Identity`, `IdentityRoleDefinition` and `IdentityRoleAssignment` keep
+   the names they were given. Two areas that would claim the same member name resolve it when the second
+   one arrives: `ResourceCategory` is one type, so a clash is a compile error in any project that imports
+   both.
 
 3. **A program resource is declared through `ProgramResourceBuilder`.** The area's section is an
    extension property on `IResourceModelBuilder` that returns the builder:
@@ -192,8 +195,12 @@ the reference.
 
    The rule covers a resource that derives from `ProgramResource<TProperties>`. An area whose resources
    are not programs returns its own section type from the same kind of property (`builder.Storage`,
-   `builder.Networking`, `builder.Workloads`). A section sets what the caller supplies and nothing else:
-   the rules on a resource's properties run when its definition is validated.
+   `builder.Networking`, `builder.Workloads`). Workloads keeps its own section although a workload can
+   run a project (decided 2026-12-08): a workload declared from an image has no program, so the resource
+   is not a `ProgramResource`. Its project method carries the builder's name,
+   `AddProject<TProject>(name, configure)`, so a project is declared the same way in every area. A
+   section sets what the caller supplies and nothing else: the rules on a resource's properties run when
+   its definition is validated.
 
 4. **The resource manager side of an area is `Fabric.ResourceManager.<Area>`.** See "Naming".
 

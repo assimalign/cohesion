@@ -10,7 +10,7 @@ builder.Workloads.Add("jobs", "example.com/jobs:1", (context, workload) =>
     workload.Properties.Replicas = 2;
     workload.Properties.Ports.Add(new WorkloadPort("http", 8080));
 });
-builder.Workloads.Add<JobsProject>("worker", (context, workload) => workload.Properties.Tier = "batch");
+builder.Workloads.AddProject<JobsProject>("worker", (context, workload) => workload.Properties.Tier = "batch");
 ```
 
 `Source` reports the image, or the program by assembly name, else by project path, with its tier.

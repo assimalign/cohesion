@@ -20,5 +20,5 @@ builder.Storage.AddVolume("orders-data", "10Gi", (context, volume) =>
 The size is a `VolumeSize`: `new VolumeSize(bytes)`, or a string such as `10Gi`. Use the overload that takes a function over
 `IResourceModelContext` when the volume itself is created from another resource in the model.
 
-Name the volume from anywhere with `ResourceId.GetStorageVolumeId("orders-data")`. Its category is
-`ResourceCategory.StorageVolume`.
+Name the volume from anywhere with `ResourceId.GetVolumeId("orders-data")`. Its category is
+`ResourceCategory.Volume`.

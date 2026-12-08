@@ -14,8 +14,8 @@ public sealed class NetworkingModelTests
     public void Build_RecordsLocalRoutingAndEgressPrerequisites()
     {
         var api = new TestResource();
-        var gatewayId = new ResourceId("shared", ResourceCategory.NetworkingGateway);
-        var egressId = new ResourceId("internet", ResourceCategory.NetworkingEgressGateway);
+        var gatewayId = new ResourceId("shared", ResourceCategory.Gateway);
+        var egressId = new ResourceId("internet", ResourceCategory.EgressGateway);
         var builder = CreateBuilder("web");
         builder.AddResource(api);
         builder.Networking.AddGateway("shared", Listeners());
@@ -46,7 +46,7 @@ public sealed class NetworkingModelTests
     {
         var edge = CreateBuilder("edge");
         edge.Networking.AddGateway("shared", Listeners());
-        var gatewayId = new ResourceId("shared", ResourceCategory.NetworkingGateway);
+        var gatewayId = new ResourceId("shared", ResourceCategory.Gateway);
         var api = new TestResource();
         var builder = CreateBuilder("web");
         builder.AddRemoteModel(_ => edge.Build());
@@ -122,7 +122,7 @@ public sealed class NetworkingModelTests
         builder.Networking.AddEgressGateway("internet");
         builder.Networking.AddExposure(_ => new("route")
         {
-            Properties = { Target = api.Id, Ports = { "http" }, Gateway = new(new ResourceId("internet", ResourceCategory.NetworkingEgressGateway)) },
+            Properties = { Target = api.Id, Ports = { "http" }, Gateway = new(new ResourceId("internet", ResourceCategory.EgressGateway)) },
         });
 
         Should.Throw<InvalidOperationException>(() => builder.Build());
@@ -137,7 +137,7 @@ public sealed class NetworkingModelTests
         var elsewhere = new ApplicationId(new TenantId("tenant"), "edge");
         builder.Networking.AddExposure(_ => new("route")
         {
-            Properties = { Target = api.Id, Ports = { "http" }, Gateway = new(new ResourceId("shared", ResourceCategory.NetworkingGateway), elsewhere) },
+            Properties = { Target = api.Id, Ports = { "http" }, Gateway = new(new ResourceId("shared", ResourceCategory.Gateway), elsewhere) },
         });
 
         Should.Throw<InvalidOperationException>(() => builder.Build()).Message.ShouldContain("does not belong to a model imported from");

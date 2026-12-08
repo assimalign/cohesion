@@ -13,17 +13,17 @@ public sealed class NetworkingResourceExtensionsTests
         // Act
         var categories = new[]
         {
-            ResourceCategory.NetworkingExposure,
-            ResourceCategory.NetworkingGateway,
-            ResourceCategory.NetworkingEgressGateway,
-            ResourceCategory.NetworkingEgressRule,
+            ResourceCategory.Exposure,
+            ResourceCategory.Gateway,
+            ResourceCategory.EgressGateway,
+            ResourceCategory.EgressRule,
         };
 
         // Assert
         categories.ShouldAllBe(category => category.Namespace == "cohesion.networking");
         categories.Select(category => category.Type)
             .ShouldBe(["exposure", "gateway", "egressGateway", "egressRule"]);
-        ResourceCategory.NetworkingGateway.ShouldBe(ResourceCategory.NetworkingGateway);
+        ResourceCategory.Gateway.ShouldBe(ResourceCategory.Gateway);
     }
 
     [Fact(DisplayName = "Cohesion Test [Networking] - ResourceId: Should give each Networking resource the ID it carries")]
@@ -36,17 +36,17 @@ public sealed class NetworkingResourceExtensionsTests
         var egressRule = new EgressRuleResource("partners");
 
         // Act
-        var exposureId = ResourceId.GetNetworkingExposureId("public");
-        var gatewayId = ResourceId.GetNetworkingGatewayId("shared");
-        var egressGatewayId = ResourceId.GetNetworkingEgressGatewayId("outbound");
-        var egressRuleId = ResourceId.GetNetworkingEgressRuleId("partners");
+        var exposureId = ResourceId.GetExposureId("public");
+        var gatewayId = ResourceId.GetGatewayId("shared");
+        var egressGatewayId = ResourceId.GetEgressGatewayId("outbound");
+        var egressRuleId = ResourceId.GetEgressRuleId("partners");
 
         // Assert
         exposureId.ShouldBe(exposure.Id);
         gatewayId.ShouldBe(gateway.Id);
         egressGatewayId.ShouldBe(egressGateway.Id);
         egressRuleId.ShouldBe(egressRule.Id);
-        gatewayId.Category.ShouldBe(ResourceCategory.NetworkingGateway);
+        gatewayId.Category.ShouldBe(ResourceCategory.Gateway);
         gatewayId.Name.ShouldBe(new ResourceName("shared"));
     }
 }
