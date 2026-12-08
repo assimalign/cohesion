@@ -5,20 +5,6 @@
 		<Description>The portable Workloads resource contract for the application model.</Description>
 	</PropertyGroup>
 	<ItemGroup>
-	  <Compile Remove="Capabilities\**" />
-	  <Compile Remove="Drivers\**" />
-	  <Compile Remove="Serialization\**" />
-	  <EmbeddedResource Remove="Capabilities\**" />
-	  <EmbeddedResource Remove="Drivers\**" />
-	  <EmbeddedResource Remove="Serialization\**" />
-	  <None Remove="Capabilities\**" />
-	  <None Remove="Drivers\**" />
-	  <None Remove="Serialization\**" />
-	</ItemGroup>
-	<ItemGroup>
-	  <Compile Remove="Abstractions\IWorkloadDriver.cs" />
-	</ItemGroup>
-	<ItemGroup>
 		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric" />
 		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Programs" />
 	</ItemGroup>
