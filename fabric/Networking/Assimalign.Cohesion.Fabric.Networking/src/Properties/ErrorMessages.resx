@@ -26,6 +26,9 @@
   <data name="PropertyInvalid" xml:space="preserve"><value>The property '{0}' of the resource '{1}' has a value that cannot be read: {2}</value></data>
   <data name="ResourceTypeMismatch" xml:space="preserve"><value>Resource '{0}' is not a {1}.</value></data>
   <data name="RemoteGatewayMissing" xml:space="preserve"><value>Gateway '{0}' does not belong to a model imported from '{1}'.</value></data>
-  <data name="RouteDuplicate" xml:space="preserve"><value>Gateway '{0}' already has a route for '{1}' with the same host.</value></data>
+  <data name="RouteDuplicate" xml:space="preserve"><value>Gateway '{0}' already has a route with {1} and path '{2}'.</value></data>
   <data name="ResourceNotDeclared" xml:space="preserve"><value>Application '{0}' does not declare '{1}'.</value></data>
+  <data name="RouteHostLiteral" xml:space="preserve"><value>host '{0}'</value></data>
+  <data name="RouteHostOutput" xml:space="preserve"><value>the host from output '{0}' of '{1}'</value></data>
+  <data name="RouteHostNone" xml:space="preserve"><value>no host</value></data>
 </root>

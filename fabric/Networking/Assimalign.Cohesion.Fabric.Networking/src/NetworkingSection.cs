@@ -82,15 +82,17 @@ public sealed class NetworkingSection
             if (properties.Gateway is { } gateway)
             {
                 RequireGateway(context, gateway);
+                var application = gateway.Application ?? context.Application;
                 var host = NetworkingHost.Normalize(properties.Host);
                 var path = properties.Path ?? "/";
                 if (context.Resources.OfType<ExposureResource>().Any(candidate =>
-                    candidate.Properties.Gateway == gateway &&
+                    candidate.Properties.Gateway is { } other &&
+                    other.Id == gateway.Id && (other.Application ?? context.Application) == application &&
                     NetworkingHost.Normalize(candidate.Properties.Host) == host &&
                     (candidate.Properties.Path ?? "/") == path))
                 {
                     throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture,
-                        NetworkingErrorMessages.RouteDuplicate, gateway.Id, path));
+                        NetworkingErrorMessages.RouteDuplicate, gateway.Id, DescribeHost(properties.Host), path));
                 }
             }
             return exposure;
@@ -129,10 +131,19 @@ public sealed class NetworkingSection
         }
     }
 
+    private static string DescribeHost(ResourceValue<string>? host) => host switch
+    {
+        ResourceValue<string>.Literal literal => string.Format(CultureInfo.CurrentCulture, NetworkingErrorMessages.RouteHostLiteral, literal.Value),
+        ResourceValue<string>.Output { Reference: var reference } => string.Format(CultureInfo.CurrentCulture, NetworkingErrorMessages.RouteHostOutput,
+            reference.OutputName, new ResourceAddress(new ApplicationId(new TenantId(reference.Tenant), reference.Application), reference.Resource)),
+        _ => NetworkingErrorMessages.RouteHostNone,
+    };
+
     private static void RequireGateway<TGateway>(IResourceModelContext context, NetworkingGatewayReference<TGateway> gateway)
         where TGateway : Resource
     {
-        if (gateway.Application is not { } application)
+        // A reference that names the application being built is local.
+        if (gateway.Application is not { } application || application == context.Application)
         {
             if (context.Require(gateway.Id) is not TGateway)
             {

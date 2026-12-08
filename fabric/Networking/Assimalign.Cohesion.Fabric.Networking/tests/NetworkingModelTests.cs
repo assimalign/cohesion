@@ -143,6 +143,96 @@ public sealed class NetworkingModelTests
         Should.Throw<InvalidOperationException>(() => builder.Build()).Message.ShouldContain("does not belong to a model imported from");
     }
 
+    [Fact(DisplayName = "Cohesion Test [Fabric.Networking] - NetworkingSection: Should treat a reference that names the local application as the same local gateway")]
+    public void Build_WithLocalGatewayNamedTwoWays_ShouldRefuseDuplicateRoute()
+    {
+        var api = new TestResource();
+        var gateway = LocalGateway();
+        var builder = CreateBuilder("web");
+        builder.AddResource(api);
+        builder.AddResource(gateway);
+        builder.Networking.AddExposure(_ => new("first")
+        {
+            Properties = { Target = api.Id, Ports = { "http" }, Gateway = new(gateway.Id), Host = new ResourceValue<string>.Literal("shop.example.com"), Path = "/shop" },
+        });
+        builder.Networking.AddExposure(context => new("second")
+        {
+            Properties = { Target = api.Id, Ports = { "http" }, Gateway = new(gateway.Id, context.Application), Host = new ResourceValue<string>.Literal("SHOP.example.com."), Path = "/shop" },
+        });
+
+        var message = Should.Throw<InvalidOperationException>(() => builder.Build()).Message;
+
+        message.ShouldContain(gateway.Id.Value);
+        message.ShouldContain("SHOP.example.com.");
+        message.ShouldContain("/shop");
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Fabric.Networking] - NetworkingSection: Should resolve a reference that names the local application through the local model")]
+    public void Build_WithReferenceNamingLocalApplication_ShouldResolveLocally()
+    {
+        var api = new TestResource();
+        var gateway = LocalGateway();
+        var builder = CreateBuilder("web");
+        builder.AddResource(api);
+        builder.AddResource(gateway);
+        builder.Networking.AddExposure(context => new("route")
+        {
+            Properties = { Target = api.Id, Ports = { "http" }, Gateway = new(gateway.Id, context.Application), Path = "/shop" },
+        });
+
+        var model = builder.Build();
+
+        model.Definitions.Single(entry => entry.Resource is ExposureResource).DependsOn.ShouldBe([api.Id, gateway.Id]);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Fabric.Networking] - NetworkingSection: Should look up a reference to another application among the imported models only")]
+    public void Build_WithReferenceNamingOtherApplication_ShouldStayRemote()
+    {
+        var api = new TestResource();
+        var gateway = LocalGateway();
+        var builder = CreateBuilder("web");
+        builder.AddResource(api);
+        builder.AddResource(gateway);
+        builder.Networking.AddExposure(_ => new("route")
+        {
+            Properties = { Target = api.Id, Ports = { "http" }, Gateway = new(gateway.Id, new ApplicationId(new TenantId("tenant"), "edge")) },
+        });
+
+        Should.Throw<InvalidOperationException>(() => builder.Build()).Message.ShouldContain("does not belong to a model imported from");
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Fabric.Networking] - NetworkingSection: Should name the gateway, the host and the path of a repeated route")]
+    [InlineData("literal", "host 'shop.example.com'")]
+    [InlineData("output", "the host from output 'dns' of 'tenants/tenant/applications/catalog/providers/test/services/resources/api'")]
+    [InlineData("none", "no host")]
+    public void Build_WithRepeatedRoute_ShouldDescribeGatewayHostAndPath(string kind, string host)
+    {
+        var api = new TestResource();
+        var gateway = LocalGateway();
+        ResourceValue<string>? value = kind switch
+        {
+            "literal" => new ResourceValue<string>.Literal("shop.example.com"),
+            "output" => new ResourceValue<string>.Output(new("tenant", "catalog", api.Id, "dns")),
+            _ => null,
+        };
+        var builder = CreateBuilder("web");
+        builder.AddResource(api);
+        builder.AddResource(gateway);
+        builder.Networking.AddExposure(_ => new("first") { Properties = { Target = api.Id, Ports = { "http" }, Gateway = gateway, Host = value, Path = "/shop" } });
+        builder.Networking.AddExposure(_ => new("second") { Properties = { Target = api.Id, Ports = { "http" }, Gateway = gateway, Host = value, Path = "/shop" } });
+
+        var message = Should.Throw<InvalidOperationException>(() => builder.Build()).Message;
+
+        message.ShouldBe("Gateway '" + gateway.Id.Value + "' already has a route with " + host + " and path '/shop'.");
+    }
+
+    private static GatewayResource LocalGateway()
+    {
+        var gateway = new GatewayResource("shared");
+        gateway.Properties.Listeners["https"] = new() { Port = 443 };
+        return gateway;
+    }
+
     private static IResourceModelBuilder CreateBuilder(ApplicationName applicationName) =>
         new ResourceModelBuilder(new ApplicationId(new TenantId("tenant"), applicationName));
 
