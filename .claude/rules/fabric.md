@@ -92,6 +92,14 @@ still may not reference Fabric.Application.Hosting.
 - **A resource is a typed class.** A resource derives from `Resource` and is registered through a
   `ResourceDefinition`. Its identity is a `ResourceId` (category and name) inside its application,
   and a `ResourceAddress` (application and resource ID) across applications.
+- **Every resource type has one shape** (decided 2026-12-08). A constructor that takes only the
+  name, a properties class that holds all of its state (`Resource<TProperties>`), `WriteProperties`
+  and `IResourceReadable<TSelf>.Read` so the type can travel in a document, and its own
+  `ResourceDefinition<TResource>`, returned from `CreateDefinition`, where the type has a rule or a
+  property that may change through the API. A rule is a diagnostic from `ValidateAsync` with a
+  code and a property path, never an exception from a constructor or a model section. A model
+  section keeps only the checks that need the whole model. `WebResource` in Fabric.Web is the
+  reference, and `fabric/README.md` describes the shape.
 - **A cross-resource value is structural.** A value that may come from another resource is a
   `ResourceValue<T>`, `ResourceReference<TResource>` or `ResourceOutputReference`, never a string that a later
   stage interpolates.
