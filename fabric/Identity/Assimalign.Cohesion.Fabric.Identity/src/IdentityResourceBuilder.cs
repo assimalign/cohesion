@@ -33,7 +33,7 @@ public sealed class IdentityResourceBuilder
             return identity;
         });
 
-        return new ResourceReference<IdentityResource>(new ResourceId(name, ResourceCategory.Identity));
+        return new ResourceReference<IdentityResource>(ResourceId.GetIdentityId(name));
     }
 
 
