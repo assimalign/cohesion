@@ -109,11 +109,11 @@ Every area model shows itself the same way (decided 2026-12-08), from one class,
   section type.
 
 ```csharp
-builder.Model.Web.AddProject<Projects.Storefront>("storefront", (context, web) =>
+builder.Web.AddProject<Projects.Storefront>("storefront", (context, web) =>
 {
     web.Properties.Cors.AllowedOrigins.Add("https://shop.example.com");
 });
-builder.Model.Storage.AddVolume("orders-data", "10Gi");
+builder.Storage.AddVolume("orders-data", "10Gi");
 
 var volume = ResourceId.GetStorageVolumeId("orders-data");   // cohesion.storage/volume, orders-data
 var category = ResourceCategory.WebApp;                      // cohesion.web/app
