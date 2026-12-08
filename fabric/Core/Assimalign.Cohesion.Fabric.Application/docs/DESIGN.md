@@ -44,6 +44,11 @@ implementation adds the environment and the runner on its concrete context, wher
 second build does) are in the hosting project's
 [DESIGN.md](../../Assimalign.Cohesion.Fabric.Application.Hosting/docs/DESIGN.md).
 
+## Tests
+
+The project has no test project, because it has no behaviour to test. `ApplicationContractTests`, in the tests of
+the hosting project, holds the builder and the application by these interfaces only and checks what they promise.
+
 ## Non-goals
 
 - No implementation. The project compiles interfaces only.

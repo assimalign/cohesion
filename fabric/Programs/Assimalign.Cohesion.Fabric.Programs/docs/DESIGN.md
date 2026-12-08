@@ -87,6 +87,7 @@ in the area's `src/Extensions/<Area>ResourceExtensions.cs`.
 - `src/Abstractions/IProgramDeclaration.cs` and `src/ProgramResourceIdentity.cs` are excluded from the build. They
   belong to the removed AppHost surface and are kept as reference.
 - The test project beside this one is parked: it is written against the removed AppHost surface and is not built.
+  The tests of `Fabric.Web` run `AddProject`, through `builder.Web`. No test project of this one runs.
 
 ## Non-goals
 

@@ -52,6 +52,9 @@
 	<Folder Name="/fabric/Core/Assimalign.Cohesion.Fabric.Platforms/src/">
 		<Project Path="Core/Assimalign.Cohesion.Fabric.Platforms/src/Assimalign.Cohesion.Fabric.Platforms.csproj" />
 	</Folder>
+	<Folder Name="/fabric/Core/Assimalign.Cohesion.Fabric.Platforms/tests/">
+		<Project Path="Core/Assimalign.Cohesion.Fabric.Platforms/tests/Assimalign.Cohesion.Fabric.Platforms.Tests.csproj" />
+	</Folder>
 	<Folder Name="/fabric/Core/Assimalign.Cohesion.Fabric.ResourceManager/" />
 	<Folder Name="/fabric/Core/Assimalign.Cohesion.Fabric.ResourceManager/docs/">
 		<File Path="Core/Assimalign.Cohesion.Fabric.ResourceManager/docs/DESIGN.md" />
@@ -182,6 +185,9 @@
 	</Folder>
 	<Folder Name="/fabric/Web/Assimalign.Cohesion.Fabric.ResourceManager.Web/src/">
 		<Project Path="Web/Assimalign.Cohesion.Fabric.ResourceManager.Web/src/Assimalign.Cohesion.Fabric.ResourceManager.Web.csproj" />
+	</Folder>
+	<Folder Name="/fabric/Web/Assimalign.Cohesion.Fabric.ResourceManager.Web/tests/">
+		<Project Path="Web/Assimalign.Cohesion.Fabric.ResourceManager.Web/tests/Assimalign.Cohesion.Fabric.ResourceManager.Web.Tests.csproj" />
 	</Folder>
 	<Folder Name="/fabric/Workloads/">
 		<File Path="Workloads/Directory.Build.props" />
