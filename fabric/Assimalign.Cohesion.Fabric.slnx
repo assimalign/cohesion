@@ -149,10 +149,6 @@
 	<Folder Name="/fabric/Web/Assimalign.Cohesion.Fabric.Web/tests/">
 		<Project Path="Web/Assimalign.Cohesion.Fabric.Web/tests/Assimalign.Cohesion.Fabric.Web.Tests.csproj" />
 	</Folder>
-	<Folder Name="/fabric/Web/Assimalign.Cohesion.Fabric.Web.Application/" />
-	<Folder Name="/fabric/Web/Assimalign.Cohesion.Fabric.Web.Application/src/">
-		<Project Path="Web/Assimalign.Cohesion.Fabric.Web.Application/src/Assimalign.Cohesion.Fabric.Web.Application.csproj" />
-	</Folder>
 	<Folder Name="/fabric/Web/Assimalign.Cohesion.Fabric.Web.ResourceManager/" />
 	<Folder Name="/fabric/Web/Assimalign.Cohesion.Fabric.Web.ResourceManager/src/">
 		<Project Path="Web/Assimalign.Cohesion.Fabric.Web.ResourceManager/src/Assimalign.Cohesion.Fabric.Web.ResourceManager.csproj" />
