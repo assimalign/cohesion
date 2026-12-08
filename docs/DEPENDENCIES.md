@@ -1176,7 +1176,7 @@ membership is an item list, not a project reference: App's kernel roots in
 | `examples/` | 5 |
 | `fixtures/` | 17 |
 | `samples/` | 12 |
-| `tests/` | 237 |
+| `tests/` | 238 |
 
 Samples, which live in the repository-root `samples/` tree:
 
