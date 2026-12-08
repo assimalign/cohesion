@@ -35,7 +35,11 @@ public abstract class Resource<TProperties> : Resource, IResource
         return copy;
     }
 
-
+    /// <summary>
+    /// Runs a callback against the resource's desired properties.
+    /// </summary>
+    /// <param name="configure">The callback that sets the properties.</param>
+    /// <exception cref="InvalidOperationException">The properties have yet to be assigned.</exception>
     public virtual void Configure(Action<TProperties> configure)
     {
         configure.Invoke(Properties);

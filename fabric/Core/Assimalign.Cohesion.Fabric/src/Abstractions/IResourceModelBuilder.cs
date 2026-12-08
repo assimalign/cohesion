@@ -10,21 +10,33 @@ public interface IResourceModelBuilder
     /// <summary>
     /// Registers a resource that has already been configured.
     /// </summary>
+    /// <param name="resource">The configured resource.</param>
+    /// <returns>The builder.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="resource"/> is <see langword="null"/>.</exception>
     IResourceModelBuilder AddResource(IResource resource);
 
     /// <summary>
     /// Registers a factory to configure a resource during build, in declaration order.
     /// </summary>
+    /// <param name="configure">Creates the resource when the model builds.</param>
+    /// <returns>The builder.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="configure"/> is <see langword="null"/>.</exception>
     IResourceModelBuilder AddResource(Func<IResourceModelContext, IResource> configure);
 
     /// <summary>
     /// Imports a model whose resources declarations can reference.
     /// </summary>
+    /// <param name="model">The model to import.</param>
+    /// <returns>The builder.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="model"/> is <see langword="null"/>.</exception>
     IResourceModelBuilder AddRemoteModel(IResourceModel model);
 
     /// <summary>
     /// Registers a model resolver to run during build before every local resource declaration.
     /// </summary>
+    /// <param name="configure">Resolves the model when the model builds.</param>
+    /// <returns>The builder.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="configure"/> is <see langword="null"/>.</exception>
     /// <remarks>
     /// Every external model, including one registered by a deferred step, resolves before the first local
     /// declaration runs, in the order the registrations appear once deferred steps are expanded.

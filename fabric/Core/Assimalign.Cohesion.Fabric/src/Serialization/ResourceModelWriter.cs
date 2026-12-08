@@ -156,6 +156,7 @@ public abstract class ResourceModelWriter
     /// <param name="name">The property name.</param>
     /// <param name="value">The value, or <see langword="null"/> to omit the property.</param>
     /// <param name="writeLiteral">Writes a literal value.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="writeLiteral"/> is <see langword="null"/>.</exception>
     /// <exception cref="ArgumentException"><paramref name="value"/> is neither a literal nor an output.</exception>
     public void WriteValue<T>(string name, ResourceValue<T>? value, Action<ResourceModelWriter, T> writeLiteral)
         where T : notnull

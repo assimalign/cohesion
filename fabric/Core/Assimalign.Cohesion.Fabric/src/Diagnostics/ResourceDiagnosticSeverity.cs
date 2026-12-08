@@ -1,5 +1,8 @@
 ﻿namespace Assimalign.Cohesion.Fabric.Diagnostics;
 
+/// <summary>
+/// The severity of a <see cref="ResourceDiagnostic"/>.
+/// </summary>
 public enum ResourceDiagnosticSeverity
 {
     /// <summary>

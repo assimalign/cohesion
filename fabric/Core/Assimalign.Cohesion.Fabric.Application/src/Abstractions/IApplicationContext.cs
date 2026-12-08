@@ -6,7 +6,7 @@ namespace Assimalign.Cohesion.Fabric;
 public interface IApplicationContext
 {
     /// <summary>
-    /// Gets the runner selected for startup.
+    /// Gets the application's resource model.
     /// </summary>
     IResourceModel Model { get; }
 }

@@ -14,6 +14,13 @@ public static partial class ResourceExtensions
 {
     extension(IBindableResource resource)
     {
+        /// <summary>
+        /// Gets the first binding of the resource that has the requested type.
+        /// </summary>
+        /// <typeparam name="TBinding">The type of binding to look for.</typeparam>
+        /// <param name="binding">The binding, when the resource has one of that type.</param>
+        /// <returns><see langword="true"/> when the resource has a binding of that type.</returns>
+        /// <exception cref="ArgumentNullException">The resource is <see langword="null"/>.</exception>
         public bool TryGetBinding<TBinding>([NotNullWhen(true)] out TBinding? binding) where TBinding : class, IResourceBinding
         {
             ArgumentNullException.ThrowIfNull(resource);
@@ -147,6 +154,16 @@ public static partial class ResourceExtensions
 
     extension(IResourceModelBuilder builder)
     {
+        /// <summary>
+        /// Registers an asynchronous model resolver to run during build, before every local resource
+        /// declaration.
+        /// </summary>
+        /// <remarks>
+        /// The build is synchronous, so it waits for the task the resolver returns.
+        /// </remarks>
+        /// <param name="configure">The resolver that returns the external model.</param>
+        /// <returns>The builder.</returns>
+        /// <exception cref="ArgumentNullException">The builder is <see langword="null"/>.</exception>
         public IResourceModelBuilder AddExternalModel(Func<IResourceModelContext, Task<IResourceModel>> configure)
         {
             ArgumentNullException.ThrowIfNull(builder);

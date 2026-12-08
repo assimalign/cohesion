@@ -12,6 +12,8 @@ public sealed class ResourceActionDefinition
     /// </summary>
     /// <param name="name">The action name within the resource category.</param>
     /// <param name="inputType">The type of input the action accepts.</param>
+    /// <exception cref="ArgumentException"><paramref name="name"/> is empty or whitespace.</exception>
+    /// <exception cref="ArgumentNullException"><paramref name="name"/> or <paramref name="inputType"/> is <see langword="null"/>.</exception>
     public ResourceActionDefinition(string name, Type inputType)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);

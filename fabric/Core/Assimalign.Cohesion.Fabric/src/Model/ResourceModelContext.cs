@@ -22,11 +22,21 @@ public sealed class ResourceModelContext : IResourceModelContext
         RemoteModels = _remoteModels.AsReadOnly();
     }
 
+    /// <inheritdoc />
     public TenantId Tenant => Application.Tenant;
+
+    /// <inheritdoc />
     public ApplicationId Application { get; }
+
+    /// <inheritdoc />
     public IReadOnlyList<IResource> Resources { get; }
+
+    /// <inheritdoc />
     public IReadOnlyList<IResourceModel> RemoteModels { get; }
 
+    /// <inheritdoc />
+    /// <exception cref="ArgumentException"><paramref name="resourceId"/> has no value.</exception>
+    /// <exception cref="KeyNotFoundException">The resource has not been configured in this model.</exception>
     public IResource Require(ResourceId resourceId)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(resourceId.Value, nameof(resourceId));
