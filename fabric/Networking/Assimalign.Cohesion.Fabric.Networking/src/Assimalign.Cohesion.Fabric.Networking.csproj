@@ -1,6 +1,8 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 	<PropertyGroup>
 		<RootNamespace>Assimalign.Cohesion.Fabric.Networking</RootNamespace>
+		<CohesionErrorMessagesClassName>NetworkingErrorMessages</CohesionErrorMessagesClassName>
+		<CohesionErrorMessagesNamespace>$(RootNamespace).Internal</CohesionErrorMessagesNamespace>
 		<Nullable>enable</Nullable>
 		<Description>The portable Networking resource contract for the application model.</Description>
 	</PropertyGroup>

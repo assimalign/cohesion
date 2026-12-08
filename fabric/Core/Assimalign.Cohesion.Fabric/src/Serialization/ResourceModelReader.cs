@@ -72,6 +72,14 @@ public abstract class ResourceModelReader
     public abstract IEnumerable<ResourceModelReader> ReadItems();
 
     /// <summary>
+    /// Reads every property of the value, which is an object, and marks each as read.
+    /// </summary>
+    /// <returns>The name of each property and a reader on its value, in document order.</returns>
+    /// <remarks>Use it for an object whose property names are data, such as a map keyed by name.</remarks>
+    /// <exception cref="System.IO.InvalidDataException">The value is not an object.</exception>
+    public abstract IEnumerable<KeyValuePair<string, ResourceModelReader>> ReadProperties();
+
+    /// <summary>
     /// Reads the value as a reference to a resource output, when it is one.
     /// </summary>
     /// <param name="reference">The output reference, when the value is one.</param>

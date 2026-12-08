@@ -1,127 +1,87 @@
 using System;
 using System.Collections.Generic;
 
+using Assimalign.Cohesion.Fabric.Serialization;
+
 namespace Assimalign.Cohesion.Fabric.Networking;
 
 /// <summary>
-/// Declares how traffic reaches named ports on a resource.
+/// Represents named ports of a resource made reachable directly or through a gateway.
 /// </summary>
-public sealed class ExposureResource : Resource
+/// <remarks>
+/// The exposure writes itself to a resource model document as <c>target</c> (a resource ID), <c>ports</c>,
+/// <c>visibility</c> (by name), <c>gateway</c> (<c>{ "resource": ID, "application": ID }</c>, the application only for a
+/// remote gateway), <c>host</c>, <c>path</c> and <c>stripPrefix</c>. Only <c>target</c> is required on read.
+/// </remarks>
+public sealed class ExposureResource : Resource<ExposureResourceProperties>, IResourceReadable<ExposureResource>
 {
+    private const string targetField = "target";
+    private const string portsField = "ports";
+    private const string visibilityField = "visibility";
+    private const string gatewayField = "gateway";
+    private const string hostField = "host";
+    private const string pathField = "path";
+    private const string stripPrefixField = "stripPrefix";
+
+    /// <summary>
+    /// Creates an exposure with default properties.
+    /// </summary>
+    /// <param name="name">The exposure name.</param>
+    /// <exception cref="ArgumentException"><paramref name="name"/> is empty.</exception>
+    public ExposureResource(ResourceName name)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(name.Value, nameof(name));
+        Name = name;
+        Category = NetworkingResourceTypes.Exposures;
+        Properties = new ExposureResourceProperties();
+    }
+
     /// <inheritdoc />
     public override ResourceName Name { get; }
 
     /// <inheritdoc />
     public override ResourceCategory Category { get; }
 
-    /// <summary>
-    /// Creates a direct exposure or a route through a gateway.
-    /// </summary>
-    public ExposureResource(
-        ResourceName name,
-        IResource target,
-        IReadOnlyList<string> ports,
-        ExposureVisibility? visibility = null,
-        NetworkingGatewayReference<GatewayResource>? gateway = null,
-        ResourceValue<string>? host = null,
-        string? path = null,
-        bool stripPrefix = false)
+    static ResourceCategory IResourceReadable<ExposureResource>.Category => NetworkingResourceTypes.Exposures;
+
+    static ExposureResource IResourceReadable<ExposureResource>.Read(ResourceAddress address, ResourceModelReader reader)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(name.Value, nameof(name));
-        Name = name;
-        Category = NetworkingResourceTypes.Exposures;
-        ArgumentNullException.ThrowIfNull(target);
-        ArgumentNullException.ThrowIfNull(ports);
-        if (ports.Count == 0)
+        var exposure = new ExposureResource(address.Resource.Name);
+        var properties = exposure.Properties;
+        properties.Target = NetworkingDocument.ReadId(reader, targetField, address);
+        if (reader.TryReadProperty(portsField, out var ports) && !ports.IsNull)
         {
-            throw new ArgumentException("An exposure needs at least one named target port.", nameof(ports));
-        }
-
-        if (gateway is null && (host is not null || path is not null || stripPrefix))
-        {
-            throw new ArgumentException("Host, path, and prefix stripping require a gateway.", nameof(gateway));
-        }
-
-        if (gateway is not null && visibility is not null)
-        {
-            throw new ArgumentException("The gateway controls the visibility of a routed exposure.", nameof(visibility));
-        }
-
-        if (visibility is { } directVisibility && !Enum.IsDefined(directVisibility))
-        {
-            throw new ArgumentOutOfRangeException(nameof(visibility));
-        }
-
-        if (path is not null && !path.StartsWith('/'))
-        {
-            throw new ArgumentException("An exposure route must start with '/'.", nameof(path));
-        }
-
-        if (stripPrefix && path is null or "/")
-        {
-            throw new ArgumentException("Prefix stripping requires a route prefix.", nameof(path));
-        }
-
-        NetworkingHost.Validate(host, nameof(host));
-        var namedPorts = new HashSet<string>(StringComparer.Ordinal);
-        var portSnapshot = new List<string>(ports.Count);
-        foreach (var port in ports)
-        {
-            ArgumentException.ThrowIfNullOrWhiteSpace(port, nameof(ports));
-            if (!namedPorts.Add(port))
+            foreach (var port in ports.ReadItems())
             {
-                throw new ArgumentException($"Port '{port}' is exposed more than once.", nameof(ports));
+                properties.Ports.Add(port.ReadString());
             }
-
-            portSnapshot.Add(port);
         }
-
-        Target = target;
-        Ports = portSnapshot.AsReadOnly();
-        Visibility = gateway is null ? visibility ?? ExposureVisibility.Internal : null;
-        GatewayReference = gateway;
-        Host = host;
-        Path = path;
-        StripPrefix = stripPrefix;
+        properties.Visibility = NetworkingDocument.ReadEnum<ExposureVisibility>(reader, visibilityField, address);
+        properties.Gateway = NetworkingDocument.ReadGateway<GatewayResource>(reader, gatewayField, address);
+        properties.Host = NetworkingDocument.ReadHost(reader, hostField);
+        properties.Path = reader.ReadString(pathField);
+        properties.StripPrefix = reader.ReadBoolean(stripPrefixField, false);
+        return exposure;
     }
 
-    /// <summary>
-    /// Gets the resource whose ports are exposed.
-    /// </summary>
-    public IResource Target { get; }
+    /// <inheritdoc />
+    protected override void WriteProperties(ResourceModelWriter writer)
+    {
+        writer.WriteString(targetField, Properties.Target.Value);
+        writer.WriteStartArray(portsField);
+        foreach (var port in Properties.Ports)
+        {
+            writer.WriteString(port);
+        }
+        writer.WriteEndArray();
+        writer.WriteString(visibilityField, Properties.Visibility?.ToString());
+        NetworkingDocument.WriteGateway(writer, gatewayField, Properties.Gateway);
+        NetworkingDocument.WriteHost(writer, hostField, Properties.Host);
+        writer.WriteString(pathField, Properties.Path);
+        writer.WriteBoolean(stripPrefixField, Properties.StripPrefix);
+    }
 
-    /// <summary>
-    /// Gets the port names declared on the target.
-    /// </summary>
-    public IReadOnlyList<string> Ports { get; }
-
-    /// <summary>
-    /// Gets the visibility for a direct exposure, when applicable.
-    /// </summary>
-    public ExposureVisibility? Visibility { get; }
-
-    /// <summary>
-    /// Gets the gateway for a routed exposure, when applicable.
-    /// </summary>
-    public GatewayResource? Gateway => GatewayReference?.Resource;
-
-    /// <summary>
-    /// Gets the typed gateway reference and its scope for an imported gateway.
-    /// </summary>
-    public NetworkingGatewayReference<GatewayResource>? GatewayReference { get; }
-
-    /// <summary>
-    /// Gets the route host name or output reference.
-    /// </summary>
-    public ResourceValue<string>? Host { get; }
-
-    /// <summary>
-    /// Gets the route path, if supplied.
-    /// </summary>
-    public string? Path { get; }
-
-    /// <summary>
-    /// Gets whether to remove the route prefix before forwarding.
-    /// </summary>
-    public bool StripPrefix { get; }
+    /// <inheritdoc />
+    protected override ResourceDefinition CreateDefinition(IReadOnlyList<ResourceId> dependsOn)
+        => new ExposureResourceDefinition(this, dependsOn);
 }

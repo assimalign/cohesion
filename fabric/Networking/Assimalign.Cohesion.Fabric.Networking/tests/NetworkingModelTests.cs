@@ -20,12 +20,20 @@ public sealed class NetworkingModelTests
         builder.AddResource(api);
         builder.Networking.AddGateway("shared", Listeners());
         builder.Networking.AddEgressGateway("internet");
-        builder.Networking.AddExposure(context => new(
-            "route", context.Require(api.Id), ["http"],
-            gateway: (GatewayResource)context.Require(gatewayId), path: "/shop"));
-        builder.Networking.AddEgressRule(context => new(
-            "outbound", context.Require(api.Id), (EgressGatewayResource)context.Require(egressId),
-            new ResourceValue<string>.Literal("api.example.com"), 443));
+        builder.Networking.AddExposure(_ => new("route")
+        {
+            Properties = { Target = api.Id, Ports = { "http" }, Gateway = new(gatewayId), Path = "/shop" },
+        });
+        builder.Networking.AddEgressRule(_ => new("outbound")
+        {
+            Properties =
+            {
+                From = api.Id,
+                Through = new(egressId),
+                Host = new ResourceValue<string>.Literal("api.example.com"),
+                Port = 443,
+            },
+        });
 
         var model = builder.Build();
 
@@ -43,18 +51,25 @@ public sealed class NetworkingModelTests
         var builder = CreateBuilder("web");
         builder.AddRemoteModel(_ => edge.Build());
         builder.AddResource(api);
-        builder.Networking.AddExposure(context => new(
-            "route", context.Require(api.Id), ["http"],
-            gateway: context.RemoteModels.Single().GetGatewayReference(gatewayId), path: "/shop"));
+        builder.Networking.AddExposure(context => new("route")
+        {
+            Properties =
+            {
+                Target = api.Id,
+                Ports = { "http" },
+                Gateway = context.RemoteModels.Single().GetGatewayReference(gatewayId),
+                Path = "/shop",
+            },
+        });
 
         var model = builder.Build();
 
         model.Definitions.Count.ShouldBe(2);
         var entry = model.Definitions.Single(item => item.Resource is ExposureResource);
         entry.DependsOn.ShouldBe([api.Id]);
-        var gateway = ((ExposureResource)entry.Resource).GatewayReference;
+        var gateway = ((ExposureResource)entry.Resource).Properties.Gateway;
         gateway.ShouldNotBeNull();
-        gateway.Resource.Id.ShouldBe(gatewayId);
+        gateway.Id.ShouldBe(gatewayId);
         gateway.Tenant.ShouldBe(edge.Build().Tenant);
         gateway.Application.ShouldBe(edge.Build().Application);
     }
@@ -63,14 +78,69 @@ public sealed class NetworkingModelTests
     public void Build_RejectsRepeatedRoutesToTheSameGateway()
     {
         var api = new TestResource();
-        var gateway = new GatewayResource("shared", Listeners());
+        var gateway = new GatewayResource("shared");
+        gateway.Properties.Listeners["https"] = new() { Port = 443 };
         var builder = CreateBuilder("web");
         builder.AddResource(api);
         builder.AddResource(gateway);
-        builder.Networking.AddExposure(_ => new("first", api, ["http"], gateway: gateway));
-        builder.Networking.AddExposure(_ => new("second", api, ["http"], gateway: gateway, path: "/"));
+        builder.Networking.AddExposure(_ => new("first") { Properties = { Target = api.Id, Ports = { "http" }, Gateway = gateway } });
+        builder.Networking.AddExposure(_ => new("second") { Properties = { Target = api.Id, Ports = { "http" }, Gateway = gateway, Path = "/" } });
 
         Should.Throw<InvalidOperationException>(() => builder.Build()).Message.ShouldContain("already has a route");
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Fabric.Networking] - NetworkingSection: Should allow the same route on another host")]
+    public void Build_WithSameRouteOnAnotherHost_ShouldBuild()
+    {
+        var api = new TestResource();
+        var gateway = new GatewayResource("shared");
+        gateway.Properties.Listeners["https"] = new() { Port = 443 };
+        var builder = CreateBuilder("web");
+        builder.AddResource(api);
+        builder.AddResource(gateway);
+        builder.Networking.AddExposure(_ => new("first") { Properties = { Target = api.Id, Ports = { "http" }, Gateway = gateway, Host = new ResourceValue<string>.Literal("a.example.com") } });
+        builder.Networking.AddExposure(_ => new("second") { Properties = { Target = api.Id, Ports = { "http" }, Gateway = gateway, Host = new ResourceValue<string>.Literal("b.example.com") } });
+
+        builder.Build().Definitions.Count.ShouldBe(4);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Fabric.Networking] - NetworkingSection: Should refuse a target that is not declared")]
+    public void Build_WithUndeclaredTarget_ShouldThrow()
+    {
+        var builder = CreateBuilder("web");
+        builder.Networking.AddExposure(_ => new("route") { Properties = { Target = new ResourceId("ghost", new("test", "services")), Ports = { "http" } } });
+
+        Should.Throw<KeyNotFoundException>(() => builder.Build());
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Fabric.Networking] - NetworkingSection: Should refuse a local gateway of the wrong type")]
+    public void Build_WithGatewayOfWrongType_ShouldThrow()
+    {
+        var api = new TestResource();
+        var builder = CreateBuilder("web");
+        builder.AddResource(api);
+        builder.Networking.AddEgressGateway("internet");
+        builder.Networking.AddExposure(_ => new("route")
+        {
+            Properties = { Target = api.Id, Ports = { "http" }, Gateway = new(new ResourceId("internet", NetworkingResourceTypes.EgressGateways)) },
+        });
+
+        Should.Throw<InvalidOperationException>(() => builder.Build());
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Fabric.Networking] - NetworkingSection: Should refuse a remote gateway that no imported model declares")]
+    public void Build_WithRemoteGatewayNotImported_ShouldThrow()
+    {
+        var api = new TestResource();
+        var builder = CreateBuilder("web");
+        builder.AddResource(api);
+        var elsewhere = new ApplicationId(new TenantId("tenant"), "edge");
+        builder.Networking.AddExposure(_ => new("route")
+        {
+            Properties = { Target = api.Id, Ports = { "http" }, Gateway = new(new ResourceId("shared", NetworkingResourceTypes.Gateways), elsewhere) },
+        });
+
+        Should.Throw<InvalidOperationException>(() => builder.Build()).Message.ShouldContain("does not belong to a model imported from");
     }
 
     private static IResourceModelBuilder CreateBuilder(ApplicationName applicationName) =>

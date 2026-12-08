@@ -75,6 +75,21 @@ internal sealed class JsonResourceModelReader : ResourceModelReader
         return items;
     }
 
+    public override IEnumerable<KeyValuePair<string, ResourceModelReader>> ReadProperties()
+    {
+        if (_element.ValueKind != JsonValueKind.Object)
+        {
+            throw KindInvalid("an object");
+        }
+        var properties = new List<KeyValuePair<string, ResourceModelReader>>();
+        foreach (var property in _element.EnumerateObject())
+        {
+            (_read ??= new HashSet<string>(StringComparer.Ordinal)).Add(property.Name);
+            properties.Add(new(property.Name, AddChild(property.Value, _path + "." + property.Name)));
+        }
+        return properties;
+    }
+
     public override bool TryReadReference([NotNullWhen(true)] out ResourceOutputReference? reference)
     {
         reference = null;

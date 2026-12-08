@@ -32,13 +32,13 @@ public static class NetworkingExtensions
         /// References an imported gateway with its tenant and application.
         /// </summary>
         public NetworkingGatewayReference<GatewayResource> GetGatewayReference(ResourceId id) =>
-            new(GetResource<GatewayResource>(model, id), model.Tenant, model.Application);
+            new(GetResource<GatewayResource>(model, id).Id, model.Application);
 
         /// <summary>
         /// References an imported egress gateway with its tenant and application.
         /// </summary>
         public NetworkingGatewayReference<EgressGatewayResource> GetEgressGatewayReference(ResourceId id) =>
-            new(GetResource<EgressGatewayResource>(model, id), model.Tenant, model.Application);
+            new(GetResource<EgressGatewayResource>(model, id).Id, model.Application);
     }
 
     private static TResource GetResource<TResource>(IResourceModel model, ResourceId id) where TResource : IResource
