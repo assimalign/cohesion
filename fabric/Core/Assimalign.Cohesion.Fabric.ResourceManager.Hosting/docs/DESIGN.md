@@ -1,0 +1,133 @@
+# Fabric resource manager host design
+
+## Design intent
+
+The host is the one place where a model meets its providers. It composes one platform and a provider per category,
+and it owns the order of work: select, order, validate, plan, apply, release, store. A provider never sees another
+provider, and a caller never sees a provider at all. The contracts it implements are in
+`Assimalign.Cohesion.Fabric.ResourceManager`, whose design was signed off on 2026-12-07.
+
+## Composition
+
+`ResourceManagerBuilder.Build()` creates the context from the platform, collects the platform's providers and then
+the ones added with `AddProvider`, and returns a `ResourceManagerHost` (decided 2026-12-07). It throws
+`InvalidOperationException` when no platform or more than one was added, when two providers operate the same
+category, and when the builder has already built. A second access provider is refused when it is added.
+
+`AddResourceType<TResource>()` records a resource type in the host's `ResourceModelSerializerContext`. Nothing in the
+host reads a serialized model yet, so today the call only reserves the category: a second type for the same category
+is refused.
+
+## A deploy
+
+The diagram shows the passes of `DeployAsync(model)`. A pass that reports an error ends the deploy.
+
+```mermaid
+flowchart TD
+    Select["Select the platform's resources"] --> Order["Put definitions in apply order"]
+    Order --> Validate["Validate each definition and require a provider"]
+    Validate --> Plan["Plan each resource and its children"]
+    Plan --> Apply["Reconcile in order, children before their owner"]
+    Apply --> Release["Release what the model no longer declares"]
+    Release --> Store["Store the state and raise the revision"]
+```
+
+1. **Select.** `model.SelectPlatform(platformName)` keeps the portable resources and those of this platform.
+2. **Order.** `ResourceManagerManifest.Create` puts every prerequisite before the resource that needs it. A model that
+   cannot be ordered throws `ArgumentException`; this is the one failure of a deploy that is an exception.
+3. **Validate.** Each definition's `ValidateAsync` runs with a fresh context, and each resource needs a provider for
+   its category (`ProviderMissing`). Every resource is checked before the deploy stops, so the result lists all the
+   errors of the model.
+4. **Plan.** Each resource's provider plans it. Each child of the plan is planned by the provider of the child's
+   category. A child that plans children of its own is an error (`ChildNested`): one level is supported.
+5. **Apply.** Resources are reconciled in apply order, the children of a resource before the resource. The outputs a
+   reconcile publishes are recorded under the resource and are visible to every later reconcile. A reconcile that
+   reports `Failed` ends the deploy; if it gave no error diagnostic the host adds `ReconcileFailed`. `Pending` does
+   not stop the deploy.
+6. **Release.** What the stored state has and the new model does not is released in reverse apply order, a resource
+   before its children. A release that returns `false` adds the warning `ReleaseIncomplete` and keeps the resource's
+   outputs.
+7. **Store.** The new state replaces the old one and the revision rises by one.
+
+**Nothing is stored until the end.** A deploy that ends in pass 3, 4 or 5 returns its diagnostics with the revision
+it started from, and the host still holds the state it had. A deploy that ends in pass 5 may already have applied
+earlier resources to the platform; the next deploy reconciles them again, which is why a reconcile must be safe to
+repeat.
+
+**A diagnostic names its resource.** The host puts the resource's ID on each diagnostic that names none, and keeps
+the ID a provider set.
+
+**One operation runs at a time per application.** A deploy, a read, a change and the lookup for an action take the
+application's gate. Two applications do not wait for each other.
+
+## A change
+
+`ChangeAsync(request)` replaces properties of one deployed resource (decided 2026-12-07):
+
+1. The request's revision must be the current one, or the call throws `InvalidOperationException`.
+2. `ResourceDefinition.WithChanges` builds a changed copy. It throws when the resource does not allow state change,
+   or when a property is not writable.
+3. The changed definition is validated. An error returns the diagnostics and nothing else happens.
+4. The changed resource is planned and reconciled, with its children.
+5. The stored resource is replaced. **A change does not raise the revision**, so a second change against the same
+   revision is accepted.
+
+When the reconcile fails, nothing is stored and a provider may already have applied part of the change to the
+platform. Whether the apply step should be all or nothing is open.
+
+A deploy overrides a change: the next deploy stores the model's properties (decided 2026-11-19).
+
+## An action
+
+`InvokeActionAsync(request)` checks the revision, finds the resource, and looks for the action among those the
+provider of the resource's category declares through `IResourceActionProvider`. An action nobody declares throws
+`InvalidOperationException`, and an input of the wrong type throws `ArgumentException`. The provider runs the action
+outside the application's gate, so a long action does not block a deploy.
+
+## Access
+
+`ResourceManagerHost` itself checks nothing: it is the in-process surface for the code that composed it.
+`AsCaller(credential)` returns a client that asks the access provider before every call and throws
+`UnauthorizedAccessException` when the answer is no.
+
+| Call | Permission | Scope |
+| --- | --- | --- |
+| `DeployAsync` | `cohesion.fabric/application/deploy` | The application |
+| `GetResourceAsync` | `{namespace}/{type}/read` | The resource |
+| `ChangeAsync` | `{namespace}/{type}/write` | The resource |
+| `InvokeActionAsync` | `{namespace}/{type}/actions/{verb}` | The resource |
+
+`{namespace}/{type}` is the resource's category. `AsCaller` throws `InvalidOperationException` when the resource
+manager was built without an access provider.
+
+## The store
+
+Deployed state is one snapshot per application: the revision, each resource with its definition, its plan and its
+children's plans in apply order, and the recorded outputs. The store seam is internal and has one implementation,
+which holds the snapshots in memory. A public seam and a durable store are not designed yet.
+
+## Error model
+
+| Failure | Reported as |
+| --- | --- |
+| A rule a definition reports, a missing provider, a nested child, a failed reconcile | An error diagnostic on the result; the revision does not change |
+| A release that did not finish | A warning diagnostic; the deploy still succeeds |
+| A model that cannot be ordered | `ArgumentException` |
+| An application that was never deployed, or a resource that is not in it | `KeyNotFoundException` |
+| A stale revision, a change that is not allowed, an undeclared action | `InvalidOperationException` |
+| A caller without the permission | `UnauthorizedAccessException` |
+
+Messages come from `src/Properties/ErrorMessages.resx`, generated as `ResourceManagerErrorMessages`.
+
+## Known constraints
+
+- State does not survive a restart.
+- A resource whose release did not finish is dropped from the stored state. The warning is the only record of it.
+- The host has no transport. A remote caller needs an API in front of `AsCaller`, which is not built.
+- `HostedServices` is empty: starting the host starts nothing of its own.
+
+## Non-goals
+
+- No provider. Area projects and platform packages supply them.
+- No dependency injection container. The builder holds what it composes; a provider that needs the context takes it
+  through the `AddProvider` overload with a function.
