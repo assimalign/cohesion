@@ -121,12 +121,11 @@ Each point is **[Certain]** unless it says otherwise.
 11. **The BookStore example does not compile against this model.** Its five AppHosts are written on the November
     surface, with `app.Web.Add<Project>("name", new() { ... })`. The surface in your branch is
     `builder.Web.AddProject<Project>("name", (context, resource) => { ... })` (§11).
-12. **Eight shipped projects of `fabric/` have no document, and the documents of two more describe code that is not
-    built.** `.claude/rules/fabric.md` and `fabric/README.md` are rewritten onto this model (§12.4). The port of
-    2026-12-08 rewrote the documents of Workloads, Storage and Networking onto the code as it is. The documents of
-    Programs and of the resource manager project of Workloads still describe declarations and AppHost sections, under
-    a status line that says the code is kept out of the build. The root project, `Fabric.Application`,
-    `Fabric.Platforms`, both resource manager projects in `Core`, Web and two more have no document at all.
+12. **Every shipped project of `fabric/` has an overview and a design document since 2026-12-08, and nothing keeps
+    them true.** `.claude/rules/fabric.md` and `fabric/README.md` are rewritten onto this model (§12.4). Eighteen
+    documents were missing and are written, and the documents of Programs and of the resource manager project of
+    Workloads are rewritten onto what ships. Each example in them was compiled and run once, by hand. No build step
+    compiles a document's example, so the next change to a signature can make one false without a failing check.
 13. **Two sets of code are parked, and nineteen tests of Programs do not run.** The source and the tests of
     `Fabric.ResourceManager.Networking` and the tests of `Fabric.Programs` are written against the removed AppHost
     surface. No solution, workflow or release builds them (§12.5). Four shipped projects have no test that runs.
@@ -1044,7 +1043,7 @@ public sealed class WebResourceProvider : IResourceManagerProvider
         workload.Properties.Identity = web.TryGetIdentity(out var identity) ? identity.Id : (ResourceId?)null;
         return Task.FromResult(new ResourcePlan { Children = [workload] });
     }
-    // ReconcileAsync: Ready once its workload is Ready, and its "url" output comes from the workload's.
+    // ReconcileAsync: reports Ready, and its "url" output comes from the workload's.
 }
 ```
 
@@ -2068,9 +2067,8 @@ copy:
   AppHost's hosting project, Workloads, the resource manager project of Workloads and Programs. The port of 2026-12-08
   rewrote the documents of Workloads, Storage and Networking onto the code as it is. It corrected the documents of the
   resource manager projects of Workloads and Storage and of the AppHost's hosting project where it changed what they
-  say. The documents of Programs and of the resource manager project of Workloads still describe declarations and
-  AppHost sections that are kept out of the build as reference, under a status line that says so. Rewriting them is
-  open (§15.5).
+  say. On 2026-12-08 the documents of Programs and of the resource manager project of Workloads were rewritten onto
+  what ships. Each names, in one line, the excluded source it used to describe.
 - **The shape of a resource type is in the rule file. Mine.** You decided the shape (§4.4). On 2026-12-08 I added one
   bullet to the code rules of `.claude/rules/fabric.md` that states its four parts, so that a later session keeps to
   it, and `fabric/README.md` has a section on it. The rule about hidden JSON now names one exception, the generated
@@ -2079,10 +2077,18 @@ copy:
   rules of §12.7 and your three examples, and its naming section states the inverted name. `fabric/README.md` gained a
   section with a table of every category, ID helper and section. The paragraph on fabric namespaces in
   `general-rules.md` names the one exception the rules make (§12.7).
-- **Eight shipped projects have no document:** the root project, `Fabric.Application`, `Fabric.Platforms`,
-  `Fabric.ResourceManager`, `Fabric.ResourceManager.Hosting`, `Fabric.ResourceManager.Identity`, `Fabric.Web` and
-  `Fabric.ResourceManager.Web`.
-  `Fabric.Application.Hosting` and `Fabric.Identity` have a `DESIGN.md` and no `OVERVIEW.md`.
+- **Every shipped project has an `OVERVIEW.md` and a `DESIGN.md`.** Eighteen were missing and were written on
+  2026-12-08: both documents of the root project, `Fabric.Application`, `Fabric.Platforms`, `Fabric.ResourceManager`,
+  `Fabric.ResourceManager.Hosting`, `Fabric.ResourceManager.Identity`, `Fabric.Web` and `Fabric.ResourceManager.Web`,
+  and the overview of `Fabric.Application.Hosting` and of `Fabric.Identity`. Both solution files list them. Each
+  example was compiled and run in a temporary test project, which found two that did not compile, and each diagram
+  was parsed. The documents of the parked `Fabric.ResourceManager.Networking` are untouched and describe parked code.
+- **What the documents state as gaps.** Writing them against the code found four things that no other section
+  says. The Web provider plans a workload from the program and the identity only, so a Web resource's `Cors` and
+  `UpstreamUrl` are validated and stored and reach nothing. The Web provider reports `Ready` even when its workload
+  reported `Pending`. The output `url` that the Web provider reads from a workload is a convention no contract
+  names. `AddIdentityProvider` returns the builder interface, whose `Build()` returns `IResourceManager`, so a chain
+  that includes it does not end in a `ResourceManagerHost`.
 - **Package descriptions.** The project file of `Fabric.Application` still describes AppHost declarations. Those of
   `Fabric.ResourceManager` and `Fabric.Web` have no description.
 - **`fabric/ROLES_PROPOSAL.md`** cites this document by line number and by the numbers of its decisions 40 to 45. Both
@@ -2489,8 +2495,7 @@ Nobody decided these, and none is a question to you now. Each is written where i
 - The local platform that replaces `InProcess`: what it runs, and when it is written (§11.3, step 9 of §13).
 - When the move to .NET 11 is made, in its own pull request: the SDK and the target framework, the SDK packaging, the
   release policy and its tests, and `cohesion-platforms` (§12.5).
-- Rewriting the documents of Programs and of the resource manager project of Workloads, and writing the ten that are
-  missing (§12.4).
+- A check that compiles the examples of the project documents (§12.4).
 - Validating the children of a plan (§7.1). Which of the two forms a keyed collection takes in a document (§4.4). What
   a deploy does with a volume that was grown through the API (§8.4).
 - An `Application` project for each area, or none (§12.2).
