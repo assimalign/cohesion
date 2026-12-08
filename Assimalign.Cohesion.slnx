@@ -189,6 +189,9 @@
 	<Folder Name="/cohesion/fabric/Core/Assimalign.Cohesion.Fabric.Platforms/src/">
 		<Project Path="fabric/Core/Assimalign.Cohesion.Fabric.Platforms/src/Assimalign.Cohesion.Fabric.Platforms.csproj" />
 	</Folder>
+	<Folder Name="/cohesion/fabric/Core/Assimalign.Cohesion.Fabric.Platforms/tests/">
+		<Project Path="fabric/Core/Assimalign.Cohesion.Fabric.Platforms/tests/Assimalign.Cohesion.Fabric.Platforms.Tests.csproj" />
+	</Folder>
 	<Folder Name="/cohesion/fabric/Core/Assimalign.Cohesion.Fabric.ResourceManager/docs/">
 		<File Path="fabric/Core/Assimalign.Cohesion.Fabric.ResourceManager/docs/DESIGN.md" />
 		<File Path="fabric/Core/Assimalign.Cohesion.Fabric.ResourceManager/docs/OVERVIEW.md" />
@@ -305,6 +308,9 @@
 	</Folder>
 	<Folder Name="/cohesion/fabric/Web/Assimalign.Cohesion.Fabric.ResourceManager.Web/src/">
 		<Project Path="fabric/Web/Assimalign.Cohesion.Fabric.ResourceManager.Web/src/Assimalign.Cohesion.Fabric.ResourceManager.Web.csproj" />
+	</Folder>
+	<Folder Name="/cohesion/fabric/Web/Assimalign.Cohesion.Fabric.ResourceManager.Web/tests/">
+		<Project Path="fabric/Web/Assimalign.Cohesion.Fabric.ResourceManager.Web/tests/Assimalign.Cohesion.Fabric.ResourceManager.Web.Tests.csproj" />
 	</Folder>
 	<Folder Name="/cohesion/fabric/Workloads/">
 		<File Path="fabric/Workloads/Directory.Build.props" />
