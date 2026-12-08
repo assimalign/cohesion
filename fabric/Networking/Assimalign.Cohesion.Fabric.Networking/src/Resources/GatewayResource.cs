@@ -29,7 +29,7 @@ public sealed class GatewayResource : Resource<GatewayResourceProperties>, IReso
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name.Value, nameof(name));
         Name = name;
-        Category = ResourceCategory.Gateway;
+        Category = ResourceCategory.NetworkingGateway;
         Properties = new GatewayResourceProperties();
     }
 
@@ -39,7 +39,7 @@ public sealed class GatewayResource : Resource<GatewayResourceProperties>, IReso
     /// <inheritdoc />
     public override ResourceCategory Category { get; }
 
-    static ResourceCategory IResourceReadable<GatewayResource>.Category => ResourceCategory.Gateway;
+    static ResourceCategory IResourceReadable<GatewayResource>.Category => ResourceCategory.NetworkingGateway;
 
     static GatewayResource IResourceReadable<GatewayResource>.Read(ResourceAddress address, ResourceModelReader reader)
     {

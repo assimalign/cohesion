@@ -47,9 +47,10 @@
 > did by your hand, and the five resource manager projects are renamed. You removed `Fabric.Web.Application`, and
 > `Fabric.Storage.Application` is removed with these changes: its section and `VolumeSize` are in `Fabric.Storage`.
 > They came in through a pull request into this branch, built and tested on .NET 10 before it was opened. In the same
-> pull request you chose the short category names (`Volume`, `Gateway`), kept Workloads as a section of its own, and
-> chose that a project's SDK says which resource the project backs (§1.1, §11.2, §12.7). `WebApp` and the three
-> Identity names keep the area in front, by your answer.
+> pull request you kept Workloads as a section of its own and chose that a project's SDK says which resource the
+> project backs. You also settled the category names: each carries its area in front (`StorageVolume`,
+> `NetworkingGateway`, `WebApp`), after you had first chosen the short form and then reversed it (§1.1, §11.2,
+> §12.7).
 
 ## How to read this
 
@@ -224,12 +225,13 @@ proposal here adds a type or a layer only when a caller needs it.
 | 12-08 14:43 | "Use the following pattern when defining resource extension members for programs" | Rule 3. Your example was `builder.Web`, a property that returns `ProgramResourceBuilder<WebResource, WebResourceProperties>` | §12.7 |
 | 12-08 14:43 | "For `Assimalign.Cohesion.Fabric.<Area>.ResourceManager` the output assembly should be inverted to `Assimalign.Cohesion.Fabric.ResourceManager.<Area>`. This will make the import cleaner" | Rule 4 | §12.2, §12.7 |
 | 12-08 15:01 | Card: "Rename folders and projects too" | The folder, the project file, the assembly, the root namespace and the package all take the inverted name. I had asked because the build reads a project's file name as its assembly name in three places | §12.2 |
-| 12-08 16:05 | "Shorten the prefix" | A category member and its ID helper are named for the type alone: `Volume`, `Gateway`, `Exposure`, `EgressGateway`, `EgressRule`. I had asked whether the names keep the area in front | §12.7 |
+| 12-08 16:05 | "Shorten the prefix" | I had asked whether the category names keep the area in front. Five members and their ID helpers were renamed to the type alone (`Volume`, `Gateway`, `Exposure`, `EgressGateway`, `EgressRule`). You reversed this at 16:38 | §12.7 |
 | 12-08 16:05 | "In my opinion if there is a scenario where Workloads can be used outside of the Programs dependency then keep it separate. Otherwise it can be combined. I'll default to your recommendation." | Workloads keeps its own section. The scenario exists: a workload declared from an image has no program. Its project method is renamed `AddProject` | §12.7 |
 | 12-08 16:05 | "I'm fin retiring it, but won't we need a part of it where it code gens project path that is used for Programs? If so should we not retarget it." | On the fabric analyzer project. Nothing generates a project type today. The project stays as the home of that generator, and its four diagnostics, which match no type that exists, leave in the same change. The plan is mine (§15.2) | §11.2 |
 | 12-08 16:05 | "Yes" | To my question whether the backfill of the rule gaps starts, with the defects first | §12.4 |
 | 12-08 16:08 | Card: "The project's SDK says it" | How a program project says which resource it backs. A project built with the Web SDK is a Web program, and the AppHost build reads that from each project it references. The options you passed over: the AppHost's reference says it, and any project fits any program | §11.2 |
-| 12-08 16:33 | "They can stay" | To my question whether `WebApp` and the three Identity names (`Identity`, `IdentityRoleDefinition`, `IdentityRoleAssignment`) also lose their area. They keep the names you wrote | §12.7 |
+| 12-08 16:33 | "They can stay" | To my question whether `WebApp` and the three Identity names (`Identity`, `IdentityRoleDefinition`, `IdentityRoleAssignment`) also lose their area. Two minutes later you asked to see the code | §12.7 |
+| 12-08 16:38 | "Oh I see. Actually I want to revert my original decision to Shorten the prefix. They should all be prefixed" | After seeing your four names beside the five short ones. Every category member and its ID helper carries the area in front again: `StorageVolume`, `NetworkingGateway`, `NetworkingExposure`, `NetworkingEgressGateway`, `NetworkingEgressRule` | §12.7 |
 
 Your message of 18:12 went on: "The reason I moved away from environment is cause as an enterprise I may have multiple
 PROD environments that represents specific boundaries. A good example is having a tenant PROD tenant that separates
@@ -2220,11 +2222,11 @@ kinds of member:
 | Identity | `Identity` | `cohesion.identity/identity` | `GetIdentityId` | `builder.Identity` |
 | Identity | `IdentityRoleDefinition` | `cohesion.identity/roleDefinition` | `GetIdentityRoleDefinitionId` | |
 | Identity | `IdentityRoleAssignment` | `cohesion.identity/roleAssignment` | `GetIdentityRoleAssignmentId` | |
-| Networking | `Exposure` | `cohesion.networking/exposure` | `GetExposureId` | `builder.Networking` |
-| Networking | `Gateway` | `cohesion.networking/gateway` | `GetGatewayId` | |
-| Networking | `EgressGateway` | `cohesion.networking/egressGateway` | `GetEgressGatewayId` | |
-| Networking | `EgressRule` | `cohesion.networking/egressRule` | `GetEgressRuleId` | |
-| Storage | `Volume` | `cohesion.storage/volume` | `GetVolumeId` | `builder.Storage` |
+| Networking | `NetworkingExposure` | `cohesion.networking/exposure` | `GetNetworkingExposureId` | `builder.Networking` |
+| Networking | `NetworkingGateway` | `cohesion.networking/gateway` | `GetNetworkingGatewayId` | |
+| Networking | `NetworkingEgressGateway` | `cohesion.networking/egressGateway` | `GetNetworkingEgressGatewayId` | |
+| Networking | `NetworkingEgressRule` | `cohesion.networking/egressRule` | `GetNetworkingEgressRuleId` | |
+| Storage | `StorageVolume` | `cohesion.storage/volume` | `GetStorageVolumeId` | `builder.Storage` |
 | Web | `WebApp` | `cohesion.web/app` | `GetWebAppId` | `builder.Web` |
 | Workloads | `Workload` | `cohesion.workloads/workload` | `GetWorkloadId` | `builder.Workloads` |
 
@@ -2232,22 +2234,23 @@ No category string changed, so no document changes and no stored state is affect
 
 **Decided on 2026-12-08, after these rules were first built:**
 
-- **A name is the type alone.** You named `WebApp` and the three of Identity. I had named the other six after them,
-  the area and then the type (`StorageVolume`, `NetworkingGateway`). A second, independent read of the rules chose
-  the type alone, and so did you: "Shorten the prefix". Five members and their helpers were renamed to the names in
-  the table. `Workload` already was the type alone. The cost is known: every category is a member of the one type
-  `ResourceCategory`, so the short names share one list, and a second area with a gateway or a volume of its own
-  needs another name for it.
+- **A name is the area and then the type.** You named `WebApp` and the three of Identity. I named the others after
+  them (`StorageVolume`, `NetworkingGateway`). A second, independent read of the rules chose the type alone, I asked,
+  and you first answered "Shorten the prefix", so five members and their helpers lost the area. When I then asked
+  whether your four lose it too, you looked at the code and reversed the choice: "They should all be prefixed". The
+  five carry the area again, as in the table. No category string changed in either direction. What the area in front
+  buys: every category is a member of the one type `ResourceCategory`, so two areas with a gateway or a volume of
+  their own cannot claim one name.
 - **Workloads keeps its own section.** Your rule: separate when a workload can be used without a program, combined
   otherwise. It can be. `WorkloadResource` runs an image or a project, so it derives from
   `Resource<WorkloadResourceProperties>`, and its `Program` is null for an image. The section's project method is
   now `AddProject<TProject>`, so a project is declared with the same call in Web and in Workloads.
-- **`WebApp` and the three Identity names stay.** They carry the area too, and by the rule above they would read
-  `App`, `RoleDefinition` and `RoleAssignment`. I asked, and you answered: "They can stay". A new category is still
-  named for its type alone, so a second Web type would stand beside `WebApp` without the area in its name.
 
-**Three readings are still mine:**
+**Four readings are still mine:**
 
+- **`Identity` and `Workload` say the area once.** By the rule they would read `IdentityIdentity` and
+  `WorkloadsWorkload`. `Identity` is your hand and `Workload` follows it: where the type repeats the area, the name
+  says it once.
 - **Rule 3 covers programs only.** Your sentence says "for programs". A volume, a gateway and an exposure are not
   programs, so Storage and Networking keep a section type of their own behind the same kind of property.
 - **The class declares the namespace `Assimalign.Cohesion.Fabric`.** Yours for Web does, in a project whose root
@@ -2374,10 +2377,9 @@ Each row is your decision. §1 has the words.
 | 21 | The resource manager puts the resource id on each diagnostic of a deploy | 2026-12-08 | §5.4 |
 | 22 | Four design rules for a fabric area: a resource ID helper and a category are static extension members, a program resource is declared through the program resource builder, and the resource manager project is `Fabric.ResourceManager.<Area>` | 2026-12-08 | §12.7 |
 | 23 | The inverted name applies to the folder, the project file, the assembly, the root namespace and the package | 2026-12-08 | §12.2 |
-| 24 | A category member and its ID helper are named for the type alone, without the area | 2026-12-08 | §12.7 |
+| 24 | A category member and its ID helper are named for the area and then the type (`StorageVolume`, `GetStorageVolumeId`). The short form chosen earlier the same day is reversed | 2026-12-08 | §12.7 |
 | 25 | Workloads keeps its own section, because a workload can run without a program | 2026-12-08 | §12.7 |
 | 26 | A program project's SDK says which resource the project backs, and the AppHost build reads it from each referenced project | 2026-12-08 | §11.2 |
-| 27 | `WebApp`, `Identity`, `IdentityRoleDefinition` and `IdentityRoleAssignment` keep their names when the other category names lost their area | 2026-12-08 | §12.7 |
 
 ### 15.2 Mine, until you say otherwise
 
@@ -2416,7 +2418,7 @@ answer.
 | M27 | A gateway reference that names the application being built is local | §4.4 |
 | M28 | The shape of a resource type is a bullet in `.claude/rules/fabric.md` | §12.4 |
 | M29 | `Fabric.Storage.Application` is removed. Its section and `VolumeSize` are in `Fabric.Storage`, and `StoragePermissions` and `VolumeDeclaration` are gone | §12.2 |
-| M30 | Each ID helper is named `Get<Category>Id`, after your `GetWebAppId` | §12.7 |
+| M30 | Each ID helper is named `Get<Category>Id`, after your `GetWebAppId`. `Identity` and `Workload` say the area once, where the type repeats it | §12.7 |
 | M31 | The program resource builder is for programs. Storage and Networking keep their own section types | §12.7 |
 | M32 | An area's extension class declares `Assimalign.Cohesion.Fabric`, as an exception to the namespace rule | §12.7 |
 | M33 | The generator of project types lives in the fabric analyzer project, and that project's four diagnostics leave in the same change | §11.2 |

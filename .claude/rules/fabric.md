@@ -167,12 +167,11 @@ the reference.
    ```
 
    The resource type, its provider and its tests read the member. No area has a `<Area>ResourceTypes`
-   class, and no shipped code repeats the category's two strings. A new member is named for the type
-   alone, without the area (`Volume`, `Gateway`, `Exposure`, `EgressGateway`, `EgressRule`, `Workload`;
-   decided 2026-12-08). `WebApp`, `Identity`, `IdentityRoleDefinition` and `IdentityRoleAssignment` keep
-   the names they were given (decided 2026-12-08). Two areas that would claim the same member name resolve it when the second
-   one arrives: `ResourceCategory` is one type, so a clash is a compile error in any project that imports
-   both.
+   class, and no shipped code repeats the category's two strings. A member is named for the area and
+   then the type (`WebApp`, `StorageVolume`, `NetworkingGateway`, `IdentityRoleDefinition`; decided
+   2026-12-08), and says it once where the two repeat (`Identity`, `Workload`). The ID helper is
+   `Get<Member>Id`. The area in front keeps two areas from claiming one member name: `ResourceCategory`
+   is one type, so a clash would be a compile error in any project that imports both.
 
 3. **A program resource is declared through `ProgramResourceBuilder`.** The area's section is an
    extension property on `IResourceModelBuilder` that returns the builder:

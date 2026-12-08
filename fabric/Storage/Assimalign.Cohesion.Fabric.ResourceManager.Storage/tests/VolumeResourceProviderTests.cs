@@ -27,7 +27,7 @@ public sealed class VolumeResourceProviderTests
         await provider.PlanAsync(volume, cancellation.Token);
 
         // Assert
-        provider.Category.ShouldBe(ResourceCategory.Volume);
+        provider.Category.ShouldBe(ResourceCategory.StorageVolume);
         adapter.Volume.ShouldBeSameAs(volume);
         adapter.CancellationToken.ShouldBe(cancellation.Token);
     }

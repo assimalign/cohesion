@@ -30,7 +30,7 @@ public sealed class VolumeResource : Resource<VolumeResourceProperties>, IResour
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name.Value, nameof(name));
         Name = name;
-        Category = ResourceCategory.Volume;
+        Category = ResourceCategory.StorageVolume;
         Properties = new VolumeResourceProperties();
     }
 
@@ -40,7 +40,7 @@ public sealed class VolumeResource : Resource<VolumeResourceProperties>, IResour
     /// <inheritdoc />
     public override ResourceCategory Category { get; }
 
-    static ResourceCategory IResourceReadable<VolumeResource>.Category => ResourceCategory.Volume;
+    static ResourceCategory IResourceReadable<VolumeResource>.Category => ResourceCategory.StorageVolume;
 
     static VolumeResource IResourceReadable<VolumeResource>.Read(ResourceAddress address, ResourceModelReader reader)
     {

@@ -22,9 +22,9 @@ public static partial class NetworkingResourceExtensions
         /// </summary>
         /// <param name="name">The name of the exposure.</param>
         /// <returns>The resource ID in the <c>cohesion.networking/exposure</c> category.</returns>
-        public static ResourceId GetExposureId(ResourceName name)
+        public static ResourceId GetNetworkingExposureId(ResourceName name)
         {
-            return new ResourceId(name, ResourceCategory.Exposure);
+            return new ResourceId(name, ResourceCategory.NetworkingExposure);
         }
 
         /// <summary>
@@ -32,9 +32,9 @@ public static partial class NetworkingResourceExtensions
         /// </summary>
         /// <param name="name">The name of the gateway.</param>
         /// <returns>The resource ID in the <c>cohesion.networking/gateway</c> category.</returns>
-        public static ResourceId GetGatewayId(ResourceName name)
+        public static ResourceId GetNetworkingGatewayId(ResourceName name)
         {
-            return new ResourceId(name, ResourceCategory.Gateway);
+            return new ResourceId(name, ResourceCategory.NetworkingGateway);
         }
 
         /// <summary>
@@ -42,9 +42,9 @@ public static partial class NetworkingResourceExtensions
         /// </summary>
         /// <param name="name">The name of the egress gateway.</param>
         /// <returns>The resource ID in the <c>cohesion.networking/egressGateway</c> category.</returns>
-        public static ResourceId GetEgressGatewayId(ResourceName name)
+        public static ResourceId GetNetworkingEgressGatewayId(ResourceName name)
         {
-            return new ResourceId(name, ResourceCategory.EgressGateway);
+            return new ResourceId(name, ResourceCategory.NetworkingEgressGateway);
         }
 
         /// <summary>
@@ -52,9 +52,9 @@ public static partial class NetworkingResourceExtensions
         /// </summary>
         /// <param name="name">The name of the egress rule.</param>
         /// <returns>The resource ID in the <c>cohesion.networking/egressRule</c> category.</returns>
-        public static ResourceId GetEgressRuleId(ResourceName name)
+        public static ResourceId GetNetworkingEgressRuleId(ResourceName name)
         {
-            return new ResourceId(name, ResourceCategory.EgressRule);
+            return new ResourceId(name, ResourceCategory.NetworkingEgressRule);
         }
     }
 
@@ -63,22 +63,22 @@ public static partial class NetworkingResourceExtensions
         /// <summary>
         /// Gets the category of exposures: who may reach a workload's port.
         /// </summary>
-        public static ResourceCategory Exposure => new("cohesion.networking", "exposure");
+        public static ResourceCategory NetworkingExposure => new("cohesion.networking", "exposure");
 
         /// <summary>
         /// Gets the category of gateways: entry points with named listeners.
         /// </summary>
-        public static ResourceCategory Gateway => new("cohesion.networking", "gateway");
+        public static ResourceCategory NetworkingGateway => new("cohesion.networking", "gateway");
 
         /// <summary>
         /// Gets the category of egress gateways: shared outbound gateways.
         /// </summary>
-        public static ResourceCategory EgressGateway => new("cohesion.networking", "egressGateway");
+        public static ResourceCategory NetworkingEgressGateway => new("cohesion.networking", "egressGateway");
 
         /// <summary>
         /// Gets the category of egress rules: rules that authorize outbound traffic.
         /// </summary>
-        public static ResourceCategory EgressRule => new("cohesion.networking", "egressRule");
+        public static ResourceCategory NetworkingEgressRule => new("cohesion.networking", "egressRule");
     }
 
     /// <summary>

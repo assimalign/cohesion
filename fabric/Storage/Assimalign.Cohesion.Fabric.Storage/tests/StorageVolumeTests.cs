@@ -35,7 +35,7 @@ public sealed class StorageVolumeTests
         configuredBeforeBuild.ShouldBeFalse();
         configured.ShouldBeTrue();
         var volume = definitions.ShouldHaveSingleItem().Resource.ShouldBeOfType<VolumeResource>();
-        volume.Id.ShouldBe(ResourceId.GetVolumeId("data"));
+        volume.Id.ShouldBe(ResourceId.GetStorageVolumeId("data"));
         volume.Properties.CapacityBytes.ShouldBe(10L << 30);
         volume.Properties.AccessMode.ShouldBe(accessMode);
         volume.Properties.Reclaim.ShouldBe(VolumeReclaim.Retain);

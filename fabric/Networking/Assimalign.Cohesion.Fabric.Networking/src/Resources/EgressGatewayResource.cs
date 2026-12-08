@@ -22,7 +22,7 @@ public sealed class EgressGatewayResource : Resource<EgressGatewayResourceProper
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name.Value, nameof(name));
         Name = name;
-        Category = ResourceCategory.EgressGateway;
+        Category = ResourceCategory.NetworkingEgressGateway;
         Properties = new EgressGatewayResourceProperties();
     }
 
@@ -32,7 +32,7 @@ public sealed class EgressGatewayResource : Resource<EgressGatewayResourceProper
     /// <inheritdoc />
     public override ResourceCategory Category { get; }
 
-    static ResourceCategory IResourceReadable<EgressGatewayResource>.Category => ResourceCategory.EgressGateway;
+    static ResourceCategory IResourceReadable<EgressGatewayResource>.Category => ResourceCategory.NetworkingEgressGateway;
 
     static EgressGatewayResource IResourceReadable<EgressGatewayResource>.Read(ResourceAddress address, ResourceModelReader reader)
         => new(address.Resource.Name);

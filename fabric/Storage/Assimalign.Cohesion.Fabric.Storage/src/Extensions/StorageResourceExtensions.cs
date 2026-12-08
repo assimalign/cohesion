@@ -16,9 +16,9 @@ public static partial class StorageResourceExtensions
         /// </summary>
         /// <param name="name">The name of the volume.</param>
         /// <returns>The resource ID in the <c>cohesion.storage/volume</c> category.</returns>
-        public static ResourceId GetVolumeId(ResourceName name)
+        public static ResourceId GetStorageVolumeId(ResourceName name)
         {
-            return new ResourceId(name, ResourceCategory.Volume);
+            return new ResourceId(name, ResourceCategory.StorageVolume);
         }
     }
 
@@ -27,7 +27,7 @@ public static partial class StorageResourceExtensions
         /// <summary>
         /// Gets the category of volumes: storage that outlives the workloads that mount it.
         /// </summary>
-        public static ResourceCategory Volume => new("cohesion.storage", "volume");
+        public static ResourceCategory StorageVolume => new("cohesion.storage", "volume");
     }
 
     /// <summary>

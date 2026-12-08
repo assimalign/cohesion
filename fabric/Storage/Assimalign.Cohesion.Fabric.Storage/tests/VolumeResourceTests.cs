@@ -45,7 +45,7 @@ public sealed class VolumeResourceTests
         var entry = read.Definitions.ShouldHaveSingleItem();
         entry.ShouldBeOfType<VolumeResourceDefinition>();
         var copy = entry.Resource.ShouldBeOfType<VolumeResource>();
-        copy.Id.ShouldBe(ResourceId.GetVolumeId("data"));
+        copy.Id.ShouldBe(ResourceId.GetStorageVolumeId("data"));
         copy.Properties.CapacityBytes.ShouldBe(10L << 30);
         copy.Properties.AccessMode.ShouldBe(VolumeAccessMode.ReadWriteMany);
         copy.Properties.Reclaim.ShouldBe(VolumeReclaim.Retain);
