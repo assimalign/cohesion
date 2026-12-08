@@ -2,6 +2,7 @@
 	<PropertyGroup>
 		<RootNamespace>Assimalign.Cohesion.Fabric.ResourceManager</RootNamespace>
 		<Nullable>enable</Nullable>
+		<Description>The resource manager's contracts for the application model: providers, platforms, the client, plans, the access check, and actions.</Description>
 	</PropertyGroup>
 	<ItemGroup>
 		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric" />

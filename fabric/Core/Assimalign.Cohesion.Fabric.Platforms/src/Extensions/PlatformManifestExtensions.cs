@@ -7,7 +7,7 @@ namespace Assimalign.Cohesion.Fabric.Platforms;
 /// <summary>
 /// Provides target selection for manifests with platform resources.
 /// </summary>
-public static class PlatformManifestExtensions
+public static partial class PlatformManifestExtensions
 {
     extension(ResourceModel manifest)
     {

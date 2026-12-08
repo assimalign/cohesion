@@ -7,7 +7,7 @@ namespace Assimalign.Cohesion.Fabric.ResourceManager.Identity;
 /// <summary>
 /// Adds an identity provider to a resource manager.
 /// </summary>
-public static class IdentityResourceManagerBuilderExtensions
+public static partial class IdentityResourceManagerBuilderExtensions
 {
     extension(IResourceManagerBuilder builder)
     {

@@ -2,6 +2,7 @@
 	<PropertyGroup>
 		<RootNamespace>Assimalign.Cohesion.Fabric.Web</RootNamespace>
 		<Nullable>enable</Nullable>
+		<Description>The portable Web resource contract for the application model.</Description>
 		<CohesionErrorMessagesClassName>WebErrorMessages</CohesionErrorMessagesClassName>
 		<CohesionErrorMessagesNamespace>$(RootNamespace).Internal</CohesionErrorMessagesNamespace>
 	</PropertyGroup>

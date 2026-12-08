@@ -10,7 +10,7 @@ namespace Assimalign.Cohesion.Fabric;
 /// <summary>
 /// Provides typed lookup operations for resources, bindings, and models.
 /// </summary>
-public static class ResourceExtensions
+public static partial class ResourceExtensions
 {
     extension(IBindableResource resource)
     {
