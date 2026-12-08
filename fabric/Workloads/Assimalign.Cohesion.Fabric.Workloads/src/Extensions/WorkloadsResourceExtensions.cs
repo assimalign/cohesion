@@ -7,7 +7,7 @@ namespace Assimalign.Cohesion.Fabric;
 /// <summary>
 /// Provides the Workloads resource category, its resource ID helper and the Workloads section of a model builder.
 /// </summary>
-public static class WorkloadsResourceExtensions
+public static partial class WorkloadsResourceExtensions
 {
     extension(ResourceId)
     {

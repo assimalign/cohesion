@@ -7,7 +7,7 @@ namespace Assimalign.Cohesion.Fabric;
 /// <summary>
 /// Provides the Storage resource categories, their resource ID helpers and the Storage section of a model builder.
 /// </summary>
-public static class StorageResourceExtensions
+public static partial class StorageResourceExtensions
 {
     extension(ResourceId)
     {

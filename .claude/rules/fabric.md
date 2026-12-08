@@ -132,8 +132,8 @@ still may not reference Fabric.Application.Hosting.
 ## Design rules for an area (decided 2026-12-08)
 
 An area model keeps its categories, its resource ID helpers and its model builder section in one public
-static class, `src/Extensions/<Area>ResourceExtensions.cs`. `WebResourceExtensions` in Fabric.Web is the
-reference.
+static partial class, `src/Extensions/<Area>ResourceExtensions.cs`. `WebResourceExtensions` in Fabric.Web is
+the reference.
 
 1. **A resource ID helper is a static extension method on `ResourceId`.** One per resource type, named
    `Get<Category>Id`, taking the `ResourceName`:

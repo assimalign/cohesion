@@ -7,7 +7,7 @@ namespace Assimalign.Cohesion.Fabric;
 /// <summary>
 /// Provides the Web resource category, its resource ID helper and the Web section of a model builder.
 /// </summary>
-public static class WebResourceExtensions
+public static partial class WebResourceExtensions
 {
     extension(ResourceId)
     {

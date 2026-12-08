@@ -9,7 +9,7 @@ namespace Assimalign.Cohesion.Fabric;
 /// <summary>
 /// Provides Identity categories and declarations on model builders and bindable resources.
 /// </summary>
-public static class IdentityModelExtensions
+public static partial class IdentityModelExtensions
 {
     extension(ResourceId)
     {

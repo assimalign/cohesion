@@ -17,20 +17,24 @@ public sealed class StorageVolumeTests
     [InlineData(VolumeAccessMode.ReadWriteMany)]
     public void AddVolume_WithConfiguration_ShouldPreserveSpec(VolumeAccessMode accessMode)
     {
+        // Arrange
         var builder = new ResourceModelBuilder(new ApplicationId(new TenantId("tenant"), "app"));
         var configured = false;
-
         builder.Storage.AddVolume("data", "10Gi", (_, volume) =>
         {
             configured = true;
             volume.Properties.AccessMode = accessMode;
             volume.Properties.Reclaim = VolumeReclaim.Retain;
         });
-        configured.ShouldBeFalse();
+        var configuredBeforeBuild = configured;
 
-        var entry = Assert.Single(builder.Build().Definitions);
+        // Act
+        var definitions = builder.Build().Definitions;
+
+        // Assert
+        configuredBeforeBuild.ShouldBeFalse();
         configured.ShouldBeTrue();
-        var volume = entry.Resource.ShouldBeOfType<VolumeResource>();
+        var volume = definitions.ShouldHaveSingleItem().Resource.ShouldBeOfType<VolumeResource>();
         volume.Id.ShouldBe(ResourceId.GetStorageVolumeId("data"));
         volume.Properties.CapacityBytes.ShouldBe(10L << 30);
         volume.Properties.AccessMode.ShouldBe(accessMode);
@@ -40,12 +44,15 @@ public sealed class StorageVolumeTests
     [Fact(DisplayName = "Cohesion Test [Storage] - AddVolume: Should accept a volume created from the model context")]
     public void AddVolume_WithInitializer_ShouldPreserveCapacity()
     {
+        // Arrange
         var builder = new ResourceModelBuilder(new ApplicationId(new TenantId("tenant"), "app"));
-
         builder.Storage.AddVolume(_ => new VolumeResource("data") { Properties = { CapacityBytes = ((VolumeSize)"10Gi").Bytes } });
 
-        var entry = Assert.Single(builder.Build().Definitions);
-        var volume = entry.Resource.ShouldBeOfType<VolumeResource>();
+        // Act
+        var definitions = builder.Build().Definitions;
+
+        // Assert
+        var volume = definitions.ShouldHaveSingleItem().Resource.ShouldBeOfType<VolumeResource>();
         volume.Properties.CapacityBytes.ShouldBe(10L << 30);
     }
 

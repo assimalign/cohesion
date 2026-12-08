@@ -13,7 +13,7 @@ namespace Assimalign.Cohesion.Fabric;
 /// Provides the Networking resource categories, their resource ID helpers, the Networking section of a model builder
 /// and typed gateway lookups on a model.
 /// </summary>
-public static class NetworkingResourceExtensions
+public static partial class NetworkingResourceExtensions
 {
     extension(ResourceId)
     {
