@@ -21,6 +21,9 @@ on:
       - "!fabric/Workloads/**/*.slnx"
       - "!fabric/Workloads/**/*.md"
       - "libraries/Core/**"
+      # The Web tests' fixture imports the SDK files that say what a project backs.
+      - "sdks/Assimalign.Cohesion.Sdk/Targets/Assimalign.Cohesion.Sdk.ProgramProject.targets"
+      - "sdks/Assimalign.Cohesion.Sdk.Web/Targets/Sdk.Web.props"
       - ".github/workflows/fabric-web.yml" # When Pipeline File Changes
       # Shared build infrastructure that every project in this workflow compiles with.
       - ".github/actions/build/**"

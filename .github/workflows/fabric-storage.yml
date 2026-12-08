@@ -2,9 +2,6 @@ name: Storage
 on:
   push:
     paths:
-      - "analyzers/Assimalign.Cohesion.SourceGeneration.Fabric/src/**"
-      - "analyzers/Directory.Build.props"
-      - "analyzers/Directory.Build.targets"
       - "fabric/Storage/**"
       - "!fabric/Storage/**/*.slnx"
       - "!fabric/Storage/**/*.md"
