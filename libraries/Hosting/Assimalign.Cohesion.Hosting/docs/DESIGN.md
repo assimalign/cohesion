@@ -2,9 +2,11 @@
 
 ## Design intent
 
-The plain Hosting package coordinates a host lifetime without assuming how an application is
-supervised, how health is transported, or whether the process represents a Cohesion resource.
-Applications compose their own policies as host services.
+The Hosting package coordinates a host lifetime. Applications compose their own policies as
+host services. The App kernel agent supplies the platform runtime contract through
+`HostContext.ProgramRuntime`; hosting builders and service factories can read it during composition.
+The common startup path invokes the agent's managed connection seam before starting hosted services.
+See [Hosting.Agent design](../../Assimalign.Cohesion.Hosting.Agent/docs/DESIGN.md).
 
 ## Lifecycle coordinator
 
@@ -190,7 +192,7 @@ Both base classes signal their work token and join the real work. Cooperative ca
 clean stop; other faults surface to the host. A timed-out join retains run state so a later stop can
 join the same work.
 
-Hosting depends on Core and ships in the base `Assimalign.Cohesion.App` framework.
+Hosting depends on Core and Hosting.Agent and ships in the base `Assimalign.Cohesion.App` framework.
 
 ## Non-goals
 

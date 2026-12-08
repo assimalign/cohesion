@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+	<PropertyGroup>
+		<RootNamespace>Assimalign.Cohesion.Fabric.Web.ResourceManager</RootNamespace>
+		<Nullable>enable</Nullable>
+		<Description>Plans and reconciles Fabric Web resources through a child program workload.</Description>
+	</PropertyGroup>
+	<ItemGroup>
+		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric" />
+		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.ResourceManager" />
+		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Identity" />
+		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Web" />
+		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Workloads" />
+		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Programs" />
+	</ItemGroup>
+</Project>

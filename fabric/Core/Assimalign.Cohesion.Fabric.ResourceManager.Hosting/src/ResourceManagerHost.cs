@@ -1,0 +1,121 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Threading;
+using System.Threading.Tasks;
+
+using Assimalign.Cohesion.Fabric.Platforms;
+using Assimalign.Cohesion.Fabric.ResourceManager.Hosting.Internal;
+using Assimalign.Cohesion.Hosting;
+
+namespace Assimalign.Cohesion.Fabric.ResourceManager.Hosting;
+
+/// <summary>
+/// Deploys application resource models to one platform and holds each application's deployed state.
+/// </summary>
+public sealed class ResourceManagerHost : Host<ResourceManagerContext>, IResourceManager, IResourceManagerClient
+{
+    private readonly Lock _gate = new();
+    private readonly Dictionary<ApplicationId, ResourceManagerApplication> _applications = [];
+    private readonly IResourceManagerStateStore _store = new InMemoryResourceManagerStateStore();
+
+    internal ResourceManagerHost(ResourceManagerContext context) : base(new Options())
+    {
+        Context = context;
+    }
+
+    /// <inheritdoc />
+    public override ResourceManagerContext Context { get; }
+
+    IResourceManagerContext IResourceManager.Context => Context;
+
+    Task IResourceManager.StartAsync(CancellationToken cancellationToken) => ((IHost)this).StartAsync(cancellationToken);
+
+    Task IResourceManager.StopAsync(CancellationToken cancellationToken) => ((IHost)this).StopAsync(cancellationToken);
+
+    /// <inheritdoc />
+    /// <exception cref="ArgumentNullException"><paramref name="model"/> is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentException">The selected model has a missing or duplicated resource, a missing prerequisite, or a cycle.</exception>
+    public ValueTask<ResourceDeployResult> DeployAsync(ResourceModel model, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(model);
+        var selected = model.SelectPlatform(Context.Platform.Name);
+        var manifest = ResourceManagerManifest.Create(selected);
+        ResourceManagerApplication state;
+        lock (_gate)
+        {
+            if (!_applications.TryGetValue(model.Application, out state!))
+            {
+                state = new ResourceManagerApplication(model.Application, Context.Providers, _store);
+                _applications.Add(model.Application, state);
+            }
+        }
+        return state.DeployAsync(manifest, cancellationToken);
+    }
+
+    /// <inheritdoc />
+    /// <exception cref="KeyNotFoundException">The application has no deployment, or the resource is not in it.</exception>
+    public ValueTask<IResource> GetResourceAsync(ResourceAddress resource, CancellationToken cancellationToken = default)
+        => GetState(resource.Application).GetResourceAsync(resource.Resource, cancellationToken);
+
+    /// <inheritdoc />
+    /// <exception cref="ArgumentNullException"><paramref name="request"/> is <see langword="null"/>.</exception>
+    /// <exception cref="KeyNotFoundException">The application has no deployment, or the resource is not in it.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The revision is no longer current, the resource does not allow state change, or a property is not writable or is named twice.
+    /// </exception>
+    /// <exception cref="ArgumentException">The change names no property, or a value is missing or has the wrong type.</exception>
+    public ValueTask<ResourceValidationContext> ChangeAsync(ResourceChangeRequest request, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        return GetState(request.Resource.Application).ChangeAsync(request, cancellationToken);
+    }
+
+    /// <summary>
+    /// Runs an action that the provider of the resource's category declares.
+    /// </summary>
+    /// <param name="request">The resource, the revision the caller read, the action name and its input.</param>
+    /// <param name="cancellationToken">Cancels the action.</param>
+    /// <returns>The provider's result.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="request"/> is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentException">The action name is empty, or the input does not match the action's input type.</exception>
+    /// <exception cref="KeyNotFoundException">The application has no deployment, or the resource is not in it.</exception>
+    /// <exception cref="InvalidOperationException">The revision is no longer current, or the resource's provider does not declare the action.</exception>
+    public ValueTask<ResourceActionResult> InvokeActionAsync(ResourceActionRequest request, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentException.ThrowIfNullOrWhiteSpace(request.Action, nameof(request));
+        if (!request.ApplicationId.Tenant.Equals(request.TenantId))
+        {
+            throw new KeyNotFoundException(string.Format(CultureInfo.CurrentCulture,
+                ResourceManagerErrorMessages.DeploymentMissing, request.ApplicationId));
+        }
+        return GetState(request.ApplicationId).InvokeActionAsync(request, cancellationToken);
+    }
+
+    /// <summary>
+    /// Gets a client that checks the caller's access before each deploy, read, change and action.
+    /// </summary>
+    /// <param name="credential">The caller's credential, passed to the access provider.</param>
+    /// <returns>The client. A denied check throws <see cref="UnauthorizedAccessException"/> before the call runs.</returns>
+    /// <exception cref="ArgumentException"><paramref name="credential"/> is <see langword="null"/>, empty or whitespace.</exception>
+    /// <exception cref="InvalidOperationException">The resource manager was built without an access provider.</exception>
+    public IResourceManagerClient AsCaller(string credential)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(credential);
+        var access = Context.AccessProvider ?? throw new InvalidOperationException(ResourceManagerErrorMessages.AccessProviderMissing);
+        return new CallerResourceManagerClient(this, access, credential);
+    }
+
+    private ResourceManagerApplication GetState(ApplicationId application)
+    {
+        lock (_gate)
+        {
+            return _applications.TryGetValue(application, out var state) ? state
+                : throw new KeyNotFoundException(string.Format(CultureInfo.CurrentCulture,
+                    ResourceManagerErrorMessages.DeploymentMissing, application));
+        }
+    }
+
+    private sealed class Options : HostOptions<ResourceManagerContext>;
+}

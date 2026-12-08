@@ -49,6 +49,13 @@ become customer projects.
 - Internal types declare `{RootNamespace}.Internal`, whichever `Internal/` subfolder holds them.
 - Everything else defaults to the `RootNamespace`.
 
+Under `fabric/`, the Fabric root, Fabric.Application, Fabric.Identity and Fabric.Programs pin and declare
+`Assimalign.Cohesion.Fabric`, and Fabric.Web.Application pins `Assimalign.Cohesion.Fabric.Web`. Fabric.Storage
+pins `Assimalign.Cohesion.Fabric.Storage.ResourceModel`, and Fabric.Storage.Application pins the retired
+`Assimalign.Cohesion.Fabric.Providers`. Every other fabric project pins its assembly name. Files kept out of
+the build under `<Compile Remove>` may still declare the retired namespaces. Internal types in a shared
+namespace include their area in their name to prevent collisions.
+
 ### Target framework
 - Libraries target `net10.0` — but the target framework is centrally managed via `TargetFrameworkLatest` in `build/Targets/Build.TargetFramework.props`, so per-project overrides are normally not needed.
 - Sanctioned exception: `analyzers/` projects (Roslyn analyzers/codefixes/generators) target `netstandard2.0` with `IsAotCompatible=false` via `analyzers/Directory.Build.props`, because Roslyn components load inside the compiler. Placement, naming and diagnostic tracking follow [analyzers.md](analyzers.md).
@@ -61,6 +68,16 @@ become customer projects.
 </PropertyGroup>
 ```
 These are also centrally managed. Don't duplicate per project unless the project genuinely needs to deviate.
+
+### XML documentation summaries
+
+Always put the opening `<summary>` tag, the summary text, and the closing `</summary>` tag on separate `///` lines. Never write an inline `<summary>`, even for a single sentence.
+
+```csharp
+/// <summary>
+/// Your summary.
+/// </summary>
+```
 
 ### Markdown files use UPPERCASE
 - ✅ `README.md`, `CONTRIBUTING.md`, `LICENSE`
@@ -86,6 +103,10 @@ These are also centrally managed. Don't duplicate per project unless the project
   `StronglyTypedNamespace` and `StronglyTypedFileName`. It generates an **internal** `ErrorMessages`
   class in the project's `RootNamespace` under `$(IntermediateOutputPath)`. A project only adds the
   resource file; no checked-in `Designer.cs`, Visual Studio `Generator` or `LastGenOutput` metadata.
+  A project that shares its `RootNamespace` with other assemblies (such as Fabric.Identity, which
+  shares `Assimalign.Cohesion.Fabric`) sets `CohesionErrorMessagesClassName` and
+  `CohesionErrorMessagesNamespace` in its csproj, so the accessor carries its area in its name in
+  `{RootNamespace}.Internal` (`IdentityErrorMessages`), as the namespace rule asks of internal types.
 - Read `ErrorMessages.<Name>`. For parameters use
   `string.Format(CultureInfo.CurrentCulture, ErrorMessages.<Name>, args...)`, with numbered
   placeholders and the existing text preserved. Keep messages that omit request input that way.
@@ -311,6 +332,24 @@ Captured parameters become explicit `_camelCase` fields assigned in an explicit 
 Positional **records** (`record Foo(int X)`, `record struct Foo(int X)`) are not primary
 constructors in this sense: their parameters generate properties, `Deconstruct`, and positional
 patterns, so they stay.
+
+### `EditorBrowsableAttribute`
+Never use `[EditorBrowsable]`. A member that has to be hidden from IntelliSense means the
+abstraction is wrong: the member is on a type whose callers should not see it. Fix the shape
+instead, in this order:
+- **Delete it** when it existed only for a refusal, a test, or a stand-in.
+- **Make it `internal`** when every caller is in the same assembly (`InternalsVisibleTo` stays for
+  tests).
+- **Keep it `protected`** when it is a hook only derived types call.
+- **Make it plain public** when it is honest information about the object, or API on a type only
+  provider or platform authors use.
+- **Move it to the type's own interface, implemented explicitly**, when another assembly needs it on
+  a type whose callers should not see it (name the interface `I<TypeName>`; the caller casts to it).
+
+Fabric follows this rule. `web-area.md` still prescribes an `[EditorBrowsable(Never)]`
+`<Feature>Components` class for a required-argument component integration, and a few libraries and
+one generator still use or emit the attribute; a follow-up work item covers the rest of the
+repository.
 
 ## Naming conventions
 

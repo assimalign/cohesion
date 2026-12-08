@@ -100,7 +100,7 @@ intentional behavioral breaking change (#1490); the public member signatures are
 
 ## Frozen runtime contract
 
-`AppEnvironment.Variables` is the only .NET home of the version 1 runtime contract
+`AppEnvironment.Variables` is the only .NET home of the version 2 runtime contract
 documented in `docs/RUNTIME_CONTRACT.md`. Its fixed names and parameterized patterns are
 `public const string` values. Constants are inlined into consuming assemblies, so changing any
 value is a breaking wire-contract change rather than an ordinary implementation change. The Core
@@ -109,7 +109,9 @@ equal the document's variable table exactly, in order, and no line containing `C
 string literal, or comment) may appear outside that file in the `src/` C# files of `libraries/Core`
 or `libraries/Hosting`. XML docs name a
 variable with `<see cref="AppEnvironment.Variables.X"/>` instead.
-Future `AppEnvironment` work must leave `Variables` where it is and as it is.
+The platform supplies the full resource ID and the running tier and revision. The kernel agent
+uses the control-plane endpoint to identify managed programs and reads the bootstrap credential
+and transport trust bundle from the supplied paths.
 
 The contract lives on `AppEnvironment` because that type was always meant to hold it: it has been
 Cohesion's process-environment reader since the initial push, `ResourceEnvironment` was created
@@ -118,9 +120,10 @@ folded it back, moving its readers onto `AppEnvironment` and its constants and b
 `AppEnvironment.Variables`. `AppEnvironment.Keys.EnvironmentKey` is `Variables.Environment`, so
 the environment-name rule and the contract share one literal.
 
-The `Variables` name builders (`Endpoint`, `Dependency`, `Mount`) apply one ordinal ASCII
-normalization rule to endpoint, resource, and mount components: lowercase ASCII is uppercased,
+The `Variables` name builders (`Endpoint`, `Dependency`, `Mount`, `TierVariable`, `TierSetting`)
+apply one ordinal ASCII normalization rule to name components. Lowercase ASCII is uppercased,
 ASCII letters and digits are retained, and each other character becomes one underscore.
+`TierSetting` joins normalized settings path components with double underscores.
 `Configuration` inserts its section and key verbatim. `AppEnvironment`'s readers
 (`TryGetEndpoint`, `TryGetDependency`, `TryGetMount`) compose every name they read through those
 builders. Typed endpoint readers return `System.Uri`. The BCL type already owns scheme, host,
@@ -345,8 +348,6 @@ bool isMatch = pattern.IsMatch("settings/appsettings.json");
 
 string environmentName = AppEnvironment.GetEnvironmentName();
 ```
-
-`AppEnvironment.Variables.TrustBundlePath` is the additive transport trust-anchor path immediately after the bootstrap path. Its contents are certificates only; the variable is reserved (`docs/RUNTIME_CONTRACT.md`), and the platform that sets it owns reading the file and validating chains. The constant, runtime table, and golden variable list remain in identical order.
 
 ## Build-generated resources (#1467)
 

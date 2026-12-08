@@ -1,0 +1,17 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+	<PropertyGroup>
+		<RootNamespace>Assimalign.Cohesion.Fabric</RootNamespace>
+		<Nullable>enable</Nullable>
+		<Description>Portable role and role assignment resources for Cohesion Fabric.</Description>
+		<CohesionErrorMessagesClassName>IdentityErrorMessages</CohesionErrorMessagesClassName>
+		<CohesionErrorMessagesNamespace>Assimalign.Cohesion.Fabric.Internal</CohesionErrorMessagesNamespace>
+	</PropertyGroup>
+	<ItemGroup>
+		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric" />
+	</ItemGroup>
+	<ItemGroup>
+		<CohesionValueType Include="ValueObjects\IdentityId.cs" ObjectRuntimeType="Guid" ObjectNamespace="Assimalign.Cohesion.Fabric" ObjectAccessModifier="public" ObjectHasImplicitOperators="true" ObjectHasIsValidMethod="false" />
+		<CohesionValueType Include="ValueObjects\RoleId.cs" ObjectRuntimeType="Guid" ObjectNamespace="Assimalign.Cohesion.Fabric" ObjectAccessModifier="public" ObjectHasImplicitOperators="true" ObjectHasIsValidMethod="false" />
+		<CohesionValueType Include="ValueObjects\RoleValue.cs" ObjectRuntimeType="String" ObjectNamespace="Assimalign.Cohesion.Fabric" ObjectAccessModifier="public" ObjectHasImplicitOperators="true" ObjectHasIsValidMethod="false" />
+	</ItemGroup>
+</Project>

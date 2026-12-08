@@ -1,0 +1,43 @@
+﻿using System;
+
+namespace Assimalign.Cohesion.Fabric;
+
+/// <summary>
+/// A resource with typed desired properties.
+/// </summary>
+/// <typeparam name="TProperties">The type of the resource properties.</typeparam>
+public abstract class Resource<TProperties> : Resource, IResource 
+    where TProperties : ResourceProperties
+{
+    private TProperties? _properties;
+
+    /// <summary>
+    /// Gets or sets the resource's desired properties.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The properties have yet to be assigned.</exception>
+    /// <exception cref="ArgumentNullException">The assigned value is <see langword="null"/>.</exception>
+    public TProperties Properties
+    {
+        get => _properties ?? throw new InvalidOperationException(ErrorMessages.ResourcePropertiesUnassigned);
+        set
+        {
+            ArgumentNullException.ThrowIfNull(value);
+            _properties = value;
+        }
+    }
+
+    IResourceProperties? IResource.Properties => _properties;
+
+    internal override Resource Detach()
+    {
+        var copy = (Resource<TProperties>)base.Detach();
+        copy._properties = (TProperties?)_properties?.Detach();
+        return copy;
+    }
+
+
+    public virtual void Configure(Action<TProperties> configure)
+    {
+        configure.Invoke(Properties);
+    }
+}

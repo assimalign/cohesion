@@ -13,6 +13,29 @@ public class HostTests
 {
     public const string DisplayPrefix = $"Cohesion Test [Hosting] - Host: ";
 
+    [Fact(DisplayName = DisplayPrefix + "Composes the managed runtime contract automatically")]
+    public async Task StartAsync_WithManagedEnvironment_ShouldKeepComposedProgramRuntime()
+    {
+        // Arrange
+        using var scope = AppEnvironment.Enter(AppEnvironmentScope.Create(new Dictionary<string, string>
+        {
+            [AppEnvironment.Variables.ControlPlaneEndpoint] = "https://control.example.test",
+            [AppEnvironment.Variables.Resource] = "Cohesion.Web/applications/orders",
+        }, CancellationToken.None));
+        var host = new TestHost(new TestHostOptions());
+        await using IHost lifetime = host;
+        var runtime = host.Context.ProgramRuntime;
+
+        // Act
+        await lifetime.StartAsync(CancellationToken.None);
+
+        // Assert
+        lifetime.Context.State.ShouldBe(HostState.Started);
+        host.Context.ProgramRuntime.ShouldBeSameAs(runtime);
+        runtime.IsManaged.ShouldBeTrue();
+        runtime.Resource.ShouldBe("Cohesion.Web/applications/orders");
+    }
+
     [Theory(DisplayName = DisplayPrefix + "Rollback enumeration failures preserve the startup fault and allow a failing retry")]
     [InlineData(false)]
     [InlineData(true)]

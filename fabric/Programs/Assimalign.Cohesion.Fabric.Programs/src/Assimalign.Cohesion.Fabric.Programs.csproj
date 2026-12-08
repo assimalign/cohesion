@@ -1,0 +1,40 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+	<PropertyGroup>
+		<RootNamespace>Assimalign.Cohesion.Fabric</RootNamespace>
+		<Nullable>enable</Nullable>
+		<Description>Shared contracts and desired state for project-backed Fabric resources.</Description>
+	</PropertyGroup>
+	<ItemGroup>
+	  <Compile Remove="Declarations\**" />
+	  <Compile Remove="Extensions\**" />
+	  <Compile Remove="Internal\**" />
+	  <Compile Remove="NewFolder\**" />
+	  <Compile Remove="Platforms\**" />
+	  <Compile Remove="Projects\**" />
+	  <Compile Remove="Resources\**" />
+	  <Compile Remove="Sections\**" />
+	  <EmbeddedResource Remove="Declarations\**" />
+	  <EmbeddedResource Remove="Extensions\**" />
+	  <EmbeddedResource Remove="Internal\**" />
+	  <EmbeddedResource Remove="NewFolder\**" />
+	  <EmbeddedResource Remove="Platforms\**" />
+	  <EmbeddedResource Remove="Projects\**" />
+	  <EmbeddedResource Remove="Resources\**" />
+	  <EmbeddedResource Remove="Sections\**" />
+	  <None Remove="Declarations\**" />
+	  <None Remove="Extensions\**" />
+	  <None Remove="Internal\**" />
+	  <None Remove="NewFolder\**" />
+	  <None Remove="Platforms\**" />
+	  <None Remove="Projects\**" />
+	  <None Remove="Resources\**" />
+	  <None Remove="Sections\**" />
+	</ItemGroup>
+	<ItemGroup>
+	  <Compile Remove="Abstractions\IProgramDeclaration.cs" />
+	  <Compile Remove="ProgramResourceIdentity.cs" />
+	</ItemGroup>
+	<ItemGroup>
+		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric" />
+	</ItemGroup>
+</Project>

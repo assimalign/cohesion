@@ -122,6 +122,7 @@ $script:CohesionReleaseLibrary = @(
 
     # libraries/Hosting
     'libraries/Hosting/Assimalign.Cohesion.Hosting'
+    'libraries/Hosting/Assimalign.Cohesion.Hosting.Agent'
 
     # libraries/Http
     'libraries/Http/Assimalign.Cohesion.Http'
@@ -199,11 +200,24 @@ $script:CohesionReleaseLibrary = @(
     'libraries/Security/Assimalign.Cohesion.Security.DataProtection'
 
     # fabric/ (the application model's root, .claude/rules/fabric.md)
-    'fabric/Fabric/Assimalign.Cohesion.Fabric'
-    'fabric/InProcess/Assimalign.Cohesion.Fabric.InProcess'
-    'fabric/Networking/Assimalign.Cohesion.Networking'
-    'fabric/Storage/Assimalign.Cohesion.Storage'
-    'fabric/Workloads/Assimalign.Cohesion.Workloads'
+    'fabric/Core/Assimalign.Cohesion.Fabric'
+    'fabric/Core/Assimalign.Cohesion.Fabric.Application'
+    'fabric/Core/Assimalign.Cohesion.Fabric.Application.Hosting'
+    'fabric/Core/Assimalign.Cohesion.Fabric.Platforms'
+    'fabric/Core/Assimalign.Cohesion.Fabric.ResourceManager'
+    'fabric/Core/Assimalign.Cohesion.Fabric.ResourceManager.Hosting'
+    'fabric/Identity/Assimalign.Cohesion.Fabric.Identity'
+    'fabric/Identity/Assimalign.Cohesion.Fabric.Identity.ResourceManager'
+    'fabric/Networking/Assimalign.Cohesion.Fabric.Networking'
+    'fabric/Programs/Assimalign.Cohesion.Fabric.Programs'
+    'fabric/Storage/Assimalign.Cohesion.Fabric.Storage'
+    'fabric/Storage/Assimalign.Cohesion.Fabric.Storage.Application'
+    'fabric/Storage/Assimalign.Cohesion.Fabric.Storage.ResourceManager'
+    'fabric/Web/Assimalign.Cohesion.Fabric.Web'
+    'fabric/Web/Assimalign.Cohesion.Fabric.Web.Application'
+    'fabric/Web/Assimalign.Cohesion.Fabric.Web.ResourceManager'
+    'fabric/Workloads/Assimalign.Cohesion.Fabric.Workloads'
+    'fabric/Workloads/Assimalign.Cohesion.Fabric.Workloads.ResourceManager'
 
     # resources/ApiManager
     'resources/ApiManager/Assimalign.Cohesion.ApiManager'

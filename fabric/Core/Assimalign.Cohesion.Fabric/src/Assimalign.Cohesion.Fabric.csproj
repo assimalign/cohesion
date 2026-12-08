@@ -1,0 +1,19 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+	<PropertyGroup>
+		<RootNamespace>Assimalign.Cohesion.Fabric</RootNamespace>
+		<Nullable>enable</Nullable>
+		<Description>Core fabric declarations and resource model value objects.</Description>
+	</PropertyGroup>
+	<ItemGroup>
+		<CohesionProjectReference Include="Assimalign.Cohesion.Core" />
+	</ItemGroup>
+	<ItemGroup>
+		<CohesionValueType Include="ValueObjects\ResourceId.cs" ObjectRuntimeType="String" ObjectNamespace="Assimalign.Cohesion.Fabric" ObjectAccessModifier="public" ObjectHasImplicitOperators="true" ObjectHasIsValidMethod="false" />
+		<CohesionValueType Include="ValueObjects\ResourceName.cs" ObjectRuntimeType="String" ObjectNamespace="Assimalign.Cohesion.Fabric" ObjectAccessModifier="public" ObjectHasImplicitOperators="true" ObjectHasIsValidMethod="false" />
+		<CohesionValueType Include="ValueObjects\ResourceCategory.cs" ObjectKind="Class" ObjectRuntimeType="String" ObjectNamespace="Assimalign.Cohesion.Fabric" ObjectAccessModifier="public" ObjectHasImplicitOperators="true" ObjectHasIsValidMethod="false" />
+		<CohesionValueType Include="ValueObjects\ApplicationId.cs" ObjectRuntimeType="String" ObjectNamespace="Assimalign.Cohesion.Fabric" ObjectAccessModifier="public" ObjectHasImplicitOperators="false" ObjectHasIsValidMethod="false" />
+		<CohesionValueType Include="ValueObjects\ApplicationName.cs" ObjectRuntimeType="string" ObjectNamespace="Assimalign.Cohesion.Fabric" ObjectAccessModifier="public" ObjectHasImplicitOperators="true" ObjectHasIsValidMethod="false" />
+		<CohesionValueType Include="ValueObjects\TenantId.cs" ObjectRuntimeType="String" ObjectNamespace="Assimalign.Cohesion.Fabric" ObjectAccessModifier="public" ObjectHasImplicitOperators="false" ObjectHasIsValidMethod="false" />
+		<CohesionValueType Include="ValueObjects\TenantName.cs" ObjectRuntimeType="String" ObjectNamespace="Assimalign.Cohesion.Fabric" ObjectAccessModifier="public" ObjectHasImplicitOperators="true" ObjectHasIsValidMethod="false" />
+	</ItemGroup>
+</Project>

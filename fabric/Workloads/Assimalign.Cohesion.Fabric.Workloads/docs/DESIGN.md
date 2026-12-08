@@ -1,0 +1,74 @@
+# Assimalign.Cohesion.Fabric.Workloads Design
+
+## Design intent
+
+Fabric.Workloads defines the portable desired state of a workload. A platform realizes it through
+a `WorkloadResourceProvider` from Fabric.Workloads.ResourceManager.
+
+## Family map
+
+Fabric.Workloads.ResourceManager references Fabric.Workloads, which depends on Fabric and Fabric.Programs.
+
+```mermaid
+flowchart LR
+    Area["Assimalign.Cohesion.Fabric.Workloads.ResourceManager"] --> Model["Assimalign.Cohesion.Fabric.Workloads"]
+    Model --> FabricModel["Assimalign.Cohesion.Fabric"]
+    Model --> Programs["Assimalign.Cohesion.Fabric.Programs"]
+```
+
+## The resource
+
+`WorkloadResource` derives from `Resource<WorkloadResourceProperties>`, the same shape as the web
+resource. Its category is `cohesion.workloads/workload`. One type covers image and program
+workloads (decided 2026-12-08): `Image` and `Program` sit side by side in the flat properties,
+and the definition requires exactly one. `Source` is computed from them and throws
+`InvalidOperationException` when the properties name neither or both.
+
+The properties are `Image`, `Program`, `Tier`, `Replicas` (default 1), `Ports`, `Settings`
+(ordinal keys), `Stateful`, `OneShot`, `Mounts`, `Readiness` and `Identity`. The collections are
+created with the properties and cannot be replaced. `WorkloadPort`, `WorkloadMount`,
+`WorkloadProbe` and `WorkloadSource` keep their own constructor checks.
+
+## Decisions
+
+- **Rules run at admission, not at construction** (decided 2026-12-08).
+  `WorkloadResourceDefinition.ValidateAsync` reports each broken rule as an error diagnostic.
+  `WorkloadsModelSection` only records prerequisites: each mounted volume and each local resource
+  whose output a setting reads.
+- **A change may replace `replicas`.** It is the one entry in `Writable`. The value must be an
+  `int`; a value of another type is refused by `WithChanges`.
+
+| Code | Path | Rule |
+| --- | --- | --- |
+| `WorkloadSourceRequired` | none | An image, or a program with a project path or assembly name |
+| `WorkloadSourceAmbiguous` | none | Not both an image and a program |
+| `WorkloadTierRequiresProgram` | `tier` | A tier is not blank and needs a program |
+| `WorkloadReplicasInvalid` | `replicas` | Zero or more replicas |
+| `WorkloadStatefulReplicasInvalid` | `replicas` | A stateful workload runs at most one replica |
+| `WorkloadMountRequiresStateful` | `mounts` | Only a stateful workload mounts volumes |
+| `WorkloadMountPathDuplicate` | `mounts[i].path` | One volume per mount path |
+
+## The document
+
+```json
+{
+  "program": { "projectPath": "Jobs/Jobs.csproj", "assemblyName": "Test.Jobs" },
+  "tier": "batch",
+  "replicas": 1,
+  "ports": [{ "name": "http", "number": 8080, "protocol": "Tcp" }],
+  "settings": { "Label": "jobs", "Upstream": { "$ref": "tenants/test/applications/catalog/providers/cohesion.storage/volume/resources/data", "output": "url" } },
+  "stateful": true,
+  "oneShot": false,
+  "mounts": [{ "volume": "cohesion.storage/volume/data", "path": "/data" }],
+  "readiness": { "port": "http", "path": "/ready", "period": "00:00:10" },
+  "identity": "cohesion.identity/identity/worker"
+}
+```
+
+An image workload writes `"image": "example.com/jobs:1"` in place of `program` and `tier`. The
+probe period is a time span in the invariant `c` format. Enumerations travel by name. A setting is
+a plain string when it is a literal and a reference object when it is an output. Read accepts
+both or neither of `image` and `program` and leaves that to the definition. An unknown property, a
+missing required field (a port's `name` or `number`, a mount's `volume` or `path`, the probe's
+`port` or `path`) or a malformed value makes the serializer refuse the document with an
+`InvalidDataException` that names the field.

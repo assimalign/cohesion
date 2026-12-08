@@ -18,37 +18,39 @@ namespace Assimalign.Cohesion.Database.Hosting.Tests;
 
 public sealed class DatabaseHealthEndpointTests
 {
-    [Theory(DisplayName = "Cohesion Test [Database.Hosting] - Health: explicit unmanaged endpoint and managed http binding answer probes (#1790)")]
+    [Theory(DisplayName = "Cohesion Test [Database.Hosting] - Health: explicit endpoint answers probes with and without a control plane")]
     [InlineData(false)]
     [InlineData(true)]
     public async Task AddHealthEndpoint_ConfiguredApplication_ShouldServeAndReleaseListener(bool managed)
     {
-        // Arrange: keep both ports reserved during Build. A managed host must override the
-        // explicit endpoint, which stays occupied until the end of the test.
+        // Arrange: keep the assigned port occupied so an implicit bind would fail.
         using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         using var assigned = new TcpListener(IPAddress.Loopback, 0);
         using var explicitBind = new TcpListener(IPAddress.Loopback, 0);
         assigned.Start();
         explicitBind.Start();
-        int port = ((IPEndPoint)assigned.LocalEndpoint).Port;
+        int port = ((IPEndPoint)explicitBind.LocalEndpoint).Port;
         var endpoint = new Uri($"http://127.0.0.1:{port}");
-        using var environment = AppEnvironment.Enter(AppEnvironmentScope.Create(new Dictionary<string, string>
+        var variables = new Dictionary<string, string>
         {
-            [AppEnvironment.Variables.Gateway] = managed ? "test" : "",
+            [AppEnvironment.Variables.Platform] = "test",
             [AppEnvironment.Variables.Endpoint("http", "HOST")] = "127.0.0.1",
-            [AppEnvironment.Variables.Endpoint("http", "PORT")] = port.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            [AppEnvironment.Variables.Endpoint("http", "PORT")] = ((IPEndPoint)assigned.LocalEndpoint).Port.ToString(System.Globalization.CultureInfo.InvariantCulture),
             [AppEnvironment.Variables.Endpoint("http", "SCHEME")] = "http",
-        }, guard.Token));
-        DatabaseApplicationBuilder builder = DatabaseApplication.CreateBuilder();
-        builder.AddHealthEndpoint(new Uri($"http://127.0.0.1:{((IPEndPoint)explicitBind.LocalEndpoint).Port}"))
-            .ShouldBeSameAs(builder);
-        if (!managed)
+        };
+        if (managed)
         {
-            builder.AddHealthEndpoint(endpoint); // Last explicit configuration wins.
+            variables[AppEnvironment.Variables.ControlPlaneEndpoint] = "https://control.test:443";
+            variables[AppEnvironment.Variables.Resource] = "test/Cohesion.Database/databases/sample";
         }
+        using var environment = AppEnvironment.Enter(AppEnvironmentScope.Create(variables, guard.Token));
+        DatabaseApplicationBuilder builder = DatabaseApplication.CreateBuilder();
+        builder.AddHealthEndpoint(new Uri($"http://127.0.0.1:{((IPEndPoint)assigned.LocalEndpoint).Port}"))
+            .ShouldBeSameAs(builder);
+        builder.AddHealthEndpoint(endpoint);
         await using DatabaseApplication application = builder.Build();
         application.Context.HostedServices.OfType<DatabaseAdminEndpointService>().ShouldHaveSingleItem();
-        assigned.Stop();
+        explicitBind.Stop();
         using var client = new HttpClient { BaseAddress = endpoint };
 
         // Act
@@ -69,12 +71,15 @@ public sealed class DatabaseHealthEndpointTests
         refusal.SocketErrorCode.ShouldBe(SocketError.ConnectionRefused);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Database.Hosting] - Health: unmanaged platform values alone create no listener (#1790)")]
-    public async Task Build_WithoutGatewayOrExplicitEndpoint_ShouldCreateNoHealthListener()
+    [Fact(DisplayName = "Cohesion Test [Database.Hosting] - Health: a managed HTTP assignment alone creates no listener")]
+    public async Task Build_WithManagedAssignmentOnly_ShouldCreateNoHealthListener()
     {
         // Arrange
         using var environment = AppEnvironment.Enter(AppEnvironmentScope.Create(new Dictionary<string, string>
         {
+            [AppEnvironment.Variables.Platform] = "test",
+            [AppEnvironment.Variables.ControlPlaneEndpoint] = "https://control.test:443",
+            [AppEnvironment.Variables.Resource] = "test/Cohesion.Database/databases/sample",
             [AppEnvironment.Variables.Endpoint("http", "HOST")] = "127.0.0.1",
             [AppEnvironment.Variables.Endpoint("http", "PORT")] = "5740",
             [AppEnvironment.Variables.Endpoint("http", "SCHEME")] = "http",
@@ -103,7 +108,9 @@ public sealed class DatabaseHealthEndpointTests
         var endpoint = new Uri($"http://127.0.0.1:{((IPEndPoint)reservation.LocalEndpoint).Port}");
         using var environment = AppEnvironment.Enter(AppEnvironmentScope.Create(new Dictionary<string, string>
         {
-            [AppEnvironment.Variables.Gateway] = "test",
+            [AppEnvironment.Variables.Platform] = "test",
+            [AppEnvironment.Variables.ControlPlaneEndpoint] = "https://control.test:443",
+            [AppEnvironment.Variables.Resource] = "test/Cohesion.Database/databases/sample",
             [AppEnvironment.Variables.Endpoint("http", "HOST")] = host,
             [AppEnvironment.Variables.Endpoint("http", "PORT")] = "5740",
             [AppEnvironment.Variables.Endpoint("http", "SCHEME")] = scheme,

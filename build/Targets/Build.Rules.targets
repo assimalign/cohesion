@@ -62,14 +62,15 @@
 
 	    Fabric boundary (projects under fabric/; .claude/rules/fabric.md):
 
-	        * COHFAB001 - Fabric areas do not reference each other (rule F4). A
-	          project under fabric/<Area>/ may reference the fabric root
-	          (fabric/Fabric/) and libraries/, never another fabric area. Areas
-	          meet through $ref values in the resource document. The fabric root
-	          and the in-process platform (fabric/InProcess/) are not areas: the
-	          root references no area, and a platform implements all of them.
-	          Harness folders are exempt. Checked in the same two layers as
-	          COHLIB001.
+	        * COHFAB002 - Portable area models can reference the shared model and
+	          peer area models. Shared Fabric stays below the rest of fabric/,
+	          and other Core projects stay within Core.
+
+	        * COHFAB003 - Within fabric/, only Fabric.Application.Hosting and
+	          Fabric.ResourceManager.Hosting may depend on shared Hosting, Hosting.* or
+	          DependencyInjection. Shipped fabric
+	          projects cannot depend on Fabric.Application.Hosting. Both layers check the
+	          boundary. Harness folders are exempt. No opt-out.
 
 	    Library and SDK boundary (projects under libraries/, fabric/ and sdks/):
 
@@ -239,20 +240,11 @@
 		<_CohesionLibrarySdkAreaDirectory Condition="'$(_CohesionLibrarySdkArea)' != ''">$(_CohesionResourcesDirectoryNormalized.ToLowerInvariant())$(_CohesionLibrarySdkArea.ToLowerInvariant())/</_CohesionLibrarySdkAreaDirectory>
 	</PropertyGroup>
 
-	<!-- COHFAB001 scope (rule F4). The fabric area is the path segment after fabric/, relative to
-	     the repository root. The fabric root (fabric/Fabric/) and the in-process platform
-	     (fabric/InProcess/) are not areas. Harness segments are exempt, as for COHLIB001. -->
 	<PropertyGroup>
 		<_CohesionFabricDirectoryNormalized>$(_CohesionRepositoryRootNormalized)fabric/</_CohesionFabricDirectoryNormalized>
 		<_CohesionFabricArea></_CohesionFabricArea>
 		<_CohesionFabricArea Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('$(_CohesionRepositoryRelativeDirectory)', '(?i)^fabric/[^/]+/'))">$([System.Text.RegularExpressions.Regex]::Replace('$(_CohesionRepositoryRelativeDirectory)', '(?i)^fabric/([^/]+)/.*$', '$1'))</_CohesionFabricArea>
-		<_CohesionFabricAreaRuleApplies>false</_CohesionFabricAreaRuleApplies>
-		<_CohesionFabricAreaRuleApplies Condition="'$(_CohesionFabricArea)' != ''
-		                                           AND '$(_CohesionFabricArea.ToLowerInvariant())' != 'fabric'
-		                                           AND '$(_CohesionFabricArea.ToLowerInvariant())' != 'inprocess'
-		                                           AND !$([System.Text.RegularExpressions.Regex]::IsMatch('$(_CohesionRepositoryRelativeDirectory)', '(?i)(^|/)(tests|examples|samples|fixtures)(/|$)'))">true</_CohesionFabricAreaRuleApplies>
-		<_CohesionFabricOwnAreaDirectoryLower Condition="'$(_CohesionFabricAreaRuleApplies)' == 'true'">$(_CohesionFabricDirectoryNormalized.ToLowerInvariant())$(_CohesionFabricArea.ToLowerInvariant())/</_CohesionFabricOwnAreaDirectoryLower>
-		<_CohesionFabricRootDirectoryLower>$(_CohesionFabricDirectoryNormalized.ToLowerInvariant())fabric/</_CohesionFabricRootDirectoryLower>
+		<_CohesionFabricRootDirectoryLower>$(_CohesionFabricDirectoryNormalized.ToLowerInvariant())core/</_CohesionFabricRootDirectoryLower>
 
 		<!-- COHRES005 scope (rule F3): every shipped resource project except the ResourceManager's
 		     hosting module, the area's own resource provider, and the ResourceManager area's
@@ -268,6 +260,30 @@
 		<_CohesionResourceProviderRuleApplies>false</_CohesionResourceProviderRuleApplies>
 		<_CohesionResourceProviderRuleApplies Condition="'$(_CohesionResourceBoundaryRulesApply)' == 'true'
 		                                               AND '$(_CohesionIsResourceProviderProject)' == 'true'">true</_CohesionResourceProviderRuleApplies>
+	</PropertyGroup>
+
+	<!-- COHFAB002 scope (rule F6). Select the narrow model rules before the Core/ family rule.
+	     COHLIB001 already identifies repository-relative paths and excludes harness projects. -->
+	<PropertyGroup Condition="'$(_CohesionLibraryRuleApplies)' == 'true' AND '$(_CohesionFabricArea)' != ''">
+		<_CohesionFabricProjectPath>$([System.String]::Copy('$(MSBuildProjectFullPath)').Replace('\', '/'))</_CohesionFabricProjectPath>
+		<!-- Match the current and legacy model names at their conventional project paths. -->
+		<_CohesionFabricRootModelPattern>(?i)^$([System.Text.RegularExpressions.Regex]::Escape('$(_CohesionFabricRootDirectoryLower)'))(?&lt;rootModel>Assimalign[.]Cohesion[.]Fabric(?:[.]ResourceModel)?)/src/\k&lt;rootModel>[.]csproj$</_CohesionFabricRootModelPattern>
+		<_CohesionFabricAreaModelPattern>(?i)^$([System.Text.RegularExpressions.Regex]::Escape('$(_CohesionFabricDirectoryNormalized)'))(?!(?:Core|InProcess)/)(?&lt;area>[^/]+)/(?&lt;areaModel>Assimalign[.]Cohesion[.]Fabric[.]\k&lt;area>(?:[.]ResourceModel)?)/src/\k&lt;areaModel>[.]csproj$</_CohesionFabricAreaModelPattern>
+		<_CohesionFabricModelPattern>$(_CohesionFabricRootModelPattern)|$(_CohesionFabricAreaModelPattern)</_CohesionFabricModelPattern>
+		<_CohesionFabricLayer Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('$(_CohesionFabricProjectPath)', '$(_CohesionFabricRootModelPattern)'))">RootModel</_CohesionFabricLayer>
+		<_CohesionFabricLayer Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('$(_CohesionFabricProjectPath)', '$(_CohesionFabricAreaModelPattern)'))">AreaModel</_CohesionFabricLayer>
+		<_CohesionFabricLayer Condition="'$(_CohesionFabricArea)' == 'Core' AND '$(_CohesionFabricLayer)' == ''">FabricFamily</_CohesionFabricLayer>
+		<_CohesionFabricLayerRequirement Condition="'$(_CohesionFabricLayer)' == 'RootModel'">The shared Fabric resource model cannot depend on another fabric/ project.</_CohesionFabricLayerRequirement>
+		<_CohesionFabricLayerRequirement Condition="'$(_CohesionFabricLayer)' == 'AreaModel'">An area resource model can depend on the shared Fabric model and other area resource models.</_CohesionFabricLayerRequirement>
+		<_CohesionFabricLayerRequirement Condition="'$(_CohesionFabricLayer)' == 'FabricFamily'">A project under fabric/Core/ cannot depend on another fabric/ folder.</_CohesionFabricLayerRequirement>
+	</PropertyGroup>
+	<PropertyGroup Condition="'$(_CohesionLibraryRuleApplies)' == 'true' AND $(_CohesionRepositoryRelativeDirectory.ToLowerInvariant().StartsWith('fabric/'))">
+		<_CohesionFabricHostingRuleApplies>true</_CohesionFabricHostingRuleApplies>
+		<_CohesionFabricHostingName>Assimalign.Cohesion.Fabric.Application.Hosting</_CohesionFabricHostingName>
+		<_CohesionFabricHostingProject>$(_CohesionFabricDirectoryNormalized)Core/$(_CohesionFabricHostingName)/src/$(_CohesionFabricHostingName).csproj</_CohesionFabricHostingProject>
+		<!-- Fabric.ResourceManager.Hosting is the resource manager's composition root and runs on the shared host, as Fabric.Application.Hosting does for an AppHost, so it may reference the shared host too. -->
+		<_CohesionFabricResourceManagerHostingProject>$(_CohesionFabricDirectoryNormalized)Core/Assimalign.Cohesion.Fabric.ResourceManager.Hosting/src/Assimalign.Cohesion.Fabric.ResourceManager.Hosting.csproj</_CohesionFabricResourceManagerHostingProject>
+		<_CohesionSharedHostAssemblyPattern>(?i)^Assimalign\.Cohesion\.(Hosting(\..+)?|DependencyInjection)$</_CohesionSharedHostAssemblyPattern>
 	</PropertyGroup>
 
 	<!-- The opt-out list as items, for filtering the per-assembly COHRES001/002 candidates. -->
@@ -476,55 +492,88 @@
 		       Text="Library resource-isolation rule: '$(MSBuildProjectName)' resolves resources/** assembly/assemblies '@(_CohesionLibraryResourceResolvedReferenceViolation, ', ')' through its direct/transitive/package/HintPath closure. Projects under libraries/, fabric/ and sdks/ never depend on resources/**: move the contract they need into libraries/ and let the resource package reference it. The only exception is the same-area SDK - sdks/Assimalign.Cohesion.Sdk.&lt;Area&gt;/ may reference resources/&lt;Area&gt;/ - and there is no opt-out property. See .claude/rules/build-system.md." />
 	</Target>
 
-	<!-- Project-reference graph layer for COHFAB001 (rule F4): a fabric area references the fabric
-	     root and libraries/, never another fabric area. Judged by the referenced project's full
-	     path, like COHLIB001, so every reference flavor and the transitive closure count. -->
-	<Target Name="ValidateCohesionFabricAreaProjectReferences"
+	<!-- Project paths also catch references that do not contribute a compile-time assembly. -->
+	<Target Name="ValidateCohesionFabricLayerProjectReferences"
 	        BeforeTargets="ResolveAssemblyReferences;CoreCompile"
-	        Condition="'$(_CohesionFabricAreaRuleApplies)' == 'true'">
-
+	        Condition="'$(_CohesionFabricLayerRequirement)' != ''">
 		<ItemGroup>
-			<_CohesionFabricAreaProjectReferenceViolation
+			<_CohesionFabricLayerProjectViolation
 				Include="@(ProjectReference)"
-				Condition="$([System.String]::Copy('%(FullPath)').Replace('\', '/').ToLowerInvariant().StartsWith('$(_CohesionFabricDirectoryNormalized.ToLowerInvariant())'))
-				           AND !$([System.String]::Copy('%(FullPath)').Replace('\', '/').ToLowerInvariant().StartsWith('$(_CohesionFabricRootDirectoryLower)'))
-				           AND !$([System.String]::Copy('%(FullPath)').Replace('\', '/').ToLowerInvariant().StartsWith('$(_CohesionFabricOwnAreaDirectoryLower)'))" />
+				Condition="$([System.String]::Copy('%(ProjectReference.FullPath)').Replace('\', '/').ToLowerInvariant().StartsWith('$(_CohesionFabricDirectoryNormalized.ToLowerInvariant())'))
+				           AND !('$(_CohesionFabricLayer)' == 'AreaModel' AND $([System.Text.RegularExpressions.Regex]::IsMatch($([System.String]::Copy('%(ProjectReference.FullPath)').Replace('\', '/')), '$(_CohesionFabricModelPattern)')))
+				           AND !('$(_CohesionFabricLayer)' == 'FabricFamily' AND $([System.String]::Copy('%(ProjectReference.FullPath)').Replace('\', '/').ToLowerInvariant().StartsWith('$(_CohesionFabricRootDirectoryLower)')))" />
 		</ItemGroup>
 
-		<Error Condition="'@(_CohesionFabricAreaProjectReferenceViolation)' != ''"
-		       Code="COHFAB001"
-		       Text="Fabric area-isolation rule: '$(MSBuildProjectName)' in the '$(_CohesionFabricArea)' fabric area references '@(_CohesionFabricAreaProjectReferenceViolation->'%(Filename)', ', ')' from another fabric area or platform. Fabric areas reference only the fabric root (fabric/Fabric/) and libraries/; they meet through `$ref` values in the resource document (rule F4). There is no opt-out property. See .claude/rules/fabric.md." />
+		<Error Condition="'@(_CohesionFabricLayerProjectViolation)' != ''"
+		       Code="COHFAB002"
+		       Text="Fabric layering rule: '$(MSBuildProjectName)' references forbidden fabric project(s) '@(_CohesionFabricLayerProjectViolation->'%(Filename)', ', ')'. $(_CohesionFabricLayerRequirement) See .claude/rules/fabric.md." />
 	</Target>
 
-	<!-- Resolved-assembly closure layer for COHFAB001: a package-delivered or HintPath copy of
-	     another fabric area's assembly. The name set is every fabric/ project outside this area
-	     and the fabric root. -->
-	<Target Name="ValidateCohesionFabricAreaResolvedReferences"
+	<!-- Index fabric projects by assembly name to catch package, HintPath and transitive assemblies. -->
+	<Target Name="ValidateCohesionFabricLayerResolvedReferences"
 	        AfterTargets="ResolveAssemblyReferences"
-	        Condition="'$(_CohesionFabricAreaRuleApplies)' == 'true'">
-
+	        Condition="'$(_CohesionFabricLayerRequirement)' != ''">
 		<ItemGroup>
-			<_CohesionFabricProjectIndex Include="$(CohesionRepositoryDirectory)fabric\**\*.csproj" />
-			<_CohesionOtherFabricAssemblyName
-				Include="@(_CohesionFabricProjectIndex->'%(Filename)')"
-				Condition="!$([System.String]::Copy('%(FullPath)').Replace('\', '/').ToLowerInvariant().StartsWith('$(_CohesionFabricRootDirectoryLower)'))
-				           AND !$([System.String]::Copy('%(FullPath)').Replace('\', '/').ToLowerInvariant().StartsWith('$(_CohesionFabricOwnAreaDirectoryLower)'))" />
+			<_CohesionFabricLayerProjectIndex Include="$(CohesionRepositoryDirectory)fabric\**\*.csproj" />
 		</ItemGroup>
-
+		<ItemGroup>
+			<_CohesionFabricLayerForbiddenName Include="@(_CohesionFabricLayerProjectIndex->'%(Filename)')"
+				Condition="!('$(_CohesionFabricLayer)' == 'AreaModel' AND $([System.Text.RegularExpressions.Regex]::IsMatch($([System.String]::Copy('%(_CohesionFabricLayerProjectIndex.FullPath)').Replace('\', '/')), '$(_CohesionFabricModelPattern)')))
+				           AND !('$(_CohesionFabricLayer)' == 'FabricFamily' AND $([System.String]::Copy('%(_CohesionFabricLayerProjectIndex.FullPath)').Replace('\', '/').ToLowerInvariant().StartsWith('$(_CohesionFabricRootDirectoryLower)')))" />
+		</ItemGroup>
 		<PropertyGroup>
-			<_CohesionOtherFabricAssemblyNames>;@(_CohesionOtherFabricAssemblyName, ';');</_CohesionOtherFabricAssemblyNames>
-			<_CohesionOtherFabricAssemblyNames>$(_CohesionOtherFabricAssemblyNames.ToLowerInvariant())</_CohesionOtherFabricAssemblyNames>
+			<_CohesionFabricLayerForbiddenNames>;@(_CohesionFabricLayerForbiddenName, ';');</_CohesionFabricLayerForbiddenNames>
+			<_CohesionFabricLayerForbiddenNames>$(_CohesionFabricLayerForbiddenNames.ToLowerInvariant())</_CohesionFabricLayerForbiddenNames>
 		</PropertyGroup>
-
 		<ItemGroup>
-			<_CohesionFabricAreaResolvedReferenceViolation
-				Include="@(ReferencePath->'%(Filename)')"
-				Condition="$(_CohesionOtherFabricAssemblyNames.Contains(';$([System.String]::Copy('%(Filename)').ToLowerInvariant());'))" />
+			<_CohesionFabricLayerResolvedViolation Include="@(ReferencePath->'%(Filename)')"
+				Condition="$(_CohesionFabricLayerForbiddenNames.Contains(';$([System.String]::Copy('%(ReferencePath.Filename)').ToLowerInvariant());'))" />
 		</ItemGroup>
 
-		<Error Condition="'@(_CohesionFabricAreaResolvedReferenceViolation)' != ''"
-		       Code="COHFAB001"
-		       Text="Fabric area-isolation rule: '$(MSBuildProjectName)' in the '$(_CohesionFabricArea)' fabric area resolves '@(_CohesionFabricAreaResolvedReferenceViolation, ', ')' from another fabric area or platform through its direct/transitive/package/HintPath closure. Fabric areas reference only the fabric root (fabric/Fabric/) and libraries/ (rule F4). See .claude/rules/fabric.md." />
+		<Error Condition="'@(_CohesionFabricLayerResolvedViolation)' != ''"
+		       Code="COHFAB002"
+		       Text="Fabric layering rule: '$(MSBuildProjectName)' resolves forbidden fabric assembly/assemblies '@(_CohesionFabricLayerResolvedViolation, ', ')' through its direct/transitive/package/HintPath closure. $(_CohesionFabricLayerRequirement) See .claude/rules/fabric.md." />
+	</Target>
+	<!-- COHFAB003 checks the referenced projects even when they contribute no compile-time assembly. -->
+	<Target Name="ValidateCohesionFabricHostingProjectReferences"
+	        BeforeTargets="ResolveAssemblyReferences;CoreCompile"
+	        Condition="'$(_CohesionFabricHostingRuleApplies)' == 'true'">
+		<ItemGroup>
+			<_CohesionFabricSharedHostProjectViolation Include="@(ProjectReference)"
+				Condition="$([System.String]::Copy('$(MSBuildProjectFullPath)').Replace('\', '/')) != '$(_CohesionFabricHostingProject)'
+				           AND $([System.String]::Copy('$(MSBuildProjectFullPath)').Replace('\', '/')) != '$(_CohesionFabricResourceManagerHostingProject)'
+				           AND $([System.Text.RegularExpressions.Regex]::IsMatch('%(ProjectReference.Filename)', '$(_CohesionSharedHostAssemblyPattern)'))" />
+			<_CohesionFabricHostingProjectViolation Include="@(ProjectReference)"
+				Condition="$([System.String]::Copy('%(ProjectReference.FullPath)').Replace('\', '/')) == '$(_CohesionFabricHostingProject)'" />
+		</ItemGroup>
+
+		<Error Condition="'@(_CohesionFabricSharedHostProjectViolation)' != ''"
+		       Code="COHFAB003"
+		       Text="Fabric hosting boundary: '$(MSBuildProjectName)' references shared hosting project(s) '@(_CohesionFabricSharedHostProjectViolation->'%(Filename)', ', ')'. Within fabric/, only '$(_CohesionFabricHostingName)' and 'Assimalign.Cohesion.Fabric.ResourceManager.Hosting' may depend on Assimalign.Cohesion.Hosting, Assimalign.Cohesion.Hosting.* or Assimalign.Cohesion.DependencyInjection. See .claude/rules/fabric.md." />
+		<Error Condition="'@(_CohesionFabricHostingProjectViolation)' != ''"
+		       Code="COHFAB003"
+		       Text="Fabric hosting boundary: '$(MSBuildProjectName)' references '$(_CohesionFabricHostingName)'. Shipped fabric projects cannot depend on '$(_CohesionFabricHostingName)'. See .claude/rules/fabric.md." />
+	</Target>
+
+	<!-- COHFAB003 also checks transitive, package and HintPath assemblies by name. -->
+	<Target Name="ValidateCohesionFabricHostingResolvedReferences"
+	        AfterTargets="ResolveAssemblyReferences"
+	        Condition="'$(_CohesionFabricHostingRuleApplies)' == 'true'">
+		<ItemGroup>
+			<_CohesionFabricSharedHostResolvedViolation Include="@(ReferencePath->'%(Filename)')"
+				Condition="$([System.String]::Copy('$(MSBuildProjectFullPath)').Replace('\', '/')) != '$(_CohesionFabricHostingProject)'
+				           AND $([System.String]::Copy('$(MSBuildProjectFullPath)').Replace('\', '/')) != '$(_CohesionFabricResourceManagerHostingProject)'
+				           AND $([System.Text.RegularExpressions.Regex]::IsMatch('%(ReferencePath.Filename)', '$(_CohesionSharedHostAssemblyPattern)'))" />
+			<_CohesionFabricHostingResolvedViolation Include="@(ReferencePath->'%(Filename)')"
+				Condition="'%(ReferencePath.Filename)' == '$(_CohesionFabricHostingName)'" />
+		</ItemGroup>
+
+		<Error Condition="'@(_CohesionFabricSharedHostResolvedViolation)' != ''"
+		       Code="COHFAB003"
+		       Text="Fabric hosting boundary: '$(MSBuildProjectName)' resolves shared hosting assembly/assemblies '@(_CohesionFabricSharedHostResolvedViolation, ', ')'. Within fabric/, only '$(_CohesionFabricHostingName)' and 'Assimalign.Cohesion.Fabric.ResourceManager.Hosting' may depend on Assimalign.Cohesion.Hosting, Assimalign.Cohesion.Hosting.* or Assimalign.Cohesion.DependencyInjection. See .claude/rules/fabric.md." />
+		<Error Condition="'@(_CohesionFabricHostingResolvedViolation)' != ''"
+		       Code="COHFAB003"
+		       Text="Fabric hosting boundary: '$(MSBuildProjectName)' resolves '$(_CohesionFabricHostingName)'. Shipped fabric projects cannot depend on '$(_CohesionFabricHostingName)'. See .claude/rules/fabric.md." />
 	</Target>
 
 	<!-- Project-reference graph layer for COHRES005 (rule F3) and COHRES006. -->

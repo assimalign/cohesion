@@ -7,15 +7,17 @@
        builds, where CoreBuild has already run it; GenerateResource stays incremental. -->
   <PropertyGroup>
     <CompileDependsOn>PrepareResources;$(CompileDependsOn)</CompileDependsOn>
+    <CohesionErrorMessagesClassName Condition="'$(CohesionErrorMessagesClassName)' == ''">ErrorMessages</CohesionErrorMessagesClassName>
+    <CohesionErrorMessagesNamespace Condition="'$(CohesionErrorMessagesNamespace)' == ''">$(RootNamespace)</CohesionErrorMessagesNamespace>
   </PropertyGroup>
   <ItemGroup>
     <EmbeddedResource Update="Properties\ErrorMessages.resx">
       <StronglyTypedLanguage>CSharp</StronglyTypedLanguage>
-      <StronglyTypedClassName>ErrorMessages</StronglyTypedClassName>
-      <StronglyTypedNamespace>$(RootNamespace)</StronglyTypedNamespace>
+      <StronglyTypedClassName>$(CohesionErrorMessagesClassName)</StronglyTypedClassName>
+      <StronglyTypedNamespace>$(CohesionErrorMessagesNamespace)</StronglyTypedNamespace>
       <StronglyTypedFileName>$(IntermediateOutputPath)ErrorMessages.g.cs</StronglyTypedFileName>
       <PublicClass>false</PublicClass>
-      <ManifestResourceName>$(RootNamespace).ErrorMessages</ManifestResourceName>
+      <ManifestResourceName>$(CohesionErrorMessagesNamespace).$(CohesionErrorMessagesClassName)</ManifestResourceName>
     </EmbeddedResource>
   </ItemGroup>
   <!-- Existing non-exception strings keep their resource file and accessor name. -->

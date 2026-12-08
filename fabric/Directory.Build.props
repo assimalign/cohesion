@@ -2,7 +2,7 @@
 	<Import Project="..\Directory.Build.props" />
 	<!-- #region Frameworks Specific Props
 			fabric/ follows the libraries/ layout (.claude/rules/fabric.md):
-			/ Area (Fabric, Workloads, Networking, Storage, InProcess)
+			/ Area (Core, Identity, Networking, Programs, Storage, Web, Workloads)
 				/ Project
 					/src
 					/tests

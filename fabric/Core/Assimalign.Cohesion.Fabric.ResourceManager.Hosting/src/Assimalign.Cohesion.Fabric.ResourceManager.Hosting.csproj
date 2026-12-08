@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+	<PropertyGroup>
+		<RootNamespace>Assimalign.Cohesion.Fabric.ResourceManager.Hosting</RootNamespace>
+		<Nullable>enable</Nullable>
+		<Description>Composition and hosting for the Fabric resource manager.</Description>
+		<CohesionErrorMessagesClassName>ResourceManagerErrorMessages</CohesionErrorMessagesClassName>
+		<CohesionErrorMessagesNamespace>$(RootNamespace).Internal</CohesionErrorMessagesNamespace>
+	</PropertyGroup>
+	<ItemGroup>
+		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.ResourceManager" />
+		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Platforms" />
+		<CohesionProjectReference Include="Assimalign.Cohesion.Hosting" />
+	</ItemGroup>
+</Project>

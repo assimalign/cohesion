@@ -117,14 +117,14 @@ public class AppEnvironmentScopeTests
     {
         // Arrange
         AppEnvironmentScope scope = AppEnvironmentScope.Create(
-            new Dictionary<string, string> { [AppEnvironment.Variables.Gateway] = "local" },
+            new Dictionary<string, string> { [AppEnvironment.Variables.Platform] = "local" },
             CancellationToken.None);
 
         // Act
         Task<string?> work;
         using (AppEnvironment.Enter(scope))
         {
-            work = Task.Run(() => AppEnvironment.GetValue(AppEnvironment.Variables.Gateway));
+            work = Task.Run(() => AppEnvironment.GetValue(AppEnvironment.Variables.Platform));
         }
 
         // Assert

@@ -1,0 +1,11 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+	<PropertyGroup>
+		<RootNamespace>Assimalign.Cohesion.Fabric.Web</RootNamespace>
+		<Nullable>enable</Nullable>
+		<CohesionErrorMessagesClassName>WebErrorMessages</CohesionErrorMessagesClassName>
+		<CohesionErrorMessagesNamespace>$(RootNamespace).Internal</CohesionErrorMessagesNamespace>
+	</PropertyGroup>
+	<ItemGroup>
+		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Programs" />
+	</ItemGroup>
+</Project>

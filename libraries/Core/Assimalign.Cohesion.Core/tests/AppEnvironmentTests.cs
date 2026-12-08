@@ -10,6 +10,27 @@ public class AppEnvironmentTests
 {
     private const string DisplayPrefix = "Cohesion Test [Core] - AppEnvironment: ";
 
+    [Theory(DisplayName = DisplayPrefix + "Tier variables normalize the tier and variable names")]
+    [InlineData("store", "placement", "COHESION_TIER_STORE_PLACEMENT")]
+    [InlineData("store", "sql_url", "COHESION_TIER_STORE_SQL_URL")]
+    [InlineData("data--store", "réad.url", "COHESION_TIER_DATA__STORE_R_AD_URL")]
+    public void TierVariable_WithMixedNames_ShouldReturnCanonicalName(string tier, string name, string expected)
+    {
+        string variable = AppEnvironment.Variables.TierVariable(tier, name);
+
+        variable.ShouldBe(expected);
+    }
+
+    [Theory(DisplayName = DisplayPrefix + "Tier settings normalize each component and preserve section boundaries")]
+    [InlineData("store", "CacheSize", "COHESION_TIER_STORE_SETTING__CACHESIZE")]
+    [InlineData("data-store", "Disk:Cache.size:Rétry--count", "COHESION_TIER_DATA_STORE_SETTING__DISK__CACHE_SIZE__R_TRY__COUNT")]
+    public void TierSetting_WithSettingsKey_ShouldReturnCanonicalName(string tier, string key, string expected)
+    {
+        string variable = AppEnvironment.Variables.TierSetting(tier, key);
+
+        variable.ShouldBe(expected);
+    }
+
     [Fact(DisplayName = DisplayPrefix + "Endpoint names use upper-snake normalization")]
     public void Endpoint_WithMixedNameAndSuffix_ShouldReturnCanonicalName()
     {

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+  <data name="IdentityAlreadyAttached" xml:space="preserve"><value>Resource '{0}' already has identity '{1}'.</value></data>
+  <data name="IdentityRoleAssignmentConflict" xml:space="preserve"><value>Identity '{0}' already has role assignment '{1}' with a different role or scope.</value></data>
+  <data name="IdentityPrincipalUnassigned" xml:space="preserve"><value>Identity '{0}' has no principal ID yet. It gets one when a model that declares it through AddIdentity, WithIdentity or a role assignment is built.</value></data>
+  <data name="IdentityAssignmentNameInvalid" xml:space="preserve"><value>The derived role assignment name '{0}' is not a valid resource name. Pass an assignment name to AddRoleAssignment.</value></data>
+  <data name="IdentityPermissionInvalid" xml:space="preserve"><value>Permission value '{0}' is not in the form namespace/type/operation, where the operation is read, write, deploy or actions/verb.</value></data>
+  <data name="PropertyRequired" xml:space="preserve"><value>The property '{0}' of the resource '{1}' is required.</value></data>
+</root>

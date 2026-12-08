@@ -1,0 +1,179 @@
+using System;
+using System.Linq;
+using System.Threading.Tasks;
+
+using Shouldly;
+using Xunit;
+
+using Assimalign.Cohesion.Fabric.ResourceManager.Hosting.Tests.TestObjects;
+using Assimalign.Cohesion.Fabric.Web;
+
+namespace Assimalign.Cohesion.Fabric.ResourceManager.Hosting.Tests;
+
+public sealed class ResourceManagerChangeTests
+{
+    private const string OriginalOrigin = "https://app.example.test";
+    private const string OverrideOrigin = "https://override.example.test";
+
+    private static readonly ApplicationId _application = new(new TenantId("playground"), "storefront");
+    private static readonly ResourceId _storefront = ResourceId.GetWebAppId("storefront");
+    private static readonly ResourceAddress _address = new(_application, _storefront);
+    private static readonly Uri _upstream = new("https://catalog.example.test");
+
+    [Fact(DisplayName = "Cohesion Test [Fabric.ResourceManager.Hosting] - ChangeAsync: Should store the changed cors until the next deploy")]
+    public async Task ChangeAsync_WithCors_ShouldStoreChangeUntilRedeploy()
+    {
+        // Arrange
+        var model = CreateModel();
+        var (manager, log) = CreateManager();
+        var revision = (await manager.DeployAsync(model)).Revision;
+        log.Clear();
+
+        // Act
+        var outcome = await manager.ChangeAsync(CorsChange(revision, OverrideOrigin));
+
+        // Assert
+        outcome.HasError.ShouldBeFalse();
+        log.ShouldBe(["plan storefront", "reconcile storefront"]);
+        var changed = (WebResource)await manager.GetResourceAsync(_address);
+        changed.Properties.Cors.AllowedOrigins.ShouldBe([OverrideOrigin]);
+        changed.Properties.Program.ProjectPath.ShouldBe("web/Storefront.csproj");
+        changed.Properties.UpstreamUrl.ShouldBe(new ResourceValue<Uri>.Literal(_upstream));
+        var declared = (WebResource)model.Definitions.Single().Resource;
+        declared.Properties.Cors.AllowedOrigins.ShouldBe([OriginalOrigin]);
+
+        await manager.DeployAsync(model);
+        ((WebResource)await manager.GetResourceAsync(_address)).Properties.Cors.AllowedOrigins.ShouldBe([OriginalOrigin]);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Fabric.ResourceManager.Hosting] - ChangeAsync: Should report an invalid origin and keep the stored resource")]
+    public async Task ChangeAsync_WithWildcardOrigin_ShouldReportErrorAndKeepResource()
+    {
+        // Arrange
+        var (manager, log) = CreateManager();
+        var revision = (await manager.DeployAsync(CreateModel())).Revision;
+        var before = await manager.GetResourceAsync(_address);
+        log.Clear();
+
+        // Act
+        var outcome = await manager.ChangeAsync(CorsChange(revision, "https://*.example.test"));
+
+        // Assert
+        outcome.HasError.ShouldBeTrue();
+        var diagnostic = outcome.Diagnostics.ShouldHaveSingleItem();
+        diagnostic.Code.ShouldBe("WebCorsOriginInvalid");
+        diagnostic.Path.ShouldBe("cors.allowedOrigins[0]");
+        diagnostic.Resource.ShouldBe(_storefront);
+        log.ShouldBeEmpty();
+        (await manager.GetResourceAsync(_address)).ShouldBeSameAs(before);
+        ((WebResource)before).Properties.Cors.AllowedOrigins.ShouldBe([OriginalOrigin]);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Fabric.ResourceManager.Hosting] - ChangeAsync: Should refuse a property that is not writable")]
+    public async Task ChangeAsync_WithProgram_ShouldThrowNotWritable()
+    {
+        // Arrange
+        var (manager, _) = CreateManager();
+        var revision = (await manager.DeployAsync(CreateModel())).Revision;
+        var request = new ResourceChangeRequest(_address, revision,
+            [new ResourcePropertyChange("program", new ProgramInfo { ProjectPath = "other.csproj" })]);
+
+        // Act & Assert
+        var exception = await Should.ThrowAsync<InvalidOperationException>(async () => await manager.ChangeAsync(request));
+        exception.Message.ShouldContain("'program'");
+        exception.Message.ShouldContain("is not writable");
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Fabric.ResourceManager.Hosting] - ChangeAsync: Should refuse a resource that does not allow state change")]
+    public async Task ChangeAsync_WhenStateChangeNotAllowed_ShouldThrow()
+    {
+        // Arrange
+        var (manager, _) = CreateManager();
+        var revision = (await manager.DeployAsync(CreateModel(allowStateChange: false))).Revision;
+
+        // Act & Assert
+        var exception = await Should.ThrowAsync<InvalidOperationException>(
+            async () => await manager.ChangeAsync(CorsChange(revision, OverrideOrigin)));
+        exception.Message.ShouldContain("does not allow state change");
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Fabric.ResourceManager.Hosting] - ChangeAsync: Should refuse a stale revision")]
+    public async Task ChangeAsync_WithStaleRevision_ShouldThrow()
+    {
+        // Arrange
+        var (manager, _) = CreateManager();
+        var model = CreateModel();
+        var stale = (await manager.DeployAsync(model)).Revision;
+        await manager.DeployAsync(model);
+
+        // Act & Assert
+        var exception = await Should.ThrowAsync<InvalidOperationException>(
+            async () => await manager.ChangeAsync(CorsChange(stale, OverrideOrigin)));
+        exception.Message.ShouldContain("no longer current");
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Fabric.ResourceManager.Hosting] - ChangeAsync: Should apply two changes in a row, the second winning")]
+    public async Task ChangeAsync_Twice_ShouldKeepSecondChange()
+    {
+        // Arrange
+        var (manager, _) = CreateManager();
+        var revision = (await manager.DeployAsync(CreateModel())).Revision;
+
+        // Act
+        var first = await manager.ChangeAsync(CorsChange(revision, OverrideOrigin));
+        var second = await manager.ChangeAsync(CorsChange(revision, "https://second.example.test"));
+
+        // Assert
+        first.HasError.ShouldBeFalse();
+        second.HasError.ShouldBeFalse();
+        ((WebResource)await manager.GetResourceAsync(_address)).Properties.Cors.AllowedOrigins.ShouldBe(["https://second.example.test"]);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Fabric.ResourceManager.Hosting] - ChangeAsync: Should store nothing when the reconcile fails")]
+    public async Task ChangeAsync_WithFailedReconcile_ShouldKeepResource()
+    {
+        // Arrange
+        var log = new System.Collections.Generic.List<string>();
+        var fail = false;
+        var provider = new RecordingProvider(ResourceCategory.WebApp, log)
+        {
+            Reconcile = _ => new ResourceReconcileResult { State = fail ? ResourceReconcileState.Failed : ResourceReconcileState.Ready },
+        };
+        var manager = ResourceManagerBuilder.Create().AddPlatform(new TestPlatform(provider)).Build();
+        var revision = (await manager.DeployAsync(CreateModel())).Revision;
+        var before = await manager.GetResourceAsync(_address);
+        fail = true;
+
+        // Act
+        var outcome = await manager.ChangeAsync(CorsChange(revision, OverrideOrigin));
+
+        // Assert
+        outcome.HasError.ShouldBeTrue();
+        var failed = outcome.Diagnostics.ShouldHaveSingleItem();
+        failed.Code.ShouldBe("ReconcileFailed");
+        failed.Resource.ShouldBe(_storefront);
+        failed.Path.ShouldBeNull();
+        (await manager.GetResourceAsync(_address)).ShouldBeSameAs(before);
+    }
+
+    private static (ResourceManagerHost Manager, System.Collections.Generic.List<string> Log) CreateManager()
+    {
+        var log = new System.Collections.Generic.List<string>();
+        var manager = ResourceManagerBuilder.Create()
+            .AddPlatform(new TestPlatform(new RecordingProvider(ResourceCategory.WebApp, log)))
+            .Build();
+        return (manager, log);
+    }
+
+    private static ResourceChangeRequest CorsChange(long revision, string origin)
+        => new(_address, revision, [new ResourcePropertyChange("cors", new WebCorsProperties { AllowedOrigins = { origin } })]);
+
+    private static ResourceModel CreateModel(bool allowStateChange = true)
+    {
+        var storefront = new WebResource("storefront") { AllowStateChange = allowStateChange };
+        storefront.Properties.Program = new ProgramInfo { ProjectPath = "web/Storefront.csproj" };
+        storefront.Properties.UpstreamUrl = new ResourceValue<Uri>.Literal(_upstream);
+        storefront.Properties.Cors.AllowedOrigins.Add(OriginalOrigin);
+        return new ResourceModelBuilder(_application).AddResource(storefront).Build();
+    }
+}

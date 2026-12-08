@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+	<PropertyGroup>
+		<RootNamespace>Assimalign.Cohesion.Fabric.Platforms</RootNamespace>
+		<Nullable>enable</Nullable>
+		<Description>Optional platform resource contracts and target selection for Fabric manifests.</Description>
+	</PropertyGroup>
+	<ItemGroup>
+		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric" />
+		<CohesionValueType
+			Include="ValueObjects\PlatformName.cs"
+			ObjectRuntimeType="String"
+			ObjectNamespace="$(RootNamespace)"
+			ObjectAccessModifier="public"
+			ObjectHasImplicitOperators="true"
+			ObjectComparison="OrdinalIgnoreCase"
+			ObjectHasIsValidMethod="false" />
+	</ItemGroup>
+</Project>

@@ -108,6 +108,27 @@ The SDK pin check in `sdks/Assimalign.Cohesion.Sdk/Targets/Assimalign.Cohesion.S
 
 No installer required. Resource consumers get the hosting kernel and their area framework through the chain `Sdk.<Domain>` → `Sdk` (base) → `Microsoft.NET.Sdk`. Direct base-SDK consumers get build tooling only and choose packages/frameworks explicitly.
 
+### Program tier entries
+
+A program that uses `Assimalign.Cohesion.SourceGeneration` can declare one item per named entry.
+Use `Include` for the tier name, `Entry` for the qualified declaring type and method,
+and `Stateful` to describe the tier's state requirement for publishing.
+
+```xml
+<ItemGroup>
+  <CohesionTierEntry Include="worker"
+                     Entry="Example.Service.TierEntries.RunWorkerAsync"
+                     Stateful="false" />
+</ItemGroup>
+```
+
+The repository build forwards the items as compiler-visible `AdditionalFiles` metadata.
+The generator emits a public `ProgramBridge.RunTierAsync(string? tier, string[] args)` in
+`Assimalign.Cohesion.Generated.<assembly name>`. It calls the named entry or, when the tier
+is null or empty, the program's own `Main`. A program with only a primary entry can opt in with
+`CohesionGenerateProgramBridge=true`. COHTIER0001 is a build error when a tier entry cannot
+be called as `public static Task<int> Method(string[] args)`. `Stateful` is metadata for publishers.
+
 ## Each SDK auto-includes one or more `<FrameworkReference>`s
 
 | Consumer SDK | Auto-included frameworks |
@@ -202,7 +223,7 @@ The Runtime csproj converts the public items to `<CohesionProjectReference>` ite
 
 **Package-delivered assemblies are members too.** A member that takes a `CohesionPackageReference` on a package outside `Microsoft.NETCore.App` needs that package's assembly at run time, and an `Sdk.<Area>` application has no reference to the package. The framework lists the assembly by name, beside the members: public when a member's public API exposes its types (`System.Threading.RateLimiting` in `App.Web`, because `RateLimitingPolicy` takes a `PartitionedRateLimiter<IHttpContext>`), private otherwise. The name resolves to no project. Every Runtime producer sets `CopyLocalLockFileAssemblies` (in `App.props`), so the package's runtime asset reaches the producer's bin through the member's project reference, and the pack collects it there like any member. Its manifest entries keep the package's own versions and token (*Each framework is two NuGet packages*). The framework tests read each closure member's package references. They reject a package the framework does not carry, and a package entry no member references. The App framework's packages count for every area. The tests read direct package references only, and the packages assume the assembly name equals the package id.
 
-Base App is different: never add a library directly to its assembly list. `@(CohesionAppKernelRoot)` in `App.props` is the sole policy input, and `App.targets` derives the transitive Assimalign project-reference closure plus the umbrella assembly. The roots are Hosting, Connections and its StreamAbort, StreamLimits, and Tls siblings, the host-composed configuration providers, Logging.Console, Logging.EventSource, OpenTelemetry, DependencyInjection, and FileSystem.Physical. Everything outside that hosting kernel remains an ordinary package. The derivation walks project references only, so the kernel's package-delivered assemblies would be App's one explicit list, as `CohesionFrameworkPrivateAssembly` items in App's group; the kernel references no package today.
+Base App is different: never add a library directly to its assembly list. `@(CohesionAppKernelRoot)` in `App.props` is the sole policy input, and `App.targets` derives the transitive Assimalign project-reference closure plus the umbrella assembly. The roots are Hosting, Hosting.Agent, Connections and its StreamAbort, StreamLimits, and Tls siblings, the host-composed configuration providers, Logging.Console, Logging.EventSource, OpenTelemetry, DependencyInjection, and FileSystem.Physical. Everything outside that hosting kernel remains an ordinary package. The derivation walks project references only, so the kernel's package-delivered assemblies would be App's one explicit list, as `CohesionFrameworkPrivateAssembly` items in App's group; the kernel references no package today.
 
 Every area hosting module reaches Connections, so App carries it once for all area frameworks.
 

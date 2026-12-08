@@ -1,22 +1,11 @@
 # Database TCP composition design
 
-## Named platform endpoints (#1790)
+## Listener composition
 
-The [root design](../../Assimalign.Cohesion.Database/docs/DESIGN.md#named-platform-endpoints-1790)
-owns resolution, precedence, transport and ownership. Fallback requires a nonblank
-`COHESION_GATEWAY`. Values come from the current `AppEnvironment` scope, or from the process
-when there is no scope. An explicit `Listener` or `Listen(Uri)` wins.
-The shared stateless binder retains IdnHost and literal-address validation. Its two consumer
-EndpointHostUnsupported resources are checked for identical text to keep CK07101 consistent.
-
-Two AddServer calls on one engine, or servers on two engines of the same model, need explicit
-distinct listeners. The root contract exposes no listener or assignment origin for Build validation,
-so a coded Build refusal awaits an approved composition seam; currently Start reports
-AddressAlreadyInUse and rolls back the first bind.
-
-The smoke helper enters a platform scope only on its platform path and requires Listen to supply
-its listener on the explicit path. Removing Listen's assignment must fail the #1391 test and the
-NativeAOT sample's first loop; a platform default cannot satisfy that guard.
+Configure TCP listeners with `Listen(Uri)`. Database.Tcp owns URI and address validation.
+The five-model handshake and Ping checks exercise explicit listeners with and without a
+platform assignment in the environment. Hosted startup rolls back a successful bind if a
+second listener tries to use the same address.
 
 ## Shared server options and TCP composition (#1391, D7 B)
 

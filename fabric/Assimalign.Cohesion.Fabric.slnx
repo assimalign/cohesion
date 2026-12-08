@@ -8,75 +8,188 @@
 		<File Path="Directory.Build.props" />
 		<File Path="Directory.Build.targets" />
 		<File Path="README.md" />
+		<File Path="ROLES_PROPOSAL.md" />
 	</Folder>
-	<Folder Name="/fabric/Fabric/">
-		<File Path="Fabric/Directory.Build.props" />
-		<File Path="Fabric/Directory.Build.targets" />
+	<Folder Name="/fabric/Core/">
+		<File Path="Core/Directory.Build.props" />
+		<File Path="Core/Directory.Build.targets" />
 	</Folder>
-	<Folder Name="/fabric/Fabric/Assimalign.Cohesion.Fabric/docs/">
-		<File Path="Fabric/Assimalign.Cohesion.Fabric/docs/DESIGN.md" />
-		<File Path="Fabric/Assimalign.Cohesion.Fabric/docs/OVERVIEW.md" />
+	<Folder Name="/fabric/Core/Assimalign.Cohesion.Fabric/" />
+	<Folder Name="/fabric/Core/Assimalign.Cohesion.Fabric/src/">
+		<Project Path="Core/Assimalign.Cohesion.Fabric/src/Assimalign.Cohesion.Fabric.csproj" />
 	</Folder>
-	<Folder Name="/fabric/Fabric/Assimalign.Cohesion.Fabric/src/">
-		<Project Path="Fabric/Assimalign.Cohesion.Fabric/src/Assimalign.Cohesion.Fabric.csproj" />
+	<Folder Name="/fabric/Core/Assimalign.Cohesion.Fabric/tests/">
+		<Project Path="Core/Assimalign.Cohesion.Fabric/tests/Assimalign.Cohesion.Fabric.Tests.csproj" />
 	</Folder>
-	<Folder Name="/fabric/Fabric/Assimalign.Cohesion.Fabric/tests/">
-		<Project Path="Fabric/Assimalign.Cohesion.Fabric/tests/Assimalign.Cohesion.Fabric.Tests.csproj" />
+	<Folder Name="/fabric/Core/Assimalign.Cohesion.Fabric.Application/" />
+	<Folder Name="/fabric/Core/Assimalign.Cohesion.Fabric.Application/src/">
+		<Project Path="Core/Assimalign.Cohesion.Fabric.Application/src/Assimalign.Cohesion.Fabric.Application.csproj" />
 	</Folder>
-	<Folder Name="/fabric/InProcess/">
-		<File Path="InProcess/Directory.Build.props" />
-		<File Path="InProcess/Directory.Build.targets" />
+	<Folder Name="/fabric/Core/Assimalign.Cohesion.Fabric.Application.Hosting/" />
+	<Folder Name="/fabric/Core/Assimalign.Cohesion.Fabric.Application.Hosting/docs/">
+		<File Path="Core/Assimalign.Cohesion.Fabric.Application.Hosting/docs/DESIGN.md" />
 	</Folder>
-	<Folder Name="/fabric/InProcess/Assimalign.Cohesion.Fabric.InProcess/docs/">
-		<File Path="InProcess/Assimalign.Cohesion.Fabric.InProcess/docs/DESIGN.md" />
-		<File Path="InProcess/Assimalign.Cohesion.Fabric.InProcess/docs/OVERVIEW.md" />
+	<Folder Name="/fabric/Core/Assimalign.Cohesion.Fabric.Application.Hosting/src/">
+		<Project Path="Core/Assimalign.Cohesion.Fabric.Application.Hosting/src/Assimalign.Cohesion.Fabric.Application.Hosting.csproj" />
 	</Folder>
-	<Folder Name="/fabric/InProcess/Assimalign.Cohesion.Fabric.InProcess/src/">
-		<Project Path="InProcess/Assimalign.Cohesion.Fabric.InProcess/src/Assimalign.Cohesion.Fabric.InProcess.csproj" />
+	<Folder Name="/fabric/Core/Assimalign.Cohesion.Fabric.Application.Hosting/tests/">
+		<Project Path="Core/Assimalign.Cohesion.Fabric.Application.Hosting/tests/Assimalign.Cohesion.Fabric.Application.Hosting.Tests.csproj" />
 	</Folder>
-	<Folder Name="/fabric/InProcess/Assimalign.Cohesion.Fabric.InProcess/tests/">
-		<Project Path="InProcess/Assimalign.Cohesion.Fabric.InProcess/tests/Assimalign.Cohesion.Fabric.InProcess.Tests.csproj" />
+	<Folder Name="/fabric/Core/Assimalign.Cohesion.Fabric.Platforms/" />
+	<Folder Name="/fabric/Core/Assimalign.Cohesion.Fabric.Platforms/src/">
+		<Project Path="Core/Assimalign.Cohesion.Fabric.Platforms/src/Assimalign.Cohesion.Fabric.Platforms.csproj" />
+	</Folder>
+	<Folder Name="/fabric/Core/Assimalign.Cohesion.Fabric.ResourceManager/" />
+	<Folder Name="/fabric/Core/Assimalign.Cohesion.Fabric.ResourceManager/src/">
+		<Project Path="Core/Assimalign.Cohesion.Fabric.ResourceManager/src/Assimalign.Cohesion.Fabric.ResourceManager.csproj" />
+	</Folder>
+	<Folder Name="/fabric/Core/Assimalign.Cohesion.Fabric.ResourceManager/tests/">
+		<Project Path="Core/Assimalign.Cohesion.Fabric.ResourceManager/tests/Assimalign.Cohesion.Fabric.ResourceManager.Tests.csproj" />
+	</Folder>
+	<Folder Name="/fabric/Core/Assimalign.Cohesion.Fabric.ResourceManager.Hosting/" />
+	<Folder Name="/fabric/Core/Assimalign.Cohesion.Fabric.ResourceManager.Hosting/src/">
+		<Project Path="Core/Assimalign.Cohesion.Fabric.ResourceManager.Hosting/src/Assimalign.Cohesion.Fabric.ResourceManager.Hosting.csproj" />
+	</Folder>
+	<Folder Name="/fabric/Core/Assimalign.Cohesion.Fabric.ResourceManager.Hosting/tests/">
+		<Project Path="Core/Assimalign.Cohesion.Fabric.ResourceManager.Hosting/tests/Assimalign.Cohesion.Fabric.ResourceManager.Hosting.Tests.csproj" />
+	</Folder>
+	<Folder Name="/fabric/Identity/" />
+	<Folder Name="/fabric/Identity/Assimalign.Cohesion.Fabric.Identity/" />
+	<Folder Name="/fabric/Identity/Assimalign.Cohesion.Fabric.Identity/docs/">
+		<File Path="Identity/Assimalign.Cohesion.Fabric.Identity/docs/DESIGN.md" />
+	</Folder>
+	<Folder Name="/fabric/Identity/Assimalign.Cohesion.Fabric.Identity/src/">
+		<Project Path="Identity/Assimalign.Cohesion.Fabric.Identity/src/Assimalign.Cohesion.Fabric.Identity.csproj" />
+	</Folder>
+	<Folder Name="/fabric/Identity/Assimalign.Cohesion.Fabric.Identity/tests/">
+		<Project Path="Identity/Assimalign.Cohesion.Fabric.Identity/tests/Assimalign.Cohesion.Fabric.Identity.Tests.csproj" />
+	</Folder>
+	<Folder Name="/fabric/Identity/Assimalign.Cohesion.Fabric.Identity.ResourceManager/" />
+	<Folder Name="/fabric/Identity/Assimalign.Cohesion.Fabric.Identity.ResourceManager/src/">
+		<Project Path="Identity/Assimalign.Cohesion.Fabric.Identity.ResourceManager/src/Assimalign.Cohesion.Fabric.Identity.ResourceManager.csproj" />
+	</Folder>
+	<Folder Name="/fabric/Identity/Assimalign.Cohesion.Fabric.Identity.ResourceManager/tests/">
+		<Project Path="Identity/Assimalign.Cohesion.Fabric.Identity.ResourceManager/tests/Assimalign.Cohesion.Fabric.Identity.ResourceManager.Tests.csproj" />
 	</Folder>
 	<Folder Name="/fabric/Networking/">
 		<File Path="Networking/Directory.Build.props" />
 		<File Path="Networking/Directory.Build.targets" />
 	</Folder>
-	<Folder Name="/fabric/Networking/Assimalign.Cohesion.Networking/docs/">
-		<File Path="Networking/Assimalign.Cohesion.Networking/docs/DESIGN.md" />
-		<File Path="Networking/Assimalign.Cohesion.Networking/docs/OVERVIEW.md" />
+	<Folder Name="/fabric/Networking/Assimalign.Cohesion.Fabric.Networking/" />
+	<Folder Name="/fabric/Networking/Assimalign.Cohesion.Fabric.Networking/docs/">
+		<File Path="Networking/Assimalign.Cohesion.Fabric.Networking/docs/DESIGN.md" />
+		<File Path="Networking/Assimalign.Cohesion.Fabric.Networking/docs/OVERVIEW.md" />
 	</Folder>
-	<Folder Name="/fabric/Networking/Assimalign.Cohesion.Networking/src/">
-		<Project Path="Networking/Assimalign.Cohesion.Networking/src/Assimalign.Cohesion.Networking.csproj" />
+	<Folder Name="/fabric/Networking/Assimalign.Cohesion.Fabric.Networking/src/">
+		<Project Path="Networking/Assimalign.Cohesion.Fabric.Networking/src/Assimalign.Cohesion.Fabric.Networking.csproj" />
 	</Folder>
-	<Folder Name="/fabric/Networking/Assimalign.Cohesion.Networking/tests/">
-		<Project Path="Networking/Assimalign.Cohesion.Networking/tests/Assimalign.Cohesion.Networking.Tests.csproj" />
+	<Folder Name="/fabric/Networking/Assimalign.Cohesion.Fabric.Networking/tests/">
+		<Project Path="Networking/Assimalign.Cohesion.Fabric.Networking/tests/Assimalign.Cohesion.Fabric.Networking.Tests.csproj" />
+	</Folder>
+	<!-- Parked: written against the removed AppHost surface; kept as solution items and not built. -->
+	<Folder Name="/fabric/Networking/Assimalign.Cohesion.Fabric.Networking.ResourceManager/" />
+	<Folder Name="/fabric/Networking/Assimalign.Cohesion.Fabric.Networking.ResourceManager/docs/">
+		<File Path="Networking/Assimalign.Cohesion.Fabric.Networking.ResourceManager/docs/DESIGN.md" />
+		<File Path="Networking/Assimalign.Cohesion.Fabric.Networking.ResourceManager/docs/OVERVIEW.md" />
+	</Folder>
+	<Folder Name="/fabric/Networking/Assimalign.Cohesion.Fabric.Networking.ResourceManager/src/">
+		<File Path="Networking/Assimalign.Cohesion.Fabric.Networking.ResourceManager/src/Assimalign.Cohesion.Fabric.Networking.ResourceManager.csproj" />
+	</Folder>
+	<Folder Name="/fabric/Networking/Assimalign.Cohesion.Fabric.Networking.ResourceManager/tests/">
+		<File Path="Networking/Assimalign.Cohesion.Fabric.Networking.ResourceManager/tests/Assimalign.Cohesion.Fabric.Networking.ResourceManager.Tests.csproj" />
+	</Folder>
+	<Folder Name="/fabric/Programs/" />
+	<Folder Name="/fabric/Programs/Assimalign.Cohesion.Fabric.Programs/" />
+	<Folder Name="/fabric/Programs/Assimalign.Cohesion.Fabric.Programs/docs/">
+		<File Path="Programs/Assimalign.Cohesion.Fabric.Programs/docs/DESIGN.md" />
+		<File Path="Programs/Assimalign.Cohesion.Fabric.Programs/docs/OVERVIEW.md" />
+	</Folder>
+	<Folder Name="/fabric/Programs/Assimalign.Cohesion.Fabric.Programs/src/">
+		<Project Path="Programs/Assimalign.Cohesion.Fabric.Programs/src/Assimalign.Cohesion.Fabric.Programs.csproj" />
+	</Folder>
+	<!-- Parked: written against the removed AppHost surface; kept as solution items and not built. -->
+	<Folder Name="/fabric/Programs/Assimalign.Cohesion.Fabric.Programs/tests/">
+		<File Path="Programs/Assimalign.Cohesion.Fabric.Programs/tests/Assimalign.Cohesion.Fabric.ResourceModel.Programs.Tests.csproj" />
 	</Folder>
 	<Folder Name="/fabric/Storage/">
 		<File Path="Storage/Directory.Build.props" />
 		<File Path="Storage/Directory.Build.targets" />
 	</Folder>
-	<Folder Name="/fabric/Storage/Assimalign.Cohesion.Storage/docs/">
-		<File Path="Storage/Assimalign.Cohesion.Storage/docs/DESIGN.md" />
-		<File Path="Storage/Assimalign.Cohesion.Storage/docs/OVERVIEW.md" />
+	<Folder Name="/fabric/Storage/Assimalign.Cohesion.Fabric.Storage/" />
+	<Folder Name="/fabric/Storage/Assimalign.Cohesion.Fabric.Storage/docs/">
+		<File Path="Storage/Assimalign.Cohesion.Fabric.Storage/docs/DESIGN.md" />
+		<File Path="Storage/Assimalign.Cohesion.Fabric.Storage/docs/OVERVIEW.md" />
 	</Folder>
-	<Folder Name="/fabric/Storage/Assimalign.Cohesion.Storage/src/">
-		<Project Path="Storage/Assimalign.Cohesion.Storage/src/Assimalign.Cohesion.Storage.csproj" />
+	<Folder Name="/fabric/Storage/Assimalign.Cohesion.Fabric.Storage/src/">
+		<Project Path="Storage/Assimalign.Cohesion.Fabric.Storage/src/Assimalign.Cohesion.Fabric.Storage.csproj" />
 	</Folder>
-	<Folder Name="/fabric/Storage/Assimalign.Cohesion.Storage/tests/">
-		<Project Path="Storage/Assimalign.Cohesion.Storage/tests/Assimalign.Cohesion.Storage.Tests.csproj" />
+	<Folder Name="/fabric/Storage/Assimalign.Cohesion.Fabric.Storage/tests/">
+		<Project Path="Storage/Assimalign.Cohesion.Fabric.Storage/tests/Assimalign.Cohesion.Fabric.Storage.Tests.csproj" />
+	</Folder>
+	<Folder Name="/fabric/Storage/Assimalign.Cohesion.Fabric.Storage.Application/" />
+	<Folder Name="/fabric/Storage/Assimalign.Cohesion.Fabric.Storage.Application/src/">
+		<Project Path="Storage/Assimalign.Cohesion.Fabric.Storage.Application/src/Assimalign.Cohesion.Fabric.Storage.Application.csproj" />
+	</Folder>
+	<Folder Name="/fabric/Storage/Assimalign.Cohesion.Fabric.Storage.ResourceManager/" />
+	<Folder Name="/fabric/Storage/Assimalign.Cohesion.Fabric.Storage.ResourceManager/docs/">
+		<File Path="Storage/Assimalign.Cohesion.Fabric.Storage.ResourceManager/docs/DESIGN.md" />
+		<File Path="Storage/Assimalign.Cohesion.Fabric.Storage.ResourceManager/docs/OVERVIEW.md" />
+	</Folder>
+	<Folder Name="/fabric/Storage/Assimalign.Cohesion.Fabric.Storage.ResourceManager/src/">
+		<Project Path="Storage/Assimalign.Cohesion.Fabric.Storage.ResourceManager/src/Assimalign.Cohesion.Fabric.Storage.ResourceManager.csproj" />
+	</Folder>
+	<Folder Name="/fabric/Storage/Assimalign.Cohesion.Fabric.Storage.ResourceManager/tests/">
+		<Project Path="Storage/Assimalign.Cohesion.Fabric.Storage.ResourceManager/tests/Assimalign.Cohesion.Fabric.Storage.ResourceManager.Tests.csproj" />
+	</Folder>
+	<Folder Name="/fabric/Web/" />
+	<Folder Name="/fabric/Web/Assimalign.Cohesion.Fabric.Web/" />
+	<Folder Name="/fabric/Web/Assimalign.Cohesion.Fabric.Web/src/">
+		<Project Path="Web/Assimalign.Cohesion.Fabric.Web/src/Assimalign.Cohesion.Fabric.Web.csproj" />
+	</Folder>
+	<Folder Name="/fabric/Web/Assimalign.Cohesion.Fabric.Web/tests/">
+		<Project Path="Web/Assimalign.Cohesion.Fabric.Web/tests/Assimalign.Cohesion.Fabric.Web.Tests.csproj" />
+	</Folder>
+	<Folder Name="/fabric/Web/Assimalign.Cohesion.Fabric.Web.ResourceManager/" />
+	<Folder Name="/fabric/Web/Assimalign.Cohesion.Fabric.Web.ResourceManager/src/">
+		<Project Path="Web/Assimalign.Cohesion.Fabric.Web.ResourceManager/src/Assimalign.Cohesion.Fabric.Web.ResourceManager.csproj" />
 	</Folder>
 	<Folder Name="/fabric/Workloads/">
 		<File Path="Workloads/Directory.Build.props" />
 		<File Path="Workloads/Directory.Build.targets" />
 	</Folder>
-	<Folder Name="/fabric/Workloads/Assimalign.Cohesion.Workloads/docs/">
-		<File Path="Workloads/Assimalign.Cohesion.Workloads/docs/DESIGN.md" />
-		<File Path="Workloads/Assimalign.Cohesion.Workloads/docs/OVERVIEW.md" />
+	<Folder Name="/fabric/Workloads/Assimalign.Cohesion.Fabric.Workloads/" />
+	<Folder Name="/fabric/Workloads/Assimalign.Cohesion.Fabric.Workloads/docs/">
+		<File Path="Workloads/Assimalign.Cohesion.Fabric.Workloads/docs/DESIGN.md" />
+		<File Path="Workloads/Assimalign.Cohesion.Fabric.Workloads/docs/OVERVIEW.md" />
 	</Folder>
-	<Folder Name="/fabric/Workloads/Assimalign.Cohesion.Workloads/src/">
-		<Project Path="Workloads/Assimalign.Cohesion.Workloads/src/Assimalign.Cohesion.Workloads.csproj" />
+	<Folder Name="/fabric/Workloads/Assimalign.Cohesion.Fabric.Workloads/src/">
+		<Project Path="Workloads/Assimalign.Cohesion.Fabric.Workloads/src/Assimalign.Cohesion.Fabric.Workloads.csproj" />
 	</Folder>
-	<Folder Name="/fabric/Workloads/Assimalign.Cohesion.Workloads/tests/">
-		<Project Path="Workloads/Assimalign.Cohesion.Workloads/tests/Assimalign.Cohesion.Workloads.Tests.csproj" />
+	<Folder Name="/fabric/Workloads/Assimalign.Cohesion.Fabric.Workloads/tests/">
+		<Project Path="Workloads/Assimalign.Cohesion.Fabric.Workloads/tests/Assimalign.Cohesion.Fabric.Workloads.Tests.csproj" />
+	</Folder>
+	<Folder Name="/fabric/Workloads/Assimalign.Cohesion.Fabric.Workloads.ResourceManager/" />
+	<Folder Name="/fabric/Workloads/Assimalign.Cohesion.Fabric.Workloads.ResourceManager/docs/">
+		<File Path="Workloads/Assimalign.Cohesion.Fabric.Workloads.ResourceManager/docs/DESIGN.md" />
+		<File Path="Workloads/Assimalign.Cohesion.Fabric.Workloads.ResourceManager/docs/OVERVIEW.md" />
+	</Folder>
+	<Folder Name="/fabric/Workloads/Assimalign.Cohesion.Fabric.Workloads.ResourceManager/src/">
+		<Project Path="Workloads/Assimalign.Cohesion.Fabric.Workloads.ResourceManager/src/Assimalign.Cohesion.Fabric.Workloads.ResourceManager.csproj" />
+	</Folder>
+	<Folder Name="/fabric/Workloads/Assimalign.Cohesion.Fabric.Workloads.ResourceManager/tests/">
+		<Project Path="Workloads/Assimalign.Cohesion.Fabric.Workloads.ResourceManager/tests/Assimalign.Cohesion.Fabric.Workloads.ResourceManager.Tests.csproj" />
+	</Folder>
+	<Folder Name="/fabric/refs/">
+		<Project Path="../libraries/Core/Assimalign.Cohesion.Core/src/Assimalign.Cohesion.Core.csproj" />
+		<Project Path="../libraries/Hosting/Assimalign.Cohesion.Hosting/src/Assimalign.Cohesion.Hosting.csproj" />
+		<Project Path="../libraries/Hosting/Assimalign.Cohesion.Hosting.Agent/src/Assimalign.Cohesion.Hosting.Agent.csproj" />
+		<Project Path="../libraries/Configuration/Assimalign.Cohesion.Configuration/src/Assimalign.Cohesion.Configuration.csproj" />
+		<Project Path="../libraries/Logging/Assimalign.Cohesion.Logging/src/Assimalign.Cohesion.Logging.csproj" />
+		<Project Path="../libraries/DependencyInjection/Assimalign.Cohesion.DependencyInjection/src/Assimalign.Cohesion.DependencyInjection.csproj" />
+		<Project Path="../libraries/Configuration/Assimalign.Cohesion.Configuration.EnvironmentVariables/src/Assimalign.Cohesion.Configuration.EnvironmentVariables.csproj" />
+		<Project Path="../libraries/Configuration/Assimalign.Cohesion.Configuration.Json/src/Assimalign.Cohesion.Configuration.Json.csproj" />
+		<Project Path="../libraries/Configuration/Assimalign.Cohesion.Configuration.FileSystem/src/Assimalign.Cohesion.Configuration.FileSystem.csproj" />
+		<Project Path="../libraries/FileSystem/Assimalign.Cohesion.FileSystem/src/Assimalign.Cohesion.FileSystem.csproj" />
+		<Project Path="../libraries/FileSystem/Assimalign.Cohesion.FileSystem.Physical/src/Assimalign.Cohesion.FileSystem.Physical.csproj" />
 	</Folder>
 </Solution>

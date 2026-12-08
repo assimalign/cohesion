@@ -145,11 +145,6 @@ internal sealed class DatabaseAdminEndpointService : IHostService, IDisposable, 
         }
     }
 
-    internal static bool CanBindPlatformEndpoint(Uri endpoint)
-        => string.Equals(endpoint.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase)
-            && (string.Equals(endpoint.IdnHost, "localhost", StringComparison.OrdinalIgnoreCase)
-                || IPAddress.TryParse(endpoint.IdnHost, out _));
-
     internal static IPEndPoint GetBindEndPoint(Uri endpoint)
     {
         Uri.ThrowIfNotEndpoint(endpoint);

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Text.RegularExpressions;
 using Microsoft.Build.Framework;
 using Microsoft.Build.Utilities;
 
@@ -118,7 +119,63 @@ public class CodeGenerationCreateValueTypeTask : CodeGenerationTask
         }
 
         context.FilePath = Path.Combine(CodeGenOutputPath!, Path.GetDirectoryName(item.ItemSpec) ?? "", context.Name + ".generated.cs");
+        context.HasDeclaredValueConstructor = valid && DeclaresValueConstructor(item, context);
         return valid ? context : null;
+    }
+
+    private static readonly Regex _commentPattern = new Regex(@"//[^\n]*|/\*.*?\*/", RegexOptions.Singleline);
+
+    // A consumer partial may declare the value constructor itself (to normalize the value or narrow its
+    // accessibility); generating a second one with the same signature would fail with CS0111.
+    private static bool DeclaresValueConstructor(ITaskItem item, ValueTypeContext context)
+    {
+        string path = item.GetMetadata("FullPath");
+        if (string.IsNullOrEmpty(path) || !File.Exists(path))
+        {
+            return false;
+        }
+
+        string source = _commentPattern.Replace(File.ReadAllText(path), " ");
+        var constructor = new Regex(
+            @"(?<![\w.]|\bnew\s+)" + Regex.Escape(context.Name) +
+            @"\s*\(\s*(?:\[[^\]]*\]\s*)*(?<type>(?:global::)?[\w.]+)\??\s+@?\w+\s*\)\s*(?:\{|=>|:\s*(?:this|base)\b)");
+        foreach (Match match in constructor.Matches(source))
+        {
+            if (IsRuntimeTypeName(match.Groups["type"].Value, context.RuntimeType))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsRuntimeTypeName(string name, ObjectRuntimeType runtimeType)
+    {
+        if (name.StartsWith("global::", StringComparison.Ordinal))
+        {
+            name = name.Substring("global::".Length);
+        }
+        if (name.StartsWith("System.", StringComparison.Ordinal))
+        {
+            name = name.Substring("System.".Length);
+        }
+
+        var (keyword, clrName) = runtimeType switch
+        {
+            ObjectRuntimeType.Int => ("int", "Int32"),
+            ObjectRuntimeType.Short => ("short", "Int16"),
+            ObjectRuntimeType.Long => ("long", "Int64"),
+            ObjectRuntimeType.UInt => ("uint", "UInt32"),
+            ObjectRuntimeType.UShort => ("ushort", "UInt16"),
+            ObjectRuntimeType.ULong => ("ulong", "UInt64"),
+            ObjectRuntimeType.Double => ("double", "Double"),
+            ObjectRuntimeType.Decimal => ("decimal", "Decimal"),
+            ObjectRuntimeType.String => ("string", "String"),
+            ObjectRuntimeType.Guid => ("Guid", "Guid"),
+            _ => ("Ulid", "Ulid")
+        };
+        return name == keyword || name == clrName;
     }
 
     private bool ReadChoice<T>(ITaskItem item, string metadata, string code, T? defaultValue, out T value, string? allowedValues = null) where T : struct
@@ -173,6 +230,7 @@ public class CodeGenerationCreateValueTypeTask : CodeGenerationTask
         public bool HasValidation { get; set; }
         public bool HasImplicitOperators { get; set; }
         public bool HasCustomToString { get; set; }
+        public bool HasDeclaredValueConstructor { get; set; }
         public bool IsString => RuntimeType == ObjectRuntimeType.String;
         // Double parsing saturates to infinity instead of throwing; identifiers have no numeric range.
         public bool CanOverflow => !IsString && RuntimeType != ObjectRuntimeType.Double && RuntimeType != ObjectRuntimeType.Guid && RuntimeType != ObjectRuntimeType.Ulid;
@@ -229,29 +287,11 @@ public class CodeGenerationCreateValueTypeTask : CodeGenerationTask
 
     private static void GenerateConstruction(StringBuilder builder, ValueTypeContext context)
     {
-        builder.AppendTabbedLine(1, $$"""
-            /// <summary>Initializes a value object from its runtime value.</summary>
-            /// <param name="value">The runtime value.</param>
-            """);
-        if (context.IsString && context.IsClass)
+        // The consumer partial owns the value constructor when it declares one.
+        if (!context.HasDeclaredValueConstructor)
         {
-            builder.AppendTabbedLine(1, "/// <exception cref=\"ArgumentNullException\">The value is null.</exception>");
+            GenerateValueConstructor(builder, context);
         }
-        if (context.HasValidation)
-        {
-            builder.AppendTabbedLine(1, "/// <exception cref=\"ArgumentException\">The value fails validation.</exception>");
-        }
-        builder.AppendTabbedLine(1, $"public {context.Name}({context.Type} value)\n{{");
-        if (context.IsString && context.IsClass)
-        {
-            builder.AppendTabbedLine(2, "ArgumentNullException.ThrowIfNull(value);");
-        }
-        if (context.HasValidation)
-        {
-            builder.AppendTabbedLine(2, "if (!IsValid(value, out string? message))\n{\n\tthrow new ArgumentException(message, nameof(value));\n}");
-        }
-        builder.AppendTabbedLine(2, "Value = value;");
-        builder.AppendTabbedLine(1, "}\n");
         builder.AppendTabbedLine(1, $$"""
             /// <summary>Gets the underlying runtime value. A default string struct has a null value.</summary>
             public {{context.Type}} Value { get; }
@@ -289,6 +329,33 @@ public class CodeGenerationCreateValueTypeTask : CodeGenerationTask
                 return true;
             }
             """);
+    }
+
+    private static void GenerateValueConstructor(StringBuilder builder, ValueTypeContext context)
+    {
+        builder.AppendTabbedLine(1, $$"""
+            /// <summary>Initializes a value object from its runtime value.</summary>
+            /// <param name="value">The runtime value.</param>
+            """);
+        if (context.IsString && context.IsClass)
+        {
+            builder.AppendTabbedLine(1, "/// <exception cref=\"ArgumentNullException\">The value is null.</exception>");
+        }
+        if (context.HasValidation)
+        {
+            builder.AppendTabbedLine(1, "/// <exception cref=\"ArgumentException\">The value fails validation.</exception>");
+        }
+        builder.AppendTabbedLine(1, $"public {context.Name}({context.Type} value)\n{{");
+        if (context.IsString && context.IsClass)
+        {
+            builder.AppendTabbedLine(2, "ArgumentNullException.ThrowIfNull(value);");
+        }
+        if (context.HasValidation)
+        {
+            builder.AppendTabbedLine(2, "if (!IsValid(value, out string? message))\n{\n\tthrow new ArgumentException(message, nameof(value));\n}");
+        }
+        builder.AppendTabbedLine(2, "Value = value;");
+        builder.AppendTabbedLine(1, "}\n");
     }
 
     private static void GenerateEquality(StringBuilder builder, ValueTypeContext context)

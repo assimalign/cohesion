@@ -664,6 +664,7 @@
 		<Project Path="FileSystem/Assimalign.Cohesion.FileSystem.Physical/tests/Assimalign.Cohesion.FileSystem.Physical.Tests.csproj" />
 	</Folder>
 	<Folder Name="/libraries/Hosting/">
+		<File Path="Hosting/README.md" />
 		<File Path="Hosting/Directory.Build.props" />
 		<File Path="Hosting/Directory.Build.targets" />
 	</Folder>
@@ -679,6 +680,16 @@
 	</Folder>
 	<Folder Name="/libraries/Hosting/Assimalign.Cohesion.Hosting/tests/">
 		<Project Path="Hosting/Assimalign.Cohesion.Hosting/tests/Assimalign.Cohesion.Hosting.Tests.csproj" />
+	</Folder>
+	<Folder Name="/libraries/Hosting/Assimalign.Cohesion.Hosting.Agent/docs/">
+		<File Path="Hosting/Assimalign.Cohesion.Hosting.Agent/docs/DESIGN.md" />
+		<File Path="Hosting/Assimalign.Cohesion.Hosting.Agent/docs/OVERVIEW.md" />
+	</Folder>
+	<Folder Name="/libraries/Hosting/Assimalign.Cohesion.Hosting.Agent/src/">
+		<Project Path="Hosting/Assimalign.Cohesion.Hosting.Agent/src/Assimalign.Cohesion.Hosting.Agent.csproj" />
+	</Folder>
+	<Folder Name="/libraries/Hosting/Assimalign.Cohesion.Hosting.Agent/tests/">
+		<Project Path="Hosting/Assimalign.Cohesion.Hosting.Agent/tests/Assimalign.Cohesion.Hosting.Agent.Tests.csproj" />
 	</Folder>
 	<Folder Name="/libraries/Http/">
 		<File Path="Http/Directory.Build.props" />

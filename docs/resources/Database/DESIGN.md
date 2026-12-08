@@ -417,12 +417,9 @@ non-health namespaced calls and remote namespaced health callers.
 
 Hosting exposes health observations through `DatabaseApplicationContext.GetHealthAsync`.
 
-With a nonblank runtime-contract `COHESION_GATEWAY` variable, a model server with no listener
-binds its named endpoint (`sql`, `documents`, `graph`, `kv` or `blob`) from
-`COHESION_ENDPOINT_*` over plain TCP. An explicit Database.Tcp `Listen(Uri)` or supplied listener
-wins. With the variable blank or unset, a model server needs an explicit listener. Two servers of
-one model without a listener share the assignment and collide at start. Give each extra server
-its own listener.
+Each model server requires a listener supplied by the application. Database.Tcp's `Listen(Uri)`
+configures a plain TCP listener. Multiple servers need distinct bind addresses. If two servers
+try to bind the same address, startup fails and the host rolls back the first bind.
 
 The framework-owned `Assimalign.Cohesion.Database.Application` executable is deleted; #973
 superseded the target described by #906. The customer's `Sdk.Database` executable composes the
@@ -543,10 +540,8 @@ The integration architecture, in the order the work items landed:
   `database.accepting` alone is the outer host's accept gate, Healthy only after every server
   confirms accept. The internal admin service serves `/healthz`, `/readyz` and `/livez` through
   private `Web.Health` routes; `/cohesion/v1` health aliases admit loopback transport peers only,
-  and other `/cohesion/v1` routes return 403. With a nonblank runtime-contract `COHESION_GATEWAY`
-  variable, a bindable plain HTTP `http` assignment takes precedence over `AddHealthEndpoint(Uri)`.
-  The builder reports skipped assignments and endpoint replacement. The listener needs one of
-  these configurations to start. A bind failure fails start with `CK07102`. The wire protocol's
+  and other `/cohesion/v1` routes return 403. `AddHealthEndpoint(Uri)` enables the listener.
+  A bind failure fails start with `CK07102`. The wire protocol's
   `Ping` remains distinct from readiness.
 - **Backup/restore (#161):** becomes an **engine-level, per-model operation on the data-machine contract** — a data machine that can be snapshotted while running (checkpoint + copy of the file sets; PITR later via WAL archiving per R11), not a host service (embedded consumers need it identically, R10). The storage layer already reserves the backup seams (`.bak` asset naming in the strategy contract). Design note only; the contract lands with #161.
 - **Authorization (#177 family):** `Database.Security` (child root) grows the authorization vocabulary (principals, roles, permission checks — beside the existing `DatabaseAuthenticator` authentication seam), and **per-model enforcement composes in the model packages** (SQL enforcing over its catalog objects), consistent with per-model servers: the server authenticates, the model authorizes. Design note only.

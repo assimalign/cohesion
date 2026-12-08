@@ -1,4 +1,22 @@
 <Project>
+    <ItemGroup Condition="'$(CohesionGenerateProgramBridge)' != ''">
+        <CompilerVisibleProperty Include="CohesionGenerateProgramBridge" />
+    </ItemGroup>
+    <ItemGroup Condition="'@(CohesionTierEntry)' != ''">
+        <CohesionTierEntry Update="@(CohesionTierEntry)" CohesionTierName="%(CohesionTierEntry.Identity)" />
+    </ItemGroup>
+    <ItemGroup Condition="'@(CohesionTierEntry)' != ''">
+        <!-- These paths carry metadata only. The generator does not read file contents. -->
+        <AdditionalFiles Include="@(CohesionTierEntry->'$(MSBuildProjectExtensionsPath)CohesionTierEntries/%(Identity).tier')"
+                         CohesionTierProject="$(MSBuildProjectFullPath)" />
+    </ItemGroup>
+    <ItemGroup Condition="'@(CohesionTierEntry)' != ''">
+        <CompilerVisibleItemMetadata Include="AdditionalFiles" MetadataName="CohesionTierName" />
+        <CompilerVisibleItemMetadata Include="AdditionalFiles" MetadataName="CohesionTierProject" />
+        <CompilerVisibleItemMetadata Include="AdditionalFiles" MetadataName="Entry" />
+        <CompilerVisibleItemMetadata Include="AdditionalFiles" MetadataName="Stateful" />
+    </ItemGroup>
+
     <PropertyGroup>
         <!-- Configuration has its SDK default by the time targets are imported. -->
         <_CohesionBuildTasksAssembly>$(MSBuildThisFileDirectory)..\Tasks\bin\$(Configuration)\netstandard2.0\Assimalign.Cohesion.Build.Tasks.dll</_CohesionBuildTasksAssembly>

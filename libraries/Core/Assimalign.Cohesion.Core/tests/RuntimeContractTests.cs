@@ -15,10 +15,13 @@ public class RuntimeContractTests
     [
         "COHESION_APPLICATION",
         "COHESION_RESOURCE",
-        "COHESION_GATEWAY",
+        "COHESION_PLATFORM",
+        "COHESION_TIER",
+        "COHESION_REVISION",
         "COHESION_ENVIRONMENT",
         "COHESION_CONTENT_ROOT",
-        "COHESION_APPLICATION_TRUST_KEY",
+        "COHESION_TIER_<TIER>_<NAME>",
+        "COHESION_TIER_<TIER>_SETTING__<KEY>",
         "COHESION_ENDPOINT_<EP>_HOST",
         "COHESION_ENDPOINT_<EP>_PORT",
         "COHESION_ENDPOINT_<EP>_SCHEME",
@@ -36,9 +39,7 @@ public class RuntimeContractTests
         "COHESION_TELEMETRY_PROTOCOL",
         "COHESION_TELEMETRY_HEADERS_PATH",
         "COHESION_LOG_FORMAT",
-        "COHESION_MANIFEST_ENDPOINT",
-        "COHESION_CONTROL_PLANE_ENDPOINT",
-        "COHESION_DEPLOYMENT"
+        "COHESION_CONTROL_PLANE_ENDPOINT"
     ];
 
     [Fact(DisplayName = DisplayPrefix + "Document and AppEnvironment.Variables constants stay in lockstep")]

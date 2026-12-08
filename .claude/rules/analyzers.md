@@ -14,6 +14,7 @@ analyzer, generator or code fix lives where the source it serves lives.
 - `libraries/<Area>` and `resources/<Area>` use
   `Assimalign.Cohesion.SourceGeneration.<Area>` or
   `Assimalign.Cohesion.CodeFixes.<Area>`.
+- `fabric/` uses `Assimalign.Cohesion.SourceGeneration.Fabric`.
 
 Component integration belongs to the root generator because its attribute lives in Core.
 ObjectMapping and OpenApi belong to their area generators. Each project owns the internal
