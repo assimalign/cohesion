@@ -10,8 +10,8 @@ namespace Assimalign.Cohesion.Fabric.Networking.Tests;
 
 public sealed class NetworkingModelTests
 {
-    [Fact]
-    public void Build_RecordsLocalRoutingAndEgressPrerequisites()
+    [Fact(DisplayName = "Cohesion Test [Fabric.Networking] - NetworkingSection: Should record the prerequisites of local routing and egress")]
+    public void Build_WithLocalRoutingAndEgress_ShouldRecordPrerequisites()
     {
         var api = new TestResource();
         var gatewayId = new ResourceId("shared", ResourceCategory.Gateway);
@@ -41,8 +41,8 @@ public sealed class NetworkingModelTests
         model.Definitions.Single(entry => entry.Resource is EgressRuleResource).DependsOn.ShouldBe([api.Id, egressId]);
     }
 
-    [Fact]
-    public void Build_UsesAnImportedGatewayWithoutAddingItToTheLocalGraph()
+    [Fact(DisplayName = "Cohesion Test [Fabric.Networking] - NetworkingSection: Should use an imported gateway without adding it to the local graph")]
+    public void Build_WithImportedGateway_ShouldLeaveItOutOfTheLocalGraph()
     {
         var edge = CreateBuilder("edge");
         edge.Networking.AddGateway("shared", Listeners());
@@ -74,8 +74,8 @@ public sealed class NetworkingModelTests
         gateway.Application.ShouldBe(edge.Build().Application);
     }
 
-    [Fact]
-    public void Build_RejectsRepeatedRoutesToTheSameGateway()
+    [Fact(DisplayName = "Cohesion Test [Fabric.Networking] - NetworkingSection: Should reject repeated routes to the same gateway")]
+    public void Build_WithRepeatedRoutesToTheSameGateway_ShouldThrow()
     {
         var api = new TestResource();
         var gateway = new GatewayResource("shared");

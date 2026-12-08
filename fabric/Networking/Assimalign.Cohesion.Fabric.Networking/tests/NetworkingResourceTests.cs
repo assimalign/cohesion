@@ -15,8 +15,8 @@ public sealed class NetworkingResourceTests
     private static readonly ResourceId _target = new("api", new("test", "services"));
     private static readonly ResourceId _gatewayId = new("shared", ResourceCategory.Gateway);
 
-    [Fact]
-    public async Task Gateway_SnapshotsNamedListenersAndRejectsDuplicateEndpoints()
+    [Fact(DisplayName = "Cohesion Test [Fabric.Networking] - GatewayResource: Should snapshot named listeners and reject duplicate endpoints")]
+    public async Task Gateway_WithNamedListeners_ShouldSnapshotThemAndRejectDuplicateEndpoints()
     {
         var gateway = new GatewayResource("shared");
         gateway.Properties.Listeners["https"] = new() { Port = 443, Host = new ResourceValue<string>.Literal("*.example.com") };
@@ -28,8 +28,8 @@ public sealed class NetworkingResourceTests
         AssertSingle(await ValidateAsync(gateway), "NetworkingGatewayListenerDuplicate", "listeners.duplicate");
     }
 
-    [Fact]
-    public async Task Exposure_PreservesDirectVisibilityAndRefusesIncompatibleRouteOptions()
+    [Fact(DisplayName = "Cohesion Test [Fabric.Networking] - ExposureResource: Should preserve direct visibility and refuse incompatible route options")]
+    public async Task Exposure_WithDirectVisibility_ShouldPreserveItAndRefuseIncompatibleRouteOptions()
     {
         var exposure = Exposure();
 
@@ -45,8 +45,8 @@ public sealed class NetworkingResourceTests
             "NetworkingExposurePrefixRequiresPath", "stripPrefix");
     }
 
-    [Fact]
-    public async Task EgressRule_RetainsOutputReferencesAndRejectsInvalidPorts()
+    [Fact(DisplayName = "Cohesion Test [Fabric.Networking] - EgressRuleResource: Should retain output references and reject invalid ports")]
+    public async Task EgressRule_WithOutputReferences_ShouldRetainThemAndRejectInvalidPorts()
     {
         var gateway = new EgressGatewayResource("internet");
         var reference = new ResourceValue<string>.Output(new("tenant", "catalog", _target, "dns"));

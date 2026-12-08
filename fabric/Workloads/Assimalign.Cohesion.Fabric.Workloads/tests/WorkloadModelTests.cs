@@ -41,7 +41,7 @@ public sealed class WorkloadModelTests
     public void Build_ImageWorkload_ShouldRecordLocalDependencies()
     {
         var builder = CreateBuilder();
-        var data = new TestResource("data", new ResourceCategory("Cohesion.Storage", "volumes"));
+        var data = new TestResource("data", new ResourceCategory("cohesion.storage", "volume"));
         var upstream = new TestResource("upstream", new ResourceCategory("Test.Workloads", "services"));
         builder.AddResource(data);
         builder.AddResource(upstream);
@@ -98,7 +98,7 @@ public sealed class WorkloadModelTests
     [Fact(DisplayName = "Cohesion Test [Workloads] - CreateMount: Should refuse a relative path")]
     public void CreateMount_RelativePath_ShouldRefuse()
     {
-        var volume = new ResourceId("data", new ResourceCategory("Cohesion.Storage", "volumes"));
+        var volume = new ResourceId("data", new ResourceCategory("cohesion.storage", "volume"));
 
         Should.Throw<ArgumentException>(() => new WorkloadMount(volume, "data"));
     }

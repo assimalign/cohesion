@@ -7,7 +7,7 @@ namespace Assimalign.Cohesion.Fabric.Networking.Tests;
 
 public sealed class NetworkingResourceExtensionsTests
 {
-    [Fact(DisplayName = "Cohesion Test [Networking] - ResourceCategory: Should name the four Networking categories")]
+    [Fact(DisplayName = "Cohesion Test [Fabric.Networking] - ResourceCategory: Should name the four Networking categories")]
     public void Categories_ShouldBeInTheNetworkingNamespace()
     {
         // Act
@@ -26,7 +26,7 @@ public sealed class NetworkingResourceExtensionsTests
         ResourceCategory.Gateway.ShouldBe(ResourceCategory.Gateway);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Networking] - ResourceId: Should give each Networking resource the ID it carries")]
+    [Fact(DisplayName = "Cohesion Test [Fabric.Networking] - ResourceId: Should give each Networking resource the ID it carries")]
     public void IdHelpers_ShouldMatchTheResources()
     {
         // Arrange
