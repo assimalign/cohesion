@@ -2200,8 +2200,8 @@ Nothing changed for this rule. Web is the only program resource in `fabric/` tod
 
 **Rule 4. An area's resource manager project is `Fabric.ResourceManager.<Area>`.** §12.2 has what was renamed.
 
-**What every area has now.** One public static class per area model, in `src/Extensions/`, holds all three kinds of
-member:
+**What every area has now.** One public static partial class per area model, in `src/Extensions/`, holds all three
+kinds of member:
 
 | Area | Category member | Category | ID helper | Section |
 | --- | --- | --- | --- | --- |
@@ -2221,11 +2221,17 @@ No category string changed, so no document changes and no stored state is affect
 **Four readings in that table are mine:**
 
 - **The names.** You named `WebApp` and the three of Identity. I named the other six after them: the area, then the
-  type, and the word once where the two repeat (`Workload`, as you wrote `Identity`).
+  type, and the word once where the two repeat (`Workload`, as you wrote `Identity`). A second, independent read of
+  the rules chose the type alone (`Volume`, `Gateway`, `Exposure`). Every category is a member of the one type
+  `ResourceCategory`, so the short names share one list, and the first area that adds its own gateway or volume
+  would have to break one.
 - **Rule 3 covers programs only.** Your sentence says "for programs". A volume, a gateway and an exposure are not
   programs. A workload is not one either: `WorkloadResource` runs an image or a project, so it derives from
   `Resource<WorkloadResourceProperties>` and not from `ProgramResource`. Those three areas keep a section type of
-  their own behind the same kind of property.
+  their own behind the same kind of property. The second read applied the rule to Workloads as well. That would make
+  `WorkloadResource` a program resource whose program is optional, because an image has no project. The smaller
+  step is to rename the section's project overload from `Add<TProject>` to `AddProject<TProject>`, so a project is
+  declared with one call in both areas. Neither is done.
 - **The class declares the namespace `Assimalign.Cohesion.Fabric`.** Yours for Web does, in a project whose root
   namespace is `Assimalign.Cohesion.Fabric.Web`. The general rule says a file under `Extensions/` declares its
   project's root namespace. I wrote the exception into both rule files, and each class says so in a comment.
