@@ -43,7 +43,7 @@ public sealed class DatabaseHealthAllocationTests
 #if DEBUG
         allocated.ShouldBe(components ? 1469600 : 656800);
 #else
-        allocated.ShouldBe(components ? 1440000 : 638400);
+        allocated.ShouldBe(components ? 1439200 : 638400); // .NET 11.0.0 x64 re-measure (components: 800 B less per 100 calls).
 #endif
 
         void Invoke()
