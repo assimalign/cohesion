@@ -1,7 +1,10 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+
+using Assimalign.Cohesion.Fabric.Diagnostics;
 
 using Shouldly;
 using Xunit;
@@ -118,6 +121,48 @@ public sealed class ApplicationBuilderTests
         runner.Model.ShouldBeSameAs(application.Context.Model);
     }
 
+    [Fact(DisplayName = "Cohesion Test [Fabric.Application.Hosting] - StartAsync: Should refuse a model with an error and not call the runner")]
+    public async Task StartAsync_WithErroringDefinition_ShouldThrowAndNotCallRunner()
+    {
+        // Arrange
+        var runner = new TestRunner();
+        var builder = ApplicationBuilder.Create("tenant", "application", runner);
+        var clean = new TestResource("clean");
+        var broken = new CheckedResource("broken",
+            new ResourceDiagnostic(ResourceDiagnosticSeverity.Error, "TestValueInvalid", "The value is not valid.", "settings.value"),
+            new ResourceDiagnostic(ResourceDiagnosticSeverity.Error, "TestSourceRequired", "A source is required.", null),
+            new ResourceDiagnostic(ResourceDiagnosticSeverity.Warning, "TestValueOld", "The value is old.", "settings.value"));
+        ((IResourceModelBuilder)builder).AddResource(clean).AddResource(broken);
+        await using var application = builder.Build();
+
+        // Act
+        var exception = await Should.ThrowAsync<InvalidOperationException>(() => ((IApplication)application).StartAsync(CancellationToken.None));
+
+        // Assert
+        exception.Message.ShouldContain(broken.Id + ": TestValueInvalid at settings.value: The value is not valid.");
+        exception.Message.ShouldContain(broken.Id + ": TestSourceRequired: A source is required.");
+        exception.Message.ShouldNotContain("TestValueOld");
+        exception.Message.ShouldNotContain(clean.Id.Value);
+        runner.Model.ShouldBeNull();
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Fabric.Application.Hosting] - StartAsync: Should pass a model with only warnings to the runner")]
+    public async Task StartAsync_WithWarningOnly_ShouldCallRunner()
+    {
+        // Arrange
+        var runner = new TestRunner();
+        var builder = ApplicationBuilder.Create("tenant", "application", runner);
+        ((IResourceModelBuilder)builder).AddResource(new CheckedResource("aging",
+            new ResourceDiagnostic(ResourceDiagnosticSeverity.Warning, "TestValueOld", "The value is old.", "settings.value")));
+        await using var application = builder.Build();
+
+        // Act
+        await ((IApplication)application).StartAsync(CancellationToken.None);
+
+        // Assert
+        runner.Model.ShouldBeSameAs(application.Context.Model);
+    }
+
     private sealed class TestRunner : IApplicationRunner
     {
         internal ResourceModel? Model { get; private set; }
@@ -126,6 +171,39 @@ public sealed class ApplicationBuilderTests
         {
             Model = model;
             return Task.CompletedTask;
+        }
+    }
+
+    private sealed class CheckedResource : Resource
+    {
+        private readonly ResourceDiagnostic[] _diagnostics;
+
+        internal CheckedResource(ResourceName name, params ResourceDiagnostic[] diagnostics)
+        {
+            Name = name;
+            _diagnostics = diagnostics;
+        }
+
+        public override ResourceName Name { get; }
+        public override ResourceCategory Category { get; } = new("Tests", "checked");
+
+        protected override ResourceDefinition CreateDefinition(IReadOnlyList<ResourceId> dependsOn)
+            => new CheckedDefinition(this, dependsOn);
+
+        private sealed class CheckedDefinition : ResourceDefinition<CheckedResource>
+        {
+            internal CheckedDefinition(CheckedResource resource, IReadOnlyList<ResourceId> dependsOn) : base(resource, dependsOn)
+            {
+            }
+
+            public override ValueTask ValidateAsync(ResourceValidationContext context, CancellationToken cancellationToken = default)
+            {
+                foreach (var diagnostic in Resource._diagnostics)
+                {
+                    context.AddDiagnostic(diagnostic);
+                }
+                return ValueTask.CompletedTask;
+            }
         }
     }
 
