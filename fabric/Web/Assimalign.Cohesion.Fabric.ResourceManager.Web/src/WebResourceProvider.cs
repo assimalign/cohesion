@@ -22,7 +22,11 @@ public sealed class WebResourceProvider : IResourceManagerProvider
     /// <inheritdoc />
     /// <exception cref="ArgumentNullException"><paramref name="resource"/> is <see langword="null"/>.</exception>
     /// <exception cref="ArgumentException"><paramref name="resource"/> is not a <see cref="WebResource"/>.</exception>
-    /// <exception cref="InvalidOperationException">The Web resource has no program project path.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The Web resource has no program project path. A deployment reports that first, as the diagnostic
+    /// <c>WebProjectPathMissing</c> of the resource's definition, so this reaches only a caller that plans a
+    /// resource it has not validated.
+    /// </exception>
     public Task<ResourcePlan> PlanAsync(IResource resource, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(resource);

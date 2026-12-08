@@ -12,6 +12,15 @@ namespace Assimalign.Cohesion.Fabric.Web;
 /// <summary>
 /// A Web resource, the properties a remote change may replace, and the rules its properties must meet.
 /// </summary>
+/// <remarks>
+/// <see cref="ValidateAsync"/> reports each broken rule as an error diagnostic:
+/// <list type="bullet">
+/// <item><description><c>WebProjectPathMissing</c> at <c>program.projectPath</c>: the resource names no project to
+/// run.</description></item>
+/// <item><description><c>WebCorsOriginInvalid</c> at <c>cors.allowedOrigins[i]</c>: an origin is not an absolute HTTP
+/// or HTTPS origin with a host and an optional port.</description></item>
+/// </list>
+/// </remarks>
 public sealed class WebResourceDefinition : ProgramResourceDefinition<WebResource, WebResourceProperties>
 {
     private static readonly IReadOnlyList<ResourceWritableProperty> _writable =
@@ -36,6 +45,11 @@ public sealed class WebResourceDefinition : ProgramResourceDefinition<WebResourc
     public override ValueTask ValidateAsync(ResourceValidationContext context, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(context);
+        if (string.IsNullOrWhiteSpace(Resource.Properties.Program?.ProjectPath))
+        {
+            context.AddDiagnostic(new ResourceDiagnostic(ResourceDiagnosticSeverity.Error, "WebProjectPathMissing",
+                WebErrorMessages.ProjectPathMissing, "program.projectPath"));
+        }
         var origins = Resource.Properties.Cors.AllowedOrigins;
         for (var index = 0; index < origins.Count; index++)
         {
