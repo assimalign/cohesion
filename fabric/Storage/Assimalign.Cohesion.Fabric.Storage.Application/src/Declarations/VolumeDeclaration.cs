@@ -22,10 +22,12 @@ public sealed class VolumeDeclaration
     /// </summary>
     public VolumeReclaim Reclaim { get; set; } = VolumeReclaim.Delete;
 
-    internal VolumeSpec ToSpec() => new()
+    internal VolumeResource ToResource(ResourceName name)
     {
-        CapacityBytes = Size.Bytes,
-        AccessMode = AccessMode,
-        Reclaim = Reclaim,
-    };
+        var volume = new VolumeResource(name);
+        volume.Properties.CapacityBytes = Size.Bytes;
+        volume.Properties.AccessMode = AccessMode;
+        volume.Properties.Reclaim = Reclaim;
+        return volume;
+    }
 }

@@ -33,9 +33,9 @@ public sealed class StorageVolumeTests
         configured.ShouldBeTrue();
         var volume = entry.Resource.ShouldBeOfType<VolumeResource>();
         volume.Id.ShouldBe(VolumeResource.GetId("data"));
-        volume.Spec.CapacityBytes.ShouldBe(10L << 30);
-        volume.Spec.AccessMode.ShouldBe(accessMode);
-        volume.Spec.Reclaim.ShouldBe(VolumeReclaim.Retain);
+        volume.Properties.CapacityBytes.ShouldBe(10L << 30);
+        volume.Properties.AccessMode.ShouldBe(accessMode);
+        volume.Properties.Reclaim.ShouldBe(VolumeReclaim.Retain);
     }
 
     [Fact(DisplayName = "Cohesion Test [Storage] - AddVolume: Should accept a target-typed declaration")]
@@ -47,7 +47,7 @@ public sealed class StorageVolumeTests
 
         var entry = Assert.Single(builder.Build().Definitions);
         var volume = entry.Resource.ShouldBeOfType<VolumeResource>();
-        volume.Spec.CapacityBytes.ShouldBe(10L << 30);
+        volume.Properties.CapacityBytes.ShouldBe(10L << 30);
     }
 
     [Theory(DisplayName = "Cohesion Test [Storage] - VolumeSize: Should refuse invalid or unrepresentable sizes")]

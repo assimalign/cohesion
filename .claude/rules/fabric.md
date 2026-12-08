@@ -101,10 +101,9 @@ still may not reference Fabric.Application.Hosting.
   per category.
 - **JSON is the default format and it is hidden** (decided 2026-12-07). A resource type writes
   itself through `ResourceModelWriter` and reads itself through `ResourceModelReader`, and
-  `ResourceModelSerializer.Default` reads and writes the document. Apart from the two items below,
-  no public signature names a `System.Text.Json` type. Two things predate the decision and are not
-  precedent: the generated value types still carry a public converter, and Fabric.Storage has a
-  public `StorageJsonContext`. Add no new public JSON type.
+  `ResourceModelSerializer.Default` reads and writes the document. Apart from the item below,
+  no public signature names a `System.Text.Json` type. One thing predates the decision and is not
+  precedent: the generated value types still carry a public converter. Add no new public JSON type.
 - **Build what the current step asks for.** A piece a later step brings stays absent rather than
   guessed, and the project's `docs/DESIGN.md` says that it is absent and what brings it.
 - **Retired files are not live code.** Several projects keep files of the removed AppHost surface

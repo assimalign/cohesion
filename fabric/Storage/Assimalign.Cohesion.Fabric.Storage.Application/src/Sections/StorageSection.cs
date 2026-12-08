@@ -25,7 +25,7 @@ public sealed class StorageSection
     public IResourceModelBuilder AddVolume(ResourceName name, VolumeDeclaration declaration)
     {
         ArgumentNullException.ThrowIfNull(declaration);
-        return _model.AddResource(new VolumeResource(name, declaration.ToSpec()));
+        return _model.AddResource(declaration.ToResource(name));
     }
 
     /// <summary>
@@ -37,7 +37,7 @@ public sealed class StorageSection
         {
             var declaration = new VolumeDeclaration { Size = size };
             configure?.Invoke(declaration);
-            return new VolumeResource(name, declaration.ToSpec());
+            return declaration.ToResource(name);
         });
     }
 
