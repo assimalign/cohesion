@@ -26,8 +26,10 @@ and the definition requires exactly one. `Source` is computed from them and thro
 
 The properties are `Image`, `Program`, `Tier`, `Replicas` (default 1), `Ports`, `Settings`
 (ordinal keys), `Stateful`, `OneShot`, `Mounts`, `Readiness` and `Identity`. The collections are
-created with the properties and cannot be replaced. `WorkloadPort`, `WorkloadMount`,
-`WorkloadProbe` and `WorkloadSource` keep their own constructor checks.
+created with the properties and cannot be replaced. `WorkloadPort` and `WorkloadMount` check
+their values in their constructors and throw, and `WorkloadSource` checks its inputs in its
+factory methods. `WorkloadProbe` checks nothing, and no rule of the definition covers it: a probe
+whose port names no declared port is not reported.
 
 ## Decisions
 

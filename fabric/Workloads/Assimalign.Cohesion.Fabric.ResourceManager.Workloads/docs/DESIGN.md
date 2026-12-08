@@ -1,77 +1,83 @@
-# Assimalign.Cohesion.Fabric.ResourceManager.Workloads Design
-
-> **Status, 2026-12-07.** Parts of this document describe the removed AppHost surface. The code they describe is kept under `Compile Remove` as reference and is not built. `fabric/README.md` lists what ships.
+# Assimalign.Cohesion.Fabric.ResourceManager.Workloads design
 
 ## Design intent
 
-What ships today is `WorkloadResourceProvider`: it accepts a `WorkloadResource` and hands it to the platform's
-`PlanAsync(WorkloadResource, CancellationToken)`. Any other resource is refused with an `ArgumentException`.
-
-This project owns the AppHost entry points for low-level workload declarations. Fabric.Programs
-supplies program declarations and descriptors, sizing, scale, placement classes, ports, and hatches.
-[Fabric.Workloads](../../Assimalign.Cohesion.Fabric.Workloads/docs/DESIGN.md) holds
-the portable spec and driver contract.
+A workload is the portable description of something a platform runs: an image or a program, with its replicas,
+ports, settings, mounts, probe and identity. Running it is different on every platform, so this project holds only
+the seam a platform implements, `WorkloadResourceProvider`. Other providers reach a platform through it without
+knowing the platform: the Web provider plans a workload as a child, and whichever workload provider the resource
+manager has runs it.
 
 ## Family map
 
-The diagram shows the AppHost references and the resource model's shared dependency.
+The diagram shows the project's references. An arrow means "references".
 
 ```mermaid
 flowchart LR
-    Workloads["Assimalign.Cohesion.Fabric.ResourceManager.Workloads"] --> Programs["Fabric.Programs"]
-    Workloads --> Model["Fabric.Workloads"]
-    Model --> Root["Fabric"]
+    RmWorkloads["Fabric.ResourceManager.Workloads"] --> Rm["Fabric.ResourceManager"]
+    RmWorkloads --> Workloads["Fabric.Workloads"]
+    Workloads --> Programs["Fabric.Programs"]
+    Workloads --> Fabric["Fabric"]
+    Rm --> Fabric
 ```
 
-| Assembly | Role |
+No fabric project references this one. A platform package references it to implement the provider.
+`Fabric.ResourceManager.Web` references the Workloads model, not this project: it creates a workload and never
+calls a workload provider.
+
+## The provider
+
+`WorkloadResourceProvider` implements `IResourceManagerProvider` for one category and leaves the platform three
+members.
+
+| Member | The base class does | The platform does |
+| --- | --- | --- |
+| `Category` | Returns `cohesion.workloads/workload` | Nothing |
+| `PlanAsync(IResource)` | Refuses `null` and a resource that is not a `WorkloadResource`, then calls the typed overload | Implements `PlanAsync(WorkloadResource, CancellationToken)` |
+| `ReconcileAsync(context)` | Nothing; it is abstract | Starts or updates the workload and reports its state and outputs |
+| `ReleaseAsync(context)` | Nothing; it is abstract | Removes the workload and reports whether the removal finished |
+
+**Why an abstract class.** The category and the type check are the same on every platform, and a platform that
+forgot either would be found only at a deploy. The base class fixes both, and the compiler requires the rest.
+
+**Why only the plan is typed.** `ReconcileAsync` and `ReleaseAsync` receive the resource manager's
+`ResourceOperationContext`, which carries the resource as `IResource` together with its address, its plan and the
+outputs recorded so far. A platform casts `context.Resource` where it needs the workload's properties. A release
+may run for a workload the current model no longer declares, so it must not depend on the model.
+
+**One workload type.** A workload declared from an image and one declared from a project are the same resource
+type (decided 2026-12-08), so one provider operates both. A platform reads the workload's `Source` to learn which
+it has.
+
+## Outputs
+
+A provider publishes outputs from `ReconcileAsync`. The Web provider reads the output `url` of the workload it
+planned and publishes it as the Web resource's own. That name is a convention today: no contract in
+`Fabric.Workloads` names the outputs a workload publishes.
+
+## Error model
+
+| Condition | Result |
 | --- | --- |
-| Assimalign.Cohesion.Fabric.ResourceManager.Workloads | AppHost workload declarations, handles, roles, and permissions |
-| Assimalign.Cohesion.Fabric.Workloads | Portable workload spec and driver contract |
-| Assimalign.Cohesion.Fabric.Programs | Shared program declarations, descriptors, and hatches |
-| Assimalign.Cohesion.Fabric | Shared resource model |
+| `PlanAsync` with `null` | `ArgumentNullException` |
+| `PlanAsync` with a resource that is not a `WorkloadResource` | `ArgumentException` naming the resource |
+| The platform cannot run the workload | The platform returns `ResourceReconcileState.Failed` with diagnostics |
+| The platform has not finished removing the workload | The platform returns `false` from `ReleaseAsync` |
 
-## AppHost declarations
+The rules of a workload's own properties, such as exactly one of an image and a program, are reported by the
+workload's definition before any provider is called.
 
-- **AppHost namespaces.** `WorkloadsSection`, `ExternalWorkloadsSection`, `Workload`,
-  `WorkloadDeclaration`, and `WorkloadsAuthorizationExtensions` use
-  `Assimalign.Cohesion.Fabric.Providers`. The shared `ProgramDeclaration`, `Mount`, and
-  hatch types use `Assimalign.Cohesion.Fabric` under the
-  [namespace rule](../../../../.claude/rules/general-rules.md#every-project-pins-its-rootnamespace-and-code-declares-it).
-- **Typed sections, handles, and initializers.** Concrete sections and handles expose the
-  verbs and outputs specific to workloads. Concrete declarations, hatches, mounts, and ports
-  support target-typed construction. This is the declaration exception to interface-first.
-  Program providers derive from `ProgramDeclaration` and `TierDeclaration` and
-  select the hatch that exposes the settings their type allows. Composite providers inspect those
-  assignments through `ProgramPlatformExtensions.GetDeclaredSize` and `GetDeclaredHatch`.
-  Assigning `Storage` or `OperableSettings` on a low-level workload
-  produces an ordinary compiler error. A fabric analyzer will restore the tailored messages.
-- **Two overloads per source.** `AddWorkload<TProject>(name, declaration)` and
-  `AddWorkload<TProject>(name, configure)` use a project marker implementing
-  `IProgramProject<Workload>`. `AddWorkload(name, declaration)` and
-  `AddWorkload(name, image, configure)` use an image. Both callbacks are optional and synchronous.
-  Each form funnels into the same resource collection checks.
-- **AppHost ports.** Fabric.Programs supplies `ProgramPort` and its declaration validation.
-  The provider uses `ProgramPortDescriptor.Create` for extra ports. `WorkloadResourceProperties.Ports` uses the
-  portable `WorkloadPort` in Fabric.Workloads.
-- **Provider registration.** The section registers through `IFabricApplicationResourceCollection`
-  and looks up external workloads through `IExternalApplicationResourceCollection`. Settings use
-  `IDeclarationMap<SettingValue>` and `IDeclaredValue<string>`.
-- **Types catch shape errors and the line checks meaning.** The compiler rejects a project
-  marker for another resource type, a non-volume mount target, and hatch properties owned by
-  the program descriptor. The declaration call checks program versus image, stateful class and
-  scale combinations, state required by mounts, duplicate mount paths and ports, and the
-  settings rules. A mount continues to cross the area boundary through the root's
-  `VolumeResource` in the AppHost and a `$ref` in the spec.
+## AOT posture
 
-`WorkloadsAuthorizationExtensions` adds `PredefinedRole.WorkloadsOperator` using
-`PredefinedRole.Create` with `Cohesion.Workloads` as the area. It adds static members such as
-`Permission.WorkloadsRestart` using `Permission.Create` with the workload resource type.
+No reflection and no serializer.
 
-## Later stages
+## Not here yet
 
-The [workload driver contract and its registration](../../Assimalign.Cohesion.Fabric.Workloads/docs/DESIGN.md#driver-registration) are defined in Fabric.Workloads.
-The emit stage produces the stored workload spec. ResourceManager reconciliation comes later.
+- No workload provider ships in this repository. Platforms live in `cohesion-platforms`.
+- The folders `src/Declarations`, `src/Extensions`, `src/Resources` and `src/Sections`, and the tests written for
+  them, are excluded from the build. They belong to the removed AppHost surface and are kept as reference.
 
 ## Non-goals
 
-Platform implementations, exposure, and storage have their own packages.
+- No process, container or image handling.
+- No exposure and no storage. Networking and Storage have their own areas.
