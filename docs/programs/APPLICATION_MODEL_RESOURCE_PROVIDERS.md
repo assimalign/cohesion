@@ -32,6 +32,13 @@
 > answered both questions I had put to you (§1.1). The branch is back on the .NET 10 SDK and target framework, and the
 > `InProcess` project is deleted (§12.2, §12.5). Both came in with commits after the one the pull request was opened
 > on.
+>
+> **The port of 2026-12-08.** You asked why the resources of Workloads, Networking and Storage did not look like the
+> Web resource, and chose to bring them to that shape inside this pull request (§1.1). Every resource type now has a
+> constructor that takes only a name, a properties class, and code that reads and writes it, and each type with a rule
+> has its own definition (§4.4). The two workload types are one. An AppHost runs every rule before its runner sees the
+> model, and a diagnostic names its resource (§5.4, §11.2). The port is in the branch with commits of 2026-12-08. It
+> was built and tested in a copy outside your tree first, like the changes of 2026-12-07.
 
 ## How to read this
 
@@ -39,7 +46,7 @@
 | --- | --- |
 | §0 | What you probably don't want to hear |
 | §1 | Your answers, and what each one decided |
-| §2 to §4 | The whole shape, what is removed, the resource model and the tenant |
+| §2 to §4 | The whole shape, what is removed, the resource model, the tenant, and the shape every resource type has |
 | §5 | The resource manager: what is inside it, how a model reaches it, what it stores |
 | §6 | Deploys and changes made through the API; who applies a reader again when a value changes; NativeAOT |
 | §7 | Providers, the platform, the escape hatches, versions and packages |
@@ -58,23 +65,31 @@ Confidence tags are **[Certain]** for what I read in code or ran, **[Likely]** f
 
 Each point is **[Certain]** unless it says otherwise.
 
-1. **Nothing reaches a platform, and nothing runs a model outside tests.** The playground ran one model end to end
-   against mocks that printed a line, and it is deleted (§12.2). No code creates a Deployment, a Service or a
-   ServiceAccount. The model, the order of a deploy and the contracts are covered by tests; what a deploy does to a
-   cluster is not.
-2. **No platform package exists for this model.** The main branch of `cohesion-platforms` still holds the Kubernetes
-   and Docker packages of the old gateway model, and its open pull request 38 removes them. Nothing replaces them: a
-   platform for this model, an `IResourceManagerPlatform` with real providers (§7.2), is not started.
+1. **Nothing in this repository reaches a platform, and nothing runs a model outside tests.** The playground ran one
+   model end to end against mocks that printed a line, and it is deleted (§12.2). No code in this repository creates a
+   Deployment, a Service or a ServiceAccount. The model, the order of a deploy and the contracts are covered by tests;
+   what a deploy does to a cluster is not. The first platform code is in `cohesion-platforms` and is not merged (point
+   2).
+2. **The platform packages for this model are not merged, and they are written against types the port of 2026-12-08
+   removed.** In `cohesion-platforms`, pull request 38 merged on 2026-12-08 and removed the Kubernetes and Docker
+   packages of the old gateway model. Pull request 39 is open: a Docker and a Kubernetes platform for this model, each
+   an `IResourceManagerPlatform` with workload and volume providers (§7.2). It is pinned to a package build of this
+   pull request from before the port, and it uses `WorkloadSpec`, `IWorkloadResource`, `ProgramWorkloadResource` and
+   `VolumeSpec`, which no longer exist (§4.4). It does not compile against a build after the port until it is adapted.
+   By its own notes, its Docker end-to-end test passed on Podman and its Kubernetes end-to-end test has not run.
 3. **The resource manager runs in one process and keeps its state in memory.** It has no listener and no database. A
    model has crossed a process boundary only in tests that write it and read it back.
-4. **Only two areas can travel.** The Web and Identity types read and write themselves (§4.2). The Workloads,
-   Networking and Storage types have no such code, so a model that holds a volume or a gateway cannot be written. No
-   platform type exists: the playground's two Kubernetes types went with it, and nothing implements
-   `IPlatformResource`, in a test or outside one.
-5. **System.Text.Json is still public.** You asked for JSON to be hidden. Every generated value type still carries a
-   public converter and a `[JsonConverter]` attribute, eleven types in fabric, until the build task that generates
-   them gets a switch. `Fabric.Storage` still has a public `StorageJsonContext`. The rule that would keep it out of
-   public signatures is not built.
+4. **Every area's types can travel, and only the identity package tells a resource manager about its types.** Since
+   the port of 2026-12-08 the types of Workloads, Networking and Storage read and write themselves, as the Web and
+   Identity types do (§4.2, §4.4). A resource manager reads a type only after `AddResourceType<TResource>()` names it,
+   and only the identity package makes that call for its own types. Whoever composes a resource manager has to name
+   every other type by hand, or a document that holds a volume is refused. No platform type exists in this repository:
+   the playground's two Kubernetes types went with it, and nothing implements `IPlatformResource`, in a test or
+   outside one.
+5. **System.Text.Json is still public in one place.** You asked for JSON to be hidden. Every generated value type
+   still carries a public converter and a `[JsonConverter]` attribute, eleven types in fabric, until the build task
+   that generates them gets a switch. The public `StorageJsonContext` of `Fabric.Storage` went with the port (§4.4).
+   The rule that would keep System.Text.Json out of public signatures is not built.
 6. **The access check trusts its provider, and no provider exists.** The host asks the identity provider before a
    deploy, a read, a change and a verb. The only implementations are test doubles. The playground's, which allowed
    every caller, is deleted. The Kubernetes mapping is designed and was probed against a real cluster; no provider
@@ -94,23 +109,40 @@ Each point is **[Certain]** unless it says otherwise.
 11. **The BookStore example does not compile against this model.** Its five AppHosts are written on the November
     surface, with `app.Web.Add<Project>("name", new() { ... })`. The surface in your branch is
     `builder.Web.AddProject<Project>("name", (context, resource) => { ... })` (§11).
-12. **Ten shipped projects of `fabric/` have no document, and the documents of three more describe code that is not
-    built.** `.claude/rules/fabric.md` and `fabric/README.md` are rewritten onto this model (§12.4). The documents of
-    Workloads, its resource manager project and Programs still describe drivers, capabilities and declarations, under
-    a status line that says the code is deleted (Workloads) or kept out of the build. The root project,
-    `Fabric.Application`, `Fabric.Platforms`, both resource manager projects in `Core`, Web and four more have no
-    document at all.
+12. **Ten shipped projects of `fabric/` have no document, and the documents of two more describe code that is not
+    built.** `.claude/rules/fabric.md` and `fabric/README.md` are rewritten onto this model (§12.4). The port of
+    2026-12-08 rewrote the documents of Workloads, Storage and Networking onto the code as it is. The documents of
+    Programs and of the resource manager project of Workloads still describe declarations and AppHost sections, under
+    a status line that says the code is kept out of the build. The root project, `Fabric.Application`,
+    `Fabric.Platforms`, both resource manager projects in `Core`, Web and four more have no document at all.
 13. **Two sets of code are parked, and nineteen tests of Programs do not run.** The source and the tests of
     `Fabric.Networking.ResourceManager` and the tests of `Fabric.Programs` are written against the removed AppHost
     surface. No solution, workflow or release builds them (§12.5). Six shipped projects have no test project at all.
     **[Certain]** The seven fabric workflows passed on the commit the pull request was opened on. On .NET 10, every
-    project they name builds and tests clean in the copy, 180 tests in twelve test projects.
+    project they name builds and tests clean in the copy: 180 tests in twelve test projects before the port of
+    2026-12-08, and 289 after it.
 14. **Nothing builds an image.** The document carries a program's project path and assembly name. Nothing turns a
     project into something a cluster can pull, so a real workload provider has nothing to run (§11.5).
 15. **The move to .NET 11 is not in this branch.** Your checkpoint commit of 2026-12-03 changed the SDK and the target
     framework, and nothing else, and checks of the pull request failed on that. Decided on 2026-12-07: both files are
     back on main's values, and the move gets its own pull request. That pull request also has to move the SDK
     packaging, the release policy with its tests, and `cohesion-platforms` (§12.5).
+16. **A rule about a resource no longer fails on the line that breaks it.** Before the port, a gateway with two
+    listeners on one port, a stateful workload with two replicas or an egress rule with a port out of range threw in a
+    constructor or in `builder.Build()`. Each is now a diagnostic of the type's definition (§4.4). It is reported when
+    the AppHost starts, before its runner sees the model, and again when a resource manager receives the model (§7.5).
+    A test that builds a resource and stops there sees no error. Only a check that needs the whole model still fails
+    while the model is built.
+17. **A child is never checked.** A resource manager runs `ValidateAsync` on the resources of the model it receives. A
+    provider's plan returns children (§7.1), and no code validates them. The workload that the web provider plans
+    never meets the workload's rules. **[Likely]** The workload it builds today passes every one of them, so nothing
+    wrong gets through yet.
+18. **Two more properties can change through the API, and the platforms do not treat them alike.** A volume lists
+    `capacityBytes` and a workload lists `replicas` (§6.1). In pull request 39 of `cohesion-platforms`, the Docker
+    volume provider never sends a capacity to the engine, so a change there succeeds and does nothing. **[Likely]** On
+    Kubernetes a claim can only grow, and only where its storage class allows it. **[Likely]** After a volume is grown
+    through the API, the next deploy asks Kubernetes for the smaller size the code declares, and Kubernetes refuses to
+    shrink a claim. Your rule of 2026-11-19 for that case, "Deploy passes, keeps 100Gi, flags it", has no code (§8.4).
 
 ---
 
@@ -122,7 +154,7 @@ reading of each answer, is §1 of the archived text.
 
 A card's label in quotation marks is the option you tapped. Times are UTC.
 
-### 1.1 December: 2026-12-05 to 2026-12-07
+### 1.1 December: 2026-12-05 to 2026-12-08
 
 **Why the model changed.** On 2026-12-05 you wrote: "So I decided to write the fabric abstraction myself as I feel you
 weren't really getting what I wanted." And why: "the earlier abstraction layers made it hard to tell where a
@@ -170,6 +202,10 @@ proposal here adds a type or a layer only when a caller needs it.
 | 12-07 21:52 | "Once done you can go ahead and commit everything on feature/fabric-runtime, push it and open the pull request" | One commit carries everything applied, and the pull request into main is opened on it | The status block |
 | 12-07 23:05 | "Yes for item 1" | Item 1 was my question whether `global.json` and the target framework go back to .NET 10 on this branch, so that .NET 11 gets its own pull request. They do | §12.5 |
 | 12-07 23:06 | "Delete it InProcess but we will need to reimplement at a later date" | `fabric/InProcess` is deleted. A local platform is written again later | §12.2, §13 |
+| 12-08 11:06 | "why are the resources in Workloads, Networking, and Storage different than how we defined the Web Resource? They don't seem to create their definitions?" | The question behind the port. My answer: history, not design. The Web resource was the worked example each time a piece was decided, and the three areas were carried over from the earlier build and only made to compile | §4.4 |
+| 12-08 11:08 | "Let's do inside the current pull request" | The three areas take the shape of the Web resource in this pull request, not in a later one | §4.4 |
+| 12-08 11:22 | "Yes to all three items" | The items were my three questions: whether an AppHost also runs the checks before it deploys, whether a workload's properties are flat like the Web resource's, and which properties may change through the API, where I had named a volume's capacity and a workload's replica count. All three are yes. The merge of the two workload types, and the list of exactly those two properties, are my reading (§15.2) | §4.4, §6.1, §11.2 |
+| 12-08 11:41 | "Yea I agree with that" | To my question whether the resource manager puts the resource id on each diagnostic of a deploy. It does | §5.4 |
 
 Your message of 18:12 went on: "The reason I moved away from environment is cause as an enterprise I may have multiple
 PROD environments that represents specific boundaries. A good example is having a tenant PROD tenant that separates
@@ -532,6 +568,90 @@ crosses environments".
   `DOTNET_ENVIRONMENT`, then `Production`. `ApplicationContext` and `ResourceManagerContext` read it, and nothing in
   fabric uses it. It is unrelated to a tenant.
 
+### 4.4 The shape every resource type has
+
+Decided on 2026-12-08 (§1.1). Until then only the Web and Identity types had this shape. The types of Workloads,
+Networking and Storage were carried over from the earlier build: their state was in constructor arguments and a
+`Spec`, their rules were exceptions, and they had no definition of their own and no code to read or write them. Every
+type now has the same four parts:
+
+- **A constructor that takes only the name.** Everything else is set on `Properties`, in the AppHost's callback or by
+  `Read`.
+- **A properties class that holds all of its state.** The type derives from `Resource<TProperties>`.
+- **Code that writes and reads it** (§4.2): `WriteProperties`, and `Read` from `IResourceReadable<TSelf>`.
+- **Its own definition, where the type has a rule or a property that may change.** The type returns it from
+  `CreateDefinition`. Its `ValidateAsync` reports each broken rule as a diagnostic with a code and the path of the
+  property (§5.4), and its `Writable` list names what may change through the API (§6.1).
+
+| Type | Category | Properties | Rules | May change through the API |
+| --- | --- | --- | --- | --- |
+| `WebResource` | `cohesion.web/app` | `Cors`, `UpstreamUrl`, `Program` | 1 | `cors` |
+| `WorkloadResource` | `cohesion.workloads/workload` | `Image`, `Program`, `Tier`, `Replicas`, `Ports`, `Settings`, `Stateful`, `OneShot`, `Mounts`, `Readiness`, `Identity` | 7 | `replicas` |
+| `VolumeResource` | `cohesion.storage/volume` | `CapacityBytes`, `AccessMode`, `Reclaim` | 3 | `capacityBytes` |
+| `GatewayResource` | `cohesion.networking/gateway` | `Listeners`, by name | 4 | Nothing |
+| `EgressGatewayResource` | `cohesion.networking/egressGateway` | None | None, and no definition of its own | Nothing |
+| `ExposureResource` | `cohesion.networking/exposure` | `Target`, `Ports`, `Visibility`, `Gateway`, `Host`, `Path`, `StripPrefix` | 10 | Nothing |
+| `EgressRuleResource` | `cohesion.networking/egressRule` | `From`, `Through`, `Host`, `Port` | 5 | Nothing |
+
+A rule in this table is one diagnostic code, such as `WorkloadStatefulReplicasInvalid` at `replicas` or
+`NetworkingGatewayListenerDuplicate` at `listeners.https`. The three identity types already had properties and code to
+read and write them, and only the role definition has a definition of its own (§10.2).
+
+**One workload type. The merge is mine.** A workload was two types: `WorkloadResource` for an image and
+`ProgramWorkloadResource` for a project, behind `IWorkloadResource`, with the fields they shared in a `WorkloadSpec`.
+You chose flat properties. A resource manager reads one type per category (§4.2), so a second workload type could not
+be read back, and flat properties on both would have been the same fields written twice. So `WorkloadResource` has
+`Image` and `Program` side by side, and exactly one of them must be set. `ProgramWorkloadResource`,
+`IWorkloadResource`, `WorkloadSpec` and `VolumeSpec` are deleted. Code written against them has to change, and pull
+request 39 of `cohesion-platforms` is such code (§0).
+
+**What moved, and what it costs.** Every rule that needs only the resource itself moved out of constructors and
+AppHost sections into the type's definition. A section keeps the checks that need the whole model: a resource that is
+required and missing, a gateway reference that points at a resource of another type, a gateway of another application
+that the AppHost was not given, and two routes on one gateway with the same host and path. Those still fail while the
+model is built (§7.5). The cost is that a rule no longer fails on the line that breaks it (§0).
+
+**A gateway is named by id.** An exposure and an egress rule held the gateway object. Each now holds a
+`NetworkingGatewayReference<TGateway>`: the gateway's resource id and, for a gateway of another application, that
+application's id. Mine: a reference that names no application, or the application being built, is local.
+
+**A map is written as an object. Mine.** A gateway's listeners and a workload's settings are keyed by name, and the
+document writes each as an object whose property names are the keys. To read one, the reader gained a public method,
+`ResourceModelReader.ReadProperties()`, which returns each property with a reader for its value, in the order of the
+document. The port added two members to the public API of the root project: this method and
+`ResourceDiagnostic.Resource` (§5.4). A role definition writes its permissions the other way, as an array of objects
+that each carry a `name` (§4.2). Both forms now exist, and which one a new type uses is not decided.
+
+**[Certain] A copy shares its collections.** A change through the API copies the properties before it applies the
+change (§6.1), and the copy is shallow: a list or a map in the copy is the same object as in the original. That is
+harmless while a change replaces a whole value, as all three changeable properties do. The first changeable property
+that is edited in place needs a deeper copy.
+
+The `properties` object of each type, as the tests write it:
+
+```text
+volume       {"capacityBytes":10737418240,"accessMode":"ReadWriteMany","reclaim":"Retain"}
+
+gateway      {"listeners":{"https":{"port":443,"host":"*.example.com"},"http":{"port":80}}}
+
+exposure     {"target":"test/services/api","ports":["http","admin"],
+              "gateway":{"resource":"cohesion.networking/gateway/shared",
+                         "application":"tenants/tenant/applications/edge"},
+              "host":"shop.example.com","path":"/shop","stripPrefix":true}
+
+egressRule   {"from":"test/services/api",
+              "through":{"resource":"cohesion.networking/egressGateway/internet"},
+              "host":{"$ref":"tenants/tenant/applications/catalog/providers/test/services/resources/api",
+                      "output":"dns"},
+              "port":443}
+
+workload     {"image":"example.com/jobs:1","replicas":3,"ports":[],"settings":{},
+              "stateful":false,"oneShot":true,"mounts":[]}
+```
+
+A workload that runs a project has `program` with a project path and an assembly name in place of `image`, and may
+have `tier`, `readiness` and `identity`. An egress gateway's properties are an empty object.
+
 ---
 
 ## 5. The resource manager
@@ -701,9 +821,19 @@ You decided in November that a platform's error reaches the caller as data, not 
 December model the carrier is one record:
 
 ```csharp
-public sealed record ResourceDiagnostic(ResourceDiagnosticSeverity Severity, string Code, string Message, string? Path = null);
+public sealed record ResourceDiagnostic(ResourceDiagnosticSeverity Severity, string Code, string Message, string? Path = null)
+{
+    public ResourceId? Resource { get; init; }   // the resource the diagnostic is about
+}
 ```
 
+- **`Resource` says which resource.** Decided on 2026-12-08: the resource manager puts the resource id on each
+  diagnostic of a deploy. Mine: it is a member of its own, and the resource manager sets it on every diagnostic of a
+  deploy and of a change that arrives without one, from validation or from a provider. A provider that reports on
+  another resource sets it itself, and the resource manager leaves that value alone.
+- **`Path` is the path of a property and nothing else,** such as `replicas` or `mounts[1].path`. Before the port the
+  resource manager's own diagnostics carried the resource id there, and a diagnostic from validation named no resource
+  at all.
 - **Validation** collects diagnostics in a `ResourceValidationContext`, and one error stops the deploy before anything
   is applied.
 - **A reconcile** returns them in `ResourceReconcileResult`, beside the state `Ready`, `Pending` or `Failed`.
@@ -753,7 +883,10 @@ go with your recommendation and scaffold out the code", then "Ok I like this des
 it"):
 
 - **The type lists what can be changed.** A definition's `Writable` list names the properties that may change on a
-  running resource. The default is none. The Web resource lists `cors`.
+  running resource. The default is none. Three types list one property each: the Web resource `cors`, a volume
+  `capacityBytes` and a workload `replicas`. The last two are from 2026-12-08, and that it is exactly these two is my
+  reading of your answer (§15.2). What a platform does with a new capacity is its provider's business, and the two
+  platforms in pull request 39 of `cohesion-platforms` do not agree (§0).
 - **A resource can switch it off.** `AllowStateChange` is true by default, and an AppHost sets it to false on a
   resource that must only change through a deploy.
 - **A change carries the changed properties only,** never the whole set, so two people who change different properties
@@ -776,8 +909,10 @@ var result = await client.ChangeAsync(new ResourceChangeRequest(address, revisio
 ```
 
 A change is refused when the resource has `AllowStateChange` off, when a property is not on the list, when one is
-named twice, when a value is null or of the wrong type, and when the request is empty. The base types are in the
-branch. The call on the host is applied.
+named twice, when a value is null or of the wrong type, and when the request is empty. **[Certain]** The value must
+have the property's exact type: `replicas` takes an `int`, and a `long` is refused. That refusal is an
+`ArgumentException` from the call and not a diagnostic. The base types are in the branch. The call on the host is
+applied.
 
 **What it costs.** A role can no longer grant one small change alone, such as "may set CORS". Whoever holds
 `{category}/write` on a resource may change every property on its list (§10.6).
@@ -817,9 +952,9 @@ it:
   assemblies.
 - **A writable property is a typed delegate,** created with `ResourceWritableProperty.Create<TProperties, TValue>`.
 
-One gap follows. A change and a verb carry values typed `object`. Inside one process that works. Over a wire each
-needs a typed way to be read back, and the writable property already knows its value type. That is not designed
-(§5.2).
+One gap follows. A change and a verb carry values typed `object`. Inside one process that works, as long as the caller
+passes the exact type (§6.1). Over a wire each needs a typed way to be read back, and the writable property already
+knows its value type. That is not designed (§5.2).
 
 ---
 
@@ -877,10 +1012,10 @@ public sealed class WebResourceProvider : IResourceManagerProvider
     {
         var web = (WebResource)resource;
         var program = web.Properties.Program;
-        var workload = new ProgramWorkloadResource(web.Name, program.ProjectPath!, program.AssemblyName)
-        {
-            Spec = new WorkloadSpec { Ports = [new WorkloadPort("http", 8080)] }
-        };
+        var workload = new WorkloadResource(web.Name);
+        workload.Properties.Program = new ProgramInfo { ProjectPath = program.ProjectPath, AssemblyName = program.AssemblyName };
+        workload.Properties.Ports.Add(new WorkloadPort("http", 8080));
+        workload.Properties.Identity = web.TryGetIdentity(out var identity) ? identity.Id : (ResourceId?)null;
         return Task.FromResult(new ResourcePlan { Children = [workload] });
     }
     // ReconcileAsync: Ready once its workload is Ready, and its "url" output comes from the workload's.
@@ -890,8 +1025,10 @@ public sealed class WebResourceProvider : IResourceManagerProvider
 - **Each child goes to its own category's provider.** The workload above is applied by the platform's workload
   provider, before the web resource that planned it.
 - **Children go one level deep.** A child whose own plan has children is refused. Nothing needs more today (§8).
-- **A workload runs as the identity of the resource that planned it.** `WorkloadSpec.Identity` carries the identity's
-  id, and the web provider fills it from the web resource's binding (§10.6).
+- **A child is not validated.** The resource manager runs `ValidateAsync` on the resources of the model, and nothing
+  runs it on the children of a plan (§0).
+- **A workload runs as the identity of the resource that planned it.** The workload's `Identity` property carries the
+  identity's id, and the web provider fills it from the web resource's binding (§10.6).
 - **A provider with verbs also implements `IResourceActionProvider`** (§6.1).
 
 Three kinds of provider exist, and all three are this one contract:
@@ -899,7 +1036,7 @@ Three kinds of provider exist, and all three are this one contract:
 | Kind | Example | What it does | Code |
 | --- | --- | --- | --- |
 | An area's provider | `WebResourceProvider` | Turns the area's resource into children and outputs. It knows no platform | Applied |
-| A platform's provider | A Kubernetes class derived from `WorkloadResourceProvider` or `VolumeResourceProvider` | Creates and observes the platform's objects | The two abstract bases are in the branch. No real one exists |
+| A platform's provider | A Kubernetes class derived from `WorkloadResourceProvider` or `VolumeResourceProvider` | Creates and observes the platform's objects | The two abstract bases are in the branch. No real one exists in this repository. Pull request 39 of `cohesion-platforms` has the first, not merged (§0) |
 | The identity provider | A class derived from `IdentityProvider` | Applies the three identity categories, and answers the access check (§10.6) | Applied, with a mock |
 
 **[Certain]** `Fabric.Workloads` no longer holds the files of the earlier mechanism, `IWorkloadDriver<TExtension>`
@@ -931,7 +1068,8 @@ reference (§4.2), and an AppHost must not carry a platform's client. Platform p
 `fabric/` holds no platform client. Their names are open (§7.8).
 
 The interface is empty in the branch, and has these two members in the applied changes. `Fabric.Platforms` is in the
-branch.
+branch. Pull request 39 of `cohesion-platforms` has the resource manager library of two platforms, Docker and
+Kubernetes, and no library of platform types yet (§0).
 
 ### 7.3 Escape hatches
 
@@ -983,12 +1121,13 @@ A value that differs between two tenants on the same platform, such as a public 
 parameter in November. It is **open**: the candidates are the resource manager's configuration and the AppHost's own
 configuration.
 
-### 7.5 Validation, in four stages
+### 7.5 Validation, in five stages
 
 | Stage | Where | What it catches | How it fails |
 | --- | --- | --- | --- |
 | Compile time | The AppHost project | A reference of the wrong type: `ResourceReference<TResource>` and `Require<TResource>` are typed | A compiler error |
 | Building the model | `builder.Build()` in the AppHost | A resource that is required and missing, a name that breaks the rule of §4.1, two models supplied for one application | An exception in the AppHost |
+| Starting the AppHost | `app.RunAsync()`, before the runner is called. Since 2026-12-08 | Every definition's `ValidateAsync`: the rules of each resource type (§4.4) | An `InvalidOperationException` that lists every error with its resource, code and path. The runner is not called (§11.2) |
 | Admission | The resource manager, before anything is applied | A document that does not read (§4.2); every definition's `ValidateAsync`; a category without a provider; a permission that does not fit the one format (§10.6) | Diagnostics, and nothing is applied |
 | Plan and reconcile | The providers | What only the platform can say | Diagnostics on the result, and a state of `Failed` |
 
@@ -1056,7 +1195,7 @@ mandate, and whether a resource manager program that references a platform packa
 | Kind | What it is | Types in the branch |
 | --- | --- | --- |
 | A program resource | A project of yours that an area runs. The project is the verb's type argument | `ProgramResource<TProperties>`, `IProgramProject<TResource>`, `builder.Web.AddProject<Projects.PlaygroundWeb>("storefront", ...)` |
-| A fabric resource | A portable building block that every platform provides | `WorkloadResource`, `ProgramWorkloadResource`, `VolumeResource`, `GatewayResource`, `ExposureResource`, `EgressGatewayResource`, `EgressRuleResource` |
+| A fabric resource | A portable building block that every platform provides | `WorkloadResource`, `VolumeResource`, `GatewayResource`, `ExposureResource`, `EgressGatewayResource`, `EgressRuleResource` |
 | A platform resource | A type one platform owns | The playground's gateway and route, removed with it |
 | An identity resource | An identity, a role definition, a role assignment | `IdentityResource`, `IdentityRoleDefinitionResource`, `IdentityRoleAssignmentResource` |
 
@@ -1066,8 +1205,8 @@ mandate, and whether a resource manager program that references a platform packa
 provider plans the workload (§7.1). The low-level section stays for a program that is not a Cohesion area:
 `builder.Workloads.Add("worker", "registry.example/worker:1")`.
 
-**Open:** sizes, where each class of resource runs, and an instance count. `WorkloadSpec` has `Replicas`, and nothing
-on a web resource sets it.
+**Open:** sizes, where each class of resource runs, and an instance count on an area's resource. A workload has
+`Replicas`, which may also change through the API (§6.1), and nothing on a web resource sets it.
 
 ---
 
@@ -1144,7 +1283,7 @@ it. This is row 9 of the questions document.
 | The database's name comes from IdentityHub's package | A constant in the package. The developer's line passes no name | Not built |
 | A database is never deleted by accident | The default lock on a resource that holds data, which you decided on 2026-11-24. `ResourceLock` exists as an enum and nothing reads it (§6.1) | Not built |
 | A backup before an upgrade, and a restore | Verbs through the resource manager (§6.1, §7.3). No verb exists | Not built |
-| A volume that was grown through the API stays grown after a deploy | Your answer of 2026-11-19: "Deploy passes, keeps 100Gi, flags it". No property of a volume is on a writable list today, so the case cannot occur yet | Not built |
+| A volume that was grown through the API stays grown after a deploy | Your answer of 2026-11-19: "Deploy passes, keeps 100Gi, flags it". Since 2026-12-08 a volume's `capacityBytes` is on the writable list, so the case can occur. Nothing compares a deploy's capacity with the current one: the deploy rule of §6.1 puts the code's value back, and **[Likely]** on Kubernetes that asks a claim to shrink, which the cluster refuses (§0) | Not built |
 
 ### 8.5 The resource manager's own database is not this
 
@@ -1502,9 +1641,10 @@ than one tenant.
 
 #### How a workload learns its identity
 
-**Decided, row 6**, after you had seen the code. `WorkloadSpec` has one field, `Identity`, the id of the identity the
-workload runs as. The web provider fills it from the web resource's binding (§7.1), and a Kubernetes workload provider
-turns it into `serviceAccountName`. The identity is applied before the workload, because the binding sets the order.
+**Decided, row 6**, after you had seen the code. A workload has one property for it, `Identity`, the id of the
+identity the workload runs as. Until the port of 2026-12-08 it was a field of `WorkloadSpec`. The web provider fills
+it from the web resource's binding (§7.1), and a Kubernetes workload provider turns it into `serviceAccountName`. The
+identity is applied before the workload, because the binding sets the order.
 
 Two things came with it:
 
@@ -1666,8 +1806,20 @@ What each part is:
   name is the identity, then the role.
 
 **What `Build()` checks** is in §7.5: a required resource that is missing, a name that breaks the rule, two models for
-one application. `Build()` is synchronous and runs no definition's `ValidateAsync`. That runs in the resource manager,
-at admission.
+one application. `Build()` is synchronous and runs no definition's `ValidateAsync`.
+
+**What starting the AppHost checks.** Decided on 2026-12-08: an AppHost runs the checks before it deploys. When
+`Application` starts, it runs every definition's `ValidateAsync`. With no error it calls the runner. With one or more
+it throws, and the runner is never called:
+
+```text
+The application model has errors, so it was not passed to the runner:
+{resource id}: {code} at {path}: {message}
+{resource id}: {code}: {message}
+```
+
+Mine: the exception is an `InvalidOperationException` and no new public type, and a warning is not shown. The resource
+manager runs the same checks again at admission, because a model can reach it from something other than this AppHost.
 
 **Reading another application.** The model has a place for it, and your playground had the lines commented out:
 
@@ -1867,13 +2019,17 @@ copy:
 - **`fabric/README.md` is rewritten** as the area's card: a map of the nineteen projects with the role of each and
   whether it ships, one diagram of the references between the project families, the dependency rules in words, the
   parked code, what is not there yet, and a link to this document.
-- **Project documents: false statements fixed, stale passages marked.** In the documents of the AppHost's hosting
-  project, Workloads, the resource manager project of Workloads and Programs, the renamed projects, the moved paths,
-  the playground and the removed Actions library are corrected, and every relative link resolves. The documents of
-  Workloads, its resource manager project and Programs still describe drivers, capabilities, declarations and AppHost
-  sections. In the resource manager project of Workloads and in Programs that code is kept out of the build as
-  reference. In Workloads it is deleted, by your commit of 2026-12-08. Each of those documents opens with a status
-  line that says which. Rewriting them is open (§15.5).
+- **Project documents.** On 2026-12-07 false statements were fixed and stale passages marked in the documents of the
+  AppHost's hosting project, Workloads, the resource manager project of Workloads and Programs. The port of 2026-12-08
+  rewrote the documents of Workloads, Storage and Networking onto the code as it is. It corrected the documents of the
+  resource manager projects of Workloads and Storage and of the AppHost's hosting project where it changed what they
+  say. The documents of Programs and of the resource manager project of Workloads still describe declarations and
+  AppHost sections that are kept out of the build as reference, under a status line that says so. Rewriting them is
+  open (§15.5).
+- **The shape of a resource type is in the rule file. Mine.** You decided the shape (§4.4). On 2026-12-08 I added one
+  bullet to the code rules of `.claude/rules/fabric.md` that states its four parts, so that a later session keeps to
+  it, and `fabric/README.md` has a section on it. The rule about hidden JSON now names one exception, the generated
+  value types, because `StorageJsonContext` is gone.
 - **Ten shipped projects have no document:** the root project, `Fabric.Application`, `Fabric.Platforms`,
   `Fabric.ResourceManager`, `Fabric.ResourceManager.Hosting`, `Fabric.Identity.ResourceManager`,
   `Fabric.Storage.Application`, `Fabric.Web`, `Fabric.Web.Application` and `Fabric.Web.ResourceManager`.
@@ -1968,7 +2124,7 @@ after one `dotnet run`. The order below is mine, and each step names what it pro
 | --- | --- | --- | --- |
 | 1 | Finish the branch. Done on 2026-12-07: the commit the pull request was opened on, then the return to .NET 10 and the removal of `InProcess` (§12.5). Your review in the pull request and the merge are left | The branch holds one model, and main can build the fabric packages | Your merge |
 | 2 | A resource manager is told its tenant and refuses another | Your decision that one resource manager serves one tenant | Your word on how it is told (§9.6) |
-| 3 | The types of Workloads, Storage and Networking read and write themselves | A model with a volume or a gateway can travel (§0) | Nothing |
+| 3 | The types of Workloads, Storage and Networking read and write themselves. Done on 2026-12-08, inside this pull request, with the shape of §4.4 | A model with a volume or a gateway can travel | Nothing |
 | 4 | A project becomes an image | A workload has something to run (§11.5) | A decision on who publishes: the AppHost's runner, an SDK target or the pipeline |
 | 5 | A Kubernetes platform package: a workload provider, then an identity provider | Something reaches a platform, and the first token is read (§0, §10.6) | Steps 3 and 4. The package's name (§7.8) |
 | 6 | The listener, the HTTP client, and the wire form of a change and a verb | A model crosses a process boundary outside a test (§5.2) | The framework pair, or public references (§5.1) |
@@ -1982,19 +2138,19 @@ Steps 1 to 5 are the basic provisioning. Everything after step 5 is easier to de
 is what your rule says.
 
 **What you named next.** On 2026-12-07 you wrote that after the merge you "begin the cohesion-platforms work to start
-implementing the Kubernetes and Docker functionality". That is step 5, taken before steps 2 to 4. Three things about
-starting there:
+implementing the Kubernetes and Docker functionality". That is step 5, and it began on 2026-12-08, before this pull
+request merged: pull request 39 of `cohesion-platforms` (§0). Three things about it:
 
-- **`cohesion-platforms` consumes this repository as packages, at one pinned CI build. [Certain]** Its main branch
-  still holds the gateway pairs of the model before v2, and its pin is a build from before the December model. The
-  first thing it needs is a CI build of main after the merge, and its pin moved to that build. It targets `net10.0`,
-  and so does this branch again (§12.5).
-- **A platform package can be written and run without step 3. [Likely]** It brings a workload provider derived from
-  `WorkloadResourceProvider` and a platform, and a test builds a `ResourceManagerHost` with both in its own process,
-  as the playground did with mocks. A model that holds a workload still cannot be written to a document, so it cannot
-  leave that process.
+- **Its pin has to move twice. [Certain]** `cohesion-platforms` consumes this repository as packages, at one pinned CI
+  build. Pull request 39 is pinned to a build of this pull request from before the port. It moves first to a build
+  after the port, because it uses types the port removed, and then to a build of main after the merge, because the
+  packages of a pull request are deleted when it closes. It targets `net10.0`, and so does this branch (§12.5).
+- **A model that holds a workload can now be written to a document** (step 3). It still cannot leave the process: the
+  listener and the HTTP client are step 6. A test builds a `ResourceManagerHost` with a platform in its own process,
+  as the playground did with mocks.
 - **It has nothing to run without step 4. [Certain]** A planned workload carries a project path and an assembly name,
-  and nothing turns them into an image (§11.5).
+  and nothing turns them into an image (§11.5). By its own notes, pull request 39 takes the image of each program as
+  an option that someone fills in by hand.
 
 **What I would not do first:** the listener and the database. They are the largest pieces, they bring the cross-root
 references and the framework pair with them, and nothing they add is visible until a platform runs a workload.
@@ -2063,6 +2219,10 @@ Each row is your decision. §1 has the words.
 | 15 | The branch is finished for a pull request into main: the rule document and the README are rewritten, one commit carries everything, and the platform packages come next | 2026-12-07 | §12.4, §12.5, §13 |
 | 16 | This branch stays on .NET 10, and the move to .NET 11 gets its own pull request | 2026-12-07 | §12.5 |
 | 17 | `fabric/InProcess` is deleted. A local platform is implemented again at a later date | 2026-12-07 | §12.2, §13 |
+| 18 | The resources of Workloads, Networking and Storage take the shape of the Web resource, inside this pull request | 2026-12-08 | §4.4 |
+| 19 | An AppHost runs every resource's checks before it deploys | 2026-12-08 | §7.5, §11.2 |
+| 20 | A workload's properties are flat, like the Web resource's. Properties of a workload and of a volume may change through the API | 2026-12-08 | §4.4, §6.1 |
+| 21 | The resource manager puts the resource id on each diagnostic of a deploy | 2026-12-08 | §5.4 |
 
 ### 15.2 Mine, until you say otherwise
 
@@ -2093,6 +2253,13 @@ answer.
 | M19 | The order of work | §13 |
 | M20 | The three `...ResourceProvider` project files take their folder's name, `...ResourceManager`, and the three `...ResourceModel.Tests` projects take their area's | §12.2 |
 | M21 | Code written against the removed AppHost surface is parked, out of CI and out of the release, and neither ported nor deleted | §12.5 |
+| M22 | The two workload types are one, `WorkloadResource`, with `Image` and `Program` side by side. You chose flat properties, and the merge is how I got there | §4.4 |
+| M23 | The properties that may change are a volume's `capacityBytes` and a workload's `replicas`, and no other. You answered yes to a question that asked which | §6.1 |
+| M24 | A map is written as an object, and read through the new `ResourceModelReader.ReadProperties()` | §4.4 |
+| M25 | The resource id goes into a member of its own, `ResourceDiagnostic.Resource`, and `Path` holds a property path only | §5.4 |
+| M26 | The check at start throws an `InvalidOperationException` that lists every error, with no new public type | §11.2 |
+| M27 | A gateway reference that names the application being built is local | §4.4 |
+| M28 | The shape of a resource type is a bullet in `.claude/rules/fabric.md` | §12.4 |
 
 ### 15.3 Decided in November: what stands
 
@@ -2160,8 +2327,10 @@ Nobody decided these, and none is a question to you now. Each is written where i
 - The local platform that replaces `InProcess`: what it runs, and when it is written (§11.3, step 9 of §13).
 - When the move to .NET 11 is made, in its own pull request: the SDK and the target framework, the SDK packaging, the
   release policy and its tests, and `cohesion-platforms` (§12.5).
-- Rewriting the documents of Workloads, its resource manager project and Programs, and writing the ten that are
+- Rewriting the documents of Programs and of the resource manager project of Workloads, and writing the ten that are
   missing (§12.4).
+- Validating the children of a plan (§7.1). Which of the two forms a keyed collection takes in a document (§4.4). What
+  a deploy does with a volume that was grown through the API (§8.4).
 - An `Application` project for each area, or none (§12.2).
 
 ---
@@ -2173,7 +2342,7 @@ The text you approved on 2026-11-24 had 8,284 lines. It is in git history as
 
 | Section | 2026-11-24 | Now |
 | --- | --- | --- |
-| §0 | 22 points about the cost of the November design | 15 points about what the December code and its branch do not do yet |
+| §0 | 22 points about the cost of the November design | 18 points about what the December code and its branch do not do yet |
 | §1 | Every answer with its card and my reading | December's answers, then November's that stand. The full record is in the archived text |
 | §2 to §4 | A server under `resources/`, an envelope with `apiVersion`, `uid`, environments | A host under `fabric/`, a document of resources with properties, addresses made of names, tenants |
 | §5 | Routes, SQL tables, a fault catalog, the agent | One client interface, an internal store seam, `ResourceDiagnostic`. The agent is open |
