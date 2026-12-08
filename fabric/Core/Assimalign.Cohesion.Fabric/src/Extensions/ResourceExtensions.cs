@@ -24,8 +24,6 @@ public static partial class ResourceExtensions
 
     extension(IResourceModelContext context)
     {
-        public ResourceId CreateResourceId(ResourceName name, ResourceCategory category) => new(name, category);
-
         /// <summary>
         /// Gets a configured local resource as the requested type and records it as a prerequisite of the
         /// declaration being configured.
