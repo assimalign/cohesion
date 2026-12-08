@@ -13,11 +13,11 @@
 # scripts/modules/CohesionPackaging.psm1. It extends the PREDECESSOR of the canonical
 # version, so every CI build sorts below the release it builds toward:
 #
-#     canonical 10.0.0-preview.1   ->  main: 10.0.0-preview.0.ci.<run>
-#                                      PR:   10.0.0-preview.0.pr.<pr>.<run>
+#     canonical 11.0.0-preview.1   ->  main: 11.0.0-preview.0.ci.<run>
+#                                      PR:   11.0.0-preview.0.pr.<pr>.<run>
 #
-# Appending to the canonical version instead (10.0.0-preview.1.ci.N) would sort ABOVE
-# 10.0.0-preview.1 and break the rule of record in docs/VERSIONING_RELEASE_POLICY.md.
+# Appending to the canonical version instead (11.0.0-preview.1.ci.N) would sort ABOVE
+# 11.0.0-preview.1 and break the rule of record in docs/VERSIONING_RELEASE_POLICY.md.
 #
 # The set and its checks are the release's. Pack-Release.ps1 strictly packs the inventory in
 # CohesionPackaging.psm1, and the packed SDK consumers build, publish, and run against the exact

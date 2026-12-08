@@ -100,7 +100,7 @@ acknowledgement leaves the caller uncertain whether publication succeeded. Verif
 before retrying when that distinction matters.
 
 Dependencies are Connections, the Database root, Blob.Protocol, Database.Protocol,
-Database.Storage, and Database.Transactions. Catalog and Storage are components in this assembly. The implementation targets .NET 10, Preview C#, and NativeAOT without
+Database.Storage, and Database.Transactions. Catalog and Storage are components in this assembly. The implementation targets .NET 11, Preview C#, and NativeAOT without
 reflection or Microsoft.Extensions packages. It references no concrete transport. Transport
 construction belongs to the composition root; security policy beyond the supplied authenticator,
 replication, hosting integration, and compiled-schema provisioning remain outside this package.

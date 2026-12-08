@@ -1,7 +1,7 @@
 # CohesionProject
 
 Created with `dotnet new cohesion-database`. `Program.cs` owns the application entry point.
-The SDK supplies .NET 10 executable, language, nullable and AOT defaults.
+The SDK supplies .NET 11 executable, language, nullable and AOT defaults.
 
 `Program.cs` declares the SQL engine, the `customers` database it owns and that database's schema.
 The engine's build creates the database on first start and applies the schema before the server

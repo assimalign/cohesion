@@ -84,7 +84,7 @@ then `MSBuild.exe <consumer>.csproj -t:Restore`), because nothing else in the lo
 ```xml
 <Project Sdk="Assimalign.Cohesion.Sdk.Web">
     <PropertyGroup>
-        <TargetFramework>net10.0</TargetFramework>
+        <TargetFramework>net11.0</TargetFramework>
     </PropertyGroup>
 </Project>
 ```
@@ -94,17 +94,17 @@ Plus a `global.json` pinning every Cohesion SDK in the chain:
 ```json
 {
     "sdk": {
-        "version": "10.0.300",
+        "version": "11.0.100",
         "rollForward": "latestFeature"
     },
     "msbuild-sdks": {
-        "Assimalign.Cohesion.Sdk":     "10.0.0",
-        "Assimalign.Cohesion.Sdk.Web": "10.0.0"
+        "Assimalign.Cohesion.Sdk":     "11.0.0",
+        "Assimalign.Cohesion.Sdk.Web": "11.0.0"
     }
 }
 ```
 
-The SDK pin check in `sdks/Assimalign.Cohesion.Sdk/Targets/Assimalign.Cohesion.Sdk.PinValidation.targets` requires .NET SDK >= 10.0.300 (`COHSDK002`); the repository's `global.json` is the canonical example.
+The SDK pin check in `sdks/Assimalign.Cohesion.Sdk/Targets/Assimalign.Cohesion.Sdk.PinValidation.targets` requires .NET SDK >= 11.0.100 (`COHSDK002`); the repository's `global.json` is the canonical example.
 
 No installer required. Resource consumers get the hosting kernel and their area framework through the chain `Sdk.<Domain>` → `Sdk` (base) → `Microsoft.NET.Sdk`. Direct base-SDK consumers get build tooling only and choose packages/frameworks explicitly.
 
@@ -346,9 +346,9 @@ Step 3c is guarded, not merely documented: `Assert-CohesionReleaseInventory` fai
 
 `$(CohesionVersion)` lives in `build/Targets/Build.Version.props` and is the single source of truth. Every Cohesion package — SDK, Ref pack, Runtime pack, library — shares this version. Bumping is a one-line edit.
 
-The current version line is `<CohesionPatchVersion>0-preview.1</CohesionPatchVersion>`, which resolves to `10.0.0-preview.1`. Rule of record: **cohesion's version never sorts below any version present on a feed.** Inspect GitHub Packages and nuget.org before selecting a line, and bump `main` immediately after tagging so development never moves behind a published version.
+The current version line is `<CohesionPatchVersion>0-preview.1</CohesionPatchVersion>`, which resolves to `11.0.0-preview.1`. Rule of record: **cohesion's version never sorts below any version present on a feed.** Inspect GitHub Packages and nuget.org before selecting a line, and bump `main` immediately after tagging so development never moves behind a published version.
 
-Local packages are distinct: `Install-Local.ps1` appends `.local` to the canonical prerelease (`10.0.0-preview.1.local`) and refuses a stable canonical line until its post-tag bump lands. Release packages reject the reserved `local` identifier. CI packages go the other way: they extend the canonical version's **predecessor** (`10.0.0-preview.0.ci.<run>` while the canonical line is `10.0.0-preview.1`), because anything appended to the canonical prerelease sorts above it. The complete CI, staging, promotion, post-tag, and rate-limit policy is in [`docs/VERSIONING_RELEASE_POLICY.md`](../../docs/VERSIONING_RELEASE_POLICY.md).
+Local packages are distinct: `Install-Local.ps1` appends `.local` to the canonical prerelease (`11.0.0-preview.1.local`) and refuses a stable canonical line until its post-tag bump lands. Release packages reject the reserved `local` identifier. CI packages go the other way: they extend the canonical version's **predecessor** (`11.0.0-preview.0.ci.<run>` while the canonical line is `11.0.0-preview.1`), because anything appended to the canonical prerelease sorts above it. The complete CI, staging, promotion, post-tag, and rate-limit policy is in [`docs/VERSIONING_RELEASE_POLICY.md`](../../docs/VERSIONING_RELEASE_POLICY.md).
 
 The framework producer defaults in `libraries/App/Assimalign.Cohesion.App.props`, which every producer imports, set `VersionPrefix` and `VersionSuffix` from `CohesionVersionPrefix` and `CohesionVersionSuffix` so Microsoft.NET.Sdk's default `VersionPrefix=1.0.0` doesn't win. **Don't remove that mapping** — it is what keeps framework `.nupkg` versions aligned with the SDK without feeding a prerelease suffix to `AssemblyVersion`. It lived in `frameworks/Directory.Build.props` until the producers moved into their areas.
 

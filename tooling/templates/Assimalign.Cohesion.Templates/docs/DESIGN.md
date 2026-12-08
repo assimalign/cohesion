@@ -17,7 +17,7 @@ SDKs mature.
 ## Content
 
 `src/content/<shortName>/.template.config/template.json` is the template engine entry point.
-Each identity is unique and each template supports `-n`. The only framework choice is `net10.0`.
+Each identity is unique and each template supports `-n`. The only framework choice is `net11.0`.
 The package project disables default item discovery, so embedded executable programs never compile
 into the packaging assembly. NuGet's default exclusions are disabled to retain `.gitignore`.
 The package contains nine content project files, two for `cohesion-app` and one per other

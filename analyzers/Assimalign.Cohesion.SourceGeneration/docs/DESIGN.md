@@ -24,7 +24,7 @@ reports COHCMP0005. The incremental output model contains values only, never cac
 The root generator belongs here because the contract is owned by Core. Core's NuGet package still
 ships the analyzer; the App targeting pack supplies it to SDK consumers. In-repository consumers
 reference `CohesionAnalyzerReference Include="Assimalign.Cohesion.SourceGeneration"` when they call
-projected verbs. The analyzer targets netstandard2.0; consuming projects use C# 14 and .NET 10.
+projected verbs. The analyzer targets netstandard2.0; consuming projects use C# 14 and .NET 11.
 
 ## Program bridge
 

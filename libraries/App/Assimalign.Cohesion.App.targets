@@ -345,7 +345,7 @@
             <Using Namespace="System.Text" />
             <Code Type="Fragment" Language="cs"><![CDATA[
                 Directory.CreateDirectory(Path.GetDirectoryName(OutputPath));
-                // PE metadata AssemblyVersion is always 4 parts ("10.0.0" -> "10.0.0.0").
+                // PE metadata AssemblyVersion is always 4 parts ("11.0.0" -> "11.0.0.0").
                 string asmVersion = FrameworkVersion;
                 if (asmVersion.Split('.').Length < 4) { asmVersion += ".0"; }
                 string fileVersion = asmVersion;
@@ -433,7 +433,7 @@
 
             <!-- Forward slashes for cross-platform safety: backslashes are not
                  path separators on Linux, so Path.GetDirectoryName treats
-                 "obj/Debug/net10.0/data\RuntimeList.xml" inconsistently across
+                 "obj/Debug/net11.0/data\RuntimeList.xml" inconsistently across
                  OSes. Sticking to / works everywhere. -->
             <_CohesionFrameworkListPath>$(IntermediateOutputPath)data/FrameworkList.xml</_CohesionFrameworkListPath>
             <_CohesionRuntimeListPath>$(IntermediateOutputPath)data/RuntimeList.xml</_CohesionRuntimeListPath>
@@ -465,7 +465,7 @@
             AnalyzerNames="@(CohesionFrameworkAnalyzer)"
             FrameworkName="$(CohesionFrameworkName)"
             FrameworkVersion="$(CohesionVersionPrefix)"
-            TargetFrameworkVersion="10.0"
+            TargetFrameworkVersion="$([MSBuild]::GetTargetFrameworkVersion('$(TargetFrameworkLatest)', 2))"
             PublicKeyToken="$(CohesionPublicKeyToken)"
             PathPrefix=""
             RootElementName="FileList"
@@ -518,7 +518,7 @@
             AssemblyFiles="@(_CohesionExpectedAssembly)"
             FrameworkName="$(CohesionFrameworkName)"
             FrameworkVersion="$(CohesionVersionPrefix)"
-            TargetFrameworkVersion="10.0"
+            TargetFrameworkVersion="$([MSBuild]::GetTargetFrameworkVersion('$(TargetFrameworkLatest)', 2))"
             PublicKeyToken="$(CohesionPublicKeyToken)"
             PathPrefix="runtimes/$(RuntimeIdentifier)/lib/$(TargetFrameworkLatest)/"
             RootElementName="RuntimeList"

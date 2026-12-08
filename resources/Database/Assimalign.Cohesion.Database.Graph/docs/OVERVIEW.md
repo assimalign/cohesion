@@ -85,7 +85,7 @@ its graph, in memory as on disk (owner decision 33).
 100 ms backoff (#1226). See DESIGN.md, "Storage operations".
 
 The engine references the area root and Graph.Language. Its Catalog and Storage components
-live in the same assembly and compose the shared kernel. It is `net10.0`, AOT compatible, and uses neither
+live in the same assembly and compose the shared kernel. It is `net11.0`, AOT compatible, and uses neither
 reflection nor `Microsoft.Extensions.*`. `GraphDatabaseServer` dispatches scalar GQL, mutations,
 catalog `SHOW`, and path queries to the same engine. The separate NuGet-only
 [Graph.Client](../../Assimalign.Cohesion.Database.Graph.Client/docs/OVERVIEW.md) package supplies
@@ -160,7 +160,7 @@ The Storage component is part of `Assimalign.Cohesion.Database.Graph`, with publ
 
 The `src/Storage/` component stores property-graph nodes, relationships,
 endpoint adjacency, MVCC label and relationship-type postings and secondary node-property indexes. Filtered incident reads seek by
-node, direction and catalog type GUID before decoding relationships; self-loops appear once. It targets .NET 10, is AOT
+node, direction and catalog type GUID before decoding relationships; self-loops appear once. It targets .NET 11, is AOT
 compatible, and uses explicit binary codecs without reflection.
 
 Graph record and tree-registration format 5 requires relationship-type postings (#1633),

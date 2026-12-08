@@ -1,7 +1,7 @@
 # Blob wire client
 
 `Assimalign.Cohesion.Database.Blob.Client` provides typed uploads, downloads, deletion,
-properties, and prefix listing over the Blob wire family. It targets .NET 10 and NativeAOT,
+properties, and prefix listing over the Blob wire family. It targets .NET 11 and NativeAOT,
 uses explicit binary codecs, and requires neither reflection nor Microsoft.Extensions.
 
 `BlobClient.Create` composes `DatabaseConnectionSettings` and an `IDuplexConnectionFactory`.

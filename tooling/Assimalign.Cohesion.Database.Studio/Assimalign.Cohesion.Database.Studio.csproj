@@ -14,8 +14,8 @@
 	     (CohesionPackaging.psm1) treats any source-bearing tooling project as packable unless its
 	     body sets IsPackable=false unconditionally. Keep it outside any Condition. -->
 	<PropertyGroup>
-		<!-- tooling/Directory.Build.props sets TargetFramework=net10.0; this tool is Windows-only MAUI. -->
-		<TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+		<!-- tooling/Directory.Build.props sets TargetFramework=net11.0; this tool is Windows-only MAUI. -->
+		<TargetFramework>net11.0-windows10.0.19041.0</TargetFramework>
 		<OutputType>WinExe</OutputType>
 		<RootNamespace>Assimalign.Cohesion.Database.Studio</RootNamespace>
 		<AssemblyName>Assimalign.Cohesion.Database.Studio</AssemblyName>

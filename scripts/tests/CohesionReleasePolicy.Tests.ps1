@@ -190,7 +190,7 @@ Describe 'Cohesion release policy wiring' {
         $version = & (Join-Path $repositoryDirectory 'scripts/Get-CohesionVersion.ps1') `
             -RepoRoot $repositoryDirectory
 
-        $version | Should -Be '10.0.0-preview.1'
+        $version | Should -Be '11.0.0-preview.1'
     }
 
     It 'declares promotion as an opt-in manual dispatch' {
@@ -321,9 +321,9 @@ os: ${{ fromJSON((github.ref == 'refs/heads/main' || inputs.all-os) && '["ubuntu
     It 'writes consumer pins from produced packages without repository Cohesion SDK pins' {
         $repoRoot = Join-Path $TestDrive 'consumer-pins'
         $feedDir = Join-Path $repoRoot '_out/packages'
-        $cohesionVersion = '10.0.0-preview.1.local'
+        $cohesionVersion = '11.0.0-preview.1.local'
         New-Item -ItemType Directory -Path $feedDir, (Join-Path $repoRoot 'resources/Database') -Force | Out-Null
-        Set-Content -LiteralPath (Join-Path $repoRoot 'global.json') -Value '{"sdk":{"version":"10.0.300"}}'
+        Set-Content -LiteralPath (Join-Path $repoRoot 'global.json') -Value '{"sdk":{"version":"11.0.100"}}'
         foreach ($name in @('Assimalign.Cohesion.Sdk', 'Assimalign.Cohesion.Sdk.Database')) {
             Set-Content -LiteralPath (Join-Path $feedDir "$name.$cohesionVersion.nupkg") -Value ''
         }
@@ -334,7 +334,7 @@ os: ${{ fromJSON((github.ref == 'refs/heads/main' || inputs.all-os) && '["ubuntu
         }, $true)
         & ([scriptblock]::Create($generation.Extent.Text))
         $generated = Get-Content -LiteralPath (Join-Path $repoRoot 'resources/Database/global.json') -Raw | ConvertFrom-Json
-        $generated.sdk.version | Should -Be '10.0.300'
+        $generated.sdk.version | Should -Be '11.0.100'
         $generated.'msbuild-sdks'.'Assimalign.Cohesion.Sdk' | Should -Be $cohesionVersion
         $generated.'msbuild-sdks'.'Assimalign.Cohesion.Sdk.Database' | Should -Be $cohesionVersion
         Remove-Item -LiteralPath (Join-Path $feedDir "Assimalign.Cohesion.Sdk.$cohesionVersion.nupkg")

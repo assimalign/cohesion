@@ -55,7 +55,7 @@ public sealed class StronglyTypedSettingsSdkIntegrationTests
             .EnumerateFiles(projectDirectory, "CatalogSettings.generated.cs", SearchOption.AllDirectories)
             .ShouldHaveSingleItem();
         Path.GetRelativePath(projectDirectory, generatedPath)
-            .ShouldStartWith(Path.Combine("obj", "Debug", "net10.0", "Cohesion"));
+            .ShouldStartWith(Path.Combine("obj", "Debug", "net11.0", "Cohesion"));
         string source = File.ReadAllText(generatedPath);
 
         source.ShouldContain("#nullable enable");

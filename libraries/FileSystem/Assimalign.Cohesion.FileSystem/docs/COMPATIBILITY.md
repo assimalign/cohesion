@@ -7,7 +7,7 @@ by `libraries/FileSystem/README.md`.
 ## Target framework
 
 Every package targets the central `TargetFrameworkForLibraries` defined in
-`build/Targets/Build.TargetFramework.props` — currently **net10.0**.
+`build/Targets/Build.TargetFramework.props` — currently **net11.0**.
 
 ## OS support
 

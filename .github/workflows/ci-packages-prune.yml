@@ -10,7 +10,7 @@
 #
 # Selection is Select-CohesionCiPackageVersionToPrune in
 # scripts/modules/CohesionPackaging.psm1, which only ever returns those exact CI shapes,
-# so a release version (10.0.0-preview.1), stable or local version is never selected. The packages
+# so a release version (11.0.0-preview.1), stable or local version is never selected. The packages
 # examined are the ones the release inventory publishes (Get-CohesionReleasePackageId), because
 # GITHUB_TOKEN cannot list an organization's packages; cohesion-platforms' packages of the same
 # prefix are never in that set. Retention policy and its numbers:

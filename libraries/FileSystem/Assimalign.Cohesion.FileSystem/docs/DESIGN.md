@@ -46,7 +46,7 @@ Dispose the handle with `using` or `await using` to release its resources and sh
 registration. Disposal is idempotent, and operations on a disposed handle throw
 `ObjectDisposedException`. Async methods accept cancellation tokens; cancellation prevents
 an operation from starting or waiting further, but cannot undo already completed I/O.
-The interface and providers retain `net10.0`, NativeAOT compatibility, and no reflection or
+The interface and providers retain `net11.0`, NativeAOT compatibility, and no reflection or
 `Microsoft.Extensions.*` dependencies. Routing database storage through this handle belongs
 to a separate implementation step.
 

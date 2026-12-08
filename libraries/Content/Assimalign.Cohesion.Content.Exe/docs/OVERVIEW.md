@@ -1,7 +1,7 @@
 # Assimalign.Cohesion.Content.Exe
 
 Content.Exe provides independent executable metadata inspection and process invocation APIs.
-It targets .NET 10 and depends on Content.Binary (and transitively Content).
+It targets .NET 11 and depends on Content.Binary (and transitively Content).
 
 ## Inspect bytes
 

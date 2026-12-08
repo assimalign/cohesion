@@ -64,7 +64,7 @@ unchanged through send and content-read operations.
 
 Namespace-list and namespace-value deserialization use `ConfigurationStoreClientJsonContext`, an
 internal `JsonSerializerContext`. No reflection-based serializer overload, runtime assembly scan, or
-dynamic code generation is used. The project inherits the repository's `net10.0`, trimming, and
+dynamic code generation is used. The project inherits the repository's `net11.0`, trimming, and
 NativeAOT settings.
 
 ## Non-goals
