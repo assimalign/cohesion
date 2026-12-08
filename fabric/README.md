@@ -27,7 +27,6 @@ Names drop the `Assimalign.Cohesion.` prefix.
 | `Storage/Fabric.Storage.Application` | Declares storage volumes in the model builder | Shipped |
 | `Storage/Fabric.Storage.ResourceManager` | Base provider for storage volumes | Shipped |
 | `Web/Fabric.Web` | Web resource contract | Shipped |
-| `Web/Fabric.Web.Application` | Web resource declarations for an application | Shipped |
 | `Web/Fabric.Web.ResourceManager` | Plans and reconciles web resources through a program workload | Shipped |
 | `Workloads/Fabric.Workloads` | Workloads resource contract | Shipped |
 | `Workloads/Fabric.Workloads.ResourceManager` | Resource manager contracts for workloads | Shipped |

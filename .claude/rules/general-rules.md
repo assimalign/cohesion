@@ -50,7 +50,7 @@ become customer projects.
 - Everything else defaults to the `RootNamespace`.
 
 Under `fabric/`, the Fabric root, Fabric.Application, Fabric.Identity and Fabric.Programs pin and declare
-`Assimalign.Cohesion.Fabric`, and Fabric.Web.Application pins `Assimalign.Cohesion.Fabric.Web`. Fabric.Storage
+`Assimalign.Cohesion.Fabric`. Fabric.Storage
 pins `Assimalign.Cohesion.Fabric.Storage.ResourceModel`, and Fabric.Storage.Application pins the retired
 `Assimalign.Cohesion.Fabric.Providers`. Every other fabric project pins its assembly name. Files kept out of
 the build under `<Compile Remove>` may still declare the retired namespaces. Internal types in a shared

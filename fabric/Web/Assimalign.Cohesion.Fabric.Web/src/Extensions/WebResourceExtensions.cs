@@ -1,21 +1,19 @@
 using Assimalign.Cohesion.Fabric.Web;
-using System;
-using System.Diagnostics;
 
 namespace Assimalign.Cohesion.Fabric;
 
 /// <summary>
-/// Provides the Web resource category.
+/// Provides the Web resource category, its resource ID helper and the Web section of a model builder.
 /// </summary>
 public static class WebResourceExtensions
 {
     extension(ResourceId)
     {
         /// <summary>
-        /// Generates am Identity ResourceId
+        /// Gets the resource ID of the Web application with the supplied name.
         /// </summary>
-        /// <param name="name">The name of the identity</param>
-        /// <returns></returns>
+        /// <param name="name">The name of the Web application.</param>
+        /// <returns>The resource ID in the <c>cohesion.web/app</c> category.</returns>
         public static ResourceId GetWebAppId(ResourceName name)
         {
             return new ResourceId(name, ResourceCategory.WebApp);
@@ -31,9 +29,9 @@ public static class WebResourceExtensions
     }
 
     /// <summary>
-    /// Web extensions for <see cref="IResourceModelBuilder "/>
+    /// Web extensions for <see cref="IResourceModelBuilder"/>.
     /// </summary>
-    /// <param name="builder"></param>
+    /// <param name="builder">The model builder.</param>
     extension(IResourceModelBuilder builder)
     {
         /// <summary>

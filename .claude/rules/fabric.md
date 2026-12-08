@@ -23,7 +23,7 @@ fabric/
 ├── Networking/   Fabric.Networking, Fabric.Networking.ResourceManager (parked)
 ├── Programs/     Fabric.Programs
 ├── Storage/      Fabric.Storage, Fabric.Storage.Application, Fabric.Storage.ResourceManager
-├── Web/          Fabric.Web, Fabric.Web.Application, Fabric.Web.ResourceManager
+├── Web/          Fabric.Web, Fabric.Web.ResourceManager
 └── Workloads/    Fabric.Workloads, Fabric.Workloads.ResourceManager
 ```
 
@@ -38,7 +38,7 @@ An area folder holds up to three kinds of project:
 | Project | Holds |
 | --- | --- |
 | `Fabric.<Area>` | The area's model: its resource types, properties and model builder extensions |
-| `Fabric.<Area>.Application` | The area's application side, where the area has one. Today Storage and Web |
+| `Fabric.<Area>.Application` | The area's application side, where the area has one. Today Storage |
 | `Fabric.<Area>.ResourceManager` | The area's resource manager providers |
 
 `Core/` follows the same split for the whole model: `Fabric` is the shared model, `.Application`

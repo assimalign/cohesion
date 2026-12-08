@@ -239,23 +239,20 @@ flowchart LR
 
 ### `fabric/Web`
 
-3 shipped projects.
+2 shipped projects.
 
 Intra-area references:
 
 ```mermaid
 flowchart LR
     N0["Fabric.Web"]
-    N1["Fabric.Web.Application"]
-    N2["Fabric.Web.ResourceManager"]
+    N1["Fabric.Web.ResourceManager"]
     N1 --> N0
-    N2 --> N0
 ```
 
 | Project | References | Private references | Shared source | Packages |
 | --- | --- | --- | --- | --- |
 | `Assimalign.Cohesion.Fabric.Web` | `Assimalign.Cohesion.Fabric.Programs` | — | — | — |
-| `Assimalign.Cohesion.Fabric.Web.Application` | `Assimalign.Cohesion.Fabric.Web` | — | — | — |
 | `Assimalign.Cohesion.Fabric.Web.ResourceManager` | `Assimalign.Cohesion.Fabric`<br>`Assimalign.Cohesion.Fabric.Identity`<br>`Assimalign.Cohesion.Fabric.Programs`<br>`Assimalign.Cohesion.Fabric.ResourceManager`<br>`Assimalign.Cohesion.Fabric.Web`<br>`Assimalign.Cohesion.Fabric.Workloads` | — | — | — |
 
 ### `fabric/Workloads`
