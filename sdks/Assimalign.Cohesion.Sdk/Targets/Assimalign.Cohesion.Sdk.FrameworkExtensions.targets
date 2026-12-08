@@ -1,0 +1,36 @@
+<Project>
+	<!--
+		Hides the Microsoft.Extensions.* assemblies of the Microsoft.NETCore.App shared framework from the
+		compiler (owner decision, 2026-12-08: the partial hide).
+
+		Since .NET 11, Microsoft.NETCore.App carries Microsoft.Extensions.*.Abstractions and the Logging and
+		Options source generators. Cohesion takes no Microsoft.Extensions dependency: its own hosting,
+		configuration, logging and dependency injection serve those roles. After the .NET SDK resolves the
+		targeting pack, this removes those assemblies from the compile references and those generators from
+		the analyzers, so code that names one of their types fails to compile (CS0234) and editors do not
+		offer them.
+
+		The hide is partial. The assemblies stay in the shared framework at run time; a framework cannot be
+		subset. A NuGet package that brings Microsoft.Extensions.* is not touched: that is a package
+		reference, not the framework. A package compiled against one of these types fails with CS0012 when
+		such a type appears in what the project uses.
+
+		Set CohesionHideFrameworkExtensions to false to keep them.
+	-->
+	<PropertyGroup>
+		<CohesionHideFrameworkExtensions Condition="'$(CohesionHideFrameworkExtensions)' == ''">true</CohesionHideFrameworkExtensions>
+	</PropertyGroup>
+
+	<Target Name="CohesionHideFrameworkExtensions"
+	        AfterTargets="ResolveTargetingPackAssets"
+	        Condition="'$(CohesionHideFrameworkExtensions)' == 'true'">
+		<ItemGroup>
+			<Reference Remove="@(Reference)"
+			    Condition="'%(Reference.FrameworkReferenceName)' == 'Microsoft.NETCore.App'
+			               AND $([System.String]::Copy('%(Reference.Filename)').StartsWith('Microsoft.Extensions.'))" />
+			<Analyzer Remove="@(Analyzer)"
+			    Condition="'%(Analyzer.FrameworkReferenceName)' == 'Microsoft.NETCore.App'
+			               AND $([System.String]::Copy('%(Analyzer.Filename)').StartsWith('Microsoft.Extensions.'))" />
+		</ItemGroup>
+	</Target>
+</Project>

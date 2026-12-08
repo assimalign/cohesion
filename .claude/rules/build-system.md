@@ -140,6 +140,26 @@ be called as `public static Task<int> Method(string[] args)`. `Stateful` is meta
 
 The base SDK declares `KnownFrameworkReference` entries for every framework in `sdks/Assimalign.Cohesion.Sdk/Targets/Assimalign.Cohesion.Sdk.FrameworkReference.props`, so explicit references resolve even in a base-only project. Each resource-area SDK sets its executable marker before importing the base props, then adds both implicit references under `CohesionAutoIncludeAppFramework != false`.
 
+### The shared framework's `Microsoft.Extensions.*` assemblies are hidden
+
+Since .NET 11, `Microsoft.NETCore.App` carries `Microsoft.Extensions.*.Abstractions`, `Options`,
+`Primitives` and the Logging and Options source generators. Cohesion takes no `Microsoft.Extensions`
+dependency, so the base SDK removes those assemblies from the compile references and those
+generators from the analyzers after the targeting pack resolves (owner decision, 2026-12-08: the
+partial hide). The target is `Targets/Assimalign.Cohesion.Sdk.FrameworkExtensions.targets`,
+imported by the base `Sdk.targets`, so every chained SDK gets it. In-repo projects build on
+`Microsoft.NET.Sdk` and import the same file through `build/Targets/Build.References.Framework.targets`.
+
+- Code that names one of their types fails with CS0234. The assemblies stay in the shared framework
+  at run time: a framework cannot be subset.
+- Only `Reference` and `Analyzer` items whose `FrameworkReferenceName` is `Microsoft.NETCore.App`
+  are removed. A NuGet package that brings `Microsoft.Extensions.*` is a package reference and is
+  untouched (`tooling/Assimalign.Cohesion.Database.Studio`'s MAUI closure keeps working).
+- A package compiled against one of these types fails with CS0012 where such a type appears in
+  what the consumer uses. `CohesionHideFrameworkExtensions=false` turns the hide off for one project.
+- cohesion-platforms carries the same target in its own build, because it consumes Cohesion as
+  packages on `Microsoft.NET.Sdk`.
+
 ## Each framework is two NuGet packages
 
 For framework `Assimalign.Cohesion.App.<Domain>`:
@@ -584,6 +604,7 @@ sdks/Assimalign.Cohesion.Sdk/Targets/      ← base SDK only
 ├── ...Sdk.NameOnly.ProjectReference.targets
 ├── ...Sdk.StronglyTypedSettings.props / .targets
 ├── ...Sdk.Defaults.props                  ← SDK-owned consumer project defaults
+├── ...Sdk.FrameworkExtensions.targets     ← hides the shared framework's Microsoft.Extensions.*
 └── ...Sdk.PinValidation.targets           ← SDK and platform version-pin validation
 
 scripts/
