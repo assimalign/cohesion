@@ -38,9 +38,9 @@ public sealed class ModelArchitectureManifestTests
             new XDocument(new XElement("Project", modelProperties, Import())).Save(Path.Combine(model, "Assimalign.Cohesion.Database.Sql.csproj"));
             string project = Path.Combine(tests, "Assimalign.Cohesion.Database.Sql.Tests.csproj");
             new XDocument(new XElement("Project", new XElement("PropertyGroup",
-                new XElement("Configuration", "Release"), new XElement("TargetFramework", "net10.0"),
+                new XElement("Configuration", "Release"), new XElement("TargetFramework", "net11.0"),
                 new XElement("TargetDir", output + Path.DirectorySeparatorChar)), Import())).Save(project);
-            string manifests = Path.Combine(model, "obj", "Release", "net10.0", modelRid ?? "");
+            string manifests = Path.Combine(model, "obj", "Release", "net11.0", modelRid ?? "");
             Directory.CreateDirectory(manifests);
             string[] names = ["sources", "references", "settings"];
             foreach (string name in names) { File.WriteAllText(Path.Combine(manifests, "DatabaseArchitecture." + name + ".txt"), name); }

@@ -56,8 +56,10 @@ public sealed class SqlJoinFittingAllocationTests
                 "SELECT volatile_value(a.k),b.k FROM a LEFT JOIN b ON a.k=b.k ORDER BY b.v",
                 "SELECT a.k,d.k FROM a LEFT JOIN (SELECT k,v FROM b) d ON a.k=d.k",
             ];
-            // b5602544d, .NET 10.0.13, ARM64 and x64; exact bytes per 1,000 executions.
-            long[] originalBytes=[19104000,19024000,20416000,20304000,28512000,30824000,21968000,23104000,22952000,20288000,19280000,19360000,25272000,22336000,22888000];
+            // b5602544d, .NET 10.0.13, ARM64 and x64; exact bytes per 1,000 executions. Re-measured on
+            // .NET 11.0.0 x64 (.NET 10: 19104000,19024000,20416000,20304000,28512000,30824000,21968000,
+            // 23104000,22952000,20288000,19280000,19360000,25272000,22336000,22888000). Peaks unchanged.
+            long[] originalBytes=[18976000,18896000,20296000,20184000,28304000,30632000,21848000,22984000,22832000,20152000,19152000,19224000,25128000,22176000,22752000];
             long[] originalPeaks=[1464,1536,2160,2360,3232,4056,2856,2088,2216,1888,1192,1568,1808,4352,2048];
             for(int index=0;index<sql.Length;index++)
             {
@@ -132,7 +134,7 @@ public sealed class SqlJoinFittingAllocationTests
             }
             // Assert: pinned after measurement in the b5602544d temporary copy.
             _output.WriteLine($"JOIN_WAIT_ALLOC|temp={temp}|bytes={minimum}|peak={session.LastStatementMetrics!.PeakHashMemoryBytes}");
-            minimum.ShouldBe(temp ? 1320800 : 1316800);
+            minimum.ShouldBe(temp ? 1312000 : 1308000); // .NET 11.0.0 x64 re-measure (.NET 10: 1320800 / 1316800).
             session.LastStatementMetrics.PeakHashMemoryBytes.ShouldBe(824);
             session.LastStatementMetrics.HashMemoryBytes.ShouldBe(0);
         }

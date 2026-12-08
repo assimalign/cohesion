@@ -45,10 +45,11 @@ public sealed class DocumentOrdinaryWriteAllocationTests
         text.ShouldContain("architecture=" + RuntimeInformation.ProcessArchitecture, Case.Sensitive);
         var bytes = text.Split(';')[0]["allocations=".Length..].Split(',').Select(value => long.Parse(value, CultureInfo.InvariantCulture)).ToArray();
 
-        // Assert: review-base minima are identical on ARM64 and x64. Keep 128 bytes
+        // Assert: review-base minima were identical on ARM64 and x64 on .NET 10; these are the
+        // .NET 11.0.0 x64 re-measures (.NET 10: PUT 23224/35920, DELETE 14160/26736). Keep 128 bytes
         // of runtime headroom; the injected 129-byte array must exceed that cap.
-        long putCeiling = (indexed ? 35920L : 23224L) + 128;
-        long deleteCeiling = (indexed ? 26736L : 14160L) + 128;
+        long putCeiling = (indexed ? 35792L : 23120L) + 128;
+        long deleteCeiling = (indexed ? 26616L : 14064L) + 128;
         void Check() { bytes[0].ShouldBeLessThanOrEqualTo(putCeiling); bytes[1].ShouldBeLessThanOrEqualTo(deleteCeiling); }
         if (injectedBytes == 0) { Check(); }
         else { Should.Throw<ShouldAssertException>(Check); }

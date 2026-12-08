@@ -1,6 +1,6 @@
 # Assimalign.Cohesion.Cli
 
-`Assimalign.Cohesion.Cli` ships the `cohesion` .NET tool on net10.0. It wraps `dotnet new`,
+`Assimalign.Cohesion.Cli` ships the `cohesion` .NET tool on net11.0. It wraps `dotnet new`,
 `dotnet run`, and `dotnet publish`, and performs IdentityHub OIDC device login.
 
 The [tooling guide](../../../README.md) is the command reference, template roster and

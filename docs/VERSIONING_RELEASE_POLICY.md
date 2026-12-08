@@ -22,11 +22,17 @@ minor version and the patch plus optional prerelease suffix. The current line is
 <CohesionPatchVersion>0-preview.1</CohesionPatchVersion>
 ```
 
-That resolves to `10.0.0-preview.1`. Verify it without restoring or building:
+That resolves to `11.0.0-preview.1`. Verify it without restoring or building:
 
 ```powershell
 pwsh scripts/Get-CohesionVersion.ps1
 ```
+
+The move to .NET 11 (2026-12) changed the major version with the target framework, so the line
+went from `10.0.0-preview.1` to `11.0.0-preview.1` with no edit to `Build.Version.props`. Every
+`11.0.*` version sorts above every `10.0.*` version, including the staged `10.0.0-preview.1`
+release and the orphaned `10.0.1-preview.2` packages, so the rule of record holds. The `10.0.*`
+line takes no further releases.
 
 Do not add per-project version overrides. Release packaging may pass the resolved version as global
 MSBuild properties, but it must preserve this single synchronized identity.
@@ -35,23 +41,23 @@ MSBuild properties, but it must preserve this single synchronized identity.
 
 | Channel | Version example | Publication policy |
 | --- | --- | --- |
-| Local development | `10.0.0-preview.1.local` | `Install-Local.ps1` only; written to `_out/packages/`; never published |
-| CI | `10.0.0-preview.0.ci.57`, `10.0.0-preview.0.pr.1520.58` | `ci-packages.yml` publishes every push to `main` and every same-repository pull request commit to GitHub Packages; never promoted (see [CI packages](#ci-packages)) |
-| Staging | `10.0.0-preview.1` | Every published GitHub Release tagged `v$(CohesionVersion)` is validated, packed, and staged in GitHub Packages |
-| Public preview or release candidate | `10.0.1-preview.N`, `10.0.1-rc.N` | Promoted from an already-published release only through an explicit manual dispatch and reviewer approval |
-| Alpha or beta | `10.0.1-alpha.N`, `10.0.1-beta.N` | Staging only |
-| Stable | `10.0.1` | Not opened by the current workflow; enabling stable promotion is a separate release decision |
+| Local development | `11.0.0-preview.1.local` | `Install-Local.ps1` only; written to `_out/packages/`; never published |
+| CI | `11.0.0-preview.0.ci.57`, `11.0.0-preview.0.pr.1520.58` | `ci-packages.yml` publishes every push to `main` and every same-repository pull request commit to GitHub Packages; never promoted (see [CI packages](#ci-packages)) |
+| Staging | `11.0.0-preview.1` | Every published GitHub Release tagged `v$(CohesionVersion)` is validated, packed, and staged in GitHub Packages |
+| Public preview or release candidate | `11.0.1-preview.N`, `11.0.1-rc.N` | Promoted from an already-published release only through an explicit manual dispatch and reviewer approval |
+| Alpha or beta | `11.0.1-alpha.N`, `11.0.1-beta.N` | Staging only |
+| Stable | `11.0.1` | Not opened by the current workflow; enabling stable promotion is a separate release decision |
 
 GitHub Packages is the staging and release-validation feed. A matching published release tag
 always stages after validation; a prerelease suffix alone never causes public promotion. nuget.org
 promotion begins only at the signed-off `preview` gate after developer-experience design items
-2–26 are complete, using the then-current `10.0.1-preview.N` rather than assuming it will still be
+2–26 are complete, using the then-current `11.0.1-preview.N` rather than assuming it will still be
 `preview.3`.
 
 The `publish-nuget` job is a separate manual run from `main` that names the already-published tag:
 
 ```powershell
-gh workflow run release.yml --ref main -f release_tag=v10.0.1-preview.N -f promote=true
+gh workflow run release.yml --ref main -f release_tag=v11.0.1-preview.N -f promote=true
 ```
 
 The promotion input is a Boolean and defaults to `false`. The workflow requires the dispatch itself
@@ -64,11 +70,11 @@ until a configured required reviewer approves it. See GitHub's
 ## Local package identities and pruning
 
 `Install-Local.ps1` appends `.local` to the canonical prerelease, so
-`10.0.0-preview.1` becomes `10.0.0-preview.1.local`. In SemVer, that additional identifier sorts
+`11.0.0-preview.1` becomes `11.0.0-preview.1.local`. In SemVer, that additional identifier sorts
 after the canonical prerelease and cannot collide with its published package identity.
 
-A stable canonical line cannot safely acquire a local suffix: `10.0.1-local` would sort below
-`10.0.1`. The local installer therefore fails on a stable canonical version until the required
+A stable canonical line cannot safely acquire a local suffix: `11.0.1-local` would sort below
+`11.0.1`. The local installer therefore fails on a stable canonical version until the required
 post-tag bump lands. It never invents a patch number. `Pack-Release.ps1` rejects any version whose
 prerelease identifiers contain the reserved `local` identifier.
 
@@ -93,18 +99,18 @@ nuget.org, never publishes a canonical version, and never replaces a published v
 `Get-CohesionCiPackageVersion` in
 [`CohesionPackaging.psm1`](../scripts/modules/CohesionPackaging.psm1) derives the version
 from the canonical one. Appending to the canonical prerelease, as the local channel does, would be
-wrong here: `10.0.0-preview.1.ci.57` sorts **above** `10.0.0-preview.1`, so every CI build on the
+wrong here: `11.0.0-preview.1.ci.57` sorts **above** `11.0.0-preview.1`, so every CI build on the
 feed would outrank the release it precedes. The CI version instead extends the canonical version's
 predecessor, made by decrementing its final prerelease number:
 
 | Canonical | Build | CI version |
 | --- | --- | --- |
-| `10.0.0-preview.1` | push to `main`, run 57 | `10.0.0-preview.0.ci.57` |
-| `10.0.0-preview.1` | pull request 1520, run 58 | `10.0.0-preview.0.pr.1520.58` |
-| `10.0.0-preview.2` (after the post-tag bump) | push to `main`, run 90 | `10.0.0-preview.1.ci.90` |
+| `11.0.0-preview.1` | push to `main`, run 57 | `11.0.0-preview.0.ci.57` |
+| `11.0.0-preview.1` | pull request 1520, run 58 | `11.0.0-preview.0.pr.1520.58` |
+| `11.0.0-preview.2` (after the post-tag bump) | push to `main`, run 90 | `11.0.0-preview.1.ci.90` |
 
 Every CI build therefore sorts above the previous line and below the canonical version. After
-`10.0.0-preview.1` is released and `main` is bumped to `preview.2`, CI builds sort above the
+`11.0.0-preview.1` is released and `main` is bumped to `preview.2`, CI builds sort above the
 released `preview.1`, and the rule of record holds: the canonical version never sorts below a CI
 build on the feed.
 
@@ -118,7 +124,7 @@ build on the feed.
   `Int32.TryParse` and compares a larger value as text, which would order `9` above `10`. The
   derivation rejects a run or pull request number outside `1..2147483647`.
 - **The canonical line must end in a positive number.** A stable canonical version
-  (`10.0.1`), or a prerelease such as `preview` or `preview.0`, has no derivable predecessor, so
+  (`11.0.1`), or a prerelease such as `preview` or `preview.0`, has no derivable predecessor, so
   the workflow fails rather than inventing one. On `main` that state exists only between a stable
   release commit and its post-tag bump. The identifiers `local`, `ci`, and `pr` are reserved and
   may not appear in the canonical version.
@@ -153,9 +159,9 @@ before its framework and library packages have arrived. Pull requests that chang
 - **A pin is temporary.** A pull request's builds are deleted when it closes, and a `main` build
   once 20 newer `main` builds of its base exist (see "Feed growth"). Pin a release version for
   anything that must keep restoring.
-- **Float only within a channel.** `10.0.0-preview.0.ci.*` tracks the latest `main` build and
-  `10.0.0-preview.0.pr.1520.*` the latest build of one pull request. `pr` sorts above `ci`, so an
-  unbounded float such as `10.0.0-*`, or an update bot reading the feed, picks the newest pull
+- **Float only within a channel.** `11.0.0-preview.0.ci.*` tracks the latest `main` build and
+  `11.0.0-preview.0.pr.1520.*` the latest build of one pull request. `pr` sorts above `ci`, so an
+  unbounded float such as `11.0.0-*`, or an update bot reading the feed, picks the newest pull
   request build over `main`.
 - **Authenticate without committing a credential.** GitHub Packages requires a token with
   `read:packages` even for reads, and `credential-guard.yml` rejects credentials in tracked
@@ -179,8 +185,8 @@ two kinds of CI version, and nothing else ever deletes from the feed:
 **A release version is never deleted.** Selection is `Select-CohesionCiPackageVersionToPrune` in
 [`CohesionPackaging.psm1`](../scripts/modules/CohesionPackaging.psm1), which considers
 only versions `ConvertFrom-CohesionCiPackageVersion` recognizes: the exact shapes
-`Get-CohesionCiPackageVersion` produces. A release (`10.0.0-preview.1`), stable, or local version,
-or a near miss such as `10.0.0-ci.5`, is ignored whatever else the run is asked to do, and the
+`Get-CohesionCiPackageVersion` produces. A release (`11.0.0-preview.1`), stable, or local version,
+or a near miss such as `11.0.0-ci.5`, is ignored whatever else the run is asked to do, and the
 deleting loop checks the shape again before each request. The release-inventory Pester suite pins
 both, including a test that feeds release versions to the most aggressive selection possible.
 
@@ -251,13 +257,13 @@ deleting anything. One run at a time; a queued run replaced by a newer one loses
 
 A repository `global.json` pins the .NET SDK and its Cohesion MSBuild SDKs. Every Cohesion pin
 present in the block must use exactly the same version string, and the pinned .NET SDK version must
-be `10.0.300` or newer. The base SDK enforces those rules during
+be `11.0.100` or newer. The base SDK enforces those rules during
 restore and build with COHSDK002 after finding the nearest `global.json` above the consumer project.
 A consumer without `global.json` is unaffected.
 
 Pin agreement uses ordinal string equality among the Cohesion entries; it does not require equality
 with the canonical version in this repository. Consequently, an inner-loop consumer legitimately
-uses `10.0.0-preview.1.local` for every entry after `Install-Local.ps1` packs that local identity.
+uses `11.0.0-preview.1.local` for every entry after `Install-Local.ps1` packs that local identity.
 `CohesionSkipSdkPinCheck=true` exists only for tooling that must load an intentionally inconsistent
 tree and should not be set in normal builds.
 
@@ -274,9 +280,9 @@ tree and should not be set in normal builds.
    environment only after reviewing the validated version, package count, and checksums.
 5. Immediately after the tag, bump `Build.Version.props` on `main` to the next higher development
    line before development resumes. After `preview.3`, use at least `preview.4`; after a stable
-   `10.0.1`, move to a higher core such as `10.0.2-preview.1`. Local packs then add `.local` to that
+   `11.0.1`, move to a higher core such as `11.0.2-preview.1`. Local packs then add `.local` to that
    new line.
-6. After `10.0.0-preview.1` exists in staging, repin `cohesion-platforms` and
+6. After `11.0.0-preview.1` exists in staging, repin `cohesion-platforms` and
    `cohesion-examples` with their release floor plus sibling override. That cross-repository work
    belongs to design items 33 and 38 and is not part of this repository change.
 

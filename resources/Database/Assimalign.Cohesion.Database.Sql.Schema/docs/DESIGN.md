@@ -326,7 +326,7 @@ implementation reported as `tableName` and `extensionName`. (B1 later deleted th
 context, the trigger and function declarations and `Extension`, and with them the SDK's
 canonicalizer; the SDK's parity test now declares types, tables and a principal; see above.)
 
-The package targets `net10.0`, `LangVersion=Preview`, and is AOT-compatible.
+The package targets `net11.0`, `LangVersion=Preview`, and is AOT-compatible.
 The compiler reads statically supplied expression nodes and their type metadata;
 it does not discover or invoke members with reflection, compile expressions,
 scan assemblies, or activate code. Method signatures are derived from the

@@ -11,7 +11,7 @@ The base SDK supplies conditional defaults for every base and layered consumer:
 | Property | Default |
 | --- | --- |
 | `OutputType` | `Library` (from `Microsoft.NET.Sdk`; area SDKs select `Exe`) |
-| `TargetFramework` | `net10.0` |
+| `TargetFramework` | `net11.0` |
 | `LangVersion` | `Preview` |
 | `EnablePreviewFeatures` | `true` |
 | `ImplicitUsings` | `disable` |
@@ -50,7 +50,7 @@ is generated when `CohesionAppSettingsClass` is absent.
 During restore and build, the base SDK walks upward to the nearest `global.json`.
 When present, COHSDK002 requires all recognized Cohesion SDK pins that are
 present to use the same exact version string and requires the pinned .NET SDK to
-be `10.0.300` or newer. Local identities such as
+be `11.0.100` or newer. Local identities such as
 `10.0.0-preview.1.local` are valid when the pins agree. Consumers without a
 `global.json` are unchanged. `CohesionSkipSdkPinCheck=true` is reserved for
 tooling that must inspect a temporarily inconsistent tree.

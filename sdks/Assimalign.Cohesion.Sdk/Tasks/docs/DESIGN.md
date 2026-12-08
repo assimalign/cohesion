@@ -81,7 +81,7 @@ Other libraries are consumed as ordinary packages.
 
 | Code | Severity | Contract |
 | --- | --- | --- |
-| COHSDK002 | Error | All present recognized Cohesion SDK pins agree exactly and the pinned .NET SDK is valid and at least `10.0.300`. |
+| COHSDK002 | Error | All present recognized Cohesion SDK pins agree exactly and the pinned .NET SDK is valid and at least `11.0.100`. |
 
 Package-boundary tests restore SDKs from `_out/packages`, exercise SDK resolution,
 and compile consumer fixtures. Visual Studio compatibility tests load shipped

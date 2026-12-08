@@ -57,8 +57,8 @@ public sealed class SqlCteAllocationTests
         }
     }
     [Theory(DisplayName = "Cohesion Test [Sql] - Nested grouping and derived joins with temp space retain batch-base allocations (#1789)")]
-    [InlineData("WITH g AS (SELECT a,COUNT(*) FROM t GROUP BY a) SELECT * FROM g", 98120000L)]
-    [InlineData("SELECT d.a FROM (SELECT a FROM t) d JOIN t ON d.a=t.a", 100000000L)]
+    [InlineData("WITH g AS (SELECT a,COUNT(*) FROM t GROUP BY a) SELECT * FROM g", 97680000L)]
+    [InlineData("SELECT d.a FROM (SELECT a FROM t) d JOIN t ON d.a=t.a", 99320000L)]
     public async Task Execute_NestedSpillPermission_ShouldRetainBaseAllocations(string sql, long pin)
     {
         // Arrange

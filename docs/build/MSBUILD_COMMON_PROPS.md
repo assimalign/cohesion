@@ -31,7 +31,7 @@ Directory.Build.targets (repo root)
 
 | Property | Defined in | Notes |
 | --- | --- | --- |
-| `TargetFrameworkLatest` | `Build.TargetFramework.props` | Currently `net10.0`. Drives `TargetFrameworkForLibraries`, `...ForResources`, `...ForFrameworks`, `...ForSdks`, and `...ForTooling`. Analyzers use `TargetFrameworkForAnalyzers` (`netstandard2.0`). |
+| `TargetFrameworkLatest` | `Build.TargetFramework.props` | Currently `net11.0`. Drives `TargetFrameworkForLibraries`, `...ForResources`, `...ForFrameworks`, `...ForSdks`, and `...ForTooling`. Analyzers use `TargetFrameworkForAnalyzers` (`netstandard2.0`). |
 | `LangVersion` / `EnablePreviewFeatures` | `Build.TargetFramework.props` | `Preview` + `true` repo-wide. Source generators and build tasks that must target the stable surface opt out locally. |
 | `Nullable` | `Build.Global.props` | `enable` repo-wide. |
 | `CohesionVersion` (+ `Prefix`/`Suffix`) | `Build.Version.props` | The single source of truth for every package version; the major version derives from the TFM. Never set `<Version>` per project. |

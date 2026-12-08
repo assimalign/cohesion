@@ -49,7 +49,7 @@ ES256 writing and reusable asymmetric signature verification were delivered by d
 
 - `Assimalign.Cohesion.IdentityModel.Token` (and transitively the root canonical model). BCL
   otherwise (`System.Text.Json`, `System.Security.Cryptography`, `System.Buffers.Text` — all
-  in-box for `net10.0`, reflection-free, AOT-safe). No `Microsoft.Extensions.*`. It does **not**
+  in-box for `net11.0`, reflection-free, AOT-safe). No `Microsoft.Extensions.*`. It does **not**
   reference the OpenID Connect protocol branch.
 
 ## Scope

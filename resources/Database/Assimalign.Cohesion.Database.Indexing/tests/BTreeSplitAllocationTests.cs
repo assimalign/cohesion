@@ -27,8 +27,8 @@ public sealed class BTreeSplitAllocationTests
     }
 
     [Theory(DisplayName = "Cohesion Test [Database.Indexing] - Split: empty-payload midpoint insertion retains its base allocation budget (#1809)")]
-    [InlineData(1024, 7, 32664)]
-    [InlineData(16, 183, 34656)]
+    [InlineData(1024, 7, 32840)]
+    [InlineData(16, 183, 34832)]
     public async Task InsertVersionAsync_EmptyPayloadMidpointSplit_ShouldRetainBaseAllocationBudget(int keyLength, int count, long ceiling)
     {
         // Arrange: fill one leaf with even keys; the odd insertion lands at its split slot.
@@ -40,7 +40,7 @@ public sealed class BTreeSplitAllocationTests
         long minimum = long.MaxValue;
         for (int round = 0; round < 3; round++) { minimum = Math.Min(minimum, await MeasureAsync()); }
 
-        // Assert: e54e9465a's Release ceilings, including the existing split and storage work.
+        // Assert: e54e9465a's Release ceilings, including the existing split and storage work; re-measured on .NET 11.0.0 x64 (176 B more each).
         _output.WriteLine($"{RuntimeInformation.ProcessArchitecture}, {keyLength}-byte key: midpoint split = {minimum:N0} bytes; base ceiling = {ceiling:N0} bytes.");
         minimum.ShouldBeLessThanOrEqualTo(ceiling);
 

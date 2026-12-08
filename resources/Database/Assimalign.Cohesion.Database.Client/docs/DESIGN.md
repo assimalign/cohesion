@@ -378,7 +378,7 @@ clients derive from the exchange bases using their model's exact family.
 
 No reflection, code generation, driver discovery, model parser, or model result
 policy is required. The streaming path adds no dependencies or shipped-library
-`InternalsVisibleTo` grants and remains compatible with `net10.0` and NativeAOT.
+`InternalsVisibleTo` grants and remains compatible with `net11.0` and NativeAOT.
 TLS remains a connection-factory concern.
 
 

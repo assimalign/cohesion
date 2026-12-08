@@ -24,7 +24,7 @@ immediately before StartAsync, writes READY with its port and provisioning code/
 and waits for STOP on stdin before graceful shutdown. Database.Testing uses that process
 handshake to verify that an older executable opens a newer schema with CS03405, preserves
 newer values and serves writes using stored defaults (#1779). The ordinary mode retains RunAsync. AppendRuntimeIdentifierToOutputPath=false puts the
-self-contained apphost in bin/<configuration>/net10.0 so the acceptance copy places it directly
+self-contained apphost in bin/<configuration>/net11.0 so the acceptance copy places it directly
 in SampleHost/, matching the executable path the test launches. Clean output is required when
 verifying the copy, so an older flat apphost cannot mask a RID-directory regression.
 

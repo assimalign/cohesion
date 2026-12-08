@@ -309,7 +309,7 @@ public sealed class TemplateTests : IClassFixture<TemplatePackageFixture>
         string output = await _workspace.InstantiateAsync("cohesion-database", name);
         string runtime = RuntimeInformation.RuntimeIdentifier;
         await _workspace.BuildAsync(output, [$"-p:RuntimeIdentifier={runtime}", "-p:SelfContained=true"]);
-        string appHost = Path.Combine(output, "bin", "Debug", "net10.0", runtime, OperatingSystem.IsWindows() ? name + ".exe" : name);
+        string appHost = Path.Combine(output, "bin", "Debug", "net11.0", runtime, OperatingSystem.IsWindows() ? name + ".exe" : name);
         File.Exists(appHost).ShouldBeTrue($"The self-contained build did not produce '{appHost}'.");
         string data = Path.Combine(output, "data");
         int port = FreeLoopbackPort();

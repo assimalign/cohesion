@@ -386,7 +386,7 @@ public sealed class DatabaseClientDependencyGuardTests
                 <Project>
                   <PropertyGroup>
                     <CohesionRepositoryDirectory>{Escape((repository ?? DirectoryPath) + Path.DirectorySeparatorChar)}</CohesionRepositoryDirectory>
-                    <Configuration>{_configuration}</Configuration><TargetFramework>net10.0</TargetFramework>
+                    <Configuration>{_configuration}</Configuration><TargetFramework>net11.0</TargetFramework>
                     <DesignTimeBuild>{designTimeBuild}</DesignTimeBuild>
                     <RootNamespace>{Escape(projectName)}</RootNamespace>
                   </PropertyGroup>
@@ -413,7 +413,7 @@ public sealed class DatabaseClientDependencyGuardTests
                 {
                     using (var writer = new StreamWriter(archive.CreateEntry("Guard.Engine.nuspec").Open()))
                     { writer.Write("<package><metadata><id>Guard.Engine</id><version>1.0.0</version><authors>Guard</authors><description>Guard input</description></metadata></package>"); }
-                    archive.CreateEntryFromFile(engine, "lib/net10.0/Harmless.Asset.dll");
+                    archive.CreateEntryFromFile(engine, "lib/net11.0/Harmless.Asset.dll");
                 }
                 item = "<PackageReference Include=\"Guard.Engine\" Version=\"1.0.0\" />";
             }
@@ -443,7 +443,7 @@ public sealed class DatabaseClientDependencyGuardTests
             <Project>
               <Import Project="Sdk.props" Sdk="Microsoft.NET.Sdk" />
               <PropertyGroup>
-                <TargetFramework>net10.0</TargetFramework><RootNamespace>Guard.Input</RootNamespace>
+                <TargetFramework>net11.0</TargetFramework><RootNamespace>Guard.Input</RootNamespace>
                 <AssemblyName>{assemblyName}</AssemblyName><Configuration>{_configuration}</Configuration>
                 <CohesionRepositoryDirectory>{Escape(DirectoryPath + Path.DirectorySeparatorChar)}</CohesionRepositoryDirectory>
                 <EnableDefaultCompileItems>false</EnableDefaultCompileItems>

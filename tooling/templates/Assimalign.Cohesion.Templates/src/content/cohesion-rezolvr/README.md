@@ -1,7 +1,7 @@
 # CohesionProject
 
 Created with `dotnet new cohesion-rezolvr`. `Program.cs` owns the application entry point.
-The SDK supplies .NET 10 executable, language, nullable and AOT defaults.
+The SDK supplies .NET 11 executable, language, nullable and AOT defaults.
 
 ```bash
 dotnet build

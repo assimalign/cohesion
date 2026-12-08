@@ -774,7 +774,7 @@ public sealed partial class SqlAggregateExecutionTests
         // Act / Assert
         CheckRows(await RowsAsync(session, "SELECT collect(s), collect(DISTINCT s ORDER BY s), collect(s ORDER BY id DESC)" + tail), [["cabb", "abc", "bbac"]]);
         CheckRows(await RowsAsync(session, "SELECT COUNT(DISTINCT CASE WHEN id = 1 THEN @a ELSE @b END), SUM(DISTINCT CASE WHEN id = 1 THEN @a ELSE @b END)" + tail,
-            new Dictionary<string, object?> { ["a"] = 1.0000000000000002d, ["b"] = 1.0000000000000004d }), [[2L, 2m]]);
+            new Dictionary<string, object?> { ["a"] = 1.0000000000000002d, ["b"] = 1.0000000000000004d }), [[2L, 2.0000000000000006661338147751m]]); // exact double-to-decimal since .NET 11 (2 on .NET 10)
     }
 
     [Theory(DisplayName = "Cohesion Test [SqlEngine] - Scalar modifiers: persisted entry points reject aggregate-only syntax")]

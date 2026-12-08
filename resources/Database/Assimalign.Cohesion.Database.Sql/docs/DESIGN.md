@@ -4281,7 +4281,11 @@ flowchart LR
   this same assignment reader. Zone-dependent conversions follow
   the [timestamp normalization rule](../../Assimalign.Cohesion.Database.Sql.Language/docs/DIALECT.md#timestamp-normalization-1110).
   Canonical output is shared with concatenation. REAL/DOUBLE exact conversions parse shortest
-  round-trip text before Decimal modifiers. NUMERIC-to-REAL parses the exact Decimal text directly
+  round-trip text before Decimal modifiers. Implicit REAL/DOUBLE-to-Decimal transitions (SUM over a
+  REAL CASE, a DOUBLE argument to a Decimal accumulator) use the runtime conversion, which is exact
+  since .NET 11 (owner decision, 2026-12-08): SUM over REAL 16777217 yields 16777216, matching
+  PostgreSQL's real result, where .NET 10 rounded to 7 (REAL) or 15 (DOUBLE) significant digits and
+  gave 16777220. NUMERIC-to-REAL parses the exact Decimal text directly
   to Single, avoiding a DOUBLE midpoint and second rounding (PostgreSQL numeric.c:4691-4696).
   Integer targets refuse fractions except JSON numbers, which round ties away from zero
   (#1722); non-finite floats are range failures, CS02002/22003

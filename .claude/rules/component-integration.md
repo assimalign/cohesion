@@ -50,5 +50,5 @@ owning namespace and remain internal in each opted-in assembly; no shipped Inter
 is required. The generator is build tooling and generated code must preserve NativeAOT compatibility.
 
 Projected containers are internal to each consumer and cannot re-export verbs through a library.
-Consumers require C# 14 and .NET 10. Schema version 2 intentionally replaces the former public
+Consumers require C# 14 and .NET 11. Schema version 2 intentionally replaces the former public
 string-based declaration; update package versions coherently.

@@ -9,6 +9,6 @@
             Condition="'$(CohesionSkipSdkPinCheck)' != 'true'">
         <ValidateCohesionSdkPinsTask
             ProjectDirectory="$(MSBuildProjectDirectory)"
-            MinimumDotNetSdkVersion="10.0.300" />
+            MinimumDotNetSdkVersion="11.0.100" />
     </Target>
 </Project>
