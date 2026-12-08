@@ -85,6 +85,7 @@ public sealed class WebResource : ProgramResource<WebResourceProperties>, IResou
     /// <param name="tenant">The owning application's tenant.</param>
     /// <param name="application">The owning application's name.</param>
     /// <returns>The typed output reference.</returns>
+    /// <exception cref="ArgumentException"><paramref name="tenant"/> or <paramref name="application"/> is empty or whitespace.</exception>
     public ResourceValue<Uri> ReferenceUrl(TenantName tenant, ApplicationName application)
         => CreateUrlReference(tenant, application, Id);
 
@@ -95,6 +96,9 @@ public sealed class WebResource : ProgramResource<WebResourceProperties>, IResou
     /// <param name="application">The owning application's name.</param>
     /// <param name="name">The name of the Web resource.</param>
     /// <returns>The typed output reference.</returns>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="tenant"/>, <paramref name="application"/> or <paramref name="name"/> is empty or whitespace.
+    /// </exception>
     public static ResourceValue<Uri> ReferenceUrl(TenantName tenant, ApplicationName application, ResourceName name)
         => CreateUrlReference(tenant, application, ResourceId.GetWebAppId(name));
 

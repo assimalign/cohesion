@@ -13,10 +13,10 @@ namespace Assimalign.Cohesion.Fabric.Networking.Tests;
 public sealed class NetworkingResourceTests
 {
     private static readonly ResourceId _target = new("api", new("test", "services"));
-    private static readonly ResourceId _gatewayId = new("shared", NetworkingResourceTypes.Gateways);
+    private static readonly ResourceId _gatewayId = new("shared", ResourceCategory.NetworkingGateway);
 
-    [Fact]
-    public async Task Gateway_SnapshotsNamedListenersAndRejectsDuplicateEndpoints()
+    [Fact(DisplayName = "Cohesion Test [Fabric.Networking] - GatewayResource: Should snapshot named listeners and reject duplicate endpoints")]
+    public async Task Gateway_WithNamedListeners_ShouldSnapshotThemAndRejectDuplicateEndpoints()
     {
         var gateway = new GatewayResource("shared");
         gateway.Properties.Listeners["https"] = new() { Port = 443, Host = new ResourceValue<string>.Literal("*.example.com") };
@@ -28,8 +28,8 @@ public sealed class NetworkingResourceTests
         AssertSingle(await ValidateAsync(gateway), "NetworkingGatewayListenerDuplicate", "listeners.duplicate");
     }
 
-    [Fact]
-    public async Task Exposure_PreservesDirectVisibilityAndRefusesIncompatibleRouteOptions()
+    [Fact(DisplayName = "Cohesion Test [Fabric.Networking] - ExposureResource: Should preserve direct visibility and refuse incompatible route options")]
+    public async Task Exposure_WithDirectVisibility_ShouldPreserveItAndRefuseIncompatibleRouteOptions()
     {
         var exposure = Exposure();
 
@@ -45,8 +45,8 @@ public sealed class NetworkingResourceTests
             "NetworkingExposurePrefixRequiresPath", "stripPrefix");
     }
 
-    [Fact]
-    public async Task EgressRule_RetainsOutputReferencesAndRejectsInvalidPorts()
+    [Fact(DisplayName = "Cohesion Test [Fabric.Networking] - EgressRuleResource: Should retain output references and reject invalid ports")]
+    public async Task EgressRule_WithOutputReferences_ShouldRetainThemAndRejectInvalidPorts()
     {
         var gateway = new EgressGatewayResource("internet");
         var reference = new ResourceValue<string>.Output(new("tenant", "catalog", _target, "dns"));
@@ -149,7 +149,7 @@ public sealed class NetworkingResourceTests
     {
         var rule = new EgressRuleResource("outbound");
         rule.Properties.From = _target;
-        rule.Properties.Through = new(new ResourceId("internet", NetworkingResourceTypes.EgressGateways));
+        rule.Properties.Through = new(new ResourceId("internet", ResourceCategory.NetworkingEgressGateway));
         rule.Properties.Host = new ResourceValue<string>.Literal("api.example.com");
         rule.Properties.Port = 443;
         configure?.Invoke(rule.Properties);

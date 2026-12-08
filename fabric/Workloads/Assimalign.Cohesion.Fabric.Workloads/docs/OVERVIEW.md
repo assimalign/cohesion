@@ -10,13 +10,13 @@ builder.Workloads.Add("jobs", "example.com/jobs:1", (context, workload) =>
     workload.Properties.Replicas = 2;
     workload.Properties.Ports.Add(new WorkloadPort("http", 8080));
 });
-builder.Workloads.Add<JobsProject>("worker", (context, workload) => workload.Properties.Tier = "batch");
+builder.Workloads.AddProject<JobsProject>("worker", (context, workload) => workload.Properties.Tier = "batch");
 ```
 
 `Source` reports the image, or the program by assembly name, else by project path, with its tier.
 The rules on the properties run when the definition is validated, not when the workload is built.
 The section records the volumes a workload mounts and the local resources its settings read as
 prerequisites. A platform implements `WorkloadResourceProvider` from the
-[Workloads provider](../../Assimalign.Cohesion.Fabric.Workloads.ResourceManager/docs/OVERVIEW.md).
+[Workloads provider](../../Assimalign.Cohesion.Fabric.ResourceManager.Workloads/docs/OVERVIEW.md).
 
 The project references Fabric and Fabric.Programs. See [DESIGN.md](DESIGN.md).

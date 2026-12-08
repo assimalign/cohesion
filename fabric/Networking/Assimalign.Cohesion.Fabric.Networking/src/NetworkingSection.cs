@@ -33,6 +33,7 @@ public sealed class NetworkingSection
     /// <param name="listeners">The listeners by name. They are copied into the gateway's properties.</param>
     /// <returns>The builder.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="listeners"/> is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentException"><paramref name="name"/> is empty or whitespace.</exception>
     public IResourceModelBuilder AddGateway(ResourceName name, IReadOnlyDictionary<string, GatewayListener> listeners)
     {
         ArgumentNullException.ThrowIfNull(listeners);
@@ -57,6 +58,7 @@ public sealed class NetworkingSection
     /// </summary>
     /// <param name="name">The gateway name.</param>
     /// <returns>The builder.</returns>
+    /// <exception cref="ArgumentException"><paramref name="name"/> is empty or whitespace.</exception>
     public IResourceModelBuilder AddEgressGateway(ResourceName name) =>
         _builder.AddResource(new EgressGatewayResource(name));
 

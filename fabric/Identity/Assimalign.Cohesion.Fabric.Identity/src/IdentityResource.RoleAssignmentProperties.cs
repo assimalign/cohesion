@@ -4,25 +4,29 @@ using System.Text;
 
 namespace Assimalign.Cohesion.Fabric;
 
+/// <summary>
+/// The properties of a role assignment: the identity that receives the role, the role, and the scope the role is
+/// granted on.
+/// </summary>
 public class IdentityRoleAssignmentResourceProperties : ResourceProperties
 {
     /// <summary>
-    /// Gets the principal receiving the grant.
+    /// Gets or sets the principal receiving the grant.
     /// </summary>
     public IdentityId IdentityId { get; set; }
 
     /// <summary>
-    /// Gets the ID of the identity resource receiving the grant.
+    /// Gets or sets the ID of the identity resource receiving the grant.
     /// </summary>
     public ResourceId IdentityResourceId { get; set; }
 
     /// <summary>
-    /// Gets the ID of the role granted by the assignment.
+    /// Gets or sets the ID of the role definition resource granted by the assignment.
     /// </summary>
     public ResourceId RoleId { get; set; }
 
     /// <summary>
-    /// Gets the ID of the scope on which the assignment grants permissions.
+    /// Gets or sets the ID of the resource on which the assignment grants the role's permissions.
     /// </summary>
     public ResourceId ScopeId { get; set; }
 }

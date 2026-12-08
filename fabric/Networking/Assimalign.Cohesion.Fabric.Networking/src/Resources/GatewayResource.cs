@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 
+using Assimalign.Cohesion.Fabric.Networking.Internal;
 using Assimalign.Cohesion.Fabric.Serialization;
 
 namespace Assimalign.Cohesion.Fabric.Networking;
@@ -28,7 +29,7 @@ public sealed class GatewayResource : Resource<GatewayResourceProperties>, IReso
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name.Value, nameof(name));
         Name = name;
-        Category = NetworkingResourceTypes.Gateways;
+        Category = ResourceCategory.NetworkingGateway;
         Properties = new GatewayResourceProperties();
     }
 
@@ -38,7 +39,7 @@ public sealed class GatewayResource : Resource<GatewayResourceProperties>, IReso
     /// <inheritdoc />
     public override ResourceCategory Category { get; }
 
-    static ResourceCategory IResourceReadable<GatewayResource>.Category => NetworkingResourceTypes.Gateways;
+    static ResourceCategory IResourceReadable<GatewayResource>.Category => ResourceCategory.NetworkingGateway;
 
     static GatewayResource IResourceReadable<GatewayResource>.Read(ResourceAddress address, ResourceModelReader reader)
     {

@@ -1,5 +1,7 @@
 using System;
 
+using Assimalign.Cohesion.Fabric.Networking.Internal;
+
 namespace Assimalign.Cohesion.Fabric.Networking;
 
 /// <summary>
@@ -13,6 +15,7 @@ public sealed record GatewayListener
     /// <summary>
     /// Gets the port number on which the gateway receives traffic.
     /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException">The value is below 1 or above 65535.</exception>
     public required int Port
     {
         get => _port;
@@ -27,6 +30,7 @@ public sealed record GatewayListener
     /// <summary>
     /// Gets the host name or output reference used to select traffic.
     /// </summary>
+    /// <exception cref="ArgumentException">The value is a literal that is empty or is not a valid host name.</exception>
     public ResourceValue<string>? Host
     {
         get => _host;

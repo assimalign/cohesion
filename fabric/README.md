@@ -19,18 +19,16 @@ Names drop the `Assimalign.Cohesion.` prefix.
 | `Core/Fabric.ResourceManager` | Resource manager, provider, platform and plan contracts | Shipped |
 | `Core/Fabric.ResourceManager.Hosting` | Runs the resource manager on the shared host | Shipped |
 | `Identity/Fabric.Identity` | Identity, role definition and role assignment resources | Shipped |
-| `Identity/Fabric.Identity.ResourceManager` | Identity provider for the resource manager | Shipped |
+| `Identity/Fabric.ResourceManager.Identity` | Identity provider for the resource manager | Shipped |
 | `Networking/Fabric.Networking` | Networking resource contract | Shipped |
-| `Networking/Fabric.Networking.ResourceManager` | Reserved for networking providers | Parked |
+| `Networking/Fabric.ResourceManager.Networking` | Reserved for networking providers | Parked |
 | `Programs/Fabric.Programs` | Contracts for project-backed resources | Shipped |
 | `Storage/Fabric.Storage` | Storage resource contract | Shipped |
-| `Storage/Fabric.Storage.Application` | Declares storage volumes in the model builder | Shipped |
-| `Storage/Fabric.Storage.ResourceManager` | Base provider for storage volumes | Shipped |
+| `Storage/Fabric.ResourceManager.Storage` | Base provider for storage volumes | Shipped |
 | `Web/Fabric.Web` | Web resource contract | Shipped |
-| `Web/Fabric.Web.Application` | Web resource declarations for an application | Shipped |
-| `Web/Fabric.Web.ResourceManager` | Plans and reconciles web resources through a program workload | Shipped |
+| `Web/Fabric.ResourceManager.Web` | Plans and reconciles web resources through a program workload | Shipped |
 | `Workloads/Fabric.Workloads` | Workloads resource contract | Shipped |
-| `Workloads/Fabric.Workloads.ResourceManager` | Resource manager contracts for workloads | Shipped |
+| `Workloads/Fabric.ResourceManager.Workloads` | Resource manager contracts for workloads | Shipped |
 
 ## Dependencies
 
@@ -99,12 +97,54 @@ A `ResourceDiagnostic` names its resource in `Resource` and the property inside 
 diagnostic the resource manager returns from a deploy or a change carries it, and a resource a provider
 set is kept.
 
+## Area surface
+
+Every area model shows itself the same way (decided 2026-12-08), from one class,
+`src/Extensions/<Area>ResourceExtensions.cs`, in the `Assimalign.Cohesion.Fabric` namespace:
+
+- A category is a static extension property on `ResourceCategory`.
+- A resource ID helper is a static extension method on `ResourceId`.
+- The area's section is an extension property on `IResourceModelBuilder`. A program resource's section is a
+  `ProgramResourceBuilder<TResource, TProperties>`; an area whose resources are not programs returns its own
+  section type. Workloads has its own section, because a workload declared from an image has no program, and
+  declares a project with the same method name, `AddProject`.
+- A category member and its helper are named for the area and then the type (`StorageVolume`,
+  `GetStorageVolumeId`), and say it once where the two repeat (`Identity`, `Workload`).
+
+```csharp
+builder.Web.AddProject<Projects.Storefront>("storefront", (context, web) =>
+{
+    web.Properties.Cors.AllowedOrigins.Add("https://shop.example.com");
+});
+builder.Storage.AddVolume("orders-data", "10Gi");
+
+var volume = ResourceId.GetStorageVolumeId("orders-data");   // cohesion.storage/volume, orders-data
+var category = ResourceCategory.WebApp;                      // cohesion.web/app
+```
+
+| Area | Category member | Category | ID helper | Section |
+| --- | --- | --- | --- | --- |
+| Identity | `Identity` | `cohesion.identity/identity` | `GetIdentityId` | `builder.Identity` |
+| Identity | `IdentityRoleDefinition` | `cohesion.identity/roleDefinition` | `GetIdentityRoleDefinitionId` | |
+| Identity | `IdentityRoleAssignment` | `cohesion.identity/roleAssignment` | `GetIdentityRoleAssignmentId` | |
+| Networking | `NetworkingExposure` | `cohesion.networking/exposure` | `GetNetworkingExposureId` | `builder.Networking` |
+| Networking | `NetworkingGateway` | `cohesion.networking/gateway` | `GetNetworkingGatewayId` | |
+| Networking | `NetworkingEgressGateway` | `cohesion.networking/egressGateway` | `GetNetworkingEgressGatewayId` | |
+| Networking | `NetworkingEgressRule` | `cohesion.networking/egressRule` | `GetNetworkingEgressRuleId` | |
+| Storage | `StorageVolume` | `cohesion.storage/volume` | `GetStorageVolumeId` | `builder.Storage` |
+| Web | `WebApp` | `cohesion.web/app` | `GetWebAppId` | `builder.Web` |
+| Workloads | `Workload` | `cohesion.workloads/workload` | `GetWorkloadId` | `builder.Workloads` |
+
+The resource manager side of an area is `Fabric.ResourceManager.<Area>` (decided 2026-12-08): the folder, the
+project, the assembly, the namespace and the package. A provider file there needs no import for the resource
+manager contracts or the shared model, because its namespace nests under both.
+
 ## Parked
 
 These projects stay in the tree and in both solution files as solution items. Each is written
 against the removed AppHost surface, is not built, and is not run by CI.
 
-- `Networking/Fabric.Networking.ResourceManager`, source and tests.
+- `Networking/Fabric.ResourceManager.Networking`, source and tests.
 - The Programs tests, `Assimalign.Cohesion.Fabric.ResourceModel.Programs.Tests`.
 
 ## Not here yet

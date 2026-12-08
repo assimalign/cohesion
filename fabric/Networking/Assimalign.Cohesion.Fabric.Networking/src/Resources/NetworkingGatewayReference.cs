@@ -45,6 +45,7 @@ public sealed record NetworkingGatewayReference<TGateway> where TGateway : Resou
     /// Refers to a gateway declared in this application.
     /// </summary>
     /// <param name="gateway">The gateway.</param>
+    /// <returns>A reference that names the gateway by its ID and no application.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="gateway"/> is <see langword="null"/>.</exception>
     public static implicit operator NetworkingGatewayReference<TGateway>(TGateway gateway)
     {

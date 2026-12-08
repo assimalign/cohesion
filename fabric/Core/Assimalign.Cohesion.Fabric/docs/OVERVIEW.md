@@ -1,0 +1,49 @@
+# Assimalign.Cohesion.Fabric
+
+The shared resource model of the application model. An application is declared as a set of typed resources. This
+project holds the types every other fabric project builds on: the resource and its properties, its definition,
+bindings, the model and its builder, the identifiers, and the serializer for the model document. It references
+`Assimalign.Cohesion.Core` and no other fabric project.
+
+## What is in it
+
+| Piece | Types | Role |
+| --- | --- | --- |
+| Identifiers | `TenantId`, `ApplicationId`, `ResourceCategory`, `ResourceId`, `ResourceAddress` and the three name types | Name a tenant, an application and a resource as paths of names |
+| Resource | `Resource`, `Resource<TProperties>`, `ResourceProperties` | The desired state of one thing an application declares |
+| Definition | `ResourceDefinition`, `ResourceDefinition<TResource>`, `ResourceWritableProperty`, `ResourcePropertyChange` | A resource with its prerequisites, its rules and the properties a change may replace |
+| Binding | `ResourceBinding`, `ResourceBinding<TReference>`, `ResourceBindingOrder` | A resource that travels with another and is applied before or after it |
+| Model | `ResourceModelBuilder`, `ResourceModelContext`, `ResourceModel` | Collects declarations and builds the model of one application |
+| Values | `ResourceValue<T>`, `ResourceOutputReference`, `ResourceReference<TResource>` | A literal or another resource's output, and a reference to a declared resource |
+| Diagnostics | `ResourceDiagnostic`, `ResourceDiagnosticSeverity`, `ResourceValidationContext` | What validation reports |
+| Serialization | `ResourceModelSerializer`, `ResourceModelSerializerContext`, `ResourceModelReader`, `ResourceModelWriter`, `IResourceReadable<TSelf>` | Writes a model as a document and reads it back |
+
+Diagnostics are in the `Assimalign.Cohesion.Fabric.Diagnostics` namespace and serialization in
+`Assimalign.Cohesion.Fabric.Serialization`. Everything else is in `Assimalign.Cohesion.Fabric`.
+
+## Usage
+
+The project has no resource type of its own; an area package supplies them. With the Web area's `WebResource`:
+
+```csharp
+var application = new ApplicationId(new TenantId("contoso"), "storefront");
+
+ResourceModel model = new ResourceModelBuilder(application)
+    .AddResource(context => new WebResource("api"))
+    .Build();
+
+foreach (var definition in model.Definitions)
+{
+    var validation = new ResourceValidationContext();
+    await definition.ValidateAsync(validation);
+}
+
+await ResourceModelSerializer.Default.SerializeAsync(model, stream);
+```
+
+An AppHost does not use `ResourceModelBuilder` directly. `ApplicationBuilder` in
+`Assimalign.Cohesion.Fabric.Application.Hosting` is a model builder, and each area adds its own section to it
+(`builder.Web`, `builder.Storage`, `builder.Identity`).
+
+The design is in [DESIGN.md](DESIGN.md). The design of the whole application model is in
+[`docs/programs/APPLICATION_MODEL_RESOURCE_PROVIDERS.md`](../../../../docs/programs/APPLICATION_MODEL_RESOURCE_PROVIDERS.md).

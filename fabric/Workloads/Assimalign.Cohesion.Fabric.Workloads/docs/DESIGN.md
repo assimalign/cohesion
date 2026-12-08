@@ -3,15 +3,15 @@
 ## Design intent
 
 Fabric.Workloads defines the portable desired state of a workload. A platform realizes it through
-a `WorkloadResourceProvider` from Fabric.Workloads.ResourceManager.
+a `WorkloadResourceProvider` from Fabric.ResourceManager.Workloads.
 
 ## Family map
 
-Fabric.Workloads.ResourceManager references Fabric.Workloads, which depends on Fabric and Fabric.Programs.
+Fabric.ResourceManager.Workloads references Fabric.Workloads, which depends on Fabric and Fabric.Programs.
 
 ```mermaid
 flowchart LR
-    Area["Assimalign.Cohesion.Fabric.Workloads.ResourceManager"] --> Model["Assimalign.Cohesion.Fabric.Workloads"]
+    Area["Assimalign.Cohesion.Fabric.ResourceManager.Workloads"] --> Model["Assimalign.Cohesion.Fabric.Workloads"]
     Model --> FabricModel["Assimalign.Cohesion.Fabric"]
     Model --> Programs["Assimalign.Cohesion.Fabric.Programs"]
 ```
@@ -26,8 +26,10 @@ and the definition requires exactly one. `Source` is computed from them and thro
 
 The properties are `Image`, `Program`, `Tier`, `Replicas` (default 1), `Ports`, `Settings`
 (ordinal keys), `Stateful`, `OneShot`, `Mounts`, `Readiness` and `Identity`. The collections are
-created with the properties and cannot be replaced. `WorkloadPort`, `WorkloadMount`,
-`WorkloadProbe` and `WorkloadSource` keep their own constructor checks.
+created with the properties and cannot be replaced. `WorkloadPort` and `WorkloadMount` check
+their values in their constructors and throw, and `WorkloadSource` checks its inputs in its
+factory methods. `WorkloadProbe` checks nothing, and no rule of the definition covers it: a probe
+whose port names no declared port is not reported.
 
 ## Decisions
 

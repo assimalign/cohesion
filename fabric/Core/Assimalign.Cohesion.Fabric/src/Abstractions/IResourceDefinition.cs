@@ -6,6 +6,10 @@ using System.Threading.Tasks;
 
 namespace Assimalign.Cohesion.Fabric;
 
+/// <summary>
+/// A resource of a model, together with the resources it must be applied after, the properties a remote
+/// change may replace, and the rules that validate it.
+/// </summary>
 public interface IResourceDefinition
 {
     /// <summary>
@@ -24,11 +28,11 @@ public interface IResourceDefinition
     IReadOnlyList<ResourceWritableProperty> Writable { get; }
 
     /// <summary>
-    /// 
+    /// Runs the resource's rules and reports each violation as a diagnostic.
     /// </summary>
-    /// <param name="context"></param>
-    /// <param name="cancellationToken"></param>
-    /// <returns></returns>
+    /// <param name="context">The context that collects the diagnostics.</param>
+    /// <param name="cancellationToken">A token that cancels the validation.</param>
+    /// <returns>A task that completes when every rule has run.</returns>
     ValueTask ValidateAsync(
         ResourceValidationContext context, 
         CancellationToken cancellationToken = default);

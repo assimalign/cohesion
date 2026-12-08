@@ -3,7 +3,7 @@
 namespace Assimalign.Cohesion.Fabric;
 
 /// <summary>
-/// 
+/// The desired properties of a resource.
 /// </summary>
 public interface IResourceProperties
 {

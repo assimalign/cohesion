@@ -2,10 +2,9 @@ using System;
 using System.Globalization;
 using System.IO;
 
-using Assimalign.Cohesion.Fabric.Networking.Internal;
 using Assimalign.Cohesion.Fabric.Serialization;
 
-namespace Assimalign.Cohesion.Fabric.Networking;
+namespace Assimalign.Cohesion.Fabric.Networking.Internal;
 
 // Reads the values the networking resources share in a resource model document. Every failure is an
 // InvalidDataException that names the field.

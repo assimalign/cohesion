@@ -14,7 +14,7 @@ public partial class ResourceCategory
         if (separator <= 0 || separator == value.Length - 1 || value.IndexOf('/', separator + 1) >= 0 ||
             value.AsSpan().ContainsAny(" \t\r\n"))
         {
-            throw new FormatException("A resource category must have the form namespace/type.");
+            throw new FormatException(ErrorMessages.ResourceCategoryInvalid);
         }
 
         Value = value;

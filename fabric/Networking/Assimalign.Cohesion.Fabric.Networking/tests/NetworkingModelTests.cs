@@ -10,12 +10,12 @@ namespace Assimalign.Cohesion.Fabric.Networking.Tests;
 
 public sealed class NetworkingModelTests
 {
-    [Fact]
-    public void Build_RecordsLocalRoutingAndEgressPrerequisites()
+    [Fact(DisplayName = "Cohesion Test [Fabric.Networking] - NetworkingSection: Should record the prerequisites of local routing and egress")]
+    public void Build_WithLocalRoutingAndEgress_ShouldRecordPrerequisites()
     {
         var api = new TestResource();
-        var gatewayId = new ResourceId("shared", NetworkingResourceTypes.Gateways);
-        var egressId = new ResourceId("internet", NetworkingResourceTypes.EgressGateways);
+        var gatewayId = new ResourceId("shared", ResourceCategory.NetworkingGateway);
+        var egressId = new ResourceId("internet", ResourceCategory.NetworkingEgressGateway);
         var builder = CreateBuilder("web");
         builder.AddResource(api);
         builder.Networking.AddGateway("shared", Listeners());
@@ -41,12 +41,12 @@ public sealed class NetworkingModelTests
         model.Definitions.Single(entry => entry.Resource is EgressRuleResource).DependsOn.ShouldBe([api.Id, egressId]);
     }
 
-    [Fact]
-    public void Build_UsesAnImportedGatewayWithoutAddingItToTheLocalGraph()
+    [Fact(DisplayName = "Cohesion Test [Fabric.Networking] - NetworkingSection: Should use an imported gateway without adding it to the local graph")]
+    public void Build_WithImportedGateway_ShouldLeaveItOutOfTheLocalGraph()
     {
         var edge = CreateBuilder("edge");
         edge.Networking.AddGateway("shared", Listeners());
-        var gatewayId = new ResourceId("shared", NetworkingResourceTypes.Gateways);
+        var gatewayId = new ResourceId("shared", ResourceCategory.NetworkingGateway);
         var api = new TestResource();
         var builder = CreateBuilder("web");
         builder.AddRemoteModel(_ => edge.Build());
@@ -74,8 +74,8 @@ public sealed class NetworkingModelTests
         gateway.Application.ShouldBe(edge.Build().Application);
     }
 
-    [Fact]
-    public void Build_RejectsRepeatedRoutesToTheSameGateway()
+    [Fact(DisplayName = "Cohesion Test [Fabric.Networking] - NetworkingSection: Should reject repeated routes to the same gateway")]
+    public void Build_WithRepeatedRoutesToTheSameGateway_ShouldThrow()
     {
         var api = new TestResource();
         var gateway = new GatewayResource("shared");
@@ -122,7 +122,7 @@ public sealed class NetworkingModelTests
         builder.Networking.AddEgressGateway("internet");
         builder.Networking.AddExposure(_ => new("route")
         {
-            Properties = { Target = api.Id, Ports = { "http" }, Gateway = new(new ResourceId("internet", NetworkingResourceTypes.EgressGateways)) },
+            Properties = { Target = api.Id, Ports = { "http" }, Gateway = new(new ResourceId("internet", ResourceCategory.NetworkingEgressGateway)) },
         });
 
         Should.Throw<InvalidOperationException>(() => builder.Build());
@@ -137,7 +137,7 @@ public sealed class NetworkingModelTests
         var elsewhere = new ApplicationId(new TenantId("tenant"), "edge");
         builder.Networking.AddExposure(_ => new("route")
         {
-            Properties = { Target = api.Id, Ports = { "http" }, Gateway = new(new ResourceId("shared", NetworkingResourceTypes.Gateways), elsewhere) },
+            Properties = { Target = api.Id, Ports = { "http" }, Gateway = new(new ResourceId("shared", ResourceCategory.NetworkingGateway), elsewhere) },
         });
 
         Should.Throw<InvalidOperationException>(() => builder.Build()).Message.ShouldContain("does not belong to a model imported from");

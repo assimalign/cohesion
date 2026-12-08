@@ -142,6 +142,7 @@ public abstract class ResourceModelReader
     /// <param name="name">The property name.</param>
     /// <param name="readLiteral">Reads a literal value.</param>
     /// <returns>The value, or <see langword="null"/> when the property is absent or null.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="readLiteral"/> is <see langword="null"/>.</exception>
     /// <exception cref="System.IO.InvalidDataException">The value is not an object, or the property cannot be read.</exception>
     public ResourceValue<T>? ReadValue<T>(string name, Func<ResourceModelReader, T> readLiteral)
         where T : notnull

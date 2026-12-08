@@ -10,6 +10,9 @@ using Assimalign.Cohesion.Hosting;
 
 namespace Assimalign.Cohesion.Fabric.Application.Hosting;
 
+/// <summary>
+/// A Fabric application: a host that validates its resource model and hands it to the runner when it starts.
+/// </summary>
 public sealed class Application : Host<ApplicationContext>, IApplication
 {
     internal Application(ApplicationContext context) : base(new Options())
@@ -17,6 +20,7 @@ public sealed class Application : Host<ApplicationContext>, IApplication
         Context = context;
     }
 
+    /// <inheritdoc />
     public override ApplicationContext Context { get; }
 
     IApplicationContext IApplication.Context => Context;
@@ -27,7 +31,16 @@ public sealed class Application : Host<ApplicationContext>, IApplication
     Task IApplication.StopAsync(CancellationToken cancellationToken)
         => ((IHost)this).StopAsync(cancellationToken);
 
-    // Validates every definition before the runner sees the model. An error stops the start; a warning does not.
+    /// <summary>
+    /// Validates every resource definition of the model, then submits the model to the runner. A diagnostic of
+    /// severity error stops the start; a warning does not.
+    /// </summary>
+    /// <param name="cancellationToken">A token that cancels the start.</param>
+    /// <returns>A task that completes when the runner has accepted the model.</returns>
+    /// <exception cref="InvalidOperationException">
+    /// At least one definition reported an error. The message lists every error with its resource, its code and
+    /// its property path.
+    /// </exception>
     protected override async Task OnStartingAsync(CancellationToken cancellationToken = default)
     {
         var errors = new StringBuilder();

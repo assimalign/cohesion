@@ -1,6 +1,7 @@
 using System;
+using System.Globalization;
 
-namespace Assimalign.Cohesion.Fabric.Networking;
+namespace Assimalign.Cohesion.Fabric.Networking.Internal;
 
 internal static class NetworkingHost
 {
@@ -12,7 +13,8 @@ internal static class NetworkingHost
         }
         if (!IsValid(host, allowWildcard))
         {
-            throw new ArgumentException($"'{((ResourceValue<string>.Literal)host!).Value}' is not a valid host name.", parameterName);
+            throw new ArgumentException(string.Format(CultureInfo.CurrentCulture, NetworkingErrorMessages.HostNameInvalid,
+                ((ResourceValue<string>.Literal)host!).Value), parameterName);
         }
     }
 

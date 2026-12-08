@@ -30,5 +30,9 @@ public interface IResourceModelContext
     /// <summary>
     /// Gets a configured local resource and records it as a prerequisite of the declaration being configured.
     /// </summary>
+    /// <param name="resourceId">The ID of a resource configured earlier in this build.</param>
+    /// <returns>The configured resource.</returns>
+    /// <exception cref="System.ArgumentException"><paramref name="resourceId"/> has no value.</exception>
+    /// <exception cref="KeyNotFoundException">The resource has not been configured in this model.</exception>
     IResource Require(ResourceId resourceId);
 }

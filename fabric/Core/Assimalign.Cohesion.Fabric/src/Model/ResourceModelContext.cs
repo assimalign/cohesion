@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 
 namespace Assimalign.Cohesion.Fabric;
 
@@ -21,17 +22,27 @@ public sealed class ResourceModelContext : IResourceModelContext
         RemoteModels = _remoteModels.AsReadOnly();
     }
 
+    /// <inheritdoc />
     public TenantId Tenant => Application.Tenant;
+
+    /// <inheritdoc />
     public ApplicationId Application { get; }
+
+    /// <inheritdoc />
     public IReadOnlyList<IResource> Resources { get; }
+
+    /// <inheritdoc />
     public IReadOnlyList<IResourceModel> RemoteModels { get; }
 
+    /// <inheritdoc />
+    /// <exception cref="ArgumentException"><paramref name="resourceId"/> has no value.</exception>
+    /// <exception cref="KeyNotFoundException">The resource has not been configured in this model.</exception>
     public IResource Require(ResourceId resourceId)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(resourceId.Value, nameof(resourceId));
         if (!_resourcesById.TryGetValue(resourceId, out var resource))
         {
-            throw new KeyNotFoundException($"Resource '{resourceId}' has not been configured in this model.");
+            throw new KeyNotFoundException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.ResourceNotConfigured, resourceId));
         }
         _dependencies?.Add(resourceId);
         return resource;
@@ -49,7 +60,7 @@ public sealed class ResourceModelContext : IResourceModelContext
         }
         if (!ReferenceEquals(_resourcesById[id], resource))
         {
-            throw new InvalidOperationException($"The model contains distinct resources with ID '{id}'.");
+            throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.ResourceIdDuplicate, id));
         }
         return false;
     }
@@ -64,7 +75,7 @@ public sealed class ResourceModelContext : IResourceModelContext
         }
         else if (!ReferenceEquals(_remoteModelsById[key], model))
         {
-            throw new InvalidOperationException($"More than one model was supplied for '{key}'.");
+            throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.RemoteModelDuplicate, key));
         }
     }
 

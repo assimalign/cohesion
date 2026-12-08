@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+	<PropertyGroup>
+		<RootNamespace>Assimalign.Cohesion.Fabric.ResourceManager.Storage</RootNamespace>
+		<CohesionErrorMessagesClassName>StorageProviderErrorMessages</CohesionErrorMessagesClassName>
+		<CohesionErrorMessagesNamespace>$(RootNamespace).Internal</CohesionErrorMessagesNamespace>
+		<Nullable>enable</Nullable>
+		<Description>Base provider for managing typed Fabric Storage volumes.</Description>
+	</PropertyGroup>
+	<ItemGroup>
+		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Storage" />
+		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.ResourceManager" />
+	</ItemGroup>
+</Project>

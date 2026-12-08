@@ -18,5 +18,6 @@ public interface IResourceBinding
     /// <summary>
     /// Configures the referenced resource and records its prerequisites.
     /// </summary>
+    /// <param name="context">The context of the model build that runs the binding.</param>
     void Configure(IResourceModelContext context);
 }

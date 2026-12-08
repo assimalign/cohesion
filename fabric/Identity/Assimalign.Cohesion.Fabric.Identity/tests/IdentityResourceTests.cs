@@ -13,7 +13,7 @@ public sealed class IdentityResourceTests
     private static readonly TenantId _tenantId = new("contoso");
     private static readonly TenantId _otherTenantId = new("fabrikam");
 
-    [Fact]
+    [Fact(DisplayName = "Cohesion Test [Fabric.Identity] - Build: Should derive the pinned principal id of an attached identity")]
     public void Build_WithAttachedIdentity_ShouldDerivePinnedPrincipalId()
     {
         // Arrange
@@ -29,7 +29,7 @@ public sealed class IdentityResourceTests
         ((Guid)identity.Properties.IdentityId).ShouldBe(new Guid("10f6cd62-cdfb-547b-b508-af140a8c51aa"));
     }
 
-    [Fact]
+    [Fact(DisplayName = "Cohesion Test [Fabric.Identity] - Build: Should derive a different principal id in another tenant")]
     public void Build_InAnotherTenant_ShouldDeriveDifferentPrincipalId()
     {
         // Arrange
@@ -45,7 +45,7 @@ public sealed class IdentityResourceTests
         ((Guid)identity.Properties.IdentityId).ShouldNotBe(new Guid("10f6cd62-cdfb-547b-b508-af140a8c51aa"));
     }
 
-    [Fact]
+    [Fact(DisplayName = "Cohesion Test [Fabric.Identity] - IdentityId: Should throw before the model is built")]
     public void IdentityId_BeforeBuild_ShouldThrow()
     {
         // Arrange
@@ -58,7 +58,7 @@ public sealed class IdentityResourceTests
         read.ShouldThrow<InvalidOperationException>();
     }
 
-    [Fact]
+    [Fact(DisplayName = "Cohesion Test [Fabric.Identity] - IdentityId: Should throw for an identity added as a plain resource")]
     public void IdentityId_AfterBuildAsPlainResource_ShouldThrow()
     {
         // Arrange
@@ -73,7 +73,7 @@ public sealed class IdentityResourceTests
         read.ShouldThrow<InvalidOperationException>().Message.ShouldContain("WithIdentity", Case.Sensitive);
     }
 
-    [Fact]
+    [Fact(DisplayName = "Cohesion Test [Fabric.Identity] - WithIdentity: Should refuse a second identity on a resource")]
     public void WithIdentity_WhenResourceHasIdentity_ShouldRefuseSecondIdentity()
     {
         // Arrange
@@ -88,7 +88,7 @@ public sealed class IdentityResourceTests
         app.Bindings.Count.ShouldBe(1);
     }
 
-    [Fact]
+    [Fact(DisplayName = "Cohesion Test [Fabric.Identity] - Build: Should record the prerequisites of a role assignment on its owner")]
     public void Build_WithRoleAssignmentOnOwner_ShouldRecordPrerequisites()
     {
         // Arrange
@@ -109,7 +109,7 @@ public sealed class IdentityResourceTests
         assignment.DependsOn.ShouldBe([identity.Id, role.Id], ignoreOrder: true);
     }
 
-    [Fact]
+    [Fact(DisplayName = "Cohesion Test [Fabric.Identity] - Build: Should record the properties of a role assignment's grant")]
     public void Build_WithRoleAssignment_ShouldRecordGrantProperties()
     {
         // Arrange
@@ -132,7 +132,7 @@ public sealed class IdentityResourceTests
         model.Definitions.Single(entry => entry.Resource == assignment).DependsOn.ShouldNotContain(scope.Id);
     }
 
-    [Fact]
+    [Fact(DisplayName = "Cohesion Test [Fabric.Identity] - Build: Should refuse a model that grants an undeclared role")]
     public void Build_WithUndeclaredRole_ShouldRefuseModel()
     {
         // Arrange
@@ -148,7 +148,7 @@ public sealed class IdentityResourceTests
         build.ShouldThrow<Exception>();
     }
 
-    [Fact]
+    [Fact(DisplayName = "Cohesion Test [Fabric.Identity] - Build: Should keep ids and edges when repeated")]
     public void Build_WhenRepeated_ShouldKeepIdsAndEdges()
     {
         // Arrange
@@ -166,7 +166,7 @@ public sealed class IdentityResourceTests
         app.Bindings.Count.ShouldBe(1);
     }
 
-    [Fact]
+    [Fact(DisplayName = "Cohesion Test [Fabric.Identity] - WithIdentity: Should reuse the attached identity for the same name")]
     public void WithIdentity_WithSameName_ShouldReuseAttachedIdentity()
     {
         // Arrange
@@ -181,7 +181,7 @@ public sealed class IdentityResourceTests
         app.Bindings.Count.ShouldBe(1);
     }
 
-    [Fact]
+    [Fact(DisplayName = "Cohesion Test [Fabric.Identity] - AddRoleAssignment: Should keep the existing assignment for the same grant")]
     public void AddRoleAssignment_WithSameGrant_ShouldKeepExistingAssignment()
     {
         // Arrange
@@ -195,7 +195,7 @@ public sealed class IdentityResourceTests
         identity.Bindings.Count.ShouldBe(1);
     }
 
-    [Fact]
+    [Fact(DisplayName = "Cohesion Test [Fabric.Identity] - AddRoleAssignment: Should throw for the same name on a different scope")]
     public void AddRoleAssignment_WithSameNameAndDifferentScope_ShouldThrow()
     {
         // Arrange
@@ -211,7 +211,7 @@ public sealed class IdentityResourceTests
         identity.Bindings.Count.ShouldBe(1);
     }
 
-    [Fact]
+    [Fact(DisplayName = "Cohesion Test [Fabric.Identity] - Build: Should repeat the entries of a deferred identity on a supplied resource")]
     public void Build_WithDeferredIdentityOnSuppliedResource_ShouldRepeatEntries()
     {
         // Arrange
@@ -240,7 +240,7 @@ public sealed class IdentityResourceTests
         identity.Bindings.Count.ShouldBe(1);
     }
 
-    [Fact]
+    [Fact(DisplayName = "Cohesion Test [Fabric.Identity] - Build: Should grant the configured role through a required role reference")]
     public void Build_WithRequiredRoleReference_ShouldGrantConfiguredRole()
     {
         // Arrange
@@ -277,7 +277,7 @@ public sealed class IdentityResourceTests
         assignment.Properties.ScopeId.ShouldBe(app.Id);
     }
 
-    [Fact]
+    [Fact(DisplayName = "Cohesion Test [Fabric.Identity] - Build: Should repeat the model with a fresh role when a role reference is required twice")]
     public void Build_WithRequiredRoleReferenceTwice_ShouldRepeatModelWithFreshRole()
     {
         // Arrange
@@ -305,7 +305,7 @@ public sealed class IdentityResourceTests
             .ShouldBe("storefront-operations-storefront-reader");
     }
 
-    [Fact]
+    [Fact(DisplayName = "Cohesion Test [Fabric.Identity] - Build: Should build the same model from a role reference as from a role")]
     public void Build_WithRoleReferenceInsteadOfRole_ShouldBuildSameModel()
     {
         // Arrange
@@ -342,7 +342,7 @@ public sealed class IdentityResourceTests
         actualAssignment.Properties.IdentityId.ShouldBe(expectedAssignment.Properties.IdentityId);
     }
 
-    [Fact]
+    [Fact(DisplayName = "Cohesion Test [Fabric.Identity] - AddRoleAssignment: Should use the given name with a role reference")]
     public void AddRoleAssignment_WithRoleReferenceAndName_ShouldUseGivenName()
     {
         // Arrange
@@ -363,7 +363,7 @@ public sealed class IdentityResourceTests
         model.GetResourceOfType<IdentityRoleAssignmentResource>().Single().Name.Value.ShouldBe("worker-can-read");
     }
 
-    [Fact]
+    [Fact(DisplayName = "Cohesion Test [Fabric.Identity] - AddRoleAssignment: Should throw a conflict for a derived name on a second scope")]
     public void AddRoleAssignment_WithDerivedNameOnSecondScope_ShouldThrowConflict()
     {
         // Arrange
@@ -380,7 +380,7 @@ public sealed class IdentityResourceTests
         identity.Bindings.Count.ShouldBe(1);
     }
 
-    [Fact]
+    [Fact(DisplayName = "Cohesion Test [Fabric.Identity] - AddRoleAssignment: Should add an assignment for an explicit name on a second scope")]
     public void AddRoleAssignment_WithExplicitNameOnSecondScope_ShouldAddAssignment()
     {
         // Arrange
@@ -406,7 +406,7 @@ public sealed class IdentityResourceTests
             .ShouldBe(["worker-reader", "worker-reader-catalog"], ignoreOrder: true);
     }
 
-    [Fact]
+    [Fact(DisplayName = "Cohesion Test [Fabric.Identity] - AddRoleAssignment: Should throw FormatException for a derived name that is too long")]
     public void AddRoleAssignment_WithTooLongDerivedName_ShouldThrowFormatException()
     {
         // Arrange

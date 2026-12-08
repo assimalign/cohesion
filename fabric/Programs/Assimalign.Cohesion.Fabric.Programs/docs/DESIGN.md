@@ -1,67 +1,94 @@
-# Assimalign.Cohesion.Fabric.Programs Design
+# Assimalign.Cohesion.Fabric.Programs design
 
-> **Status, 2026-12-07.** Parts of this document describe the removed AppHost surface. The code they describe is kept under `Compile Remove` as reference and is not built. `fabric/README.md` lists what ships.
+## Design intent
 
-## Typed program resources
-
-`ProgramResource` supplies the common desired state for a project-backed Fabric resource. It carries the project path and assembly name alongside the resource ID, category, and bindings. Programs depends on base Fabric. Web adds its own desired settings by deriving from `ProgramResource`.
-
-AppHost sections use `IProgramProject<TResource>` to select a project and queue the resource configuration with the application builder. The AppHost supplies a typed project descriptor that reads that metadata. The manifest carries the project metadata as data.
-
-## Earlier declaration scaffold
-
-The following sections describe the earlier program declaration, port, and workload types retained in this folder.
-
-## Program declarations
-
-`IProgramProject<TResource>` constrains the project type accepted by each typed program verb.
-`IProgramDeclaration` gives the section a way to assign the selected project.
-`ProgramDeclaration` forwards that contract to its protected project hook. Providers derive
-from `ProgramDeclaration` and `TierDeclaration` and select the hatch that exposes their supported
-settings. Concrete hatches and mounts support target-typed initialization.
-
-Programs owns `ProgramDescriptor`, `ProgramPrivileges`, `Size`, `Scale`, `WorkloadClass`, and the port
-types `ProgramPortDescriptor`, `PortProtocol`, `ProgramPortExposure`, and `PortName`. `ProgramDescriptor`
-implements `IResourceDeclarationInitializer`. It validates platform requirements before the declaration runs and
-initializes the program's declared facts. `ProgramDeclaration` and provider hooks validate
-the source, settings, sizing, and port conflicts. At completion Programs claims the physical
-name within the application and renders the class or composite label. Platform options on a tier
-receive its descriptor through `PlatformOptionsContext`.
-
-`IProgramResource` describes a single-program resource; `PhysicalResource` implements `IResource` and `INetworkEndpointResource` directly.
-`PhysicalResource` covers single programs and composites. `ProgramResource.Ports` holds
-the effective ports for a single program, including hatch ports. Fabric.Networking.ResourceManager uses those ports
-and checks typed `PortName` ownership. Providers and platforms call `GetScale` on
-`IResourceDeclarationContext` or `ResourceIdentity` and `GetProgramDescriptor` on
-`PlatformOptionsContext` to read program facts. Method names keep the `Scale` property lookup on the AppHost surface unchanged.
-`ProgramPort` describes a port declared by an AppHost. Fabric.Workloads owns the stored
-`WorkloadPort` record and its `WorkloadPortProtocol` enum.
-Mounts use Fabric's `VolumeResource` handle.
-
-## Provider and platform authoring
-
-Providers create a sealed `ProgramSection` with `CreateProgramSection<TDeclaration, TResource>`
-on `IFabricApplicationResourceCollection`. `ProgramPortDescriptor.Create` converts an AppHost-added
-`ProgramPort` to a descriptor with `ProgramPortExposure.WhenNamed`. Read settings through
-`IDeclarationMap<SettingValue>` and `IDeclaredValue<string>`, and seal a program or tier hatch through
-`IPlatformOptionsCollection`. Composite providers read explicitly supplied tier values through
-`ProgramPlatformExtensions.GetDeclaredSize` and `GetDeclaredHatch`.
+A program resource is, underneath, a project the platform runs. A Web application is the first one. This project
+holds what program resources share, once: how a project is named, where the program sits in
+a resource's properties, and the section an application uses to declare one. An area that adds a program resource
+then writes only what is its own.
 
 ## Family map
 
-Fabric.Programs depends on Fabric. Fabric.Workloads, Fabric.Web and Fabric.Web.ResourceManager reference Fabric.Programs.
-The [fabric project map](../../../README.md) shows the complete set of references.
-
-| Assembly | Role |
-| --- | --- |
-| Assimalign.Cohesion.Fabric | Shared resource model |
-| Assimalign.Cohesion.Fabric.Programs | Project-backed declarations and workload hatches |
-
-The arrows show the direct references among the Fabric projects.
+The diagram shows the references to and from this project. An arrow means "references".
 
 ```mermaid
 flowchart LR
-    Programs["Fabric.Programs"] --> Fabric["Assimalign.Cohesion.Fabric"]
-    Workloads["Fabric.Workloads"] --> Programs
+    Programs["Fabric.Programs"] --> Fabric["Fabric"]
     Web["Fabric.Web"] --> Programs
+    Workloads["Fabric.Workloads"] --> Programs
+    RmWeb["Fabric.ResourceManager.Web"] --> Programs
 ```
+
+`Fabric.Workloads` references it for `ProgramInfo` and `IProgramProject<TResource>` only: a workload is not a
+program resource, because a workload declared from an image has no program. `Fabric.ResourceManager.Web`
+references it to copy a Web resource's program onto the workload it plans.
+
+## Decisions
+
+**A project is a type.** `IProgramProject<TResource>` has only static members: `Path`, and `AssemblyName` with a
+default of `null`. `AddProject<TProject>` takes the project as a type argument constrained to
+`IProgramProject<TResource>`, so a section accepts only a project that backs its own resource type, and the
+compiler checks it. A project type is never instantiated.
+
+**The program is on the base properties.** `ProgramResourceProperties.Program` is a `ProgramInfo`, never `null` by
+default, with a settable `ProjectPath` and `AssemblyName`. Every program resource therefore keeps its program in
+the same place, where a provider can read it without knowing the resource's type.
+
+**The section is one generic class** (decided 2026-12-08). An area exposes
+`ProgramResourceBuilder<TResource, TProperties>` as an extension property of `IResourceModelBuilder` and supplies
+only a factory that creates the resource from its name:
+
+```csharp
+extension(IResourceModelBuilder builder)
+{
+    public ProgramResourceBuilder<WebResource, WebResourceProperties> Web
+    {
+        get
+        {
+            return new(builder, (name, _) => new WebResource(name));
+        }
+    }
+}
+```
+
+`AddProject` registers a deferred step with the model builder. On each build the step calls the factory, sets
+`Properties.Program` from the project type, then runs the callback, so the callback sees the program and may
+change it.
+
+**The base definition adds no rule.** `ProgramResourceDefinition<TResource, TProperties>` only fixes the type
+relationship. Whether a program must name a project path is the area's rule: Web reports
+`WebProjectPathMissing`.
+
+## Error model
+
+| Condition | Result |
+| --- | --- |
+| A `null` model builder or factory passed to the section's constructor | `ArgumentNullException` |
+| A `null` callback passed to `AddProject` | `ArgumentNullException` |
+| A project that backs another resource type | A compiler error |
+
+Nothing here checks that a project's path exists. The model names a project; it does not load it.
+
+## AOT posture
+
+No reflection. A project's members are static abstract interface members, resolved at compile time.
+
+## Extending
+
+A new program resource needs, in its own area model: properties that derive from `ProgramResourceProperties`, a
+resource that derives from `ProgramResource<TProperties>`, a definition that derives from
+`ProgramResourceDefinition<TResource, TProperties>` with the area's rules, and the section as an extension property
+in the area's `src/Extensions/<Area>ResourceExtensions.cs`.
+
+## Not here yet
+
+- Project types are written by hand. How a project says which resource it backs is decided (2026-12-08): its SDK
+  says it. The generator that emits a project type for each project an AppHost references is not built.
+- `src/Abstractions/IProgramDeclaration.cs` and `src/ProgramResourceIdentity.cs` are excluded from the build. They
+  belong to the removed AppHost surface and are kept as reference.
+- The test project beside this one is parked: it is written against the removed AppHost surface and is not built.
+
+## Non-goals
+
+- No sizing, scale, placement or port settings. Those belong to the workload a platform runs.
+- No build or publish of a project.

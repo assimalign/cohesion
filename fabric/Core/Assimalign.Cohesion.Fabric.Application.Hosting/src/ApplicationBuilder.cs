@@ -8,6 +8,12 @@ namespace Assimalign.Cohesion.Fabric.Application.Hosting;
 /// <summary>
 /// Configures a resource model and builds the application that runs it.
 /// </summary>
+/// <remarks>
+/// The builder is the application's <see cref="IResourceModelBuilder"/>: an area's section is written on it
+/// directly, and it has no separate model member. <see cref="IApplicationBuilder.ConfigureModel"/> registers a
+/// deferred step. Calling <see cref="IResourceModelBuilder.Build"/> on the builder throws when such a step
+/// exists, because a step runs only inside <see cref="Build"/>.
+/// </remarks>
 public sealed class ApplicationBuilder : IApplicationBuilder, IResourceModelBuilder
 {
     private readonly Lock _buildLock = new();
@@ -36,17 +42,10 @@ public sealed class ApplicationBuilder : IApplicationBuilder, IResourceModelBuil
     }
 
     /// <summary>
-    /// Gets the model builder used to declare the application's resources directly.
+    /// Builds the resource model and creates an application ready to start.
     /// </summary>
-    /// <remarks>
-    /// <see cref="ConfigureModel"/> registers deferred steps on this builder. Calling <c>Model.Build()</c>
-    /// directly throws when such steps exist, because they run only inside <see cref="Build"/>.
-    /// </remarks>
-    
-
-    
-
-    /// <inheritdoc />
+    /// <returns>The built application.</returns>
+    /// <exception cref="InvalidOperationException">A build of this builder is already in progress.</exception>
     public Application Build()
     {
         ApplicationContext context;

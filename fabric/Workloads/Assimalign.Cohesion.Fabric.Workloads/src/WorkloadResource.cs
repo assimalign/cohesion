@@ -23,7 +23,7 @@ public sealed class WorkloadResource : Resource<WorkloadResourceProperties>, IRe
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name.Value, nameof(name));
         Name = name;
-        Category = WorkloadResourceTypes.Workloads;
+        Category = ResourceCategory.Workload;
         Properties = new WorkloadResourceProperties();
     }
 
@@ -33,7 +33,7 @@ public sealed class WorkloadResource : Resource<WorkloadResourceProperties>, IRe
     /// <inheritdoc />
     public override ResourceCategory Category { get; }
 
-    static ResourceCategory IResourceReadable<WorkloadResource>.Category => WorkloadResourceTypes.Workloads;
+    static ResourceCategory IResourceReadable<WorkloadResource>.Category => ResourceCategory.Workload;
 
     /// <summary>
     /// Gets the source the properties describe: the image, or the program by assembly name, else by project path,

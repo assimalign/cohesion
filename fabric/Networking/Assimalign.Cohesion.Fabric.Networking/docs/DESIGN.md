@@ -32,8 +32,9 @@ IDs only: the gateway's `Id` and an optional `Application`, null for the local a
 
 - **Rules on a resource's own properties run at admission, not at construction** (decided
   2026-12-08). Each definition's `ValidateAsync` reports a broken rule as an error diagnostic with
-  a code and the path of the property. `GatewayListener` keeps its own constructor checks on port
-  and host, and the reader turns their failure into an `InvalidDataException` naming the listener.
+  a code and the path of the property. `GatewayListener` is the exception: its `init` accessors
+  check the port and the host and throw, so an invalid listener cannot be created, and the reader
+  turns their failure into an `InvalidDataException` naming the listener.
 - **Checks that need the model stay in `NetworkingSection`.** It requires the target, the source
   and a local gateway to be declared, checks that a local gateway has the expected type, checks
   that a remote gateway is declared by an imported model of that application, and refuses a
