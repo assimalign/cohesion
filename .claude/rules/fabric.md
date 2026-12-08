@@ -170,7 +170,7 @@ the reference.
    class, and no shipped code repeats the category's two strings. A new member is named for the type
    alone, without the area (`Volume`, `Gateway`, `Exposure`, `EgressGateway`, `EgressRule`, `Workload`;
    decided 2026-12-08). `WebApp`, `Identity`, `IdentityRoleDefinition` and `IdentityRoleAssignment` keep
-   the names they were given. Two areas that would claim the same member name resolve it when the second
+   the names they were given (decided 2026-12-08). Two areas that would claim the same member name resolve it when the second
    one arrives: `ResourceCategory` is one type, so a clash is a compile error in any project that imports
    both.
 
