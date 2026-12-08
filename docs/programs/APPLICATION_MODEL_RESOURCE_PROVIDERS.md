@@ -97,8 +97,9 @@ Each point is **[Certain]** unless it says otherwise.
 12. **Ten shipped projects of `fabric/` have no document, and the documents of three more describe code that is not
     built.** `.claude/rules/fabric.md` and `fabric/README.md` are rewritten onto this model (§12.4). The documents of
     Workloads, its resource manager project and Programs still describe drivers, capabilities and declarations, under
-    a status line that says the code is kept out of the build. The root project, `Fabric.Application`,
-    `Fabric.Platforms`, both resource manager projects in `Core`, Web and four more have no document at all.
+    a status line that says the code is deleted (Workloads) or kept out of the build. The root project,
+    `Fabric.Application`, `Fabric.Platforms`, both resource manager projects in `Core`, Web and four more have no
+    document at all.
 13. **Two sets of code are parked, and nineteen tests of Programs do not run.** The source and the tests of
     `Fabric.Networking.ResourceManager` and the tests of `Fabric.Programs` are written against the removed AppHost
     surface. No solution, workflow or release builds them (§12.5). Six shipped projects have no test project at all.
@@ -901,9 +902,10 @@ Three kinds of provider exist, and all three are this one contract:
 | A platform's provider | A Kubernetes class derived from `WorkloadResourceProvider` or `VolumeResourceProvider` | Creates and observes the platform's objects | The two abstract bases are in the branch. No real one exists |
 | The identity provider | A class derived from `IdentityProvider` | Applies the three identity categories, and answers the access check (§10.6) | Applied, with a mock |
 
-**[Certain]** `Fabric.Workloads` still holds the files of the earlier mechanism, `IWorkloadDriver<TExtension>` with
-its own result types. They are excluded from the build. `Fabric.Networking.ResourceManager` compiles none of its 15
-files: networking has four resource types and no provider base.
+**[Certain]** `Fabric.Workloads` no longer holds the files of the earlier mechanism, `IWorkloadDriver<TExtension>`
+with its own result types. They were excluded from the build. Your commit of 2026-12-08 deleted them, and the commit
+after it deleted the three excluded test files that covered them. `Fabric.Networking.ResourceManager` compiles none
+of its 15 files: networking has four resource types and no provider base.
 
 ### 7.2 The platform
 
@@ -1869,8 +1871,9 @@ copy:
   project, Workloads, the resource manager project of Workloads and Programs, the renamed projects, the moved paths,
   the playground and the removed Actions library are corrected, and every relative link resolves. The documents of
   Workloads, its resource manager project and Programs still describe drivers, capabilities, declarations and AppHost
-  sections. That code is kept out of the build as reference. Each of those documents now opens with a status line that
-  says so. Rewriting them is open (§15.5).
+  sections. In the resource manager project of Workloads and in Programs that code is kept out of the build as
+  reference. In Workloads it is deleted, by your commit of 2026-12-08. Each of those documents opens with a status
+  line that says which. Rewriting them is open (§15.5).
 - **Ten shipped projects have no document:** the root project, `Fabric.Application`, `Fabric.Platforms`,
   `Fabric.ResourceManager`, `Fabric.ResourceManager.Hosting`, `Fabric.Identity.ResourceManager`,
   `Fabric.Storage.Application`, `Fabric.Web`, `Fabric.Web.Application` and `Fabric.Web.ResourceManager`.
