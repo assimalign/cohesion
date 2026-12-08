@@ -134,6 +134,16 @@ recognizable framework boundary.
 </PropertyGroup>
 ```
 
+## Program projects
+
+A project that backs a fabric resource says so with one property, `CohesionProgramResourceType`, the
+metadata name of the resource's type. The base SDK sets no default. `Assimalign.Cohesion.Sdk.Web` sets it
+to `Assimalign.Cohesion.Fabric.Web.WebResource`, so a project built with the Web SDK is a Web program
+without writing anything. A project that references it and uses `Assimalign.Cohesion.Fabric.Programs`
+gets a generated type, `Projects.<project name>`, to pass to `builder.Web.AddProject<...>`. The base
+SDK's `GetCohesionProgramProject` target is what the referencing build calls
+([Targets/Assimalign.Cohesion.Sdk.ProgramProject.targets](./Assimalign.Cohesion.Sdk/Targets/Assimalign.Cohesion.Sdk.ProgramProject.targets)).
+
 ## Local development loop
 
 The repo's `nuget.config` maps `Assimalign.Cohesion.*` packages to an in-tree

@@ -17,12 +17,13 @@ The types are in the `Assimalign.Cohesion.Fabric` namespace, the same as the mod
 
 ## Usage
 
-A project is named by a type, so that a section accepts only a project that backs its resource:
+A project is named by a type, so that a section accepts only a project that backs its resource. The build
+writes that type. For a referenced project `Storefront` built with `Assimalign.Cohesion.Sdk.Web` it generates:
 
 ```csharp
-public static class Projects
+internal static partial class Projects
 {
-    public sealed class Storefront : IProgramProject<WebResource>
+    internal sealed class Storefront : IProgramProject<WebResource>
     {
         public static string Path => "../Storefront/Storefront.csproj";
 
@@ -31,7 +32,15 @@ public static class Projects
 }
 ```
 
-An area's section then declares a resource from it. The project's path and assembly name are on
+The path is relative to the referencing project. A dot in the project's name becomes an underscore:
+`Identity.Database` is `Projects.Identity_Database`. `Projects` is partial, so a type for a project that is not
+referenced can be written beside the generated ones.
+
+This package carries what that takes: the generator `Assimalign.Cohesion.SourceGeneration.Fabric` and a build
+step that asks every project reference what it backs. A project that references Fabric.Programs in this
+repository, instead of its package, opts in by hand, as `Assimalign.Cohesion.Fabric.Web.Tests` does.
+
+An area's section then declares a resource from the type. The project's path and assembly name are on
 `web.Properties.Program` before the callback runs:
 
 ```csharp

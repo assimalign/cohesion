@@ -22,7 +22,7 @@ Names drop the `Assimalign.Cohesion.` prefix.
 | `Identity/Fabric.ResourceManager.Identity` | Identity provider for the resource manager | Shipped |
 | `Networking/Fabric.Networking` | Networking resource contract | Shipped |
 | `Networking/Fabric.ResourceManager.Networking` | Reserved for networking providers | Parked |
-| `Programs/Fabric.Programs` | Contracts for project-backed resources | Shipped |
+| `Programs/Fabric.Programs` | Contracts for project-backed resources. Its package carries the generator and build step that write a project type for each referenced program project | Shipped |
 | `Storage/Fabric.Storage` | Storage resource contract | Shipped |
 | `Storage/Fabric.ResourceManager.Storage` | Base provider for storage volumes | Shipped |
 | `Web/Fabric.Web` | Web resource contract | Shipped |
@@ -121,6 +121,10 @@ builder.Storage.AddVolume("orders-data", "10Gi");
 var volume = ResourceId.GetStorageVolumeId("orders-data");   // cohesion.storage/volume, orders-data
 var category = ResourceCategory.WebApp;                      // cohesion.web/app
 ```
+
+`Projects.Storefront` is not written by hand (decided 2026-12-08). A project built with
+`Assimalign.Cohesion.Sdk.Web` says it backs a Web resource, and the build of a project that references it
+generates the type: see `Programs/Assimalign.Cohesion.Fabric.Programs/docs/DESIGN.md`.
 
 | Area | Category member | Category | ID helper | Section |
 | --- | --- | --- | --- | --- |

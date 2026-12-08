@@ -26,7 +26,8 @@ await application.RunAsync();
 ```
 
 `builder.Web` comes from `Assimalign.Cohesion.Fabric.Web`. `Projects.Storefront` implements
-`IProgramProject<WebResource>`; nothing generates such a type yet, so an AppHost writes it by hand.
+`IProgramProject<WebResource>`. The build generates it for the project `Storefront` that the AppHost references
+(see [Fabric.Programs](../../../Programs/Assimalign.Cohesion.Fabric.Programs/docs/OVERVIEW.md)).
 
 A start fails with an `InvalidOperationException` that lists every validation error when a definition of the model
 reports one, and the runner is not called.

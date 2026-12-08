@@ -34,6 +34,11 @@ App and App.Web framework references unless `CohesionAutoIncludeAppFramework=fal
 output unless the consumer replaces the item metadata. The SDK also enables the generated Web API
 interceptor namespace required for typed route handlers.
 
+`Targets/Sdk.Web.props` sets `CohesionProgramResourceType` to `Assimalign.Cohesion.Fabric.Web.WebResource`
+when the property is empty: a project built with this SDK is a Web program (decided 2026-12-08). An
+application host that references the project reads it through the base SDK's `GetCohesionProgramProject`
+target and gets a generated project type for it. A project that backs another resource type sets its own value.
+
 ## NativeAOT event delivery
 
 `Targets/Sdk.Web.props` defaults `EventSourceSupport` to `true` only when the property is empty:

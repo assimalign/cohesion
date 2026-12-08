@@ -128,8 +128,12 @@ still may not reference Fabric.Application.Hosting.
   under `<Compile Remove>` as reference. They still declare the retired
   `Assimalign.Cohesion.Fabric.Providers` namespace. Do not build on them, and do not count them
   when checking what a project contains. No project compiles code in that namespace.
-- Fabric test projects load `Assimalign.Cohesion.SourceGeneration.Fabric` as an analyzer
-  (`fabric/Directory.Build.targets`).
+- **A project type is generated, never written by hand in an application host** (decided 2026-12-08).
+  A project's SDK says which resource it backs (`CohesionProgramResourceType`, set by `Sdk.Web`), and
+  `Assimalign.Cohesion.SourceGeneration.Fabric` writes `Projects.<Name>` for each project the host
+  references. `Assimalign.Cohesion.Fabric.Programs` carries the generator and its build step. A project
+  here that needs a generated type opts in as `Assimalign.Cohesion.Fabric.Web.Tests` does. Fabric test
+  projects do not load the generator by default.
 
 ## Design rules for an area (decided 2026-12-08)
 
