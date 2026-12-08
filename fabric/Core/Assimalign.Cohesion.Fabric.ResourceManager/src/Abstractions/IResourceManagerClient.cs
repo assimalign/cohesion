@@ -29,7 +29,11 @@ public interface IResourceManagerClient
     /// </summary>
     /// <param name="request">The resource, the revision the caller read, and the properties to replace.</param>
     /// <param name="cancellationToken">Cancels the change.</param>
-    /// <returns>The validation outcome. When it has an error, nothing was changed.</returns>
+    /// <returns>
+    /// The validation outcome. When it has an error, the resource manager stored nothing and still holds the
+    /// state it had. An error from validating or planning the change means no provider reconciled anything. An
+    /// error from reconciling means a provider may already have applied part of the change to the platform.
+    /// </returns>
     ValueTask<ResourceValidationContext> ChangeAsync(ResourceChangeRequest request, CancellationToken cancellationToken = default);
 
     /// <summary>
