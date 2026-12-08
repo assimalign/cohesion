@@ -6,7 +6,7 @@
 		<IsAotCompatible>true</IsAotCompatible>
 
 		<!--
-			SDK tasks intentionally stay on net10.0 and load through the
+			SDK tasks intentionally stay on net11.0 and load through the
 			.NET MSBuild host selected by Runtime="NET" in the SDK props.
 		-->
 

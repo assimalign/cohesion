@@ -86,7 +86,7 @@ remain in `Assimalign.Cohesion.Database.Blob`, which this client does not refere
 Public APIs are a sealed client with its `Create` factory, a sealed connection, options, and a typed exception.
 Blob consumes the shared streaming exchange contract without changing its own caller-facing
 connection contract or its model's wire protocol. Explicit codecs and ordinary generic
-delegates keep the implementation compatible with `net10.0` and NativeAOT without reflection.
+delegates keep the implementation compatible with `net11.0` and NativeAOT without reflection.
 The streaming migration adds no dependencies or shipped-library `InternalsVisibleTo` grants.
 
 ## Upload and atomic publication

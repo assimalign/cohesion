@@ -34,7 +34,7 @@
 
     <ItemGroup>
         <KnownFrameworkReference Include="Assimalign.Cohesion.App"
-            TargetFramework="net10.0"
+            TargetFramework="net11.0"
             RuntimeFrameworkName="Assimalign.Cohesion.App"
             DefaultRuntimeFrameworkVersion="$(CohesionAppFrameworkVersion)"
             LatestRuntimeFrameworkVersion="$(CohesionAppFrameworkVersion)"
@@ -45,7 +45,7 @@
             IsTrimmable="true" />
 
         <KnownFrameworkReference Include="Assimalign.Cohesion.App.Web"
-            TargetFramework="net10.0"
+            TargetFramework="net11.0"
             RuntimeFrameworkName="Assimalign.Cohesion.App.Web"
             DefaultRuntimeFrameworkVersion="$(CohesionAppFrameworkVersion)"
             LatestRuntimeFrameworkVersion="$(CohesionAppFrameworkVersion)"
@@ -56,7 +56,7 @@
             IsTrimmable="true" />
 
         <KnownFrameworkReference Include="Assimalign.Cohesion.App.Database"
-            TargetFramework="net10.0"
+            TargetFramework="net11.0"
             RuntimeFrameworkName="Assimalign.Cohesion.App.Database"
             DefaultRuntimeFrameworkVersion="$(CohesionAppFrameworkVersion)"
             LatestRuntimeFrameworkVersion="$(CohesionAppFrameworkVersion)"
@@ -73,7 +73,7 @@
              resources/<Name>/Assimalign.Cohesion.<Name>.Runtime/Directory.Build.props.
              ============================================================ -->
         <KnownFrameworkReference Include="Assimalign.Cohesion.App.ApiManager"
-            TargetFramework="net10.0"
+            TargetFramework="net11.0"
             RuntimeFrameworkName="Assimalign.Cohesion.App.ApiManager"
             DefaultRuntimeFrameworkVersion="$(CohesionAppFrameworkVersion)"
             LatestRuntimeFrameworkVersion="$(CohesionAppFrameworkVersion)"
@@ -84,7 +84,7 @@
             IsTrimmable="true" />
 
         <KnownFrameworkReference Include="Assimalign.Cohesion.App.ConfigurationStore"
-            TargetFramework="net10.0"
+            TargetFramework="net11.0"
             RuntimeFrameworkName="Assimalign.Cohesion.App.ConfigurationStore"
             DefaultRuntimeFrameworkVersion="$(CohesionAppFrameworkVersion)"
             LatestRuntimeFrameworkVersion="$(CohesionAppFrameworkVersion)"
@@ -95,7 +95,7 @@
             IsTrimmable="true" />
 
         <KnownFrameworkReference Include="Assimalign.Cohesion.App.EmailHub"
-            TargetFramework="net10.0"
+            TargetFramework="net11.0"
             RuntimeFrameworkName="Assimalign.Cohesion.App.EmailHub"
             DefaultRuntimeFrameworkVersion="$(CohesionAppFrameworkVersion)"
             LatestRuntimeFrameworkVersion="$(CohesionAppFrameworkVersion)"
@@ -106,7 +106,7 @@
             IsTrimmable="true" />
 
         <KnownFrameworkReference Include="Assimalign.Cohesion.App.EventHub"
-            TargetFramework="net10.0"
+            TargetFramework="net11.0"
             RuntimeFrameworkName="Assimalign.Cohesion.App.EventHub"
             DefaultRuntimeFrameworkVersion="$(CohesionAppFrameworkVersion)"
             LatestRuntimeFrameworkVersion="$(CohesionAppFrameworkVersion)"
@@ -117,7 +117,7 @@
             IsTrimmable="true" />
 
         <KnownFrameworkReference Include="Assimalign.Cohesion.App.IdentityHub"
-            TargetFramework="net10.0"
+            TargetFramework="net11.0"
             RuntimeFrameworkName="Assimalign.Cohesion.App.IdentityHub"
             DefaultRuntimeFrameworkVersion="$(CohesionAppFrameworkVersion)"
             LatestRuntimeFrameworkVersion="$(CohesionAppFrameworkVersion)"
@@ -128,7 +128,7 @@
             IsTrimmable="true" />
 
         <KnownFrameworkReference Include="Assimalign.Cohesion.App.IoTHub"
-            TargetFramework="net10.0"
+            TargetFramework="net11.0"
             RuntimeFrameworkName="Assimalign.Cohesion.App.IoTHub"
             DefaultRuntimeFrameworkVersion="$(CohesionAppFrameworkVersion)"
             LatestRuntimeFrameworkVersion="$(CohesionAppFrameworkVersion)"
@@ -139,7 +139,7 @@
             IsTrimmable="true" />
 
         <KnownFrameworkReference Include="Assimalign.Cohesion.App.LoadBalancer"
-            TargetFramework="net10.0"
+            TargetFramework="net11.0"
             RuntimeFrameworkName="Assimalign.Cohesion.App.LoadBalancer"
             DefaultRuntimeFrameworkVersion="$(CohesionAppFrameworkVersion)"
             LatestRuntimeFrameworkVersion="$(CohesionAppFrameworkVersion)"
@@ -150,7 +150,7 @@
             IsTrimmable="true" />
 
         <KnownFrameworkReference Include="Assimalign.Cohesion.App.LogSpace"
-            TargetFramework="net10.0"
+            TargetFramework="net11.0"
             RuntimeFrameworkName="Assimalign.Cohesion.App.LogSpace"
             DefaultRuntimeFrameworkVersion="$(CohesionAppFrameworkVersion)"
             LatestRuntimeFrameworkVersion="$(CohesionAppFrameworkVersion)"
@@ -161,7 +161,7 @@
             IsTrimmable="true" />
 
         <KnownFrameworkReference Include="Assimalign.Cohesion.App.MediaHub"
-            TargetFramework="net10.0"
+            TargetFramework="net11.0"
             RuntimeFrameworkName="Assimalign.Cohesion.App.MediaHub"
             DefaultRuntimeFrameworkVersion="$(CohesionAppFrameworkVersion)"
             LatestRuntimeFrameworkVersion="$(CohesionAppFrameworkVersion)"
@@ -172,7 +172,7 @@
             IsTrimmable="true" />
 
         <KnownFrameworkReference Include="Assimalign.Cohesion.App.MessageHub"
-            TargetFramework="net10.0"
+            TargetFramework="net11.0"
             RuntimeFrameworkName="Assimalign.Cohesion.App.MessageHub"
             DefaultRuntimeFrameworkVersion="$(CohesionAppFrameworkVersion)"
             LatestRuntimeFrameworkVersion="$(CohesionAppFrameworkVersion)"
@@ -183,7 +183,7 @@
             IsTrimmable="true" />
 
         <KnownFrameworkReference Include="Assimalign.Cohesion.App.NatGateway"
-            TargetFramework="net10.0"
+            TargetFramework="net11.0"
             RuntimeFrameworkName="Assimalign.Cohesion.App.NatGateway"
             DefaultRuntimeFrameworkVersion="$(CohesionAppFrameworkVersion)"
             LatestRuntimeFrameworkVersion="$(CohesionAppFrameworkVersion)"
@@ -194,7 +194,7 @@
             IsTrimmable="true" />
 
         <KnownFrameworkReference Include="Assimalign.Cohesion.App.NotificationHub"
-            TargetFramework="net10.0"
+            TargetFramework="net11.0"
             RuntimeFrameworkName="Assimalign.Cohesion.App.NotificationHub"
             DefaultRuntimeFrameworkVersion="$(CohesionAppFrameworkVersion)"
             LatestRuntimeFrameworkVersion="$(CohesionAppFrameworkVersion)"
@@ -205,7 +205,7 @@
             IsTrimmable="true" />
 
         <KnownFrameworkReference Include="Assimalign.Cohesion.App.Rezolvr"
-            TargetFramework="net10.0"
+            TargetFramework="net11.0"
             RuntimeFrameworkName="Assimalign.Cohesion.App.Rezolvr"
             DefaultRuntimeFrameworkVersion="$(CohesionAppFrameworkVersion)"
             LatestRuntimeFrameworkVersion="$(CohesionAppFrameworkVersion)"
@@ -216,7 +216,7 @@
             IsTrimmable="true" />
 
         <KnownFrameworkReference Include="Assimalign.Cohesion.App.Scheduler"
-            TargetFramework="net10.0"
+            TargetFramework="net11.0"
             RuntimeFrameworkName="Assimalign.Cohesion.App.Scheduler"
             DefaultRuntimeFrameworkVersion="$(CohesionAppFrameworkVersion)"
             LatestRuntimeFrameworkVersion="$(CohesionAppFrameworkVersion)"
@@ -227,7 +227,7 @@
             IsTrimmable="true" />
 
         <KnownFrameworkReference Include="Assimalign.Cohesion.App.SecretStore"
-            TargetFramework="net10.0"
+            TargetFramework="net11.0"
             RuntimeFrameworkName="Assimalign.Cohesion.App.SecretStore"
             DefaultRuntimeFrameworkVersion="$(CohesionAppFrameworkVersion)"
             LatestRuntimeFrameworkVersion="$(CohesionAppFrameworkVersion)"
@@ -238,7 +238,7 @@
             IsTrimmable="true" />
 
         <KnownFrameworkReference Include="Assimalign.Cohesion.App.VpnGateway"
-            TargetFramework="net10.0"
+            TargetFramework="net11.0"
             RuntimeFrameworkName="Assimalign.Cohesion.App.VpnGateway"
             DefaultRuntimeFrameworkVersion="$(CohesionAppFrameworkVersion)"
             LatestRuntimeFrameworkVersion="$(CohesionAppFrameworkVersion)"

@@ -46,10 +46,10 @@ public class DatabaseModelTargetsTests
 
         project.GetPropertyValue("CohesionDatabaseSchemaOutputDirectory")
             .Replace('\\', '/')
-            .ShouldBe("obj/Debug/net10.0/cohesion/database/");
+            .ShouldBe("obj/Debug/net11.0/cohesion/database/");
         project.GetPropertyValue("_CohesionDatabaseSchemaManifest")
             .Replace('\\', '/')
-            .ShouldBe("obj/Debug/net10.0/cohesion/database/schemas.manifest");
+            .ShouldBe("obj/Debug/net11.0/cohesion/database/schemas.manifest");
     }
 
     [Theory(DisplayName = "Cohesion Test [Sdk.Database] - Targets: the manifest in the artifact directory is the compile target's incremental output")]
@@ -150,7 +150,7 @@ public class DatabaseModelTargetsTests
               </PropertyGroup>
               <Import Project="{{SecurityElement.Escape(propsPath)}}" />
               <PropertyGroup>
-                <IntermediateOutputPath>obj/Debug/net10.0/</IntermediateOutputPath>
+                <IntermediateOutputPath>obj/Debug/net11.0/</IntermediateOutputPath>
               </PropertyGroup>
               <Import Project="{{SecurityElement.Escape(targetPath)}}" />
             </Project>

@@ -560,7 +560,7 @@ public sealed class FrameworkManifestTests
         IEnumerable<string> assemblies)
     {
         // Direct package references of every closure member. A package's own dependencies are not
-        // read: none of the packages a shipped library references has one on net10.0.
+        // read: none of the packages a shipped library references has one on net11.0.
         return assemblies
             .SelectMany(name => graph[name].Packages)
             .Distinct(StringComparer.OrdinalIgnoreCase)

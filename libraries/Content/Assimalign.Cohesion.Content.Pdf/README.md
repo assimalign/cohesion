@@ -6,7 +6,7 @@ revisions, object streams and inherited page attributes. Full and incremental sa
 container edits and copy unchanged encoded stream payloads without decoding or materializing them.
 
 PDF needs random access: supply a readable, seekable stream and keep it open while using the
-document or its lazy data. Sources are borrowed by default. The package targets .NET 10 and
+document or its lazy data. Sources are borrowed by default. The package targets .NET 11 and
 inherits NativeAOT compatibility; its sole direct dependency is `Content.Binary`.
 
 ```csharp

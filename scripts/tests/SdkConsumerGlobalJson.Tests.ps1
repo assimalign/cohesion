@@ -10,7 +10,7 @@ Describe 'Isolated SDK consumer settings' {
         $repository = Join-Path $TestDrive ([Guid]::NewGuid().ToString('N'))
         $feed = Join-Path $repository 'feed'
         $output = Join-Path $repository 'consumer'
-        $version = '10.0.0-preview.1'
+        $version = '11.0.0-preview.1'
         $sdkIds = @(
             'Assimalign.Cohesion.Sdk'
             'Assimalign.Cohesion.Sdk.Scheduler'
@@ -19,7 +19,7 @@ Describe 'Isolated SDK consumer settings' {
         )
         New-Item -ItemType Directory -Path $feed -Force | Out-Null
         Set-Content -LiteralPath (Join-Path $repository 'global.json') `
-            -Value '{"sdk":{"version":"10.0.300","rollForward":"latestFeature"}}'
+            -Value '{"sdk":{"version":"11.0.100","rollForward":"latestFeature"}}'
         foreach ($sdkId in $sdkIds) {
             Set-Content -LiteralPath (Join-Path $feed "$sdkId.$version.nupkg") -Value ''
         }
@@ -30,7 +30,7 @@ Describe 'Isolated SDK consumer settings' {
             -Version $version -SdkPackageId $sdkIds -OutputDirectory $output
 
         $settings = Get-Content -LiteralPath (Join-Path $output 'global.json') -Raw | ConvertFrom-Json
-        $settings.sdk.version | Should -Be '10.0.300'
+        $settings.sdk.version | Should -Be '11.0.100'
         $settings.sdk.rollForward | Should -Be 'latestFeature'
         @($settings.'msbuild-sdks'.PSObject.Properties).Count | Should -Be 4
         foreach ($sdkId in $sdkIds) {

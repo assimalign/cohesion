@@ -57,7 +57,7 @@ the build under `<Compile Remove>` may still declare the retired namespaces. Int
 namespace include their area in their name to prevent collisions.
 
 ### Target framework
-- Libraries target `net10.0` — but the target framework is centrally managed via `TargetFrameworkLatest` in `build/Targets/Build.TargetFramework.props`, so per-project overrides are normally not needed.
+- Libraries target `net11.0` — but the target framework is centrally managed via `TargetFrameworkLatest` in `build/Targets/Build.TargetFramework.props`, so per-project overrides are normally not needed.
 - Sanctioned exception: `analyzers/` projects (Roslyn analyzers/codefixes/generators) target `netstandard2.0` with `IsAotCompatible=false` via `analyzers/Directory.Build.props`, because Roslyn components load inside the compiler. Placement, naming and diagnostic tracking follow [analyzers.md](analyzers.md).
 
 ### Preview language features

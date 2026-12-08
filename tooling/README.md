@@ -79,7 +79,7 @@ dotnet tool install --add-source _out/verify-40 --tool-path _out/verify-40/tool 
 
 On POSIX invoke `./_out/verify-40/tool/cohesion`. The explicit canonical `--version` pins the
 prerelease package; SDK 10.0.401 rejects `--prerelease` together with `--version`. The tool
-package contains `tools/net10.0/any/DotnetToolSettings.xml` and the inherited Cohesion NuGet
+package contains `tools/net11.0/any/DotnetToolSettings.xml` and the inherited Cohesion NuGet
 icon. The tool depends on the BCL and the centrally pinned ProtectedData facade, with no
 Cohesion runtime, hosting, DI, configuration-binding or prompt-library dependency.
 

@@ -445,7 +445,7 @@ jobs:
     <IsPackable Condition="'$(Configuration)' == 'Debug'">false</IsPackable>
   </PropertyGroup>
   <Choose>
-    <When Condition="'$(TargetFramework)' == 'net10.0'">
+    <When Condition="'$(TargetFramework)' == 'net11.0'">
       <PropertyGroup>
         <IsPackable>false</IsPackable>
       </PropertyGroup>

@@ -3,7 +3,7 @@
 A MAUI desktop editor for exercising the Cohesion Database engines **as a consumer** while the query
 languages grow: type SQL / OQL / GQL, browse catalogs, and work the key-value and blob stores. It is
 not a product: no docs, no tests, not in any solution, CI workflow, or release inventory, and
-`IsPackable=false`. Windows only (`net10.0-windows10.0.19041.0`, unpackaged).
+`IsPackable=false`. Windows only (`net11.0-windows10.0.19041.0`, unpackaged).
 
 Studio keeps each model session typed: SQL, Documents and Graph execute through their language
 capabilities; KeyValuePair sends typed requests; Blob uses its container API. Result display

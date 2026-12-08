@@ -18,7 +18,7 @@
 		<OutputType Condition="'$(OutputType)' == '' and '$(_CohesionResourceSdk)' == 'true'">Exe</OutputType>
 		<!-- build/Targets/Build.TargetFramework.props is the repository-side TFM source;
 		     this shipped literal and the KnownFrameworkReference TFMs must move with it. -->
-		<TargetFramework Condition="'$(TargetFramework)' == ''">net10.0</TargetFramework>
+		<TargetFramework Condition="'$(TargetFramework)' == ''">net11.0</TargetFramework>
 		<LangVersion Condition="'$(LangVersion)' == ''">Preview</LangVersion>
 		<EnablePreviewFeatures Condition="'$(EnablePreviewFeatures)' == ''">true</EnablePreviewFeatures>
 		<ImplicitUsings Condition="'$(ImplicitUsings)' == ''">disable</ImplicitUsings>

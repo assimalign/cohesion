@@ -18,14 +18,14 @@ Every resource area under `resources/` has a matching SDK (`Sdk.ApiManager`,
 The base SDK can be pinned inline:
 
 ```xml
-<Project Sdk="Assimalign.Cohesion.Sdk/10.0.0-preview.1">
+<Project Sdk="Assimalign.Cohesion.Sdk/11.0.0-preview.1">
 </Project>
 ```
 
 The base SDK follows `Microsoft.NET.Sdk` and defaults `OutputType` to `Library`.
 Every resource-area SDK marks itself before importing the base props, which selects
 the base file's pre-.NET `OutputType=Exe` default; a consumer's `OutputType` in its
-project body still wins. All of them supply `TargetFramework=net10.0`,
+project body still wins. All of them supply `TargetFramework=net11.0`,
 `LangVersion=Preview`, `EnablePreviewFeatures=true`, `ImplicitUsings=disable`,
 `Nullable=enable`, and `IsAotCompatible=true`. Defaults are conditional on empty
 values, so `-p:` properties and later consumer assignments are honored. Resource
@@ -40,12 +40,12 @@ selected SDK and `Assimalign.Cohesion.Sdk` in `global.json`. For example, a Web 
 ```json
 {
     "sdk": {
-        "version": "10.0.300",
+        "version": "11.0.100",
         "rollForward": "latestFeature"
     },
     "msbuild-sdks": {
-        "Assimalign.Cohesion.Sdk":     "10.0.0-preview.1",
-        "Assimalign.Cohesion.Sdk.Web": "10.0.0-preview.1"
+        "Assimalign.Cohesion.Sdk":     "11.0.0-preview.1",
+        "Assimalign.Cohesion.Sdk.Web": "11.0.0-preview.1"
     }
 }
 ```
@@ -57,8 +57,8 @@ installer, no admin rights, and no custom resolver.
 
 The base SDK validates the nearest `global.json` during restore and build. Every
 present Cohesion SDK pin must use one exact version string and the pinned .NET
-SDK must be `10.0.300` or newer; disagreement reports COHSDK002. This is exact
-agreement among the pins, so the local identity `10.0.0-preview.1.local` is valid
+SDK must be `11.0.100` or newer; disagreement reports COHSDK002. This is exact
+agreement among the pins, so the local identity `11.0.0-preview.1.local` is valid
 when used consistently. Consumers without a `global.json` are unaffected. The
 `CohesionSkipSdkPinCheck=true` escape is reserved for tooling that must inspect a
 temporarily inconsistent tree.
@@ -130,7 +130,7 @@ recognizable framework boundary.
     <CohesionAutoIncludeAppFramework>false</CohesionAutoIncludeAppFramework>
 
     <!-- Pin the App framework to a version different from the SDK's. -->
-    <CohesionAppFrameworkVersion>10.0.1</CohesionAppFrameworkVersion>
+    <CohesionAppFrameworkVersion>11.0.1</CohesionAppFrameworkVersion>
 </PropertyGroup>
 ```
 
