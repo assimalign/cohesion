@@ -27,9 +27,11 @@ fabric/
 └── Workloads/    Fabric.Workloads, Fabric.ResourceManager.Workloads
 ```
 
-Each project follows the library layout `{src,tests,docs}`. Not every project has `tests` and
-`docs` yet. Each resolves by name through `CohesionProjectReference`. Project names in this file
-drop the `Assimalign.Cohesion.` prefix.
+Each project follows the library layout `{src,tests,docs}`. Every shipped project has `docs`. Two
+have no test project that runs: Fabric.Application, which holds interfaces only and is tested
+through Fabric.Application.Hosting, and Fabric.Programs, whose tests are parked. Each resolves by
+name through `CohesionProjectReference`. Project names in this file drop the `Assimalign.Cohesion.`
+prefix.
 
 ## Naming
 

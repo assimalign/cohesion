@@ -128,11 +128,13 @@ Each point is **[Certain]** unless it says otherwise.
     compiles a document's example, so the next change to a signature can make one false without a failing check.
 13. **Two sets of code are parked, and nineteen tests of Programs do not run.** The source and the tests of
     `Fabric.ResourceManager.Networking` and the tests of `Fabric.Programs` are written against the removed AppHost
-    surface. No solution, workflow or release builds them (§12.5). Four shipped projects have no test that runs.
+    surface. No solution, workflow or release builds them (§12.5). Two shipped projects have no test project that
+    runs: `Fabric.Programs`, and `Fabric.Application`, which holds interfaces only.
     **[Certain]** The seven fabric workflows passed on the commit the pull request was opened on. On .NET 10, every
     project they name builds and tests clean in the copy: 180 tests in twelve test projects before the port of
     2026-12-08, and 289 after it. With the design rules of 2026-12-08 the twelve test projects hold 297 tests, and
-    307 once the defects the inventory found were fixed.
+    307 once the defects the inventory found were fixed. The test backfill of 2026-12-08 adds two test projects, for
+    `Fabric.Platforms` and `Fabric.ResourceManager.Web`: fourteen test projects hold 367 tests.
 14. **Nothing builds an image.** The document carries a program's project path and assembly name. Nothing turns a
     project into something a cluster can pull, so a real workload provider has nothing to run (§11.5).
 15. **The move to .NET 11 is not in this branch.** Your checkpoint commit of 2026-12-03 changed the SDK and the target
@@ -1124,8 +1126,8 @@ public static ResourceModel SelectPlatform(this ResourceModel manifest, Platform
 **[Certain]** It keeps every resource that belongs to no platform, and keeps a platform's resource only when its
 platform equals the argument. With no argument it drops every platform resource.
 
-**[Certain]** The applied host calls it on every deploy with its own platform's name. Two things follow, and no test
-covers either:
+**[Certain]** The applied host calls it on every deploy with its own platform's name. Two things follow, and a test
+of the host covers each since 2026-12-08:
 
 - A resource of another platform is dropped without a word. No diagnostic says so, and nothing on the deploy's result
   does.
@@ -2112,8 +2114,11 @@ redone on 2026-12-07 for the tree of §12.2. All **[Certain]**, built and run in
   `Fabric.ResourceManager.Networking`. The inventory check passes in both directions, and each of the sixteen packs
   with every dependency in the inventory. A package ships only if a workflow builds and tests it, so fabric can ship
   from this branch on.
-- **Four of the sixteen have no test that runs:** `Fabric.Application`, `Fabric.Platforms`, `Fabric.Programs`, whose
-  tests are parked, and `Fabric.ResourceManager.Web`. Their workflows build them and test nothing.
+- **Two of the sixteen have no test project that runs.** `Fabric.Programs` has tests that are parked, so its
+  workflow builds it and tests nothing; the tests of `Fabric.Web` run its `AddProject` since 2026-12-08.
+  `Fabric.Application` holds four interfaces and no behaviour, so it has no test project: `ApplicationContractTests`,
+  in the tests of `Fabric.Application.Hosting`, exercises the interfaces through their one implementation.
+  `Fabric.Platforms` and `Fabric.ResourceManager.Web` have test projects since 2026-12-08.
 - **The ten compile errors in the tests of the branch are fixed.** Nine were in the tests of the AppHost's hosting
   project and one in the tests of Identity. `ApplicationBuilder` implements `AddResource`, `ConfigureModel` and
   `Build` explicitly, and `Application` implements `StartAsync` explicitly, so the tests now call them through the

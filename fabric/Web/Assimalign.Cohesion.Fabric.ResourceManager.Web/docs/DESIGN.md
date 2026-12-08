@@ -79,7 +79,6 @@ No reflection and no serializer.
 - The `url` output is a convention between this provider and a platform's workload provider. No contract in
   `Fabric.Workloads` names the outputs a workload publishes.
 - A reconcile reports `Ready` even when the workload reported `Pending`.
-- The project has no tests yet.
 
 ## Non-goals
 
