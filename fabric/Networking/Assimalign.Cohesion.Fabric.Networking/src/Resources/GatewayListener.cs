@@ -1,5 +1,7 @@
 using System;
 
+using Assimalign.Cohesion.Fabric.Networking.Internal;
+
 namespace Assimalign.Cohesion.Fabric.Networking;
 
 /// <summary>

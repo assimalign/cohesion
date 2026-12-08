@@ -16,6 +16,7 @@
   <data name="WorkloadSourceRequired" xml:space="preserve"><value>A workload names an image or a program with a project path or an assembly name.</value></data>
   <data name="WorkloadStatefulReplicasInvalid" xml:space="preserve"><value>A stateful workload runs at most one replica.</value></data>
   <data name="WorkloadMountRequiresStateful" xml:space="preserve"><value>A workload must be stateful to mount a volume.</value></data>
+  <data name="WorkloadMountPathInvalid" xml:space="preserve"><value>A mount path must start with '/'.</value></data>
   <data name="WorkloadMountPathDuplicate" xml:space="preserve"><value>Another volume is already mounted at '{0}'.</value></data>
   <data name="PropertyRequired" xml:space="preserve"><value>The property '{0}' of the resource '{1}' is required.</value></data>
   <data name="PropertyInvalid" xml:space="preserve"><value>The property '{0}' of the resource '{1}' has a value that cannot be read: {2}</value></data>

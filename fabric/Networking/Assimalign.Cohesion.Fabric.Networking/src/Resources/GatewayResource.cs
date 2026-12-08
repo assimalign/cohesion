@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 
+using Assimalign.Cohesion.Fabric.Networking.Internal;
 using Assimalign.Cohesion.Fabric.Serialization;
 
 namespace Assimalign.Cohesion.Fabric.Networking;

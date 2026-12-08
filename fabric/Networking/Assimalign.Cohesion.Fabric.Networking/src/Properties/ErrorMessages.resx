@@ -17,6 +17,7 @@
   <data name="ExposureVisibilityInvalid" xml:space="preserve"><value>Value must be a declared exposure visibility.</value></data>
   <data name="ExposurePathInvalid" xml:space="preserve"><value>An exposure route must start with '/'.</value></data>
   <data name="ExposurePrefixRequiresPath" xml:space="preserve"><value>Prefix stripping requires a route prefix.</value></data>
+  <data name="HostNameInvalid" xml:space="preserve"><value>'{0}' is not a valid host name.</value></data>
   <data name="HostInvalid" xml:space="preserve"><value>The value is not a valid host name.</value></data>
   <data name="EgressRuleFromRequired" xml:space="preserve"><value>An egress rule needs a source resource.</value></data>
   <data name="EgressRuleThroughRequired" xml:space="preserve"><value>An egress rule needs an egress gateway.</value></data>

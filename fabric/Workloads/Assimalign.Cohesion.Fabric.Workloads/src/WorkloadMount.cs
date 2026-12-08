@@ -16,7 +16,7 @@ public sealed record WorkloadMount
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         if (path[0] != '/')
         {
-            throw new ArgumentException("A mount path must start with '/'.", nameof(path));
+            throw new ArgumentException(ErrorMessages.WorkloadMountPathInvalid, nameof(path));
         }
 
         Volume = volume;
