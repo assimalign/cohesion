@@ -63,6 +63,7 @@ public sealed class ResourceManagerChangeTests
         var diagnostic = outcome.Diagnostics.ShouldHaveSingleItem();
         diagnostic.Code.ShouldBe("WebCorsOriginInvalid");
         diagnostic.Path.ShouldBe("cors.allowedOrigins[0]");
+        diagnostic.Resource.ShouldBe(_storefront);
         log.ShouldBeEmpty();
         (await manager.GetResourceAsync(_address)).ShouldBeSameAs(before);
         ((WebResource)before).Properties.Cors.AllowedOrigins.ShouldBe([OriginalOrigin]);
@@ -148,7 +149,10 @@ public sealed class ResourceManagerChangeTests
 
         // Assert
         outcome.HasError.ShouldBeTrue();
-        outcome.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("ReconcileFailed");
+        var failed = outcome.Diagnostics.ShouldHaveSingleItem();
+        failed.Code.ShouldBe("ReconcileFailed");
+        failed.Resource.ShouldBe(_storefront);
+        failed.Path.ShouldBeNull();
         (await manager.GetResourceAsync(_address)).ShouldBeSameAs(before);
     }
 

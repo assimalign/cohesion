@@ -94,6 +94,11 @@ itself through the resource model document, where unknown fields are refused. Ea
 definition, which reports a broken rule as an error diagnostic with a code and a property path
 instead of throwing when the resource is built.
 
+A `ResourceDiagnostic` names its resource in `Resource` and the property inside that resource in `Path`
+(decided 2026-12-08). A definition leaves `Resource` unset; whoever runs the validation sets it. Every
+diagnostic the resource manager returns from a deploy or a change carries it, and a resource a provider
+set is kept.
+
 ## Parked
 
 These projects stay in the tree and in both solution files as solution items. Each is written
