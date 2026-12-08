@@ -1,20 +1,24 @@
 # Assimalign.Cohesion.Fabric.Identity design
 
+## Design intent
+
 Identity owns the application identity, role definition, and role assignment resources, and the
-declarations that attach them to other resources. Other areas reference no Identity type:
+declarations that attach them to other resources. Other area models reference no Identity type:
 `WithIdentity`, which this package adds to every `IBindableResource`, is the supported way to give a
-resource an identity.
+resource an identity. The project references `Assimalign.Cohesion.Fabric` only.
+`Fabric.ResourceManager.Identity` references it to operate the three resource types, and
+`Fabric.ResourceManager.Web` references it to read the identity attached to a Web resource.
 
 ## Resources and apply order
 
+The diagram shows what each resource is applied after. An arrow means "depends on".
+
 ```mermaid
 flowchart LR
-    Identity["IdentityResource"] --> Owner["Owner resource"]
-    Identity --> Assignment["IdentityRoleAssignmentResource"]
-    Role["IdentityRoleDefinitionResource"] --> Assignment
+    Owner["Owner resource"] --> Identity["IdentityResource"]
+    Assignment["IdentityRoleAssignmentResource"] --> Identity
+    Assignment --> Role["IdentityRoleDefinitionResource"]
 ```
-
-Arrows point from a prerequisite to the resource applied after it.
 
 - `WithIdentity` binds one identity to a resource with `ReferenceFirst`, so the identity is
   applied before the resource that runs as it. A repeated `WithIdentity` with the same name returns
@@ -23,21 +27,25 @@ Arrows point from a prerequisite to the resource applied after it.
   `AddRoleAssignment` with the same name, role and scope keeps the existing grant; the same name with
   a different role or scope throws. Both are safe in a deferred step or factory that runs on every
   build.
-- `AddRoleAssignment` binds the assignment to its identity with `OwnerFirst` and requires the role
-  definition, so the assignment follows both. The scope is stored as a resource ID and adds no
-  prerequisite, which keeps a grant on the owner from forming a cycle with the identity. The
-  assignment's properties object is created with the resource, and each build writes the grant's
+- `AddRoleAssignment` on an identity binds the assignment to its identity with `OwnerFirst` and
+  requires the role definition, so the assignment follows both. The scope is stored as a resource ID
+  and adds no prerequisite, which keeps a grant on the owner from forming a cycle with the identity.
+  The assignment's properties object is created with the resource, and each build writes the grant's
   values onto it.
-- `AddIdentity` declares a standalone identity on a model builder.
-- `AddRoleDefinition` declares a role on a model builder and returns a
+- `builder.Identity.AddIdentity` declares a standalone identity and returns a
+  `ResourceReference<IdentityResource>`.
+- `builder.Identity.AddRoleDefinition` declares a role and returns a
   `ResourceReference<IdentityRoleDefinitionResource>`, not the role: the role is created again on
   each build, so the reference carries only its ID. A later declaration's callback resolves it with
   `context.Require(reader)`, which returns the configured role and records it as a prerequisite.
-- `AddRoleAssignment(role, scopeId)` takes that reference or the role resource itself. Without an
-  assignment name it names the assignment `{identity}-{role}` and grants through the named
-  overload, so the same repeat and conflict rules apply. A derived name is the same on every scope:
-  granting one role to one identity on a second scope needs an explicit name, and a derived name
-  that breaks the name rule (longer than 63 characters) throws and asks for one.
+- `AddRoleAssignment(role, scopeId)` on an identity takes that reference or the role resource
+  itself. Without an assignment name it names the assignment `{identity}-{role}` and grants through
+  the named overload, so the same repeat and conflict rules apply. A derived name is the same on
+  every scope: granting one role to one identity on a second scope needs an explicit name, and a
+  derived name that breaks the name rule (longer than 63 characters) throws and asks for one.
+- `builder.Identity.AddRoleAssignment(name, identityId, roleId, scopeId)` declares a standalone
+  assignment from three resource IDs. It requires the identity and the role, so both are its
+  prerequisites.
 
 ## Principal IDs
 
@@ -54,13 +62,64 @@ and reading `IdentityResourceProperties.IdentityId` throws, before or after a bu
 that names the three declarations. Closing that gap needs a hook in base Fabric, which is left to
 a separate decision.
 
-## Absent pieces
+## Role IDs
 
-- Role definition IDs are still derived from the role's category and name only, so the same role
-  name in two applications has the same `RoleId`. Scoping them is a separate decision.
+A role's `RoleId` is the deterministic GUID of the role definition's `ResourceAddress`, the same
+derivation as a principal ID. The same role name in another tenant or application therefore has
+another `RoleId`. The build assigns it to a role declared through `AddRoleDefinition` and to a role
+an assignment requires. A role added with the base `AddResource` that no assignment requires keeps
+an empty `RoleId`.
+
+`RoleValue` is the role's value in dot notation, such as `Orders.Read`. Its form is not checked.
+
+## The document
+
+Each resource writes its own properties to the resource model document and reads them back, and an
+unknown field is refused, as for every resource.
+
+| Resource | Properties in the document |
+| --- | --- |
+| Identity | `description` |
+| Role definition | `roleValue`, `description`, `permissions` (each with `name`, `description`, `value`) |
+| Role assignment | `identityResourceId`, `roleId`, `scopeId`, all three required |
+
+The principal ID and the `RoleId` are not written. Reading a document derives both again from the
+address of the resource, so a document cannot carry a principal that disagrees with its address.
+An assignment's `roleId` is the resource ID of the role definition, not the role's GUID.
+
+## Error model
+
+| Condition | Result |
+| --- | --- |
+| A permission value is missing or not `namespace/type/operation` with the operation `read`, `write`, `deploy` or `actions/{verb}` | Error diagnostic `IdentityPermissionInvalid` at `permissions[{index}].value`, from the role's definition when the model is validated |
+| A second identity with another name on one resource | `InvalidOperationException` |
+| The same assignment name with a different role or scope on one identity | `InvalidOperationException` |
+| A derived assignment name that breaks the name rule | `FormatException` that asks for an explicit name |
+| Reading the principal ID of an identity no build assigned one to | `InvalidOperationException` |
+| A role assignment in a document without one of its three properties | `InvalidDataException` |
+| An empty name or resource ID passed to a declaration | `ArgumentException` |
+
+Only the role definition has rules of its own, so it is the only resource here with its own
+definition type. An identity and a role assignment use the base definition, which reports nothing.
+
+## AOT posture
+
+The package uses no reflection. The permission pattern is a source-generated regular expression,
+and the three resources write and read their documents through the root's reader and writer, with
+no serializer.
+
+## Known gaps
+
 - `WithIdentity()` with no name uses the resource's name, so two resources with one name in
   different categories collide on one identity name.
 - Role assignment names must be unique across a model, not only per identity.
 - An identity added with the base `AddResource` and no grant has no principal.
+- A role assignment's scope is not checked against the model: it may name a resource the model does
+  not declare.
 - `ResourceLock` is declared but nothing applies it yet.
-- Validation of identity resources waits for the planned per-package validator.
+
+## Non-goals
+
+- No call to an identity system. Applying an identity, a role or a grant is the work of an
+  `IdentityProvider` in `Fabric.ResourceManager.Identity`.
+- No built-in roles. An application defines the roles it grants.
