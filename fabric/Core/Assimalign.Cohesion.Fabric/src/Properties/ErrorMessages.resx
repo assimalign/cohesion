@@ -7,6 +7,9 @@
   <data name="ResourcePropertiesUnassigned" xml:space="preserve"><value>The resource properties have yet to be assigned.</value></data>
   <data name="BindingDeploymentOrderInvalid" xml:space="preserve"><value>Binding '{0}' on resource '{1}' specifies an unsupported deployment order.</value></data>
   <data name="BindingsChangedDuringBuild" xml:space="preserve"><value>Resource '{0}' gained or lost a binding while the model build expanded its bindings.</value></data>
+  <data name="ResourceTypeMismatch" xml:space="preserve"><value>Resource '{0}' is not a {1}.</value></data>
+  <data name="RemoteModelMissing" xml:space="preserve"><value>No model of application '{0}' in tenant '{1}' was added to this build.</value></data>
+  <data name="RemoteResourceMissing" xml:space="preserve"><value>Resource '{0}' is not in the model of '{1}'.</value></data>
   <data name="ResourceDefinitionInvalid" xml:space="preserve"><value>Resource '{0}' created no definition, or a definition that wraps a different resource.</value></data>
   <data name="TenantNameInvalid" xml:space="preserve"><value>'{0}' is not a valid tenant name: use 1-63 lowercase letters, digits or hyphens, starting with a letter and not ending with a hyphen.</value></data>
   <data name="ApplicationNameInvalid" xml:space="preserve"><value>'{0}' is not a valid application name: use 1-63 lowercase letters, digits or hyphens, starting with a letter and not ending with a hyphen.</value></data>
