@@ -1,12 +1,11 @@
 using System;
 
-using Assimalign.Cohesion.Fabric.Providers;
 using Assimalign.Cohesion.Fabric.Storage.ResourceModel;
 
 using Shouldly;
 using Xunit;
 
-namespace Assimalign.Cohesion.Fabric.ResourceManager.Storage.Tests;
+namespace Assimalign.Cohesion.Fabric.Storage.Tests;
 
 /// <summary>
 /// Verifies that declaring a volume preserves its typed desired state.
@@ -21,29 +20,29 @@ public sealed class StorageVolumeTests
         var builder = new ResourceModelBuilder(new ApplicationId(new TenantId("tenant"), "app"));
         var configured = false;
 
-        builder.Storage.AddVolume("data", "10Gi", volume =>
+        builder.Storage.AddVolume("data", "10Gi", (_, volume) =>
         {
             configured = true;
-            volume.AccessMode = accessMode;
-            volume.Reclaim = VolumeReclaim.Retain;
+            volume.Properties.AccessMode = accessMode;
+            volume.Properties.Reclaim = VolumeReclaim.Retain;
         });
         configured.ShouldBeFalse();
 
         var entry = Assert.Single(builder.Build().Definitions);
         configured.ShouldBeTrue();
         var volume = entry.Resource.ShouldBeOfType<VolumeResource>();
-        volume.Id.ShouldBe(VolumeResource.GetId("data"));
+        volume.Id.ShouldBe(ResourceId.GetStorageVolumeId("data"));
         volume.Properties.CapacityBytes.ShouldBe(10L << 30);
         volume.Properties.AccessMode.ShouldBe(accessMode);
         volume.Properties.Reclaim.ShouldBe(VolumeReclaim.Retain);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Storage] - AddVolume: Should accept a target-typed declaration")]
+    [Fact(DisplayName = "Cohesion Test [Storage] - AddVolume: Should accept a volume created from the model context")]
     public void AddVolume_WithInitializer_ShouldPreserveCapacity()
     {
         var builder = new ResourceModelBuilder(new ApplicationId(new TenantId("tenant"), "app"));
 
-        builder.Storage.AddVolume("data", new() { Size = "10Gi" });
+        builder.Storage.AddVolume(_ => new VolumeResource("data") { Properties = { CapacityBytes = ((VolumeSize)"10Gi").Bytes } });
 
         var entry = Assert.Single(builder.Build().Definitions);
         var volume = entry.Resource.ShouldBeOfType<VolumeResource>();

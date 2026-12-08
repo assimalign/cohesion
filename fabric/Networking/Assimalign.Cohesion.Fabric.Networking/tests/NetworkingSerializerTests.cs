@@ -68,7 +68,7 @@ public sealed class NetworkingSerializerTests
         var exposure = NetworkingResourceTests.Exposure(properties =>
         {
             properties.Ports.Add("admin");
-            properties.Gateway = new(new ResourceId("shared", NetworkingResourceTypes.Gateways), _remote);
+            properties.Gateway = new(new ResourceId("shared", ResourceCategory.NetworkingGateway), _remote);
             properties.Host = new ResourceValue<string>.Literal("shop.example.com");
             properties.Path = "/shop";
             properties.StripPrefix = true;

@@ -1,7 +1,9 @@
 using System;
+using System.Globalization;
 using System.Threading;
 using System.Threading.Tasks;
 
+using Assimalign.Cohesion.Fabric.ResourceManager.Workloads.Internal;
 using Assimalign.Cohesion.Fabric.Workloads;
 
 namespace Assimalign.Cohesion.Fabric.ResourceManager.Workloads;
@@ -12,7 +14,7 @@ namespace Assimalign.Cohesion.Fabric.ResourceManager.Workloads;
 public abstract class WorkloadResourceProvider : IResourceManagerProvider
 {
     /// <inheritdoc />
-    public ResourceCategory Category => WorkloadResourceTypes.Workloads;
+    public ResourceCategory Category => ResourceCategory.Workload;
 
     /// <inheritdoc />
     public Task<ResourcePlan> PlanAsync(IResource resource, CancellationToken cancellationToken = default)
@@ -20,7 +22,9 @@ public abstract class WorkloadResourceProvider : IResourceManagerProvider
         ArgumentNullException.ThrowIfNull(resource);
         if (resource is not WorkloadResource workload)
         {
-            throw new ArgumentException($"Resource '{resource.Id}' must be a {nameof(WorkloadResource)}.", nameof(resource));
+            throw new ArgumentException(
+                string.Format(CultureInfo.CurrentCulture, WorkloadsErrorMessages.WorkloadResourceRequired, resource.Id),
+                nameof(resource));
         }
 
         return PlanAsync(workload, cancellationToken);

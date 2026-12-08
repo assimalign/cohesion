@@ -1,5 +1,7 @@
 using Assimalign.Cohesion.Fabric.Web;
 
+// Deviates from the repo namespace rule per design decision: an area's resource extensions declare the model's
+// namespace, so the members appear wherever the model is imported.
 namespace Assimalign.Cohesion.Fabric;
 
 /// <summary>

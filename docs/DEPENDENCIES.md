@@ -29,11 +29,11 @@ not an edge.
 
 | | Count |
 | --- | --- |
-| Projects indexed | 583 |
-| Shipped library/resource projects | 235 |
+| Projects indexed | 582 |
+| Shipped library/resource projects | 234 |
 | Library areas | 21 |
 | Resource areas | 18 |
-| Declared project references | 580 |
+| Declared project references | 578 |
 | Declared shared-source links | 78 |
 
 ## Ambiguous project names
@@ -218,7 +218,7 @@ flowchart LR
 
 ### `fabric/Storage`
 
-3 shipped projects.
+2 shipped projects.
 
 Intra-area references:
 
@@ -226,16 +226,13 @@ Intra-area references:
 flowchart LR
     N0["Fabric.ResourceManager.Storage"]
     N1["Fabric.Storage"]
-    N2["Fabric.Storage.Application"]
     N0 --> N1
-    N2 --> N1
 ```
 
 | Project | References | Private references | Shared source | Packages |
 | --- | --- | --- | --- | --- |
 | `Assimalign.Cohesion.Fabric.ResourceManager.Storage` | `Assimalign.Cohesion.Fabric.ResourceManager`<br>`Assimalign.Cohesion.Fabric.Storage` | — | — | — |
 | `Assimalign.Cohesion.Fabric.Storage` | `Assimalign.Cohesion.Fabric` | — | — | — |
-| `Assimalign.Cohesion.Fabric.Storage.Application` | `Assimalign.Cohesion.Fabric`<br>`Assimalign.Cohesion.Fabric.Storage` | — | — | — |
 
 ### `fabric/Web`
 

@@ -9,7 +9,7 @@ builder.Model.AddExternalModel(_ => catalogModel);
 builder.Model.Web.Add<Projects.Storefront>("storefront", (context, web) =>
 {
     var catalog = context.RemoteModels.Single(model => model.Application.Name == catalogName);
-    var api = catalog.Web.Get(WebResource.GetId("catalog-api"));
+    var api = catalog.Web.Get(ResourceId.GetWebAppId("catalog-api"));
     web.Settings.UpstreamUrl = api.ReferenceUrl(catalog.Tenant.Name, catalog.Application.Name);
 });
 

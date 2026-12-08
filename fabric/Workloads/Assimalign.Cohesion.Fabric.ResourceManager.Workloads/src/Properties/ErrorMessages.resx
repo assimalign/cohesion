@@ -11,4 +11,5 @@
   <data name="MountPathDuplicate" xml:space="preserve"><value>Mounts puts '{0}' and '{1}' at {2}. One path holds one volume: give the second another path.</value></data>
   <data name="MountVolumeAlreadyUsed" xml:space="preserve"><value>volume '{0}' is ReadWriteOnce, and '{1}' already mounts it. Give this workload a volume of its own, or write AccessMode = VolumeAccessMode.ReadWriteMany on the volume.</value></data>
   <data name="MountRequiresState" xml:space="preserve"><value>it mounts a volume, so it is stateful. Write Stateful = true.</value></data>
+  <data name="WorkloadResourceRequired" xml:space="preserve"><value>Resource '{0}' must be a WorkloadResource.</value></data>
 </root>

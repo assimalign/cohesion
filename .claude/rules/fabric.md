@@ -22,7 +22,7 @@ fabric/
 ├── Identity/     Fabric.Identity, Fabric.ResourceManager.Identity
 ├── Networking/   Fabric.Networking, Fabric.ResourceManager.Networking (parked)
 ├── Programs/     Fabric.Programs
-├── Storage/      Fabric.Storage, Fabric.Storage.Application, Fabric.ResourceManager.Storage
+├── Storage/      Fabric.Storage, Fabric.ResourceManager.Storage
 ├── Web/          Fabric.Web, Fabric.ResourceManager.Web
 └── Workloads/    Fabric.Workloads, Fabric.ResourceManager.Workloads
 ```
@@ -33,17 +33,25 @@ drop the `Assimalign.Cohesion.` prefix.
 
 ## Naming
 
-An area folder holds up to three kinds of project:
+An area folder holds up to two projects:
 
 | Project | Holds |
 | --- | --- |
-| `Fabric.<Area>` | The area's model: its resource types, properties and model builder extensions |
-| `Fabric.<Area>.Application` | The area's application side, where the area has one. Today Storage |
-| `Fabric.<Area>.ResourceManager` | The area's resource manager providers |
+| `Fabric.<Area>` | The area's model: its resource types, properties, categories, resource ID helpers and model builder section |
+| `Fabric.ResourceManager.<Area>` | The area's resource manager providers |
 
-`Core/` follows the same split for the whole model: `Fabric` is the shared model, `.Application`
-and `.Application.Hosting` the application side, `.ResourceManager` and
-`.ResourceManager.Hosting` the resource manager side.
+The resource manager side is named `Fabric.ResourceManager.<Area>`, never `Fabric.<Area>.ResourceManager`
+(decided 2026-12-08). The folder, the project file, the assembly, the root namespace and the package all
+carry that name, because the release inventory and the boundary rules read a project's file name as its
+assembly name. The namespace nests under `Assimalign.Cohesion.Fabric.ResourceManager`, so a file in it
+imports neither that namespace nor `Assimalign.Cohesion.Fabric`.
+
+No area has a `Fabric.<Area>.Application` project. What an AppHost writes for an area is the area's model
+builder section, and it lives in the area model.
+
+`Core/` splits the whole model the same way: `Fabric` is the shared model, `.Application` and
+`.Application.Hosting` the application side, `.ResourceManager` and `.ResourceManager.Hosting` the
+resource manager side.
 
 ## Tier order
 
@@ -76,8 +84,8 @@ name, which catches a transitive, package or `HintPath` copy. Harness folders (`
 | **COHRES006** | A `resources/` `<Area>.ResourceProvider` never resolves its own area root | Build error |
 | **COHNS001** | Every project pins `<RootNamespace>` in its own project file | Build error |
 
-COHFAB002 puts no limit on the `.Application` and `.ResourceManager` projects of an area: they
-may reference any fabric project that COHFAB003 allows.
+COHFAB002 puts no limit on an area's `Fabric.ResourceManager.<Area>` project: it may reference any
+fabric project that COHFAB003 allows.
 
 Comments in `Build.Rules.targets` still cite older labels: F1 is COHLIB001 as it applies to
 `fabric/`, F3 is COHRES005 and F6 is COHFAB002.
@@ -117,10 +125,82 @@ still may not reference Fabric.Application.Hosting.
 - **Retired files are not live code.** Several projects keep files of the removed AppHost surface
   under `<Compile Remove>` as reference. They still declare the retired
   `Assimalign.Cohesion.Fabric.Providers` namespace. Do not build on them, and do not count them
-  when checking what a project contains. Fabric.Storage.Application is the one project that still
-  compiles code in that namespace.
+  when checking what a project contains. No project compiles code in that namespace.
 - Fabric test projects load `Assimalign.Cohesion.SourceGeneration.Fabric` as an analyzer
   (`fabric/Directory.Build.targets`).
+
+## Design rules for an area (decided 2026-12-08)
+
+An area model keeps its categories, its resource ID helpers and its model builder section in one public
+static class, `src/Extensions/<Area>ResourceExtensions.cs`. `WebResourceExtensions` in Fabric.Web is the
+reference.
+
+1. **A resource ID helper is a static extension method on `ResourceId`.** One per resource type, named
+   `Get<Category>Id`, taking the `ResourceName`:
+
+   ```csharp
+   extension(ResourceId)
+   {
+       /// <summary>
+       /// Gets the resource ID of the Web application with the supplied name.
+       /// </summary>
+       public static ResourceId GetWebAppId(ResourceName name)
+       {
+           return new ResourceId(name, ResourceCategory.WebApp);
+       }
+   }
+   ```
+
+   A resource type has no static `GetId`, and shipped code outside the helper does not build an ID from a
+   category by hand.
+
+2. **A category is a static extension property on `ResourceCategory`.**
+
+   ```csharp
+   extension(ResourceCategory)
+   {
+       /// <summary>
+       /// Gets the category of Web applications.
+       /// </summary>
+       public static ResourceCategory WebApp => new("cohesion.web", "app");
+   }
+   ```
+
+   The resource type, its provider and its tests read the member. No area has a `<Area>ResourceTypes`
+   class, and no shipped code repeats the category's two strings. The names in the tree say the area and
+   then the type (`WebApp`, `StorageVolume`, `NetworkingGateway`, `IdentityRoleDefinition`), and say it
+   once where the two repeat (`Identity`, `Workload`).
+
+3. **A program resource is declared through `ProgramResourceBuilder`.** The area's section is an
+   extension property on `IResourceModelBuilder` that returns the builder:
+
+   ```csharp
+   extension(IResourceModelBuilder builder)
+   {
+       /// <summary>
+       /// Gets the Web section for the application.
+       /// </summary>
+       public ProgramResourceBuilder<WebResource, WebResourceProperties> Web
+       {
+           get
+           {
+               return new(builder, (name, _) => new WebResource(name));
+           }
+       }
+   }
+   ```
+
+   The rule covers a resource that derives from `ProgramResource<TProperties>`. An area whose resources
+   are not programs returns its own section type from the same kind of property (`builder.Storage`,
+   `builder.Networking`, `builder.Workloads`). A section sets what the caller supplies and nothing else:
+   the rules on a resource's properties run when its definition is validated.
+
+4. **The resource manager side of an area is `Fabric.ResourceManager.<Area>`.** See "Naming".
+
+**Namespace.** The extension class declares `Assimalign.Cohesion.Fabric`, whatever its project pins, so the
+members appear wherever the model is imported. It is the one file under `Extensions/` in a fabric project
+that does not declare its project's root namespace (`general-rules.md`), and it says so in a comment above
+its namespace line where the two differ.
 
 ## Parked projects
 

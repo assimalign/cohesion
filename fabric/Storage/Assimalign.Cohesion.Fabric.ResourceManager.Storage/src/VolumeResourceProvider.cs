@@ -13,7 +13,7 @@ namespace Assimalign.Cohesion.Fabric.ResourceManager.Storage;
 public abstract class VolumeResourceProvider : IResourceManagerProvider
 {
     /// <inheritdoc />
-    public ResourceCategory Category => StorageResourceTypes.Volumes;
+    public ResourceCategory Category => ResourceCategory.StorageVolume;
 
     Task<ResourcePlan> IResourceManagerProvider.PlanAsync(IResource resource, CancellationToken cancellationToken)
     {

@@ -50,11 +50,11 @@ become customer projects.
 - Everything else defaults to the `RootNamespace`.
 
 Under `fabric/`, the Fabric root, Fabric.Application, Fabric.Identity and Fabric.Programs pin and declare
-`Assimalign.Cohesion.Fabric`. Fabric.Storage
-pins `Assimalign.Cohesion.Fabric.Storage.ResourceModel`, and Fabric.Storage.Application pins the retired
-`Assimalign.Cohesion.Fabric.Providers`. Every other fabric project pins its assembly name. Files kept out of
-the build under `<Compile Remove>` may still declare the retired namespaces. Internal types in a shared
-namespace include their area in their name to prevent collisions.
+`Assimalign.Cohesion.Fabric`. Fabric.Storage pins `Assimalign.Cohesion.Fabric.Storage.ResourceModel`. Every
+other fabric project pins its assembly name. An area model's `Extensions/<Area>ResourceExtensions.cs`
+declares `Assimalign.Cohesion.Fabric` whatever its project pins (`fabric.md`, "Design rules for an area").
+Files kept out of the build under `<Compile Remove>` may still declare the retired namespaces. Internal
+types in a shared namespace include their area in their name to prevent collisions.
 
 ### Target framework
 - Libraries target `net10.0` — but the target framework is centrally managed via `TargetFrameworkLatest` in `build/Targets/Build.TargetFramework.props`, so per-project overrides are normally not needed.

@@ -126,10 +126,6 @@
 	<Folder Name="/fabric/Storage/Assimalign.Cohesion.Fabric.Storage/tests/">
 		<Project Path="Storage/Assimalign.Cohesion.Fabric.Storage/tests/Assimalign.Cohesion.Fabric.Storage.Tests.csproj" />
 	</Folder>
-	<Folder Name="/fabric/Storage/Assimalign.Cohesion.Fabric.Storage.Application/" />
-	<Folder Name="/fabric/Storage/Assimalign.Cohesion.Fabric.Storage.Application/src/">
-		<Project Path="Storage/Assimalign.Cohesion.Fabric.Storage.Application/src/Assimalign.Cohesion.Fabric.Storage.Application.csproj" />
-	</Folder>
 	<Folder Name="/fabric/Storage/Assimalign.Cohesion.Fabric.ResourceManager.Storage/" />
 	<Folder Name="/fabric/Storage/Assimalign.Cohesion.Fabric.ResourceManager.Storage/docs/">
 		<File Path="Storage/Assimalign.Cohesion.Fabric.ResourceManager.Storage/docs/DESIGN.md" />

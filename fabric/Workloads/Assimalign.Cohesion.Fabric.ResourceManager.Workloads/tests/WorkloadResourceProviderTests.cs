@@ -20,7 +20,7 @@ public sealed class WorkloadResourceProviderTests
         var project = new WorkloadResource("worker") { Properties = { Program = new ProgramInfo { ProjectPath = "Worker/Worker.csproj" } } };
         using var cancellation = new CancellationTokenSource();
 
-        provider.Category.ShouldBe(WorkloadResourceTypes.Workloads);
+        provider.Category.ShouldBe(ResourceCategory.Workload);
         await provider.PlanAsync(image, cancellation.Token);
         adapter.Workload.ShouldBeSameAs(image);
         adapter.CancellationToken.ShouldBe(cancellation.Token);

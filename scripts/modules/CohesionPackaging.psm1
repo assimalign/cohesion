@@ -212,7 +212,6 @@ $script:CohesionReleaseLibrary = @(
     'fabric/Programs/Assimalign.Cohesion.Fabric.Programs'
     'fabric/Storage/Assimalign.Cohesion.Fabric.ResourceManager.Storage'
     'fabric/Storage/Assimalign.Cohesion.Fabric.Storage'
-    'fabric/Storage/Assimalign.Cohesion.Fabric.Storage.Application'
     'fabric/Web/Assimalign.Cohesion.Fabric.ResourceManager.Web'
     'fabric/Web/Assimalign.Cohesion.Fabric.Web'
     'fabric/Workloads/Assimalign.Cohesion.Fabric.ResourceManager.Workloads'

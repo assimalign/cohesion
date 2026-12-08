@@ -6,15 +6,18 @@ model document and reads itself back; add it to a `ResourceModelSerializerContex
 `VolumeResourceDefinition` checks the properties when the model is admitted, and lets a change through the API replace
 the capacity.
 
-Reference `Assimalign.Cohesion.Fabric.Storage.Application` to declare a volume through the
-`Storage` extension property on a resource model builder. The callback runs when the model builds.
+Declare a volume through the `Storage` extension property on a resource model builder. The callback runs when the
+model builds.
 
 ```csharp
-builder.Model.Storage.AddVolume("orders-data", "10Gi", volume =>
+builder.Model.Storage.AddVolume("orders-data", "10Gi", (context, volume) =>
 {
-    volume.Reclaim = VolumeReclaim.Retain;
+    volume.Properties.Reclaim = VolumeReclaim.Retain;
 });
 ```
 
-Use the callback overload that receives `IResourceModelContext` when the volume depends on
-another resource in the model.
+The size is a `VolumeSize`: `new VolumeSize(bytes)`, or a string such as `10Gi`. Use the overload that takes a function over
+`IResourceModelContext` when the volume itself is created from another resource in the model.
+
+Name the volume from anywhere with `ResourceId.GetStorageVolumeId("orders-data")`. Its category is
+`ResourceCategory.StorageVolume`.

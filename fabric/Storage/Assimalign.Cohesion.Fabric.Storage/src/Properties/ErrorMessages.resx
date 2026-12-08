@@ -9,4 +9,5 @@
   <data name="VolumeCapacityInvalid" xml:space="preserve"><value>A volume's capacity must be above zero bytes.</value></data>
   <data name="PropertyRequired" xml:space="preserve"><value>The property '{0}' of the resource '{1}' is required.</value></data>
   <data name="PropertyInvalid" xml:space="preserve"><value>The property '{0}' of the resource '{1}' has a value that cannot be read: {2}</value></data>
+  <data name="VolumeSizeInvalid" xml:space="preserve"><value>Expected a positive whole-number volume size ending in Ki, Mi, Gi, or Ti and representable as a 64-bit byte count.</value></data>
 </root>

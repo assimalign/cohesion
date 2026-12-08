@@ -30,7 +30,7 @@ public sealed class VolumeResource : Resource<VolumeResourceProperties>, IResour
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name.Value, nameof(name));
         Name = name;
-        Category = StorageResourceTypes.Volumes;
+        Category = ResourceCategory.StorageVolume;
         Properties = new VolumeResourceProperties();
     }
 
@@ -40,14 +40,7 @@ public sealed class VolumeResource : Resource<VolumeResourceProperties>, IResour
     /// <inheritdoc />
     public override ResourceCategory Category { get; }
 
-    static ResourceCategory IResourceReadable<VolumeResource>.Category => StorageResourceTypes.Volumes;
-
-    /// <summary>
-    /// Gets the model ID used for a volume with the supplied name.
-    /// </summary>
-    /// <param name="name">The volume name.</param>
-    /// <returns>The volume's resource ID.</returns>
-    public static ResourceId GetId(ResourceName name) => new(name, StorageResourceTypes.Volumes);
+    static ResourceCategory IResourceReadable<VolumeResource>.Category => ResourceCategory.StorageVolume;
 
     static VolumeResource IResourceReadable<VolumeResource>.Read(ResourceAddress address, ResourceModelReader reader)
     {

@@ -24,7 +24,6 @@ Names drop the `Assimalign.Cohesion.` prefix.
 | `Networking/Fabric.ResourceManager.Networking` | Reserved for networking providers | Parked |
 | `Programs/Fabric.Programs` | Contracts for project-backed resources | Shipped |
 | `Storage/Fabric.Storage` | Storage resource contract | Shipped |
-| `Storage/Fabric.Storage.Application` | Declares storage volumes in the model builder | Shipped |
 | `Storage/Fabric.ResourceManager.Storage` | Base provider for storage volumes | Shipped |
 | `Web/Fabric.Web` | Web resource contract | Shipped |
 | `Web/Fabric.ResourceManager.Web` | Plans and reconciles web resources through a program workload | Shipped |
@@ -97,6 +96,45 @@ A `ResourceDiagnostic` names its resource in `Resource` and the property inside 
 (decided 2026-12-08). A definition leaves `Resource` unset; whoever runs the validation sets it. Every
 diagnostic the resource manager returns from a deploy or a change carries it, and a resource a provider
 set is kept.
+
+## Area surface
+
+Every area model shows itself the same way (decided 2026-12-08), from one class,
+`src/Extensions/<Area>ResourceExtensions.cs`, in the `Assimalign.Cohesion.Fabric` namespace:
+
+- A category is a static extension property on `ResourceCategory`.
+- A resource ID helper is a static extension method on `ResourceId`.
+- The area's section is an extension property on `IResourceModelBuilder`. A program resource's section is a
+  `ProgramResourceBuilder<TResource, TProperties>`; an area whose resources are not programs returns its own
+  section type.
+
+```csharp
+builder.Model.Web.AddProject<Projects.Storefront>("storefront", (context, web) =>
+{
+    web.Properties.Cors.AllowedOrigins.Add("https://shop.example.com");
+});
+builder.Model.Storage.AddVolume("orders-data", "10Gi");
+
+var volume = ResourceId.GetStorageVolumeId("orders-data");   // cohesion.storage/volume, orders-data
+var category = ResourceCategory.WebApp;                      // cohesion.web/app
+```
+
+| Area | Category member | Category | ID helper | Section |
+| --- | --- | --- | --- | --- |
+| Identity | `Identity` | `cohesion.identity/identity` | `GetIdentityId` | `builder.Identity` |
+| Identity | `IdentityRoleDefinition` | `cohesion.identity/roleDefinition` | `GetIdentityRoleDefinitionId` | |
+| Identity | `IdentityRoleAssignment` | `cohesion.identity/roleAssignment` | `GetIdentityRoleAssignmentId` | |
+| Networking | `NetworkingExposure` | `cohesion.networking/exposure` | `GetNetworkingExposureId` | `builder.Networking` |
+| Networking | `NetworkingGateway` | `cohesion.networking/gateway` | `GetNetworkingGatewayId` | |
+| Networking | `NetworkingEgressGateway` | `cohesion.networking/egressGateway` | `GetNetworkingEgressGatewayId` | |
+| Networking | `NetworkingEgressRule` | `cohesion.networking/egressRule` | `GetNetworkingEgressRuleId` | |
+| Storage | `StorageVolume` | `cohesion.storage/volume` | `GetStorageVolumeId` | `builder.Storage` |
+| Web | `WebApp` | `cohesion.web/app` | `GetWebAppId` | `builder.Web` |
+| Workloads | `Workload` | `cohesion.workloads/workload` | `GetWorkloadId` | `builder.Workloads` |
+
+The resource manager side of an area is `Fabric.ResourceManager.<Area>` (decided 2026-12-08): the folder, the
+project, the assembly, the namespace and the package. A provider file there needs no import for the resource
+manager contracts or the shared model, because its namespace nests under both.
 
 ## Parked
 
