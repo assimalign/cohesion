@@ -11,4 +11,14 @@
 	<ItemGroup>
 		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric" />
 	</ItemGroup>
+	<ItemGroup>
+		<!-- The generator that writes a project type for each referenced program project ships in this package. -->
+		<CohesionAnalyzerReference Include="Assimalign.Cohesion.SourceGeneration.Fabric" />
+	</ItemGroup>
+	<ItemGroup>
+		<None
+			Include="..\buildTransitive\Assimalign.Cohesion.Fabric.Programs.targets"
+			Pack="true"
+			PackagePath="buildTransitive\Assimalign.Cohesion.Fabric.Programs.targets" />
+	</ItemGroup>
 </Project>

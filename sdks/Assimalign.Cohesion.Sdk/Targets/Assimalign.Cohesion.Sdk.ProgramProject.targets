@@ -1,0 +1,17 @@
+<Project>
+	<!--
+		A project that backs a fabric resource names the resource's type in
+		CohesionProgramResourceType. A resource-area SDK sets it (Sdk.Web names the Web resource),
+		and the base SDK sets no default. A project that references this one calls the target to
+		learn what it references: the project's path, its name, its assembly name, and the resource
+		type. The target builds nothing, and it returns nothing while the property is empty.
+	-->
+	<Target Name="GetCohesionProgramProject" Returns="@(_CohesionProgramProject)">
+		<ItemGroup Condition="'$(CohesionProgramResourceType)' != ''">
+			<_CohesionProgramProject Include="$(MSBuildProjectFullPath)"
+				CohesionProgramName="$(MSBuildProjectName)"
+				CohesionProgramAssemblyName="$(AssemblyName)"
+				CohesionProgramResourceType="$(CohesionProgramResourceType)" />
+		</ItemGroup>
+	</Target>
+</Project>

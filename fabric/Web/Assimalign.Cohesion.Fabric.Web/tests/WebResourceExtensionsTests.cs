@@ -48,7 +48,7 @@ public sealed class WebResourceExtensionsTests
         // Arrange
         var builder = new ResourceModelBuilder(_application);
         ProgramInfo? seen = null;
-        builder.Web.AddProject<Projects.Storefront>("storefront", (_, web) =>
+        builder.Web.AddProject<TestProjects.Storefront>("storefront", (_, web) =>
         {
             seen = web.Properties.Program;
             web.Properties.Cors.AllowedOrigins.Add("https://www.contoso.com");
@@ -61,8 +61,8 @@ public sealed class WebResourceExtensionsTests
         // Assert
         var web = model.Definitions.ShouldHaveSingleItem().Resource.ShouldBeOfType<WebResource>();
         web.Id.ShouldBe(ResourceId.GetWebAppId("storefront"));
-        web.Properties.Program.ProjectPath.ShouldBe(Projects.Storefront.Path);
-        web.Properties.Program.AssemblyName.ShouldBe(Projects.Storefront.AssemblyName);
+        web.Properties.Program.ProjectPath.ShouldBe(TestProjects.Storefront.Path);
+        web.Properties.Program.AssemblyName.ShouldBe(TestProjects.Storefront.AssemblyName);
         web.Properties.Cors.AllowedOrigins.ShouldBe(["https://www.contoso.com"]);
         seen.ShouldBeSameAs(web.Properties.Program);
     }
@@ -72,14 +72,14 @@ public sealed class WebResourceExtensionsTests
     {
         // Arrange
         var builder = new ResourceModelBuilder(_application);
-        builder.Web.AddProject<Projects.Orders>("orders", (_, _) => { });
+        builder.Web.AddProject<TestProjects.Orders>("orders", (_, _) => { });
 
         // Act
         var model = builder.Build();
 
         // Assert
         var web = model.Definitions.ShouldHaveSingleItem().Resource.ShouldBeOfType<WebResource>();
-        web.Properties.Program.ProjectPath.ShouldBe(Projects.Orders.Path);
+        web.Properties.Program.ProjectPath.ShouldBe(TestProjects.Orders.Path);
         web.Properties.Program.AssemblyName.ShouldBeNull();
     }
 
@@ -90,7 +90,7 @@ public sealed class WebResourceExtensionsTests
         var builder = new ResourceModelBuilder(_application);
 
         // Act
-        var exception = Should.Throw<ArgumentNullException>(() => builder.Web.AddProject<Projects.Orders>("orders", null!));
+        var exception = Should.Throw<ArgumentNullException>(() => builder.Web.AddProject<TestProjects.Orders>("orders", null!));
 
         // Assert
         exception.ParamName.ShouldBe("configure");

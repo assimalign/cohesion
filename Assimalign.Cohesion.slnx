@@ -257,6 +257,9 @@
 	<Folder Name="/cohesion/fabric/Networking/Assimalign.Cohesion.Fabric.ResourceManager.Networking/tests/">
 		<File Path="fabric/Networking/Assimalign.Cohesion.Fabric.ResourceManager.Networking/tests/Assimalign.Cohesion.Fabric.ResourceManager.Networking.Tests.csproj" />
 	</Folder>
+	<Folder Name="/cohesion/fabric/Programs/Assimalign.Cohesion.Fabric.Programs/buildTransitive/">
+		<File Path="fabric/Programs/Assimalign.Cohesion.Fabric.Programs/buildTransitive/Assimalign.Cohesion.Fabric.Programs.targets" />
+	</Folder>
 	<Folder Name="/cohesion/fabric/Programs/Assimalign.Cohesion.Fabric.Programs/docs/">
 		<File Path="fabric/Programs/Assimalign.Cohesion.Fabric.Programs/docs/DESIGN.md" />
 		<File Path="fabric/Programs/Assimalign.Cohesion.Fabric.Programs/docs/OVERVIEW.md" />
@@ -295,6 +298,9 @@
 	<Folder Name="/cohesion/fabric/Web/Assimalign.Cohesion.Fabric.Web/docs/">
 		<File Path="fabric/Web/Assimalign.Cohesion.Fabric.Web/docs/DESIGN.md" />
 		<File Path="fabric/Web/Assimalign.Cohesion.Fabric.Web/docs/OVERVIEW.md" />
+	</Folder>
+	<Folder Name="/cohesion/fabric/Web/Assimalign.Cohesion.Fabric.Web/fixtures/">
+		<Project Path="fabric/Web/Assimalign.Cohesion.Fabric.Web/fixtures/Assimalign.Cohesion.Fabric.Web.StorefrontFixture/Assimalign.Cohesion.Fabric.Web.StorefrontFixture.csproj" />
 	</Folder>
 	<Folder Name="/cohesion/fabric/Web/Assimalign.Cohesion.Fabric.Web/src/">
 		<Project Path="fabric/Web/Assimalign.Cohesion.Fabric.Web/src/Assimalign.Cohesion.Fabric.Web.csproj" />
