@@ -30,6 +30,7 @@ public readonly record struct VolumeSize
     /// Converts a whole-number capacity ending in Ki, Mi, Gi, or Ti into bytes.
     /// </summary>
     /// <param name="value">The capacity, such as <c>10Gi</c>.</param>
+    /// <returns>The size in bytes.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="value"/> is <see langword="null"/>.</exception>
     /// <exception cref="ArgumentException">
     /// <paramref name="value"/> is not a positive whole number with one of those suffixes, or exceeds a 64-bit byte count.

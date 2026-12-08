@@ -22,6 +22,10 @@ public sealed class WorkloadsModelSection
     /// <summary>
     /// Adds a workload that runs an image.
     /// </summary>
+    /// <param name="name">The workload name.</param>
+    /// <param name="image">The image the workload runs.</param>
+    /// <param name="configure">Sets the remaining properties when the model builds.</param>
+    /// <returns>The builder.</returns>
     public IResourceModelBuilder Add(ResourceName name, string image,
         Action<IResourceModelContext, WorkloadResource>? configure = null)
     {
@@ -37,6 +41,10 @@ public sealed class WorkloadsModelSection
     /// <summary>
     /// Adds a workload that runs a program project.
     /// </summary>
+    /// <typeparam name="TProject">The project backing the workload.</typeparam>
+    /// <param name="name">The workload name.</param>
+    /// <param name="configure">Sets the remaining properties when the model builds.</param>
+    /// <returns>The builder.</returns>
     public IResourceModelBuilder AddProject<TProject>(ResourceName name,
         Action<IResourceModelContext, WorkloadResource>? configure = null)
         where TProject : IProgramProject<WorkloadResource>
@@ -53,6 +61,9 @@ public sealed class WorkloadsModelSection
     /// <summary>
     /// Adds a configured workload and records its prerequisites during model build.
     /// </summary>
+    /// <param name="resource">The configured workload.</param>
+    /// <returns>The builder.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="resource"/> is <see langword="null"/>.</exception>
     public IResourceModelBuilder Add(WorkloadResource resource)
     {
         ArgumentNullException.ThrowIfNull(resource);

@@ -16,6 +16,7 @@ public sealed record WorkloadPort
     /// <param name="number">The port number.</param>
     /// <param name="protocol">The transport protocol.</param>
     /// <exception cref="ArgumentException">The name or port number is invalid.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="protocol"/> is not a defined protocol.</exception>
     public WorkloadPort(string name, int number, WorkloadPortProtocol protocol = WorkloadPortProtocol.Tcp)
     {
         if (number is < 1 or > 65535)

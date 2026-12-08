@@ -29,6 +29,9 @@ public abstract class VolumeResourceProvider : IResourceManagerProvider
     /// <summary>
     /// Plans the platform operations needed for the volume.
     /// </summary>
+    /// <param name="volume">The desired volume.</param>
+    /// <param name="cancellationToken">A token that cancels planning.</param>
+    /// <returns>The plan for the volume.</returns>
     protected abstract Task<ResourcePlan> PlanAsync(VolumeResource volume, CancellationToken cancellationToken);
 
     /// <inheritdoc />

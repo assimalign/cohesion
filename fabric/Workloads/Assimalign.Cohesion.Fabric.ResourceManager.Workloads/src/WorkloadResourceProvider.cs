@@ -17,6 +17,8 @@ public abstract class WorkloadResourceProvider : IResourceManagerProvider
     public ResourceCategory Category => ResourceCategory.Workload;
 
     /// <inheritdoc />
+    /// <exception cref="ArgumentNullException"><paramref name="resource"/> is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentException"><paramref name="resource"/> is not a workload.</exception>
     public Task<ResourcePlan> PlanAsync(IResource resource, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(resource);
@@ -33,6 +35,9 @@ public abstract class WorkloadResourceProvider : IResourceManagerProvider
     /// <summary>
     /// Plans the deployment of the typed workload for this platform.
     /// </summary>
+    /// <param name="workload">The desired workload.</param>
+    /// <param name="cancellationToken">A token that cancels planning.</param>
+    /// <returns>The plan for the workload.</returns>
     protected abstract Task<ResourcePlan> PlanAsync(WorkloadResource workload, CancellationToken cancellationToken);
 
     /// <inheritdoc />
