@@ -1,0 +1,8 @@
+<Project>
+	<!--
+		The repository's own projects build with Microsoft.NET.Sdk, not the Cohesion SDK, so they import
+		the SDK's hide of the shared framework's Microsoft.Extensions.* assemblies from here (owner
+		decision, 2026-12-08). One file holds the target; see it for what it does and does not hide.
+	-->
+	<Import Project="$(CohesionRepositoryDirectory)sdks\Assimalign.Cohesion.Sdk\Targets\Assimalign.Cohesion.Sdk.FrameworkExtensions.targets" />
+</Project>
