@@ -17,8 +17,8 @@ public sealed class WorkloadResourceProviderTests
     {
         var adapter = new TestProvider();
         IResourceManagerProvider provider = adapter;
-        var image = new WorkloadResource("jobs", "example.com/jobs:1");
-        var project = new ProgramWorkloadResource("worker", "Worker/Worker.csproj");
+        var image = new WorkloadResource("jobs") { Properties = { Image = "example.com/jobs:1" } };
+        var project = new WorkloadResource("worker") { Properties = { Program = new ProgramInfo { ProjectPath = "Worker/Worker.csproj" } } };
         using var cancellation = new CancellationTokenSource();
 
         provider.Category.ShouldBe(WorkloadResourceTypes.Workloads);
@@ -41,10 +41,10 @@ public sealed class WorkloadResourceProviderTests
 
     private sealed class TestProvider : WorkloadResourceProvider
     {
-        public IWorkloadResource? Workload { get; private set; }
+        public WorkloadResource? Workload { get; private set; }
         public CancellationToken CancellationToken { get; private set; }
 
-        protected override Task<ResourcePlan> PlanAsync(IWorkloadResource workload, CancellationToken cancellationToken)
+        protected override Task<ResourcePlan> PlanAsync(WorkloadResource workload, CancellationToken cancellationToken)
         {
             Workload = workload;
             CancellationToken = cancellationToken;

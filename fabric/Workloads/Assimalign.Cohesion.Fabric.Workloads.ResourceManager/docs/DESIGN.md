@@ -4,6 +4,9 @@
 
 ## Design intent
 
+What ships today is `WorkloadResourceProvider`: it accepts a `WorkloadResource` and hands it to the platform's
+`PlanAsync(WorkloadResource, CancellationToken)`. Any other resource is refused with an `ArgumentException`.
+
 This project owns the AppHost entry points for low-level workload declarations. Fabric.Programs
 supplies program declarations and descriptors, sizing, scale, placement classes, ports, and hatches.
 [Fabric.Workloads](../../Assimalign.Cohesion.Fabric.Workloads/docs/DESIGN.md) holds
@@ -48,7 +51,7 @@ flowchart LR
   `AddWorkload(name, image, configure)` use an image. Both callbacks are optional and synchronous.
   Each form funnels into the same resource collection checks.
 - **AppHost ports.** Fabric.Programs supplies `ProgramPort` and its declaration validation.
-  The provider uses `ProgramPortDescriptor.Create` for extra ports. `WorkloadSpec.Ports` uses the
+  The provider uses `ProgramPortDescriptor.Create` for extra ports. `WorkloadResourceProperties.Ports` uses the
   portable `WorkloadPort` in Fabric.Workloads.
 - **Provider registration.** The section registers through `IFabricApplicationResourceCollection`
   and looks up external workloads through `IExternalApplicationResourceCollection`. Settings use

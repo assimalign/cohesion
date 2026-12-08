@@ -86,6 +86,14 @@ In words:
 - No project under `resources/` references `fabric/`. COHRES005 still names exemptions from the
   earlier design, and nothing uses them.
 
+## Resource shape
+
+The Web, Storage, Networking and Workloads resources share one shape (decided 2026-12-08). Each takes its
+name in its constructor and holds a `Properties` object with settable members. Each writes and reads
+itself through the resource model document, where unknown fields are refused. Each returns its own
+definition, which reports a broken rule as an error diagnostic with a code and a property path
+instead of throwing when the resource is built.
+
 ## Parked
 
 These projects stay in the tree and in both solution files as solution items. Each is written
