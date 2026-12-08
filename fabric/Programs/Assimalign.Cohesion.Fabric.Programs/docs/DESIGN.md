@@ -30,6 +30,14 @@ default of `null`. `AddProject<TProject>` takes the project as a type argument c
 `IProgramProject<TResource>`, so a section accepts only a project that backs its own resource type, and the
 compiler checks it. A project type is never instantiated.
 
+**The build writes the project type** (decided 2026-12-08). A project's SDK says which resource the project backs:
+`Assimalign.Cohesion.Sdk.Web` sets `CohesionProgramResourceType` to the Web resource, and the base SDK's
+`GetCohesionProgramProject` target returns it with the project's path, name and assembly name.
+`buildTransitive/Assimalign.Cohesion.Fabric.Programs.targets` asks every project reference and hands the answers to
+the compiler, and the generator this package carries writes `Projects.<Name>`. The package holds both because no
+AppHost SDK exists to hold them. The generator's design is in
+[its own document](../../../../analyzers/Assimalign.Cohesion.SourceGeneration.Fabric/docs/DESIGN.md).
+
 **The program is on the base properties.** `ProgramResourceProperties.Program` is a `ProgramInfo`, never `null` by
 default, with a settable `ProjectPath` and `AssemblyName`. Every program resource therefore keeps its program in
 the same place, where a provider can read it without knowing the resource's type.
@@ -82,8 +90,9 @@ in the area's `src/Extensions/<Area>ResourceExtensions.cs`.
 
 ## Not here yet
 
-- Project types are written by hand. How a project says which resource it backs is decided (2026-12-08): its SDK
-  says it. The generator that emits a project type for each project an AppHost references is not built.
+- Only `Assimalign.Cohesion.Sdk.Web` marks a project. Which SDK marks a project that backs a plain workload is
+  open, so no project type is generated for one. An SDK for an AppHost is not built, which is why this package
+  carries the build step, and why a project inside this repository imports that file by path.
 - `src/Abstractions/IProgramDeclaration.cs` and `src/ProgramResourceIdentity.cs` are excluded from the build. They
   belong to the removed AppHost surface and are kept as reference.
 - The test project beside this one is parked: it is written against the removed AppHost surface and is not built.

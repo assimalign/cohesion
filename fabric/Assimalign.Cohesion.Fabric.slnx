@@ -129,6 +129,9 @@
 	</Folder>
 	<Folder Name="/fabric/Programs/" />
 	<Folder Name="/fabric/Programs/Assimalign.Cohesion.Fabric.Programs/" />
+	<Folder Name="/fabric/Programs/Assimalign.Cohesion.Fabric.Programs/buildTransitive/">
+		<File Path="Programs/Assimalign.Cohesion.Fabric.Programs/buildTransitive/Assimalign.Cohesion.Fabric.Programs.targets" />
+	</Folder>
 	<Folder Name="/fabric/Programs/Assimalign.Cohesion.Fabric.Programs/docs/">
 		<File Path="Programs/Assimalign.Cohesion.Fabric.Programs/docs/DESIGN.md" />
 		<File Path="Programs/Assimalign.Cohesion.Fabric.Programs/docs/OVERVIEW.md" />
@@ -171,6 +174,9 @@
 	<Folder Name="/fabric/Web/Assimalign.Cohesion.Fabric.Web/docs/">
 		<File Path="Web/Assimalign.Cohesion.Fabric.Web/docs/DESIGN.md" />
 		<File Path="Web/Assimalign.Cohesion.Fabric.Web/docs/OVERVIEW.md" />
+	</Folder>
+	<Folder Name="/fabric/Web/Assimalign.Cohesion.Fabric.Web/fixtures/">
+		<Project Path="Web/Assimalign.Cohesion.Fabric.Web/fixtures/Assimalign.Cohesion.Fabric.Web.StorefrontFixture/Assimalign.Cohesion.Fabric.Web.StorefrontFixture.csproj" />
 	</Folder>
 	<Folder Name="/fabric/Web/Assimalign.Cohesion.Fabric.Web/src/">
 		<Project Path="Web/Assimalign.Cohesion.Fabric.Web/src/Assimalign.Cohesion.Fabric.Web.csproj" />

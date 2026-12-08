@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+	<!--
+		Stands in for a project built with Assimalign.Cohesion.Sdk.Web. It imports the two SDK files
+		that say what the project backs, so the test that references it reads what the SDK ships.
+	-->
+	<Import Project="$(CohesionRepositoryDirectory)sdks\Assimalign.Cohesion.Sdk.Web\Targets\Sdk.Web.props" />
+	<PropertyGroup>
+		<RootNamespace>Assimalign.Cohesion.Fabric.Web.StorefrontFixture</RootNamespace>
+		<AssemblyName>Contoso.Storefront</AssemblyName>
+		<IsPackable>false</IsPackable>
+	</PropertyGroup>
+	<Import Project="$(CohesionRepositoryDirectory)sdks\Assimalign.Cohesion.Sdk\Targets\Assimalign.Cohesion.Sdk.ProgramProject.targets" />
+</Project>

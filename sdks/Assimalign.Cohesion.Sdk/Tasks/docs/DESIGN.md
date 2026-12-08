@@ -59,6 +59,17 @@ assembly and places outputs under the target-framework intermediate directory.
 resolved path separately. The base target turns resolvable items into ordinary
 MSBuild project references without exposing resource-specific metadata.
 
+## Program projects
+
+A project that backs a fabric resource names the resource's type in `CohesionProgramResourceType`. The
+base SDK sets no default; a resource-area SDK does (`Sdk.Web` names the Web resource).
+`Targets/Assimalign.Cohesion.Sdk.ProgramProject.targets` defines `GetCohesionProgramProject`, which a
+referencing project calls to learn what it references. It returns the project's full path with
+`CohesionProgramName`, `CohesionProgramAssemblyName` and `CohesionProgramResourceType`, and nothing
+while the property is empty. It builds nothing. `Assimalign.Cohesion.Fabric.Programs` ships the caller,
+and the fabric generator turns each answer into a project type
+(`analyzers/Assimalign.Cohesion.SourceGeneration.Fabric/docs/DESIGN.md`).
+
 ## SDK pin agreement
 
 The base validation task finds the nearest `global.json`. Every present,

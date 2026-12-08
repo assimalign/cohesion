@@ -1,0 +1,39 @@
+<Project>
+	<!--
+		Hands each referenced program project to the compiler as an additional file, so the fabric
+		generator writes a project type for it under Projects. A referenced project answers
+		GetCohesionProgramProject when a Cohesion SDK built it and it backs a resource. Any other
+		reference lacks the target or returns nothing.
+	-->
+	<ItemGroup>
+		<CompilerVisibleItemMetadata Include="AdditionalFiles" MetadataName="CohesionProgramName" />
+		<CompilerVisibleItemMetadata Include="AdditionalFiles" MetadataName="CohesionProgramPath" />
+		<CompilerVisibleItemMetadata Include="AdditionalFiles" MetadataName="CohesionProgramAssemblyName" />
+		<CompilerVisibleItemMetadata Include="AdditionalFiles" MetadataName="CohesionProgramResourceType" />
+	</ItemGroup>
+
+	<!--
+		The compiler reads item metadata from the generated editor config file, so the items exist
+		before that file is written. Each reference is asked with the properties its own build gets,
+		so no project is evaluated a second way. The path is relative to this project and uses
+		forward slashes, so the generated source is the same on every machine.
+	-->
+	<Target Name="CohesionCollectProgramProjects"
+		BeforeTargets="GenerateMSBuildEditorConfigFileShouldRun"
+		DependsOnTargets="PrepareProjectReferences"
+		Condition="'@(ProjectReference)' != ''">
+		<MSBuild
+			Projects="@(_MSBuildProjectReferenceExistent)"
+			Targets="GetCohesionProgramProject"
+			BuildInParallel="$(BuildInParallel)"
+			Properties="%(_MSBuildProjectReferenceExistent.SetConfiguration); %(_MSBuildProjectReferenceExistent.SetPlatform); %(_MSBuildProjectReferenceExistent.SetTargetFramework)"
+			RemoveProperties="%(_MSBuildProjectReferenceExistent.GlobalPropertiesToRemove)$(_GlobalPropertiesToRemoveFromProjectReferences)"
+			SkipNonexistentTargets="true">
+			<Output TaskParameter="TargetOutputs" ItemName="_CohesionProgramProject" />
+		</MSBuild>
+		<ItemGroup>
+			<AdditionalFiles Include="@(_CohesionProgramProject)"
+				CohesionProgramPath="$([MSBuild]::MakeRelative('$([MSBuild]::EnsureTrailingSlash('$(MSBuildProjectDirectory)'))', '%(_CohesionProgramProject.FullPath)').Replace('\', '/'))" />
+		</ItemGroup>
+	</Target>
+</Project>

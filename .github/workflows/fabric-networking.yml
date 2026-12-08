@@ -2,9 +2,6 @@ name: Networking
 on:
   push:
     paths:
-      - "analyzers/Assimalign.Cohesion.SourceGeneration.Fabric/src/**"
-      - "analyzers/Directory.Build.props"
-      - "analyzers/Directory.Build.targets"
       - "fabric/Networking/**"
       - "!fabric/Networking/**/*.slnx"
       - "!fabric/Networking/**/*.md"

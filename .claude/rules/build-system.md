@@ -604,6 +604,7 @@ sdks/Assimalign.Cohesion.Sdk/Targets/      ← base SDK only
 ├── ...Sdk.NameOnly.ProjectReference.targets
 ├── ...Sdk.StronglyTypedSettings.props / .targets
 ├── ...Sdk.Defaults.props                  ← SDK-owned consumer project defaults
+├── ...Sdk.ProgramProject.targets          ← GetCohesionProgramProject: what fabric resource a project backs
 ├── ...Sdk.FrameworkExtensions.targets     ← hides the shared framework's Microsoft.Extensions.*
 └── ...Sdk.PinValidation.targets           ← SDK and platform version-pin validation
 

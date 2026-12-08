@@ -193,13 +193,24 @@ internal sealed class ConsumerWorkspace : IDisposable
         return RunDotNetAsync("pack", fixtureName, properties ?? [], cancellationToken);
     }
 
+    // Runs one target and returns MSBuild's JSON description of what it returned, on standard output.
+    public Task<DotNetBuildResult> GetTargetResultAsync(
+        string fixtureName,
+        string target,
+        IEnumerable<string>? properties = null,
+        CancellationToken cancellationToken = default)
+    {
+        return RunDotNetAsync("msbuild", fixtureName, properties ?? [], cancellationToken, target: target, targetResult: true);
+    }
+
     private async Task<DotNetBuildResult> RunDotNetAsync(
         string command,
         string fixtureName,
         IEnumerable<string> properties,
         CancellationToken cancellationToken,
         string configuration = "Debug",
-        string? target = null)
+        string? target = null,
+        bool targetResult = false)
     {
         var startInfo = new ProcessStartInfo
         {
@@ -226,6 +237,10 @@ internal sealed class ConsumerWorkspace : IDisposable
         if (target is not null)
         {
             startInfo.ArgumentList.Add("-t:" + target);
+        }
+        if (target is not null && targetResult)
+        {
+            startInfo.ArgumentList.Add("-getTargetResult:" + target);
         }
         foreach (string property in properties)
         {

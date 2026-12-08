@@ -17,8 +17,9 @@ and `ResourceId.GetWebAppId` are in `Assimalign.Cohesion.Fabric`, so they appear
 
 ## Usage
 
-Declare a Web application from its project. `Projects.Storefront` is a type that implements
-`IProgramProject<WebResource>` and names the project's path:
+Declare a Web application from its project. `Projects.Storefront` is the type the build generates for a referenced
+project named `Storefront` that `Assimalign.Cohesion.Sdk.Web` built. It implements `IProgramProject<WebResource>`
+and carries the project's path:
 
 ```csharp
 builder.Web.AddProject<Projects.Storefront>("storefront", (context, web) =>

@@ -1,9 +1,10 @@
 namespace Assimalign.Cohesion.Fabric.Web.Tests.TestObjects;
 
 /// <summary>
-/// Project types as the AppHost build is meant to generate them.
+/// Hand-written project types in the shape the build generates under <c>Projects</c>, for tests that need a
+/// path or an assembly name of their own.
 /// </summary>
-internal static class Projects
+internal static class TestProjects
 {
     internal sealed class Storefront : IProgramProject<WebResource>
     {

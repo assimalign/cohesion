@@ -1,13 +1,43 @@
 # Assimalign.Cohesion.SourceGeneration.Fabric Overview
 
-The Fabric authoring analyzer explains rejected AppHost spellings alongside C# compiler errors.
-It is loaded by the compiler when building the Fabric test projects and the AppHost design copy.
+The fabric generator writes a project type for each program project an application host references, so
+the host names a project as a type argument: `builder.Web.AddProject<Projects.Storefront>("storefront", ...)`.
 
-| Error | Reports |
-| --- | --- |
-| `COHFAB101` | A read or nested initializer on a write-only declaration property or map entry |
-| `COHFAB102` | Construction of a declaration list with `new`, assignment of a kept list or array, or bracket syntax for a map or settings |
-| `COHFAB103` | Root `Add`, a nested platform section, or a networking verb on the wrong section |
-| `COHFAB104` | A platform block or provider-specific member assigned to an unsupported declaration |
+For a referenced project `Storefront` built with `Assimalign.Cohesion.Sdk.Web` it generates:
 
-See [DESIGN.md](DESIGN.md) for the matching and delivery boundaries.
+```csharp
+internal static partial class Projects
+{
+    internal sealed class Storefront : global::Assimalign.Cohesion.Fabric.IProgramProject<global::Assimalign.Cohesion.Fabric.Web.WebResource>
+    {
+        private Storefront()
+        {
+        }
+
+        public static string Path => "../Storefront/Storefront.csproj";
+
+        public static string? AssemblyName => "Storefront";
+    }
+}
+```
+
+`Projects` is in the global namespace and is partial, so a host can add its own project types beside the
+generated ones. The type's name is the project's name with every character an identifier cannot hold
+replaced by an underscore: `Identity.Database` becomes `Projects.Identity_Database`.
+
+| Diagnostic | Severity | Reports |
+| --- | --- | --- |
+| `COHFAB105` | Warning | A referenced project names a resource type this project cannot use. No project type is generated for it |
+| `COHFAB106` | Error | Two referenced projects give the same project type name. The second gets no project type |
+
+`Assimalign.Cohesion.Fabric.Programs` carries the generator and the build step that feeds it. A project
+that references Fabric.Programs in this repository, instead of its package, opts in by hand:
+
+```xml
+<ItemGroup>
+	<CohesionAnalyzerReference Include="Assimalign.Cohesion.SourceGeneration.Fabric" />
+</ItemGroup>
+<Import Project="..\..\..\Programs\Assimalign.Cohesion.Fabric.Programs\buildTransitive\Assimalign.Cohesion.Fabric.Programs.targets" />
+```
+
+See [DESIGN.md](DESIGN.md) for how a project says what it backs and what the generator refuses.

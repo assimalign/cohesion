@@ -2,50 +2,85 @@
 
 ## Design intent
 
-Fabric declarations are write-only authoring inputs. The compiler rejects unsupported spellings
-after the removal of the diagnostic-only members. `FabricAuthoringAnalyzer` preserves the guidance
-from those members as four error diagnostics without changing the runtime assemblies.
+An application host adds a program to its model by naming the project that builds it, as a type argument.
+The type carries the project's path and assembly name, and the resource type it backs, so the compiler
+refuses a project in the wrong section. Nobody writes that type by hand: the project's SDK says what the
+project backs (decided 2026-12-08), the host's build reads it from each project it references, and
+`ProgramProjectGenerator` writes the type.
 
 ```mermaid
 flowchart LR
-    Fabric["Fabric and provider authoring types"] --> Compilation["AppHost compilation"]
-    AppHost["AppHost source"] --> Compilation
-    Compilation --> Compiler["C# diagnostics"]
-    Compilation --> Analyzer["Fabric authoring analyzer"]
-    Analyzer --> Refusals["COHFAB101 through COHFAB104"]
+    Sdk["Sdk.Web sets CohesionProgramResourceType"] --> Target["Base SDK target GetCohesionProgramProject"]
+    Target --> Collect["Fabric.Programs build step asks every project reference"]
+    Collect --> Files["AdditionalFiles with CohesionProgram metadata"]
+    Files --> Generator["ProgramProjectGenerator"]
+    Generator --> Projects["Projects.g.cs: one type per project"]
 ```
 
-## Matching
+## The three parts
 
-- `COHFAB101` uses Roslyn property symbols, including setter-only extension properties. It reports
-  reads, read-modify-write operations and nested initializers. The map indexer has its own message.
-- `COHFAB102` uses the context's destination type to distinguish Fabric collections from ordinary C#
-  collections. It checks `DeclarationList<T>`, `DeclarationMap<T>`, and `Settings` by type identity.
-  The design copy's `PodTemplatePatches` relies on the compiler for bracket syntax.
-- `COHFAB103` and `COHFAB104` check syntax and the receiver type when a member fails to bind. They
-  match only receiver types fabric owns. Nested section checks cover `InProcess`, `Kubernetes`,
-  `Docker`, and other provider `<Name>Section` types that derive from `FabricApplicationTargetSection`.
+| Part | Where | Does |
+| --- | --- | --- |
+| The property | `sdks/Assimalign.Cohesion.Sdk.Web/Targets/Sdk.Web.props` | Sets `CohesionProgramResourceType` to `Assimalign.Cohesion.Fabric.Web.WebResource` unless the project set its own value |
+| The target | `sdks/Assimalign.Cohesion.Sdk/Targets/Assimalign.Cohesion.Sdk.ProgramProject.targets` | `GetCohesionProgramProject` returns the project's path with its name, assembly name and resource type. It returns nothing while the property is empty, and it builds nothing |
+| The build step | `fabric/Programs/Assimalign.Cohesion.Fabric.Programs/buildTransitive/Assimalign.Cohesion.Fabric.Programs.targets` | `CohesionCollectProgramProjects` calls the target on every project reference and adds each answer to `AdditionalFiles`, with the path relative to the referencing project |
 
-Refusals are located on the member name when the syntax has one, on the bracketed indexer for a
-map entry, or on the value expression for standalone collection mistakes.
+The base SDK sets no default for the property, so a project built with the base SDK alone gets no project
+type. Which SDK marks a project as a plain workload is not decided.
 
-## Moves with its owner
+The build step runs before the compiler's editor config file is generated, because that file is how item
+metadata reaches a generator. It asks each reference with the properties that reference's own build gets,
+so no project is evaluated a second way. A reference without the target is skipped.
 
-Two refusal messages are not reported here because the receiver types belong outside fabric. Each
-message ships with the package that owns its type once that type exists there; the mechanism is
-not decided. Until then the compiler's own error stands for these spellings.
+## What the generator reads
 
-- `AddExposure` on the Kubernetes platform section, owned by the Kubernetes platform package in
-  `cohesion-platforms`: "An exposure is a portable type: write app.Networking.AddExposure(name, new() { ... }), or app.Kubernetes.Networking.AddExposure(name, new() { ... }) for Kubernetes only."
-- `Database` written directly on an IdentityHub declaration, owned by the IdentityHub area: "A hub names its database inside its Store block: write Store = new() { Database = ... } with what app.Database.Add returned. A hub that names no database gets a private one."
+The generator reads four values of each additional file, and never the file itself:
+
+| Metadata | Used for | When empty |
+| --- | --- | --- |
+| `CohesionProgramResourceType` | The type argument of `IProgramProject<TResource>`, as a metadata name | The file is not a program project and is ignored |
+| `CohesionProgramName` | The project type's name | The file's name without its extension |
+| `CohesionProgramPath` | `Path` | The file's name |
+| `CohesionProgramAssemblyName` | `AssemblyName` | The member is not generated, so the contract's default (`null`) stands |
+
+It generates nothing in a compilation that has no `Assimalign.Cohesion.Fabric.IProgramProject<TResource>`,
+because nothing there can use a project type.
+
+Projects are ordered by name, then by file, so the source does not depend on the order the build hands
+them over in. The path uses forward slashes and is relative to the referencing project, so the source is
+the same on every machine.
+
+## Refusals
+
+- **`COHFAB105`, a warning.** The named resource type is not in the compilation, is generic, is not
+  accessible from the project, or does not implement `IResource`. The usual cause is a host that references
+  a Web project without the package that holds the Web resource. The other projects still get their types.
+- **`COHFAB106`, an error.** Two projects give one type name, for example `My.App` and `My_App`. The first
+  by name keeps the type. A build with two indistinguishable project types must not pass.
+
+Both are reported on the referenced project's file.
+
+## The type's name
+
+Every character an identifier cannot hold becomes an underscore. A name that does not start with a letter
+or underscore gets a leading underscore, a C# keyword gets `@`, and a project named `Projects` becomes
+`Projects_`, because a nested type cannot carry the name of the type that holds it.
 
 ## Delivery and tests
 
-The analyzer inherits `netstandard2.0` from `analyzers/Directory.Build.props` and has no runtime
-Fabric references. It has no package of its own. The Fabric AppHost authoring surface has no SDK
-framework delivery in this step.
+The generator inherits `netstandard2.0` from `analyzers/Directory.Build.props` and references Roslyn only.
+It has no package of its own: `Assimalign.Cohesion.Fabric.Programs` carries it under `analyzers/dotnet/cs`
+together with the build step under `buildTransitive`, so a host that references the package needs nothing
+else. No SDK framework carries the fabric authoring surface yet.
 
-Analyzer tests exercise Roslyn with a minimal model of the authoring types. The Fabric consumer
-compilation tests run the same analyzer against real Fabric assemblies and check the compiler and
-analyzer diagnostics together. CI builds the analyzer in the `analyzers.yml` matrix and loads it in
-the Fabric test workflows.
+`Assimalign.Cohesion.SourceGeneration.Fabric.Tests` runs the generator against a minimal source model of
+the fabric contracts, with in-memory additional files. `Assimalign.Cohesion.Fabric.Web.Tests` checks the
+whole path: it references a fixture project that imports the SDK's own property and target files, and
+reads the generated type.
+
+## Not covered
+
+- A project built from the packed `Assimalign.Cohesion.Sdk.Web` package is not exercised here. The fixture
+  imports the two SDK files by path. The SDK consumer smoke is where that check belongs.
+- The four diagnostics this project reported before, `COHFAB101` to `COHFAB104`, are removed. They checked
+  spellings of an authoring surface that no longer exists, and they never shipped.

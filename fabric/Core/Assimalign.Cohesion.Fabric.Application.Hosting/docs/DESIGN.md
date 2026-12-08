@@ -28,7 +28,7 @@ await using var application = builder.Build();
 await application.RunAsync();
 ```
 
-`Projects.Storefront` and `Projects.Admin` implement `IProgramProject<WebResource>`. Nothing generates such a type yet, so an AppHost writes it by hand.
+`Projects.Storefront` and `Projects.Admin` implement `IProgramProject<WebResource>`. The build generates one such type for each program project the AppHost references; `Assimalign.Cohesion.Fabric.Programs` carries the generator.
 
 ## Build order
 

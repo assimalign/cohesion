@@ -40,5 +40,6 @@
     <Import Project="..\Targets\Assimalign.Cohesion.Sdk.FrameworkExtensions.targets" />
     <Import Project="..\Targets\Assimalign.Cohesion.Sdk.StronglyTypedSettings.targets" />
     <Import Project="..\Targets\Assimalign.Cohesion.Sdk.NameOnly.ProjectReference.targets" />
+    <Import Project="..\Targets\Assimalign.Cohesion.Sdk.ProgramProject.targets" />
 
 </Project>

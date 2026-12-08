@@ -51,6 +51,15 @@
 > project backs. You also settled the category names: each carries its area in front (`StorageVolume`,
 > `NetworkingGateway`, `WebApp`), after you had first chosen the short form and then reversed it (§1.1, §11.2,
 > §12.7).
+>
+> **After the merge, 2026-12-08.** You merged the fabric pull request, the pull request with the design rules, and the
+> move to .NET 11, which had a pull request of its own. Main builds with SDK 11.0.100 and targets `net11.0` (§12.5).
+> Where this document says "this branch" or ".NET 10", it describes those pull requests as they were. The tests of
+> `Fabric.Platforms` and `Fabric.ResourceManager.Web` came after the merge, in a pull request of their own. The
+> generator of project types is built: an AppHost gets a type under `Projects` for each program project it
+> references and writes none by hand (§11.2, §12.6). You confirmed its names and its place the same day (§15.1,
+> row 27). You also decided who turns a project into an image: a build target the AppHost calls, by default, or a
+> company's own pipeline (§11.5).
 
 ## How to read this
 
@@ -134,13 +143,16 @@ Each point is **[Certain]** unless it says otherwise.
     project they name builds and tests clean in the copy: 180 tests in twelve test projects before the port of
     2026-12-08, and 289 after it. With the design rules of 2026-12-08 the twelve test projects hold 297 tests, and
     307 once the defects the inventory found were fixed. The test backfill of 2026-12-08 adds two test projects, for
-    `Fabric.Platforms` and `Fabric.ResourceManager.Web`: fourteen test projects hold 367 tests.
+    `Fabric.Platforms` and `Fabric.ResourceManager.Web`: fourteen test projects hold 367 tests. On .NET 11, with the
+    generator of project types, they hold 369, and the generator's own project holds twenty more (§11.2).
 14. **Nothing builds an image.** The document carries a program's project path and assembly name. Nothing turns a
-    project into something a cluster can pull, so a real workload provider has nothing to run (§11.5).
-15. **The move to .NET 11 is not in this branch.** Your checkpoint commit of 2026-12-03 changed the SDK and the target
-    framework, and nothing else, and checks of the pull request failed on that. Decided on 2026-12-07: both files are
-    back on main's values, and the move gets its own pull request. That pull request also has to move the SDK
-    packaging, the release policy with its tests, and `cohesion-platforms` (§12.5).
+    project into something a cluster can pull, so a real workload provider has nothing to run. You decided on
+    2026-12-08 who does it: a build target the AppHost calls, by default, or a company's own pipeline. Neither is
+    built (§11.5).
+15. **The move to .NET 11 was made outside this branch.** Your checkpoint commit of 2026-12-03 changed the SDK and
+    the target framework, and nothing else, and checks of the pull request failed on that. Decided on 2026-12-07: both
+    files went back to main's values, and the move got its own pull request. You merged that pull request on
+    2026-12-08, after this one. What is left is `cohesion-platforms`, which still targets `net10.0` (§12.5).
 16. **A rule about a resource no longer fails on the line that breaks it.** Before the port, a gateway with two
     listeners on one port, a stateful workload with two replicas or an egress rule with a port out of range threw in a
     constructor or in `builder.Build()`. Each is now a diagnostic of the type's definition (§4.4). It is reported when
@@ -228,11 +240,13 @@ proposal here adds a type or a layer only when a caller needs it.
 | 12-08 15:01 | Card: "Rename folders and projects too" | The folder, the project file, the assembly, the root namespace and the package all take the inverted name. I had asked because the build reads a project's file name as its assembly name in three places | §12.2 |
 | 12-08 16:05 | "Shorten the prefix" | I had asked whether the category names keep the area in front. Five members and their ID helpers were renamed to the type alone (`Volume`, `Gateway`, `Exposure`, `EgressGateway`, `EgressRule`). You reversed this at 16:38 | §12.7 |
 | 12-08 16:05 | "In my opinion if there is a scenario where Workloads can be used outside of the Programs dependency then keep it separate. Otherwise it can be combined. I'll default to your recommendation." | Workloads keeps its own section. The scenario exists: a workload declared from an image has no program. Its project method is renamed `AddProject` | §12.7 |
-| 12-08 16:05 | "I'm fin retiring it, but won't we need a part of it where it code gens project path that is used for Programs? If so should we not retarget it." | On the fabric analyzer project. Nothing generates a project type today. The project stays as the home of that generator, and its four diagnostics, which match no type that exists, leave in the same change. The plan is mine (§15.2) | §11.2 |
+| 12-08 16:05 | "I'm fin retiring it, but won't we need a part of it where it code gens project path that is used for Programs? If so should we not retarget it." | On the fabric analyzer project. Nothing generated a project type then. The project is the home of that generator, which was built on 2026-12-08, and its four diagnostics, which matched no type that exists, left in the same change. The placement is mine (§15.2) | §11.2 |
 | 12-08 16:05 | "Yes" | To my question whether the backfill of the rule gaps starts, with the defects first | §12.4 |
 | 12-08 16:08 | Card: "The project's SDK says it" | How a program project says which resource it backs. A project built with the Web SDK is a Web program, and the AppHost build reads that from each project it references. The options you passed over: the AppHost's reference says it, and any project fits any program | §11.2 |
 | 12-08 16:33 | "They can stay" | To my question whether `WebApp` and the three Identity names (`Identity`, `IdentityRoleDefinition`, `IdentityRoleAssignment`) also lose their area. Two minutes later you asked to see the code | §12.7 |
 | 12-08 16:38 | "Oh I see. Actually I want to revert my original decision to Shorten the prefix. They should all be prefixed" | After seeing your four names beside the five short ones. Every category member and its ID helper carries the area in front again: `StorageVolume`, `NetworkingGateway`, `NetworkingExposure`, `NetworkingEgressGateway`, `NetworkingEgressRule` | §12.7 |
+| 12-08 19:08 | "The five generator names are fine" | The names and the placement of the generator of project types are yours: the SDK property, the form of `Path`, the class `Projects` and its underscore, the package that carries the build step, and the Web SDK as the only SDK that marks a project today | §11.2, §12.6 |
+| 12-08 19:08 | "I have want both the SDK build target that the AppHost calls and the CI option. The AppHost can be the default, but there is definitly a case where I can see a company want to build and push the individual containers to their own registry and just have the AppHost only publish the manifest to the resource manager." | Who turns a project into an image. Both paths exist, and the build target the AppHost calls is the default. Neither is built. How an AppHost learns the references of images a pipeline pushed is open | §11.5 |
 
 Your message of 18:12 went on: "The reason I moved away from environment is cause as an enterprise I may have multiple
 PROD environments that represents specific boundaries. A good example is having a tenant PROD tenant that separates
@@ -1814,10 +1828,20 @@ What each part is:
   logic in the callback, which I foresee as a need eventually" (2026-11-24).
 - **A program's project is the verb's type argument.** `Projects.PlaygroundWeb` implements
   `IProgramProject<WebResource>`: a project path and an assembly name. The compiler refuses a project of the wrong
-  kind for the section. The playground wrote that type by hand, and nothing generates it today. Decided on
-  2026-12-08: the project's SDK says which resource the project backs. A project built with the Web SDK is a Web
-  program, and the AppHost build reads that from each project it references, so an AppHost writes nothing extra.
-  The generator is not built, and neither are the SDKs for an AppHost and a resource manager program (§7.8).
+  kind for the section. The playground wrote that type by hand. Decided on 2026-12-08: the project's SDK says which
+  resource the project backs. A project built with the Web SDK is a Web program, and the AppHost build reads that
+  from each project it references, so an AppHost writes nothing extra.
+- **The build writes the project type. [Certain]** Built on 2026-12-08. The Web SDK sets the property
+  `CohesionProgramResourceType` to the Web resource's type name. The base SDK answers a build that references the
+  project with the project's path, name, assembly name and that type. The `Fabric.Programs` package carries the
+  build step that asks every referenced project, and the generator that writes one type for each answer. The type is
+  `Projects.<project name>` in the global namespace. A character a type name cannot hold becomes an underscore, so
+  `Identity.Database` gives `Projects.Identity_Database`. `Path` is relative to the AppHost's project, with forward
+  slashes. A project that names a type the AppHost cannot use gets a warning and no type, and two projects that
+  give one type name are an error. A test of `Fabric.Web` references a fixture project that imports the Web SDK's
+  property file, and declares a Web resource from the generated type. You confirmed the names and the placement
+  on 2026-12-08 (§15.1). Only the Web SDK marks a project today. The SDKs for an AppHost and a resource manager
+  program are not built (§7.8).
 - **A property is a value or a reference.** `ResourceValue<T>` holds a literal, as `UpstreamUrl` does above, or points
   at another resource's output (§4.2).
 - **A reference is typed.** `AddRoleDefinition` returns a `ResourceReference<IdentityRoleDefinitionResource>`. A later
@@ -1922,8 +1946,18 @@ arguments covers that with no new type.
 **[Certain]** **Nothing builds an image.** The document carries a program's project path and assembly name (§4.2), and
 the web provider hands both to the workload it plans. November published each project as a container before a deploy,
 and wrote the image's digest into the document, so that a resource manager only ever received images. That step has no
-counterpart: nothing turns a project path into something a cluster can pull. It is **open**, and a real workload
-provider cannot be written without it. The low-level section already takes an image directly:
+counterpart: nothing turns a project path into something a cluster can pull, and a real workload provider cannot be
+written without it.
+
+**Who does it is decided (2026-12-08).** There are two paths. By default the AppHost calls a build target of the SDK,
+which builds the image of each project the AppHost references. A company may instead build and push the containers
+in its own pipeline, to its own registry, and then the AppHost only publishes the model to the resource manager.
+Neither path is built, and where the default path pushes an image is open.
+
+**Open on the pipeline path:** a program resource has no property for an image that already exists, and nothing says
+how the AppHost learns the references the pipeline pushed. **Mine:** a file the pipeline writes, with one digest for
+each project, which the AppHost reads (§15.2). What switches an AppHost from one path to the other is open too. The
+low-level section already takes an image directly:
 `builder.Workloads.Add("worker", "registry.example/worker:1")`.
 
 ---
@@ -2137,23 +2171,25 @@ a release:
 
 Porting or deleting them is open (§15.5).
 
-**The branch is back on .NET 10.** **[Certain]** Your checkpoint commit of 2026-12-03 set `global.json` to SDK
-11.0.100 and `build/Targets/Build.TargetFramework.props` to `net11.0` with the language version `Latest`, and nothing
-else followed. The version follows the target framework, so it became `11.0.0-preview.1`. On the commit the pull
-request was opened on, six workflows failed, and all six pass on main: the release policy tests, the CLI, the
-templates, the CI packages, the SDK smoke and Database. Two fail where a test expects `10.0.0-preview.1`, and two on a
-`net10.0` test project that cannot reference `net11.0` projects. **[Likely]** The templates and the CI packages fail
-for the same reason: their consumers are pinned to .NET 10 and could not find the reference assemblies of the
+**The branch went back to .NET 10, and main moved on 2026-12-08.** **[Certain]** Your checkpoint commit of 2026-12-03
+set `global.json` to SDK 11.0.100 and `build/Targets/Build.TargetFramework.props` to `net11.0` with the language version
+`Latest`, and nothing else followed. The version follows the target framework, so it became `11.0.0-preview.1`. On the
+commit the pull request was opened on, six workflows failed, and all six pass on main: the release policy tests, the
+CLI, the templates, the CI packages, the SDK smoke and Database. Two fail where a test expects `10.0.0-preview.1`, and
+two on a `net10.0` test project that cannot reference `net11.0` projects. **[Likely]** The templates and the CI packages
+fail for the same reason: their consumers are pinned to .NET 10 and could not find the reference assemblies of the
 frameworks the branch built. **[Certain]** Every other workflow passed, the seven of fabric among them. Decided on
-2026-12-07: "Yes for item 1", to my question whether both files go back so that .NET 11 gets its own pull request.
-Both files have main's content again. In the copy, on SDK 10.0.404, the fabric solution builds with no error, the 180
-fabric tests pass, the 140 script tests pass, the CLI's 25 tests pass, and the framework closure tests that failed on
-the pull request pass. The move itself is open. Besides those two files it has to change the SDK packaging, the
-release policy with its tests, and `cohesion-platforms` (§15.5).
+2026-12-07: "Yes for item 1", to my question whether both files go back so that .NET 11 gets its own pull request. Both
+files had main's content again. In the copy, on SDK 10.0.404, the fabric solution builds with no error, the 180 fabric
+tests pass, the 140 script tests pass, the CLI's 25 tests pass, and the framework closure tests that failed on the pull
+request pass. The move was made on 2026-12-08, in a pull request of its own that you merged after this one.
+`global.json` names SDK 11.0.100 and the target framework is `net11.0`. After it, on SDK 11.0.100, the fabric solution
+builds with no error and the fourteen fabric test projects pass on `net11.0`. `cohesion-platforms` still targets
+`net10.0` and has to follow (§15.5).
 
 **`docs/DEPENDENCIES.md` is generated again** from the tree of §12.2, and its own check passes. It reads 584 project
 files in 46 areas. **[Certain]** The four references that named no project were in `Fabric.InProcess` and went with
-it.
+it. With the fixture project of the generator's test it reads 585.
 
 **Found and left alone.** **[Certain]** The root solution lists one file outside fabric that is not on disk,
 `.github/workflows/library-application-model.yml`. It was so before this branch.
@@ -2163,7 +2199,10 @@ it.
 November listed three things. None is built for the December model, and each is open:
 
 - **An SDK for an AppHost and one for a resource manager program** (§7.8). The playground referenced the fabric
-  projects directly and wrote its `Projects.PlaygroundWeb` type by hand.
+  projects directly and wrote its `Projects.PlaygroundWeb` type by hand. Since 2026-12-08 that type is generated
+  (§11.2). The build step that feeds the generator ships in the `Fabric.Programs` package, as a `buildTransitive`
+  file, until an AppHost SDK exists to carry it. A project inside this repository imports the file by path, because
+  a project reference does not bring a package's build files.
 - **A framework pair for the resource manager,** which ships the Web and Database assemblies that its host references
   privately (§5.1).
 - **Publishing a program as an image** (§11.5).
@@ -2288,7 +2327,7 @@ after one `dotnet run`. The order below is mine, and each step names what it pro
 | 1 | Finish the branch. Done on 2026-12-07: the commit the pull request was opened on, then the return to .NET 10 and the removal of `InProcess` (§12.5). Your review in the pull request and the merge are left | The branch holds one model, and main can build the fabric packages | Your merge |
 | 2 | A resource manager is told its tenant and refuses another | Your decision that one resource manager serves one tenant | Your word on how it is told (§9.6) |
 | 3 | The types of Workloads, Storage and Networking read and write themselves. Done on 2026-12-08, inside this pull request, with the shape of §4.4 | A model with a volume or a gateway can travel | Nothing |
-| 4 | A project becomes an image | A workload has something to run (§11.5) | A decision on who publishes: the AppHost's runner, an SDK target or the pipeline |
+| 4 | A project becomes an image | A workload has something to run (§11.5) | The SDK build target the AppHost calls, which is the default, and the pipeline path, where the AppHost only publishes the model. Decided on 2026-12-08, and neither is built (§11.5) |
 | 5 | A Kubernetes platform package: a workload provider, then an identity provider | Something reaches a platform, and the first token is read (§0, §10.6) | Steps 3 and 4. The package's name (§7.8) |
 | 6 | The listener, the HTTP client, and the wire form of a change and a verb | A model crosses a process boundary outside a test (§5.2) | The framework pair, or public references (§5.1) |
 | 7 | The database store, with a version number in the document | A resource manager survives a restart and an upgrade (§5.3, §7.7) | Your answers on the two gaps of §5.3 |
@@ -2307,7 +2346,8 @@ request merged: pull request 39 of `cohesion-platforms` (§0). Three things abou
 - **Its pin has to move twice. [Certain]** `cohesion-platforms` consumes this repository as packages, at one pinned CI
   build. Pull request 39 is pinned to a build of this pull request from before the port. It moves first to a build
   after the port, because it uses types the port removed, and then to a build of main after the merge, because the
-  packages of a pull request are deleted when it closes. It targets `net10.0`, and so does this branch (§12.5).
+  packages of a pull request are deleted when it closes. It targets `net10.0`, as this branch did. Main targets
+  `net11.0` since 2026-12-08, so **[Likely]** it moves to .NET 11 with the pin to a build of main (§12.5).
 - **A model that holds a workload can now be written to a document** (step 3). It still cannot leave the process: the
   listener and the HTTP client are step 6. A test builds a `ResourceManagerHost` with a platform in its own process,
   as the playground did with mocks.
@@ -2380,7 +2420,7 @@ Each row is your decision. §1 has the words.
 | 13 | The tenant replaces the environment. A resource manager serves exactly one tenant. A tenant is a hard boundary, and the application is the unit of separation inside it | 2026-12-07 | §4.3 |
 | 14 | `Fabric.Platforms` is a Core project. The resource manager's hosting project may use the shared host. The playground is deleted | 2026-12-07 | §12.2, §12.3 |
 | 15 | The branch is finished for a pull request into main: the rule document and the README are rewritten, one commit carries everything, and the platform packages come next | 2026-12-07 | §12.4, §12.5, §13 |
-| 16 | This branch stays on .NET 10, and the move to .NET 11 gets its own pull request | 2026-12-07 | §12.5 |
+| 16 | This branch stays on .NET 10, and the move to .NET 11 gets its own pull request. That pull request merged on 2026-12-08 | 2026-12-07 | §12.5 |
 | 17 | `fabric/InProcess` is deleted. A local platform is implemented again at a later date | 2026-12-07 | §12.2, §13 |
 | 18 | The resources of Workloads, Networking and Storage take the shape of the Web resource, inside this pull request | 2026-12-08 | §4.4 |
 | 19 | An AppHost runs every resource's checks before it deploys | 2026-12-08 | §7.5, §11.2 |
@@ -2391,6 +2431,8 @@ Each row is your decision. §1 has the words.
 | 24 | A category member and its ID helper are named for the area and then the type (`StorageVolume`, `GetStorageVolumeId`). The short form chosen earlier the same day is reversed | 2026-12-08 | §12.7 |
 | 25 | Workloads keeps its own section, because a workload can run without a program | 2026-12-08 | §12.7 |
 | 26 | A program project's SDK says which resource the project backs, and the AppHost build reads it from each referenced project | 2026-12-08 | §11.2 |
+| 27 | The names and the placement of the generator of project types: the SDK property `CohesionProgramResourceType`, a `Path` relative to the AppHost's project, the class `Projects` in the global namespace with an underscore for a character a type name cannot hold, the build step and the generator in the `Fabric.Programs` package until an AppHost SDK exists, and the Web SDK as the only SDK that marks a project | 2026-12-08 | §11.2, §12.6 |
+| 28 | A project becomes an image in one of two ways: a build target of the SDK that the AppHost calls, which is the default, or a company's own pipeline, after which the AppHost only publishes the model | 2026-12-08 | §11.5 |
 
 ### 15.2 Mine, until you say otherwise
 
@@ -2432,7 +2474,11 @@ answer.
 | M30 | Each ID helper is named `Get<Category>Id`, after your `GetWebAppId`. `Identity` and `Workload` say the area once, where the type repeats it | §12.7 |
 | M31 | The program resource builder is for programs. Storage and Networking keep their own section types | §12.7 |
 | M32 | An area's extension class declares `Assimalign.Cohesion.Fabric`, as an exception to the namespace rule | §12.7 |
-| M33 | The generator of project types lives in the fabric analyzer project, and that project's four diagnostics leave in the same change | §11.2 |
+| M33 | The generator of project types lives in the fabric analyzer project, and that project's four diagnostics left in the same change | §11.2 |
+| M39 | On the pipeline path to an image, the AppHost reads the image references from a file the pipeline writes, with one digest for each project | §11.5 |
+
+Rows M34 to M38, the names and the placement of the generator of project types, left this table on 2026-12-08: you
+confirmed them, and they are row 27 of §15.1.
 
 ### 15.3 Decided in November: what stands
 
@@ -2491,15 +2537,16 @@ Nobody decided these, and none is a question to you now. Each is written where i
 - Reading and granting on a child (§10.4). A deny. A wildcard in a permission.
 - Sizes, placement and an instance count on an area's resource (§7.10). The other escape hatches (§7.3).
 - A value that differs between two tenants, such as a public host name (§7.4).
-- Who publishes an image (§11.5).
+- On the pipeline path to an image: the property that names an existing image on a program resource, how the AppHost
+  learns the references, and what switches an AppHost between the two paths (§11.5).
 - The installer, a resource manager's configuration, and two tenants on one cluster (§9.6).
 - A preview of a deploy, one deploy at a time per application, and a rollback (§6.1).
 - The names of the platform packages and the SDKs (§7.8). NativeAOT for a resource manager with a platform package
   (§7.9).
 - The parked code: Networking's resource manager project with its tests, and the tests of Programs (§12.5).
 - The local platform that replaces `InProcess`: what it runs, and when it is written (§11.3, step 9 of §13).
-- When the move to .NET 11 is made, in its own pull request: the SDK and the target framework, the SDK packaging, the
-  release policy and its tests, and `cohesion-platforms` (§12.5).
+- When `cohesion-platforms` follows main to .NET 11. Main moved on 2026-12-08, in its own pull request (§12.5).
+- Which SDK marks a project that backs a plain workload, so that the build generates a project type for it (§11.2).
 - A check that compiles the examples of the project documents (§12.4).
 - Validating the children of a plan (§7.1). Which of the two forms a keyed collection takes in a document (§4.4). What
   a deploy does with a volume that was grown through the API (§8.4).

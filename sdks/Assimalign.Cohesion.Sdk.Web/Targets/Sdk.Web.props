@@ -6,6 +6,15 @@
 	</PropertyGroup>
 
 	<!--
+		A project built with this SDK is a Web program. A project that references it reads the
+		resource type through the base SDK's GetCohesionProgramProject target and generates a
+		project type for it. A project that backs another resource type sets its own value.
+	-->
+	<PropertyGroup>
+		<CohesionProgramResourceType Condition="'$(CohesionProgramResourceType)' == ''">Assimalign.Cohesion.Fabric.Web.WebResource</CohesionProgramResourceType>
+	</PropertyGroup>
+
+	<!--
 		wwwroot is the web root UseStaticFiles() serves, resolved under the content root
 		(AppContext.BaseDirectory for a plain application), so it ships with the build and publish
 		output. A consumer's own None Update in the project body still wins.

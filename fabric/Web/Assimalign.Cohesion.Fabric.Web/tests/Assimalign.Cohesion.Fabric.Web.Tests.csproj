@@ -14,5 +14,12 @@
 	<ItemGroup>
 		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Web" />
 		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Identity" />
+		<!-- A program project as an application host references one: the build generates its project type. -->
+		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Web.StorefrontFixture" ReferenceOutputAssembly="false" />
 	</ItemGroup>
+	<ItemGroup>
+		<CohesionAnalyzerReference Include="Assimalign.Cohesion.SourceGeneration.Fabric" />
+	</ItemGroup>
+	<!-- A package reference to Fabric.Programs brings this file by itself. A project reference does not. -->
+	<Import Project="..\..\..\Programs\Assimalign.Cohesion.Fabric.Programs\buildTransitive\Assimalign.Cohesion.Fabric.Programs.targets" />
 </Project>
