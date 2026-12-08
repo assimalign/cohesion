@@ -1,4 +1,4 @@
-using System;
+using System.Collections.Generic;
 
 namespace Assimalign.Cohesion.Fabric;
 
@@ -21,6 +21,11 @@ public interface IResource
     /// Gets the category of the resource.
     /// </summary>
     ResourceCategory Category { get; }
+
+    /// <summary>
+    /// Gets the resource's case-sensitive metadata.
+    /// </summary>
+    IDictionary<string, string> Metadata { get; }
 
     /// <summary>
     /// Gets the desired properties, if the resource has properties.

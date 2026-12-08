@@ -156,7 +156,7 @@ public sealed class ResourceManagerDiagnosticTests
     }
 
     private static ResourceManagerHost Build(params IResourceManagerProvider[] providers)
-        => ResourceManagerBuilder.Create().AddPlatform(new TestPlatform(providers)).Build();
+        => ResourceManagerBuilder.Create().UseTenant(_application.Tenant.Name).AddPlatform(new TestPlatform(providers)).Build();
 
     private static ResourceModel Model(params IResource[] resources)
     {

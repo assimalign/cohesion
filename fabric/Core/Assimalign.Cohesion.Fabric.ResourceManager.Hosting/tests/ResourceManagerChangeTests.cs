@@ -67,6 +67,7 @@ public sealed class ResourceManagerChangeTests
         log.ShouldBeEmpty();
         (await manager.GetResourceAsync(_address)).ShouldBeSameAs(before);
         ((WebResource)before).Properties.Cors.AllowedOrigins.ShouldBe([OriginalOrigin]);
+        (await manager.ChangeAsync(CorsChange(revision, OverrideOrigin))).HasError.ShouldBeFalse();
     }
 
     [Fact(DisplayName = "Cohesion Test [Fabric.ResourceManager.Hosting] - ChangeAsync: Should refuse a property that is not writable")]
@@ -112,8 +113,8 @@ public sealed class ResourceManagerChangeTests
         exception.Message.ShouldContain("no longer current");
     }
 
-    [Fact(DisplayName = "Cohesion Test [Fabric.ResourceManager.Hosting] - ChangeAsync: Should apply two changes in a row, the second winning")]
-    public async Task ChangeAsync_Twice_ShouldKeepSecondChange()
+    [Fact(DisplayName = "Cohesion Test [Fabric.ResourceManager.Hosting] - ChangeAsync: Should apply a second change at the next revision")]
+    public async Task ChangeAsync_TwiceAtCurrentRevision_ShouldKeepSecondChange()
     {
         // Arrange
         var (manager, _) = CreateManager();
@@ -121,12 +122,53 @@ public sealed class ResourceManagerChangeTests
 
         // Act
         var first = await manager.ChangeAsync(CorsChange(revision, OverrideOrigin));
-        var second = await manager.ChangeAsync(CorsChange(revision, "https://second.example.test"));
+        var second = await manager.ChangeAsync(CorsChange(revision + 1, "https://second.example.test"));
 
         // Assert
         first.HasError.ShouldBeFalse();
         second.HasError.ShouldBeFalse();
         ((WebResource)await manager.GetResourceAsync(_address)).Properties.Cors.AllowedOrigins.ShouldBe(["https://second.example.test"]);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Fabric.ResourceManager.Hosting] - ChangeAsync: Should refuse a second change at the original revision")]
+    public async Task ChangeAsync_TwiceAtSameRevision_ShouldRefuseSecondChange()
+    {
+        // Arrange
+        var (manager, log) = CreateManager();
+        var revision = (await manager.DeployAsync(CreateModel())).Revision;
+        (await manager.ChangeAsync(CorsChange(revision, OverrideOrigin))).HasError.ShouldBeFalse();
+        log.Clear();
+
+        // Act
+        var exception = await Should.ThrowAsync<InvalidOperationException>(
+            async () => await manager.ChangeAsync(CorsChange(revision, "https://second.example.test")));
+
+        // Assert
+        exception.Message.ShouldContain("no longer current");
+        log.ShouldBeEmpty();
+        ((WebResource)await manager.GetResourceAsync(_address)).Properties.Cors.AllowedOrigins.ShouldBe([OverrideOrigin]);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Fabric.ResourceManager.Hosting] - ChangeAsync: Should refuse a change to resource metadata")]
+    public async Task ChangeAsync_WithMetadata_ShouldThrowNotWritable()
+    {
+        // Arrange
+        var (manager, log) = CreateManager();
+        var model = CreateModel();
+        model.Definitions.Single().Resource.Metadata["owner"] = "payments";
+        var revision = (await manager.DeployAsync(model)).Revision;
+        var request = new ResourceChangeRequest(_address, revision, [new ResourcePropertyChange("metadata", "billing")]);
+        log.Clear();
+
+        // Act
+        var exception = await Should.ThrowAsync<InvalidOperationException>(async () => await manager.ChangeAsync(request));
+
+        // Assert
+        exception.Message.ShouldContain("'metadata'");
+        exception.Message.ShouldContain("is not writable");
+        log.ShouldBeEmpty();
+        (await manager.ChangeAsync(CorsChange(revision, OverrideOrigin))).HasError.ShouldBeFalse();
+        (await manager.GetResourceAsync(_address)).Metadata["owner"].ShouldBe("payments");
     }
 
     [Fact(DisplayName = "Cohesion Test [Fabric.ResourceManager.Hosting] - ChangeAsync: Should store nothing when the reconcile fails")]
@@ -139,7 +181,7 @@ public sealed class ResourceManagerChangeTests
         {
             Reconcile = _ => new ResourceReconcileResult { State = fail ? ResourceReconcileState.Failed : ResourceReconcileState.Ready },
         };
-        var manager = ResourceManagerBuilder.Create().AddPlatform(new TestPlatform(provider)).Build();
+        var manager = ResourceManagerBuilder.Create().UseTenant(_application.Tenant.Name).AddPlatform(new TestPlatform(provider)).Build();
         var revision = (await manager.DeployAsync(CreateModel())).Revision;
         var before = await manager.GetResourceAsync(_address);
         fail = true;
@@ -154,12 +196,18 @@ public sealed class ResourceManagerChangeTests
         failed.Resource.ShouldBe(_storefront);
         failed.Path.ShouldBeNull();
         (await manager.GetResourceAsync(_address)).ShouldBeSameAs(before);
+
+        fail = false;
+        var retry = await manager.ChangeAsync(CorsChange(revision, OverrideOrigin));
+        retry.HasError.ShouldBeFalse();
+        ((WebResource)await manager.GetResourceAsync(_address)).Properties.Cors.AllowedOrigins.ShouldBe([OverrideOrigin]);
     }
 
     private static (ResourceManagerHost Manager, System.Collections.Generic.List<string> Log) CreateManager()
     {
         var log = new System.Collections.Generic.List<string>();
         var manager = ResourceManagerBuilder.Create()
+            .UseTenant(_application.Tenant.Name)
             .AddPlatform(new TestPlatform(new RecordingProvider(ResourceCategory.WebApp, log)))
             .Build();
         return (manager, log);

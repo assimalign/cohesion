@@ -14,10 +14,14 @@ public sealed class ResourceManagerContext : HostContext, IResourceManagerContex
     private IReadOnlyDictionary<ResourceCategory, IResourceManagerProvider> _providers =
         new Dictionary<ResourceCategory, IResourceManagerProvider>();
 
-    internal ResourceManagerContext(IResourceManagerPlatform platform)
+    internal ResourceManagerContext(TenantId tenant, IResourceManagerPlatform platform)
     {
+        Tenant = tenant;
         Platform = platform;
     }
+
+    /// <inheritdoc />
+    public TenantId Tenant { get; }
 
     /// <inheritdoc />
     public IResourceManagerPlatform Platform { get; }

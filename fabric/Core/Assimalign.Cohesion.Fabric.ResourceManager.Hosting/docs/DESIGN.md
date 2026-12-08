@@ -2,17 +2,18 @@
 
 ## Design intent
 
-The host is the one place where a model meets its providers. It composes one platform and a provider per category,
+The host is the one place where a model meets its providers. It serves one tenant on one platform with a provider per category,
 and it owns the order of work: select, order, validate, plan, apply, release, store. A provider never sees another
 provider, and a caller never sees a provider at all. The contracts it implements are in
 `Assimalign.Cohesion.Fabric.ResourceManager`, whose design was signed off on 2026-12-07.
 
 ## Composition
 
-`ResourceManagerBuilder.Build()` creates the context from the platform, collects the platform's providers and then
+`ResourceManagerBuilder.Build()` creates the context from the name set with `UseTenant` and the platform, collects the platform's providers and then
 the ones added with `AddProvider`, and returns a `ResourceManagerHost` (decided 2026-12-07). It throws
-`InvalidOperationException` when no platform or more than one was added, when two providers operate the same
-category, and when the builder has already built. A second access provider is refused when it is added.
+`InvalidOperationException` when the tenant is missing, when no platform or more than one was added, when two
+providers operate the same category, and when the builder has already built. `UseTenant` and `AddAccessProvider`
+each throw on a second call. `ResourceManagerContext.Tenant` holds the configured `TenantId`.
 
 `AddResourceType<TResource>()` records a resource type in the host's `ResourceModelSerializerContext`. Nothing in the
 host reads a serialized model yet, so today the call only reserves the category: a second type for the same category
@@ -20,7 +21,8 @@ is refused.
 
 ## A deploy
 
-The diagram shows the passes of `DeployAsync(model)`. A pass that reports an error ends the deploy.
+The host checks the model's tenant before selecting resources or creating application state. A foreign tenant gets one
+`TenantMismatch` error that names the model's tenant and a revision of zero. The diagram shows the remaining passes.
 
 ```mermaid
 flowchart TD
@@ -54,8 +56,8 @@ it started from, and the host still holds the state it had. A deploy that ends i
 earlier resources to the platform; the next deploy reconciles them again, which is why a reconcile must be safe to
 repeat.
 
-**A diagnostic names its resource.** The host puts the resource's ID on each diagnostic that names none, and keeps
-the ID a provider set.
+**A resource diagnostic names its resource.** The host puts the affected resource's ID on each diagnostic that names
+none, and keeps the ID a provider set. `TenantMismatch` applies to the entire application.
 
 **One operation runs at a time per application.** A deploy, a read, a change and the lookup for an action take the
 application's gate. Two applications do not wait for each other.
@@ -69,13 +71,15 @@ application's gate. Two applications do not wait for each other.
    or when a property is not writable.
 3. The changed definition is validated. An error returns the diagnostics and nothing else happens.
 4. The changed resource is planned and reconciled, with its children.
-5. The stored resource is replaced. **A change does not raise the revision**, so a second change against the same
-   revision is accepted.
+5. The stored resource is replaced and the application revision rises by one. A second request carrying the previous
+   revision is stale.
 
 When the reconcile fails, nothing is stored and a provider may already have applied part of the change to the
 platform. Whether the apply step should be all or nothing is open.
 
 A deploy overrides a change: the next deploy stores the model's properties (decided 2026-11-19).
+Metadata changes only with a deploy. The change request addresses only declared writable properties,
+and its returned validation context carries diagnostics.
 
 ## An action
 
@@ -86,7 +90,9 @@ outside the application's gate, so a long action does not block a deploy.
 
 ## Access
 
-`ResourceManagerHost` itself checks nothing: it is the in-process surface for the code that composed it.
+`ResourceManagerHost` is the in-process surface for the code that composed it. Reads, changes and actions for a
+foreign tenant fail with the same exception and message as an application with no deployment. An action's request
+tenant must also match the tenant in its application ID.
 `AsCaller(credential)` returns a client that asks the access provider before every call and throws
 `UnauthorizedAccessException` when the answer is no.
 
@@ -102,14 +108,16 @@ manager was built without an access provider.
 
 ## The store
 
-Deployed state is one snapshot per application: the revision, each resource with its definition, its plan and its
-children's plans in apply order, and the recorded outputs. The store seam is internal and has one implementation,
+Deployed state is one snapshot per application with the revision, each resource with its definition, its plan
+and its children's plans in apply order, and the recorded outputs. Metadata is stored with the resource alongside
+its desired properties, and a read returns it with that resource. The store seam is internal and has one implementation,
 which holds the snapshots in memory. A public seam and a durable store are not designed yet.
 
 ## Error model
 
 | Failure | Reported as |
 | --- | --- |
+| A model for a foreign tenant | One `TenantMismatch` error diagnostic with revision zero |
 | A rule a definition reports, a missing provider, a nested child, a failed reconcile | An error diagnostic on the result; the revision does not change |
 | A release that did not finish | A warning diagnostic; the deploy still succeeds |
 | A model that cannot be ordered | `ArgumentException` |

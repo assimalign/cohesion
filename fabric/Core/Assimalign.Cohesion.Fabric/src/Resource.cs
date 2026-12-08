@@ -12,6 +12,7 @@ namespace Assimalign.Cohesion.Fabric;
 public abstract class Resource : IBindableResource
 {
     private readonly List<IResourceBinding> _bindings = [];
+    private Dictionary<string, string> _metadata = new(StringComparer.Ordinal);
 
     /// <summary>
     /// Initializes a resource.
@@ -31,6 +32,9 @@ public abstract class Resource : IBindableResource
     public abstract ResourceCategory Category { get; }
 
     /// <inheritdoc />
+    public IDictionary<string, string> Metadata => _metadata;
+
+    /// <inheritdoc />
     public IReadOnlyList<IResourceBinding> Bindings { get; }
 
     IResourceProperties? IResource.Properties => null;
@@ -41,7 +45,12 @@ public abstract class Resource : IBindableResource
     /// </summary>
     public bool AllowStateChange { get; set; } = true;
 
-    internal virtual Resource Detach() => (Resource)MemberwiseClone();
+    internal virtual Resource Detach()
+    {
+        var copy = (Resource)MemberwiseClone();
+        copy._metadata = new Dictionary<string, string>(_metadata, StringComparer.Ordinal);
+        return copy;
+    }
 
     /// <inheritdoc />
     public void Bind(IResourceBinding binding)

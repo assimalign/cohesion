@@ -10,7 +10,7 @@ bindings, the model and its builder, the identifiers, and the serializer for the
 | Piece | Types | Role |
 | --- | --- | --- |
 | Identifiers | `TenantId`, `ApplicationId`, `ResourceCategory`, `ResourceId`, `ResourceAddress` and the three name types | Name a tenant, an application and a resource as paths of names |
-| Resource | `Resource`, `Resource<TProperties>`, `ResourceProperties` | The desired state of one thing an application declares |
+| Resource | `IResource`, `Resource`, `Resource<TProperties>`, `ResourceProperties` | A resource's desired state and metadata |
 | Definition | `ResourceDefinition`, `ResourceDefinition<TResource>`, `ResourceWritableProperty`, `ResourcePropertyChange` | A resource with its prerequisites, its rules and the properties a change may replace |
 | Binding | `ResourceBinding`, `ResourceBinding<TReference>`, `ResourceBindingOrder` | A resource that travels with another and is applied before or after it |
 | Model | `ResourceModelBuilder`, `ResourceModelContext`, `ResourceModel` | Collects declarations and builds the model of one application |
@@ -44,6 +44,9 @@ await ResourceModelSerializer.Default.SerializeAsync(model, stream);
 An AppHost does not use `ResourceModelBuilder` directly. `ApplicationBuilder` in
 `Assimalign.Cohesion.Fabric.Application.Hosting` is a model builder, and each area adds its own section to it
 (`builder.Web`, `builder.Storage`, `builder.Identity`).
+
+Set metadata in a resource's declaration callback with `resource.Metadata["owner"] = "payments"`.
+The document carries those entries on the resource, alongside its desired properties.
 
 The design is in [DESIGN.md](DESIGN.md). The design of the whole application model is in
 [`docs/programs/APPLICATION_MODEL_RESOURCE_PROVIDERS.md`](../../../../docs/programs/APPLICATION_MODEL_RESOURCE_PROVIDERS.md).

@@ -48,6 +48,42 @@ public sealed class WebResourceDeployTests
             $"reconcile {TestResource.Observers}/observer"]);
     }
 
+    [Fact(DisplayName = "Cohesion Test [Fabric.ResourceManager.Web] - DeployAsync: Should store metadata without changing the planned workload")]
+    public async Task DeployAsync_WithOnlyMetadataChanged_ShouldKeepWorkloadPlan()
+    {
+        // Arrange
+        var log = new List<string>();
+        var workloads = WorkloadProvider(log);
+        var manager = Build(workloads, new RecordingProvider(TestResource.Observers, log));
+        var web = Web("storefront");
+        web.Metadata["owner"] = "payments";
+        var address = new ResourceAddress(_application, web.Id);
+        var first = await manager.DeployAsync(Model(web));
+        (await manager.GetResourceAsync(address)).Metadata["owner"].ShouldBe("payments");
+
+        // Act
+        var updated = Web(web.Name);
+        updated.Metadata["owner"] = "billing";
+        var second = await manager.DeployAsync(Model(updated));
+
+        // Assert
+        first.Diagnostics.ShouldBeEmpty();
+        second.Diagnostics.ShouldBeEmpty();
+        (await manager.GetResourceAsync(address)).Metadata["owner"].ShouldBe("billing");
+        workloads.Reconciled.Count.ShouldBe(2);
+        var before = workloads.Reconciled[0];
+        var after = workloads.Reconciled[1];
+        after.Plan.ShouldBe(before.Plan);
+        after.Address.ShouldBe(before.Address);
+        var beforeWorkload = before.Resource.ShouldBeOfType<WorkloadResource>();
+        var afterWorkload = after.Resource.ShouldBeOfType<WorkloadResource>();
+        afterWorkload.Properties.Program.ShouldBe(beforeWorkload.Properties.Program);
+        afterWorkload.Properties.Ports.ShouldBe(beforeWorkload.Properties.Ports);
+        afterWorkload.Properties.Identity.ShouldBe(beforeWorkload.Properties.Identity);
+        afterWorkload.Metadata.ShouldBeEmpty();
+        log.ShouldNotContain(entry => entry.StartsWith("release ", StringComparison.Ordinal));
+    }
+
     [Fact(DisplayName = "Cohesion Test [Fabric.ResourceManager.Web] - DeployAsync: Should publish the workload's URL as the Web resource's own")]
     public async Task DeployAsync_WithWebResource_ShouldPublishTheWorkloadUrlAsItsOwn()
     {
@@ -96,6 +132,7 @@ public sealed class WebResourceDeployTests
 
     private static ResourceManagerHost Build(RecordingProvider workloads, RecordingProvider observers)
         => ResourceManagerBuilder.Create()
+            .UseTenant(_application.Tenant.Name)
             .AddPlatform(new TestPlatform(workloads, observers))
             .AddProvider(new WebResourceProvider())
             .Build();

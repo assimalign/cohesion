@@ -19,6 +19,7 @@ internal static class ResourceModelEnvelope
     private const string dependsOnField = "dependsOn";
     private const string bindingsField = "bindings";
     private const string allowStateChangeField = "allowStateChange";
+    private const string metadataField = "metadata";
     private const string propertiesField = "properties";
     private const string resourceField = "resource";
     private const string orderField = "order";
@@ -76,6 +77,23 @@ internal static class ResourceModelEnvelope
             if (!resource.AllowStateChange)
             {
                 writer.WriteBoolean(allowStateChangeField, false);
+            }
+            if (resource.Metadata.Count > 0)
+            {
+                writer.WriteStartObject(metadataField);
+                foreach (var (key, value) in resource.Metadata)
+                {
+                    if (key.Length == 0)
+                    {
+                        throw Invalid(ErrorMessages.ModelMetadataKeyEmpty, metadataField);
+                    }
+                    if (value is null)
+                    {
+                        throw Invalid(ErrorMessages.ModelFieldInvalid, metadataField + "." + key);
+                    }
+                    writer.WriteString(key, value);
+                }
+                writer.WriteEndObject();
             }
 
             writer.WriteStartObject(propertiesField);
@@ -177,6 +195,17 @@ internal static class ResourceModelEnvelope
         }
 
         resource.AllowStateChange = allowStateChange;
+        if (item.TryReadProperty(metadataField, out var metadata))
+        {
+            foreach (var (key, value) in metadata.ReadProperties())
+            {
+                if (key.Length == 0)
+                {
+                    throw Invalid(ErrorMessages.ModelMetadataKeyEmpty, metadataField);
+                }
+                resource.Metadata[key] = value.ReadString();
+            }
+        }
         return (resource, dependsOn, bindings);
     }
 

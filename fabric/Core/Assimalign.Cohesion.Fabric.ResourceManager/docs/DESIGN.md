@@ -23,9 +23,9 @@ root model and the platform contracts. Nothing here references a host or an area
 
 ## Decisions
 
-**One resource manager serves one tenant and one platform.** `IResourceManagerContext.Platform` is a single
-platform. The builder contract accepts a platform through `AddPlatform`, and the host refuses a build with none or
-with more than one.
+**One resource manager serves one tenant and one platform.** The builder takes a tenant name through `UseTenant`
+and a platform through `AddPlatform`. The context exposes them as `TenantId Tenant` and `IResourceManagerPlatform Platform`.
+The host requires exactly one of each.
 
 **A provider owns one category.** `IResourceManagerProvider.Category` names it, and the host keeps one provider per
 category. The rejected alternative was a provider that claims resources by inspecting them: two providers could then
@@ -57,8 +57,12 @@ property. A provider that has such verbs also implements `IResourceActionProvide
 an action: it goes through `IResourceManagerClient.ChangeAsync` with a `ResourceChangeRequest`, and only the
 properties the resource's definition lists as writable can change.
 
-**A change and an action name the revision they were made against.** Both requests carry `Revision`. The host refuses
-a request whose revision is not the current one, so a caller never changes a deployment it has not seen.
+**A change and an action name the revision they were made against.** Both requests carry `Revision`, and the host
+requires the current revision. A successful change advances that revision by one. `ChangeAsync` returns diagnostics
+through `ResourceValidationContext`.
+
+**Metadata is for people and tools that read resources** (decided 2026-12-08). Providers and platforms must not
+read metadata or let it affect plans, revisions, hashes, or what they deploy.
 
 **Access is one question.** `IResourceAccessProvider.CheckAccessAsync(credential, permission, scope)` answers whether
 the holder of a credential has a permission on an application or on a resource. A permission is a string of the form

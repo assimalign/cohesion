@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Threading.Tasks;
 
 using Shouldly;
@@ -17,7 +18,7 @@ public sealed class ResourceManagerActionTests
     {
         // Arrange
         var provider = new ActionProvider();
-        var manager = ResourceManagerBuilder.Create().AddPlatform(new TestPlatform(provider)).Build();
+        var manager = ResourceManagerBuilder.Create().UseTenant(_application.Tenant.Name).AddPlatform(new TestPlatform(provider)).Build();
         var resource = new TestResource("owner");
         var deployed = await manager.DeployAsync(new ResourceModelBuilder(_application).AddResource(resource).Build());
         ResourceActionRequest Request(long revision, string action, object input)
@@ -32,6 +33,8 @@ public sealed class ResourceManagerActionTests
         await Should.ThrowAsync<InvalidOperationException>(() => manager.InvokeActionAsync(Request(deployed.Revision + 1, ActionProvider.Verb, "now")).AsTask());
         await Should.ThrowAsync<ArgumentException>(() => manager.InvokeActionAsync(Request(deployed.Revision, ActionProvider.Verb, 42)).AsTask());
         await Should.ThrowAsync<InvalidOperationException>(() => manager.InvokeActionAsync(Request(deployed.Revision, "stop", "now")).AsTask());
+        var mismatched = Request(deployed.Revision, ActionProvider.Verb, "now") with { TenantId = new TenantId("other") };
+        await Should.ThrowAsync<KeyNotFoundException>(() => manager.InvokeActionAsync(mismatched).AsTask());
         provider.Invoked.Count.ShouldBe(1);
     }
 }

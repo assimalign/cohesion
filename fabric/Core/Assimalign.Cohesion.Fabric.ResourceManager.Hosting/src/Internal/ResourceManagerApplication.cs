@@ -185,6 +185,7 @@ internal sealed class ResourceManagerApplication
                 return validation;
             }
 
+            var revision = checked(current.Revision + 1);
             var diagnostics = new List<ResourceDiagnostic>();
             var deployed = await PlanAsync(changed, diagnostics, cancellationToken).ConfigureAwait(false);
             var outputs = new Dictionary<ResourceOutputReference, string>(current.Outputs);
@@ -202,7 +203,7 @@ internal sealed class ResourceManagerApplication
             var resources = current.Resources
                 .Select(resource => resource.Resource.Id.Equals(deployed!.Resource.Id) ? deployed : resource)
                 .ToArray();
-            await _store.SaveAsync(_application, current with { Resources = resources, Outputs = outputs }, cancellationToken)
+            await _store.SaveAsync(_application, current with { Revision = revision, Resources = resources, Outputs = outputs }, cancellationToken)
                 .ConfigureAwait(false);
             return validation;
         }

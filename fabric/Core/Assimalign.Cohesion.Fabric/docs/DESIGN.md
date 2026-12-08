@@ -51,6 +51,11 @@ the copy with the same prerequisites. It throws when the resource has `AllowStat
 property is not listed or is named twice, and when a value is missing or has the wrong type. The original resource is
 left as it is, so a change that fails validation costs nothing.
 
+**Metadata belongs to the resource.** `IResource.Metadata` starts as an empty, ordinal dictionary on `Resource`.
+An AppHost fills it during declaration for people and tools that read resources. Each detached resource gets its
+own dictionary. A resource change carries the metadata forward while applying only the desired properties named by
+the definition.
+
 ## Building a model
 
 The diagram shows the passes of `ResourceModelBuilder.Build()`.
@@ -99,14 +104,17 @@ each resource writes and reads its own properties:
       "id": "cohesion.web/app/api",
       "dependsOn": ["cohesion.identity/identity/api"],
       "bindings": [{ "resource": "cohesion.identity/identity/api" }],
+      "metadata": { "owner": "payments" },
       "properties": { }
     }
   ]
 }
 ```
 
-`dependsOn` and `bindings` are written only when they have entries, a binding writes `"order": "ownerFirst"` only for
-that order, and `allowStateChange` is written only when it is `false`.
+`dependsOn`, `bindings`, and `metadata` are written only when they have entries. A binding writes `"order": "ownerFirst"`
+only for that order. The document writes `allowStateChange` only when it is `false`.
+The `metadata` object accepts unique, nonempty, case-sensitive keys and string values. An invalid entry fails with
+`InvalidDataException` naming the field.
 
 **A resource writes itself; no JSON type mirrors it** (decided 2026-12-07). `Resource.WriteProperties(writer)` writes property names and
 values through `ResourceModelWriter`. A type that is read back implements `IResourceReadable<TSelf>`, whose static
@@ -116,7 +124,8 @@ reader and the writer, no public signature of an area names a `System.Text.Json`
 
 **Unknown fields are fatal.** The reader records each property it hands out. After a resource has read its
 properties, and again after the envelope is read, `EnsureAllRead` throws `InvalidDataException` naming the property
-that nobody read. A category that the `ResourceModelSerializerContext` does not list, a duplicated ID, a prerequisite
+that nobody read. The JSON parser refuses a duplicated field.
+A category that the `ResourceModelSerializerContext` does not list, a duplicated ID, a prerequisite
 or binding that names a missing resource, and a resource whose `Read` throws all refuse the document with
 `InvalidDataException`.
 

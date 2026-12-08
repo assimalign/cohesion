@@ -4,6 +4,9 @@
   <resheader name="version"><value>2.0</value></resheader>
   <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
   <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+  <data name="TenantMissing" xml:space="preserve"><value>A resource manager needs a tenant. Call UseTenant before Build.</value></data>
+  <data name="TenantDuplicate" xml:space="preserve"><value>A resource manager serves one tenant. UseTenant was called more than once.</value></data>
+  <data name="TenantMismatch" xml:space="preserve"><value>This resource manager cannot deploy a model for tenant '{0}'.</value></data>
   <data name="PlatformMissing" xml:space="preserve"><value>A resource manager needs a platform. Call AddPlatform before Build.</value></data>
   <data name="PlatformDuplicate" xml:space="preserve"><value>A resource manager deploys to one platform. AddPlatform was called more than once.</value></data>
   <data name="ProviderDuplicate" xml:space="preserve"><value>More than one provider operates category '{0}'.</value></data>

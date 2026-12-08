@@ -32,6 +32,7 @@ public sealed class ResourceDefinitionChangeTests
     {
         // Arrange
         var resource = CreateResource();
+        resource.Metadata["owner"] = "payments";
         var definition = new ChangeableTestDefinition(resource, [_prerequisite]);
 
         // Act
@@ -46,6 +47,9 @@ public sealed class ResourceDefinitionChangeTests
         typed.Resource.Properties.Label.ShouldBe("new");
         typed.Resource.Properties.Owner.ShouldBe("team");
         resource.Properties.Label.ShouldBe("old");
+        typed.Resource.Metadata["owner"].ShouldBe("payments");
+        typed.Resource.Metadata["owner"] = "billing";
+        resource.Metadata["owner"].ShouldBe("payments");
     }
 
     [Fact(DisplayName = "Cohesion Test [Fabric] - WithChanges: Should refuse a resource that does not allow state change")]

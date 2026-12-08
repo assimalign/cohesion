@@ -33,7 +33,7 @@ public sealed class DirectoryIdentityProvider : IdentityProvider
 A resource manager adds it once:
 
 ```csharp
-ResourceManagerBuilder builder = ResourceManagerBuilder.Create().AddPlatform(platform);
+ResourceManagerBuilder builder = ResourceManagerBuilder.Create().UseTenant("contoso").AddPlatform(platform);
 builder.AddIdentityProvider(new DirectoryIdentityProvider());
 
 ResourceManagerHost manager = builder.Build();

@@ -14,6 +14,7 @@ Add the provider to a resource manager beside a platform that operates workloads
 
 ```csharp
 ResourceManagerHost manager = ResourceManagerBuilder.Create()
+    .UseTenant("contoso")
     .AddPlatform(platform)
     .AddProvider(new WebResourceProvider())
     .Build();

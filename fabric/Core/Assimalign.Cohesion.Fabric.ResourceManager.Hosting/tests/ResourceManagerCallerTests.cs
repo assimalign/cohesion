@@ -83,6 +83,22 @@ public sealed class ResourceManagerCallerTests
         log.ShouldBeEmpty();
     }
 
+    [Fact(DisplayName = "Cohesion Test [Fabric.ResourceManager.Hosting] - AsCaller: Should check access before rejecting a foreign tenant")]
+    public async Task DeployAsync_WithDeniedForeignTenant_ShouldCheckAccessFirst()
+    {
+        // Arrange
+        var (manager, log, access) = CreateManager(granted: false);
+        var foreign = new ApplicationId(new TenantId("other"), _application.Name);
+        var caller = manager.AsCaller(Credential);
+
+        // Act
+        await Should.ThrowAsync<UnauthorizedAccessException>(async () => await caller.DeployAsync(new ResourceModel(foreign, [])));
+
+        // Assert
+        access.Checks.ShouldBe([(Credential, "cohesion.fabric/application/deploy", (object)foreign)]);
+        log.ShouldBeEmpty();
+    }
+
     [Fact(DisplayName = "Cohesion Test [Fabric.ResourceManager.Hosting] - AsCaller: Should refuse a denied read")]
     public async Task GetResourceAsync_WhenDenied_ShouldThrow()
     {
@@ -155,6 +171,7 @@ public sealed class ResourceManagerCallerTests
     {
         // Arrange
         var manager = ResourceManagerBuilder.Create()
+            .UseTenant(_application.Tenant.Name)
             .AddPlatform(new TestPlatform(new RecordingProvider(ResourceCategory.WebApp, [])))
             .Build();
 
@@ -178,7 +195,7 @@ public sealed class ResourceManagerCallerTests
     public void AddAccessProvider_Twice_ShouldThrow()
     {
         // Arrange
-        var builder = ResourceManagerBuilder.Create().AddAccessProvider(new TestAccessProvider(granted: true));
+        var builder = ResourceManagerBuilder.Create().UseTenant(_application.Tenant.Name).AddAccessProvider(new TestAccessProvider(granted: true));
 
         // Act & Assert
         Should.Throw<InvalidOperationException>(() => builder.AddAccessProvider(new TestAccessProvider(granted: true)));
@@ -189,6 +206,7 @@ public sealed class ResourceManagerCallerTests
         var log = new List<string>();
         var access = new TestAccessProvider(granted);
         var manager = ResourceManagerBuilder.Create()
+            .UseTenant(_application.Tenant.Name)
             .AddPlatform(new TestPlatform(new RecordingProvider(ResourceCategory.WebApp, log)))
             .AddAccessProvider(access)
             .Build();
@@ -199,7 +217,7 @@ public sealed class ResourceManagerCallerTests
     {
         var provider = new ActionProvider();
         var access = new TestAccessProvider(granted);
-        var manager = ResourceManagerBuilder.Create().AddPlatform(new TestPlatform(provider)).AddAccessProvider(access).Build();
+        var manager = ResourceManagerBuilder.Create().UseTenant(_application.Tenant.Name).AddPlatform(new TestPlatform(provider)).AddAccessProvider(access).Build();
         var resource = new TestResource("owner");
         var deployed = await manager.DeployAsync(new ResourceModelBuilder(_application).AddResource(resource).Build());
         return (manager, provider, access, new ResourceActionRequest(_application.Tenant, _application, resource.Id, deployed.Revision, ActionProvider.Verb, "now"));

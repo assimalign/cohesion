@@ -7,6 +7,8 @@ internal sealed class CapturingBuilder : IResourceManagerBuilder
 {
     internal List<IResourceManagerProvider> Providers { get; } = [];
 
+    public IResourceManagerBuilder UseTenant(TenantName tenant) => throw new NotSupportedException();
+
     public IResourceManagerBuilder AddProvider(IResourceManagerProvider provider)
     {
         Providers.Add(provider);

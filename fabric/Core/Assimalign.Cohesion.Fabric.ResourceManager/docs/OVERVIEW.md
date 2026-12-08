@@ -1,7 +1,7 @@
 # Assimalign.Cohesion.Fabric.ResourceManager
 
-The contracts of a resource manager: the process that receives an application's resource model and applies it to one
-platform. A provider package and a platform package implement these contracts; a caller deploys and changes resources
+The contracts of a resource manager that serves one tenant and applies its application models to one platform.
+A provider package and a platform package implement these contracts. A caller deploys and changes resources
 through the client. The project holds no host. It references `Assimalign.Cohesion.Fabric` and
 `Assimalign.Cohesion.Fabric.Platforms`.
 
@@ -12,7 +12,7 @@ through the client. The project holds no host. It references `Assimalign.Cohesio
 | `IResourceManagerPlatform` | Names a platform and brings its providers |
 | `IResourceAccessProvider` | Decides whether a credential's holder has a permission on an application or a resource |
 | `IResourceManagerClient` | Deploys a model, reads a resource, changes its properties and invokes an action |
-| `IResourceManagerBuilder`, `IResourceManager`, `IResourceManagerContext` | Compose, start and stop a resource manager |
+| `IResourceManagerBuilder`, `IResourceManager`, `IResourceManagerContext` | Compose, start and stop a resource manager. Set its tenant with `UseTenant` and read it through `Context.Tenant` |
 
 The records that travel through them are `ResourcePlan`, `ResourceOperationContext`, `ResourceReconcileResult`,
 `ResourceDeployResult`, `ResourceChangeRequest`, `ResourceActionRequest`, `ResourceActionContext`,

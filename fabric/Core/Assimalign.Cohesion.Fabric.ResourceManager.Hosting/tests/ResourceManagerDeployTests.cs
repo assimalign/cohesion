@@ -184,16 +184,88 @@ public sealed class ResourceManagerDeployTests
         second.Revision.ShouldBe(2);
     }
 
+    [Fact(DisplayName = "Cohesion Test [Fabric.ResourceManager.Hosting] - Build: Should refuse a builder without a tenant")]
+    public void Build_WithoutTenant_ShouldThrow()
+    {
+        // Arrange
+        var builder = ResourceManagerBuilder.Create().AddPlatform(new TestPlatform());
+
+        // Act & Assert
+        Should.Throw<InvalidOperationException>(() => builder.Build()).Message.ShouldContain("Call UseTenant");
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Fabric.ResourceManager.Hosting] - UseTenant: Should refuse a second tenant")]
+    public void UseTenant_Twice_ShouldThrow()
+    {
+        // Arrange
+        IResourceManagerBuilder builder = ResourceManagerBuilder.Create().AddPlatform(new TestPlatform());
+        builder.UseTenant(_application.Tenant.Name).ShouldBeSameAs(builder);
+
+        // Act & Assert
+        Should.Throw<InvalidOperationException>(() => builder.UseTenant("other")).Message.ShouldContain("UseTenant was called more than once");
+        builder.Build().Context.Tenant.ShouldBe(_application.Tenant);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Fabric.ResourceManager.Hosting] - DeployAsync: Should refuse another tenant without applying or storing anything")]
+    public async Task DeployAsync_WithAnotherTenant_ShouldReturnErrorAndApplyNothing()
+    {
+        // Arrange
+        var log = new List<string>();
+        var manager = Build(new RecordingProvider(TestResource.Owners, log));
+        var foreign = new ApplicationId(new TenantId("other"), _application.Name);
+        var resource = new TestResource("owner");
+        var model = new ResourceModelBuilder(foreign).AddResource(resource).Build();
+        var address = new ResourceAddress(foreign, resource.Id);
+
+        // Act
+        var result = await manager.DeployAsync(model);
+
+        // Assert
+        result.Revision.ShouldBe(0);
+        var diagnostic = result.Diagnostics.ShouldHaveSingleItem();
+        diagnostic.Code.ShouldBe("TenantMismatch");
+        diagnostic.Severity.ShouldBe(ResourceDiagnosticSeverity.Error);
+        diagnostic.Message.ShouldContain("'other'");
+        diagnostic.Message.ShouldNotContain(_application.Tenant.Name.Value);
+        log.ShouldBeEmpty();
+        await Should.ThrowAsync<KeyNotFoundException>(async () => await manager.GetResourceAsync(address));
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Fabric.ResourceManager.Hosting] - Requests: Should treat another tenant as an undeployed application")]
+    public async Task Requests_WithAnotherTenant_ShouldMatchUndeployedApplication()
+    {
+        // Arrange
+        var manager = Build();
+        var foreign = new ApplicationId(new TenantId("other"), _application.Name);
+        var empty = ResourceManagerBuilder.Create().UseTenant(foreign.Tenant.Name).AddPlatform(new TestPlatform()).Build();
+        var address = new ResourceAddress(foreign, new TestResource("owner").Id);
+        var change = new ResourceChangeRequest(address, 0, []);
+        var action = new ResourceActionRequest(foreign.Tenant, foreign, address.Resource, 0, ActionProvider.Verb, "now");
+
+        // Act
+        var foreignRead = await Should.ThrowAsync<KeyNotFoundException>(async () => await manager.GetResourceAsync(address));
+        var missingRead = await Should.ThrowAsync<KeyNotFoundException>(async () => await empty.GetResourceAsync(address));
+        var foreignChange = await Should.ThrowAsync<KeyNotFoundException>(async () => await manager.ChangeAsync(change));
+        var missingChange = await Should.ThrowAsync<KeyNotFoundException>(async () => await empty.ChangeAsync(change));
+        var foreignAction = await Should.ThrowAsync<KeyNotFoundException>(async () => await manager.InvokeActionAsync(action));
+        var missingAction = await Should.ThrowAsync<KeyNotFoundException>(async () => await empty.InvokeActionAsync(action));
+
+        // Assert
+        foreignRead.Message.ShouldBe(missingRead.Message);
+        foreignChange.Message.ShouldBe(missingChange.Message);
+        foreignAction.Message.ShouldBe(missingAction.Message);
+    }
+
     [Fact(DisplayName = "Cohesion Test [Fabric.ResourceManager.Hosting] - Build: Should refuse a builder without a platform")]
     public void Build_WithoutPlatform_ShouldThrow()
     {
-        Should.Throw<InvalidOperationException>(() => ResourceManagerBuilder.Create().Build()).Message.ShouldContain("AddPlatform");
+        Should.Throw<InvalidOperationException>(() => ResourceManagerBuilder.Create().UseTenant(_application.Tenant.Name).Build()).Message.ShouldContain("AddPlatform");
     }
 
     [Fact(DisplayName = "Cohesion Test [Fabric.ResourceManager.Hosting] - Build: Should refuse two platforms")]
     public void Build_WithTwoPlatforms_ShouldThrow()
     {
-        var builder = ResourceManagerBuilder.Create().AddPlatform(new TestPlatform()).AddPlatform(new TestPlatform());
+        var builder = ResourceManagerBuilder.Create().UseTenant(_application.Tenant.Name).AddPlatform(new TestPlatform()).AddPlatform(new TestPlatform());
 
         Should.Throw<InvalidOperationException>(() => builder.Build()).Message.ShouldContain("more than once");
     }
@@ -202,6 +274,7 @@ public sealed class ResourceManagerDeployTests
     public void Build_WithDuplicateCategory_ShouldThrow()
     {
         var builder = ResourceManagerBuilder.Create()
+            .UseTenant(_application.Tenant.Name)
             .AddPlatform(new TestPlatform(new RecordingProvider(TestResource.Owners, [])))
             .AddProvider(_ => new RecordingProvider(TestResource.Owners, []));
 
@@ -209,7 +282,7 @@ public sealed class ResourceManagerDeployTests
     }
 
     private static ResourceManagerHost Build(params IResourceManagerProvider[] providers)
-        => ResourceManagerBuilder.Create().AddPlatform(new TestPlatform(providers)).Build();
+        => ResourceManagerBuilder.Create().UseTenant(_application.Tenant.Name).AddPlatform(new TestPlatform(providers)).Build();
 
     private static ResourceModel Model(params IResource[] resources)
     {
