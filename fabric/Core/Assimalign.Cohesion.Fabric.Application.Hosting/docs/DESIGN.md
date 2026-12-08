@@ -25,6 +25,8 @@ Identity exposes this through a fluent extension. In a Web declaration, `web.Wit
 
 The built application retains the resource model and uses its application context to invoke `IApplicationRunner` at startup. A hosting adapter can publish the model to an installed ResourceManager. ResourceManager owns cross-application deployment resolution, provider execution, and applied-state persistence.
 
+**The application validates before it deploys** (decided 2026-12-08). At startup, before it calls the runner, the application calls `ValidateAsync` on every definition of the model, each with a fresh `ResourceValidationContext`. If any diagnostic is an error, the start fails with an `InvalidOperationException` that lists each error on its own line as `resource id: code at path: message` (without `at path` when the diagnostic has none), and the runner is not called. Warnings do not stop the start. The checks a resource manager runs at deploy time still run there; this check makes an AppHost fail on its own machine first.
+
 ## Platform resources
 
 The optional Platforms library lets platform packages declare native resources through `IPlatformResource`. A platform-aware host selects the portable resources and those for its target. ResourceManager validates and orders the selected model.

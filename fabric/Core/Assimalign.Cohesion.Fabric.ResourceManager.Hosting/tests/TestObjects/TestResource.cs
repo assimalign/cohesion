@@ -20,6 +20,8 @@ internal sealed class TestResource : Resource
 
     internal bool Invalid { get; init; }
 
+    internal string? InvalidPath { get; init; }
+
     protected override ResourceDefinition CreateDefinition(IReadOnlyList<ResourceId> dependsOn) => new Definition(this, dependsOn);
 
     private sealed class Definition : ResourceDefinition
@@ -36,7 +38,7 @@ internal sealed class TestResource : Resource
         {
             if (_resource.Invalid)
             {
-                context.AddDiagnostic(new ResourceDiagnostic(ResourceDiagnosticSeverity.Error, "TestInvalid", "invalid"));
+                context.AddDiagnostic(new ResourceDiagnostic(ResourceDiagnosticSeverity.Error, "TestInvalid", "invalid", _resource.InvalidPath));
             }
             return default;
         }

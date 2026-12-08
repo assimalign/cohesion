@@ -1,11 +1,9 @@
 # Assimalign.Cohesion.Fabric.Workloads Design
 
-> **Status, 2026-12-08.** Parts of this document describe the removed AppHost surface: the driver contract, the capability model and `WorkloadsJsonContext`. That code is deleted. `fabric/README.md` lists what ships.
-
 ## Design intent
 
-Fabric.Workloads defines the portable desired state and the contract a platform implements to
-run it. Typed platform options in `spec.platforms.<platform>` carry platform-specific settings.
+Fabric.Workloads defines the portable desired state of a workload. A platform realizes it through
+a `WorkloadResourceProvider` from Fabric.Workloads.ResourceManager.
 
 ## Family map
 
@@ -18,33 +16,59 @@ flowchart LR
     Model --> Programs["Assimalign.Cohesion.Fabric.Programs"]
 ```
 
+## The resource
+
+`WorkloadResource` derives from `Resource<WorkloadResourceProperties>`, the same shape as the web
+resource. Its category is `cohesion.workloads/workload`. One type covers image and program
+workloads (decided 2026-12-08): `Image` and `Program` sit side by side in the flat properties,
+and the definition requires exactly one. `Source` is computed from them and throws
+`InvalidOperationException` when the properties name neither or both.
+
+The properties are `Image`, `Program`, `Tier`, `Replicas` (default 1), `Ports`, `Settings`
+(ordinal keys), `Stateful`, `OneShot`, `Mounts`, `Readiness` and `Identity`. The collections are
+created with the properties and cannot be replaced. `WorkloadPort`, `WorkloadMount`,
+`WorkloadProbe` and `WorkloadSource` keep their own constructor checks.
+
 ## Decisions
 
-- Capability checks report unsupported fields as errors and allow emulation according to environment
-  policy. Drivers validate the proposed state, preflight it against the live platform, and reconcile
-  it into a `WorkloadObservation`. `WorkloadCapabilities` stores field support in `WorkloadSupport`
-  and `WorkloadSupportLevel` and exposes its `WorkloadIsolation` enum through the `isolation` JSON key.
-- Mounts use `FabricRef` to address volumes. The source factories select one program or image.
-  Capability checks report `WorkloadSourceAmbiguous` if JSON yields both or neither.
-- `WorkloadSpec` can gain fields as drivers adopt them. The small driver contract is shared
-  across platforms. Drivers own revision and workload-hash decisions.
-- `WorkloadPort` and `WorkloadPortProtocol` describe listening ports without a dependency on
-  Fabric.Programs. Port validation keeps the same name grammar and number range. JSON keeps the
-  `port` key, uses `Tcp` and `Udp`, and omits the default protocol. AppHosts use
-  Fabric.Programs' `ProgramPort` and `PortProtocol`.
+- **Rules run at admission, not at construction** (decided 2026-12-08).
+  `WorkloadResourceDefinition.ValidateAsync` reports each broken rule as an error diagnostic.
+  `WorkloadsModelSection` only records prerequisites: each mounted volume and each local resource
+  whose output a setting reads.
+- **A change may replace `replicas`.** It is the one entry in `Writable`. The value must be an
+  `int`; a value of another type is refused by `WithChanges`.
 
-## Driver registration
+| Code | Path | Rule |
+| --- | --- | --- |
+| `WorkloadSourceRequired` | none | An image, or a program with a project path or assembly name |
+| `WorkloadSourceAmbiguous` | none | Not both an image and a program |
+| `WorkloadTierRequiresProgram` | `tier` | A tier is not blank and needs a program |
+| `WorkloadReplicasInvalid` | `replicas` | Zero or more replicas |
+| `WorkloadStatefulReplicasInvalid` | `replicas` | A stateful workload runs at most one replica |
+| `WorkloadMountRequiresStateful` | `mounts` | Only a stateful workload mounts volumes |
+| `WorkloadMountPathDuplicate` | `mounts[i].path` | One volume per mount path |
 
-Fabric.Workloads.ResourceModel owns `IWorkloadDriver<TExtension>`. It implements `IFabricDriver` and
-identifies `Cohesion.Workloads/workloads`. Platforms register their implementation with
-`IFabricPlatformRegistry.AddDriver<IWorkloadDriver<TExtension>>(driver)`. Callers can require
-`WorkloadResourceTypes.Workloads` when creating the platform registration and then use `TryGetDriver`
-to retrieve the driver.
+## The document
 
-`WorkloadSource.Tier` holds the optional program tier at `spec.source.tier`. When the tier is omitted,
-the generated bridge selects the program's primary entry.
+```json
+{
+  "program": { "projectPath": "Jobs/Jobs.csproj", "assemblyName": "Test.Jobs" },
+  "tier": "batch",
+  "replicas": 1,
+  "ports": [{ "name": "http", "number": 8080, "protocol": "Tcp" }],
+  "settings": { "Label": "jobs", "Upstream": { "$ref": "tenants/test/applications/catalog/providers/cohesion.storage/volume/resources/data", "output": "url" } },
+  "stateful": true,
+  "oneShot": false,
+  "mounts": [{ "volume": "cohesion.storage/volume/data", "path": "/data" }],
+  "readiness": { "port": "http", "path": "/ready", "period": "00:00:10" },
+  "identity": "cohesion.identity/identity/worker"
+}
+```
 
-## AOT posture
-
-`WorkloadsJsonContext` uses source-generated serialization and rejects unknown properties. The
-shared model supplies closed converters for structural reference values.
+An image workload writes `"image": "example.com/jobs:1"` in place of `program` and `tier`. The
+probe period is a time span in the invariant `c` format. Enumerations travel by name. A setting is
+a plain string when it is a literal and a reference object when it is an output. Read accepts
+both or neither of `image` and `program` and leaves that to the definition. An unknown property, a
+missing required field (a port's `name` or `number`, a mount's `volume` or `path`, the probe's
+`port` or `path`) or a malformed value makes the serializer refuse the document with an
+`InvalidDataException` that names the field.

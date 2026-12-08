@@ -39,14 +39,10 @@ public sealed class WebResourceProvider : IResourceManagerProvider
             throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.WebProjectPathMissing, web.Id));
         }
 
-        var workload = new ProgramWorkloadResource(web.Name, program.ProjectPath, program.AssemblyName)
-        {
-            Spec = new WorkloadSpec
-            {
-                Ports = [new WorkloadPort("http", 8080)],
-                Identity = web.TryGetIdentity(out var identity) ? identity.Id : (ResourceId?)null,
-            },
-        };
+        var workload = new WorkloadResource(web.Name);
+        workload.Properties.Program = new ProgramInfo { ProjectPath = program.ProjectPath, AssemblyName = program.AssemblyName };
+        workload.Properties.Ports.Add(new WorkloadPort("http", 8080));
+        workload.Properties.Identity = web.TryGetIdentity(out var identity) ? identity.Id : (ResourceId?)null;
         return Task.FromResult(new ResourcePlan { Children = [workload] });
     }
 

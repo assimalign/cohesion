@@ -31,13 +31,13 @@ public static class WebResourceExtensions
     }
 
     /// <summary>
-    /// 
+    /// Web extensions for <see cref="IResourceModelBuilder "/>
     /// </summary>
     /// <param name="builder"></param>
     extension(IResourceModelBuilder builder)
     {
         /// <summary>
-        /// 
+        /// Gets the Web section for the application.
         /// </summary>
         public ProgramResourceBuilder<WebResource, WebResourceProperties> Web
         {

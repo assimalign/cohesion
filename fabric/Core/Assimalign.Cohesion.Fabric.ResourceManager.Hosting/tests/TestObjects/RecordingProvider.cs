@@ -22,6 +22,8 @@ internal sealed class RecordingProvider : IResourceManagerProvider
     internal Func<ResourceOperationContext, ResourceReconcileResult> Reconcile { get; init; } =
         static _ => new ResourceReconcileResult { State = ResourceReconcileState.Ready };
 
+    internal Func<ResourceOperationContext, bool> Release { get; init; } = static _ => true;
+
     internal List<ResourceOperationContext> Reconciled { get; } = [];
 
     public Task<ResourcePlan> PlanAsync(IResource resource, CancellationToken cancellationToken = default)
@@ -40,6 +42,6 @@ internal sealed class RecordingProvider : IResourceManagerProvider
     public ValueTask<bool> ReleaseAsync(ResourceOperationContext context, CancellationToken cancellationToken = default)
     {
         _log.Add($"release {context.Resource.Name}");
-        return ValueTask.FromResult(true);
+        return ValueTask.FromResult(Release(context));
     }
 }

@@ -19,6 +19,7 @@ internal sealed class JsonResourceModelReader : ResourceModelReader
     private readonly string _path;
     private HashSet<string>? _read;
     private List<JsonResourceModelReader>? _children;
+    private Dictionary<string, JsonResourceModelReader>? _properties;
 
     internal JsonResourceModelReader(JsonElement element, string path)
     {
@@ -57,7 +58,7 @@ internal sealed class JsonResourceModelReader : ResourceModelReader
             return false;
         }
         (_read ??= new HashSet<string>(StringComparer.Ordinal)).Add(name);
-        value = AddChild(element, _path + "." + name);
+        value = GetProperty(name, element);
         return true;
     }
 
@@ -73,6 +74,21 @@ internal sealed class JsonResourceModelReader : ResourceModelReader
             items.Add(AddChild(item, string.Create(CultureInfo.InvariantCulture, $"{_path}[{items.Count}]")));
         }
         return items;
+    }
+
+    public override IEnumerable<KeyValuePair<string, ResourceModelReader>> ReadProperties()
+    {
+        if (_element.ValueKind != JsonValueKind.Object)
+        {
+            throw KindInvalid("an object");
+        }
+        var properties = new List<KeyValuePair<string, ResourceModelReader>>();
+        foreach (var property in _element.EnumerateObject())
+        {
+            (_read ??= new HashSet<string>(StringComparer.Ordinal)).Add(property.Name);
+            properties.Add(new(property.Name, GetProperty(property.Name, property.Value)));
+        }
+        return properties;
     }
 
     public override bool TryReadReference([NotNullWhen(true)] out ResourceOutputReference? reference)
@@ -124,6 +140,18 @@ internal sealed class JsonResourceModelReader : ResourceModelReader
                 child.Verify();
             }
         }
+    }
+
+    // A property read twice, by name or by enumeration, gets the same reader, so what either read counts.
+    private JsonResourceModelReader GetProperty(string name, JsonElement element)
+    {
+        if ((_properties ??= new Dictionary<string, JsonResourceModelReader>(StringComparer.Ordinal)).TryGetValue(name, out var child))
+        {
+            return child;
+        }
+        child = AddChild(element, _path + "." + name);
+        _properties[name] = child;
+        return child;
     }
 
     private JsonResourceModelReader AddChild(JsonElement element, string path)

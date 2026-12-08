@@ -13,4 +13,10 @@
   <data name="ReplicasNegative" xml:space="preserve"><value>A workload runs zero or more replicas.</value></data>
   <data name="WorkloadPortNumberInvalid" xml:space="preserve"><value>{0} is not a port number. Write a number from 1 to 65535.</value></data>
   <data name="WorkloadPortNameInvalid" xml:space="preserve"><value>'{0}' is not a port name. Write lowercase letters, digits and hyphens, starting with a letter, at most 63 characters, for example "metrics".</value></data>
+  <data name="WorkloadSourceRequired" xml:space="preserve"><value>A workload names an image or a program with a project path or an assembly name.</value></data>
+  <data name="WorkloadStatefulReplicasInvalid" xml:space="preserve"><value>A stateful workload runs at most one replica.</value></data>
+  <data name="WorkloadMountRequiresStateful" xml:space="preserve"><value>A workload must be stateful to mount a volume.</value></data>
+  <data name="WorkloadMountPathDuplicate" xml:space="preserve"><value>Another volume is already mounted at '{0}'.</value></data>
+  <data name="PropertyRequired" xml:space="preserve"><value>The property '{0}' of the resource '{1}' is required.</value></data>
+  <data name="PropertyInvalid" xml:space="preserve"><value>The property '{0}' of the resource '{1}' has a value that cannot be read: {2}</value></data>
 </root>

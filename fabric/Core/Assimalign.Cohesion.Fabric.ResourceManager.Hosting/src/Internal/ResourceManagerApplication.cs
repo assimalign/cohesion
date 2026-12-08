@@ -41,7 +41,7 @@ internal sealed class ResourceManagerApplication
             {
                 var validation = new ResourceValidationContext();
                 await entry.ValidateAsync(validation, cancellationToken).ConfigureAwait(false);
-                diagnostics.AddRange(validation.Diagnostics);
+                diagnostics.AddRange(Stamp(validation.Diagnostics, entry.Resource.Id));
                 RequireProvider(entry.Resource, diagnostics);
             }
             if (HasError(diagnostics))
@@ -173,8 +173,13 @@ internal sealed class ResourceManagerApplication
 
             var existing = Find(current, request.Resource.Resource);
             var changed = existing.Definition.WithChanges(request.Changes);
+            var checks = new ResourceValidationContext();
+            await changed.ValidateAsync(checks, cancellationToken).ConfigureAwait(false);
             var validation = new ResourceValidationContext();
-            await changed.ValidateAsync(validation, cancellationToken).ConfigureAwait(false);
+            foreach (var diagnostic in Stamp(checks.Diagnostics, changed.Resource.Id))
+            {
+                validation.AddDiagnostic(diagnostic);
+            }
             if (validation.HasError)
             {
                 return validation;
@@ -258,7 +263,7 @@ internal sealed class ResourceManagerApplication
         var context = CreateContext(resource, plan, outputs);
         var result = await _providers[resource.Category].ReconcileAsync(context, cancellationToken).ConfigureAwait(false);
         ArgumentNullException.ThrowIfNull(result);
-        diagnostics.AddRange(result.Diagnostics);
+        diagnostics.AddRange(Stamp(result.Diagnostics, resource.Id));
         if (result.State == ResourceReconcileState.Failed)
         {
             if (!result.Diagnostics.Any(static diagnostic => diagnostic.Severity == ResourceDiagnosticSeverity.Error))
@@ -295,7 +300,10 @@ internal sealed class ResourceManagerApplication
         if (!released)
         {
             diagnostics.Add(new ResourceDiagnostic(ResourceDiagnosticSeverity.Warning, nameof(ResourceManagerErrorMessages.ReleaseIncomplete),
-                string.Format(CultureInfo.CurrentCulture, ResourceManagerErrorMessages.ReleaseIncomplete, resource.Id), resource.Id.ToString()));
+                string.Format(CultureInfo.CurrentCulture, ResourceManagerErrorMessages.ReleaseIncomplete, resource.Id))
+            {
+                Resource = resource.Id,
+            });
             return;
         }
         foreach (var reference in outputs.Keys.Where(reference => reference.Resource.Equals(resource.Id)).ToArray())
@@ -333,7 +341,11 @@ internal sealed class ResourceManagerApplication
     }
 
     private static ResourceDiagnostic Error(string code, ResourceId resource, string message)
-        => new(ResourceDiagnosticSeverity.Error, code, message, resource.ToString());
+        => new(ResourceDiagnosticSeverity.Error, code, message) { Resource = resource };
+
+    // Puts the resource on each diagnostic that names none; a resource a provider set is kept.
+    private static IEnumerable<ResourceDiagnostic> Stamp(IEnumerable<ResourceDiagnostic> diagnostics, ResourceId resource)
+        => diagnostics.Select(diagnostic => diagnostic.Resource is null ? diagnostic with { Resource = resource } : diagnostic);
 
     private static bool HasError(List<ResourceDiagnostic> diagnostics)
         => diagnostics.Exists(static diagnostic => diagnostic.Severity == ResourceDiagnosticSeverity.Error);

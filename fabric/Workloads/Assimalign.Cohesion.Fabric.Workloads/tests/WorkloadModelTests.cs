@@ -1,5 +1,5 @@
 using System;
-using System.Collections.Generic;
+using System.Threading.Tasks;
 
 using Shouldly;
 using Xunit;
@@ -16,27 +16,25 @@ public sealed class WorkloadModelTests
         builder.Workloads.Add<TestProject>("jobs", (_, workload) =>
         {
             configured = true;
-            workload.Tier = "batch";
-            workload.Spec = new WorkloadSpec
-            {
-                OneShot = true,
-                Ports = [new WorkloadPort("health", 8080)],
-                Readiness = new WorkloadProbe("health", "/ready"),
-            };
+            workload.Properties.Tier = "batch";
+            workload.Properties.OneShot = true;
+            workload.Properties.Ports.Add(new WorkloadPort("health", 8080));
+            workload.Properties.Readiness = new WorkloadProbe("health", "/ready");
         });
 
         configured.ShouldBeFalse();
         var model = builder.Build();
 
         configured.ShouldBeTrue();
-        var resource = model.Definitions[0].Resource.ShouldBeOfType<ProgramWorkloadResource>();
-        resource.Properties.Program.ProjectPath.ShouldBe(TestProject.Path);
+        var resource = model.Definitions[0].Resource.ShouldBeOfType<WorkloadResource>();
+        resource.Properties.Program!.ProjectPath.ShouldBe(TestProject.Path);
         resource.Properties.Program.AssemblyName.ShouldBe(TestProject.AssemblyName);
         resource.Source.Program.ShouldBe(TestProject.AssemblyName);
         resource.Source.Tier.ShouldBe("batch");
-        resource.Spec.OneShot.ShouldBeTrue();
-        resource.Spec.Readiness!.Port.ShouldBe("health");
-        resource.Spec.Ports[0].Number.ShouldBe(8080);
+        resource.Properties.Image.ShouldBeNull();
+        resource.Properties.OneShot.ShouldBeTrue();
+        resource.Properties.Readiness!.Port.ShouldBe("health");
+        resource.Properties.Ports[0].Number.ShouldBe(8080);
     }
 
     [Fact(DisplayName = "Cohesion Test [Workloads] - Build: Should record a mount and a local output as dependencies")]
@@ -51,18 +49,12 @@ public sealed class WorkloadModelTests
 
         builder.Workloads.Add("jobs", "example.com/jobs:1", (context, workload) =>
         {
-            workload.Spec = new WorkloadSpec
-            {
-                Stateful = true,
-                Mounts = [new WorkloadMount(data.Id, "/data")],
-                Settings = new Dictionary<string, ResourceValue<string>>
-                {
-                    ["Upstream"] = new ResourceValue<string>.Output(new ResourceOutputReference(
-                        context.Tenant.Name, context.Application.Name, upstream.Id, "url")),
-                    ["Catalog"] = new ResourceValue<string>.Output(remote),
-                    ["Label"] = new ResourceValue<string>.Literal("jobs"),
-                },
-            };
+            workload.Properties.Stateful = true;
+            workload.Properties.Mounts.Add(new WorkloadMount(data.Id, "/data"));
+            workload.Properties.Settings["Upstream"] = new ResourceValue<string>.Output(new ResourceOutputReference(
+                context.Tenant.Name, context.Application.Name, upstream.Id, "url"));
+            workload.Properties.Settings["Catalog"] = new ResourceValue<string>.Output(remote);
+            workload.Properties.Settings["Label"] = new ResourceValue<string>.Literal("jobs");
         });
 
         var model = builder.Build();
@@ -70,20 +62,27 @@ public sealed class WorkloadModelTests
         var entry = model.Definitions[2];
         var resource = entry.Resource.ShouldBeOfType<WorkloadResource>();
         resource.Source.Image.ShouldBe("example.com/jobs:1");
-        resource.Spec.Settings["Catalog"].ShouldBe(new ResourceValue<string>.Output(remote));
+        resource.Properties.Settings["Catalog"].ShouldBe(new ResourceValue<string>.Output(remote));
         entry.DependsOn.ShouldBe([data.Id, upstream.Id]);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Workloads] - Build: Should refuse a scaled stateful workload")]
-    public void Build_ScaledStatefulWorkload_ShouldRefuse()
+    [Fact(DisplayName = "Cohesion Test [Workloads] - Build: Should report a scaled stateful workload when the definition is validated")]
+    public async Task Build_ScaledStatefulWorkload_ShouldRefuse()
     {
         var builder = CreateBuilder();
-        builder.Workloads.Add(new WorkloadResource("jobs", "example.com/jobs:1")
+        builder.Workloads.Add(new WorkloadResource("jobs")
         {
-            Spec = new WorkloadSpec { Stateful = true, Replicas = 3 },
+            Properties = { Image = "example.com/jobs:1", Stateful = true, Replicas = 3 },
         });
 
-        Should.Throw<InvalidOperationException>(() => builder.Build()).Message.ShouldContain("at most one replica");
+        var definition = builder.Build().Definitions.ShouldHaveSingleItem().ShouldBeOfType<WorkloadResourceDefinition>();
+        var context = new ResourceValidationContext();
+        await definition.ValidateAsync(context);
+
+        var diagnostic = context.Diagnostics.ShouldHaveSingleItem();
+        diagnostic.Code.ShouldBe("WorkloadStatefulReplicasInvalid");
+        diagnostic.Path.ShouldBe("replicas");
+        diagnostic.Message.ShouldContain("at most one replica");
     }
 
     [Theory(DisplayName = "Cohesion Test [Workloads] - CreatePort: Should refuse an invalid name or number")]
@@ -107,7 +106,7 @@ public sealed class WorkloadModelTests
     private static IResourceModelBuilder CreateBuilder()
         => new ResourceModelBuilder(new ApplicationId(new TenantId("test"), "reports"));
 
-    private sealed class TestProject : IProgramProject<ProgramWorkloadResource>
+    private sealed class TestProject : IProgramProject<WorkloadResource>
     {
         public static string Path => "Jobs/Jobs.csproj";
         public static string AssemblyName => "Test.Jobs";

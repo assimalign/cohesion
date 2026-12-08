@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+  <data name="GatewayListenerRequired" xml:space="preserve"><value>A gateway needs at least one listener.</value></data>
+  <data name="GatewayListenerNameInvalid" xml:space="preserve"><value>A listener name must not be empty.</value></data>
+  <data name="GatewayListenerMissing" xml:space="preserve"><value>The listener has no value.</value></data>
+  <data name="GatewayListenerDuplicate" xml:space="preserve"><value>The listener repeats another listener's host and port.</value></data>
+  <data name="ExposureTargetRequired" xml:space="preserve"><value>An exposure needs a target resource.</value></data>
+  <data name="ExposurePortRequired" xml:space="preserve"><value>An exposure needs at least one named target port.</value></data>
+  <data name="ExposurePortBlank" xml:space="preserve"><value>A port name must not be empty.</value></data>
+  <data name="ExposurePortDuplicate" xml:space="preserve"><value>The port is exposed more than once.</value></data>
+  <data name="ExposureRouteRequiresGateway" xml:space="preserve"><value>Host, path, and prefix stripping require a gateway.</value></data>
+  <data name="ExposureVisibilityWithGateway" xml:space="preserve"><value>The gateway controls the visibility of a routed exposure.</value></data>
+  <data name="ExposureVisibilityInvalid" xml:space="preserve"><value>Value must be a declared exposure visibility.</value></data>
+  <data name="ExposurePathInvalid" xml:space="preserve"><value>An exposure route must start with '/'.</value></data>
+  <data name="ExposurePrefixRequiresPath" xml:space="preserve"><value>Prefix stripping requires a route prefix.</value></data>
+  <data name="HostInvalid" xml:space="preserve"><value>The value is not a valid host name.</value></data>
+  <data name="EgressRuleFromRequired" xml:space="preserve"><value>An egress rule needs a source resource.</value></data>
+  <data name="EgressRuleThroughRequired" xml:space="preserve"><value>An egress rule needs an egress gateway.</value></data>
+  <data name="EgressRuleHostRequired" xml:space="preserve"><value>An egress rule needs a host.</value></data>
+  <data name="PortInvalid" xml:space="preserve"><value>A port must be between 1 and 65535.</value></data>
+  <data name="PropertyRequired" xml:space="preserve"><value>The property '{0}' of the resource '{1}' is required.</value></data>
+  <data name="PropertyInvalid" xml:space="preserve"><value>The property '{0}' of the resource '{1}' has a value that cannot be read: {2}</value></data>
+  <data name="ResourceTypeMismatch" xml:space="preserve"><value>Resource '{0}' is not a {1}.</value></data>
+  <data name="RemoteGatewayMissing" xml:space="preserve"><value>Gateway '{0}' does not belong to a model imported from '{1}'.</value></data>
+  <data name="RouteDuplicate" xml:space="preserve"><value>Gateway '{0}' already has a route with {1} and path '{2}'.</value></data>
+  <data name="ResourceNotDeclared" xml:space="preserve"><value>Application '{0}' does not declare '{1}'.</value></data>
+  <data name="RouteHostLiteral" xml:space="preserve"><value>host '{0}'</value></data>
+  <data name="RouteHostOutput" xml:space="preserve"><value>the host from output '{0}' of '{1}'</value></data>
+  <data name="RouteHostNone" xml:space="preserve"><value>no host</value></data>
+</root>

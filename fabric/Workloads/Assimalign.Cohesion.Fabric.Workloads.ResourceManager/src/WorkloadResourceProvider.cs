@@ -18,9 +18,9 @@ public abstract class WorkloadResourceProvider : IResourceManagerProvider
     public Task<ResourcePlan> PlanAsync(IResource resource, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(resource);
-        if (resource is not IWorkloadResource workload)
+        if (resource is not WorkloadResource workload)
         {
-            throw new ArgumentException($"Resource '{resource.Id}' must implement {nameof(IWorkloadResource)}.", nameof(resource));
+            throw new ArgumentException($"Resource '{resource.Id}' must be a {nameof(WorkloadResource)}.", nameof(resource));
         }
 
         return PlanAsync(workload, cancellationToken);
@@ -29,7 +29,7 @@ public abstract class WorkloadResourceProvider : IResourceManagerProvider
     /// <summary>
     /// Plans the deployment of the typed workload for this platform.
     /// </summary>
-    protected abstract Task<ResourcePlan> PlanAsync(IWorkloadResource workload, CancellationToken cancellationToken);
+    protected abstract Task<ResourcePlan> PlanAsync(WorkloadResource workload, CancellationToken cancellationToken);
 
     /// <inheritdoc />
     public abstract ValueTask<ResourceReconcileResult> ReconcileAsync(ResourceOperationContext context,

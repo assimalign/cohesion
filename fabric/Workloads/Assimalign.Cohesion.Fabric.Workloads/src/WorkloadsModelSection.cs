@@ -1,11 +1,14 @@
 using System;
-using System.Collections.Generic;
 
 namespace Assimalign.Cohesion.Fabric.Workloads;
 
 /// <summary>
 /// Registers project and image workloads to configure during model build.
 /// </summary>
+/// <remarks>
+/// The rules on a workload's own properties run when its definition is validated. The section only records the
+/// workload's prerequisites: the volumes it mounts and the local resources whose outputs its settings use.
+/// </remarks>
 public sealed class WorkloadsModelSection
 {
     private readonly IResourceModelBuilder _builder;
@@ -24,7 +27,8 @@ public sealed class WorkloadsModelSection
     {
         return _builder.AddResource(context =>
         {
-            var resource = new WorkloadResource(name, image);
+            var resource = new WorkloadResource(name);
+            resource.Properties.Image = image;
             configure?.Invoke(context, resource);
             return Declare(context, resource);
         });
@@ -34,12 +38,13 @@ public sealed class WorkloadsModelSection
     /// Adds a workload that runs a program project.
     /// </summary>
     public IResourceModelBuilder Add<TProject>(ResourceName name,
-        Action<IResourceModelContext, ProgramWorkloadResource>? configure = null)
-        where TProject : IProgramProject<ProgramWorkloadResource>
+        Action<IResourceModelContext, WorkloadResource>? configure = null)
+        where TProject : IProgramProject<WorkloadResource>
     {
         return _builder.AddResource(context =>
         {
-            var resource = new ProgramWorkloadResource(name, TProject.Path, TProject.AssemblyName);
+            var resource = new WorkloadResource(name);
+            resource.Properties.Program = new ProgramInfo { ProjectPath = TProject.Path, AssemblyName = TProject.AssemblyName };
             configure?.Invoke(context, resource);
             return Declare(context, resource);
         });
@@ -48,42 +53,19 @@ public sealed class WorkloadsModelSection
     /// <summary>
     /// Adds a configured workload and records its prerequisites during model build.
     /// </summary>
-    public IResourceModelBuilder Add(IWorkloadResource resource)
+    public IResourceModelBuilder Add(WorkloadResource resource)
     {
         ArgumentNullException.ThrowIfNull(resource);
         return _builder.AddResource(context => Declare(context, resource));
     }
 
-    private static IWorkloadResource Declare(IResourceModelContext context, IWorkloadResource resource)
+    private static WorkloadResource Declare(IResourceModelContext context, WorkloadResource resource)
     {
-        var spec = resource.Spec;
-        if (spec.Replicas < 0)
+        foreach (var mount in resource.Properties.Mounts)
         {
-            throw new InvalidOperationException($"Workload '{resource.Name}' must have zero or more replicas.");
-        }
-
-        if (spec.Stateful && spec.Replicas > 1)
-        {
-            throw new InvalidOperationException($"Stateful workload '{resource.Name}' supports at most one replica.");
-        }
-
-        if (!spec.Stateful && spec.Mounts.Count > 0)
-        {
-            throw new InvalidOperationException($"Workload '{resource.Name}' must be stateful to mount a volume.");
-        }
-
-        var paths = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var mount in spec.Mounts)
-        {
-            if (!paths.Add(mount.Path))
-            {
-                throw new InvalidOperationException($"Workload '{resource.Name}' has multiple volumes at '{mount.Path}'.");
-            }
-
             context.Require(mount.Volume);
         }
-
-        foreach (var setting in spec.Settings.Values)
+        foreach (var setting in resource.Properties.Settings.Values)
         {
             if (setting is ResourceValue<string>.Output { Reference: var reference } &&
                 reference.Tenant == context.Tenant.Name && reference.Application == context.Application.Name)
@@ -91,7 +73,6 @@ public sealed class WorkloadsModelSection
                 context.Require(reference.Resource);
             }
         }
-
         return resource;
     }
 }
