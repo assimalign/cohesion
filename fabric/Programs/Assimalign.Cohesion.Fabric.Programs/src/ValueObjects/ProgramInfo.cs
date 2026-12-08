@@ -4,11 +4,18 @@ using System.Text;
 
 namespace Assimalign.Cohesion.Fabric;
 
+/// <summary>
+/// Names the program a project-backed resource runs.
+/// </summary>
 public record class ProgramInfo
 {
-    /// <inheritdoc />
+    /// <summary>
+    /// Gets or sets the path to the program's project.
+    /// </summary>
     public string? ProjectPath { get; set; }
 
-    /// <inheritdoc />
+    /// <summary>
+    /// Gets or sets the name of the program's assembly, when known.
+    /// </summary>
     public string? AssemblyName { get; set; }
 }

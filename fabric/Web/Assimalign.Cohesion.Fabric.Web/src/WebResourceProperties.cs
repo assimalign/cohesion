@@ -4,10 +4,13 @@ using System.Text;
 
 namespace Assimalign.Cohesion.Fabric.Web;
 
+/// <summary>
+/// The desired properties of a Web resource.
+/// </summary>
 public sealed class WebResourceProperties : ProgramResourceProperties
 {
     /// <summary>
-    /// 
+    /// Gets or sets the cross-origin settings. A change through the resource manager's API may replace them.
     /// </summary>
     public WebCorsProperties Cors { get; set; } = new();
 
