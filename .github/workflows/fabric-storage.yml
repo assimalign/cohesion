@@ -60,7 +60,7 @@ jobs:
         projects: [[
             "Assimalign.Cohesion.Fabric.Storage",
             "Assimalign.Cohesion.Fabric.Storage.Application",
-            "Assimalign.Cohesion.Fabric.Storage.ResourceManager"
+            "Assimalign.Cohesion.Fabric.ResourceManager.Storage"
           ]]
     steps:
       - uses: actions/checkout@v7

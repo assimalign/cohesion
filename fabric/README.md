@@ -19,17 +19,17 @@ Names drop the `Assimalign.Cohesion.` prefix.
 | `Core/Fabric.ResourceManager` | Resource manager, provider, platform and plan contracts | Shipped |
 | `Core/Fabric.ResourceManager.Hosting` | Runs the resource manager on the shared host | Shipped |
 | `Identity/Fabric.Identity` | Identity, role definition and role assignment resources | Shipped |
-| `Identity/Fabric.Identity.ResourceManager` | Identity provider for the resource manager | Shipped |
+| `Identity/Fabric.ResourceManager.Identity` | Identity provider for the resource manager | Shipped |
 | `Networking/Fabric.Networking` | Networking resource contract | Shipped |
-| `Networking/Fabric.Networking.ResourceManager` | Reserved for networking providers | Parked |
+| `Networking/Fabric.ResourceManager.Networking` | Reserved for networking providers | Parked |
 | `Programs/Fabric.Programs` | Contracts for project-backed resources | Shipped |
 | `Storage/Fabric.Storage` | Storage resource contract | Shipped |
 | `Storage/Fabric.Storage.Application` | Declares storage volumes in the model builder | Shipped |
-| `Storage/Fabric.Storage.ResourceManager` | Base provider for storage volumes | Shipped |
+| `Storage/Fabric.ResourceManager.Storage` | Base provider for storage volumes | Shipped |
 | `Web/Fabric.Web` | Web resource contract | Shipped |
-| `Web/Fabric.Web.ResourceManager` | Plans and reconciles web resources through a program workload | Shipped |
+| `Web/Fabric.ResourceManager.Web` | Plans and reconciles web resources through a program workload | Shipped |
 | `Workloads/Fabric.Workloads` | Workloads resource contract | Shipped |
-| `Workloads/Fabric.Workloads.ResourceManager` | Resource manager contracts for workloads | Shipped |
+| `Workloads/Fabric.ResourceManager.Workloads` | Resource manager contracts for workloads | Shipped |
 
 ## Dependencies
 
@@ -103,7 +103,7 @@ set is kept.
 These projects stay in the tree and in both solution files as solution items. Each is written
 against the removed AppHost surface, is not built, and is not run by CI.
 
-- `Networking/Fabric.Networking.ResourceManager`, source and tests.
+- `Networking/Fabric.ResourceManager.Networking`, source and tests.
 - The Programs tests, `Assimalign.Cohesion.Fabric.ResourceModel.Programs.Tests`.
 
 ## Not here yet

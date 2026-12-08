@@ -19,12 +19,12 @@ fabric/
 │   ├── Assimalign.Cohesion.Fabric.Platforms/                platform resource contracts
 │   ├── Assimalign.Cohesion.Fabric.ResourceManager/          resource manager contracts
 │   └── Assimalign.Cohesion.Fabric.ResourceManager.Hosting/  resource manager on the shared host
-├── Identity/     Fabric.Identity, Fabric.Identity.ResourceManager
-├── Networking/   Fabric.Networking, Fabric.Networking.ResourceManager (parked)
+├── Identity/     Fabric.Identity, Fabric.ResourceManager.Identity
+├── Networking/   Fabric.Networking, Fabric.ResourceManager.Networking (parked)
 ├── Programs/     Fabric.Programs
-├── Storage/      Fabric.Storage, Fabric.Storage.Application, Fabric.Storage.ResourceManager
-├── Web/          Fabric.Web, Fabric.Web.ResourceManager
-└── Workloads/    Fabric.Workloads, Fabric.Workloads.ResourceManager
+├── Storage/      Fabric.Storage, Fabric.Storage.Application, Fabric.ResourceManager.Storage
+├── Web/          Fabric.Web, Fabric.ResourceManager.Web
+└── Workloads/    Fabric.Workloads, Fabric.ResourceManager.Workloads
 ```
 
 Each project follows the library layout `{src,tests,docs}`. Not every project has `tests` and
@@ -126,7 +126,7 @@ still may not reference Fabric.Application.Hosting.
 
 | Project | State | Why |
 | --- | --- | --- |
-| Fabric.Networking.ResourceManager (src and tests) | Solution items only, not built, not packable, not in a workflow | Written against the removed AppHost surface |
+| Fabric.ResourceManager.Networking (src and tests) | Solution items only, not built, not packable, not in a workflow | Written against the removed AppHost surface |
 | Fabric.Programs tests (`Assimalign.Cohesion.Fabric.ResourceModel.Programs.Tests`) | Solution item only, not built, not run by CI | Written against the removed AppHost surface |
 
 Both solution files carry the parked projects as `File` entries under a `Parked` comment. The

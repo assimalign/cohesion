@@ -3,15 +3,15 @@
 ## Design intent
 
 Fabric.Workloads defines the portable desired state of a workload. A platform realizes it through
-a `WorkloadResourceProvider` from Fabric.Workloads.ResourceManager.
+a `WorkloadResourceProvider` from Fabric.ResourceManager.Workloads.
 
 ## Family map
 
-Fabric.Workloads.ResourceManager references Fabric.Workloads, which depends on Fabric and Fabric.Programs.
+Fabric.ResourceManager.Workloads references Fabric.Workloads, which depends on Fabric and Fabric.Programs.
 
 ```mermaid
 flowchart LR
-    Area["Assimalign.Cohesion.Fabric.Workloads.ResourceManager"] --> Model["Assimalign.Cohesion.Fabric.Workloads"]
+    Area["Assimalign.Cohesion.Fabric.ResourceManager.Workloads"] --> Model["Assimalign.Cohesion.Fabric.Workloads"]
     Model --> FabricModel["Assimalign.Cohesion.Fabric"]
     Model --> Programs["Assimalign.Cohesion.Fabric.Programs"]
 ```

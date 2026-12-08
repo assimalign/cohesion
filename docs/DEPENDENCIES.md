@@ -29,11 +29,11 @@ not an edge.
 
 | | Count |
 | --- | --- |
-| Projects indexed | 584 |
-| Shipped library/resource projects | 236 |
+| Projects indexed | 583 |
+| Shipped library/resource projects | 235 |
 | Library areas | 21 |
 | Resource areas | 18 |
-| Declared project references | 581 |
+| Declared project references | 580 |
 | Declared shared-source links | 78 |
 
 ## Ambiguous project names
@@ -181,14 +181,14 @@ Intra-area references:
 ```mermaid
 flowchart LR
     N0["Fabric.Identity"]
-    N1["Fabric.Identity.ResourceManager"]
+    N1["Fabric.ResourceManager.Identity"]
     N1 --> N0
 ```
 
 | Project | References | Private references | Shared source | Packages |
 | --- | --- | --- | --- | --- |
 | `Assimalign.Cohesion.Fabric.Identity` | `Assimalign.Cohesion.Fabric` | — | — | — |
-| `Assimalign.Cohesion.Fabric.Identity.ResourceManager` | `Assimalign.Cohesion.Fabric.Identity`<br>`Assimalign.Cohesion.Fabric.ResourceManager` | — | — | — |
+| `Assimalign.Cohesion.Fabric.ResourceManager.Identity` | `Assimalign.Cohesion.Fabric.Identity`<br>`Assimalign.Cohesion.Fabric.ResourceManager` | — | — | — |
 
 ### `fabric/Networking`
 
@@ -199,14 +199,14 @@ Intra-area references:
 ```mermaid
 flowchart LR
     N0["Fabric.Networking"]
-    N1["Fabric.Networking.ResourceManager"]
+    N1["Fabric.ResourceManager.Networking"]
     N1 --> N0
 ```
 
 | Project | References | Private references | Shared source | Packages |
 | --- | --- | --- | --- | --- |
 | `Assimalign.Cohesion.Fabric.Networking` | `Assimalign.Cohesion.Fabric` | — | — | — |
-| `Assimalign.Cohesion.Fabric.Networking.ResourceManager` | `Assimalign.Cohesion.Fabric.Networking` | — | — | — |
+| `Assimalign.Cohesion.Fabric.ResourceManager.Networking` | `Assimalign.Cohesion.Fabric.Networking` | — | — | — |
 
 ### `fabric/Programs`
 
@@ -224,18 +224,18 @@ Intra-area references:
 
 ```mermaid
 flowchart LR
-    N0["Fabric.Storage"]
-    N1["Fabric.Storage.Application"]
-    N2["Fabric.Storage.ResourceManager"]
-    N1 --> N0
-    N2 --> N0
+    N0["Fabric.ResourceManager.Storage"]
+    N1["Fabric.Storage"]
+    N2["Fabric.Storage.Application"]
+    N0 --> N1
+    N2 --> N1
 ```
 
 | Project | References | Private references | Shared source | Packages |
 | --- | --- | --- | --- | --- |
+| `Assimalign.Cohesion.Fabric.ResourceManager.Storage` | `Assimalign.Cohesion.Fabric.ResourceManager`<br>`Assimalign.Cohesion.Fabric.Storage` | — | — | — |
 | `Assimalign.Cohesion.Fabric.Storage` | `Assimalign.Cohesion.Fabric` | — | — | — |
 | `Assimalign.Cohesion.Fabric.Storage.Application` | `Assimalign.Cohesion.Fabric`<br>`Assimalign.Cohesion.Fabric.Storage` | — | — | — |
-| `Assimalign.Cohesion.Fabric.Storage.ResourceManager` | `Assimalign.Cohesion.Fabric.ResourceManager`<br>`Assimalign.Cohesion.Fabric.Storage` | — | — | — |
 
 ### `fabric/Web`
 
@@ -245,15 +245,15 @@ Intra-area references:
 
 ```mermaid
 flowchart LR
-    N0["Fabric.Web"]
-    N1["Fabric.Web.ResourceManager"]
-    N1 --> N0
+    N0["Fabric.ResourceManager.Web"]
+    N1["Fabric.Web"]
+    N0 --> N1
 ```
 
 | Project | References | Private references | Shared source | Packages |
 | --- | --- | --- | --- | --- |
+| `Assimalign.Cohesion.Fabric.ResourceManager.Web` | `Assimalign.Cohesion.Fabric`<br>`Assimalign.Cohesion.Fabric.Identity`<br>`Assimalign.Cohesion.Fabric.Programs`<br>`Assimalign.Cohesion.Fabric.ResourceManager`<br>`Assimalign.Cohesion.Fabric.Web`<br>`Assimalign.Cohesion.Fabric.Workloads` | — | — | — |
 | `Assimalign.Cohesion.Fabric.Web` | `Assimalign.Cohesion.Fabric.Programs` | — | — | — |
-| `Assimalign.Cohesion.Fabric.Web.ResourceManager` | `Assimalign.Cohesion.Fabric`<br>`Assimalign.Cohesion.Fabric.Identity`<br>`Assimalign.Cohesion.Fabric.Programs`<br>`Assimalign.Cohesion.Fabric.ResourceManager`<br>`Assimalign.Cohesion.Fabric.Web`<br>`Assimalign.Cohesion.Fabric.Workloads` | — | — | — |
 
 ### `fabric/Workloads`
 
@@ -263,15 +263,15 @@ Intra-area references:
 
 ```mermaid
 flowchart LR
-    N0["Fabric.Workloads"]
-    N1["Fabric.Workloads.ResourceManager"]
-    N1 --> N0
+    N0["Fabric.ResourceManager.Workloads"]
+    N1["Fabric.Workloads"]
+    N0 --> N1
 ```
 
 | Project | References | Private references | Shared source | Packages |
 | --- | --- | --- | --- | --- |
+| `Assimalign.Cohesion.Fabric.ResourceManager.Workloads` | `Assimalign.Cohesion.Fabric.ResourceManager`<br>`Assimalign.Cohesion.Fabric.Workloads` | — | — | — |
 | `Assimalign.Cohesion.Fabric.Workloads` | `Assimalign.Cohesion.Fabric`<br>`Assimalign.Cohesion.Fabric.Programs` | — | — | — |
-| `Assimalign.Cohesion.Fabric.Workloads.ResourceManager` | `Assimalign.Cohesion.Fabric.ResourceManager`<br>`Assimalign.Cohesion.Fabric.Workloads` | — | — | — |
 
 ### `libraries/Amqp`
 

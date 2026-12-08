@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+	<PropertyGroup>
+		<RootNamespace>Assimalign.Cohesion.Fabric.ResourceManager.Workloads</RootNamespace>
+		<CohesionErrorMessagesClassName>WorkloadsErrorMessages</CohesionErrorMessagesClassName>
+		<CohesionErrorMessagesNamespace>$(RootNamespace).Internal</CohesionErrorMessagesNamespace>
+		<Nullable>enable</Nullable>
+		<Description>Resource Manager adapter contracts for workloads.</Description>
+	</PropertyGroup>
+	<ItemGroup>
+		<!-- The former AppHost declaration and authorization adapters use the retired Fabric authoring API. -->
+		<Compile Remove="Declarations\**;Extensions\**;Resources\**;Sections\**" />
+		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.ResourceManager" />
+		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Workloads" />
+	</ItemGroup>
+</Project>

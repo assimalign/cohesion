@@ -1,0 +1,9 @@
+using Assimalign.Cohesion.Fabric;
+using Assimalign.Cohesion.Fabric.Providers;
+
+namespace Assimalign.Cohesion.Fabric.ResourceManager.Workloads.Tests.TestObjects;
+
+internal static class AuthoringTestPlatform
+{
+    internal static FabricApplicationTarget Local { get; } = FabricApplicationTarget.Create("testlocal", "TestLocal");
+}

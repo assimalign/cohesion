@@ -30,7 +30,7 @@ receive its descriptor through `PlatformOptionsContext`.
 
 `IProgramResource` describes a single-program resource; `PhysicalResource` implements `IResource` and `INetworkEndpointResource` directly.
 `PhysicalResource` covers single programs and composites. `ProgramResource.Ports` holds
-the effective ports for a single program, including hatch ports. Fabric.Networking.ResourceManager uses those ports
+the effective ports for a single program, including hatch ports. Fabric.ResourceManager.Networking uses those ports
 and checks typed `PortName` ownership. Providers and platforms call `GetScale` on
 `IResourceDeclarationContext` or `ResourceIdentity` and `GetProgramDescriptor` on
 `PlatformOptionsContext` to read program facts. Method names keep the `Scale` property lookup on the AppHost surface unchanged.
@@ -49,7 +49,7 @@ on `IFabricApplicationResourceCollection`. `ProgramPortDescriptor.Create` conver
 
 ## Family map
 
-Fabric.Programs depends on Fabric. Fabric.Workloads, Fabric.Web and Fabric.Web.ResourceManager reference Fabric.Programs.
+Fabric.Programs depends on Fabric. Fabric.Workloads, Fabric.Web and Fabric.ResourceManager.Web reference Fabric.Programs.
 The [fabric project map](../../../README.md) shows the complete set of references.
 
 | Assembly | Role |

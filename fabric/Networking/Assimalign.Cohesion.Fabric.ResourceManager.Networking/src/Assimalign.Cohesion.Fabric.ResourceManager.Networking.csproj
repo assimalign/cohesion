@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+	<PropertyGroup>
+		<RootNamespace>Assimalign.Cohesion.Fabric.ResourceManager.Networking</RootNamespace>
+		<Nullable>enable</Nullable>
+		<IsPackable>false</IsPackable>
+		<Description>Reserved for Networking resource providers. The networking declarations are in Fabric.Networking.</Description>
+	</PropertyGroup>
+	<ItemGroup>
+		<!-- Preserve the previous AppHost implementation as reference. -->
+		<Compile Remove="Declarations\**;Extensions\**;Internal\**;Resources\**;Sections\**" />
+		<EmbeddedResource Remove="Properties\ErrorMessages.resx" />
+		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Networking" />
+	</ItemGroup>
+</Project>
