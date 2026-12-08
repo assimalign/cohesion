@@ -29,7 +29,7 @@ not an edge.
 
 | | Count |
 | --- | --- |
-| Projects indexed | 582 |
+| Projects indexed | 584 |
 | Shipped library/resource projects | 234 |
 | Library areas | 21 |
 | Resource areas | 18 |
@@ -1161,7 +1161,7 @@ warning, not a problem in itself: these are the assemblies whose contracts cost 
 
 ## Harnesses
 
-268 test, sample, example, and fixture projects are indexed for fan-in but excluded from the
+270 test, sample, example, and fixture projects are indexed for fan-in but excluded from the
 area graphs above: they consume the shipped assemblies rather than forming part of the product
 graph, and the dependency guards exempt them by path.
 
@@ -1176,7 +1176,7 @@ membership is an item list, not a project reference: App's kernel roots in
 | `examples/` | 5 |
 | `fixtures/` | 16 |
 | `samples/` | 12 |
-| `tests/` | 235 |
+| `tests/` | 237 |
 
 Samples, which live in the repository-root `samples/` tree:
 
