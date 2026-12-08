@@ -37,7 +37,7 @@ IDs only: the gateway's `Id` and an optional `Application`, null for the local a
 - **Checks that need the model stay in `NetworkingSection`.** It requires the target, the source
   and a local gateway to be declared, checks that a local gateway has the expected type, checks
   that a remote gateway is declared by an imported model of that application, and refuses a
-  second route on one gateway with the same host and path. A reference whose  is the
+  second route on one gateway with the same host and path. A reference whose `Application` is the
   application being built is local: it resolves through the local model, and the route check treats
   it as the same gateway as a reference with no application.
 - Hosts can be literals or references to resource outputs. Only a literal host is checked. A
