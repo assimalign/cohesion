@@ -209,6 +209,30 @@ members appear wherever the model is imported. It is the one file under `Extensi
 that does not declare its project's root namespace (`general-rules.md`), and it says so in a comment above
 its namespace line where the two differ.
 
+## Standing conventions (recorded 2026-12-08)
+
+The inventory of 2026-12-08 found these and left them as they are. Each is the convention for `fabric/`,
+so an audit does not raise it and a change does not "fix" it in passing. Changing one is a decision of
+its own.
+
+- **File names.** A family of nested or variant types keeps grouped names (`IdentityResource.<Variant>.cs`),
+  and two types of one name are told apart by an arity suffix (`Resource.TProperties.cs`,
+  `ResourceBinding.TReference.cs`).
+- **Feature namespaces in the root project.** `Assimalign.Cohesion.Fabric.Diagnostics` and
+  `Assimalign.Cohesion.Fabric.Serialization` stay. `IResourceReadable<TSelf>` lives in `Serialization/`
+  with that namespace, not under `Abstractions/`. Folding them into the root namespace is a breaking
+  rename for every platform package.
+- **Types that declare the root namespace from another project.** Fabric.Identity and Fabric.Programs pin
+  `RootNamespace` to `Assimalign.Cohesion.Fabric`, and Networking's two public interfaces,
+  `INetworkingResource` and `INetworkingResourceExtension`, declare it as well. Internal types follow
+  their folder: a type under `Internal/` declares `<RootNamespace>.Internal`.
+- **Test fixtures** live in a `TestObjects` folder and namespace of their test project.
+- **Display names.** Every test has one, `Cohesion Test [<Tag>] - <Subject>: Should ...`, and one test
+  project uses one tag.
+- **Cancellation in tests.** A test passes a cancellation token only where cancellation is the scenario.
+- **Project files.** `Nullable` is set in each project file, and each test project lists its own
+  package group. Neither is centralized.
+
 ## Parked projects
 
 | Project | State | Why |
