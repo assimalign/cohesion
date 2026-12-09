@@ -15,22 +15,40 @@ public sealed class ResourceManagerBuilder : IResourceManagerBuilder
     private readonly List<IResourceManagerPlatform> _platforms = [];
     private readonly List<Func<IResourceManagerContext, IResourceManagerProvider>> _providers = [];
     private readonly ResourceModelSerializerContext _serializerContext = new();
+    private readonly TimeProvider _timeProvider;
     private TenantId? _tenant;
     private IResourceAccessProvider? _accessProvider;
+    private TimeSpan _readinessTimeout = TimeSpan.FromMinutes(2);
     private bool _built;
 
     /// <summary>
-    /// Initializes an empty builder.
+    /// Initializes an empty builder with the clock used for readiness waits.
     /// </summary>
-    private ResourceManagerBuilder()
+    private ResourceManagerBuilder(TimeProvider timeProvider)
     {
+        _timeProvider = timeProvider;
     }
 
     /// <summary>
     /// Creates an empty builder.
     /// </summary>
     /// <returns>The builder.</returns>
-    public static ResourceManagerBuilder Create() => new();
+    public static ResourceManagerBuilder Create() => Create(TimeProvider.System);
+
+    internal static ResourceManagerBuilder Create(TimeProvider timeProvider) => new(timeProvider);
+
+    /// <summary>
+    /// Sets the readiness timeout for each resource that reports a pending reconcile.
+    /// </summary>
+    /// <param name="timeout">The readiness timeout. The default is two minutes.</param>
+    /// <returns>The builder.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="timeout"/> is zero or negative.</exception>
+    public ResourceManagerBuilder UseReadinessTimeout(TimeSpan timeout)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(timeout, TimeSpan.Zero);
+        _readinessTimeout = timeout;
+        return this;
+    }
 
     /// <inheritdoc />
     public ResourceManagerBuilder UseTenant(TenantName tenant)
@@ -154,7 +172,7 @@ public sealed class ResourceManagerBuilder : IResourceManagerBuilder
         context.AccessProvider = _accessProvider;
         context.SerializerContext = _serializerContext;
         _built = true;
-        return new ResourceManagerHost(context);
+        return new ResourceManagerHost(context, _readinessTimeout, _timeProvider);
     }
 
     private static void Add(Dictionary<ResourceCategory, IResourceManagerProvider> providers, IResourceManagerProvider provider)

@@ -6,8 +6,4 @@
   <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
   <data name="HostStopped" xml:space="preserve"><value>The in-process host has stopped. Create a new host to deploy another model.</value></data>
   <data name="WaitingForPrograms" xml:space="preserve"><value>At least one program exceeded its shutdown timeout. The in-process host is ending its wait.</value></data>
-  <data name="ReadinessTimedOut" xml:space="preserve"><value>The program did not reach readiness within 30 seconds.</value></data>
-  <data name="Revision" xml:space="preserve"><value>Revision {0}</value></data>
-  <data name="Diagnostic" xml:space="preserve"><value>{0} {1} {2} {3}: {4}</value></data>
-  <data name="DeploymentFailed" xml:space="preserve"><value>The in-process deployment reported an error.</value></data>
 </root>

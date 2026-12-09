@@ -8,7 +8,7 @@ and serves reads, property changes and actions. The project implements the contr
 | Type | Role |
 | --- | --- |
 | `ResourceManagerBuilder` | Composes a resource manager. `Build()` can be called once |
-| `ResourceManagerHost` | The running resource manager. It is the `IResourceManager` and the `IResourceManagerClient` |
+| `ResourceManagerHost` | Implements `IResourceManager` and `IResourceManagerClient`. `AsRunner()` supplies the application runner |
 | `ResourceManagerContext` | The tenant the manager serves, its platform and its host environment |
 
 ## Usage
@@ -37,7 +37,13 @@ await client.ChangeAsync(new ResourceChangeRequest(address, deployed.Revision, c
 ```
 
 `DeployAsync` reports a model it cannot apply as diagnostics on the result, with the revision unchanged.
+A deploy or change waits for pending resources and their plan children. To change the two-minute per-resource
+default, call `UseReadinessTimeout` on the concrete builder before `Build()`.
 A deploy stores resource metadata for reads. Every successful change advances the application's revision by one.
 State is held in memory, so it is lost when the process stops.
+
+An AppHost that embeds a resource manager can supply `manager.AsRunner()` to `ApplicationBuilder.Create`.
+The runner starts the host as needed, deploys the model, prints the revision and diagnostics, and throws
+`InvalidOperationException` on an error diagnostic. Use `await using` on the manager to dispose it with the AppHost.
 
 The deploy, the change and the checks are described in [DESIGN.md](DESIGN.md).

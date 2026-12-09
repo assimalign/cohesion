@@ -33,7 +33,7 @@ not an edge.
 | Shipped library/resource projects | 236 |
 | Library areas | 21 |
 | Resource areas | 18 |
-| Declared project references | 589 |
+| Declared project references | 590 |
 | Declared shared-source links | 78 |
 
 ## Ambiguous project names
@@ -160,6 +160,7 @@ flowchart LR
     N3 --> N0
     N4 --> N0
     N4 --> N3
+    N5 --> N1
     N5 --> N3
     N5 --> N4
 ```
@@ -171,7 +172,7 @@ flowchart LR
 | `Assimalign.Cohesion.Fabric.Application.Hosting` | `Assimalign.Cohesion.Configuration`<br>`Assimalign.Cohesion.DependencyInjection`<br>`Assimalign.Cohesion.Fabric.Application`<br>`Assimalign.Cohesion.Hosting`<br>`Assimalign.Cohesion.Logging` | — | — | — |
 | `Assimalign.Cohesion.Fabric.Platforms` | `Assimalign.Cohesion.Fabric` | — | — | — |
 | `Assimalign.Cohesion.Fabric.ResourceManager` | `Assimalign.Cohesion.Fabric`<br>`Assimalign.Cohesion.Fabric.Platforms` | — | — | — |
-| `Assimalign.Cohesion.Fabric.ResourceManager.Hosting` | `Assimalign.Cohesion.Fabric.Platforms`<br>`Assimalign.Cohesion.Fabric.ResourceManager`<br>`Assimalign.Cohesion.Hosting` | — | — | — |
+| `Assimalign.Cohesion.Fabric.ResourceManager.Hosting` | `Assimalign.Cohesion.Fabric.Application`<br>`Assimalign.Cohesion.Fabric.Platforms`<br>`Assimalign.Cohesion.Fabric.ResourceManager`<br>`Assimalign.Cohesion.Hosting` | — | — | — |
 
 ### `fabric/Identity`
 

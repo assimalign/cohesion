@@ -203,6 +203,32 @@ public sealed class ResourceManagerChangeTests
         ((WebResource)await manager.GetResourceAsync(_address)).Properties.Cors.AllowedOrigins.ShouldBe([OverrideOrigin]);
     }
 
+    [Fact(DisplayName = "Cohesion Test [Fabric.ResourceManager.Hosting] - ChangeAsync: Should wait for readiness before storing changed properties")]
+    public async Task ChangeAsync_WithPendingReconcile_ShouldWaitBeforeStoringProperties()
+    {
+        var clock = new ReadinessTimeProvider();
+        var calls = 0;
+        var provider = new RecordingProvider(ResourceCategory.WebApp, [])
+        {
+            Reconcile = _ => new ResourceReconcileResult
+            {
+                State = ++calls == 2 ? ResourceReconcileState.Pending : ResourceReconcileState.Ready,
+            },
+        };
+        await using var manager = ResourceManagerBuilder.Create(clock).UseTenant(_application.Tenant.Name)
+            .AddPlatform(new TestPlatform(provider)).Build();
+        var revision = (await manager.DeployAsync(CreateModel())).Revision;
+
+        var change = manager.ChangeAsync(CorsChange(revision, OverrideOrigin)).AsTask();
+        change.IsCompleted.ShouldBeFalse();
+        await clock.AdvanceToNextTimerAsync();
+        var outcome = await change;
+
+        outcome.HasError.ShouldBeFalse();
+        calls.ShouldBe(3);
+        ((WebResource)await manager.GetResourceAsync(_address)).Properties.Cors.AllowedOrigins.ShouldBe([OverrideOrigin]);
+    }
+
     private static (ResourceManagerHost Manager, System.Collections.Generic.List<string> Log) CreateManager()
     {
         var log = new System.Collections.Generic.List<string>();

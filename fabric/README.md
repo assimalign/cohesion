@@ -57,6 +57,7 @@ flowchart LR
     App --> Host
     Plat --> Fabric
     RM --> Fabric
+    RM -->|application contracts| App
     RM --> Plat
     RM --> Host
     Ident --> Fabric
@@ -110,6 +111,18 @@ A `ResourceDiagnostic` names its resource in `Resource` and the property inside 
 (decided 2026-12-08). A definition leaves `Resource` unset; whoever runs the validation sets it. Every
 diagnostic the resource manager returns from a deploy or a change carries it, and a resource a provider
 set is kept.
+
+## Deployment readiness
+
+The resource manager reconciles plan children before their owner and prerequisites before their
+dependents. It polls a provider that returns `Pending`, using the same context until the result is
+ready, failed or timed out (decided 2026-12-09). Only ready results publish outputs. The per-resource
+timeout defaults to two minutes. `InProcessHost` sets a 30-second default before the AppHost's builder
+callback runs. A timed-out resource reports `ReconcileTimedOut` and the deployment keeps its previous revision.
+
+An AppHost can pass `ResourceManagerHost.AsRunner()` to its application builder to deploy through any
+platform it embeds. The runner reports the revision and diagnostics. The in-process host uses the
+same runner and prints workload URLs after a successful deploy.
 
 ## Area surface
 

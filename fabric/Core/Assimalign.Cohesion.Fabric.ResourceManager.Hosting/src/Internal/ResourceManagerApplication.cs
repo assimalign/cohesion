@@ -18,13 +18,18 @@ internal sealed class ResourceManagerApplication
     private readonly ApplicationId _application;
     private readonly IReadOnlyDictionary<ResourceCategory, IResourceManagerProvider> _providers;
     private readonly IResourceManagerStateStore _store;
+    private readonly TimeSpan _readinessTimeout;
+    private readonly TimeProvider _timeProvider;
 
     public ResourceManagerApplication(ApplicationId application,
-        IReadOnlyDictionary<ResourceCategory, IResourceManagerProvider> providers, IResourceManagerStateStore store)
+        IReadOnlyDictionary<ResourceCategory, IResourceManagerProvider> providers, IResourceManagerStateStore store,
+        TimeSpan readinessTimeout, TimeProvider timeProvider)
     {
         _application = application;
         _providers = providers;
         _store = store;
+        _readinessTimeout = readinessTimeout;
+        _timeProvider = timeProvider;
     }
 
     public async ValueTask<ResourceDeployResult> DeployAsync(ResourceManagerManifest manifest, CancellationToken cancellationToken)
@@ -262,10 +267,43 @@ internal sealed class ResourceManagerApplication
         List<ResourceDiagnostic> diagnostics, CancellationToken cancellationToken)
     {
         var context = CreateContext(resource, plan, outputs);
-        var result = await _providers[resource.Category].ReconcileAsync(context, cancellationToken).ConfigureAwait(false);
-        ArgumentNullException.ThrowIfNull(result);
+        var provider = _providers[resource.Category];
+        var started = _timeProvider.GetTimestamp();
+        var delay = TimeSpan.FromMilliseconds(25);
+        var maxDelay = TimeSpan.FromSeconds(1);
+        ResourceReconcileResult result;
+        while (true)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            result = await provider.ReconcileAsync(context, cancellationToken).ConfigureAwait(false);
+            ArgumentNullException.ThrowIfNull(result);
+            if (result.State != ResourceReconcileState.Pending)
+            {
+                break;
+            }
+
+            var remaining = _readinessTimeout - _timeProvider.GetElapsedTime(started);
+            if (remaining <= TimeSpan.Zero)
+            {
+                break;
+            }
+
+            var wait = delay < remaining ? delay : remaining;
+            // Task.Delay uses whole milliseconds. Round up to avoid a zero-duration timer near the deadline.
+            await Task.Delay(TimeSpan.FromMilliseconds(Math.Ceiling(wait.TotalMilliseconds)), _timeProvider, cancellationToken)
+                .ConfigureAwait(false);
+            delay = TimeSpan.FromTicks(Math.Min(delay.Ticks * 2, maxDelay.Ticks));
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
         diagnostics.AddRange(Stamp(result.Diagnostics, resource.Id));
-        if (result.State == ResourceReconcileState.Failed)
+        if (result.State == ResourceReconcileState.Pending)
+        {
+            diagnostics.Add(Error(nameof(ResourceManagerErrorMessages.ReconcileTimedOut), resource.Id,
+                string.Format(CultureInfo.CurrentCulture, ResourceManagerErrorMessages.ReconcileTimedOut, resource.Id, _readinessTimeout)));
+            return false;
+        }
+        if (result.State != ResourceReconcileState.Ready)
         {
             if (!result.Diagnostics.Any(static diagnostic => diagnostic.Severity == ResourceDiagnosticSeverity.Error))
             {

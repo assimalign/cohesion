@@ -29,7 +29,7 @@ flowchart TD
     Select["Select the platform's resources"] --> Order["Put definitions in apply order"]
     Order --> Validate["Validate each definition and require a provider"]
     Validate --> Plan["Plan each resource and its children"]
-    Plan --> Apply["Reconcile in order, children before their owner"]
+    Plan --> Apply["Reconcile to readiness in order, children before their owner"]
     Apply --> Release["Release what the model no longer declares"]
     Release --> Store["Store the state and raise the revision"]
 ```
@@ -42,10 +42,9 @@ flowchart TD
    errors of the model.
 4. **Plan.** Each resource's provider plans it. Each child of the plan is planned by the provider of the child's
    category. A child that plans children of its own is an error (`ChildNested`): one level is supported.
-5. **Apply.** Resources are reconciled in apply order, the children of a resource before the resource. The outputs a
-   reconcile publishes are recorded under the resource and are visible to every later reconcile. A reconcile that
-   reports `Failed` ends the deploy; if it gave no error diagnostic the host adds `ReconcileFailed`. `Pending` does
-   not stop the deploy.
+5. **Apply.** Resources are reconciled in apply order, with the children of a resource before their owner. The host
+   records outputs from the final `Ready` result for later reconciles. A `Failed` result ends the deploy. The host
+   adds `ReconcileFailed` when the provider supplied no error diagnostic.
 6. **Release.** What the stored state has and the new model does not is released in reverse apply order, a resource
    before its children. A release that returns `false` adds the warning `ReleaseIncomplete` and keeps the resource's
    outputs.
@@ -55,6 +54,15 @@ flowchart TD
 it started from, and the host still holds the state it had. A deploy that ends in pass 5 may already have applied
 earlier resources to the platform; the next deploy reconciles them again, which is why a reconcile must be safe to
 repeat.
+
+**The resource manager waits for readiness** (decided 2026-12-09). When a provider returns `Pending`, the host
+calls the same provider with the same context. The delay starts at 25 milliseconds and doubles to a maximum of one
+second. Each resource and plan child has its own deadline, measured from its first reconcile using `TimeProvider`.
+`ResourceManagerBuilder.UseReadinessTimeout` sets the budget, which defaults to two minutes. The wait observes
+cancellation. A ready or failed reconcile contributes only its final diagnostics. The host reconciles after each
+delay, including the final delay to the deadline. If that reconcile still reports `Pending` at or after the deadline,
+the host keeps its diagnostics and adds `ReconcileTimedOut`. This ends the deploy without storing state or
+advancing the revision.
 
 **A resource diagnostic names its resource.** The host puts the affected resource's ID on each diagnostic that names
 none, and keeps the ID a provider set. `TenantMismatch` applies to the entire application.
@@ -70,7 +78,7 @@ application's gate. Two applications do not wait for each other.
 2. `ResourceDefinition.WithChanges` builds a changed copy. It throws when the resource does not allow state change,
    or when a property is not writable.
 3. The changed definition is validated. An error returns the diagnostics and nothing else happens.
-4. The changed resource is planned and reconciled, with its children.
+4. The changed resource is planned and reconciled, with its children. Each uses the same readiness wait as a deploy.
 5. The stored resource is replaced and the application revision rises by one. A second request carrying the previous
    revision is stale.
 
@@ -80,6 +88,14 @@ platform. Whether the apply step should be all or nothing is open.
 A deploy overrides a change: the next deploy stores the model's properties (decided 2026-11-19).
 Metadata changes only with a deploy. The change request addresses only declared writable properties,
 and its returned validation context carries diagnostics.
+
+## Application runner
+
+`ResourceManagerHost.AsRunner()` adapts the host to `IApplicationRunner` from the Fabric.Application
+contracts (decided 2026-12-09). Submissions share startup on the host. Each submission deploys its model and writes
+the revision, followed by diagnostics. Errors go to standard error, and other diagnostics go to standard output.
+A submission throws `InvalidOperationException` on an error diagnostic or when the host is stopping, stopped
+or disposed. The caller that built the host owns its stop and disposal.
 
 ## An action
 
@@ -118,7 +134,7 @@ which holds the snapshots in memory. A public seam and a durable store are not d
 | Failure | Reported as |
 | --- | --- |
 | A model for a foreign tenant | One `TenantMismatch` error diagnostic with revision zero |
-| A rule a definition reports, a missing provider, a nested child, a failed reconcile | An error diagnostic on the result; the revision does not change |
+| A rule a definition reports, a missing provider, a nested child, a failed or timed-out reconcile | An error diagnostic on the result with the original revision |
 | A release that did not finish | A warning diagnostic; the deploy still succeeds |
 | A model that cannot be ordered | `ArgumentException` |
 | An application that was never deployed, or a resource that is not in it | `KeyNotFoundException` |

@@ -3,8 +3,9 @@
 ## Composition
 
 `InProcessHost.Create` constructs the platform and a resource manager for a single tenant. It
-sets the tenant and platform before calling the caller's builder callback, which registers area
-providers and resource types. The AppHost supplies the generated program entries by project path.
+sets the tenant, platform and a 30-second per-resource readiness timeout before calling the caller's
+builder callback (decided 2026-12-09). The callback can override the timeout and register area providers
+and resource types. The AppHost supplies the generated program entries by project path.
 The runnable AppHost and Web fixtures also exercise the generated image runner and the archive build.
 Volumes use the `.cohesion` directory under the AppHost's application base directory.
 
@@ -26,20 +27,16 @@ COHFAB003 allowance covers this composition root.
 
 ## Deployment reporting
 
-The resource manager reconciles each resource once per deploy. The hosting adapter polls Pending
-workload results for up to 30 seconds inside that call, so dependent resources receive the current
-workload outputs in the same deployment. This leaves the platform's standalone reconciliation
-behavior available to its other callers.
+The resource manager polls pending resources so dependents can read ready outputs within the same
+deployment. The hosting adapter tracks each ready workload's `url` by resource address. It removes
+the entry when a reconcile loses readiness, the workload stops supplying a URL, or release begins
+draining the workload.
 
-The runner deploys the application model as it receives it. The adapter tracks the `url` output
-of each Ready workload by resource address. It clears the entry when a reconcile loses
-readiness or no longer supplies a URL, and on completed release. During release it omits the
-draining workload from the report. After the deploy finishes, the runner prints the revision,
-every diagnostic, and each of the application's available workload URLs as
-`<workload address> url <value>`.
-
-An error diagnostic fails the submission and causes application startup to throw. The fixture
-prints the error, disposes the parent, and returns exit code 1.
+The runner starts the parent and links the parent's shutdown token to the submission. It calls the
+runner from `ResourceManagerHost.AsRunner()` to deploy the model and report the revision and diagnostics.
+After a successful submission, it prints each available workload URL as `<workload address> url <value>`.
+An error diagnostic causes application startup to throw. The fixture prints the error, disposes the
+parent, and returns exit code 1.
 
 The Web provider's planned workload declares an HTTP port. TCP readiness lets it run with
 this platform as written. The test runs the same AppHost method as the executable and checks

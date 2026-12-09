@@ -6,8 +6,8 @@ that references a Cohesion Web program's assembly can use the generated `Project
 
 Each workload receives its own loopback endpoints and configuration through the Cohesion runtime
 environment. The program runs its normal entry point even when it also carries a published image.
-The caller provides the resource manager and
-disposes the platform when it is done.
+The resource manager polls pending workloads and records their outputs when they become ready.
+The caller provides the resource manager and disposes the platform when it is done.
 
 The platform runs one instance per workload. Programs share static state and process privileges.
 There is no isolation, and a process crash ends every program. Workloads declared from images

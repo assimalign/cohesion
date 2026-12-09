@@ -2,8 +2,12 @@
 
 `InProcessHost` runs one resource manager and its programs in one process for one tenant. The
 AppHost registers its area providers with the parent and gives `Runner` to `ApplicationBuilder`.
-When the application starts, the runner starts the parent, deploys the model, and prints the
-revision, diagnostics and workload URLs. A deployment error fails application startup.
+When the application starts, the runner starts the parent and uses the resource manager's runner to
+deploy the model and print the revision and diagnostics. It prints the workload URLs after a successful
+deployment. A deployment error fails application startup.
+
+The resource manager waits up to 30 seconds per pending resource by default. The AppHost can
+override that timeout with `UseReadinessTimeout` in the builder callback.
 
 Disposing the parent stops the resource manager and gives the platform's programs time to drain
 in reverse start order. Each program uses its own entry point and loopback endpoints.
