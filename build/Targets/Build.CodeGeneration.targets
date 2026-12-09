@@ -1,5 +1,6 @@
 <Project>
-    <ItemGroup Condition="'$(CohesionGenerateProgramBridge)' != ''">
+    <!-- Projects without the base SDK can still opt in directly. -->
+    <ItemGroup Condition="'$(CohesionGenerateProgramBridge)' != '' and '$(_CohesionSdkExposesProgramBridge)' != 'true'">
         <CompilerVisibleProperty Include="CohesionGenerateProgramBridge" />
     </ItemGroup>
     <ItemGroup Condition="'@(CohesionTierEntry)' != ''">

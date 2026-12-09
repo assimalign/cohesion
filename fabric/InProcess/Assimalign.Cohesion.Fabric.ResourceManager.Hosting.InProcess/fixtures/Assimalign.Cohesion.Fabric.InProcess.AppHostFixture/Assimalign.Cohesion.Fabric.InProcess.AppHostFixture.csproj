@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+	<PropertyGroup>
+		<RootNamespace>Assimalign.Cohesion.Fabric.InProcess.AppHostFixture</RootNamespace>
+		<OutputType>Exe</OutputType>
+		<!-- Keep runtimeconfig paths within the Windows path limit used by project-reference copying. -->
+		<BaseOutputPath>$(CohesionRepositoryDirectory)_out\fabric-inprocess\AppHostFixture\</BaseOutputPath>
+		<Nullable>enable</Nullable>
+		<IsPackable>false</IsPackable>
+	</PropertyGroup>
+	<ItemGroup>
+		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Application.Hosting" />
+		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.ResourceManager.Hosting.InProcess" />
+		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.InProcess.WebFixture" />
+		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.ResourceManager.Web" />
+	</ItemGroup>
+	<ItemGroup>
+		<CohesionAnalyzerReference Include="Assimalign.Cohesion.SourceGeneration.Fabric" />
+	</ItemGroup>
+	<ItemGroup>
+		<InternalsVisibleTo Include="Assimalign.Cohesion.Fabric.ResourceManager.Hosting.InProcess.Tests" />
+	</ItemGroup>
+	<Import Project="..\..\..\..\Programs\Assimalign.Cohesion.Fabric.Programs\buildTransitive\Assimalign.Cohesion.Fabric.Programs.targets" />
+</Project>

@@ -208,6 +208,8 @@ $script:CohesionReleaseLibrary = @(
     'fabric/Core/Assimalign.Cohesion.Fabric.ResourceManager.Hosting'
     'fabric/Identity/Assimalign.Cohesion.Fabric.Identity'
     'fabric/Identity/Assimalign.Cohesion.Fabric.ResourceManager.Identity'
+    'fabric/InProcess/Assimalign.Cohesion.Fabric.ResourceManager.Hosting.InProcess'
+    'fabric/InProcess/Assimalign.Cohesion.Fabric.ResourceManager.InProcess'
     'fabric/Networking/Assimalign.Cohesion.Fabric.Networking'
     'fabric/Programs/Assimalign.Cohesion.Fabric.Programs'
     'fabric/Storage/Assimalign.Cohesion.Fabric.ResourceManager.Storage'

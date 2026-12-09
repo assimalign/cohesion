@@ -1,0 +1,64 @@
+name: Fabric InProcess
+on:
+  push:
+    paths:
+      - "analyzers/**"
+      - "fabric/InProcess/**"
+      - "fabric/Core/**"
+      - "fabric/Identity/**"
+      - "fabric/Programs/**"
+      - "fabric/Storage/**"
+      - "fabric/Web/**"
+      - "fabric/Workloads/**"
+      - "!fabric/**/*.slnx"
+      - "!fabric/**/*.md"
+      - "libraries/**"
+      - "resources/Web/**"
+      - "sdks/Assimalign.Cohesion.Sdk.Web/**"
+      - "sdks/Assimalign.Cohesion.Sdk/**"
+      - ".github/workflows/fabric-inprocess.yml"
+      - ".github/actions/build/**"
+      - "global.json"
+      - "Directory.Build.props"
+      - "Directory.Build.targets"
+      - "fabric/Directory.Build.props"
+      - "fabric/Directory.Build.targets"
+      - "build/**"
+  workflow_dispatch:
+    inputs:
+      all-os:
+        description: Also run the Windows and macOS legs, which otherwise run only on main.
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: "${{ github.workflow }} [${{ matrix.os }}]"
+    runs-on: ${{ fromJSON(vars.CI_RUNNERS || '{}')[matrix.os] || matrix.os }}
+    timeout-minutes: 30
+    continue-on-error: false
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON((github.ref == 'refs/heads/main' || inputs.all-os) && '["ubuntu-latest","windows-latest","macos-latest"]' || '["ubuntu-latest"]') }}
+        projects: [[
+            "Assimalign.Cohesion.Fabric.ResourceManager.InProcess",
+            "Assimalign.Cohesion.Fabric.ResourceManager.Hosting.InProcess"
+          ]]
+    steps:
+      - uses: actions/checkout@v7
+        name: Checkout
+
+      - uses: ./.github/actions/build
+        name: Build and test
+        with:
+          area: 'fabric'
+          category: 'InProcess'
+          projects: ${{ toJSON(matrix.projects) }}

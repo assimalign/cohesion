@@ -66,9 +66,9 @@
 	          peer area models. Shared Fabric stays below the rest of fabric/,
 	          and other Core projects stay within Core.
 
-	        * COHFAB003 - Within fabric/, only Fabric.Application.Hosting and
-	          Fabric.ResourceManager.Hosting may depend on shared Hosting, Hosting.* or
-	          DependencyInjection. Shipped fabric
+	        * COHFAB003 - Within fabric/, only Fabric.Application.Hosting,
+	          Fabric.ResourceManager.Hosting and Fabric.ResourceManager.Hosting.InProcess
+	          may depend on shared Hosting, Hosting.* or DependencyInjection. Shipped fabric
 	          projects cannot depend on Fabric.Application.Hosting. Both layers check the
 	          boundary. Harness folders are exempt. No opt-out.
 
@@ -283,6 +283,8 @@
 		<_CohesionFabricHostingProject>$(_CohesionFabricDirectoryNormalized)Core/$(_CohesionFabricHostingName)/src/$(_CohesionFabricHostingName).csproj</_CohesionFabricHostingProject>
 		<!-- Fabric.ResourceManager.Hosting is the resource manager's composition root and runs on the shared host, as Fabric.Application.Hosting does for an AppHost, so it may reference the shared host too. -->
 		<_CohesionFabricResourceManagerHostingProject>$(_CohesionFabricDirectoryNormalized)Core/Assimalign.Cohesion.Fabric.ResourceManager.Hosting/src/Assimalign.Cohesion.Fabric.ResourceManager.Hosting.csproj</_CohesionFabricResourceManagerHostingProject>
+		<!-- The in-process composition root runs one resource manager and its programs in one process. -->
+		<_CohesionFabricInProcessHostingProject>$(_CohesionFabricDirectoryNormalized)InProcess/Assimalign.Cohesion.Fabric.ResourceManager.Hosting.InProcess/src/Assimalign.Cohesion.Fabric.ResourceManager.Hosting.InProcess.csproj</_CohesionFabricInProcessHostingProject>
 		<_CohesionSharedHostAssemblyPattern>(?i)^Assimalign\.Cohesion\.(Hosting(\..+)?|DependencyInjection)$</_CohesionSharedHostAssemblyPattern>
 	</PropertyGroup>
 
@@ -542,6 +544,7 @@
 			<_CohesionFabricSharedHostProjectViolation Include="@(ProjectReference)"
 				Condition="$([System.String]::Copy('$(MSBuildProjectFullPath)').Replace('\', '/')) != '$(_CohesionFabricHostingProject)'
 				           AND $([System.String]::Copy('$(MSBuildProjectFullPath)').Replace('\', '/')) != '$(_CohesionFabricResourceManagerHostingProject)'
+				           AND $([System.String]::Copy('$(MSBuildProjectFullPath)').Replace('\', '/')) != '$(_CohesionFabricInProcessHostingProject)'
 				           AND $([System.Text.RegularExpressions.Regex]::IsMatch('%(ProjectReference.Filename)', '$(_CohesionSharedHostAssemblyPattern)'))" />
 			<_CohesionFabricHostingProjectViolation Include="@(ProjectReference)"
 				Condition="$([System.String]::Copy('%(ProjectReference.FullPath)').Replace('\', '/')) == '$(_CohesionFabricHostingProject)'" />
@@ -549,7 +552,7 @@
 
 		<Error Condition="'@(_CohesionFabricSharedHostProjectViolation)' != ''"
 		       Code="COHFAB003"
-		       Text="Fabric hosting boundary: '$(MSBuildProjectName)' references shared hosting project(s) '@(_CohesionFabricSharedHostProjectViolation->'%(Filename)', ', ')'. Within fabric/, only '$(_CohesionFabricHostingName)' and 'Assimalign.Cohesion.Fabric.ResourceManager.Hosting' may depend on Assimalign.Cohesion.Hosting, Assimalign.Cohesion.Hosting.* or Assimalign.Cohesion.DependencyInjection. See .claude/rules/fabric.md." />
+		       Text="Fabric hosting boundary: '$(MSBuildProjectName)' references shared hosting project(s) '@(_CohesionFabricSharedHostProjectViolation->'%(Filename)', ', ')'. Within fabric/, only '$(_CohesionFabricHostingName)', 'Assimalign.Cohesion.Fabric.ResourceManager.Hosting' and 'Assimalign.Cohesion.Fabric.ResourceManager.Hosting.InProcess' may depend on Assimalign.Cohesion.Hosting, Assimalign.Cohesion.Hosting.* or Assimalign.Cohesion.DependencyInjection. See .claude/rules/fabric.md." />
 		<Error Condition="'@(_CohesionFabricHostingProjectViolation)' != ''"
 		       Code="COHFAB003"
 		       Text="Fabric hosting boundary: '$(MSBuildProjectName)' references '$(_CohesionFabricHostingName)'. Shipped fabric projects cannot depend on '$(_CohesionFabricHostingName)'. See .claude/rules/fabric.md." />
@@ -563,6 +566,7 @@
 			<_CohesionFabricSharedHostResolvedViolation Include="@(ReferencePath->'%(Filename)')"
 				Condition="$([System.String]::Copy('$(MSBuildProjectFullPath)').Replace('\', '/')) != '$(_CohesionFabricHostingProject)'
 				           AND $([System.String]::Copy('$(MSBuildProjectFullPath)').Replace('\', '/')) != '$(_CohesionFabricResourceManagerHostingProject)'
+				           AND $([System.String]::Copy('$(MSBuildProjectFullPath)').Replace('\', '/')) != '$(_CohesionFabricInProcessHostingProject)'
 				           AND $([System.Text.RegularExpressions.Regex]::IsMatch('%(ReferencePath.Filename)', '$(_CohesionSharedHostAssemblyPattern)'))" />
 			<_CohesionFabricHostingResolvedViolation Include="@(ReferencePath->'%(Filename)')"
 				Condition="'%(ReferencePath.Filename)' == '$(_CohesionFabricHostingName)'" />
@@ -570,7 +574,7 @@
 
 		<Error Condition="'@(_CohesionFabricSharedHostResolvedViolation)' != ''"
 		       Code="COHFAB003"
-		       Text="Fabric hosting boundary: '$(MSBuildProjectName)' resolves shared hosting assembly/assemblies '@(_CohesionFabricSharedHostResolvedViolation, ', ')'. Within fabric/, only '$(_CohesionFabricHostingName)' and 'Assimalign.Cohesion.Fabric.ResourceManager.Hosting' may depend on Assimalign.Cohesion.Hosting, Assimalign.Cohesion.Hosting.* or Assimalign.Cohesion.DependencyInjection. See .claude/rules/fabric.md." />
+		       Text="Fabric hosting boundary: '$(MSBuildProjectName)' resolves shared hosting assembly/assemblies '@(_CohesionFabricSharedHostResolvedViolation, ', ')'. Within fabric/, only '$(_CohesionFabricHostingName)', 'Assimalign.Cohesion.Fabric.ResourceManager.Hosting' and 'Assimalign.Cohesion.Fabric.ResourceManager.Hosting.InProcess' may depend on Assimalign.Cohesion.Hosting, Assimalign.Cohesion.Hosting.* or Assimalign.Cohesion.DependencyInjection. See .claude/rules/fabric.md." />
 		<Error Condition="'@(_CohesionFabricHostingResolvedViolation)' != ''"
 		       Code="COHFAB003"
 		       Text="Fabric hosting boundary: '$(MSBuildProjectName)' resolves '$(_CohesionFabricHostingName)'. Shipped fabric projects cannot depend on '$(_CohesionFabricHostingName)'. See .claude/rules/fabric.md." />
