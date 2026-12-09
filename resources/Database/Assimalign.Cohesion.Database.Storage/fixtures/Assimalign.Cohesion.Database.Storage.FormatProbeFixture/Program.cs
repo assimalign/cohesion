@@ -174,8 +174,41 @@ internal static class Program
         throw new InvalidOperationException("CTAS stop probe was not exercised");
     }
 
+    // Stop in the consumer, after it has obtained a row from the spilled operator.
+    // The parent kills this process without allowing a statement or engine finally.
+    private static async Task StopDuringIndexedSpillAsync(string root, string operation)
+    {
+        var builder = SqlDatabaseEngine.CreateBuilder("indexed-stop");
+        builder.Options.RootPath = root;
+        builder.Options.StatementMemoryBudget = 262144;
+        builder.Options.StatementTempSpaceQuota = 67108864;
+        using var stopped = new ManualResetEventSlim();
+        builder.Functions.Add(SqlScalarFunction.Create("observe_row", (long value) =>
+        {
+            if (value >= 3000 && Directory.EnumerateFiles(Path.Combine(root, ".cohesion-temp"), "*.ctmp").Any())
+            {
+                Console.WriteLine("SQL_INDEXED_SPILL_READY");
+                Console.Out.Flush();
+                stopped.Wait();
+            }
+            return value;
+        }));
+        await using var engine = await builder.BuildAsync(CancellationToken.None);
+        await using var session = await (await engine.CreateDatabaseAsync("db")).CreateSessionAsync();
+        await session.ExecuteAsync("CREATE TABLE stable(id BIGINT)");
+        for (int first = 0; first < 4096; first += 128)
+        {
+            await session.ExecuteAsync("INSERT INTO stable VALUES " + string.Join(',', Enumerable.Range(first, 128).Select(i => $"({i})")));
+        }
+        string sql = operation == "membership"
+            ? "SELECT observe_row(id) FROM stable WHERE id IN (SELECT id FROM stable)"
+            : "WITH RECURSIVE r(n) AS (SELECT CAST(1 AS BIGINT) UNION SELECT n+1 FROM r WHERE n<4096) SELECT COUNT(observe_row(n)) FROM r";
+        await using var result = (DatabaseResultSet)await session.ExecuteAsync(sql);
+    }
+
     private static async Task Main(string[] args)
     {
+        if (args[0] == "sql-indexed-spill-stop") { await StopDuringIndexedSpillAsync(args[1], args[2]); return; }
         if (args[0] is "sql-spill-stop" or "sql-output-stop") { await SqlSpillStopAsync(args[1], args[0] == "sql-output-stop"); return; }
         if (args[0] == "sql-join-owner-stop") { await SqlJoinOwnerStopAsync(args[1], args[2] == "build"); return; }
         if (args[0] == "sql-ctas-sort-stop" || args[0] == "sql-ctas-copy-stop")

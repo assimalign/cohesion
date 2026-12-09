@@ -53,7 +53,7 @@ internal sealed partial class SqlPlanExecutor
             if (binding.IsCorrelated || !frame.StatementValues.TryGetValue(id, out var values))
             {
                 values = await MaterializeSubqueryAsync(binding, statement, cancellationToken).ConfigureAwait(false);
-                frame.Admit(values, binding.IsCorrelated);
+                values = AdmitSubqueryValues(frame, binding, values, statement, cancellationToken);
                 if (!binding.IsCorrelated) { frame.StatementValues[id] = values; }
             }
             frame.Set(id, values);

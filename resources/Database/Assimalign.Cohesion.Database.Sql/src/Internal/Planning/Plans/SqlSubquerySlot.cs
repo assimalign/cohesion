@@ -6,11 +6,43 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 /// A subquery use site as the expression binder sees it: the slot its values fill, how its use site
 /// reduces them, and the collation they carry, which a comparison against them uses.
 /// </summary>
-/// <param name="Id">The slot, numbered from zero across every nesting level of one statement.</param>
-/// <param name="Kind">How the use site reduces the subquery's rows.</param>
-/// <param name="Collation">The collation of the subquery's output column.</param>
-/// <param name="Type">
-/// The type of the subquery's values: its output column's, or BOOLEAN for <c>EXISTS</c>; what a
-/// function call over a scalar subquery resolves its overload by.
-/// </param>
-internal sealed record SqlSubquerySlot(int Id, SqlSubqueryKind Kind, Collation Collation, DatabaseType Type, DatabaseTypeInfo? TypeInfo = null, string? DomainName = null);
+[System.Diagnostics.DebuggerDisplay("Subquery slot {Id}")]
+[System.Diagnostics.DebuggerTypeProxy(typeof(DebugView))]
+internal sealed class SqlSubquerySlot
+{
+    /// <summary>
+    /// Describes the output of one subquery expression for its binder.
+    /// </summary>
+    /// <param name="id">The slot number across every nesting level of one statement.</param>
+    /// <param name="kind">How the use site reduces the subquery's rows.</param>
+    /// <param name="collation">The collation of the subquery's output column.</param>
+    /// <param name="type">The output column's type, or BOOLEAN for <c>EXISTS</c>.</param>
+    /// <param name="typeInfo">The output column's type modifiers, when available.</param>
+    /// <param name="domainName">The domain of a scalar output column, when applicable.</param>
+    internal SqlSubquerySlot(int id, SqlSubqueryKind kind, Collation collation, DatabaseType type, DatabaseTypeInfo? typeInfo, string? domainName)
+    {
+        Id = id;
+        Kind = kind;
+        Collation = collation;
+        Type = type;
+        TypeInfo = typeInfo;
+        DomainName = domainName;
+    }
+
+    internal int Id { get; }
+    internal SqlSubqueryKind Kind { get; }
+    internal Collation Collation { get; }
+    internal DatabaseType Type { get; }
+    internal DatabaseTypeInfo? TypeInfo { get; }
+    internal string? DomainName { get; }
+    internal SqlBoundExpression? Comparison { get; private set; }
+
+    // Each subquery expression owns one slot, so binding its sole use site sets the comparison exactly once.
+    internal SqlBoundExpression BindComparison(SqlBoundExpression expression)
+    {
+        Comparison = expression;
+        return expression;
+    }
+
+    private sealed class DebugView { public DebugView(SqlSubquerySlot value) { } }
+}

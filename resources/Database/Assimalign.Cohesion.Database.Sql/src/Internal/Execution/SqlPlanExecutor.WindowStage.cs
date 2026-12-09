@@ -37,7 +37,7 @@ internal sealed partial class SqlPlanExecutor
         ResetMemory(spilledPlan);
         // Input-built independent vectors still belong to the root frame. Transfer
         // them once before any sort; later resets leave that plain reservation live.
-        _subqueryValues?.AdmitPendingStatementMemory(pendingBefore);
+        AdmitWindowSubqueryMemory(pendingBefore, statement, cancellationToken);
         if (_subqueryValues is not null) { SqlRowCollector.ObserveBuffer?.Invoke("window-reset", _subqueryValues); }
         using var prepared = new SqlWindowInputSpool(statement.Metrics, _definitions.StatementMemoryBudget, owner!, cancellationToken);
         long ordinal = 0;
@@ -101,7 +101,7 @@ internal sealed partial class SqlPlanExecutor
                 spilledPlan.IsDistinct, evaluator, spilledPlan.OrderByProjections, cancellationToken, spillOwner: owner);
             if (statement.Metrics.IsAnalyzing && result is SqlMaterializedResultSet)
             { SqlWindowSpillMetrics.MarkMaterializedOutput(statement.Metrics, spilledPlan); }
-            _subqueryValues?.AdmitPendingStatementMemory(pendingBefore);
+            AdmitWindowSubqueryMemory(pendingBefore, statement, cancellationToken);
             return result;
         }
         finally

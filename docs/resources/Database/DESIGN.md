@@ -439,8 +439,9 @@ SELECTs and hash-aggregation output. Window stages process one partition at a ti
 A window without PARTITION BY treats its entire input as one partition. Set operations and nested-loop inners spool in input order. INSERT SELECT keeps its existing
 uncharged-source policy (#1828). Temporary files share engine and statement quotas; in-memory
 engines need an explicit temp directory. Delivery owns bounded readers and no database locks.
-Membership vectors (`NOT IN`, `IN` and quantified comparisons), recursive CTEs,
-ordered DISTINCT's seen set, joined DML (#1828), SQL/JSON,
+Membership equality probes use a partitioned temp hash index. Ordered quantified comparisons reduce
+to extrema and NULL/empty flags. Recursive CTEs spool the working range and shared result, and
+UNION indexes previously accepted rows. Ordered DISTINCT's seen set, joined DML (#1828), SQL/JSON,
 deferred collations and cells the temp codec cannot encode retain their refusals. The planner
 refuses non-equi FULL joins with `CS05070`. The SQL project DESIGN holds the eligibility and
 lifetime details.

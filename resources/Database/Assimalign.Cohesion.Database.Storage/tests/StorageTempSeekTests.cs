@@ -197,6 +197,68 @@ public sealed class StorageTempSeekTests : IDisposable
         Should.Throw<ObjectDisposedException>(() => _ = run.Position);
     }
 
+    [Theory(DisplayName = "Cohesion Test [Storage] - A temp prefix keeps its original end, seek bounds and width across later appends (#1789)")]
+    [InlineData(0)]
+    [InlineData(8154)]
+    [InlineData(8156)]
+    [InlineData(20000)]
+    public void OpenPrefixReader_InterleavedAppend_ShouldReadOnlyCapturedRecords(int width)
+    {
+        // Arrange
+        using var space = StorageTempSpace.CreateCore(_directory, 1048576, () => 0, () => long.MaxValue);
+        using var statement = space.CreateStatement(1048576);
+        using var run = statement.CreateRun();
+        using var empty = run.OpenPrefixReader(8192);
+        var data = new byte[width];
+        run.Append(data);
+        long second = run.Position;
+        Array.Fill(data, (byte)37);
+        run.Append(data);
+        long end = run.Position;
+        using var prefix = run.OpenPrefixReader(8192);
+        var buffer = new byte[width];
+
+        // Act
+        prefix.TryRead(buffer, out int length).ShouldBeTrue();
+        length.ShouldBe(width);
+        run.Append(new byte[width + 4096]);
+
+        // Assert
+        empty.TryRead([], out _).ShouldBeFalse();
+        prefix.TryRead(buffer, out length).ShouldBeTrue();
+        buffer.ShouldBe(data);
+        prefix.TryRead(buffer, out _).ShouldBeFalse();
+        prefix.SeekFixedRecord(1);
+        prefix.TryRead(buffer, out _).ShouldBeTrue();
+        buffer.ShouldBe(data);
+        run.Seal();
+        prefix.Seek(second);
+        prefix.TryRead(buffer, out _).ShouldBeTrue();
+        prefix.Seek(end);
+        prefix.TryRead(buffer, out _).ShouldBeFalse();
+        Should.Throw<ArgumentOutOfRangeException>(() => prefix.Seek(run.Position));
+        Should.Throw<ArgumentOutOfRangeException>(() => prefix.SeekFixedRecord(3));
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Storage] - A temp prefix detects damage after its writer flushes the captured tail (#1789)")]
+    public void OpenPrefixReader_DamagedFlushedTail_ShouldPermanentlyFail()
+    {
+        // Arrange
+        using var space = StorageTempSpace.CreateCore(_directory, 1048576, () => 0, () => long.MaxValue);
+        using var statement = space.CreateStatement(1048576);
+        using var run = statement.CreateRun();
+        run.Append([1]);
+        using var prefix = run.OpenPrefixReader(8192);
+        run.Append(new byte[8192]);
+
+        // Act
+        RandomAccess.Write(RunFile(run).SafeFileHandle, new byte[] { 123 }, 64);
+
+        // Assert
+        Should.Throw<StorageTempException>(() => prefix.TryRead(new byte[1], out _)).Code.ShouldBe("CK05004");
+        Should.Throw<StorageTempException>(() => prefix.Seek(0)).Code.ShouldBe("CK05004");
+    }
+
     [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_file")]
     private static extern ref FileStream RunFile(StorageTempRun run);
     public void Dispose() { if (Directory.Exists(_directory)) { Directory.Delete(_directory, true); } }

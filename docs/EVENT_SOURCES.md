@@ -139,6 +139,11 @@ HTTP transport rejections and protocol errors belong to `Assimalign.Cohesion.Htt
 span. Its Meter and EventSource complement Web.Server's request signals; connection lifecycle
 and connection counts remain with the Connections drivers.
 
+SQL membership and recursive CTE spools use the Database.Storage counters `current-temp-bytes`
+and `temp-pages-written-per-second`. For one execution, EXPLAIN ANALYZE reports
+`spilled_bytes`, `spill_partitions` and `spill_passes` on the subquery or recursive union
+that wrote to temp. An ordered comparison reduced entirely in memory has no spill detail.
+
 ### Web assemblies deliberately left uninstrumented
 
 These 15 Web assemblies deliberately have no event source, alongside the framework producer

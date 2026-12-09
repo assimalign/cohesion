@@ -128,6 +128,12 @@ Reads check version, ordinal, run identity, used length, checksum, record bounda
 before publishing buffer positions. Any read exception after argument checks permanently fails
 the reader; later calls raise CK05004 with a previous-read-failed message and without I/O,
 damage events or damage counters, even after cancellation before consuming bytes.
+OpenPrefixReader(memoryGrant) captures a growing run's current record count, byte end and
+record widths under its writer lock. The cursor reads the active tail under the same lock.
+Once the writer flushes that page, later seeks read and verify its disk image. Later appends
+cannot extend this cursor's seek bounds or change its required destination size. Recursive
+working tables use these independent prefixes while the next generation is still arriving.
+
 StorageTempRun.Position saves an opaque record boundary before Append. OpenReader(memoryGrant, position)
 and Seek(savedPosition) validate the destination on the next read. The reader starts at the
 destination page's recorded first header and follows length prefixes up to the requested

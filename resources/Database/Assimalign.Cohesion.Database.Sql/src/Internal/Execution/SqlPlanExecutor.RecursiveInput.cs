@@ -10,6 +10,45 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 
 internal sealed partial class SqlPlanExecutor
 {
+    // A recursive SELECT materializes its output for its immediate consumer. Keep
+    // that consumer's mode through suspension; nested groups and sets temporarily
+    // take their own input so only the window itself receives a window spool.
+    private const byte recursiveWindowInput = 8;
+    private const byte excludedWindowInput = 16;
+    private const byte recursiveConsumerMask = recursiveWindowInput | excludedWindowInput;
+    private byte RecursiveConsumer
+    {
+        get => (byte)(_expressionFlags & recursiveConsumerMask);
+        set => _expressionFlags = (byte)((_expressionFlags & ~recursiveConsumerMask) | value);
+    }
+
+    private Task<DatabaseResult> ExecuteRecursiveBlockingAsync(SqlPlan plan, SqlStatementContext statement, CancellationToken token)
+    {
+        byte previous = RecursiveConsumer;
+        SqlDatabaseSession? owner = null;
+        if (plan is SqlWindowAggregatePlan window && CanSpillRecursive(statement) && CanSpillWindow(window))
+        { owner = statement.ExecutionSession; }
+        RecursiveConsumer = plan is not SqlWindowAggregatePlan ? (byte)0 : owner is null ? excludedWindowInput : recursiveWindowInput;
+        try
+        {
+            var result = plan switch
+            {
+                SqlWindowAggregatePlan stage => ExecuteWindowAggregateAsync(stage, statement, token, owner),
+                SqlGroupPlan group => ExecuteGroupAsync(group, statement, token),
+                _ => ExecuteSetOperationAsync((SqlSetOperationPlan)plan, statement, token),
+            };
+            if (!result.IsCompleted) { return CompleteRecursiveBlockingAsync(result, previous); }
+            RecursiveConsumer = previous;
+            return result;
+        }
+        catch { RecursiveConsumer = previous; throw; }
+    }
+
+    private async Task<DatabaseResult> CompleteRecursiveBlockingAsync(Task<DatabaseResult> result, byte previousConsumer)
+    {
+        try { return await result.ConfigureAwait(false); }
+        finally { RecursiveConsumer = previousConsumer; }
+    }
     // Used only while a blocking aggregate consumes its child inside the statement.
     // Final SELECT/DML results still complete before statement resources unwind.
     private async Task<DatabaseResult> RecursiveGroupInputAsync(SqlGroupPlan group, SqlStatementContext statement, CancellationToken cancellationToken)
@@ -27,7 +66,12 @@ internal sealed partial class SqlPlanExecutor
             return new RecursiveInputResultSet(((SqlRelationPlan)StatementInput(group.Input)).OutputProjections,
                 ReadRecursiveQueryAsync(group.Input, _subqueryValues, statement, cancellationToken));
         }
-        var input = (SqlMaterializedResultSet)await ExecuteAsync(group.Input, statement, cancellationToken).ConfigureAwait(false);
+        statement.Metrics.BeginInternalResult();
+        DatabaseResultSet result;
+        try { result = (DatabaseResultSet)await ExecuteAsync(group.Input, statement, cancellationToken).ConfigureAwait(false); }
+        finally { statement.Metrics.EndInternalResult(); }
+        if (result is SqlSpilledResultSet) { return result; }
+        var input = (SqlMaterializedResultSet)result;
         var memory = RecursiveScratch!;
         memory.Reserve(input.RowBufferBytes);
         foreach (var row in input.Rows) { memory.Retain(row); }
