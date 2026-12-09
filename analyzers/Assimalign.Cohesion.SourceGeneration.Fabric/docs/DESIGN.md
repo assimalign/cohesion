@@ -50,6 +50,11 @@ Projects are ordered by name, then by file, so the source does not depend on the
 them over in. The path uses forward slashes and is relative to the referencing project, so the source is
 the same on every machine.
 
+`Projects.Programs` maps the generated project paths to `ProgramBridge.RunTierAsync` method groups.
+The generator checks the compiler's assembly references for a public bridge with that signature.
+A project reference that supplies metadata alone still gets its project type. Its path has no
+entry in the map.
+
 ## Refusals
 
 - **`COHFAB105`, a warning.** The named resource type is not in the compilation, is generic, is not
@@ -63,8 +68,8 @@ Both are reported on the referenced project's file.
 ## The type's name
 
 Every character an identifier cannot hold becomes an underscore. A name that does not start with a letter
-or underscore gets a leading underscore, a C# keyword gets `@`, and a project named `Projects` becomes
-`Projects_`, because a nested type cannot carry the name of the type that holds it.
+or underscore gets a leading underscore, and a C# keyword gets `@`. The reserved names `Projects`
+and `Programs` get a trailing underscore.
 
 ## Delivery and tests
 

@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
+  <data name="PlatformDisposed" xml:space="preserve"><value>The in-process platform has been disposed.</value></data>
+  <data name="VolumeDirectoryFailed" xml:space="preserve"><value>The platform could not create the volume directory: {0}</value></data>
+  <data name="ImageUnsupported" xml:space="preserve"><value>The in-process platform cannot run an image. Declare a program project.</value></data>
+  <data name="ProgramEntryMissing" xml:space="preserve"><value>No in-process entry point was registered for program project '{0}'.</value></data>
+  <data name="ProgramPathMissing" xml:space="preserve"><value>The workload needs a program project path to run in process.</value></data>
+  <data name="SettingOutputMissing" xml:space="preserve"><value>Setting '{0}' needs output '{1}' from '{2}', which the resource manager has not recorded.</value></data>
+  <data name="SettingValueInvalid" xml:space="preserve"><value>Setting '{0}' must have a literal or recorded output value.</value></data>
+  <data name="ReplicasLimited" xml:space="preserve"><value>The in-process platform runs one instance. The workload requested {0} replicas.</value></data>
+  <data name="ReadinessInvalid" xml:space="preserve"><value>The readiness probe must name a TCP port and an HTTP path beginning with '/'.</value></data>
+  <data name="UdpReadinessUnsupported" xml:space="preserve"><value>A workload with a UDP port needs an HTTP readiness probe or must be one-shot.</value></data>
+  <data name="ProgramStartFailed" xml:space="preserve"><value>The platform could not prepare the workload: {0}</value></data>
+  <data name="ProgramThrew" xml:space="preserve"><value>The program threw: {0}</value></data>
+  <data name="ProgramExited" xml:space="preserve"><value>The program returned exit code {0}.</value></data>
+  <data name="ShutdownTimedOut" xml:space="preserve"><value>The program did not stop within {0} after shutdown was requested.</value></data>
+</root>

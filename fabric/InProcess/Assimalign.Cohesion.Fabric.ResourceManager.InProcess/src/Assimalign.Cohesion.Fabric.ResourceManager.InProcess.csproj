@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+	<PropertyGroup>
+		<RootNamespace>Assimalign.Cohesion.Fabric.ResourceManager.InProcess</RootNamespace>
+		<Nullable>enable</Nullable>
+		<Description>Runs Fabric program workloads in the resource manager's process.</Description>
+		<CohesionErrorMessagesClassName>InProcessErrorMessages</CohesionErrorMessagesClassName>
+		<CohesionErrorMessagesNamespace>$(RootNamespace).Internal</CohesionErrorMessagesNamespace>
+	</PropertyGroup>
+	<ItemGroup>
+		<CohesionProjectReference Include="Assimalign.Cohesion.Core" />
+		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.ResourceManager" />
+		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Platforms" />
+		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.ResourceManager.Storage" />
+		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.ResourceManager.Workloads" />
+	</ItemGroup>
+</Project>

@@ -10,6 +10,14 @@ namespace Assimalign.Cohesion.Fabric.ResourceManager;
 public interface IResourceManagerBuilder
 {
     /// <summary>
+    /// Sets the tenant the resource manager serves.
+    /// </summary>
+    /// <param name="tenant">The tenant name.</param>
+    /// <returns>The builder.</returns>
+    /// <exception cref="InvalidOperationException">A tenant was already set.</exception>
+    IResourceManagerBuilder UseTenant(TenantName tenant);
+
+    /// <summary>
     /// Adds a provider beside the platform's own.
     /// </summary>
     /// <param name="provider">The provider.</param>
@@ -48,5 +56,6 @@ public interface IResourceManagerBuilder
     /// Builds the resource manager.
     /// </summary>
     /// <returns>The resource manager.</returns>
+    /// <exception cref="InvalidOperationException">A tenant was not set.</exception>
     IResourceManager Build();
 }

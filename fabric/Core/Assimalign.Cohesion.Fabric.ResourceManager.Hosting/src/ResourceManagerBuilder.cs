@@ -15,6 +15,7 @@ public sealed class ResourceManagerBuilder : IResourceManagerBuilder
     private readonly List<IResourceManagerPlatform> _platforms = [];
     private readonly List<Func<IResourceManagerContext, IResourceManagerProvider>> _providers = [];
     private readonly ResourceModelSerializerContext _serializerContext = new();
+    private TenantId? _tenant;
     private IResourceAccessProvider? _accessProvider;
     private bool _built;
 
@@ -30,6 +31,17 @@ public sealed class ResourceManagerBuilder : IResourceManagerBuilder
     /// </summary>
     /// <returns>The builder.</returns>
     public static ResourceManagerBuilder Create() => new();
+
+    /// <inheritdoc />
+    public ResourceManagerBuilder UseTenant(TenantName tenant)
+    {
+        if (_tenant is not null)
+        {
+            throw new InvalidOperationException(ResourceManagerErrorMessages.TenantDuplicate);
+        }
+        _tenant = new TenantId(tenant);
+        return this;
+    }
 
     /// <summary>
     /// Adds a provider beside the platform's own.
@@ -105,14 +117,18 @@ public sealed class ResourceManagerBuilder : IResourceManagerBuilder
     /// </summary>
     /// <returns>The resource manager.</returns>
     /// <exception cref="InvalidOperationException">
-    /// The builder has already built, no platform was added, more than one platform was added, or two providers operate the
-    /// same category.
+    /// The builder has already built, no tenant was set, no platform was added, more than one platform was added,
+    /// or two providers operate the same category.
     /// </exception>
     public ResourceManagerHost Build()
     {
         if (_built)
         {
             throw new InvalidOperationException(ResourceManagerErrorMessages.BuilderAlreadyBuilt);
+        }
+        if (_tenant is not { } tenant)
+        {
+            throw new InvalidOperationException(ResourceManagerErrorMessages.TenantMissing);
         }
         if (_platforms.Count == 0)
         {
@@ -123,7 +139,7 @@ public sealed class ResourceManagerBuilder : IResourceManagerBuilder
             throw new InvalidOperationException(ResourceManagerErrorMessages.PlatformDuplicate);
         }
 
-        var context = new ResourceManagerContext(_platforms[0]);
+        var context = new ResourceManagerContext(tenant, _platforms[0]);
         var providers = new Dictionary<ResourceCategory, IResourceManagerProvider>();
         foreach (var provider in context.Platform.Providers ?? [])
         {
@@ -150,6 +166,8 @@ public sealed class ResourceManagerBuilder : IResourceManagerBuilder
                 ResourceManagerErrorMessages.ProviderDuplicate, provider.Category));
         }
     }
+
+    IResourceManagerBuilder IResourceManagerBuilder.UseTenant(TenantName tenant) => UseTenant(tenant);
 
     IResourceManagerBuilder IResourceManagerBuilder.AddProvider(IResourceManagerProvider provider) => AddProvider(provider);
 

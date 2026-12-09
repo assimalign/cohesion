@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Threading;
 using System.Threading.Tasks;
 
+using Assimalign.Cohesion.Fabric.Diagnostics;
 using Assimalign.Cohesion.Fabric.Platforms;
 using Assimalign.Cohesion.Fabric.ResourceManager.Hosting.Internal;
 using Assimalign.Cohesion.Hosting;
@@ -39,6 +40,13 @@ public sealed class ResourceManagerHost : Host<ResourceManagerContext>, IResourc
     public ValueTask<ResourceDeployResult> DeployAsync(ResourceModel model, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(model);
+        var tenant = model.Tenant;
+        if (!tenant.Equals(Context.Tenant))
+        {
+            var diagnostic = new ResourceDiagnostic(ResourceDiagnosticSeverity.Error, nameof(ResourceManagerErrorMessages.TenantMismatch),
+                string.Format(CultureInfo.CurrentCulture, ResourceManagerErrorMessages.TenantMismatch, tenant.Name));
+            return ValueTask.FromResult(new ResourceDeployResult(0, [diagnostic]));
+        }
         var selected = model.SelectPlatform(Context.Platform.Name);
         var manifest = ResourceManagerManifest.Create(selected);
         ResourceManagerApplication state;
@@ -111,7 +119,7 @@ public sealed class ResourceManagerHost : Host<ResourceManagerContext>, IResourc
     {
         lock (_gate)
         {
-            return _applications.TryGetValue(application, out var state) ? state
+            return application.Tenant.Equals(Context.Tenant) && _applications.TryGetValue(application, out var state) ? state
                 : throw new KeyNotFoundException(string.Format(CultureInfo.CurrentCulture,
                     ResourceManagerErrorMessages.DeploymentMissing, application));
         }

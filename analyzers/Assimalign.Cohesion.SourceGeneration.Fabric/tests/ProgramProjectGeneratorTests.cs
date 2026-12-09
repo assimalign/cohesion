@@ -90,6 +90,7 @@ public sealed class ProgramProjectGeneratorTests
     [InlineData("9Lives", "_9Lives")]
     [InlineData("class", "@class")]
     [InlineData("Projects", "Projects_")]
+    [InlineData("Programs", "Programs_")]
     public void Generate_WithProjectName_ShouldEmitAnIdentifier(string name, string identifier)
     {
         // Arrange
@@ -206,6 +207,40 @@ public sealed class ProgramProjectGeneratorTests
         source.ShouldNotContain("../My_App/My_App.csproj");
     }
 
+    [Theory(DisplayName = DisplayPrefix + "Should add callable entries for program bridges in referenced assemblies")]
+    [InlineData(true, true, true)]
+    [InlineData(false, true, false)]
+    [InlineData(true, false, false)]
+    public void Generate_WithProgramMetadata_ShouldMapOnlyAReferencedBridge(bool referenceAssembly, bool hasBridge, bool hasEntry)
+    {
+        var project = new Project("/src/Storefront/Storefront.csproj", "Storefront", "../Storefront/Storefront.csproj", "Contoso.Store-front");
+        const string bridgeSource = """
+            namespace Assimalign.Cohesion.Generated.Contoso.Store_front;
+
+            public static class ProgramBridge
+            {
+                public static System.Threading.Tasks.Task<int> RunTierAsync(string? tier, string[] args)
+                    => System.Threading.Tasks.Task.FromResult(0);
+            }
+            """;
+        var program = Compile(hasBridge ? bridgeSource : "public static class Storefront { }")
+            .WithAssemblyName("Contoso.Store-front");
+        string source = GeneratedCode(Run([project],
+            "internal static class Usage { internal static int Count => Projects.Programs.Count; }",
+            program: referenceAssembly ? program.ToMetadataReference() : null));
+
+        source.ShouldContain("public static string Path => \"../Storefront/Storefront.csproj\";");
+        const string entry = "[Storefront.Path] = global::Assimalign.Cohesion.Generated.Contoso.Store_front.ProgramBridge.RunTierAsync,";
+        if (hasEntry)
+        {
+            source.ShouldContain(entry);
+        }
+        else
+        {
+            source.ShouldNotContain(entry);
+        }
+    }
+
     [Fact(DisplayName = DisplayPrefix + "Should ignore an additional file that names no resource type")]
     public void Generate_WithOrdinaryAdditionalFile_ShouldEmitNothing()
     {
@@ -261,9 +296,14 @@ public sealed class ProgramProjectGeneratorTests
         outputs.ShouldAllBe(static output => output.Reason == IncrementalStepRunReason.Cached || output.Reason == IncrementalStepRunReason.Unchanged);
     }
 
-    private static (Compilation Output, GeneratorDriverRunResult Run) Run(Project[] projects, string? usage = null, string model = FabricModel.Source)
+    private static (Compilation Output, GeneratorDriverRunResult Run) Run(
+        Project[] projects, string? usage = null, string model = FabricModel.Source, MetadataReference? program = null)
     {
         var compilation = Compile(usage is null ? [model] : [model, usage]);
+        if (program is not null)
+        {
+            compilation = compilation.AddReferences(program);
+        }
         var options = new TestOptionsProvider(projects);
         GeneratorDriver driver = CSharpGeneratorDriver.Create(
             [new ProgramProjectGenerator().AsSourceGenerator()], options.Files, _parseOptions, options);

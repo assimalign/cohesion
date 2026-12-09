@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+	<PropertyGroup>
+		<RootNamespace>Assimalign.Cohesion.Fabric.ResourceManager.Hosting.InProcess</RootNamespace>
+		<Nullable>enable</Nullable>
+		<Description>Composes a Fabric resource manager and its in-process program workloads in one host.</Description>
+		<CohesionErrorMessagesClassName>InProcessHostErrorMessages</CohesionErrorMessagesClassName>
+		<CohesionErrorMessagesNamespace>$(RootNamespace).Internal</CohesionErrorMessagesNamespace>
+	</PropertyGroup>
+	<ItemGroup>
+		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.ResourceManager.Hosting" />
+		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.ResourceManager.InProcess" />
+		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Application" />
+		<CohesionProjectReference Include="Assimalign.Cohesion.Hosting" />
+	</ItemGroup>
+</Project>
