@@ -53,11 +53,11 @@ internal sealed class SqlHashSpillMetrics
         state._yielding = true;
         try
         {
-            state.SeenFilterOwner?.ReleaseSeenFilter();
-            long available = budget - metrics.HashMemoryBytes;
+            long available = budget - metrics.HashMemoryBytes + (state.SeenFilterOwner?.OptionalMemoryBytes ?? 0);
             for (var arena = state._optionalArenas; arena is not null; arena = arena.NextOptionalArena)
             { available += arena.OptionalArenaBytes; }
             if (bytes > available) { return; }
+            state.SeenFilterOwner?.ReleaseSeenFilter();
             while (bytes > budget - metrics.HashMemoryBytes && state._optionalArenas is { } arena)
             { arena.YieldOptionalArena(); }
         }

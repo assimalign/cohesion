@@ -62,7 +62,7 @@ internal sealed partial class SqlPlanExecutor
                 if (!group.SortShared)
                 {
                     long bytes = 256L + 64L * (group.Partition.Count + group.Ordering.Count);
-                    if (bytes > _definitions.StatementMemoryBudget - statement.Metrics.HashMemoryBytes)
+                    if (bytes > statement.Metrics.AvailableWithSeenWorkspace(_definitions.StatementMemoryBudget, bytes))
                     { throw SqlExecutionException.StatementMemoryBudget(_definitions.StatementMemoryBudget); }
                     ordering = group.Partition.Concat(group.Ordering).ToArray();
                 }

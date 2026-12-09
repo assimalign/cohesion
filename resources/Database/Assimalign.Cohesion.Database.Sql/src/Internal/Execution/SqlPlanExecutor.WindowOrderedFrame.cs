@@ -44,7 +44,7 @@ internal sealed partial class SqlPlanExecutor
             _memory = memory;
             _budget = executor._definitions.StatementMemoryBudget;
             // Leave room for the native accumulator and the sort handoff.
-            _bufferLimit = (_budget - statement.Metrics.HashMemoryBytes) / 2;
+            _bufferLimit = statement.Metrics.AvailableWithSeenWorkspace(_budget) / 2;
         }
 
         internal void Add(object?[] tuple)

@@ -11,18 +11,18 @@ internal sealed partial class SqlSpillHashSet
     private (uint Hash, long Position)[]? _fixedPending;
     private int[] _pendingSlots = [];
     private long _pendingBytes;
-    private bool _writingExpanded;
-    private long _writingBytes;
     private long _sampleLimit;
     private long _sampleBytes;
     private long _readerBytes;
     private long _readerLimit;
     private long _searchReservation;
-    private PartitionRun? _buildingLevel;
     private int _highestLevel;
     private (uint Hash, PartitionRun? Level, long Ordinal)[] _recentHits = [];
     private ExceptionDispatchInfo? _growingFailure;
     private const int growingReaderBytes = StorageTempSpace.PageSize + 256;
+
+    internal long OptionalMemoryBytes => _seenFilter.Length == 0 ? 0 :
+        24L + sizeof(ulong) * (long)_seenFilter.Length + _searchReservation + _pendingBytes;
 
     private void CreateGrowingDirectory()
     {
@@ -73,7 +73,6 @@ internal sealed partial class SqlSpillHashSet
     {
         _sampleLimit = 0;
         _recentHits = [];
-        if (_buildingLevel is not null) { ReleaseLevel(_buildingLevel); }
         foreach (var level in _levels) { if (level is not null) { ReleaseLevel(level); } }
         ReleaseOptional(_searchReservation);
         _searchReservation = 0;
@@ -84,14 +83,6 @@ internal sealed partial class SqlSpillHashSet
         _fixedPending = null;
         _pendingSlots = [];
         _pendingCount = 0;
-        if (_writingExpanded)
-        {
-            // A storage callback may ask for the grant during a flush. That run
-            // owns the detached block until its write completes.
-            _writingBytes = _pendingBytes;
-            _pendingBytes = 0;
-            return;
-        }
         try
         {
             if (!keepPending) { return; }
@@ -104,7 +95,8 @@ internal sealed partial class SqlSpillHashSet
                 if (_pendingCount == _pending.Length) { FlushBlock(); }
             }
         }
-        catch (Exception failure) { _growingFailure = ExceptionDispatchInfo.Capture(failure); throw; }
+        // A later probe must rethrow the first writeback failure without reading a partial level.
+        catch (Exception failure) { _growingFailure ??= ExceptionDispatchInfo.Capture(failure); throw; }
         finally { ReleaseOptional(_pendingBytes); _pendingBytes = 0; }
     }
 
@@ -121,7 +113,6 @@ internal sealed partial class SqlSpillHashSet
         long bytes = 24L + sizeof(uint) * (long)count;
         level.Samples = new uint[count];
         _sampleBytes += bytes;
-        _buildingLevel = level;
     }
 
     private void ReleaseLevel(PartitionRun level)

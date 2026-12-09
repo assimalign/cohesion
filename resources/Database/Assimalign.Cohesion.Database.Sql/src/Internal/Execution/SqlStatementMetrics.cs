@@ -369,6 +369,16 @@ internal sealed class SqlStatementMetrics
         return budget - _memoryBytes;
     }
 
+    // Window workspace sizing can count the recursive index's optional bytes. A
+    // caller allocating metadata immediately must first make its minimum available.
+    internal long AvailableWithSeenWorkspace(long budget, long minimum = 0)
+    {
+        long free = budget - _memoryBytes;
+        long available = free + (SqlHashSpillMetrics.For(this)?.SeenFilterOwner?.OptionalMemoryBytes ?? 0);
+        if (minimum > free && minimum <= available) { return RemainingHashMemory(budget, minimum); }
+        return available;
+    }
+
     internal void ReservePlainSelectMemory(long bytes, long budget)
     {
         ReserveHashMemory(bytes, budget);

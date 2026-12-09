@@ -136,6 +136,8 @@ The probe reads the index record and compares the stored row under SQL equality.
 operator can reclaim the filter, directories, extra readers and expanded pending block.
 Before giving back the block, a suspended producer writes complete 256-entry blocks to temp
 and keeps the remainder in its fixed reservation. It can then binary-search the on-disk levels.
+If this writeback exhausts temp space, the requesting operator's reservation raises CK05002
+and later probes of the seen set rethrow that first failure.
 UNION ALL skips this index. LIMIT and EXISTS keep their original stopping points.
 
 Both operators use the statement's captured value-identity gate and shared temp quota.
@@ -158,7 +160,9 @@ The 1,000 probe keys are `3 * n` starting at zero. The recursive chains use the 
 union operator shown in the table. Both graph queries use a one-column table, `g2(v BIGINT)`
 with rows `(0),(1)` or `g8(v BIGINT)` with that pair inserted four times. Each graph reaches
 100,000 distinct vertices. The recursive term produces 200,000 candidates with g2 and 800,000
-with g8. A new candidate ruled out by the filter costs zero probe reads. In the 65,280-key
+with g8. The grouped query replaces `g2 g` with `(SELECT v FROM g8 GROUP BY v) g`,
+giving it the same two edges per vertex as g2. Its control uses g2 directly and both
+return `COUNT(*), SUM(n)`. A new candidate ruled out by the filter costs zero probe reads. In the 65,280-key
 integer test, 1,000 dispersed duplicate probes read at most two pages each at 16 MiB for the
 payload and nine each at 256 KiB for the index and payload together.
 
@@ -188,6 +192,8 @@ WITH RECURSIVE r(n) AS (
 | Recursive `UNION ALL`, 100,000-row chain | 344 | 351 | 344 |
 | Recursive `UNION`, g2 graph (dup2) | 792 | 2,040 | 3,372 |
 | Recursive `UNION`, g8 graph (dup8) | 1,668 | 4,769 | 7,428 |
+| Recursive `UNION`, g2 graph with `COUNT(*), SUM(n)` | 731 | 1,861 | 3,385 |
+| Recursive `UNION`, grouped g8 graph with `COUNT(*), SUM(n)` | 1,554 | 3,110 | 4,344 |
 
 The 1 GiB cases used the fitting path. At both spilling grants, the duplicate numeric and text
 indexes held 200 entries each. On their owning subqueries, EXPLAIN ANALYZE reported eight hash

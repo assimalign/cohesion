@@ -59,9 +59,6 @@ internal sealed partial class SqlPlanExecutor
         }
         if (plan is SqlGroupPlan or SqlWindowAggregatePlan or SqlSetOperationPlan)
         {
-            // Blocking inputs size their sort or partition workspace from the remaining
-            // grant. A suspended producer can always probe its disk index without this hint.
-            SqlHashSpillMetrics.For(statement.Metrics)?.SeenFilterOwner?.ReleaseSeenFilter();
             using var groupMemory = plan is SqlGroupPlan ? new SqlWindowMemory(statement.Metrics,
                 _definitions.StatementMemoryBudget, statementBudgetOnly: true) : null;
             // These operators require completed inputs. Their child reads still use

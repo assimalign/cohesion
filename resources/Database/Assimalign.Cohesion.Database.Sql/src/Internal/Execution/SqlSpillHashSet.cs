@@ -190,7 +190,8 @@ internal sealed partial class SqlSpillHashSet : IDisposable, IComparer<(uint Has
         long before = _order is null ? _statement.PhysicalBytes : 0;
         _pendingCount = 0;
         Array.Clear(_pendingSlots);
-        _writingExpanded = _fixedPending is not null;
+        // A growing block compares only hash/position pairs and writes synchronously with
+        // its reserved workspace. Neither sorting nor Storage requests statement memory here.
         PartitionRun? next = null;
         try
         {
@@ -212,6 +213,7 @@ internal sealed partial class SqlSpillHashSet : IDisposable, IComparer<(uint Has
             _highestLevel = Math.Max(_highestLevel, level);
             next = null;
         }
+        // Record the first failure so later probes cannot read a half-written growing level.
         catch (Exception failure)
         {
             if (_order is null) { _growingFailure ??= ExceptionDispatchInfo.Capture(failure); }
@@ -220,10 +222,7 @@ internal sealed partial class SqlSpillHashSet : IDisposable, IComparer<(uint Has
         finally
         {
             if (next is not null) { ReleaseLevel(next); Close(next.Run); }
-            _buildingLevel = null;
             if (_order is null) { GrowingPhysicalBytes += _statement.PhysicalBytes - before; }
-            _writingExpanded = false;
-            if (_writingBytes != 0) { ReleaseOptional(_writingBytes); _writingBytes = 0; }
         }
     }
 
