@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
+using System.IO;
 
 namespace Assimalign.Cohesion.Fabric.Serialization;
 
@@ -95,6 +97,52 @@ public abstract class ResourceModelReader
     /// The value is not an object, or a property was never read. The message names the property and its path.
     /// </exception>
     protected internal abstract void EnsureAllRead();
+
+    /// <summary>
+    /// Reads a scalar of the supplied CLR type.
+    /// </summary>
+    /// <param name="type">The requested scalar type.</param>
+    /// <param name="value">The scalar, or <see langword="null"/> if the document value is null or the type is unsupported.</param>
+    /// <returns><see langword="true"/> when the type is supported, including when the document value is null.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="type"/> is <see langword="null"/>.</exception>
+    /// <exception cref="InvalidDataException">The value has the wrong kind or is outside the range of the requested type.</exception>
+    public bool TryReadScalar(Type type, out object? value)
+    {
+        ArgumentNullException.ThrowIfNull(type);
+        var code = Type.GetTypeCode(type);
+        if (type.IsEnum || code is not (TypeCode.String or TypeCode.Boolean or TypeCode.SByte or TypeCode.Byte
+            or TypeCode.Int16 or TypeCode.UInt16 or TypeCode.Int32 or TypeCode.UInt32 or TypeCode.Int64
+            or TypeCode.UInt64 or TypeCode.Single or TypeCode.Double))
+        {
+            value = null;
+            return false;
+        }
+
+        try
+        {
+            value = IsNull ? null : code switch
+            {
+                TypeCode.String => ReadString(),
+                TypeCode.Boolean => ReadBoolean(),
+                TypeCode.SByte => checked((sbyte)ReadInt64()),
+                TypeCode.Byte => checked((byte)ReadInt64()),
+                TypeCode.Int16 => checked((short)ReadInt64()),
+                TypeCode.UInt16 => checked((ushort)ReadInt64()),
+                TypeCode.Int32 => checked((int)ReadInt64()),
+                TypeCode.UInt32 => checked((uint)ReadInt64()),
+                TypeCode.Int64 => ReadInt64(),
+                TypeCode.UInt64 => checked((ulong)ReadInt64()),
+                TypeCode.Single => (float)ReadDouble(),
+                TypeCode.Double => ReadDouble(),
+                _ => null
+            };
+        }
+        catch (OverflowException exception)
+        {
+            throw new InvalidDataException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.ModelScalarOutOfRange, type.Name), exception);
+        }
+        return true;
+    }
 
     /// <summary>
     /// Reads a string property of the value, which is an object.

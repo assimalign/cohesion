@@ -16,7 +16,7 @@ bindings, the model and its builder, the identifiers, and the serializer for the
 | Model | `ResourceModelBuilder`, `ResourceModelContext`, `ResourceModel` | Collects declarations and builds the model of one application |
 | Values | `ResourceValue<T>`, `ResourceOutputReference`, `ResourceReference<TResource>` | A literal or another resource's output, and a reference to a declared resource |
 | Diagnostics | `ResourceDiagnostic`, `ResourceDiagnosticSeverity`, `ResourceValidationContext` | What validation reports |
-| Serialization | `ResourceModelSerializer`, `ResourceModelSerializerContext`, `ResourceModelReader`, `ResourceModelWriter`, `IResourceReadable<TSelf>` | Writes a model as a document and reads it back |
+| Serialization | `ResourceModelSerializer`, `ResourceModelSerializerContext`, `ResourceModelReader`, `ResourceModelWriter`, `IResourceReadable<TSelf>` | Writes and reads model and resource documents |
 
 Diagnostics are in the `Assimalign.Cohesion.Fabric.Diagnostics` namespace and serialization in
 `Assimalign.Cohesion.Fabric.Serialization`. Everything else is in `Assimalign.Cohesion.Fabric`.

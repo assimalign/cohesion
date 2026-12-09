@@ -11,7 +11,7 @@ through the client. The project holds no host. It references `Assimalign.Cohesio
 | `IResourceActionProvider` | Declares and runs the actions of one category. A provider implements it beside the first |
 | `IResourceManagerPlatform` | Names a platform and brings its providers |
 | `IResourceAccessProvider` | Decides whether a credential's holder has a permission on an application or a resource |
-| `IResourceManagerClient` | Deploys a model, reads a resource, changes its properties and invokes an action |
+| `IResourceManagerClient` | Deploys a model, lists applications and resources, reads or changes a resource, and invokes an action |
 | `IResourceManagerBuilder`, `IResourceManager`, `IResourceManagerContext` | Compose, start and stop a resource manager. Set its tenant with `UseTenant` and read it through `Context.Tenant` |
 
 The records that travel through them are `ResourcePlan`, `ResourceOperationContext`, `ResourceReconcileResult`,
@@ -40,7 +40,8 @@ public sealed class QueueProvider : IResourceManagerProvider
 ```
 
 `ResourceCategory.MessagingQueue` stands for a category an area package declares. A caller reaches a running
-resource manager through `IResourceManagerClient`:
+resource manager through `IResourceManagerClient`. The host exposes it in process and
+`Fabric.ResourceManager.Client` implements it over HTTP:
 
 ```csharp
 ResourceDeployResult result = await client.DeployAsync(model);

@@ -205,6 +205,7 @@ $script:CohesionReleaseLibrary = @(
     'fabric/Core/Assimalign.Cohesion.Fabric.Application.Hosting'
     'fabric/Core/Assimalign.Cohesion.Fabric.Platforms'
     'fabric/Core/Assimalign.Cohesion.Fabric.ResourceManager'
+    'fabric/Core/Assimalign.Cohesion.Fabric.ResourceManager.Client'
     'fabric/Core/Assimalign.Cohesion.Fabric.ResourceManager.Hosting'
     'fabric/Identity/Assimalign.Cohesion.Fabric.Identity'
     'fabric/Identity/Assimalign.Cohesion.Fabric.ResourceManager.Identity'

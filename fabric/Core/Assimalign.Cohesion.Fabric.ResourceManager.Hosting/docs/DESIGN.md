@@ -15,9 +15,8 @@ the ones added with `AddProvider`, and returns a `ResourceManagerHost` (decided 
 providers operate the same category, and when the builder has already built. `UseTenant` and `AddAccessProvider`
 each throw on a second call. `ResourceManagerContext.Tenant` holds the configured `TenantId`.
 
-`AddResourceType<TResource>()` records a resource type in the host's `ResourceModelSerializerContext`. Nothing in the
-host reads a serialized model yet, so today the call only reserves the category: a second type for the same category
-is refused.
+`AddResourceType<TResource>()` records a resource type in the host's `ResourceModelSerializerContext`. The
+HTTP listener uses this context to read a model submitted for deployment. A second type for the same category is refused.
 
 ## A deploy
 
@@ -77,7 +76,7 @@ application's gate. Two applications do not wait for each other.
 1. The request's revision must be the current one, or the call throws `InvalidOperationException`.
 2. `ResourceDefinition.WithChanges` builds a changed copy. It throws when the resource does not allow state change,
    or when a property is not writable.
-3. The changed definition is validated. An error returns the diagnostics and nothing else happens.
+3. The changed definition is validated. An error returns the diagnostics and the unchanged revision.
 4. The changed resource is planned and reconciled, with its children. Each uses the same readiness wait as a deploy.
 5. The stored resource is replaced and the application revision rises by one. A second request carrying the previous
    revision is stale.
@@ -87,7 +86,7 @@ platform. Whether the apply step should be all or nothing is open.
 
 A deploy overrides a change: the next deploy stores the model's properties (decided 2026-11-19).
 Metadata changes only with a deploy. The change request addresses only declared writable properties,
-and its returned validation context carries diagnostics.
+and the result carries diagnostics and the revision after the operation (decided 2026-12-08).
 
 ## Application runner
 
@@ -115,18 +114,163 @@ tenant must also match the tenant in its application ID.
 | Call | Permission | Scope |
 | --- | --- | --- |
 | `DeployAsync` | `cohesion.fabric/application/deploy` | The application |
+| `GetApplicationAsync`, `GetApplicationsAsync` | `cohesion.fabric/application/read` | Each application |
 | `GetResourceAsync` | `{namespace}/{type}/read` | The resource |
 | `ChangeAsync` | `{namespace}/{type}/write` | The resource |
 | `InvokeActionAsync` | `{namespace}/{type}/actions/{verb}` | The resource |
 
 `{namespace}/{type}` is the resource's category. `AsCaller` throws `InvalidOperationException` when the resource
-manager was built without an access provider.
+manager was built without an access provider. The application list keeps only entries the caller can read.
+
+## HTTP
+
+`ResourceManagerBuilder.UseHttp(IPEndPoint)` adds a private Web application as a hosted service.
+It starts and stops with the resource manager. Port zero selects an available port. Read
+`ResourceManagerHost.HttpEndpoint` after startup to get the bound address. A non-loopback bind
+requires an access provider (decided 2026-12-09).
+
+| Request | Operation |
+| --- | --- |
+| `PUT /tenants/{tenant}/applications/{application}` | `DeployAsync` |
+| `GET /tenants/{tenant}/applications` | `GetApplicationsAsync` |
+| `GET /tenants/{tenant}/applications/{application}` | `GetApplicationAsync` |
+| `GET /tenants/{tenant}/applications/{application}/providers/{namespace}/{type}/resources/{name}` | `GetResourceAsync` |
+| `PATCH /tenants/{tenant}/applications/{application}/providers/{namespace}/{type}/resources/{name}` | `ChangeAsync` |
+| `POST /tenants/{tenant}/applications/{application}/providers/{namespace}/{type}/resources/{name}/actions/{verb}` | `InvokeActionAsync` |
+
+The application and resource paths follow `ApplicationId.Value` and `ResourceAddress.Value`.
+The client percent-encodes each segment as UTF-8. Web.Hosting decodes the request path before
+routing. A request for another tenant receives 404. Give `ResourceManagerClient.Create` the root
+HTTP address and tenant separately. The client does not support a path prefix.
+
+An access provider makes `Authorization: Bearer <credential>` mandatory. The listener checks for
+the credential before it checks the tenant and passes it to `AsCaller`. Without a provider the
+listener accepts loopback requests.
+
+IDs are strings in their value form. Enums are camelCase strings. The PUT body is a model document. The resource read
+wraps a resource document with its revision. The public serializer writes and reads both documents
+and structured values. A standalone resource carries binding target IDs and order without
+embedding target properties. The host resolves the declared change or action and materializes
+unread values after access and revision checks. JSON envelope fields are strict.
+
+### Wire examples
+
+**PUT application**
+
+Request
+
+```json
+{"application":"tenants/demo/applications/storefront","resources":[{"id":"cohesion.web/app/api","metadata":{"owner":"store"},"properties":{"program":{"projectPath":"web/app.csproj"}}}]}
+```
+
+Response
+
+```json
+{"revision":1,"diagnostics":[{"severity":"warning","code":"TestWarning","message":"Applied with a warning.","path":null,"resource":"cohesion.web/app/api"}]}
+```
+
+**GET applications**
+
+Empty request body. Response
+
+```json
+[{"application":"tenants/demo/applications/storefront","revision":1}]
+```
+
+**GET application**
+
+Empty request body. Response
+
+```json
+{"application":"tenants/demo/applications/storefront","revision":1,"resources":[{"id":"cohesion.web/app/api","metadata":{"owner":"store"}}]}
+```
+
+**GET resource**
+
+Empty request body. Response
+
+```json
+{"revision":1,"resource":{"id":"cohesion.web/app/api","metadata":{"owner":"store"},"properties":{"program":{"projectPath":"web/app.csproj"},"cors":{"allowedOrigins":[]}}}}
+```
+
+**PATCH resource**
+
+Request
+
+```json
+{"revision":1,"changes":[{"property":"cors","value":{"allowedOrigins":["https://example.test"]}}]}
+```
+
+Response
+
+```json
+{"revision":2,"diagnostics":[]}
+```
+
+**POST action**
+
+Request for a resource whose provider declares an echo action
+
+```json
+{"revision":2,"input":"hello"}
+```
+
+Response
+
+```json
+{"output":"hello"}
+```
+
+**Stale revision response**
+
+```json
+{"code":"revisionConflict","message":"The request's deployment revision is no longer current."}
+```
+
+| Status | Code | Outcome |
+| --- | --- | --- |
+| 200 | | Operation completed. Deploy and change include revision and warning diagnostics |
+| 400 | `argument` | An invalid argument, path ID or mismatch between the model and request |
+| 400 | `invalidDocument` | An unreadable request document or value |
+| 400 | `refused` | An undeclared action or a state change the resource does not allow |
+| 401 | `credentialRequired` | Required bearer credential is missing |
+| 403 | `accessDenied` | Access provider refused the operation |
+| 404 | `deploymentMissing` | Tenant, application or resource is missing |
+| 409 | `revisionConflict` | Change or action used a stale revision |
+| 422 | | Deploy or change returned an error diagnostic and the unchanged revision |
+| 500 | `serverError` | The resource manager could not complete the request |
+
+The listener sends the message of an explicit resource manager refusal. It also reports malformed
+documents detected while reading the request or materializing a value. Unexpected failures,
+including response serialization failures, use a generic 500 message. Error responses omit
+exception types and stacks. The client uses the code and message from the error envelope.
+
+### Limits
+
+- The client refuses segments equal to `.` or `..` and segments containing NUL (`%00`), `#` (`%23`)
+  or `?` (`%3F`) before sending. The HTTP/1.1 parser ends the connection if sent any of those
+  three escaped characters. The client also refuses `/` in an action verb because the transport
+  leaves `%2F` encoded.
+- An action whose input type is not a scalar needs a reader. The caller receives
+  a 400 `invalidDocument` whose message names the action.
+- Envelopes refuse unknown fields. Use a client and a resource manager from the same build.
+- The resource manager host has no logger for exceptions converted to 500.
+- The listener installs no deadline for an executing request. HTTP/1.1 applies transport limits
+  while receiving the request, including a header deadline and a body data-rate limit. The
+  resource manager's readiness budget still applies to each resource.
+
+`Web.Hosting` and `Web.Routing` are private project references. A package consumer that enables
+HTTP must supply these assemblies and their runtime dependency closure, including the Web root
+and Web server assemblies. The hosting package omits the private references from its NuGet
+dependencies. Use matching Web packages or an existing runtime distribution that provides the
+closure.
 
 ## The store
 
 Deployed state is one snapshot per application with the revision, each resource with its definition, its plan
 and its children's plans in apply order, and the recorded outputs. Metadata is stored with the resource alongside
-its desired properties, and a read returns it with that resource. The store seam is internal and has one implementation,
+its desired properties, and a read returns it with the current revision. Application lists contain only successful deployments,
+in the order they were first stored. An application read returns resource IDs and metadata from the stored resources in apply order. The store seam is internal and has one implementation,
 which holds the snapshots in memory. A public seam and a durable store are not designed yet.
 
 ## Error model
@@ -147,8 +291,7 @@ Messages come from `src/Properties/ErrorMessages.resx`, generated as `ResourceMa
 
 - State does not survive a restart.
 - A resource whose release did not finish is dropped from the stored state. The warning is the only record of it.
-- The host has no transport. A remote caller needs an API in front of `AsCaller`, which is not built.
-- `HostedServices` is empty: starting the host starts nothing of its own.
+- The HTTP service uses plaintext HTTP/1.1.
 
 ## Non-goals
 

@@ -29,6 +29,14 @@ public sealed class ResourceModelSerializerContext
         return this;
     }
 
+    /// <summary>
+    /// Checks whether a reader is registered for a category.
+    /// </summary>
+    /// <param name="category">The category to look up.</param>
+    /// <returns><see langword="true"/> if a reader is registered for the category.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="category"/> is <see langword="null"/>.</exception>
+    public bool Contains(ResourceCategory category) => _readers.ContainsKey(category);
+
     internal bool TryGetReader(ResourceCategory category, [NotNullWhen(true)] out ResourceReader? reader)
         => _readers.TryGetValue(category, out reader);
 

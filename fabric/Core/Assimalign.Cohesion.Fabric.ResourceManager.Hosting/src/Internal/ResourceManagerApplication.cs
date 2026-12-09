@@ -1,11 +1,16 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using System.Globalization;
+using System.IO;
 using System.Linq;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Fabric.Diagnostics;
+using Assimalign.Cohesion.Fabric.ResourceManager.Internal;
+using Assimalign.Cohesion.Fabric.Serialization;
 
 namespace Assimalign.Cohesion.Fabric.ResourceManager.Hosting.Internal;
 
@@ -107,13 +112,16 @@ internal sealed class ResourceManagerApplication
         }
     }
 
-    public async ValueTask<IResource> GetResourceAsync(ResourceId resource, CancellationToken cancellationToken)
+    public async ValueTask<ResourceApplicationResult> GetApplicationAsync(CancellationToken cancellationToken)
     {
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             var current = await GetSnapshotAsync(cancellationToken).ConfigureAwait(false);
-            return Find(current, resource).Resource;
+            var summaries = Array.AsReadOnly(current.Resources.Select(static deployed => new ResourceSummary(deployed.Resource.Id,
+                new ReadOnlyDictionary<string, string>(new Dictionary<string, string>(deployed.Resource.Metadata, StringComparer.Ordinal))))
+                .ToArray());
+            return new ResourceApplicationResult(_application, current.Revision, summaries);
         }
         finally
         {
@@ -121,7 +129,25 @@ internal sealed class ResourceManagerApplication
         }
     }
 
-    public async ValueTask<ResourceActionResult> InvokeActionAsync(ResourceActionRequest request, CancellationToken cancellationToken)
+    public async ValueTask<ResourceReadResult> GetResourceAsync(ResourceId resource, CancellationToken cancellationToken)
+    {
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var current = await GetSnapshotAsync(cancellationToken).ConfigureAwait(false);
+            return new ResourceReadResult(Find(current, resource).Resource, current.Revision);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    public ValueTask<ResourceActionResult> InvokeActionAsync(ResourceActionRequest request, CancellationToken cancellationToken)
+        => InvokeActionAsync(request.Resource, request.Revision, request.Action, request, null, cancellationToken);
+
+    private async ValueTask<ResourceActionResult> InvokeActionAsync(ResourceId resourceId, long revision, string verb,
+        ResourceActionRequest? request, Func<ResourceActionDefinition, object?>? read, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
@@ -131,27 +157,33 @@ internal sealed class ResourceManagerApplication
         try
         {
             var current = await GetSnapshotAsync(cancellationToken).ConfigureAwait(false);
-            if (request.Revision != current.Revision)
+            if (revision != current.Revision)
             {
-                throw new InvalidOperationException(ResourceManagerErrorMessages.RevisionChanged);
+                throw new ResourceRevisionConflictException();
             }
 
-            resource = Find(current, request.Resource).Resource;
+            resource = Find(current, resourceId).Resource;
 
             // A resource's actions are those its category's provider declares.
             var action = _providers.TryGetValue(resource.Category, out var candidate) && candidate is IResourceActionProvider actions
-                ? actions.Actions.FirstOrDefault(declared => declared is not null && string.Equals(declared.Name, request.Action, StringComparison.Ordinal))
+                ? actions.Actions.FirstOrDefault(declared => declared is not null && string.Equals(declared.Name, verb, StringComparison.Ordinal))
                 : null;
             if (action is null)
             {
-                throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture,
-                    ResourceManagerErrorMessages.ActionNotExposed, request.Action, request.Resource));
+                throw new ResourceRequestRefusedException(string.Format(CultureInfo.CurrentCulture,
+                    ResourceManagerErrorMessages.ActionNotExposed, verb, resourceId));
             }
-            if (!action.InputType.IsInstanceOfType(request.Input))
+            var input = read is null ? request!.Input : read(action);
+            if (!action.InputType.IsInstanceOfType(input))
             {
-                throw new ArgumentException(string.Format(CultureInfo.CurrentCulture,
-                    ResourceManagerErrorMessages.ActionInputMismatch, request.Action, action.InputType.Name), nameof(request));
+                var message = ActionInputMismatch(action);
+                if (read is not null)
+                {
+                    throw new ResourceDocumentInvalidException(message);
+                }
+                throw new ResourceRequestInvalidException(message);
             }
+            request ??= new ResourceActionRequest(_application.Tenant, _application, resourceId, revision, verb, input!);
             provider = (IResourceActionProvider)candidate!;
         }
         finally
@@ -164,57 +196,165 @@ internal sealed class ResourceManagerApplication
         return result;
     }
 
-    public async ValueTask<ResourceValidationContext> ChangeAsync(ResourceChangeRequest request, CancellationToken cancellationToken)
+    public ValueTask<ResourceChangeResult> ChangeAsync(ResourceChangeRequest request, CancellationToken cancellationToken)
+        => ChangeAsync(request.Resource.Resource, request.Revision, _ => request.Changes, cancellationToken);
+
+    private async ValueTask<ResourceChangeResult> ChangeAsync(ResourceId resourceId, long revision,
+        Func<ResourceDefinition, IReadOnlyList<ResourcePropertyChange>> read, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             var current = await GetSnapshotAsync(cancellationToken).ConfigureAwait(false);
-            if (request.Revision != current.Revision)
+            if (revision != current.Revision)
             {
-                throw new InvalidOperationException(ResourceManagerErrorMessages.RevisionChanged);
+                throw new ResourceRevisionConflictException();
             }
 
-            var existing = Find(current, request.Resource.Resource);
-            var changed = existing.Definition.WithChanges(request.Changes);
+            var existing = Find(current, resourceId);
+            var changes = read(existing.Definition);
+            ValidateChangeNames(changes);
+            ResourceDefinition changed;
+            try
+            {
+                changed = existing.Definition.WithChanges(changes);
+            }
+            catch (InvalidOperationException exception)
+            {
+                throw new ResourceRequestRefusedException(exception.Message, exception);
+            }
+            catch (ArgumentException exception)
+            {
+                throw new ResourceRequestInvalidException(exception);
+            }
             var checks = new ResourceValidationContext();
             await changed.ValidateAsync(checks, cancellationToken).ConfigureAwait(false);
-            var validation = new ResourceValidationContext();
-            foreach (var diagnostic in Stamp(checks.Diagnostics, changed.Resource.Id))
+            var diagnostics = new List<ResourceDiagnostic>(Stamp(checks.Diagnostics, changed.Resource.Id));
+            if (HasError(diagnostics))
             {
-                validation.AddDiagnostic(diagnostic);
-            }
-            if (validation.HasError)
-            {
-                return validation;
+                return new ResourceChangeResult(current.Revision, diagnostics);
             }
 
-            var revision = checked(current.Revision + 1);
-            var diagnostics = new List<ResourceDiagnostic>();
+            var nextRevision = checked(current.Revision + 1);
             var deployed = await PlanAsync(changed, diagnostics, cancellationToken).ConfigureAwait(false);
             var outputs = new Dictionary<ResourceOutputReference, string>(current.Outputs);
             var applied = deployed is not null && !HasError(diagnostics) &&
                 await ApplyAsync(deployed, outputs, diagnostics, cancellationToken).ConfigureAwait(false);
-            foreach (var diagnostic in diagnostics)
-            {
-                validation.AddDiagnostic(diagnostic);
-            }
             if (!applied)
             {
-                return validation;
+                return new ResourceChangeResult(current.Revision, diagnostics);
             }
 
             var resources = current.Resources
                 .Select(resource => resource.Resource.Id.Equals(deployed!.Resource.Id) ? deployed : resource)
                 .ToArray();
-            await _store.SaveAsync(_application, current with { Revision = revision, Resources = resources, Outputs = outputs }, cancellationToken)
+            await _store.SaveAsync(_application, current with { Revision = nextRevision, Resources = resources, Outputs = outputs }, cancellationToken)
                 .ConfigureAwait(false);
-            return validation;
+            return new ResourceChangeResult(nextRevision, diagnostics);
         }
         finally
         {
             _gate.Release();
+        }
+    }
+
+    internal ValueTask<ResourceChangeResult> ChangeAsync(ResourceId resource, ResourceChangeDocument document,
+        CancellationToken cancellationToken)
+        => ChangeAsync(resource, document.Revision, definition => ReadChanges(definition, document), cancellationToken);
+
+    internal ValueTask<ResourceActionResult> InvokeActionAsync(ResourceId resource, string verb, ResourceActionDocument document,
+        CancellationToken cancellationToken)
+        => InvokeActionAsync(resource, document.Revision, verb, null, action => ReadInput(document, action), cancellationToken);
+
+    private static void ValidateChangeNames(IReadOnlyList<ResourcePropertyChange>? changes)
+    {
+        if (changes is null || changes.Any(static change => change is null || string.IsNullOrWhiteSpace(change.Property)))
+        {
+            throw new ResourceRequestInvalidException(ResourceManagerErrorMessages.ChangePropertyMissing);
+        }
+    }
+
+    // ResourceDefinition.WithChanges checks state change first, then checks each change for a writable name, repetition and a valid value, in that order.
+    // Follow that order so values after the first refusal are never read.
+    private static IReadOnlyList<ResourcePropertyChange> ReadChanges(ResourceDefinition definition, ResourceChangeDocument document)
+    {
+        if (document.Changes is null || document.Changes.Any(static change => change is null || string.IsNullOrWhiteSpace(change.Property)))
+        {
+            throw new ResourceRequestInvalidException(ResourceManagerErrorMessages.ChangePropertyMissing);
+        }
+
+        var changes = document.Changes.Select(static change => new ResourcePropertyChange(change.Property!, null)).ToArray();
+        if (definition.Resource is not Resource { AllowStateChange: true } || definition.Resource.Properties is not ResourceProperties)
+        {
+            return changes;
+        }
+
+        var writable = definition.Writable;
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        for (var index = 0; index < changes.Length; index++)
+        {
+            var name = changes[index].Property;
+            var property = writable.FirstOrDefault(candidate => string.Equals(candidate.Name, name, StringComparison.Ordinal));
+            if (property is null || !seen.Add(name))
+            {
+                // WithChanges reports the first unknown or repeated property before it needs that value.
+                break;
+            }
+
+            var element = document.Changes[index].Value;
+            if (element.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null)
+            {
+                // WithChanges reports a missing value as an argument refusal.
+                break;
+            }
+
+            var value = ReadValue(element, property.ReadValue);
+            if (value is null || !property.ValueType.IsInstanceOfType(value))
+            {
+                throw new ResourceDocumentInvalidException(ResourceManagerErrorMessages.HttpValueMalformed);
+            }
+            changes[index] = new ResourcePropertyChange(name, value);
+        }
+        return changes;
+    }
+
+    private static object? ReadInput(ResourceActionDocument document, ResourceActionDefinition action)
+        => ReadValue(document.Input, reader =>
+        {
+            if (action.ReadInput is { } read)
+            {
+                return read(reader);
+            }
+
+            try
+            {
+                if (reader.TryReadScalar(action.InputType, out var value))
+                {
+                    return value;
+                }
+            }
+            catch (InvalidDataException exception)
+            {
+                throw new InvalidDataException(ActionInputMismatch(action), exception);
+            }
+
+            throw new InvalidDataException(string.Format(CultureInfo.CurrentCulture,
+                ResourceManagerErrorMessages.HttpActionReaderMissing, action.Name));
+        });
+
+    private static string ActionInputMismatch(ResourceActionDefinition action)
+        => string.Format(CultureInfo.CurrentCulture, ResourceManagerErrorMessages.ActionInputMismatch, action.Name, action.InputType.Name);
+
+    private static object? ReadValue(JsonElement element, Func<ResourceModelReader, object?> read)
+    {
+        try
+        {
+            return ResourceModelSerializer.Default.DeserializeValue(ResourceManagerHttpProtocol.DocumentBytes(element), read);
+        }
+        catch (InvalidDataException exception)
+        {
+            throw new ResourceDocumentInvalidException(exception.Message, exception);
         }
     }
 
@@ -362,11 +502,11 @@ internal sealed class ResourceManagerApplication
 
     private async ValueTask<ResourceManagerApplicationSnapshot> GetSnapshotAsync(CancellationToken cancellationToken)
         => await _store.GetAsync(_application, cancellationToken).ConfigureAwait(false)
-            ?? throw new KeyNotFoundException(string.Format(CultureInfo.CurrentCulture, ResourceManagerErrorMessages.DeploymentMissing, _application));
+            ?? throw new ResourceNotDeployedException(string.Format(CultureInfo.CurrentCulture, ResourceManagerErrorMessages.DeploymentMissing, _application));
 
     private static DeployedResource Find(ResourceManagerApplicationSnapshot snapshot, ResourceId resource)
         => snapshot.Resources.FirstOrDefault(deployed => deployed.Resource.Id.Equals(resource))
-            ?? throw new KeyNotFoundException(string.Format(CultureInfo.CurrentCulture, ResourceManagerErrorMessages.ResourceMissing, resource));
+            ?? throw new ResourceNotDeployedException(string.Format(CultureInfo.CurrentCulture, ResourceManagerErrorMessages.ResourceMissing, resource));
 
     private bool RequireProvider(IResource resource, List<ResourceDiagnostic> diagnostics)
     {

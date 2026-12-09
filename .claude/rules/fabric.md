@@ -18,6 +18,7 @@ fabric/
 │   ├── Assimalign.Cohesion.Fabric.Application.Hosting/      application on the shared host
 │   ├── Assimalign.Cohesion.Fabric.Platforms/                platform resource contracts
 │   ├── Assimalign.Cohesion.Fabric.ResourceManager/          resource manager contracts
+│   ├── Assimalign.Cohesion.Fabric.ResourceManager.Client/   HTTP client and application runner
 │   └── Assimalign.Cohesion.Fabric.ResourceManager.Hosting/  resource manager on the shared host
 ├── Identity/     Fabric.Identity, Fabric.ResourceManager.Identity
 ├── InProcess/    Fabric.ResourceManager.InProcess, Fabric.ResourceManager.Hosting.InProcess
@@ -53,23 +54,23 @@ No area has a `Fabric.<Area>.Application` project. What an AppHost writes for an
 builder section, and it lives in the area model.
 
 `Core/` splits the whole model the same way: `Fabric` is the shared model, `.Application` and
-`.Application.Hosting` the application side, `.ResourceManager` and `.ResourceManager.Hosting` the
-resource manager side.
+`.Application.Hosting` the application side, and `.ResourceManager`, `.ResourceManager.Client` and
+`.ResourceManager.Hosting` the resource manager side.
 
 ## Tier order
 
-Decided 2026-12-07: `libraries/`, then `resources/`, then `fabric/`. Only the resource manager side
-of fabric may reference `resources/`, and nothing under `resources/` references `fabric/`.
+The tier order is `libraries/`, then `resources/`, then `fabric/` (decided 2026-12-07).
+Only the resource manager side of fabric may reference `resources/`, and nothing under `resources/`
+references `fabric/`.
 
-The build does not say this yet:
+COHLIB001 allows exactly one Fabric project, by path (decided 2026-12-09):
+`fabric/Core/Assimalign.Cohesion.Fabric.ResourceManager.Hosting/src/Assimalign.Cohesion.Fabric.ResourceManager.Hosting.csproj`.
+Its Web references are private. A project that references Fabric.ResourceManager.Hosting still resolves
+no resources assembly for compilation, and COHLIB001 still guards it.
 
-- COHLIB001 refuses a `resources/` reference from every fabric project, the resource manager side
-  included. No fabric project references `resources/` today, so nothing trips it.
-- COHRES005 and COHRES006 still describe projects under `resources/` that resolve fabric. No such
-  project exists, and no project under `resources/` references `fabric/` today.
-
-Bringing the rules to the decided order is a rule change. It needs explicit confirmation, and the
-rule, this file and `fabric/README.md` change in one commit.
+Allowing another project is a rule change that needs explicit confirmation. Change the rule, this file
+and `fabric/README.md` in one commit. COHRES005 and COHRES006 cover earlier resource projects that
+would resolve fabric. No project uses them.
 
 ## Rules
 
@@ -80,7 +81,7 @@ name, which catches a transitive, package or `HintPath` copy. Harness folders (`
 
 | Rule | Says | Enforced by |
 | --- | --- | --- |
-| **COHLIB001** | A project under `libraries/`, `fabric/` or `sdks/` never references or resolves a `resources/` project | Build error |
+| **COHLIB001** | A project under `libraries/`, `fabric/` or `sdks/` cannot reference or resolve `resources/` projects. The exact Fabric.ResourceManager.Hosting project and same-area SDKs are the exceptions | Build error |
 | **COHFAB002** | Layering inside `fabric/`. `Core/Assimalign.Cohesion.Fabric` references no other fabric project. An area model (`fabric/<Area>/Assimalign.Cohesion.Fabric.<Area>`) may reference only the shared model and other area models. Any other project under `fabric/Core/` references fabric projects under `fabric/Core/` only | Build error |
 | **COHFAB003** | Within `fabric/`, only Fabric.Application.Hosting, Fabric.ResourceManager.Hosting and Fabric.ResourceManager.Hosting.InProcess may reference `Assimalign.Cohesion.Hosting`, `Hosting.*` or `Assimalign.Cohesion.DependencyInjection`. No shipped fabric project references Fabric.Application.Hosting | Build error |
 | **COHRES005** | Inside `resources/`, only `Assimalign.Cohesion.ResourceManager.Hosting`, an area's `<Area>.ResourceProvider` and the ResourceManager area's framework producers may resolve a fabric assembly | Build error |

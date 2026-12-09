@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -8,6 +9,11 @@ namespace Assimalign.Cohesion.Fabric.ResourceManager.Hosting.Internal;
 /// </summary>
 internal interface IResourceManagerStateStore
 {
+    /// <summary>
+    /// Lists the applications that have a stored deployment, with their current revisions.
+    /// </summary>
+    ValueTask<IReadOnlyList<ResourceApplicationSummary>> ListAsync(CancellationToken cancellationToken = default);
+
     /// <summary>
     /// Gets the application's stored state, or <see langword="null"/> when it was never deployed.
     /// </summary>

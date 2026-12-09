@@ -99,7 +99,7 @@ public sealed class ResourceManagerReadinessTests
         result.Revision.ShouldBe(previous.Revision);
         polls.ShouldBe(9);
         provider.Reconciled.ShouldNotContain(context => context.Resource == next);
-        (await manager.GetResourceAsync(new ResourceAddress(_application, original.Id))).ShouldBeSameAs(original);
+        (await manager.GetResourceAsync(new ResourceAddress(_application, original.Id))).Resource.ShouldBeSameAs(original);
         result.Diagnostics.Count.ShouldBe(2);
         result.Diagnostics[0].ShouldBe(_warning with { Resource = changed.Id, Message = "Pending observation 9" });
         var error = result.Diagnostics[1];

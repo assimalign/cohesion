@@ -46,13 +46,9 @@ public sealed class WebResource : ProgramResource<WebResourceProperties>, IResou
                 Image = program.ReadString("image"),
             };
         }
-        if (reader.TryReadProperty("cors", out var cors) && !cors.IsNull &&
-            cors.TryReadProperty("allowedOrigins", out var origins) && !origins.IsNull)
+        if (reader.TryReadProperty("cors", out var cors) && !cors.IsNull)
         {
-            foreach (var origin in origins.ReadItems())
-            {
-                properties.Cors.AllowedOrigins.Add(origin.ReadString());
-            }
+            properties.Cors = WebCorsProperties.Read(cors);
         }
         properties.UpstreamUrl = reader.ReadValue("upstreamUrl", static value => new Uri(value.ReadString(), UriKind.RelativeOrAbsolute));
         return web;
@@ -69,14 +65,8 @@ public sealed class WebResource : ProgramResource<WebResourceProperties>, IResou
             writer.WriteString("image", Properties.Program.Image);
         }
         writer.WriteEndObject();
-        writer.WriteStartObject("cors");
-        writer.WriteStartArray("allowedOrigins");
-        foreach (var origin in Properties.Cors.AllowedOrigins)
-        {
-            writer.WriteString(origin);
-        }
-        writer.WriteEndArray();
-        writer.WriteEndObject();
+        writer.WritePropertyName("cors");
+        Properties.Cors.Write(writer);
         writer.WriteValue("upstreamUrl", Properties.UpstreamUrl, static (target, url) => target.WriteString(url.OriginalString));
     }
 

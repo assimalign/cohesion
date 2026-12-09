@@ -12,6 +12,7 @@ The diagram shows who references the contracts.
 ```mermaid
 flowchart LR
     Hosting["Fabric.ResourceManager.Hosting"] --> Contracts["Fabric.ResourceManager"]
+    Client["Fabric.ResourceManager.Client"] --> Contracts
     AreaProviders["Fabric.ResourceManager.Area projects"] --> Contracts
     Platforms["Platform packages in cohesion-platforms"] --> Contracts
     Contracts --> PlatformModel["Fabric.Platforms"]
@@ -58,8 +59,13 @@ an action: it goes through `IResourceManagerClient.ChangeAsync` with a `Resource
 properties the resource's definition lists as writable can change.
 
 **A change and an action name the revision they were made against.** Both requests carry `Revision`, and the host
-requires the current revision. A successful change advances that revision by one. `ChangeAsync` returns diagnostics
-through `ResourceValidationContext`.
+requires the current revision. A successful change advances that revision by one. `ChangeAsync` returns the
+revision after the change and its diagnostics. A refusal leaves the revision unchanged.
+
+**Reads report the current revision.** `GetResourceAsync` returns the resource and application revision.
+`GetApplicationsAsync` lists successful deployments in the order they were first stored.
+`GetApplicationAsync` returns the application's resource IDs and deploy-time metadata in apply order.
+The caller-checked client uses `cohesion.fabric/application/read` for both application reads.
 
 **Metadata is for people and tools that read resources** (decided 2026-12-08). Providers and platforms must not
 read metadata or let it affect plans, revisions, hashes, or what they deploy.
@@ -104,5 +110,6 @@ The contracts use no reflection. An action's input is an `object`, and the host 
 ## Non-goals
 
 - No host and no store. `Assimalign.Cohesion.Fabric.ResourceManager.Hosting` has both.
-- No transport. `IResourceManagerClient` is an in-process contract; nothing here defines an HTTP API.
+- Transport lives in the hosting and client projects. Shared source holds the HTTP envelopes and deployment
+  reporter. Structured action input readers use the resource model reader.
 - No platform client. A provider that talks to a platform lives in `cohesion-platforms`.

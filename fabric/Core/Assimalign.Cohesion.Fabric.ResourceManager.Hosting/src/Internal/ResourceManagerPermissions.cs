@@ -11,6 +11,11 @@ internal static class ResourceManagerPermissions
     internal const string Deploy = "cohesion.fabric/application/deploy";
 
     /// <summary>
+    /// The permission to read an application's deployment.
+    /// </summary>
+    internal const string ReadApplication = "cohesion.fabric/application/read";
+
+    /// <summary>
     /// Gets the permission to read a resource of a category.
     /// </summary>
     internal static string Read(ResourceCategory category) => $"{category.Value}/read";

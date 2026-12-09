@@ -5,6 +5,8 @@ using System.Threading.Tasks;
 using Shouldly;
 using Xunit;
 
+using Assimalign.Cohesion.Fabric.Diagnostics;
+using Assimalign.Cohesion.Fabric.ResourceManager.Hosting.Internal;
 using Assimalign.Cohesion.Fabric.ResourceManager.Hosting.Tests.TestObjects;
 using Assimalign.Cohesion.Fabric.Web;
 
@@ -33,9 +35,9 @@ public sealed class ResourceManagerChangeTests
         var outcome = await manager.ChangeAsync(CorsChange(revision, OverrideOrigin));
 
         // Assert
-        outcome.HasError.ShouldBeFalse();
+        outcome.Diagnostics.ShouldNotContain(diagnostic => diagnostic.Severity == ResourceDiagnosticSeverity.Error);
         log.ShouldBe(["plan storefront", "reconcile storefront"]);
-        var changed = (WebResource)await manager.GetResourceAsync(_address);
+        var changed = (WebResource)(await manager.GetResourceAsync(_address)).Resource;
         changed.Properties.Cors.AllowedOrigins.ShouldBe([OverrideOrigin]);
         changed.Properties.Program.ProjectPath.ShouldBe("web/Storefront.csproj");
         changed.Properties.UpstreamUrl.ShouldBe(new ResourceValue<Uri>.Literal(_upstream));
@@ -43,7 +45,7 @@ public sealed class ResourceManagerChangeTests
         declared.Properties.Cors.AllowedOrigins.ShouldBe([OriginalOrigin]);
 
         await manager.DeployAsync(model);
-        ((WebResource)await manager.GetResourceAsync(_address)).Properties.Cors.AllowedOrigins.ShouldBe([OriginalOrigin]);
+        ((WebResource)(await manager.GetResourceAsync(_address)).Resource).Properties.Cors.AllowedOrigins.ShouldBe([OriginalOrigin]);
     }
 
     [Fact(DisplayName = "Cohesion Test [Fabric.ResourceManager.Hosting] - ChangeAsync: Should report an invalid origin and keep the stored resource")]
@@ -59,15 +61,16 @@ public sealed class ResourceManagerChangeTests
         var outcome = await manager.ChangeAsync(CorsChange(revision, "https://*.example.test"));
 
         // Assert
-        outcome.HasError.ShouldBeTrue();
+        outcome.Diagnostics.ShouldContain(diagnostic => diagnostic.Severity == ResourceDiagnosticSeverity.Error);
+        outcome.Revision.ShouldBe(revision);
         var diagnostic = outcome.Diagnostics.ShouldHaveSingleItem();
         diagnostic.Code.ShouldBe("WebCorsOriginInvalid");
         diagnostic.Path.ShouldBe("cors.allowedOrigins[0]");
         diagnostic.Resource.ShouldBe(_storefront);
         log.ShouldBeEmpty();
-        (await manager.GetResourceAsync(_address)).ShouldBeSameAs(before);
-        ((WebResource)before).Properties.Cors.AllowedOrigins.ShouldBe([OriginalOrigin]);
-        (await manager.ChangeAsync(CorsChange(revision, OverrideOrigin))).HasError.ShouldBeFalse();
+        (await manager.GetResourceAsync(_address)).Resource.ShouldBeSameAs(before.Resource);
+        ((WebResource)before.Resource).Properties.Cors.AllowedOrigins.ShouldBe([OriginalOrigin]);
+        (await manager.ChangeAsync(CorsChange(revision, OverrideOrigin))).Diagnostics.ShouldNotContain(diagnostic => diagnostic.Severity == ResourceDiagnosticSeverity.Error);
     }
 
     [Fact(DisplayName = "Cohesion Test [Fabric.ResourceManager.Hosting] - ChangeAsync: Should refuse a property that is not writable")]
@@ -108,7 +111,7 @@ public sealed class ResourceManagerChangeTests
         await manager.DeployAsync(model);
 
         // Act & Assert
-        var exception = await Should.ThrowAsync<InvalidOperationException>(
+        var exception = await Should.ThrowAsync<ResourceRevisionConflictException>(
             async () => await manager.ChangeAsync(CorsChange(stale, OverrideOrigin)));
         exception.Message.ShouldContain("no longer current");
     }
@@ -125,9 +128,9 @@ public sealed class ResourceManagerChangeTests
         var second = await manager.ChangeAsync(CorsChange(revision + 1, "https://second.example.test"));
 
         // Assert
-        first.HasError.ShouldBeFalse();
-        second.HasError.ShouldBeFalse();
-        ((WebResource)await manager.GetResourceAsync(_address)).Properties.Cors.AllowedOrigins.ShouldBe(["https://second.example.test"]);
+        first.Diagnostics.ShouldNotContain(diagnostic => diagnostic.Severity == ResourceDiagnosticSeverity.Error);
+        second.Diagnostics.ShouldNotContain(diagnostic => diagnostic.Severity == ResourceDiagnosticSeverity.Error);
+        ((WebResource)(await manager.GetResourceAsync(_address)).Resource).Properties.Cors.AllowedOrigins.ShouldBe(["https://second.example.test"]);
     }
 
     [Fact(DisplayName = "Cohesion Test [Fabric.ResourceManager.Hosting] - ChangeAsync: Should refuse a second change at the original revision")]
@@ -136,17 +139,17 @@ public sealed class ResourceManagerChangeTests
         // Arrange
         var (manager, log) = CreateManager();
         var revision = (await manager.DeployAsync(CreateModel())).Revision;
-        (await manager.ChangeAsync(CorsChange(revision, OverrideOrigin))).HasError.ShouldBeFalse();
+        (await manager.ChangeAsync(CorsChange(revision, OverrideOrigin))).Diagnostics.ShouldNotContain(diagnostic => diagnostic.Severity == ResourceDiagnosticSeverity.Error);
         log.Clear();
 
         // Act
-        var exception = await Should.ThrowAsync<InvalidOperationException>(
+        var exception = await Should.ThrowAsync<ResourceRevisionConflictException>(
             async () => await manager.ChangeAsync(CorsChange(revision, "https://second.example.test")));
 
         // Assert
         exception.Message.ShouldContain("no longer current");
         log.ShouldBeEmpty();
-        ((WebResource)await manager.GetResourceAsync(_address)).Properties.Cors.AllowedOrigins.ShouldBe([OverrideOrigin]);
+        ((WebResource)(await manager.GetResourceAsync(_address)).Resource).Properties.Cors.AllowedOrigins.ShouldBe([OverrideOrigin]);
     }
 
     [Fact(DisplayName = "Cohesion Test [Fabric.ResourceManager.Hosting] - ChangeAsync: Should refuse a change to resource metadata")]
@@ -167,8 +170,8 @@ public sealed class ResourceManagerChangeTests
         exception.Message.ShouldContain("'metadata'");
         exception.Message.ShouldContain("is not writable");
         log.ShouldBeEmpty();
-        (await manager.ChangeAsync(CorsChange(revision, OverrideOrigin))).HasError.ShouldBeFalse();
-        (await manager.GetResourceAsync(_address)).Metadata["owner"].ShouldBe("payments");
+        (await manager.ChangeAsync(CorsChange(revision, OverrideOrigin))).Diagnostics.ShouldNotContain(diagnostic => diagnostic.Severity == ResourceDiagnosticSeverity.Error);
+        (await manager.GetResourceAsync(_address)).Resource.Metadata["owner"].ShouldBe("payments");
     }
 
     [Fact(DisplayName = "Cohesion Test [Fabric.ResourceManager.Hosting] - ChangeAsync: Should store nothing when the reconcile fails")]
@@ -190,17 +193,18 @@ public sealed class ResourceManagerChangeTests
         var outcome = await manager.ChangeAsync(CorsChange(revision, OverrideOrigin));
 
         // Assert
-        outcome.HasError.ShouldBeTrue();
+        outcome.Diagnostics.ShouldContain(diagnostic => diagnostic.Severity == ResourceDiagnosticSeverity.Error);
+        outcome.Revision.ShouldBe(revision);
         var failed = outcome.Diagnostics.ShouldHaveSingleItem();
         failed.Code.ShouldBe("ReconcileFailed");
         failed.Resource.ShouldBe(_storefront);
         failed.Path.ShouldBeNull();
-        (await manager.GetResourceAsync(_address)).ShouldBeSameAs(before);
+        (await manager.GetResourceAsync(_address)).Resource.ShouldBeSameAs(before.Resource);
 
         fail = false;
         var retry = await manager.ChangeAsync(CorsChange(revision, OverrideOrigin));
-        retry.HasError.ShouldBeFalse();
-        ((WebResource)await manager.GetResourceAsync(_address)).Properties.Cors.AllowedOrigins.ShouldBe([OverrideOrigin]);
+        retry.Diagnostics.ShouldNotContain(diagnostic => diagnostic.Severity == ResourceDiagnosticSeverity.Error);
+        ((WebResource)(await manager.GetResourceAsync(_address)).Resource).Properties.Cors.AllowedOrigins.ShouldBe([OverrideOrigin]);
     }
 
     [Fact(DisplayName = "Cohesion Test [Fabric.ResourceManager.Hosting] - ChangeAsync: Should wait for readiness before storing changed properties")]
@@ -224,9 +228,9 @@ public sealed class ResourceManagerChangeTests
         await clock.AdvanceToNextTimerAsync();
         var outcome = await change;
 
-        outcome.HasError.ShouldBeFalse();
+        outcome.Diagnostics.ShouldNotContain(diagnostic => diagnostic.Severity == ResourceDiagnosticSeverity.Error);
         calls.ShouldBe(3);
-        ((WebResource)await manager.GetResourceAsync(_address)).Properties.Cors.AllowedOrigins.ShouldBe([OverrideOrigin]);
+        ((WebResource)(await manager.GetResourceAsync(_address)).Resource).Properties.Cors.AllowedOrigins.ShouldBe([OverrideOrigin]);
     }
 
     private static (ResourceManagerHost Manager, System.Collections.Generic.List<string> Log) CreateManager()

@@ -136,6 +136,10 @@ or binding that names a missing resource, and a resource whose `Read` throws all
 **A read model is not built again.** A read resource carries the bindings that were written, so prerequisites and
 order survive, and no binding callback runs a second time.
 
+A standalone resource document uses the same entry reader and writer, with binding target IDs
+and order. A complete model read also resolves the targets. Structured HTTP change and action
+values can implement `IResourceModelWritableValue` and declare a reader using `ResourceModelReader`.
+
 ## Error model
 
 | Failure | Exception |

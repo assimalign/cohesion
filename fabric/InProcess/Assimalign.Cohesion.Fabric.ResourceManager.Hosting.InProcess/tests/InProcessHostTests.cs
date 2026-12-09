@@ -8,6 +8,7 @@ using System.Threading;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Fabric.InProcess.AppHostFixture;
+using Assimalign.Cohesion.Fabric.ResourceManager.Client;
 using Assimalign.Cohesion.Hosting;
 
 using AppHostApplication = Assimalign.Cohesion.Fabric.Application.Hosting.Application;
@@ -184,6 +185,24 @@ public sealed class InProcessHostTests
                 Console.SetOut(previousOutput);
             }
         }
+    }
+
+    [Fact(DisplayName = displayPrefix + "HTTP runner: Should deploy the fixture AppHost and serve the fixture program")]
+    public async Task StartAsync_HttpRunner_ShouldDeployAndServeProgram()
+    {
+        var programAddress = new TaskCompletionSource<Uri>(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var local = Program.CreateHttpHost(address => programAddress.TrySetResult(address));
+        await ((IHost)local).StartAsync().WaitAsync(_timeout);
+        var endpoint = local.ResourceManager.HttpEndpoint.ShouldNotBeNull();
+        using var client = ResourceManagerClient.Create(new UriBuilder("http", endpoint.Address.ToString(), endpoint.Port).Uri, local.ResourceManager.Context.Tenant);
+        await using var app = Program.BuildApplication(client.AsRunner());
+
+        await ((IHost)app).StartAsync().WaitAsync(_timeout);
+        (await client.GetApplicationAsync(app.Context.Model.Application)).Revision.ShouldBe(1);
+        var web = await programAddress.Task.WaitAsync(_timeout);
+        using var http = new HttpClient { Timeout = _timeout };
+        using var response = await http.GetAsync(web);
+        response.StatusCode.ShouldBe(System.Net.HttpStatusCode.OK);
     }
 
     private static async Task WaitForStartAsync(AppHostApplication app, Task run)

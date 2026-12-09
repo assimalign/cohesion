@@ -1,4 +1,4 @@
-using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -9,18 +9,45 @@ namespace Assimalign.Cohesion.Fabric.ResourceManager.Hosting.Internal;
 /// </summary>
 internal sealed class InMemoryResourceManagerStateStore : IResourceManagerStateStore
 {
-    private readonly ConcurrentDictionary<ApplicationId, ResourceManagerApplicationSnapshot> _snapshots = new();
+    private readonly Lock _gate = new();
+    private readonly Dictionary<ApplicationId, ResourceManagerApplicationSnapshot> _snapshots = [];
+    private readonly List<ApplicationId> _order = [];
+
+    public ValueTask<IReadOnlyList<ResourceApplicationSummary>> ListAsync(CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        lock (_gate)
+        {
+            var summaries = new ResourceApplicationSummary[_order.Count];
+            for (var index = 0; index < summaries.Length; index++)
+            {
+                var application = _order[index];
+                summaries[index] = new ResourceApplicationSummary(application, _snapshots[application].Revision);
+            }
+            return ValueTask.FromResult<IReadOnlyList<ResourceApplicationSummary>>(summaries);
+        }
+    }
 
     public ValueTask<ResourceManagerApplicationSnapshot?> GetAsync(ApplicationId application, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        return ValueTask.FromResult(_snapshots.TryGetValue(application, out var snapshot) ? snapshot : null);
+        lock (_gate)
+        {
+            return ValueTask.FromResult(_snapshots.GetValueOrDefault(application));
+        }
     }
 
     public ValueTask SaveAsync(ApplicationId application, ResourceManagerApplicationSnapshot snapshot, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        _snapshots[application] = snapshot;
+        lock (_gate)
+        {
+            if (!_snapshots.ContainsKey(application))
+            {
+                _order.Add(application);
+            }
+            _snapshots[application] = snapshot;
+        }
         return ValueTask.CompletedTask;
     }
 }

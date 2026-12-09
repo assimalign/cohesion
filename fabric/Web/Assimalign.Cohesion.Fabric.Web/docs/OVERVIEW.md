@@ -7,7 +7,7 @@ project references `Assimalign.Cohesion.Fabric.Programs`, and through it `Assima
 | --- | --- |
 | `WebResource` | A Web application. Category `cohesion.web/app` |
 | `WebResourceProperties` | Its desired properties: the program it runs, its cross-origin settings and an optional upstream URL |
-| `WebCorsProperties` | The cross-origin settings: the allowed origins |
+| `WebCorsProperties` | The cross-origin settings, also accepted as the typed value of a `cors` change |
 | `WebResourceDefinition` | The resource's definition: the rules its properties must meet, and the one property a change through the resource manager may replace |
 | `builder.Web` | The area's section of a model builder, a `ProgramResourceBuilder<WebResource, WebResourceProperties>` |
 | `ResourceCategory.WebApp`, `ResourceId.GetWebAppId(name)` | The category and the ID of a Web application |

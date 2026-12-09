@@ -258,7 +258,7 @@ environment but they need hard separation"
 | # | The question | Your answer |
 | --- | --- | --- |
 | 1 | The host type's name | "ResourceManager", then the card "ResourceManagerHost" once the first failed to compile |
-| 2 | Deploy, read and change on one interface that the host implements now and an HTTP client later | "Yes" |
+| 2 | Deploy, read, change and act on one interface. The host and HTTP client both implement it | "Yes" |
 | 3 | A web resource runs through a workload that its plan returns as a child | "Agreed" |
 | 4 | One platform per resource manager | "Yes" |
 | 5 | The store as a seam | "Agreed" |
@@ -415,7 +415,7 @@ one:
 | Declarations, the object overload `new() { ... }`, `FabricResource`, `FabricRef`, `FabricValue<T>` | Decided: you wrote resources as classes with properties | `Resource<TProperties>`, `ResourceValue<T>`, `ResourceReference<TResource>` (§4.2, §11) |
 | Property-writing actions, and both Actions projects | Decided 2026-12-07 | A writable list on the type and `ChangeAsync`; verbs stay, through `IResourceActionProvider` (§6.1) |
 | IdentityHub embedded in the resource manager, with an authorization index | Decided 2026-12-07: a developer brings an identity provider | `IdentityProvider` (§10.6) |
-| The management routes and the SQL tables as the contract | Decided: one client interface that the host implements now and an HTTP client later | `IResourceManagerClient` (§5.2). The listener and the database are not built |
+| The management routes and the SQL tables as the contract | Decided: one client interface implemented by the host and the HTTP client | `IResourceManagerClient` (§5.2). The listener is built. The client takes a root HTTP address and a tenant in `ResourceManagerClient.Create(address, tenant, credential)`. The database is not built |
 | Environments | Decided 2026-12-07: "The tenant replaces environment btw" | The tenant (§4.3) |
 | The AppHost's list of target platforms, and one view per platform | Mine | `SelectPlatform` in the resource manager (§7.4) |
 | Groups between the environment and the application | Mine | Scopes (§10) |
@@ -702,7 +702,7 @@ have `tier`, `readiness` and `identity`. An egress gateway's properties are an e
 ```
 fabric/Core/
 ├── Assimalign.Cohesion.Fabric.ResourceManager/           contracts: provider, platform, client, plan, access check, verbs
-└── Assimalign.Cohesion.Fabric.ResourceManager.Hosting/   the host: builder, deploy loop, store; later the listener and the database
+└── Assimalign.Cohesion.Fabric.ResourceManager.Hosting/   the host: builder, deploy loop, store, listener; later the database
 ```
 
 **A resource manager is a program composed in code,** like the program of any resource area. This is the playground's,
@@ -762,14 +762,14 @@ Revision: 1
 Diagnostics: 0
 ```
 
-**The listener and the database are not built.** Three things are known about them:
+**The listener is built. The database is not built.** Three things are known about them:
 
 - They go into `Fabric.ResourceManager.Hosting` as private references to the Web and Database areas, behind a facade,
   so no Web or Database type shows in the host's public surface. That is your answer on row 8 of the resource manager
-  design.
-- **[Certain]** Private references alone fail at run time. The package then names neither area as a dependency and
-  carries none of their assemblies, so the first use of a Web or Database type ends in a missing assembly in every
-  program that hosts a resource manager.
+  design. The listener uses private `Web.Hosting` and `Web.Routing` references (decided 2026-12-09).
+- **[Certain]** Private references alone fail at run time for a package consumer. The package names neither area as a
+  dependency and carries none of their assemblies, so the first use of a Web or Database type needs those assemblies.
+  Consumers that enable HTTP must supply `Web.Hosting`, `Web.Routing` and their dependencies at run time.
 - **[Likely]** The fix is the one every resource area already uses: a framework pair for the resource manager, a Refs
   producer and a Runtime producer, that ships the hidden assemblies. It is not built (§7.8).
 
@@ -788,8 +788,10 @@ implements it once the listener exists. Decided on 2026-12-07 (§1).
 public interface IResourceManagerClient
 {
     ValueTask<ResourceDeployResult> DeployAsync(ResourceModel model, CancellationToken cancellationToken = default);
-    ValueTask<IResource> GetResourceAsync(ResourceAddress resource, CancellationToken cancellationToken = default);
-    ValueTask<ResourceValidationContext> ChangeAsync(ResourceChangeRequest request, CancellationToken cancellationToken = default);
+    ValueTask<IReadOnlyList<ResourceApplicationSummary>> GetApplicationsAsync(CancellationToken cancellationToken = default);
+    ValueTask<ResourceApplicationResult> GetApplicationAsync(ApplicationId application, CancellationToken cancellationToken = default);
+    ValueTask<ResourceReadResult> GetResourceAsync(ResourceAddress resource, CancellationToken cancellationToken = default);
+    ValueTask<ResourceChangeResult> ChangeAsync(ResourceChangeRequest request, CancellationToken cancellationToken = default);
     ValueTask<ResourceActionResult> InvokeActionAsync(ResourceActionRequest request, CancellationToken cancellationToken = default);
 }
 
@@ -800,16 +802,17 @@ public sealed record ResourceChangeRequest(ResourceAddress Resource, long Revisi
 - **The AppHost side is a runner.** `IApplicationRunner.RunAsync(ResourceModel, ...)` is the one seam of an AppHost.
   The runner for a resource manager calls `DeployAsync` and prints the revision and the diagnostics.
 - **Every call is made as somebody.** `host.AsCaller(credential)` returns a client that asks the access provider
-  before each call: `cohesion.fabric/application/deploy` on the application for a deploy, and `{category}/read`,
-  `{category}/write` or `{category}/actions/{verb}` on the resource for the other three (§10.6). The playground passed
-  `host.AsCaller("playground-token")`.
+  before each call. Deploy needs `cohesion.fabric/application/deploy` on the application. Application reads
+  need `cohesion.fabric/application/read` and the list is filtered by it. Resource reads, changes and verbs
+  need `{category}/read`, `{category}/write` or `{category}/actions/{verb}` on the resource (§10.6).
+  The playground passed `host.AsCaller("playground-token")`.
 - **A change carries the revision the caller read** and the changed properties only (§6.1).
 - **[Certain]** The two requests name a resource differently. `ResourceChangeRequest` carries one `ResourceAddress`.
   `ResourceActionRequest` carries a tenant id, an application id and a resource id as three values, and the
   application id already holds the tenant.
 
-**What the four calls leave out.** November's routes also listed the resources of an application, returned a
-resource's state and outputs, kept a log of operations and events, and let a caller watch. None of that has a call
+**What the four calls leave out.** November's routes also returned a resource's state and outputs, kept a log
+of operations and events, and let a caller watch. None of that has a call
 today: `GetResourceAsync` returns the resource and its properties, and nothing returns whether it is ready or what its
 outputs are. Each comes back when a caller needs it. A user interface is the first such caller.
 
@@ -827,6 +830,7 @@ As applied, the store is an internal seam of the host with one implementation, i
 ```csharp
 internal interface IResourceManagerStateStore
 {
+    ValueTask<IReadOnlyList<ResourceApplicationSummary>> ListAsync(CancellationToken cancellationToken = default);
     ValueTask<ResourceManagerApplicationSnapshot?> GetAsync(ApplicationId application, CancellationToken cancellationToken = default);
     ValueTask SaveAsync(ApplicationId application, ResourceManagerApplicationSnapshot snapshot, CancellationToken cancellationToken = default);
 }
@@ -850,11 +854,10 @@ internal sealed record DeployedResource(ResourceDefinition Definition, ResourceP
   authorization entries are gone from the store: the identity provider holds them. A log of operations and events is
   open, with the calls that would read it (§5.2).
 
-Two behaviours are known gaps, and both are yours to decide when the database store is designed:
+One behaviour is a known gap, and it is yours to decide when the database store is designed:
 
 - **A reconcile that fails partway.** The resources before it stay applied on the platform, nothing is stored, and the
   revision does not move. The next deploy applies everything again. The other way is to store partial state.
-- **A change does not raise the revision.** Two callers who read the same revision can then both change a resource.
 
 ### 5.4 Errors are data
 
@@ -1937,7 +1940,7 @@ AppHost builds the model and calls its runner.
 | --- | --- |
 | `run` | A runner that deploys to a resource manager built in the same process (§11.3) |
 | `emit` | A runner that writes the document. The serializer exists (§4.2). No such runner is built |
-| `deploy` | A runner that calls `DeployAsync` on a client. The client over HTTP is not built (§5.2) |
+| `deploy` | A runner that calls `DeployAsync` on a client. `ResourceManagerClient.Create(address, tenant, credential).AsRunner()` deploys over HTTP (§5.2) |
 | `what-if` | Not built. A preview of a deploy was proposed and never decided (§6.1) |
 
 **Mine:** commands stay out until two runners have to live in one AppHost. A program that picks its runner from its

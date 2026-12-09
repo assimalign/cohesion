@@ -1,12 +1,14 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Net;
 using System.Threading;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Fabric.Diagnostics;
 using Assimalign.Cohesion.Fabric.Platforms;
 using Assimalign.Cohesion.Fabric.ResourceManager.Hosting.Internal;
+using Assimalign.Cohesion.Fabric.ResourceManager.Internal;
 using Assimalign.Cohesion.Hosting;
 
 namespace Assimalign.Cohesion.Fabric.ResourceManager.Hosting;
@@ -22,6 +24,7 @@ public sealed class ResourceManagerHost : Host<ResourceManagerContext>, IResourc
     private readonly IResourceManagerStateStore _store = new InMemoryResourceManagerStateStore();
     private readonly TimeSpan _readinessTimeout;
     private readonly TimeProvider _timeProvider;
+    private ResourceManagerHttpService? _http;
 
     internal ResourceManagerHost(ResourceManagerContext context, TimeSpan readinessTimeout, TimeProvider timeProvider) : base(new Options())
     {
@@ -32,6 +35,19 @@ public sealed class ResourceManagerHost : Host<ResourceManagerContext>, IResourc
 
     /// <inheritdoc />
     public override ResourceManagerContext Context { get; }
+
+    /// <summary>
+    /// Gets the bound HTTP endpoint while the host is started, or null when no listener is running.
+    /// </summary>
+    public IPEndPoint? HttpEndpoint => Context.State == HostState.Started && _http?.BoundEndpoint is { } bound
+        ? (IPEndPoint)bound.Create(bound.Serialize())
+        : null;
+
+    internal void UseHttp(IPEndPoint endpoint)
+    {
+        _http = new ResourceManagerHttpService(this, endpoint);
+        Context.HttpService = _http;
+    }
 
     IResourceManagerContext IResourceManager.Context => Context;
 
@@ -47,7 +63,7 @@ public sealed class ResourceManagerHost : Host<ResourceManagerContext>, IResourc
     /// stopped or disposed, or if the deployment reports an error.
     /// </returns>
     /// <remarks>The caller retains ownership of the host and its lifetime.</remarks>
-    public IApplicationRunner AsRunner() => new ResourceManagerApplicationRunner(this);
+    public IApplicationRunner AsRunner() => new ResourceManagerApplicationRunner(this, Resources.Revision, Resources.Diagnostic, ResourceManagerErrorMessages.DeploymentFailed, EnsureStartedAsync);
 
     internal async Task EnsureStartedAsync(CancellationToken cancellationToken)
     {
@@ -104,8 +120,16 @@ public sealed class ResourceManagerHost : Host<ResourceManagerContext>, IResourc
 
     /// <inheritdoc />
     /// <exception cref="KeyNotFoundException">The application has no deployment, or the resource is not in it.</exception>
-    public ValueTask<IResource> GetResourceAsync(ResourceAddress resource, CancellationToken cancellationToken = default)
+    public ValueTask<ResourceReadResult> GetResourceAsync(ResourceAddress resource, CancellationToken cancellationToken = default)
         => GetState(resource.Application).GetResourceAsync(resource.Resource, cancellationToken);
+
+    /// <inheritdoc />
+    public ValueTask<IReadOnlyList<ResourceApplicationSummary>> GetApplicationsAsync(CancellationToken cancellationToken = default)
+        => _store.ListAsync(cancellationToken);
+
+    /// <inheritdoc />
+    public ValueTask<ResourceApplicationResult> GetApplicationAsync(ApplicationId application, CancellationToken cancellationToken = default)
+        => GetState(application).GetApplicationAsync(cancellationToken);
 
     /// <inheritdoc />
     /// <exception cref="ArgumentNullException"><paramref name="request"/> is <see langword="null"/>.</exception>
@@ -114,7 +138,7 @@ public sealed class ResourceManagerHost : Host<ResourceManagerContext>, IResourc
     /// The revision is no longer current, the resource does not allow state change, or a property is not writable or is named twice.
     /// </exception>
     /// <exception cref="ArgumentException">The change names no property, or a value is missing or has the wrong type.</exception>
-    public ValueTask<ResourceValidationContext> ChangeAsync(ResourceChangeRequest request, CancellationToken cancellationToken = default)
+    public ValueTask<ResourceChangeResult> ChangeAsync(ResourceChangeRequest request, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
         return GetState(request.Resource.Application).ChangeAsync(request, cancellationToken);
@@ -136,7 +160,7 @@ public sealed class ResourceManagerHost : Host<ResourceManagerContext>, IResourc
         ArgumentException.ThrowIfNullOrWhiteSpace(request.Action, nameof(request));
         if (!request.ApplicationId.Tenant.Equals(request.TenantId))
         {
-            throw new KeyNotFoundException(string.Format(CultureInfo.CurrentCulture,
+            throw new ResourceNotDeployedException(string.Format(CultureInfo.CurrentCulture,
                 ResourceManagerErrorMessages.DeploymentMissing, request.ApplicationId));
         }
         return GetState(request.ApplicationId).InvokeActionAsync(request, cancellationToken);
@@ -156,12 +180,19 @@ public sealed class ResourceManagerHost : Host<ResourceManagerContext>, IResourc
         return new CallerResourceManagerClient(this, access, credential);
     }
 
+    internal ValueTask<ResourceChangeResult> ChangeAsync(ResourceAddress address, ResourceChangeDocument document, CancellationToken cancellationToken)
+        => GetState(address.Application).ChangeAsync(address.Resource, document, cancellationToken);
+
+    internal ValueTask<ResourceActionResult> InvokeActionAsync(ResourceAddress address, string verb,
+        ResourceActionDocument document, CancellationToken cancellationToken)
+        => GetState(address.Application).InvokeActionAsync(address.Resource, verb, document, cancellationToken);
+
     private ResourceManagerApplication GetState(ApplicationId application)
     {
         lock (_gate)
         {
             return application.Tenant.Equals(Context.Tenant) && _applications.TryGetValue(application, out var state) ? state
-                : throw new KeyNotFoundException(string.Format(CultureInfo.CurrentCulture,
+                : throw new ResourceNotDeployedException(string.Format(CultureInfo.CurrentCulture,
                     ResourceManagerErrorMessages.DeploymentMissing, application));
         }
     }

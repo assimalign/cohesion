@@ -11,5 +11,9 @@
 		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.ResourceManager" />
 		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Platforms" />
 		<CohesionProjectReference Include="Assimalign.Cohesion.Hosting" />
+		<CohesionPrivateProjectReference Include="Assimalign.Cohesion.Web.Hosting" />
+		<CohesionPrivateProjectReference Include="Assimalign.Cohesion.Web.Routing" />
+		<CohesionSharedSource Include="Assimalign.Cohesion.Fabric.ResourceManager" Module="ApplicationRunner" />
+		<CohesionSharedSource Include="Assimalign.Cohesion.Fabric.ResourceManager" Module="Http" />
 	</ItemGroup>
 </Project>
