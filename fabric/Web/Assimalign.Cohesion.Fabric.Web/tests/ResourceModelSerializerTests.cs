@@ -39,6 +39,62 @@ public sealed class ResourceModelSerializerTests
         AssertPlaygroundRoundTrip(original, read);
     }
 
+    [Fact(DisplayName = "Cohesion Test [Fabric.Web] - ResourceModelSerializer: Should round trip metadata and omit an empty dictionary")]
+    public async Task Default_WithResourceMetadata_ShouldRoundTripAndOmitEmptyMetadata()
+    {
+        // Arrange
+        var annotated = new WebResource("annotated");
+        annotated.Metadata["owner"] = "payments";
+        annotated.Metadata["Owner"] = "billing";
+        var empty = new WebResource("empty");
+        var original = new ResourceModelBuilder(_storefront).AddResource(annotated).AddResource(empty).Build();
+
+        // Act
+        var json = await WriteAsync(original);
+        var read = await ReadAsync(json);
+
+        // Assert
+        json.ShouldContain("\"metadata\":{", Case.Sensitive);
+        json.Split("\"metadata\"", StringSplitOptions.None).Length.ShouldBe(2);
+        var metadata = read.Definitions[0].Resource.Metadata;
+        metadata.Count.ShouldBe(2);
+        metadata["owner"].ShouldBe("payments");
+        metadata["Owner"].ShouldBe("billing");
+        read.Definitions[1].Resource.Metadata.ShouldBeEmpty();
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Fabric.Web] - ResourceModelSerializer: Should refuse invalid metadata and name the field")]
+    [InlineData("{\"\":\"payments\"}", "metadata")]
+    [InlineData("{\"owner\":null}", "metadata.owner")]
+    [InlineData("{\"owner\":42}", "metadata.owner")]
+    [InlineData("{\"owner\":{}}", "metadata.owner")]
+    [InlineData("null", "metadata")]
+    public async Task Default_WithInvalidMetadata_ShouldThrowNamingField(string metadata, string field)
+    {
+        // Arrange
+        var json = $$$"""
+            {"application":"{{{application}}}","resources":[{"id":"cohesion.web/app/storefront","metadata":{{{metadata}}},"properties":{}}]}
+            """;
+
+        // Act
+        var exception = await Should.ThrowAsync<InvalidDataException>(() => ReadAsync(json));
+
+        // Assert
+        exception.Message.ShouldContain(field, Case.Sensitive);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Fabric.Web] - ResourceModelSerializer: Should refuse duplicate metadata keys")]
+    public async Task Default_WithDuplicateMetadataKey_ShouldThrow()
+    {
+        // Arrange
+        var json = $$$"""
+            {"application":"{{{application}}}","resources":[{"id":"cohesion.web/app/storefront","metadata":{"owner":"payments","owner":"billing"},"properties":{}}]}
+            """;
+
+        // Act & Assert
+        await Should.ThrowAsync<InvalidDataException>(() => ReadAsync(json));
+    }
+
     private static void AssertPlaygroundRoundTrip(IResourceModel original, IResourceModel read)
     {
         read.Application.ShouldBe(original.Application);

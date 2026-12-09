@@ -34,6 +34,7 @@
 
   <data name="ModelFieldMissing" xml:space="preserve"><value>The resource model document lacks the required field '{0}'.</value></data>
   <data name="ModelFieldInvalid" xml:space="preserve"><value>The field '{0}' of the resource model document has a value of the wrong kind.</value></data>
+  <data name="ModelMetadataKeyEmpty" xml:space="preserve"><value>The field '{0}' of the resource model document contains an empty key.</value></data>
   <data name="ModelCategoryUnknown" xml:space="preserve"><value>The category '{0}' of the resource '{1}' is not in the serializer context.</value></data>
   <data name="ModelResourceUnreadable" xml:space="preserve"><value>The properties of the resource '{0}' could not be read: {1}</value></data>
   <data name="ModelResourceMismatch" xml:space="preserve"><value>Reading the resource '{0}' returned a resource with another ID.</value></data>
