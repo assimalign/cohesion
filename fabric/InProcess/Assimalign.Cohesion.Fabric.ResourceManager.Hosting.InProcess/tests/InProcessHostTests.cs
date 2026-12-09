@@ -136,7 +136,7 @@ public sealed class InProcessHostTests
             host.ResourceManager.Context.State.ShouldBe(HostState.Stopped);
             errors.ToString().ShouldContain("ProgramThrew");
             errors.ToString().ShouldContain("fixture entry failed");
-            errors.ToString().ShouldContain("The in-process deployment reported an error.");
+            errors.ToString().ShouldContain("The deployment reported an error.");
         }
         finally
         {

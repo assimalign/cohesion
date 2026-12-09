@@ -17,6 +17,9 @@
   <data name="ProviderMissing" xml:space="preserve"><value>No provider operates category '{1}' of resource '{0}'.</value></data>
   <data name="ChildNested" xml:space="preserve"><value>Child resource '{0}' planned children of its own. One level of children is supported.</value></data>
   <data name="ReconcileFailed" xml:space="preserve"><value>Resource '{0}' failed to reconcile.</value></data>
+  <data name="ReconcileTimedOut" xml:space="preserve"><value>Resource '{0}' did not reach readiness within {1}.</value></data>
+  <data name="DeploymentFailed" xml:space="preserve"><value>The deployment reported an error.</value></data>
+  <data name="HostStopped" xml:space="preserve"><value>The resource manager host has stopped.</value></data>
   <data name="ReleaseIncomplete" xml:space="preserve"><value>Resource '{0}' was not released.</value></data>
   <data name="ActionNotExposed" xml:space="preserve"><value>Action '{0}' is not declared for resource '{1}'.</value></data>
   <data name="ActionInputMismatch" xml:space="preserve"><value>Action '{0}' expects input of type '{1}'.</value></data>

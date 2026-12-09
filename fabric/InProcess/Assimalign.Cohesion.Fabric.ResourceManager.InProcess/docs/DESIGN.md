@@ -34,8 +34,9 @@ HTTP readiness probe, because UDP does not accept connections. A one-shot worklo
 after a zero exit. When ready, a workload reports `host` and `port.<name>`. An HTTP endpoint named
 `http` or `http-*` supplies `url`, with `http` taking precedence.
 
-The resource manager observes Pending once per deploy. Another deploy lets it observe readiness
-and record the outputs. A thrown entry point or unexpected return is reported as an error diagnostic.
+Each workload reconcile reports its current observation. The resource manager polls a pending result
+with the same context, then records ready outputs before reconciling dependents (decided 2026-12-09).
+A thrown entry point or unexpected return is reported as an error diagnostic.
 Requests for multiple replicas get a warning and run one instance. Replica count does not scale
 this platform. A workload with a published image and a program entry uses the entry. An image-only
 workload fails. Programs share process privileges and static state. There is no

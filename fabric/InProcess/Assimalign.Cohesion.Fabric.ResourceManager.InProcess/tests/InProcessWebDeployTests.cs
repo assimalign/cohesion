@@ -55,7 +55,11 @@ public sealed class InProcessWebDeployTests
             .AddProvider(observer)
             .Build();
 
-        string url = await observer.DeployUntilReadyAsync(manager, builder.Build());
+        var deployment = await manager.DeployAsync(builder.Build());
+        deployment.Diagnostics.ShouldBeEmpty();
+        deployment.Revision.ShouldBe(1);
+        var url = observer.Url;
+        url.ShouldNotBeNull();
         using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
         using var response = await http.GetAsync(url);
         response.IsSuccessStatusCode.ShouldBeTrue();

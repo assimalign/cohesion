@@ -17,12 +17,17 @@ namespace Assimalign.Cohesion.Fabric.ResourceManager.Hosting;
 public sealed class ResourceManagerHost : Host<ResourceManagerContext>, IResourceManager, IResourceManagerClient
 {
     private readonly Lock _gate = new();
+    private readonly SemaphoreSlim _startup = new(1, 1);
     private readonly Dictionary<ApplicationId, ResourceManagerApplication> _applications = [];
     private readonly IResourceManagerStateStore _store = new InMemoryResourceManagerStateStore();
+    private readonly TimeSpan _readinessTimeout;
+    private readonly TimeProvider _timeProvider;
 
-    internal ResourceManagerHost(ResourceManagerContext context) : base(new Options())
+    internal ResourceManagerHost(ResourceManagerContext context, TimeSpan readinessTimeout, TimeProvider timeProvider) : base(new Options())
     {
         Context = context;
+        _readinessTimeout = readinessTimeout;
+        _timeProvider = timeProvider;
     }
 
     /// <inheritdoc />
@@ -33,6 +38,42 @@ public sealed class ResourceManagerHost : Host<ResourceManagerContext>, IResourc
     Task IResourceManager.StartAsync(CancellationToken cancellationToken) => ((IHost)this).StartAsync(cancellationToken);
 
     Task IResourceManager.StopAsync(CancellationToken cancellationToken) => ((IHost)this).StopAsync(cancellationToken);
+
+    /// <summary>
+    /// Gets a runner that starts this host as needed, deploys application models and reports their results to the console.
+    /// </summary>
+    /// <returns>
+    /// A runner whose submission throws <see cref="InvalidOperationException"/> if the host is stopping,
+    /// stopped or disposed, or if the deployment reports an error.
+    /// </returns>
+    /// <remarks>The caller retains ownership of the host and its lifetime.</remarks>
+    public IApplicationRunner AsRunner() => new ResourceManagerApplicationRunner(this);
+
+    internal async Task EnsureStartedAsync(CancellationToken cancellationToken)
+    {
+        await _startup.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var state = Context.State;
+            if (state is HostState.Stopping or HostState.Stopped)
+            {
+                throw new InvalidOperationException(ResourceManagerErrorMessages.HostStopped);
+            }
+            if (state != HostState.Started)
+            {
+                // The host outlives an individual submission.
+                await ((IHost)this).StartAsync().ConfigureAwait(false);
+            }
+        }
+        catch (ObjectDisposedException exception) when (exception.ObjectName == typeof(ResourceManagerHost).FullName)
+        {
+            throw new InvalidOperationException(ResourceManagerErrorMessages.HostStopped, exception);
+        }
+        finally
+        {
+            _startup.Release();
+        }
+    }
 
     /// <inheritdoc />
     /// <exception cref="ArgumentNullException"><paramref name="model"/> is <see langword="null"/>.</exception>
@@ -54,7 +95,7 @@ public sealed class ResourceManagerHost : Host<ResourceManagerContext>, IResourc
         {
             if (!_applications.TryGetValue(model.Application, out state!))
             {
-                state = new ResourceManagerApplication(model.Application, Context.Providers, _store);
+                state = new ResourceManagerApplication(model.Application, Context.Providers, _store, _readinessTimeout, _timeProvider);
                 _applications.Add(model.Application, state);
             }
         }

@@ -20,7 +20,7 @@ public sealed class InProcessHost : Host<InProcessHostContext>
     private bool _disposing;
 
     private InProcessHost(ResourceManagerHost resourceManager, InProcessPlatform platform,
-        ConvergingInProcessPlatform deploymentPlatform) : base(new Options())
+        UrlTrackingInProcessPlatform deploymentPlatform) : base(new Options())
     {
         ResourceManager = resourceManager;
         _lifetime = new InProcessLifetime(resourceManager, platform);
@@ -46,7 +46,7 @@ public sealed class InProcessHost : Host<InProcessHostContext>
     /// </summary>
     /// <param name="tenant">The tenant the resource manager serves.</param>
     /// <param name="programs">The entry points indexed by their exact program project paths.</param>
-    /// <param name="configure">Registers area providers and resource types on the resource manager.</param>
+    /// <param name="configure">Configures the resource manager, including overriding its 30-second readiness timeout.</param>
     /// <returns>The composed host. The runner starts it on the first submission.</returns>
     public static InProcessHost Create(
         TenantName tenant,
@@ -54,10 +54,11 @@ public sealed class InProcessHost : Host<InProcessHostContext>
         Action<ResourceManagerBuilder>? configure = null)
     {
         var platform = new InProcessPlatform(programs, Path.Combine(AppContext.BaseDirectory, ".cohesion"));
-        var deploymentPlatform = new ConvergingInProcessPlatform(platform);
+        var deploymentPlatform = new UrlTrackingInProcessPlatform(platform);
         var builder = ResourceManagerBuilder.Create()
             .UseTenant(tenant)
-            .AddPlatform(deploymentPlatform);
+            .AddPlatform(deploymentPlatform)
+            .UseReadinessTimeout(TimeSpan.FromSeconds(30));
         configure?.Invoke(builder);
         return new InProcessHost(builder.Build(), platform, deploymentPlatform);
     }
