@@ -68,6 +68,8 @@ internal sealed partial class SqlPlanExecutor
             _subqueryValues = frame;
             try
             {
+                // Each invocation owns its counts, including a blocking child reopened by a recursive term.
+                plan = InitializeWindow(plan, cancellationToken);
                 result = plan switch
                 {
                     SqlGroupPlan group => await (RecursiveConsumer == 0 ? ExecuteGroupAsync(group, statement, cancellationToken)
