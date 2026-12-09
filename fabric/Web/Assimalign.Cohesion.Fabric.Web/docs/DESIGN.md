@@ -87,7 +87,8 @@ neither rule is checked twice in two forms.
 
 The definition's writable list holds one property, `cors`. A change through the resource manager's API may replace
 the cross-origin settings of a deployed Web application and nothing else (the writable list was decided
-2026-12-07). The program and the upstream URL change only through a deploy.
+2026-12-07). The program and the upstream URL change only through a deploy. The same CORS value reader
+and writer serve the resource document and structured HTTP property changes.
 
 ## Error model
 

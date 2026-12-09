@@ -20,6 +20,8 @@ ResourceManagerHost manager = ResourceManagerBuilder.Create()
     .Build();
 
 ResourceDeployResult result = await manager.DeployAsync(model);
+var address = new ResourceAddress(model.Application, ResourceId.GetWebAppId("storefront"));
+ResourceReadResult read = await manager.GetResourceAsync(address);
 ```
 
 For a Web resource named `storefront` the deploy then does three things, in this order:

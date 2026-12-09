@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Net;
 
 using Assimalign.Cohesion.Fabric.ResourceManager.Hosting.Internal;
 using Assimalign.Cohesion.Fabric.Serialization;
@@ -18,6 +19,7 @@ public sealed class ResourceManagerBuilder : IResourceManagerBuilder
     private readonly TimeProvider _timeProvider;
     private TenantId? _tenant;
     private IResourceAccessProvider? _accessProvider;
+    private IPEndPoint? _httpEndpoint;
     private TimeSpan _readinessTimeout = TimeSpan.FromMinutes(2);
     private bool _built;
 
@@ -47,6 +49,19 @@ public sealed class ResourceManagerBuilder : IResourceManagerBuilder
     {
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(timeout, TimeSpan.Zero);
         _readinessTimeout = timeout;
+        return this;
+    }
+
+    /// <summary>
+    /// Serves the resource manager on an HTTP endpoint. Port zero lets the operating system choose the port.
+    /// </summary>
+    /// <param name="endpoint">The local address and port to bind.</param>
+    /// <returns>The builder.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="endpoint"/> is null.</exception>
+    public ResourceManagerBuilder UseHttp(IPEndPoint endpoint)
+    {
+        ArgumentNullException.ThrowIfNull(endpoint);
+        _httpEndpoint = (IPEndPoint)endpoint.Create(endpoint.Serialize());
         return this;
     }
 
@@ -136,7 +151,7 @@ public sealed class ResourceManagerBuilder : IResourceManagerBuilder
     /// <returns>The resource manager.</returns>
     /// <exception cref="InvalidOperationException">
     /// The builder has already built, no tenant was set, no platform was added, more than one platform was added,
-    /// or two providers operate the same category.
+    /// two providers operate the same category, or HTTP is configured on a non-loopback address without an access provider.
     /// </exception>
     public ResourceManagerHost Build()
     {
@@ -156,6 +171,10 @@ public sealed class ResourceManagerBuilder : IResourceManagerBuilder
         {
             throw new InvalidOperationException(ResourceManagerErrorMessages.PlatformDuplicate);
         }
+        if (_httpEndpoint is not null && _accessProvider is null && !IPAddress.IsLoopback(_httpEndpoint.Address))
+        {
+            throw new InvalidOperationException(ResourceManagerErrorMessages.NonLoopbackAccessProviderRequired);
+        }
 
         var context = new ResourceManagerContext(tenant, _platforms[0]);
         var providers = new Dictionary<ResourceCategory, IResourceManagerProvider>();
@@ -171,8 +190,13 @@ public sealed class ResourceManagerBuilder : IResourceManagerBuilder
         context.SetProviders(providers);
         context.AccessProvider = _accessProvider;
         context.SerializerContext = _serializerContext;
+        var host = new ResourceManagerHost(context, _readinessTimeout, _timeProvider);
+        if (_httpEndpoint is not null)
+        {
+            host.UseHttp(_httpEndpoint);
+        }
         _built = true;
-        return new ResourceManagerHost(context, _readinessTimeout, _timeProvider);
+        return host;
     }
 
     private static void Add(Dictionary<ResourceCategory, IResourceManagerProvider> providers, IResourceManagerProvider provider)

@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+	<PropertyGroup>
+		<RootNamespace>Assimalign.Cohesion.Fabric.ResourceManager.Client</RootNamespace>
+		<Nullable>enable</Nullable>
+		<Description>HTTP client for the Fabric resource manager.</Description>
+	</PropertyGroup>
+	<ItemGroup>
+		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Application" />
+		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.ResourceManager" />
+		<CohesionSharedSource Include="Assimalign.Cohesion.Fabric.ResourceManager" Module="ApplicationRunner" />
+		<CohesionSharedSource Include="Assimalign.Cohesion.Fabric.ResourceManager" Module="Http" />
+	</ItemGroup>
+</Project>

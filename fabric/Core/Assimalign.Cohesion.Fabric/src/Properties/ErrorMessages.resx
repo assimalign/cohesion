@@ -47,4 +47,6 @@
   <data name="ModelValueUnknown" xml:space="preserve"><value>The value '{0}' of the property '{1}' is neither a literal nor an output.</value></data>
   <data name="ModelReferenceInvalid" xml:space="preserve"><value>The output reference at '{0}' is not valid: {1}</value></data>
   <data name="ModelOutputAddressInvalid" xml:space="preserve"><value>'{0}' is not a resource address: expected tenants/{{tenant}}/applications/{{application}}/providers/{{namespace}}/{{type}}/resources/{{name}}.</value></data>
+  <data name="ModelPropertyReaderMissing" xml:space="preserve"><value>The property '{0}' requires a resource model reader.</value></data>
+  <data name="ModelScalarOutOfRange" xml:space="preserve"><value>The value is outside the range of scalar type '{0}'.</value></data>
 </root>

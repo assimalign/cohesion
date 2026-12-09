@@ -25,7 +25,8 @@ public sealed class WebResourceDefinition : ProgramResourceDefinition<WebResourc
 {
     private static readonly IReadOnlyList<ResourceWritableProperty> _writable =
     [
-        ResourceWritableProperty.Create<WebResourceProperties, WebCorsProperties>("cors", static (properties, value) => properties.Cors = value),
+        ResourceWritableProperty.Create<WebResourceProperties, WebCorsProperties>(
+            "cors", static (properties, value) => properties.Cors = value, WebCorsProperties.Read),
     ];
 
     /// <summary>

@@ -67,6 +67,9 @@ A deploy never reaches the third row: the host validates every definition before
 definition reports `WebProjectPathMissing` when the project path and image are both absent. The exception protects a caller
 that plans a resource it has not validated.
 
+Deployed Web resources can be read through the resource manager client with their current
+application revision. The host serializes the desired resource as a model document entry.
+
 ## AOT posture
 
 No reflection and no serializer.

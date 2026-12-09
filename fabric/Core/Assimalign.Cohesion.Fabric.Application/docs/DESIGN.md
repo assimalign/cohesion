@@ -26,7 +26,8 @@ and `StopAsync` and nothing that names a deployment.
 
 **The runner is the one seam for what happens with the model.** `IApplicationRunner.RunAsync(model)` receives the
 built `ResourceModel` at startup. Deploying to a resource manager, writing the document to a file and running
-locally are all runners, so the application contract does not grow a method for each. The rejected alternative was a
+locally are all runners, so the application contract does not grow a method for each. The resource manager host
+and HTTP client supply runners that deploy a model and report the revision and diagnostics. The rejected alternative was a
 `DeployAsync` on the application: it would have tied this project to the resource manager's contracts.
 
 **Model configuration that needs the application is a deferred step.** `IApplicationBuilder.ConfigureModel` takes a

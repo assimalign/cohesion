@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+  <data name="DeploymentFailed" xml:space="preserve"><value>The deployment reported an error.</value></data>
+  <data name="HttpAddressInvalid" xml:space="preserve"><value>The resource manager address must be an absolute HTTP address.</value></data>
+  <data name="HttpCategoryUnregistered" xml:space="preserve"><value>No resource type is registered for category '{0}'.</value></data>
+  <data name="HttpResourceMismatch" xml:space="preserve"><value>The resource document does not match the requested ID.</value></data>
+  <data name="HttpDeploymentMissing" xml:space="preserve"><value>The application or resource is not deployed.</value></data>
+  <data name="HttpAccessDenied" xml:space="preserve"><value>The caller does not have access.</value></data>
+  <data name="HttpRequestFailed" xml:space="preserve"><value>The resource manager returned HTTP {0}.</value></data>
+  <data name="HttpPathInvalid" xml:space="preserve"><value>A path segment cannot be exactly '.' or '..'.</value></data>
+  <data name="HttpDocumentEmpty" xml:space="preserve"><value>A request or response document was empty.</value></data>
+  <data name="HttpDocumentMalformed" xml:space="preserve"><value>A request or response document is malformed.</value></data>
+  <data name="HttpValueWriterMissing" xml:space="preserve"><value>The value needs a resource model writer.</value></data>
+  <data name="HttpValueMissing" xml:space="preserve"><value>The value is missing.</value></data>
+  <data name="HttpAddressPathInvalid" xml:space="preserve"><value>A resource manager address cannot have a path prefix.</value></data>
+  <data name="HttpWrongTenant" xml:space="preserve"><value>Tenant '{0}' is not served by this resource manager.</value></data>
+  <data name="HttpPathCharactersInvalid" xml:space="preserve"><value>A path segment cannot contain NUL, '#' or '?', and an action verb cannot contain '/'.</value></data>
+</root>

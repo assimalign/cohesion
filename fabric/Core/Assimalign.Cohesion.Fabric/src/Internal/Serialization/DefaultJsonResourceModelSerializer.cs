@@ -17,6 +17,47 @@ internal sealed class DefaultJsonResourceModelSerializer : ResourceModelSerializ
 {
     private static readonly JsonDocumentOptions _documentOptions = new() { AllowDuplicateProperties = false };
 
+    public override ReadOnlyMemory<byte> SerializeResource(IResource resource)
+    {
+        ArgumentNullException.ThrowIfNull(resource);
+        return SerializeValue(writer => ResourceModelEnvelope.WriteResource(resource, writer));
+    }
+
+    public override IResource DeserializeResource(ApplicationId application, ReadOnlyMemory<byte> document,
+        ResourceModelSerializerContext context)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        return DeserializeValue(document, reader => ResourceModelEnvelope.ReadResource(application, reader, context));
+    }
+
+    public override ReadOnlyMemory<byte> SerializeValue(Action<ResourceModelWriter> write)
+    {
+        ArgumentNullException.ThrowIfNull(write);
+        var buffer = new ArrayBufferWriter<byte>();
+        using (var writer = new Utf8JsonWriter(buffer))
+        {
+            write(new JsonResourceModelWriter(writer));
+        }
+        return buffer.WrittenMemory;
+    }
+
+    public override T DeserializeValue<T>(ReadOnlyMemory<byte> document, Func<ResourceModelReader, T> read)
+    {
+        ArgumentNullException.ThrowIfNull(read);
+        try
+        {
+            using var parsed = JsonDocument.Parse(document, _documentOptions);
+            var reader = new JsonResourceModelReader(parsed.RootElement, "$");
+            var value = read(reader);
+            reader.Verify();
+            return value;
+        }
+        catch (JsonException exception)
+        {
+            throw new InvalidDataException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.ModelJsonInvalid, exception.Message), exception);
+        }
+    }
+
     public override async Task<IResourceModel> DeserializeAsync(
         Stream stream,
         ResourceModelSerializerContext context,

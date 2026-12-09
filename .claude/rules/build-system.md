@@ -293,7 +293,7 @@ identity (see *Framework producer projects*).
 
 Resources consume libraries; libraries and SDKs never depend on resources.
 `build/Targets/Build.Rules.targets` enforces it with **COHLIB001**, which applies to every
-non-harness project under `libraries/**` or `sdks/**`:
+non-harness project under `libraries/**`, `fabric/**` or `sdks/**`:
 
 - **Layer 1** rejects any `@(ProjectReference)` whose full path is under `resources/**`. The
   name-only `CohesionProjectReference` and `CohesionPrivateProjectReference` items are converted to
@@ -307,12 +307,13 @@ non-harness project under `libraries/**` or `sdks/**`:
   same expression because that file removes its index once references are converted. Names
   compare case-insensitively.
 
-**The one exception is the same-area SDK.** A project under `sdks/Assimalign.Cohesion.Sdk.<Area>/`
+**The same-area SDK exception.** A project under `sdks/Assimalign.Cohesion.Sdk.<Area>/`
 may reference `resources/<Area>/**`: an area SDK's build tasks may reuse that area's own
 declaration contract. The precedent is `Sdk.Database.Tasks → Database.Sql.Schema`. The exception is
 decided by path in both layers. It never covers another area. The base SDK
-(`sdks/Assimalign.Cohesion.Sdk/`) has no area, so it may not reference `resources/**` at all. The
-guard's scope also includes `fabric/**`, which never references `resources/` (rule F1, `fabric.md`).
+(`sdks/Assimalign.Cohesion.Sdk/`) has no area, so it may not reference `resources/**` at all. The exact
+Fabric.ResourceManager.Hosting source project may reference and resolve `resources/` projects
+(decided 2026-12-09). See [fabric.md](fabric.md) for the fabric boundary.
 
 - **Harnesses are exempt by path:** `tests`, `examples`, `samples`, and `fixtures` as complete
   path segments, matched case-insensitively. The match runs against the path
@@ -324,7 +325,7 @@ guard's scope also includes `fabric/**`, which never references `resources/` (ru
   path comes from `StartsWith`/`Substring`. It evaluates the same under Visual Studio's .NET
   Framework MSBuild, Core MSBuild, and on Unix.
 
-Relaxing COHLIB001 beyond the same-area SDK exception is an architectural decision, on the same
+Further changes to COHLIB001 are architectural decisions, on the same
 terms as the resource guards (`resource-areas.md`).
 
 ## Adding a new framework + SDK domain

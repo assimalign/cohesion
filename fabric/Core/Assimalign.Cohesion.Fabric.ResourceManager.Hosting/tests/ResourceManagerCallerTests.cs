@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using Shouldly;
 using Xunit;
 
+using Assimalign.Cohesion.Fabric.Diagnostics;
 using Assimalign.Cohesion.Fabric.ResourceManager.Hosting.Tests.TestObjects;
 using Assimalign.Cohesion.Fabric.Web;
 
@@ -49,7 +50,8 @@ public sealed class ResourceManagerCallerTests
 
         // Assert
         access.Checks.ShouldBe([(Credential, "cohesion.web/app/read", (object)_address)]);
-        resource.ShouldBeSameAs(await manager.GetResourceAsync(_address));
+        resource.Resource.ShouldBeSameAs((await manager.GetResourceAsync(_address)).Resource);
+        resource.Revision.ShouldBe(1);
     }
 
     [Fact(DisplayName = "Cohesion Test [Fabric.ResourceManager.Hosting] - AsCaller: Should check write on the resource address, then change")]
@@ -65,8 +67,9 @@ public sealed class ResourceManagerCallerTests
 
         // Assert
         access.Checks.ShouldBe([(Credential, "cohesion.web/app/write", (object)_address)]);
-        outcome.HasError.ShouldBeFalse();
-        ((WebResource)await manager.GetResourceAsync(_address)).Properties.Cors.AllowedOrigins.ShouldBe([OverrideOrigin]);
+        outcome.Diagnostics.ShouldNotContain(diagnostic => diagnostic.Severity == ResourceDiagnosticSeverity.Error);
+        outcome.Revision.ShouldBe(revision + 1);
+        ((WebResource)(await manager.GetResourceAsync(_address)).Resource).Properties.Cors.AllowedOrigins.ShouldBe([OverrideOrigin]);
     }
 
     [Fact(DisplayName = "Cohesion Test [Fabric.ResourceManager.Hosting] - AsCaller: Should refuse a denied deploy and apply nothing")]
@@ -131,8 +134,9 @@ public sealed class ResourceManagerCallerTests
         exception.Message.ShouldContain($"'{_address}'");
         log.ShouldBeEmpty();
         var after = await manager.GetResourceAsync(_address);
-        after.ShouldBeSameAs(before);
-        ((WebResource)after).Properties.Cors.AllowedOrigins.ShouldBe([OriginalOrigin]);
+        after.Resource.ShouldBeSameAs(before.Resource);
+        after.Revision.ShouldBe(before.Revision);
+        ((WebResource)after.Resource).Properties.Cors.AllowedOrigins.ShouldBe([OriginalOrigin]);
     }
 
     [Fact(DisplayName = "Cohesion Test [Fabric.ResourceManager.Hosting] - AsCaller: Should check the action on the resource address, then invoke it")]

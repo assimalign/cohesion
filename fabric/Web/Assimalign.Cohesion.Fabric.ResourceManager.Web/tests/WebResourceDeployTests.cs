@@ -59,7 +59,7 @@ public sealed class WebResourceDeployTests
         web.Metadata["owner"] = "payments";
         var address = new ResourceAddress(_application, web.Id);
         var first = await manager.DeployAsync(Model(web));
-        (await manager.GetResourceAsync(address)).Metadata["owner"].ShouldBe("payments");
+        (await manager.GetResourceAsync(address)).Resource.Metadata["owner"].ShouldBe("payments");
 
         // Act
         var updated = Web(web.Name);
@@ -69,7 +69,7 @@ public sealed class WebResourceDeployTests
         // Assert
         first.Diagnostics.ShouldBeEmpty();
         second.Diagnostics.ShouldBeEmpty();
-        (await manager.GetResourceAsync(address)).Metadata["owner"].ShouldBe("billing");
+        (await manager.GetResourceAsync(address)).Resource.Metadata["owner"].ShouldBe("billing");
         workloads.Reconciled.Count.ShouldBe(2);
         var before = workloads.Reconciled[0];
         var after = workloads.Reconciled[1];

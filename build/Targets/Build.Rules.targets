@@ -74,12 +74,11 @@
 
 	    Library and SDK boundary (projects under libraries/, fabric/ and sdks/):
 
-	        * COHLIB001 - Libraries and SDKs never depend on resources. A project
-	          under libraries/, fabric/ or sdks/ may not reference a project under
-	          resources/, and may not resolve an assembly whose name is a
-	          resources/ project. Sole exception, the same-area SDK: a project
-	          under sdks/Assimalign.Cohesion.Sdk.<Area>/ may reference
-	          resources/<Area>/ (Sdk.Database.Tasks -> Database.Sql.Schema).
+	        * COHLIB001 - Projects under libraries/, fabric/ and sdks/ may not
+	          reference resources/ projects or resolve their assemblies. A same-area
+	          SDK may use resources/<Area>/ (Sdk.Database.Tasks -> Database.Sql.Schema).
+	          The exact Fabric.ResourceManager.Hosting project may reference and
+	          resolve resources/ projects (decided 2026-12-09).
 	          There is no opt-out property. Harness folders - tests, examples,
 	          samples, fixtures, as complete path segments below the repository
 	          root - are exempt. Layer 1 checks the full path of every
@@ -444,7 +443,8 @@
 	     by the referenced project's full path. -->
 	<Target Name="ValidateCohesionLibraryResourceProjectReferences"
 	        BeforeTargets="ResolveAssemblyReferences;CoreCompile"
-	        Condition="'$(_CohesionLibraryRuleApplies)' == 'true'">
+	        Condition="'$(_CohesionLibraryRuleApplies)' == 'true'
+	                   AND $([System.String]::Copy('$(MSBuildProjectFullPath)').Replace('\', '/')) != '$(_CohesionFabricResourceManagerHostingProject)'">
 
 		<ItemGroup>
 			<_CohesionLibraryResourceProjectReferenceViolation
@@ -456,7 +456,7 @@
 
 		<Error Condition="'@(_CohesionLibraryResourceProjectReferenceViolation)' != ''"
 		       Code="COHLIB001"
-		       Text="Library resource-isolation rule: '$(MSBuildProjectName)' references resources/** project(s) '@(_CohesionLibraryResourceProjectReferenceViolation->'%(Filename)', ', ')'. Projects under libraries/, fabric/ and sdks/ never depend on resources/**: move the contract they need into libraries/ and let the resource package reference it. The only exception is the same-area SDK - sdks/Assimalign.Cohesion.Sdk.&lt;Area&gt;/ may reference resources/&lt;Area&gt;/ - and there is no opt-out property. See .claude/rules/build-system.md." />
+		       Text="Library resource-isolation rule: '$(MSBuildProjectName)' references resources/** project(s) '@(_CohesionLibraryResourceProjectReferenceViolation->'%(Filename)', ', ')'. Projects under libraries/, fabric/ and sdks/ must move the contract they need into libraries/ and let the resource package reference it. The exceptions are the exact Fabric.ResourceManager.Hosting project and same-area SDKs (sdks/Assimalign.Cohesion.Sdk.&lt;Area&gt;/ may reference resources/&lt;Area&gt;/). There is no opt-out property. See .claude/rules/fabric.md and .claude/rules/build-system.md." />
 	</Target>
 
 	<!-- Resolved-assembly closure layer for COHLIB001: catches the routes that never surface
@@ -468,7 +468,8 @@
 	     compare case-insensitively, like the resource rules above. -->
 	<Target Name="ValidateCohesionLibraryResourceResolvedReferences"
 	        AfterTargets="ResolveAssemblyReferences"
-	        Condition="'$(_CohesionLibraryRuleApplies)' == 'true'">
+	        Condition="'$(_CohesionLibraryRuleApplies)' == 'true'
+	                   AND $([System.String]::Copy('$(MSBuildProjectFullPath)').Replace('\', '/')) != '$(_CohesionFabricResourceManagerHostingProject)'">
 
 		<ItemGroup>
 			<_CohesionResourceProjectIndex Include="$(CohesionRepositoryDirectory)resources\**\*.csproj" />
@@ -491,7 +492,7 @@
 
 		<Error Condition="'@(_CohesionLibraryResourceResolvedReferenceViolation)' != ''"
 		       Code="COHLIB001"
-		       Text="Library resource-isolation rule: '$(MSBuildProjectName)' resolves resources/** assembly/assemblies '@(_CohesionLibraryResourceResolvedReferenceViolation, ', ')' through its direct/transitive/package/HintPath closure. Projects under libraries/, fabric/ and sdks/ never depend on resources/**: move the contract they need into libraries/ and let the resource package reference it. The only exception is the same-area SDK - sdks/Assimalign.Cohesion.Sdk.&lt;Area&gt;/ may reference resources/&lt;Area&gt;/ - and there is no opt-out property. See .claude/rules/build-system.md." />
+		       Text="Library resource-isolation rule: '$(MSBuildProjectName)' resolves resources/** assembly/assemblies '@(_CohesionLibraryResourceResolvedReferenceViolation, ', ')' through its direct/transitive/package/HintPath closure. Projects under libraries/, fabric/ and sdks/ must move the contract they need into libraries/ and let the resource package reference it. The exceptions are the exact Fabric.ResourceManager.Hosting project and same-area SDKs (sdks/Assimalign.Cohesion.Sdk.&lt;Area&gt;/ may reference resources/&lt;Area&gt;/). There is no opt-out property. See .claude/rules/fabric.md and .claude/rules/build-system.md." />
 	</Target>
 
 	<!-- Project paths also catch references that do not contribute a compile-time assembly. -->

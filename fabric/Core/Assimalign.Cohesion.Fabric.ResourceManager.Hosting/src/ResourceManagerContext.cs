@@ -30,7 +30,9 @@ public sealed class ResourceManagerContext : HostContext, IResourceManagerContex
     public override IHostEnvironment Environment { get; } = new HostEnvironment(AppEnvironment.GetEnvironmentName());
 
     /// <inheritdoc />
-    public override IEnumerable<IHostService> HostedServices => [];
+    public override IEnumerable<IHostService> HostedServices => HttpService is { } service ? [service] : [];
+
+    internal IHostService? HttpService { get; set; }
 
     internal IReadOnlyDictionary<ResourceCategory, IResourceManagerProvider> Providers => _providers;
 

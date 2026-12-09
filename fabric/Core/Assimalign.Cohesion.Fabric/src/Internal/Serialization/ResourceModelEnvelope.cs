@@ -35,74 +35,101 @@ internal static class ResourceModelEnvelope
         writer.WriteStartArray(resourcesField);
         foreach (var definition in model.Definitions)
         {
-            if (definition.Resource is not Resource resource)
-            {
-                throw new NotSupportedException(string.Format(CultureInfo.CurrentCulture,
-                    ErrorMessages.ModelResourceNotWritable, definition.Resource.Id));
-            }
-
-            writer.WriteStartObject();
-            writer.WriteString(idField, resource.Id.Value);
-            if (definition.DependsOn.Count > 0)
-            {
-                writer.WriteStartArray(dependsOnField);
-                foreach (var dependency in definition.DependsOn)
-                {
-                    writer.WriteString(dependency.Value);
-                }
-                writer.WriteEndArray();
-            }
-            if (resource.Bindings.Count > 0)
-            {
-                writer.WriteStartArray(bindingsField);
-                foreach (var binding in resource.Bindings)
-                {
-                    writer.WriteStartObject();
-                    writer.WriteString(resourceField, binding.Reference.Id.Value);
-                    switch (binding.Order)
-                    {
-                        case ResourceBindingOrder.ReferenceFirst:
-                            break;
-                        case ResourceBindingOrder.OwnerFirst:
-                            writer.WriteString(orderField, ownerFirst);
-                            break;
-                        default:
-                            throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture,
-                                ErrorMessages.BindingDeploymentOrderInvalid, binding.GetType().Name, resource.Id));
-                    }
-                    writer.WriteEndObject();
-                }
-                writer.WriteEndArray();
-            }
-            if (!resource.AllowStateChange)
-            {
-                writer.WriteBoolean(allowStateChangeField, false);
-            }
-            if (resource.Metadata.Count > 0)
-            {
-                writer.WriteStartObject(metadataField);
-                foreach (var (key, value) in resource.Metadata)
-                {
-                    if (key.Length == 0)
-                    {
-                        throw Invalid(ErrorMessages.ModelMetadataKeyEmpty, metadataField);
-                    }
-                    if (value is null)
-                    {
-                        throw Invalid(ErrorMessages.ModelFieldInvalid, metadataField + "." + key);
-                    }
-                    writer.WriteString(key, value);
-                }
-                writer.WriteEndObject();
-            }
-
-            writer.WriteStartObject(propertiesField);
-            resource.WriteProperties(writer);
-            writer.WriteEndObject();
-            writer.WriteEndObject();
+            WriteResource(RequireWritable(definition.Resource), definition.DependsOn, writer);
         }
         writer.WriteEndArray();
         writer.WriteEndObject();
+    }
+
+    internal static void WriteResource(IResource resource, ResourceModelWriter writer)
+        => WriteResource(RequireWritable(resource), [], writer);
+
+    private static Resource RequireWritable(IResource resource)
+        => resource as Resource ?? throw new NotSupportedException(string.Format(CultureInfo.CurrentCulture,
+            ErrorMessages.ModelResourceNotWritable, resource.Id));
+
+    private static void WriteResource(Resource resource, IReadOnlyList<ResourceId> dependsOn, ResourceModelWriter writer)
+    {
+        writer.WriteStartObject();
+        writer.WriteString(idField, resource.Id.Value);
+        if (dependsOn.Count > 0)
+        {
+            writer.WriteStartArray(dependsOnField);
+            foreach (var dependency in dependsOn)
+            {
+                writer.WriteString(dependency.Value);
+            }
+            writer.WriteEndArray();
+        }
+        if (resource.Bindings.Count > 0)
+        {
+            writer.WriteStartArray(bindingsField);
+            foreach (var binding in resource.Bindings)
+            {
+                writer.WriteStartObject();
+                writer.WriteString(resourceField, binding.Reference.Id.Value);
+                switch (binding.Order)
+                {
+                    case ResourceBindingOrder.ReferenceFirst:
+                        break;
+                    case ResourceBindingOrder.OwnerFirst:
+                        writer.WriteString(orderField, ownerFirst);
+                        break;
+                    default:
+                        throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture,
+                            ErrorMessages.BindingDeploymentOrderInvalid, binding.GetType().Name, resource.Id));
+                }
+                writer.WriteEndObject();
+            }
+            writer.WriteEndArray();
+        }
+        if (!resource.AllowStateChange)
+        {
+            writer.WriteBoolean(allowStateChangeField, false);
+        }
+        if (resource.Metadata.Count > 0)
+        {
+            writer.WriteStartObject(metadataField);
+            foreach (var (key, value) in resource.Metadata)
+            {
+                if (key.Length == 0)
+                {
+                    throw Invalid(ErrorMessages.ModelMetadataKeyEmpty, metadataField);
+                }
+                if (value is null)
+                {
+                    throw Invalid(ErrorMessages.ModelFieldInvalid, metadataField + "." + key);
+                }
+                writer.WriteString(key, value);
+            }
+            writer.WriteEndObject();
+        }
+
+        writer.WriteStartObject(propertiesField);
+        resource.WriteProperties(writer);
+        writer.WriteEndObject();
+        writer.WriteEndObject();
+    }
+
+    internal static IResource ReadResource(ApplicationId application, ResourceModelReader item, ResourceModelSerializerContext context)
+    {
+        var (resource, dependsOn, bindings) = ReadEntry(application, item, context);
+        if (dependsOn is not null)
+        {
+            throw Invalid(ErrorMessages.ModelFieldInvalid, dependsOnField);
+        }
+
+        if (bindings is not null)
+        {
+            foreach (var binding in bindings.ReadItems())
+            {
+                var (target, order) = ReadBinding(resource.Id, binding);
+                resource.BindDeserialized(new SerializedResourceBinding(new ResourceBindingReference(target), order));
+            }
+        }
+
+        item.EnsureAllRead();
+        return resource;
     }
 
     /// <summary>
@@ -117,7 +144,7 @@ internal static class ResourceModelEnvelope
         var byId = new Dictionary<ResourceId, Resource>();
         foreach (var item in items.ReadItems())
         {
-            var entry = ReadResource(application, item, context);
+            var entry = ReadEntry(application, item, context);
             if (!byId.TryAdd(entry.Resource.Id, entry.Resource))
             {
                 throw Invalid(ErrorMessages.ModelResourceDuplicate, entry.Resource.Id);
@@ -165,7 +192,7 @@ internal static class ResourceModelEnvelope
         return new ResourceModel(application, definitions);
     }
 
-    private static (Resource Resource, ResourceModelReader? DependsOn, ResourceModelReader? Bindings) ReadResource(
+    private static (Resource Resource, ResourceModelReader? DependsOn, ResourceModelReader? Bindings) ReadEntry(
         ApplicationId application, ResourceModelReader item, ResourceModelSerializerContext context)
     {
         var resourceId = ReadId(Required(item, idField));

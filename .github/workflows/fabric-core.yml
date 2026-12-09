@@ -19,6 +19,9 @@ on:
       - "libraries/DependencyInjection/**"
       - "libraries/Hosting/**"
       - "libraries/Logging/**"
+      - "resources/Web/**"
+      - "!resources/Web/**/*.slnx"
+      - "!resources/Web/**/*.md"
       - ".github/workflows/fabric-core.yml" # When Pipeline File Changes
       # Shared build infrastructure that every project in this workflow compiles with.
       - ".github/actions/build/**"
@@ -70,6 +73,7 @@ jobs:
             "Assimalign.Cohesion.Fabric.Application.Hosting",
             "Assimalign.Cohesion.Fabric.Platforms",
             "Assimalign.Cohesion.Fabric.ResourceManager",
+            "Assimalign.Cohesion.Fabric.ResourceManager.Client",
             "Assimalign.Cohesion.Fabric.ResourceManager.Hosting"
           ]]
     steps:

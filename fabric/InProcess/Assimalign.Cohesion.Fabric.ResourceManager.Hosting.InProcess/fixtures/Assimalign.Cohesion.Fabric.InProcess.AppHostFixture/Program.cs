@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using System.Net;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -47,7 +48,24 @@ internal static class Program
     internal static AppHostApplication BuildImageApplication(IApplicationRunner runner, ProgramImages? images = null)
         => BuildApplication(Projects.WithImages(runner, images));
 
-    private static AppHostApplication BuildApplication(IApplicationRunner runner)
+    internal static InProcessHost CreateHttpHost(Action<Uri> onProgramEndpoint)
+    {
+        var programs = Projects.Programs.ToDictionary(static entry => entry.Key, entry => Observe(entry.Value), StringComparer.Ordinal);
+        return InProcessHost.Create(_tenant, programs, manager => manager
+            .AddProvider(new WebResourceProvider()).AddResourceType<WebResource>()
+            .UseHttp(new IPEndPoint(IPAddress.Loopback, 0)));
+
+        Func<string?, string[], Task<int>> Observe(Func<string?, string[], Task<int>> entry) => (tier, args) =>
+        {
+            if (AppEnvironment.TryGetEndpoint("http", out var address))
+            {
+                onProgramEndpoint(address);
+            }
+            return entry(tier, args);
+        };
+    }
+
+    internal static AppHostApplication BuildApplication(IApplicationRunner runner)
     {
         var builder = ApplicationBuilder.Create(_tenant, "storefront", runner);
         builder.Web.AddProject<Projects.Assimalign_Cohesion_Fabric_InProcess_WebFixture>("storefront", static (_, _) => { });

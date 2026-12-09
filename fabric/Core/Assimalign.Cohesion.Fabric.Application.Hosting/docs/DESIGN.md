@@ -49,7 +49,10 @@ Identity is built on bindings. In the example, `web.WithIdentity("storefront-ope
 
 ## Start
 
-The built application keeps the resource model and passes it to its `IApplicationRunner` at startup. A runner can deploy the model to a resource manager, which validates it again, plans it with its providers and stores what it applied. No runner ships in this repository outside tests.
+The built application keeps the resource model and passes it to its `IApplicationRunner` at startup. The runner
+from `ResourceManagerHost.AsRunner()` deploys to an embedded resource manager. The runner from
+`ResourceManagerClient.AsRunner()` deploys over HTTP. The manager validates the model again, plans it with its
+providers and stores what it applied.
 
 **The application validates before it deploys** (decided 2026-12-08). At startup, before it calls the runner, the application calls `ValidateAsync` on every definition of the model, each with a fresh `ResourceValidationContext`. If any diagnostic is an error, the start fails with an `InvalidOperationException` that lists each error on its own line as `resource id: code at path: message` (without `at path` when the diagnostic has none), and the runner is not called. Warnings do not stop the start. The checks a resource manager runs at deploy time still run there; this check makes an AppHost fail on its own machine first.
 

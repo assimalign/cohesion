@@ -121,7 +121,7 @@ internal sealed class JsonResourceModelReader : ResourceModelReader
         Verify();
     }
 
-    private void Verify()
+    internal void Verify()
     {
         if (_element.ValueKind == JsonValueKind.Object)
         {

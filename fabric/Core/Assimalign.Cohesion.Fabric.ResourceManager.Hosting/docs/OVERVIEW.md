@@ -21,7 +21,7 @@ ResourceManagerHost manager = builder.Build();
 
 ResourceDeployResult deployed = await manager.DeployAsync(model);
 
-IResource web = await manager.GetResourceAsync(new ResourceAddress(model.Application, ResourceId.GetWebAppId("api")));
+ResourceReadResult web = await manager.GetResourceAsync(new ResourceAddress(model.Application, ResourceId.GetWebAppId("api")));
 ```
 
 `platform` implements `IResourceManagerPlatform` and brings the providers for the categories it can apply.
@@ -33,7 +33,7 @@ A caller that must be checked goes through `AsCaller`, which needs an access pro
 
 ```csharp
 IResourceManagerClient client = manager.AsCaller(credential);
-await client.ChangeAsync(new ResourceChangeRequest(address, deployed.Revision, changes));
+ResourceChangeResult changed = await client.ChangeAsync(new ResourceChangeRequest(address, deployed.Revision, changes));
 ```
 
 `DeployAsync` reports a model it cannot apply as diagnostics on the result, with the revision unchanged.
@@ -46,4 +46,9 @@ An AppHost that embeds a resource manager can supply `manager.AsRunner()` to `Ap
 The runner starts the host as needed, deploys the model, prints the revision and diagnostics, and throws
 `InvalidOperationException` on an error diagnostic. Use `await using` on the manager to dispose it with the AppHost.
 
-The deploy, the change and the checks are described in [DESIGN.md](DESIGN.md).
+Call `UseHttp(new IPEndPoint(IPAddress.Loopback, 0))` and register the resource types read on
+deploy to expose the same operations over HTTP. Start the manager, then use the bound
+`HttpEndpoint` to form the root HTTP address for `ResourceManagerClient.Create(address, tenant, credential)`. The listener stops with the host. For a
+non-loopback address, configure an access provider.
+
+The deployment, HTTP routes and access checks are described in [DESIGN.md](DESIGN.md).

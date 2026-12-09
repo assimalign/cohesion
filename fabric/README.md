@@ -17,7 +17,8 @@ Names drop the `Assimalign.Cohesion.` prefix.
 | `Core/Fabric.Application.Hosting` | Builds and runs an application on the shared host | Shipped |
 | `Core/Fabric.Platforms` | Platform resource contracts and platform names | Shipped |
 | `Core/Fabric.ResourceManager` | Resource manager, provider, platform and plan contracts | Shipped |
-| `Core/Fabric.ResourceManager.Hosting` | Runs the resource manager on the shared host | Shipped |
+| `Core/Fabric.ResourceManager.Client` | HTTP client and AppHost runner | Shipped |
+| `Core/Fabric.ResourceManager.Hosting` | Runs the resource manager and its optional HTTP listener | Shipped |
 | `Identity/Fabric.Identity` | Identity, role definition and role assignment resources | Shipped |
 | `Identity/Fabric.ResourceManager.Identity` | Identity provider for the resource manager | Shipped |
 | `InProcess/Fabric.ResourceManager.Hosting.InProcess` | Composes an in-process AppHost with its resource manager and programs | Shipped |
@@ -44,6 +45,7 @@ flowchart LR
     App["Fabric.Application family"]
     Plat["Fabric.Platforms"]
     RM["Fabric.ResourceManager family"]
+    ResourceWeb["resources: Web.Hosting, Web.Routing"]
     Ident["Fabric.Identity family"]
     Net["Fabric.Networking"]
     Prog["Fabric.Programs"]
@@ -60,6 +62,7 @@ flowchart LR
     RM -->|application contracts| App
     RM --> Plat
     RM --> Host
+    RM -->|private, Hosting only| ResourceWeb
     Ident --> Fabric
     Ident --> RM
     Net --> Fabric
@@ -87,9 +90,9 @@ flowchart LR
 
 In words:
 
-- Today no fabric project may reference `resources/` (COHLIB001), and none does. The decided order
-  (2026-12-07) is `libraries/`, `resources/`, `fabric/`: the resource manager side of fabric may
-  reference `resources/` once a rule allows it.
+- The tier order is `libraries/`, `resources/`, `fabric/`. COHLIB001 allows only the exact
+  Fabric.ResourceManager.Hosting project to reference and resolve `resources/` projects
+  (decided 2026-12-09). The host uses private Web.Hosting and Web.Routing references.
 - `Core/Fabric` references no other fabric project. An area model (`Fabric.<Area>`) references
   only `Core/Fabric` and other area models.
 - The other `Core/` projects reference fabric projects under `Core/` only.
@@ -122,7 +125,8 @@ callback runs. A timed-out resource reports `ReconcileTimedOut` and the deployme
 
 An AppHost can pass `ResourceManagerHost.AsRunner()` to its application builder to deploy through any
 platform it embeds. The runner reports the revision and diagnostics. The in-process host uses the
-same runner and prints workload URLs after a successful deploy.
+same runner and prints workload URLs after a successful deploy. With `UseHttp`, a host exposes
+these operations over HTTP. An AppHost can deploy to it with `ResourceManagerClient.Create(endpoint, tenant).AsRunner()`.
 
 ## Area surface
 

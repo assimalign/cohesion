@@ -32,4 +32,7 @@ await application.RunAsync();
 A start fails with an `InvalidOperationException` that lists every validation error when a definition of the model
 reports one, and the runner is not called.
 
+Pass `ResourceManagerClient.Create(endpoint, tenant).AsRunner()` as the runner to deploy over HTTP. Own and
+dispose the client alongside the built application.
+
 The build order, bindings and the start are described in [DESIGN.md](DESIGN.md).

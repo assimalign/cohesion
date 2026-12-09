@@ -25,6 +25,12 @@ ordering here. This project has a single factory and a single lifetime service, 
 those objects directly without an area builder or a service container. The new exact-path
 COHFAB003 allowance covers this composition root.
 
+## HTTP deployment
+
+The resource manager builder callback can enable `UseHttp`. An AppHost can start the in-process
+host and pass `ResourceManagerClient.Create(endpoint, tenant).AsRunner()` to its application builder.
+The hosting tests deploy the fixture this way and verify its program responds on its own endpoint.
+
 ## Deployment reporting
 
 The resource manager polls pending resources so dependents can read ready outputs within the same

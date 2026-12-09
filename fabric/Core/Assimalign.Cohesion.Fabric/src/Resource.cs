@@ -66,6 +66,8 @@ public abstract class Resource : IBindableResource
         _bindings.Add(binding);
     }
 
+    internal void BindDeserialized(IResourceBinding binding) => _bindings.Add(binding);
+
     /// <summary>
     /// Runs before a binding is added to this resource.
     /// </summary>

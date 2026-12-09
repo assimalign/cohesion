@@ -35,7 +35,7 @@ public sealed class DeployRunner : IApplicationRunner
 }
 ```
 
-`IResourceManagerClient` is in `Assimalign.Cohesion.Fabric.ResourceManager`. No runner ships in this repository
-outside tests.
+`IResourceManagerClient` is in `Assimalign.Cohesion.Fabric.ResourceManager`. Use
+`ResourceManagerHost.AsRunner()` for an embedded manager or `ResourceManagerClient.AsRunner()` over HTTP.
 
 The design is in [DESIGN.md](DESIGN.md).
