@@ -58,7 +58,8 @@ internal sealed partial class SqlPlanExecutor
     // bound expressions of this statement, even if another session refreshes DDL.
     private byte _expressionFlags;
     private bool ContainsLike { get => (_expressionFlags & 1) != 0; set { if (value) { _expressionFlags |= 1; } } }
-    private bool CanSpillValues => (_expressionFlags & 2) != 0;
+    private SqlValueSpillMode ValueSpillMode => (SqlValueSpillMode)(_expressionFlags >> 1);
+    private bool CanSpillValues => ValueSpillMode != SqlValueSpillMode.None;
     private bool _isDml;
     private SqlStatementMetrics? _metrics;
 
@@ -76,17 +77,18 @@ internal sealed partial class SqlPlanExecutor
     /// name while the statement runs.
     /// </remarks>
     internal SqlPlanExecutor(SqlStorage storage, SqlCatalog catalog, SqlIndexManager indexManager, SqlBoundTableCache definitions)
-        : this(storage, catalog, indexManager, definitions, definitions.CanSpillValues)
+        : this(storage, catalog, indexManager, definitions, definitions.ValueSpillMode)
     {
     }
 
-    internal SqlPlanExecutor(SqlStorage storage, SqlCatalog catalog, SqlIndexManager indexManager, SqlBoundTableCache definitions, bool canSpillValues)
+    internal SqlPlanExecutor(SqlStorage storage, SqlCatalog catalog, SqlIndexManager indexManager, SqlBoundTableCache definitions,
+        SqlValueSpillMode valueSpillMode)
     {
         _storage = storage;
         _catalog = catalog;
         _indexManager = indexManager;
         _definitions = definitions;
-        _expressionFlags = canSpillValues ? (byte)2 : (byte)0;
+        _expressionFlags = (byte)((byte)valueSpillMode << 1);
     }
 
     /// <summary>

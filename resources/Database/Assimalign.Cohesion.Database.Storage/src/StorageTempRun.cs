@@ -24,15 +24,25 @@ public sealed class StorageTempRun : IDisposable
     private readonly SafeFileHandle _handle;
     internal readonly object Sync = new();
     internal readonly ulong RunId;
-    internal const int FormatVersion = 2;
+    internal const int FormatVersion = 3;
     private Memory<byte> _page;
     private int _used;
+    private ushort _firstRecordOffset = ushort.MaxValue;
     private long _pages;
     private long _writtenPages;
     private bool _sealed;
     private bool _disposed;
     internal StorageTempSpace Space => _statement.Space;
     internal long PageCount => _pages;
+    // The average framed width equals the maximum only when every record has that width.
+    internal long FixedRecordStride
+    {
+        get
+        {
+            long stride = sizeof(int) + (long)MaximumRecordLength;
+            return RecordCount == 0 || _length / RecordCount == stride ? stride : 0;
+        }
+    }
 
     internal StorageTempRun(StorageTempStatement statement, FileStream file)
     {
@@ -72,9 +82,8 @@ public sealed class StorageTempRun : IDisposable
             try
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                Span<byte> length = stackalloc byte[4];
-                BinaryPrimitives.WriteInt32LittleEndian(length, record.Length);
-                Write(length, cancellationToken); Write(record, cancellationToken);
+                WriteRecordLength(record.Length, cancellationToken);
+                Write(record, cancellationToken);
                 RecordCount++; MaximumRecordLength = Math.Max(MaximumRecordLength, record.Length);
                 _length += 4L + record.Length;
             }
@@ -94,8 +103,8 @@ public sealed class StorageTempRun : IDisposable
             {
                 token.ThrowIfCancellationRequested();
                 int size = checked(first.Length + second.Length + third.Length);
-                Span<byte> length = stackalloc byte[4]; BinaryPrimitives.WriteInt32LittleEndian(length, size);
-                Write(length, token); Write(first, token); Write(second, token); Write(third, token);
+                WriteRecordLength(size, token);
+                Write(first, token); Write(second, token); Write(third, token);
                 RecordCount++; MaximumRecordLength = Math.Max(MaximumRecordLength, size);
                 _length += 4L + size;
             }
@@ -104,6 +113,14 @@ public sealed class StorageTempRun : IDisposable
             catch { DisposeAfterFailure(); throw; }
         }
     }
+    private void WriteRecordLength(int size, CancellationToken token)
+    {
+        if (_firstRecordOffset == ushort.MaxValue) { _firstRecordOffset = (ushort)_used; }
+        Span<byte> length = stackalloc byte[sizeof(int)];
+        BinaryPrimitives.WriteInt32LittleEndian(length, size);
+        Write(length, token);
+    }
+
     private void Write(ReadOnlySpan<byte> bytes, CancellationToken token)
     {
         while (!bytes.IsEmpty)
@@ -127,7 +144,8 @@ public sealed class StorageTempRun : IDisposable
         BinaryPrimitives.WriteInt32LittleEndian(page, Magic);
         BinaryPrimitives.WriteInt32LittleEndian(page[4..], FormatVersion);
         BinaryPrimitives.WriteInt64LittleEndian(page[8..], _writtenPages);
-        BinaryPrimitives.WriteInt32LittleEndian(page[16..], _used);
+        BinaryPrimitives.WriteUInt16LittleEndian(page[16..], (ushort)_used);
+        BinaryPrimitives.WriteUInt16LittleEndian(page[18..], _firstRecordOffset);
         BinaryPrimitives.WriteUInt64LittleEndian(page[20..], RunId);
         // The CRC covers framing as well as payload; the CRC field itself is zero while stamping.
         BinaryPrimitives.WriteUInt32LittleEndian(page[28..], 0);
@@ -135,6 +153,7 @@ public sealed class StorageTempRun : IDisposable
         Space.BeforePageWrite?.Invoke();
         RandomAccess.Write(_handle, page, _writtenPages * StorageTempSpace.PageSize);
         _writtenPages++; Space.Written(); _used = 0;
+        _firstRecordOffset = ushort.MaxValue;
     }
 
     /// <summary>Finishes the tail page and permits multiple independent readers.</summary>
@@ -179,9 +198,9 @@ public sealed class StorageTempRun : IDisposable
     /// <exception cref="ArgumentOutOfRangeException">The grant is too small or the position is outside the run.</exception>
     /// <exception cref="InvalidOperationException">The run is not sealed.</exception>
     /// <exception cref="ObjectDisposedException">The run or statement is disposed.</exception>
-    /// <remarks>The reader validates every page it visits, including the first page after
-    /// seeking. A position that is not a record start has undefined behavior: it can
-    /// refuse as damage or return misframed records. Callers pass positions saved from Position.</remarks>
+    /// <remarks>The reader validates the saved boundary on its first read. A position inside
+    /// a record or its length prefix makes that read throw <see cref="StorageTempException"/>
+    /// with code CK05004 and permanently fails the reader.</remarks>
     public StorageTempRunReader OpenReader(long memoryGrant, long position)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(memoryGrant, StorageTempSpace.PageSize);

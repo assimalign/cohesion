@@ -118,21 +118,28 @@ TempFixture has crash and lease-probe modes; the latter retries at CreateRun and
 coded refusal without sweeping when Unix locking is disabled.
 
 Each run is a 4-byte little-endian length followed by opaque bytes, possibly crossing pages.
-Empty records/runs are valid. Each 8192-byte page has a 32-byte header: magic, private format
-version 2, page ordinal, used payload length, random 64-bit run identity at bytes 20..27 and
-CRC-32C at bytes 28..31. The checksum covers the entire page with its checksum field zeroed.
+Empty records/runs are valid. The private version 3 format has a 32-byte header on each
+8192-byte page. It contains the magic, version, page ordinal, used payload length at
+bytes 16..17, first record-header offset at bytes 18..19, random 64-bit run identity
+at bytes 20..27 and CRC-32C at bytes 28..31. The first offset is relative to the payload.
+The writer stores 65535 on pages containing only a continuation from a preceding page.
+The checksum covers the entire page with its checksum field zeroed.
 Reads check version, ordinal, run identity, used length, checksum, record boundaries and EOF
 before publishing buffer positions. Any read exception after argument checks permanently fails
 the reader; later calls raise CK05004 with a previous-read-failed message and without I/O,
 damage events or damage counters, even after cancellation before consuming bytes.
-StorageTempRun.Position saves an opaque record boundary before Append. The authorized
-OpenReader(memoryGrant, position) overload starts there without scanning earlier records,
-including length headers or payloads spanning pages. Only saved positions from that run are
-valid; callers never calculate offsets. A position that is not a record start has undefined
-behavior: it can refuse as damage or return misframed records. Seek readers validate each visited page's identity,
-ordinal, used length and checksum, plus the tail and EOF. A failed read permanently poisons
-the reader. Unsealed/disposed runs refuse, and out-of-range positions or insufficient
-grants fail argument validation. There is no durable or temporary format-version change.
+StorageTempRun.Position saves an opaque record boundary before Append. OpenReader(memoryGrant, position)
+and Seek(savedPosition) validate the destination on the next read. The reader starts at the
+destination page's recorded first header and follows length prefixes up to the requested
+byte. For equal-width records it checks the stride directly. This takes at most one page
+of framing work even when earlier records span several pages. Seeking inside a length
+prefix or payload makes the next read raise CK05004 and permanently fails that reader.
+Seek readers validate each visited page's identity, ordinal, used length and checksum,
+plus the tail and EOF. Unsealed/disposed runs refuse, and out-of-range positions or
+insufficient grants fail argument validation.
+SeekFixedRecord(ordinal) supports fixed-width runs such as a window partition's position
+index. It verifies equal record widths before translating an ordinal into a boundary.
+Both operations allow seeking to EOF and preserve a prior read failure.
 This disposable format is independent of durable storage format 4 and its physical index-owner directory. Temp runs allocate separate files, never owner pages or free-space-map entries; owner retirement never sees or reclaims temp runs, and temp cleanup never changes the owner directory. No WAL, MVCC, recovery or
 StorageBufferPool participates, and no durable I/O counter moves.
 

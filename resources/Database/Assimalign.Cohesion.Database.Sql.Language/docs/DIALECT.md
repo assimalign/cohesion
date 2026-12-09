@@ -96,7 +96,7 @@ join-spill exclusions. Join-output DISTINCT excludes hash-build spill; eligible 
 retained buffers of a normalized join tree (left inputs and intermediate outputs) can stage under SQ-L2's exact row codec and
 grant-derived record bound. This applies to probe payloads too: application-produced binary
 probe cells refuse CS05067 when that input must stage; fitting inputs keep their existing admission.
-Final result spooling is described above. A single window partition larger than the remaining grant (including OVER ()), excluded window families, recursion and every membership vector retain their existing refusals.
+Final result spooling is described above. Eligible windows can spool a partition larger than the remaining grant. Excluded window families, recursion and membership vectors retain their existing refusals.
 
 Sorting shares the exact temporary statement and physical quota. FULL can stage already
 evaluated output/key records until its unmatched sort releases the grant. Top-N ties keep
@@ -146,7 +146,7 @@ LIMIT/OFFSET also stops projection and sequences at the fitting boundary.
 | Stored integer columns, declared integer calls, sequences, stored bounded NUMERIC columns/casts, numeric constants | Can establish the SUM/AVG magnitude proof; pseudo-type calls, derived/Null-typed columns, unbounded NUMERIC, floating sums and unproven compound inputs retain CS05067 |
 | Encoded row | At most min(16,384, (min(G, Int32.MaxValue) - 32,768) / 16 - 8,192) B including 24 B allowance; each phase's G is its remaining grant after active reader buffers and must admit the existing external sorter |
 | Input-order output spool | The remaining-grant record bound above, without the partition record's 16,384 B cap; wide projections remain admitted when their codec and decoded overlap fit |
-| Direct window-over-group owners | Partitioned windows inherit eligible hash-group input/output spilling through partitioned window spooling (#1789); unsupported group state retains its existing refusal |
+| Direct window-over-group owners | Eligible windows inherit hash-group input/output spilling (#1789). Unsupported group state retains its existing refusal |
 | STRING_AGG/ARRAY_AGG, aggregate DISTINCT/ORDER BY, statistical/application accumulators, grouping sets | Existing refusal/ownership; independent nested relation bodies inherit SELECT permission through retained SELECT output spooling |
 | Deferred collation, second key family, unsupported cells or application-binary cells | CS05067 |
 | Join-output hash DISTINCT | Existing memory refusal; join execution is unchanged in SQ-L3a |
@@ -541,15 +541,15 @@ key payloads and partition scratch reserve the statement grant before retention;
 an excess of window bytes, and CS05067 refuses when concurrently retained plain SELECT bytes fill the grant first. Every reservation unwinds on success, error or cancellation. Whole input and
 output rows remain charged until the stage ends; scratch releases at each partition boundary.
 Reference-identity ownership avoids duplicate payload charges; consumed input rows and
-partition state release as described under SQ-W3 below. Partitioned stages can spill as described below (#1789). LIMIT cannot truncate the
+partition state release as described under SQ-W3 below. Eligible window stages can spill as described below (#1789). LIMIT cannot truncate the
 input partitions. Window-free queries retain their existing plan and object layouts.
 
-### Partitioned window spill (#1789)
+### Window partition spill (#1789)
 
-With temporary space, an eligible PARTITION BY window spools its completed input on the
+With temporary space, an eligible window spools its completed input on the
 existing grant refusal. Each sort group evaluates keys in input order, sorts by partition,
-ordering and input ordinal, then computes one charged partition at a time with the existing
-frame code. Output sorts back by ordinal before the next group and final projection.
+ordering and input ordinal, then computes one partition at a time. When a partition exceeds
+the remaining grant, the frame evaluator reads sorted rows by position from temporary runs. Output sorts back by ordinal before the next group and final projection.
 Compatible groups carry their saved keys; their functions still execute group by group.
 Observed unordered order, peer ties, DISTINCT's first representative, LIMIT, volatile calls,
 sequence values, expression errors and RecordsExamined retain the fitting path's behavior.
@@ -560,18 +560,22 @@ existing refusal. CTAS uses the same source path; INSERT SELECT keeps #1828's ex
 | --- | --- |
 | Stage input/output run | At most 16,384 encoded bytes per row, sharing the outer statement's temp quota; no slot in the eight-result session limit |
 | Sort arena | Remaining statement grant after active reader and fixed stage state, less 32,768 B construction allowance; record bound admits at least a two-way merge |
-| Partition/frame buffer | Must fit the remaining statement grant; refusals follow the rule below |
-| Handoff scratch | At most 131,072 fixed bytes beyond the grant |
+| Partition/frame buffer | Indexed temporary rows on a partition admission or frame scratch refusal; fixed reader and evaluator state share the grant |
+| Stage input and sort handoff | At most 131,072 fixed bytes beyond the grant |
+| Indexed partition evaluation | Row and index readers, aggregate caches and ordered frames share the grant. The live-heap guard allows 65,536 bytes beyond it |
 | Deferred collation, unsupported key family or unencodable cell | Refusals follow the rule below; no approximate encoding or spilled-stage restart |
 | Correlated/deferred frames, recursion, SQL/JSON and DML sources | Existing ownership and refusal |
 | Catalog with application or SQL-defined reference/pseudo-type function parameters, application casts, or checked application/SQL domains | Existing window owner; opaque code can observe reference identity that decoded values do not preserve, even if a registration is unused |
+| Catalog with a SQL-defined function taking only value-type parameters | Keeps batch 6 spill for explicit partitions that fit. Unpartitioned windows and partitions that need indexed rows retain the original path |
 
-OVER () keeps the base path and its refusal. On the spilled route, every memory refusal
+OVER () treats all input rows as peers and retains their encounter order. OVER (ORDER BY ...)
+uses the same single partition and orders ties by input ordinal. On the spilled route, every memory refusal
 reports the first recorded window refusal, which is the base's code: CS05079 with SQLSTATE
-54000, or CS05067 with SQLSTATE 53200. This covers a single partition larger than the
-remaining grant, concurrent statement totals, unsupported codec cells or key families, and
+54000, or CS05067 with SQLSTATE 53200. This covers concurrent statement totals, unsupported codec cells or key families, and
 record or key capacity. The stage's own failure stays in the exception's data; a codec
-failure never restarts the spilled stage.
+failure never restarts the spilled stage. An encoded record above 16,384 bytes fails its capacity check
+with CS05067 at any temp quota. If the statement had already refused window admission with
+CS05079 before computing that cell, the caller receives CS05079 and the capacity failure is attached.
 
 Fitting statements use the existing charges. A later refusal restarts only when no
 restart-sensitive expression can be repeated, restoring its visit count; otherwise it keeps
@@ -763,7 +767,7 @@ Scalar, EXISTS and IN/quantified subquery caches share this admission path. Plai
 clear their owned source cells and buffers after copying the cached values, including unread
 EXISTS rows, so completed async frames cannot keep discarded payloads alive across admission. Computed IN-list
 inputs use normal expression evaluation and retention; ARRAY subqueries remain unsupported.
-Partitioned stages can spill through partitioned window spooling (#1789); success/refusal/cancellation releases the entire grant. Window-free
+Eligible window stages can spool partitions (#1789). Success, refusal and cancellation release the entire grant. Window-free
 queries retain their existing layouts and allocation costs. No public accumulator contract,
 compiled-schema/catalog version or wire format changed.
 

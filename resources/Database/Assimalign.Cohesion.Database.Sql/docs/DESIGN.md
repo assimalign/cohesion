@@ -605,7 +605,7 @@ as exception data.
 
 A root plain SELECT may spill ORDER BY, its bounded OFFSET + LIMIT heap, and ordered
 DISTINCT when the existing reservation refuses CS05067. A fitting collector keeps its existing representation; application-binary provenance
-accounting is described below. Permission starts with an explicit root argument and independent nested SELECT bodies inherit it. Correlated/deferred frames, recursion, unpartitioned or oversized window partitions and grouping sets retain their existing operator paths. CTAS grants permission to its source as described below. DML sources
+accounting is described below. Permission starts with an explicit root argument and independent nested SELECT bodies inherit it. Correlated/deferred frames, recursion and grouping sets retain their existing operator paths. CTAS grants permission to its source as described below. DML sources
 gain no spill permission and keep their existing policy: INSERT SELECT sort/output
 buffers bypass SELECT charging under _isDml; that budgeting gap belongs to #1828.
 An ordered index scan omits sorting and can spool its output through retained SELECT output spooling.
@@ -1403,7 +1403,7 @@ key payloads and partition scratch reserve the statement grant before retention;
 an excess of window bytes, and CS05067 refuses when concurrently retained plain SELECT bytes fill the grant first. Every reservation unwinds on success, error or cancellation. Whole input and
 output rows remain charged until the stage ends; scratch releases at each partition boundary.
 Reference-identity ownership avoids duplicate payload charges; consumed input rows and
-partition state release as described under SQ-W3 below. Partitioned stages can spill as described below (#1789). LIMIT cannot truncate the
+partition state release as described under SQ-W3 below. Eligible window stages can spill as described below (#1789). LIMIT cannot truncate the
 input partitions. Window-free queries retain their existing plan and object layouts.
 Named-window enumeration uses separate iterators so extra retained enumerators do not
 increase ordinary query or persisted-view traversal allocations.
@@ -1590,7 +1590,7 @@ Scalar, EXISTS and IN/quantified subquery caches share this admission path. Plai
 clear their owned source cells and buffers after copying the cached values, including unread
 EXISTS rows, so completed async frames cannot keep discarded payloads alive across admission. Computed IN-list
 inputs use normal expression evaluation and retention; ARRAY subqueries remain unsupported.
-Partitioned stages can spill through partitioned window spooling (#1789); success/refusal/cancellation releases the entire grant. Window-free
+Eligible window stages can spool partitions (#1789). Success, refusal and cancellation release the entire grant. Window-free
 queries retain their existing layouts and allocation costs. No public accumulator contract,
 compiled-schema/catalog version or wire format changed.
 
@@ -1599,7 +1599,7 @@ rows under the default 64 MiB grant, with the next row refused and the grant rel
 The former 2,000-row shrinking-SUM cap refusal now succeeds with 2,000 input visits and
 1,999 inverse transitions, while Release guards retain the window-free allocation costs.
 
-### Partitioned window spill (#1789)
+### Window partition spill (#1789)
 
 An eligible window root keeps the outer spill owner for its completed input, including
 join matches, eligible hash-group output, and derived-table and view relation caches under the same root owner. The existing window admission is tried first.
@@ -1611,31 +1611,46 @@ application aggregates from every expression already reachable in that stage; th
 visit counter is restored before retry. Input predicates and projections are never rerun.
 
 Each group evaluates keys in input order after the preceding group's functions. An external
-sort uses partition keys, ordering keys and input ordinal. One partition is admitted to the
-window ledger, and the existing partition/frame code computes it once. Completed rows carry
+sort uses partition keys, ordering keys and input ordinal. The stage admits each partition to the
+window ledger. If that admission or the frame scratch exceeds the remaining grant, an indexed
+pair of statement-owned temporary runs holds the sorted records and their positions. The frame
+evaluator can seek to any row in the partition, including following rows and distant peer groups.
+It streams completed rows to the same output run as the in-memory evaluator.
+A row-admission failure drains the evaluated prefix and the current row before the sorted
+input advances. A scratch failure after evaluation begins can replay the current partition
+only when its function arguments, filters, aggregate ordering and transitions are restartable.
+That replay restores the partition's visit and ANALYZE counters and retains the saved sort
+keys, frame offsets and completed results from preceding groups. Completed rows carry
 their saved keys to an output run, which sorts back by ordinal before the next group or final
 projection. Compatible successor groups reuse saved keys without evaluating them again.
 They make a separate pass so all of one group's functions finish before the next group's
 offsets or arguments; fusing shared groups per partition would change volatile calls and
-first errors. All reads are forward scans; Storage's API is unchanged.
+first errors. The inter-group sorts still read their inputs sequentially.
 
 Stage runs share the statement's other temp quota and do not register as client results or
-relation caches. They close at stage end, error, cancellation or session/engine termination;
+relation caches. On the first indexed-partition refusal the session acquires the shared temp
+statement until stage exit. Nested stage acquisitions share ownership, and closing the session
+releases the files even while evaluation is suspended. Stage runs close at stage end, error, cancellation or session/engine termination;
 a consumed run's close failure is counted by Storage and does not replace the computed
 outcome. Sorter cleanup retains an in-flight cancellation, refusal or evaluation error and
 attaches a close failure to its exception data. Consumed sorted readers and runs release
 their workspace before their reservation and before the next sort or final DISTINCT. Final projection runs in input order through existing DISTINCT, ORDER BY and output
 owners. Nested spilled readers reserve on the outer statement ledger. No page latch crosses
 a temporary call. Each spilled WindowAgg in EXPLAIN ANALYZE reports its key/ordinal sort
-runs and merge passes, with byte/peak snapshots of the shared temporary statement owner.
+runs and merge passes, including partition records, their position index and any runs merged to
+cache aggregate arguments or extrema. Byte and peak snapshots come from the shared temporary
+statement owner. If the root projection fits, EXPLAIN reports the indexed partition's runs
+only on WindowAgg.
 
-Every spilled group must have PARTITION BY and fixed key collations.
-OVER () keeps the base path and its refusal. On the spilled route, every memory refusal
+Spilled groups require fixed key collations. Without PARTITION BY, the entire input forms one partition.
+OVER () treats all input rows as peers and retains their encounter order. OVER (ORDER BY ...)
+uses the same single partition and orders ties by input ordinal. On the spilled route, every memory refusal
 reports the first recorded window refusal, which is the base's code: CS05079 with SQLSTATE
-54000, or CS05067 with SQLSTATE 53200. This covers a single partition larger than the
-remaining grant, concurrent statement totals, unsupported codec cells or key families, and
+54000, or CS05067 with SQLSTATE 53200. This covers concurrent statement totals, unsupported codec cells or key families, and
 record or key capacity. The stage's own failure stays in the exception's data; a codec
-failure never restarts the spilled stage.
+failure never restarts the spilled stage. An encoded record above 16,384 bytes fails its capacity check
+with CS05067 at any temp quota. If the statement had already refused window admission with
+CS05079 before computing that cell, the caller receives CS05079 and the capacity failure is attached.
 An attempted memory/quota/floor fallback
 which cannot complete preserves the original memory refusal and message, with the temp cause
 in exception data. No diagnostic, persistent format, journal or MVCC contract changes.
@@ -1649,6 +1664,10 @@ cast, or checked application or SQL domain keeps the base window owner. This cat
 registrations; the bound function generation caches this eligibility at binding, so fitting statements do not enumerate the catalog. Fitting statements still complete. Numeric application aggregates/functions
 remain eligible. Narrowing this exclusion requires an explicit value-only callback contract
 or an alias-preserving spill representation, not a change in observed callback results.
+The same catalog snapshot distinguishes SQL-defined functions with exclusively value-type
+parameters. Their statements retain batch 6 window spill when each explicit partition fits.
+Unpartitioned windows in those catalogs keep their original evaluation path. A partition
+that would require indexed rows retains its batch 6 refusal, even when the function is unused.
 
 Sequential stage records are capped at 16,384 B. A record-cap refusal keeps the memory code without a codec-failure flag; only an unencodable cell sets that flag. A cached spool handle clears on transfer, so direct cleanup retains only untransferred inputs. Sort arenas consume only the grant remaining
 after the active reader and fixed stage charges, including 256 + 64 bytes per sort key and the retained 24 + 8 bytes per ordering entry, leaving 32,768 B for construction; their
@@ -1673,7 +1692,22 @@ temp crash images are swept before reopening; existing delete-on-close and start
 also cover abrupt process termination. The 1,000,000 recomputation visit cap is unchanged.
 PostgreSQL's locally rechecked executor/nodeWindowAgg.c:1359-1441 spools a partition into
 tuplestore; this implementation retains the existing SQL frame evaluator and a statement
-grant, with an explicit oversized-partition refusal until paged partition access (#1789).
+grant. The fixed-width index maps a row ordinal to a saved position in the variable-width run.
+GROUPS and RANGE offsets advance per-function boundary cursors. Moving native aggregates
+keep inverse transitions. EXCLUDE can visit aggregate arguments out of ordinal order. A 4 KiB
+batch maps visited positions to nullable values, so even an evaluated NULL keeps its visit.
+Full batches merge in pairs using two forward readers. Maps share a random-access reader pair
+for lookups. Moving MIN/MAX keep up to 2,048 tagged row positions per exclusion segment in
+a circular buffer charged to the grant. The queue grows while its reservation fits and
+writes still-live positions displaced from the buffer to the same map. Aggregate-local
+ORDER BY spills evaluated arguments and keys together, with a frame ordinal for stable ties.
+Partition and scratch runs use Storage's page checksum and first-record offset (#1789).
+
+The indexed-partition heap guard samples the prefix drain, appends, aggregate-cache merges
+and frame output at two partition sizes, with an explicit partition key, ORDER BY alone,
+and OVER (). It allows the statement grant plus 65,536 bytes and
+less than 131,072 bytes of growth. Retaining completed records at the evaluator's output
+must break both bounds.
 
 Independent membership tests cover every legal bound category and all exclusions in ROWS,
 GROUPS and all twelve supported RANGE key types, both directions and NULL placements;
@@ -11972,8 +12006,9 @@ Every exit releases reservations, including cancellation, failed decoding and bu
 CS05067 / PostgreSQL SQLSTATE 53200 reports budget exhaustion through an unprefixed resx
 message and one diagnostic code. Root sort, eligible hash joins and normalized join buffers,
 and plain hash aggregation/DISTINCT spill as described above; retained SELECT output,
-independent relation caches, set operations, nested-loop inners and eligible partitioned windows also spool. Excluded owners
-and a single window partition larger than the remaining grant retain their existing refusals.
+independent relation caches, set operations, nested-loop inners and eligible windows also spool.
+A partition that exceeds the remaining grant uses indexed temporary rows, including the
+implicit partition of an unpartitioned window. Excluded owners retain their existing refusals.
 Standalone ANALYZE remains later work.
 
 Joined UPDATE FROM, DELETE USING and MERGE also reserve retained decoded target identities,

@@ -814,7 +814,7 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
         }
         var parameters = SqlQueryExecutor.NormalizeParameters(request.Parameters);
         _database.Definitions.EnsureDefinitions(cancellationToken);
-        var functions = _database.Definitions.CaptureFunctions(out bool canSpillValues);
+        var functions = _database.Definitions.CaptureFunctions(out var valueSpillMode);
         var planner = new SqlPlanner(_database.Catalog, parameters, functions, cancellationToken, scope);
         try
         {
@@ -822,7 +822,7 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
             var plan = planner.Plan(explain.Statement, scope.Snapshot);
             var sequenceUsage = plan.SequenceUsage;
             if (plan is SqlSequenceScopePlan sequenceScope) { plan = sequenceScope.Input; }
-            var executor = new SqlPlanExecutor(_database.DataStorage, _database.Catalog, _database.IndexManager, _database.Definitions, canSpillValues);
+            var executor = new SqlPlanExecutor(_database.DataStorage, _database.Catalog, _database.IndexManager, _database.Definitions, valueSpillMode);
             plan = executor.Cost(plan, scope, cancellationToken);
             scope.Metrics.IsPlanned = true;
             if (explain.Analyze)

@@ -31,10 +31,9 @@ internal sealed partial class SqlPlanExecutor
         Dictionary<SqlWindowFrameBinding, (object Start, object End)> frameOffsets,
         Func<int, int, SqlWindowGroup, Action<long>, Task> computePartition,
         Func<SqlBoundExpression?, SqlWindowFrameMode, Task<object>> frameOffset,
-        Action<int[], object?[][]?, Collation[]?> bindPartition)
+        Action<WindowPartitionOrder, object?[][]?, Collation[]?> bindPartition)
     {
         Collation[] collations = [];
-        object?[][]? keys = null;
         ResetMemory(spilledPlan);
         // Input-built independent vectors still belong to the root frame. Transfer
         // them once before any sort; later resets leave that plain reservation live.
@@ -51,6 +50,7 @@ internal sealed partial class SqlPlanExecutor
         }
         prepared.Seal(cancellationToken); source.Dispose();
         SqlWindowInputSpool current = prepared;
+        (SqlSpillLifetime Session, StorageTempStatement Statement)? attachment = null;
         int savedKeyCount = 0;
         SqlBoundOrdering[] ordering = [];
         try
@@ -87,48 +87,7 @@ internal sealed partial class SqlPlanExecutor
                 using (var reader = ordered.Read(cancellationToken).GetEnumerator())
                 {
                     bool more = reader.MoveNext();
-                    while (more)
-                    {
-                        ResetStage();
-                        var partitionKeys = new List<object?[]>();
-                        var ordinals = new List<long>();
-                        object?[] first = reader.Current;
-                        do
-                        {
-                            cancellationToken.ThrowIfCancellationRequested();
-                            var record = reader.Current;
-                            if (record.Length != 1 + savedKeyCount + augmentedWidth || record[0] is not long)
-                            { throw new SqlExecutionException(StorageTempException.DamageCode, ErrorMessages.SpillRowDamaged); }
-                            var row = record[(1 + savedKeyCount)..];
-                            var key = record[1..(1 + savedKeyCount)];
-                            memory.Reserve(48); // key/ordinal list capacity and growth
-                            memory.Retain(row); memory.Retain(key);
-                            rows.Add(row); partitionKeys.Add(key); ordinals.Add((long)record[0]!);
-                            more = reader.MoveNext();
-                        }
-                        while (more && SamePartition(first, reader.Current, group.Partition.Count));
-                        memory.Reserve(152L + 12L * rows.Count);
-                        var indexes = Enumerable.Range(0, rows.Count).ToArray(); keys = partitionKeys.ToArray();
-                        bindPartition(indexes, keys, collations);
-                        long scratch = 768L + group.Functions.Count * 128L;
-                        memory.Reserve(scratch); memory.BeginPartition();
-                        try
-                        { await computePartition(0, rows.Count, group, bytes => { memory.Reserve(bytes); scratch += bytes; }).ConfigureAwait(false); }
-                        finally
-                        {
-                            if (_subqueryValues is { HasCorrelatedQueries: true } frame) { frame.BeginRow([], RecursiveState?.Memory); }
-                            memory.EndPartition(); memory.Release(scratch);
-                        }
-                        for (int i = 0; i < rows.Count; i++)
-                        {
-                            var record = new object?[1 + savedKeyCount + augmentedWidth]; record[0] = ordinals[i];
-                            keys[i].CopyTo(record, 1); rows[i].CopyTo(record, 1 + savedKeyCount);
-                            output.Append(record, cancellationToken);
-                        }
-                        SqlRowCollector.ObserveBuffer?.Invoke("window-partition", rows);
-                        rows.Clear(); rows.Capacity = 0; partitionKeys.Clear(); partitionKeys.Capacity = 0;
-                        ordinals.Clear(); ordinals.Capacity = 0; keys = null; bindPartition([], null, null);
-                    }
+                    while (more) { more = await ProcessPartitionAsync(group, reader, output).ConfigureAwait(false); }
                 }
                 ResetStage(); output.Seal(cancellationToken);
                 SqlRowCollector.ObserveSpill?.Invoke("window-output");
@@ -140,10 +99,175 @@ internal sealed partial class SqlPlanExecutor
             memory.Dispose();
             var result = MaterializeSelect(OutputRows(), spilledPlan.Projections, spilledPlan.OrderBy, spilledPlan.Limit, spilledPlan.Offset,
                 spilledPlan.IsDistinct, evaluator, spilledPlan.OrderByProjections, cancellationToken, spillOwner: owner);
+            if (statement.Metrics.IsAnalyzing && result is SqlMaterializedResultSet)
+            { SqlWindowSpillMetrics.MarkMaterializedOutput(statement.Metrics, spilledPlan); }
             _subqueryValues?.AdmitPendingStatementMemory(pendingBefore);
             return result;
         }
-        finally { bindPartition([], null, null); current.Dispose(); }
+        finally
+        {
+            try { bindPartition(WindowPartitionOrder.Empty, null, null); current.Dispose(); }
+            finally
+            {
+                if (attachment is { } registered) { registered.Session.DetachStatement(registered.Statement); }
+            }
+        }
+
+        async Task<bool> ProcessPartitionAsync(SqlWindowGroup group, IEnumerator<object?[]> reader, SqlWindowInputSpool output)
+        {
+            ResetStage();
+            var partitionKeys = new List<object?[]>();
+            var ordinals = new List<long>();
+            object?[] first = reader.Current;
+            SqlWindowPartitionSpool? partition = null;
+            bool more;
+            try
+            {
+                do
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var record = reader.Current;
+                    if (record.Length != 1 + savedKeyCount + augmentedWidth || record[0] is not long ordinal)
+                    { throw new SqlExecutionException(StorageTempException.DamageCode, ErrorMessages.SpillRowDamaged); }
+                    if (partition is null)
+                    {
+                        var row = record[(1 + savedKeyCount)..];
+                        var key = record[1..(1 + savedKeyCount)];
+                        try
+                        {
+                            memory.Reserve(48); // key/ordinal list capacity and growth
+                            memory.Retain(row); memory.Retain(key);
+                            rows.Add(row); partitionKeys.Add(key); ordinals.Add(ordinal);
+                        }
+                        catch (SqlExecutionException failure) when (ValueSpillMode == SqlValueSpillMode.ValueRunsAndIndexedPartitions &&
+                            SqlWindowInputSpool.IsMemoryRefusal(failure))
+                        { DrainPartition(); }
+                    }
+                    if (partition is not null)
+                    {
+                        partition.Append(record);
+                        SqlRowCollector.ObserveBuffer?.Invoke("window-partition-append", record);
+                    }
+                    more = reader.MoveNext();
+                }
+                while (more && SamePartition(first, reader.Current, group.Partition.Count));
+                first = [];
+
+                if (partition is null)
+                {
+                    // An admissible input may still run out of space for peers, aggregate
+                    // transitions or output cells. Save only counters for this partition.
+                    long visits = statement.Metrics.WindowFrameWorkVisits;
+                    var counters = statement.Metrics.IsAnalyzing ? group.Functions.Select(function =>
+                    {
+                        var work = statement.Metrics.Analysis(function)!;
+                        return (work, work.Candidates, work.WindowTransitions, work.WindowInverseTransitions, work.WindowBoundaryVisits);
+                    }).ToArray() : null;
+                    bool evaluationStarted = false;
+                    try
+                    {
+                        memory.Reserve(152L + 12L * rows.Count);
+                        bindPartition(new WindowPartitionOrder(Enumerable.Range(0, rows.Count).ToArray()), partitionKeys.ToArray(), collations);
+                        long scratch = 768L + group.Functions.Count * 128L;
+                        memory.Reserve(scratch); memory.BeginPartition();
+                        try
+                        {
+                            await computePartition(0, rows.Count, group, bytes =>
+                            {
+                                memory.Reserve(bytes); scratch += bytes;
+                                evaluationStarted = true;
+                            }).ConfigureAwait(false);
+                        }
+                        finally
+                        {
+                            if (_subqueryValues is { HasCorrelatedQueries: true } frame) { frame.BeginRow([], RecursiveState?.Memory); }
+                            memory.EndPartition(); memory.Release(scratch);
+                        }
+                    }
+                    catch (SqlExecutionException failure) when (ValueSpillMode == SqlValueSpillMode.ValueRunsAndIndexedPartitions &&
+                        SqlWindowInputSpool.IsMemoryRefusal(failure) && (!evaluationStarted || CanRestartWindowPartition(group)))
+                    {
+                        statement.Metrics.RestoreWindowFrameWorkVisits(visits);
+                        if (counters is not null)
+                        {
+                            foreach (var saved in counters)
+                            {
+                                saved.work.Candidates = saved.Candidates;
+                                saved.work.WindowTransitions = saved.WindowTransitions;
+                                saved.work.WindowInverseTransitions = saved.WindowInverseTransitions;
+                                saved.work.WindowBoundaryVisits = saved.WindowBoundaryVisits;
+                            }
+                        }
+                        DrainPartition();
+                    }
+                }
+                if (partition is null)
+                {
+                    for (int i = 0; i < rows.Count; i++) { output.Append(Record(i), cancellationToken); }
+                    SqlRowCollector.ObserveBuffer?.Invoke("window-partition", rows);
+                }
+                else
+                {
+                    partition.Seal();
+                    SqlRowCollector.ObserveSpill?.Invoke("window-partition-sealed");
+                    using var disk = new SpilledWindowPartition(partition, output, collations, group, cancellationToken);
+                    bindPartition(new WindowPartitionOrder(disk), null, collations);
+                    long scratch = 768L + group.Functions.Count * 128L;
+                    memory.Reserve(scratch); memory.BeginPartition();
+                    try
+                    {
+                        await computePartition(0, partition.Count, group, bytes => { memory.Reserve(bytes); scratch += bytes; }).ConfigureAwait(false);
+                        SqlWindowSpillMetrics.Record(statement.Metrics, group, output.Statement, partition.RunsCreated, partition.MergePasses);
+                    }
+                    finally
+                    {
+                        if (_subqueryValues is { HasCorrelatedQueries: true } frame) { frame.BeginRow([], RecursiveState?.Memory); }
+                        memory.EndPartition(); memory.Release(scratch);
+                    }
+                }
+                return more;
+            }
+            finally
+            {
+                partition?.Dispose();
+                ClearRows();
+            }
+
+            object?[] Record(int i)
+            {
+                var record = new object?[1 + savedKeyCount + augmentedWidth]; record[0] = ordinals[i];
+                partitionKeys[i].CopyTo(record, 1); rows[i].CopyTo(record, 1 + savedKeyCount);
+                return record;
+            }
+
+            void DrainPartition()
+            {
+                bindPartition(WindowPartitionOrder.Empty, null, null);
+                ResetStage();
+                var temp = output.Statement;
+                attachment ??= (SqlSpillLifetime.AttachStatement(owner!, temp), temp);
+                partition = new SqlWindowPartitionSpool(temp, statement.Metrics, _definitions.StatementMemoryBudget, cancellationToken);
+                for (int i = 0; i < rows.Count; i++)
+                {
+                    // Preserve preceding groups' slots; discard any partial results from
+                    // the restartable evaluation of this group.
+                    foreach (var function in group.Functions) { rows[i][function.Ordinal] = null; }
+                    var record = Record(i);
+                    partition.Append(record);
+                    SqlRowCollector.ObserveBuffer?.Invoke("window-partition-drain", record);
+                    rows[i] = []; partitionKeys[i] = [];
+                }
+                ClearRows();
+            }
+
+            void ClearRows()
+            {
+                bindPartition(WindowPartitionOrder.Empty, null, null);
+                rows.Clear(); rows.Capacity = 0;
+                partitionKeys.Clear(); partitionKeys.Capacity = 0;
+                ordinals.Clear(); ordinals.Capacity = 0;
+            }
+        }
 
         void ResetStage()
         {

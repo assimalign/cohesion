@@ -56,7 +56,7 @@ internal sealed partial class SqlPlanExecutor
         var evaluator = ExecutionEvaluator(_subqueryValues, cancellationToken);
         var rows = new List<object?[]>();
         int width = plan.InputWidth + plan.Groups.Sum(group => group.Functions.Count);
-        int[] sorted = [];
+        WindowPartitionOrder sorted = WindowPartitionOrder.Empty;
         object?[][]? keys = null;
         Collation[]? collations = null;
         long keyBytes = 0;
@@ -86,7 +86,7 @@ internal sealed partial class SqlPlanExecutor
             input.ClearRows();
             memory.Release(inputBufferBytes);
             memory.Reserve(128L + 4L * rows.Count); // exact sort index plus fixed sort scratch
-            sorted = Enumerable.Range(0, rows.Count).ToArray();
+            sorted = new WindowPartitionOrder(Enumerable.Range(0, rows.Count).ToArray());
             foreach (var group in plan.Groups)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -121,7 +121,7 @@ internal sealed partial class SqlPlanExecutor
                     int comparisons = 0;
                     try
                     {
-                        Array.Sort(sorted, (a, b) =>
+                        Array.Sort(sorted.Indexes, (a, b) =>
                         {
                             if ((comparisons++ & 63) == 0) { cancellationToken.ThrowIfCancellationRequested(); }
                             for (int k = 0; k < ordering.Length; k++)
@@ -150,11 +150,11 @@ internal sealed partial class SqlPlanExecutor
                     }
                 }
                 int partitionStart = 0;
-                while (partitionStart < sorted.Length)
+                while (partitionStart < sorted.Indexes.Length)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     int partitionEnd = partitionStart + 1;
-                    while (partitionEnd < sorted.Length && SameKeys(partitionStart, partitionEnd, group.Partition.Count)) { partitionEnd++; }
+                    while (partitionEnd < sorted.Indexes.Length && SameKeys(partitionStart, partitionEnd, group.Partition.Count)) { partitionEnd++; }
                     // Partition scratch is admitted and released at the partition boundary. Output
                     // cells remain in the separately charged input/result rows until the stage ends.
                     long scratch = 768L + group.Functions.Count * 128L;
@@ -195,7 +195,7 @@ internal sealed partial class SqlPlanExecutor
                 foreach (var row in rows) { source.Append(row[..plan.InputWidth], cancellationToken); }
                 for (int i = copied; i < input!.Rows.Count; i++) { source.Append(input.Rows[i], cancellationToken); }
                 rows.Clear(); rows.Capacity = 0; input.ClearRows();
-                keys = null; sorted = []; collations = null; frameOffsets.Clear(); keyBytes = 0;
+                keys = null; sorted = WindowPartitionOrder.Empty; collations = null; frameOffsets.Clear(); keyBytes = 0;
                 statement.Metrics.RestoreWindowFrameWorkVisits(previousVisits);
                 if (statement.Metrics.IsAnalyzing)
                 {
@@ -220,15 +220,19 @@ internal sealed partial class SqlPlanExecutor
         static void ClearWork(SqlOperatorWork? work)
         { if (work is not null) { work.Candidates = 0; work.WindowTransitions = 0; work.WindowInverseTransitions = 0; work.WindowBoundaryVisits = 0; } }
 
-        void BindPartition(int[] indexes, object?[][]? partitionKeys, Collation[]? resolved)
+        void BindPartition(WindowPartitionOrder indexes, object?[][]? partitionKeys, Collation[]? resolved)
         { sorted = indexes; keys = partitionKeys; collations = resolved; }
+
+        object?[] RowAt(int position) => sorted.Disk is { } disk ? disk.ReadRow(position) : rows[sorted.Indexes[position]];
+
+        object? KeyAt(int position, int column) => sorted.Disk is { } disk ? disk.ReadKey(position, column) : keys![sorted.Indexes[position]][column];
 
         bool SameKeys(int a, int b, int length)
         {
             cancellationToken.ThrowIfCancellationRequested();
             for (int k = 0; k < length; k++)
             {
-                var left = keys![sorted[a]][k]; var right = keys[sorted[b]][k];
+                var left = KeyAt(a, k); var right = KeyAt(b, k);
                 if (left is null ? right is not null : right is null || SqlValueComparer.Compare(left, right, collations![k]) != 0) { return false; }
             }
             return true;
@@ -243,16 +247,16 @@ internal sealed partial class SqlPlanExecutor
             var previousStarts = Enumerable.Repeat(-1, group.Functions.Count).ToArray();
             var previousEnds = Enumerable.Repeat(-1, group.Functions.Count).ToArray();
             var results = new object?[group.Functions.Count];
-            reserveScratch(96L + 8L * (size + 1) + 80L * group.Functions.Count);
-            var peerGroups = new int[size];
-            var groupStarts = new int[size + 1];
+            reserveScratch(96L + (sorted.Disk?.AdditionalScratch ?? 8L * (size + 1)) + 80L * group.Functions.Count);
+            var peerGroups = sorted.Disk is null ? new int[size] : [];
+            var groupStarts = sorted.Disk is null ? new int[size + 1] : [];
             int groupCount = 0;
-            for (int at = start; at < end; at++)
+            for (int at = start; at < end && sorted.Disk is null; at++)
             {
                 if (at == start || !SameKeys(at - 1, at, group.Partition.Count + group.Ordering.Count)) { groupStarts[groupCount++] = at; }
                 peerGroups[at - start] = groupCount - 1;
             }
-            groupStarts[groupCount] = end;
+            if (sorted.Disk is null) { groupStarts[groupCount] = end; }
             var rangeHeads = new int[group.Functions.Count];
             var rangeTails = new int[group.Functions.Count];
             Array.Fill(rangeHeads, start); Array.Fill(rangeTails, start);
@@ -265,8 +269,9 @@ internal sealed partial class SqlPlanExecutor
             {
                 var function = group.Functions[f];
                 if (function.Name != "NTILE") { continue; }
-                await PrepareSubqueriesAsync(function.Arguments[0], rows[sorted[start]], statement, cancellationToken).ConfigureAwait(false);
-                var value = evaluator.Evaluate(function.Arguments[0], rows[sorted[start]]);
+                var firstRow = RowAt(start);
+                await PrepareSubqueriesAsync(function.Arguments[0], firstRow, statement, cancellationToken).ConfigureAwait(false);
+                var value = evaluator.Evaluate(function.Arguments[0], firstRow);
                 if (value is null) { continue; }
                 buckets[f] = WindowInteger(value, function);
                 if (buckets[f] <= 0) { throw new SqlExecutionException("CS05078", ErrorMessages.WindowBucketCount, location: function.Expression.Location); }
@@ -276,12 +281,13 @@ internal sealed partial class SqlPlanExecutor
             while (peerStart < end)
             {
                 int peerEnd = peerStart + 1;
-                while (peerEnd < end && SameKeys(peerStart, peerEnd, group.Partition.Count + group.Ordering.Count)) { peerEnd++; }
+                if (sorted.Disk is { } paged) { peerEnd = paged.PeerEnd(peerStart); }
+                else { while (peerEnd < end && SameKeys(peerStart, peerEnd, group.Partition.Count + group.Ordering.Count)) { peerEnd++; } }
                 dense++;
                 for (int position = peerStart; position < peerEnd; position++)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    var row = rows[sorted[position]];
+                    var row = sorted.Disk?.BeginRow(position) ?? RowAt(position);
                     for (int f = 0; f < group.Functions.Count; f++)
                     {
                         var function = group.Functions[f];
@@ -301,8 +307,15 @@ internal sealed partial class SqlPlanExecutor
                                     "NTILE" => buckets[f] is { } count ? Tile(position - start, size, count) : null,
                                     _ => await NavigateAsync(function, position, start, end).ConfigureAwait(false),
                                 };
+                        if (function.Aggregate is not null) { sorted.Disk?.RetainCachedResult(f, result, memory); }
                         if (result is not null) { memory.RetainValue(result); }
                         row[function.Ordinal] = result;
+                    }
+                    if (sorted.Disk is { } spool)
+                    {
+                        spool.Emit(row);
+                        foreach (var function in group.Functions)
+                        { if (row[function.Ordinal] is { } value) { memory.ReleaseValue(value); } }
                     }
                 }
                 peerStart = peerEnd;
@@ -329,7 +342,7 @@ internal sealed partial class SqlPlanExecutor
                     {
                         var ordering = group.Ordering[0];
                         int key = group.Partition.Count;
-                        var basis = keys![sorted[position]][key];
+                        var basis = KeyAt(position, key);
                         int cursor = ending ? rangeTails[index] : rangeHeads[index];
                         bool subtract = (bound.Kind == SqlWindowFrameBoundKind.Preceding) != ordering.IsDescending;
                         bool less = ending != ordering.IsDescending;
@@ -337,7 +350,7 @@ internal sealed partial class SqlPlanExecutor
                         {
                             cancellationToken.ThrowIfCancellationRequested();
                             if (statement.Metrics.Analysis(function) is { } boundary) { boundary.WindowBoundaryVisits++; }
-                            var value = keys[sorted[cursor]][key];
+                            var value = KeyAt(cursor, key);
                             // NULL bases have a peer-only boundary. NULL candidates use
                             // sort placement rather than the key domain's in_range.
                             bool inRange = basis is null ? ending ? cursor < peerLast : cursor >= peerFirst
@@ -349,6 +362,8 @@ internal sealed partial class SqlPlanExecutor
                         if (ending) { rangeTails[index] = cursor; } else { rangeHeads[index] = cursor; }
                         return cursor;
                     }
+                    if (frame.Syntax.Mode == SqlWindowFrameMode.Groups && sorted.Disk is { } disk)
+                    { return disk.GroupBound(index, ending, peerFirst, (long)offset, bound.Kind == SqlWindowFrameBoundKind.Preceding); }
                     decimal target = (frame.Syntax.Mode == SqlWindowFrameMode.Groups ? peerGroups[position - partitionStart] : position) +
                         (bound.Kind == SqlWindowFrameBoundKind.Preceding ? -(decimal)(long)offset : (long)offset) + (ending ? 1 : 0);
                     return frame.Syntax.Mode == SqlWindowFrameMode.Groups ? groupStarts[(int)Math.Clamp(target, 0, groupCount)]
@@ -387,7 +402,7 @@ internal sealed partial class SqlPlanExecutor
                         {
                             cancellationToken.ThrowIfCancellationRequested();
                             if (statement.Metrics.Analysis(function) is { } work) { work.Candidates++; }
-                            var inputRow = rows[sorted[start + at]];
+                            var inputRow = RowAt(start + at);
                             await PrepareSubqueriesAsync(aggregate.Filter, inputRow, statement, cancellationToken).ConfigureAwait(false);
                             if (evaluator.Matches(aggregate.Filter, inputRow))
                             {
@@ -418,7 +433,16 @@ internal sealed partial class SqlPlanExecutor
                 // not suppress calls that the restart path would evaluate again.
                 bool restartSensitive = aggregate.Arguments.Any(WindowRestartSensitive) || WindowRestartSensitive(aggregate.Filter);
                 if (SqlStandardLibrary.IgnoresWindowOrdering(aggregate.Function) && !restartSensitive)
-                { return await MovingFrameAsync(function, index, members).ConfigureAwait(false); }
+                {
+                    if (sorted.Disk is { } disk)
+                    {
+                        results[index] = await disk.MovingFrameAsync(this, function, index, members, evaluator,
+                            statement, reserveScratch).ConfigureAwait(false);
+                        previousStarts[index] = first;
+                        return results[index];
+                    }
+                    return await MovingFrameAsync(function, index, members).ConfigureAwait(false);
+                }
                 var collation = aggregate.Collation.Resolve(_subqueryValues);
                 bool orderedInput = aggregate.OrderBy.Count > 0 && !SqlStandardLibrary.IgnoresWindowOrdering(aggregate.Function);
                 bool incremental = !orderedInput && SqlStandardLibrary.Contains(aggregate.Function) && function.Frame?.Syntax.Exclusion is not (SqlWindowExclusion.CurrentRow or SqlWindowExclusion.Group or SqlWindowExclusion.Ties);
@@ -438,9 +462,13 @@ internal sealed partial class SqlPlanExecutor
                 long retained = orderedInput ? 128L + 96L * aggregate.OrderBy.Count : 0;
                 memory.Reserve(retained);
                 object? completed = null;
+                GroupAggregateState? ordered = null;
                 try
                 {
-                    var ordered = orderedInput ? new GroupAggregateState(accumulator, aggregate, _subqueryValues) : null;
+                    ordered = !orderedInput ? null : sorted.Disk is { } disk
+                        ? new SpilledOrderedFrame(this, disk.Output, group, statement, evaluator, cancellationToken,
+                            accumulator, aggregate, memory)
+                        : new GroupAggregateState(accumulator, aggregate, _subqueryValues);
                     for (int segment = 0; segment < 3; segment++)
                     {
                         var range = members.Range(segment);
@@ -449,7 +477,7 @@ internal sealed partial class SqlPlanExecutor
                             cancellationToken.ThrowIfCancellationRequested();
                             if (recomputing) { statement.Metrics.RecordWindowFrameRecomputation(); }
                             if (statement.Metrics.Analysis(function) is { } work) { work.Candidates++; }
-                            var inputRow = rows[sorted[inputPosition]];
+                            var inputRow = RowAt(inputPosition);
                             // A restart can begin on the very row the preceding frame
                             // visited last. Give its correlated subplans and prepared
                             // branch predicates a fresh evaluation even in that case.
@@ -472,7 +500,9 @@ internal sealed partial class SqlPlanExecutor
                             }
                         }
                     }
-                    if (ordered?.Inputs is { } inputs)
+                    if (ordered is SpilledOrderedFrame orderedFrame)
+                    { await orderedFrame.FinishAsync(collation).ConfigureAwait(false); }
+                    else if (ordered?.Inputs is { } inputs)
                     {
                         foreach (var inputRow in SortRows(inputs, ordered.Ordering, evaluator, cancellationToken))
                         { AddAggregateValues(accumulator, aggregate, collation, inputRow, cancellationToken, statement.TransactionStart); }
@@ -488,6 +518,7 @@ internal sealed partial class SqlPlanExecutor
                 }
                 finally
                 {
+                    (ordered as SpilledOrderedFrame)?.Dispose();
                     if (completed is not null) { memory.ReleaseValue(completed); }
                     memory.Release(retained);
                     if (!incremental) { SqlStringAggregateFunction.ReleaseWindowState(accumulator); memory.Release(256); }
@@ -528,7 +559,7 @@ internal sealed partial class SqlPlanExecutor
             long nth = 1;
             if (function.Name == "NTH_VALUE")
             {
-                var current = rows[sorted[position]];
+                var current = RowAt(position);
                 await PrepareSubqueriesAsync(function.Arguments[1], current, statement, cancellationToken).ConfigureAwait(false);
                 var value = evaluator.Evaluate(function.Arguments[1], current);
                 if (value is null) { return null; }
@@ -544,13 +575,13 @@ internal sealed partial class SqlPlanExecutor
                 {
                     if (nth > last - first) { nth -= last - first; continue; }
                     int target = reverse ? last - (int)nth : first + (int)nth - 1;
-                    var row = rows[sorted[target]];
+                    var row = RowAt(target);
                     await PrepareSubqueriesAsync(function.Arguments[0], row, statement, cancellationToken).ConfigureAwait(false);
                     return NormalizeGroupValue(evaluator.Evaluate(function.Arguments[0], row), function.Type);
                 }
                 for (int at = reverse ? last - 1 : first; reverse ? at >= first : at < last; at += reverse ? -1 : 1)
                 {
-                    var row = rows[sorted[at]];
+                    var row = RowAt(at);
                     await PrepareSubqueriesAsync(function.Arguments[0], row, statement, cancellationToken).ConfigureAwait(false);
                     var value = evaluator.Evaluate(function.Arguments[0], row);
                     if (value is not null && --nth == 0) { return NormalizeGroupValue(value, function.Type); }
@@ -562,7 +593,7 @@ internal sealed partial class SqlPlanExecutor
         async Task<object?> NavigateAsync(SqlWindowFunction function, int position, int start, int end)
         {
             var args = function.Arguments;
-            var current = rows[sorted[position]];
+            var current = RowAt(position);
             long offset = 1;
             if (args.Count > 1)
             {
@@ -582,7 +613,7 @@ internal sealed partial class SqlPlanExecutor
                 while (at + direction >= start && at + direction < end)
                 {
                     at += direction;
-                    var candidate = rows[sorted[at]];
+                    var candidate = RowAt(at);
                     await PrepareSubqueriesAsync(args[0], candidate, statement, cancellationToken).ConfigureAwait(false);
                     var value = evaluator.Evaluate(args[0], candidate);
                     if (value is not null && --remaining == 0) { return NormalizeGroupValue(value, function.Type); }
@@ -591,7 +622,7 @@ internal sealed partial class SqlPlanExecutor
             }
             if (target >= start && target < end)
             {
-                var targetRow = rows[sorted[(int)target]];
+                var targetRow = RowAt((int)target);
                 await PrepareSubqueriesAsync(args[0], targetRow, statement, cancellationToken).ConfigureAwait(false);
                 result = evaluator.Evaluate(args[0], targetRow);
             }

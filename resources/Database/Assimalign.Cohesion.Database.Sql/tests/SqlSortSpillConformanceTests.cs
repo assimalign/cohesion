@@ -165,6 +165,13 @@ public sealed partial class SqlSortSpillConformanceTests : IDisposable
         // Act / Assert
         var failure = await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync(sql));
         failure.Diagnostics.ShouldContain(d => d.Code == (refusal == 6 ? "CS05079" : "CS05067"));
+        if (refusal == 6)
+        {
+            // The sorted derived input refuses before either OVER() or PARTITION BY 0
+            // can consume it. Both recorded 935 input rows on b135bfb6 at this grant.
+            failure.Diagnostics[0].Message.ShouldBe("Window state exceeds the statement memory budget of 262144 bytes.");
+            session.LastStatementMetrics!.RecordsExamined.ShouldBe(935);
+        }
         session.LastStatementMetrics!.HashMemoryBytes.ShouldBe(0); session.LastStatementMetrics.PlainSelectMemoryBytes.ShouldBe(0);
         if (engine.TempSpace is not null) { TempBytes(engine.TempSpace).ShouldBe(0); Files(engine).ShouldBe(0); }
         (await session.ExecuteAsync("SELECT 1")).Status.ShouldBe(DatabaseResultStatus.Success);

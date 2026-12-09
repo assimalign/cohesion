@@ -198,11 +198,13 @@ internal sealed partial class SqlPlanner
                 _ => null,
             };
             if (current.ContainsSequences) { detail = (detail is null ? "" : detail + "; ") + "sequences=volatile; object_locks=transaction"; }
-            if (ReferenceEquals(current, spillPlan) && metrics is not null && SqlSortSpillMetrics.For(metrics) is { } spill)
+            bool describeRootSpill = ReferenceEquals(current, spillPlan) &&
+                (current is not SqlWindowAggregatePlan windowOutput || metrics is null || !SqlWindowSpillMetrics.HasMaterializedOutput(metrics, windowOutput));
+            if (describeRootSpill && metrics is not null && SqlSortSpillMetrics.For(metrics) is { } spill)
             {
                 detail = (string.IsNullOrEmpty(detail) ? "" : detail + "; ") + $"spilled_bytes={spill.PhysicalBytes}; spill_peak_bytes={spill.PeakBytes}; spill_runs={spill.Runs}; spill_merge_passes={spill.MergePasses}";
             }
-            if (ReferenceEquals(current, spillPlan) && metrics is not null && SqlHashSpillMetrics.For(metrics) is { HasOperatorSpill: true } hashSpill)
+            if (describeRootSpill && metrics is not null && SqlHashSpillMetrics.For(metrics) is { HasOperatorSpill: true } hashSpill)
             {
                 string prefix = SqlSortSpillMetrics.For(metrics) is null ? "" : "hash_";
                 detail = (string.IsNullOrEmpty(detail) ? "" : detail + "; ") + $"{prefix}spilled_bytes={hashSpill.PhysicalBytes}; {prefix}spill_peak_bytes={hashSpill.PeakBytes}; {prefix}spill_runs={hashSpill.Runs}; {prefix}spill_merge_passes={hashSpill.MergePasses}";

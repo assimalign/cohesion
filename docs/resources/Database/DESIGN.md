@@ -435,12 +435,12 @@ the real-process E2E obtains the sample apphost through `ReferenceOutputAssembly
 SQL retained SELECT buffers share the statement memory grant. Eligible ORDER BY, hash aggregation,
 DISTINCT and joins spill after their original admission refuses. Every eligible retained SELECT
 output has a spill owner: final-result spools, unordered CTAS sources, primary-key scans, nested
-SELECTs and hash-aggregation output. Partitioned window stages spill one partition at a time;
-set operations and nested-loop inners spool in input order. INSERT SELECT keeps its existing
+SELECTs and hash-aggregation output. Window stages process one partition at a time and spool its rows when it exceeds the remaining grant.
+A window without PARTITION BY treats its entire input as one partition. Set operations and nested-loop inners spool in input order. INSERT SELECT keeps its existing
 uncharged-source policy (#1828). Temporary files share engine and statement quotas; in-memory
 engines need an explicit temp directory. Delivery owns bounded readers and no database locks.
-Membership vectors (`NOT IN`, `IN` and quantified comparisons), recursive CTEs, a single window
-partition larger than the grant, ordered DISTINCT's seen set, joined DML (#1828), SQL/JSON,
+Membership vectors (`NOT IN`, `IN` and quantified comparisons), recursive CTEs,
+ordered DISTINCT's seen set, joined DML (#1828), SQL/JSON,
 deferred collations and cells the temp codec cannot encode retain their refusals. The planner
 refuses non-equi FULL joins with `CS05070`. The SQL project DESIGN holds the eligibility and
 lifetime details.
