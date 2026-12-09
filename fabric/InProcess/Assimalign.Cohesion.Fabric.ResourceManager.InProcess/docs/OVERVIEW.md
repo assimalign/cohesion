@@ -5,7 +5,8 @@ a map of project paths to program entry points and a content root for local volu
 that references a Cohesion Web program's assembly can use the generated `Projects.Programs` map.
 
 Each workload receives its own loopback endpoints and configuration through the Cohesion runtime
-environment. The program runs its normal entry point. The caller provides the resource manager and
+environment. The program runs its normal entry point even when it also carries a published image.
+The caller provides the resource manager and
 disposes the platform when it is done.
 
 The platform runs one instance per workload. Programs share static state and process privileges.

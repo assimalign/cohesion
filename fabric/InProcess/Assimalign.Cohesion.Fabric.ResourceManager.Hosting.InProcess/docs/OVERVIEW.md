@@ -7,7 +7,8 @@ revision, diagnostics and workload URLs. A deployment error fails application st
 
 Disposing the parent stops the resource manager and gives the platform's programs time to drain
 in reverse start order. Each program uses its own entry point and loopback endpoints.
-The [AppHost fixture](../fixtures/Assimalign.Cohesion.Fabric.InProcess.AppHostFixture/Program.cs) shows the full setup.
+The [AppHost fixture](../fixtures/Assimalign.Cohesion.Fabric.InProcess.AppHostFixture/Program.cs) shows the full setup
+and exercises `Projects.WithImages` in the hosting tests.
 
 ```csharp
 await using var local = InProcessHost.Create(tenant, Projects.Programs,

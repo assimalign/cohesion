@@ -33,9 +33,9 @@ The project's path and assembly name are set on `web.Properties.Program` before 
 takes a literal URL or, as here, a reference to the `url` output of a Web application, which may be in another
 application. The reference is stored in the model as a reference, not as a URL.
 
-Validating the model reports two rules as error diagnostics: `WebProjectPathMissing` when the resource names no
-project, and `WebCorsOriginInvalid` for an origin that is not an absolute HTTP or HTTPS origin with a host and an
-optional port.
+`web.Properties.Program.Image` can hold a published image with or without a project path. Validation reports
+`WebProjectPathMissing` if both are absent and `WebCorsOriginInvalid` for an origin that is not an absolute
+HTTP or HTTPS origin with a host and an optional port.
 
 A resource manager runs a Web application through `Assimalign.Cohesion.Fabric.ResourceManager.Web`.
 

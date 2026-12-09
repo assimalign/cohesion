@@ -18,6 +18,69 @@ public sealed class ProgramProjectTests
 {
     private const string fixture = "SdkPinValidationConsumer";
     private const string target = "GetCohesionProgramProject";
+    private const string imageTarget = "CohesionPublishProgramImage";
+
+    [Fact(DisplayName = "Cohesion Test [Sdk] - CohesionPublishProgramImage: Should archive an image with a content-derived reference")]
+    public async Task CohesionPublishProgramImage_WithAResourceType_ShouldArchiveThePublishedOutput()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(8));
+        using ConsumerWorkspace workspace = ConsumerWorkspace.Create(fixture);
+        string directory = workspace.ProjectDirectory(fixture);
+        string source = Path.Combine(directory, "Program.cs");
+        string archive = Path.Combine(directory, "program.tar.gz");
+        const string contentName = "published.txt";
+        string content = Path.Combine(directory, contentName);
+        string projectPath = workspace.ProjectFile(fixture);
+        var project = XDocument.Load(projectPath);
+        project.Root!.Add(new XElement("ItemGroup", new XElement("Content",
+            new XAttribute("Include", contentName),
+            new XAttribute("Condition", $"Exists('{contentName}')"),
+            new XAttribute("CopyToPublishDirectory", "Always"))));
+        project.Save(projectPath);
+        string[] properties =
+        [
+            "OutputType=Exe",
+            "CohesionProgramResourceType=Contoso.Fabric.QueueResource",
+            $"CohesionProgramImageArchive={archive}",
+        ];
+
+        File.WriteAllText(source, """System.Console.WriteLine("first release");""");
+        string first = await PublishAsync();
+        File.Exists(archive).ShouldBeTrue();
+        first.ShouldMatch("^sdkpinvalidationconsumer:[a-f0-9]{64}$");
+        (await PublishAsync()).ShouldBe(first);
+
+        File.WriteAllText(content, "published content");
+        (await PublishAsync()).ShouldNotBe(first);
+        File.Delete(content);
+        (await PublishAsync()).ShouldBe(first);
+
+        File.WriteAllText(source, """System.Console.WriteLine("second release");""");
+        (await PublishAsync()).ShouldNotBe(first);
+
+        async Task<string> PublishAsync()
+        {
+            var result = await workspace.GetTargetResultAsync(fixture, imageTarget, properties, timeout.Token);
+            result.ExitCode.ShouldBe(0, result.Output);
+            using var document = JsonDocument.Parse(result.StandardOutput);
+            return ReadItems(document, imageTarget).EnumerateArray().ShouldHaveSingleItem().GetProperty("Identity").GetString()!;
+        }
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Sdk] - CohesionPublishProgramImage: Should do nothing for a project that backs no resource")]
+    public async Task CohesionPublishProgramImage_WithoutAResourceType_ShouldReturnNothing()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(3));
+        using ConsumerWorkspace workspace = ConsumerWorkspace.Create(fixture);
+        string archive = Path.Combine(workspace.ProjectDirectory(fixture), "absent.tar.gz");
+        var result = await workspace.GetTargetResultAsync(fixture, imageTarget,
+            [$"CohesionProgramImageArchive={archive}"], timeout.Token);
+
+        result.ExitCode.ShouldBe(0, result.Output);
+        using var document = JsonDocument.Parse(result.StandardOutput);
+        ReadItems(document, imageTarget).GetArrayLength().ShouldBe(0);
+        File.Exists(archive).ShouldBeFalse();
+    }
 
     [Fact(DisplayName = "Cohesion Test [Sdk] - GetCohesionProgramProject: Should return the project with its name, assembly name and resource type")]
     public async Task GetCohesionProgramProject_WithAResourceType_ShouldReturnTheProject()

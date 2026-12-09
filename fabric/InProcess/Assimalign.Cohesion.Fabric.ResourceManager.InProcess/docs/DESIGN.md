@@ -37,7 +37,8 @@ after a zero exit. When ready, a workload reports `host` and `port.<name>`. An H
 The resource manager observes Pending once per deploy. Another deploy lets it observe readiness
 and record the outputs. A thrown entry point or unexpected return is reported as an error diagnostic.
 Requests for multiple replicas get a warning and run one instance. Replica count does not scale
-this platform. Images are refused. Programs share process privileges and static state. There is no
+this platform. A workload with a published image and a program entry uses the entry. An image-only
+workload fails. Programs share process privileges and static state. There is no
 isolation, and one process crash ends all programs.
 
 `Fabric.ResourceManager.Workloads` owns the public `WorkloadEnvironment.Create` mapping. Both local

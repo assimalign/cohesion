@@ -3,7 +3,7 @@ using System;
 namespace Assimalign.Cohesion.Fabric.Workloads;
 
 /// <summary>
-/// What a workload runs: a program the platform builds or loads, or an image.
+/// What a workload runs: a program, an image, or both when the image was built from the program.
 /// </summary>
 public sealed record WorkloadSource
 {
@@ -68,5 +68,14 @@ public sealed record WorkloadSource
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(image);
         return new WorkloadSource(null, image);
+    }
+
+    internal static WorkloadSource FromProgram(string program, string? tier, string? image)
+    {
+        if (tier is not null)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(tier);
+        }
+        return new WorkloadSource(program, image, tier);
     }
 }

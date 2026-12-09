@@ -45,6 +45,15 @@ Strongly typed settings emit public, nullable-aware types and an AOT-safe
 `Bind(IConfiguration)` method made from explicit configuration reads. No source
 is generated when `CohesionAppSettingsClass` is absent.
 
+## Program images
+
+`CohesionPublishProgramImage` publishes a marked program project as a self-contained Linux
+container in Release by default. Set `CohesionProgramImageConfiguration` to select another configuration.
+The result is `repository:<tag>` for an engine load or archive and `registry/repository:<tag>` for a push.
+The tag tracks the program's published files across builds, while a manifest digest can vary with the SDK's image bytes.
+Use `CohesionProgramImageArchive` to write an archive without an engine. Set the .NET SDK's
+`LocalRegistry` property to select the engine for a local load.
+
 ## SDK pin validation
 
 During restore and build, the base SDK walks upward to the nearest `global.json`.

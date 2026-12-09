@@ -23,7 +23,7 @@ public sealed class WebResourceProvider : IResourceManagerProvider
     /// <exception cref="ArgumentNullException"><paramref name="resource"/> is <see langword="null"/>.</exception>
     /// <exception cref="ArgumentException"><paramref name="resource"/> is not a <see cref="WebResource"/>.</exception>
     /// <exception cref="InvalidOperationException">
-    /// The Web resource has no program project path. A deployment reports that first, as the diagnostic
+    /// The Web resource needs a program project path or an image. A deployment reports that first, as the diagnostic
     /// <c>WebProjectPathMissing</c> of the resource's definition, so this reaches only a caller that plans a
     /// resource it has not validated.
     /// </exception>
@@ -38,13 +38,13 @@ public sealed class WebResourceProvider : IResourceManagerProvider
         cancellationToken.ThrowIfCancellationRequested();
 
         var program = web.Properties.Program;
-        if (string.IsNullOrWhiteSpace(program.ProjectPath))
+        if (program is null || (string.IsNullOrWhiteSpace(program.ProjectPath) && string.IsNullOrWhiteSpace(program.Image)))
         {
             throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.WebProjectPathMissing, web.Id));
         }
 
         var workload = new WorkloadResource(web.Name);
-        workload.Properties.Program = new ProgramInfo { ProjectPath = program.ProjectPath, AssemblyName = program.AssemblyName };
+        workload.Properties.Program = program with { };
         workload.Properties.Ports.Add(new WorkloadPort("http", 8080));
         workload.Properties.Identity = web.TryGetIdentity(out var identity) ? identity.Id : (ResourceId?)null;
         return Task.FromResult(new ResourcePlan { Children = [workload] });

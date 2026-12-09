@@ -7,6 +7,37 @@ internal static class FabricModel
 {
     internal const string WebResource = "Assimalign.Cohesion.Fabric.Web.WebResource";
 
+    internal const string ProgramImages = """
+        namespace Assimalign.Cohesion.Fabric
+        {
+            public sealed class ResourceModel { }
+
+            public sealed record ProgramImages
+            {
+                public string? Registry { get; init; }
+                public string? ImagesFile { get; init; }
+                public string? ProjectFile { get; init; }
+                public string? Archive { get; init; }
+                public string? Configuration { get; init; }
+
+                public System.Threading.Tasks.Task<ResourceModel> ApplyAsync(
+                    ResourceModel model, System.Threading.CancellationToken cancellationToken = default)
+                    => System.Threading.Tasks.Task.FromResult(model);
+            }
+        }
+        """;
+
+    internal const string ApplicationRunner = """
+        namespace Assimalign.Cohesion.Fabric
+        {
+            public interface IApplicationRunner
+            {
+                System.Threading.Tasks.Task RunAsync(
+                    ResourceModel model, System.Threading.CancellationToken cancellationToken = default);
+            }
+        }
+        """;
+
     internal const string Source = """
         namespace Assimalign.Cohesion.Fabric
         {

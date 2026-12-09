@@ -51,6 +51,10 @@ the copy with the same prerequisites. It throws when the resource has `AllowStat
 property is not listed or is named twice, and when a value is missing or has the wrong type. The original resource is
 left as it is, so a change that fails validation costs nothing.
 
+Derived resources can call `Detach()` to prepare a copy for a desired-state transformation. The typed
+resource copies the properties object so the transformation can replace a property on the copy. Bindings
+and the values of properties the transformation leaves alone are shared.
+
 **Metadata belongs to the resource.** `IResource.Metadata` starts as an empty, ordinal dictionary on `Resource`.
 An AppHost fills it during declaration for people and tools that read resources. Each detached resource gets its
 own dictionary. A resource change carries the metadata forward while applying only the desired properties named by

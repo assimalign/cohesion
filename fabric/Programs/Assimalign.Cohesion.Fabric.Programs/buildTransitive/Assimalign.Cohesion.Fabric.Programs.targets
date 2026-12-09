@@ -1,4 +1,11 @@
 <Project>
+	<PropertyGroup>
+		<CohesionAppHostProjectFile>$(MSBuildProjectFullPath)</CohesionAppHostProjectFile>
+	</PropertyGroup>
+	<ItemGroup>
+		<CompilerVisibleProperty Include="CohesionAppHostProjectFile" />
+	</ItemGroup>
+
 	<!--
 		Hands each referenced program project to the compiler as an additional file, so the fabric
 		generator writes a project type for it under Projects. A referenced project answers
@@ -35,5 +42,116 @@
 			<AdditionalFiles Include="@(_CohesionProgramProject)"
 				CohesionProgramPath="$([MSBuild]::MakeRelative('$([MSBuild]::EnsureTrailingSlash('$(MSBuildProjectDirectory)'))', '%(_CohesionProgramProject.FullPath)').Replace('\', '/'))" />
 		</ItemGroup>
+	</Target>
+
+	<!-- Inline so AppHosts can write the map from buildTransitive without a separate task assembly. -->
+	<UsingTask TaskName="CohesionWriteProgramImages" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
+		<ParameterGroup>
+			<Images ParameterType="Microsoft.Build.Framework.ITaskItem[]" />
+			<OutputFile ParameterType="System.String" Required="true" />
+		</ParameterGroup>
+		<Task>
+			<Using Namespace="System.Collections.Generic" />
+			<Using Namespace="System.Globalization" />
+			<Using Namespace="System.IO" />
+			<Using Namespace="System.Text" />
+			<Code Type="Fragment" Language="cs"><![CDATA[
+				string Quote(string value)
+				{
+					var text = new StringBuilder("\"");
+					foreach (char character in value)
+					{
+						if (character == '"' || character == '\\')
+						{
+							text.Append('\\').Append(character);
+						}
+						else if (character < ' ')
+						{
+							text.Append("\\u").Append(((int)character).ToString("x4", CultureInfo.InvariantCulture));
+						}
+						else
+						{
+							text.Append(character);
+						}
+					}
+					return text.Append('"').ToString();
+				}
+
+				var references = new SortedDictionary<string, string>(StringComparer.Ordinal);
+				foreach (var item in Images ?? new Microsoft.Build.Framework.ITaskItem[0])
+				{
+					string path = item.GetMetadata("CohesionProgramPath");
+					if (references.ContainsKey(path))
+					{
+						Log.LogError("More than one program image was returned for project '{0}'.", path);
+						return false;
+					}
+					references.Add(path, item.ItemSpec);
+				}
+
+				var properties = new List<string>();
+				foreach (var reference in references)
+				{
+					properties.Add("  " + Quote(reference.Key) + ": " + Quote(reference.Value));
+				}
+
+				string directory = Path.GetDirectoryName(OutputFile);
+				Directory.CreateDirectory(directory);
+				string temporary = Path.Combine(directory, Guid.NewGuid().ToString("N") + ".tmp");
+				try
+				{
+					File.WriteAllText(temporary, "{\n" + string.Join(",\n", properties) + "\n}\n", new UTF8Encoding(false));
+					if (File.Exists(OutputFile))
+					{
+						File.Replace(temporary, OutputFile, null);
+					}
+					else
+					{
+						File.Move(temporary, OutputFile);
+					}
+				}
+				finally
+				{
+					File.Delete(temporary);
+				}
+			]]></Code>
+		</Task>
+	</UsingTask>
+
+	<Target Name="CohesionPublishProgramImages" DependsOnTargets="CohesionCollectProgramProjects">
+		<Error Condition="'$(CohesionProgramImagesFile)' == ''" Text="Set CohesionProgramImagesFile to the output path of the program image map." />
+		<ItemGroup>
+			<_CohesionNonProgramReference Include="@(_MSBuildProjectReferenceExistent)" />
+			<_CohesionNonProgramReference Remove="@(_CohesionProgramProject)" MatchOnMetadata="FullPath" MatchOnMetadataOptions="PathLike" />
+			<_CohesionProgramReference Include="@(_MSBuildProjectReferenceExistent)" Exclude="@(_CohesionNonProgramReference)" />
+		</ItemGroup>
+		<PropertyGroup>
+			<_CohesionProgramArchive Condition="'$(CohesionProgramImageArchive)' != ''">$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(CohesionProgramImageArchive)'))</_CohesionProgramArchive>
+			<_CohesionProgramCount>@(_CohesionProgramReference->Count())</_CohesionProgramCount>
+		</PropertyGroup>
+		<ItemGroup Condition="'$(_CohesionProgramArchive)' != ''">
+			<_CohesionProgramReference Update="@(_CohesionProgramReference)">
+				<_CohesionArchiveProperty Condition="$(_CohesionProgramCount) == 1">CohesionProgramImageArchive=$(_CohesionProgramArchive)</_CohesionArchiveProperty>
+				<_CohesionArchiveProperty Condition="$(_CohesionProgramCount) &gt; 1">CohesionProgramImageArchive=$([MSBuild]::NormalizePath('$(_CohesionProgramArchive)', '%(Filename).tar.gz'))</_CohesionArchiveProperty>
+			</_CohesionProgramReference>
+		</ItemGroup>
+		<ItemGroup>
+			<_CohesionImageProperty Include="CohesionProgramImageRegistry=$(CohesionProgramImageRegistry)" Condition="'$(CohesionProgramImageRegistry)' != ''" />
+			<_CohesionImageProperty Include="CohesionProgramImageRepository=$(CohesionProgramImageRepository)" Condition="'$(CohesionProgramImageRepository)' != ''" />
+			<_CohesionImageProperty Include="CohesionProgramImageRuntime=$(CohesionProgramImageRuntime)" Condition="'$(CohesionProgramImageRuntime)' != ''" />
+			<_CohesionImageProperty Include="CohesionProgramImageConfiguration=$(CohesionProgramImageConfiguration)" Condition="'$(CohesionProgramImageConfiguration)' != ''" />
+			<_CohesionImageProperty Include="LocalRegistry=$(LocalRegistry)" Condition="'$(LocalRegistry)' != ''" />
+		</ItemGroup>
+		<MSBuild Projects="@(_CohesionProgramReference)" Targets="CohesionPublishProgramImage"
+			Properties="%(_CohesionProgramReference.SetConfiguration); %(_CohesionProgramReference.SetPlatform); %(_CohesionProgramReference.SetTargetFramework); @(_CohesionImageProperty); %(_CohesionProgramReference._CohesionArchiveProperty)"
+			RemoveProperties="%(_CohesionProgramReference.GlobalPropertiesToRemove)$(_GlobalPropertiesToRemoveFromProjectReferences)">
+			<Output TaskParameter="TargetOutputs" ItemName="_CohesionProgramImageOutput" />
+		</MSBuild>
+		<ItemGroup>
+			<_CohesionProgramImageOutput Update="@(_CohesionProgramImageOutput)"
+				CohesionProgramPath="$([MSBuild]::MakeRelative('$([MSBuild]::EnsureTrailingSlash('$(MSBuildProjectDirectory)'))', '%(MSBuildSourceProjectFile)').Replace('\', '/').Trim())" />
+		</ItemGroup>
+		<CohesionWriteProgramImages Images="@(_CohesionProgramImageOutput)"
+			OutputFile="$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(CohesionProgramImagesFile)'))" />
 	</Target>
 </Project>

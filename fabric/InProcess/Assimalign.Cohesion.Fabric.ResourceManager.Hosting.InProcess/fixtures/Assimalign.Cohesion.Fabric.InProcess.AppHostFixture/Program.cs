@@ -30,9 +30,7 @@ internal static class Program
                 : Projects.Programs.ToDictionary(static entry => entry.Key, entry => decorate(entry.Value), StringComparer.Ordinal);
             await using var local = InProcessHost.Create(_tenant, programs,
                 manager => manager.AddProvider(new WebResourceProvider()).AddResourceType<WebResource>());
-            var builder = ApplicationBuilder.Create(_tenant, "storefront", local.Runner);
-            builder.Web.AddProject<Projects.Assimalign_Cohesion_Fabric_InProcess_WebFixture>("storefront", static (_, _) => { });
-            await using var app = builder.Build();
+            await using var app = BuildApplication(local.Runner);
             applicationBuilt?.Invoke(local, app);
             await app.RunAsync(cancellationToken);
             return 0;
@@ -42,5 +40,17 @@ internal static class Program
             Console.Error.WriteLine(exception.Message);
             return 1;
         }
+    }
+
+    internal static string WebProjectPath => Projects.Assimalign_Cohesion_Fabric_InProcess_WebFixture.Path;
+
+    internal static AppHostApplication BuildImageApplication(IApplicationRunner runner, ProgramImages? images = null)
+        => BuildApplication(Projects.WithImages(runner, images));
+
+    private static AppHostApplication BuildApplication(IApplicationRunner runner)
+    {
+        var builder = ApplicationBuilder.Create(_tenant, "storefront", runner);
+        builder.Web.AddProject<Projects.Assimalign_Cohesion_Fabric_InProcess_WebFixture>("storefront", static (_, _) => { });
+        return builder.Build();
     }
 }

@@ -155,13 +155,13 @@ internal sealed class InProcessWorkloadResourceProvider : WorkloadResourceProvid
         {
             return ShutdownTimedOut(context.Address, diagnostics);
         }
-        if (!string.IsNullOrWhiteSpace(properties.Image))
-        {
-            return InProcessDiagnostics.Failed(context.Address, nameof(InProcessErrorMessages.ImageUnsupported),
-                InProcessErrorMessages.ImageUnsupported, "image", diagnostics);
-        }
         if (properties.Program?.ProjectPath is not { Length: > 0 } project || string.IsNullOrWhiteSpace(project))
         {
+            if (!string.IsNullOrWhiteSpace(properties.Image) || !string.IsNullOrWhiteSpace(properties.Program?.Image))
+            {
+                return InProcessDiagnostics.Failed(context.Address, nameof(InProcessErrorMessages.ImageUnsupported),
+                    InProcessErrorMessages.ImageUnsupported, string.IsNullOrWhiteSpace(properties.Image) ? "program.image" : "image", diagnostics);
+            }
             return InProcessDiagnostics.Failed(context.Address, nameof(InProcessErrorMessages.ProgramPathMissing),
                 InProcessErrorMessages.ProgramPathMissing, "program.projectPath", diagnostics);
         }

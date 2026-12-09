@@ -70,6 +70,30 @@ while the property is empty. It builds nothing. `Assimalign.Cohesion.Fabric.Prog
 and the fabric generator turns each answer into a project type
 (`analyzers/Assimalign.Cohesion.SourceGeneration.Fabric/docs/DESIGN.md`).
 
+## Publishing program images
+
+`Targets/Assimalign.Cohesion.Sdk.ProgramImage.targets` defines the explicit
+`CohesionPublishProgramImage` target. It restores and publishes the program self-contained for Linux
+and calls the .NET SDK's `PublishContainer`. The SDK selects the base image. With the default .NET 11
+Linux settings it selects `mcr.microsoft.com/dotnet/runtime-deps:11.0`.
+
+| Property | Effect |
+| --- | --- |
+| `CohesionProgramImageRegistry` | Registry host with an optional repository prefix. An empty value loads into the local container engine. |
+| `CohesionProgramImageRepository` | Repository name, defaulting to the lower-case project name. |
+| `CohesionProgramImageArchive` | Output path for a container archive. This destination takes precedence over the registry or local engine. |
+| `CohesionProgramImageRuntime` | Linux runtime identifier. The default is `linux-x64`. |
+| `CohesionProgramImageConfiguration` | Configuration for the program restore and publish. The default is `Release`. |
+| `LocalRegistry` | Optional .NET SDK engine selection, for example `Docker` or `Podman`. With the property empty, .NET 11 tries platform-native tools first. |
+
+The target clears its publish directory before each publish. It returns `repository:<tag>` for a local
+load or archive and `registry/repository:<tag>` for a registry push. The tag is the lower-case SHA-256
+of an ordered index of the published files. The index records each forward-slash relative path as a
+length-prefixed UTF-8 string, then the SHA-256 of that file's bytes. A manifest digest depends on the
+SDK's complete image bytes, so it can change even when the program's published files are identical.
+The target passes `SOURCE_DATE_EPOCH=0` to the .NET SDK as a fixed image timestamp.
+A project without `CohesionProgramResourceType` returns no items and runs no publish.
+
 ## SDK pin agreement
 
 The base validation task finds the nearest `global.json`. Every present,
@@ -116,6 +140,5 @@ at the package version under test. Root `global.json` supplies only the .NET SDK
 
 ## Non-goals
 
-The base SDK does not create resource manifests, generated resource or control-
-plane source, image indexes, OCI archives, or application image gathers, and no
-other SDK in the family does either.
+The base SDK produces a single image for a program. Application-wide image maps belong to the
+AppHost build in `Fabric.Programs`.

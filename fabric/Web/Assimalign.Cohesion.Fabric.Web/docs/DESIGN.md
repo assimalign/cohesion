@@ -37,9 +37,9 @@ and returns its own definition.
 | Properties | `WebResourceProperties : ProgramResourceProperties` | `Program`, `Cors`, `UpstreamUrl` |
 | Definition | `WebResourceDefinition` | The validation rules and the writable list |
 
-**Why `Program` is on the base properties.** Every program resource names a project, so `ProgramInfo` (project
-path and assembly name) is declared once in `Fabric.Programs`. `builder.Web.AddProject<TProject>` sets it from the
-project type before the callback runs, so the callback cannot forget it and a provider can rely on its place.
+**Why `Program` is on the base properties.** `Fabric.Programs` declares `ProgramInfo` for program project paths,
+assembly names and published images. `builder.Web.AddProject<TProject>` sets the project path and assembly name
+before the callback runs.
 
 **Why the section is `ProgramResourceBuilder` and not a Web type.** A program area's section is the same for every
 program resource: a name, a project, a callback (decided 2026-12-08). Web supplies only the factory that creates
@@ -63,6 +63,7 @@ A Web resource writes three properties:
 }
 ```
 
+`program.image` carries a published image when set. It may appear without `program.projectPath`.
 `upstreamUrl` is left out when it is not set, is a string when it is a literal URL, and is the object above when
 it refers to an output. `WebResource.ReferenceUrl` creates that reference for the `url` output of a Web
 application; the instance overload refers to the resource it is called on, and the static overload to a Web
@@ -76,7 +77,7 @@ can still be built, read and shown.
 
 | Code | Path | Rule |
 | --- | --- | --- |
-| `WebProjectPathMissing` | `program.projectPath` | The resource names a project to run |
+| `WebProjectPathMissing` | `program.projectPath` | The resource names a project path or an image |
 | `WebCorsOriginInvalid` | `cors.allowedOrigins[{index}]` | Each origin is an absolute `http` or `https` origin with a host and an optional port: no path, query, fragment, user information, wildcard, percent-encoding or whitespace |
 
 An application's host and a resource manager's host both run the validation before they act on the model, so

@@ -55,6 +55,20 @@ The generator checks the compiler's assembly references for a public bridge with
 A project reference that supplies metadata alone still gets its project type. Its path has no
 entry in the map.
 
+## The generated image runner
+
+When the compilation can see both `IApplicationRunner` and `ProgramImages`, a separate
+`Projects.Images.g.cs` adds `Projects.WithImages(inner, images)` with optional `ProgramImages` options.
+Its private runner awaits `ProgramImages.ApplyAsync`
+before forwarding the resulting model. `ProgramImages` owns file reading, the default child build, and
+copying program resources to apply images. COHFAB002 keeps `Fabric.Programs` independent of the application
+contracts, so the runner is emitted where both are available.
+
+The Programs package exposes the AppHost project path as the compiler-visible property
+`CohesionAppHostProjectFile`. Only the image-runner source uses the machine-specific value. It supplies
+the project path when both `ImagesFile` and `ProjectFile` are null. The generated method uses a record copy
+to fill that path while preserving the caller's options.
+
 ## Refusals
 
 - **`COHFAB105`, a warning.** The named resource type is not in the compilation, is generic, is not
@@ -68,8 +82,8 @@ Both are reported on the referenced project's file.
 ## The type's name
 
 Every character an identifier cannot hold becomes an underscore. A name that does not start with a letter
-or underscore gets a leading underscore, and a C# keyword gets `@`. The reserved names `Projects`
-and `Programs` get a trailing underscore.
+or underscore gets a leading underscore, and a C# keyword gets `@`. The reserved names `Projects`,
+`Programs` and `WithImages` get a trailing underscore.
 
 ## Delivery and tests
 

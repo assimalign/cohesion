@@ -28,9 +28,9 @@ public abstract class Resource<TProperties> : Resource, IResource
 
     IResourceProperties? IResource.Properties => _properties;
 
-    internal override Resource Detach()
+    internal override Resource DetachCore()
     {
-        var copy = (Resource<TProperties>)base.Detach();
+        var copy = (Resource<TProperties>)base.DetachCore();
         copy._properties = (TProperties?)_properties?.Detach();
         return copy;
     }

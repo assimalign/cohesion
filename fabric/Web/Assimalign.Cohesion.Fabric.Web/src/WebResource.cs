@@ -43,6 +43,7 @@ public sealed class WebResource : ProgramResource<WebResourceProperties>, IResou
             {
                 ProjectPath = program.ReadString("projectPath"),
                 AssemblyName = program.ReadString("assemblyName"),
+                Image = program.ReadString("image"),
             };
         }
         if (reader.TryReadProperty("cors", out var cors) && !cors.IsNull &&
@@ -63,6 +64,10 @@ public sealed class WebResource : ProgramResource<WebResourceProperties>, IResou
         writer.WriteStartObject("program");
         writer.WriteString("projectPath", Properties.Program.ProjectPath);
         writer.WriteString("assemblyName", Properties.Program.AssemblyName);
+        if (!string.IsNullOrWhiteSpace(Properties.Program.Image))
+        {
+            writer.WriteString("image", Properties.Program.Image);
+        }
         writer.WriteEndObject();
         writer.WriteStartObject("cors");
         writer.WriteStartArray("allowedOrigins");

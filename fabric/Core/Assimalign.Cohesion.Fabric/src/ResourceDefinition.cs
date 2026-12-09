@@ -61,7 +61,7 @@ public class ResourceDefinition : IResourceDefinition
         }
 
         var writable = Writable;
-        var copy = resource.Detach();
+        var copy = resource.DetachCore();
         var properties = ((IResource)copy).Properties as ResourceProperties;
         var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (var change in changes)

@@ -47,6 +47,7 @@ An AppHost does not use `ResourceModelBuilder` directly. `ApplicationBuilder` in
 
 Set metadata in a resource's declaration callback with `resource.Metadata["owner"] = "payments"`.
 The document carries those entries on the resource, alongside its desired properties.
+Derived resources can use `Detach()` to prepare a resource and its properties for a desired-state transformation.
 
 The design is in [DESIGN.md](DESIGN.md). The design of the whole application model is in
 [`docs/programs/APPLICATION_MODEL_RESOURCE_PROVIDERS.md`](../../../../docs/programs/APPLICATION_MODEL_RESOURCE_PROVIDERS.md).

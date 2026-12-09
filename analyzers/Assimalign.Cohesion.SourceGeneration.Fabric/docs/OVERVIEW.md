@@ -3,6 +3,10 @@
 The fabric generator writes a project type for each program project an application host references, so
 the host names a project as a type argument: `builder.Web.AddProject<Projects.Storefront>("storefront", ...)`.
 
+When an AppHost can see `IApplicationRunner` and `ProgramImages`, the generator also emits
+`Projects.WithImages` to resolve program images before the runner receives the model. The method accepts
+optional `ProgramImages` options for the child build or a pipeline image map.
+
 For a referenced project `Storefront` built with `Assimalign.Cohesion.Sdk.Web` it generates:
 
 ```csharp
