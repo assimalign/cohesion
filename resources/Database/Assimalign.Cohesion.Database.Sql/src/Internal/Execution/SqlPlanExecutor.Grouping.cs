@@ -697,6 +697,7 @@ internal sealed partial class SqlPlanExecutor
             // Check while buffering, before sorting or allocating a group's output builder.
             SqlBuiltinScalarFunction.CheckLength(state.StringLength);
         }
+        if (state is SpilledOrderedFrame frame) { frame.Add(row); return 0; }
         // Charge the evaluated payload, including computed keys, before the buffer owns it.
         // Allow for list growth, stable-sort tuples/indexes and the sort's key arrays.
         long bytes = windowMemory is null ? 0 : 128L + row.Length * 16L + SqlHashJoinTable.RowBytes(row);

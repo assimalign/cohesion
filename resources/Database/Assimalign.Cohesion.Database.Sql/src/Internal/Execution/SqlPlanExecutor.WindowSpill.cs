@@ -17,7 +17,9 @@ internal sealed partial class SqlPlanExecutor
         for (int i = 0; i < plan.Groups.Count; i++)
         {
             var group = plan.Groups[i];
-            if (group.Partition.Count == 0) { return false; }
+            // An empty PARTITION BY key makes every row part of one partition.
+            // Only indexed-partition catalogs can extend the batch 6 owner here.
+            if (group.Partition.Count == 0 && ValueSpillMode != SqlValueSpillMode.ValueRunsAndIndexedPartitions) { return false; }
             for (int k = 0; k < group.Partition.Count; k++) { if (!group.Partition[k].Collation.IsFixed) { return false; } }
             for (int k = 0; k < group.Ordering.Count; k++) { if (!group.Ordering[k].Collation.IsFixed) { return false; } }
         }
@@ -26,12 +28,16 @@ internal sealed partial class SqlPlanExecutor
 
     private static bool CanRestartWindow(SqlWindowAggregatePlan plan)
         => plan.Groups.All(group => group.Partition.Concat(group.Ordering).All(key => !WindowRestartSensitive(key.Key))
-            && group.Functions.All(function => function.Arguments.All(argument => !WindowRestartSensitive(argument))
-                && (function.Frame is not { } frame || !WindowRestartSensitive(frame.StartOffset) && !WindowRestartSensitive(frame.EndOffset))
-                && (function.Aggregate is not { } aggregate || SqlStandardLibrary.Contains(aggregate.Function)
-                    && !WindowRestartSensitive(aggregate.Filter) && aggregate.OrderBy.All(key => !WindowRestartSensitive(key.Key)))))
+            && CanRestartWindowPartition(group) && group.Functions.All(function => function.Frame is not { } frame
+                || !WindowRestartSensitive(frame.StartOffset) && !WindowRestartSensitive(frame.EndOffset)))
             && plan.Projections.All(projection => !WindowRestartSensitive(projection.Value))
             && plan.OrderBy.All(key => !WindowRestartSensitive(key.Key));
+
+    // Partition and order keys and frame offsets are already saved when a partition drains.
+    private static bool CanRestartWindowPartition(SqlWindowGroup group)
+        => group.Functions.All(function => function.Arguments.All(argument => !WindowRestartSensitive(argument))
+            && (function.Aggregate is not { } aggregate || SqlStandardLibrary.Contains(aggregate.Function)
+                && !WindowRestartSensitive(aggregate.Filter) && aggregate.OrderBy.All(key => !WindowRestartSensitive(key.Key))));
 
     // Extra handoff space is fixed, independent of input/partition count. It covers
     // one writer page, encoding/decoding overlap and sort-key/record construction.

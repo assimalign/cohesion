@@ -22,15 +22,90 @@ public sealed class StorageTempRunReader : IDisposable
     private bool _disposed;
     private bool _failed;
     private int _seekOffset;
-    private readonly bool _seeked;
+    private bool _seeked;
+    private bool _checkBoundary;
     internal StorageTempRunReader(StorageTempRun run, Memory<byte> page) { _run = run; _page = page; }
     internal StorageTempRunReader(StorageTempRun run, Memory<byte> page, long position)
     {
-        _run = run; _page = page; _seeked = true;
-        _pageIndex = position / StorageTempRun.PayloadSize;
-        _seekOffset = (int)(position % StorageTempRun.PayloadSize);
-        // EOF is handled without reading a nonexistent page, including a full last page.
-        if (position == run.Position) { _records = run.RecordCount; _pageIndex = run.PageCount; _seekOffset = 0; }
+        _run = run;
+        _page = page;
+        PositionAt(position);
+    }
+
+    /// <summary>
+    /// Repositions the reader at a boundary saved from this run's <see cref="StorageTempRun.Position"/>.
+    /// </summary>
+    /// <param name="position">A saved record boundary or the end of this run.</param>
+    /// <exception cref="ArgumentOutOfRangeException">The position is outside the run.</exception>
+    /// <exception cref="ObjectDisposedException">The reader, its run or its statement is disposed.</exception>
+    /// <exception cref="StorageTempException">A prior read permanently failed.</exception>
+    /// <remarks>The next read checks the destination page and its record boundaries.
+    /// A position inside a record or its length prefix makes that read throw
+    /// <see cref="StorageTempException"/> with code CK05004 and permanently fails the reader.</remarks>
+    public void Seek(long position)
+    {
+        lock (_run.Sync)
+        {
+            CheckSeek();
+            ArgumentOutOfRangeException.ThrowIfNegative(position);
+            ArgumentOutOfRangeException.ThrowIfGreaterThan(position, _run.Position);
+            PositionAt(position);
+        }
+    }
+
+    /// <summary>
+    /// Repositions the reader by ordinal in a run of equally sized records.
+    /// </summary>
+    /// <param name="ordinal">The zero-based record number, or the count for end of run.</param>
+    /// <exception cref="ArgumentOutOfRangeException">The ordinal is outside the run.</exception>
+    /// <exception cref="InvalidOperationException">The run contains differently sized records.</exception>
+    /// <exception cref="ObjectDisposedException">The reader, its run or its statement is disposed.</exception>
+    /// <exception cref="StorageTempException">A prior read permanently failed.</exception>
+    public void SeekFixedRecord(long ordinal)
+    {
+        lock (_run.Sync)
+        {
+            CheckSeek();
+            ArgumentOutOfRangeException.ThrowIfNegative(ordinal);
+            ArgumentOutOfRangeException.ThrowIfGreaterThan(ordinal, _run.RecordCount);
+            long stride = _run.FixedRecordStride;
+            if (stride == 0)
+            {
+                throw new InvalidOperationException(ErrorMessages.TempVariableRecordSizes);
+            }
+            PositionAt(ordinal * stride, checkBoundary: false);
+        }
+    }
+
+    private void CheckSeek()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (_failed) { throw new StorageTempException(StorageTempException.DamageCode, ErrorMessages.TempReaderFailed); }
+        _run.Check();
+    }
+
+    private void PositionAt(long position, bool checkBoundary = true)
+    {
+        _seeked = true;
+        _records = 0;
+        _seekOffset = 0;
+        _checkBoundary = checkBoundary;
+        long page = position / StorageTempRun.PayloadSize;
+        int offset = (int)(position % StorageTempRun.PayloadSize);
+        if (position == _run.Position)
+        {
+            _records = _run.RecordCount;
+            _pageIndex = _run.PageCount;
+        }
+        else
+        {
+            // Validate the destination again on read, including a seek within the
+            // previous page. A disk error since the prior read must still surface.
+            _pageIndex = page;
+            _seekOffset = offset;
+        }
+        _used = 0;
+        _position = 0;
     }
 
     /// <summary>Copies the next record into a caller-owned destination.</summary>
@@ -86,7 +161,8 @@ public sealed class StorageTempRunReader : IDisposable
                 _run.ReadPage(_pageIndex, _page.Span);
                 token.ThrowIfCancellationRequested();
                 var page = _page.Span;
-                int used = BinaryPrimitives.ReadInt32LittleEndian(page[16..]);
+                int used = BinaryPrimitives.ReadUInt16LittleEndian(page[16..]);
+                int firstRecord = BinaryPrimitives.ReadUInt16LittleEndian(page[18..]);
                 uint crc = BinaryPrimitives.ReadUInt32LittleEndian(page[28..]);
                 BinaryPrimitives.WriteUInt32LittleEndian(page[28..], 0);
                 if (BinaryPrimitives.ReadInt32LittleEndian(page) != StorageTempRun.Magic ||
@@ -94,14 +170,40 @@ public sealed class StorageTempRunReader : IDisposable
                     BinaryPrimitives.ReadInt64LittleEndian(page[8..]) != _pageIndex ||
                     BinaryPrimitives.ReadUInt64LittleEndian(page[20..]) != _run.RunId ||
                     used <= 0 || used > StorageTempRun.PayloadSize ||
+                    (firstRecord != ushort.MaxValue && firstRecord >= used) || (_pageIndex == 0 && firstRecord != 0) ||
                     (_pageIndex + 1 < _run.PageCount && used != StorageTempRun.PayloadSize) || crc != Crc32C.Compute(page))
                 { throw StorageTempException.Damage(); }
+                if (_checkBoundary)
+                {
+                    CheckBoundary(page.Slice(StorageTempRun.HeaderSize, used), firstRecord, _seekOffset);
+                    _checkBoundary = false;
+                }
                 _used = used; _position = _seekOffset; _seekOffset = 0; _pageIndex++;
                 if (_position >= _used) { throw StorageTempException.Damage(); }
             }
             int take = Math.Min(destination.Length, _used - _position);
             _page.Span.Slice(StorageTempRun.HeaderSize + _position, take).CopyTo(destination);
             _position += take; destination = destination[take..];
+        }
+    }
+
+    private void CheckBoundary(ReadOnlySpan<byte> payload, int first, int offset)
+    {
+        // Bytes before the first header are a continuation from an earlier page.
+        if (first > offset) { throw StorageTempException.Damage(); }
+        long stride = _run.FixedRecordStride;
+        if (stride != 0)
+        {
+            if ((offset - first) % stride != 0) { throw StorageTempException.Damage(); }
+            return;
+        }
+        while (first < offset)
+        {
+            if (offset - first < sizeof(int)) { throw StorageTempException.Damage(); }
+            int length = BinaryPrimitives.ReadInt32LittleEndian(payload[first..]);
+            if (length < 0 || length > _run.MaximumRecordLength || length > offset - first - sizeof(int))
+            { throw StorageTempException.Damage(); }
+            first += sizeof(int) + length;
         }
     }
     /// <summary>Releases the private page; the run remains available to other readers.</summary>

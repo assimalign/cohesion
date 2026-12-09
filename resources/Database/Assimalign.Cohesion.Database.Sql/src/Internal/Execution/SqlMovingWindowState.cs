@@ -54,12 +54,9 @@ internal sealed class SqlMovingWindowState
     {
         var value = _values[position];
         if (value is null) { return; }
-        _count += direction;
-        if (_name == "COUNT") { return; }
-        if (_name is "BOOL_AND" or "BOOL_OR" or "EVERY")
-        { if ((bool)value) { _trueCount += direction; } return; }
         if (_queue.Length > 0)
         {
+            _count += direction;
             if (direction < 0)
             {
                 if (_length > 0 && _queue[_head] == position) { _head = (_head + 1) % _queue.Length; _length--; }
@@ -72,6 +69,16 @@ internal sealed class SqlMovingWindowState
             }
             return;
         }
+        ChangeValue(value, direction);
+    }
+
+    internal void ChangeValue(object? value, int direction)
+    {
+        if (value is null) { return; }
+        _count += direction;
+        if (_name == "COUNT") { return; }
+        if (_name is "BOOL_AND" or "BOOL_OR" or "EVERY")
+        { if ((bool)value) { _trueCount += direction; } return; }
         bool statistics = _name is not ("SUM" or "AVG");
         if (statistics && value is float or double)
         {

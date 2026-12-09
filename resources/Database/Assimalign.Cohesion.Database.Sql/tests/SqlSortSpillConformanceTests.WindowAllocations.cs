@@ -25,6 +25,8 @@ public sealed partial class SqlSortSpillConformanceTests
     [InlineData(true, false, false, 1)] [InlineData(true, true, false, 1)]
     [InlineData(true, false, false, 2)] [InlineData(true, true, false, 2)]
     [InlineData(true, false, false, 3)] [InlineData(true, true, false, 3)]
+    [InlineData(false, false, false, 4)] [InlineData(true, true, false, 4)]
+    [InlineData(false, false, false, 5)] [InlineData(true, true, false, 5)]
     public async Task ExecuteAsync_WindowFittingAllocations_ShouldMatchBase(bool file, bool explicitTemp, bool application, int shape)
     {
         // Arrange: prepared, synchronous execution isolates statement allocations.
@@ -43,6 +45,8 @@ public sealed partial class SqlSortSpillConformanceTests
             1 => "SELECT alloc.id,ROW_NUMBER() OVER(PARTITION BY alloc.id%10 ORDER BY alloc.id) FROM alloc CROSS JOIN other",
             2 => "SELECT id,COUNT(*),ROW_NUMBER() OVER(PARTITION BY id%10 ORDER BY COUNT(*)) FROM alloc GROUP BY id",
             3 => "SELECT id,ROW_NUMBER() OVER(PARTITION BY id%10 ORDER BY id) AS n,SUM(id) OVER(PARTITION BY id%10 ORDER BY id ROWS UNBOUNDED PRECEDING) AS s FROM alloc",
+            4 => "SELECT id,ROW_NUMBER() OVER(ORDER BY id),SUM(id) OVER(ORDER BY id ROWS UNBOUNDED PRECEDING) FROM alloc",
+            5 => "SELECT id,COUNT(*) OVER(),MAX(id) OVER() FROM alloc",
             _ => "SELECT id,ROW_NUMBER() OVER(PARTITION BY id%10 ORDER BY id),SUM(id) OVER(PARTITION BY id%10 ORDER BY id ROWS UNBOUNDED PRECEDING) FROM alloc",
         };
         if (shape == 3)
@@ -79,7 +83,24 @@ public sealed partial class SqlSortSpillConformanceTests
             // on each architecture, including a file engine.
             // Recording a reference archive is the only mode that omits the committed guard.
             if (Environment.GetEnvironmentVariable("SQ_L4B_ALLOCATION_RECORD") is null)
-            { measured.ShouldBeLessThanOrEqualTo(WindowAllocationPin(shape, RuntimeInformation.ProcessArchitecture)); }
+            {
+                if (OperatingSystem.IsLinux() && RuntimeInformation.ProcessArchitecture == Architecture.X64)
+                {
+                    // b135bfb6, linux-x64 Release. All engine, registration and
+                    // temp-directory configurations recorded the same total per shape.
+                    measured.ShouldBe(shape switch
+                    {
+                        0 => 172616000L,
+                        1 => 90448000L,
+                        2 => 145064000L,
+                        3 => 17272000L,
+                        4 => 137096000L,
+                        5 => 76168000L,
+                        _ => throw new ArgumentOutOfRangeException(nameof(shape)),
+                    });
+                }
+                if (shape <= 3) { measured.ShouldBeLessThanOrEqualTo(WindowAllocationPin(shape, RuntimeInformation.ProcessArchitecture)); }
+            }
         }
 
         async Task<long> MeasureTableAsAsync(int count)

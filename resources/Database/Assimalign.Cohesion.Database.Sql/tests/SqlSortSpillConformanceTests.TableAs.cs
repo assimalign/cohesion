@@ -117,7 +117,6 @@ public sealed partial class SqlSortSpillConformanceTests
 
     [Theory(DisplayName = "Cohesion Test [Sql] - CTAS source roots retain root SELECT's unsupported spill refusals (#1789)")]
     [InlineData("SELECT DISTINCT id FROM t ORDER BY k", "CS05067")]
-    [InlineData("SELECT id,COUNT(*) OVER() AS n FROM t ORDER BY id", "CS05079")]
     [InlineData("SELECT id,COUNT(*) AS n FROM t GROUP BY GROUPING SETS ((id)) ORDER BY id", "CS05067")]
     [InlineData("SELECT id,(SELECT u.id FROM u WHERE u.id=t.id) AS n FROM t ORDER BY id", "CS05067")]
     [InlineData("SELECT nextval('s') AS n,id FROM t ORDER BY k", "CS05067")]
@@ -137,6 +136,43 @@ public sealed partial class SqlSortSpillConformanceTests
         database.Catalog.TryGetTable("dbo", "archive", out _).ShouldBeFalse();
         TempBytes(engine.TempSpace!).ShouldBe(0); Files(engine).ShouldBe(0);
         session.LastStatementMetrics!.HashMemoryBytes.ShouldBe(0); session.LastStatementMetrics.PlainSelectMemoryBytes.ShouldBe(0);
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Sql] - CTAS over an unpartitioned window preserves archived rows and its zero-quota refusal (#1789)")]
+    [InlineData(262144, 0)]
+    [InlineData(262144, 67108864)]
+    [InlineData(16777216, 0)]
+    public async Task ExecuteAsync_TableAsUnpartitionedWindow_ShouldPreserveArchivedRows(long grant, long quota)
+    {
+        // Arrange: b135bfb6 refused at 256 KiB after 1,033 records with either quota.
+        // At 16 MiB it copied all 4,000 ids with 4,000 in every count cell.
+        var token = CancellationToken.None;
+        await using var engine = await Create("ctas-window", grant, quota: quota);
+        var database = await engine.CreateDatabaseAsync("db", token);
+        await using var session = await database.CreateSessionAsync(token);
+        await Seed(session);
+        const string sql = "CREATE TABLE archive AS SELECT id,COUNT(*) OVER() AS n FROM t ORDER BY id";
+
+        // Act / Assert
+        if (grant == 262144 && quota == 0)
+        {
+            var failure = await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync(sql, cancellationToken: token));
+            failure.Diagnostics[0].Code.ShouldBe("CS05079");
+            failure.Diagnostics[0].Message.ShouldBe("Window state exceeds the statement memory budget of 262144 bytes.");
+            session.LastStatementMetrics!.RecordsExamined.ShouldBe(1033);
+            database.Catalog.TryGetTable("dbo", "archive", out _).ShouldBeFalse();
+        }
+        else
+        {
+            (await session.ExecuteAsync(sql, cancellationToken: token)).AffectedCount.ShouldBe(4000);
+            session.LastStatementMetrics!.RecordsExamined.ShouldBe(4000);
+            await using var copy = (DatabaseResultSet)await session.ExecuteAsync("SELECT id,n FROM archive ORDER BY id", cancellationToken: token);
+            var rows = await Rows(copy, token);
+            rows.Select(row => (int)row.Cells[0]!).ShouldBe(Enumerable.Range(0, 4000));
+            rows.All(row => Equals(row.Cells[1], 4000L)).ShouldBeTrue();
+        }
+        TempBytes(engine.TempSpace!).ShouldBe(0);
+        Files(engine).ShouldBe(0);
     }
 
     [Fact(DisplayName = "Cohesion Test [Sql] - CTAS inferred SQL/JSON domain checks also exclude source spill (#1789)")]

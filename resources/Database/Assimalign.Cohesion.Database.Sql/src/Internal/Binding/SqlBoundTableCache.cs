@@ -12,6 +12,13 @@ using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql.Internal;
 
+internal enum SqlValueSpillMode : byte
+{
+    None,
+    ValueRuns,
+    ValueRunsAndIndexedPartitions,
+}
+
 /// <summary>
 /// The database's bound table versions: successful bindings of a version's persisted CHECKs and
 /// DEFAULTs are shared by validated writes.
@@ -87,12 +94,13 @@ internal sealed class SqlBoundTableCache
     internal SqlFunctionEnvironment NativeFunctions => _native;
 
     internal SqlFunctionEnvironment Functions => Volatile.Read(ref _state).Functions;
-    internal bool CanSpillValues => Volatile.Read(ref _state).CanSpillValues;
+    internal SqlValueSpillMode ValueSpillMode => Volatile.Read(ref _state).ValueSpillMode;
+    internal bool CanSpillValues => ValueSpillMode != SqlValueSpillMode.None;
 
-    internal SqlFunctionEnvironment CaptureFunctions(out bool canSpillValues)
+    internal SqlFunctionEnvironment CaptureFunctions(out SqlValueSpillMode valueSpillMode)
     {
         var state = Volatile.Read(ref _state);
-        canSpillValues = state.CanSpillValues;
+        valueSpillMode = state.ValueSpillMode;
         return state.Functions;
     }
 
@@ -733,22 +741,26 @@ internal sealed class SqlBoundTableCache
 
     private sealed record JsonWriteUsage(ulong Generation, bool Used);
 
-    private static bool SpillValuesSafe(SqlFunctionEnvironment functions)
+    private static SqlValueSpillMode GetValueSpillMode(SqlFunctionEnvironment functions)
     {
         // SQL compares values. Opaque application code can additionally observe CLR
         // reference identity, including through a later consumer of a window CTE.
         // A value-only temp codec cannot promise that identity. Keep the base owner
         // for such catalogs, rather than changing the callback's result on decoding.
-        if (functions.Types.HasApplicationCasts || functions.Types.HasDomainChecks) { return false; }
-        if (!functions.Catalog.HasApplicationFunctions) { return true; }
+        if (functions.Types.HasApplicationCasts || functions.Types.HasDomainChecks) { return SqlValueSpillMode.None; }
+        var mode = SqlValueSpillMode.ValueRunsAndIndexedPartitions;
+        if (!functions.Catalog.HasApplicationFunctions) { return mode; }
         foreach (var function in functions.Catalog)
         {
             if (SqlStandardLibrary.Contains(function)) { continue; }
+            // A numeric SQL function keeps the existing partition-at-a-time window
+            // path. Any SQL-defined body excludes the indexed partition fallback.
+            if (function is SqlExpressionFunction) { mode = SqlValueSpillMode.ValueRuns; }
             foreach (var parameter in function.Parameters)
-            { if (ReferenceParameter(parameter)) { return false; } }
-            if (function.VariadicParameter is { } variadic && ReferenceParameter(variadic)) { return false; }
+            { if (ReferenceParameter(parameter)) { return SqlValueSpillMode.None; } }
+            if (function.VariadicParameter is { } variadic && ReferenceParameter(variadic)) { return SqlValueSpillMode.None; }
         }
-        return true;
+        return mode;
 
         static bool ReferenceParameter(SqlType parameter) => parameter.IsPseudo || parameter.Storage.Type is
             DatabaseType.String or DatabaseType.Character or DatabaseType.Binary or DatabaseType.Json or DatabaseType.JsonBinary;
@@ -764,7 +776,7 @@ internal sealed class SqlBoundTableCache
         internal readonly ConditionalWeakTable<SqlCatalogTable, SqlBindingEntry<SqlBoundTable>> Bound = new();
         internal readonly ConditionalWeakTable<SqlCatalogTable, ConditionalWeakTable<SqlCatalogIndex, SqlBindingEntry<SqlBoundExpression>>> IndexPredicates = new();
         internal readonly SqlFunctionEnvironment Functions;
-        internal readonly bool CanSpillValues;
+        internal readonly SqlValueSpillMode ValueSpillMode;
         internal ulong ValidatedGeneration;
         internal SqlBindingEntry<Validation>? Validation;
         internal bool HasUnresolvedIndexPredicates;
@@ -774,7 +786,7 @@ internal sealed class SqlBoundTableCache
         {
             _owner = owner;
             Functions = functions;
-            CanSpillValues = SpillValuesSafe(functions);
+            ValueSpillMode = GetValueSpillMode(functions);
             // A new environment has no validated predicate bindings yet. Keep the DML
             // guard armed until validation proves this generation has no unresolved index.
             HasUnresolvedIndexPredicates = owner._catalog.Tables.Any(table =>

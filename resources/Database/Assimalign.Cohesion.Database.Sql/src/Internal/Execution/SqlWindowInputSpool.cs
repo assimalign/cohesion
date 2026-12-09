@@ -40,6 +40,12 @@ internal sealed class SqlWindowInputSpool : DatabaseResultSet, IDisposable
         _run = _statement.CreateRun(token);
     }
 
+    internal SqlWindowInputSpool(SqlStatementMetrics metrics, long budget, StorageTempStatement statement, CancellationToken token)
+    {
+        _metrics = metrics; _budget = budget; _statement = statement;
+        _run = statement.CreateRun(token);
+    }
+
     internal SqlWindowInputSpool(SqlStatementMetrics metrics, long budget, StorageTempStatement statement,
         StorageTempSortReader sorted, long maximumDecoded, long count)
     {
@@ -127,10 +133,11 @@ internal sealed class SqlWindowInputSpool : DatabaseResultSet, IDisposable
         _maximumDecoded = Math.Max(_maximumDecoded, decoded); Count++;
     }
 
-    internal void Seal(CancellationToken token)
+    internal void Seal(CancellationToken token, bool releaseWriter = false)
     {
         if (_sealed) { return; }
         _run!.Seal(token); _sealed = true;
+        if (releaseWriter) { _scratch = null; }
         SqlHashSpillMetrics.RefreshJoin(_metrics, _statement);
         SqlSortSpillMetrics.RecordOutput(_metrics, _statement);
         SqlRowCollector.ObserveSpill?.Invoke("window-input");

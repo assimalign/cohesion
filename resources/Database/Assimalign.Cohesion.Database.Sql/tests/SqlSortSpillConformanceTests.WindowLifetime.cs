@@ -14,48 +14,131 @@ namespace Assimalign.Cohesion.Database.Sql.Tests;
 
 public sealed partial class SqlSortSpillConformanceTests
 {
-    [Theory(DisplayName = "Cohesion Test [Sql] - One oversized window partition keeps CS05079 until paged access (#1789)")]
-    [InlineData("PARTITION BY 0 ORDER BY id")]
-    [InlineData("")]
-    public async Task ExecuteAsync_WindowOversizedPartition_ShouldKeepRefusal(string window)
+    [Theory(DisplayName = "Cohesion Test [Sql] - One 8000-row window partition spools with either an explicit or an empty partition key (#1789)")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ExecuteAsync_WindowOversizedPartition_ShouldPreserveArchivedRows(bool partitioned)
     {
-        // Arrange
+        // Arrange: b135bfb6 refused both at this grant. At 16 MiB it returned
+        // ids 0..7999 in input order with the corresponding one-based ROW_NUMBER.
+        var token = CancellationToken.None;
         await using var engine = await CreateWindowAsync("window-large-partition", 262144);
-        await using var session = await (await engine.CreateDatabaseAsync("db")).CreateSessionAsync(); await Seed(session,8000);
+        await using var session = await (await engine.CreateDatabaseAsync("db", token)).CreateSessionAsync(token);
+        await Seed(session, 8000);
+        string clause = partitioned ? "PARTITION BY 0 ORDER BY id" : "";
+        string sql = $"SELECT id,ROW_NUMBER() OVER({clause}) FROM t";
+
         // Act
-        var failure = await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync($"SELECT id,ROW_NUMBER() OVER({window}) FROM t"));
+        await using (var set = (DatabaseResultSet)await session.ExecuteAsync(sql, cancellationToken: token))
+        {
+            var rows = await Rows(set, token);
+
+            // Assert
+            rows.Length.ShouldBe(8000);
+            rows.Select(row => (int)row.Cells[0]!).ShouldBe(Enumerable.Range(0, 8000));
+            rows.Select(row => (long)row.Cells[1]!).ShouldBe(Enumerable.Range(1, 8000).Select(i => (long)i));
+            session.LastStatementMetrics!.RecordsExamined.ShouldBe(8000);
+        }
+        session.LastStatementMetrics!.HashMemoryBytes.ShouldBe(0);
+        session.LastStatementMetrics.PlainSelectMemoryBytes.ShouldBe(0);
+        TempBytes(engine.TempSpace!).ShouldBe(0);
+        Files(engine).ShouldBe(0);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Sql] - An oversized partition stops at the archived millionth recomputation visit (#1789)")]
+    public async Task ExecuteAsync_OversizedWindowRecomputation_ShouldKeepVisitCap()
+    {
+        // Arrange: b135bfb6 refused CS05079 here before its first visit. At 16 MiB
+        // it counted exactly one million transitions before reporting CS05084.
+        var token = CancellationToken.None;
+        await using var engine = await CreateWindowAsync("window-partition-cap", 262144);
+        await using var session = await (await engine.CreateDatabaseAsync("db", token)).CreateSessionAsync(token);
+        await Seed(session, 1414);
+        const string sql = "SELECT window_sum(id) OVER(PARTITION BY 0 ORDER BY id ROWS UNBOUNDED PRECEDING) FROM t LIMIT 1";
+
+        // Act
+        var failure = await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync(sql, cancellationToken: token));
+
         // Assert
-        failure.Diagnostics[0].Code.ShouldBe("CS05079");
-        session.LastStatementMetrics!.HashMemoryBytes.ShouldBe(0); session.LastStatementMetrics.PlainSelectMemoryBytes.ShouldBe(0);
-        TempBytes(engine.TempSpace!).ShouldBe(0); Files(engine).ShouldBe(0);
+        failure.Diagnostics[0].Code.ShouldBe("CS05084");
+        failure.Diagnostics[0].Message.ShouldBe("Window frame recomputation exceeded the statement limit of 1000000 input visits.");
+        session.LastStatementMetrics!.WindowFrameWorkVisits.ShouldBe(1000000);
+        session.LastStatementMetrics.RecordsExamined.ShouldBe(1414);
+        TempBytes(engine.TempSpace!).ShouldBe(0);
+        Files(engine).ShouldBe(0);
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql] - Closing the session or engine during a spilled window releases unregistered stage runs (#1789)")]
-    [InlineData(false)] [InlineData(true)]
-    public async Task ExecuteAsync_WindowOwnerStops_ShouldReleaseStageRuns(bool engineClose)
+    [InlineData(false, "window-keys")] [InlineData(true, "window-keys")]
+    [InlineData(false, "window-partition-sealed")] [InlineData(true, "window-partition-sealed")]
+    public async Task ExecuteAsync_WindowOwnerStops_ShouldReleaseStageRuns(bool engineClose, string phaseToClose)
     {
         // Arrange
         await using var engine = await CreateWindowAsync("window-owner-close", 262144);
         await using var session = await (await engine.CreateDatabaseAsync("db")).CreateSessionAsync(); await Seed(session);
         Task closing = Task.CompletedTask; bool exercised = false;
+        long closedBytes = -1;
+        int closedFiles = -1;
         SqlRowCollector.ObserveSpill = phase =>
         {
-            if (phase != "window-keys" || exercised) { return; }
+            if (phase != phaseToClose || exercised) { return; }
             exercised = true; closing = engineClose ? engine.DisposeAsync().AsTask() : session.DisposeAsync().AsTask();
+            if (!engineClose && phaseToClose == "window-partition-sealed")
+            {
+                // Sample with the query still stopped inside the observer. Disposal
+                // must close the statement even if evaluation never resumes.
+                closing.WaitAsync(TimeSpan.FromSeconds(30)).GetAwaiter().GetResult();
+                closedBytes = TempBytes(engine.TempSpace!);
+                closedFiles = Files(engine);
+            }
         };
         try
         {
             // Act
             var failure = await Record.ExceptionAsync(async () =>
-            { await using var result = (DatabaseResultSet)await session.ExecuteAsync("SELECT id,ROW_NUMBER() OVER(PARTITION BY id%100 ORDER BY id) FROM t"); });
+            { await using var result = (DatabaseResultSet)await session.ExecuteAsync(phaseToClose == "window-keys"
+                ? "SELECT id,ROW_NUMBER() OVER(PARTITION BY id%100 ORDER BY id) FROM t"
+                : "SELECT id,ROW_NUMBER() OVER(PARTITION BY 0 ORDER BY id) FROM t LIMIT 1"); });
             await closing.WaitAsync(TimeSpan.FromSeconds(30));
             // Assert
             exercised.ShouldBeTrue(); failure.ShouldNotBeNull();
             (failure is OperationCanceledException or ObjectDisposedException).ShouldBeTrue();
+            if (!engineClose && phaseToClose == "window-partition-sealed")
+            { closedBytes.ShouldBe(0); closedFiles.ShouldBe(0); }
             session.LastStatementMetrics!.HashMemoryBytes.ShouldBe(0); session.LastStatementMetrics.PlainSelectMemoryBytes.ShouldBe(0);
             TempBytes(engine.TempSpace!).ShouldBe(0); Files(engine).ShouldBe(0);
         }
         finally { SqlRowCollector.ObserveSpill = null; }
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Sql] - The session closes a shared partition statement until its last nested stage detaches (#1789)")]
+    public async Task DisposeAsync_NestedWindowPartitionStages_ShouldRetainOuterRegistration()
+    {
+        // Arrange
+        var token = CancellationToken.None;
+        await using var engine = await CreateWindowAsync("window-nested-ownership", 262144);
+        await using var session = await (await engine.CreateDatabaseAsync("db", token)).CreateSessionAsync(token);
+        using var statement = engine.TempSpace!.CreateStatement(65536);
+        using var run = statement.CreateRun(token);
+        run.Append([1], token);
+        run.Seal(token);
+        var outer = SqlSpillLifetime.AttachStatement(session, statement);
+        var inner = SqlSpillLifetime.AttachStatement(session, statement);
+        using var other = engine.TempSpace.CreateStatement(65536);
+        var separate = SqlSpillLifetime.AttachStatement(session, other);
+
+        // Act
+        separate.DetachStatement(other);
+        separate.DetachStatement(other);
+        inner.DetachStatement(statement);
+        await session.DisposeAsync();
+
+        // Assert
+        TempBytes(engine.TempSpace).ShouldBe(0);
+        Files(engine).ShouldBe(0);
+        Should.Throw<ObjectDisposedException>(() => statement.CreateRun(token));
+        Should.Throw<ObjectDisposedException>(() => SqlSpillLifetime.AttachStatement(session, statement));
+        outer.DetachStatement(statement);
     }
 
     [Fact(DisplayName = "Cohesion Test [Sql] - Damaged window sorted input raises located CK05004 and releases every stage owner (#1789)")]
@@ -86,10 +169,47 @@ public sealed partial class SqlSortSpillConformanceTests
         (await session.ExecuteAsync("SELECT 1")).Status.ShouldBe(DatabaseResultStatus.Success);
     }
 
+    [Theory(DisplayName = "Cohesion Test [Sql] - Damaged indexed window rows and positions release the partition and preserve the database (#1789)")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ExecuteAsync_WindowPartitionDamage_ShouldCloseBothRuns(bool damageIndex)
+    {
+        // Arrange. The two new runs are the only sealed runs of partition length
+        // after the single sorted input has been fully consumed.
+        var token = CancellationToken.None;
+        await using var engine = await CreateWindowAsync("window-partition-damage", 262144);
+        await using var session = await (await engine.CreateDatabaseAsync("db", token)).CreateSessionAsync(token);
+        await Seed(session);
+        bool damaged = false;
+        SqlRowCollector.ObserveSpill = phase =>
+        {
+            if (phase != "window-partition-sealed") { return; }
+            var run = StatementRuns(engine.TempSpace!).Single(run => run.IsSealed && run.RecordCount == 4000 &&
+                (run.MaximumRecordLength == sizeof(long)) == damageIndex);
+            System.IO.RandomAccess.Write(Handle(run), new byte[] { 255 }, 0);
+            damaged = true;
+        };
+        try
+        {
+            // Act
+            var failure = await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync(
+                "SELECT id,ROW_NUMBER() OVER(PARTITION BY 0 ORDER BY id) FROM t LIMIT 1", cancellationToken: token));
+
+            // Assert
+            damaged.ShouldBeTrue();
+            failure.Diagnostics[0].Code.ShouldBe("CK05004");
+            session.LastStatementMetrics!.HashMemoryBytes.ShouldBe(0);
+            TempBytes(engine.TempSpace!).ShouldBe(0); Files(engine).ShouldBe(0);
+            engine.OfflineDatabases.ShouldBeEmpty();
+        }
+        finally { SqlRowCollector.ObserveSpill = null; }
+    }
+
     [Theory(DisplayName = "Cohesion Test [Sql] - Window stage runs consume no client result slots and ANALYZE reports their spills (#1789)")]
     [InlineData("SELECT id,ROW_NUMBER() OVER(PARTITION BY id%100 ORDER BY k) FROM t LIMIT 1")]
     [InlineData("SELECT t.id,ROW_NUMBER() OVER(PARTITION BY t.id%100 ORDER BY t.k) FROM t CROSS JOIN u LIMIT 1")]
     [InlineData("SELECT id,COUNT(*),ROW_NUMBER() OVER(PARTITION BY id%100 ORDER BY COUNT(*)) FROM t GROUP BY id LIMIT 1")]
+    [InlineData("SELECT id,ROW_NUMBER() OVER(PARTITION BY 0 ORDER BY id) FROM t LIMIT 1")]
     public async Task ExecuteAsync_WindowStageRuns_ShouldNotUseResultSlots(string sql)
     {
         // Arrange
@@ -103,10 +223,26 @@ public sealed partial class SqlSortSpillConformanceTests
             long before = TempBytes(engine.TempSpace!);
             // Act
             await using (var result = (DatabaseResultSet)await session.ExecuteAsync(sql))
-            { (await Rows(result)).ShouldHaveSingleItem(); result.ShouldBeOfType<SqlMaterializedResultSet>(); }
+            {
+                var row = (await Rows(result)).ShouldHaveSingleItem();
+                if (sql.Contains("PARTITION BY 0", StringComparison.Ordinal)) { row.Cells.ShouldBe(new object?[] { 0, 1L }); }
+                result.ShouldBeOfType<SqlMaterializedResultSet>();
+            }
             await using var explained = (DatabaseResultSet)await session.ExecuteAsync("EXPLAIN ANALYZE " + sql);
             // Assert
-            (await Rows(explained)).Any(row => Equals(row.Cells[2], "WindowAgg") && row.Cells.Any(cell => cell is string detail && detail.Contains("spilled_bytes=",StringComparison.Ordinal) && detail.Contains("spill_runs=",StringComparison.Ordinal))).ShouldBeTrue();
+            var planRows = await Rows(explained);
+            planRows.Any(row => Equals(row.Cells[2], "WindowAgg") && row.Cells.Any(cell => cell is string detail && detail.Contains("spilled_bytes=",StringComparison.Ordinal) && detail.Contains("spill_runs=",StringComparison.Ordinal))).ShouldBeTrue();
+            if (sql.Contains("PARTITION BY 0", StringComparison.Ordinal))
+            {
+                // b135bfb6 refused CS05079 at this grant. At 16 MiB this exact
+                // statement, with eight outstanding results, returned (0, 1).
+                var window = planRows.Single(row => Equals(row.Cells[2], "WindowAgg"));
+                ((string)window.Cells[5]!).ShouldStartWith("partition=0; order=id ASC NULLS FIRST; frames=ROW_NUMBER:RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW (default); frame_visits=0; transitions=0; inverse_transitions=0; boundary_visits=0; functions=ROW_NUMBER; sort_shared=false; sort_count=1; spilled_bytes=");
+                ((string)window.Cells[5]!).ShouldContain("spill_merge_passes=", Case.Sensitive);
+                window.Cells[7].ShouldBe(4000L);
+                planRows.Count(row => row.Cells[5] is string detail && detail.Contains("spilled_bytes=", StringComparison.Ordinal)).ShouldBe(1);
+                session.LastStatementMetrics!.RecordsExamined.ShouldBe(4000);
+            }
             TempBytes(engine.TempSpace!).ShouldBe(before);
             session.LastStatementMetrics!.HashMemoryBytes.ShouldBe(0); session.LastStatementMetrics.PlainSelectMemoryBytes.ShouldBe(0);
         }

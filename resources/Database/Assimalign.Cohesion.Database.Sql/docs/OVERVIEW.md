@@ -39,10 +39,11 @@ HAVING and DISTINCT/ORDER BY/pagination, with named windows and shared compatibl
 (#1526, SQ-W1/SQ-W2/SQ-W3). ROWS, RANGE distances, GROUPS, exclusion, aggregate windows
 with FILTER and FIRST_VALUE/LAST_VALUE/NTH_VALUE execute over their frames. Native moving
 aggregates use inverse transitions or monotonic queues; NULL treatment is supported.
-Eligible partitioned stages spool input/output and sort one charged partition at a time
-on the existing grant refusal (#1789). Group/encounter order and evaluation are
-preserved; an oversized single partition and reference-observing application catalogs keep
-the existing owner. DESIGN.md records the exact eligibility and capacity limits.
+Eligible windows spool input and output on the existing grant refusal (#1789).
+OVER () and OVER (ORDER BY ...) use one partition for the entire input.
+When one sorted partition exceeds the remaining grant, indexed temporary rows support frame and
+navigation reads anywhere in that partition. The evaluator preserves group and encounter order.
+Reference-observing application catalogs keep the existing owner. DESIGN.md records the exact eligibility and capacity limits.
 
 ALTER COLUMN TYPE with optional COLLATE and USING converts original-row values through the
 shared exclusive rewrite, rechecks defaults/constraints/FKs and atomically replaces rows/indexes
