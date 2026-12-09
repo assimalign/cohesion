@@ -2,7 +2,7 @@
 
 `fabric/` is the application model: the resource model an application is declared in, the
 application and resource manager contracts that read that model, and one folder per resource area
-with the area's resource types. It holds no platform implementation: platforms live in
+with the area's resource types. It also holds the in-process platform. Container platforms live in
 `cohesion-platforms`. Read `fabric/README.md` and the project's `docs/DESIGN.md`, when it has one,
 before changing a fabric project.
 
@@ -20,6 +20,7 @@ fabric/
 │   ├── Assimalign.Cohesion.Fabric.ResourceManager/          resource manager contracts
 │   └── Assimalign.Cohesion.Fabric.ResourceManager.Hosting/  resource manager on the shared host
 ├── Identity/     Fabric.Identity, Fabric.ResourceManager.Identity
+├── InProcess/    Fabric.ResourceManager.InProcess, Fabric.ResourceManager.Hosting.InProcess
 ├── Networking/   Fabric.Networking, Fabric.ResourceManager.Networking (parked)
 ├── Programs/     Fabric.Programs
 ├── Storage/      Fabric.Storage, Fabric.ResourceManager.Storage
@@ -81,7 +82,7 @@ name, which catches a transitive, package or `HintPath` copy. Harness folders (`
 | --- | --- | --- |
 | **COHLIB001** | A project under `libraries/`, `fabric/` or `sdks/` never references or resolves a `resources/` project | Build error |
 | **COHFAB002** | Layering inside `fabric/`. `Core/Assimalign.Cohesion.Fabric` references no other fabric project. An area model (`fabric/<Area>/Assimalign.Cohesion.Fabric.<Area>`) may reference only the shared model and other area models. Any other project under `fabric/Core/` references fabric projects under `fabric/Core/` only | Build error |
-| **COHFAB003** | Within `fabric/`, only Fabric.Application.Hosting and Fabric.ResourceManager.Hosting may reference `Assimalign.Cohesion.Hosting`, `Hosting.*` or `Assimalign.Cohesion.DependencyInjection`. No shipped fabric project references Fabric.Application.Hosting | Build error |
+| **COHFAB003** | Within `fabric/`, only Fabric.Application.Hosting, Fabric.ResourceManager.Hosting and Fabric.ResourceManager.Hosting.InProcess may reference `Assimalign.Cohesion.Hosting`, `Hosting.*` or `Assimalign.Cohesion.DependencyInjection`. No shipped fabric project references Fabric.Application.Hosting | Build error |
 | **COHRES005** | Inside `resources/`, only `Assimalign.Cohesion.ResourceManager.Hosting`, an area's `<Area>.ResourceProvider` and the ResourceManager area's framework producers may resolve a fabric assembly | Build error |
 | **COHRES006** | A `resources/` `<Area>.ResourceProvider` never resolves its own area root | Build error |
 | **COHNS001** | Every project pins `<RootNamespace>` in its own project file | Build error |
@@ -92,10 +93,12 @@ fabric project that COHFAB003 allows.
 Comments in `Build.Rules.targets` still cite older labels: F1 is COHLIB001 as it applies to
 `fabric/`, F3 is COHRES005 and F6 is COHFAB002.
 
-**The one standing exemption.** Fabric.ResourceManager.Hosting may reference the shared host and
+**The two standing exemptions.** Fabric.ResourceManager.Hosting may reference the shared host and
 dependency injection, as Fabric.Application.Hosting does. It is the resource manager's composition
-root and runs on the shared host (decided 2026-12-07). It is the second path in COHFAB003, and it
-still may not reference Fabric.Application.Hosting.
+root and runs on the shared host (decided 2026-12-07). Fabric.ResourceManager.Hosting.InProcess
+also may reference them. It is the composition root that runs one resource manager and its
+programs in one process (decided 2026-12-08). COHFAB003 names each exact project path. Neither
+resource manager hosting project may reference Fabric.Application.Hosting.
 
 ## Code rules specific to fabric
 
@@ -250,10 +253,9 @@ Programs test project keeps its old file name so `.github/actions/build`, which 
 `<name>/tests/<name>.Tests.csproj` when it exists, does not pick it up. A parked project comes back
 by rewriting it against the current model and then following the checklist below.
 
-**Removed, to be written again.** The in-process platform project, `Fabric.InProcess`, was removed
-on 2026-12-07 because it was written against the removed model and did not build. A local platform
-is to be written again on this model at a later date (decided 2026-12-07). The COHFAB002 area model
-pattern in `Build.Rules.targets` still excludes an `InProcess` folder, and no such folder exists now.
+`Fabric.ResourceManager.InProcess` runs workload and volume providers against the current model.
+It owns entry-point tasks. `Fabric.ResourceManager.Hosting.InProcess` composes the platform with
+one resource manager and owns their lifetime.
 
 ## Wiring a new fabric project
 

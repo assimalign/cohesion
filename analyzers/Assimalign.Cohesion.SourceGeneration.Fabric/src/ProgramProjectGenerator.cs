@@ -16,7 +16,7 @@ using Assimalign.Cohesion.SourceGeneration.Fabric.Internal;
 namespace Assimalign.Cohesion.SourceGeneration.Fabric;
 
 /// <summary>
-/// Generates a project type under <c>Projects</c> for each program project an application host references.
+/// Generates project types and callable program entries under <c>Projects</c>.
 /// </summary>
 /// <remarks>
 /// The build hands each referenced program project over as an additional file, with the resource type the
@@ -26,6 +26,7 @@ namespace Assimalign.Cohesion.SourceGeneration.Fabric;
 public sealed class ProgramProjectGenerator : IIncrementalGenerator
 {
     private const string ContainerName = "Projects";
+    private const string ProgramsName = "Programs";
     private const string ContractMetadataName = "Assimalign.Cohesion.Fabric.IProgramProject`1";
     private const string ResourceMetadataName = "Assimalign.Cohesion.Fabric.IResource";
     private const string MetadataPrefix = "build_metadata.AdditionalFiles.";
@@ -104,6 +105,7 @@ public sealed class ProgramProjectGenerator : IIncrementalGenerator
         var refusals = ImmutableArray.CreateBuilder<Refusal>();
         var names = new HashSet<string>(StringComparer.Ordinal);
         var source = new StringBuilder();
+        var entries = new StringBuilder();
         foreach (var project in projects.OfType<ProgramProject>()
             .OrderBy(static project => project.Name, StringComparer.Ordinal)
             .ThenBy(static project => project.File, StringComparer.Ordinal))
@@ -123,10 +125,15 @@ public sealed class ProgramProjectGenerator : IIncrementalGenerator
             }
 
             AppendProject(source, contract, resourceType, project, identifier);
+            if (FindBridge(compilation, project.AssemblyName) is { } bridge)
+            {
+                entries.Append("            [").Append(identifier).Append(".Path] = ")
+                    .Append(bridge.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)).AppendLine(".RunTierAsync,");
+            }
         }
 
         return new ProjectsOutput(
-            names.Count == 0 ? null : Emit(source),
+            names.Count == 0 ? null : Emit(source, entries),
             new EquatableArray<Refusal>(refusals.ToImmutable()));
     }
 
@@ -136,6 +143,44 @@ public sealed class ProgramProjectGenerator : IIncrementalGenerator
             && (SymbolEqualityComparer.Default.Equals(type, resource) || type.AllInterfaces.Contains(resource, SymbolEqualityComparer.Default))
                 ? type
                 : null;
+
+    private static INamedTypeSymbol? FindBridge(Compilation compilation, string? assemblyName)
+    {
+        if (assemblyName is null)
+        {
+            return null;
+        }
+
+        // Use the same assembly-name transformation as ProgramBridgeGenerator, without C# keyword escapes
+        // because the lookup uses metadata names.
+        string[] segments = assemblyName.Split('.');
+        for (int index = 0; index < segments.Length; index++)
+        {
+            string name = new(segments[index]
+                .Select(static character => char.IsLetterOrDigit(character) ? character : '_').ToArray());
+            segments[index] = name.Length == 0 || char.IsDigit(name[0]) ? "_" + name : name;
+        }
+        string metadataName = "Assimalign.Cohesion.Generated." + string.Join(".", segments) + ".ProgramBridge";
+        if (compilation.GetTypeByMetadataName(metadataName) is not { IsStatic: true, DeclaredAccessibility: Accessibility.Public } bridge
+            || !string.Equals(bridge.ContainingAssembly.Name, assemblyName, StringComparison.Ordinal)
+            || !compilation.References.Any(reference => (reference.Properties.Aliases.IsDefaultOrEmpty
+                    || reference.Properties.Aliases.Contains("global"))
+                && SymbolEqualityComparer.Default.Equals(compilation.GetAssemblyOrModuleSymbol(reference), bridge.ContainingAssembly)))
+        {
+            return null;
+        }
+
+        var integer = compilation.GetSpecialType(SpecialType.System_Int32);
+        var task = compilation.GetTypeByMetadataName("System.Threading.Tasks.Task`1")?.Construct(integer);
+        return bridge.GetMembers("RunTierAsync").OfType<IMethodSymbol>().Any(method =>
+            method is { IsStatic: true, IsAbstract: false, IsGenericMethod: false,
+                DeclaredAccessibility: Accessibility.Public, RefKind: RefKind.None, Parameters.Length: 2 }
+            && SymbolEqualityComparer.Default.Equals(method.ReturnType, task)
+            && method.Parameters[0] is { RefKind: RefKind.None, Type.SpecialType: SpecialType.System_String }
+            && method.Parameters[1] is { RefKind: RefKind.None, Type: IArrayTypeSymbol { IsSZArray: true, ElementType.SpecialType: SpecialType.System_String } })
+                ? bridge
+                : null;
+    }
 
     private static void AppendProject(StringBuilder source, INamedTypeSymbol contract, INamedTypeSymbol resourceType, ProgramProject project, string identifier)
     {
@@ -163,8 +208,9 @@ public sealed class ProgramProjectGenerator : IIncrementalGenerator
         source.AppendLine("    }");
     }
 
-    private static string Emit(StringBuilder projects)
+    private static string Emit(StringBuilder projects, StringBuilder entries)
     {
+        const string entryPoint = "global::System.Func<string?, string[], global::System.Threading.Tasks.Task<int>>";
         var source = new StringBuilder();
         source.AppendLine("// <auto-generated/>");
         source.AppendLine("#nullable enable");
@@ -173,7 +219,19 @@ public sealed class ProgramProjectGenerator : IIncrementalGenerator
         source.AppendLine("/// The program projects this project references, one type for each.");
         source.AppendLine("/// </summary>");
         source.Append("internal static partial class ").AppendLine(ContainerName);
-        source.Append('{');
+        source.AppendLine("{");
+        source.AppendLine("    /// <summary>");
+        source.AppendLine("    /// The entry points supplied by referenced program assemblies, keyed by project path.");
+        source.AppendLine("    /// </summary>");
+        source.Append("    public static global::System.Collections.Generic.IReadOnlyDictionary<string, ")
+            .Append(entryPoint).Append("> ").Append(ProgramsName).AppendLine(" { get; } =");
+        source.Append("        new global::System.Collections.ObjectModel.ReadOnlyDictionary<string, ")
+            .Append(entryPoint).AppendLine(">(");
+        source.Append("        new global::System.Collections.Generic.Dictionary<string, ").Append(entryPoint)
+            .AppendLine(">(global::System.StringComparer.Ordinal)");
+        source.AppendLine("        {");
+        source.Append(entries);
+        source.AppendLine("        });");
         source.Append(projects);
         source.AppendLine("}");
         return source.ToString();
@@ -195,8 +253,8 @@ public sealed class ProgramProjectGenerator : IIncrementalGenerator
 
         string identifier = builder.ToString();
 
-        // A nested type cannot carry the name of the type that holds it.
-        if (identifier == ContainerName)
+        // Reserve the enclosing type's name and its program dictionary.
+        if (identifier is ContainerName or ProgramsName)
         {
             return identifier + "_";
         }

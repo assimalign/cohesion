@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+	<PropertyGroup>
+		<RootNamespace>Assimalign.Cohesion.Fabric.ResourceManager.InProcess.Tests</RootNamespace>
+		<Nullable>enable</Nullable>
+		<IsPackable>false</IsPackable>
+	</PropertyGroup>
+	<ItemGroup>
+		<CohesionPackageReference Include="Microsoft.NET.Test.Sdk" />
+		<CohesionPackageReference Include="Shouldly" />
+		<CohesionPackageReference Include="xunit" />
+		<CohesionPackageReference Include="xunit.runner.visualstudio" />
+		<CohesionPackageReference Include="coverlet.collector" />
+	</ItemGroup>
+	<ItemGroup>
+		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.ResourceManager.InProcess" />
+		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.InProcess.WebFixture" />
+		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.ResourceManager.Hosting" />
+		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.ResourceManager.Web" />
+	</ItemGroup>
+	<ItemGroup>
+		<CohesionAnalyzerReference Include="Assimalign.Cohesion.SourceGeneration.Fabric" />
+	</ItemGroup>
+	<Import Project="..\..\..\Programs\Assimalign.Cohesion.Fabric.Programs\buildTransitive\Assimalign.Cohesion.Fabric.Programs.targets" />
+</Project>

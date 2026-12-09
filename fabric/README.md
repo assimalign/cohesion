@@ -20,6 +20,8 @@ Names drop the `Assimalign.Cohesion.` prefix.
 | `Core/Fabric.ResourceManager.Hosting` | Runs the resource manager on the shared host | Shipped |
 | `Identity/Fabric.Identity` | Identity, role definition and role assignment resources | Shipped |
 | `Identity/Fabric.ResourceManager.Identity` | Identity provider for the resource manager | Shipped |
+| `InProcess/Fabric.ResourceManager.Hosting.InProcess` | Composes an in-process AppHost with its resource manager and programs | Shipped |
+| `InProcess/Fabric.ResourceManager.InProcess` | Runs program workloads in the current process and applies local volumes | Shipped |
 | `Networking/Fabric.Networking` | Networking resource contract | Shipped |
 | `Networking/Fabric.ResourceManager.Networking` | Reserved for networking providers | Parked |
 | `Programs/Fabric.Programs` | Contracts for project-backed resources. Its package carries the generator and build step that write a project type for each referenced program project | Shipped |
@@ -48,6 +50,8 @@ flowchart LR
     Store["Fabric.Storage family"]
     Web["Fabric.Web family"]
     Work["Fabric.Workloads family"]
+    InProcess["Fabric.ResourceManager.InProcess"]
+    InProcessHost["Fabric.ResourceManager.Hosting.InProcess"]
     Fabric --> Lib
     App --> Fabric
     App --> Host
@@ -69,6 +73,15 @@ flowchart LR
     Web --> Ident
     Web --> Work
     Web --> RM
+    InProcess --> Lib
+    InProcess --> Plat
+    InProcess --> RM
+    InProcess --> Store
+    InProcess --> Work
+    InProcessHost --> Host
+    InProcessHost -->|application contracts| App
+    InProcessHost --> RM
+    InProcessHost --> InProcess
 ```
 
 In words:
@@ -79,8 +92,9 @@ In words:
 - `Core/Fabric` references no other fabric project. An area model (`Fabric.<Area>`) references
   only `Core/Fabric` and other area models.
 - The other `Core/` projects reference fabric projects under `Core/` only.
-- Only Fabric.Application.Hosting and Fabric.ResourceManager.Hosting may reference the shared
-  host and dependency injection. No shipped project references Fabric.Application.Hosting.
+- Only Fabric.Application.Hosting, Fabric.ResourceManager.Hosting and
+  Fabric.ResourceManager.Hosting.InProcess may reference the shared host and dependency injection.
+  COHFAB003 allows their exact project paths. No shipped project references Fabric.Application.Hosting.
 - No project under `resources/` references `fabric/`. COHRES005 still names exemptions from the
   earlier design, and nothing uses them.
 
@@ -153,12 +167,7 @@ against the removed AppHost surface, is not built, and is not run by CI.
 
 ## Not here yet
 
-- No application runner outside tests: nothing in this repository implements
-  `IApplicationRunner` except test doubles.
-- No platform implementation in this repository. Platforms live in `cohesion-platforms`.
-- No local platform. The in-process platform project was removed on 2026-12-07 because it was
-  written against the removed model and did not build. A local platform is to be written again on
-  this model at a later date (decided 2026-12-07).
+- Container platforms live in `cohesion-platforms`.
 
 ## Design
 

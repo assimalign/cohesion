@@ -10,6 +10,8 @@
 		<!-- The former AppHost declaration and authorization adapters use the retired Fabric authoring API. -->
 		<Compile Remove="Declarations\**;Extensions\**;Resources\**;Sections\**" />
 		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.ResourceManager" />
+		<CohesionProjectReference Include="Assimalign.Cohesion.Core" />
+		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Platforms" />
 		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Workloads" />
 	</ItemGroup>
 </Project>

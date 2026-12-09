@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+	<!-- Use the Web SDK's source imports and in-tree framework members for solution builds. -->
+	<Import Project="$(CohesionRepositoryDirectory)sdks\Assimalign.Cohesion.Sdk.Web\Targets\Sdk.Web.props" />
+	<PropertyGroup>
+		<RootNamespace>Assimalign.Cohesion.Fabric.InProcess.WebFixture</RootNamespace>
+		<OutputType>Exe</OutputType>
+		<Nullable>enable</Nullable>
+		<IsPackable>false</IsPackable>
+	</PropertyGroup>
+	<ItemGroup>
+		<CohesionProjectReference Include="Assimalign.Cohesion.Web.Hosting" />
+		<CohesionProjectReference Include="Assimalign.Cohesion.Web.Api" />
+	</ItemGroup>
+	<ItemGroup>
+		<CohesionAnalyzerReference Include="Assimalign.Cohesion.SourceGeneration" />
+	</ItemGroup>
+	<Import Project="$(CohesionRepositoryDirectory)sdks\Assimalign.Cohesion.Sdk\Targets\Assimalign.Cohesion.Sdk.ProgramProject.targets" />
+	<Import Project="$(CohesionRepositoryDirectory)sdks\Assimalign.Cohesion.Sdk.Web\Targets\Sdk.Web.targets" />
+</Project>

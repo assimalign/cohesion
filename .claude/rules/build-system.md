@@ -125,8 +125,9 @@ and `Stateful` to describe the tier's state requirement for publishing.
 The repository build forwards the items as compiler-visible `AdditionalFiles` metadata.
 The generator emits a public `ProgramBridge.RunTierAsync(string? tier, string[] args)` in
 `Assimalign.Cohesion.Generated.<assembly name>`. It calls the named entry or, when the tier
-is null or empty, the program's own `Main`. A program with only a primary entry can opt in with
-`CohesionGenerateProgramBridge=true`. COHTIER0001 is a build error when a tier entry cannot
+is null or empty, the program's own `Main`. A program project that sets `CohesionProgramResourceType`
+emits its bridge by default, even with only a primary entry. Set `CohesionGenerateProgramBridge=false`
+to turn off bridge generation for a primary-only program. COHTIER0001 is a build error when a tier entry cannot
 be called as `public static Task<int> Method(string[] args)`. `Stateful` is metadata for publishers.
 
 ## Each SDK auto-includes one or more `<FrameworkReference>`s
