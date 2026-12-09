@@ -4,6 +4,7 @@
 	<PropertyGroup>
 		<RootNamespace>Assimalign.Cohesion.Fabric.InProcess.WebFixture</RootNamespace>
 		<OutputType>Exe</OutputType>
+		<BaseOutputPath>$(CohesionRepositoryDirectory)_out\fabric-inprocess\WebFixture\</BaseOutputPath>
 		<Nullable>enable</Nullable>
 		<IsPackable>false</IsPackable>
 	</PropertyGroup>
@@ -15,5 +16,6 @@
 		<CohesionAnalyzerReference Include="Assimalign.Cohesion.SourceGeneration" />
 	</ItemGroup>
 	<Import Project="$(CohesionRepositoryDirectory)sdks\Assimalign.Cohesion.Sdk\Targets\Assimalign.Cohesion.Sdk.ProgramProject.targets" />
+	<Import Project="$(CohesionRepositoryDirectory)sdks\Assimalign.Cohesion.Sdk\Targets\Assimalign.Cohesion.Sdk.ProgramImage.targets" />
 	<Import Project="$(CohesionRepositoryDirectory)sdks\Assimalign.Cohesion.Sdk.Web\Targets\Sdk.Web.targets" />
 </Project>

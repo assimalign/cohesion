@@ -20,9 +20,9 @@ flowchart LR
 
 `WorkloadResource` derives from `Resource<WorkloadResourceProperties>`, the same shape as the web
 resource. Its category is `cohesion.workloads/workload`. One type covers image and program
-workloads (decided 2026-12-08): `Image` and `Program` sit side by side in the flat properties,
-and the definition requires exactly one. `Source` is computed from them and throws
-`InvalidOperationException` when the properties name neither or both.
+workloads (decided 2026-12-08). The desired state uses `Image` for a standalone image or `Program` for a program backed by a
+project or a published image. `Source` includes the program name and tier when available and exposes the
+published image to the platform.
 
 The properties are `Image`, `Program`, `Tier`, `Replicas` (default 1), `Ports`, `Settings`
 (ordinal keys), `Stateful`, `OneShot`, `Mounts`, `Readiness` and `Identity`. The collections are
@@ -42,8 +42,8 @@ whose port names no declared port is not reported.
 
 | Code | Path | Rule |
 | --- | --- | --- |
-| `WorkloadSourceRequired` | none | An image, or a program with a project path or assembly name |
-| `WorkloadSourceAmbiguous` | none | Not both an image and a program |
+| `WorkloadSourceRequired` | none | An image, or a program with a project path, assembly name or published image |
+| `WorkloadSourceAmbiguous` | none | A standalone `Image` conflicts with a program that names a project path, assembly name or published image |
 | `WorkloadTierRequiresProgram` | `tier` | A tier is not blank and needs a program |
 | `WorkloadReplicasInvalid` | `replicas` | Zero or more replicas |
 | `WorkloadStatefulReplicasInvalid` | `replicas` | A stateful workload runs at most one replica |
@@ -67,7 +67,8 @@ whose port names no declared port is not reported.
 }
 ```
 
-An image workload writes `"image": "example.com/jobs:1"` in place of `program` and `tier`. The
+A standalone image workload writes `"image": "example.com/jobs:1"` in place of `program` and `tier`.
+A program's published image is written inside `program` when set. The
 probe period is a time span in the invariant `c` format. Enumerations travel by name. A setting is
 a plain string when it is a literal and a reference object when it is an output. Read accepts
 both or neither of `image` and `program` and leaves that to the definition. An unknown property, a

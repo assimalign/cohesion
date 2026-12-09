@@ -36,30 +36,40 @@ public sealed class WorkloadResource : Resource<WorkloadResourceProperties>, IRe
     static ResourceCategory IResourceReadable<WorkloadResource>.Category => ResourceCategory.Workload;
 
     /// <summary>
-    /// Gets the source the properties describe: the image, or the program by assembly name, else by project path,
-    /// with its tier.
+    /// Gets the image and, when supplied, the program by assembly name or project path, with its tier.
     /// </summary>
-    /// <exception cref="InvalidOperationException">The properties name neither or both of an image and a program.</exception>
+    /// <exception cref="InvalidOperationException">The properties have no source or declare both a standalone image and a program.</exception>
     /// <exception cref="ArgumentException">The tier is empty or white space.</exception>
     public WorkloadSource Source
     {
         get
         {
-            var image = HasImage(Properties) ? Properties.Image : null;
+            if (HasImage(Properties))
+            {
+                return HasProgramSource(Properties)
+                    ? throw new InvalidOperationException(ErrorMessages.WorkloadSourceAmbiguous)
+                    : WorkloadSource.FromImage(Properties.Image!);
+            }
+
+            var image = GetProgramImage(Properties);
             var program = GetProgram(Properties);
-            if (image is not null && program is null)
+            if (program is not null)
             {
-                return WorkloadSource.FromImage(image);
+                return WorkloadSource.FromProgram(program, Properties.Tier, image);
             }
-            if (image is null && program is not null)
-            {
-                return Properties.Tier is null ? WorkloadSource.FromProgram(program) : WorkloadSource.FromProgram(program, Properties.Tier);
-            }
-            throw new InvalidOperationException(image is null ? ErrorMessages.WorkloadSourceRequired : ErrorMessages.WorkloadSourceAmbiguous);
+            return image is not null
+                ? WorkloadSource.FromImage(image)
+                : throw new InvalidOperationException(ErrorMessages.WorkloadSourceRequired);
         }
     }
 
     internal static bool HasImage(WorkloadResourceProperties properties) => !string.IsNullOrWhiteSpace(properties.Image);
+
+    internal static bool HasProgramSource(WorkloadResourceProperties properties)
+        => GetProgram(properties) is not null || GetProgramImage(properties) is not null;
+
+    internal static string? GetProgramImage(WorkloadResourceProperties properties)
+        => string.IsNullOrWhiteSpace(properties.Program?.Image) ? null : properties.Program.Image;
 
     // The program by assembly name, else by project path, or null when the properties name no program.
     internal static string? GetProgram(WorkloadResourceProperties properties)
@@ -85,6 +95,7 @@ public sealed class WorkloadResource : Resource<WorkloadResourceProperties>, IRe
             {
                 ProjectPath = program.ReadString("projectPath"),
                 AssemblyName = program.ReadString("assemblyName"),
+                Image = program.ReadString("image"),
             };
         }
         properties.Tier = reader.ReadString("tier");
@@ -222,6 +233,10 @@ public sealed class WorkloadResource : Resource<WorkloadResourceProperties>, IRe
             writer.WriteStartObject("program");
             writer.WriteString("projectPath", program.ProjectPath);
             writer.WriteString("assemblyName", program.AssemblyName);
+            if (GetProgramImage(properties) is { } programImage)
+            {
+                writer.WriteString("image", programImage);
+            }
             writer.WriteEndObject();
         }
         writer.WriteString("tier", properties.Tier);

@@ -25,7 +25,8 @@ ResourceDeployResult result = await manager.DeployAsync(model);
 For a Web resource named `storefront` the deploy then does three things, in this order:
 
 1. It plans the Web resource, which yields one child: a workload named `storefront` that runs the Web resource's
-   program, listens on the port `http` (8080) and runs as the identity attached to the Web resource, if there is one.
+   program or its published image, listens on the port `http` (8080) and runs as the identity attached to the Web
+   resource, if there is one. The workload source exposes the image reference to the platform.
 2. It reconciles the workload through the platform's workload provider.
 3. It reconciles the Web resource, which publishes the workload's `url` output as its own `url` output.
 

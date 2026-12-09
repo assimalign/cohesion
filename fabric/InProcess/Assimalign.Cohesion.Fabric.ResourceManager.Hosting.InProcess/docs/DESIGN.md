@@ -5,6 +5,7 @@
 `InProcessHost.Create` constructs the platform and a resource manager for a single tenant. It
 sets the tenant and platform before calling the caller's builder callback, which registers area
 providers and resource types. The AppHost supplies the generated program entries by project path.
+The runnable AppHost and Web fixtures also exercise the generated image runner and the archive build.
 Volumes use the `.cohesion` directory under the AppHost's application base directory.
 
 The parent has one fixed hosting service that owns the resource manager and the platform. It

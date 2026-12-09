@@ -15,8 +15,8 @@ namespace Assimalign.Cohesion.Fabric.Web;
 /// <remarks>
 /// <see cref="ValidateAsync"/> reports each broken rule as an error diagnostic:
 /// <list type="bullet">
-/// <item><description><c>WebProjectPathMissing</c> at <c>program.projectPath</c>: the resource names no project to
-/// run.</description></item>
+/// <item><description><c>WebProjectPathMissing</c> at <c>program.projectPath</c>: the resource needs a project
+/// path or an image.</description></item>
 /// <item><description><c>WebCorsOriginInvalid</c> at <c>cors.allowedOrigins[i]</c>: an origin is not an absolute HTTP
 /// or HTTPS origin with a host and an optional port.</description></item>
 /// </list>
@@ -45,7 +45,8 @@ public sealed class WebResourceDefinition : ProgramResourceDefinition<WebResourc
     public override ValueTask ValidateAsync(ResourceValidationContext context, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(context);
-        if (string.IsNullOrWhiteSpace(Resource.Properties.Program?.ProjectPath))
+        var program = Resource.Properties.Program;
+        if (string.IsNullOrWhiteSpace(program?.ProjectPath) && string.IsNullOrWhiteSpace(program?.Image))
         {
             context.AddDiagnostic(new ResourceDiagnostic(ResourceDiagnosticSeverity.Error, "WebProjectPathMissing",
                 WebErrorMessages.ProjectPathMissing, "program.projectPath"));

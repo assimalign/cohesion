@@ -7,8 +7,8 @@ namespace Assimalign.Cohesion.Fabric.Workloads;
 /// The desired state of a workload: where its code comes from and how it runs.
 /// </summary>
 /// <remarks>
-/// A workload names either an <see cref="Image"/> or a <see cref="Program"/>. The rules on these properties run when
-/// the <see cref="WorkloadResourceDefinition"/> is validated, not when they are set.
+/// A workload names a standalone <see cref="Image"/> or a <see cref="Program"/> that may carry its published
+/// image. The <see cref="WorkloadResourceDefinition"/> validates these properties.
 /// </remarks>
 public sealed class WorkloadResourceProperties : ResourceProperties
 {

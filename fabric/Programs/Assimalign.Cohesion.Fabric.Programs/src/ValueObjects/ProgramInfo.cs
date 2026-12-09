@@ -18,4 +18,9 @@ public record class ProgramInfo
     /// Gets or sets the name of the program's assembly, when known.
     /// </summary>
     public string? AssemblyName { get; set; }
+
+    /// <summary>
+    /// Gets or sets the published container image for the program.
+    /// </summary>
+    public string? Image { get; set; }
 }

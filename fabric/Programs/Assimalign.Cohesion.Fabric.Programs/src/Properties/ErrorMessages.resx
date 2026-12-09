@@ -28,4 +28,9 @@
   <data name="UnscopedPlatformRequirements" xml:space="preserve"><value>'{0}' needs {1} from its platform, which not every platform can give. Declare it through a platform's section, for example app.Kubernetes.{2}.Add&lt;Projects.X&gt;("{0}", ...).</value></data>
   <data name="UnsupportedPlatformRequirements" xml:space="preserve"><value>The {0} platform cannot give '{1}' {2}. Declare it through a platform that can.</value></data>
   <data name="DuplicateProgramName" xml:space="preserve"><value>'{0}' is already the name of {1}. Two programs of one application cannot share a name: their workloads, DNS names and telemetry would collide. Give this one another name.</value></data>
+  <data name="ImageSourceRequired" xml:space="preserve"><value>Set ImagesFile to use an existing program image map or ProjectFile to build the AppHost's program images.</value></data>
+  <data name="ImageReferenceMissing" xml:space="preserve"><value>Program resource '{0}' has no image reference for project '{1}'.</value></data>
+  <data name="ImageFileInvalid" xml:space="preserve"><value>Program image file '{0}' must contain a JSON object mapping project paths to image references.</value></data>
+  <data name="ImageBuildStartFailed" xml:space="preserve"><value>Could not start dotnet to build the AppHost's program images.</value></data>
+  <data name="ImageBuildFailed" xml:space="preserve"><value>The program image build exited with code {0}.{1}</value></data>
 </root>

@@ -296,15 +296,67 @@ public sealed class ProgramProjectGeneratorTests
         outputs.ShouldAllBe(static output => output.Reason == IncrementalStepRunReason.Cached || output.Reason == IncrementalStepRunReason.Unchanged);
     }
 
+    [Fact(DisplayName = DisplayPrefix + "Should compile the runner when both image and application types are visible")]
+    public void Generate_WithImagesAndApplicationContracts_ShouldCompileTheRunner()
+    {
+        var project = new Project("/src/Storefront/Storefront.csproj", "Storefront", "../Storefront/Storefront.csproj", "Storefront");
+        const string projectFile = "/src/app host/AppHost.csproj";
+        const string usage = """
+            internal static class Usage
+            {
+                internal static Assimalign.Cohesion.Fabric.IApplicationRunner Decorate(
+                    Assimalign.Cohesion.Fabric.IApplicationRunner inner)
+                    => Projects.WithImages(inner, new Assimalign.Cohesion.Fabric.ProgramImages { Registry = "registry.example/team" });
+
+                internal static Assimalign.Cohesion.Fabric.IApplicationRunner UseDefaults(
+                    Assimalign.Cohesion.Fabric.IApplicationRunner inner)
+                    => Projects.WithImages(inner);
+            }
+            """;
+        var result = Run([project], usage,
+            model: FabricModel.Source + FabricModel.ProgramImages + FabricModel.ApplicationRunner, projectFile: projectFile);
+
+        result.Run.Diagnostics.ShouldBeEmpty();
+        result.Output.GetDiagnostics().Where(static diagnostic => diagnostic.Severity >= DiagnosticSeverity.Warning).ShouldBeEmpty();
+        var sources = result.Run.Results.ShouldHaveSingleItem().GeneratedSources;
+        sources.Length.ShouldBe(2);
+        sources.Single(static source => source.HintName == "Projects.g.cs").SourceText.ToString().ShouldBe(GeneratedCode(Run([project])));
+        string images = sources.Single(static source => source.HintName == "Projects.Images.g.cs").SourceText.ToString();
+        images.ShouldContain("WithImages(");
+        images.ShouldContain("if (images.ImagesFile is null && images.ProjectFile is null)");
+        images.ShouldContain($$"""images with { ProjectFile = "{{projectFile}}" }""");
+    }
+
+    [Fact(DisplayName = DisplayPrefix + "Should preserve project output when the application contract is absent")]
+    public void Generate_WithoutApplicationContract_ShouldKeepTheProjectOutput()
+    {
+        var project = new Project("/src/Storefront/Storefront.csproj", "Storefront", "../Storefront/Storefront.csproj", "Storefront");
+        var result = Run([project], model: FabricModel.Source + FabricModel.ProgramImages, projectFile: "/src/AppHost.csproj");
+
+        GeneratedCode(result).ShouldBe(GeneratedCode(Run([project])));
+    }
+
+    [Fact(DisplayName = DisplayPrefix + "Should suffix the reserved WithImages project name")]
+    public void Generate_WithWithImagesProject_ShouldSuffixTheTypeName()
+    {
+        var project = new Project("/src/WithImages.csproj", "WithImages", "../WithImages.csproj", "WithImages");
+        var result = Run([project], model: FabricModel.Source + FabricModel.ProgramImages + FabricModel.ApplicationRunner);
+
+        result.Output.GetDiagnostics().Where(static diagnostic => diagnostic.Severity >= DiagnosticSeverity.Warning).ShouldBeEmpty();
+        result.Run.Results.ShouldHaveSingleItem().GeneratedSources.Single(static source => source.HintName == "Projects.g.cs")
+            .SourceText.ToString().ShouldContain("internal sealed class WithImages_");
+    }
+
     private static (Compilation Output, GeneratorDriverRunResult Run) Run(
-        Project[] projects, string? usage = null, string model = FabricModel.Source, MetadataReference? program = null)
+        Project[] projects, string? usage = null, string model = FabricModel.Source, MetadataReference? program = null,
+        string? projectFile = null)
     {
         var compilation = Compile(usage is null ? [model] : [model, usage]);
         if (program is not null)
         {
             compilation = compilation.AddReferences(program);
         }
-        var options = new TestOptionsProvider(projects);
+        var options = new TestOptionsProvider(projects, projectFile);
         GeneratorDriver driver = CSharpGeneratorDriver.Create(
             [new ProgramProjectGenerator().AsSourceGenerator()], options.Files, _parseOptions, options);
         driver = driver.RunGeneratorsAndUpdateCompilation(compilation, out var output, out _);
@@ -342,8 +394,12 @@ public sealed class ProgramProjectGeneratorTests
 
         private readonly Dictionary<string, AnalyzerConfigOptions> _files = new(StringComparer.Ordinal);
 
-        internal TestOptionsProvider(Project[] projects)
+        internal TestOptionsProvider(Project[] projects, string? projectFile = null)
         {
+            GlobalOptions = projectFile is null ? _empty : new TestOptions(new Dictionary<string, string>
+            {
+                ["build_property.CohesionAppHostProjectFile"] = projectFile,
+            });
             var files = new List<AdditionalText>();
             foreach (var project in projects)
             {
@@ -361,7 +417,7 @@ public sealed class ProgramProjectGeneratorTests
 
         internal IReadOnlyList<AdditionalText> Files { get; }
 
-        public override AnalyzerConfigOptions GlobalOptions => _empty;
+        public override AnalyzerConfigOptions GlobalOptions { get; }
 
         public override AnalyzerConfigOptions GetOptions(SyntaxTree tree) => _empty;
 

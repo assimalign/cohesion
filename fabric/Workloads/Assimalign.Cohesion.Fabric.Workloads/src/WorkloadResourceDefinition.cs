@@ -17,7 +17,7 @@ namespace Assimalign.Cohesion.Fabric.Workloads;
 /// <list type="bullet">
 /// <item><description><c>WorkloadSourceRequired</c>: the workload names neither an image nor a program with a project
 /// path or an assembly name.</description></item>
-/// <item><description><c>WorkloadSourceAmbiguous</c>: the workload names both an image and a program.</description></item>
+/// <item><description><c>WorkloadSourceAmbiguous</c>: the workload names a standalone image alongside its program.</description></item>
 /// <item><description><c>WorkloadTierRequiresProgram</c> at <c>tier</c>: a tier is blank or set without a program.</description></item>
 /// <item><description><c>WorkloadReplicasInvalid</c> at <c>replicas</c>: the replica count is below zero.</description></item>
 /// <item><description><c>WorkloadStatefulReplicasInvalid</c> at <c>replicas</c>: a stateful workload asks for more
@@ -55,16 +55,16 @@ public sealed class WorkloadResourceDefinition : ResourceDefinition<WorkloadReso
         ArgumentNullException.ThrowIfNull(context);
         var properties = Resource.Properties;
         var hasImage = WorkloadResource.HasImage(properties);
-        var hasProgram = WorkloadResource.GetProgram(properties) is not null;
-        if (!hasImage && !hasProgram)
+        var hasProgramSource = WorkloadResource.HasProgramSource(properties);
+        if (!hasImage && !hasProgramSource)
         {
             context.AddDiagnostic(Error("WorkloadSourceRequired", ErrorMessages.WorkloadSourceRequired, null));
         }
-        else if (hasImage && properties.Program is not null)
+        else if (hasImage && hasProgramSource)
         {
             context.AddDiagnostic(Error("WorkloadSourceAmbiguous", ErrorMessages.WorkloadSourceAmbiguous, null));
         }
-        if (properties.Tier is not null && (string.IsNullOrWhiteSpace(properties.Tier) || !hasProgram))
+        if (properties.Tier is not null && (string.IsNullOrWhiteSpace(properties.Tier) || WorkloadResource.GetProgram(properties) is null))
         {
             context.AddDiagnostic(Error("WorkloadTierRequiresProgram", ErrorMessages.WorkloadTierInvalid, "tier"));
         }

@@ -17,6 +17,29 @@ namespace Assimalign.Cohesion.Fabric.ResourceManager.Web.Tests;
 /// </summary>
 public sealed class WebResourceProviderTests
 {
+    [Theory(DisplayName = "Cohesion Test [Fabric.ResourceManager.Web] - PlanAsync: Should carry the published program image onto the workload source")]
+    [InlineData("web/Storefront.csproj", "Storefront")]
+    [InlineData(null, null)]
+    public async Task PlanAsync_WithImage_ShouldCarryItOntoTheWorkload(string? project, string? assembly)
+    {
+        const string image = "registry.example/storefront:1";
+        var web = new WebResource("storefront")
+        {
+            Properties = { Program = new ProgramInfo { ProjectPath = project, AssemblyName = assembly, Image = image } },
+        };
+        var validation = new ResourceValidationContext();
+        var model = new ResourceModelBuilder(new ApplicationId(new TenantId("local"), "storefront")).AddResource(web).Build();
+        await model.Definitions[0].ValidateAsync(validation);
+        validation.Diagnostics.ShouldBeEmpty();
+
+        var plan = await new WebResourceProvider().PlanAsync(web);
+        var workload = plan.Children.ShouldHaveSingleItem().ShouldBeOfType<WorkloadResource>();
+        workload.Properties.Program.ShouldBe(web.Properties.Program);
+        workload.Properties.Program.ShouldNotBeSameAs(web.Properties.Program);
+        workload.Source.Program.ShouldBe(assembly);
+        workload.Source.Image.ShouldBe(image);
+    }
+
     private const string url = "http://storefront:8080";
 
     private static readonly ApplicationId _application = new(new TenantId("contoso"), "storefront");

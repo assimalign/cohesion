@@ -20,6 +20,7 @@ namespace Assimalign.Cohesion.Fabric.ResourceManager.Hosting.InProcess.Tests;
 /// <summary>
 /// Exercises the runnable AppHost composition with the Web program's generated bridge.
 /// </summary>
+[Collection("AppHost")]
 public sealed class InProcessHostTests
 {
     private const string displayPrefix = "Cohesion Test [Fabric.ResourceManager.Hosting.InProcess] - ";

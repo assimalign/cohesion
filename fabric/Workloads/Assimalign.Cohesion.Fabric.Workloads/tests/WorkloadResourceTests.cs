@@ -25,6 +25,25 @@ public sealed class WorkloadResourceTests
         _output = output;
     }
 
+    [Fact(DisplayName = "Cohesion Test [Workloads] - WorkloadResource: Should preserve the image and entry point of a published program")]
+    public async Task Serializer_WithPublishedProgram_ShouldRoundTripBothSources()
+    {
+        const string image = "example.com/jobs:1";
+        var workload = Program(properties =>
+        {
+            properties.Program!.Image = image;
+            properties.Tier = "batch";
+        });
+
+        var (json, copy) = await RoundTripAsync(workload);
+
+        json.ShouldContain($"\"image\":\"{image}\"");
+        copy.Properties.Program.ShouldBe(workload.Properties.Program);
+        copy.Source.Program.ShouldBe("Test.Jobs");
+        copy.Source.Tier.ShouldBe("batch");
+        copy.Source.Image.ShouldBe(image);
+    }
+
     [Fact(DisplayName = "Cohesion Test [Workloads] - WorkloadResource: Should round trip a program workload through the serializer")]
     public async Task Serializer_WithProgramWorkload_ShouldRoundTrip()
     {
@@ -162,6 +181,24 @@ public sealed class WorkloadResourceTests
     public async Task ValidateAsync_WithImageAndProgram_ShouldReportSourceAmbiguous()
     {
         var workload = Image(properties => properties.Program = new ProgramInfo { AssemblyName = "Test.Jobs" });
+
+        AssertSingle(await ValidateAsync(workload), "WorkloadSourceAmbiguous", null);
+        Should.Throw<InvalidOperationException>(() => workload.Source);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Workloads] - WorkloadResourceDefinition: Should accept a standalone image with an empty program")]
+    public async Task ValidateAsync_WithImageAndEmptyProgram_ShouldUseTheStandaloneImage()
+    {
+        var workload = Image(properties => properties.Program = new ProgramInfo());
+
+        (await ValidateAsync(workload)).Diagnostics.ShouldBeEmpty();
+        workload.Source.ShouldBe(WorkloadSource.FromImage(workload.Properties.Image!));
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Workloads] - WorkloadResourceDefinition: Should report ambiguity for standalone and program images")]
+    public async Task ValidateAsync_WithStandaloneAndProgramImages_ShouldReportSourceAmbiguous()
+    {
+        var workload = Image(properties => properties.Program = new ProgramInfo { Image = "example.com/program:1" });
 
         AssertSingle(await ValidateAsync(workload), "WorkloadSourceAmbiguous", null);
         Should.Throw<InvalidOperationException>(() => workload.Source);

@@ -26,8 +26,10 @@ public sealed class InProcessWorkloadTests
 {
     private static readonly TimeSpan _testTimeout = TimeSpan.FromSeconds(10);
 
-    [Fact(DisplayName = TestResources.DisplayPrefix + "Reconcile: Should pass the runtime variables and retain the same program for the same plan")]
-    public async Task Reconcile_SamePlan_ShouldPassVariablesAndRunOnce()
+    [Theory(DisplayName = TestResources.DisplayPrefix + "Reconcile: Should pass the runtime variables and retain the same program for the same plan")]
+    [InlineData(null)]
+    [InlineData("example.com/worker:1")]
+    public async Task Reconcile_SamePlan_ShouldPassVariablesAndRunOnce(string? image)
     {
         var root = Directory.CreateTempSubdirectory();
         try
@@ -58,6 +60,7 @@ public sealed class InProcessWorkloadTests
             var volumeResult = await volumes.ReconcileAsync(TestResources.Context(volume));
             string directory = Path.Combine(root.FullName, volumeResult.Outputs["name"]);
             var workload = TestResources.Workload();
+            workload.Properties.Program!.Image = image;
             workload.Properties.Tier = "worker-tier";
             workload.Properties.Stateful = true;
             workload.Properties.Ports.Add(new WorkloadPort("http", 8080));

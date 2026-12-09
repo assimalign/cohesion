@@ -1,0 +1,97 @@
+<Project>
+	<!-- Inline so SDK consumers can hash publish output without an additional task assembly. -->
+	<UsingTask TaskName="CohesionHashProgramPublish" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
+		<ParameterGroup>
+			<DirectoryPath ParameterType="System.String" Required="true" />
+			<Tag ParameterType="System.String" Output="true" />
+		</ParameterGroup>
+		<Task>
+			<Using Namespace="System.IO" />
+			<Using Namespace="System.Linq" />
+			<Using Namespace="System.Security.Cryptography" />
+			<Using Namespace="System.Text" />
+			<Code Type="Fragment" Language="cs"><![CDATA[
+				var files = Directory.EnumerateFiles(DirectoryPath, "*", SearchOption.AllDirectories)
+					.Select(file => new
+					{
+						FullPath = file,
+						RelativePath = file.Substring(DirectoryPath.Length).Replace(Path.DirectorySeparatorChar, '/')
+					})
+					.OrderBy(file => file.RelativePath, StringComparer.Ordinal);
+				using (var fileHash = SHA256.Create())
+				using (var index = new MemoryStream())
+				{
+					using (var writer = new BinaryWriter(index, Encoding.UTF8, leaveOpen: true))
+					{
+						foreach (var file in files)
+						{
+							writer.Write(file.RelativePath);
+							using (var input = File.OpenRead(file.FullPath))
+							{
+								writer.Write(fileHash.ComputeHash(input));
+							}
+						}
+					}
+					index.Position = 0;
+					Tag = BitConverter.ToString(fileHash.ComputeHash(index)).Replace("-", "").ToLowerInvariant();
+				}
+			]]></Code>
+		</Task>
+	</UsingTask>
+
+	<Target Name="CohesionPublishProgramImage"
+		Condition="'$(CohesionProgramResourceType)' != ''"
+		Returns="@(_CohesionProgramImage)">
+		<PropertyGroup>
+			<CohesionProgramImageRuntime Condition="'$(CohesionProgramImageRuntime)' == ''">linux-x64</CohesionProgramImageRuntime>
+			<CohesionProgramImageConfiguration Condition="'$(CohesionProgramImageConfiguration)' == ''">Release</CohesionProgramImageConfiguration>
+			<_CohesionImageRuntimeProperties>RuntimeIdentifier=$(CohesionProgramImageRuntime);SelfContained=true;Configuration=$(CohesionProgramImageConfiguration)</_CohesionImageRuntimeProperties>
+		</PropertyGroup>
+		<Error Condition="!$(CohesionProgramImageRuntime.StartsWith('linux-'))"
+			Text="CohesionProgramImageRuntime must name a Linux runtime identifier." />
+		<Error Condition="'$(OutputType)' != 'Exe' and '$(OutputType)' != 'WinExe'"
+			Text="Project '$(MSBuildProjectFullPath)' must be executable to publish a program image." />
+
+		<!-- The normal restore has the AppHost's host RID. Restore this project's Linux runtime packs
+		     with package imports disabled, then evaluate the publish with the restored imports. -->
+		<MSBuild Projects="$(MSBuildProjectFullPath)" Targets="Restore"
+			Properties="$(_CohesionImageRuntimeProperties);ExcludeRestorePackageImports=true" />
+		<MSBuild Projects="$(MSBuildProjectFullPath)" Targets="_CohesionPublishLinuxProgramImage"
+			Properties="$(_CohesionImageRuntimeProperties);ContainerRuntimeIdentifier=$(CohesionProgramImageRuntime);EnableSdkContainerSupport=true;PublishProfile=;WebPublishMethod=;ContainerImageTags=;AutoGenerateImageTag=false;PublishImageTag=;ContainerImageName=;RegistryUrl=;SOURCE_DATE_EPOCH=0"
+			RemoveProperties="PublishDir;ContainerRegistry;ContainerRepository;ContainerImageTag;ContainerArchiveOutputPath">
+			<Output TaskParameter="TargetOutputs" ItemName="_CohesionProgramImage" />
+		</MSBuild>
+	</Target>
+
+	<Target Name="_CohesionPrepareProgramImage">
+		<PropertyGroup>
+			<PublishDir>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', 'cohesion-image'))</PublishDir>
+			<ContainerRepository Condition="'$(CohesionProgramImageRepository)' == ''">$(MSBuildProjectName.ToLowerInvariant())</ContainerRepository>
+			<ContainerRepository Condition="'$(CohesionProgramImageRepository)' != ''">$(CohesionProgramImageRepository)</ContainerRepository>
+			<ContainerRegistry />
+			<ContainerArchiveOutputPath />
+			<ContainerArchiveOutputPath Condition="'$(CohesionProgramImageArchive)' != ''">$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(CohesionProgramImageArchive)'))</ContainerArchiveOutputPath>
+			<_CohesionRegistryPath Condition="'$(ContainerArchiveOutputPath)' == ''">$(CohesionProgramImageRegistry.TrimEnd('/'))</_CohesionRegistryPath>
+			<ContainerRegistry Condition="'$(_CohesionRegistryPath)' != ''">$(_CohesionRegistryPath.Split('/')[0])</ContainerRegistry>
+			<ContainerRepository Condition="'$(ContainerRegistry)' != '$(_CohesionRegistryPath)'">$(_CohesionRegistryPath.Substring($(ContainerRegistry.Length)).TrimStart('/'))/$(ContainerRepository)</ContainerRepository>
+		</PropertyGroup>
+		<RemoveDir Directories="$(PublishDir)" />
+		<MakeDir Condition="'$(ContainerArchiveOutputPath)' != ''" Directories="$([System.IO.Path]::GetDirectoryName('$(ContainerArchiveOutputPath)'))" />
+	</Target>
+
+	<Target Name="_CohesionTagProgramImage">
+		<CohesionHashProgramPublish DirectoryPath="$(PublishDir)">
+			<Output TaskParameter="Tag" PropertyName="ContainerImageTag" />
+		</CohesionHashProgramPublish>
+	</Target>
+
+	<Target Name="_CohesionPublishLinuxProgramImage"
+		DependsOnTargets="_CohesionPrepareProgramImage;Publish;_CohesionTagProgramImage;PublishContainer"
+		Returns="@(_CohesionPublishedProgramImage)">
+		<ItemGroup>
+			<_CohesionPublishedProgramImage Include="$(ContainerRepository):$(ContainerImageTag)" Condition="'$(ContainerRegistry)' == ''" />
+			<_CohesionPublishedProgramImage Include="$(ContainerRegistry)/$(ContainerRepository):$(ContainerImageTag)"
+				Condition="'$(ContainerRegistry)' != ''" />
+		</ItemGroup>
+	</Target>
+</Project>

@@ -10,4 +10,5 @@
 		<IsPackable>false</IsPackable>
 	</PropertyGroup>
 	<Import Project="$(CohesionRepositoryDirectory)sdks\Assimalign.Cohesion.Sdk\Targets\Assimalign.Cohesion.Sdk.ProgramProject.targets" />
+	<Import Project="$(CohesionRepositoryDirectory)sdks\Assimalign.Cohesion.Sdk\Targets\Assimalign.Cohesion.Sdk.ProgramImage.targets" />
 </Project>

@@ -45,7 +45,13 @@ public abstract class Resource : IBindableResource
     /// </summary>
     public bool AllowStateChange { get; set; } = true;
 
-    internal virtual Resource Detach()
+    /// <summary>
+    /// Copies the resource for a desired-state transformation, keeping its identity and bindings.
+    /// </summary>
+    /// <returns>A copy with its own metadata dictionary.</returns>
+    protected Resource Detach() => DetachCore();
+
+    internal virtual Resource DetachCore()
     {
         var copy = (Resource)MemberwiseClone();
         copy._metadata = new Dictionary<string, string>(_metadata, StringComparer.Ordinal);

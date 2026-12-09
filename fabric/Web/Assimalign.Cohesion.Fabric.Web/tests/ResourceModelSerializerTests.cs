@@ -24,6 +24,33 @@ public sealed class ResourceModelSerializerTests
         _output = output;
     }
 
+    [Theory(DisplayName = "Cohesion Test [Fabric.Web] - ResourceModelSerializer: Should round trip a program image independently of its project path")]
+    [InlineData("web/Storefront.csproj", "registry.example/storefront:1")]
+    [InlineData(null, "registry.example/storefront:1")]
+    [InlineData("web/Storefront.csproj", null)]
+    [InlineData("web/Storefront.csproj", "")]
+    public async Task Default_WithProgramImage_ShouldRoundTrip(string? project, string? image)
+    {
+        var web = new WebResource("storefront")
+        {
+            Properties = { Program = new ProgramInfo { ProjectPath = project, Image = image } },
+        };
+        var model = new ResourceModelBuilder(_storefront).AddResource(web).Build();
+        string json = await WriteAsync(model);
+        var copy = Single<WebResource>(await ReadAsync(json));
+
+        copy.Properties.Program.ProjectPath.ShouldBe(project);
+        copy.Properties.Program.Image.ShouldBe(string.IsNullOrEmpty(image) ? null : image);
+        if (string.IsNullOrEmpty(image))
+        {
+            json.ShouldNotContain("\"image\"");
+        }
+        else
+        {
+            json.ShouldContain($"\"image\":\"{image}\"");
+        }
+    }
+
     [Fact(DisplayName = "Cohesion Test [Fabric.Web] - ResourceModelSerializer: Should round trip the playground model")]
     public async Task Default_WithPlaygroundModel_ShouldRoundTrip()
     {

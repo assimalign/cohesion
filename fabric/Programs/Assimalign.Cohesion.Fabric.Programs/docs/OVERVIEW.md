@@ -17,6 +17,24 @@ The types are in the `Assimalign.Cohesion.Fabric` namespace, the same as the mod
 
 ## Usage
 
+An AppHost can wrap its runner to resolve program images first.
+
+```csharp
+var builder = ApplicationBuilder.Create(tenant, "storefront",
+    Projects.WithImages(runner, new ProgramImages { Registry = "registry.example/team" }));
+```
+
+`Projects.WithImages(runner)` publishes the AppHost's referenced program projects to the local engine in
+Release. Use `Projects.WithImages(runner, new ProgramImages { ImagesFile = path })` to read a pipeline's
+JSON object keyed by `Projects.<Name>.Path`. A pipeline using the Cohesion SDK can produce that file with
+this command.
+
+```shell
+dotnet build <AppHost project> -t:CohesionPublishProgramImages -p:CohesionProgramImageRegistry=registry.example/team -p:CohesionProgramImagesFile=images.json
+```
+
+`ProgramImages` exposes the same model transformation independently of the AppHost runner.
+
 A project is named by a type, so that a section accepts only a project that backs its resource. The build
 writes that type. For a referenced project `Storefront` built with `Assimalign.Cohesion.Sdk.Web` it generates:
 

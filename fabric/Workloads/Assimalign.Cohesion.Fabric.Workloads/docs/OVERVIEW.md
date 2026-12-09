@@ -13,7 +13,8 @@ builder.Workloads.Add("jobs", "example.com/jobs:1", (context, workload) =>
 builder.Workloads.AddProject<JobsProject>("worker", (context, workload) => workload.Properties.Tier = "batch");
 ```
 
-`Source` reports the image, or the program by assembly name, else by project path, with its tier.
+`Source` reports the image and, when available, the program and its tier. It names the program by
+assembly name first and falls back to the project path.
 The rules on the properties run when the definition is validated, not when the workload is built.
 The section records the volumes a workload mounts and the local resources its settings read as
 prerequisites. A platform implements `WorkloadResourceProvider` from the

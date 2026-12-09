@@ -32,7 +32,7 @@ a child through the provider of the child's own category, before the owner.
 | The workload's | Comes from |
 | --- | --- |
 | Name | The Web resource's name. The IDs differ because the categories differ |
-| `Program` | A copy of the Web resource's `Program` (project path and assembly name) |
+| `Program` | A copy of the Web resource's `Program`, including the published image |
 | `Ports` | One port, `http` on 8080 |
 | `Identity` | The ID of the identity attached with `WithIdentity`, or none |
 
@@ -64,7 +64,7 @@ the child workload after its owner, through the workload provider.
 | A cancelled token | `OperationCanceledException` |
 
 A deploy never reaches the third row: the host validates every definition before it plans, and the Web
-definition reports the missing path as the diagnostic `WebProjectPathMissing`. The exception protects a caller
+definition reports `WebProjectPathMissing` when the project path and image are both absent. The exception protects a caller
 that plans a resource it has not validated.
 
 ## AOT posture
@@ -82,5 +82,5 @@ No reflection and no serializer.
 
 ## Non-goals
 
-- No process, container or image. Running the workload is the platform's work.
+- The platform runs the workload and can read the published reference from `WorkloadResource.Source.Image`.
 - No HTTP behavior. Routes, middleware and listeners belong to the Web application's own program.
