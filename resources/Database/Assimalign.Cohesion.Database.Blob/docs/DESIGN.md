@@ -757,9 +757,8 @@ and COMMIT answers whichever of its call and the teardown runs first: ROLLBACK r
 and COMMIT fails with `CB04001` naming the failure. A teardown without a failure (the client
 disconnects, a protocol violation, a server stop) ends the transaction too, and a later COMMIT
 fails with `CB04001` naming the session's closure (`BlobTransactionFailureWireTests` in
-`Blob.Client`). An upload always begins its own transaction on the server session, so an upload on
-a connection whose engine session already has a host transaction is refused at BEGIN ("A
-transaction or operation is already active on this session.", the root session base's message).
+`Blob.Client`). An upload borrows the server session's open host transaction. If none is open,
+the server begins and commits its own transaction for the upload.
 The exchanges run the bound session's own container operations (option B), so they join that
 session's transaction.
 
@@ -887,10 +886,11 @@ excess chunk and checks completion against both the actual count and the declare
 unknown length, the completion count still must equal actual received bytes. Empty objects send
 start and completion with no chunks. Chunk acknowledgement means the destination accepted the
 bytes; it never means the object was published or durably committed. On upload, after receiving
-and verifying `TransferComplete`, the server publishes through its storage transaction, then
-sends its own `TransferComplete` with the verified length as the success acknowledgement.
+and verifying `TransferComplete`, the server disposes the destination, commits only if it owns
+the transaction, then sends its own `TransferComplete` with the verified length.
 
-This exchange shows the upload request, the bounded content flow, and publication acknowledgement:
+This exchange shows the upload request, the bounded content flow, and publication
+acknowledgement when the server owns the transaction.
 
 ```mermaid
 sequenceDiagram
@@ -923,7 +923,7 @@ never publish a partial destination through successful stream disposal. Connecti
 cancels a sender waiting for acknowledgement. Callers should supply cancellation deadlines.
 
 `BlobProtocolTransfer` owns only the content sequence. It neither authenticates nor dispatches
-requests, commits destination storage, sends the final publication acknowledgement, closes the
+requests, commits destination storage, sends the final upload acknowledgement, closes the
 channel, or disposes caller streams. `ReceiveAsync` returns the content type and verified actual
 length, replacing an initially unknown length. Reader/writer overloads consume the shared
 `DatabaseProtocolExchange` frame endpoints without requiring ownership of its ProtocolChannel.
@@ -1074,10 +1074,11 @@ work have drained or been aborted and the listener has been released.
 Every upload runs inside an explicit existing engine transaction. After validating TransferStart,
 the server opens the session-bound destination using its content type and overwrite flag. It
 consumes the existing one-chunk-window transfer helper. Only a verified TransferComplete permits
-successful destination disposal and transaction commit. Failures roll back before destination
-disposal, so stream finalization cannot accidentally publish a partial object. New failed objects
-remain absent; failed replacements leave the previous committed object readable. The terminal
-upload acknowledgement is sent only after commit succeeds. Loss of that acknowledgement can
+successful destination disposal. On failure the upload handler aborts any open destination
+operation before disposal. It rolls back an active or faulted transaction only if it owns it.
+New failed objects remain absent; failed replacements leave the previous committed object
+readable. The terminal upload acknowledgement confirms commit for a server-owned transaction
+and completion of the write for a host transaction. Loss of that acknowledgement can
 leave the client uncertain even though the complete object committed; there is no exactly-once
 retry or transfer-resumption guarantee.
 

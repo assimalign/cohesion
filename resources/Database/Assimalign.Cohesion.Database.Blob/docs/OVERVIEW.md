@@ -93,11 +93,12 @@ request dispatch, authentication, and upload publication when using the helpers 
 The server supplies those responsibilities. The separate
 [Blob.Client](../../Assimalign.Cohesion.Database.Blob.Client/docs/OVERVIEW.md) package provides
 stream upload/download and typed delete, property, and prefix-listing operations over the shared
-Database.Client connection. An upload is acknowledged only after complete content validation and
-transaction commit. Cancellation, disconnect, malformed completion, or engine failure before
-commit rolls back, preserving the previous object. A connection loss after commit but before its
-acknowledgement leaves the caller uncertain whether publication succeeded. Verify properties
-before retrying when that distinction matters.
+Database.Client connection. After validating the complete upload, the server acknowledges commit
+of its own transaction or completion of the write in the host's open transaction. Cancellation,
+disconnect, malformed completion, or engine failure before commit rolls back, preserving the
+previous object. A connection loss after commit but before its acknowledgement leaves the caller
+uncertain whether publication succeeded. Verify properties before retrying when that distinction
+matters.
 
 Dependencies are Connections, the Database root, Blob.Protocol, Database.Protocol,
 Database.Storage, and Database.Transactions. Catalog and Storage are components in this assembly. The implementation targets .NET 11, Preview C#, and NativeAOT without

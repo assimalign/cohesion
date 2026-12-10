@@ -1484,7 +1484,8 @@ Neo4j references followed. No public interface, disk or wire contract changes ar
 ### Inline CALL planning and execution (#1807, GQ-N1 and GQ-N2)
 
 [OPTIONAL] CALL [(a, b) | (*) | ()] { query } runs its body once for each incoming row, in input order.
-A body may use MATCH, INSERT/CREATE, MERGE, SET, REMOVE and DELETE. A body without a final RETURN must write. An omitted scope imports nothing; () explicitly imports nothing; (*) imports
+A body may use MATCH, INSERT/CREATE, MERGE, SET, REMOVE and DELETE. A body without a final RETURN must write in its
+final segment. An omitted scope imports nothing; () explicitly imports nothing; (*) imports
 all current bindings; a name list imports exactly those names. Imports retain their binding kinds
 and remain visible across inner WITH, NEXT and composite boundaries. Inner declarations stay
 inside the call. Returned bare variables or aliased expressions add bindings to the outer row;
@@ -1525,9 +1526,10 @@ the statement writer and publishes the overlay. Each inner table and its tempora
 are released after that invocation. An error or cancellation aborts the owning transaction.
 An explicit transaction then requires ROLLBACK under #1188.
 
-A unit subquery has no final RETURN and contains a data-modifying clause, directly or in a nested
-CALL. A nonempty body that ends in WITH, or has neither a write nor a final RETURN, fails with
-CG00002 at its final clause. A write may be followed by MATCH. A unit executes its entire body and passes the incoming row
+A unit subquery has no final RETURN. Its final segment (after the last NEXT, if any) must contain
+a data-modifying clause, directly or in a nested CALL. A nonempty body that ends in WITH, or whose
+final segment has neither a write nor a final RETURN, fails with CG00002 at its final clause.
+A write may be followed by MATCH. A unit executes its entire body and passes the incoming row
 on exactly once, even when the body produces zero or many matches. A terminal unit CALL has
 no result columns or rows. OPTIONAL adds no rows to a unit call and reports warning CG01025.
 The affected count sums creations, deletions and each invocation's distinct surviving changes
