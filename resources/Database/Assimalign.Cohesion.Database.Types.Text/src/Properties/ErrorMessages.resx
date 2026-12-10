@@ -9,4 +9,12 @@
   <data name="InvalidUnicode" xml:space="preserve"><value>The text contains an invalid Unicode scalar sequence.</value></data>
   <data name="InvalidLexeme" xml:space="preserve"><value>A lexeme must be nonempty valid Unicode without nulls and contain at most 2047 UTF-8 bytes.</value></data>
   <data name="VectorTooLarge" xml:space="preserve"><value>The tsvector lexeme and position payload exceeds 1048575 bytes.</value></data>
+  <data name="QuerySyntax" xml:space="preserve"><value>Invalid full-text query syntax.</value></data>
+  <data name="QueryTooLarge" xml:space="preserve"><value>A query operand exceeds 2046 UTF-8 bytes or starts at offset 1048575 or greater.</value></data>
+  <data name="QueryTooDeep" xml:space="preserve"><value>Full-text query nesting exceeds 4096 levels.</value></data>
+  <data name="InvalidQueryDistance" xml:space="preserve"><value>A phrase distance must be between 0 and 16384.</value></data>
+  <data name="UnsupportedQueryConstruct" xml:space="preserve"><value>Unsupported Lucene query construct '{0}'.</value></data>
+  <data name="InvalidRankWeights" xml:space="preserve"><value>Supply at least four rank weights. Each of the first four must be at most one or NaN.</value></data>
+  <data name="QueryNodeArity" xml:space="preserve"><value>A NOT operator requires one child. A binary operator requires two children.</value></data>
+  <data name="QueryErrorPosition" xml:space="preserve"><value>{0} UTF-16 offset {1}.</value></data>
 </root>

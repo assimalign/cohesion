@@ -7,5 +7,6 @@
 	</ItemGroup>
 	<ItemGroup>
 		<None Include="../docs/SNOWBALL_LICENSE.txt" Pack="true" PackagePath="licenses/Database.Types.Text/SNOWBALL_LICENSE.txt" />
+		<None Include="../docs/POSTGRESQL_LICENSE.txt" Pack="true" PackagePath="licenses/Database.Types.Text/POSTGRESQL_LICENSE.txt" />
 	</ItemGroup>
 </Project>
