@@ -10,7 +10,11 @@ public enum OqlWindowFrameUnit
     /// </summary>
     Rows,
     /// <summary>
-    /// Use peer groups at the current ordering key.
+    /// Measure distances between ordering keys, including peers at each boundary.
     /// </summary>
     Range,
+    /// <summary>
+    /// Count peer groups in window order.
+    /// </summary>
+    Groups,
 }

@@ -50,17 +50,19 @@ public sealed class DocumentMergeWindowIntegrationTests
         (await DocumentSubqueryTests.RowsAsync(session, "SELECT RAW targets.n FROM targets")).ShouldHaveSingleItem().GetValue(0).ShouldBe(1m);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Documents] - MERGE: aggregate and modified value frames survive rendering and apply in window order")]
-    public async Task ExecuteAsync_FramedMergeSource_ShouldApplyCanonicalFrameValuesAsync()
+    [Theory(DisplayName = "Cohesion Test [Documents] - MERGE: aggregate and modified value frames survive rendering and apply in window order")]
+    [InlineData("ROWS BETWEEN 1 PRECEDING AND CURRENT ROW")]
+    [InlineData("GROUPS BETWEEN 1 PRECEDING AND CURRENT ROW EXCLUDE TIES")]
+    public async Task ExecuteAsync_FramedMergeSource_ShouldApplyCanonicalFrameValuesAsync(string frame)
     {
         // Arrange
         await using var engine = DocumentDatabaseEngine.Create("merge-frames", new());
         var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         await session.ExecuteAsync("CREATE COLLECTION targets", cancellationToken: CancellationToken.None);
-        const string query = "MERGE INTO targets AS t USING (SELECT s.k AS k,SUM(s.v) OVER w AS total," +
+        string query = "MERGE INTO targets AS t USING (SELECT s.k AS k,SUM(s.v) OVER w AS total," +
             "NTH_VALUE(s.v,1) FROM LAST IGNORE NULLS OVER w AS tail FROM [{k:'a',v:2},{k:'b',v:NULL},{k:'c',v:5}] AS s " +
-            "WINDOW w AS (ORDER BY s.k ROWS BETWEEN 1 PRECEDING AND CURRENT ROW)) AS q ON KEY q.k " +
+            $"WINDOW w AS (ORDER BY s.k {frame})) AS q ON KEY q.k " +
             "WHEN NOT MATCHED THEN INSERT {total:q.total,tail:q.tail}";
         string canonical = DocumentQueryRequest.FromOql(query).Statement.OqlExpression.ShouldBeOfType<OqlMergeExpression>().ToString();
 

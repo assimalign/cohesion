@@ -421,6 +421,10 @@ payload accepts rows plus a matching affected count without capability negotiati
 | New (#1805, OQ-W2) | CD01051 | RESPECT NULLS or IGNORE NULLS is applied to a function other than FIRST_VALUE, LAST_VALUE, NTH_VALUE, LAG or LEAD |
 | New (#1805, OQ-W2) | CD01052 | OVER is applied to a known scalar function |
 | New (#1805, OQ-W2) | CD01053 | A parenthesized specification copies a named window that carries a frame |
+| New (#1805) | CD01054 | An offset RANGE frame resolves to more than one ORDER BY term |
+| New (#1805) | CD01055 | A RANGE offset is not a nonnegative numeric literal exactly representable as Decimal |
+| New (#1805) | CD01056 | A GROUPS offset is not a nonnegative Int64 integer literal |
+| New (#1805) | CD01057 | EXCLUDE appears without an explicit window frame |
 | New (#1767) | CD01036 | Binding/names — VALUES references its destination binding without a source row or local declaration |
 | New (#1803, OQ-S1) | CD01037 | Binding/names — ORDER BY over an all-RAW/VALUE compound has no named result members |
 | New (#1803, OQ-S1) | CD01038 | Binding/names — compound ORDER BY uses an unbound result member, source metadata or star |

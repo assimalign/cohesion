@@ -4,6 +4,8 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 
+using Assimalign.Cohesion.Database.Documents.Internal;
+
 using Shouldly;
 using Xunit;
 
@@ -12,6 +14,9 @@ namespace Assimalign.Cohesion.Database.Documents.Tests;
 public sealed class DocumentFrameStageTests
 {
     [Theory(DisplayName = "Cohesion Test [Documents] - Frames: DISTINCT ordering compares effective bounds and value modifiers")]
+    [InlineData("SUM(x) OVER (ORDER BY x RANGE 1.5 PRECEDING EXCLUDE NO OTHERS)", "SUM(x) OVER (ORDER BY x RANGE 1.50 PRECEDING)", true)]
+    [InlineData("SUM(x) OVER (ORDER BY x RANGE 1.5 PRECEDING)", "SUM(x) OVER (ORDER BY x RANGE 1.6 PRECEDING)", false)]
+    [InlineData("SUM(x) OVER (ORDER BY x GROUPS 1 PRECEDING EXCLUDE GROUP)", "SUM(x) OVER (ORDER BY x GROUPS 1 PRECEDING EXCLUDE TIES)", false)]
     [InlineData("SUM(x) OVER (ORDER BY x)", "SUM(x) OVER (ORDER BY x RANGE UNBOUNDED PRECEDING)", true)]
     [InlineData("SUM(x) OVER (ORDER BY x ROWS CURRENT ROW)", "SUM(x) OVER (ORDER BY x ROWS UNBOUNDED PRECEDING)", false)]
     [InlineData("NTH_VALUE(x,1) OVER (ORDER BY x)", "NTH_VALUE(x,1) FROM FIRST RESPECT NULLS OVER (ORDER BY x)", true)]
@@ -56,6 +61,138 @@ public sealed class DocumentFrameStageTests
         var aliases = await DocumentSubqueryTests.RowsAsync(session, "SELECT SUM(x) OVER (ORDER BY x ROWS CURRENT ROW) AS a," +
             "SUM(x) OVER (ORDER BY x ROWS UNBOUNDED PRECEDING) AS b FROM [3,1,2] AS x ORDER BY b DESC");
         aliases.Select(row => (row.GetValue(0), row.GetValue(1))).ShouldBe(new (object?, object?)[] { (3m,6m), (2m,3m), (1m,1m) });
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Documents] - Frames: a named excluded frame runs over grouped subquery rows before DISTINCT and LIMIT")]
+    public async Task Execute_NamedExcludedFrame_ShouldFoldGroupsBeforeFinalPagingAsync()
+    {
+        // Arrange
+        await using var engine = DocumentDatabaseEngine.Create("grouped-exclusion", new());
+        var db = await engine.CreateDatabaseAsync("db", CancellationToken.None);
+        await using var session = await db.CreateSessionAsync(CancellationToken.None);
+        const string query = "SELECT DISTINCT q.n AS n FROM (SELECT SUM(COUNT(*)) OVER w AS n " +
+            "FROM [1,1,2,3,3,3,4] AS x GROUP BY x WINDOW w AS " +
+            "(ORDER BY x GROUPS BETWEEN 1 PRECEDING AND 1 FOLLOWING EXCLUDE CURRENT ROW)) AS q ORDER BY n DESC LIMIT 2";
+
+        // Act
+        var rows = await DocumentSubqueryTests.RowsAsync(session, query);
+
+        // Assert
+        rows.Select(row => row.GetValue(0)).ShouldBe(new object?[] { 5m, 3m });
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Documents] - Frames: multiple inherited RANGE offset keys refuse at the frame")]
+    [InlineData("SELECT SUM(x) OVER (w RANGE 1.5 PRECEDING EXCLUDE TIES) FROM [] AS x WINDOW w AS (ORDER BY x,x+1)")]
+    [InlineData("EXPLAIN SELECT SUM(x) OVER f FROM [] AS x WINDOW w AS (ORDER BY x,x+1), f AS (w RANGE 1.5 PRECEDING EXCLUDE TIES)")]
+    public async Task Execute_InheritedRangeOrderArity_ShouldLocateOffsetFrameAsync(string query)
+    {
+        // Arrange
+        await using var engine = DocumentDatabaseEngine.Create("frame-arity", new());
+        var db = await engine.CreateDatabaseAsync("db", CancellationToken.None);
+        await using var session = await db.CreateSessionAsync(CancellationToken.None);
+        const string frame = "RANGE 1.5 PRECEDING EXCLUDE TIES";
+
+        // Act
+        var error = await Should.ThrowAsync<DatabaseException>(async () =>
+            await session.ExecuteAsync(query, cancellationToken: CancellationToken.None));
+
+        // Assert
+        var diagnostic = error.Diagnostics.ShouldHaveSingleItem();
+        int start = query.IndexOf(frame, System.StringComparison.Ordinal);
+        diagnostic.Code.ShouldBe("CD01054");
+        diagnostic.Message.ShouldBe("A RANGE offset frame requires exactly one ORDER BY term.");
+        diagnostic.Start.ShouldBe(start);
+        diagnostic.End.ShouldBe(start + frame.Length);
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Documents] - Frames: decimal distance boundaries cannot overflow or round across a key")]
+    [InlineData("ASC")]
+    [InlineData("DESC")]
+    public async Task Execute_ExtremeRangeKeys_ShouldKeepExactBoundariesAsync(string direction)
+    {
+        // Arrange
+        await using var engine = DocumentDatabaseEngine.Create("range-exactness", new());
+        var db = await engine.CreateDatabaseAsync("db", CancellationToken.None);
+        await using var session = await db.CreateSessionAsync(CancellationToken.None);
+        const string keys = "[-79228162514264337593543950335,-79228162514264337593543950334," +
+            "79228162514264337593543950334,79228162514264337593543950335]";
+        string query = $"SELECT COUNT(*) OVER (ORDER BY x {direction} RANGE BETWEEN 0.5 PRECEDING AND 0.5 FOLLOWING) AS n," +
+            $"COUNT(*) OVER (ORDER BY x {direction} RANGE BETWEEN 79228162514264337593543950335 PRECEDING " +
+            $"AND 79228162514264337593543950335 FOLLOWING) AS p FROM {keys} AS x";
+
+        // Act
+        var rows = await DocumentSubqueryTests.RowsAsync(session, query);
+
+        // Assert
+        rows.Count.ShouldBe(4);
+        rows.ShouldAllBe(row => row.GetInt64(0) == 1 && row.GetInt64(1) == 2);
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Documents] - Frames: cancellation and callback failure release excluded group state")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Execute_InterruptedExcludedFrame_ShouldReleaseAllReservationsAsync(bool cancel)
+    {
+        // Arrange
+        using var cancellation = new CancellationTokenSource();
+        int added = 0, finished = 0;
+        var builder = DocumentDatabaseEngine.CreateBuilder("excluded-unwind");
+        builder.Functions.Add(DocumentAggregateFunction.Create<int, decimal, decimal>("fragile_group", () => 0,
+            (n, _) => ++added == 2 ? throw new System.InvalidOperationException("callback failed") : n + 1,
+            n => { finished++; return n; }));
+        await using var engine = builder.Build();
+        var db = await engine.CreateDatabaseAsync("test", CancellationToken.None);
+        await using var session = await db.CreateSessionAsync(CancellationToken.None);
+        string call = cancel ? "MIN(x)" : "fragile_group(x)";
+        var request = DocumentQueryRequest.FromOql($"SELECT {call} OVER (ORDER BY x GROUPS BETWEEN 1 PRECEDING AND 1 FOLLOWING " +
+            "EXCLUDE TIES) AS n FROM [1,2,3,4] AS x");
+        var observed = new HashSet<DocumentWindowCharge>();
+        db.SkipWindowCharge = charge =>
+        {
+            observed.Add(charge);
+            // The first result has live deque candidates and their payload reservations.
+            if (cancel && charge == DocumentWindowCharge.Result) { cancellation.Cancel(); }
+            return false;
+        };
+
+        // Act
+        try
+        {
+            DocumentAggregateMemory? statement = null;
+            await db.RunAsync(session, async operation =>
+            {
+                var memory = operation.GetStatementMemory(cancellation.Token);
+                statement = memory;
+                async Task Execute() => await DocumentPlanExecutor.ExecuteAsync(db, operation, request.Statement, null, cancellation.Token);
+                if (cancel) { await Should.ThrowAsync<System.OperationCanceledException>(Execute); }
+                else
+                {
+                    var error = await Should.ThrowAsync<DatabaseException>(Execute);
+                    error.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CD05017");
+                }
+                memory.Bytes.ShouldBe(0L);
+                return true;
+            }, CancellationToken.None);
+
+            // Assert
+            statement.ShouldNotBeNull().WindowRestartVisits.ShouldBe(0);
+            observed.ShouldContain(DocumentWindowCharge.PeerIndex);
+            observed.ShouldContain(DocumentWindowCharge.ExclusionIntervals);
+            if (cancel)
+            {
+                observed.ShouldContain(DocumentWindowCharge.Transition);
+                observed.ShouldContain(DocumentWindowCharge.MovingInputs);
+                observed.ShouldContain(DocumentWindowCharge.MovingState);
+                observed.ShouldContain(DocumentWindowCharge.MovingQueue);
+            }
+            else
+            {
+                observed.ShouldContain(DocumentWindowCharge.RestartVisit);
+                added.ShouldBe(2);
+                finished.ShouldBe(0);
+            }
+        }
+        finally { db.SkipWindowCharge = null; }
     }
 
     [Fact(DisplayName = "Cohesion Test [Documents] - Frames: RATIO uses the whole partition without a frame and skips nonnumbers")]
@@ -185,6 +322,8 @@ public sealed class DocumentFrameStageTests
     }
 
     [Theory(DisplayName = "Cohesion Test [Documents] - Frames: a framed named window executes directly and refuses either copy")]
+    [InlineData("SELECT SUM(x) OVER (base) FROM [] AS x WINDOW base AS (ORDER BY x RANGE 1.5 PRECEDING)")]
+    [InlineData("SELECT SUM(x) OVER w FROM [] AS x WINDOW base AS (ORDER BY x GROUPS CURRENT ROW EXCLUDE TIES), w AS (base)")]
     [InlineData("SELECT SUM(x) OVER (base) FROM [] AS x WINDOW base AS (ORDER BY x ROWS CURRENT ROW)")]
     [InlineData("SELECT SUM(x) OVER w FROM [] AS x WINDOW base AS (ORDER BY x ROWS CURRENT ROW), w AS (base)")]
     public async Task Execute_FramedWindowCopy_ShouldRefuseEagerlyAsync(string query)
@@ -256,7 +395,9 @@ public sealed class DocumentFrameStageTests
 
         // Act
         var rows = await DocumentSubqueryTests.RowsAsync(session, "EXPLAIN SELECT SUM(v) OVER (ORDER BY observe_key(v) ROWS CURRENT ROW) AS singleton," +
-            "SUM(v) OVER (ORDER BY observe_key(v)) AS running,RATIO_TO_REPORT(v) OVER (ORDER BY observe_key(v)) AS ratio FROM items");
+            "SUM(v) OVER (ORDER BY observe_key(v)) AS running,RATIO_TO_REPORT(v) OVER (ORDER BY observe_key(v)) AS ratio," +
+            "MIN(v) OVER (ORDER BY observe_key(v) RANGE 1.5 PRECEDING EXCLUDE NO OTHERS) AS low," +
+            "MAX(v) OVER (ORDER BY observe_key(v) GROUPS BETWEEN 1 PRECEDING AND CURRENT ROW EXCLUDE TIES) AS high FROM items");
 
         // Assert
         var detail = rows.Single(row => row.GetString(2) == "WindowAggregate").GetString(5)!;
@@ -264,6 +405,8 @@ public sealed class DocumentFrameStageTests
         detail.ShouldContain("ROWS CURRENT ROW", Case.Sensitive);
         detail.ShouldContain("RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW", Case.Sensitive);
         detail.ShouldContain("UNBOUNDED FOLLOWING", Case.Sensitive);
+        detail.ShouldContain("[frame=RANGE 1.5 PRECEDING EXCLUDE NO OTHERS]", Case.Sensitive);
+        detail.ShouldContain("[frame=GROUPS BETWEEN 1 PRECEDING AND CURRENT ROW EXCLUDE TIES]", Case.Sensitive);
         visited.ShouldBe(0);
         session.LastQueryDocumentsRead.ShouldBe(0);
     }

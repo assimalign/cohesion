@@ -61,7 +61,12 @@
   <data name="WindowTargetExpected" xml:space="preserve"><value>OVER requires a window name or a parenthesized specification; a window named like a clause word must be quoted.</value></data>
   <data name="WindowNestingInvalid" xml:space="preserve"><value>A window function cannot contain another window in its arguments or keys.</value></data>
   <data name="WindowBoundsInvalid" xml:space="preserve"><value>The window frame start and end categories cannot form a frame.</value></data>
-  <data name="WindowRangeOffset" xml:space="preserve"><value>RANGE offsets are not supported.</value></data>
+  <data name="WindowRangeOffset" xml:space="preserve"><value>A RANGE offset must be a nonnegative numeric literal exactly representable as Decimal.</value></data>
+  <data name="WindowIntegerOffsetRequired" xml:space="preserve"><value>The window offset cannot be represented as an Int64.</value></data>
+  <data name="WindowRangeOrderRequired" xml:space="preserve"><value>A RANGE offset frame requires exactly one ORDER BY term.</value></data>
+  <data name="WindowGroupsOffset" xml:space="preserve"><value>A GROUPS offset must be a nonnegative Int64 integer literal.</value></data>
+  <data name="WindowExclusionFrameRequired" xml:space="preserve"><value>EXCLUDE requires an explicit window frame.</value></data>
+  <data name="WindowExclusionExpected" xml:space="preserve"><value>Expected CURRENT ROW, GROUP, TIES, or NO OTHERS after EXCLUDE.</value></data>
   <data name="WindowFrameOrderRequired" xml:space="preserve"><value>An explicit window frame requires ORDER BY.</value></data>
   <data name="WindowFrameInvalid" xml:space="preserve"><value>This function does not accept an explicit window frame.</value></data>
   <data name="WindowFromInvalid" xml:space="preserve"><value>FROM FIRST or FROM LAST requires NTH_VALUE.</value></data>

@@ -14,7 +14,7 @@ Lookup and key-equality ANSI MERGE stage updates, deletes and inserts against th
 before writing. EXPLAIN describes the source, key access and actions without reading documents.
 RETURNING projects the updated or inserted post-image or the deleted pre-image.
 
-OQL executes ranking, navigation, value functions and built-in or registered aggregates over named or inline windows. ROWS and offset-free RANGE frames use JSON peer semantics and the statement's memory and work budgets.
+OQL executes ranking, navigation, value functions and built-in or registered aggregates over named or inline windows. ROWS, numeric-offset RANGE and GROUPS frames with optional exclusion use JSON peer semantics and the statement's memory and work budgets.
 
 OQL executes UNION/INTERSECT/EXCEPT [ALL] with independent operand scopes, parenthesized local pages,
 compound ordering/paging and statically chosen RAW/typed/document headers (T3-30). UNION ALL

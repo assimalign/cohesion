@@ -62,6 +62,7 @@ public sealed class OqlWindowParserTests
 
     [Theory(DisplayName = "Cohesion Test [OQL] - Frame words preserve identifiers in paths, aliases, collections and bindings")]
     [InlineData("ROWS")] [InlineData("RANGE")] [InlineData("GROUPS")] [InlineData("EXCLUDE")]
+    [InlineData("TIES")] [InlineData("NO")] [InlineData("OTHERS")]
     [InlineData("UNBOUNDED")] [InlineData("PRECEDING")] [InlineData("FOLLOWING")] [InlineData("CURRENT")] [InlineData("ROW")]
     [InlineData("RESPECT")] [InlineData("IGNORE")] [InlineData("FIRST_VALUE")] [InlineData("LAST_VALUE")]
     [InlineData("NTH_VALUE")] [InlineData("RATIO_TO_REPORT")]
@@ -78,6 +79,13 @@ public sealed class OqlWindowParserTests
     {
         // Arrange / Act / Assert
         Parse($"SELECT c.{word} AS {word} FROM c").Diagnostics.ShouldBeEmpty();
+    }
+
+    [Fact(DisplayName = "Cohesion Test [OQL] - GROUP remains valid in property and projection alias positions")]
+    public void Parse_GroupKeyword_ShouldPreservePropertyAndAlias()
+    {
+        // Arrange / Act / Assert
+        Parse("SELECT c.GROUP AS GROUP FROM c").Diagnostics.ShouldBeEmpty();
     }
 
     [Fact(DisplayName = "Cohesion Test [OQL] - Window frame and modifier spans retain explicit syntax")]
@@ -121,7 +129,54 @@ public sealed class OqlWindowParserTests
         Should.Throw<ArgumentOutOfRangeException>(() => new OqlWindowBound(OqlWindowBoundKind.Preceding, -1));
         Should.Throw<ArgumentException>(() => new OqlWindowFrame(OqlWindowFrameUnit.Rows, following, preceding));
         Should.Throw<ArgumentException>(() => new OqlWindowFrame(OqlWindowFrameUnit.Rows, preceding, following, between: false));
-        Should.Throw<ArgumentException>(() => new OqlWindowFrame(OqlWindowFrameUnit.Range, preceding, current));
+        var fraction = new OqlWindowBound(OqlWindowBoundKind.Preceding, 1.5m);
+        var large = new OqlWindowBound(OqlWindowBoundKind.Preceding, decimal.MaxValue);
+        new OqlWindowFrame(OqlWindowFrameUnit.Range, fraction, current).Start.RangeOffset.ShouldBe(1.5m);
+        Should.Throw<InvalidOperationException>(() => fraction.Offset);
+        Should.Throw<InvalidOperationException>(() => large.Offset);
+        Should.Throw<ArgumentException>(() => new OqlWindowFrame(OqlWindowFrameUnit.Rows, fraction, current));
+        Should.Throw<ArgumentException>(() => new OqlWindowFrame(OqlWindowFrameUnit.Groups, large, current));
+        Should.Throw<ArgumentOutOfRangeException>(() => new OqlWindowFrame(OqlWindowFrameUnit.Rows, preceding, current, false, null, (OqlWindowExclusion)17));
+    }
+
+    [Theory(DisplayName = "Cohesion Test [OQL] - Window frames retain numeric offsets and written exclusions")]
+    [InlineData("RANGE +1.5000 PRECEDING", "RANGE 1.5 PRECEDING", OqlWindowFrameUnit.Range, null)]
+    [InlineData("GROUPS CURRENT ROW", "GROUPS CURRENT ROW", OqlWindowFrameUnit.Groups, null)]
+    [InlineData("RANGE BETWEEN CURRENT ROW AND 2 FOLLOWING", "RANGE BETWEEN CURRENT ROW AND 2 FOLLOWING", OqlWindowFrameUnit.Range, null)]
+    [InlineData("ROWS CURRENT ROW EXCLUDE TIES", "ROWS CURRENT ROW EXCLUDE TIES", OqlWindowFrameUnit.Rows, OqlWindowExclusion.Ties)]
+    [InlineData("GROUPS BETWEEN 0 PRECEDING AND 9223372036854775807 FOLLOWING EXCLUDE CURRENT ROW",
+        "GROUPS BETWEEN 0 PRECEDING AND 9223372036854775807 FOLLOWING EXCLUDE CURRENT ROW", OqlWindowFrameUnit.Groups, OqlWindowExclusion.CurrentRow)]
+    [InlineData("RANGE BETWEEN 0 PRECEDING AND +25e-1 FOLLOWING EXCLUDE NO OTHERS",
+        "RANGE BETWEEN 0 PRECEDING AND 2.5 FOLLOWING EXCLUDE NO OTHERS", OqlWindowFrameUnit.Range, OqlWindowExclusion.NoOthers)]
+    [InlineData("ROWS CURRENT ROW EXCLUDE GROUP", "ROWS CURRENT ROW EXCLUDE GROUP", OqlWindowFrameUnit.Rows, OqlWindowExclusion.Group)]
+    [InlineData("RANGE 79228162514264337593543950335 PRECEDING", "RANGE 79228162514264337593543950335 PRECEDING", OqlWindowFrameUnit.Range, null)]
+    [InlineData("RANGE 1e-28 PRECEDING", "RANGE 1E-28 PRECEDING", OqlWindowFrameUnit.Range, null)]
+    public void Parse_ExplicitFrame_ShouldRetainUnitExtentAndExclusion(string syntax, string canonical, OqlWindowFrameUnit unit, OqlWindowExclusion? exclusion)
+    {
+        // Arrange
+        string text = "SELECT SUM(x) OVER (ORDER BY x " + syntax + ") FROM c";
+        // Act
+        var parsed = Parse(text);
+        // Assert
+        parsed.Diagnostics.ShouldBeEmpty();
+        var window = parsed.OqlExpression.ShouldBeOfType<OqlSelectExpression>().Projections[0].Expression.ShouldBeOfType<OqlWindowExpression>();
+        var frame = window.Specification!.Frame.ShouldNotBeNull();
+        frame.Unit.ShouldBe(unit);
+        frame.Exclusion.ShouldBe(exclusion);
+        frame.ToString().ShouldBe(canonical);
+        text[frame.Location!.Start..frame.Location.End].ShouldBe(syntax);
+    }
+
+    [Theory(DisplayName = "Cohesion Test [OQL] - A frame-word window name requires quotes in a parenthesized copy")]
+    [InlineData("rows")] [InlineData("range")] [InlineData("groups")] [InlineData("exclude")] [InlineData("partition")]
+    public void Parse_FrameWordWindowName_ShouldRequireQuotesInCopy(string name)
+    {
+        // Arrange
+        string declaration = " FROM c WINDOW " + name + " AS (ORDER BY x)";
+        // Act / Assert
+        Parse("SELECT SUM(x) OVER " + name + declaration).Diagnostics.ShouldBeEmpty();
+        Parse("SELECT SUM(x) OVER (\"" + name + "\" GROUPS CURRENT ROW EXCLUDE TIES)" + declaration).Diagnostics.ShouldBeEmpty();
+        Parse("SELECT SUM(x) OVER (" + name + " GROUPS CURRENT ROW EXCLUDE TIES)" + declaration).Diagnostics.ShouldNotBeEmpty();
     }
 
     [Fact(DisplayName = "Cohesion Test [OQL] - Windows: function-name tokens remain valid named-window identifiers (#1805)")]
@@ -156,9 +211,20 @@ public sealed class OqlWindowParserTests
     [InlineData("SELECT META().id FROM c ORDER BY META() OVER ()", "META() OVER", "CD01052")]
     [InlineData("SELECT RANK() OVER (ORDER BY x ROWS UNBOUNDED PRECEDING) FROM c", "ROWS", "CD01049")]
     [InlineData("SELECT LAG(x) OVER (ORDER BY x RANGE CURRENT ROW) FROM c", "RANGE", "CD01049")]
-    [InlineData("SELECT SUM(x) OVER (ORDER BY x GROUPS CURRENT ROW) FROM c", "GROUPS", "CK00001")]
-    [InlineData("SELECT SUM(x) OVER (ORDER BY x RANGE BETWEEN CURRENT ROW AND 2 FOLLOWING) FROM c", "RANGE", "CK00001")]
-    [InlineData("SELECT SUM(x) OVER (ORDER BY x ROWS CURRENT ROW EXCLUDE TIES) FROM c", "EXCLUDE", "CK00001")]
+    [InlineData("SELECT SUM(x) OVER (GROUPS CURRENT ROW EXCLUDE GROUP) FROM c", "GROUPS", "CD01048")]
+    [InlineData("SELECT RANK() OVER (ORDER BY x GROUPS CURRENT ROW EXCLUDE TIES) FROM c", "GROUPS", "CD01049")]
+    [InlineData("SELECT SUM(x) OVER (ORDER BY x RANGE 1 FOLLOWING) FROM c", "RANGE", "CD01047")]
+    [InlineData("SELECT SUM(x) OVER (ORDER BY x,y RANGE 0 PRECEDING) FROM c", "RANGE 0 PRECEDING", "CD01054")]
+    [InlineData("SELECT SUM(x) OVER (ORDER BY x RANGE -1 PRECEDING) FROM c", "-", "CD01055")]
+    [InlineData("SELECT SUM(x) OVER (ORDER BY x RANGE 0e+ PRECEDING) FROM c", "0e+", "CD01055")]
+    [InlineData("SELECT SUM(x) OVER (ORDER BY x RANGE 1e-29 PRECEDING) FROM c", "1e-29", "CD01055")]
+    [InlineData("SELECT SUM(x) OVER (ORDER BY x RANGE 79228162514264337593543950336 PRECEDING) FROM c", "79228162514264337593543950336", "CD01055")]
+    [InlineData("SELECT SUM(x) OVER (ORDER BY x RANGE 1.00000000000000000000000000001 PRECEDING) FROM c", "1.00000000000000000000000000001", "CD01055")]
+    [InlineData("SELECT SUM(x) OVER (ORDER BY x RANGE $n PRECEDING) FROM c", "$n", "CD01055")]
+    [InlineData("SELECT SUM(x) OVER (ORDER BY x GROUPS 1.5 PRECEDING) FROM c", "1.5", "CD01056")]
+    [InlineData("SELECT SUM(x) OVER (ORDER BY x GROUPS 9223372036854775808 PRECEDING) FROM c", "9223372036854775808", "CD01056")]
+    [InlineData("SELECT SUM(x) OVER (ORDER BY x EXCLUDE TIES) FROM c", "EXCLUDE", "CD01057")]
+    [InlineData("SELECT SUM(x) OVER (ORDER BY x GROUPS CURRENT ROW EXCLUDE OTHER) FROM c", "OTHER", "CD00002")]
     [InlineData("SELECT SUM(x) OVER (ROWS CURRENT ROW) FROM c", "ROWS", "CD01048")]
     [InlineData("SELECT SUM(x) OVER (ORDER BY x ROWS BETWEEN UNBOUNDED FOLLOWING AND CURRENT ROW) FROM c", "ROWS", "CD01047")]
     [InlineData("SELECT SUM(x) OVER (ORDER BY x ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED PRECEDING) FROM c", "ROWS", "CD01047")]
@@ -185,7 +251,7 @@ public sealed class OqlWindowParserTests
         diagnostic.Code.ShouldBe(code);
         diagnostic.Start.ShouldBe(text.IndexOf(marker, StringComparison.Ordinal));
         diagnostic.End!.Value.ShouldBeGreaterThan(diagnostic.Start!.Value);
-        if (code is "CD00008" or "CD01050" or "CD01051") { diagnostic.End.ShouldBe(diagnostic.Start + marker.Length); }
+        if (code is "CD00008" or "CD01050" or "CD01051" or "CD01054" or "CD01055" or "CD01056" or "CD01057") { diagnostic.End.ShouldBe(diagnostic.Start + marker.Length); }
     }
 
     [Theory(DisplayName = "Cohesion Test [OQL] - Incomplete window modifiers retain the source clause diagnostic")]

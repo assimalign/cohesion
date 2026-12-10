@@ -44,11 +44,10 @@ deletion that survived transaction end. Leading array definitions keep IncludeMi
 These are catalog checks;
 the client API and wire contract do not change. OQL array-index DDL and planning follow in OQ-I2.
 
-## Window wire conformance (#1805, OQ-W1/OQ-W2)
+## Window wire conformance (#1805)
 
 Ranking, navigation, value functions and aggregate frames travel as ordinary OQL over InMemory
-and TCP. Results use the existing typed headers and JSON cells. Both transports exercise frame
-results, null treatment, located refusals and reuse of the same connection. The NativeAOT
+and TCP. Results use the existing typed headers and JSON cells. Both transports exercise fractional RANGE offsets, GROUPS with EXCLUDE, null treatment and reuse of the same connection after a located ordering-arity refusal. The NativeAOT
 consumer executes window queries and EXPLAIN on both transports.
 
 ## Aggregate wire conformance (#1729, OQ-G1)

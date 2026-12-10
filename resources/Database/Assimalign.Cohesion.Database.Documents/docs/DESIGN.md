@@ -1216,7 +1216,7 @@ static headers, cancellation and exact budget release. A controlled commit betwe
 proves one statement view under Snapshot and ReadCommitted. Conformance cases and InMemory/TCP wire
 probes exercise the same contract; the engine-linked NativeAOT consumer checks both transports.
 
-#### Window stage (#1805, OQ-W1/OQ-W2)
+#### Window stage (#1805)
 
 Documents ports the SQL window contract over JSON without referencing Database.Sql (#1805).
 Window-bearing queries use the existing statement-local async execution context even without
@@ -1239,25 +1239,59 @@ prepared once per function; key-free specifications skip sorting. Navigation val
 Cancellation and coded comparer failures retain their identities. LiveHeap.Read plus weak-value
 checks prove completed statements release navigation objects at 256 and 2,048 rows.
 
-Each function retains its own frame when it shares a sort. ROWS counts physical positions;
-offset-free RANGE uses the first and last peer for CURRENT ROW. Bounds clamp at partition edges,
-including offsets of Int64.MaxValue. A whole-partition aggregate folds once. Built-in aggregates
-whose frames start at UNBOUNDED PRECEDING advance through each member once and publish the current
-result at the frame end. Each ARRAY_AGG snapshot also costs the size of its emitted array.
-A moving start replays the frame in window order. Registered aggregates and aggregates with
-volatile arguments create a fresh accumulator for each replay. A statement can visit at most
-1,000,000 members during these replays (CD05024). Each frame visit also consumes shared work
-(CD05020). FIRST_VALUE, LAST_VALUE and NTH_VALUE read a position directly under RESPECT NULLS.
+Each function retains its own frame when it shares a sort. ROWS counts physical positions.
+GROUPS indexes the starting position of each peer group. RANGE offset bounds each advance a
+cursor through the already sorted keys. The comparison uses exact scale-28 integer coefficients
+for finite OQL numbers. Offsets of Int64.MaxValue cannot wrap a physical or group position.
+EXCLUDE cuts the base frame into at most three disjoint half-open intervals. Each interval's
+bounds advance in window order. An empty frame from a nonnumeric current key publishes the
+empty result and preserves the cursor positions for the next eligible row.
+
+A whole-partition aggregate folds once. An unexcluded prefix can extend the ordinary built-in
+accumulator. Moving COUNT and Boolean folds add and subtract counts. Decimal sums and averages
+use inverse transitions only when the known absolute magnitudes guarantee that every ordinary
+partial sum is exact and the ordinary result representation can be restored. Otherwise the
+executor restarts the fold in window order. Statistical folds add and subtract exact moments.
+MIN and MAX maintain one monotonic deque per interval. Each entry enters and leaves at most
+once per interval. Equal values retain their first representation. ARRAY_AGG and DISTINCT
+(except MIN/MAX) replay in window order. Each ARRAY_AGG snapshot costs the size of its output.
+Subquery arguments use ordered replay on a moving frame. Registered aggregates and volatile
+arguments replay changing frames, with a shared limit of 1,000,000 visited members per statement (CD05024). Boundary moves, admissions, inverse
+transitions and queue comparisons consume statement work (CD05020).
+
+FIRST_VALUE, LAST_VALUE and NTH_VALUE read a position directly under RESPECT NULLS.
 Under IGNORE NULLS these functions and LAG/LEAD evaluate the argument once per partition row,
 including volatile arguments. The partition reserves an array of cumulative valued-row counts
-and an array of the corresponding values in window order. Two counts locate the eligible slice
-of any frame, including peer groups, and one array lookup selects the answer. Each evaluation
+and an array of the corresponding values in window order. Two counts locate each interval's eligible
+slice. Their lengths select the interval and one array lookup reads the value. Each evaluation
 charges a frame visit, each output row charges one unit of shared work, and both arrays and their
 payloads are released at partition exit. Zero-offset navigation reads the current row directly.
 RATIO_TO_REPORT divides the current numeric value by its
 frame sum and uses the whole partition when the frame is omitted, even with ORDER BY.
 
-Each partition reserves frame cursors and the argument array. Each fold reserves its accumulator,
+The partition reservation owns the GROUPS start index, RANGE cursors and numeric workspace,
+and exclusion endpoints. A separate reservation owns optional moving state. COUNT(*) needs
+only interval counts. COUNT(expr) and Boolean folds use two bits per partition position for
+admission and truth. SUM, AVG, RATIO_TO_REPORT, STDDEV and VARIANCE also store one Decimal per
+position. A deterministic expression is evaluated on its first admission and its scratch
+is released once the fold records the contribution. MIN and MAX keep each interval's live
+candidates in a growing circular deque. A candidate owns its position, value and payload
+charge until it expires or a better value displaces it.
+
+If a charge fails during moving-state construction, argument evaluation, queue growth or
+result retention, the executor releases the moving reservation and row scratch. It replays
+the current frame in order and finishes that partition by replay. Results already bound
+remain valid. An unsafe decimal transition also releases moving state before replay.
+Partition exit disposes all remaining reservations on success, failure and cancellation.
+
+Work counters distinguish reads, boundary moves, admissions, withdrawals and queue comparisons.
+Each RANGE cursor crosses each row at most once. Each interval admits and removes a position
+at most once. An extremum can read the same position when it enters another exclusion interval.
+A deque compares its tail once for each removal and at most once more per insertion. The
+three interval heads supply the final extremum in window order. These operations take linear
+work in the partition size after sorting.
+
+Each partition reserves ordinary frame state and the argument array. Each fold reserves its accumulator,
 DISTINCT entries, retained extremum or ARRAY_AGG members. Expression scratch covers live arguments
 and the independent JSON snapshot produced by ARRAY_AGG. The fold releases transition state at
 restart or completion. Scratch unwinds after each row and on failure or cancellation. The window
@@ -1267,7 +1301,7 @@ until disposal. These reservations share CD05018 with the rest of the statement.
 DIALECT's Window stage records every default: ordinal names, MISSING/NULL partition separation,
 ORDER BY null placement, unspecified peer order, Int64 rankings/buckets, Decimal distributions,
 literal-only bucket counts/offsets, offset 1/fallback NULL, lazy per-row defaults and respected
-NULL/MISSING values. RANGE offsets, GROUPS and EXCLUDE remain CK00001 for OQ-W3.
+NULL/MISSING values. The dialect also specifies RANGE offsets, GROUPS boundaries and exclusion.
 WINDOW follows grouping/HAVING; LETTING remains unavailable. Named/copy failures are:
 
 | Code | Condition |
@@ -1284,6 +1318,10 @@ WINDOW follows grouping/HAVING; LETTING remains unavailable. Named/copy failures
 | CD01051 | RESPECT NULLS or IGNORE NULLS is applied to a function other than FIRST_VALUE, LAST_VALUE, NTH_VALUE, LAG or LEAD |
 | CD01052 | OVER is applied to a known scalar function |
 | CD01053 | A parenthesized specification copies a named window that carries a frame |
+| CD01054 | An offset RANGE frame resolves to more than one ORDER BY term |
+| CD01055 | A RANGE offset is not a nonnegative numeric literal exactly representable as Decimal |
+| CD01056 | A GROUPS offset is not a nonnegative Int64 integer literal |
+| CD01057 | EXCLUDE appears without an explicit window frame |
 
 Generated brute-force ranking/navigation cases, placement refusals, complete-partition paging,
 EXPLAIN snapshots, InMemory/TCP wire and NativeAOT checks cover this stage. The MERGE source

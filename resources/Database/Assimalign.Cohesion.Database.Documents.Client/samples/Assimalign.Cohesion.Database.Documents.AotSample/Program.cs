@@ -246,6 +246,17 @@ internal static class Program
                 "FROM [{i:1,v:3},{i:2},{i:3,v:5}] AS x WINDOW w AS (ORDER BY x.i ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) ORDER BY x.i", cancellationToken: token);
             Check(framed.Count == 3 && framed[0]["s"] is 3m && framed[1]["s"] is 3m && framed[2]["s"] is 5m, "moving SUM and connection reuse");
             Check(framed[0]["n"] is 3m && framed[1]["n"] is 3m && framed[2]["n"] is 5m, "NTH_VALUE FROM LAST IGNORE NULLS");
+            try
+            {
+                await connection.QueryAsync("SELECT COUNT(*) OVER (ORDER BY x,x RANGE 1 PRECEDING) FROM [] AS x", cancellationToken: token);
+                throw new InvalidOperationException("Expected a single ordering key for the RANGE offset.");
+            }
+            catch (DocumentClientException error)
+            { Check(error.Diagnostics.Count == 1 && error.Diagnostics[0].Code == "CD01054" && error.Diagnostics[0].Start is not null, "located RANGE ordering diagnostic"); }
+            var offsets = await connection.QueryAsync("SELECT COUNT(*) OVER (ORDER BY x RANGE 1.5 PRECEDING) AS nearby," +
+                "SUM(x) OVER (ORDER BY x GROUPS 1 PRECEDING EXCLUDE GROUP) AS previous FROM [1,2,2,4] AS x ORDER BY x", cancellationToken: token);
+            Check(offsets.Select(row => row["nearby"]).SequenceEqual(new object?[] { 1L, 3L, 3L, 1L }), "decimal RANGE offset");
+            Check(offsets.Select(row => row["previous"]).SequenceEqual(new object?[] { null, 1m, 1m, 4m }), "GROUPS exclusion and connection reuse");
             var windowPlan = await connection.QueryAsync("EXPLAIN SELECT RANK() OVER () AS r FROM [1,2] AS x", cancellationToken: token);
             Check(windowPlan.Documents.Any(d => d.GetProperty("operator").GetString() == "WindowAggregate"), "window EXPLAIN");
             var functions = (await connection.QueryAsync("SELECT LOWER('A') AS s, ROUND(-2.5) AS n, ROUND(4.9999999999999999999999999999,-1) AS edge, MILLIS_TO_STR(0) AS d, TYPE(score) AS t, ARRAY_LENGTH(nested) AS a, IFMISSING(absent,1) AS c, LENGTH('😀a') AS l FROM items", cancellationToken: token)).Single();
