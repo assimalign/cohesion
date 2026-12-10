@@ -554,7 +554,7 @@ internal sealed partial class DocumentExpressionEvaluator
     }
 
     private void AddAggregate(DocumentAggregateFunction function, string name, DocumentAggregateAccumulator accumulator,
-        SortedSet<object?>? seen, object?[] values, DocumentAggregateMemory memory)
+        SortedSet<object?>? seen, object?[] values, DocumentAggregateMemory? memory)
     {
         if (seen is not null)
         {
@@ -568,7 +568,7 @@ internal sealed partial class DocumentExpressionEvaluator
             { return; }
             if (value is not (null or DocumentMissing) && !function.AcceptsArgument(0, FunctionKind(value))) { return; }
             if (seen.Contains(value)) { return; }
-            memory!.Retain(value);
+            memory?.Retain(value);
             seen.Add(value);
         }
         var context = new DocumentFunctionContext(_databaseName, _cancellationToken, _transactionStart);
@@ -581,13 +581,13 @@ internal sealed partial class DocumentExpressionEvaluator
             ? new(Comparer<object?>.Create((left, right) => Compare(left, right, _cancellationToken))) : null;
 
     private DocumentAggregateAccumulator CreateAggregate(DocumentAggregateFunction function, string name,
-        DocumentAggregateMemory memory, bool distinct)
+        DocumentAggregateMemory memory, bool distinct, bool chargeState = true, bool chargeArray = true)
     {
         // Native transition state is bounded independently of the input count.
-        memory.Charge(name is "STDDEV" or "VARIANCE" ? 768 : 256);
+        if (chargeState) { memory.Charge(name is "STDDEV" or "VARIANCE" ? 768 : 256); }
         var context = new DocumentFunctionContext(_databaseName, _cancellationToken, _transactionStart);
         var accumulator = function is DocumentBuiltinAggregateFunction native
-            ? native.CreateAccumulator(in context, memory, _writeVerb, _constructorMaxDepth, _resultClause)
+            ? native.CreateAccumulator(in context, chargeArray ? memory : null, _writeVerb, _constructorMaxDepth, _resultClause)
             : function.CreateAccumulator(in context);
         if (distinct) { memory.Charge(128); }
         return accumulator;

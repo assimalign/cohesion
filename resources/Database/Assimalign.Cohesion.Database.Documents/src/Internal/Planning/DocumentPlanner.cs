@@ -45,13 +45,32 @@ internal sealed partial class DocumentPlanner
         _estimateSinglePath = estimateSinglePath;
     }
 
-    internal DocumentStatementPlan Plan(OqlExpression expression)
+    internal DocumentStatementPlan Plan(OqlExpression expression, string? statementText = null)
     {
-        if (expression is OqlMergeExpression or OqlInsertExpression { Select: OqlSetOperationExpression } or OqlUpsertExpression { Select: OqlSetOperationExpression } ||
-            HasSubquery(expression, _cancellationToken)) { return PlanNested(expression); }
-        _cancellationToken.ThrowIfCancellationRequested();
-        return PlanCore(expression);
+        try
+        {
+            if (expression is OqlMergeExpression or OqlInsertExpression { Select: OqlSetOperationExpression } or OqlUpsertExpression { Select: OqlSetOperationExpression } ||
+                HasSubquery(expression, _cancellationToken)) { return PlanNested(expression); }
+            _cancellationToken.ThrowIfCancellationRequested();
+            return PlanCore(expression);
+        }
+        catch (DocumentPlanningException error) when (error.Diagnostics[0] is { Code: "CD00008", Start: int start } &&
+            (statementText ?? expression.Text) is { } text && (uint)start < (uint)text.Length)
+        {
+            // Calls retain their canonical catalog name and full argument span in the AST.
+            // Recover the written name from the statement only when catalog resolution fails.
+            var lexer = new TokenLexer(text.AsSpan(start), new TokenLexerOptions { Keywords = [] });
+            if (!lexer.MoveNext() || lexer.Current.Type is not (TokenType.Identifier or TokenType.QuotedIdentifier)) { throw; }
+            var token = lexer.Current;
+            string name = token.Type == TokenType.QuotedIdentifier
+                ? token.Value[1..^1].ToString().Replace("\"\"", "\"", StringComparison.Ordinal) : token.Value.ToString();
+            int line = error.Diagnostics[0].Line;
+            throw UnknownFunction(name, Location.Create(line, line + TokenLexer.CountLineBreaks(token.Value), start, start + token.Value.Length));
+        }
     }
+
+    private static DocumentPlanningException UnknownFunction(string name, Location? location) =>
+        new("CD00008", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.FunctionUnknown, name), location);
 
     private DocumentStatementPlan PlanCore(OqlExpression expression,
         IReadOnlyDictionary<OqlSubqueryExpression, DocumentNestedQueryPlan>? nested = null, IReadOnlySet<string>? outerNames = null,
@@ -634,9 +653,13 @@ internal sealed partial class DocumentPlanner
         {
             case OqlWindowExpression window:
                 if (!allowWindow) { throw new DocumentPlanningException("CD01044", ErrorMessages.WindowPlacementInvalid, window.Location); }
-                ValidateWindowCall(window);
+                ValidateWindowCall(window, functions);
                 foreach (var child in WindowChildren(window))
-                { ValidateNoNestedWindow(child); Validate(child, true, functions: functions); }
+                {
+                    ValidateNoNestedWindow(child);
+                    Validate(child, true, allowStar: child is OqlStarExpression && functions.IsAggregate(window.Call.Name) &&
+                        window.Call.Arguments.Count == 1 && ReferenceEquals(window.Call.Arguments[0], child), functions: functions);
+                }
                 return;
             case OqlComprehensionExpression comprehension:
                 if (comprehension.Variable.Length == 0)
@@ -692,9 +715,9 @@ internal sealed partial class DocumentPlanner
                 {
                     if (OqlFunctions.Find(call.Name) is not null)
                     { throw new DocumentPlanningException("CD05001", ErrorMessages.FunctionArgumentsInvalid, call.Location); }
-                    string code = functions.HasName(call.Name) ? "CD00006" : "CD00008";
-                    string detail = functions.HasName(call.Name) ? ErrorMessages.FunctionArityInvalid : ErrorMessages.FunctionUnknown;
-                    throw new DocumentPlanningException(code, string.Format(System.Globalization.CultureInfo.CurrentCulture, detail, call.Name), call.Location);
+                    if (!functions.HasName(call.Name)) { throw UnknownFunction(call.Name, call.Location); }
+                    throw new DocumentPlanningException("CD00006",
+                        string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.FunctionArityInvalid, call.Name), call.Location);
                 }
                 bool aggregate = function.Kind == DocumentFunctionKind.Aggregate;
                 if (aggregate && (!allowAggregate || function.MinimumArguments == 0 && !star) || star && (!aggregate || function.MinimumArguments != 0))
@@ -761,7 +784,8 @@ internal sealed partial class DocumentPlanner
         }
         if (expression is OqlWindowExpression window)
         {
-            foreach (var child in WindowChildren(window)) { ValidateGrouped(child, query, variables, scopes, functions, bound, outerNames); }
+            foreach (var child in WindowChildren(window))
+            { if (child is not OqlStarExpression) { ValidateGrouped(child, query, variables, scopes, functions, bound, outerNames); } }
             return;
         }
         if (expression is OqlCallExpression call)
@@ -811,8 +835,8 @@ internal sealed partial class DocumentPlanner
             (a.Otherwise is null) == (b.Otherwise is null) && a.Branches.Count == b.Branches.Count && EquivalentChildren(a, b, query, variables, scopes, leftScope, rightScope, localDepth),
         (OqlPathExpression a, OqlPathExpression b) => EquivalentPath(a, b, query, variables, leftScope, rightScope, localDepth),
         (OqlLiteralExpression a, OqlLiteralExpression b) => DocumentExpressionEvaluator.Compare(a.Value, b.Value) == 0,
-        (OqlWindowDefinition a, OqlWindowDefinition b) => a.Name == b.Name && EquivalentWindowSpecifications(a.Specification, b.Specification, query),
-        (OqlWindowSpecification a, OqlWindowSpecification b) => a.Reference == b.Reference && EquivalentWindowSpecifications(a, b, query),
+        (OqlWindowDefinition a, OqlWindowDefinition b) => a.Name == b.Name && EquivalentExpression(a.Specification, b.Specification, query, variables, scopes, leftScope, rightScope, localDepth),
+        (OqlWindowSpecification a, OqlWindowSpecification b) => a.Reference == b.Reference && (a.Frame is null) == (b.Frame is null) && EquivalentFrames(a.Frame, b.Frame, a.OrderBy.Count != 0) && EquivalentWindowSpecifications(a, b, query),
         (OqlWindowExpression a, OqlWindowExpression b) => EquivalentWindows(a, b, query, variables, scopes, leftScope, rightScope, localDepth),
         (OqlCallExpression a, OqlCallExpression b) => a.Name == b.Name && (a.Quantifier == OqlAggregateQuantifier.Distinct) == (b.Quantifier == OqlAggregateQuantifier.Distinct) && a.Arguments.Count == b.Arguments.Count &&
             a.Arguments.Zip(b.Arguments).All(pair => EquivalentExpression(pair.First, pair.Second, query, variables, scopes, leftScope, rightScope, localDepth)),

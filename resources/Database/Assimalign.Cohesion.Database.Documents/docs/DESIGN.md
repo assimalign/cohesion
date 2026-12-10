@@ -689,8 +689,9 @@ CD00007 for the same count rule at parse and plan time:
 | `CD02013` | Invalid evaluated LIKE escape or a pattern ending in its escape character |
 | `CD01014` | DISTINCT ORDER BY expression is absent from the projection |
 | `CD05015` | A query/RETURNING constructor, SELECT projection or result formatter exceeds the 256-level serialized result limit, including the row wrapper |
-| `CD05018` | Retained sources, ordered candidate buckets, key-lookup caches, groups, compound state, pending mutations, RETURNING results or aggregate values exceed the statement memory budget |
-| `CD05020` | Shared work budget exhausted in expression evaluation, nested queries, MERGE target lookups, key joins or compounds |
+| `CD05018` | Retained sources, ordered candidate buckets, key-lookup caches, groups, compound state, pending mutations, RETURNING results, window buffers or aggregate values exceed the statement memory budget |
+| `CD05020` | Expression evaluation, nested queries, MERGE target lookups, key joins, compounds or window comparisons and frame visits exhaust the shared work budget |
+| `CD05024` | Replaying registered aggregates or volatile aggregate arguments exceeds 1,000,000 frame-member visits in one statement |
 | `CD05021` | Planning, EXPLAIN or evaluation needs more execution stack than the executing thread has left; the statement fails and the session stays open |
 | `CD05022` | Retired and reserved for the former MERGE execution refusal |
 | `CD05023` | Two selected MERGE inserts have the same destination key |
@@ -1215,13 +1216,13 @@ static headers, cancellation and exact budget release. A controlled commit betwe
 proves one statement view under Snapshot and ReadCommitted. Conformance cases and InMemory/TCP wire
 probes exercise the same contract; the engine-linked NativeAOT consumer checks both transports.
 
-#### Window stage (#1805, OQ-W1)
+#### Window stage (#1805, OQ-W1/OQ-W2)
 
 Documents ports the SQL window contract over JSON without referencing Database.Sql (#1805).
 Window-bearing queries use the existing statement-local async execution context even without
 subqueries. After grouping/HAVING, the window path owns complete representative rows and groups,
 shares equal-specification sorts through EquivalentPath-aware scoped expression equivalence,
-computes peer ranks and navigation values, then projects, deduplicates, orders and pages.
+computes ranks, navigation, value functions and framed aggregates, then projects, deduplicates, orders and pages.
 Ordinary row methods and their closure/state-machine layouts remain unchanged. Window-only
 children use separate iterators; shared NestedChildren and MERGE Children retain the base's
 21 and 28 instance fields. Exact JOIN-plan and MERGE-parse guards pin window-free allocations
@@ -1237,13 +1238,36 @@ the window appears in final ORDER BY. Function kind, bucket count and navigation
 prepared once per function; key-free specifications skip sorting. Navigation values are retained once.
 Cancellation and coded comparer failures retain their identities. LiveHeap.Read plus weak-value
 checks prove completed statements release navigation objects at 256 and 2,048 rows.
-The dedicated window row method keeps ordinary pipeline closures unchanged; OQ-W2 can extend
-this path with frames without altering allocation-pinned window-free execution.
+
+Each function retains its own frame when it shares a sort. ROWS counts physical positions;
+offset-free RANGE uses the first and last peer for CURRENT ROW. Bounds clamp at partition edges,
+including offsets of Int64.MaxValue. A whole-partition aggregate folds once. Built-in aggregates
+whose frames start at UNBOUNDED PRECEDING advance through each member once and publish the current
+result at the frame end. Each ARRAY_AGG snapshot also costs the size of its emitted array.
+A moving start replays the frame in window order. Registered aggregates and aggregates with
+volatile arguments create a fresh accumulator for each replay. A statement can visit at most
+1,000,000 members during these replays (CD05024). Each frame visit also consumes shared work
+(CD05020). FIRST_VALUE, LAST_VALUE and NTH_VALUE read a position directly under RESPECT NULLS.
+Under IGNORE NULLS these functions and LAG/LEAD evaluate the argument once per partition row,
+including volatile arguments. The partition reserves an array of cumulative valued-row counts
+and an array of the corresponding values in window order. Two counts locate the eligible slice
+of any frame, including peer groups, and one array lookup selects the answer. Each evaluation
+charges a frame visit, each output row charges one unit of shared work, and both arrays and their
+payloads are released at partition exit. Zero-offset navigation reads the current row directly.
+RATIO_TO_REPORT divides the current numeric value by its
+frame sum and uses the whole partition when the frame is omitted, even with ORDER BY.
+
+Each partition reserves frame cursors and the argument array. Each fold reserves its accumulator,
+DISTINCT entries, retained extremum or ARRAY_AGG members. Expression scratch covers live arguments
+and the independent JSON snapshot produced by ARRAY_AGG. The fold releases transition state at
+restart or completion. Scratch unwinds after each row and on failure or cancellation. The window
+stage charges per-row results until projection completes. The returned result set owns its output
+until disposal. These reservations share CD05018 with the rest of the statement.
 
 DIALECT's Window stage records every default: ordinal names, MISSING/NULL partition separation,
 ORDER BY null placement, unspecified peer order, Int64 rankings/buckets, Decimal distributions,
 literal-only bucket counts/offsets, offset 1/fallback NULL, lazy per-row defaults and respected
-NULL/MISSING values. Frames, aggregate/value windows and null modifiers remain CK00001.
+NULL/MISSING values. RANGE offsets, GROUPS and EXCLUDE remain CK00001 for OQ-W3.
 WINDOW follows grouping/HAVING; LETTING remains unavailable. Named/copy failures are:
 
 | Code | Condition |
@@ -1253,13 +1277,21 @@ WINDOW follows grouping/HAVING; LETTING remains unavailable. Named/copy failures
 | CD01043 | Invalid copied partition/order clause or direct OVER shape |
 | CD01044 | Window in an invalid position or a window-only function missing OVER |
 | CD01045 | Window nested in a window argument or key |
+| CD01047 | The window frame start and end categories cannot form a frame |
+| CD01048 | An explicit window frame has no ORDER BY after named windows are resolved |
+| CD01049 | The invoked function does not accept an explicit window frame |
+| CD01050 | FROM FIRST or FROM LAST is applied to a function other than NTH_VALUE |
+| CD01051 | RESPECT NULLS or IGNORE NULLS is applied to a function other than FIRST_VALUE, LAST_VALUE, NTH_VALUE, LAG or LEAD |
+| CD01052 | OVER is applied to a known scalar function |
+| CD01053 | A parenthesized specification copies a named window that carries a frame |
 
 Generated brute-force ranking/navigation cases, placement refusals, complete-partition paging,
 EXPLAIN snapshots, InMemory/TCP wire and NativeAOT checks cover this stage. The MERGE source
 renderer round trip draws reference/inline/empty/copied specifications, 0–2 partition/order
-keys, every direction/null placement, all eight functions and escaped names. EXPLAIN names
-partition/order keys and sort-sharing groups. Registration reserves the eight implemented
-window names plus FIRST_VALUE, LAST_VALUE, NTH_VALUE and RATIO_TO_REPORT (the REGEXP_* precedent).
+keys, directions, null placement, frame bounds, function modifiers and escaped names. EXPLAIN
+names partition/order keys and sort-sharing groups. It includes the written or default frame
+on each aggregate and value function. Ranking and navigation retain their existing detail.
+Registration reserves all twelve window-only names.
 No SQL internals, new references, disk or wire formats.
 
 The dedicated window row pipeline intentionally duplicates grouping/HAVING, DISTINCT and final
@@ -1843,7 +1875,7 @@ It changes no documents or catalog entries, including when its explicit transact
 | Operators | Meaning |
 | --- | --- |
 | `Select`, `Project`, `ProjectValue`, `Group` | The physical query and its logical projection or grouping stage; details include filters and ordering |
-| `WindowAggregate` | Complete partition ranking/navigation after grouping/HAVING, before final projection, DISTINCT and paging |
+| `WindowAggregate` | Ranking, navigation, framed aggregates and value functions after grouping/HAVING and before projection, DISTINCT and paging. Detail lists shared partition/order keys and the effective frame of each frame-capable function |
 | `Union`, `UnionAll` | Set-operation parent with both complete operand trees, result shape, order-key count and resolved paging |
 | `Distinct` | A separate parent node above Project, ProjectValue or Group, preserving the underlying stage |
 | `Unnest`, `LeftUnnest` | Array expansion between projection/grouping and access, with the variable name in Detail |

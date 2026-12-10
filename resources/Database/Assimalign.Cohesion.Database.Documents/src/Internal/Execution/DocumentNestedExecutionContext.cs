@@ -34,6 +34,8 @@ internal sealed class DocumentNestedExecutionContext : IDisposable
     internal DocumentVariableBinding? ProjectionBindings { get; set; }
     internal DocumentVariableBinding? ProjectionBase { get; set; }
 
+    internal bool SkipWindowCharge(DocumentWindowCharge charge) => _database.SkipWindowCharge?.Invoke(charge) == true;
+
     internal void ConsumeWork(CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();

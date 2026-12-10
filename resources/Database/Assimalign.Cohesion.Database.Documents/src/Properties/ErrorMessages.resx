@@ -263,6 +263,13 @@
   <data name="StatementTooComplex" xml:space="preserve"><value>Statement too complex: running it needs more stack than the executing thread has left. Reduce its query and expression nesting, or run it on a thread with a larger stack.</value></data>
   <data name="WindowPlacementInvalid" xml:space="preserve"><value>Window functions require OVER in a projection or ORDER BY.</value></data>
   <data name="WindowFunctionDeferred" xml:space="preserve"><value>This window function or modifier is not supported.</value></data>
+  <data name="WindowFrameOrderRequired" xml:space="preserve"><value>An explicit window frame requires ORDER BY.</value></data>
+  <data name="WindowFrameFunctionInvalid" xml:space="preserve"><value>This function does not accept an explicit window frame.</value></data>
+  <data name="WindowFromInvalid" xml:space="preserve"><value>FROM FIRST or FROM LAST requires NTH_VALUE.</value></data>
+  <data name="WindowNullsInvalid" xml:space="preserve"><value>This function does not accept RESPECT NULLS or IGNORE NULLS.</value></data>
+  <data name="WindowFunctionRequired" xml:space="preserve"><value>OVER requires an aggregate or window function.</value></data>
+  <data name="WindowFrameCopyInvalid" xml:space="preserve"><value>A named window with a frame cannot be copied.</value></data>
+  <data name="WindowIndexDeferred" xml:space="preserve"><value>NTH_VALUE requires a positive Int64 integer literal index.</value></data>
   <data name="WindowIntegerDeferred" xml:space="preserve"><value>Window bucket counts require positive Int64 integer literals; navigation offsets require nonnegative Int64 integer literals.</value></data>
   <data name="WindowNameDuplicate" xml:space="preserve"><value>A WINDOW name is empty or declared more than once.</value></data>
   <data name="WindowReferenceUnknown" xml:space="preserve"><value>The named window is unknown, self-referencing or declared later.</value></data>
@@ -277,4 +284,5 @@
   <data name="RootModeChangeFailed" xml:space="preserve">
     <value>This account cannot change the mode of engine root directory '{0}' from {1} to 0700. Use 0700 or 0750, with no group write and no access to others. Point RootPath at a new subdirectory, which the engine creates with mode 0700, or make this account the directory's owner and run chmod 700 "{0}".</value>
   </data>
+  <data name="WindowRestartLimitExceeded" xml:space="preserve"><value>Window frame recomputation exceeds 1,000,000 input visits in this statement.</value></data>
 </root>

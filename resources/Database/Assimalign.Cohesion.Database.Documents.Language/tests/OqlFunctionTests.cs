@@ -15,7 +15,7 @@ public sealed class OqlFunctionTests
     public void Profile_FunctionTable_ShouldContainExactVocabulary()
     {
         // Arrange
-        var expected = scalarNames.Split(' ').Concat(["META", "COUNT", "SUM", "AVG", "MIN", "MAX", "ARRAY_AGG", "BOOL_AND", "BOOL_OR", "EVERY", "STDDEV", "VARIANCE", "ROW_NUMBER", "RANK", "DENSE_RANK", "PERCENT_RANK", "CUME_DIST", "NTILE", "LAG", "LEAD"]).Order().ToArray();
+        var expected = scalarNames.Split(' ').Concat(["META", "COUNT", "SUM", "AVG", "MIN", "MAX", "ARRAY_AGG", "BOOL_AND", "BOOL_OR", "EVERY", "STDDEV", "VARIANCE", "ROW_NUMBER", "RANK", "DENSE_RANK", "PERCENT_RANK", "CUME_DIST", "NTILE", "LAG", "LEAD", "FIRST_VALUE", "LAST_VALUE", "NTH_VALUE", "RATIO_TO_REPORT"]).Order().ToArray();
         // Act / Assert
         OqlFunctions.All.Select(function => function.Name).Order().ToArray().ShouldBe(expected);
         OqlLanguageProfile.Instance.Functions.ToArray().Order().ToArray().ShouldBe(expected);

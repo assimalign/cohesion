@@ -296,13 +296,28 @@ internal sealed partial class DocumentPlanner
         bool CanCache(OqlExpression node)
         {
             System.Runtime.CompilerServices.RuntimeHelpers.EnsureSufficientExecutionStack();
-            if (node is OqlCallExpression call && !DocumentFunctionCatalog.IsSpecial(call.Name))
-            {
-                var function = _functions.Find(call.Name, call.Arguments.Count == 1 && call.Arguments[0] is OqlStarExpression ? 0 : call.Arguments.Count);
-                if (function is not (DocumentBuiltinScalarFunction or DocumentBuiltinAggregateFunction) || call.Name is "NOW_STR" or "NOW_MILLIS") { return false; }
-            }
+            if (!IsDeterministicNode(node, _functions)) { return false; }
             return NestedChildren(node).All(CanCache);
         }
+    }
+
+    internal static bool IsDeterministic(OqlExpression node, DocumentFunctionCatalog functions)
+    {
+        System.Runtime.CompilerServices.RuntimeHelpers.EnsureSufficientExecutionStack();
+        if (!IsDeterministicNode(node, functions)) { return false; }
+        foreach (var child in NestedChildren(node)) { if (!IsDeterministic(child, functions)) { return false; } }
+        return true;
+    }
+
+    private static bool IsDeterministicNode(OqlExpression node, DocumentFunctionCatalog functions)
+    {
+        // WindowChildren exposes the arguments and keys, not the aggregate call itself.
+        var call = node as OqlCallExpression;
+        if (node is OqlWindowExpression window &&
+            OqlFunctions.Find(window.Call.Name)?.WindowKind is null or OqlWindowFunctionKind.None) { call = window.Call; }
+        if (call is null || DocumentFunctionCatalog.IsSpecial(call.Name)) { return true; }
+        var function = functions.Find(call.Name, call.Arguments.Count == 1 && call.Arguments[0] is OqlStarExpression ? 0 : call.Arguments.Count);
+        return function is DocumentBuiltinScalarFunction or DocumentBuiltinAggregateFunction && function.Name.ToString() is not ("NOW_STR" or "NOW_MILLIS");
     }
 
     internal static IEnumerable<OqlExpression> NestedChildren(OqlExpression node)
