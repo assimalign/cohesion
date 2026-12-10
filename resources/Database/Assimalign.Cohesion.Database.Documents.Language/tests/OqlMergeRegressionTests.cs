@@ -197,7 +197,7 @@ public sealed class OqlMergeRegressionTests
             Should.NotThrow(() => Parse(text[..random.Next(text.Length)]).OqlExpression.ToString());
         }
         _output.WriteLine($"Seed={seed}; statements=10000; distinct node kinds={kinds.Count}: {string.Join(", ", kinds.Order())}");
-        kinds.Count.ShouldBe(28);
+        kinds.Count.ShouldBe(32);
         _output.WriteLine($"IN array operand kinds={arrayKinds.Count}: {string.Join(", ", arrayKinds.Order())}; list operand kinds={listKinds.Count}: {string.Join(", ", listKinds.Order())}");
         arrayKinds.Count.ShouldBe(15);
         listKinds.Count.ShouldBe(18);
@@ -206,7 +206,10 @@ public sealed class OqlMergeRegressionTests
             "order=0", "order=1", "order=2", "ASC", "DESC", "NULLS DEFAULT", "NULLS FIRST", "NULLS LAST",
             "ROW_NUMBER", "RANK", "DENSE_RANK", "PERCENT_RANK", "CUME_DIST", "NTILE", "LAG", "LEAD", "escaped name",
             "GROUP BY", "HAVING", "final ORDER BY", "LAG arguments=1", "LAG arguments=2", "LAG arguments=3",
-            "LEAD arguments=1", "LEAD arguments=2", "LEAD arguments=3" })
+            "LEAD arguments=1", "LEAD arguments=2", "LEAD arguments=3",
+            "FIRST_VALUE", "LAST_VALUE", "NTH_VALUE", "RATIO_TO_REPORT", "SUM", "SUM DISTINCT", "FROM FIRST", "FROM LAST",
+            "IGNORE NULLS", "RESPECT NULLS", "ROWS", "RANGE", "short", "BETWEEN", "UNBOUNDED PRECEDING", "CURRENT ROW",
+            "UNBOUNDED FOLLOWING", "1 PRECEDING", "9223372036854775807 FOLLOWING" })
         { windowShapes.ShouldContainKey(shape); }
 
         void Collect(OqlExpression node)
@@ -256,11 +259,46 @@ public sealed class OqlMergeRegressionTests
 
         string WindowCall(string name)
         {
-            string function = new[] { "ROW_NUMBER", "RANK", "DENSE_RANK", "PERCENT_RANK", "CUME_DIST", "NTILE", "LAG", "LEAD" }[random.Next(8)];
+            string function = new[] { "ROW_NUMBER", "RANK", "DENSE_RANK", "PERCENT_RANK", "CUME_DIST", "NTILE", "LAG", "LEAD",
+                "FIRST_VALUE", "LAST_VALUE", "NTH_VALUE", "RATIO_TO_REPORT", "SUM" }[random.Next(13)];
             Seen(function);
             string arguments = function == "NTILE" ? new[] { "1", "+2", "7", "9223372036854775807" }[random.Next(4)] :
                 function is "LAG" or "LEAD" ? new[] { "q.a", "q.a,0", "q.a,+2,NULL", "q.a,9223372036854775807,q.d" }[random.Next(4)] : "";
             if (function is "LAG" or "LEAD") { Seen(function + " arguments=" + (arguments.Count(c => c == ',') + 1)); }
+            if (function is "LAST_VALUE" or "FIRST_VALUE" or "RATIO_TO_REPORT" or "SUM") { arguments = "q.a"; }
+            if (function == "NTH_VALUE") { arguments = "q.a,2"; }
+            if (function == "SUM" && random.Next(2) == 0) { arguments = "DISTINCT " + arguments; Seen("SUM DISTINCT"); }
+            string modifiers = "";
+            if (function == "NTH_VALUE" && random.Next(3) != 0)
+            {
+                modifiers = random.Next(2) == 0 ? " FROM LAST" : " FROM FIRST";
+                Seen(modifiers.Trim());
+            }
+            if (function is "NTH_VALUE" or "LAST_VALUE" or "FIRST_VALUE" or "LAG" or "LEAD" && random.Next(3) != 0)
+            {
+                string nulls = random.Next(2) == 0 ? " IGNORE NULLS" : " RESPECT NULLS";
+                modifiers += nulls;
+                Seen(nulls.Trim());
+            }
+            if (function is "LAST_VALUE" or "FIRST_VALUE" or "NTH_VALUE" or "RATIO_TO_REPORT" or "SUM" && random.Next(2) == 0)
+            {
+                bool rows = random.Next(2) == 0;
+                string unit = rows ? "ROWS" : "RANGE";
+                string[] bounds = rows ? ["UNBOUNDED PRECEDING", "1 PRECEDING", "CURRENT ROW", "9223372036854775807 FOLLOWING", "UNBOUNDED FOLLOWING"] :
+                    ["UNBOUNDED PRECEDING", "CURRENT ROW", "UNBOUNDED FOLLOWING"];
+                bool between = random.Next(2) == 0;
+                int first = random.Next(between ? bounds.Length - 1 : bounds.Length / 2 + 1);
+                string frame = bounds[first];
+                Seen(unit); Seen(frame);
+                if (between)
+                {
+                    string end = bounds[random.Next(Math.Max(1, first), bounds.Length)];
+                    frame = "BETWEEN " + frame + " AND " + end;
+                    Seen(end); Seen("BETWEEN");
+                }
+                else { Seen("short"); }
+                return function + "(" + arguments + ")" + modifiers + " OVER (ORDER BY q.o " + unit + " " + frame + ")";
+            }
             string over;
             switch (random.Next(4))
             {
@@ -269,7 +307,7 @@ public sealed class OqlMergeRegressionTests
                 case 2: Seen("empty"); over = "()"; break;
                 default: Seen("copy"); over = "(" + name + " " + Keys(orderOnly: true) + ")"; break;
             }
-            return function + "(" + arguments + ") OVER " + over;
+            return function + "(" + arguments + ")" + modifiers + " OVER " + over;
         }
 
         string Keys(bool partitionsOnly = false, bool orderOnly = false)

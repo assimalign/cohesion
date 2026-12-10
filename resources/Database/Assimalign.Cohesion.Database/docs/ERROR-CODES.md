@@ -414,6 +414,13 @@ payload accepts rows plus a matching affected count without capability negotiati
 | New (#1805, OQ-W1) | CD01044 | Binding/names — window in an invalid position or a window-only function without OVER |
 | New (#1805, OQ-W1) | CD01045 | Binding/names — window nested in another window's argument or key |
 | New (#1804, OQ-M2) | CD01046 | Binding/names — multiple MERGE UPDATE or DELETE actions select the same target document |
+| New (#1805, OQ-W2) | CD01047 | The window frame start and end categories cannot form a frame |
+| New (#1805, OQ-W2) | CD01048 | An explicit window frame has no ORDER BY after named windows are resolved |
+| New (#1805, OQ-W2) | CD01049 | The invoked function does not accept an explicit window frame |
+| New (#1805, OQ-W2) | CD01050 | FROM FIRST or FROM LAST is applied to a function other than NTH_VALUE |
+| New (#1805, OQ-W2) | CD01051 | RESPECT NULLS or IGNORE NULLS is applied to a function other than FIRST_VALUE, LAST_VALUE, NTH_VALUE, LAG or LEAD |
+| New (#1805, OQ-W2) | CD01052 | OVER is applied to a known scalar function |
+| New (#1805, OQ-W2) | CD01053 | A parenthesized specification copies a named window that carries a frame |
 | New (#1767) | CD01036 | Binding/names — VALUES references its destination binding without a source row or local declaration |
 | New (#1803, OQ-S1) | CD01037 | Binding/names — ORDER BY over an all-RAW/VALUE compound has no named result members |
 | New (#1803, OQ-S1) | CD01038 | Binding/names — compound ORDER BY uses an unbound result member, source metadata or star |
@@ -621,12 +628,13 @@ and invariant exceptions and lower child-root typed failures retain their docume
 | CD04104 | No explicit document transaction is open for COMMIT or ROLLBACK (#1725) | — |
 | CD04105 | OQL collection/index DDL inside an explicit transaction (#1725) | — |
 | CD05016 | Result byte/frame limit exceeded | — |
-| CD05018 | Retained SELECT sources/groups, window partitions/keys/navigation/results, compound equality/multiset/sort/output state, ordered candidate buckets, key-lookup caches, native aggregate state/values, DML pending buffers including MERGE actions, RETURNING results or index-build workspace exceed the statement memory budget (#1632, #1727, #1729, #1753, #1755, #1804, #1805, #1808) | — |
+| CD05018 | Retained SELECT sources/groups, window partitions/keys/frames/replay inputs/results, compound equality/multiset/sort/output state, ordered candidate buckets, key-lookup caches, aggregate state/values, DML pending buffers including MERGE actions, RETURNING results or index-build workspace exceed the statement memory budget (#1632, #1727, #1729, #1753, #1755, #1804, #1805, #1808) | — |
 | CD05019 | Serialized RETURNING value exceeds 256 levels, including the named projection wrapper (#1727) | — |
 | CD05020 | Shared work budget exhausted in subqueries, expression sources, key joins, MERGE probes, set operations or windows (#1731, #1732, #1804, #1805) | — |
 | CD05021 | Statement planning, EXPLAIN or evaluation needs more execution stack than the executing thread has left; the statement fails and the session stays open (#1803) | — |
 | CD05022 | Retired and reserved. OQ-M1 used this code for a planned MERGE awaiting execution support (#1804). | — |
 | CD05023 | Multiple MERGE INSERT actions select the same destination key (#1804) | — |
+| CD05024 | Replaying frames for registered aggregates or volatile aggregate arguments visits more than 1,000,000 members across the statement (#1805) | — |
 | CD07001 | Session belongs to another database | — |
 | CD07002 | Text transaction control requires the negotiated transaction-status capability (#1725) | — |
 | CD09001 | Collection handle is stale | — |

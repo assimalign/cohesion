@@ -1,0 +1,250 @@
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+
+using Shouldly;
+using Xunit;
+
+namespace Assimalign.Cohesion.Database.Documents.Tests;
+
+public sealed class DocumentFrameStageTests
+{
+    [Theory(DisplayName = "Cohesion Test [Documents] - Frames: DISTINCT ordering compares effective bounds and value modifiers")]
+    [InlineData("SUM(x) OVER (ORDER BY x)", "SUM(x) OVER (ORDER BY x RANGE UNBOUNDED PRECEDING)", true)]
+    [InlineData("SUM(x) OVER (ORDER BY x ROWS CURRENT ROW)", "SUM(x) OVER (ORDER BY x ROWS UNBOUNDED PRECEDING)", false)]
+    [InlineData("NTH_VALUE(x,1) OVER (ORDER BY x)", "NTH_VALUE(x,1) FROM FIRST RESPECT NULLS OVER (ORDER BY x)", true)]
+    [InlineData("NTH_VALUE(x,1) OVER (ORDER BY x)", "NTH_VALUE(x,1) FROM LAST OVER (ORDER BY x)", false)]
+    [InlineData("FIRST_VALUE(x) OVER (ORDER BY x)", "FIRST_VALUE(x) IGNORE NULLS OVER (ORDER BY x)", false)]
+    public async Task Execute_DistinctWindowOrdering_ShouldCompareEffectiveFramesAndModifiersAsync(string projection, string order, bool equivalent)
+    {
+        // Arrange
+        await using var engine = DocumentDatabaseEngine.Create("frame-equivalence", new());
+        var db = await engine.CreateDatabaseAsync("test", CancellationToken.None);
+        await using var session = await db.CreateSessionAsync(CancellationToken.None);
+        string query = $"SELECT DISTINCT {projection} AS v FROM [1,2] AS x ORDER BY {order}";
+
+        // Act / Assert
+        if (equivalent)
+        {
+            var rows = await DocumentSubqueryTests.RowsAsync(session, query);
+            rows.ShouldNotBeEmpty();
+        }
+        else
+        {
+            var error = await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync(query, cancellationToken: CancellationToken.None));
+            error.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CD01014");
+        }
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Documents] - Frames: grouped subqueries run before DISTINCT final ordering and limit")]
+    public async Task Execute_GroupedAndNestedFrames_ShouldPreserveStageOrderAsync()
+    {
+        // Arrange
+        await using var engine = DocumentDatabaseEngine.Create("grouped-frames", new());
+        var db = await engine.CreateDatabaseAsync("db", CancellationToken.None);
+        await using var session = await db.CreateSessionAsync(CancellationToken.None);
+
+        // Act / Assert
+        var grouped = await DocumentSubqueryTests.RowsAsync(session, "SELECT q.n AS v FROM (SELECT SUM(COUNT(*)) OVER " +
+            "(ORDER BY x ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) AS n FROM [3,3,3,1,1,2] AS x GROUP BY x) AS q ORDER BY q.n DESC LIMIT 2");
+        grouped.Select(row => row.GetValue(0)).ShouldBe(new object?[] { 4m, 3m });
+        var distinct = await DocumentSubqueryTests.RowsAsync(session, "SELECT DISTINCT SUM(x) OVER (ORDER BY x) AS v " +
+            "FROM [2,1,1,3] AS x ORDER BY v DESC LIMIT 1 OFFSET 1");
+        distinct.ShouldHaveSingleItem().GetValue(0).ShouldBe(4m);
+        var aliases = await DocumentSubqueryTests.RowsAsync(session, "SELECT SUM(x) OVER (ORDER BY x ROWS CURRENT ROW) AS a," +
+            "SUM(x) OVER (ORDER BY x ROWS UNBOUNDED PRECEDING) AS b FROM [3,1,2] AS x ORDER BY b DESC");
+        aliases.Select(row => (row.GetValue(0), row.GetValue(1))).ShouldBe(new (object?, object?)[] { (3m,6m), (2m,3m), (1m,1m) });
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Documents] - Frames: RATIO uses the whole partition without a frame and skips nonnumbers")]
+    public async Task Execute_RatioDefaults_ShouldUseNumericPartitionTotalAsync()
+    {
+        // Arrange
+        await using var engine = DocumentDatabaseEngine.Create("ratio-default", new());
+        var db = await engine.CreateDatabaseAsync("db", CancellationToken.None);
+        await using var session = await db.CreateSessionAsync(CancellationToken.None);
+
+        // Act
+        var rows = await DocumentSubqueryTests.RowsAsync(session, "SELECT RATIO_TO_REPORT(x.v) OVER (ORDER BY x.id) AS ratio " +
+            "FROM [{id:0,v:2},{id:1,v:6},{id:2},{id:3,v:NULL},{id:4,v:'a'}] AS x ORDER BY x.id");
+        var zeros = await DocumentSubqueryTests.RowsAsync(session, "SELECT RATIO_TO_REPORT(x) OVER () AS ratio FROM [0,-3,3] AS x");
+        const string mixedFrame = " OVER () AS v FROM [7,'x'] AS x";
+        var mixed = await DocumentSubqueryTests.RowsAsync(session, "SELECT RATIO_TO_REPORT(x)" + mixedFrame);
+        var sumError = await Should.ThrowAsync<DatabaseException>(() =>
+            DocumentSubqueryTests.RowsAsync(session, "SELECT SUM(x)" + mixedFrame));
+
+        // Assert
+        rows.Select(row => row.GetValue(0)).ShouldBe(new object?[] { 0.25m, 0.75m, null, null, null });
+        zeros.ShouldAllBe(row => row.IsNull(0));
+        mixed.Select(row => row.GetValue(0)).ShouldBe(new object?[] { 1m, null });
+        sumError.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CD02008");
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Documents] - Frames: RESPECT NULLS maps a missing frame value to NULL and preserves a missing navigation target")]
+    public async Task Execute_RespectNullsWithMissingTarget_ShouldDistinguishFrameValuesFromNavigationAsync()
+    {
+        // Arrange
+        await using var engine = DocumentDatabaseEngine.Create("frame-missing", new());
+        var db = await engine.CreateDatabaseAsync("db", CancellationToken.None);
+        await using var session = await db.CreateSessionAsync(CancellationToken.None);
+        const string query = "SELECT FIRST_VALUE(r.v) RESPECT NULLS OVER f AS first_v, " +
+            "LAST_VALUE(r.v) RESPECT NULLS OVER f AS last_v, NTH_VALUE(r.v,1) RESPECT NULLS OVER f AS nth_v, " +
+            "LAG(r.v) RESPECT NULLS OVER w AS lag_v, LEAD(r.v) RESPECT NULLS OVER w AS lead_v " +
+            "FROM [{k:1,v:7},{k:2},{k:3,v:8}] AS r WINDOW w AS (ORDER BY r.k), f AS (w ROWS CURRENT ROW) ORDER BY r.k";
+
+        // Act
+        var rows = await DocumentSubqueryTests.RowsAsync(session, query);
+
+        // Assert
+        rows.Count.ShouldBe(3);
+        for (int column = 0; column < 3; column++)
+        {
+            rows[1].IsNull(column).ShouldBeTrue();
+            rows[1].IsMissing(column).ShouldBeFalse();
+        }
+        rows[0].IsMissing(4).ShouldBeTrue();
+        rows[2].IsMissing(3).ShouldBeTrue();
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Documents] - Frames: eager planning reports a located condition on empty input")]
+    [InlineData("SUM(x) OVER (ORDER BY x ROWS BETWEEN CURRENT ROW AND 1 PRECEDING)", "CD01047")]
+    [InlineData("SUM(x) OVER (ORDER BY x ROWS BETWEEN UNBOUNDED FOLLOWING AND UNBOUNDED FOLLOWING)", "CD01047")]
+    [InlineData("SUM(x) OVER (ORDER BY x ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED PRECEDING)", "CD01047")]
+    [InlineData("SUM(x) OVER (ROWS CURRENT ROW)", "CD01048")]
+    [InlineData("NTILE(2) OVER (ORDER BY x ROWS CURRENT ROW)", "CD01049")]
+    [InlineData("LEAD(x) OVER (ORDER BY x ROWS CURRENT ROW)", "CD01049")]
+    [InlineData("LAST_VALUE(x) FROM FIRST OVER (ORDER BY x)", "CD01050")]
+    [InlineData("SUM(x) IGNORE NULLS OVER (ORDER BY x)", "CD01051")]
+    [InlineData("LOWER(x) OVER ()", "CD01052")]
+    [InlineData("app_scalar(x) OVER ()", "CD01052")]
+    [InlineData("SUM(x) OVER (ORDER BY x ROWS $n PRECEDING)", "CK00001")]
+    [InlineData("SUM(x) OVER (ORDER BY x ROWS -2 PRECEDING)", "CK00001")]
+    [InlineData("NTH_VALUE(x,0) OVER (ORDER BY x)", "CK00001")]
+    [InlineData("NTH_VALUE(x,$n) OVER (ORDER BY x)", "CK00001")]
+    public async Task Execute_InvalidFrame_ShouldRefuseBeforeReadingInputAsync(string expression, string code)
+    {
+        // Arrange
+        var builder = DocumentDatabaseEngine.CreateBuilder("frame-refusal");
+        builder.Functions.Add(DocumentScalarFunction.Create<string, string>("app_scalar", value => value));
+        await using var engine = builder.Build();
+        var db = await engine.CreateDatabaseAsync("db", CancellationToken.None);
+        await using var session = await db.CreateSessionAsync(CancellationToken.None);
+
+        // Act
+        var error = await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync(
+            "SELECT " + expression + " AS n FROM [] AS x", new Dictionary<string, object?> { ["n"] = 1L }, CancellationToken.None));
+
+        // Assert
+        var diagnostic = error.Diagnostics.ShouldHaveSingleItem();
+        diagnostic.Code.ShouldBe(code);
+        int start = diagnostic.Start.ShouldNotBeNull();
+        start.ShouldBeGreaterThanOrEqualTo(7);
+        diagnostic.End.ShouldNotBeNull().ShouldBeGreaterThan(start);
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Documents] - Unknown functions retain their written name and token span with or without OVER")]
+    [InlineData("SELECT nosuch(x) FROM [] AS x", "nosuch", "nosuch")]
+    [InlineData("SELECT nosuch(x) OVER () FROM [] AS x", "nosuch", "nosuch")]
+    [InlineData("EXPLAIN SELECT \"No\"\"Such\" (x) OVER () FROM [] AS x", "\"No\"\"Such\"", "No\"Such")]
+    public async Task Execute_UnknownFunction_ShouldLocateWrittenNameAsync(string text, string token, string name)
+    {
+        // Arrange
+        await using var engine = DocumentDatabaseEngine.Create("frame-unknown", new());
+        var db = await engine.CreateDatabaseAsync("db", CancellationToken.None);
+        await using var session = await db.CreateSessionAsync(CancellationToken.None);
+        int start = text.IndexOf(token, System.StringComparison.Ordinal);
+        // Act
+        var error = await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync(text, cancellationToken: CancellationToken.None));
+        // Assert
+        var diagnostic = error.Diagnostics.ShouldHaveSingleItem();
+        diagnostic.Code.ShouldBe("CD00008");
+        diagnostic.Message.ShouldBe($"Unknown OQL function '{name}'.");
+        diagnostic.Start.ShouldBe(start);
+        diagnostic.End.ShouldBe(start + token.Length);
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Documents] - Frames: a framed named window executes directly and refuses either copy")]
+    [InlineData("SELECT SUM(x) OVER (base) FROM [] AS x WINDOW base AS (ORDER BY x ROWS CURRENT ROW)")]
+    [InlineData("SELECT SUM(x) OVER w FROM [] AS x WINDOW base AS (ORDER BY x ROWS CURRENT ROW), w AS (base)")]
+    public async Task Execute_FramedWindowCopy_ShouldRefuseEagerlyAsync(string query)
+    {
+        // Arrange
+        await using var engine = DocumentDatabaseEngine.Create("frame-copy", new());
+        var db = await engine.CreateDatabaseAsync("db", CancellationToken.None);
+        await using var session = await db.CreateSessionAsync(CancellationToken.None);
+
+        // Act
+        var error = await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync(query, cancellationToken: CancellationToken.None));
+
+        // Assert
+        var diagnostic = error.Diagnostics.ShouldHaveSingleItem();
+        diagnostic.Code.ShouldBe("CD01053");
+        int start = diagnostic.Start.ShouldNotBeNull();
+        diagnostic.End.ShouldNotBeNull().ShouldBeGreaterThan(start);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Documents] - Frames: bounds change computed cells while equivalent keys share evaluation")]
+    public async Task Execute_DifferentFrames_ShouldEvaluateSortKeyOncePerInputAsync()
+    {
+        // Arrange
+        int keys = 0;
+        var builder = DocumentDatabaseEngine.CreateBuilder("frame-sharing");
+        builder.Functions.Add(DocumentScalarFunction.Create<decimal, decimal>("count_key", x => { keys++; return x; }));
+        await using var engine = builder.Build();
+        var db = await engine.CreateDatabaseAsync("db", CancellationToken.None);
+        await using var session = await db.CreateSessionAsync(CancellationToken.None);
+
+        // Act
+        var rows = await DocumentSubqueryTests.RowsAsync(session, "SELECT SUM(x) OVER (ORDER BY count_key(x) ROWS CURRENT ROW) AS a," +
+            "SUM(x) OVER (ORDER BY count_key(x) ROWS UNBOUNDED PRECEDING) AS b FROM [2,1,3] AS x ORDER BY b");
+
+        // Assert
+        keys.ShouldBe(3);
+        rows.Select(row => (row.GetValue(0), row.GetValue(1))).ShouldBe(new (object?, object?)[] { (1m, 1m), (2m, 3m), (3m, 6m) });
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Documents] - Frames: NTH defaults and oversized indices preserve empty result semantics")]
+    public async Task Execute_NthDefaultsAndOversize_ShouldReadFromFirstOrReturnNullAsync()
+    {
+        // Arrange
+        await using var engine = DocumentDatabaseEngine.Create("frame-nth", new());
+        var db = await engine.CreateDatabaseAsync("db", CancellationToken.None);
+        await using var session = await db.CreateSessionAsync(CancellationToken.None);
+
+        // Act
+        var rows = await DocumentSubqueryTests.RowsAsync(session, "SELECT NTH_VALUE(x.v,2) OVER (ORDER BY x.id) AS defaulted," +
+            "NTH_VALUE(x.v,9223372036854775807) FROM LAST IGNORE NULLS OVER (ORDER BY x.id) AS outside " +
+            "FROM [{id:1},{id:2,v:9},{id:3,v:3}] AS x ORDER BY x.id");
+
+        // Assert
+        rows.Select(row => row.GetValue(0)).ShouldBe(new object?[] { null, 9m, 9m });
+        rows.ShouldAllBe(row => row.IsNull(1));
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Documents] - Frames: EXPLAIN spells each explicit and defaulted frame in a shared sort")]
+    public async Task Explain_EquivalentOrderWithDifferentFrames_ShouldDescribeBothWithoutCallingFunctionsAsync()
+    {
+        // Arrange
+        int visited = 0;
+        var builder = DocumentDatabaseEngine.CreateBuilder("frame-explain");
+        builder.Functions.Add(DocumentScalarFunction.Create<decimal, decimal>("observe_key", x => { visited++; return x; }));
+        await using var engine = builder.Build();
+        var db = await engine.CreateDatabaseAsync("db", CancellationToken.None);
+        await using var session = await db.CreateSessionAsync(CancellationToken.None);
+        await session.CreateCollectionAsync("items", CancellationToken.None);
+
+        // Act
+        var rows = await DocumentSubqueryTests.RowsAsync(session, "EXPLAIN SELECT SUM(v) OVER (ORDER BY observe_key(v) ROWS CURRENT ROW) AS singleton," +
+            "SUM(v) OVER (ORDER BY observe_key(v)) AS running,RATIO_TO_REPORT(v) OVER (ORDER BY observe_key(v)) AS ratio FROM items");
+
+        // Assert
+        var detail = rows.Single(row => row.GetString(2) == "WindowAggregate").GetString(5)!;
+        detail.ShouldContain("sort_groups=1", Case.Sensitive);
+        detail.ShouldContain("ROWS CURRENT ROW", Case.Sensitive);
+        detail.ShouldContain("RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW", Case.Sensitive);
+        detail.ShouldContain("UNBOUNDED FOLLOWING", Case.Sensitive);
+        visited.ShouldBe(0);
+        session.LastQueryDocumentsRead.ShouldBe(0);
+    }
+}

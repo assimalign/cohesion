@@ -62,7 +62,7 @@ internal static class OqlMergeRenderer
                 }
                 if (merge.Returning is not null) { yield return merge.Returning; }
                 break;
-            case OqlWindowExpression or OqlWindowSpecification or OqlWindowDefinition:
+            case OqlWindowExpression or OqlWindowSpecification or OqlWindowDefinition or OqlWindowFrame:
                 foreach (var child in WindowNodeChildren(node)) { yield return child; }
                 break;
             case OqlReturningExpression returning: foreach (var projection in returning.Projections) { yield return projection.Expression; } break;
@@ -118,12 +118,20 @@ internal static class OqlMergeRenderer
         {
             case OqlWindowExpression window:
                 yield return window.Call;
+                if (window.From is not null) { yield return window.From; }
+                if (window.Nulls is not null) { yield return window.Nulls; }
                 if (window.Specification is not null) { yield return window.Specification; }
                 break;
             case OqlWindowDefinition definition: yield return definition.Specification; break;
             case OqlWindowSpecification specification:
                 foreach (var key in specification.PartitionBy) { yield return key; }
                 foreach (var order in specification.OrderBy) { yield return order.Expression; }
+                if (specification.Frame is not null) { yield return specification.Frame; }
+                break;
+            case OqlWindowFrame:
+                // Use the iterator's node argument across yields to preserve the W1 iterator size.
+                yield return ((OqlWindowFrame)node).Start;
+                yield return ((OqlWindowFrame)node).End;
                 break;
         }
     }
@@ -193,7 +201,8 @@ internal static class OqlMergeRenderer
             case OqlWindowExpression window:
                 if ((window.Specification is null) == (window.Name is null))
                 { throw new InvalidOperationException(ErrorMessages.MergeRenderInvalid); }
-                return E(window.Call) + " OVER " + (window.Specification is null ? WindowName(window.Name!) : Specification(window.Specification, depth + 1));
+                return E(window.Call) + (window.From is null ? "" : window.From.Last ? " FROM LAST" : " FROM FIRST") +
+                    (window.Nulls is null ? "" : window.Nulls.Ignore ? " IGNORE NULLS" : " RESPECT NULLS") + " OVER " + (window.Specification is null ? WindowName(window.Name!) : Specification(window.Specification, depth + 1));
             case OqlCallExpression call: return Name(call.Name) + "(" + (call.Quantifier == OqlAggregateQuantifier.None ? "" : call.Quantifier.ToString().ToUpperInvariant() + " ") + List(call.Arguments) + ")";
             case OqlArrayExpression array: return "[" + List(array.Elements) + "]";
             case OqlObjectExpression obj: return "{" + string.Join(", ", obj.Members.Select(m => Literal(m.Key) + ": " + E(m.Value))) + "}";
@@ -322,6 +331,7 @@ internal static class OqlMergeRenderer
         if (specification.OrderBy.Count > 0)
         { text += " ORDER BY " + string.Join(", ", specification.OrderBy.Select(o => E(o.Expression) + (o.Descending ? " DESC" : " ASC") +
             (o.NullPlacement == OqlNullPlacement.Default ? "" : o.NullPlacement == OqlNullPlacement.First ? " NULLS FIRST" : " NULLS LAST"))); }
+        if (specification.Frame is not null) { text += " " + specification.Frame; }
         return "(" + text.TrimStart() + ")";
     }
 

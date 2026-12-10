@@ -984,27 +984,28 @@ typed-column trial pins the surviving left and right representatives through Jso
 scale (3.00 and 4.50). The same generator runs 288 cases over TCP; the wider conformance corpus
 checks equality, budgets and both transports.
 
-## Window stage (#1805, OQ-W1)
+## Window stage (#1805, OQ-W1/OQ-W2)
 
 OVER accepts an inline (PARTITION BY ... ORDER BY ...) specification, OVER name, or a
 parenthesized copy (name ...). WINDOW name AS (...) declarations follow GROUP BY, GROUP AS
 and HAVING and precede final ORDER BY/LIMIT/OFFSET. LETTING remains CK00001. Names preserve
 OQL's ordinal, case-sensitive identifier rules. The new window words remain usable as field,
 collection, alias and binding names in window-free statements, including inside call arguments.
-Only a call's closing parenthesis can introduce its OVER suffix. After an ordinary call, OVER
+A function call introduces its OVER suffix, optionally through function modifiers. After an ordinary call, OVER
 starts a window before a parenthesized specification or a name token that cannot begin a clause
 after an implicit alias. Otherwise the base implicit-alias rules apply. After any of the twelve
-window-only names listed below, OVER is always the window keyword; FIRST_VALUE, LAST_VALUE,
-NTH_VALUE and RATIO_TO_REPORT with a valid target remain unsupported (CK00001). A missing or invalid target
+window-only names listed below, OVER is always the window keyword. A missing or invalid target
 receives CD00002 at that target, asking for a window name or parenthesized specification and
 explaining that clause-word names must be quoted. WINDOW followed by
 an identifier (including a function name) or quoted identifier, then AS, starts a declaration. RESPECT and IGNORE are modifiers only
-as RESPECT NULLS or IGNORE NULLS immediately after a call's closing parenthesis. Definitions may copy earlier definitions only;
+as RESPECT NULLS or IGNORE NULLS following a call or its FROM FIRST/LAST modifier. Definitions may copy earlier definitions only;
 self/forward references fail CD01042. Duplicate or empty names fail CD01041. A copy cannot
 supply PARTITION BY, even when its base has none, or replace an existing ORDER BY (CD01043).
+A framed name can be referenced directly by OVER name. Copying it in parentheses or in a
+later definition fails CD01053.
 A direct AST with neither or both a name and specification also fails CD01043.
 
-ROW_NUMBER, RANK, DENSE_RANK, PERCENT_RANK, CUME_DIST, NTILE, LAG and LEAD require OVER.
+All twelve window-only functions require OVER.
 They execute after WHERE, grouping and HAVING, before projection, DISTINCT, final ordering and
 paging. SELECT projections and SELECT ORDER BY are their only positions at each query level.
 Aggregate arguments, SATISFIES and comprehension bodies, WHERE, GROUP BY, HAVING,
@@ -1016,15 +1017,14 @@ A compound's result-only ORDER BY fails CD01044 for window calls; wrap the compo
 Grouped expressions and ordinary aggregate results may supply window arguments and keys.
 Window keys and arguments do not see projection aliases, including in final ORDER BY.
 A window named rows, range, groups, exclude or partition must be quoted in a parenthesized
-copy, for example OVER ("rows" ORDER BY x); frame vocabulary belongs to the later frame stage.
+copy, for example OVER ("rows" ORDER BY x). In that position the unquoted word introduces its clause.
 After OVER, names spelled UNNEST, NEST, JOIN, LEFT, INNER, UNION, INTERSECT, EXCEPT, RETURNING,
 LETTING or WINDOW must be quoted, for example OVER "union". These words can introduce clauses
 after a base implicit alias; reserved clause keywords such as ORDER also require quoting.
 Function-name tokens otherwise follow the ordinary name rules.
 
-A non-window, non-aggregate function with OVER is never valid. For example, LOWER(x) OVER ()
-retains CK00001 in OQ-W1. A distinct diagnostic waits for OQ-W2, whose aggregate OVER support
-must distinguish valid aggregate windows from invalid scalar functions.
+A known scalar function with OVER, such as LOWER(x) OVER (), fails CD01052. An unknown function
+name fails CD00008 with or without OVER. Built-in and registered aggregate calls accept OVER.
 
 Partitions use GROUP BY equality: MISSING and NULL are different partitions, numeric
 representations compare by value, strings use ordinal collation, and arrays/objects use the
@@ -1040,18 +1040,22 @@ ROW_NUMBER and ranks are one-based Int64; RANK leaves gaps and DENSE_RANK counts
 PERCENT_RANK is (rank-1)/(partition rows-1), or Decimal zero for a singleton; CUME_DIST is the
 last peer's position divided by partition rows, also Decimal. NTILE returns Int64 bucket numbers:
 larger buckets precede smaller ones, with trailing buckets empty when buckets exceed rows.
-W1 accepts positive Int64 integer literal bucket counts and nonnegative Int64 integer literal
+OQL accepts positive Int64 integer literal bucket counts and nonnegative Int64 integer literal
 navigation offsets, optionally unary plus. Zero navigation offsets read the current row.
 Parameters, noninteger, NULL/MISSING, negative and row-dependent counts/offsets retain CK00001,
-including on empty input. LAG/LEAD default to offset 1 and fallback NULL, respect both NULL and
-MISSING, and use the current row's explicit default only for an out-of-partition target.
-Value expressions evaluate only at selected target rows; an out-of-partition target never
-evaluates the value expression. Constant offsets visit each target at most once per call. This
-rule follows SQL's documented contract and PostgreSQL utils/adt/windowfuncs.c:558-574;
-no SQL common-type coercion is introduced over JSON values.
+including on empty input. LAG/LEAD default to offset 1, fallback NULL and RESPECT NULLS.
+IGNORE NULLS skips both NULL and MISSING when counting toward an offset. Zero reads the current
+row. The current row's explicit default is evaluated only when the requested target is absent.
+Under RESPECT NULLS, LAG and LEAD evaluate the value expression only at a selected target. A
+constant offset visits each target at most once per call, following PostgreSQL
+utils/adt/windowfuncs.c:558-574. Under IGNORE NULLS, all five functions evaluate their value
+expression once per partition row in window order and reuse the result. This also applies to
+volatile expressions. The planner treats calls to application functions, NOW_STR and NOW_MILLIS
+as volatile.
+OQL preserves JSON value types.
 
 Every partition sees the complete input. LIMIT/OFFSET and index-order shortcuts cannot truncate
-it; LIMIT 0 retains eager validation and skips execution. Equal specifications share a sort and
+it. LIMIT 0 retains eager validation and skips execution. Equal partition and order keys share a sort and
 key evaluation using scoped expression equivalence, including implicit aliases. Independent
 specifications evaluate keys independently. Window row storage, result bindings, sort indexes,
 key payloads, navigation values and output charge StatementMemoryBudget (CD05018); there is
@@ -1061,18 +1065,66 @@ input values; its detail names partition/order keys and groups that share a sort
 children have separate iterators; the shared planner and MERGE child iterators retain their base
 instance layouts (21 and 28 fields respectively). Exact JOIN-plan and MERGE-parse allocation
 guards pin the window-free paths on ARM64 and x64, including an OVER field name.
-Using OVER as an identifier does not start the post-parse window walk. Deferred value-function names
+Using OVER as an identifier does not start the post-parse window walk. Value-function names
 also remain usable as collection and header-alias names before a parenthesized key/value list.
 Adding OVER selects the nested execution path for the entire statement: scan predicates and
 projections also consume StatementWorkBudget and can refuse with CD05020.
 
-Frames (ROWS/RANGE/GROUPS/EXCLUDE), aggregate OVER, FIRST_VALUE/LAST_VALUE/NTH_VALUE,
-RATIO_TO_REPORT and RESPECT/IGNORE NULLS remain located CK00001 for OQ-W2/OQ-W3.
+A frame follows window ORDER BY, including an inherited ordering. An explicit frame without
+ordering fails CD01048. ROW_NUMBER, RANK, DENSE_RANK, PERCENT_RANK, CUME_DIST, NTILE, LAG
+and LEAD refuse explicit frames with CD01049.
+
+```text
+frame       ::= (ROWS | RANGE) (bound | BETWEEN bound AND bound)
+bound       ::= UNBOUNDED PRECEDING | offset PRECEDING | CURRENT ROW
+              | offset FOLLOWING | UNBOUNDED FOLLOWING
+offset      ::= [ + ] nonnegative-Int64-literal
+modifiers   ::= [ FROM (FIRST | LAST) ] [ (RESPECT | IGNORE) NULLS ]
+```
+
+The short form ends at CURRENT ROW. UNBOUNDED FOLLOWING cannot start a frame, UNBOUNDED
+PRECEDING cannot end one, and the start category must precede or equal the end category in the
+order shown above (CD01047). Same-direction offsets can yield an empty frame. ROWS counts in
+window order, zero means the current row, and the result intersects the partition. Even
+9223372036854775807 cannot wrap across it. Dynamic or noninteger offsets refuse with CK00001.
+RANGE CURRENT ROW includes every peer. RANGE with an offset, GROUPS and EXCLUDE remain
+located CK00001 for OQ-W3.
+
+With no frame, an unordered aggregate or frame value function sees the whole partition. With
+ORDER BY it sees RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW, through the last peer.
+RATIO_TO_REPORT is the exception. With no explicit frame it divides by the sum over the entire
+partition, even with ORDER BY. Only numeric frame members contribute to the sum. A nonnumeric
+current value or a zero or absent sum gives NULL.
+
+Every ordinary aggregate, including a registered aggregate, accepts OVER. ALL and DISTINCT
+follow ordinary aggregate semantics, including with ORDER BY or a frame. The result is the
+ordinary fold over the members in window order. An empty frame gives COUNT zero and NULL for
+all other aggregates. ARRAY_AGG preserves window order, skips MISSING, includes NULL, and
+returns NULL for an empty or all-MISSING frame.
+
+FIRST_VALUE and LAST_VALUE return the first or last eligible frame value. NTH_VALUE takes a
+positive Int64 literal index and counts eligible members from the first by default. FROM LAST
+counts backward. An empty frame or absent index returns NULL. FROM FIRST/LAST on another call
+fails CD01050. These three functions and LAG/LEAD accept RESPECT NULLS (default) and IGNORE
+NULLS. IGNORE skips NULL and MISSING. For the three frame value functions, selecting a MISSING
+member under RESPECT NULLS yields NULL. OQL extends Couchbase's rule for an all-NULL-or-MISSING
+frame to the selected member of each of these functions. See the return values for
+[FIRST_VALUE](https://github.com/couchbaselabs/docs-devex/blob/c3bb1549/modules/n1ql/pages/n1ql-language-reference/windowfun.adoc#L383-L385)
+and [LAST_VALUE](https://github.com/couchbaselabs/docs-devex/blob/c3bb1549/modules/n1ql/pages/n1ql-language-reference/windowfun.adoc#L624-L626).
+LAG and LEAD preserve MISSING when they read a missing target under RESPECT NULLS.
+Other functions refuse a nulls modifier with CD01051.
+
+Each whole-partition aggregate folds once. For a changing frame with an unbounded start,
+deterministic built-ins advance one state through each newly admitted row. Moving starts replay
+members. On a changing frame, callback aggregates and volatile aggregate arguments replay per
+output row and share the statement's 1,000,000-visit
+limit (CD05024). Every member visit consumes statement work (CD05020). EXPLAIN's WindowAggregate
+details give the written or default frame for functions that use one.
+
 Function registration reserves all twelve window names: ROW_NUMBER, RANK, DENSE_RANK,
 PERCENT_RANK, CUME_DIST, NTILE, LAG, LEAD, FIRST_VALUE, LAST_VALUE, NTH_VALUE and RATIO_TO_REPORT.
 Application functions (scalar or aggregate) with these names are refused at registration.
 Registering one throws ArgumentException for the function parameter before engine build.
-The four deferred value/ratio names follow the existing REGEXP_* reservation policy.
 No implicit frame is evaluated by these ranking/navigation functions. No storage or wire
 version changes. The sealed window AST and OqlFunction.WindowKind are public metadata;
 MERGE's canonical renderer traverses declarations, keys and arguments within its 128-level bound.

@@ -70,17 +70,30 @@ public sealed class OqlWindowFreeAllocationTests
         using var stream = File.OpenRead(Path.Combine(AppContext.BaseDirectory, "Assimalign.Cohesion.Database.Documents.Language.dll"));
         using var pe = new PEReader(stream);
         var metadata = pe.GetMetadataReader();
-        int matches = 0;
+        int matches = 0, windowChildren = 0, windowNodes = 0;
         // Act / Assert
         foreach (var handle in metadata.TypeDefinitions)
         {
             var type = metadata.GetTypeDefinition(handle);
-            if (!metadata.GetString(type.Name).StartsWith("<Children>", StringComparison.Ordinal)) { continue; }
+            string name = metadata.GetString(type.Name);
+            if (name.StartsWith("<WindowNodeChildren>", StringComparison.Ordinal))
+            {
+                type.GetFields().Count.ShouldBe(9);
+                windowChildren++;
+            }
+            if (name is nameof(OqlWindowExpression) or nameof(OqlWindowSpecification))
+            {
+                type.GetFields().Count.ShouldBe(name == nameof(OqlWindowExpression) ? 5 : 4);
+                windowNodes++;
+            }
+            if (!name.StartsWith("<Children>", StringComparison.Ordinal)) { continue; }
             _output.WriteLine($"Children fields={type.GetFields().Count}");
             type.GetFields().Count.ShouldBe(28);
             matches++;
         }
         matches.ShouldBe(1);
+        windowChildren.ShouldBe(1);
+        windowNodes.ShouldBe(2);
     }
 }
 #endif

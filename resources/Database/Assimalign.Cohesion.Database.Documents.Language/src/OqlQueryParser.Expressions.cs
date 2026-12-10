@@ -345,15 +345,6 @@ public sealed partial class OqlQueryParser
 
                 Expect(TokenType.RightParen, "')'");
                 var definition = OqlFunctions.Find(function);
-                // The capability pre-scan handles unquoted reserved calls. Quoted
-                // function names decode to the same names and follow the same OVER rule.
-                if (!Failed && function is "FIRST_VALUE" or "LAST_VALUE" or "NTH_VALUE" or "RATIO_TO_REPORT")
-                {
-                    if (Is("OVER") && !IsWindowTarget(_position + 1))
-                    { Error("CD00002", ErrorMessages.WindowTargetExpected, _tokens[_position + 1]); }
-                    else { _diagnostics.Add(QueryDiagnostics.UnsupportedClause(function, Profile.Language, Span(start, start))); }
-                    return new OqlCallExpression(function, arguments.AsReadOnly(), Span(start, Previous), quantifier);
-                }
                 if (!Failed && definition is null && !_allowUnregisteredFunctions)
                 {
                     Error("CD00008", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.OqlQueryParserParsePrimaryVoid4, name), start);
@@ -368,12 +359,36 @@ public sealed partial class OqlQueryParser
                 if (!Failed && quantifier != OqlAggregateQuantifier.None &&
                     (definition is { IsAggregate: false } || arguments.Count != 1 || arguments[0] is OqlStarExpression))
                 { Error("CD00011", ErrorMessages.AggregateQuantifierInvalid, quantifierToken); }
-                if (function == "META")
+                var callEnd = Previous;
+                OqlWindowFrom? from = null;
+                OqlWindowNulls? nulls = null;
+                if (!Failed && IsFromModifier(_position))
+                {
+                    var modifier = Current;
+                    Advance();
+                    bool last = Is("LAST");
+                    Advance();
+                    from = new OqlWindowFrom(last, Span(modifier, Previous));
+                    if (definition?.WindowKind != OqlWindowFunctionKind.NthValue)
+                    { WindowError("CD01050", ErrorMessages.WindowFromInvalid, from); }
+                }
+                if (!Failed && (Is("RESPECT") || Is("IGNORE")) && _position + 1 < _tokens.Count && IsWord(_tokens[_position + 1], "NULLS"))
+                {
+                    var modifier = Current;
+                    bool ignore = Is("IGNORE");
+                    Advance();
+                    Advance();
+                    nulls = new OqlWindowNulls(ignore, Span(modifier, Previous));
+                    if (definition?.WindowKind is not (OqlWindowFunctionKind.FirstValue or OqlWindowFunctionKind.LastValue or
+                        OqlWindowFunctionKind.NthValue or OqlWindowFunctionKind.Lag or OqlWindowFunctionKind.Lead))
+                    { WindowError("CD01051", ErrorMessages.WindowNullsInvalid, nulls); }
+                }
+                if (function == "META" && !(Is("OVER") && IsWindowTarget(_position + 1)))
                 {
                     string? member = Take(TokenType.Dot) ? Identifier(allowKeyword: true) : null;
                     return new OqlMetaExpression(arguments.AsReadOnly(), member, Span(start, Previous));
                 }
-                var call = new OqlCallExpression(function, arguments.AsReadOnly(), Span(start, Previous), quantifier);
+                var call = new OqlCallExpression(function, arguments.AsReadOnly(), Span(start, callEnd), quantifier);
                 if (!Failed && Is("OVER") && (definition?.WindowKind is not (null or OqlWindowFunctionKind.None) ||
                     IsWindowTarget(_position + 1)))
                 {
@@ -386,10 +401,10 @@ public sealed partial class OqlQueryParser
                     if (Take(TokenType.LeftParen))
                     {
                         var specification = ParseWindowSpecification(Previous);
-                        return new OqlWindowExpression(call, specification, location: Span(start, Previous));
+                        return new OqlWindowExpression(call, specification, null, Span(start, Previous), from, nulls);
                     }
                     string windowName = Identifier();
-                    return new OqlWindowExpression(call, name: windowName, location: Span(start, Previous));
+                    return new OqlWindowExpression(call, null, windowName, Span(start, Previous), from, nulls);
                 }
                 if (!Failed && definition?.WindowKind is not (null or OqlWindowFunctionKind.None))
                 { Error("CD01044", ErrorMessages.WindowPlacementInvalid, start); }

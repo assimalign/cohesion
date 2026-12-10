@@ -152,7 +152,9 @@ Lexical recognition preserves the established vocabulary so rejected constructs 
 | `GROUP BY` | Yes | One or more grouping expressions, optionally aliased with or without AS |
 | `GROUP AS` | Yes | Array of input binding wrappers, including group-term aliases |
 | `HAVING` | Yes | Group filtering, including aggregate calls |
-| `OVER` / `WINDOW` | Yes | Ranking/navigation partitions, named windows and earlier-name copies; frames remain deferred |
+| `OVER` / `WINDOW` | Yes | Ranking, navigation, value and aggregate windows with named definitions and earlier-name copies |
+| ROWS / offset-free RANGE window frame | Yes | Short or BETWEEN bounds with a window ORDER BY |
+| Window NULL treatment / FROM FIRST or LAST | Yes | RESPECT or IGNORE NULLS for navigation and frame value calls, direction for NTH_VALUE |
 | `ORDER BY` | Yes | One or more expressions, each optionally `ASC` or `DESC`, then `NULLS FIRST` or `LAST` |
 | `LIMIT` | Yes | Non-negative signed Int64 integer literal or parameter, applied after ordering |
 | `OFFSET` | Yes | Non-negative signed Int64 integer literal or parameter; either order with LIMIT |
@@ -188,7 +190,10 @@ argument. Aggregate placement and grouped scalar arguments are validated by the 
 | ROW_NUMBER, RANK, DENSE_RANK | 0 | Int64 | OVER required; peer rules in Window stage |
 | PERCENT_RANK, CUME_DIST | 0 | Decimal | OVER required; singleton and peer rules in Window stage |
 | NTILE | 1 | Int64 | Positive integer literal bucket count |
-| LAG, LEAD | 1..3 | Selected | Respect NULL/MISSING; default offset 1 and fallback NULL |
+| LAG, LEAD | 1..3 | Selected | Respect NULL/MISSING by default, or skip both with IGNORE NULLS. Default offset 1 and fallback NULL |
+| FIRST_VALUE, LAST_VALUE | 1 | Selected | First or last member of the frame after null treatment |
+| NTH_VALUE | 2 | Selected | One-based from the first or last member after null treatment |
+| RATIO_TO_REPORT | 1 | Decimal | Numeric input divided by the frame sum, NULL for a nonnumeric input or zero sum |
 | LOWER, UPPER | 1 | String | Propagate |
 | LENGTH | 1 | Int64 | Propagate |
 | SUBSTR | 2..3 | String | Propagate |
@@ -387,16 +392,20 @@ Older clients can reject the successful completion after an autocommit write has
 so retrying may repeat the write; disconnect rolls back explicit uncommitted work. The dialect
 states both outcomes beside the compatibility contract, and permanent wire probes cover them.
 
-## Window AST and grammar (#1805, OQ-W1)
+## Window AST and grammar (#1805, OQ-W1/OQ-W2)
 
 Sealed OqlWindowExpression, OqlWindowSpecification and OqlWindowDefinition nodes retain
-function calls, partition/order keys, direct names and copied references. OqlFunction.WindowKind
-classifies eight ranking/navigation functions separately from scalar/aggregate registrations.
+function calls, partition/order keys, direct names and copied references. OqlWindowFrame holds the
+unit, inclusive OqlWindowBound pair and short/BETWEEN spelling. OqlWindowFrom and OqlWindowNulls
+retain the written modifiers and their spans. OqlFunction.WindowKind classifies twelve window-only
+functions. Aggregate windows retain the original call and its quantifier.
 WINDOW metadata travels with the existing optional GroupBy wrapper, preserving ordinary SELECT
 instance layouts and allocation guards. Lists snapshot their declarations and keys.
 The parser reports located CD01044 for invalid placement or a window-only call missing OVER,
-and CD01045 for a window nested in a window argument/key. Deferred frames, aggregate/value
-windows and null modifiers retain CK00001. The engine repeats validation for hand-built ASTs.
+and CD01045 for a window nested in a window argument/key. Invalid frame categories, missing order,
+unsupported function modifiers, scalar OVER and copying a framed name have distinct CD01047–53
+diagnostics. RANGE offsets, GROUPS and EXCLUDE remain CK00001 for OQ-W3. The engine binds the
+effective frame after resolving names and checks registered functions against its catalog.
 Named binding uses CD01041-43. The post-parse walk uses the non-throwing stack backstop (CD00005).
 Window keys and arguments do not see projection aliases. OVER selects the nested execution
 path for scan predicates and projections too, so those expressions consume CD05020's work budget.
@@ -415,10 +424,9 @@ function names. After an ordinary call, OVER takes a parenthesized specification
 that cannot start a clause after a base implicit alias; window-only calls always take OVER
 as the keyword and report a malformed target with located CD00002. Clause-word window names
 must be quoted after OVER, as DIALECT records beside the copied-frame-word rule. WINDOW needs
-a name and AS; RESPECT/IGNORE NULLS need a call-closing parenthesis. A linear stack pass records
+a name and AS. RESPECT/IGNORE NULLS follow the call or its FROM FIRST/LAST modifier. A linear stack pass records
 both opening-to-closing and closing-to-opening call pairs before capability validation, including
-malformed/deep inputs. Null-modifier detection and window-suffix validation check the preceding
-closing parenthesis; reserved-call lookahead checks the name's own opening parenthesis. These
+malformed/deep inputs. Window-suffix validation looks back across at most two modifiers to the call's closing parenthesis. These
 direction-checked lookups are constant-time and leave call-argument names unchanged. The map
 is omitted when no relevant suffix follows a closing parenthesis, preserving ordinary guards.
 No shared SQL implementation or new assembly reference is introduced (T3-31).

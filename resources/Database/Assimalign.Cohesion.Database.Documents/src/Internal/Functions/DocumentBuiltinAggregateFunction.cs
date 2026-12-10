@@ -18,12 +18,18 @@ internal sealed class DocumentBuiltinAggregateFunction : DocumentAggregateFuncti
         => new Accumulator(Name.ToString(), context.CancellationToken);
 
     internal DocumentAggregateAccumulator CreateAccumulator(scoped in DocumentFunctionContext context,
-        DocumentAggregateMemory memory, string? writeVerb, int maxDepth, string resultClause)
+        DocumentAggregateMemory? memory, string? writeVerb, int maxDepth, string resultClause)
     {
         var accumulator = (Accumulator)base.CreateAccumulator(in context);
         accumulator.Configure(memory, writeVerb, maxDepth, resultClause);
         return accumulator;
     }
+
+    // Only engine-owned native transitions have a repeatable final projection.
+    internal static object? Snapshot(DocumentAggregateAccumulator accumulator)
+        => ((Accumulator)accumulator).Snapshot().Value;
+
+    internal static int ArrayCount(DocumentAggregateAccumulator accumulator) => ((Accumulator)accumulator).ArrayCount;
 
     [global::System.Diagnostics.DebuggerDisplay("Accumulator")]
     [global::System.Diagnostics.DebuggerTypeProxy(typeof(Accumulator.DebugView))]
@@ -42,6 +48,8 @@ internal sealed class DocumentBuiltinAggregateFunction : DocumentAggregateFuncti
         private int _maxDepth = 256;
         private string _resultClause = "SELECT";
 
+        internal int ArrayCount => _array?.Count ?? 0;
+
         internal Accumulator(string name, CancellationToken cancellationToken)
         {
             _name = name;
@@ -49,7 +57,7 @@ internal sealed class DocumentBuiltinAggregateFunction : DocumentAggregateFuncti
             _boolean = name != "BOOL_OR";
         }
 
-        internal void Configure(DocumentAggregateMemory memory, string? writeVerb, int maxDepth, string resultClause)
+        internal void Configure(DocumentAggregateMemory? memory, string? writeVerb, int maxDepth, string resultClause)
         {
             _memory = memory;
             _writeVerb = writeVerb;
@@ -97,12 +105,17 @@ internal sealed class DocumentBuiltinAggregateFunction : DocumentAggregateFuncti
 
         protected override DocumentValue FinishCore()
         {
+            try { return Snapshot(); }
+            finally { _array = null; }
+        }
+
+        internal DocumentValue Snapshot()
+        {
             try
             {
                 if (_name == "ARRAY_AGG")
                 {
-                    try { return new(_array is null ? null : DocumentJsonValue.Array(Elements(), _writeVerb, _maxDepth, _resultClause)); }
-                    finally { _array = null; }
+                    return new(_array is null ? null : DocumentJsonValue.Array(Elements(), _writeVerb, _maxDepth, _resultClause));
                 }
                 if (_name == "COUNT") { return new(_count); }
                 if (_count == 0) { return DocumentValue.Null; }

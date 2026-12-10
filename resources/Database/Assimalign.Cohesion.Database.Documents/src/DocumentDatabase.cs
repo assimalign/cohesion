@@ -64,6 +64,7 @@ public sealed class DocumentDatabase : DatabaseInstance
     // Database-local probes used to exercise MERGE reservation and rollback boundaries.
     internal Func<DocumentMergeCharge, bool>? SkipMergeCharge { get; set; }
     internal Action<DocumentMergePhase>? ObserveMergePhase { get; set; }
+    internal Func<DocumentWindowCharge, bool>? SkipWindowCharge { get; set; }
 
     internal DocumentDatabase(DatabaseName name, DocumentDatabaseEngine engine, DocumentStorage storage, bool recover)
         : base(name, engine)

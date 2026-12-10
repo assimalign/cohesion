@@ -118,10 +118,30 @@ public static class OqlClauses
     /// <summary>Expands an array while preserving empty or non-array inputs.</summary>
     public const string LeftUnnest = "LEFT UNNEST";
 
-    /// <summary>Evaluates ranking and navigation over partitions.</summary>
+    /// <summary>Evaluates window functions over partitions and frames.</summary>
     public const string Over = "OVER";
     /// <summary>Declares query-local windows.</summary>
     public const string Window = "WINDOW";
+
+    /// <summary>
+    /// A physical-row window frame.
+    /// </summary>
+    public const string WindowRows = "ROWS window frame";
+
+    /// <summary>
+    /// An offset-free peer-based window frame.
+    /// </summary>
+    public const string WindowRange = "RANGE window frame";
+
+    /// <summary>
+    /// Explicit NULL and MISSING treatment in a window call.
+    /// </summary>
+    public const string WindowNullTreatment = "window NULL treatment";
+
+    /// <summary>
+    /// Explicit frame traversal direction for NTH_VALUE.
+    /// </summary>
+    public const string WindowFrom = "window FROM FIRST/LAST";
 
     /// <summary>Restricts values by a predicate.</summary>
     public const string Where = "WHERE";
