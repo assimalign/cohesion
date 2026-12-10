@@ -461,7 +461,7 @@ transaction-state diagnostics; it allocates no new identity. These changes add n
 | Previous code | Code | Category |
 |---|---|---|
 | GQL0001 | CG00001 | Language/syntax |
-| GQL0002 | CG00002 | Language/syntax |
+| GQL0002 | CG00002 | Language/syntax, including a CALL body ending in WITH or having neither a write nor a final RETURN |
 | GQL0003 | CG00003 | Language/syntax |
 | GQL0004 | CG00004 | Language/syntax |
 | GQL0005 | CG00005 | Language/syntax |
@@ -490,13 +490,14 @@ transaction-state diagnostics; it allocates no new identity. These changes add n
 | New (#1738, GQ-D2) | CG01022 | Binding/names — schema property references a variable other than its FOR declaration |
 | New (#1249, #1738, GQ-D3) | CG01023 | Warning — statically named entity property is unknown database-wide in a read-only statement |
 | New (#1807, GQ-N1) | CG01024 | Binding/names — a CALL result shadows an outer binding, including imported names and star expansion |
+| New (#1807, GQ-N2) | CG01025 | Warning — OPTIONAL modifies a unit CALL, which already preserves each incoming row |
 | COHDBG009 | CG02009 | Values/types |
 | COHDBG013 | CG02013 | Values/types |
 | New (#1736, GQ-C1) | CG02014 | Values/types — invalid list-operation source or numeric slice-bound kind/range |
 | New (#1736, GQ-C2) | CG02015 | Values/types — reduce or list predicate source is neither list nor NULL |
 | New (#1537, GQ-E1) | CG02016 | Values/types — runtime correlated argument has an incompatible entity kind |
 | New (#1737, GQ-Q1) | CG02017 | Composite operand result shapes are incompatible |
-| COHDBG003 | CG03003 | Schema/constraints |
+| COHDBG003 | CG03003 | Schema/constraints, including inspecting, updating, matching or returning an entity deleted earlier in a statement with a writing CALL |
 | New (#1735, GQ-M2) | CG03004 | Constraints — MERGE equality is null, non-finite or non-scalar |
 | New (#1735, GQ-M2) | CG03005 | Constraints — bound MERGE node is null, absent or incompatible with its node pattern |
 | New (#1735, GQ-M2 fixes) | CG03006 | Constraints — repeated or already-bound MERGE node has labels or properties |
@@ -527,6 +528,7 @@ transaction-state diagnostics; it allocates no new identity. These changes add n
 | New (#1737, GQ-Q1) | CG05030 | UNION duplicate-elimination state exceeds the statement memory budget |
 | New (#1737, GQ-Q1 fixes) | CG05031 | Internal statement lookup unexpectedly lacks its key; original cause is retained |
 | New (#1737, GQ-Q2) | CG05032 | EXCEPT or INTERSECT retained frames/rows/hash state exceeds the statement memory budget |
+| New (#1807, GQ-N2) | CG05033 | A composite operand contains a writing CALL, or a CALL body combines a composite query with a write |
 | COHDBG006 | CG06006 | Storage/durability |
 | COHDBG012 | CG06012 | Storage/durability |
 | COHDBG017 | CG06017 | Storage/durability |

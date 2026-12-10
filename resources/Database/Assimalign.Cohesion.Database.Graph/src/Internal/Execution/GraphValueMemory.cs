@@ -46,7 +46,8 @@ internal static class GraphValueMemory
         _ => 32,
     };
 
-    internal static void PushChildren(object value, Stack<object?> pending)
+    internal static void PushChildren(object value, Stack<object?> pending, CancellationToken token = default,
+        Func<object, string, bool>? visit = null)
     {
         switch (value)
         {
@@ -57,20 +58,38 @@ internal static class GraphValueMemory
                 pending.Push(path.Nodes); pending.Push(path.Relationships);
                 break;
             case IReadOnlyList<GraphNode> nodes:
-                for (int i = 0; i < nodes.Count; i++) { var node = nodes[i]; pending.Push(node.Labels); pending.Push(node.Properties); }
+                for (int i = 0; i < nodes.Count; i++)
+                {
+                    token.ThrowIfCancellationRequested();
+                    var node = nodes[i]; pending.Push(node.Labels); pending.Push(node.Properties);
+                }
                 break;
             case IReadOnlyList<GraphRelationship> edges:
-                for (int i = 0; i < edges.Count; i++) { var edge = edges[i]; pending.Push(edge.Type); pending.Push(edge.Properties); }
+                for (int i = 0; i < edges.Count; i++)
+                {
+                    token.ThrowIfCancellationRequested();
+                    var edge = edges[i]; pending.Push(edge.Type); pending.Push(edge.Properties);
+                }
                 break;
             case IReadOnlyDictionary<string, object?> map:
-                foreach (var pair in map) { pending.Push(pair.Key); pending.Push(pair.Value); }
+                foreach (var pair in map)
+                {
+                    visit?.Invoke(value, "retain");
+                    token.ThrowIfCancellationRequested();
+                    pending.Push(pair.Key); pending.Push(pair.Value);
+                }
                 break;
             case GraphOrderComparer.PreparedMap map:
                 foreach (var key in map.Keys) { pending.Push(key); }
                 foreach (var element in map.Values) { pending.Push(element); }
                 break;
             case IList list:
-                for (int i = 0; i < list.Count; i++) { pending.Push(list[i]); }
+                for (int i = 0; i < list.Count; i++)
+                {
+                    visit?.Invoke(value, "retain");
+                    token.ThrowIfCancellationRequested();
+                    pending.Push(list[i]);
+                }
                 break;
         }
     }

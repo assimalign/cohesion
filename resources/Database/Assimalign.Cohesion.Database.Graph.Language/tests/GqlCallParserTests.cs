@@ -15,6 +15,12 @@ public sealed class GqlCallParserTests
 
     [Theory(DisplayName = "Cohesion Test [Graph.Language] - CALL scopes and nested composites retain semantic AST and render")]
     [InlineData("CALL { RETURN 1 AS y } RETURN y", false, false, -1)]
+    [InlineData("CALL () { INSERT (:N) }", false, false, 0)]
+    [InlineData("CALL () { CREATE (n:N) RETURN n AS y } RETURN y", false, false, 0)]
+    [InlineData("CALL () { MERGE (n:N) ON MATCH SET n.x=1 REMOVE n.x } NEXT RETURN 1", false, false, 0)]
+    [InlineData("MATCH (n) CALL (n) { DELETE n RETURN 1 AS y } RETURN y", false, false, 1)]
+    [InlineData("OPTIONAL CALL () { INSERT (:X) MATCH (n:X) }", true, false, 0)]
+    [InlineData("RETURN 1 AS x NEXT CALL (x) { CALL (x) { CREATE (:N {v:x}) } } NEXT RETURN 1", false, false, 1)]
     [InlineData("CALL () { RETURN 1 AS y } RETURN y", false, false, 0)]
     [InlineData("LET x=1 CALL (x) { RETURN x+1 AS y } RETURN y", false, false, 1)]
     [InlineData("LET x=1 CALL (*) { RETURN x+1 AS y } RETURN y", false, true, 0)]
@@ -34,6 +40,59 @@ public sealed class GqlCallParserTests
         var again = (GqlQueryStatement)new GqlQueryParser().Parse(rendered);
         again.Diagnostics.ShouldBeEmpty();
         again.GqlExpression.ToString().ShouldBe(rendered);
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Graph.Language] - CALL write classification follows nested stages and composite operands")]
+    [InlineData("CALL () { MATCH (n) RETURN n } RETURN n", false)]
+    [InlineData("CALL () { RETURN 'CREATE (:N)' AS y } RETURN y", false)]
+    [InlineData("CALL () { CALL () { CREATE (:N) } }", true)]
+    [InlineData("CALL () { RETURN 1 AS n UNION CALL () { MERGE (:N) } RETURN 2 AS n } RETURN n", true)]
+    public void ContainsWrites_NestedStage_ShouldReflectActualMutation(string source, bool expected)
+    {
+        // Arrange
+        var statement = (GqlQueryStatement)new GqlQueryParser().Parse(source);
+        statement.Diagnostics.ShouldBeEmpty();
+
+        // Act / Assert
+        statement.GqlExpression.Stages.OfType<GqlCallStage>().Single().ContainsWrites().ShouldBe(expected);
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Graph.Language] - a CALL body must conclude within its own braces")]
+    [InlineData("CALL { MATCH (n) }", "MATCH (n)")]
+    [InlineData("CALL () { LET y = 1 }", "LET y = 1")]
+    [InlineData("CALL () { WITH 1 AS y }", "WITH 1 AS y")]
+    [InlineData("CALL () { INSERT (:X) WITH 1 AS y } RETURN 1", "WITH 1 AS y")]
+    [InlineData("OPTIONAL CALL () { MATCH (n) } RETURN 1", "MATCH (n)")]
+    [InlineData("CALL () { CALL () { RETURN 1 AS y } }", "CALL () { RETURN 1 AS y }")]
+    [InlineData("CALL () { INSERT (:X) NEXT MATCH (n) }", "MATCH (n)")]
+    public void Parse_IncompleteCallBody_ShouldLocateItsFinalClause(string source, string finalClause)
+    {
+        // Arrange / Act
+        var statement = new GqlQueryParser().Parse(source);
+
+        // Assert
+        var error = statement.Diagnostics.ShouldHaveSingleItem();
+        error.Code.ShouldBe("CG00002");
+        error.Start.ShouldBe(source.IndexOf(finalClause, StringComparison.Ordinal));
+        error.Length.ShouldBe(finalClause.Length);
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Graph.Language] - expression-only bodies refuse embedded CALL at its source location")]
+    [InlineData("RETURN EXISTS { CALL { CREATE (:N) } }")]
+    [InlineData("RETURN COUNT { CALL { CREATE (:N) } }")]
+    [InlineData("RETURN COLLECT { CALL { CREATE (:N) } RETURN 1 AS x }")]
+    [InlineData("RETURN [(a)-[]->(b) | CALL { CREATE (:N) }]")]
+    public void Parse_InlineCallInExpression_ShouldRefuseAtCall(string source)
+    {
+        // Arrange / Act
+        var statement = new GqlQueryParser().Parse(source);
+
+        // Assert
+        var refusal = statement.Diagnostics.ShouldHaveSingleItem();
+        refusal.Code.ShouldBe("CK00001");
+        refusal.Message.ShouldBe("The CALL clause is not supported by the GQL surface of this database model.");
+        refusal.Start.ShouldBe(source.IndexOf("CALL", StringComparison.Ordinal));
+        refusal.Length.ShouldBe(4);
     }
 
     [Theory(DisplayName = "Cohesion Test [Graph.Language] - CALL named procedures, batching and nested capabilities stay refused")]

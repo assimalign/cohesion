@@ -177,7 +177,7 @@ internal static partial class GraphPlanExecutor
                 if (!clause.MatchesNothing && clause.Paths.Count > 0)
                 {
                     parts.Push((0, null, MatchCoreStreamAsync(database, operation, clause.Paths[0],
-                        new(binding, StringComparer.Ordinal), budget, parameters, token, deferUnbound: true).GetAsyncEnumerator(token)));
+                        new(binding, StringComparer.Ordinal), budget, parameters, token, deferUnbound: true, location: clause.Stage.Location).GetAsyncEnumerator(token)));
                 }
                 else if (!clause.MatchesNothing && (clause.Predicate is null || GraphExpressionEvaluator.Boolean(
                     GraphExpressionEvaluator.Evaluate(clause.Predicate, binding, operation.EvaluationContext, parameters), clause.Predicate) is true))
@@ -201,7 +201,7 @@ internal static partial class GraphPlanExecutor
                     if (next < clause.Paths.Count)
                     {
                         parts.Push((next, deferred, MatchCoreStreamAsync(database, operation, clause.Paths[next],
-                            match.Bindings, budget, parameters, token, deferUnbound: true).GetAsyncEnumerator(token)));
+                            match.Bindings, budget, parameters, token, deferUnbound: true, location: clause.Stage.Location).GetAsyncEnumerator(token)));
                         continue;
                     }
                     var candidate = new MatchCandidate(match.Bindings, deferred);
@@ -237,7 +237,7 @@ internal static partial class GraphPlanExecutor
     private static async IAsyncEnumerable<IReadOnlyDictionary<string, object?>> StreamBoundaryAsync(GraphPlan plan,
         GqlReturnStage stage, IAsyncEnumerable<IReadOnlyDictionary<string, object?>> input, GraphBindingLayout layout, ExpansionBudget budget,
         GraphOperation operation, IReadOnlyDictionary<string, object?>? parameters, [EnumeratorCancellation] CancellationToken token,
-        IReadOnlyDictionary<string, object?>? globals = null)
+        IReadOnlyDictionary<string, object?>? globals = null, bool exhaustive = false)
     {
         RuntimeHelpers.EnsureSufficientExecutionStack();
         using var iteratorMemory = budget.Memory.Reserve(256);
@@ -254,7 +254,7 @@ internal static partial class GraphPlanExecutor
             long? limit = plan.SortPage?.Limit;
             long accepted = 0;
             await using var source = input.GetAsyncEnumerator(token);
-            while (limit != 0 && (limit is null || accepted < offset || accepted - offset < limit) &&
+            while ((exhaustive || limit != 0 && (limit is null || accepted < offset || accepted - offset < limit)) &&
                 await source.MoveNextAsync().ConfigureAwait(false))
             {
                 token.ThrowIfCancellationRequested();
@@ -263,7 +263,8 @@ internal static partial class GraphPlanExecutor
                 var values = EvaluateProjection(plan, binding, operation, parameters, token);
                 if (distinct is not null && !distinct.Add(values)) { continue; }
                 if (distinct is not null) { retained.Add(80); retained.RetainValue(values, token); }
-                if (accepted++ < offset) { continue; }
+                long index = accepted++;
+                if (index < offset || limit is not null && index - offset >= limit.Value) { continue; }
                 var scope = plan.Grouping is null && plan.Distinct is null ? new GraphBindingRow(layout, binding) : new GraphBindingRow(layout);
                 for (int i = 0; i < values.Length; i++)
                 { if (plan.Projections[i].BindingName is { } name) { scope[name] = values[i]; } }
@@ -392,6 +393,11 @@ internal static partial class GraphPlanExecutor
                 operation.EnsureActive();
                 var binding = bindings.Current;
                 var row = EvaluateProjection(plan, binding, operation, parameters, token);
+                if (budget.CallEffects is { HasDeletions: true })
+                {
+                    for (int i = 0; i < row.Length; i++)
+                    { row[i] = operation.Updates.Read(row[i], plan.Projections[i].Expression.Location ?? plan.Stages[^1].Stage.Location); }
+                }
                 if (scalarsOnly)
                 {
                     for (int i = 0; i < row.Length; i++)

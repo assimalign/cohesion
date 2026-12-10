@@ -20,7 +20,12 @@ internal static partial class GraphExpressionEvaluator
         GraphInlineArguments buffer = default;
         Span<object?> values = buffer;
         values = values[..call.Arguments.Count];
-        for (int i = 0; i < values.Length; i++) { values[i] = Evaluate(call.Arguments[i], bindings, context, parameters); }
+        for (int i = 0; i < values.Length; i++)
+        {
+            values[i] = Evaluate(call.Arguments[i], bindings, context, parameters);
+            if (context.HasDeletedEntities && call.Function != GqlScalarFunction.Size)
+            { values[i] = context.Read(values[i], call.Location); }
+        }
         var arguments = new GraphArguments(values, new GraphFunctionContext(context));
         try { return (context.Database?.Engine.Functions ?? GraphFunctionCatalog.Standard).Native(call.Function).Invoke(in arguments); }
         catch (GraphPlanningException error) { throw error.At(call.Location); }

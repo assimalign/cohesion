@@ -16,6 +16,9 @@ internal sealed partial class GraphPlanner
         GraphPlan => "Match",
         GraphCompositePlan composite => composite.Operator.ToString(),
         GraphCorrelatedSubplan => "CorrelatedSubplan",
+        GraphCallStagePlan { Inner.Projections.Count: 0 } => "UnitApply",
+        GraphCallStagePlan { Inner.Writes: true, Call.Optional: true } => "OptionalWriteApply",
+        GraphCallStagePlan { Inner.Writes: true } => "WriteApply",
         GraphCallStagePlan { Call.Optional: true } => "OptionalApply",
         GraphCallStagePlan => "Apply",
         GraphStagePlan => "Stage",
@@ -50,8 +53,8 @@ internal sealed partial class GraphPlanner
     {
         int descriptionRoot = nodes.Count;
         bool pipeline = plan.Stages.Any(item => item.Stage is GqlCallStage or GqlCompositeStage or GqlMergeStage or GqlLetStage or GqlForStage or GqlFilterStage or GqlNextStage or GqlSetStage or GqlRemoveStage or GqlReturnStage { IsWith: true }) ||
-            plan.Stages.Select((item, i) => item.Stage is GqlMatchStage && plan.Stages.Take(i).Any(earlier => earlier.Stage is GqlInsertStage or GqlDeleteStage)).Any(value => value) ||
-            plan.Stages.Count(item => item.Stage is GqlInsertStage or GqlDeleteStage) > 1;
+            plan.Stages.Select((item, i) => item.Stage is GqlMatchStage && plan.Stages.Take(i).Any(earlier => earlier.Stage.ContainsWrites())).Any(value => value) ||
+            plan.Stages.Count(item => item.Stage.ContainsWrites()) > 1;
         if (pipeline)
         {
             Add("Pipeline", rootParent, detail: $"stages={plan.Stages.Count}; writes={plan.Writes}");
@@ -61,8 +64,9 @@ internal sealed partial class GraphPlanner
                 { AppendCompositeDescription(composite.Composite, nodes, descriptionRoot, budget); continue; }
                 if (item is GraphCallStagePlan call)
                 {
-                    int apply = Add(call.Call.Optional ? "OptionalApply" : "Apply", descriptionRoot,
-                        detail: $"imports={string.Join(",", call.Imports)}; per_input=True; shared_snapshot=True; shared_budget=True");
+                    string detail = $"imports={string.Join(",", call.Imports)}; per_input=True; shared_snapshot=True; shared_budget=True";
+                    if (call.Inner.Writes) { detail += "; writes=True; materialized_input=True"; }
+                    int apply = Add(DescribeOperator(call), descriptionRoot, detail: detail);
                     if (call.Composite is { } body) { AppendCompositeDescription(body, nodes, apply, budget); }
                     else { AppendDescription(call.Inner, nodes, apply, budget); }
                     continue;

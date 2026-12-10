@@ -9,6 +9,7 @@ using System.Threading.Tasks;
 using Assimalign.Cohesion.Database.Graph.Language;
 using Assimalign.Cohesion.Database.Graph.Protocol;
 using Assimalign.Cohesion.Database.Graph.Storage;
+using Assimalign.Cohesion.Database.Language;
 
 namespace Assimalign.Cohesion.Database.Graph.Internal;
 
@@ -42,12 +43,28 @@ internal static partial class GraphPlanExecutor
     private static IAsyncEnumerable<PathMatch> MatchCoreStreamAsync(
         GraphDatabase database, GraphOperation operation, GraphPathPlan plan, Dictionary<string, object?> input,
         ExpansionBudget budget, IReadOnlyDictionary<string, object?>? parameters,
-        CancellationToken token, bool deferUnbound = false)
-        => plan.Pattern.Variable is { } name && input.ContainsKey(name)
+        CancellationToken token, bool deferUnbound = false, Location? location = null)
+    {
+        if (budget.CallEffects is { HasDeletions: true }) { CheckCarriedEntities(plan, operation, input, location); }
+        return plan.Pattern.Variable is { } name && input.ContainsKey(name)
             ? BoundPathStreamAsync(database, operation, plan, input, budget, parameters, token, deferUnbound)
             : plan.Selection is null
             ? SearchPathStreamAsync(database, operation, plan, input, budget, parameters, token, deferUnbound)
             : SelectPathStreamAsync(database, operation, plan, input, budget, parameters, token);
+    }
+
+    private static void CheckCarriedEntities(GraphPathPlan plan, GraphOperation operation, Dictionary<string, object?> input, Location? location)
+    {
+        Check(plan.Pattern.Variable);
+        var shape = plan.Shape ?? GraphPathShape.Create(plan.Pattern);
+        foreach (var boundary in shape.Nodes) { foreach (var node in boundary) { Check(node.Variable); } }
+        foreach (var segment in shape.Segments) { Check(segment.Body.Edge?.Variable); }
+
+        void Check(string? name)
+        {
+            if (name is not null && input.TryGetValue(name, out var value)) { _ = operation.Updates.Read(value, location); }
+        }
+    }
 
     private static async IAsyncEnumerable<PathMatch> SelectPathStreamAsync(
         GraphDatabase database, GraphOperation operation, GraphPathPlan plan, Dictionary<string, object?> input,

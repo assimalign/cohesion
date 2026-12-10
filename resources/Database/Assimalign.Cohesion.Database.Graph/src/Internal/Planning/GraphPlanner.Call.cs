@@ -16,7 +16,10 @@ internal sealed partial class GraphPlanner
         RuntimeHelpers.EnsureSufficientExecutionStack();
         if (call.Body is null || call.ImportAll && call.Imports is { Count: > 0 })
         { throw new GraphPlanningException("CG05001", ErrorMessages.StageUnsupported, call.Location); }
-        ValidateCallReadOnly(call.Body, token);
+        ValidateCallBody(call.Body, token);
+        // A later invocation may read a label or type that this invocation creates.
+        // Match against the live store/overlay instead of folding that read to an empty plan.
+        if (call.ContainsWrites(cancellationToken: token)) { tokens.AllowNewNames(); }
         IReadOnlyList<string>? legacyImports = null;
         var body = call.Imports is null && !call.ImportAll ? NormalizeImport(call.Body) : call.Body;
         var names = call.ImportAll ? outer.Keys.ToArray() : call.Imports ?? legacyImports ?? [];
@@ -66,7 +69,9 @@ internal sealed partial class GraphPlanner
             { throw new GraphPlanningException("CG01024", string.Format(System.Globalization.CultureInfo.CurrentCulture,
                 ErrorMessages.CallReturnShadow, projection.BindingName), projection.Expression.Location ?? call.Location); }
         }
-        return new(call, inner, composite, imports.Keys.ToArray());
+        var invocation = new GraphCallStagePlan(call, inner, composite, imports.Keys.ToArray());
+        if (invocation.IsUnit && call.Optional) { tokens.WarnRedundantOptional(call); }
+        return invocation;
 
         GqlQueryExpression NormalizeImport(GqlQueryExpression query)
         {
@@ -102,8 +107,7 @@ internal sealed partial class GraphPlanner
         }
     }
 
-    // GQ-N2 lifts this single admission boundary for writes and unit subqueries.
-    private static void ValidateCallReadOnly(GqlQueryExpression body, CancellationToken token)
+    private static void ValidateCallBody(GqlQueryExpression body, CancellationToken token)
     {
         var pending = new Stack<GqlQueryExpression>();
         pending.Push(body);
@@ -112,17 +116,43 @@ internal sealed partial class GraphPlanner
             token.ThrowIfCancellationRequested();
             if (query is null) { throw new GraphPlanningException("CG05001", ErrorMessages.StageUnsupported, body.Location); }
             if (query.CatalogSurface is not null || query.SchemaCommand is not null || query.TransactionCommand != GqlTransactionCommand.None || query.IsExplain)
-            { throw new GraphPlanningException("CK00001", ErrorMessages.CallReadOnlyReturnRequired, query.Location); }
+            { throw new GraphPlanningException("CK00001", ErrorMessages.CallQueryBodyRequired, query.Location); }
             if (query.Composite is { } composite) { pending.Push(composite.Right); pending.Push(composite.Left); continue; }
             var stages = query.Stages;
-            if (stages.Any(stage => stage is GqlInsertStage or GqlMergeStage or GqlDeleteStage or GqlSetStage or GqlRemoveStage) ||
-                stages.LastOrDefault() is not (GqlReturnStage { IsWith: false } or GqlCompositeStage))
-            { throw new GraphPlanningException("CK00001", ErrorMessages.CallReadOnlyReturnRequired, query.Location); }
+            if (stages.Count == 0)
+            { throw new GraphPlanningException("CK00001", ErrorMessages.CallQueryBodyRequired, query.Location); }
+            if (stages[^1] is GqlReturnStage { IsWith: true } ||
+                stages[^1] is not (GqlReturnStage or GqlCompositeStage) && !FinalSegmentWrites(stages, token))
+            { throw new GraphPlanningException("CG00002", ErrorMessages.CallBodyConclusionRequired, stages[^1]?.Location ?? query.Location); }
             foreach (var stage in stages)
             {
                 if (stage is GqlCallStage call) { pending.Push(call.Body); }
                 if (stage is GqlCompositeStage nested) { pending.Push(new GqlQueryExpression(nested.Query, nested.Location)); }
             }
         }
+
+        static bool FinalSegmentWrites(IReadOnlyList<GqlStage> stages, CancellationToken token)
+        {
+            for (int i = stages.Count - 1; i >= 0 && stages[i] is not GqlNextStage; i--)
+            {
+                if (stages[i]?.ContainsWrites(cancellationToken: token) == true) { return true; }
+            }
+            return false;
+        }
+    }
+
+    internal static bool ContainsMerge(GraphPlan plan)
+    {
+        var pending = new Stack<GraphPlan>();
+        pending.Push(plan);
+        while (pending.TryPop(out var next))
+        {
+            foreach (var stage in next.Stages)
+            {
+                if (stage.Stage is GqlMergeStage) { return true; }
+                if (stage is GraphCallStagePlan { Inner.Writes: true } call) { pending.Push(call.Inner); }
+            }
+        }
+        return false;
     }
 }

@@ -56,6 +56,7 @@
   <data name="GqlQueryParserParseQueryVoid3" xml:space="preserve"><value>Expected FIRST or LAST after NULLS.</value></data>
   <data name="GqlQueryParserParseQueryVoid4" xml:space="preserve"><value>Expected OFFSET or SKIP before LIMIT, with each paging clause at most once.</value></data>
   <data name="GqlQueryParserParseQueryVoid5" xml:space="preserve"><value>A read segment requires RETURN; a linear statement may also end with INSERT, CREATE, DELETE, SET or REMOVE.</value></data>
+  <data name="CallBodyConclusionRequired" xml:space="preserve"><value>A CALL body must end with RETURN or contain a data-modifying clause. WITH cannot conclude the body.</value></data>
   <data name="GqlQueryParserParsePageValueVoid" xml:space="preserve"><value>Expected an unsigned integer or parameter.</value></data>
   <data name="GqlQueryParserParsePathVoid" xml:space="preserve"><value>INSERT and CREATE patterns cannot contain parenthesized paths or quantifiers.</value></data>
   <data name="GqlQueryParserParsePathVoid2" xml:space="preserve"><value>A quantified parenthesized path requires a relationship.</value></data>

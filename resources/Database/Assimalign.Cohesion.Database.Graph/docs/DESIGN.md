@@ -1481,10 +1481,10 @@ consumers collect every inner row through the same boundary. Generated recommend
 with an independent brute-force oracle; see the language design for grammar and the local
 Neo4j references followed. No public interface, disk or wire contract changes are required.
 
-### Inline CALL planning and execution (#1807, GQ-N1)
+### Inline CALL planning and execution (#1807, GQ-N1 and GQ-N2)
 
-[OPTIONAL] CALL [(a, b) | (*) | ()] { query } runs a read-only query with RETURN for each
-incoming row. An omitted scope imports nothing; () explicitly imports nothing; (*) imports
+[OPTIONAL] CALL [(a, b) | (*) | ()] { query } runs its body once for each incoming row, in input order.
+A body may use MATCH, INSERT/CREATE, MERGE, SET, REMOVE and DELETE. A body without a final RETURN must write. An omitted scope imports nothing; () explicitly imports nothing; (*) imports
 all current bindings; a name list imports exactly those names. Imports retain their binding kinds
 and remain visible across inner WITH, NEXT and composite boundaries. Inner declarations stay
 inside the call. Returned bare variables or aliased expressions add bindings to the outer row;
@@ -1500,11 +1500,11 @@ WHERE. Explicit ALL is harmless. After the importing WITH, no later WITH, NEXT o
 stage may occur: its scope lifetime must map exactly to one scope clause. Composite operands
 must import the same set (order may differ); otherwise the translation is CK00001. With an
 explicit scope, WITH is an ordinary inner projection. Imports cannot be rebound (CG03003);
-a missing import is CG05001, and importing a deleted variable is CG03003. Variables
+a missing import is CG05001. Variables
 introduced inside one invocation cannot escape except through its final RETURN.
 
 The existing read-only UNION, EXCEPT, INTERSECT, OTHERWISE and NEXT rules apply inside the
-braces, including validation of operands that will be empty or skipped. CALL joins every result
+braces, including validation of operands that will be empty or skipped. A returning CALL joins every result
 row; zero results remove the input row. OPTIONAL CALL instead emits exactly one row with NULL
 for each returned binding when the invocation is empty; an existing NULL result is a real row.
 Empty outer input invokes nothing. Inner grouping, DISTINCT, ordering and paging apply separately
@@ -1516,14 +1516,48 @@ The inner query shares the GraphOperation, snapshot, parameters, transaction clo
 physical-work budget and retained-memory budget. Each invocation and emitted CALL row consumes
 one work unit in addition to its inner operators. Borrowed arguments/results, grouping state,
 composite state and cursors release their grants on completion, early exit, refusal or cancellation.
-EXPLAIN describes Apply or OptionalApply and their nested plans without executing them.
+EXPLAIN uses Apply or OptionalApply for a read-only returning body, WriteApply or OptionalWriteApply
+for a writing returning body, and UnitApply for a unit. Each operator describes its inner plan.
 A read-only body can follow an outer write and sees that statement's update overlay.
+A writing CALL uses the same GraphOperation for its imports, overlay, token, work and memory
+limits, writer ownership and MERGE freshness checks. Only the enclosing executor acquires
+the statement writer and publishes the overlay. Each inner table and its temporary projections
+are released after that invocation. An error or cancellation aborts the owning transaction.
+An explicit transaction then requires ROLLBACK under #1188.
 
-Writes and bodies without RETURN remain CK00001 at GraphPlanner.ValidateCallReadOnly, the single
-admission boundary GQ-N2 will lift. Named CALL proc(...) YIELD, FOREACH and CALL ... IN TRANSACTIONS
-remain CK00001. There is no wire or disk-format change.
+A unit subquery has no final RETURN and contains a data-modifying clause, directly or in a nested
+CALL. A nonempty body that ends in WITH, or has neither a write nor a final RETURN, fails with
+CG00002 at its final clause. A write may be followed by MATCH. A unit executes its entire body and passes the incoming row
+on exactly once, even when the body produces zero or many matches. A terminal unit CALL has
+no result columns or rows. OPTIONAL adds no rows to a unit call and reports warning CG01025.
+The affected count sums creations, deletions and each invocation's distinct surviving changes
+to pre-existing entities. Repeated no-op updates contribute zero. An empty block is CK00001.
+
+Before a writing CALL, the executor finishes reading its outer input. It runs each invocation to
+completion in input order. A later invocation can match earlier creations, sees current properties
+and skips deleted entities. A row or import, including CALL (*), may carry a deleted node or
+relationship directly or inside lists, maps and paths. DELETE and DETACH DELETE of an already
+deleted entity succeed and add zero to the affected count, including after a detach removed an edge.
+IS NULL and equality use identity or nullness. COUNT, COLLECT and list size can consume such values.
+Reading a deleted entity's properties or labels, updating it with SET or REMOVE, using it as a
+MATCH anchor or an INSERT or MERGE endpoint, or delivering it anywhere in a statement result
+fails the whole statement with CG03003. The diagnostic identifies the clause or expression and
+says the entity was deleted earlier in this statement.
+
+A shared scalar-only list or map reuses its shape and retained-memory charge across invocations.
+A container holding graph elements can take work proportional to its elements times its invocations
+to resolve current entities. The walk observes cancellation.
+
+Inside the body, each stage consumes the complete table from the
+previous stage. A final RETURN can therefore read what the invocation just wrote. Nested CALLs
+share the same statement and can write. A composite operand containing a writing CALL fails
+during planning with CG05033. EXISTS and pattern comprehensions accept pattern expressions only.
+COUNT and COLLECT do not accept general query bodies. Named procedures, FOREACH and CALL ...
+IN TRANSACTIONS retain CK00001.
 
 Behavior consulted, no code copied, relative to C:/Source/repos/neo4j/neo4j:
+community/cypher/interpreted-runtime/src/main/scala/org/neo4j/cypher/internal/runtime/interpreted/pipes/DeletePipe.scala:74-82
+checks whether a node or relationship was already deleted in this transaction before issuing its delete, including detach.
 community/cypher/front-end/ast/src/main/scala/org/neo4j/cypher/internal/ast/Clause.scala:2501-2530,2663-2750
 checks isolated imported scope and outer output collisions;
 community/cypher/front-end/ast/src/main/scala/org/neo4j/cypher/internal/ast/Query.scala:698-711
@@ -1535,8 +1569,12 @@ and scoping/checker/GQL_42N44_InaccessibleVariableTest.scala:66-73 in that same 
 pin scope-clause import persistence across WITH.
 scoping/checker/GQL_42N62_VariableNotDefinedTest.scala:89-99,858-868 in that directory
 pins the different lifetime and permitted rebinding of legacy importing WITH.
-The Cypher 25 grammar is
-community/cypher/front-end/parser/v25/parser/src/main/antlr4/org/neo4j/cypher/internal/parser/v25/Cypher25Parser.g4:320-357.
+The GQ-N2 reference checkout is `c68156edf241`. In that checkout, Cypher25Parser.g4:212-220
+defines inline CALL and its scope. Clause.scala:1858-1874,1918-1922,1992-2029 checks the
+subquery and its imports and warns on redundant OPTIONAL. SubqueryCallPlanningIntegrationTest.scala:
+351-365,435-506,759-806 tests exhaustive effects, terminal and nested unit calls, cardinality and
+nested writes. Lines 862-882 show an eager scan before conflicting creations in a batched call.
+Cohesion applies the same visibility boundary within one statement and transaction.
 ISO GQL inline-call clause numbers remain unverified; this is no claim of full ISO conformance.
 
 GraphCallStagePlan owns the child plan or composite tree and imported-name contract. Child
@@ -1684,9 +1722,10 @@ The planner validates each source-ordered stage against its incoming scope. LET 
 
 WITH WHERE validates independently of ORDER BY expression reuse. DISTINCT or aggregation restricts it to projected bindings; other WITH predicates also see incoming bindings. An out-of-scope reference or aggregate in WHERE is CG05001 during planning; aggregate aliases remain usable. MATCH declares every comma-separated pattern part before validating its maps. For paths without selectors or inline WHERE, inline maps are predicates on the complete bound clause: available inputs can filter early, while references to later pattern parts wait until the clause is fully bound, including anonymous elements and either expansion direction. Only literal/parameter equalities supply property-index seeks, so a deferred predicate cannot narrow the scan candidates. INSERT/CREATE maps may reference only the incoming scope (CG05001 otherwise). Member access on value bindings admits maps and entities and propagates the accessed value's composite/entity shape; known scalar owners are CG03003 during planning, and invalid runtime containers are CG02013.
 
-Behavior consulted, no code copied, relative to C:/Source/repos/neo4j/neo4j: community/cypher/front-end/ast/src/main/scala/org/neo4j/cypher/internal/ast/Clause.scala:1723-1724,1965,1998-2030; front-end/rewriting/src/main/scala/org/neo4j/cypher/internal/rewriting/rewriters/PropertyPredicateNormalizer.scala:35-41; front-end/ast/src/main/scala/org/neo4j/cypher/internal/ast/semantics/SemanticPatternCheck.scala:101-103; front-end/ast/src/main/scala/org/neo4j/cypher/internal/ast/semantics/SemanticError.scala:725; front-end/ast/src/main/scala/org/neo4j/cypher/internal/ast/semantics/SemanticExpressionCheck.scala:495 and interpreted-runtime/src/main/scala/org/neo4j/cypher/internal/runtime/interpreted/commands/expressions/Property.scala:43-79 (the latter paths are also under community/cypher).
+Behavior consulted, no code copied, relative to C:/Source/repos/neo4j/neo4j:
+community/cypher/front-end/ast/src/main/scala/org/neo4j/cypher/internal/ast/Clause.scala:1723-1724,1965,1998-2030; front-end/rewriting/src/main/scala/org/neo4j/cypher/internal/rewriting/rewriters/PropertyPredicateNormalizer.scala:35-41; front-end/ast/src/main/scala/org/neo4j/cypher/internal/ast/semantics/SemanticPatternCheck.scala:101-103; front-end/ast/src/main/scala/org/neo4j/cypher/internal/ast/semantics/SemanticError.scala:725; front-end/ast/src/main/scala/org/neo4j/cypher/internal/ast/semantics/SemanticExpressionCheck.scala:495 and interpreted-runtime/src/main/scala/org/neo4j/cypher/internal/runtime/interpreted/commands/expressions/Property.scala:43-79 (the latter paths are also under community/cypher).
 
-Read stages exchange one owned slot binding at a time in source order. Writes acquire the writer lock before any stage and materialize each mutation's complete target table before applying it; paging never reduces an already admitted mutation set. Both paths use the statement's retained-memory and physical-work budgets (#1533). FOR elements consume physical work units. Statements observe their own writes at both supported isolation levels. NEXT after a write without RETURN seeds one empty binding. Entity-kind proofs and nullable element shapes survive WITH/NEXT and nested list access. COLLECT omits null operands; nullable literal elements retain optional path restrictions. Runtime FOR elements and carried MATCH/DELETE bindings are checked before graph operations: incompatible values raise CG02013, while scalar binding rejections remain CG03003 during planning. The pipeline uses typed dispatch without reflection or runtime code generation.
+Read stages exchange one owned slot binding at a time in source order. Writes acquire the writer lock before any stage. Each mutation receives its complete target table. Within a CALL that table covers a single invocation, and the next invocation sees its changes. Outer stages still exchange complete tables; paging never reduces an already admitted mutation set. Both paths use the statement's retained-memory and physical-work budgets (#1533). FOR elements consume physical work units. Statements observe their own writes at both supported isolation levels. NEXT after a write without RETURN seeds one empty binding. Entity-kind proofs and nullable element shapes survive WITH/NEXT and nested list access. COLLECT omits null operands; nullable literal elements retain optional path restrictions. Runtime FOR elements and carried MATCH/DELETE bindings are checked before graph operations: incompatible values raise CG02013, while scalar binding rejections remain CG03003 during planning. The pipeline uses typed dispatch without reflection or runtime code generation.
 
 
 MATCH and OPTIONAL MATCH execute as source-ordered joins over a nullable binding table. Each
@@ -2640,6 +2679,8 @@ with both count fields null in T1.
 
 | Operators | Meaning |
 | --- | --- |
+| `Apply`, `OptionalApply` | Read-only returning CALL and its inner plan |
+| `WriteApply`, `OptionalWriteApply`, `UnitApply` | Returning writing CALL, optional returning writing CALL and cardinality-preserving unit CALL |
 | `Match`, `Insert`, `Delete`, `DetachDelete` | Statement intent; details include residual filtering and an unsatisfiable-match flag |
 | `Match`, `OptionalMatch` below the root | Ordered matching clauses when there are several clauses or an optional; details include the local filter, unsatisfiable flag and new bindings null-extended on optional failure |
 | `ExpandPath` | One chosen finite MATCH pattern |
@@ -2777,6 +2818,8 @@ to exercise that enforcement path; compiled provisioning is not included.
 | `CG01019` | Binding/names — outer binding has a proven incompatible correlated pattern kind |
 | `CG01020` | Composite operand column names, order or count differ |
 | `CG01024` | A CALL result name is already declared in the outer scope, including imported names and RETURN * |
+| `CG01025` | OPTIONAL on a unit CALL is redundant (warning) |
+| `CG05033` | A composite operand contains a writing CALL, or a CALL body combines a composite query with a write |
 | `CG00012` | List slice omits both bounds; refused during planning, including EXPLAIN |
 | `CG00013` | Language/syntax — EXISTS omits its nonempty braced pattern |
 | `CG00014` | Language — pattern comprehension requires a nonempty path and projection |

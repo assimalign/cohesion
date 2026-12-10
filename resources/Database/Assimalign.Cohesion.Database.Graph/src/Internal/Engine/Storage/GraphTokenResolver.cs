@@ -2,6 +2,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using Assimalign.Cohesion.Database.Graph.Catalog;
+using Assimalign.Cohesion.Database.Graph.Language;
 using Assimalign.Cohesion.Database.Language;
 using Assimalign.Cohesion.Database.Transactions;
 using Assimalign.Cohesion.Database.Types;
@@ -73,6 +74,19 @@ internal sealed class GraphTokenResolver : IDisposable
     /// </summary>
     internal IReadOnlyList<Diagnostic> Warnings => _warnings?.Items?.AsReadOnly() ?? (IReadOnlyList<Diagnostic>)[];
 
+    internal IReadOnlyList<Diagnostic> WritingWarnings => _warnings?.OptionalWarnings?.AsReadOnly() ?? (IReadOnlyList<Diagnostic>)[];
+
+    internal void WarnRedundantOptional(GqlCallStage call)
+    {
+        var warnings = State;
+        if (!(warnings.OptionalCalls ??= new(ReferenceEqualityComparer.Instance)).Add(call)) { return; }
+        var warning = Create("CG01025", ErrorMessages.CallOptionalUnit, call.Location);
+        (warnings.OptionalWarnings ??= []).Add(warning);
+        (warnings.Items ??= []).Add(warning);
+    }
+
+    internal void AllowNewNames() => State.MayIntroduceNames = true;
+
     internal void IntroduceLabel(string name) => _labels[name] = true;
     internal void IntroduceRelationshipType(string name) => _types[name] = true;
 
@@ -82,6 +96,7 @@ internal sealed class GraphTokenResolver : IDisposable
     /// <returns><see langword="true"/> when a visible label has the name.</returns>
     internal bool HasLabel(string name, Location? location = null)
     {
+        if (_warnings?.MayIntroduceNames == true) { return true; }
         if (!_labels.TryGetValue(name, out bool known))
         {
             known = _catalog.FindLabel(name, _snapshot) is not null;
@@ -97,6 +112,7 @@ internal sealed class GraphTokenResolver : IDisposable
     /// <returns><see langword="true"/> when a visible relationship type has the name.</returns>
     internal bool HasRelationshipType(string name, Location? location = null)
     {
+        if (_warnings?.MayIntroduceNames == true) { return true; }
         if (!_types.TryGetValue(name, out bool known))
         {
             known = _catalog.FindRelationshipType(name, _snapshot) is not null;
@@ -111,6 +127,7 @@ internal sealed class GraphTokenResolver : IDisposable
     // resolver layout and warmed read allocations. Warning lists outlive their resolver.
     internal void CheckProperty(string name, Location? location = null)
     {
+        if (_warnings?.MayIntroduceNames == true) { return; }
         _catalog.BeforePropertyCheck?.Invoke();
         if (HasPropertyKey(name)) { return; }
         var warnings = State;
@@ -139,6 +156,7 @@ internal sealed class GraphTokenResolver : IDisposable
         // A diagnostic carrier may retain Items.AsReadOnly(); never clear or lend that state.
         // Bound retained pooled capacity when a statement mentions many distinct keys.
         if (state is null || state.Items is not null || state.Properties.Count > 1_024) { return; }
+        state.MayIntroduceNames = false;
         state.Properties.Clear();
         _propertyStates.Add(state);
     }
@@ -175,6 +193,9 @@ internal sealed class GraphTokenResolver : IDisposable
         internal List<Diagnostic>? Items { get; set; }
         internal Dictionary<string, bool> Properties { get; } = new(StringComparer.Ordinal);
         internal HashSet<string>? Reported { get; set; }
+        internal bool MayIntroduceNames { get; set; }
+        internal List<Diagnostic>? OptionalWarnings { get; set; }
+        internal HashSet<GqlCallStage>? OptionalCalls { get; set; }
         private sealed class DebugView { public DebugView(TokenWarnings value) { } }
     }
 

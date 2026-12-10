@@ -44,6 +44,15 @@ public sealed class GqlCallSubqueryTests
     [InlineData("CALL { LET z=1 CALL (z) { RETURN z+1 AS y } RETURN y } RETURN y", "2")]
     [InlineData("CALL { RETURN 1 AS y } WITH y AS z CALL (z) { RETURN z+1 AS w } RETURN w", "2")]
     [InlineData("INSERT (:N {k:3}) CALL () { MATCH (n:N) RETURN n.k AS y } RETURN y", "3")]
+    [InlineData("CALL () { INSERT (:X) MATCH (n:X) } MATCH (n:X) RETURN count(n)", "1")]
+    [InlineData("CALL () { CALL () { INSERT (:X) } MATCH (n:X) } MATCH (n:X) RETURN count(n)", "1")]
+    [InlineData("CALL { INSERT (:N) RETURN 1 AS y } RETURN y", "1")]
+    [InlineData("CALL { CREATE (:N) RETURN 1 AS y } RETURN y", "1")]
+    [InlineData("CALL { MERGE (:N) RETURN 1 AS y } RETURN y", "1")]
+    [InlineData("CALL { MATCH (n) SET n.k=1 RETURN 1 AS y } RETURN y", "")]
+    [InlineData("CALL { MATCH (n) REMOVE n.k RETURN 1 AS y } RETURN y", "")]
+    [InlineData("CALL { MATCH (n) DELETE n } RETURN 1", "1")]
+    [InlineData("CALL { CALL { INSERT (:N) RETURN 1 AS z } RETURN z AS y } RETURN y", "1")]
     public async Task Execute_CallRows_ShouldApplyPerInput(string source, string expected)
     {
         // Arrange
@@ -64,6 +73,8 @@ public sealed class GqlCallSubqueryTests
     [InlineData("LET x=1 CALL (missing) { RETURN 1 AS y } RETURN y", "CG05001")]
     [InlineData("LET x=1 CALL (x,x) { RETURN 1 AS y } RETURN y", "CG03003")]
     [InlineData("LET x=1 CALL (x) { LET x=2 RETURN x AS y } RETURN y", "CG03003")]
+    [InlineData("MATCH (n) WITH [n,1] AS items CALL (items) { LET m=items[0] DELETE m }", "CG03003")]
+    [InlineData("LET items=[1] CALL (items) { LET m=items[0] DELETE m }", "CG03003")]
     [InlineData("LET x=1 CALL (x) { WITH 2 AS x RETURN x AS y } RETURN y", "CG03003")]
     [InlineData("LET x=1 CALL (x) { RETURN x } RETURN x", "CG01024")]
     [InlineData("LET x=1 CALL (*) { RETURN * } RETURN x", "CG01024")]
@@ -74,20 +85,10 @@ public sealed class GqlCallSubqueryTests
     [InlineData("MATCH (n) DELETE n CALL () { RETURN 1 AS n } WITH 2 AS z RETURN n", "CG05001")]
     [InlineData("CALL () { RETURN 1+1 } RETURN *", "CG05001")]
     [InlineData("CALL () { LET x=1 RETURN x,(x) } RETURN x", "CG01015")]
-    [InlineData("CALL { MATCH (n) } RETURN 1", "CK00001")]
-    [InlineData("CALL { WITH 1 AS y } RETURN 1", "CK00001")]
     [InlineData("CALL {} RETURN 1", "CK00001")]
     [InlineData("CALL {}", "CK00001")]
-    [InlineData("CALL { MATCH (n) }", "CK00001")]
     [InlineData("CALL () { RETURN 1 AS y }", "CG05001")]
-    [InlineData("CALL { INSERT (:N) RETURN 1 AS y } RETURN y", "CK00001")]
-    [InlineData("CALL { CREATE (:N) RETURN 1 AS y } RETURN y", "CK00001")]
-    [InlineData("CALL { MERGE (:N) RETURN 1 AS y } RETURN y", "CK00001")]
-    [InlineData("CALL { MATCH (n) SET n.k=1 RETURN 1 AS y } RETURN y", "CK00001")]
-    [InlineData("CALL { MATCH (n) REMOVE n.k RETURN 1 AS y } RETURN y", "CK00001")]
-    [InlineData("CALL { MATCH (n) DELETE n } RETURN 1", "CK00001")]
-    [InlineData("CALL { CALL { INSERT (:N) RETURN 1 AS z } RETURN z AS y } RETURN y", "CK00001")]
-    [InlineData("CALL { RETURN 1 AS y UNION INSERT (:N) RETURN 2 AS y } RETURN y", "CK00001")]
+    [InlineData("CALL { RETURN 1 AS y UNION INSERT (:N) RETURN 2 AS y } RETURN y", "CG05033")]
     [InlineData("LET x=1 CALL { WITH x AS y RETURN y } RETURN y", "CK00001")]
     [InlineData("LET x=1 CALL { WITH x WHERE x=1 RETURN x AS y } RETURN y", "CK00001")]
     [InlineData("LET x=1 CALL { WITH DISTINCT x RETURN x AS y } RETURN y", "CK00001")]
@@ -105,6 +106,66 @@ public sealed class GqlCallSubqueryTests
             error.Diagnostics.Single(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error).Code.ShouldBe(code);
             await Rows(session, "RETURN 7");
         }
+        (await Rows(session, "MATCH (n) RETURN count(*)")).ShouldBe("0");
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Graph] - incomplete CALL bodies refuse at the final inner clause before any write")]
+    [InlineData("CALL { MATCH (n) } RETURN 1", "MATCH (n)")]
+    [InlineData("CALL { MATCH (n) }", "MATCH (n)")]
+    [InlineData("CALL () { MATCH (n) }", "MATCH (n)")]
+    [InlineData("CALL () { LET y = 1 }", "LET y = 1")]
+    [InlineData("CALL () { WITH 1 AS y }", "WITH 1 AS y")]
+    [InlineData("CALL () { WITH 1 AS y } RETURN 1", "WITH 1 AS y")]
+    [InlineData("CALL { WITH 1 AS y } RETURN 1", "WITH 1 AS y")]
+    [InlineData("CALL () { INSERT (:X) WITH 1 AS y } RETURN 1", "WITH 1 AS y")]
+    [InlineData("FOR x IN [] CALL (x) { MATCH (n:X {k:x}) } RETURN x", "MATCH (n:X {k:x})")]
+    [InlineData("CALL () { INSERT (:X) CALL () { MATCH (n) } }", "MATCH (n)")]
+    public async Task Execute_IncompleteCallBody_ShouldLocateItsFinalClauseAsync(string source, string finalClause)
+    {
+        // Arrange
+        var token = CancellationToken.None;
+        await using var engine = GraphDatabaseEngine.Create("call-conclusion", new());
+        var database = await engine.CreateDatabaseAsync("graph", token);
+        await using var session = await database.CreateSessionAsync(token);
+
+        // Act / Assert
+        foreach (var prefix in new[] { "", "EXPLAIN " })
+        {
+            string statement = prefix + source;
+            var failure = await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync(statement, cancellationToken: token));
+            var error = failure.Diagnostics.ShouldHaveSingleItem();
+            error.Code.ShouldBe("CG00002");
+            error.Start.ShouldBe(statement.IndexOf(finalClause, StringComparison.Ordinal));
+            error.Length.ShouldBe(finalClause.Length);
+        }
+        (await Rows(session, "MATCH (n) RETURN count(*)")).ShouldBe("0");
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Graph] - programmatic CALL bodies obey the same conclusion and location as GQL text")]
+    [InlineData("MATCH (n)")]
+    [InlineData("INSERT (:X) WITH 1 AS y")]
+    [InlineData("CALL () { RETURN 1 AS y }")]
+    public async Task Plan_ProgrammaticIncompleteBody_ShouldLocateItsFinalClauseAsync(string clauses)
+    {
+        // Arrange
+        string source = "CALL () { " + clauses + " RETURN 1 AS z } RETURN 1";
+        var template = GraphQueryRequest.FromGql(source).Statement.GqlExpression;
+        var call = (GqlCallStage)template.Stages[0];
+        var body = new GqlQueryExpression(call.Body.Stages.SkipLast(1).ToArray());
+        var request = new GraphQueryRequest(new GqlQueryStatement(new GqlQueryExpression([call with { Body = body }, template.Stages[1]])));
+        var token = CancellationToken.None;
+        await using var engine = GraphDatabaseEngine.Create("call-ast-conclusion", new());
+        var database = await engine.CreateDatabaseAsync("graph", token);
+        await using var session = await database.CreateSessionAsync(token);
+
+        // Act
+        var failure = await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync(request, token));
+
+        // Assert
+        var error = failure.Diagnostics.ShouldHaveSingleItem();
+        error.Code.ShouldBe("CG00002");
+        error.Start.ShouldBe(body.Stages[^1].Location!.Start);
+        error.End.ShouldBe(body.Stages[^1].Location!.End);
         (await Rows(session, "MATCH (n) RETURN count(*)")).ShouldBe("0");
     }
 

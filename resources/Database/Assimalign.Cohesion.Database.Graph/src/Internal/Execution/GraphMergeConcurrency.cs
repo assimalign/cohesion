@@ -25,10 +25,10 @@ internal static class GraphMergeConcurrency
         Func<TransactionSnapshot, CancellationToken, ValueTask<GraphMergeRead<T>>> probe,
         CancellationToken cancellationToken = default, Func<ValueTask>? beforePatternLock = null,
         Func<ValueTask>? beforePatternGrant = null, Action<bool>? onPatternWait = null,
-        Func<ValueTask>? beforeTracker = null, Func<ValueTask>? beforeParentCheck = null)
+        Func<ValueTask>? beforeTracker = null, Func<ValueTask>? beforeParentCheck = null, bool writerLockHeld = false)
     {
         ArgumentNullException.ThrowIfNull(identity);
-        return MatchCoreAsync(database, operation, identity, null, null, probe, cancellationToken, beforePatternLock, beforePatternGrant, onPatternWait, beforeTracker, beforeParentCheck);
+        return MatchCoreAsync(database, operation, identity, null, null, probe, cancellationToken, beforePatternLock, beforePatternGrant, onPatternWait, beforeTracker, beforeParentCheck, writerLockHeld);
     }
 
     // The key identifies one immutable, fully evaluated pattern. A fresh row evaluation must
@@ -40,7 +40,7 @@ internal static class GraphMergeConcurrency
     {
         ArgumentNullException.ThrowIfNull(evaluatedPattern);
         ArgumentNullException.ThrowIfNull(createIdentity);
-        return MatchCoreAsync(database, operation, null, evaluatedPattern, createIdentity, probe, cancellationToken, null, null, null, null, null);
+        return MatchCoreAsync(database, operation, null, evaluatedPattern, createIdentity, probe, cancellationToken, null, null, null, null, null, false);
     }
 
     private static async ValueTask<GraphMergeRead<T>> MatchCoreAsync<T>(GraphDatabase database,
@@ -48,7 +48,7 @@ internal static class GraphMergeConcurrency
         Func<GraphMergePatternIdentity>? createIdentity,
         Func<TransactionSnapshot, CancellationToken, ValueTask<GraphMergeRead<T>>> probe,
         CancellationToken cancellationToken, Func<ValueTask>? beforePatternLock, Func<ValueTask>? beforePatternGrant, Action<bool>? onPatternWait,
-        Func<ValueTask>? beforeTracker, Func<ValueTask>? beforeParentCheck)
+        Func<ValueTask>? beforeTracker, Func<ValueTask>? beforeParentCheck, bool writerLockHeld)
     {
         ArgumentNullException.ThrowIfNull(probe);
         operation.EnsureMergeActive();
@@ -60,7 +60,7 @@ internal static class GraphMergeConcurrency
         // patterns need it, and ordinary CREATE/SET/DELETE must also serialize with this check.
         try
         {
-            await database.LockWriterAsync(operation.Context, cancellationToken).ConfigureAwait(false);
+            if (!writerLockHeld) { await database.LockWriterAsync(operation.Context, cancellationToken).ConfigureAwait(false); }
             operation.EnsureMergeActive();
             var statement = operation.Merge;
             identity ??= statement.Identity(evaluatedPattern!, createIdentity!);

@@ -20,7 +20,7 @@ flowchart LR
 
 `QueryAsync` returns scalar, list and map RETURN expressions (also standalone, DISTINCT/ALL and aliased) and the existing SHOW catalog rows as
 `GraphResultSet`, with column metadata and rows accessible by ordinal or name.
-Read-only CALL and OPTIONAL CALL subqueries preserve imported scopes and nullable returned columns
+CALL and OPTIONAL CALL deliver returned columns, optional NULLs and affected counts for per-row writes
 through the existing exchanges.
 Core scalar functions, CAST and UTC transaction-start temporal readers preserve their result values and declared types.
 List/map accessors use composite negotiation; entity-valued function results retain the Execute gate.

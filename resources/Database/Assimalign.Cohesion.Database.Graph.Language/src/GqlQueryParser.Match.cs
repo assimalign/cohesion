@@ -18,7 +18,7 @@ public sealed partial class GqlQueryParser
             if (Is("NEXT"))
             {
                 if (stages.Count == 0 || stages[^1] is GqlReturnStage { IsWith: true } ||
-                    stages[^1] is not GqlReturnStage && !segmentWrites)
+                    stages[^1] is not GqlReturnStage && !WritesSegment())
                 { Error("CG00002", ErrorMessages.GqlQueryParserParseQueryVoid, Current); }
                 break;
             }
@@ -137,7 +137,7 @@ public sealed partial class GqlQueryParser
             }
             else if (Is("RETURN") || Is("WITH"))
             {
-                if (stages.Count != 0 && stages[^1] is GqlDeleteStage)
+                if (_callDepth == 0 && stages.Count != 0 && stages[^1] is GqlDeleteStage)
                 { Unsupported("RETURN AFTER DELETE", Current); break; }
                 bool with = Take("WITH");
                 if (!with) { Advance(); }
@@ -213,10 +213,20 @@ public sealed partial class GqlQueryParser
             { Unsupported("STANDALONE ORDER BY AND PAGE STATEMENT", Current); }
             else { break; }
         }
-        if (!Failed && _callDepth == 0 && (stages.Count != 0 && stages[^1] is GqlReturnStage { IsWith: true } ||
-            !segmentWrites && (stages.Count == 0 || stages[^1] is not (GqlReturnStage { IsWith: false } or GqlCallStage))))
-        { Error("CG00002", ErrorMessages.GqlQueryParserParseQueryVoid5, Current); }
+        if (!Failed)
+        {
+            var last = stages.Count == 0 ? null : stages[^1];
+            if (last is GqlReturnStage { IsWith: true } ||
+                last is not GqlReturnStage && (_callDepth != 0 || last is not GqlCallStage) && !WritesSegment())
+            {
+                if (_callDepth != 0 && last?.Location is { } location)
+                { Error("CG00002", ErrorMessages.CallBodyConclusionRequired, location.Start, location.End, location.StartLine); }
+                else { Error("CG00002", ErrorMessages.GqlQueryParserParseQueryVoid5, Current); }
+            }
+        }
         return new GqlQueryExpression(stages.AsReadOnly(), Span(start, Previous));
+
+        bool WritesSegment() => segmentWrites || stages.Exists(stage => stage is GqlCallStage && stage.ContainsWrites());
     }
 
     private void RejectCompositePropertyValue(GqlExpression value)
