@@ -119,7 +119,7 @@ node-only, single-property grammar, name and conditional rules; unsupported comp
 relationship forms keep CK00001. CreateTextIndex is advertised beside CreateIndex and has
 parser, profile execution, Unicode differential and InMemory/TCP conformance cases. No
 ordinary query-expression layout, lexer keyword or wire encoding changes. Graph DESIGN owns
-posting maintenance, runtime parameter selection and the v5 catalog fence. Text access preserves
+posting maintenance, runtime parameter selection and the v6 catalog fence. Text access preserves
 the anchor node and label selected without text indexes, substituting only an eligible
 label scan after exact and relationship candidates compete. DIALECT records the tie rule.
 
@@ -131,20 +131,25 @@ SHOW CURRENT GRAPH TYPE is the CurrentGraphType catalog surface.
 The command's sealed node, edge and property records describe semantic fields; rendering never
 uses source text. The parser uses flat loops for type bodies and resolves optional node aliases
 after the complete body, without nesting recursion. Unsupported constraint definitions, inline
-KEY/UNIQUE, element-level IS/REQUIRE and CLOSED/OPEN modes return one CK00001. DROP accepts
+KEY/UNIQUE and element-level IS/REQUIRE return one CK00001. A standalone CLOSED or OPEN mode
+operation has no declarations. A declaration operation may carry a mode suffix, which the AST
+and canonical renderer preserve. A mode before the body returns CK00001. The parser consumes
+these words only in the graph-type grammar. DROP accepts
 identifier forms only, including optional declaration aliases; any partial or full body is CK00001.
 An explicit scalar-name table admits only unquoted supported names in both graph types and
 standalone constraints. Missing, empty delimited or non-name type tokens report CG00002;
 empty delimited names retain "An identifier cannot be empty." Unsupported names retain CK00001.
 An edge endpoint accepts an optional variable and one optional label; implication markers are CG00002.
-Duplicate names and variables point at the offending name. The ALTER capability is advertised only as
-ALTER CURRENT GRAPH TYPE; other ALTER positions retain the unsupported-vocabulary entry.
-The clause corpus grows by exactly one; no lexer keywords are added. Empty node types follow
+Duplicate names and variables point at the offending name. The profile advertises
+ALTER CURRENT GRAPH TYPE for declaration operations and separate ALTER CURRENT GRAPH TYPE CLOSED
+and ALTER CURRENT GRAPH TYPE OPEN capabilities for mode changes. Other ALTER positions retain
+the unsupported-vocabulary entry. OPEN and CLOSED remain contextual identifiers in the lexer. Empty node types follow
 the typed model contract, deliberately broader than Neo4j's nonempty-node semantic check.
 GraphTypeDdlTests, GqlGraphTypeParserTests and the InMemory/TCP GraphTypeWireTests pin execution,
-canonical reparse, refusal and availability. DIALECT defines SHOW columns and defaults. Catalog
-format 5 marks kind-8 declarations as enforced invariants and refuses v4 and earlier with CG06019
-before any write. Entity and wire formats are unchanged. Closed graph types remain unsupported.
+canonical reparse, refusal and availability. SHOW renders the complete SET definition with a
+CLOSED suffix for a closed type. DIALECT defines the three SHOW columns, write rules and defaults.
+Catalog format 6 carries the mode in the kind-6 CURRENT marker and refuses other catalog versions
+with CG06019 before writing. Graph entities use format 5 and SHOW uses existing wire row framing.
 
 Reference grammar: local Neo4j Cypher25Parser.g4:1280-1410 under
 C:/Source/repos/neo4j/neo4j/community/cypher/front-end/parser/v25/parser/src/main/antlr4/org/neo4j/cypher/internal/parser/.
@@ -322,7 +327,7 @@ The function table advertises the aggregates and core scalar functions listed be
 | `DELETE` | Bound node/relationship variables following a match | Refuses deleting a node that still has incident relationships |
 | `DETACH DELETE` | Bound node/relationship variables following a match | Deletes incident relationships with the node in one transaction |
 | `SHOW` | `LABELS`, `RELATIONSHIP TYPES`, `PROPERTY KEYS`, `INDEXES`, `CONSTRAINTS`, `CURRENT GRAPH TYPE`, or `OBJECT OWNERSHIP`; Cohesion extension | Returns typed, read-only metadata from the session database's catalog snapshot |
-| `ALTER CURRENT GRAPH TYPE` | SET, ADD, ALTER or DROP with a flat type body | Validates and atomically publishes the database's open node and edge declarations |
+| `ALTER CURRENT GRAPH TYPE` | Mode alone or SET, ADD, ALTER or DROP with a flat type body and optional mode suffix | Validates and atomically publishes declarations and mode |
 | `CREATE/DROP INDEX` | Standalone Neo4j-style single node-property index commands, optional names and conditionals | Transactional discovery and physical/catalog coordination |
 | `CREATE/DROP CONSTRAINT` | Named type/existence rules for one node or relationship property | Independent rules; validates existing owner data |
 | `CREATE/DROP LABEL` | Cohesion definition commands with optional conditionals | Creates an empty definition or drops an unused one |
@@ -351,8 +356,10 @@ The executable grammar is:
 
 ```text
 statement    := (query | EXPLAIN query | catalog | schema-ddl) [';']
-schema-ddl   := ALTER CURRENT GRAPH TYPE (SET | ADD | ALTER | DROP) '{' [graph-type-elements] '}'
+schema-ddl   := ALTER CURRENT GRAPH TYPE (graph-type-mode | graph-type-body [graph-type-mode])
               | standalone-schema-object
+graph-type-body := (SET | ADD | ALTER | DROP) '{' [graph-type-elements] '}'
+graph-type-mode := CLOSED | OPEN
 graph-type-elements := graph-type-element (',' graph-type-element)*
 graph-type-element := '(' [variable] ':' label ('=>' | IMPLIES) [':' label ('&' label)*] [type-properties] ')'
               | type-endpoint '-[' [variable] ':' label ('=>' | IMPLIES) [type-properties] ']->' type-endpoint

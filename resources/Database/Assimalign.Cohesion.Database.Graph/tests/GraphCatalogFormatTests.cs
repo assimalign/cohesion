@@ -29,7 +29,7 @@ public sealed class GraphCatalogFormatTests
 
         // Assert: the recovered read-only gate refuses before physical redo (#1744).
         failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG06019");
-        failure.Message.ShouldContain("supports only format 5", Case.Sensitive);
+        failure.Message.ShouldContain("supports only format 6", Case.Sensitive);
     }
 
     [Theory(DisplayName = "Cohesion Test [Graph] - Catalog format: uncheckpointed v3 refusal names the database")]
@@ -58,7 +58,19 @@ public sealed class GraphCatalogFormatTests
         var failure = await RefuseUncheckpointedCatalogAsync(kind, 4);
         // Assert
         failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG06019");
-        failure.Message.ShouldContain("supports only format 5", Case.Sensitive);
+        failure.Message.ShouldContain("supports only format 6", Case.Sensitive);
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Graph] - Catalog format: every v5 record kind refuses from WAL without writes (#1806)")]
+    [InlineData(0)] [InlineData(1)] [InlineData(2)] [InlineData(3)]
+    [InlineData(4)] [InlineData(5)] [InlineData(6)] [InlineData(7)]
+    public async Task OpenDatabaseAsync_UncheckpointedVersionFive_ShouldRefuseEveryKindAsync(int kind)
+    {
+        // Arrange / Act
+        var failure = await RefuseUncheckpointedCatalogAsync(kind, 5);
+        // Assert
+        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG06019");
+        failure.Message.ShouldContain("supports only format 6", Case.Sensitive);
     }
 
     private static async Task<DatabaseException> RefuseUncheckpointedCatalogAsync(int kind, byte version = 3)
@@ -128,6 +140,7 @@ public sealed class GraphCatalogFormatTests
     [InlineData(3)]
     [InlineData(255)]
     [InlineData(4)]
+    [InlineData(5)]
     public async Task OpenDatabaseAsync_UnsupportedCatalogVersion_ShouldRefuseWithoutWritingAsync(byte version)
     {
         // Arrange: alter a cleanly closed catalog record through a real storage bracket.
@@ -150,7 +163,7 @@ public sealed class GraphCatalogFormatTests
                 records.MoveNext().ShouldBeTrue();
                 var record = records.Current;
                 byte[] bytes = record.Data.ToArray();
-                bytes[17].ShouldBe((byte)5);
+                bytes[17].ShouldBe((byte)6);
                 bytes[17] = version;
                 using var bracket = storage.BeginTransaction();
                 storage.UpdateEntry(bracket, record.PageId, record.SlotIndex, bytes);
@@ -166,7 +179,7 @@ public sealed class GraphCatalogFormatTests
             failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG06019");
             reopened.FailedOpens.ShouldHaveSingleItem().FailureCode.ShouldBe("CG06019");
             reopened.FailedOpens[0].ExceptionType.ShouldBe(failure.GetType().Name);
-            failure.Message.ShouldContain("supports only format 5", Case.Sensitive);
+            failure.Message.ShouldContain("supports only format 6", Case.Sensitive);
             reopened.TryGetDatabase("graph", out _).ShouldBeFalse();
             await reopened.DisposeAsync();
             Directory.GetFiles(directory).Order().ShouldBe(before.Keys.Order());

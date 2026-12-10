@@ -685,9 +685,8 @@ internal sealed class GraphUpdates : IDisposable
 
     internal ValueTask<Guid> ValidateRelationshipAsync(GraphRelationship edge, CancellationToken token)
     {
-        var type = _database.Catalog.GetEdgeTypeForWrite(edge.Type, _operation.Context.Snapshot, _database.LatestSnapshot(_operation.Context));
         // A property update cannot change endpoints. Creation and label removal validate membership.
-        return _database.ValidateRelationshipCoreAsync(_operation, edge.Type, edge.Properties, token, type);
+        return _database.ValidateRelationshipAsync(_operation, edge.Type, edge.Properties, token);
     }
 
     private void RecordRemovedLabels(GraphNode node, GraphNode replacement, CancellationToken token)
@@ -707,11 +706,19 @@ internal sealed class GraphUpdates : IDisposable
     private void EnsureLabelEndpoints(CancellationToken token)
     {
         if (_nodeIndexes?.LabelEndpoints is not null) { return; }
+        if (_database.Catalog.ClosedEndpoints is { } endpoints)
+        {
+            Charge(256);
+            _nodeIndexes ??= new();
+            _nodeIndexes.LabelEndpoints = endpoints.ByLabel;
+            return;
+        }
         var latest = _database.LatestSnapshot(_operation.Context);
         // The writer lock holds declarations stable for the entire statement, including MERGE rows.
         Charge(256);
         _nodeIndexes ??= new();
-        _nodeIndexes.LabelEndpoints = new(StringComparer.Ordinal);
+        var byLabel = new Dictionary<string, List<(GraphEdgeTypeDeclaration Type, GraphIncidentDirection Direction)>>(StringComparer.Ordinal);
+        _nodeIndexes.LabelEndpoints = byLabel;
         foreach (var type in _database.Catalog.GetEdgeTypesForLabelWrite(latest, Charge))
         {
             token.ThrowIfCancellationRequested();
@@ -720,7 +727,7 @@ internal sealed class GraphUpdates : IDisposable
             void Add(string label, GraphIncidentDirection direction)
             {
                 Charge(256L + label.Length * 2L);
-                if (!_nodeIndexes.LabelEndpoints.TryGetValue(label, out var selected)) { _nodeIndexes.LabelEndpoints.Add(label, selected = []); }
+                if (!byLabel.TryGetValue(label, out var selected)) { byLabel.Add(label, selected = []); }
                 selected.Add((type, direction));
             }
         }
@@ -738,13 +745,22 @@ internal sealed class GraphUpdates : IDisposable
                 if (!_nodeIndexes!.LabelEndpoints!.TryGetValue(label, out var selected)) { continue; }
                 foreach (var (type, direction) in selected)
                 {
-                    if (_nodeIndexes.CheckedEdgeTypes is null) { Charge(128); _nodeIndexes.CheckedEdgeTypes = new(StringComparer.Ordinal); }
-                    if (!_nodeIndexes.CheckedEdgeTypes.TryGetValue(type.RelationshipType, out var typeId))
+                    Guid? typeId;
+                    if (_database.Catalog.ClosedEndpoints is { } closed)
                     {
-                        _database.Catalog.GetEdgeTypeForWrite(type.RelationshipType, _operation.Context.Snapshot, latest);
-                        typeId = _database.Catalog.FindRelationshipType(type.RelationshipType, latest)?.Id;
-                        Charge(128);
-                        _nodeIndexes.CheckedEdgeTypes.Add(type.RelationshipType, typeId);
+                        // The node write pinned the current closed marker before this check.
+                        typeId = closed.TypeId(type.RelationshipType);
+                    }
+                    else
+                    {
+                        if (_nodeIndexes.CheckedEdgeTypes is null) { Charge(128); _nodeIndexes.CheckedEdgeTypes = new(StringComparer.Ordinal); }
+                        if (!_nodeIndexes.CheckedEdgeTypes.TryGetValue(type.RelationshipType, out typeId))
+                        {
+                            _database.Catalog.GetEdgeTypeForWrite(type.RelationshipType, _operation.Context.Snapshot, latest);
+                            typeId = _database.Catalog.FindRelationshipType(type.RelationshipType, latest)?.Id;
+                            Charge(128);
+                            _nodeIndexes.CheckedEdgeTypes.Add(type.RelationshipType, typeId);
+                        }
                     }
                     if (typeId is not { } selectedId) { continue; }
                     // An empty seek is still work. Only this label's matching direction/type is read.
@@ -820,7 +836,9 @@ internal sealed class GraphUpdates : IDisposable
         {
             if (IsCreated(false, edge.Id.Value))
             {
-                var type = _database.Catalog.GetEdgeTypeForWrite(edge.Type, _operation.Context.Snapshot, _database.LatestSnapshot(_operation.Context));
+                // CLOSED stages already pinned CURRENT and this edge declaration under the writer lock.
+                var type = _database.Catalog.ClosedEndpoints is { } routes ? routes.EdgeType(edge.Type)
+                    : _database.Catalog.GetEdgeTypeForWrite(edge.Type, _operation.Context.Snapshot, _database.LatestSnapshot(_operation.Context));
                 Action<StoredGraphNode, StoredGraphNode>? validate = type is null ? null : GraphDatabase.EdgeEndpointValidator(type, edge.Properties);
                 await _database.Store.CreateRelationshipAsync(new StoredGraphRelationship(edge.Id.Value, edge.From.Value, edge.To.Value, edge.Type, edge.Properties),
                     _createdTypes[edge.Id.Value], _operation.Context, token, validate).ConfigureAwait(false);
@@ -946,7 +964,7 @@ internal sealed class GraphUpdates : IDisposable
     {
         internal Dictionary<ulong, HashSet<string>>? RemovedLabels { get; set; }
         internal Dictionary<string, Guid?>? CheckedEdgeTypes { get; set; }
-        internal Dictionary<string, List<(GraphEdgeTypeDeclaration Type, GraphIncidentDirection Direction)>>? LabelEndpoints { get; set; }
+        internal IReadOnlyDictionary<string, List<(GraphEdgeTypeDeclaration Type, GraphIncidentDirection Direction)>>? LabelEndpoints { get; set; }
     }
 
     private sealed class DebugView

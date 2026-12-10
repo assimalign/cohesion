@@ -471,7 +471,7 @@ SQL target lists admit at most 1,664 entries after expansion (CS05097, #1792); a
 table's separate catalog-record size limit can refuse a narrower shape.
 
 - **Atomicity** — all writes stage through the transaction's WAL records; commit is a single durable WAL commit record; rollback replays undo.
-- **Consistency** — per-model catalogs enforce constraints (SQL: PK/unique/FK/check; Documents: optional schema + unique indexes; Graph: relationship endpoint integrity; KV/Blob: key/etag uniqueness) inside the transaction boundary.
+- **Consistency** — per-model catalogs enforce constraints (SQL: PK/unique/FK/check; Documents: optional schema + unique indexes; Graph: relationship endpoint integrity and optional CLOSED graph types validating labels, properties and membership; KV/Blob: key/etag uniqueness) inside the transaction boundary.
 - **Isolation** — MVCC snapshots (`ReadCommitted`, `Snapshot` default) with a lock manager for write-write conflicts and `Serializable` upgrade later. Readers never block writers.
 - **Durability** — WAL flushed per durability policy before commit acknowledges; group commit batches fsyncs; recovery replays the journal in order on open, each page from its full image (journaled once per checkpoint interval) and the committed byte-range deltas after it, so torn data pages and stolen uncommitted writes are rewritten without an undo pass (storage format 3, #1253); the file header (page 0) keeps two alternating, checksummed header slots, so a torn header write leaves the previous generation to open from (storage format 2, `Database.Storage` DESIGN.md).
 

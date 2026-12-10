@@ -223,6 +223,36 @@ try
 catch (DatabaseException error) when (error.Diagnostics.Any(item => item.Code == "CG03013")) { checks++; }
 await session.ExecuteAsync("ALTER CURRENT GRAPH TYPE SET {}", cancellationToken: CancellationToken.None);
 checks++;
+await using (var modeDatabase = await engine.CreateDatabaseAsync("modes", CancellationToken.None))
+await using (var modeSession = await modeDatabase.CreateSessionAsync(CancellationToken.None))
+{
+    await modeSession.ExecuteAsync("ALTER CURRENT GRAPH TYPE SET {}", cancellationToken: CancellationToken.None);
+    await modeSession.ExecuteAsync("ALTER CURRENT GRAPH TYPE CLOSED", cancellationToken: CancellationToken.None);
+    await using (var shown = (DatabaseResultSet)await modeSession.ExecuteAsync("SHOW CURRENT GRAPH TYPE", cancellationToken: CancellationToken.None))
+    {
+        int rows = 0;
+        await foreach (var row in shown.GetRowsAsync(CancellationToken.None))
+        {
+            if (row.FieldCount != 3 || !Equals(row.GetValue(0), "modes") || !Equals(row.GetValue(1), "CLOSED") ||
+                !Equals(row.GetValue(2), "ALTER CURRENT GRAPH TYPE SET {} CLOSED"))
+            { throw new InvalidOperationException("Closed graph type SHOW mismatch."); }
+            rows++;
+        }
+        if (rows != 1) { throw new InvalidOperationException("Closed graph type SHOW row count mismatch."); }
+        checks++;
+    }
+    const string outside = "INSERT (:Outside)";
+    try
+    {
+        await modeSession.ExecuteAsync(outside, cancellationToken: CancellationToken.None);
+        throw new InvalidOperationException("Expected closed graph type refusal.");
+    }
+    catch (DatabaseException error) when (error.Diagnostics.Count == 1 && error.Diagnostics[0].Code == "CG03014") { checks++; }
+    await modeSession.ExecuteAsync("ALTER CURRENT GRAPH TYPE OPEN", cancellationToken: CancellationToken.None);
+    if ((await modeSession.ExecuteAsync(outside, cancellationToken: CancellationToken.None)).AffectedCount != 1)
+    { throw new InvalidOperationException("Reopened graph type write mismatch."); }
+    checks++;
+}
 Guid schemaLabel = Guid.NewGuid();
 await schema.SaveLabelAsync(new(schemaLabel, "SchemaSmoke"), CancellationToken.None);
 await schema.CreateConstraintAsync(new(schemaLabel, "schema_type", "p", Assimalign.Cohesion.Database.Types.DatabaseType.Int64), CancellationToken.None);

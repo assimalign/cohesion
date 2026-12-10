@@ -11,14 +11,24 @@ public sealed partial class GqlQueryParser
     {
         var start = Current;
         Expect("ALTER"); Expect("CURRENT"); Expect("GRAPH"); Expect("TYPE");
-        if (Is("CLOSED") || Is("OPEN") || IsWordAt(_position + 1, "CLOSED") || IsWordAt(_position + 1, "OPEN"))
+        if (Is("CLOSED") || Is("OPEN"))
+        {
+            var modeToken = Current;
+            var changeMode = Is("CLOSED") ? GqlGraphTypeOperation.Close : GqlGraphTypeOperation.Open;
+            Advance();
+            if (Is("SET") || Is("ADD") || Is("ALTER") || Is("DROP"))
+            { Unsupported("GRAPH TYPE MODE", modeToken); return EmptyExpression(); }
+            return new GqlQueryExpression([], Span(start, Previous))
+            { SchemaCommand = new() { Kind = GqlSchemaObjectKind.GraphType, GraphType = new() { Operation = changeMode } } };
+        }
+        if (IsWordAt(_position + 1, "CLOSED") || IsWordAt(_position + 1, "OPEN"))
         { Unsupported("GRAPH TYPE MODE", Current); return EmptyExpression(); }
         var operation = Current;
-        GqlGraphTypeOperation mode;
-        if (Take("SET")) { mode = GqlGraphTypeOperation.Set; }
-        else if (Take("ADD")) { mode = GqlGraphTypeOperation.Add; }
-        else if (Take("ALTER")) { mode = GqlGraphTypeOperation.Alter; }
-        else if (Take("DROP")) { mode = GqlGraphTypeOperation.Drop; }
+        GqlGraphTypeOperation bodyOperation;
+        if (Take("SET")) { bodyOperation = GqlGraphTypeOperation.Set; }
+        else if (Take("ADD")) { bodyOperation = GqlGraphTypeOperation.Add; }
+        else if (Take("ALTER")) { bodyOperation = GqlGraphTypeOperation.Alter; }
+        else if (Take("DROP")) { bodyOperation = GqlGraphTypeOperation.Drop; }
         else { Error("CG00002", ErrorMessages.GraphTypeOperationExpected, operation); return EmptyExpression(); }
         var nodes = new List<GqlGraphNodeType>();
         var edges = new List<GqlGraphEdgeType>();
@@ -48,7 +58,7 @@ public sealed partial class GqlQueryParser
                 if (!Failed && !edgeNames.Add(type)) { Error("CG03011", ErrorMessages.GraphTypeDuplicate, typeToken); }
                 if (Failed) { break; }
                 Implies(required: true);
-                if (!Failed && mode == GqlGraphTypeOperation.Drop && Current.Type == TokenType.LeftBrace)
+                if (!Failed && bodyOperation == GqlGraphTypeOperation.Drop && Current.Type == TokenType.LeftBrace)
                 { Unsupported("GRAPH TYPE DROP BODY", Current); }
                 if (Failed) { break; }
                 var properties = Properties();
@@ -56,7 +66,7 @@ public sealed partial class GqlQueryParser
                 var last = Node();
                 if (!Failed && (first.Implies || last.Implies || first.Implied.Count != 0 || first.Properties.Count != 0 || last.Implied.Count != 0 || last.Properties.Count != 0))
                 { Error("CG00002", ErrorMessages.GraphTypeEndpointExpected, Current); }
-                if (!Failed && mode == GqlGraphTypeOperation.Drop &&
+                if (!Failed && bodyOperation == GqlGraphTypeOperation.Drop &&
                     (first.Label is not null || first.Alias is not null || last.Label is not null || last.Alias is not null))
                 { Unsupported("GRAPH TYPE DROP BODY", first.Label is not null || first.Alias is not null ? first.NameToken : last.NameToken); }
                 references.Add((edges.Count, first.Label is null ? first.Alias : null, first.NameToken, last.Label is null ? last.Alias : null, last.NameToken));
@@ -65,7 +75,7 @@ public sealed partial class GqlQueryParser
             else
             {
                 if (!Failed && (first.Label is null || !first.Implies)) { Error("CG00002", ErrorMessages.GraphTypeNodeExpected, first.NameToken); }
-                if (!Failed && mode == GqlGraphTypeOperation.Drop && (first.Implied.Count != 0 || first.Properties.Count != 0))
+                if (!Failed && bodyOperation == GqlGraphTypeOperation.Drop && (first.Implied.Count != 0 || first.Properties.Count != 0))
                 { Unsupported("GRAPH TYPE DROP BODY", first.NameToken); }
                 if (!Failed && !nodeNames.Add(first.Label ?? "")) { Error("CG03011", ErrorMessages.GraphTypeDuplicate, first.NameToken); }
                 nodes.Add(new(first.Label ?? "", first.Implied, first.Properties));
@@ -81,7 +91,7 @@ public sealed partial class GqlQueryParser
             if (Current.Type == TokenType.RightBrace) { Error("CG00002", ErrorMessages.GraphTypeNodeExpected, Current); }
         }
         Expect(TokenType.RightBrace, "'}'");
-        if (!Failed && (Is("CLOSED") || Is("OPEN"))) { Unsupported("GRAPH TYPE MODE", Current); }
+        bool? closed = Take("CLOSED") ? true : Take("OPEN") ? false : null;
         foreach (var reference in references)
         {
             if (Failed) { break; }
@@ -90,7 +100,7 @@ public sealed partial class GqlQueryParser
             {
                 if (alias is null)
                 {
-                    if (label.Length == 0 && mode != GqlGraphTypeOperation.Drop && !Failed) { Unsupported("GRAPH TYPE ENDPOINT", name); }
+                    if (label.Length == 0 && bodyOperation != GqlGraphTypeOperation.Drop && !Failed) { Unsupported("GRAPH TYPE ENDPOINT", name); }
                     return label;
                 }
                 if (aliases.TryGetValue(alias, out var found)) { return found; }
@@ -101,7 +111,7 @@ public sealed partial class GqlQueryParser
             edges[reference.Edge] = edge;
         }
         return new GqlQueryExpression([], Span(start, Previous))
-        { SchemaCommand = new() { Kind = GqlSchemaObjectKind.GraphType, GraphType = new() { Operation = mode, Nodes = nodes.AsReadOnly(), Edges = edges.AsReadOnly() } } };
+        { SchemaCommand = new() { Kind = GqlSchemaObjectKind.GraphType, GraphType = new() { Operation = bodyOperation, IsClosed = closed, Nodes = nodes.AsReadOnly(), Edges = edges.AsReadOnly() } } };
 
         (string? Alias, Lexeme AliasToken, string? Label, Lexeme NameToken, bool Implies, IReadOnlyList<string> Implied, IReadOnlyList<GqlGraphPropertyType> Properties) Node()
         {
@@ -114,7 +124,7 @@ public sealed partial class GqlQueryParser
             string? label = colon ? Name() : null;
             bool implies = Implies(required: false);
             var labels = new List<string>();
-            if (!Failed && mode == GqlGraphTypeOperation.Drop && Current.Type is TokenType.Colon or TokenType.LeftBrace)
+            if (!Failed && bodyOperation == GqlGraphTypeOperation.Drop && Current.Type is TokenType.Colon or TokenType.LeftBrace)
             {
                 Unsupported("GRAPH TYPE DROP BODY", Current);
                 return (alias, aliasToken, label, nameToken, implies, labels, []);
