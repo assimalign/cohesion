@@ -37,6 +37,8 @@ if (args[0] == "seed")
     await collection.PutAsync(session, "deleted", "{\"rank\":2}"u8.ToArray());
     await collection.PutAsync(session, "restored", "{\"rank\":3}"u8.ToArray());
     await collection.PutAsync(session, "upserted", "{\"rank\":4,\"discarded\":true}"u8.ToArray());
+    await collection.PutAsync(session, "merge-updated", "{\"rank\":20}"u8.ToArray());
+    await collection.PutAsync(session, "merge-deleted", "{\"rank\":21}"u8.ToArray());
     await session.ExecuteAsync("CREATE INDEX by_rank ON items (rank)");
     await session.ExecuteAsync("CREATE UNIQUE INDEX unique_rank_marker ON items (rank, marker)");
     if ((await session.ExecuteAsync("DELETE FROM items WHERE rank = 2")).AffectedCount != 1)
@@ -45,7 +47,15 @@ if (args[0] == "seed")
     { throw new InvalidOperationException("Committed UPDATE did not affect one document."); }
     if ((await session.ExecuteAsync("UPSERT INTO items (KEY, VALUE) VALUES ('upserted', {'rank':14})", cancellationToken: CancellationToken.None)).AffectedCount != 1)
     { throw new InvalidOperationException("Committed UPSERT did not affect one document."); }
+    const string mergeActions = " AS s ON KEY s.k WHEN MATCHED THEN UPDATE SET t.rank = s.rank WHERE s.rank IS VALUED" +
+        " WHEN MATCHED THEN DELETE WHERE s.rank IS MISSING WHEN NOT MATCHED THEN INSERT {rank:s.rank}";
+    if ((await session.ExecuteAsync("MERGE INTO items t USING [{k:'merge-updated',rank:24},{k:'merge-deleted'},{k:'merge-inserted',rank:22}]" +
+        mergeActions, cancellationToken: CancellationToken.None)).AffectedCount != 3)
+    { throw new InvalidOperationException("Committed MERGE did not update, delete and insert."); }
     await session.BeginTransactionAsync();
+    if ((await session.ExecuteAsync("MERGE INTO items t USING [{k:'merge-updated',rank:77},{k:'merge-inserted'},{k:'merge-partial',rank:88}]" +
+        mergeActions, cancellationToken: CancellationToken.None)).AffectedCount != 3)
+    { throw new InvalidOperationException("Uncommitted MERGE did not update, delete and insert."); }
     if ((await session.ExecuteAsync("UPSERT INTO items (KEY, VALUE) VALUES ('upserted', {'rank':98})", cancellationToken: CancellationToken.None)).AffectedCount != 1)
     { throw new InvalidOperationException("Uncommitted UPSERT did not affect one document."); }
     if ((await session.ExecuteAsync("UPDATE items SET rank = 99 WHERE rank = 11", cancellationToken: CancellationToken.None)).AffectedCount != 1)
@@ -63,7 +73,7 @@ if (args[0] == "seed")
         }
     }
     // Process termination skips disposal and rollback after physical write brackets.
-    // Only the first logical commit can survive recovery.
+    // Recovery must undo the explicit transaction and preserve the preceding commits.
     Environment.Exit(0);
 }
 else if (args[0] == "verify")
@@ -80,6 +90,13 @@ else if (args[0] == "verify")
     var upserted = await collection.GetAsync(session, "upserted", CancellationToken.None);
     if (upserted is null || Encoding.UTF8.GetString(upserted.Value.Content.Span) != "{\"rank\":14}")
     { throw new InvalidOperationException("Committed UPSERT replacement did not recover exactly."); }
+    var mergeUpdated = await collection.GetAsync(session, "merge-updated", CancellationToken.None);
+    var mergeInserted = await collection.GetAsync(session, "merge-inserted", CancellationToken.None);
+    if (mergeUpdated is null || !mergeUpdated.Value.Content.Span.SequenceEqual("{\"rank\":24}"u8) ||
+        mergeInserted is null || !mergeInserted.Value.Content.Span.SequenceEqual("{\"rank\":22}"u8) ||
+        await collection.GetAsync(session, "merge-deleted", CancellationToken.None) is not null ||
+        await collection.GetAsync(session, "merge-partial", CancellationToken.None) is not null)
+    { throw new InvalidOperationException("Recovered MERGE images differ from the committed actions."); }
     if (await collection.GetAsync(session, "partial") is not null)
     {
         throw new InvalidOperationException("An uncommitted document survived process termination.");

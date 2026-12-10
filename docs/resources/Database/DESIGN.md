@@ -453,7 +453,7 @@ Result corrections are recorded under their own issue, including ungrouped typed
 CASE/COALESCE refusing CS02011 instead of returning text under Int64 metadata (#1788).
 CASE/COALESCE follow PostgreSQL common-type resolution with the recorded numeric and CHAR departures, including persisted expressions (#1788).
 OQL ranking/navigation windows support OVER and named windows within memory/work grants (#1805).
-OQL MERGE parses, binds, plans and explains; execution refuses CD05022 until OQ-M2 (#1804).
+OQL MERGE executes lookup and ANSI key-equality forms, staging all actions against the statement snapshot before writing (#1804).
 SQL target lists admit at most 1,664 entries after expansion (CS05097, #1792); a CTAS
 table's separate catalog-record size limit can refuse a narrower shape.
 

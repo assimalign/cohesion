@@ -21,8 +21,8 @@ namespace Assimalign.Cohesion.Database.Documents.Tests;
 
 public sealed class DocumentProcessTests
 {
-    [Fact(DisplayName = "Cohesion Test [Documents] - Recovery: committed mutations and raw index entries survive while abandoned writes disappear")]
-    public async Task Run_ProcessTermination_ShouldRecoverContentAndRawIndexAsync()
+    [Fact(DisplayName = "Cohesion Test [Documents] - Recovery: committed MERGE and ordinary mutations survive process exit with exact raw index entries")]
+    public async Task Run_ProcessTermination_ShouldRecoverMergeAndOrdinaryWritesWithRawIndexesAsync()
     {
         // Arrange
         string root = Path.Combine(Path.GetTempPath(), "cohesion-document-crash-" + Guid.NewGuid().ToString("N"));
@@ -74,7 +74,8 @@ public sealed class DocumentProcessTests
         foreach (var metadata in definitions)
         {
             manager.TryGetIndex(metadata.ObjectId, metadata.Name, out var tree).ShouldBeTrue();
-            foreach (var (rank, count) in new[] { (1m, 0), (11m, 1), (99m, 0), (2m, 0), (3m, 1), (4m, 0), (14m, 1), (98m, 0) })
+            foreach (var (rank, count) in new[] { (1m, 0), (11m, 1), (99m, 0), (2m, 0), (3m, 1), (4m, 0), (14m, 1), (98m, 0),
+                (20m, 0), (21m, 0), (24m, 1), (22m, 1), (77m, 0), (88m, 0) })
             {
                 // Documents' v3 component prefix 4 precedes a DatabaseKeyWriter decimal.
                 var bytes = new byte[] { 4 }.Concat(IndexKey.From(new DatabaseKeyWriter().AppendDecimal(rank)).Encoded.ToArray()).ToList();
@@ -93,7 +94,7 @@ public sealed class DocumentProcessTests
             await using var all = tree.OpenCursor(latest, new IndexKeyRange(null, null, true, true));
             int entries = 0;
             while (await all.MoveNextAsync(CancellationToken.None)) { entries++; }
-            entries.ShouldBe(3); // no orphaned entries concealed by catalog filtering
+            entries.ShouldBe(5); // no orphaned entries concealed by catalog filtering
         }
     }
 

@@ -388,7 +388,7 @@ flowchart TD
     Catalog["Collection and index catalog"] --> Physical
     Physical --> Execute["DocumentPlanExecutor"]
     Data["Snapshot-visible documents"] --> Execute
-    Execute --> Result["Query rows or DDL command result"]
+    Execute --> Result["Query rows or command result"]
 ```
 
 | Component or assembly | Responsibility |
@@ -689,10 +689,12 @@ CD00007 for the same count rule at parse and plan time:
 | `CD02013` | Invalid evaluated LIKE escape or a pattern ending in its escape character |
 | `CD01014` | DISTINCT ORDER BY expression is absent from the projection |
 | `CD05015` | A query/RETURNING constructor, SELECT projection or result formatter exceeds the 256-level serialized result limit, including the row wrapper |
-| `CD05018` | Retained statement source rows, ordered candidate buckets, key-lookup caches, groups, compound state, RETURNING results or aggregate values exceed the statement memory budget |
-| `CD05020` | Shared expression/lookup/set-operation work budget exhausted across nested queries, expression sources, key joins and compounds |
+| `CD05018` | Retained sources, ordered candidate buckets, key-lookup caches, groups, compound state, pending mutations, RETURNING results or aggregate values exceed the statement memory budget |
+| `CD05020` | Shared work budget exhausted in expression evaluation, nested queries, MERGE target lookups, key joins or compounds |
 | `CD05021` | Planning, EXPLAIN or evaluation needs more execution stack than the executing thread has left; the statement fails and the session stays open |
-| `CD05022` | MERGE execution is deferred until OQ-M2; EXPLAIN is available |
+| `CD05022` | Retired and reserved for the former MERGE execution refusal |
+| `CD05023` | Two selected MERGE inserts have the same destination key |
+| `CD01046` | Two selected MERGE updates or deletes bind the same target identity |
 | `CD00011` | ALL/DISTINCT applied to a scalar or star call |
 | `CD00013` | NULLS without FIRST or LAST |
 | `CD00014` | IN subquery requires RAW/VALUE (direct SELECT or compound, including a parenthesized first operand) |
@@ -1752,7 +1754,7 @@ read the raw B-tree to prove both committed old-key removal and abandoned new-ke
 rather than relying on catalog filtering in a seek. No catalog layout or wire encoding changes;
 no format version or upgrade reader is added.
 
-## MERGE planning boundary (#1804, OQ-M1)
+## MERGE planning and execution (#1804)
 
 The planner binds Couchbase lookup and key-equality ANSI MERGE against snapshot-visible catalog
 metadata. DocumentMergePlan retains the source plan, source and target names, lookup key, reused
@@ -1769,10 +1771,55 @@ measured boundary on a one-MiB thread, including action conjunctions; stack refu
 
 EXPLAIN emits Merge with the complete source, KeyLookup/KeyJoin, ordered action nodes (including
 filters and the MISSING insert target) and RETURNING without reading documents or evaluating
-callbacks, keys or action expressions. DocumentPlanExecutor refuses a planned MERGE with one
-located CD05022 before creating the nested execution context or reading its source. OQ-M2 owns
-snapshot staging, patch/delete/insert application, counts, RETURNING images and duplicate-write
-rules. No storage, catalog or wire contract changes occur in OQ-M1.
+callbacks, keys or action expressions.
+
+DocumentPlanExecutor streams stored, derived or expression rows using SourceInputAsync. Each
+row lends the source value and any stored metadata until the next iteration. The ON key probes
+DocumentNestedExecutionContext.Lookup in the operation's snapshot. Its statement-local cache
+holds both hits and misses by collection identity and ordinal key. A cache hit still consumes
+lookup work. NULL, MISSING and other non-string lookup values cannot identify a document.
+
+For a hit, UPDATE and DELETE each test their WHERE against the same pre-image. Selecting
+both for one row or selecting a second mutation for an earlier target fails with CD01046.
+A filtered row claims no identity. On a miss the INSERT predicate sees a MISSING target.
+A selected INSERT uses INSERT's nonblank string key and storage validation. Repeated insert
+destinations give CD05023. An explicit ANSI insert key that collides with a selected matched
+target gives INSERT's CD03012 in either source order. A staged insert never changes another
+row's match status.
+
+An ordinal, insertion-ordered dictionary in ExecuteMergeAsync owns one destination key and
+action per selected row. UPDATE uses DocumentJsonPatcher on the pre-image. INSERT retains its
+encoded value. DELETE retains the stored bytes and old version when RETURNING needs an image.
+The operation's statement memory owner charges the active row, pending key slots and content,
+cached lookup data and projected results. Each selected action reserves `256 + 2 x key length`
+bytes for its slot and `32 + image bytes` for a retained image, with no image charge for a
+count-only DELETE. The lookup cache is capped at one eighth of `DocumentDatabaseEngineOptions.StatementMemoryBudget`.
+Scoped reservations unwind when their row or statement ends, including on errors and cancellation.
+
+After all decisions, ReturningRows preflights each requested row in source order. UPDATE and
+INSERT reserve the document versions used by the subsequent writes. DELETE returns the original
+version and image, including the stored UTF-8 for RETURNING *. Nested projections read the
+statement snapshot. DocumentCollection.WriteAsync and DeleteAsync apply the staged actions
+under the existing writer lock and transactional index maintenance. A conflict or cancellation
+rolls back the statement, and a failure in an explicit transaction aborts its earlier writes too.
+The result reports the number of selected updates, deletes and inserts.
+
+MERGE stages every decision and preflights requested RETURNING rows before applying the first write.
+
+```mermaid
+flowchart TD
+    Match["Read source rows and match snapshot targets"] --> Stage["Stage actions by destination key"]
+    Stage --> Project["Preflight requested RETURNING rows"]
+    Project --> Apply["Apply staged updates, deletes and inserts"]
+    Apply --> Result["Return the affected count and requested images"]
+```
+
+ReadCommitted pins its horizon for the statement. Under Snapshot and ReadCommitted, a commit
+to a staged destination after the statement snapshot aborts MERGE with CD04102, including a
+concurrent insert of a key staged for INSERT. CD03012 applies only when an explicit ANSI
+insert key names a document already present in the statement snapshot. Re-executing after a retryable
+conflict opens a new operation and lookup cache. Eviction within a statement re-probes its original snapshot.
+Only a selected INSERT can create an absent document.
 
 MERGE action WHERE predicates are residual filters after key matching. Reused UPDATE target
 validation therefore uses a scan placeholder and skips target access-path selection and index-range
@@ -1782,8 +1829,8 @@ retain CD01040. The profile continues to advertise only executable clauses.
 Nested key, action and RETURNING subqueries are parented to the operator that owns them.
 
 The parser, planner and canonical round-trip corpora cover both forms, source shapes, scopes,
-refusals, action bounds and contextual names. InMemory/TCP and the NativeAOT consumer pin the
-EXPLAIN/refusal contract and continued connection usability.
+refusals, action bounds and contextual names. InMemory/TCP and NativeAOT exercise EXPLAIN,
+the affected count, RETURNING images and connection usability after a refusal.
 
 ## EXPLAIN operator vocabulary and wire shape (#1104)
 
@@ -1801,7 +1848,7 @@ It changes no documents or catalog entries, including when its explicit transact
 | `Distinct` | A separate parent node above Project, ProjectValue or Group, preserving the underlying stage |
 | `Unnest`, `LeftUnnest` | Array expansion between projection/grouping and access, with the variable name in Detail |
 | `KeyJoin`, `LeftKeyJoin`, `KeyNest`, `LeftKeyNest` | Key-equality source lookup, including left and nested-image variants |
-| `Merge`, `KeyLookup` | Deferred MERGE statement and its source-key target access; ANSI access uses KeyJoin |
+| `Merge`, `KeyLookup` | MERGE statement and its source-key target access. ANSI access uses KeyJoin |
 | `MergeUpdate`, `MergeDelete`, `MergeInsert` | Ordered actions with residual filters and binding scopes; INSERT retains a MISSING target |
 | `CollectionScan` | Candidate retrieval from the named collection |
 | `IndexSeek` | Catalog index name, collection, inclusive/exclusive bounds and bounded index-entry estimate |

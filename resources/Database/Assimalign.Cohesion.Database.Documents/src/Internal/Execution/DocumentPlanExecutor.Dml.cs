@@ -10,6 +10,7 @@ using Assimalign.Cohesion.Database.Documents.Catalog;
 using Assimalign.Cohesion.Database.Documents.Language;
 using Assimalign.Cohesion.Database.Documents.Storage;
 using Assimalign.Cohesion.Database.Execution;
+using Assimalign.Cohesion.Database.Language;
 
 using Assimalign.Cohesion.Database.Documents.Protocol;
 
@@ -178,32 +179,43 @@ internal static partial class DocumentPlanExecutor
 
         void Add(object? key, object? value)
         {
-            if (key is not string text || string.IsNullOrWhiteSpace(text))
-            {
-                throw new DocumentPlanningException("CD02008", string.Format(CultureInfo.CurrentCulture, ErrorMessages.WriteKeyInvalid, verb), statement.Location);
-            }
-            if (value is DocumentMissing)
-            {
-                throw new DocumentPlanningException("CD02008", string.Format(CultureInfo.CurrentCulture, ErrorMessages.WriteValueMissing, verb), statement.Location);
-            }
+            string text = RequireWriteKey(key, verb, statement.Location);
+            ValidateWriteValue(value, verb, statement.Location);
             var id = new DocumentId(text);
             if (keys.Contains(text)) { throw DocumentDuplicateKeyException.RepeatedInStatement(metadata.Name, id); }
             // The key set and pending list share the string but own separate slots.
             // Reserve before either container retains it; no writes start until staging ends.
             pendingMemory.Charge(192L + text.Length * 2L);
             keys.Add(text);
-            byte[] content;
-            try
-            {
-                content = DocumentJsonValue.Encode(value, verb);
-                DocumentStorage.ValidateContent(content);
-            }
-            catch (Exception exception) when (exception is JsonException or InvalidOperationException)
-            {
-                throw new DocumentPlanningException("CD02008", string.Format(CultureInfo.CurrentCulture, ErrorMessages.WriteJsonInvalid, verb), statement.Location, exception);
-            }
+            byte[] content = EncodeWriteValue(value, verb, statement.Location);
             pendingMemory.Charge(32L + content.Length);
             pending.Add((id, content));
+        }
+    }
+
+    private static string RequireWriteKey(object? key, string verb, Location? location)
+    {
+        if (key is string text && !string.IsNullOrWhiteSpace(text)) { return text; }
+        throw new DocumentPlanningException("CD02008", string.Format(CultureInfo.CurrentCulture, ErrorMessages.WriteKeyInvalid, verb), location);
+    }
+
+    private static void ValidateWriteValue(object? value, string verb, Location? location)
+    {
+        if (value is DocumentMissing)
+        { throw new DocumentPlanningException("CD02008", string.Format(CultureInfo.CurrentCulture, ErrorMessages.WriteValueMissing, verb), location); }
+    }
+
+    private static byte[] EncodeWriteValue(object? value, string verb, Location? location)
+    {
+        try
+        {
+            var content = DocumentJsonValue.Encode(value, verb);
+            DocumentStorage.ValidateContent(content);
+            return content;
+        }
+        catch (Exception exception) when (exception is JsonException or InvalidOperationException)
+        {
+            throw new DocumentPlanningException("CD02008", string.Format(CultureInfo.CurrentCulture, ErrorMessages.WriteJsonInvalid, verb), location, exception);
         }
     }
 

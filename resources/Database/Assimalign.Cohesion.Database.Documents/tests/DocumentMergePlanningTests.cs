@@ -36,6 +36,7 @@ public sealed class DocumentMergePlanningTests
         // Assert
         rows.Select(r => r.GetString(2)).ShouldBe(new[] { "Merge", access, "MergeUpdate", "MergeDelete", "MergeInsert", "ReturningValue", "Select", "Project", "CollectionScan" });
         rows.Select(r => r.IsNull(1) ? (int?)null : r.GetInt32(1)).ShouldBe(new int?[] { null, 0, 0, 0, 0, 0, 0, 6, 7 });
+        rows[0].GetString(5).ShouldBe("source=s; target=t");
         rows[4].GetString(5).ShouldBe("filter=True; scope=source; target=MISSING");
         rows[6].GetString(3).ShouldBe("sources");
         session.LastQueryDocumentsRead.ShouldBe(0);
@@ -156,26 +157,24 @@ public sealed class DocumentMergePlanningTests
         error.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe(code);
     }
 
-    [Theory(DisplayName = "Cohesion Test [Documents] - MERGE: execution refuses before source reads and preserves all documents")]
+    [Theory(DisplayName = "Cohesion Test [Documents] - MERGE: each source shape matches and deletes the target")]
     [InlineData("sources s", "KEY s.k", "s")]
     [InlineData("(SELECT RAW s FROM sources s) s", "META(t).id = s.k", "(KEY s.k, VALUE s)")]
     [InlineData("[1] AS s", "KEY 'a'", "s")]
-    public async Task Execute_ValidMerge_ShouldRefuseWithoutReadingOrWritingAsync(string source, string on, string insert)
+    public async Task Execute_ValidMerge_ShouldDeleteMatchingTargetAsync(string source, string on, string insert)
     {
         // Arrange
-        await using var engine = DocumentDatabaseEngine.Create("merge-refusal", new());
+        await using var engine = DocumentDatabaseEngine.Create("merge-source-execution", new());
         var database = await engine.CreateDatabaseAsync("test", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         await SeedAsync(session);
         // Act
-        var error = await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync("MERGE INTO targets t USING " + source + " ON " + on +
-            " WHEN MATCHED THEN DELETE WHEN NOT MATCHED THEN INSERT " + insert, cancellationToken: CancellationToken.None));
+        var result = await session.ExecuteAsync("MERGE INTO targets t USING " + source + " ON " + on +
+            " WHEN MATCHED THEN DELETE WHEN NOT MATCHED THEN INSERT " + insert, cancellationToken: CancellationToken.None);
         // Assert
-        error.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CD05022");
-        session.LastQueryDocumentsRead.ShouldBe(0);
-        session.LastQueryKeyLookups.ShouldBe(0);
-        session.LastQuerySubqueriesExecuted.ShouldBe(0);
-        (await DocumentSubqueryTests.RowsAsync(session, "SELECT RAW targets.n FROM targets")).ShouldHaveSingleItem().GetValue(0).ShouldBe(1m);
+        result.AffectedCount.ShouldBe(1);
+        session.LastQueryKeyLookups.ShouldBe(1);
+        (await DocumentSubqueryTests.RowsAsync(session, "SELECT RAW targets.n FROM targets")).ShouldBeEmpty();
     }
 
     private static OqlMergeExpression Parse(string text) => DocumentQueryRequest.FromOql(text).Statement.OqlExpression.ShouldBeOfType<OqlMergeExpression>();

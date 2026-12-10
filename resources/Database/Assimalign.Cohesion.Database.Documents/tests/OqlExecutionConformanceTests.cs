@@ -121,6 +121,12 @@ public sealed class OqlExecutionConformanceTests
                 new("DELETE FROM items", [["by_score"]], ["CREATE INDEX by_score ON items (details.score)"],
                     "SELECT INDEX_NAME FROM COHESION_SCHEMA.INDEXES", ExpectedAffectedCount: 4),
             ],
+            [OqlClauses.Merge] =
+            [
+                new("MERGE INTO items t USING ['a','e'] AS s ON KEY s WHEN MATCHED THEN UPDATE SET t.name = 'updated' " +
+                    "WHEN NOT MATCHED THEN INSERT {name:'inserted'} RETURNING name",
+                    [["updated"], ["inserted"]], ExpectedAffectedCount: 2),
+            ],
             [OqlClauses.Returning] =
             [
                 new("INSERT INTO items (KEY, VALUE) VALUES ('e', {name:'echo'}) RETURNING name", [["echo"]], ExpectedAffectedCount: 1),
@@ -476,7 +482,7 @@ public sealed class OqlExecutionConformanceTests
 
                 // Assert: DDL must change catalog state; queries must return the exact values and order.
                 result.Status.ShouldBe(DatabaseResultStatus.Success, context);
-                if (clause == OqlClauses.Returning) { result.AffectedCount.ShouldBe(execution.ExpectedAffectedCount, context); }
+                if (clause is OqlClauses.Returning or OqlClauses.Merge) { result.AffectedCount.ShouldBe(execution.ExpectedAffectedCount, context); }
                 if (execution.VerificationStatement is string verification)
                 {
                     result.AffectedCount.ShouldBe(execution.ExpectedAffectedCount, context);
@@ -697,7 +703,7 @@ public sealed class OqlExecutionConformanceTests
     private static bool ContainsClause(OqlExpression expression, string clause) => clause switch
     {
         OqlClauses.Returning => expression is OqlInsertExpression { Returning: not null } or OqlUpsertExpression { Returning: not null }
-            or OqlUpdateExpression { Returning: not null } or OqlDeleteExpression { Returning: not null },
+            or OqlUpdateExpression { Returning: not null } or OqlDeleteExpression { Returning: not null } or OqlMergeExpression { Returning: not null },
         OqlClauses.Begin => expression is OqlTransactionExpression { Command: OqlTransactionCommand.Begin },
         OqlClauses.Commit => expression is OqlTransactionExpression { Command: OqlTransactionCommand.Commit },
         OqlClauses.Savepoint => expression is OqlTransactionExpression { Command: OqlTransactionCommand.Savepoint },
@@ -707,6 +713,7 @@ public sealed class OqlExecutionConformanceTests
         OqlClauses.Explain => expression is OqlExplainExpression,
         OqlClauses.Insert => expression is OqlInsertExpression,
         OqlClauses.Upsert => expression is OqlUpsertExpression,
+        OqlClauses.Merge => expression is OqlMergeExpression,
         OqlClauses.Delete => expression is OqlDeleteExpression,
         OqlClauses.Update => expression is OqlUpdateExpression,
         OqlClauses.Unset => expression is OqlUpdateExpression { Unset.Count: > 0 },

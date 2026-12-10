@@ -79,11 +79,12 @@ public sealed class OqlMergeRegressionTests
         diagnostic.Start.ShouldBe(text.IndexOf(marker, StringComparison.Ordinal));
     }
 
-    [Fact(DisplayName = "Cohesion Test [Documents.Language] - MERGE: capability probe waits for execution support")]
-    public void Supports_Merge_ShouldRemainFalse()
+    [Fact(DisplayName = "Cohesion Test [Documents.Language] - MERGE: the executable profile advertises the contextual statement")]
+    public void Supports_Merge_ShouldAdvertiseExecution()
     {
         // Arrange / Act / Assert
-        OqlLanguageProfile.Instance.Supports("MERGE").ShouldBeFalse();
+        OqlLanguageProfile.Instance.Supports("MERGE").ShouldBeTrue();
+        OqlLanguageProfile.Instance.Keywords.ToArray().ShouldNotContain("MERGE");
     }
 
     [Theory(DisplayName = "Cohesion Test [Documents.Language] - MERGE: every required member and mutation-list element rejects null")]

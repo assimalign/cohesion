@@ -121,7 +121,7 @@ public sealed class OqlKeywordDispositionTests
         ["OFFSET"] = Parses("SELECT * FROM c ORDER BY a DESC OFFSET 2"),
         ["FETCH"] = Rejects("SELECT * FROM c ORDER BY a FETCH FIRST 5 ROWS ONLY", "FETCH"),
         ["UPSERT"] = Parses("UPSERT INTO c (KEY, VALUE) VALUES ('k', {'a': 1})"),
-        ["MERGE"] = Parses("MERGE INTO c USING d ON META(c).id = d.id WHEN MATCHED THEN UPDATE SET c.a = d.a"),
+        ["MERGE"] = Parses("MERGE INTO c USING d AS merge ON META(c).id = merge.id WHEN MATCHED THEN UPDATE SET c.a = merge.a"),
         ["NEST"] = Parses("SELECT * FROM c AS a NEST d AS b ON META(b).id = a.k"),
         ["WITHIN"] = Rejects("SELECT * FROM c WHERE ANY x WITHIN a SATISFIES TRUE END", "WITHIN"),
         ["INNER"] = Parses("SELECT * FROM c d INNER UNNEST d.a t"),
