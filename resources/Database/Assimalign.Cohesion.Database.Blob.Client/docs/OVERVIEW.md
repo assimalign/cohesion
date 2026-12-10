@@ -34,7 +34,8 @@ bool deleted = await connection.DeleteAsync("images", "cover", cancellationToken
 Uploads read from the source's current position and leave it open. The source need not seek
 or expose a length; use `length: -1` when the remaining length is unknown. A nonnegative
 length must match exactly. `overwrite: false` rejects an existing name. Upload success means
-the server acknowledged atomic publication, not merely receipt of the last chunk.
+the server acknowledged commit of its own transaction or completion of the write in the host's
+open transaction.
 
 Downloads return a nonseekable read-only stream after validated transfer metadata arrives.
 Read it to EOF and dispose it. Content is held in a bounded queue of 64 KiB chunks; neither
@@ -81,9 +82,9 @@ standard .NET argument guards retain their own contracts.
 
 ## Host transaction refusal evidence
 
-An upload refused because the host already opened a transaction sends `CK04004: message` in
+An upload refused because its container is absent sends `CB01001: message` in
 the existing Error frame. The host transaction retains the original unprefixed, structured
-`CK04004` abort cause; its later commit reports `CB04001`, preserves that cause instance and
+`CB01001` abort cause; its later commit reports `CB04001`, preserves that cause instance and
 commits nothing. Repeated commit after terminal session cleanup retains the same cause.
 `BlobClientException.Diagnostics` remains empty under the existing Blob wire contract.
 

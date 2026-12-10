@@ -95,19 +95,20 @@ Upload sends `Write(container, name, overwrite)` followed by `BlobProtocolTransf
 The shared Blob helper sends start metadata, reads one at-most-65,536-byte source chunk,
 sends it, and waits for a cumulative acknowledgement before advancing the source. It verifies
 known length and finishes with `TransferComplete(actualLength)`. The client then requires a
-second `TransferComplete` from the server with the same count: this is publication acknowledgement.
+second `TransferComplete` from the server with the same count.
 The caller's stream stays open on success, cancellation, and failure.
 
-Acknowledgement of each chunk only establishes destination acceptance. The server's explicit
-transaction publishes metadata after verified transfer completion, successful destination
-disposal, and commit. Premature EOF, incorrect counts, failed source reads, cancellation, or
-disconnect during reception abort the transaction. A preexisting blob remains visible until
-replacement commits; no partial replacement or partial new blob is readable.
+Acknowledgement of each chunk only establishes destination acceptance. After verifying transfer
+completion and disposing the destination, the server commits its own transaction or leaves the
+write in the host's open transaction. In either case commit publishes the metadata. Premature
+EOF, incorrect counts, failed source reads, cancellation, or disconnect during reception abort
+the transaction. A preexisting blob remains visible until replacement commits; no partial
+replacement or partial new blob is readable.
 
 There is no idempotency token or exactly-once claim. If the client sends completion and then
 loses the connection or is canceled, the server may already have committed the complete blob.
 A failed client call alone cannot distinguish that outcome from an aborted upload. Successful
-return is stronger: it confirms receipt of the matching publication acknowledgement.
+return is stronger: it confirms receipt of the matching upload acknowledgement.
 
 ## Streaming downloads and bounded memory
 
@@ -207,7 +208,7 @@ these preserve existing Blob upload and metadata error codes and messages withou
 transport behavior. Downloads use the shared streaming frame adapters for that normalization.
 These adapters do not control connection health or intercept errors from caller-owned streams.
 `Blob.Protocol` owns wire codecs, transfer validation, acknowledgements and metadata shapes.
-`Blob.Client` owns publication-acknowledgement checks and typed exception mapping. Producer
+`Blob.Client` owns upload-acknowledgement checks and typed exception mapping. Producer
 coordination, content buffering, cancellation, and connection release belong to the shared client.
 
 Delete accepts only an operation completion count of zero or one. Properties accepts a single

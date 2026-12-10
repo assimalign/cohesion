@@ -1024,7 +1024,10 @@ after a base implicit alias; reserved clause keywords such as ORDER also require
 Function-name tokens otherwise follow the ordinary name rules.
 
 A known scalar function with OVER, such as LOWER(x) OVER (), fails CD01052. An unknown function
-name fails CD00008 with or without OVER. Built-in and registered aggregate calls accept OVER.
+name fails CD00008 on a plain call or a call with a complete OVER clause, even with modifiers.
+Without a window, the engine parser reports CD01051 for IGNORE NULLS or RESPECT NULLS on an
+unknown call. If FROM FIRST or FROM LAST precedes either modifier, the parser reports CD01050.
+Built-in and registered aggregate calls accept OVER.
 
 Partitions use GROUP BY equality: MISSING and NULL are different partitions, numeric
 representations compare by value, strings use ordinal collation, and arrays/objects use the
@@ -1104,15 +1107,16 @@ returns NULL for an empty or all-MISSING frame.
 
 FIRST_VALUE and LAST_VALUE return the first or last eligible frame value. NTH_VALUE takes a
 positive Int64 literal index and counts eligible members from the first by default. FROM LAST
-counts backward. An empty frame or absent index returns NULL. FROM FIRST/LAST on another call
-fails CD01050. These three functions and LAG/LEAD accept RESPECT NULLS (default) and IGNORE
+counts backward. An empty frame or absent index returns NULL.
+FROM FIRST/LAST on another window or aggregate function fails CD01050.
+These three functions and LAG/LEAD accept RESPECT NULLS (default) and IGNORE
 NULLS. IGNORE skips NULL and MISSING. For the three frame value functions, selecting a MISSING
 member under RESPECT NULLS yields NULL. OQL extends Couchbase's rule for an all-NULL-or-MISSING
 frame to the selected member of each of these functions. See the return values for
 [FIRST_VALUE](https://github.com/couchbaselabs/docs-devex/blob/c3bb1549/modules/n1ql/pages/n1ql-language-reference/windowfun.adoc#L383-L385)
 and [LAST_VALUE](https://github.com/couchbaselabs/docs-devex/blob/c3bb1549/modules/n1ql/pages/n1ql-language-reference/windowfun.adoc#L624-L626).
 LAG and LEAD preserve MISSING when they read a missing target under RESPECT NULLS.
-Other functions refuse a nulls modifier with CD01051.
+Other window and aggregate functions refuse a nulls modifier with CD01051.
 
 Each whole-partition aggregate folds once. For a changing frame with an unbounded start,
 deterministic built-ins advance one state through each newly admitted row. Moving starts replay
