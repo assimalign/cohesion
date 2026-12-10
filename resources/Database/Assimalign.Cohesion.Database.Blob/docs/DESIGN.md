@@ -613,8 +613,8 @@ session. The engine has one writer at a time, so a write through one of them (a 
 an upload or a delete) while the caller's own session held an explicit transaction's writer lock
 waited for that transaction, and a caller that awaited it before ending the transaction waited
 until the call's token was canceled. With the session as the one entry point that self-wait
-cannot happen. `session.Database` is the unbound database (option B of the concrete-types plan,
-§6.6): disposing it closes the database for every session, never the session itself. Once that
+cannot happen. `session.Database` is the unbound database. Disposing it closes the
+database for every session, never the session itself. Once that
 close ends the engine forgets the database, and a later `OpenDatabaseAsync` opens it again with
 its blobs, in memory as on disk ("Composition and lifetime", owner decision 33). Session
 disposal invalidates bound containers and streams.
@@ -782,7 +782,7 @@ bag containing `OWNER` (`DatabaseObjectOwner.Adhoc` or `DatabaseObjectOwner.Sche
 No replacement listing API or Blob statement language is introduced. Until phase 4 of the
 concrete-types plan the member was an extension over the former `IBlobContainer` interface that
 cast to the internal implementation, so the interface did not widen; the sealed `BlobContainer`
-carries it as an instance member (plan §5.2).
+carries it as an instance member.
 
 The member reads the container's current catalog version through the same operation snapshot
 as blob reads. Explicit Snapshot transactions retain their visibility; ReadCommitted operations
@@ -1033,7 +1033,8 @@ reads the engine's per-database view of its workers' failures, not its state:
   which databases the failing work concerns. The messages name the state: "The Blob engine is
   {State} and cannot accept sessions." for a start, "The Blob engine is {State}." for a
   handshake or an exchange.
-- A refused exchange is a wire failure like any other, so it ends a host-opened transaction: the
+- A worker refusal uses `CB06003` (owner decision 43, 2026-10-08). A refused exchange closes the
+  session (decision 44, same date). It also ends a host-opened transaction: the
   server aborts the session's still-usable transaction with the refusal before it writes the
   error, and the host's COMMIT fails with `CB04001` naming the refusal whichever of the commit
   and the teardown runs first ("Failed operations in explicit transactions", above).
@@ -1050,7 +1051,7 @@ Hosting's health still reports the engine `Degraded` and names the failing worke
 A start refused because the engine is disposed or failed as a whole is terminal like any failed
 start of the base: the start core disposes the listener before the refusal propagates, and a
 later start throws `ObjectDisposedException`. Before phase 4 that refusal left the server inert,
-so a later start could retry and a later stop disposed the listener; owner decision 31 kept the
+so a later start could retry and a later stop disposed the listener. Owner decision 31 (2026-10-06) kept the
 base's terminal start.
 
 A connection must finish startup and authentication within AuthenticationTimeout. The configured
@@ -1269,11 +1270,8 @@ builder implements no root interface: no Hosting code consumed
 
 ## Concrete types (concrete-types plan, phase 4, #1260)
 
-The model is the fourth to adopt the root bases
-([plan](../../../../docs/programs/DATABASE_CONCRETE_TYPES_PLAN.md) §7), after KeyValuePair,
-Graph and Documents. Its public types are sealed leaves; it has no public interface left, and no
-`Abstractions/` folder. Its child root collapsed the same way: `BlobCatalog` is a sealed type
-behind its `Open` factory.
+The engine, database, session and transaction are sealed leaves of the root bases.
+`BlobCatalog.Open` constructs the sealed catalog.
 
 | Type | Base | Was |
 |---|---|---|
@@ -1287,7 +1285,7 @@ behind its `Open` factory.
 | `BlobDatabaseEngineBuilder` | none | `IBlobDatabaseEngineBuilder` and its internal implementation |
 | `BlobStorageStrategy` (internal abstract) | none | `IBlobStorageStrategy` |
 
-- **Option B for the session's database** (plan §6.6). The session-bound view gave `Dispose` two
+- **The session's database.** The session-bound view gave `Dispose` two
   meanings: disposing a session's database closed the session, disposing the database itself
   closed the database. The session now runs its container operations itself
   (`CreateContainerAsync`, `GetContainerAsync`, `DropContainerAsync`, `GetContainersAsync`,
@@ -1341,12 +1339,12 @@ behind its `Open` factory.
   until its disposal); the transaction base owns the whole end state machine, the admission of
   operations (the model's former operation counter) and the abort; the server base owns the
   lifecycle; the server session base owns the identity, the negotiated version and the
-  authenticated principal (pending owner confirmation of rule 6, plan §7). The model supplies its
+  authenticated principal (owner decision 30, 2026-10-06). The model supplies its
   vocabulary: `CB04001`, `CB06002`, the kernel calls and the translation of the kernel's
   exceptions. It keeps its per-operation rule (#1225): a failed operation aborts the explicit
   transaction through the base's `AbortAsync`, and an operation holds the session from its start
   to its end.
-- **What changed for a caller** (plan §6.4): a closed session fails every operation with "The
+- **What changed for a caller** (#1260): a closed session fails every operation with "The
   session is closed." (was "The blob session is closed."); BEGIN refuses a closed session, then
   an active transaction or operation ("A transaction or operation is already active on this
   session.", was "A transaction or stream is already active on this session."), then a canceled
@@ -1419,8 +1417,7 @@ This model's public create uses null/defaults; the root continues to own validat
 create telemetry, with no per-call options allocation or additional model event.
 
 The model raises its own events through one internal event source, named for the assembly:
-`Assimalign.Cohesion.Database.Blob` (`src/Internal/EventSource/BlobDatabaseEventSource.cs`;
-database event-sources plan, batch B5). It reports the wire server and its sessions, the
+`Assimalign.Cohesion.Database.Blob` (`src/Internal/EventSource/BlobDatabaseEventSource.cs`). It reports the wire server and its sessions, the
 server's refusals of one database or of the whole engine, and the exchange failures it absorbs.
 The model has no statements: a container operation's transaction is the Transactions source's,
 and the engine, its databases and its workers are the root source's
@@ -1460,22 +1457,23 @@ every database, a database a failing worker refuses (owner decision 42) and an o
 `EngineRefused` beside `SessionRejected` at the accept and beside `HandshakeRefused` at the
 handshake, `DatabaseRefused` beside `HandshakeRefused`.
 
-**A peer that hangs up is not a fault** (plan D9). A transport failure from the peer's side
+**A peer that hangs up is not a fault** (#1343 D9). A transport failure from the peer's side
 reaches the pump as the TCP driver's raw `SocketException`, a `ConnectionException`
 (`ConnectionResetException`, `ConnectionAbortedException`), or an `IOException` that wraps one.
-The four servers classify it with one rule, in identical private copies (`TransportCloseReason`,
-plan D2), and close the session with `TransportFailed` or `ConnectionAborted`, writing no
-`SessionFaulted` and no error frame. A bare `IOException` stays a fault: it can be the storage
+All five model servers use the same `TransportCloseReason` rule. A direct
+`ConnectionAbortedException` closes the session with `ConnectionAborted`. The other matched
+exceptions close it with `TransportFailed`. Neither path writes
+`SessionFaulted` or an error frame. A bare `IOException` stays a fault: it can be the storage
 device's. The TCP driver reports a reset its receive sees as the end of the stream, so a session
 idle in its ready loop that the peer resets closes as `PeerClosed`; a reset that fails a send the
 pump is blocked in raises the raw `SocketException`, which was a `SessionFaulted` (Error) before
 this rule. Under the duplex contracts (#1459) a transport signals `ConnectionClosed` as soon as it sees
 the close, and the session's lifetime follows that token, so a reset can also end the blocked read
 or write as a cancellation the server did not request: the pump reports it as `TransportFailed`
-too, and keeps `Cancelled` for the server's own stop or abort. **A session leaves the server once**: its cleanup releases its resources in a `try`
-and completes the session with the server in the `finally`, so a disposal that throws, which
-still propagates, neither leaves `current-server-sessions` raised nor skips `SessionClosed`, and
-its `MaxSessions` slot is freed.
+too, and keeps `Cancelled` for the server's own stop or abort. Cleanup reports each disposal
+failure other than `OutOfMemoryException` and attempts the remaining releases. Its `finally`
+notifies the server. Only a successful removal frees the slot and records `SessionClosed`,
+so the session is counted out once even when disposal throws.
 
 `TransferFailed` is written once for each exchange the server ends over a failure, with the
 container its request named (the server reads it back from the request frame only while the
@@ -1484,10 +1482,10 @@ already failed; the stream serves in-process readers too and knows neither, so i
 empty `sessionId` and `container`, and a failed wire read writes both. An exchange the
 transport ends (the pump's rule: a peer that hung up or reset the connection, or the shutdown's
 abort, which `SessionsAborted` reports) writes no `TransferFailed`; `SessionClosed` carries
-`ConnectionAborted` or `TransportFailed` instead (plan D9). A bare `IOException` is still
+`ConnectionAborted` or `TransportFailed` instead (#1343 D9). A bare `IOException` is still
 reported: inside an exchange it can be the storage device's, not the peer's. It is an Error, as
-every record of a failed operation is (plan D3): the exchange ends the session. No payload
-carries a blob name, which may be user data (plan D8, owner question Q3): the engine's messages
+every record of a failed operation is (#1343 D3): the exchange ends the session. No payload
+carries a blob name, which may be user data (#1343 Q3): the engine's messages
 quote one (`Blob 'x' does not exist.`, `Blob 'x' already exists.`), so `TransferFailed` writes the
 code and the exception's type only, never the message (the area's failure rule,
 `docs/resources/Database/DESIGN.md`, "Diagnostics"); the client's error frame still carries the

@@ -315,10 +315,7 @@ the journal only — there are no side files.
 
 ## Type shape: one abstract base, sealed everything else (#1257, #1258)
 
-The area is concrete-first (`.claude/rules/database-area.md`). The project declares no
-interface: phase 1 of the concrete-types program
-(`docs/programs/DATABASE_CONCRETE_TYPES_PLAN.md`) deleted `IStorage` and `IStorageJournal`,
-and phase 2 replaced the remaining six with sealed types.
+The storage API follows the [Database type-shape rules](../../../../.claude/rules/database-area.md#type-shape).
 
 - **`Storage`** is the one abstract base, and a variant set: its five leaves (`SqlStorage`,
   `KeyValueStorage`, `GraphStorage`, `DocumentStorage`, `BlobStorage`) live in the model
@@ -3196,8 +3193,7 @@ exactly wherever the workloads were the same (50,201 → 662 bytes per SQL state
 ## Diagnostics
 
 The storage kernel reports through one internal event source named for the assembly,
-`Assimalign.Cohesion.Database.Storage` (`src/Internal/EventSource/StorageEventSource.cs`; the
-Database event-source plan, batch B2). Every model's storage derives from `Storage`, so the one
+`Assimalign.Cohesion.Database.Storage` (`src/Internal/EventSource/StorageEventSource.cs`). Every model's storage derives from `Storage`, so the one
 source covers the file sets of all five engines. Every event's first payload is `database`, the
 storage's `Name`; the buffer pool and the group-commit gate do not know it themselves, so `Storage`
 hands it to them (their internal `StorageName`) when `InitializeNew` or `OpenExisting` learns it, and
@@ -3244,7 +3240,7 @@ failure; the stop's `status` uses the area's names (`Success`, `Error`; neither 
 which Storage spells itself because a child root takes no `DatabaseResultStatus` (the area
 [`DESIGN.md`](../../../../docs/resources/Database/DESIGN.md#diagnostics-one-event-source-per-assembly)
 holds the convention and the failure rule); the exception is the failure, which the engine reports (a failed open through
-the root source's `DatabaseOperationFailed`, batch B1 of the plan; a failed checkpoint through its
+the root source's `DatabaseOperationFailed`; a failed checkpoint through its
 worker's `WorkerFailed`). The runtime's own sources pair
 their stops the same way (`System.Net.Http`'s `RequestStop` after `RequestFailed`). A stop is
 written only when its start was, so a listener that attaches in the middle sees neither.

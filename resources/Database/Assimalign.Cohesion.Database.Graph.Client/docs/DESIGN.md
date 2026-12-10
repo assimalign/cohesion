@@ -415,8 +415,7 @@ carrying its start's activity id whether its caller read every path or stopped e
 
 ## Concrete types (concrete-types plan, phase 5, #1261)
 
-The package has no public interface left and no `Abstractions/` folder
-([plan](../../../../docs/programs/DATABASE_CONCRETE_TYPES_PLAN.md) `7, "P5, as landed").
+The package exposes the following concrete types.
 
 | Type | Shape | Was |
 |---|---|---|

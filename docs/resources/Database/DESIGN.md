@@ -68,8 +68,10 @@ This document is the durable architecture record for the multi-model OLTP databa
 
 ### Provisioning state and Build cancellation (decision 49a)
 
-`DatabaseInstance.Provisioning` is an immutable, nullable `DatabaseProvisioningProgress`
-snapshot that a model publishes through the protected `SetProvisioningProgress` method. Its vocabulary is operation,
+Owner decision 49a (2026-10-11) moves data-scaling migration steps to an engine worker and
+requires health to report their progress. A model publishes an immutable, nullable
+`DatabaseProvisioningProgress` snapshot as `DatabaseInstance.Provisioning` through the protected
+`SetProvisioningProgress` method. Its vocabulary is operation,
 object name, position/total, running state, optional processed/total rows, failure code
 and model-supplied detail. It carries no SQL executor or schema interface. Hosting can
 report Degraded during deferred provisioning.
@@ -77,7 +79,8 @@ report Degraded during deferred provisioning.
 Current SQL format 39 retains never-evicted hash-only applied-schema history (kind 20), written
 atomically with every current kind-6 marker. Format 38 introduced the history and was never released on its own. An applied declaration whose
 FirstAppliedGeneration precedes the stored schema's is a rollback; a later generation
-is a roll-forward under the declaration's normal opt-in rules.
+is a roll-forward under the declaration's normal opt-in rules. This history supplies the
+ordering that decision 73 (2026-10-09) originally left to the destructive-change gate.
 
 A rollback applies only Safe steps that neither re-create dropped tables or columns nor validate
 existing data. It can rebuild a dropped non-unique, non-partial index whose keys are provably
@@ -111,7 +114,7 @@ outcome is unknown, an unconfirmed commit wait, a durable data-flush failure, an
 engine-wide write-back and checkpoint policies (owner confirmation, 2026-11-02).
 
 The root `IDatabaseApplicationBuilder.Build()` stays parameterless, as O34 specifies for all 18
-areas (owner decision 2026-10-11). The concrete hosting builder retains
+areas (owner decision 76, 2026-10-11). The concrete hosting builder retains
 `Build(CancellationToken cancellationToken = default)`, and its explicit interface member forwards
 with no token. `DatabaseApplication.CreateBuilder` returns that concrete builder to `Program.cs`.
 The token remains exposed to factories on `IDatabaseApplicationContext.BuildCancellationToken`;
@@ -146,7 +149,7 @@ The platform runs in two modes, matching Cohesion's identity:
 
 | # | Requirement | Where it lands |
 |---|---|---|
-| R7 | **Database projects.** A consumer creates an ordinary executable (`<Project Sdk="Assimalign.Cohesion.Sdk.Database">`) whose `Program.cs` composes engines and their servers, and declares the databases each engine owns with their C# schemas on the model's engine builder (`builder.AddSql("orders-sql", sql => sql.AddDatabase("sales", database => database.Schema(...)))`). `Database.Sql.Schema` owns SQL tables, custom types (domains of the SQL engine since E3) and database-scoped principals (refused at engine Build until their DDL exists, and at the SDK build with `COHDBSDK108`). Runtime and static build compilation produce the same canonical `SqlCompiledSchema` document/hash ([current format](../../../resources/Database/Assimalign.Cohesion.Database.Sql.Schema/docs/DESIGN.md#fixed-length-schema-columns-1437)); the SDK writes one artifact pair per declared database, `$(IntermediateOutputPath)cohesion/database/<database>.schema.json` and `.schema.sha256`, from the inline `database.Schema(...)` or a `SqlSchema.Create`/`Compile` declaration (owner decision 59 of 2026-10-09). The area root holds no schema type (owner decision 50 of 2026-10-09); other models own their own vocabulary. The SDK emits no resource manifest. | `Database.Sql.Schema` + `Sdk.Database` targets/Tasks (#857–#859, A3) |
+| R7 | **Database projects.** A consumer creates an ordinary executable (`<Project Sdk="Assimalign.Cohesion.Sdk.Database">`) whose `Program.cs` composes engines and their servers, and declares the databases each engine owns with their C# schemas on the model's engine builder (`builder.AddSql("orders-sql", sql => sql.AddDatabase("sales", database => database.Schema(...)))`). `Database.Sql.Schema` owns SQL tables, custom types (domains of the SQL engine since E3) and database-scoped principals (refused at engine Build until their DDL exists, and at the SDK build with `COHDBSDK108`). Runtime and static build compilation produce the same canonical `SqlCompiledSchema` document/hash ([current format](../../../resources/Database/Assimalign.Cohesion.Database.Sql.Schema/docs/DESIGN.md#index-key-orders-and-format-v12-1631-sq-k1-1787-sq-k4)); the SDK writes one artifact pair per declared database (owner decision 59, 2026-10-09), `$(IntermediateOutputPath)cohesion/database/<database>.schema.json` and `.schema.sha256`, from the inline `database.Schema(...)` or a `SqlSchema.Create`/`Compile` declaration. The area root holds no schema type (owner decision 50 of 2026-10-09); other models own their own vocabulary. The SDK emits no resource manifest. | `Database.Sql.Schema` + `Sdk.Database` targets/Tasks (#857–#859, A3) |
 | R8 | **Migrations as a build tool.** The SQL model gets a migration tool implemented in the Database SDK: for one declared database (`CohesionDatabaseName`, optional when the project declares one), diff its compiled schema model against that database's ordinal baseline under `Migrations/<database>/` (or a live catalog), emit ordered engine-dialect migration scripts, and apply with destructive compatibility checks and idempotent catalog hashing. Every migration, deferred or inline, publishes all its steps jointly in one catalog commit (#1447, #1778); a failure before publication leaves the old schema online (`CS03402`), and an unconfirmed commit reports `CS03403`. Per-step application, its compensation and `CS03104` are gone (SQ-A6). A migration waits through a journal admission pause and resumes the same prepared work. | `Sdk.Database` Tasks (`Assimalign.Cohesion.Sdk.Database.Migration.targets`), runtime apply engine in `Database.Sql` + durable state in `Database.Sql.Catalog` |
 | R9 | **Model-specific build tools, loaded by model.** The SDK inspects `$(CohesionDatabaseModel)` on the consumer project and selects from explicit static imports (`Sdk.Database.Sql.targets`, `Sdk.Database.KeyValuePair.targets`). SQL compiles schema artifacts and generates migrations. After A3 removed the shared collection shape, KeyValuePair compilation and migration generation fail explicitly until that model supplies its own schema package and catalog/statement surface. Static allowlisted MSBuild imports — no consumer-controlled path or runtime plugin loading — keep this AOT-clean. | `sdks/Assimalign.Cohesion.Sdk.Database/Targets/` |
 
@@ -199,14 +202,18 @@ Dependency direction is strictly downward. Model engines depend on kernel projec
 - **`Database.Language`** — shared lexer/parser infrastructure and diagnostic production for model languages; the diagnostic value types live in `Database.Types`.
 
 
-**Execution capabilities (owner, 2026-10-16; #1576).** The root session owns lifecycle,
-state and explicit transactions. `DatabaseExecutionSession<TRequest>` serves Sql,
+**Execution capabilities (owner decisions D1, D6–D8, D13 and D14, 2026-10-16, #1576).**
+The root session owns Open/Closed state and explicit transactions. Fault state belongs to
+the transaction. `DatabaseExecutionSession<TRequest>` serves Sql,
 Documents, Graph and KeyValuePair; `DatabaseLanguageSession<TRequest>` adds text execution
 for the three language models. Blob derives directly from `DatabaseSession`. These bases
 live in the root assembly and constrain requests to the memberless `DatabaseRequest`.
 Each language request owns its typed statement and parameters. KeyValuePair's command
 grammar is an internal wire entry. Foreign-model requests fail compilation; a plain root
-session has no execute member. All result names in Execution use the `Database` prefix.
+session has no execute member. Tracing identifies a typed request by its runtime type (D5).
+`Database.Types` owns shared diagnostics (D2). Execution owns the memberless request and
+the `Database`-prefixed result family (D3–D4). Its [row contract](../../../resources/Database/Assimalign.Cohesion.Database.Execution/docs/DESIGN.md#row-access-contract-1264)
+and result diagnostics implement the follow-up work originally reserved by D9–D10.
 
 ### 3.3 Model engines
 
@@ -368,8 +375,8 @@ HTTP surface without becoming part of the Database reference API.
 Composition is **builder-first**. The root's `IDatabaseApplicationBuilder` is the seam model
 packages register deferred engines on, each by the name it reserves — `Database.Sql` ships
 `AddSql(name, sql => ...)`, with servers nested under `sql.AddServer(...)` and the databases the
-engine owns under `sql.AddDatabase(...)`. The other four models have the same engine level since
-B3 of `docs/programs/DATABASE_ENGINE_EXTENSIBILITY_DESIGN.md`: `AddKeyValue`, `AddGraph`,
+engine owns under `sql.AddDatabase(...)`. The other four models use the same engine builder contract.
+`AddKeyValue`, `AddGraph`,
 `AddDocuments` and `AddBlob` take `(name, builder => ...)`, and each builder offers `Options`
 (values only, copied when the engine is built), `AddDatabase(name)` (opened, or created, before
 the build returns, and never dropped while declared), `AddServer(options => ...)` beside
@@ -384,17 +391,21 @@ Build freezes engines and servers, creates AddService products, then resolves th
 IHostService aggregate once. Start order is AddService registrations, container services, the
 optional reopen service, then servers; stop reverses it. Container factory products remain
 provider-owned and instances remain borrowed. There is no generated manifest or accessor.
+Studio consumes the five model builders through typed engine fields and uses model-specific
+session accessors (owner decision D11, 2026-10-16). Its SQL builder registers application
+functions through the same catalog the SQL engine uses. This is the standalone composition
+path exercised by P7 (decision 72, 2026-10-09).
 
-Provisioning belongs to the model (B1 of `docs/programs/DATABASE_ENGINE_EXTENSIBILITY_DESIGN.md`,
-owner decisions 49 to 58 of 2026-10-09). `sql.AddDatabase(name, database => ...)` declares a
+Provisioning belongs to the model (owner decisions 49 to 58 of 2026-10-09).
+`sql.AddDatabase(name, database => ...)` declares a
 database on the SQL engine builder, with its default collation, its typed schema and its
 provisioning mode (`Apply` or `Verify`). The engine's build compiles every declaration before any
 file is touched (a principal, or a column type the engine does not resolve, is refused there), creates and composes the engine,
-then opens each declared database, or creates it after `OpenDatabaseAsync` throws the root's exact
-`DatabaseNotFoundException`, refuses one whose collation is not the declared one, and applies or
-verifies its schema; every failure disposes the engine and fails the build, and so the
-application's `Build()`. Servers start only when the application starts, so provisioning precedes
-accept regardless of the order of the verbs in `Program.cs`. The engine refuses to drop a database
+then opens each declared database. Apply may create a missing database. Verify requires it to
+exist. The declared collation must match. Before servers start, Build completes inline work or
+reserves the tables of a deferred migration. A rollback hold preserves the stored schema.
+The [SQL provisioning contract](../../../resources/Database/Assimalign.Cohesion.Database.Sql/docs/DESIGN.md#compiled-schema-provisioning)
+covers admission and recovery. The engine refuses to drop a database
 its builder declared. The former `builder.Provision(...)`, `builder.AddDatabase(engine, name,
 schema)` and the `DefaultDatabaseProvisioner` host service are deleted.
 Engines still own their background loops unconditionally and the customer composition root owns
@@ -549,137 +560,68 @@ The integration architecture, in the order the work items landed:
 
 #### Diagnostics: one event source per assembly
 
-Every Database project that does run-time work reports through its own internal `EventSource`,
-named for its assembly (`.claude/rules/event-source.md`; the public list is
-[`docs/EVENT_SOURCES.md`](../../EVENT_SOURCES.md)). The rollout plan is
-[`docs/programs/DATABASE_EVENT_SOURCES_PLAN.md`](../../programs/DATABASE_EVENT_SOURCES_PLAN.md)
-until its last batch lands; each project's `docs/DESIGN.md` **Diagnostics** section is then the
-durable record of its events. The decisions every source shares:
+The [provider catalog](../../EVENT_SOURCES.md#cohesion-event-sources) links each assembly to its
+**Diagnostics** section, which owns its event IDs, payloads, keywords, counters and write sites.
+The #1343 rollout set these cross-project conventions on 2026-10-08. The owner ruled on Q5 and
+on the message carried by `SessionFaulted` on 2026-10-09. The rollout applied Q1–Q4 as
+recommended. Formal owner confirmation was left open.
 
-- **One source per assembly, written where the behavior lives.** A behavior every model shares lives
-  once in the root bases, so its events are written once, by the root source: database
-  create/open/drop/close, engine lifecycle, worker passes, server start/stop, the server-session
-  handshake setters, session and statement execution, and explicit transactions. A statement of any
-  model is one root `StatementStart`/`StatementStop` pair, written for the outermost call on a
-  session. Model sources carry only what the model owns.
-- **No shared, linked or forwarded source.** The four model servers' sources are separate files with
-  the same ids, names and payloads for the same events, so one provider list and one log query cover
-  all four.
-- **Levels:** `Error` an operation failed; `Warning` degraded but recovered; `Informational`
-  lifecycle; `Verbose` per-operation detail, each high-volume family under its own keyword.
-  `Start`/`Stop` only for work on one flow; lifetimes use `Opened`/`Closed`/`Begun`.
-- **Cost nothing when nobody listens.** Every write is behind `IsEnabled(level, keywords)`; a member
-  that times its core keeps a synchronous fast path and enters a pooled `async` wrapper only while
-  enabled; timestamps and `ToString` run inside the check. Counters are exact or absent; none sits
-  on a per-row or per-frame path, and the kernel's transaction counters move once per kernel
-  transaction, so once per autocommit statement (plan D6).
-- **Payload hygiene.** Never statement text, parameter values, keys, values, document or blob
-  content, authentication evidence, connection strings or tokens. Identifiers (engine, database,
-  storage, container, index and principal names, session and transaction ids, protocol and
-  diagnostic codes) are fine. A name or text a peer sent (a startup's database and principal, a
-  refusal's detail, a protocol violation) is cut to 256 characters for a name and 1024 for a text,
-  marked with `...`, wherever it is written. A lock resource is its kind and object id only, never
-  an entry's id, which for a key lock is the key's hash (Transactions `DESIGN.md`).
-- **One failure rule.** An operation's failure (a statement, a commit, a command, a query or a
-  transfer) is written by its **code** (the protocol error code or the diagnostic code; empty when
-  the failure has none) and its **exception type** (the full name; empty for a failed result that
-  threw nothing), never by a message, whoever wrote the message: the server, a parser or the
-  engine. Those messages quote what the operation carried: a parse error quotes the token it
-  stopped at, string literals included; every model's aborted-transaction refusal repeats the failed
-  operation's message; the key-value server names a conflicting key in hexadecimal; the Blob engine
-  names the blob. So no source redacts a message; none writes one. The events this governs: root 28
-  `StatementFailed`, 32 `TransactionAborted` and 33 `TransactionCommitFailed`; Client 7
-  `ExchangeFailed`; Sql.Client and KeyValuePair.Client 3 `CommandFailed`; Graph.Client 3
-  `QueryFailed`; Blob.Client 3 `TransferFailed` and 4 `ListCleanupFailed`; Graph 12
-  `StatementParseFailed`; Blob 13 `TransferFailed`. A thrown engine failure writes its code only
-  where the writer can read one: today an offline refusal's (`DatabaseOfflineException.Code`) and a
-  client's wire code. Other thrown query failures still write an empty code in the root's
-  statement event, although they now carry
-  [structured diagnostics](../../../resources/Database/Assimalign.Cohesion.Database/docs/DESIGN.md#diagnostics-carrier-and-executable-functions-1103). Lifecycle, device and infrastructure failures
-  keep the type and the `Message`: a storage gone offline, I/O and unconfirmed commits, worker
-  failures, an engine's disposal, a database's create, open or drop, a server's start, dial and
-  handshake failures, a broken connection, a protocol violation, an authenticator's failure, a
-  session fault or cleanup failure. The four servers' `SessionFaulted` (event 7) keeps its message
-  on purpose, as the one debugging record of a server bug: it is written only for a failure no
-  per-request handler answered, and since each model translates its own statement failures into
-  the `DatabaseException` family those handlers answer, what reaches it is expected to be an engine
-  defect. It is therefore the one `Error` event whose message could carry an untranslated statement
-  exception's text. The owner kept the message on 2026-10-09: a path that leaks statement data
-  into it is a missing translation in its model, fixed there.
-- **One ending rule: every `Start` has a `Stop` on every path**, as `System.Net.Http`'s
-  `RequestStart`, `RequestFailed` and `RequestStop` do. The `Stop` carries `status`, a
-  `DatabaseResultStatus` name: `Success`; `Error`, written after the pair's `Failed` event where one is
-  catalogued; or `Cancelled`, for a cancellation, for a worker pass that saw the engine's stop and
-  returned early, or for work its caller abandoned (a streamed result disposed early), with no
-  `Failed` event. A statement also preserves a returned `Timeout` status; that status alone
-  writes no `StatementFailed`. The stop is written from a `finally` or on every exit, so an activity-tracking tool
-  always sees the pair close, and a failure is captured by an exception filter that declines it and
-  written once the throwing frame unwound, never from the filter (a filter runs before the
-  thrower's `finally` blocks release their locks). Also as `System.Net.Http` does, a `Stop` is
-  written only for a `Start` that was written (the start member returns whether it wrote, or its
-  timestamp is zero when it did not), so a listener that attaches mid-operation sees no `Stop`
-  without its `Start`; the `Failed` event, and the root's `SlowStatement` and Transactions'
-  `SlowLockWait`, are written either way, so a `Warning`-level listener still sees them. Work that
-  spans its caller's calls writes its `Stop` in its `Start`'s execution context: a Graph
-  `QueryPaths` enumeration starts in its first `MoveNextAsync` and ends in a later one or in its
-  `DisposeAsync`, each on the caller's context, so the client captures the start's context and
-  writes the end in it, and the `Stop` closes the `Start`'s activity. The pairs: the root's
-  `StatementStart`/`Stop`, `WorkerPassStart`/`Stop` and `EngineDisposeStart`/`Stop`; Storage's
-  `RecoveryStart`/`Stop` and `CheckpointStart`/`Stop` (`Success` or `Error`: neither can be
-  cancelled); Graph's and Documents' `IndexRecoveryStart`/`Stop`; and the five client pairs
-  (`CommandStart`/`Stop`, `QueryStart`/`Stop`, `TransferStart`/`Stop`). The one exception is the
-  Transactions `LockWaitStop`, whose `outcome` (`Granted`, `Cancelled`, `Ended`, `Deadlock`, `Abandoned`) is a
-  domain outcome finer than a status. Lifetimes that cross flows (`Opened`/`Closed`) are not pairs
-  and carry their own close reason.
-- **A peer that hangs up is not a fault** (plan D9). The four model servers classify a failure that
-  reaches a session pump with one rule, in identical copies: a `ConnectionException`, a
-  `SocketException`, or an `IOException` wrapping either closes the session with `TransportFailed`
-  or `ConnectionAborted`; a bare `IOException`, which can be the storage device's, stays a
-  `SessionFaulted`. A session leaves its server exactly once, whatever its cleanup throws.
-- **Events written under a lock** are named in each project's Diagnostics section (Storage's pool
-  events and `StorageOffline`, the Indexing split events under the tree latch, Transactions'
-  `LockWaitsAbandoned` under the storage's offline hook); a listener's synchronous work runs there.
-- **Thresholds are EventSource arguments**, not public API: `SlowStatementThresholdMs` (root) and
-  `SlowLockWaitThresholdMs` (Transactions), 1000 ms by default. Each enabling session sets its
-  source's threshold, and any session's disable restores the default.
+- **D1. Emit at the owner.** The root reports engine, database, worker, server, session,
+  statement and explicit transaction lifecycle. A model reports the work only its implementation
+  sees. The outermost call on a session emits the statement pair. A model that refuses a wire
+  request before it enters root execution reports the failure itself.
+- **D2. Keep providers private to their assemblies.** SQL, KeyValuePair, Graph and Blob use the
+  same IDs and payload names for server events 1–9. Documents preserves IDs 1–2 for index
+  recovery and uses its own wire IDs and throttled fault payloads.
+- **D3 / Q1.** Failed statements and client commands report at Error, including syntax errors,
+  constraint violations and deadlock victims. Cancellation ends an operation without a failure
+  event. Warnings identify degradation or a slow operation, Information marks lifecycle, and
+  Verbose carries operation detail.
+- **D4. Pair work on one flow.** A written Start closes on success, failure or cancellation,
+  including early disposal of a streamed result. A Stop requires a written Start. Failure and
+  slow-operation reports can still reach a listener that missed the Start. A lock wait reports
+  its domain outcome. Cross-flow lifetimes use names such as `Opened`, `Closed` or `Begun`.
+  A streaming Graph path query closes its activity in the execution context captured at its Start.
+  Under activity tracking, the kernel transaction and inline commit flush of an in-process SQL
+  INSERT run inside the root statement activity. Background flushes run on the worker's flow.
+- **D5. Keep disabled paths cheap.** Guard formatting with `IsEnabled`. A timed asynchronous
+  operation keeps its direct return while disabled and uses a pooled wrapper when it needs to
+  await a traced core. Already-queued lock and group-commit waits can take a timestamp regardless
+  of listeners. High-volume event families use keywords. The log forwarder enables all keywords
+  at the configured level, so keywords cannot protect a payload.
+- **D6. Keep counters exact.** Count both sides of a lifecycle even without a listener. Ordinary
+  row and frame paths avoid process-wide counter updates. The kernel counts real transactions
+  and excludes statement snapshot pins. Batched transport and Graph path-stream counters measure
+  the specific operations listed in their projects' Diagnostics sections.
+- **D7 / Q2.** `SlowStatementThresholdMs` (root) and `SlowLockWaitThresholdMs` (Transactions) are
+  EventSource arguments. Both default to 1000 ms. The last enabling session sets the value and
+  any session's disable restores the default.
+- **D8 / Q3–Q4.** Keep statement text, parameter values, keys, values, document and blob content,
+  blob names, credentials, tokens and connection strings out of payloads. Request kind, status,
+  diagnostic code and SQL access path identify an operation without its text. Authentication
+  events retain the principal name for the audit trail and exclude authentication evidence.
+  Peer-supplied names are bounded to 256 characters and refusal detail to 1024, followed by
+  `...` on truncation. Lock events omit the entry identifier, which can hold a key hash.
+  Operation failures carry the available code and exception type. The root selects the first
+  error from structured diagnostics, falling back to the first diagnostic, then an empty code.
+  Device, infrastructure and lifecycle failures can carry a message. The owner kept
+  `SessionFaulted`'s message on 2026-10-09 to diagnose an unexpected server bug. A model must
+  translate ordinary statement failures before they reach this catch.
+- **D9. Report absorbed operational faults.** A peer hang-up or reset closes the session with
+  a transport reason. All five model servers recognize a `ConnectionException`, a
+  `SocketException`, or an `IOException` wrapping either. A bare `IOException` can indicate a
+  storage failure and remains a fault. A session leaves its server exactly once, whatever its
+  cleanup throws. Expected shutdown cancellation and MVCC reclamation
+  skips stay silent. Synchronous listeners can run under the storage pool lock, index tree latch
+  or storage offline hook as documented by each owner.
 
-The 17 sources. **Owner** is the project that owns the source and its design record (each
-project's `docs/DESIGN.md`, "Diagnostics", linked), and the batch that added or extended it.
+Across providers, `sessionId` is a wire session's GUID, while `sessionNumber` is the in-process
+session's number. The root writes an explicit `transactionId`; the kernel writes its numeric
+`transactionSequence`. Durations are milliseconds. The kernel takes the database name from
+the owning storage. A standalone transaction or lock manager reports an empty database name.
 
-| Event source (= assembly) | Type | Owner | Batch | Reports |
-| --- | --- | --- | --- | --- |
-| `Assimalign.Cohesion.Database` | `DatabaseEventSource` | [Database (root)](../../../resources/Database/Assimalign.Cohesion.Database/docs/DESIGN.md#diagnostics) | existed; B1 | Engine, database, worker, server, server-session handshake, session, statement and explicit-transaction lifecycle; worker failures and give-ups; `current-sessions` |
-| `Assimalign.Cohesion.Database.Storage` | `StorageEventSource` | [Database.Storage](../../../resources/Database/Assimalign.Cohesion.Database.Storage/docs/DESIGN.md#diagnostics) | B2 | Recovery, checkpoints, write-back, group commit, a storage gone offline, buffer-pool pressure, checksum failures; 8 counters |
-| `Assimalign.Cohesion.Database.Transactions` | `TransactionEventSource` | [Database.Transactions](../../../resources/Database/Assimalign.Cohesion.Database.Transactions/docs/DESIGN.md#diagnostics) | B3 | Kernel transactions, deadlocks, lock waits, deferred undo, recovery analysis, deferred checkpoints, version purge, journal admission pauses, resumes, waits/refusals and pending-pause failures; 9 counters |
-| `Assimalign.Cohesion.Database.Indexing` | `IndexEventSource` | [Database.Indexing](../../../resources/Database/Assimalign.Cohesion.Database.Indexing/docs/DESIGN.md#diagnostics) | B3 | Index DDL, format and corruption failures, invariant violations, page splits, writer purges |
-| `Assimalign.Cohesion.Database.Protocol` | `ProtocolEventSource` | [Database.Protocol](../../../resources/Database/Assimalign.Cohesion.Database.Protocol/docs/DESIGN.md#diagnostics) | B4 | Frames read and written by the stream reader and writer (Verbose, `Frames`) |
-| `Assimalign.Cohesion.Database.Security` | `DatabaseSecurityEventSource` | [Database.Security](../../../resources/Database/Assimalign.Cohesion.Database.Security/docs/DESIGN.md#diagnostics) | B4 | Authenticator verdicts and failures |
-| `Assimalign.Cohesion.Database.Client` | `DatabaseClientEventSource` | [Database.Client](../../../resources/Database/Assimalign.Cohesion.Database.Client/docs/DESIGN.md#diagnostics) | B4 | Connections, dial and handshake failures, broken connections, pool rent and return, coded exchange failures; 4 counters |
-| `Assimalign.Cohesion.Database.Sql.Client` | `SqlClientEventSource` | [Database.Sql.Client](../../../resources/Database/Assimalign.Cohesion.Database.Sql.Client/docs/DESIGN.md#diagnostics) | B4 | Commands, observer failures |
-| `Assimalign.Cohesion.Database.KeyValuePair.Client` | `KeyValueClientEventSource` | [Database.KeyValuePair.Client](../../../resources/Database/Assimalign.Cohesion.Database.KeyValuePair.Client/docs/DESIGN.md#diagnostics) | B4 | Commands, observer failures |
-| `Assimalign.Cohesion.Database.Documents.Client` | `DocumentClientEventSource` | [Documents.Client](../../../resources/Database/Assimalign.Cohesion.Database.Documents.Client/docs/DESIGN.md#diagnostics) | #190 | Queries and commands; throttled coded failures |
-| `Assimalign.Cohesion.Database.Graph.Client` | `GraphClientEventSource` | [Database.Graph.Client](../../../resources/Database/Assimalign.Cohesion.Database.Graph.Client/docs/DESIGN.md#diagnostics) | B4 | Queries |
-| `Assimalign.Cohesion.Database.Blob.Client` | `BlobClientEventSource` | [Database.Blob.Client](../../../resources/Database/Assimalign.Cohesion.Database.Blob.Client/docs/DESIGN.md#diagnostics) | B4 | Transfers, list cleanup failures |
-| `Assimalign.Cohesion.Database.Sql` | `SqlDatabaseEventSource` | [Database.Sql](../../../resources/Database/Assimalign.Cohesion.Database.Sql/docs/DESIGN.md#diagnostics) | B5; D | The server and its sessions; statement access paths, complexity refusals, DDL self-commits, typed extension registration; provisioning pairs and deferred step progress/outcomes (D complete; id 17 retired) |
-| `Assimalign.Cohesion.Database.KeyValuePair` | `KeyValueDatabaseEventSource` | [Database.KeyValuePair](../../../resources/Database/Assimalign.Cohesion.Database.KeyValuePair/docs/DESIGN.md#diagnostics) | B5 | The server and its sessions |
-| `Assimalign.Cohesion.Database.Graph` | `GraphDatabaseEventSource` | [Database.Graph](../../../resources/Database/Assimalign.Cohesion.Database.Graph/docs/DESIGN.md#diagnostics) | B5 | The server and its sessions, index recovery on open, wire-path parse failures |
-| `Assimalign.Cohesion.Database.Blob` | `BlobDatabaseEventSource` | [Database.Blob](../../../resources/Database/Assimalign.Cohesion.Database.Blob/docs/DESIGN.md#diagnostics) | B5 | The server and its sessions, per-database and engine-wide refusals, transfer failures |
-| `Assimalign.Cohesion.Database.Documents` | `DocumentDatabaseEventSource` | [Database.Documents](../../../resources/Database/Assimalign.Cohesion.Database.Documents/docs/DESIGN.md#diagnostics) | B5 / #190 | Index recovery on open; server lifecycle, throttled failures and session counters |
-| `Assimalign.Cohesion.Database.Hosting` | `DatabaseHostingEventSource` | [Database.Hosting](../../../resources/Database/Assimalign.Cohesion.Database.Hosting/docs/DESIGN.md#diagnostics) | existed; D | Reopening offline databases; the application's build, start, post-rollback startup failure, stop, disposal failures, commands, admin endpoint and observed database health transitions (D complete) |
-
-The integration pass after B5 applied the failure and ending rules above to every source, and the
-root's activity-nesting test (`DatabaseActivityNestingTests`) checks the plan's section 8 claim: an
-in-process Sql INSERT under activity tracking writes the kernel's `TransactionBegun`,
-`TransactionCommitted` and its commit's Storage event inside the root's `StatementStart`/`Stop`,
-under the statement's activity id.
-
-`D` follows the Hosting and engine-extensibility redesign. Part 1 adds the non-provisioning
-traces; Hosting startup-failure id 10 is written after rollback through the owner-approved
-shared Host failure hook (#1441). Part 2 completes #1349: Hosting health ids 16-17 report
-observed transitions, Sql 13-15 report provisioning and 18-21 report deferred step lifetimes
-and throttled progress. Sql 17 remains retired. The projects that get
-no source, and why, are listed in [`docs/EVENT_SOURCES.md`](../../EVENT_SOURCES.md). A NativeAOT
-application receives these events only with `<EventSourceSupport>true</EventSourceSupport>`.
+The [uninstrumented Database projects](../../EVENT_SOURCES.md#database-assemblies-deliberately-left-uninstrumented)
+leave reporting to the runtime caller, kernel, transport or build logger that owns the operation.
 
 ### 3.10 The second model: the kernel-generality verdict (2026-07-14, KeyValuePair bring-up)
 
@@ -809,6 +751,38 @@ Everything under `resources/Database/` builds with `IsAotCompatible=true` (area 
 | **A database's directory is the lower case of its name; one name rule for every OS** (#1392, 2026-10-10) | `DatabaseName` ignores case, and each model built its directory from the caller's spelling, so Linux found a second, empty database under `SALES`. One shared function (`shared/DatabaseFileNames`) now maps every spelling to the invariant lower case, under an ASCII-only rule that also makes a name valid on every OS, and names each file set for its role inside that directory, so a catalog can no longer be another database's directory. A database reports the spelling its storage header kept from its creation. Rejected: a case-insensitive scan of the root (ambiguous on Linux, a scan per open), an OID directory with a name catalog (no engine-level catalog exists), an escaped case-preserving directory (unreadable, and the header already keeps the spelling). The review added: a lookup, a server handshake and a Hosting command treat a name that breaks the rule as not found or rejected, never as a fault; and a directory without its data file is no database in any model (an open does not find it, a create refuses it naming the remedy, a drop removes it). See §3.3. |
 | `Database.Embedded` elevated from post-MVP to MVP-adjacent | Platform resources (ConfigurationStore, SecretStore, Scheduler) need a data layer before the hosted service matures; embedded-first is how they get it without coupling to server operations. |
 
+### Concrete-first owner decisions
+
+The owner approved #1255 D1–D12 on 2026-10-04 under O34a. The
+[Database area rules](../../../.claude/rules/database-area.md#type-shape) govern the five
+models, kernel and clients (D1, D2). The
+[interface inventory](../../../.claude/rules/database-area.md#where-interfaces-survive)
+lists the four remaining interfaces covered by D3. `DatabaseInstance` avoids a type/namespace
+collision (D4). The five model engine builders are sealed with internal constructors (D5).
+Models own execution and transaction brackets (D6). D11 accepts the preview source break.
+
+| Decision | Contract and owner |
+|---|---|
+| D7, D12 | Execution owns [row access](../../../resources/Database/Assimalign.Cohesion.Database.Execution/docs/DESIGN.md#row-access-contract-1264) and [non-null result diagnostics](../../../resources/Database/Assimalign.Cohesion.Database.Execution/docs/DESIGN.md#request-and-result-families). Optional inputs can still be absent. |
+| D8 | Blob and Documents put the operations on typed sessions. Disposing `session.Database` closes the underlying database. See [Blob session ownership](../../../resources/Database/Assimalign.Cohesion.Database.Blob/docs/DESIGN.md#sessions-concurrency-and-ownership). |
+| D9 | Each model's storage strategy is internal abstract. The [test-double rules](../../../.claude/rules/database-area.md#test-doubles) govern fault injection through the model's own test assembly. |
+
+The root constructors remain protected because the model leaves ship separately. Whether to add
+an analyzer that restricts external derivation, or checks that typed forwarders use the public
+base entry point, remains open. Review currently enforces the forwarding rule.
+
+### Finished programs cited by name
+
+B1–B3 identify builder phases in #1353 and provider batches in #1343.
+
+| Name as cited | Work item | Labels in use | Where the contract lives now |
+|---|---|---|---|
+| Concrete-types plan | #1255, phases #1256–#1264 | P0 rules, P1 unused seams, P2 kernel, P3 root bases, P4 model leaves, P5 clients, P6 composition, P7 Studio and former ApplicationModel, P8 row and parser bases. D1 concrete-first, D2 area scope, D3 surviving interfaces, D4 `DatabaseInstance`, D5 sealed builders, D6 retired pipelines and placeholders, D7 row access, D8 session-bound operations, D9 internal strategies, D10 journal fix before P2, D11 preview break, D12 non-null collections. | [Owner decisions](#concrete-first-owner-decisions), [type shape](../../../.claude/rules/database-area.md#type-shape), [row and language bases](../../../resources/Database/Assimalign.Cohesion.Database/docs/DESIGN.md#shared-row-and-language-bases-1264) |
+| Engine extensibility design | #1353 | B1 model provisioning and builders, B2 provisioning hardening, B3 other four model builders, E1 bound expressions, E2 function ABI and built-ins, E3 domains and casts, E4 SQL-defined functions, domains and scripts, P7 Studio typed fields and former ApplicationModel verification. | [Provisioning](../../../resources/Database/Assimalign.Cohesion.Database.Sql/docs/DESIGN.md#compiled-schema-provisioning), [model builders and Studio](#35-hosting-and-orchestration), [bound expressions](../../../resources/Database/Assimalign.Cohesion.Database.Sql/docs/DESIGN.md#bound-expressions-e1), [functions](../../../resources/Database/Assimalign.Cohesion.Database.Sql/docs/DESIGN.md#functions-e2), [domains](../../../resources/Database/Assimalign.Cohesion.Database.Sql/docs/DESIGN.md#types-domains-and-casts-e3), [SQL definitions and scripts](../../../resources/Database/Assimalign.Cohesion.Database.Sql/docs/DESIGN.md#sql-defined-functions-domains-and-declared-scripts-e4) |
+| Database event-sources plan | #1343 | D1 emitting assembly, D2 private providers, D3 levels, D4 activity pairs, D5 disabled-path cost, D6 counters, D7 thresholds, D8 payloads, D9 swallowed faults. Q1 statement failure level, Q2 slow thresholds, Q3 sensitive data, Q4 principals, Q5 NativeAOT default, Q6 SQL index-read failures. B1 root, B2 Storage, B3 Transactions and Indexing, B4 wire and clients, B5 model servers and recovery, D post-redesign Hosting and SQL diagnostics. | [Area Diagnostics](#diagnostics-one-event-source-per-assembly), [provider catalog](../../EVENT_SOURCES.md#cohesion-event-sources), [NativeAOT](../../EVENT_SOURCES.md#nativeaot), [SQL row-read errors](../../../resources/Database/Assimalign.Cohesion.Database.Sql/docs/DESIGN.md#error-model) |
+
+Section numbers in these citations, such as §6.4, refer to the retired files in Git history.
+
 ## 7. Related documents
 
 - [README.md](../../../resources/Database/README.md) — area overview and project catalog
@@ -819,14 +793,15 @@ Everything under `resources/Database/` builds with `IsAotCompatible=true` (area 
 
 ## Phase 29 hosting composition
 
-The owner-approved [hosting design](../../programs/DATABASE_HOSTING_DESIGN.md), with its implementation corrections, is now Add intent → one-shot Build → engine access / Run. All five model verbs are deferred and return the application builder. No Use method is introduced. Each model owns a typed engine-builder interface with options and deferred worker/server factories. `DatabaseName` is the root and concrete engine name parameter for create/open/drop/lookup operations.
+The owner-approved [hosting design](../../programs/DATABASE_HOSTING_DESIGN.md), with its implementation corrections, is now Add intent → one-shot Build → engine access / Run. All five model verbs are deferred and return the application builder. No Use method is introduced. Each model owns a sealed engine builder with options and deferred worker/server factories. `DatabaseName` is the root and concrete engine name parameter for create/open/drop/lookup operations.
 
 Hosting snapshots engine-owned servers for start/stop, disposes factory-owned engines, borrows registered instances, and constructs one Configuration / interpreted DependencyInjection provider per application. AddService registrations start before container IHostService registrations, then the reopen service and servers; servers drain first. Application disposal closes owned products before infrastructure and aggregates cleanup failures. See the Hosting project DESIGN for ownership, configuration precedence and failure rules.
 
 ## E4 persisted SQL extensions
 
-Sql.Language owns function/domain grammar; Sql.Catalog owns immutable definitions and script
-receipts; Sql owns binding, execution and provisioning. Each database merges SQL definitions
+Sql.Language owns function and domain grammar. SQL's catalog component owns immutable
+definitions and script receipts. Its engine binds, executes and provisions them. Each database merges SQL definitions
 with engine registrations. SqlDatabaseBuilder.Script runs forward-only after typed apply, with
-statement-granular recovery and a checksummed generation marker. No assembly-reference or public
-interface boundary changed. SDK v5 stays typed-schema-only (COHDBSDK110 on script extraction).
+statement-granular recovery and a checksummed generation marker. The SDK emits typed schemas
+and refuses a script declaration with COHDBSDK110. Its [script artifact decision](../../../sdks/Assimalign.Cohesion.Sdk.Database/Tasks/docs/DESIGN.md#e4-script-artifact-decision)
+describes how to deploy scripts before Verify-mode startup.

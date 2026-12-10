@@ -3400,11 +3400,10 @@ condition, a projection, an ORDER BY key, a grouping key, an aggregate's operand
 HAVING, an UPDATE assignment, a VALUES row — once per statement into an engine-owned
 `SqlBoundExpression` tree (`src/Internal/Expressions/`), and the executor's
 `SqlExpressionEvaluator` walks that tree for every row. A persisted CHECK compiles, and
-a persisted DEFAULT converts, once per table version instead. This is PostgreSQL's executor shape: `ExecInitExpr` compiles
+a persisted DEFAULT converts, once per table version instead. Owner decision 70 (2026-10-09)
+put this bound tree before the move to the function ABI. In PostgreSQL, `ExecInitExpr` compiles
 an expression once per execution, and `ExecInitFunc` binds a call's function then, not
-per row (`src/backend/executor/execExpr.c:2696`). Phase E1 of
-`docs/programs/DATABASE_ENGINE_EXTENSIBILITY_DESIGN.md` (decision 70); it changes no
-public API and no behavior.
+per row (`src/backend/executor/execExpr.c:2696`).
 
 Who uses what, each arrow reading "references": the executor reads only bound trees,
 from the plan or from the table version's cache, and only the binder reads the AST.
@@ -3509,8 +3508,8 @@ flowchart TD
   argument type and converted nothing. Overload resolution over typed signatures,
   which introduces them, arrived with phase E2 ([Functions (E2)](#functions-e2)).
 
-**Measurement.** `samples/Assimalign.Cohesion.Database.Sql.Benchmarks` is the program's
-§10 NativeAOT statement benchmark: an in-memory engine, a 100,000-row table, one warm-up
+**Measurement.** `samples/Assimalign.Cohesion.Database.Sql.Benchmarks` measures statement
+execution under NativeAOT using an in-memory engine, a 100,000-row table, one warm-up
 and five measured iterations per case in each process, wall-clock nanoseconds per row
 (Q1 to Q3) or per statement (Q7) and the measuring thread's bytes
 (`GC.GetAllocatedBytesForCurrentThread`). Q7's CHECK calls the built-ins `LENGTH` and
@@ -3601,13 +3600,15 @@ Unicode scalar semantics, temporal normalization and the recorded PG deviations.
 
 ## Functions (E2)
 
+Applications can package a set of registrations in a C# extension on
+`SqlDatabaseEngineBuilder`, as Studio does for its scalar and aggregate. The application
+compiles these registrations into its executable, including under NativeAOT.
+
 The engine's functions are one public family, and the built-ins are leaves of it: an
 application's function and `UPPER` are registered, resolved, called and coded the same
-way. Phase E2 of `docs/programs/DATABASE_ENGINE_EXTENSIBILITY_DESIGN.md` (§4.1 to §4.7 and
-§4.10, owner decisions 60 to 67, 70 and 71 of 2026-10-09), in two parts: part 1 moved the
-built-ins onto the family; part 2 binds a compiled schema's `table.Check` to it before any
-file is touched, gives a stored definition that names a function the engine no longer
-registers a coded failure instead of a failed open, and lists the catalog in
+way (owner decisions 60–67 and 71, 2026-10-09). Build binds a compiled schema's
+`table.Check` to the catalog before opening any files. A missing registration in a stored
+definition produces a coded failure on use. The catalog is visible in
 `COHESION_SCHEMA.FUNCTIONS`. Public bases live in `src/Functions/` (`SqlValue`, a value
 object, in `src/ValueObjects/`); the standard library, the typed shorthands and resolution
 in `src/Internal/Functions/`.
@@ -3991,9 +3992,9 @@ flowchart LR
   (`Function 'is_email' returns BOOLEAN, where the CHECK needs a number.`,
   `SqlFunctionResultMismatchException`); built-ins and operands the plan cannot type are not
   checked, so no predicate DDL accepted before is refused. A stored CHECK binds against the
-  catalog of the engine that opens the database and is not held to the volatility rule
-  again.
-- **Declared CHECKs bind before any file** (part 2, design §5.2 phase 3). A compiled
+  catalog of the engine that opens the database. A recorded call whose registration has
+  lost its required immutability remains unresolved.
+- **Declared CHECKs bind before any file.** A compiled
   schema's `table.Check(name, sql)` (`Sql.Schema`) carries its SQL text as written. The
   engine builder's phase 3, after the catalog is frozen and before the engine exists, binds
   every declared CHECK (`SqlSchemaProvisioner.BindDeclaredChecks`), deferring qualifier identity
@@ -4015,10 +4016,10 @@ flowchart LR
   for the database. New or changed hashes validate qualifiers before any step; already-applied
   hashes bind qualifiers leniently like stored predicates (#1191). Phase 3 already bound the
   remaining rules against the same catalog and parser options. The SDK reads the text without
-  parsing it (it references no SQL parser and never sees the engine's functions), so a
+  parsing it or consulting the engine's functions, so a
   CHECK that names a registered function compiles into the artifact and is validated here.
-- **A stored definition that names an unregistered function** (part 2, decision 65,
-  design §4.10, extended by E4). A CHECK stores canonical SQL and the resolved identity
+- **A stored definition that names an unregistered function** (owner decision 65,
+  2026-10-09). A CHECK stores canonical SQL and the resolved identity
   of each function call. Binding pins each call to that identity, so another overload
   added by SQL or a later engine build cannot replace it. A missing recorded signature,
   a changed result that no longer fits the predicate, or a function that is no longer
@@ -4125,19 +4126,13 @@ win-arm64 by hand and for linux-x64 in CI (`resource-database.yml`), which runs 
 as it does a small-table smoke of the statement benchmark, and fails either publish on any
 `warning IL2xxx`/`IL3xxx` in its output.
 
-**Not yet.** The `FunctionCatalogFrozen`,
-`PersistedDefinitionUnresolved` and `FunctionFailed` events (§8 of the design, the
-EventSource track's); an uncast string literal for a DATE, TIME, TIMESTAMP, INTERVAL or UUID
-parameter (E3's cast registry converts text to those types under `CAST`, so
-`day_of_year(CAST('2026-02-01' AS DATE))` resolves, or a [typed literal](#typed-literals-1110) supplies the matching temporal type: see
-[Types, domains and casts (E3)](#types-domains-and-casts-e3)); a widening
-to REAL (a decimal or integer argument for a REAL parameter loses digits, so it stays an
-owner decision); a typed shorthand of no or two arguments for an aggregate, and an empty
-group that runs `finish`, which a hand-written leaf covers; and `SELECT f(1)` without
-`FROM`, which this dialect does not parse yet. Domains and casts are E3, SQL-defined
-functions E4.
+Function overloads use a narrow widening lattice. Widening a decimal or integer argument
+to REAL loses digits and remains an owner decision. The typed aggregate factory takes one SQL
+argument and returns NULL for an empty group without calling `finish`. Typed shorthands for
+zero or two arguments and support for calling `finish` on an empty group remain open.
+Hand-written aggregates can implement each behavior today.
 
-**Measurement (E2, the design's §10).** The E1 harness, extended with E2's cases, published
+**Measurement (E2).** The E1 harness, extended with E2's cases, published
 NativeAOT for win-arm64 from `ff07eb5a` (with `-p:SqlBenchmarkBaseline=true`, which compiles
 out the cases that register functions) and from E2 part 2; alternating process pairs at high
 priority pinned to cores 8 to 11, the median of the per-process medians, on a shared machine
@@ -4321,10 +4316,9 @@ it points at ILC code generation rather than at an allocation the change removes
 ## Types, domains and casts (E3)
 
 A domain and a built-in type resolve through one catalog, and the engine's conversions and
-an application's run from one registry. Phase E3 of
-`docs/programs/DATABASE_ENGINE_EXTENSIBILITY_DESIGN.md` (§4.8, §4.2's `SqlType`, §4.11, owner
-decision 68 of 2026-10-09: domains and a cast registry; physical base types, collations and
-operators stay closed). Public types live in `src/Functions/` beside the function family
+an application's run from one registry. Applications can register domains and casts.
+The engine defines the physical base types, collations and operators (owner decision 68,
+2026-10-09). Public types live in `src/Functions/` beside the function family
 (`SqlType`, `SqlCast`, `SqlCastContext`, `SqlTypeCollection`, `SqlTypeCatalog`); the built-in
 casts and the type-name rules in `src/Internal/Types/`.
 
@@ -4469,12 +4463,11 @@ flowchart LR
   `OperationCanceledException` the statement did not ask for: a conversion never receives the
   statement's token, and a raw cancellation would end a wire session. The rule is the same for
   the built-ins and an application's casts, scalar functions, aggregates and domain checks.
-- **A cast from a domain depends on the expression's shape.** The plan knows an operand's domain
-  only for a column of the domain or a `CAST` to it, under any `COLLATE`: `CAST(amount AS TEXT)`
+- **A cast from a domain depends on the expression's shape.** The binder retains the domain
+  of a domain column, a `CAST` to the domain or a SQL/JSON expression returning it, including
+  under `COLLATE`. For example, `CAST(amount AS TEXT)`
   runs the domain's cast, but `CAST(COALESCE(amount, 0) AS TEXT)` and `CAST(CASE ... THEN amount
-  END AS TEXT)` have the base type and run its cast. PostgreSQL avoids the question by ignoring
-  such casts; whether to keep them, refuse them in `AddCast` until expression typing carries
-  domains, or type more shapes is an owner question. A cast to a domain does not depend on the
+  END AS TEXT)` have the base type and run its cast. A cast to a domain does not depend on the
   shape: it is chosen by the value's storage type.
 - **Contexts in this iteration.** Only `CAST` consults the registry, and it applies an entry of
   any context. Assignment coercion (`CoerceForColumn`) and overload resolution keep their rules,
@@ -4494,13 +4487,31 @@ flowchart LR
 
 **E3 scope.** E4 subsequently added SQL `CREATE DOMAIN`, domain `NOT NULL` and literal
 `DEFAULT`, and the `COHESION_SCHEMA.TYPES` and `DOMAINS` views. The remaining exclusions are
-a domain over a domain; casts in assignment
-coercion or overload resolution (an uncast string literal still does not reach a DATE
-parameter: PostgreSQL types it `unknown` and resolves it to the parameter, `parse_func.c`'s
-`func_select_candidate`, which the design's narrow lattice does not, and which is an owner
-question); a volatility on `SqlCast`, which a phase that runs casts
+a domain over a domain; registered application casts in assignment coercion or overload
+resolution; a volatility on `SqlCast`, which a phase that runs casts
 in a CHECK, an index or a generated expression, or applies `Implicit` contexts, needs first;
 a `COHESION_SCHEMA` view of casts. JSON scalar conversions are specified below (#1722).
+
+### Open questions
+
+Implementation and review of E3 raised three questions about domains and overload resolution.
+
+- Should an uncast quoted literal acquire a candidate function parameter's DATE, TIME,
+  TIMESTAMP, INTERVAL or UUID type? Today a call treats it as TEXT. For example,
+  `day_of_year('2026-02-01')` fails if the only overload takes DATE. An explicit
+  `CAST('2026-02-01' AS DATE)` or a [typed DATE literal](#typed-literals-1110) selects it.
+- Should source-domain casts keep their current expression-dependent behavior, extend to
+  more expression shapes, or be refused until those shapes carry a domain?
+- Should an unknown type name at bind time and an unavailable persisted column domain on
+  write have distinct diagnostics? Both currently use `CS02010`.
+
+Three SQL events specified by #1353 remain unimplemented. Adding each is open.
+
+| Proposed event | What reports it today |
+| --- | --- |
+| `FunctionCatalogFrozen` | SQL event 16, `ExtensionRegistered`, reports the kind and name of each registered extension. Build freezes the catalogs without emitting a completion event. |
+| `PersistedDefinitionUnresolved` | A database can reopen with an unresolved stored call. A statement that needs the definition fails with `CS01009`. A declared database also checks stored calls during provisioning unless its migration is held. |
+| `FunctionFailed` | A user-function exception translated to `CS05007` reaches the calling statement. The root's `StatementFailed` (28) reports its diagnostic code and exception type. If the statement's Start was written, `StatementStop` (26) closes it with status `Error`. |
 
 ## Modifier admission (#1438)
 
@@ -4653,8 +4664,7 @@ refuses its removal because provisioning requires it. Creation commits dbo befor
 marker, so every crash image accepted as format 24 contains dbo; earlier images retain the
 interrupted-create completion path described under the format rule. An open commits only to finish such an empty creation.
 
-Provisioning belongs to this model (owner decisions 49 to 58 of 2026-10-09, B1 of
-`docs/programs/DATABASE_ENGINE_EXTENSIBILITY_DESIGN.md`). It has two entry points over one internal
+Provisioning belongs to this model (owner decisions 49–58, 2026-10-09). It has two entry points over one internal
 `SqlSchemaProvisioner` per database: the engine builder completes inline work and reserves deferred
 work for every database it declares before its build returns (next section), and the typed `SqlDatabase.ApplySchemaAsync(SqlCompiledSchema,
 CancellationToken)` applies a schema imperatively, for tools, Studio and tests (decision 53). The
@@ -4680,6 +4690,11 @@ Cancellation before publication discards unpublished work and throws `OperationC
 index, an undeclared one, or a column's type, nullability or default).
 
 ### Provisioning hardening (B2)
+
+The Q8 reconciliation budget is under one millisecond for the already-applied 50-table
+declaration. Opening and recovering the database have a separate budget (owner decision 75,
+2026-10-11). The [benchmark measurement regions](../samples/Assimalign.Cohesion.Database.Sql.Benchmarks/README.md#direct-measurements-inside-build)
+distinguish reconciliation from the whole Build.
 
 The B2 core introduced format **8** (superseded by format **9** for 49a below): format 7's rows and index pages are unchanged, but the catalog
 counter now persists its DDL generation, and every chunk of the applied-schema document carries
@@ -4792,8 +4807,8 @@ changed domains. Unrelated JSON and registered-domain columns are not revalidate
 skip domain checks during planning.
 Column additions retain declaration order in the jointly prepared target.
 
-Decision 77 (#1443) makes every `DROP TABLE` unpublish inline and reclaim afterwards. The
-statement, joint migration and declared-script paths all use the catalog's single
+Owner decision 77 (2026-10-11, #1443) defers physical reclamation after Build unpublishes a
+table. Statement, joint migration and declared-script drops all use the catalog's single
 publication transaction. It deletes the table/index metadata and writes kind 14, a reclamation
 intent naming the retired object identity. A script's statement receipt shares that commit.
 None walks data or index pages during Build, including `RunMigrationsInline` and imperative
@@ -4887,7 +4902,7 @@ Reclamation test completion waits also require the catalog's committed retiremen
 to be empty (#1809). HasWork samples three fields independently and can transiently report idle
 as discovery starts; the intent remains until durable data frees and catalog retirement finish.
 The Release/NativeAOT `Q8D` benchmark records both full Build (including open/recovery) and its
-provisioning DROP phase; decision 77 in the program design records the measurements.
+provisioning DROP phase.
 
 Catalog kind 9 contains the complete target document/hash, Joint/ operation identities, ordered
 positions and per-table KeepOwner/RewriteOwner choices. Its transaction commits before any
@@ -7649,7 +7664,7 @@ visibility across commit and restoration after rollback. Malformed
 carrying `CS00012`, opens no transaction, and permits the next statement on the
 same connection. Protocol responses synchronize these checks without fixed sleeps.
 
-The session's transaction is the root `DatabaseSession`'s (concrete-types plan §6.4, phase 4):
+The root `DatabaseSession` owns the session's transaction:
 the base registers the `SqlDatabaseTransaction` the session's BEGIN core creates and reports it
 as `CurrentTransaction` until the caller ends it, so one transaction at a time is open on a
 session. The transaction carries its MVCC context and, under `Snapshot`, the catalog capture
@@ -8371,7 +8386,7 @@ its pump on a thread named for it, then each server factory the same way, and th
 engine's composition is frozen. The base refuses a worker whose name another worker of
 the engine has, a product attached twice and a server that fronts another engine; the
 shared builder state refuses a null product and disposes what a failed build leaves
-unowned (`DatabaseEngineBuilderState`, plan §6.5). The former `AddSqlDatabase` and
+unowned (`DatabaseEngineBuilderState`). The former `AddSqlDatabase` and
 sibling application `AddSqlServer` verbs are replaced by `AddSql` with nested
 `AddServer`.
 
@@ -8945,9 +8960,7 @@ are #1152); the dialect contract is DIALECT.md "Temporal value identity".
 
 ## Concrete types (concrete-types plan, phase 4, #1260)
 
-The model is the last of the five to adopt the root bases
-([plan](../../../../docs/programs/DATABASE_CONCRETE_TYPES_PLAN.md) §7). Its public types are
-sealed leaves; it has no public interface left, and no `Abstractions/` folder.
+The engine, database, session and transaction are sealed leaves of the root bases.
 
 | Type | Base | Was |
 |---|---|---|
@@ -8981,11 +8994,11 @@ deleted: the factory lives on the type. The test-only `CrashCaptureSqlStorageStr
   the databases); the database base owns the disposed flag and the schema-provisioning
   capability; the session base owns the session state, the session's transaction and the
   "already active" check; the transaction base owns the whole end state machine; the server
-  base owns the lifecycle. The model supplies its vocabulary: `CS04004` and `CS04005`,
-  the kernel calls and the translation of the kernel's exceptions. It keeps its per-statement
+  base owns the lifecycle. SQL uses `CS04005` for an aborted transaction (owner decision 34,
+  2026-10-06) and `CS04004` for an offline database. The model calls the kernel and translates its exceptions. It keeps its per-statement
   rule for ordinary errors; storage corruption and I/O abort the transaction (#1364). Statements do not take the
   session's operation hold.
-- **What changed for a caller** (plan §6.4, asserted in `SqlTransactionContractTests`,
+- **What changed for a caller** (asserted in `SqlTransactionContractTests`,
   `SqlEngineContractTests` and `SqlEngineCompositionTests`): BEGIN on an active session fails
   with "A transaction or operation is already active on this session." (was "A transaction is
   already active on this session."), before the Serializable and offline refusals; a transaction
@@ -9032,13 +9045,11 @@ cancelled collation create whose first-chance exception callback creates a defau
 The callback regression failed with one match for `'a'` after inserting `'A'` under the former
 thread-local handoff, and now finds zero.
 
-Batch D part 2 (#1349, complete) instruments the B2/49a provisioning paths below. The
-existing root provisioning observation remains the health contract; there is no public diagnostic
-surface, new assembly reference or new counter.
+The Sql source reports schema application and migration work. Hosting reads the root's
+provisioning observation for health (49a).
 
 The model raises its own events through one internal event source, named for the assembly:
-`Assimalign.Cohesion.Database.Sql` (`src/Internal/EventSource/SqlDatabaseEventSource.cs`;
-database event-sources plan, batches B5 and D). It reports the wire server and its sessions,
+`Assimalign.Cohesion.Database.Sql` (`src/Internal/EventSource/SqlDatabaseEventSource.cs`). It reports the wire server and its sessions,
 statement access paths, complexity refusals, DDL self-commits, extension registration, schema
 provisioning and deferred migration work. A
 statement's outcome, the engine, its databases and its workers are the root source's
@@ -9196,22 +9207,23 @@ data-storage format (#1099) or offline (#1243). `SessionFaulted` is the catch-al
 leave only an internal-error frame; the handshake timeout and the session-close failure were
 silent before.
 
-**A peer that hangs up is not a fault** (plan D9). A transport failure from the peer's side
+**A peer that hangs up is not a fault** (#1343 D9). A transport failure from the peer's side
 reaches the pump as the TCP driver's raw `SocketException`, a `ConnectionException`
 (`ConnectionResetException`, `ConnectionAbortedException`), or an `IOException` that wraps one.
-The four servers classify it with one rule, in identical private copies (`TransportCloseReason`,
-plan D2), and close the session with `TransportFailed` or `ConnectionAborted`, writing no
-`SessionFaulted` and no error frame. A bare `IOException` stays a fault: it can be the storage
+All five model servers use the same `TransportCloseReason` rule. A direct
+`ConnectionAbortedException` closes the session with `ConnectionAborted`. The other matched
+exceptions close it with `TransportFailed`. Neither path writes
+`SessionFaulted` or an error frame. A bare `IOException` stays a fault: it can be the storage
 device's. The TCP driver reports a reset its receive sees as the end of the stream, so a session
 idle in its ready loop that the peer resets closes as `PeerClosed`; a reset that fails a send the
 pump is blocked in raises the raw `SocketException`, which was a `SessionFaulted` (Error) before
 this rule. Under the duplex contracts (#1459) a transport signals `ConnectionClosed` as soon as it sees
 the close, and the session's lifetime follows that token, so a reset can also end the blocked read
 or write as a cancellation the server did not request: the pump reports it as `TransportFailed`
-too, and keeps `Cancelled` for the server's own stop or abort. **A session leaves the server once**: its cleanup releases its resources in a `try`
-and completes the session with the server in the `finally`, so a disposal that throws, which
-still propagates, neither leaves `current-server-sessions` raised nor skips `SessionClosed`, and
-its `MaxSessions` slot is freed.
+too, and keeps `Cancelled` for the server's own stop or abort. Cleanup reports each disposal
+failure other than `OutOfMemoryException` and attempts the remaining releases. Its `finally`
+notifies the server. Only a successful removal frees the slot and records `SessionClosed`,
+so the session is counted out once even when disposal throws.
 
 Counters, maintained whether or not anyone listens and updated on accept, rejection and close
 only, never per frame or row: `current-server-sessions` (gauge: up when the accept loop
@@ -9237,7 +9249,8 @@ the session's own close fail yet.
 
 ## SQL-defined functions, domains and declared scripts (E4)
 
-SqlDefinitionBinder admits CREATE FUNCTION expression bodies and CREATE DOMAIN definitions.
+SqlDefinitionBinder admits CREATE FUNCTION expression bodies and CREATE DOMAIN definitions
+(owner decision 69, 2026-10-09).
 An internal sealed SqlExpressionFunction derives from E2's SqlScalarFunction, binds through the
 E1 expression tree against a positional parameter frame, and checks the declared return bounds.
 There is no reflection, runtime compilation or evaluation-time parsing. Reference analogues:
@@ -9296,7 +9309,8 @@ Scripts use statement-granular recovery. An internal `ExecuteScriptAsync(request
 call carries the statement's expected object, exact preceding receipt and observed catalog
 generation through its context. Ordinary catalog mutations retain their pre-E4 signatures;
 explicit publication overloads take `SqlCatalogScriptPublication` before the final optional
-CancellationToken. Under its metadata lock, the catalog compares the expectation with the actual
+CancellationToken (owner decision 81, 2026-10-15; revisit if a second caller needs script
+publication). Under its metadata lock, the catalog compares the expectation with the actual
 mutation and durable preceding state, derives the object claims itself, and atomically commits
 metadata and the next receipt. Catalog and SQL compile one stateless identity encoder from the
 catalog shared source: every schema, table, index, function and domain name is double-quoted,
@@ -9311,7 +9325,7 @@ without advancing DDL generation. Data
 statements add an MVCC receipt in the same logical transaction, in a reserved internal chain
 (owner ulong.MaxValue, which the checked catalog allocator cannot hand out), never exposed as a SQL table. If data commits before catalog progress,
 recovery finds that receipt and advances without replay. The ordinary row recovery protocol
-handles these versions. The cold reconciliation path reads the committed receipt chain once; statement lookups use a hash set. Forward-only receipts are retained; removing code deletes no history.
+handles these versions. The cold reconciliation path reads the committed receipt chain once; statement lookups use a hash set. Every applied statement keeps its receipt, so catalog usage grows with the script history (owner decision 79, 2026-10-15).
 
 The ordered script-set digest is computed before I/O. A matching digest plus DDL generation
 skips reconciliation in O(1), without parsing, hashing, receipt scans or catalog walks. Verify
@@ -9326,7 +9340,7 @@ verifiable after a domain or its declaration is removed or redefined. The receip
 unreleased catalog format 10. Script-created table/index identities keep typed reconciliation
 from dropping raw-owned objects. A continuous receipt
 generation chain repairs the typed marker after a crash between typed apply and script completion.
-The typed schema exclusively owns its declared objects. Before any database is opened, declaration
+The typed schema exclusively owns its declared objects (owner decision 78, 2026-10-15). Before any database is opened, declaration
 compilation refuses script ALTER TABLE/DROP TABLE of a typed table and DROP INDEX of a typed index,
 including the primary key, with `CS03205` naming the object and directing the change to the typed
 schema. Thus refusal leaves the database exactly as it was before Build. Scripts may create and
@@ -9334,10 +9348,10 @@ later alter their own tables, add their own indexes to typed tables, and run DML
 records only typed objects, whose structure scripts cannot change; it is safe to advance its
 generation after script execution or receipt-chain recovery.
 
-Owner-review choices: scripts, and their preceding typed migration, run inline to preserve order;
-data-scaling scripts therefore add Build latency (49a). Scripts remain outside the SDK v9 typed
-artifact; COHDBSDK110 prevents silent omission. Deploy the runtime declarations in Apply mode before
-Verify-mode startup. Informational ScriptApplied event 22 contains engine, database, name and
+Scripts and their preceding typed migration run inline to preserve order, so data-scaling
+scripts add Build latency (owner decision 80, 2026-10-15). The
+[SDK script artifact decision](../../../../sdks/Assimalign.Cohesion.Sdk.Database/Tasks/docs/DESIGN.md#e4-script-artifact-decision)
+governs deployment. Informational ScriptApplied event 22 contains engine, database, name and
 SHA-256, never SQL text. COHESION_SCHEMA.FUNCTIONS adds IS_SQL_DEFINED; new TYPES and DOMAINS views
 show the merged type environment with the same provenance. SQL view rows use the statement/transaction
 catalog snapshot, while native registrations stay frozen. INFORMATION_SCHEMA.ROUTINES remains

@@ -578,8 +578,7 @@ connection raised (`SqlClientException`, with its kind and code) or an uncoded o
 exchange, a disposed connection: kind and code empty). A cancellation, which is how a timeout
 surfaces, writes `CommandStop` with `Cancelled` and no failure. The failure is captured by an
 exception filter that declines it and written from the `finally`, so it reaches the caller unchanged.
-A command fails with an Error whatever its cause, a statement the server rejects included (owner
-question Q1 of the event-source plan). As `System.Net.Http`'s `RequestStop`, `CommandStop` is
+A command failure is an Error, including a statement rejected by the server (#1343 Q1). As `System.Net.Http`'s `RequestStop`, `CommandStop` is
 written only for a command whose `CommandStart` was written, so a listener that attaches mid-command
 sees no stop without its start; event 3 is written either way.
 
@@ -632,8 +631,7 @@ remain outside the current surface.
 
 ## Concrete types (concrete-types plan, phase 5, #1261)
 
-The package has no public interface left and no `Abstractions/` folder
-([plan](../../../../docs/programs/DATABASE_CONCRETE_TYPES_PLAN.md) §7, "P5, as landed").
+The package exposes the following concrete types.
 
 | Type | Shape | Was |
 |---|---|---|
@@ -656,9 +654,9 @@ The package has no public interface left and no `Abstractions/` folder
   Studio's SQL workspace), and an observer overrides `protected` hooks instead of implementing public ones.
   An observer cannot forward to another observer instance: outside this assembly the hooks are
   protected (CS1540), so an application that needs several sinks fans out inside one subclass
-  (plan §7, "P5, as landed", owner review 38).
+  (owner decision 38, 2026-10-07).
   The sealed `SqlConnection` shares its name with `Microsoft.Data.SqlClient.SqlConnection`; a
-  file that imports both namespaces aliases one (plan §11, R11).
+  file that imports both namespaces aliases one.
 - **Disposal is final for the instance.** The pool now reuses an internal connector behind a new core lease on
   every rent (#1313); `SqlConnection` keeps its own disposed flag, as `GraphConnection` and
   `BlobConnection` do: after `DisposeAsync` or `AbortAsync` every command throws

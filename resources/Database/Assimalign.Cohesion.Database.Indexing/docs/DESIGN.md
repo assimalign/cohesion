@@ -225,9 +225,8 @@ verification remains the external hardening gate, not a local benchmark claim.
 
 ### Type shape: sealed types, no interfaces (#1258)
 
-The area is concrete-first (`.claude/rules/database-area.md`), and the B+Tree is the one
-index structure the engine ships, so phase 2 of the concrete-types program
-(`docs/programs/DATABASE_CONCRETE_TYPES_PLAN.md`) left the project without an interface:
+The engine ships one index structure, the B+Tree. Its public types follow the
+[Database type-shape rules](../../../../.claude/rules/database-area.md#type-shape).
 
 - **`BTreeIndex`** (was `IIndex` over an internal class) and **`BTreeCursor`** (was
   `IIndexCursor`, returned by `BTreeIndex.OpenCursor`) are sealed public types with internal
@@ -1049,14 +1048,13 @@ and a duplicate identity are the caller's and write none.
 ## Diagnostics
 
 The index raises its own events through one internal event source, named for the assembly:
-`Assimalign.Cohesion.Database.Indexing` (`src/Internal/EventSource/IndexEventSource.cs`; catalog:
-`docs/programs/DATABASE_EVENT_SOURCES_PLAN.md` §4.4). Every engine model's secondary indexes are
+`Assimalign.Cohesion.Database.Indexing` (`src/Internal/EventSource/IndexEventSource.cs`). Every engine model's secondary indexes are
 `BTreeIndex` trees under a `BTreeIndexManager`, so the one source covers the indexes of every
 engine. The `database` payload is the name of the storage whose pages hold the tree: the manager
 reads it from `BTreeIndexManagerOptions.Storage`, and a tree from the storage it was attached
 over, inside the enabled check. Payloads name an index by its owning object's id and its name and
 a page by its id; no key, entry reference or other indexed value is ever written (event-source.md
-rule 11; plan D8). `objectId` is written as a `long`, as every other unsigned identifier of the
+rule 11; #1343 D8). `objectId` is written as a `long`, as every other unsigned identifier of the
 area is (`transactionSequence`, `pageId`). The conventions every Database source shares are in the
 area's [`DESIGN.md`](../../../../docs/resources/Database/DESIGN.md#diagnostics-one-event-source-per-assembly).
 
@@ -1085,7 +1083,7 @@ storage buffer pool's events. A listener must not call back into the same index.
 
 No counters: a tree has no transition its storage does not already count (page reads and writes
 are the storage source's), and a split rate would be a process-global counter on the insert path
-(plan D6). The split and invariant checks add one `IsEnabled` test to a split, which already
+(#1343 D6). The split and invariant checks add one `IsEnabled` test to a split, which already
 writes two or three pages; no event is written on a lookup, a cursor or an insert that fits.
 
 ## Non-goals

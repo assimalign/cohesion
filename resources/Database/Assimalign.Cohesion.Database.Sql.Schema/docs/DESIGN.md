@@ -121,8 +121,7 @@ builder calls cannot change the declaration. Reusing that declaration in a later
 therefore reuses the immutable compiled shape, its canonical document and its hash. Concurrent
 first compiles may duplicate the same deterministic work, as concurrent first identity reads may.
 
-**Standalone since B1** (owner decisions 50, 57 and 59 of 2026-10-09,
-`docs/programs/DATABASE_ENGINE_EXTENSIBILITY_DESIGN.md`). `SqlCompiledSchema` used to derive the
+**Standalone compiled schema** (owner decisions 50, 57 and 59 of 2026-10-09). `SqlCompiledSchema` used to derive the
 area root's model-agnostic `CompiledSchema`, which carried an engine `Model` and recomputed the
 canonical document and its SHA-256 on every read (one apply read each twice). The root keeps no
 schema type now; the compiled schema owns its `Format`, `Name` and `AllowsDestructiveChanges`, and
@@ -189,7 +188,7 @@ a redefined domain is a drop and an add, and the columns declared with it change
 `AlterColumn` steps. A domain is registered on the engine, not stored in the database, so a SQL
 engine renders no statement for either step.
 
-**Column defaults (B2 round 2, owner decision 2026-10-11).**
+**Column defaults (owner decision 74, 2026-10-11).**
 `table.Default<TValue>(selector, value)` declares a column's default from a CLR value, including
 the column if no earlier verb mentioned it. `Default(row => row.Status, "pending")` renders
 `'pending'`, `Default(row => row.Quantity, 7)` renders `7`, and Boolean and null values render
@@ -297,7 +296,7 @@ is not `IMMUTABLE` (`CS03101`). The arguments are meant to be constant strings, 
 `Sdk.Database` build task extracts the same constraint without running the program and its
 document and hash equal the runtime compiler's.
 
-**Concrete types (concrete-types plan, phase 4, §6.7).** Until phase 4 the declaration
+**Concrete schema declarations (#1260).** Until phase 4 the declaration
 surface was fifteen public interfaces: `ISqlSchema`, the four builder contracts
 (`ISqlSchemaBuilder`, `ISqlTableBuilder<TRow>`, `ISqlTypeBuilder`,
 `ISqlPrincipalBuilder`), the trigger context `ISqlTriggerContext`, and nine declaration
@@ -339,7 +338,7 @@ planning.
 
 ## Diagnostics
 
-No EventSource (batch D part 1, #1349, reviewed 2026-10-11). Compilation also runs in application
+Sql.Schema owns no EventSource (#1349, reviewed 2026-10-11). Compilation also runs in application
 composition through `SqlSchema.Compile`; canonical serialization, validation and migration planning
 are in-memory transformations callable at runtime. `SqlCompiledSchemaSerializer.Read`/`ReadAsync`
 and `Write`/`WriteAsync` do file I/O, including creating the destination directory on writes. Their

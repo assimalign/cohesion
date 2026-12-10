@@ -12,9 +12,8 @@ projects under `resources/Database/`. This file also loads for `Sdk.Database` an
 because they bind the area's type names (the extractor's metadata-name strings, Studio's engine
 casts). Code in those projects keeps the general rules, interface-first included. The rules here
 layer on `resource-areas.md`, whose hosting-isolation rules (COHRES001/002/004) apply
-here unchanged. The plan that moves the existing code onto these rules, phase by phase, is
-`docs/programs/DATABASE_CONCRETE_TYPES_PLAN.md` (epic #1255, phases #1256–#1264); the owner
-decision is O34a in `docs/DEVELOPER_EXPERIENCE_DESIGN.md`.
+here unchanged. The [Database area record](../../docs/resources/Database/DESIGN.md#concrete-first-owner-decisions)
+identifies the decisions under #1255 and O34a.
 
 ## The concrete-first rule (owner decision, 2026-10-04)
 
