@@ -43,7 +43,59 @@ internal static class Program
             checks++;
         }
 
-        Console.WriteLine($"Database.Types.Text NativeAOT: {checks}/5 checks passed.");
-        return checks == 5 ? 0 : 1;
+        TextAnalyzer analyzer = TextAnalyzer.English;
+        TextVector document = analyzer.Analyze("Fox is running.");
+        TextQuery explicitQuery = TextQuery.Create(TextQueryNode.Create(TextQueryKind.Phrase,
+            TextQueryNode.Create("fox"), TextQueryNode.Create("run"), distance: 2));
+        TextQuery operators = TextQuery.Parse(analyzer, "FOX <2> running");
+        if (operators.Equals(explicitQuery) && TextQuery.ParseLiteral(operators.ToString()).Equals(explicitQuery)
+            && TextQuery.ParseCanonical(operators.ToString()).Equals(explicitQuery) && operators.Matches(document))
+        {
+            checks++;
+        }
+
+        TextQuery plain = TextQuery.ParsePlain(analyzer, "fox running");
+        if (plain.Matches(document) && !plain.Matches(analyzer.Analyze("fox")))
+        {
+            checks++;
+        }
+
+        if (TextQuery.ParsePhrase(analyzer, "fox is running").Equals(operators))
+        {
+            checks++;
+        }
+
+        TextQuery web = TextQuery.ParseWeb(analyzer, "\"fox is running\" -owl");
+        if (web.Matches(document) && !web.Matches(analyzer.Analyze("Fox is running past an owl.")))
+        {
+            checks++;
+        }
+
+        TextQuery optional = TextQuery.ParseLucene(analyzer, "+fox running");
+        TextQuery required = TextQuery.ParsePlain(analyzer, "fox");
+        TextVector foxOnly = analyzer.Analyze("fox");
+        if (optional.Matches(foxOnly) && !optional.Matches(analyzer.Analyze("running"))
+            && optional.Equals(TextQuery.ParseCanonical(optional.ToString())))
+        {
+            checks++;
+        }
+
+        float[] weights = [0.15f, 0.25f, 0.5f, 1f];
+        if (operators.Rank(document, weights, TextRankNormalization.RankPlusOne) > 0
+            && optional.Rank(document) > required.Rank(document) && optional.Rank(foxOnly) == required.Rank(foxOnly))
+        {
+            checks++;
+        }
+
+        if (operators.RankCoverDensity(document, weights, TextRankNormalization.RankPlusOne) > 0
+            && optional.RankCoverDensity(document) > required.RankCoverDensity(document)
+            && optional.RankCoverDensity(foxOnly) == required.RankCoverDensity(foxOnly))
+        {
+            checks++;
+        }
+
+        const int expectedChecks = 12;
+        Console.WriteLine($"Database.Types.Text NativeAOT: {checks}/{expectedChecks} checks passed.");
+        return checks == expectedChecks ? 0 : 1;
     }
 }

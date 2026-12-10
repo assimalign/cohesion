@@ -1,0 +1,1737 @@
+case_id	function	config	input	result	sqlstate	message
+empty	to_tsquery	simple			\N	\N
+space	to_tsquery	simple	    		\N	\N
+whitespace	to_tsquery	simple	\t\r\n 		\N	\N
+one	to_tsquery	simple	fox	'fox'	\N	\N
+case-stems	to_tsquery	simple	RUNNING	'running'	\N	\N
+surrounding-space	to_tsquery	simple	   RUNNERS   	'runners'	\N	\N
+repeated	to_tsquery	simple	fox fox fox	\N	42601	syntax error in tsquery: "fox fox fox"
+interleaved	to_tsquery	simple	cat fox cat fox	\N	42601	syntax error in tsquery: "cat fox cat fox"
+stop-only	to_tsquery	simple	the	'the'	\N	\N
+stop-chain	to_tsquery	simple	the and a	\N	42601	syntax error in tsquery: "the and a"
+stop-initial	to_tsquery	simple	the and fox	\N	42601	syntax error in tsquery: "the and fox"
+stop-final	to_tsquery	simple	fox the and	\N	42601	syntax error in tsquery: "fox the and"
+stop-middle	to_tsquery	simple	fox the and cat	\N	42601	syntax error in tsquery: "fox the and cat"
+stop-edges-and-middle	to_tsquery	simple	the red and the fox or the	\N	42601	syntax error in tsquery: "the red and the fox or the"
+whitespace-mixed	to_tsquery	simple	fox\tcat\r\nown\nmouse	\N	42601	syntax error in tsquery: "fox\tcat\r\nown\nmouse"
+literal-backslash	to_tsquery	simple	fox\\cat	'foxcat'	\N	\N
+punctuation	to_tsquery	simple	,;?!	\N	42601	syntax error in tsquery: ",;?!"
+punctuation-split	to_tsquery	simple	fox, cat; owl	\N	42601	syntax error in tsquery: "fox, cat; owl"
+quoted-phrase	to_tsquery	simple	"quick brown fox"	\N	42601	syntax error in tsquery: ""quick brown fox""
+double-operator	to_tsquery	simple	fox && cat	\N	42601	syntax error in tsquery: "fox && cat"
+stray-close	to_tsquery	simple	fox )	\N	42601	syntax error in tsquery: "fox )"
+unterminated-quote	to_tsquery	simple	"red fox	\N	42601	syntax error in tsquery: ""red fox"
+negative	to_tsquery	simple	-fox	'fox'	\N	\N
+latin-nfc	to_tsquery	simple	café	'café'	\N	\N
+latin-nfd	to_tsquery	simple	naïve	'naïve'	\N	\N
+nonlatin	to_tsquery	simple	中文 日本語 Привет مرحبا	\N	42601	syntax error in tsquery: "中文 日本語 Привет مرحبا"
+supplementary	to_tsquery	simple	𐐀	'𐐨'	\N	\N
+marks	to_tsquery	simple	हिन्दी كَتَبَ שָׁלוֹם	\N	42601	syntax error in tsquery: "हिन्दी كَتَبَ שָׁלוֹם"
+ascii-and-nonascii-digits	to_tsquery	simple	abc123 ١٢٣ １２３	\N	42601	syntax error in tsquery: "abc123 ١٢٣ １２３"
+digit-and-stemming	to_tsquery	simple	covid19s 4wheeling mp3players abc١٢٣s	\N	42601	syntax error in tsquery: "covid19s 4wheeling mp3players abc١٢٣s"
+not	to_tsquery	simple	!fox	!'fox'	\N	\N
+consecutive-not	to_tsquery	simple	!!!fox	!!!'fox'	\N	\N
+zero-distance	to_tsquery	simple	fox <0> cat	'fox' <0> 'cat'	\N	\N
+one-distance	to_tsquery	simple	fox <1> cat	'fox' <-> 'cat'	\N	\N
+two-distance	to_tsquery	simple	fox <2> cat	'fox' <2> 'cat'	\N	\N
+distance-leading-zeros	to_tsquery	simple	fox<0002>cat	'fox' <2> 'cat'	\N	\N
+parentheses	to_tsquery	simple	(((fox)))	'fox'	\N	\N
+all-operators	to_tsquery	simple	!fox <-> cat & owl | rat	!'fox' <-> 'cat' & 'owl' | 'rat'	\N	\N
+not-group	to_tsquery	simple	!(fox | !cat)	!( 'fox' | !'cat' )	\N	\N
+not-phrase-left	to_tsquery	simple	!fox <-> cat	!'fox' <-> 'cat'	\N	\N
+not-phrase-right	to_tsquery	simple	fox <-> !cat	'fox' <-> !'cat'	\N	\N
+not-whole-phrase	to_tsquery	simple	!(fox <-> cat)	!( 'fox' <-> 'cat' )	\N	\N
+weighted-phrase	to_tsquery	simple	fox:AB <2> cat:*DC	'fox':AB <2> 'cat':*CD	\N	\N
+quoted-word	to_tsquery	simple	'Fox'	'fox'	\N	\N
+quoted-spaces	to_tsquery	simple	'the running and the jumping cat'	'the' <-> 'running' <-> 'and' <-> 'the' <-> 'jumping' <-> 'cat'	\N	\N
+quoted-vanishes	to_tsquery	simple	'the and'	'the' <-> 'and'	\N	\N
+quoted-modifiers	to_tsquery	simple	'red and blue':*AD	'red':*AD <-> 'and':*AD <-> 'blue':*AD	\N	\N
+quoted-punctuation	to_tsquery	simple	'fox&cat|rat'	'fox' <-> 'cat' <-> 'rat'	\N	\N
+quoted-quote-doubled	to_tsquery	simple	'dog''s bone' & fox	'dog' <-> 's' <-> 'bone' & 'fox'	\N	\N
+quoted-quote-escaped	to_tsquery	simple	'dog\\'s bone' & fox	'dog' <-> 's' <-> 'bone' & 'fox'	\N	\N
+quoted-backslash	to_tsquery	simple	'red\\\\blue' & fox	'red' <-> 'blue' & 'fox'	\N	\N
+escaped-space	to_tsquery	simple	red\\ fox	'red' <-> 'fox'	\N	\N
+escaped-and	to_tsquery	simple	cat\\&dog	'cat' <-> 'dog'	\N	\N
+escaped-parens	to_tsquery	simple	red\\(fox\\)	'red' <-> 'fox'	\N	\N
+quoted-newline	to_tsquery	simple	'red\n\tfox'	'red' <-> 'fox'	\N	\N
+mixed-case-suffix	to_tsquery	simple	fox:cBaD*	'fox':*ABCD	\N	\N
+repeated-suffix	to_tsquery	simple	fox:**aaDD**	'fox':*AD	\N	\N
+empty-suffix	to_tsquery	simple	fox:	'fox'	\N	\N
+bad-suffix	to_tsquery	simple	fox:AX	\N	42601	syntax error in tsquery: "fox:AX"
+space-in-suffix	to_tsquery	simple	fox: A	\N	42601	syntax error in tsquery: "fox: A"
+two-colons	to_tsquery	simple	fox::A	\N	42601	syntax error in tsquery: "fox::A"
+suffix-without-operand	to_tsquery	simple	:*A	\N	42601	syntax error in tsquery: ":*A"
+bare-and	to_tsquery	simple	&	\N	42601	syntax error in tsquery: "&"
+bare-or	to_tsquery	simple	|	\N	42601	syntax error in tsquery: "|"
+bare-not	to_tsquery	simple	!	\N	42601	no operand in tsquery: "!"
+bare-phrase	to_tsquery	simple	<->	\N	42601	syntax error in tsquery: "<->"
+double-or	to_tsquery	simple	fox || cat	\N	42601	syntax error in tsquery: "fox || cat"
+double-phrase	to_tsquery	simple	fox<-><->cat	\N	42601	syntax error in tsquery: "fox<-><->cat"
+infix-not	to_tsquery	simple	fox ! cat	\N	42601	syntax error in tsquery: "fox ! cat"
+leading-or	to_tsquery	simple	| fox	\N	42601	syntax error in tsquery: "| fox"
+trailing-and	to_tsquery	simple	fox &	\N	42601	no operand in tsquery: "fox &"
+adjacent-operands	to_tsquery	simple	fox cat	\N	42601	syntax error in tsquery: "fox cat"
+adjacent-groups	to_tsquery	simple	(fox)(cat)	\N	42601	syntax error in tsquery: "(fox)(cat)"
+empty-group	to_tsquery	simple	()	\N	42601	syntax error in tsquery: "()"
+unclosed-group	to_tsquery	simple	((fox)	\N	42601	syntax error in tsquery: "((fox)"
+empty-quoted	to_tsquery	simple	''	\N	42601	syntax error in tsquery: "''"
+unclosed-operand	to_tsquery	simple	'red fox	\N	42601	syntax error in tsquery: "'red fox"
+dangling-escape	to_tsquery	simple	fox\\	\N	42601	there is no escaped character: "fox\\"
+incomplete-distance	to_tsquery	simple	fox <2 cat	\N	42601	syntax error in tsquery: "fox <2 cat"
+quoted-distance	to_tsquery	simple	fox <'2'> cat	\N	42601	syntax error in tsquery: "fox <'2'> cat"
+negative-distance	to_tsquery	simple	fox <-2> cat	\N	42601	syntax error in tsquery: "fox <-2> cat"
+missing-distance	to_tsquery	simple	fox <> cat	\N	42601	syntax error in tsquery: "fox <> cat"
+nondecimal-distance	to_tsquery	simple	fox <1.5> cat	\N	42601	syntax error in tsquery: "fox <1.5> cat"
+distance-with-spaces	to_tsquery	simple	fox < 2 > cat	\N	42601	syntax error in tsquery: "fox < 2 > cat"
+integer-overflow	to_tsquery	simple	fox <9999999999999999999999> cat	\N	22023	distance in phrase operator must be an integer value between zero and 16384 inclusive
+stop-negation	to_tsquery	simple	!the	!'the'	\N	\N
+stop-nested-negation	to_tsquery	simple	!(the | cat)	!( 'the' | 'cat' )	\N	\N
+stop-in-left-subtree	to_tsquery	simple	(cat <2> the) <3> fox	'cat' <2> 'the' <3> 'fox'	\N	\N
+stop-in-right-subtree	to_tsquery	simple	cat <2> (the <3> fox)	'cat' <2> ( 'the' <3> 'fox' )	\N	\N
+stop-between-groups	to_tsquery	simple	(cat <2> the) <3> (and <4> fox)	'cat' <2> 'the' <3> ( 'and' <4> 'fox' )	\N	\N
+stop-only-subtree	to_tsquery	simple	cat <-> (the & and) <-> fox	'cat' <-> ( 'the' & 'and' ) <-> 'fox'	\N	\N
+stop-under-negated-phrase	to_tsquery	simple	cat <2> !(the <3> fox)	'cat' <2> !( 'the' <3> 'fox' )	\N	\N
+stop-under-boolean-phrase	to_tsquery	simple	(cat <2> the) <3> (fox | rat)	'cat' <2> 'the' <3> ( 'fox' | 'rat' )	\N	\N
+stop-vanishing-branch	to_tsquery	simple	(the & and) | (of <2> the)	'the' & 'and' | 'of' <2> 'the'	\N	\N
+weights-00	to_tsquery	simple	fox	'fox'	\N	\N
+weights-00-prefix	to_tsquery	simple	fox:*	'fox':*	\N	\N
+weights-01	to_tsquery	simple	fox:A	'fox':A	\N	\N
+weights-01-prefix	to_tsquery	simple	fox:*A	'fox':*A	\N	\N
+weights-02	to_tsquery	simple	fox:B	'fox':B	\N	\N
+weights-02-prefix	to_tsquery	simple	fox:*B	'fox':*B	\N	\N
+weights-03	to_tsquery	simple	fox:AB	'fox':AB	\N	\N
+weights-03-prefix	to_tsquery	simple	fox:*AB	'fox':*AB	\N	\N
+weights-04	to_tsquery	simple	fox:C	'fox':C	\N	\N
+weights-04-prefix	to_tsquery	simple	fox:*C	'fox':*C	\N	\N
+weights-05	to_tsquery	simple	fox:AC	'fox':AC	\N	\N
+weights-05-prefix	to_tsquery	simple	fox:*AC	'fox':*AC	\N	\N
+weights-06	to_tsquery	simple	fox:BC	'fox':BC	\N	\N
+weights-06-prefix	to_tsquery	simple	fox:*BC	'fox':*BC	\N	\N
+weights-07	to_tsquery	simple	fox:ABC	'fox':ABC	\N	\N
+weights-07-prefix	to_tsquery	simple	fox:*ABC	'fox':*ABC	\N	\N
+weights-08	to_tsquery	simple	fox:D	'fox':D	\N	\N
+weights-08-prefix	to_tsquery	simple	fox:*D	'fox':*D	\N	\N
+weights-09	to_tsquery	simple	fox:AD	'fox':AD	\N	\N
+weights-09-prefix	to_tsquery	simple	fox:*AD	'fox':*AD	\N	\N
+weights-10	to_tsquery	simple	fox:BD	'fox':BD	\N	\N
+weights-10-prefix	to_tsquery	simple	fox:*BD	'fox':*BD	\N	\N
+weights-11	to_tsquery	simple	fox:ABD	'fox':ABD	\N	\N
+weights-11-prefix	to_tsquery	simple	fox:*ABD	'fox':*ABD	\N	\N
+weights-12	to_tsquery	simple	fox:CD	'fox':CD	\N	\N
+weights-12-prefix	to_tsquery	simple	fox:*CD	'fox':*CD	\N	\N
+weights-13	to_tsquery	simple	fox:ACD	'fox':ACD	\N	\N
+weights-13-prefix	to_tsquery	simple	fox:*ACD	'fox':*ACD	\N	\N
+weights-14	to_tsquery	simple	fox:BCD	'fox':BCD	\N	\N
+weights-14-prefix	to_tsquery	simple	fox:*BCD	'fox':*BCD	\N	\N
+weights-15	to_tsquery	simple	fox:ABCD	'fox':ABCD	\N	\N
+weights-15-prefix	to_tsquery	simple	fox:*ABCD	'fox':*ABCD	\N	\N
+stop-left-and	to_tsquery	simple	the & fox	'the' & 'fox'	\N	\N
+stop-right-and	to_tsquery	simple	fox & the	'fox' & 'the'	\N	\N
+stop-both-and	to_tsquery	simple	the & and	'the' & 'and'	\N	\N
+bind-and-and	to_tsquery	simple	fox & cat & rat	'fox' & 'cat' & 'rat'	\N	\N
+left-and-and	to_tsquery	simple	(fox & cat) & rat	'fox' & 'cat' & 'rat'	\N	\N
+right-and-and	to_tsquery	simple	fox & (cat & rat)	'fox' & 'cat' & 'rat'	\N	\N
+bind-and-or	to_tsquery	simple	fox & cat | rat	'fox' & 'cat' | 'rat'	\N	\N
+left-and-or	to_tsquery	simple	(fox & cat) | rat	'fox' & 'cat' | 'rat'	\N	\N
+right-and-or	to_tsquery	simple	fox & (cat | rat)	'fox' & ( 'cat' | 'rat' )	\N	\N
+bind-and-phrase	to_tsquery	simple	fox & cat <-> rat	'fox' & 'cat' <-> 'rat'	\N	\N
+left-and-phrase	to_tsquery	simple	(fox & cat) <-> rat	( 'fox' & 'cat' ) <-> 'rat'	\N	\N
+right-and-phrase	to_tsquery	simple	fox & (cat <-> rat)	'fox' & 'cat' <-> 'rat'	\N	\N
+bind-and-distance	to_tsquery	simple	fox & cat <3> rat	'fox' & 'cat' <3> 'rat'	\N	\N
+left-and-distance	to_tsquery	simple	(fox & cat) <3> rat	( 'fox' & 'cat' ) <3> 'rat'	\N	\N
+right-and-distance	to_tsquery	simple	fox & (cat <3> rat)	'fox' & 'cat' <3> 'rat'	\N	\N
+stop-left-or	to_tsquery	simple	the | fox	'the' | 'fox'	\N	\N
+stop-right-or	to_tsquery	simple	fox | the	'fox' | 'the'	\N	\N
+stop-both-or	to_tsquery	simple	the | and	'the' | 'and'	\N	\N
+bind-or-and	to_tsquery	simple	fox | cat & rat	'fox' | 'cat' & 'rat'	\N	\N
+left-or-and	to_tsquery	simple	(fox | cat) & rat	( 'fox' | 'cat' ) & 'rat'	\N	\N
+right-or-and	to_tsquery	simple	fox | (cat & rat)	'fox' | 'cat' & 'rat'	\N	\N
+bind-or-or	to_tsquery	simple	fox | cat | rat	'fox' | 'cat' | 'rat'	\N	\N
+left-or-or	to_tsquery	simple	(fox | cat) | rat	'fox' | 'cat' | 'rat'	\N	\N
+right-or-or	to_tsquery	simple	fox | (cat | rat)	'fox' | 'cat' | 'rat'	\N	\N
+bind-or-phrase	to_tsquery	simple	fox | cat <-> rat	'fox' | 'cat' <-> 'rat'	\N	\N
+left-or-phrase	to_tsquery	simple	(fox | cat) <-> rat	( 'fox' | 'cat' ) <-> 'rat'	\N	\N
+right-or-phrase	to_tsquery	simple	fox | (cat <-> rat)	'fox' | 'cat' <-> 'rat'	\N	\N
+bind-or-distance	to_tsquery	simple	fox | cat <3> rat	'fox' | 'cat' <3> 'rat'	\N	\N
+left-or-distance	to_tsquery	simple	(fox | cat) <3> rat	( 'fox' | 'cat' ) <3> 'rat'	\N	\N
+right-or-distance	to_tsquery	simple	fox | (cat <3> rat)	'fox' | 'cat' <3> 'rat'	\N	\N
+stop-left-phrase	to_tsquery	simple	the <-> fox	'the' <-> 'fox'	\N	\N
+stop-right-phrase	to_tsquery	simple	fox <-> the	'fox' <-> 'the'	\N	\N
+stop-both-phrase	to_tsquery	simple	the <-> and	'the' <-> 'and'	\N	\N
+bind-phrase-and	to_tsquery	simple	fox <-> cat & rat	'fox' <-> 'cat' & 'rat'	\N	\N
+left-phrase-and	to_tsquery	simple	(fox <-> cat) & rat	'fox' <-> 'cat' & 'rat'	\N	\N
+right-phrase-and	to_tsquery	simple	fox <-> (cat & rat)	'fox' <-> ( 'cat' & 'rat' )	\N	\N
+bind-phrase-or	to_tsquery	simple	fox <-> cat | rat	'fox' <-> 'cat' | 'rat'	\N	\N
+left-phrase-or	to_tsquery	simple	(fox <-> cat) | rat	'fox' <-> 'cat' | 'rat'	\N	\N
+right-phrase-or	to_tsquery	simple	fox <-> (cat | rat)	'fox' <-> ( 'cat' | 'rat' )	\N	\N
+bind-phrase-phrase	to_tsquery	simple	fox <-> cat <-> rat	'fox' <-> 'cat' <-> 'rat'	\N	\N
+left-phrase-phrase	to_tsquery	simple	(fox <-> cat) <-> rat	'fox' <-> 'cat' <-> 'rat'	\N	\N
+right-phrase-phrase	to_tsquery	simple	fox <-> (cat <-> rat)	'fox' <-> ( 'cat' <-> 'rat' )	\N	\N
+bind-phrase-distance	to_tsquery	simple	fox <-> cat <3> rat	'fox' <-> 'cat' <3> 'rat'	\N	\N
+left-phrase-distance	to_tsquery	simple	(fox <-> cat) <3> rat	'fox' <-> 'cat' <3> 'rat'	\N	\N
+right-phrase-distance	to_tsquery	simple	fox <-> (cat <3> rat)	'fox' <-> ( 'cat' <3> 'rat' )	\N	\N
+stop-left-distance	to_tsquery	simple	the <3> fox	'the' <3> 'fox'	\N	\N
+stop-right-distance	to_tsquery	simple	fox <3> the	'fox' <3> 'the'	\N	\N
+stop-both-distance	to_tsquery	simple	the <3> and	'the' <3> 'and'	\N	\N
+bind-distance-and	to_tsquery	simple	fox <3> cat & rat	'fox' <3> 'cat' & 'rat'	\N	\N
+left-distance-and	to_tsquery	simple	(fox <3> cat) & rat	'fox' <3> 'cat' & 'rat'	\N	\N
+right-distance-and	to_tsquery	simple	fox <3> (cat & rat)	'fox' <3> ( 'cat' & 'rat' )	\N	\N
+bind-distance-or	to_tsquery	simple	fox <3> cat | rat	'fox' <3> 'cat' | 'rat'	\N	\N
+left-distance-or	to_tsquery	simple	(fox <3> cat) | rat	'fox' <3> 'cat' | 'rat'	\N	\N
+right-distance-or	to_tsquery	simple	fox <3> (cat | rat)	'fox' <3> ( 'cat' | 'rat' )	\N	\N
+bind-distance-phrase	to_tsquery	simple	fox <3> cat <-> rat	'fox' <3> 'cat' <-> 'rat'	\N	\N
+left-distance-phrase	to_tsquery	simple	(fox <3> cat) <-> rat	'fox' <3> 'cat' <-> 'rat'	\N	\N
+right-distance-phrase	to_tsquery	simple	fox <3> (cat <-> rat)	'fox' <3> ( 'cat' <-> 'rat' )	\N	\N
+bind-distance-distance	to_tsquery	simple	fox <3> cat <3> rat	'fox' <3> 'cat' <3> 'rat'	\N	\N
+left-distance-distance	to_tsquery	simple	(fox <3> cat) <3> rat	'fox' <3> 'cat' <3> 'rat'	\N	\N
+right-distance-distance	to_tsquery	simple	fox <3> (cat <3> rat)	'fox' <3> ( 'cat' <3> 'rat' )	\N	\N
+or-lower	to_tsquery	simple	fox or cat	\N	42601	syntax error in tsquery: "fox or cat"
+or-upper	to_tsquery	simple	fox OR cat	\N	42601	syntax error in tsquery: "fox OR cat"
+or-mixed	to_tsquery	simple	fox oR cat	\N	42601	syntax error in tsquery: "fox oR cat"
+or-alone	to_tsquery	simple	OR	'or'	\N	\N
+or-at-start	to_tsquery	simple	OR fox	\N	42601	syntax error in tsquery: "OR fox"
+or-at-end	to_tsquery	simple	fox OR	\N	42601	syntax error in tsquery: "fox OR"
+or-doubled	to_tsquery	simple	fox OR OR cat	\N	42601	syntax error in tsquery: "fox OR OR cat"
+or-at-word-start	to_tsquery	simple	fox orchard cat	\N	42601	syntax error in tsquery: "fox orchard cat"
+or-before-digit	to_tsquery	simple	fox OR2 cat	\N	42601	syntax error in tsquery: "fox OR2 cat"
+or-before-underscore	to_tsquery	simple	fox OR_cat	\N	42601	syntax error in tsquery: "fox OR_cat"
+or-before-mark	to_tsquery	simple	fox OR̈cat	\N	42601	syntax error in tsquery: "fox OR̈cat"
+or-before-nonlatin	to_tsquery	simple	fox OR猫	\N	42601	syntax error in tsquery: "fox OR猫"
+or-before-punctuation	to_tsquery	simple	fox OR, cat	\N	42601	syntax error in tsquery: "fox OR, cat"
+or-before-quote	to_tsquery	simple	fox OR"brown cat"	\N	42601	syntax error in tsquery: "fox OR"brown cat""
+implicit-and-or	to_tsquery	simple	fox owl OR cat rat	\N	42601	syntax error in tsquery: "fox owl OR cat rat"
+excluded-phrase	to_tsquery	simple	fox -"red cat" OR -owl	\N	42601	syntax error in tsquery: "fox -"red cat" OR -owl"
+only-minus	to_tsquery	simple	-		\N	\N
+trailing-minus	to_tsquery	simple	fox -	\N	42601	syntax error in tsquery: "fox -"
+separate-minus	to_tsquery	simple	- fox - cat	\N	42601	syntax error in tsquery: "- fox - cat"
+double-minus	to_tsquery	simple	--fox	'fox'	\N	\N
+separated-negatives	to_tsquery	simple	fox -cat -owl	\N	42601	syntax error in tsquery: "fox -cat -owl"
+quoted-or-minus	to_tsquery	simple	"red OR -fox"	\N	42601	syntax error in tsquery: ""red OR -fox""
+quoted-gaps	to_tsquery	simple	"the red and the fox of"	\N	42601	syntax error in tsquery: ""the red and the fox of""
+quoted-only-stops	to_tsquery	simple	"of the" OR "and the"	\N	42601	syntax error in tsquery: ""of the" OR "and the""
+quoted-with-extra-quote	to_tsquery	simple	"red fox""cat"	\N	42601	syntax error in tsquery: ""red fox""cat""
+unmatched-quote	to_tsquery	simple	owl -"cat and fox	\N	42601	syntax error in tsquery: "owl -"cat and fox"
+empty-phrase	to_tsquery	simple	fox "" cat	\N	42601	syntax error in tsquery: "fox "" cat"
+ignored-operators	to_tsquery	simple	(!foo && bar) || | quux	\N	42601	syntax error in tsquery: "(!foo && bar) || | quux"
+ignored-phrase-syntax	to_tsquery	simple	cat <-> fox	'cat' <-> 'fox'	\N	\N
+ignored-suffixes	to_tsquery	simple	fox:AB* owl:*D	\N	42601	syntax error in tsquery: "fox:AB* owl:*D"
+stray-syntax	to_tsquery	simple	(( )) && ! | - "	\N	42601	syntax error in tsquery: "(( )) && ! | - ""
+empty	plainto_tsquery	simple			\N	\N
+space	plainto_tsquery	simple	    		\N	\N
+whitespace	plainto_tsquery	simple	\t\r\n 		\N	\N
+one	plainto_tsquery	simple	fox	'fox'	\N	\N
+case-stems	plainto_tsquery	simple	RUNNING	'running'	\N	\N
+surrounding-space	plainto_tsquery	simple	   RUNNERS   	'runners'	\N	\N
+repeated	plainto_tsquery	simple	fox fox fox	'fox' & 'fox' & 'fox'	\N	\N
+interleaved	plainto_tsquery	simple	cat fox cat fox	'cat' & 'fox' & 'cat' & 'fox'	\N	\N
+stop-only	plainto_tsquery	simple	the	'the'	\N	\N
+stop-chain	plainto_tsquery	simple	the and a	'the' & 'and' & 'a'	\N	\N
+stop-initial	plainto_tsquery	simple	the and fox	'the' & 'and' & 'fox'	\N	\N
+stop-final	plainto_tsquery	simple	fox the and	'fox' & 'the' & 'and'	\N	\N
+stop-middle	plainto_tsquery	simple	fox the and cat	'fox' & 'the' & 'and' & 'cat'	\N	\N
+stop-edges-and-middle	plainto_tsquery	simple	the red and the fox or the	'the' & 'red' & 'and' & 'the' & 'fox' & 'or' & 'the'	\N	\N
+whitespace-mixed	plainto_tsquery	simple	fox\tcat\r\nown\nmouse	'fox' & 'cat' & 'own' & 'mouse'	\N	\N
+literal-backslash	plainto_tsquery	simple	fox\\cat	'fox' & 'cat'	\N	\N
+punctuation	plainto_tsquery	simple	,;?!		\N	\N
+punctuation-split	plainto_tsquery	simple	fox, cat; owl	'fox' & 'cat' & 'owl'	\N	\N
+quoted-phrase	plainto_tsquery	simple	"quick brown fox"	'quick' & 'brown' & 'fox'	\N	\N
+double-operator	plainto_tsquery	simple	fox && cat	'fox' & 'cat'	\N	\N
+stray-close	plainto_tsquery	simple	fox )	'fox'	\N	\N
+unterminated-quote	plainto_tsquery	simple	"red fox	'red' & 'fox'	\N	\N
+negative	plainto_tsquery	simple	-fox	'fox'	\N	\N
+latin-nfc	plainto_tsquery	simple	café	'café'	\N	\N
+latin-nfd	plainto_tsquery	simple	naïve	'naïve'	\N	\N
+nonlatin	plainto_tsquery	simple	中文 日本語 Привет مرحبا	'中文' & '日本語' & 'привет' & 'مرحبا'	\N	\N
+supplementary	plainto_tsquery	simple	𐐀	'𐐨'	\N	\N
+marks	plainto_tsquery	simple	हिन्दी كَتَبَ שָׁלוֹם	'हिन्दी' & 'كَتَبَ' & 'שָׁלוֹם'	\N	\N
+ascii-and-nonascii-digits	plainto_tsquery	simple	abc123 ١٢٣ １２３	'abc123' & '١٢٣' & '１２３'	\N	\N
+digit-and-stemming	plainto_tsquery	simple	covid19s 4wheeling mp3players abc١٢٣s	'covid19s' & '4wheeling' & 'mp3players' & 'abc١٢٣s'	\N	\N
+not	plainto_tsquery	simple	!fox	'fox'	\N	\N
+consecutive-not	plainto_tsquery	simple	!!!fox	'fox'	\N	\N
+zero-distance	plainto_tsquery	simple	fox <0> cat	'fox' & '0' & 'cat'	\N	\N
+one-distance	plainto_tsquery	simple	fox <1> cat	'fox' & '1' & 'cat'	\N	\N
+two-distance	plainto_tsquery	simple	fox <2> cat	'fox' & '2' & 'cat'	\N	\N
+distance-leading-zeros	plainto_tsquery	simple	fox<0002>cat	'fox' & '0002' & 'cat'	\N	\N
+parentheses	plainto_tsquery	simple	(((fox)))	'fox'	\N	\N
+all-operators	plainto_tsquery	simple	!fox <-> cat & owl | rat	'fox' & 'cat' & 'owl' & 'rat'	\N	\N
+not-group	plainto_tsquery	simple	!(fox | !cat)	'fox' & 'cat'	\N	\N
+not-phrase-left	plainto_tsquery	simple	!fox <-> cat	'fox' & 'cat'	\N	\N
+not-phrase-right	plainto_tsquery	simple	fox <-> !cat	'fox' & 'cat'	\N	\N
+not-whole-phrase	plainto_tsquery	simple	!(fox <-> cat)	'fox' & 'cat'	\N	\N
+weighted-phrase	plainto_tsquery	simple	fox:AB <2> cat:*DC	'fox' & 'ab' & '2' & 'cat' & 'dc'	\N	\N
+quoted-word	plainto_tsquery	simple	'Fox'	'fox'	\N	\N
+quoted-spaces	plainto_tsquery	simple	'the running and the jumping cat'	'the' & 'running' & 'and' & 'the' & 'jumping' & 'cat'	\N	\N
+quoted-vanishes	plainto_tsquery	simple	'the and'	'the' & 'and'	\N	\N
+quoted-modifiers	plainto_tsquery	simple	'red and blue':*AD	'red' & 'and' & 'blue' & 'ad'	\N	\N
+quoted-punctuation	plainto_tsquery	simple	'fox&cat|rat'	'fox' & 'cat' & 'rat'	\N	\N
+quoted-quote-doubled	plainto_tsquery	simple	'dog''s bone' & fox	'dog' & 's' & 'bone' & 'fox'	\N	\N
+quoted-quote-escaped	plainto_tsquery	simple	'dog\\'s bone' & fox	'dog' & 's' & 'bone' & 'fox'	\N	\N
+quoted-backslash	plainto_tsquery	simple	'red\\\\blue' & fox	'red' & 'blue' & 'fox'	\N	\N
+escaped-space	plainto_tsquery	simple	red\\ fox	'red' & 'fox'	\N	\N
+escaped-and	plainto_tsquery	simple	cat\\&dog	'cat' & 'dog'	\N	\N
+escaped-parens	plainto_tsquery	simple	red\\(fox\\)	'red' & 'fox'	\N	\N
+quoted-newline	plainto_tsquery	simple	'red\n\tfox'	'red' & 'fox'	\N	\N
+mixed-case-suffix	plainto_tsquery	simple	fox:cBaD*	'fox' & 'cbad'	\N	\N
+repeated-suffix	plainto_tsquery	simple	fox:**aaDD**	'fox' & 'aadd'	\N	\N
+empty-suffix	plainto_tsquery	simple	fox:	'fox'	\N	\N
+bad-suffix	plainto_tsquery	simple	fox:AX	'fox' & 'ax'	\N	\N
+space-in-suffix	plainto_tsquery	simple	fox: A	'fox' & 'a'	\N	\N
+two-colons	plainto_tsquery	simple	fox::A	'fox' & 'a'	\N	\N
+suffix-without-operand	plainto_tsquery	simple	:*A	'a'	\N	\N
+bare-and	plainto_tsquery	simple	&		\N	\N
+bare-or	plainto_tsquery	simple	|		\N	\N
+bare-not	plainto_tsquery	simple	!		\N	\N
+bare-phrase	plainto_tsquery	simple	<->		\N	\N
+double-or	plainto_tsquery	simple	fox || cat	'fox' & 'cat'	\N	\N
+double-phrase	plainto_tsquery	simple	fox<-><->cat	'fox' & 'cat'	\N	\N
+infix-not	plainto_tsquery	simple	fox ! cat	'fox' & 'cat'	\N	\N
+leading-or	plainto_tsquery	simple	| fox	'fox'	\N	\N
+trailing-and	plainto_tsquery	simple	fox &	'fox'	\N	\N
+adjacent-operands	plainto_tsquery	simple	fox cat	'fox' & 'cat'	\N	\N
+adjacent-groups	plainto_tsquery	simple	(fox)(cat)	'fox' & 'cat'	\N	\N
+empty-group	plainto_tsquery	simple	()		\N	\N
+unclosed-group	plainto_tsquery	simple	((fox)	'fox'	\N	\N
+empty-quoted	plainto_tsquery	simple	''		\N	\N
+unclosed-operand	plainto_tsquery	simple	'red fox	'red' & 'fox'	\N	\N
+dangling-escape	plainto_tsquery	simple	fox\\	'fox'	\N	\N
+incomplete-distance	plainto_tsquery	simple	fox <2 cat	'fox' & '2' & 'cat'	\N	\N
+quoted-distance	plainto_tsquery	simple	fox <'2'> cat	'fox' & '2' & 'cat'	\N	\N
+negative-distance	plainto_tsquery	simple	fox <-2> cat	'fox' & '-2' & 'cat'	\N	\N
+missing-distance	plainto_tsquery	simple	fox <> cat	'fox' & 'cat'	\N	\N
+nondecimal-distance	plainto_tsquery	simple	fox <1.5> cat	'fox' & '1.5' & 'cat'	\N	\N
+distance-with-spaces	plainto_tsquery	simple	fox < 2 > cat	'fox' & '2' & 'cat'	\N	\N
+integer-overflow	plainto_tsquery	simple	fox <9999999999999999999999> cat	'fox' & '9999999999999999999999' & 'cat'	\N	\N
+stop-negation	plainto_tsquery	simple	!the	'the'	\N	\N
+stop-nested-negation	plainto_tsquery	simple	!(the | cat)	'the' & 'cat'	\N	\N
+stop-in-left-subtree	plainto_tsquery	simple	(cat <2> the) <3> fox	'cat' & '2' & 'the' & '3' & 'fox'	\N	\N
+stop-in-right-subtree	plainto_tsquery	simple	cat <2> (the <3> fox)	'cat' & '2' & 'the' & '3' & 'fox'	\N	\N
+stop-between-groups	plainto_tsquery	simple	(cat <2> the) <3> (and <4> fox)	'cat' & '2' & 'the' & '3' & 'and' & '4' & 'fox'	\N	\N
+stop-only-subtree	plainto_tsquery	simple	cat <-> (the & and) <-> fox	'cat' & 'the' & 'and' & 'fox'	\N	\N
+stop-under-negated-phrase	plainto_tsquery	simple	cat <2> !(the <3> fox)	'cat' & '2' & 'the' & '3' & 'fox'	\N	\N
+stop-under-boolean-phrase	plainto_tsquery	simple	(cat <2> the) <3> (fox | rat)	'cat' & '2' & 'the' & '3' & 'fox' & 'rat'	\N	\N
+stop-vanishing-branch	plainto_tsquery	simple	(the & and) | (of <2> the)	'the' & 'and' & 'of' & '2' & 'the'	\N	\N
+weights-00	plainto_tsquery	simple	fox	'fox'	\N	\N
+weights-00-prefix	plainto_tsquery	simple	fox:*	'fox'	\N	\N
+weights-01	plainto_tsquery	simple	fox:A	'fox' & 'a'	\N	\N
+weights-01-prefix	plainto_tsquery	simple	fox:*A	'fox' & 'a'	\N	\N
+weights-02	plainto_tsquery	simple	fox:B	'fox' & 'b'	\N	\N
+weights-02-prefix	plainto_tsquery	simple	fox:*B	'fox' & 'b'	\N	\N
+weights-03	plainto_tsquery	simple	fox:AB	'fox' & 'ab'	\N	\N
+weights-03-prefix	plainto_tsquery	simple	fox:*AB	'fox' & 'ab'	\N	\N
+weights-04	plainto_tsquery	simple	fox:C	'fox' & 'c'	\N	\N
+weights-04-prefix	plainto_tsquery	simple	fox:*C	'fox' & 'c'	\N	\N
+weights-05	plainto_tsquery	simple	fox:AC	'fox' & 'ac'	\N	\N
+weights-05-prefix	plainto_tsquery	simple	fox:*AC	'fox' & 'ac'	\N	\N
+weights-06	plainto_tsquery	simple	fox:BC	'fox' & 'bc'	\N	\N
+weights-06-prefix	plainto_tsquery	simple	fox:*BC	'fox' & 'bc'	\N	\N
+weights-07	plainto_tsquery	simple	fox:ABC	'fox' & 'abc'	\N	\N
+weights-07-prefix	plainto_tsquery	simple	fox:*ABC	'fox' & 'abc'	\N	\N
+weights-08	plainto_tsquery	simple	fox:D	'fox' & 'd'	\N	\N
+weights-08-prefix	plainto_tsquery	simple	fox:*D	'fox' & 'd'	\N	\N
+weights-09	plainto_tsquery	simple	fox:AD	'fox' & 'ad'	\N	\N
+weights-09-prefix	plainto_tsquery	simple	fox:*AD	'fox' & 'ad'	\N	\N
+weights-10	plainto_tsquery	simple	fox:BD	'fox' & 'bd'	\N	\N
+weights-10-prefix	plainto_tsquery	simple	fox:*BD	'fox' & 'bd'	\N	\N
+weights-11	plainto_tsquery	simple	fox:ABD	'fox' & 'abd'	\N	\N
+weights-11-prefix	plainto_tsquery	simple	fox:*ABD	'fox' & 'abd'	\N	\N
+weights-12	plainto_tsquery	simple	fox:CD	'fox' & 'cd'	\N	\N
+weights-12-prefix	plainto_tsquery	simple	fox:*CD	'fox' & 'cd'	\N	\N
+weights-13	plainto_tsquery	simple	fox:ACD	'fox' & 'acd'	\N	\N
+weights-13-prefix	plainto_tsquery	simple	fox:*ACD	'fox' & 'acd'	\N	\N
+weights-14	plainto_tsquery	simple	fox:BCD	'fox' & 'bcd'	\N	\N
+weights-14-prefix	plainto_tsquery	simple	fox:*BCD	'fox' & 'bcd'	\N	\N
+weights-15	plainto_tsquery	simple	fox:ABCD	'fox' & 'abcd'	\N	\N
+weights-15-prefix	plainto_tsquery	simple	fox:*ABCD	'fox' & 'abcd'	\N	\N
+stop-left-and	plainto_tsquery	simple	the & fox	'the' & 'fox'	\N	\N
+stop-right-and	plainto_tsquery	simple	fox & the	'fox' & 'the'	\N	\N
+stop-both-and	plainto_tsquery	simple	the & and	'the' & 'and'	\N	\N
+bind-and-and	plainto_tsquery	simple	fox & cat & rat	'fox' & 'cat' & 'rat'	\N	\N
+left-and-and	plainto_tsquery	simple	(fox & cat) & rat	'fox' & 'cat' & 'rat'	\N	\N
+right-and-and	plainto_tsquery	simple	fox & (cat & rat)	'fox' & 'cat' & 'rat'	\N	\N
+bind-and-or	plainto_tsquery	simple	fox & cat | rat	'fox' & 'cat' & 'rat'	\N	\N
+left-and-or	plainto_tsquery	simple	(fox & cat) | rat	'fox' & 'cat' & 'rat'	\N	\N
+right-and-or	plainto_tsquery	simple	fox & (cat | rat)	'fox' & 'cat' & 'rat'	\N	\N
+bind-and-phrase	plainto_tsquery	simple	fox & cat <-> rat	'fox' & 'cat' & 'rat'	\N	\N
+left-and-phrase	plainto_tsquery	simple	(fox & cat) <-> rat	'fox' & 'cat' & 'rat'	\N	\N
+right-and-phrase	plainto_tsquery	simple	fox & (cat <-> rat)	'fox' & 'cat' & 'rat'	\N	\N
+bind-and-distance	plainto_tsquery	simple	fox & cat <3> rat	'fox' & 'cat' & '3' & 'rat'	\N	\N
+left-and-distance	plainto_tsquery	simple	(fox & cat) <3> rat	'fox' & 'cat' & '3' & 'rat'	\N	\N
+right-and-distance	plainto_tsquery	simple	fox & (cat <3> rat)	'fox' & 'cat' & '3' & 'rat'	\N	\N
+stop-left-or	plainto_tsquery	simple	the | fox	'the' & 'fox'	\N	\N
+stop-right-or	plainto_tsquery	simple	fox | the	'fox' & 'the'	\N	\N
+stop-both-or	plainto_tsquery	simple	the | and	'the' & 'and'	\N	\N
+bind-or-and	plainto_tsquery	simple	fox | cat & rat	'fox' & 'cat' & 'rat'	\N	\N
+left-or-and	plainto_tsquery	simple	(fox | cat) & rat	'fox' & 'cat' & 'rat'	\N	\N
+right-or-and	plainto_tsquery	simple	fox | (cat & rat)	'fox' & 'cat' & 'rat'	\N	\N
+bind-or-or	plainto_tsquery	simple	fox | cat | rat	'fox' & 'cat' & 'rat'	\N	\N
+left-or-or	plainto_tsquery	simple	(fox | cat) | rat	'fox' & 'cat' & 'rat'	\N	\N
+right-or-or	plainto_tsquery	simple	fox | (cat | rat)	'fox' & 'cat' & 'rat'	\N	\N
+bind-or-phrase	plainto_tsquery	simple	fox | cat <-> rat	'fox' & 'cat' & 'rat'	\N	\N
+left-or-phrase	plainto_tsquery	simple	(fox | cat) <-> rat	'fox' & 'cat' & 'rat'	\N	\N
+right-or-phrase	plainto_tsquery	simple	fox | (cat <-> rat)	'fox' & 'cat' & 'rat'	\N	\N
+bind-or-distance	plainto_tsquery	simple	fox | cat <3> rat	'fox' & 'cat' & '3' & 'rat'	\N	\N
+left-or-distance	plainto_tsquery	simple	(fox | cat) <3> rat	'fox' & 'cat' & '3' & 'rat'	\N	\N
+right-or-distance	plainto_tsquery	simple	fox | (cat <3> rat)	'fox' & 'cat' & '3' & 'rat'	\N	\N
+stop-left-phrase	plainto_tsquery	simple	the <-> fox	'the' & 'fox'	\N	\N
+stop-right-phrase	plainto_tsquery	simple	fox <-> the	'fox' & 'the'	\N	\N
+stop-both-phrase	plainto_tsquery	simple	the <-> and	'the' & 'and'	\N	\N
+bind-phrase-and	plainto_tsquery	simple	fox <-> cat & rat	'fox' & 'cat' & 'rat'	\N	\N
+left-phrase-and	plainto_tsquery	simple	(fox <-> cat) & rat	'fox' & 'cat' & 'rat'	\N	\N
+right-phrase-and	plainto_tsquery	simple	fox <-> (cat & rat)	'fox' & 'cat' & 'rat'	\N	\N
+bind-phrase-or	plainto_tsquery	simple	fox <-> cat | rat	'fox' & 'cat' & 'rat'	\N	\N
+left-phrase-or	plainto_tsquery	simple	(fox <-> cat) | rat	'fox' & 'cat' & 'rat'	\N	\N
+right-phrase-or	plainto_tsquery	simple	fox <-> (cat | rat)	'fox' & 'cat' & 'rat'	\N	\N
+bind-phrase-phrase	plainto_tsquery	simple	fox <-> cat <-> rat	'fox' & 'cat' & 'rat'	\N	\N
+left-phrase-phrase	plainto_tsquery	simple	(fox <-> cat) <-> rat	'fox' & 'cat' & 'rat'	\N	\N
+right-phrase-phrase	plainto_tsquery	simple	fox <-> (cat <-> rat)	'fox' & 'cat' & 'rat'	\N	\N
+bind-phrase-distance	plainto_tsquery	simple	fox <-> cat <3> rat	'fox' & 'cat' & '3' & 'rat'	\N	\N
+left-phrase-distance	plainto_tsquery	simple	(fox <-> cat) <3> rat	'fox' & 'cat' & '3' & 'rat'	\N	\N
+right-phrase-distance	plainto_tsquery	simple	fox <-> (cat <3> rat)	'fox' & 'cat' & '3' & 'rat'	\N	\N
+stop-left-distance	plainto_tsquery	simple	the <3> fox	'the' & '3' & 'fox'	\N	\N
+stop-right-distance	plainto_tsquery	simple	fox <3> the	'fox' & '3' & 'the'	\N	\N
+stop-both-distance	plainto_tsquery	simple	the <3> and	'the' & '3' & 'and'	\N	\N
+bind-distance-and	plainto_tsquery	simple	fox <3> cat & rat	'fox' & '3' & 'cat' & 'rat'	\N	\N
+left-distance-and	plainto_tsquery	simple	(fox <3> cat) & rat	'fox' & '3' & 'cat' & 'rat'	\N	\N
+right-distance-and	plainto_tsquery	simple	fox <3> (cat & rat)	'fox' & '3' & 'cat' & 'rat'	\N	\N
+bind-distance-or	plainto_tsquery	simple	fox <3> cat | rat	'fox' & '3' & 'cat' & 'rat'	\N	\N
+left-distance-or	plainto_tsquery	simple	(fox <3> cat) | rat	'fox' & '3' & 'cat' & 'rat'	\N	\N
+right-distance-or	plainto_tsquery	simple	fox <3> (cat | rat)	'fox' & '3' & 'cat' & 'rat'	\N	\N
+bind-distance-phrase	plainto_tsquery	simple	fox <3> cat <-> rat	'fox' & '3' & 'cat' & 'rat'	\N	\N
+left-distance-phrase	plainto_tsquery	simple	(fox <3> cat) <-> rat	'fox' & '3' & 'cat' & 'rat'	\N	\N
+right-distance-phrase	plainto_tsquery	simple	fox <3> (cat <-> rat)	'fox' & '3' & 'cat' & 'rat'	\N	\N
+bind-distance-distance	plainto_tsquery	simple	fox <3> cat <3> rat	'fox' & '3' & 'cat' & '3' & 'rat'	\N	\N
+left-distance-distance	plainto_tsquery	simple	(fox <3> cat) <3> rat	'fox' & '3' & 'cat' & '3' & 'rat'	\N	\N
+right-distance-distance	plainto_tsquery	simple	fox <3> (cat <3> rat)	'fox' & '3' & 'cat' & '3' & 'rat'	\N	\N
+or-lower	plainto_tsquery	simple	fox or cat	'fox' & 'or' & 'cat'	\N	\N
+or-upper	plainto_tsquery	simple	fox OR cat	'fox' & 'or' & 'cat'	\N	\N
+or-mixed	plainto_tsquery	simple	fox oR cat	'fox' & 'or' & 'cat'	\N	\N
+or-alone	plainto_tsquery	simple	OR	'or'	\N	\N
+or-at-start	plainto_tsquery	simple	OR fox	'or' & 'fox'	\N	\N
+or-at-end	plainto_tsquery	simple	fox OR	'fox' & 'or'	\N	\N
+or-doubled	plainto_tsquery	simple	fox OR OR cat	'fox' & 'or' & 'or' & 'cat'	\N	\N
+or-at-word-start	plainto_tsquery	simple	fox orchard cat	'fox' & 'orchard' & 'cat'	\N	\N
+or-before-digit	plainto_tsquery	simple	fox OR2 cat	'fox' & 'or2' & 'cat'	\N	\N
+or-before-underscore	plainto_tsquery	simple	fox OR_cat	'fox' & 'or' & 'cat'	\N	\N
+or-before-mark	plainto_tsquery	simple	fox OR̈cat	'fox' & 'or̈cat'	\N	\N
+or-before-nonlatin	plainto_tsquery	simple	fox OR猫	'fox' & 'or猫'	\N	\N
+or-before-punctuation	plainto_tsquery	simple	fox OR, cat	'fox' & 'or' & 'cat'	\N	\N
+or-before-quote	plainto_tsquery	simple	fox OR"brown cat"	'fox' & 'or' & 'brown' & 'cat'	\N	\N
+implicit-and-or	plainto_tsquery	simple	fox owl OR cat rat	'fox' & 'owl' & 'or' & 'cat' & 'rat'	\N	\N
+excluded-phrase	plainto_tsquery	simple	fox -"red cat" OR -owl	'fox' & 'red' & 'cat' & 'or' & 'owl'	\N	\N
+only-minus	plainto_tsquery	simple	-		\N	\N
+trailing-minus	plainto_tsquery	simple	fox -	'fox'	\N	\N
+separate-minus	plainto_tsquery	simple	- fox - cat	'fox' & 'cat'	\N	\N
+double-minus	plainto_tsquery	simple	--fox	'fox'	\N	\N
+separated-negatives	plainto_tsquery	simple	fox -cat -owl	'fox' & 'cat' & 'owl'	\N	\N
+quoted-or-minus	plainto_tsquery	simple	"red OR -fox"	'red' & 'or' & 'fox'	\N	\N
+quoted-gaps	plainto_tsquery	simple	"the red and the fox of"	'the' & 'red' & 'and' & 'the' & 'fox' & 'of'	\N	\N
+quoted-only-stops	plainto_tsquery	simple	"of the" OR "and the"	'of' & 'the' & 'or' & 'and' & 'the'	\N	\N
+quoted-with-extra-quote	plainto_tsquery	simple	"red fox""cat"	'red' & 'fox' & 'cat'	\N	\N
+unmatched-quote	plainto_tsquery	simple	owl -"cat and fox	'owl' & 'cat' & 'and' & 'fox'	\N	\N
+empty-phrase	plainto_tsquery	simple	fox "" cat	'fox' & 'cat'	\N	\N
+ignored-operators	plainto_tsquery	simple	(!foo && bar) || | quux	'foo' & 'bar' & 'quux'	\N	\N
+ignored-phrase-syntax	plainto_tsquery	simple	cat <-> fox	'cat' & 'fox'	\N	\N
+ignored-suffixes	plainto_tsquery	simple	fox:AB* owl:*D	'fox' & 'ab' & 'owl' & 'd'	\N	\N
+stray-syntax	plainto_tsquery	simple	(( )) && ! | - "		\N	\N
+empty	phraseto_tsquery	simple			\N	\N
+space	phraseto_tsquery	simple	    		\N	\N
+whitespace	phraseto_tsquery	simple	\t\r\n 		\N	\N
+one	phraseto_tsquery	simple	fox	'fox'	\N	\N
+case-stems	phraseto_tsquery	simple	RUNNING	'running'	\N	\N
+surrounding-space	phraseto_tsquery	simple	   RUNNERS   	'runners'	\N	\N
+repeated	phraseto_tsquery	simple	fox fox fox	'fox' <-> 'fox' <-> 'fox'	\N	\N
+interleaved	phraseto_tsquery	simple	cat fox cat fox	'cat' <-> 'fox' <-> 'cat' <-> 'fox'	\N	\N
+stop-only	phraseto_tsquery	simple	the	'the'	\N	\N
+stop-chain	phraseto_tsquery	simple	the and a	'the' <-> 'and' <-> 'a'	\N	\N
+stop-initial	phraseto_tsquery	simple	the and fox	'the' <-> 'and' <-> 'fox'	\N	\N
+stop-final	phraseto_tsquery	simple	fox the and	'fox' <-> 'the' <-> 'and'	\N	\N
+stop-middle	phraseto_tsquery	simple	fox the and cat	'fox' <-> 'the' <-> 'and' <-> 'cat'	\N	\N
+stop-edges-and-middle	phraseto_tsquery	simple	the red and the fox or the	'the' <-> 'red' <-> 'and' <-> 'the' <-> 'fox' <-> 'or' <-> 'the'	\N	\N
+whitespace-mixed	phraseto_tsquery	simple	fox\tcat\r\nown\nmouse	'fox' <-> 'cat' <-> 'own' <-> 'mouse'	\N	\N
+literal-backslash	phraseto_tsquery	simple	fox\\cat	'fox' <-> 'cat'	\N	\N
+punctuation	phraseto_tsquery	simple	,;?!		\N	\N
+punctuation-split	phraseto_tsquery	simple	fox, cat; owl	'fox' <-> 'cat' <-> 'owl'	\N	\N
+quoted-phrase	phraseto_tsquery	simple	"quick brown fox"	'quick' <-> 'brown' <-> 'fox'	\N	\N
+double-operator	phraseto_tsquery	simple	fox && cat	'fox' <-> 'cat'	\N	\N
+stray-close	phraseto_tsquery	simple	fox )	'fox'	\N	\N
+unterminated-quote	phraseto_tsquery	simple	"red fox	'red' <-> 'fox'	\N	\N
+negative	phraseto_tsquery	simple	-fox	'fox'	\N	\N
+latin-nfc	phraseto_tsquery	simple	café	'café'	\N	\N
+latin-nfd	phraseto_tsquery	simple	naïve	'naïve'	\N	\N
+nonlatin	phraseto_tsquery	simple	中文 日本語 Привет مرحبا	'中文' <-> '日本語' <-> 'привет' <-> 'مرحبا'	\N	\N
+supplementary	phraseto_tsquery	simple	𐐀	'𐐨'	\N	\N
+marks	phraseto_tsquery	simple	हिन्दी كَتَبَ שָׁלוֹם	'हिन्दी' <-> 'كَتَبَ' <-> 'שָׁלוֹם'	\N	\N
+ascii-and-nonascii-digits	phraseto_tsquery	simple	abc123 ١٢٣ １２３	'abc123' <-> '١٢٣' <-> '１２３'	\N	\N
+digit-and-stemming	phraseto_tsquery	simple	covid19s 4wheeling mp3players abc١٢٣s	'covid19s' <-> '4wheeling' <-> 'mp3players' <-> 'abc١٢٣s'	\N	\N
+not	phraseto_tsquery	simple	!fox	'fox'	\N	\N
+consecutive-not	phraseto_tsquery	simple	!!!fox	'fox'	\N	\N
+zero-distance	phraseto_tsquery	simple	fox <0> cat	'fox' <-> '0' <-> 'cat'	\N	\N
+one-distance	phraseto_tsquery	simple	fox <1> cat	'fox' <-> '1' <-> 'cat'	\N	\N
+two-distance	phraseto_tsquery	simple	fox <2> cat	'fox' <-> '2' <-> 'cat'	\N	\N
+distance-leading-zeros	phraseto_tsquery	simple	fox<0002>cat	'fox' <-> '0002' <-> 'cat'	\N	\N
+parentheses	phraseto_tsquery	simple	(((fox)))	'fox'	\N	\N
+all-operators	phraseto_tsquery	simple	!fox <-> cat & owl | rat	'fox' <-> 'cat' <-> 'owl' <-> 'rat'	\N	\N
+not-group	phraseto_tsquery	simple	!(fox | !cat)	'fox' <-> 'cat'	\N	\N
+not-phrase-left	phraseto_tsquery	simple	!fox <-> cat	'fox' <-> 'cat'	\N	\N
+not-phrase-right	phraseto_tsquery	simple	fox <-> !cat	'fox' <-> 'cat'	\N	\N
+not-whole-phrase	phraseto_tsquery	simple	!(fox <-> cat)	'fox' <-> 'cat'	\N	\N
+weighted-phrase	phraseto_tsquery	simple	fox:AB <2> cat:*DC	'fox' <-> 'ab' <-> '2' <-> 'cat' <-> 'dc'	\N	\N
+quoted-word	phraseto_tsquery	simple	'Fox'	'fox'	\N	\N
+quoted-spaces	phraseto_tsquery	simple	'the running and the jumping cat'	'the' <-> 'running' <-> 'and' <-> 'the' <-> 'jumping' <-> 'cat'	\N	\N
+quoted-vanishes	phraseto_tsquery	simple	'the and'	'the' <-> 'and'	\N	\N
+quoted-modifiers	phraseto_tsquery	simple	'red and blue':*AD	'red' <-> 'and' <-> 'blue' <-> 'ad'	\N	\N
+quoted-punctuation	phraseto_tsquery	simple	'fox&cat|rat'	'fox' <-> 'cat' <-> 'rat'	\N	\N
+quoted-quote-doubled	phraseto_tsquery	simple	'dog''s bone' & fox	'dog' <-> 's' <-> 'bone' <-> 'fox'	\N	\N
+quoted-quote-escaped	phraseto_tsquery	simple	'dog\\'s bone' & fox	'dog' <-> 's' <-> 'bone' <-> 'fox'	\N	\N
+quoted-backslash	phraseto_tsquery	simple	'red\\\\blue' & fox	'red' <-> 'blue' <-> 'fox'	\N	\N
+escaped-space	phraseto_tsquery	simple	red\\ fox	'red' <-> 'fox'	\N	\N
+escaped-and	phraseto_tsquery	simple	cat\\&dog	'cat' <-> 'dog'	\N	\N
+escaped-parens	phraseto_tsquery	simple	red\\(fox\\)	'red' <-> 'fox'	\N	\N
+quoted-newline	phraseto_tsquery	simple	'red\n\tfox'	'red' <-> 'fox'	\N	\N
+mixed-case-suffix	phraseto_tsquery	simple	fox:cBaD*	'fox' <-> 'cbad'	\N	\N
+repeated-suffix	phraseto_tsquery	simple	fox:**aaDD**	'fox' <-> 'aadd'	\N	\N
+empty-suffix	phraseto_tsquery	simple	fox:	'fox'	\N	\N
+bad-suffix	phraseto_tsquery	simple	fox:AX	'fox' <-> 'ax'	\N	\N
+space-in-suffix	phraseto_tsquery	simple	fox: A	'fox' <-> 'a'	\N	\N
+two-colons	phraseto_tsquery	simple	fox::A	'fox' <-> 'a'	\N	\N
+suffix-without-operand	phraseto_tsquery	simple	:*A	'a'	\N	\N
+bare-and	phraseto_tsquery	simple	&		\N	\N
+bare-or	phraseto_tsquery	simple	|		\N	\N
+bare-not	phraseto_tsquery	simple	!		\N	\N
+bare-phrase	phraseto_tsquery	simple	<->		\N	\N
+double-or	phraseto_tsquery	simple	fox || cat	'fox' <-> 'cat'	\N	\N
+double-phrase	phraseto_tsquery	simple	fox<-><->cat	'fox' <-> 'cat'	\N	\N
+infix-not	phraseto_tsquery	simple	fox ! cat	'fox' <-> 'cat'	\N	\N
+leading-or	phraseto_tsquery	simple	| fox	'fox'	\N	\N
+trailing-and	phraseto_tsquery	simple	fox &	'fox'	\N	\N
+adjacent-operands	phraseto_tsquery	simple	fox cat	'fox' <-> 'cat'	\N	\N
+adjacent-groups	phraseto_tsquery	simple	(fox)(cat)	'fox' <-> 'cat'	\N	\N
+empty-group	phraseto_tsquery	simple	()		\N	\N
+unclosed-group	phraseto_tsquery	simple	((fox)	'fox'	\N	\N
+empty-quoted	phraseto_tsquery	simple	''		\N	\N
+unclosed-operand	phraseto_tsquery	simple	'red fox	'red' <-> 'fox'	\N	\N
+dangling-escape	phraseto_tsquery	simple	fox\\	'fox'	\N	\N
+incomplete-distance	phraseto_tsquery	simple	fox <2 cat	'fox' <-> '2' <-> 'cat'	\N	\N
+quoted-distance	phraseto_tsquery	simple	fox <'2'> cat	'fox' <-> '2' <-> 'cat'	\N	\N
+negative-distance	phraseto_tsquery	simple	fox <-2> cat	'fox' <-> '-2' <-> 'cat'	\N	\N
+missing-distance	phraseto_tsquery	simple	fox <> cat	'fox' <-> 'cat'	\N	\N
+nondecimal-distance	phraseto_tsquery	simple	fox <1.5> cat	'fox' <-> '1.5' <-> 'cat'	\N	\N
+distance-with-spaces	phraseto_tsquery	simple	fox < 2 > cat	'fox' <-> '2' <-> 'cat'	\N	\N
+integer-overflow	phraseto_tsquery	simple	fox <9999999999999999999999> cat	'fox' <-> '9999999999999999999999' <-> 'cat'	\N	\N
+stop-negation	phraseto_tsquery	simple	!the	'the'	\N	\N
+stop-nested-negation	phraseto_tsquery	simple	!(the | cat)	'the' <-> 'cat'	\N	\N
+stop-in-left-subtree	phraseto_tsquery	simple	(cat <2> the) <3> fox	'cat' <-> '2' <-> 'the' <-> '3' <-> 'fox'	\N	\N
+stop-in-right-subtree	phraseto_tsquery	simple	cat <2> (the <3> fox)	'cat' <-> '2' <-> 'the' <-> '3' <-> 'fox'	\N	\N
+stop-between-groups	phraseto_tsquery	simple	(cat <2> the) <3> (and <4> fox)	'cat' <-> '2' <-> 'the' <-> '3' <-> 'and' <-> '4' <-> 'fox'	\N	\N
+stop-only-subtree	phraseto_tsquery	simple	cat <-> (the & and) <-> fox	'cat' <-> 'the' <-> 'and' <-> 'fox'	\N	\N
+stop-under-negated-phrase	phraseto_tsquery	simple	cat <2> !(the <3> fox)	'cat' <-> '2' <-> 'the' <-> '3' <-> 'fox'	\N	\N
+stop-under-boolean-phrase	phraseto_tsquery	simple	(cat <2> the) <3> (fox | rat)	'cat' <-> '2' <-> 'the' <-> '3' <-> 'fox' <-> 'rat'	\N	\N
+stop-vanishing-branch	phraseto_tsquery	simple	(the & and) | (of <2> the)	'the' <-> 'and' <-> 'of' <-> '2' <-> 'the'	\N	\N
+weights-00	phraseto_tsquery	simple	fox	'fox'	\N	\N
+weights-00-prefix	phraseto_tsquery	simple	fox:*	'fox'	\N	\N
+weights-01	phraseto_tsquery	simple	fox:A	'fox' <-> 'a'	\N	\N
+weights-01-prefix	phraseto_tsquery	simple	fox:*A	'fox' <-> 'a'	\N	\N
+weights-02	phraseto_tsquery	simple	fox:B	'fox' <-> 'b'	\N	\N
+weights-02-prefix	phraseto_tsquery	simple	fox:*B	'fox' <-> 'b'	\N	\N
+weights-03	phraseto_tsquery	simple	fox:AB	'fox' <-> 'ab'	\N	\N
+weights-03-prefix	phraseto_tsquery	simple	fox:*AB	'fox' <-> 'ab'	\N	\N
+weights-04	phraseto_tsquery	simple	fox:C	'fox' <-> 'c'	\N	\N
+weights-04-prefix	phraseto_tsquery	simple	fox:*C	'fox' <-> 'c'	\N	\N
+weights-05	phraseto_tsquery	simple	fox:AC	'fox' <-> 'ac'	\N	\N
+weights-05-prefix	phraseto_tsquery	simple	fox:*AC	'fox' <-> 'ac'	\N	\N
+weights-06	phraseto_tsquery	simple	fox:BC	'fox' <-> 'bc'	\N	\N
+weights-06-prefix	phraseto_tsquery	simple	fox:*BC	'fox' <-> 'bc'	\N	\N
+weights-07	phraseto_tsquery	simple	fox:ABC	'fox' <-> 'abc'	\N	\N
+weights-07-prefix	phraseto_tsquery	simple	fox:*ABC	'fox' <-> 'abc'	\N	\N
+weights-08	phraseto_tsquery	simple	fox:D	'fox' <-> 'd'	\N	\N
+weights-08-prefix	phraseto_tsquery	simple	fox:*D	'fox' <-> 'd'	\N	\N
+weights-09	phraseto_tsquery	simple	fox:AD	'fox' <-> 'ad'	\N	\N
+weights-09-prefix	phraseto_tsquery	simple	fox:*AD	'fox' <-> 'ad'	\N	\N
+weights-10	phraseto_tsquery	simple	fox:BD	'fox' <-> 'bd'	\N	\N
+weights-10-prefix	phraseto_tsquery	simple	fox:*BD	'fox' <-> 'bd'	\N	\N
+weights-11	phraseto_tsquery	simple	fox:ABD	'fox' <-> 'abd'	\N	\N
+weights-11-prefix	phraseto_tsquery	simple	fox:*ABD	'fox' <-> 'abd'	\N	\N
+weights-12	phraseto_tsquery	simple	fox:CD	'fox' <-> 'cd'	\N	\N
+weights-12-prefix	phraseto_tsquery	simple	fox:*CD	'fox' <-> 'cd'	\N	\N
+weights-13	phraseto_tsquery	simple	fox:ACD	'fox' <-> 'acd'	\N	\N
+weights-13-prefix	phraseto_tsquery	simple	fox:*ACD	'fox' <-> 'acd'	\N	\N
+weights-14	phraseto_tsquery	simple	fox:BCD	'fox' <-> 'bcd'	\N	\N
+weights-14-prefix	phraseto_tsquery	simple	fox:*BCD	'fox' <-> 'bcd'	\N	\N
+weights-15	phraseto_tsquery	simple	fox:ABCD	'fox' <-> 'abcd'	\N	\N
+weights-15-prefix	phraseto_tsquery	simple	fox:*ABCD	'fox' <-> 'abcd'	\N	\N
+stop-left-and	phraseto_tsquery	simple	the & fox	'the' <-> 'fox'	\N	\N
+stop-right-and	phraseto_tsquery	simple	fox & the	'fox' <-> 'the'	\N	\N
+stop-both-and	phraseto_tsquery	simple	the & and	'the' <-> 'and'	\N	\N
+bind-and-and	phraseto_tsquery	simple	fox & cat & rat	'fox' <-> 'cat' <-> 'rat'	\N	\N
+left-and-and	phraseto_tsquery	simple	(fox & cat) & rat	'fox' <-> 'cat' <-> 'rat'	\N	\N
+right-and-and	phraseto_tsquery	simple	fox & (cat & rat)	'fox' <-> 'cat' <-> 'rat'	\N	\N
+bind-and-or	phraseto_tsquery	simple	fox & cat | rat	'fox' <-> 'cat' <-> 'rat'	\N	\N
+left-and-or	phraseto_tsquery	simple	(fox & cat) | rat	'fox' <-> 'cat' <-> 'rat'	\N	\N
+right-and-or	phraseto_tsquery	simple	fox & (cat | rat)	'fox' <-> 'cat' <-> 'rat'	\N	\N
+bind-and-phrase	phraseto_tsquery	simple	fox & cat <-> rat	'fox' <-> 'cat' <-> 'rat'	\N	\N
+left-and-phrase	phraseto_tsquery	simple	(fox & cat) <-> rat	'fox' <-> 'cat' <-> 'rat'	\N	\N
+right-and-phrase	phraseto_tsquery	simple	fox & (cat <-> rat)	'fox' <-> 'cat' <-> 'rat'	\N	\N
+bind-and-distance	phraseto_tsquery	simple	fox & cat <3> rat	'fox' <-> 'cat' <-> '3' <-> 'rat'	\N	\N
+left-and-distance	phraseto_tsquery	simple	(fox & cat) <3> rat	'fox' <-> 'cat' <-> '3' <-> 'rat'	\N	\N
+right-and-distance	phraseto_tsquery	simple	fox & (cat <3> rat)	'fox' <-> 'cat' <-> '3' <-> 'rat'	\N	\N
+stop-left-or	phraseto_tsquery	simple	the | fox	'the' <-> 'fox'	\N	\N
+stop-right-or	phraseto_tsquery	simple	fox | the	'fox' <-> 'the'	\N	\N
+stop-both-or	phraseto_tsquery	simple	the | and	'the' <-> 'and'	\N	\N
+bind-or-and	phraseto_tsquery	simple	fox | cat & rat	'fox' <-> 'cat' <-> 'rat'	\N	\N
+left-or-and	phraseto_tsquery	simple	(fox | cat) & rat	'fox' <-> 'cat' <-> 'rat'	\N	\N
+right-or-and	phraseto_tsquery	simple	fox | (cat & rat)	'fox' <-> 'cat' <-> 'rat'	\N	\N
+bind-or-or	phraseto_tsquery	simple	fox | cat | rat	'fox' <-> 'cat' <-> 'rat'	\N	\N
+left-or-or	phraseto_tsquery	simple	(fox | cat) | rat	'fox' <-> 'cat' <-> 'rat'	\N	\N
+right-or-or	phraseto_tsquery	simple	fox | (cat | rat)	'fox' <-> 'cat' <-> 'rat'	\N	\N
+bind-or-phrase	phraseto_tsquery	simple	fox | cat <-> rat	'fox' <-> 'cat' <-> 'rat'	\N	\N
+left-or-phrase	phraseto_tsquery	simple	(fox | cat) <-> rat	'fox' <-> 'cat' <-> 'rat'	\N	\N
+right-or-phrase	phraseto_tsquery	simple	fox | (cat <-> rat)	'fox' <-> 'cat' <-> 'rat'	\N	\N
+bind-or-distance	phraseto_tsquery	simple	fox | cat <3> rat	'fox' <-> 'cat' <-> '3' <-> 'rat'	\N	\N
+left-or-distance	phraseto_tsquery	simple	(fox | cat) <3> rat	'fox' <-> 'cat' <-> '3' <-> 'rat'	\N	\N
+right-or-distance	phraseto_tsquery	simple	fox | (cat <3> rat)	'fox' <-> 'cat' <-> '3' <-> 'rat'	\N	\N
+stop-left-phrase	phraseto_tsquery	simple	the <-> fox	'the' <-> 'fox'	\N	\N
+stop-right-phrase	phraseto_tsquery	simple	fox <-> the	'fox' <-> 'the'	\N	\N
+stop-both-phrase	phraseto_tsquery	simple	the <-> and	'the' <-> 'and'	\N	\N
+bind-phrase-and	phraseto_tsquery	simple	fox <-> cat & rat	'fox' <-> 'cat' <-> 'rat'	\N	\N
+left-phrase-and	phraseto_tsquery	simple	(fox <-> cat) & rat	'fox' <-> 'cat' <-> 'rat'	\N	\N
+right-phrase-and	phraseto_tsquery	simple	fox <-> (cat & rat)	'fox' <-> 'cat' <-> 'rat'	\N	\N
+bind-phrase-or	phraseto_tsquery	simple	fox <-> cat | rat	'fox' <-> 'cat' <-> 'rat'	\N	\N
+left-phrase-or	phraseto_tsquery	simple	(fox <-> cat) | rat	'fox' <-> 'cat' <-> 'rat'	\N	\N
+right-phrase-or	phraseto_tsquery	simple	fox <-> (cat | rat)	'fox' <-> 'cat' <-> 'rat'	\N	\N
+bind-phrase-phrase	phraseto_tsquery	simple	fox <-> cat <-> rat	'fox' <-> 'cat' <-> 'rat'	\N	\N
+left-phrase-phrase	phraseto_tsquery	simple	(fox <-> cat) <-> rat	'fox' <-> 'cat' <-> 'rat'	\N	\N
+right-phrase-phrase	phraseto_tsquery	simple	fox <-> (cat <-> rat)	'fox' <-> 'cat' <-> 'rat'	\N	\N
+bind-phrase-distance	phraseto_tsquery	simple	fox <-> cat <3> rat	'fox' <-> 'cat' <-> '3' <-> 'rat'	\N	\N
+left-phrase-distance	phraseto_tsquery	simple	(fox <-> cat) <3> rat	'fox' <-> 'cat' <-> '3' <-> 'rat'	\N	\N
+right-phrase-distance	phraseto_tsquery	simple	fox <-> (cat <3> rat)	'fox' <-> 'cat' <-> '3' <-> 'rat'	\N	\N
+stop-left-distance	phraseto_tsquery	simple	the <3> fox	'the' <-> '3' <-> 'fox'	\N	\N
+stop-right-distance	phraseto_tsquery	simple	fox <3> the	'fox' <-> '3' <-> 'the'	\N	\N
+stop-both-distance	phraseto_tsquery	simple	the <3> and	'the' <-> '3' <-> 'and'	\N	\N
+bind-distance-and	phraseto_tsquery	simple	fox <3> cat & rat	'fox' <-> '3' <-> 'cat' <-> 'rat'	\N	\N
+left-distance-and	phraseto_tsquery	simple	(fox <3> cat) & rat	'fox' <-> '3' <-> 'cat' <-> 'rat'	\N	\N
+right-distance-and	phraseto_tsquery	simple	fox <3> (cat & rat)	'fox' <-> '3' <-> 'cat' <-> 'rat'	\N	\N
+bind-distance-or	phraseto_tsquery	simple	fox <3> cat | rat	'fox' <-> '3' <-> 'cat' <-> 'rat'	\N	\N
+left-distance-or	phraseto_tsquery	simple	(fox <3> cat) | rat	'fox' <-> '3' <-> 'cat' <-> 'rat'	\N	\N
+right-distance-or	phraseto_tsquery	simple	fox <3> (cat | rat)	'fox' <-> '3' <-> 'cat' <-> 'rat'	\N	\N
+bind-distance-phrase	phraseto_tsquery	simple	fox <3> cat <-> rat	'fox' <-> '3' <-> 'cat' <-> 'rat'	\N	\N
+left-distance-phrase	phraseto_tsquery	simple	(fox <3> cat) <-> rat	'fox' <-> '3' <-> 'cat' <-> 'rat'	\N	\N
+right-distance-phrase	phraseto_tsquery	simple	fox <3> (cat <-> rat)	'fox' <-> '3' <-> 'cat' <-> 'rat'	\N	\N
+bind-distance-distance	phraseto_tsquery	simple	fox <3> cat <3> rat	'fox' <-> '3' <-> 'cat' <-> '3' <-> 'rat'	\N	\N
+left-distance-distance	phraseto_tsquery	simple	(fox <3> cat) <3> rat	'fox' <-> '3' <-> 'cat' <-> '3' <-> 'rat'	\N	\N
+right-distance-distance	phraseto_tsquery	simple	fox <3> (cat <3> rat)	'fox' <-> '3' <-> 'cat' <-> '3' <-> 'rat'	\N	\N
+or-lower	phraseto_tsquery	simple	fox or cat	'fox' <-> 'or' <-> 'cat'	\N	\N
+or-upper	phraseto_tsquery	simple	fox OR cat	'fox' <-> 'or' <-> 'cat'	\N	\N
+or-mixed	phraseto_tsquery	simple	fox oR cat	'fox' <-> 'or' <-> 'cat'	\N	\N
+or-alone	phraseto_tsquery	simple	OR	'or'	\N	\N
+or-at-start	phraseto_tsquery	simple	OR fox	'or' <-> 'fox'	\N	\N
+or-at-end	phraseto_tsquery	simple	fox OR	'fox' <-> 'or'	\N	\N
+or-doubled	phraseto_tsquery	simple	fox OR OR cat	'fox' <-> 'or' <-> 'or' <-> 'cat'	\N	\N
+or-at-word-start	phraseto_tsquery	simple	fox orchard cat	'fox' <-> 'orchard' <-> 'cat'	\N	\N
+or-before-digit	phraseto_tsquery	simple	fox OR2 cat	'fox' <-> 'or2' <-> 'cat'	\N	\N
+or-before-underscore	phraseto_tsquery	simple	fox OR_cat	'fox' <-> 'or' <-> 'cat'	\N	\N
+or-before-mark	phraseto_tsquery	simple	fox OR̈cat	'fox' <-> 'or̈cat'	\N	\N
+or-before-nonlatin	phraseto_tsquery	simple	fox OR猫	'fox' <-> 'or猫'	\N	\N
+or-before-punctuation	phraseto_tsquery	simple	fox OR, cat	'fox' <-> 'or' <-> 'cat'	\N	\N
+or-before-quote	phraseto_tsquery	simple	fox OR"brown cat"	'fox' <-> 'or' <-> 'brown' <-> 'cat'	\N	\N
+implicit-and-or	phraseto_tsquery	simple	fox owl OR cat rat	'fox' <-> 'owl' <-> 'or' <-> 'cat' <-> 'rat'	\N	\N
+excluded-phrase	phraseto_tsquery	simple	fox -"red cat" OR -owl	'fox' <-> 'red' <-> 'cat' <-> 'or' <-> 'owl'	\N	\N
+only-minus	phraseto_tsquery	simple	-		\N	\N
+trailing-minus	phraseto_tsquery	simple	fox -	'fox'	\N	\N
+separate-minus	phraseto_tsquery	simple	- fox - cat	'fox' <-> 'cat'	\N	\N
+double-minus	phraseto_tsquery	simple	--fox	'fox'	\N	\N
+separated-negatives	phraseto_tsquery	simple	fox -cat -owl	'fox' <-> 'cat' <-> 'owl'	\N	\N
+quoted-or-minus	phraseto_tsquery	simple	"red OR -fox"	'red' <-> 'or' <-> 'fox'	\N	\N
+quoted-gaps	phraseto_tsquery	simple	"the red and the fox of"	'the' <-> 'red' <-> 'and' <-> 'the' <-> 'fox' <-> 'of'	\N	\N
+quoted-only-stops	phraseto_tsquery	simple	"of the" OR "and the"	'of' <-> 'the' <-> 'or' <-> 'and' <-> 'the'	\N	\N
+quoted-with-extra-quote	phraseto_tsquery	simple	"red fox""cat"	'red' <-> 'fox' <-> 'cat'	\N	\N
+unmatched-quote	phraseto_tsquery	simple	owl -"cat and fox	'owl' <-> 'cat' <-> 'and' <-> 'fox'	\N	\N
+empty-phrase	phraseto_tsquery	simple	fox "" cat	'fox' <-> 'cat'	\N	\N
+ignored-operators	phraseto_tsquery	simple	(!foo && bar) || | quux	'foo' <-> 'bar' <-> 'quux'	\N	\N
+ignored-phrase-syntax	phraseto_tsquery	simple	cat <-> fox	'cat' <-> 'fox'	\N	\N
+ignored-suffixes	phraseto_tsquery	simple	fox:AB* owl:*D	'fox' <-> 'ab' <-> 'owl' <-> 'd'	\N	\N
+stray-syntax	phraseto_tsquery	simple	(( )) && ! | - "		\N	\N
+empty	websearch_to_tsquery	simple			\N	\N
+space	websearch_to_tsquery	simple	    		\N	\N
+whitespace	websearch_to_tsquery	simple	\t\r\n 		\N	\N
+one	websearch_to_tsquery	simple	fox	'fox'	\N	\N
+case-stems	websearch_to_tsquery	simple	RUNNING	'running'	\N	\N
+surrounding-space	websearch_to_tsquery	simple	   RUNNERS   	'runners'	\N	\N
+repeated	websearch_to_tsquery	simple	fox fox fox	'fox' & 'fox' & 'fox'	\N	\N
+interleaved	websearch_to_tsquery	simple	cat fox cat fox	'cat' & 'fox' & 'cat' & 'fox'	\N	\N
+stop-only	websearch_to_tsquery	simple	the	'the'	\N	\N
+stop-chain	websearch_to_tsquery	simple	the and a	'the' & 'and' & 'a'	\N	\N
+stop-initial	websearch_to_tsquery	simple	the and fox	'the' & 'and' & 'fox'	\N	\N
+stop-final	websearch_to_tsquery	simple	fox the and	'fox' & 'the' & 'and'	\N	\N
+stop-middle	websearch_to_tsquery	simple	fox the and cat	'fox' & 'the' & 'and' & 'cat'	\N	\N
+stop-edges-and-middle	websearch_to_tsquery	simple	the red and the fox or the	'the' & 'red' & 'and' & 'the' & 'fox' | 'the'	\N	\N
+whitespace-mixed	websearch_to_tsquery	simple	fox\tcat\r\nown\nmouse	'fox' & 'cat' & 'own' & 'mouse'	\N	\N
+literal-backslash	websearch_to_tsquery	simple	fox\\cat	'fox' <-> 'cat'	\N	\N
+punctuation	websearch_to_tsquery	simple	,;?!		\N	\N
+punctuation-split	websearch_to_tsquery	simple	fox, cat; owl	'fox' & 'cat' & 'owl'	\N	\N
+quoted-phrase	websearch_to_tsquery	simple	"quick brown fox"	'quick' <-> 'brown' <-> 'fox'	\N	\N
+double-operator	websearch_to_tsquery	simple	fox && cat	'fox' & 'cat'	\N	\N
+stray-close	websearch_to_tsquery	simple	fox )	'fox'	\N	\N
+unterminated-quote	websearch_to_tsquery	simple	"red fox	'red' <-> 'fox'	\N	\N
+negative	websearch_to_tsquery	simple	-fox	!'fox'	\N	\N
+latin-nfc	websearch_to_tsquery	simple	café	'café'	\N	\N
+latin-nfd	websearch_to_tsquery	simple	naïve	'naïve'	\N	\N
+nonlatin	websearch_to_tsquery	simple	中文 日本語 Привет مرحبا	'中文' & '日本語' & 'привет' & 'مرحبا'	\N	\N
+supplementary	websearch_to_tsquery	simple	𐐀	'𐐨'	\N	\N
+marks	websearch_to_tsquery	simple	हिन्दी كَتَبَ שָׁלוֹם	'हिन्दी' & 'كَتَبَ' & 'שָׁלוֹם'	\N	\N
+ascii-and-nonascii-digits	websearch_to_tsquery	simple	abc123 ١٢٣ １２３	'abc123' & '١٢٣' & '１２３'	\N	\N
+digit-and-stemming	websearch_to_tsquery	simple	covid19s 4wheeling mp3players abc١٢٣s	'covid19s' & '4wheeling' & 'mp3players' & 'abc١٢٣s'	\N	\N
+not	websearch_to_tsquery	simple	!fox	'fox'	\N	\N
+consecutive-not	websearch_to_tsquery	simple	!!!fox	'fox'	\N	\N
+zero-distance	websearch_to_tsquery	simple	fox <0> cat	'fox' & '0' & 'cat'	\N	\N
+one-distance	websearch_to_tsquery	simple	fox <1> cat	'fox' & '1' & 'cat'	\N	\N
+two-distance	websearch_to_tsquery	simple	fox <2> cat	'fox' & '2' & 'cat'	\N	\N
+distance-leading-zeros	websearch_to_tsquery	simple	fox<0002>cat	'fox' & '0002' <-> 'cat'	\N	\N
+parentheses	websearch_to_tsquery	simple	(((fox)))	'fox'	\N	\N
+all-operators	websearch_to_tsquery	simple	!fox <-> cat & owl | rat	'fox' & 'cat' & 'owl' & 'rat'	\N	\N
+not-group	websearch_to_tsquery	simple	!(fox | !cat)	'fox' & 'cat'	\N	\N
+not-phrase-left	websearch_to_tsquery	simple	!fox <-> cat	'fox' & 'cat'	\N	\N
+not-phrase-right	websearch_to_tsquery	simple	fox <-> !cat	'fox' & 'cat'	\N	\N
+not-whole-phrase	websearch_to_tsquery	simple	!(fox <-> cat)	'fox' & 'cat'	\N	\N
+weighted-phrase	websearch_to_tsquery	simple	fox:AB <2> cat:*DC	'fox' & 'ab' & '2' & 'cat' & 'dc'	\N	\N
+quoted-word	websearch_to_tsquery	simple	'Fox'	'fox'	\N	\N
+quoted-spaces	websearch_to_tsquery	simple	'the running and the jumping cat'	'the' & 'running' & 'and' & 'the' & 'jumping' & 'cat'	\N	\N
+quoted-vanishes	websearch_to_tsquery	simple	'the and'	'the' & 'and'	\N	\N
+quoted-modifiers	websearch_to_tsquery	simple	'red and blue':*AD	'red' & 'and' & 'blue' & 'ad'	\N	\N
+quoted-punctuation	websearch_to_tsquery	simple	'fox&cat|rat'	'fox' & 'cat' & 'rat'	\N	\N
+quoted-quote-doubled	websearch_to_tsquery	simple	'dog''s bone' & fox	'dog' <-> 's' & 'bone' & 'fox'	\N	\N
+quoted-quote-escaped	websearch_to_tsquery	simple	'dog\\'s bone' & fox	'dog' <-> 's' & 'bone' & 'fox'	\N	\N
+quoted-backslash	websearch_to_tsquery	simple	'red\\\\blue' & fox	'red' <-> 'blue' & 'fox'	\N	\N
+escaped-space	websearch_to_tsquery	simple	red\\ fox	'red' & 'fox'	\N	\N
+escaped-and	websearch_to_tsquery	simple	cat\\&dog	'cat' & 'dog'	\N	\N
+escaped-parens	websearch_to_tsquery	simple	red\\(fox\\)	'red' & 'fox'	\N	\N
+quoted-newline	websearch_to_tsquery	simple	'red\n\tfox'	'red' & 'fox'	\N	\N
+mixed-case-suffix	websearch_to_tsquery	simple	fox:cBaD*	'fox' & 'cbad'	\N	\N
+repeated-suffix	websearch_to_tsquery	simple	fox:**aaDD**	'fox' & 'aadd'	\N	\N
+empty-suffix	websearch_to_tsquery	simple	fox:	'fox'	\N	\N
+bad-suffix	websearch_to_tsquery	simple	fox:AX	'fox' & 'ax'	\N	\N
+space-in-suffix	websearch_to_tsquery	simple	fox: A	'fox' & 'a'	\N	\N
+two-colons	websearch_to_tsquery	simple	fox::A	'fox' & 'a'	\N	\N
+suffix-without-operand	websearch_to_tsquery	simple	:*A	'a'	\N	\N
+bare-and	websearch_to_tsquery	simple	&		\N	\N
+bare-or	websearch_to_tsquery	simple	|		\N	\N
+bare-not	websearch_to_tsquery	simple	!		\N	\N
+bare-phrase	websearch_to_tsquery	simple	<->		\N	\N
+double-or	websearch_to_tsquery	simple	fox || cat	'fox' & 'cat'	\N	\N
+double-phrase	websearch_to_tsquery	simple	fox<-><->cat	'fox' & !'cat'	\N	\N
+infix-not	websearch_to_tsquery	simple	fox ! cat	'fox' & 'cat'	\N	\N
+leading-or	websearch_to_tsquery	simple	| fox	'fox'	\N	\N
+trailing-and	websearch_to_tsquery	simple	fox &	'fox'	\N	\N
+adjacent-operands	websearch_to_tsquery	simple	fox cat	'fox' & 'cat'	\N	\N
+adjacent-groups	websearch_to_tsquery	simple	(fox)(cat)	'fox' & 'cat'	\N	\N
+empty-group	websearch_to_tsquery	simple	()		\N	\N
+unclosed-group	websearch_to_tsquery	simple	((fox)	'fox'	\N	\N
+empty-quoted	websearch_to_tsquery	simple	''		\N	\N
+unclosed-operand	websearch_to_tsquery	simple	'red fox	'red' & 'fox'	\N	\N
+dangling-escape	websearch_to_tsquery	simple	fox\\	'fox'	\N	\N
+incomplete-distance	websearch_to_tsquery	simple	fox <2 cat	'fox' & '2' & 'cat'	\N	\N
+quoted-distance	websearch_to_tsquery	simple	fox <'2'> cat	'fox' & '2' & 'cat'	\N	\N
+negative-distance	websearch_to_tsquery	simple	fox <-2> cat	'fox' & !'2' & 'cat'	\N	\N
+missing-distance	websearch_to_tsquery	simple	fox <> cat	'fox' & 'cat'	\N	\N
+nondecimal-distance	websearch_to_tsquery	simple	fox <1.5> cat	'fox' & '1.5' & 'cat'	\N	\N
+distance-with-spaces	websearch_to_tsquery	simple	fox < 2 > cat	'fox' & '2' & 'cat'	\N	\N
+integer-overflow	websearch_to_tsquery	simple	fox <9999999999999999999999> cat	'fox' & '9999999999999999999999' & 'cat'	\N	\N
+stop-negation	websearch_to_tsquery	simple	!the	'the'	\N	\N
+stop-nested-negation	websearch_to_tsquery	simple	!(the | cat)	'the' & 'cat'	\N	\N
+stop-in-left-subtree	websearch_to_tsquery	simple	(cat <2> the) <3> fox	'cat' & '2' & 'the' & '3' & 'fox'	\N	\N
+stop-in-right-subtree	websearch_to_tsquery	simple	cat <2> (the <3> fox)	'cat' & '2' & 'the' & '3' & 'fox'	\N	\N
+stop-between-groups	websearch_to_tsquery	simple	(cat <2> the) <3> (and <4> fox)	'cat' & '2' & 'the' & '3' & 'and' & '4' & 'fox'	\N	\N
+stop-only-subtree	websearch_to_tsquery	simple	cat <-> (the & and) <-> fox	'cat' & 'the' & 'and' & 'fox'	\N	\N
+stop-under-negated-phrase	websearch_to_tsquery	simple	cat <2> !(the <3> fox)	'cat' & '2' & 'the' & '3' & 'fox'	\N	\N
+stop-under-boolean-phrase	websearch_to_tsquery	simple	(cat <2> the) <3> (fox | rat)	'cat' & '2' & 'the' & '3' & 'fox' & 'rat'	\N	\N
+stop-vanishing-branch	websearch_to_tsquery	simple	(the & and) | (of <2> the)	'the' & 'and' & 'of' & '2' & 'the'	\N	\N
+weights-00	websearch_to_tsquery	simple	fox	'fox'	\N	\N
+weights-00-prefix	websearch_to_tsquery	simple	fox:*	'fox'	\N	\N
+weights-01	websearch_to_tsquery	simple	fox:A	'fox' & 'a'	\N	\N
+weights-01-prefix	websearch_to_tsquery	simple	fox:*A	'fox' & 'a'	\N	\N
+weights-02	websearch_to_tsquery	simple	fox:B	'fox' & 'b'	\N	\N
+weights-02-prefix	websearch_to_tsquery	simple	fox:*B	'fox' & 'b'	\N	\N
+weights-03	websearch_to_tsquery	simple	fox:AB	'fox' & 'ab'	\N	\N
+weights-03-prefix	websearch_to_tsquery	simple	fox:*AB	'fox' & 'ab'	\N	\N
+weights-04	websearch_to_tsquery	simple	fox:C	'fox' & 'c'	\N	\N
+weights-04-prefix	websearch_to_tsquery	simple	fox:*C	'fox' & 'c'	\N	\N
+weights-05	websearch_to_tsquery	simple	fox:AC	'fox' & 'ac'	\N	\N
+weights-05-prefix	websearch_to_tsquery	simple	fox:*AC	'fox' & 'ac'	\N	\N
+weights-06	websearch_to_tsquery	simple	fox:BC	'fox' & 'bc'	\N	\N
+weights-06-prefix	websearch_to_tsquery	simple	fox:*BC	'fox' & 'bc'	\N	\N
+weights-07	websearch_to_tsquery	simple	fox:ABC	'fox' & 'abc'	\N	\N
+weights-07-prefix	websearch_to_tsquery	simple	fox:*ABC	'fox' & 'abc'	\N	\N
+weights-08	websearch_to_tsquery	simple	fox:D	'fox' & 'd'	\N	\N
+weights-08-prefix	websearch_to_tsquery	simple	fox:*D	'fox' & 'd'	\N	\N
+weights-09	websearch_to_tsquery	simple	fox:AD	'fox' & 'ad'	\N	\N
+weights-09-prefix	websearch_to_tsquery	simple	fox:*AD	'fox' & 'ad'	\N	\N
+weights-10	websearch_to_tsquery	simple	fox:BD	'fox' & 'bd'	\N	\N
+weights-10-prefix	websearch_to_tsquery	simple	fox:*BD	'fox' & 'bd'	\N	\N
+weights-11	websearch_to_tsquery	simple	fox:ABD	'fox' & 'abd'	\N	\N
+weights-11-prefix	websearch_to_tsquery	simple	fox:*ABD	'fox' & 'abd'	\N	\N
+weights-12	websearch_to_tsquery	simple	fox:CD	'fox' & 'cd'	\N	\N
+weights-12-prefix	websearch_to_tsquery	simple	fox:*CD	'fox' & 'cd'	\N	\N
+weights-13	websearch_to_tsquery	simple	fox:ACD	'fox' & 'acd'	\N	\N
+weights-13-prefix	websearch_to_tsquery	simple	fox:*ACD	'fox' & 'acd'	\N	\N
+weights-14	websearch_to_tsquery	simple	fox:BCD	'fox' & 'bcd'	\N	\N
+weights-14-prefix	websearch_to_tsquery	simple	fox:*BCD	'fox' & 'bcd'	\N	\N
+weights-15	websearch_to_tsquery	simple	fox:ABCD	'fox' & 'abcd'	\N	\N
+weights-15-prefix	websearch_to_tsquery	simple	fox:*ABCD	'fox' & 'abcd'	\N	\N
+stop-left-and	websearch_to_tsquery	simple	the & fox	'the' & 'fox'	\N	\N
+stop-right-and	websearch_to_tsquery	simple	fox & the	'fox' & 'the'	\N	\N
+stop-both-and	websearch_to_tsquery	simple	the & and	'the' & 'and'	\N	\N
+bind-and-and	websearch_to_tsquery	simple	fox & cat & rat	'fox' & 'cat' & 'rat'	\N	\N
+left-and-and	websearch_to_tsquery	simple	(fox & cat) & rat	'fox' & 'cat' & 'rat'	\N	\N
+right-and-and	websearch_to_tsquery	simple	fox & (cat & rat)	'fox' & 'cat' & 'rat'	\N	\N
+bind-and-or	websearch_to_tsquery	simple	fox & cat | rat	'fox' & 'cat' & 'rat'	\N	\N
+left-and-or	websearch_to_tsquery	simple	(fox & cat) | rat	'fox' & 'cat' & 'rat'	\N	\N
+right-and-or	websearch_to_tsquery	simple	fox & (cat | rat)	'fox' & 'cat' & 'rat'	\N	\N
+bind-and-phrase	websearch_to_tsquery	simple	fox & cat <-> rat	'fox' & 'cat' & 'rat'	\N	\N
+left-and-phrase	websearch_to_tsquery	simple	(fox & cat) <-> rat	'fox' & 'cat' & 'rat'	\N	\N
+right-and-phrase	websearch_to_tsquery	simple	fox & (cat <-> rat)	'fox' & 'cat' & 'rat'	\N	\N
+bind-and-distance	websearch_to_tsquery	simple	fox & cat <3> rat	'fox' & 'cat' & '3' & 'rat'	\N	\N
+left-and-distance	websearch_to_tsquery	simple	(fox & cat) <3> rat	'fox' & 'cat' & '3' & 'rat'	\N	\N
+right-and-distance	websearch_to_tsquery	simple	fox & (cat <3> rat)	'fox' & 'cat' & '3' & 'rat'	\N	\N
+stop-left-or	websearch_to_tsquery	simple	the | fox	'the' & 'fox'	\N	\N
+stop-right-or	websearch_to_tsquery	simple	fox | the	'fox' & 'the'	\N	\N
+stop-both-or	websearch_to_tsquery	simple	the | and	'the' & 'and'	\N	\N
+bind-or-and	websearch_to_tsquery	simple	fox | cat & rat	'fox' & 'cat' & 'rat'	\N	\N
+left-or-and	websearch_to_tsquery	simple	(fox | cat) & rat	'fox' & 'cat' & 'rat'	\N	\N
+right-or-and	websearch_to_tsquery	simple	fox | (cat & rat)	'fox' & 'cat' & 'rat'	\N	\N
+bind-or-or	websearch_to_tsquery	simple	fox | cat | rat	'fox' & 'cat' & 'rat'	\N	\N
+left-or-or	websearch_to_tsquery	simple	(fox | cat) | rat	'fox' & 'cat' & 'rat'	\N	\N
+right-or-or	websearch_to_tsquery	simple	fox | (cat | rat)	'fox' & 'cat' & 'rat'	\N	\N
+bind-or-phrase	websearch_to_tsquery	simple	fox | cat <-> rat	'fox' & 'cat' & 'rat'	\N	\N
+left-or-phrase	websearch_to_tsquery	simple	(fox | cat) <-> rat	'fox' & 'cat' & 'rat'	\N	\N
+right-or-phrase	websearch_to_tsquery	simple	fox | (cat <-> rat)	'fox' & 'cat' & 'rat'	\N	\N
+bind-or-distance	websearch_to_tsquery	simple	fox | cat <3> rat	'fox' & 'cat' & '3' & 'rat'	\N	\N
+left-or-distance	websearch_to_tsquery	simple	(fox | cat) <3> rat	'fox' & 'cat' & '3' & 'rat'	\N	\N
+right-or-distance	websearch_to_tsquery	simple	fox | (cat <3> rat)	'fox' & 'cat' & '3' & 'rat'	\N	\N
+stop-left-phrase	websearch_to_tsquery	simple	the <-> fox	'the' & 'fox'	\N	\N
+stop-right-phrase	websearch_to_tsquery	simple	fox <-> the	'fox' & 'the'	\N	\N
+stop-both-phrase	websearch_to_tsquery	simple	the <-> and	'the' & 'and'	\N	\N
+bind-phrase-and	websearch_to_tsquery	simple	fox <-> cat & rat	'fox' & 'cat' & 'rat'	\N	\N
+left-phrase-and	websearch_to_tsquery	simple	(fox <-> cat) & rat	'fox' & 'cat' & 'rat'	\N	\N
+right-phrase-and	websearch_to_tsquery	simple	fox <-> (cat & rat)	'fox' & 'cat' & 'rat'	\N	\N
+bind-phrase-or	websearch_to_tsquery	simple	fox <-> cat | rat	'fox' & 'cat' & 'rat'	\N	\N
+left-phrase-or	websearch_to_tsquery	simple	(fox <-> cat) | rat	'fox' & 'cat' & 'rat'	\N	\N
+right-phrase-or	websearch_to_tsquery	simple	fox <-> (cat | rat)	'fox' & 'cat' & 'rat'	\N	\N
+bind-phrase-phrase	websearch_to_tsquery	simple	fox <-> cat <-> rat	'fox' & 'cat' & 'rat'	\N	\N
+left-phrase-phrase	websearch_to_tsquery	simple	(fox <-> cat) <-> rat	'fox' & 'cat' & 'rat'	\N	\N
+right-phrase-phrase	websearch_to_tsquery	simple	fox <-> (cat <-> rat)	'fox' & 'cat' & 'rat'	\N	\N
+bind-phrase-distance	websearch_to_tsquery	simple	fox <-> cat <3> rat	'fox' & 'cat' & '3' & 'rat'	\N	\N
+left-phrase-distance	websearch_to_tsquery	simple	(fox <-> cat) <3> rat	'fox' & 'cat' & '3' & 'rat'	\N	\N
+right-phrase-distance	websearch_to_tsquery	simple	fox <-> (cat <3> rat)	'fox' & 'cat' & '3' & 'rat'	\N	\N
+stop-left-distance	websearch_to_tsquery	simple	the <3> fox	'the' & '3' & 'fox'	\N	\N
+stop-right-distance	websearch_to_tsquery	simple	fox <3> the	'fox' & '3' & 'the'	\N	\N
+stop-both-distance	websearch_to_tsquery	simple	the <3> and	'the' & '3' & 'and'	\N	\N
+bind-distance-and	websearch_to_tsquery	simple	fox <3> cat & rat	'fox' & '3' & 'cat' & 'rat'	\N	\N
+left-distance-and	websearch_to_tsquery	simple	(fox <3> cat) & rat	'fox' & '3' & 'cat' & 'rat'	\N	\N
+right-distance-and	websearch_to_tsquery	simple	fox <3> (cat & rat)	'fox' & '3' & 'cat' & 'rat'	\N	\N
+bind-distance-or	websearch_to_tsquery	simple	fox <3> cat | rat	'fox' & '3' & 'cat' & 'rat'	\N	\N
+left-distance-or	websearch_to_tsquery	simple	(fox <3> cat) | rat	'fox' & '3' & 'cat' & 'rat'	\N	\N
+right-distance-or	websearch_to_tsquery	simple	fox <3> (cat | rat)	'fox' & '3' & 'cat' & 'rat'	\N	\N
+bind-distance-phrase	websearch_to_tsquery	simple	fox <3> cat <-> rat	'fox' & '3' & 'cat' & 'rat'	\N	\N
+left-distance-phrase	websearch_to_tsquery	simple	(fox <3> cat) <-> rat	'fox' & '3' & 'cat' & 'rat'	\N	\N
+right-distance-phrase	websearch_to_tsquery	simple	fox <3> (cat <-> rat)	'fox' & '3' & 'cat' & 'rat'	\N	\N
+bind-distance-distance	websearch_to_tsquery	simple	fox <3> cat <3> rat	'fox' & '3' & 'cat' & '3' & 'rat'	\N	\N
+left-distance-distance	websearch_to_tsquery	simple	(fox <3> cat) <3> rat	'fox' & '3' & 'cat' & '3' & 'rat'	\N	\N
+right-distance-distance	websearch_to_tsquery	simple	fox <3> (cat <3> rat)	'fox' & '3' & 'cat' & '3' & 'rat'	\N	\N
+or-lower	websearch_to_tsquery	simple	fox or cat	'fox' | 'cat'	\N	\N
+or-upper	websearch_to_tsquery	simple	fox OR cat	'fox' | 'cat'	\N	\N
+or-mixed	websearch_to_tsquery	simple	fox oR cat	'fox' | 'cat'	\N	\N
+or-alone	websearch_to_tsquery	simple	OR	'or'	\N	\N
+or-at-start	websearch_to_tsquery	simple	OR fox	'or' & 'fox'	\N	\N
+or-at-end	websearch_to_tsquery	simple	fox OR	'fox' & 'or'	\N	\N
+or-doubled	websearch_to_tsquery	simple	fox OR OR cat	'fox' | 'or' & 'cat'	\N	\N
+or-at-word-start	websearch_to_tsquery	simple	fox orchard cat	'fox' & 'orchard' & 'cat'	\N	\N
+or-before-digit	websearch_to_tsquery	simple	fox OR2 cat	'fox' & 'or2' & 'cat'	\N	\N
+or-before-underscore	websearch_to_tsquery	simple	fox OR_cat	'fox' & 'or' <-> 'cat'	\N	\N
+or-before-mark	websearch_to_tsquery	simple	fox OR̈cat	'fox' | 'cat'	\N	\N
+or-before-nonlatin	websearch_to_tsquery	simple	fox OR猫	'fox' & 'or猫'	\N	\N
+or-before-punctuation	websearch_to_tsquery	simple	fox OR, cat	'fox' | 'cat'	\N	\N
+or-before-quote	websearch_to_tsquery	simple	fox OR"brown cat"	'fox' | 'brown' <-> 'cat'	\N	\N
+implicit-and-or	websearch_to_tsquery	simple	fox owl OR cat rat	'fox' & 'owl' | 'cat' & 'rat'	\N	\N
+excluded-phrase	websearch_to_tsquery	simple	fox -"red cat" OR -owl	'fox' & !( 'red' <-> 'cat' ) | !'owl'	\N	\N
+only-minus	websearch_to_tsquery	simple	-		\N	\N
+trailing-minus	websearch_to_tsquery	simple	fox -	'fox'	\N	\N
+separate-minus	websearch_to_tsquery	simple	- fox - cat	!'fox' & !'cat'	\N	\N
+double-minus	websearch_to_tsquery	simple	--fox	!!'fox'	\N	\N
+separated-negatives	websearch_to_tsquery	simple	fox -cat -owl	'fox' & !'cat' & !'owl'	\N	\N
+quoted-or-minus	websearch_to_tsquery	simple	"red OR -fox"	'red' <-> 'or' <-> 'fox'	\N	\N
+quoted-gaps	websearch_to_tsquery	simple	"the red and the fox of"	'the' <-> 'red' <-> 'and' <-> 'the' <-> 'fox' <-> 'of'	\N	\N
+quoted-only-stops	websearch_to_tsquery	simple	"of the" OR "and the"	'of' <-> 'the' | 'and' <-> 'the'	\N	\N
+quoted-with-extra-quote	websearch_to_tsquery	simple	"red fox""cat"	'red' <-> 'fox' & 'cat'	\N	\N
+unmatched-quote	websearch_to_tsquery	simple	owl -"cat and fox	'owl' & !( 'cat' <-> 'and' <-> 'fox' )	\N	\N
+empty-phrase	websearch_to_tsquery	simple	fox "" cat	'fox' & 'cat'	\N	\N
+ignored-operators	websearch_to_tsquery	simple	(!foo && bar) || | quux	'foo' & 'bar' & 'quux'	\N	\N
+ignored-phrase-syntax	websearch_to_tsquery	simple	cat <-> fox	'cat' & 'fox'	\N	\N
+ignored-suffixes	websearch_to_tsquery	simple	fox:AB* owl:*D	'fox' & 'ab' & 'owl' & 'd'	\N	\N
+stray-syntax	websearch_to_tsquery	simple	(( )) && ! | - "		\N	\N
+empty	to_tsquery	english			\N	\N
+space	to_tsquery	english	    		\N	\N
+whitespace	to_tsquery	english	\t\r\n 		\N	\N
+one	to_tsquery	english	fox	'fox'	\N	\N
+case-stems	to_tsquery	english	RUNNING	'run'	\N	\N
+surrounding-space	to_tsquery	english	   RUNNERS   	'runner'	\N	\N
+repeated	to_tsquery	english	fox fox fox	\N	42601	syntax error in tsquery: "fox fox fox"
+interleaved	to_tsquery	english	cat fox cat fox	\N	42601	syntax error in tsquery: "cat fox cat fox"
+stop-only	to_tsquery	english	the		\N	\N
+stop-chain	to_tsquery	english	the and a	\N	42601	syntax error in tsquery: "the and a"
+stop-initial	to_tsquery	english	the and fox	\N	42601	syntax error in tsquery: "the and fox"
+stop-final	to_tsquery	english	fox the and	\N	42601	syntax error in tsquery: "fox the and"
+stop-middle	to_tsquery	english	fox the and cat	\N	42601	syntax error in tsquery: "fox the and cat"
+stop-edges-and-middle	to_tsquery	english	the red and the fox or the	\N	42601	syntax error in tsquery: "the red and the fox or the"
+whitespace-mixed	to_tsquery	english	fox\tcat\r\nown\nmouse	\N	42601	syntax error in tsquery: "fox\tcat\r\nown\nmouse"
+literal-backslash	to_tsquery	english	fox\\cat	'foxcat'	\N	\N
+punctuation	to_tsquery	english	,;?!	\N	42601	syntax error in tsquery: ",;?!"
+punctuation-split	to_tsquery	english	fox, cat; owl	\N	42601	syntax error in tsquery: "fox, cat; owl"
+quoted-phrase	to_tsquery	english	"quick brown fox"	\N	42601	syntax error in tsquery: ""quick brown fox""
+double-operator	to_tsquery	english	fox && cat	\N	42601	syntax error in tsquery: "fox && cat"
+stray-close	to_tsquery	english	fox )	\N	42601	syntax error in tsquery: "fox )"
+unterminated-quote	to_tsquery	english	"red fox	\N	42601	syntax error in tsquery: ""red fox"
+negative	to_tsquery	english	-fox	'fox'	\N	\N
+latin-nfc	to_tsquery	english	café	'café'	\N	\N
+latin-nfd	to_tsquery	english	naïve	'naïv'	\N	\N
+nonlatin	to_tsquery	english	中文 日本語 Привет مرحبا	\N	42601	syntax error in tsquery: "中文 日本語 Привет مرحبا"
+supplementary	to_tsquery	english	𐐀	'𐐨'	\N	\N
+marks	to_tsquery	english	हिन्दी كَتَبَ שָׁלוֹם	\N	42601	syntax error in tsquery: "हिन्दी كَتَبَ שָׁלוֹם"
+ascii-and-nonascii-digits	to_tsquery	english	abc123 ١٢٣ １２３	\N	42601	syntax error in tsquery: "abc123 ١٢٣ １２３"
+digit-and-stemming	to_tsquery	english	covid19s 4wheeling mp3players abc١٢٣s	\N	42601	syntax error in tsquery: "covid19s 4wheeling mp3players abc١٢٣s"
+not	to_tsquery	english	!fox	!'fox'	\N	\N
+consecutive-not	to_tsquery	english	!!!fox	!!!'fox'	\N	\N
+zero-distance	to_tsquery	english	fox <0> cat	'fox' <0> 'cat'	\N	\N
+one-distance	to_tsquery	english	fox <1> cat	'fox' <-> 'cat'	\N	\N
+two-distance	to_tsquery	english	fox <2> cat	'fox' <2> 'cat'	\N	\N
+distance-leading-zeros	to_tsquery	english	fox<0002>cat	'fox' <2> 'cat'	\N	\N
+parentheses	to_tsquery	english	(((fox)))	'fox'	\N	\N
+all-operators	to_tsquery	english	!fox <-> cat & owl | rat	!'fox' <-> 'cat' & 'owl' | 'rat'	\N	\N
+not-group	to_tsquery	english	!(fox | !cat)	!( 'fox' | !'cat' )	\N	\N
+not-phrase-left	to_tsquery	english	!fox <-> cat	!'fox' <-> 'cat'	\N	\N
+not-phrase-right	to_tsquery	english	fox <-> !cat	'fox' <-> !'cat'	\N	\N
+not-whole-phrase	to_tsquery	english	!(fox <-> cat)	!( 'fox' <-> 'cat' )	\N	\N
+weighted-phrase	to_tsquery	english	fox:AB <2> cat:*DC	'fox':AB <2> 'cat':*CD	\N	\N
+quoted-word	to_tsquery	english	'Fox'	'fox'	\N	\N
+quoted-spaces	to_tsquery	english	'the running and the jumping cat'	'run' <3> 'jump' <-> 'cat'	\N	\N
+quoted-vanishes	to_tsquery	english	'the and'		\N	\N
+quoted-modifiers	to_tsquery	english	'red and blue':*AD	'red':*AD <2> 'blue':*AD	\N	\N
+quoted-punctuation	to_tsquery	english	'fox&cat|rat'	'fox' <-> 'cat' <-> 'rat'	\N	\N
+quoted-quote-doubled	to_tsquery	english	'dog''s bone' & fox	'dog' <2> 'bone' & 'fox'	\N	\N
+quoted-quote-escaped	to_tsquery	english	'dog\\'s bone' & fox	'dog' <2> 'bone' & 'fox'	\N	\N
+quoted-backslash	to_tsquery	english	'red\\\\blue' & fox	'red' <-> 'blue' & 'fox'	\N	\N
+escaped-space	to_tsquery	english	red\\ fox	'red' <-> 'fox'	\N	\N
+escaped-and	to_tsquery	english	cat\\&dog	'cat' <-> 'dog'	\N	\N
+escaped-parens	to_tsquery	english	red\\(fox\\)	'red' <-> 'fox'	\N	\N
+quoted-newline	to_tsquery	english	'red\n\tfox'	'red' <-> 'fox'	\N	\N
+mixed-case-suffix	to_tsquery	english	fox:cBaD*	'fox':*ABCD	\N	\N
+repeated-suffix	to_tsquery	english	fox:**aaDD**	'fox':*AD	\N	\N
+empty-suffix	to_tsquery	english	fox:	'fox'	\N	\N
+bad-suffix	to_tsquery	english	fox:AX	\N	42601	syntax error in tsquery: "fox:AX"
+space-in-suffix	to_tsquery	english	fox: A	\N	42601	syntax error in tsquery: "fox: A"
+two-colons	to_tsquery	english	fox::A	\N	42601	syntax error in tsquery: "fox::A"
+suffix-without-operand	to_tsquery	english	:*A	\N	42601	syntax error in tsquery: ":*A"
+bare-and	to_tsquery	english	&	\N	42601	syntax error in tsquery: "&"
+bare-or	to_tsquery	english	|	\N	42601	syntax error in tsquery: "|"
+bare-not	to_tsquery	english	!	\N	42601	no operand in tsquery: "!"
+bare-phrase	to_tsquery	english	<->	\N	42601	syntax error in tsquery: "<->"
+double-or	to_tsquery	english	fox || cat	\N	42601	syntax error in tsquery: "fox || cat"
+double-phrase	to_tsquery	english	fox<-><->cat	\N	42601	syntax error in tsquery: "fox<-><->cat"
+infix-not	to_tsquery	english	fox ! cat	\N	42601	syntax error in tsquery: "fox ! cat"
+leading-or	to_tsquery	english	| fox	\N	42601	syntax error in tsquery: "| fox"
+trailing-and	to_tsquery	english	fox &	\N	42601	no operand in tsquery: "fox &"
+adjacent-operands	to_tsquery	english	fox cat	\N	42601	syntax error in tsquery: "fox cat"
+adjacent-groups	to_tsquery	english	(fox)(cat)	\N	42601	syntax error in tsquery: "(fox)(cat)"
+empty-group	to_tsquery	english	()	\N	42601	syntax error in tsquery: "()"
+unclosed-group	to_tsquery	english	((fox)	\N	42601	syntax error in tsquery: "((fox)"
+empty-quoted	to_tsquery	english	''	\N	42601	syntax error in tsquery: "''"
+unclosed-operand	to_tsquery	english	'red fox	\N	42601	syntax error in tsquery: "'red fox"
+dangling-escape	to_tsquery	english	fox\\	\N	42601	there is no escaped character: "fox\\"
+incomplete-distance	to_tsquery	english	fox <2 cat	\N	42601	syntax error in tsquery: "fox <2 cat"
+quoted-distance	to_tsquery	english	fox <'2'> cat	\N	42601	syntax error in tsquery: "fox <'2'> cat"
+negative-distance	to_tsquery	english	fox <-2> cat	\N	42601	syntax error in tsquery: "fox <-2> cat"
+missing-distance	to_tsquery	english	fox <> cat	\N	42601	syntax error in tsquery: "fox <> cat"
+nondecimal-distance	to_tsquery	english	fox <1.5> cat	\N	42601	syntax error in tsquery: "fox <1.5> cat"
+distance-with-spaces	to_tsquery	english	fox < 2 > cat	\N	42601	syntax error in tsquery: "fox < 2 > cat"
+integer-overflow	to_tsquery	english	fox <9999999999999999999999> cat	\N	22023	distance in phrase operator must be an integer value between zero and 16384 inclusive
+stop-negation	to_tsquery	english	!the		\N	\N
+stop-nested-negation	to_tsquery	english	!(the | cat)	!'cat'	\N	\N
+stop-in-left-subtree	to_tsquery	english	(cat <2> the) <3> fox	'cat' <5> 'fox'	\N	\N
+stop-in-right-subtree	to_tsquery	english	cat <2> (the <3> fox)	'cat' <5> 'fox'	\N	\N
+stop-between-groups	to_tsquery	english	(cat <2> the) <3> (and <4> fox)	'cat' <9> 'fox'	\N	\N
+stop-only-subtree	to_tsquery	english	cat <-> (the & and) <-> fox	'cat' <2> 'fox'	\N	\N
+stop-under-negated-phrase	to_tsquery	english	cat <2> !(the <3> fox)	'cat' <5> !'fox'	\N	\N
+stop-under-boolean-phrase	to_tsquery	english	(cat <2> the) <3> (fox | rat)	'cat' <5> ( 'fox' | 'rat' )	\N	\N
+stop-vanishing-branch	to_tsquery	english	(the & and) | (of <2> the)		\N	\N
+weights-00	to_tsquery	english	fox	'fox'	\N	\N
+weights-00-prefix	to_tsquery	english	fox:*	'fox':*	\N	\N
+weights-01	to_tsquery	english	fox:A	'fox':A	\N	\N
+weights-01-prefix	to_tsquery	english	fox:*A	'fox':*A	\N	\N
+weights-02	to_tsquery	english	fox:B	'fox':B	\N	\N
+weights-02-prefix	to_tsquery	english	fox:*B	'fox':*B	\N	\N
+weights-03	to_tsquery	english	fox:AB	'fox':AB	\N	\N
+weights-03-prefix	to_tsquery	english	fox:*AB	'fox':*AB	\N	\N
+weights-04	to_tsquery	english	fox:C	'fox':C	\N	\N
+weights-04-prefix	to_tsquery	english	fox:*C	'fox':*C	\N	\N
+weights-05	to_tsquery	english	fox:AC	'fox':AC	\N	\N
+weights-05-prefix	to_tsquery	english	fox:*AC	'fox':*AC	\N	\N
+weights-06	to_tsquery	english	fox:BC	'fox':BC	\N	\N
+weights-06-prefix	to_tsquery	english	fox:*BC	'fox':*BC	\N	\N
+weights-07	to_tsquery	english	fox:ABC	'fox':ABC	\N	\N
+weights-07-prefix	to_tsquery	english	fox:*ABC	'fox':*ABC	\N	\N
+weights-08	to_tsquery	english	fox:D	'fox':D	\N	\N
+weights-08-prefix	to_tsquery	english	fox:*D	'fox':*D	\N	\N
+weights-09	to_tsquery	english	fox:AD	'fox':AD	\N	\N
+weights-09-prefix	to_tsquery	english	fox:*AD	'fox':*AD	\N	\N
+weights-10	to_tsquery	english	fox:BD	'fox':BD	\N	\N
+weights-10-prefix	to_tsquery	english	fox:*BD	'fox':*BD	\N	\N
+weights-11	to_tsquery	english	fox:ABD	'fox':ABD	\N	\N
+weights-11-prefix	to_tsquery	english	fox:*ABD	'fox':*ABD	\N	\N
+weights-12	to_tsquery	english	fox:CD	'fox':CD	\N	\N
+weights-12-prefix	to_tsquery	english	fox:*CD	'fox':*CD	\N	\N
+weights-13	to_tsquery	english	fox:ACD	'fox':ACD	\N	\N
+weights-13-prefix	to_tsquery	english	fox:*ACD	'fox':*ACD	\N	\N
+weights-14	to_tsquery	english	fox:BCD	'fox':BCD	\N	\N
+weights-14-prefix	to_tsquery	english	fox:*BCD	'fox':*BCD	\N	\N
+weights-15	to_tsquery	english	fox:ABCD	'fox':ABCD	\N	\N
+weights-15-prefix	to_tsquery	english	fox:*ABCD	'fox':*ABCD	\N	\N
+stop-left-and	to_tsquery	english	the & fox	'fox'	\N	\N
+stop-right-and	to_tsquery	english	fox & the	'fox'	\N	\N
+stop-both-and	to_tsquery	english	the & and		\N	\N
+bind-and-and	to_tsquery	english	fox & cat & rat	'fox' & 'cat' & 'rat'	\N	\N
+left-and-and	to_tsquery	english	(fox & cat) & rat	'fox' & 'cat' & 'rat'	\N	\N
+right-and-and	to_tsquery	english	fox & (cat & rat)	'fox' & 'cat' & 'rat'	\N	\N
+bind-and-or	to_tsquery	english	fox & cat | rat	'fox' & 'cat' | 'rat'	\N	\N
+left-and-or	to_tsquery	english	(fox & cat) | rat	'fox' & 'cat' | 'rat'	\N	\N
+right-and-or	to_tsquery	english	fox & (cat | rat)	'fox' & ( 'cat' | 'rat' )	\N	\N
+bind-and-phrase	to_tsquery	english	fox & cat <-> rat	'fox' & 'cat' <-> 'rat'	\N	\N
+left-and-phrase	to_tsquery	english	(fox & cat) <-> rat	( 'fox' & 'cat' ) <-> 'rat'	\N	\N
+right-and-phrase	to_tsquery	english	fox & (cat <-> rat)	'fox' & 'cat' <-> 'rat'	\N	\N
+bind-and-distance	to_tsquery	english	fox & cat <3> rat	'fox' & 'cat' <3> 'rat'	\N	\N
+left-and-distance	to_tsquery	english	(fox & cat) <3> rat	( 'fox' & 'cat' ) <3> 'rat'	\N	\N
+right-and-distance	to_tsquery	english	fox & (cat <3> rat)	'fox' & 'cat' <3> 'rat'	\N	\N
+stop-left-or	to_tsquery	english	the | fox	'fox'	\N	\N
+stop-right-or	to_tsquery	english	fox | the	'fox'	\N	\N
+stop-both-or	to_tsquery	english	the | and		\N	\N
+bind-or-and	to_tsquery	english	fox | cat & rat	'fox' | 'cat' & 'rat'	\N	\N
+left-or-and	to_tsquery	english	(fox | cat) & rat	( 'fox' | 'cat' ) & 'rat'	\N	\N
+right-or-and	to_tsquery	english	fox | (cat & rat)	'fox' | 'cat' & 'rat'	\N	\N
+bind-or-or	to_tsquery	english	fox | cat | rat	'fox' | 'cat' | 'rat'	\N	\N
+left-or-or	to_tsquery	english	(fox | cat) | rat	'fox' | 'cat' | 'rat'	\N	\N
+right-or-or	to_tsquery	english	fox | (cat | rat)	'fox' | 'cat' | 'rat'	\N	\N
+bind-or-phrase	to_tsquery	english	fox | cat <-> rat	'fox' | 'cat' <-> 'rat'	\N	\N
+left-or-phrase	to_tsquery	english	(fox | cat) <-> rat	( 'fox' | 'cat' ) <-> 'rat'	\N	\N
+right-or-phrase	to_tsquery	english	fox | (cat <-> rat)	'fox' | 'cat' <-> 'rat'	\N	\N
+bind-or-distance	to_tsquery	english	fox | cat <3> rat	'fox' | 'cat' <3> 'rat'	\N	\N
+left-or-distance	to_tsquery	english	(fox | cat) <3> rat	( 'fox' | 'cat' ) <3> 'rat'	\N	\N
+right-or-distance	to_tsquery	english	fox | (cat <3> rat)	'fox' | 'cat' <3> 'rat'	\N	\N
+stop-left-phrase	to_tsquery	english	the <-> fox	'fox'	\N	\N
+stop-right-phrase	to_tsquery	english	fox <-> the	'fox'	\N	\N
+stop-both-phrase	to_tsquery	english	the <-> and		\N	\N
+bind-phrase-and	to_tsquery	english	fox <-> cat & rat	'fox' <-> 'cat' & 'rat'	\N	\N
+left-phrase-and	to_tsquery	english	(fox <-> cat) & rat	'fox' <-> 'cat' & 'rat'	\N	\N
+right-phrase-and	to_tsquery	english	fox <-> (cat & rat)	'fox' <-> ( 'cat' & 'rat' )	\N	\N
+bind-phrase-or	to_tsquery	english	fox <-> cat | rat	'fox' <-> 'cat' | 'rat'	\N	\N
+left-phrase-or	to_tsquery	english	(fox <-> cat) | rat	'fox' <-> 'cat' | 'rat'	\N	\N
+right-phrase-or	to_tsquery	english	fox <-> (cat | rat)	'fox' <-> ( 'cat' | 'rat' )	\N	\N
+bind-phrase-phrase	to_tsquery	english	fox <-> cat <-> rat	'fox' <-> 'cat' <-> 'rat'	\N	\N
+left-phrase-phrase	to_tsquery	english	(fox <-> cat) <-> rat	'fox' <-> 'cat' <-> 'rat'	\N	\N
+right-phrase-phrase	to_tsquery	english	fox <-> (cat <-> rat)	'fox' <-> ( 'cat' <-> 'rat' )	\N	\N
+bind-phrase-distance	to_tsquery	english	fox <-> cat <3> rat	'fox' <-> 'cat' <3> 'rat'	\N	\N
+left-phrase-distance	to_tsquery	english	(fox <-> cat) <3> rat	'fox' <-> 'cat' <3> 'rat'	\N	\N
+right-phrase-distance	to_tsquery	english	fox <-> (cat <3> rat)	'fox' <-> ( 'cat' <3> 'rat' )	\N	\N
+stop-left-distance	to_tsquery	english	the <3> fox	'fox'	\N	\N
+stop-right-distance	to_tsquery	english	fox <3> the	'fox'	\N	\N
+stop-both-distance	to_tsquery	english	the <3> and		\N	\N
+bind-distance-and	to_tsquery	english	fox <3> cat & rat	'fox' <3> 'cat' & 'rat'	\N	\N
+left-distance-and	to_tsquery	english	(fox <3> cat) & rat	'fox' <3> 'cat' & 'rat'	\N	\N
+right-distance-and	to_tsquery	english	fox <3> (cat & rat)	'fox' <3> ( 'cat' & 'rat' )	\N	\N
+bind-distance-or	to_tsquery	english	fox <3> cat | rat	'fox' <3> 'cat' | 'rat'	\N	\N
+left-distance-or	to_tsquery	english	(fox <3> cat) | rat	'fox' <3> 'cat' | 'rat'	\N	\N
+right-distance-or	to_tsquery	english	fox <3> (cat | rat)	'fox' <3> ( 'cat' | 'rat' )	\N	\N
+bind-distance-phrase	to_tsquery	english	fox <3> cat <-> rat	'fox' <3> 'cat' <-> 'rat'	\N	\N
+left-distance-phrase	to_tsquery	english	(fox <3> cat) <-> rat	'fox' <3> 'cat' <-> 'rat'	\N	\N
+right-distance-phrase	to_tsquery	english	fox <3> (cat <-> rat)	'fox' <3> ( 'cat' <-> 'rat' )	\N	\N
+bind-distance-distance	to_tsquery	english	fox <3> cat <3> rat	'fox' <3> 'cat' <3> 'rat'	\N	\N
+left-distance-distance	to_tsquery	english	(fox <3> cat) <3> rat	'fox' <3> 'cat' <3> 'rat'	\N	\N
+right-distance-distance	to_tsquery	english	fox <3> (cat <3> rat)	'fox' <3> ( 'cat' <3> 'rat' )	\N	\N
+or-lower	to_tsquery	english	fox or cat	\N	42601	syntax error in tsquery: "fox or cat"
+or-upper	to_tsquery	english	fox OR cat	\N	42601	syntax error in tsquery: "fox OR cat"
+or-mixed	to_tsquery	english	fox oR cat	\N	42601	syntax error in tsquery: "fox oR cat"
+or-alone	to_tsquery	english	OR		\N	\N
+or-at-start	to_tsquery	english	OR fox	\N	42601	syntax error in tsquery: "OR fox"
+or-at-end	to_tsquery	english	fox OR	\N	42601	syntax error in tsquery: "fox OR"
+or-doubled	to_tsquery	english	fox OR OR cat	\N	42601	syntax error in tsquery: "fox OR OR cat"
+or-at-word-start	to_tsquery	english	fox orchard cat	\N	42601	syntax error in tsquery: "fox orchard cat"
+or-before-digit	to_tsquery	english	fox OR2 cat	\N	42601	syntax error in tsquery: "fox OR2 cat"
+or-before-underscore	to_tsquery	english	fox OR_cat	\N	42601	syntax error in tsquery: "fox OR_cat"
+or-before-mark	to_tsquery	english	fox OR̈cat	\N	42601	syntax error in tsquery: "fox OR̈cat"
+or-before-nonlatin	to_tsquery	english	fox OR猫	\N	42601	syntax error in tsquery: "fox OR猫"
+or-before-punctuation	to_tsquery	english	fox OR, cat	\N	42601	syntax error in tsquery: "fox OR, cat"
+or-before-quote	to_tsquery	english	fox OR"brown cat"	\N	42601	syntax error in tsquery: "fox OR"brown cat""
+implicit-and-or	to_tsquery	english	fox owl OR cat rat	\N	42601	syntax error in tsquery: "fox owl OR cat rat"
+excluded-phrase	to_tsquery	english	fox -"red cat" OR -owl	\N	42601	syntax error in tsquery: "fox -"red cat" OR -owl"
+only-minus	to_tsquery	english	-		\N	\N
+trailing-minus	to_tsquery	english	fox -	\N	42601	syntax error in tsquery: "fox -"
+separate-minus	to_tsquery	english	- fox - cat	\N	42601	syntax error in tsquery: "- fox - cat"
+double-minus	to_tsquery	english	--fox	'fox'	\N	\N
+separated-negatives	to_tsquery	english	fox -cat -owl	\N	42601	syntax error in tsquery: "fox -cat -owl"
+quoted-or-minus	to_tsquery	english	"red OR -fox"	\N	42601	syntax error in tsquery: ""red OR -fox""
+quoted-gaps	to_tsquery	english	"the red and the fox of"	\N	42601	syntax error in tsquery: ""the red and the fox of""
+quoted-only-stops	to_tsquery	english	"of the" OR "and the"	\N	42601	syntax error in tsquery: ""of the" OR "and the""
+quoted-with-extra-quote	to_tsquery	english	"red fox""cat"	\N	42601	syntax error in tsquery: ""red fox""cat""
+unmatched-quote	to_tsquery	english	owl -"cat and fox	\N	42601	syntax error in tsquery: "owl -"cat and fox"
+empty-phrase	to_tsquery	english	fox "" cat	\N	42601	syntax error in tsquery: "fox "" cat"
+ignored-operators	to_tsquery	english	(!foo && bar) || | quux	\N	42601	syntax error in tsquery: "(!foo && bar) || | quux"
+ignored-phrase-syntax	to_tsquery	english	cat <-> fox	'cat' <-> 'fox'	\N	\N
+ignored-suffixes	to_tsquery	english	fox:AB* owl:*D	\N	42601	syntax error in tsquery: "fox:AB* owl:*D"
+stray-syntax	to_tsquery	english	(( )) && ! | - "	\N	42601	syntax error in tsquery: "(( )) && ! | - ""
+empty	plainto_tsquery	english			\N	\N
+space	plainto_tsquery	english	    		\N	\N
+whitespace	plainto_tsquery	english	\t\r\n 		\N	\N
+one	plainto_tsquery	english	fox	'fox'	\N	\N
+case-stems	plainto_tsquery	english	RUNNING	'run'	\N	\N
+surrounding-space	plainto_tsquery	english	   RUNNERS   	'runner'	\N	\N
+repeated	plainto_tsquery	english	fox fox fox	'fox' & 'fox' & 'fox'	\N	\N
+interleaved	plainto_tsquery	english	cat fox cat fox	'cat' & 'fox' & 'cat' & 'fox'	\N	\N
+stop-only	plainto_tsquery	english	the		\N	\N
+stop-chain	plainto_tsquery	english	the and a		\N	\N
+stop-initial	plainto_tsquery	english	the and fox	'fox'	\N	\N
+stop-final	plainto_tsquery	english	fox the and	'fox'	\N	\N
+stop-middle	plainto_tsquery	english	fox the and cat	'fox' & 'cat'	\N	\N
+stop-edges-and-middle	plainto_tsquery	english	the red and the fox or the	'red' & 'fox'	\N	\N
+whitespace-mixed	plainto_tsquery	english	fox\tcat\r\nown\nmouse	'fox' & 'cat' & 'mous'	\N	\N
+literal-backslash	plainto_tsquery	english	fox\\cat	'fox' & 'cat'	\N	\N
+punctuation	plainto_tsquery	english	,;?!		\N	\N
+punctuation-split	plainto_tsquery	english	fox, cat; owl	'fox' & 'cat' & 'owl'	\N	\N
+quoted-phrase	plainto_tsquery	english	"quick brown fox"	'quick' & 'brown' & 'fox'	\N	\N
+double-operator	plainto_tsquery	english	fox && cat	'fox' & 'cat'	\N	\N
+stray-close	plainto_tsquery	english	fox )	'fox'	\N	\N
+unterminated-quote	plainto_tsquery	english	"red fox	'red' & 'fox'	\N	\N
+negative	plainto_tsquery	english	-fox	'fox'	\N	\N
+latin-nfc	plainto_tsquery	english	café	'café'	\N	\N
+latin-nfd	plainto_tsquery	english	naïve	'naïv'	\N	\N
+nonlatin	plainto_tsquery	english	中文 日本語 Привет مرحبا	'中文' & '日本語' & 'привет' & 'مرحبا'	\N	\N
+supplementary	plainto_tsquery	english	𐐀	'𐐨'	\N	\N
+marks	plainto_tsquery	english	हिन्दी كَتَبَ שָׁלוֹם	'हिन्दी' & 'كَتَبَ' & 'שָׁלוֹם'	\N	\N
+ascii-and-nonascii-digits	plainto_tsquery	english	abc123 ١٢٣ １２３	'abc123' & '١٢٣' & '１２３'	\N	\N
+digit-and-stemming	plainto_tsquery	english	covid19s 4wheeling mp3players abc١٢٣s	'covid19s' & '4wheeling' & 'mp3players' & 'abc١٢٣'	\N	\N
+not	plainto_tsquery	english	!fox	'fox'	\N	\N
+consecutive-not	plainto_tsquery	english	!!!fox	'fox'	\N	\N
+zero-distance	plainto_tsquery	english	fox <0> cat	'fox' & '0' & 'cat'	\N	\N
+one-distance	plainto_tsquery	english	fox <1> cat	'fox' & '1' & 'cat'	\N	\N
+two-distance	plainto_tsquery	english	fox <2> cat	'fox' & '2' & 'cat'	\N	\N
+distance-leading-zeros	plainto_tsquery	english	fox<0002>cat	'fox' & '0002' & 'cat'	\N	\N
+parentheses	plainto_tsquery	english	(((fox)))	'fox'	\N	\N
+all-operators	plainto_tsquery	english	!fox <-> cat & owl | rat	'fox' & 'cat' & 'owl' & 'rat'	\N	\N
+not-group	plainto_tsquery	english	!(fox | !cat)	'fox' & 'cat'	\N	\N
+not-phrase-left	plainto_tsquery	english	!fox <-> cat	'fox' & 'cat'	\N	\N
+not-phrase-right	plainto_tsquery	english	fox <-> !cat	'fox' & 'cat'	\N	\N
+not-whole-phrase	plainto_tsquery	english	!(fox <-> cat)	'fox' & 'cat'	\N	\N
+weighted-phrase	plainto_tsquery	english	fox:AB <2> cat:*DC	'fox' & 'ab' & '2' & 'cat' & 'dc'	\N	\N
+quoted-word	plainto_tsquery	english	'Fox'	'fox'	\N	\N
+quoted-spaces	plainto_tsquery	english	'the running and the jumping cat'	'run' & 'jump' & 'cat'	\N	\N
+quoted-vanishes	plainto_tsquery	english	'the and'		\N	\N
+quoted-modifiers	plainto_tsquery	english	'red and blue':*AD	'red' & 'blue' & 'ad'	\N	\N
+quoted-punctuation	plainto_tsquery	english	'fox&cat|rat'	'fox' & 'cat' & 'rat'	\N	\N
+quoted-quote-doubled	plainto_tsquery	english	'dog''s bone' & fox	'dog' & 'bone' & 'fox'	\N	\N
+quoted-quote-escaped	plainto_tsquery	english	'dog\\'s bone' & fox	'dog' & 'bone' & 'fox'	\N	\N
+quoted-backslash	plainto_tsquery	english	'red\\\\blue' & fox	'red' & 'blue' & 'fox'	\N	\N
+escaped-space	plainto_tsquery	english	red\\ fox	'red' & 'fox'	\N	\N
+escaped-and	plainto_tsquery	english	cat\\&dog	'cat' & 'dog'	\N	\N
+escaped-parens	plainto_tsquery	english	red\\(fox\\)	'red' & 'fox'	\N	\N
+quoted-newline	plainto_tsquery	english	'red\n\tfox'	'red' & 'fox'	\N	\N
+mixed-case-suffix	plainto_tsquery	english	fox:cBaD*	'fox' & 'cbad'	\N	\N
+repeated-suffix	plainto_tsquery	english	fox:**aaDD**	'fox' & 'aadd'	\N	\N
+empty-suffix	plainto_tsquery	english	fox:	'fox'	\N	\N
+bad-suffix	plainto_tsquery	english	fox:AX	'fox' & 'ax'	\N	\N
+space-in-suffix	plainto_tsquery	english	fox: A	'fox'	\N	\N
+two-colons	plainto_tsquery	english	fox::A	'fox'	\N	\N
+suffix-without-operand	plainto_tsquery	english	:*A		\N	\N
+bare-and	plainto_tsquery	english	&		\N	\N
+bare-or	plainto_tsquery	english	|		\N	\N
+bare-not	plainto_tsquery	english	!		\N	\N
+bare-phrase	plainto_tsquery	english	<->		\N	\N
+double-or	plainto_tsquery	english	fox || cat	'fox' & 'cat'	\N	\N
+double-phrase	plainto_tsquery	english	fox<-><->cat	'fox' & 'cat'	\N	\N
+infix-not	plainto_tsquery	english	fox ! cat	'fox' & 'cat'	\N	\N
+leading-or	plainto_tsquery	english	| fox	'fox'	\N	\N
+trailing-and	plainto_tsquery	english	fox &	'fox'	\N	\N
+adjacent-operands	plainto_tsquery	english	fox cat	'fox' & 'cat'	\N	\N
+adjacent-groups	plainto_tsquery	english	(fox)(cat)	'fox' & 'cat'	\N	\N
+empty-group	plainto_tsquery	english	()		\N	\N
+unclosed-group	plainto_tsquery	english	((fox)	'fox'	\N	\N
+empty-quoted	plainto_tsquery	english	''		\N	\N
+unclosed-operand	plainto_tsquery	english	'red fox	'red' & 'fox'	\N	\N
+dangling-escape	plainto_tsquery	english	fox\\	'fox'	\N	\N
+incomplete-distance	plainto_tsquery	english	fox <2 cat	'fox' & '2' & 'cat'	\N	\N
+quoted-distance	plainto_tsquery	english	fox <'2'> cat	'fox' & '2' & 'cat'	\N	\N
+negative-distance	plainto_tsquery	english	fox <-2> cat	'fox' & '-2' & 'cat'	\N	\N
+missing-distance	plainto_tsquery	english	fox <> cat	'fox' & 'cat'	\N	\N
+nondecimal-distance	plainto_tsquery	english	fox <1.5> cat	'fox' & '1.5' & 'cat'	\N	\N
+distance-with-spaces	plainto_tsquery	english	fox < 2 > cat	'fox' & '2' & 'cat'	\N	\N
+integer-overflow	plainto_tsquery	english	fox <9999999999999999999999> cat	'fox' & '9999999999999999999999' & 'cat'	\N	\N
+stop-negation	plainto_tsquery	english	!the		\N	\N
+stop-nested-negation	plainto_tsquery	english	!(the | cat)	'cat'	\N	\N
+stop-in-left-subtree	plainto_tsquery	english	(cat <2> the) <3> fox	'cat' & '2' & '3' & 'fox'	\N	\N
+stop-in-right-subtree	plainto_tsquery	english	cat <2> (the <3> fox)	'cat' & '2' & '3' & 'fox'	\N	\N
+stop-between-groups	plainto_tsquery	english	(cat <2> the) <3> (and <4> fox)	'cat' & '2' & '3' & '4' & 'fox'	\N	\N
+stop-only-subtree	plainto_tsquery	english	cat <-> (the & and) <-> fox	'cat' & 'fox'	\N	\N
+stop-under-negated-phrase	plainto_tsquery	english	cat <2> !(the <3> fox)	'cat' & '2' & '3' & 'fox'	\N	\N
+stop-under-boolean-phrase	plainto_tsquery	english	(cat <2> the) <3> (fox | rat)	'cat' & '2' & '3' & 'fox' & 'rat'	\N	\N
+stop-vanishing-branch	plainto_tsquery	english	(the & and) | (of <2> the)	'2'	\N	\N
+weights-00	plainto_tsquery	english	fox	'fox'	\N	\N
+weights-00-prefix	plainto_tsquery	english	fox:*	'fox'	\N	\N
+weights-01	plainto_tsquery	english	fox:A	'fox'	\N	\N
+weights-01-prefix	plainto_tsquery	english	fox:*A	'fox'	\N	\N
+weights-02	plainto_tsquery	english	fox:B	'fox' & 'b'	\N	\N
+weights-02-prefix	plainto_tsquery	english	fox:*B	'fox' & 'b'	\N	\N
+weights-03	plainto_tsquery	english	fox:AB	'fox' & 'ab'	\N	\N
+weights-03-prefix	plainto_tsquery	english	fox:*AB	'fox' & 'ab'	\N	\N
+weights-04	plainto_tsquery	english	fox:C	'fox' & 'c'	\N	\N
+weights-04-prefix	plainto_tsquery	english	fox:*C	'fox' & 'c'	\N	\N
+weights-05	plainto_tsquery	english	fox:AC	'fox' & 'ac'	\N	\N
+weights-05-prefix	plainto_tsquery	english	fox:*AC	'fox' & 'ac'	\N	\N
+weights-06	plainto_tsquery	english	fox:BC	'fox' & 'bc'	\N	\N
+weights-06-prefix	plainto_tsquery	english	fox:*BC	'fox' & 'bc'	\N	\N
+weights-07	plainto_tsquery	english	fox:ABC	'fox' & 'abc'	\N	\N
+weights-07-prefix	plainto_tsquery	english	fox:*ABC	'fox' & 'abc'	\N	\N
+weights-08	plainto_tsquery	english	fox:D	'fox' & 'd'	\N	\N
+weights-08-prefix	plainto_tsquery	english	fox:*D	'fox' & 'd'	\N	\N
+weights-09	plainto_tsquery	english	fox:AD	'fox' & 'ad'	\N	\N
+weights-09-prefix	plainto_tsquery	english	fox:*AD	'fox' & 'ad'	\N	\N
+weights-10	plainto_tsquery	english	fox:BD	'fox' & 'bd'	\N	\N
+weights-10-prefix	plainto_tsquery	english	fox:*BD	'fox' & 'bd'	\N	\N
+weights-11	plainto_tsquery	english	fox:ABD	'fox' & 'abd'	\N	\N
+weights-11-prefix	plainto_tsquery	english	fox:*ABD	'fox' & 'abd'	\N	\N
+weights-12	plainto_tsquery	english	fox:CD	'fox' & 'cd'	\N	\N
+weights-12-prefix	plainto_tsquery	english	fox:*CD	'fox' & 'cd'	\N	\N
+weights-13	plainto_tsquery	english	fox:ACD	'fox' & 'acd'	\N	\N
+weights-13-prefix	plainto_tsquery	english	fox:*ACD	'fox' & 'acd'	\N	\N
+weights-14	plainto_tsquery	english	fox:BCD	'fox' & 'bcd'	\N	\N
+weights-14-prefix	plainto_tsquery	english	fox:*BCD	'fox' & 'bcd'	\N	\N
+weights-15	plainto_tsquery	english	fox:ABCD	'fox' & 'abcd'	\N	\N
+weights-15-prefix	plainto_tsquery	english	fox:*ABCD	'fox' & 'abcd'	\N	\N
+stop-left-and	plainto_tsquery	english	the & fox	'fox'	\N	\N
+stop-right-and	plainto_tsquery	english	fox & the	'fox'	\N	\N
+stop-both-and	plainto_tsquery	english	the & and		\N	\N
+bind-and-and	plainto_tsquery	english	fox & cat & rat	'fox' & 'cat' & 'rat'	\N	\N
+left-and-and	plainto_tsquery	english	(fox & cat) & rat	'fox' & 'cat' & 'rat'	\N	\N
+right-and-and	plainto_tsquery	english	fox & (cat & rat)	'fox' & 'cat' & 'rat'	\N	\N
+bind-and-or	plainto_tsquery	english	fox & cat | rat	'fox' & 'cat' & 'rat'	\N	\N
+left-and-or	plainto_tsquery	english	(fox & cat) | rat	'fox' & 'cat' & 'rat'	\N	\N
+right-and-or	plainto_tsquery	english	fox & (cat | rat)	'fox' & 'cat' & 'rat'	\N	\N
+bind-and-phrase	plainto_tsquery	english	fox & cat <-> rat	'fox' & 'cat' & 'rat'	\N	\N
+left-and-phrase	plainto_tsquery	english	(fox & cat) <-> rat	'fox' & 'cat' & 'rat'	\N	\N
+right-and-phrase	plainto_tsquery	english	fox & (cat <-> rat)	'fox' & 'cat' & 'rat'	\N	\N
+bind-and-distance	plainto_tsquery	english	fox & cat <3> rat	'fox' & 'cat' & '3' & 'rat'	\N	\N
+left-and-distance	plainto_tsquery	english	(fox & cat) <3> rat	'fox' & 'cat' & '3' & 'rat'	\N	\N
+right-and-distance	plainto_tsquery	english	fox & (cat <3> rat)	'fox' & 'cat' & '3' & 'rat'	\N	\N
+stop-left-or	plainto_tsquery	english	the | fox	'fox'	\N	\N
+stop-right-or	plainto_tsquery	english	fox | the	'fox'	\N	\N
+stop-both-or	plainto_tsquery	english	the | and		\N	\N
+bind-or-and	plainto_tsquery	english	fox | cat & rat	'fox' & 'cat' & 'rat'	\N	\N
+left-or-and	plainto_tsquery	english	(fox | cat) & rat	'fox' & 'cat' & 'rat'	\N	\N
+right-or-and	plainto_tsquery	english	fox | (cat & rat)	'fox' & 'cat' & 'rat'	\N	\N
+bind-or-or	plainto_tsquery	english	fox | cat | rat	'fox' & 'cat' & 'rat'	\N	\N
+left-or-or	plainto_tsquery	english	(fox | cat) | rat	'fox' & 'cat' & 'rat'	\N	\N
+right-or-or	plainto_tsquery	english	fox | (cat | rat)	'fox' & 'cat' & 'rat'	\N	\N
+bind-or-phrase	plainto_tsquery	english	fox | cat <-> rat	'fox' & 'cat' & 'rat'	\N	\N
+left-or-phrase	plainto_tsquery	english	(fox | cat) <-> rat	'fox' & 'cat' & 'rat'	\N	\N
+right-or-phrase	plainto_tsquery	english	fox | (cat <-> rat)	'fox' & 'cat' & 'rat'	\N	\N
+bind-or-distance	plainto_tsquery	english	fox | cat <3> rat	'fox' & 'cat' & '3' & 'rat'	\N	\N
+left-or-distance	plainto_tsquery	english	(fox | cat) <3> rat	'fox' & 'cat' & '3' & 'rat'	\N	\N
+right-or-distance	plainto_tsquery	english	fox | (cat <3> rat)	'fox' & 'cat' & '3' & 'rat'	\N	\N
+stop-left-phrase	plainto_tsquery	english	the <-> fox	'fox'	\N	\N
+stop-right-phrase	plainto_tsquery	english	fox <-> the	'fox'	\N	\N
+stop-both-phrase	plainto_tsquery	english	the <-> and		\N	\N
+bind-phrase-and	plainto_tsquery	english	fox <-> cat & rat	'fox' & 'cat' & 'rat'	\N	\N
+left-phrase-and	plainto_tsquery	english	(fox <-> cat) & rat	'fox' & 'cat' & 'rat'	\N	\N
+right-phrase-and	plainto_tsquery	english	fox <-> (cat & rat)	'fox' & 'cat' & 'rat'	\N	\N
+bind-phrase-or	plainto_tsquery	english	fox <-> cat | rat	'fox' & 'cat' & 'rat'	\N	\N
+left-phrase-or	plainto_tsquery	english	(fox <-> cat) | rat	'fox' & 'cat' & 'rat'	\N	\N
+right-phrase-or	plainto_tsquery	english	fox <-> (cat | rat)	'fox' & 'cat' & 'rat'	\N	\N
+bind-phrase-phrase	plainto_tsquery	english	fox <-> cat <-> rat	'fox' & 'cat' & 'rat'	\N	\N
+left-phrase-phrase	plainto_tsquery	english	(fox <-> cat) <-> rat	'fox' & 'cat' & 'rat'	\N	\N
+right-phrase-phrase	plainto_tsquery	english	fox <-> (cat <-> rat)	'fox' & 'cat' & 'rat'	\N	\N
+bind-phrase-distance	plainto_tsquery	english	fox <-> cat <3> rat	'fox' & 'cat' & '3' & 'rat'	\N	\N
+left-phrase-distance	plainto_tsquery	english	(fox <-> cat) <3> rat	'fox' & 'cat' & '3' & 'rat'	\N	\N
+right-phrase-distance	plainto_tsquery	english	fox <-> (cat <3> rat)	'fox' & 'cat' & '3' & 'rat'	\N	\N
+stop-left-distance	plainto_tsquery	english	the <3> fox	'3' & 'fox'	\N	\N
+stop-right-distance	plainto_tsquery	english	fox <3> the	'fox' & '3'	\N	\N
+stop-both-distance	plainto_tsquery	english	the <3> and	'3'	\N	\N
+bind-distance-and	plainto_tsquery	english	fox <3> cat & rat	'fox' & '3' & 'cat' & 'rat'	\N	\N
+left-distance-and	plainto_tsquery	english	(fox <3> cat) & rat	'fox' & '3' & 'cat' & 'rat'	\N	\N
+right-distance-and	plainto_tsquery	english	fox <3> (cat & rat)	'fox' & '3' & 'cat' & 'rat'	\N	\N
+bind-distance-or	plainto_tsquery	english	fox <3> cat | rat	'fox' & '3' & 'cat' & 'rat'	\N	\N
+left-distance-or	plainto_tsquery	english	(fox <3> cat) | rat	'fox' & '3' & 'cat' & 'rat'	\N	\N
+right-distance-or	plainto_tsquery	english	fox <3> (cat | rat)	'fox' & '3' & 'cat' & 'rat'	\N	\N
+bind-distance-phrase	plainto_tsquery	english	fox <3> cat <-> rat	'fox' & '3' & 'cat' & 'rat'	\N	\N
+left-distance-phrase	plainto_tsquery	english	(fox <3> cat) <-> rat	'fox' & '3' & 'cat' & 'rat'	\N	\N
+right-distance-phrase	plainto_tsquery	english	fox <3> (cat <-> rat)	'fox' & '3' & 'cat' & 'rat'	\N	\N
+bind-distance-distance	plainto_tsquery	english	fox <3> cat <3> rat	'fox' & '3' & 'cat' & '3' & 'rat'	\N	\N
+left-distance-distance	plainto_tsquery	english	(fox <3> cat) <3> rat	'fox' & '3' & 'cat' & '3' & 'rat'	\N	\N
+right-distance-distance	plainto_tsquery	english	fox <3> (cat <3> rat)	'fox' & '3' & 'cat' & '3' & 'rat'	\N	\N
+or-lower	plainto_tsquery	english	fox or cat	'fox' & 'cat'	\N	\N
+or-upper	plainto_tsquery	english	fox OR cat	'fox' & 'cat'	\N	\N
+or-mixed	plainto_tsquery	english	fox oR cat	'fox' & 'cat'	\N	\N
+or-alone	plainto_tsquery	english	OR		\N	\N
+or-at-start	plainto_tsquery	english	OR fox	'fox'	\N	\N
+or-at-end	plainto_tsquery	english	fox OR	'fox'	\N	\N
+or-doubled	plainto_tsquery	english	fox OR OR cat	'fox' & 'cat'	\N	\N
+or-at-word-start	plainto_tsquery	english	fox orchard cat	'fox' & 'orchard' & 'cat'	\N	\N
+or-before-digit	plainto_tsquery	english	fox OR2 cat	'fox' & 'or2' & 'cat'	\N	\N
+or-before-underscore	plainto_tsquery	english	fox OR_cat	'fox' & 'cat'	\N	\N
+or-before-mark	plainto_tsquery	english	fox OR̈cat	'fox' & 'or̈cat'	\N	\N
+or-before-nonlatin	plainto_tsquery	english	fox OR猫	'fox' & 'or猫'	\N	\N
+or-before-punctuation	plainto_tsquery	english	fox OR, cat	'fox' & 'cat'	\N	\N
+or-before-quote	plainto_tsquery	english	fox OR"brown cat"	'fox' & 'brown' & 'cat'	\N	\N
+implicit-and-or	plainto_tsquery	english	fox owl OR cat rat	'fox' & 'owl' & 'cat' & 'rat'	\N	\N
+excluded-phrase	plainto_tsquery	english	fox -"red cat" OR -owl	'fox' & 'red' & 'cat' & 'owl'	\N	\N
+only-minus	plainto_tsquery	english	-		\N	\N
+trailing-minus	plainto_tsquery	english	fox -	'fox'	\N	\N
+separate-minus	plainto_tsquery	english	- fox - cat	'fox' & 'cat'	\N	\N
+double-minus	plainto_tsquery	english	--fox	'fox'	\N	\N
+separated-negatives	plainto_tsquery	english	fox -cat -owl	'fox' & 'cat' & 'owl'	\N	\N
+quoted-or-minus	plainto_tsquery	english	"red OR -fox"	'red' & 'fox'	\N	\N
+quoted-gaps	plainto_tsquery	english	"the red and the fox of"	'red' & 'fox'	\N	\N
+quoted-only-stops	plainto_tsquery	english	"of the" OR "and the"		\N	\N
+quoted-with-extra-quote	plainto_tsquery	english	"red fox""cat"	'red' & 'fox' & 'cat'	\N	\N
+unmatched-quote	plainto_tsquery	english	owl -"cat and fox	'owl' & 'cat' & 'fox'	\N	\N
+empty-phrase	plainto_tsquery	english	fox "" cat	'fox' & 'cat'	\N	\N
+ignored-operators	plainto_tsquery	english	(!foo && bar) || | quux	'foo' & 'bar' & 'quux'	\N	\N
+ignored-phrase-syntax	plainto_tsquery	english	cat <-> fox	'cat' & 'fox'	\N	\N
+ignored-suffixes	plainto_tsquery	english	fox:AB* owl:*D	'fox' & 'ab' & 'owl' & 'd'	\N	\N
+stray-syntax	plainto_tsquery	english	(( )) && ! | - "		\N	\N
+empty	phraseto_tsquery	english			\N	\N
+space	phraseto_tsquery	english	    		\N	\N
+whitespace	phraseto_tsquery	english	\t\r\n 		\N	\N
+one	phraseto_tsquery	english	fox	'fox'	\N	\N
+case-stems	phraseto_tsquery	english	RUNNING	'run'	\N	\N
+surrounding-space	phraseto_tsquery	english	   RUNNERS   	'runner'	\N	\N
+repeated	phraseto_tsquery	english	fox fox fox	'fox' <-> 'fox' <-> 'fox'	\N	\N
+interleaved	phraseto_tsquery	english	cat fox cat fox	'cat' <-> 'fox' <-> 'cat' <-> 'fox'	\N	\N
+stop-only	phraseto_tsquery	english	the		\N	\N
+stop-chain	phraseto_tsquery	english	the and a		\N	\N
+stop-initial	phraseto_tsquery	english	the and fox	'fox'	\N	\N
+stop-final	phraseto_tsquery	english	fox the and	'fox'	\N	\N
+stop-middle	phraseto_tsquery	english	fox the and cat	'fox' <3> 'cat'	\N	\N
+stop-edges-and-middle	phraseto_tsquery	english	the red and the fox or the	'red' <3> 'fox'	\N	\N
+whitespace-mixed	phraseto_tsquery	english	fox\tcat\r\nown\nmouse	'fox' <-> 'cat' <2> 'mous'	\N	\N
+literal-backslash	phraseto_tsquery	english	fox\\cat	'fox' <-> 'cat'	\N	\N
+punctuation	phraseto_tsquery	english	,;?!		\N	\N
+punctuation-split	phraseto_tsquery	english	fox, cat; owl	'fox' <-> 'cat' <-> 'owl'	\N	\N
+quoted-phrase	phraseto_tsquery	english	"quick brown fox"	'quick' <-> 'brown' <-> 'fox'	\N	\N
+double-operator	phraseto_tsquery	english	fox && cat	'fox' <-> 'cat'	\N	\N
+stray-close	phraseto_tsquery	english	fox )	'fox'	\N	\N
+unterminated-quote	phraseto_tsquery	english	"red fox	'red' <-> 'fox'	\N	\N
+negative	phraseto_tsquery	english	-fox	'fox'	\N	\N
+latin-nfc	phraseto_tsquery	english	café	'café'	\N	\N
+latin-nfd	phraseto_tsquery	english	naïve	'naïv'	\N	\N
+nonlatin	phraseto_tsquery	english	中文 日本語 Привет مرحبا	'中文' <-> '日本語' <-> 'привет' <-> 'مرحبا'	\N	\N
+supplementary	phraseto_tsquery	english	𐐀	'𐐨'	\N	\N
+marks	phraseto_tsquery	english	हिन्दी كَتَبَ שָׁלוֹם	'हिन्दी' <-> 'كَتَبَ' <-> 'שָׁלוֹם'	\N	\N
+ascii-and-nonascii-digits	phraseto_tsquery	english	abc123 ١٢٣ １２３	'abc123' <-> '١٢٣' <-> '１２３'	\N	\N
+digit-and-stemming	phraseto_tsquery	english	covid19s 4wheeling mp3players abc١٢٣s	'covid19s' <-> '4wheeling' <-> 'mp3players' <-> 'abc١٢٣'	\N	\N
+not	phraseto_tsquery	english	!fox	'fox'	\N	\N
+consecutive-not	phraseto_tsquery	english	!!!fox	'fox'	\N	\N
+zero-distance	phraseto_tsquery	english	fox <0> cat	'fox' <-> '0' <-> 'cat'	\N	\N
+one-distance	phraseto_tsquery	english	fox <1> cat	'fox' <-> '1' <-> 'cat'	\N	\N
+two-distance	phraseto_tsquery	english	fox <2> cat	'fox' <-> '2' <-> 'cat'	\N	\N
+distance-leading-zeros	phraseto_tsquery	english	fox<0002>cat	'fox' <-> '0002' <-> 'cat'	\N	\N
+parentheses	phraseto_tsquery	english	(((fox)))	'fox'	\N	\N
+all-operators	phraseto_tsquery	english	!fox <-> cat & owl | rat	'fox' <-> 'cat' <-> 'owl' <-> 'rat'	\N	\N
+not-group	phraseto_tsquery	english	!(fox | !cat)	'fox' <-> 'cat'	\N	\N
+not-phrase-left	phraseto_tsquery	english	!fox <-> cat	'fox' <-> 'cat'	\N	\N
+not-phrase-right	phraseto_tsquery	english	fox <-> !cat	'fox' <-> 'cat'	\N	\N
+not-whole-phrase	phraseto_tsquery	english	!(fox <-> cat)	'fox' <-> 'cat'	\N	\N
+weighted-phrase	phraseto_tsquery	english	fox:AB <2> cat:*DC	'fox' <-> 'ab' <-> '2' <-> 'cat' <-> 'dc'	\N	\N
+quoted-word	phraseto_tsquery	english	'Fox'	'fox'	\N	\N
+quoted-spaces	phraseto_tsquery	english	'the running and the jumping cat'	'run' <3> 'jump' <-> 'cat'	\N	\N
+quoted-vanishes	phraseto_tsquery	english	'the and'		\N	\N
+quoted-modifiers	phraseto_tsquery	english	'red and blue':*AD	'red' <2> 'blue' <-> 'ad'	\N	\N
+quoted-punctuation	phraseto_tsquery	english	'fox&cat|rat'	'fox' <-> 'cat' <-> 'rat'	\N	\N
+quoted-quote-doubled	phraseto_tsquery	english	'dog''s bone' & fox	'dog' <2> 'bone' <-> 'fox'	\N	\N
+quoted-quote-escaped	phraseto_tsquery	english	'dog\\'s bone' & fox	'dog' <2> 'bone' <-> 'fox'	\N	\N
+quoted-backslash	phraseto_tsquery	english	'red\\\\blue' & fox	'red' <-> 'blue' <-> 'fox'	\N	\N
+escaped-space	phraseto_tsquery	english	red\\ fox	'red' <-> 'fox'	\N	\N
+escaped-and	phraseto_tsquery	english	cat\\&dog	'cat' <-> 'dog'	\N	\N
+escaped-parens	phraseto_tsquery	english	red\\(fox\\)	'red' <-> 'fox'	\N	\N
+quoted-newline	phraseto_tsquery	english	'red\n\tfox'	'red' <-> 'fox'	\N	\N
+mixed-case-suffix	phraseto_tsquery	english	fox:cBaD*	'fox' <-> 'cbad'	\N	\N
+repeated-suffix	phraseto_tsquery	english	fox:**aaDD**	'fox' <-> 'aadd'	\N	\N
+empty-suffix	phraseto_tsquery	english	fox:	'fox'	\N	\N
+bad-suffix	phraseto_tsquery	english	fox:AX	'fox' <-> 'ax'	\N	\N
+space-in-suffix	phraseto_tsquery	english	fox: A	'fox'	\N	\N
+two-colons	phraseto_tsquery	english	fox::A	'fox'	\N	\N
+suffix-without-operand	phraseto_tsquery	english	:*A		\N	\N
+bare-and	phraseto_tsquery	english	&		\N	\N
+bare-or	phraseto_tsquery	english	|		\N	\N
+bare-not	phraseto_tsquery	english	!		\N	\N
+bare-phrase	phraseto_tsquery	english	<->		\N	\N
+double-or	phraseto_tsquery	english	fox || cat	'fox' <-> 'cat'	\N	\N
+double-phrase	phraseto_tsquery	english	fox<-><->cat	'fox' <-> 'cat'	\N	\N
+infix-not	phraseto_tsquery	english	fox ! cat	'fox' <-> 'cat'	\N	\N
+leading-or	phraseto_tsquery	english	| fox	'fox'	\N	\N
+trailing-and	phraseto_tsquery	english	fox &	'fox'	\N	\N
+adjacent-operands	phraseto_tsquery	english	fox cat	'fox' <-> 'cat'	\N	\N
+adjacent-groups	phraseto_tsquery	english	(fox)(cat)	'fox' <-> 'cat'	\N	\N
+empty-group	phraseto_tsquery	english	()		\N	\N
+unclosed-group	phraseto_tsquery	english	((fox)	'fox'	\N	\N
+empty-quoted	phraseto_tsquery	english	''		\N	\N
+unclosed-operand	phraseto_tsquery	english	'red fox	'red' <-> 'fox'	\N	\N
+dangling-escape	phraseto_tsquery	english	fox\\	'fox'	\N	\N
+incomplete-distance	phraseto_tsquery	english	fox <2 cat	'fox' <-> '2' <-> 'cat'	\N	\N
+quoted-distance	phraseto_tsquery	english	fox <'2'> cat	'fox' <-> '2' <-> 'cat'	\N	\N
+negative-distance	phraseto_tsquery	english	fox <-2> cat	'fox' <-> '-2' <-> 'cat'	\N	\N
+missing-distance	phraseto_tsquery	english	fox <> cat	'fox' <-> 'cat'	\N	\N
+nondecimal-distance	phraseto_tsquery	english	fox <1.5> cat	'fox' <-> '1.5' <-> 'cat'	\N	\N
+distance-with-spaces	phraseto_tsquery	english	fox < 2 > cat	'fox' <-> '2' <-> 'cat'	\N	\N
+integer-overflow	phraseto_tsquery	english	fox <9999999999999999999999> cat	'fox' <-> '9999999999999999999999' <-> 'cat'	\N	\N
+stop-negation	phraseto_tsquery	english	!the		\N	\N
+stop-nested-negation	phraseto_tsquery	english	!(the | cat)	'cat'	\N	\N
+stop-in-left-subtree	phraseto_tsquery	english	(cat <2> the) <3> fox	'cat' <-> '2' <2> '3' <-> 'fox'	\N	\N
+stop-in-right-subtree	phraseto_tsquery	english	cat <2> (the <3> fox)	'cat' <-> '2' <2> '3' <-> 'fox'	\N	\N
+stop-between-groups	phraseto_tsquery	english	(cat <2> the) <3> (and <4> fox)	'cat' <-> '2' <2> '3' <2> '4' <-> 'fox'	\N	\N
+stop-only-subtree	phraseto_tsquery	english	cat <-> (the & and) <-> fox	'cat' <3> 'fox'	\N	\N
+stop-under-negated-phrase	phraseto_tsquery	english	cat <2> !(the <3> fox)	'cat' <-> '2' <2> '3' <-> 'fox'	\N	\N
+stop-under-boolean-phrase	phraseto_tsquery	english	(cat <2> the) <3> (fox | rat)	'cat' <-> '2' <2> '3' <-> 'fox' <-> 'rat'	\N	\N
+stop-vanishing-branch	phraseto_tsquery	english	(the & and) | (of <2> the)	'2'	\N	\N
+weights-00	phraseto_tsquery	english	fox	'fox'	\N	\N
+weights-00-prefix	phraseto_tsquery	english	fox:*	'fox'	\N	\N
+weights-01	phraseto_tsquery	english	fox:A	'fox'	\N	\N
+weights-01-prefix	phraseto_tsquery	english	fox:*A	'fox'	\N	\N
+weights-02	phraseto_tsquery	english	fox:B	'fox' <-> 'b'	\N	\N
+weights-02-prefix	phraseto_tsquery	english	fox:*B	'fox' <-> 'b'	\N	\N
+weights-03	phraseto_tsquery	english	fox:AB	'fox' <-> 'ab'	\N	\N
+weights-03-prefix	phraseto_tsquery	english	fox:*AB	'fox' <-> 'ab'	\N	\N
+weights-04	phraseto_tsquery	english	fox:C	'fox' <-> 'c'	\N	\N
+weights-04-prefix	phraseto_tsquery	english	fox:*C	'fox' <-> 'c'	\N	\N
+weights-05	phraseto_tsquery	english	fox:AC	'fox' <-> 'ac'	\N	\N
+weights-05-prefix	phraseto_tsquery	english	fox:*AC	'fox' <-> 'ac'	\N	\N
+weights-06	phraseto_tsquery	english	fox:BC	'fox' <-> 'bc'	\N	\N
+weights-06-prefix	phraseto_tsquery	english	fox:*BC	'fox' <-> 'bc'	\N	\N
+weights-07	phraseto_tsquery	english	fox:ABC	'fox' <-> 'abc'	\N	\N
+weights-07-prefix	phraseto_tsquery	english	fox:*ABC	'fox' <-> 'abc'	\N	\N
+weights-08	phraseto_tsquery	english	fox:D	'fox' <-> 'd'	\N	\N
+weights-08-prefix	phraseto_tsquery	english	fox:*D	'fox' <-> 'd'	\N	\N
+weights-09	phraseto_tsquery	english	fox:AD	'fox' <-> 'ad'	\N	\N
+weights-09-prefix	phraseto_tsquery	english	fox:*AD	'fox' <-> 'ad'	\N	\N
+weights-10	phraseto_tsquery	english	fox:BD	'fox' <-> 'bd'	\N	\N
+weights-10-prefix	phraseto_tsquery	english	fox:*BD	'fox' <-> 'bd'	\N	\N
+weights-11	phraseto_tsquery	english	fox:ABD	'fox' <-> 'abd'	\N	\N
+weights-11-prefix	phraseto_tsquery	english	fox:*ABD	'fox' <-> 'abd'	\N	\N
+weights-12	phraseto_tsquery	english	fox:CD	'fox' <-> 'cd'	\N	\N
+weights-12-prefix	phraseto_tsquery	english	fox:*CD	'fox' <-> 'cd'	\N	\N
+weights-13	phraseto_tsquery	english	fox:ACD	'fox' <-> 'acd'	\N	\N
+weights-13-prefix	phraseto_tsquery	english	fox:*ACD	'fox' <-> 'acd'	\N	\N
+weights-14	phraseto_tsquery	english	fox:BCD	'fox' <-> 'bcd'	\N	\N
+weights-14-prefix	phraseto_tsquery	english	fox:*BCD	'fox' <-> 'bcd'	\N	\N
+weights-15	phraseto_tsquery	english	fox:ABCD	'fox' <-> 'abcd'	\N	\N
+weights-15-prefix	phraseto_tsquery	english	fox:*ABCD	'fox' <-> 'abcd'	\N	\N
+stop-left-and	phraseto_tsquery	english	the & fox	'fox'	\N	\N
+stop-right-and	phraseto_tsquery	english	fox & the	'fox'	\N	\N
+stop-both-and	phraseto_tsquery	english	the & and		\N	\N
+bind-and-and	phraseto_tsquery	english	fox & cat & rat	'fox' <-> 'cat' <-> 'rat'	\N	\N
+left-and-and	phraseto_tsquery	english	(fox & cat) & rat	'fox' <-> 'cat' <-> 'rat'	\N	\N
+right-and-and	phraseto_tsquery	english	fox & (cat & rat)	'fox' <-> 'cat' <-> 'rat'	\N	\N
+bind-and-or	phraseto_tsquery	english	fox & cat | rat	'fox' <-> 'cat' <-> 'rat'	\N	\N
+left-and-or	phraseto_tsquery	english	(fox & cat) | rat	'fox' <-> 'cat' <-> 'rat'	\N	\N
+right-and-or	phraseto_tsquery	english	fox & (cat | rat)	'fox' <-> 'cat' <-> 'rat'	\N	\N
+bind-and-phrase	phraseto_tsquery	english	fox & cat <-> rat	'fox' <-> 'cat' <-> 'rat'	\N	\N
+left-and-phrase	phraseto_tsquery	english	(fox & cat) <-> rat	'fox' <-> 'cat' <-> 'rat'	\N	\N
+right-and-phrase	phraseto_tsquery	english	fox & (cat <-> rat)	'fox' <-> 'cat' <-> 'rat'	\N	\N
+bind-and-distance	phraseto_tsquery	english	fox & cat <3> rat	'fox' <-> 'cat' <-> '3' <-> 'rat'	\N	\N
+left-and-distance	phraseto_tsquery	english	(fox & cat) <3> rat	'fox' <-> 'cat' <-> '3' <-> 'rat'	\N	\N
+right-and-distance	phraseto_tsquery	english	fox & (cat <3> rat)	'fox' <-> 'cat' <-> '3' <-> 'rat'	\N	\N
+stop-left-or	phraseto_tsquery	english	the | fox	'fox'	\N	\N
+stop-right-or	phraseto_tsquery	english	fox | the	'fox'	\N	\N
+stop-both-or	phraseto_tsquery	english	the | and		\N	\N
+bind-or-and	phraseto_tsquery	english	fox | cat & rat	'fox' <-> 'cat' <-> 'rat'	\N	\N
+left-or-and	phraseto_tsquery	english	(fox | cat) & rat	'fox' <-> 'cat' <-> 'rat'	\N	\N
+right-or-and	phraseto_tsquery	english	fox | (cat & rat)	'fox' <-> 'cat' <-> 'rat'	\N	\N
+bind-or-or	phraseto_tsquery	english	fox | cat | rat	'fox' <-> 'cat' <-> 'rat'	\N	\N
+left-or-or	phraseto_tsquery	english	(fox | cat) | rat	'fox' <-> 'cat' <-> 'rat'	\N	\N
+right-or-or	phraseto_tsquery	english	fox | (cat | rat)	'fox' <-> 'cat' <-> 'rat'	\N	\N
+bind-or-phrase	phraseto_tsquery	english	fox | cat <-> rat	'fox' <-> 'cat' <-> 'rat'	\N	\N
+left-or-phrase	phraseto_tsquery	english	(fox | cat) <-> rat	'fox' <-> 'cat' <-> 'rat'	\N	\N
+right-or-phrase	phraseto_tsquery	english	fox | (cat <-> rat)	'fox' <-> 'cat' <-> 'rat'	\N	\N
+bind-or-distance	phraseto_tsquery	english	fox | cat <3> rat	'fox' <-> 'cat' <-> '3' <-> 'rat'	\N	\N
+left-or-distance	phraseto_tsquery	english	(fox | cat) <3> rat	'fox' <-> 'cat' <-> '3' <-> 'rat'	\N	\N
+right-or-distance	phraseto_tsquery	english	fox | (cat <3> rat)	'fox' <-> 'cat' <-> '3' <-> 'rat'	\N	\N
+stop-left-phrase	phraseto_tsquery	english	the <-> fox	'fox'	\N	\N
+stop-right-phrase	phraseto_tsquery	english	fox <-> the	'fox'	\N	\N
+stop-both-phrase	phraseto_tsquery	english	the <-> and		\N	\N
+bind-phrase-and	phraseto_tsquery	english	fox <-> cat & rat	'fox' <-> 'cat' <-> 'rat'	\N	\N
+left-phrase-and	phraseto_tsquery	english	(fox <-> cat) & rat	'fox' <-> 'cat' <-> 'rat'	\N	\N
+right-phrase-and	phraseto_tsquery	english	fox <-> (cat & rat)	'fox' <-> 'cat' <-> 'rat'	\N	\N
+bind-phrase-or	phraseto_tsquery	english	fox <-> cat | rat	'fox' <-> 'cat' <-> 'rat'	\N	\N
+left-phrase-or	phraseto_tsquery	english	(fox <-> cat) | rat	'fox' <-> 'cat' <-> 'rat'	\N	\N
+right-phrase-or	phraseto_tsquery	english	fox <-> (cat | rat)	'fox' <-> 'cat' <-> 'rat'	\N	\N
+bind-phrase-phrase	phraseto_tsquery	english	fox <-> cat <-> rat	'fox' <-> 'cat' <-> 'rat'	\N	\N
+left-phrase-phrase	phraseto_tsquery	english	(fox <-> cat) <-> rat	'fox' <-> 'cat' <-> 'rat'	\N	\N
+right-phrase-phrase	phraseto_tsquery	english	fox <-> (cat <-> rat)	'fox' <-> 'cat' <-> 'rat'	\N	\N
+bind-phrase-distance	phraseto_tsquery	english	fox <-> cat <3> rat	'fox' <-> 'cat' <-> '3' <-> 'rat'	\N	\N
+left-phrase-distance	phraseto_tsquery	english	(fox <-> cat) <3> rat	'fox' <-> 'cat' <-> '3' <-> 'rat'	\N	\N
+right-phrase-distance	phraseto_tsquery	english	fox <-> (cat <3> rat)	'fox' <-> 'cat' <-> '3' <-> 'rat'	\N	\N
+stop-left-distance	phraseto_tsquery	english	the <3> fox	'3' <-> 'fox'	\N	\N
+stop-right-distance	phraseto_tsquery	english	fox <3> the	'fox' <-> '3'	\N	\N
+stop-both-distance	phraseto_tsquery	english	the <3> and	'3'	\N	\N
+bind-distance-and	phraseto_tsquery	english	fox <3> cat & rat	'fox' <-> '3' <-> 'cat' <-> 'rat'	\N	\N
+left-distance-and	phraseto_tsquery	english	(fox <3> cat) & rat	'fox' <-> '3' <-> 'cat' <-> 'rat'	\N	\N
+right-distance-and	phraseto_tsquery	english	fox <3> (cat & rat)	'fox' <-> '3' <-> 'cat' <-> 'rat'	\N	\N
+bind-distance-or	phraseto_tsquery	english	fox <3> cat | rat	'fox' <-> '3' <-> 'cat' <-> 'rat'	\N	\N
+left-distance-or	phraseto_tsquery	english	(fox <3> cat) | rat	'fox' <-> '3' <-> 'cat' <-> 'rat'	\N	\N
+right-distance-or	phraseto_tsquery	english	fox <3> (cat | rat)	'fox' <-> '3' <-> 'cat' <-> 'rat'	\N	\N
+bind-distance-phrase	phraseto_tsquery	english	fox <3> cat <-> rat	'fox' <-> '3' <-> 'cat' <-> 'rat'	\N	\N
+left-distance-phrase	phraseto_tsquery	english	(fox <3> cat) <-> rat	'fox' <-> '3' <-> 'cat' <-> 'rat'	\N	\N
+right-distance-phrase	phraseto_tsquery	english	fox <3> (cat <-> rat)	'fox' <-> '3' <-> 'cat' <-> 'rat'	\N	\N
+bind-distance-distance	phraseto_tsquery	english	fox <3> cat <3> rat	'fox' <-> '3' <-> 'cat' <-> '3' <-> 'rat'	\N	\N
+left-distance-distance	phraseto_tsquery	english	(fox <3> cat) <3> rat	'fox' <-> '3' <-> 'cat' <-> '3' <-> 'rat'	\N	\N
+right-distance-distance	phraseto_tsquery	english	fox <3> (cat <3> rat)	'fox' <-> '3' <-> 'cat' <-> '3' <-> 'rat'	\N	\N
+or-lower	phraseto_tsquery	english	fox or cat	'fox' <2> 'cat'	\N	\N
+or-upper	phraseto_tsquery	english	fox OR cat	'fox' <2> 'cat'	\N	\N
+or-mixed	phraseto_tsquery	english	fox oR cat	'fox' <2> 'cat'	\N	\N
+or-alone	phraseto_tsquery	english	OR		\N	\N
+or-at-start	phraseto_tsquery	english	OR fox	'fox'	\N	\N
+or-at-end	phraseto_tsquery	english	fox OR	'fox'	\N	\N
+or-doubled	phraseto_tsquery	english	fox OR OR cat	'fox' <3> 'cat'	\N	\N
+or-at-word-start	phraseto_tsquery	english	fox orchard cat	'fox' <-> 'orchard' <-> 'cat'	\N	\N
+or-before-digit	phraseto_tsquery	english	fox OR2 cat	'fox' <-> 'or2' <-> 'cat'	\N	\N
+or-before-underscore	phraseto_tsquery	english	fox OR_cat	'fox' <2> 'cat'	\N	\N
+or-before-mark	phraseto_tsquery	english	fox OR̈cat	'fox' <-> 'or̈cat'	\N	\N
+or-before-nonlatin	phraseto_tsquery	english	fox OR猫	'fox' <-> 'or猫'	\N	\N
+or-before-punctuation	phraseto_tsquery	english	fox OR, cat	'fox' <2> 'cat'	\N	\N
+or-before-quote	phraseto_tsquery	english	fox OR"brown cat"	'fox' <2> 'brown' <-> 'cat'	\N	\N
+implicit-and-or	phraseto_tsquery	english	fox owl OR cat rat	'fox' <-> 'owl' <2> 'cat' <-> 'rat'	\N	\N
+excluded-phrase	phraseto_tsquery	english	fox -"red cat" OR -owl	'fox' <-> 'red' <-> 'cat' <2> 'owl'	\N	\N
+only-minus	phraseto_tsquery	english	-		\N	\N
+trailing-minus	phraseto_tsquery	english	fox -	'fox'	\N	\N
+separate-minus	phraseto_tsquery	english	- fox - cat	'fox' <-> 'cat'	\N	\N
+double-minus	phraseto_tsquery	english	--fox	'fox'	\N	\N
+separated-negatives	phraseto_tsquery	english	fox -cat -owl	'fox' <-> 'cat' <-> 'owl'	\N	\N
+quoted-or-minus	phraseto_tsquery	english	"red OR -fox"	'red' <2> 'fox'	\N	\N
+quoted-gaps	phraseto_tsquery	english	"the red and the fox of"	'red' <3> 'fox'	\N	\N
+quoted-only-stops	phraseto_tsquery	english	"of the" OR "and the"		\N	\N
+quoted-with-extra-quote	phraseto_tsquery	english	"red fox""cat"	'red' <-> 'fox' <-> 'cat'	\N	\N
+unmatched-quote	phraseto_tsquery	english	owl -"cat and fox	'owl' <-> 'cat' <2> 'fox'	\N	\N
+empty-phrase	phraseto_tsquery	english	fox "" cat	'fox' <-> 'cat'	\N	\N
+ignored-operators	phraseto_tsquery	english	(!foo && bar) || | quux	'foo' <-> 'bar' <-> 'quux'	\N	\N
+ignored-phrase-syntax	phraseto_tsquery	english	cat <-> fox	'cat' <-> 'fox'	\N	\N
+ignored-suffixes	phraseto_tsquery	english	fox:AB* owl:*D	'fox' <-> 'ab' <-> 'owl' <-> 'd'	\N	\N
+stray-syntax	phraseto_tsquery	english	(( )) && ! | - "		\N	\N
+empty	websearch_to_tsquery	english			\N	\N
+space	websearch_to_tsquery	english	    		\N	\N
+whitespace	websearch_to_tsquery	english	\t\r\n 		\N	\N
+one	websearch_to_tsquery	english	fox	'fox'	\N	\N
+case-stems	websearch_to_tsquery	english	RUNNING	'run'	\N	\N
+surrounding-space	websearch_to_tsquery	english	   RUNNERS   	'runner'	\N	\N
+repeated	websearch_to_tsquery	english	fox fox fox	'fox' & 'fox' & 'fox'	\N	\N
+interleaved	websearch_to_tsquery	english	cat fox cat fox	'cat' & 'fox' & 'cat' & 'fox'	\N	\N
+stop-only	websearch_to_tsquery	english	the		\N	\N
+stop-chain	websearch_to_tsquery	english	the and a		\N	\N
+stop-initial	websearch_to_tsquery	english	the and fox	'fox'	\N	\N
+stop-final	websearch_to_tsquery	english	fox the and	'fox'	\N	\N
+stop-middle	websearch_to_tsquery	english	fox the and cat	'fox' & 'cat'	\N	\N
+stop-edges-and-middle	websearch_to_tsquery	english	the red and the fox or the	'red' & 'fox'	\N	\N
+whitespace-mixed	websearch_to_tsquery	english	fox\tcat\r\nown\nmouse	'fox' & 'cat' & 'mous'	\N	\N
+literal-backslash	websearch_to_tsquery	english	fox\\cat	'fox' <-> 'cat'	\N	\N
+punctuation	websearch_to_tsquery	english	,;?!		\N	\N
+punctuation-split	websearch_to_tsquery	english	fox, cat; owl	'fox' & 'cat' & 'owl'	\N	\N
+quoted-phrase	websearch_to_tsquery	english	"quick brown fox"	'quick' <-> 'brown' <-> 'fox'	\N	\N
+double-operator	websearch_to_tsquery	english	fox && cat	'fox' & 'cat'	\N	\N
+stray-close	websearch_to_tsquery	english	fox )	'fox'	\N	\N
+unterminated-quote	websearch_to_tsquery	english	"red fox	'red' <-> 'fox'	\N	\N
+negative	websearch_to_tsquery	english	-fox	!'fox'	\N	\N
+latin-nfc	websearch_to_tsquery	english	café	'café'	\N	\N
+latin-nfd	websearch_to_tsquery	english	naïve	'naïv'	\N	\N
+nonlatin	websearch_to_tsquery	english	中文 日本語 Привет مرحبا	'中文' & '日本語' & 'привет' & 'مرحبا'	\N	\N
+supplementary	websearch_to_tsquery	english	𐐀	'𐐨'	\N	\N
+marks	websearch_to_tsquery	english	हिन्दी كَتَبَ שָׁלוֹם	'हिन्दी' & 'كَتَبَ' & 'שָׁלוֹם'	\N	\N
+ascii-and-nonascii-digits	websearch_to_tsquery	english	abc123 ١٢٣ １２３	'abc123' & '١٢٣' & '１２３'	\N	\N
+digit-and-stemming	websearch_to_tsquery	english	covid19s 4wheeling mp3players abc١٢٣s	'covid19s' & '4wheeling' & 'mp3players' & 'abc١٢٣'	\N	\N
+not	websearch_to_tsquery	english	!fox	'fox'	\N	\N
+consecutive-not	websearch_to_tsquery	english	!!!fox	'fox'	\N	\N
+zero-distance	websearch_to_tsquery	english	fox <0> cat	'fox' & '0' & 'cat'	\N	\N
+one-distance	websearch_to_tsquery	english	fox <1> cat	'fox' & '1' & 'cat'	\N	\N
+two-distance	websearch_to_tsquery	english	fox <2> cat	'fox' & '2' & 'cat'	\N	\N
+distance-leading-zeros	websearch_to_tsquery	english	fox<0002>cat	'fox' & '0002' <-> 'cat'	\N	\N
+parentheses	websearch_to_tsquery	english	(((fox)))	'fox'	\N	\N
+all-operators	websearch_to_tsquery	english	!fox <-> cat & owl | rat	'fox' & 'cat' & 'owl' & 'rat'	\N	\N
+not-group	websearch_to_tsquery	english	!(fox | !cat)	'fox' & 'cat'	\N	\N
+not-phrase-left	websearch_to_tsquery	english	!fox <-> cat	'fox' & 'cat'	\N	\N
+not-phrase-right	websearch_to_tsquery	english	fox <-> !cat	'fox' & 'cat'	\N	\N
+not-whole-phrase	websearch_to_tsquery	english	!(fox <-> cat)	'fox' & 'cat'	\N	\N
+weighted-phrase	websearch_to_tsquery	english	fox:AB <2> cat:*DC	'fox' & 'ab' & '2' & 'cat' & 'dc'	\N	\N
+quoted-word	websearch_to_tsquery	english	'Fox'	'fox'	\N	\N
+quoted-spaces	websearch_to_tsquery	english	'the running and the jumping cat'	'run' & 'jump' & 'cat'	\N	\N
+quoted-vanishes	websearch_to_tsquery	english	'the and'		\N	\N
+quoted-modifiers	websearch_to_tsquery	english	'red and blue':*AD	'red' & 'blue' & 'ad'	\N	\N
+quoted-punctuation	websearch_to_tsquery	english	'fox&cat|rat'	'fox' & 'cat' & 'rat'	\N	\N
+quoted-quote-doubled	websearch_to_tsquery	english	'dog''s bone' & fox	'dog' & 'bone' & 'fox'	\N	\N
+quoted-quote-escaped	websearch_to_tsquery	english	'dog\\'s bone' & fox	'dog' & 'bone' & 'fox'	\N	\N
+quoted-backslash	websearch_to_tsquery	english	'red\\\\blue' & fox	'red' <-> 'blue' & 'fox'	\N	\N
+escaped-space	websearch_to_tsquery	english	red\\ fox	'red' & 'fox'	\N	\N
+escaped-and	websearch_to_tsquery	english	cat\\&dog	'cat' & 'dog'	\N	\N
+escaped-parens	websearch_to_tsquery	english	red\\(fox\\)	'red' & 'fox'	\N	\N
+quoted-newline	websearch_to_tsquery	english	'red\n\tfox'	'red' & 'fox'	\N	\N
+mixed-case-suffix	websearch_to_tsquery	english	fox:cBaD*	'fox' & 'cbad'	\N	\N
+repeated-suffix	websearch_to_tsquery	english	fox:**aaDD**	'fox' & 'aadd'	\N	\N
+empty-suffix	websearch_to_tsquery	english	fox:	'fox'	\N	\N
+bad-suffix	websearch_to_tsquery	english	fox:AX	'fox' & 'ax'	\N	\N
+space-in-suffix	websearch_to_tsquery	english	fox: A	'fox'	\N	\N
+two-colons	websearch_to_tsquery	english	fox::A	'fox'	\N	\N
+suffix-without-operand	websearch_to_tsquery	english	:*A		\N	\N
+bare-and	websearch_to_tsquery	english	&		\N	\N
+bare-or	websearch_to_tsquery	english	|		\N	\N
+bare-not	websearch_to_tsquery	english	!		\N	\N
+bare-phrase	websearch_to_tsquery	english	<->		\N	\N
+double-or	websearch_to_tsquery	english	fox || cat	'fox' & 'cat'	\N	\N
+double-phrase	websearch_to_tsquery	english	fox<-><->cat	'fox' & !'cat'	\N	\N
+infix-not	websearch_to_tsquery	english	fox ! cat	'fox' & 'cat'	\N	\N
+leading-or	websearch_to_tsquery	english	| fox	'fox'	\N	\N
+trailing-and	websearch_to_tsquery	english	fox &	'fox'	\N	\N
+adjacent-operands	websearch_to_tsquery	english	fox cat	'fox' & 'cat'	\N	\N
+adjacent-groups	websearch_to_tsquery	english	(fox)(cat)	'fox' & 'cat'	\N	\N
+empty-group	websearch_to_tsquery	english	()		\N	\N
+unclosed-group	websearch_to_tsquery	english	((fox)	'fox'	\N	\N
+empty-quoted	websearch_to_tsquery	english	''		\N	\N
+unclosed-operand	websearch_to_tsquery	english	'red fox	'red' & 'fox'	\N	\N
+dangling-escape	websearch_to_tsquery	english	fox\\	'fox'	\N	\N
+incomplete-distance	websearch_to_tsquery	english	fox <2 cat	'fox' & '2' & 'cat'	\N	\N
+quoted-distance	websearch_to_tsquery	english	fox <'2'> cat	'fox' & '2' & 'cat'	\N	\N
+negative-distance	websearch_to_tsquery	english	fox <-2> cat	'fox' & !'2' & 'cat'	\N	\N
+missing-distance	websearch_to_tsquery	english	fox <> cat	'fox' & 'cat'	\N	\N
+nondecimal-distance	websearch_to_tsquery	english	fox <1.5> cat	'fox' & '1.5' & 'cat'	\N	\N
+distance-with-spaces	websearch_to_tsquery	english	fox < 2 > cat	'fox' & '2' & 'cat'	\N	\N
+integer-overflow	websearch_to_tsquery	english	fox <9999999999999999999999> cat	'fox' & '9999999999999999999999' & 'cat'	\N	\N
+stop-negation	websearch_to_tsquery	english	!the		\N	\N
+stop-nested-negation	websearch_to_tsquery	english	!(the | cat)	'cat'	\N	\N
+stop-in-left-subtree	websearch_to_tsquery	english	(cat <2> the) <3> fox	'cat' & '2' & '3' & 'fox'	\N	\N
+stop-in-right-subtree	websearch_to_tsquery	english	cat <2> (the <3> fox)	'cat' & '2' & '3' & 'fox'	\N	\N
+stop-between-groups	websearch_to_tsquery	english	(cat <2> the) <3> (and <4> fox)	'cat' & '2' & '3' & '4' & 'fox'	\N	\N
+stop-only-subtree	websearch_to_tsquery	english	cat <-> (the & and) <-> fox	'cat' & 'fox'	\N	\N
+stop-under-negated-phrase	websearch_to_tsquery	english	cat <2> !(the <3> fox)	'cat' & '2' & '3' & 'fox'	\N	\N
+stop-under-boolean-phrase	websearch_to_tsquery	english	(cat <2> the) <3> (fox | rat)	'cat' & '2' & '3' & 'fox' & 'rat'	\N	\N
+stop-vanishing-branch	websearch_to_tsquery	english	(the & and) | (of <2> the)	'2'	\N	\N
+weights-00	websearch_to_tsquery	english	fox	'fox'	\N	\N
+weights-00-prefix	websearch_to_tsquery	english	fox:*	'fox'	\N	\N
+weights-01	websearch_to_tsquery	english	fox:A	'fox'	\N	\N
+weights-01-prefix	websearch_to_tsquery	english	fox:*A	'fox'	\N	\N
+weights-02	websearch_to_tsquery	english	fox:B	'fox' & 'b'	\N	\N
+weights-02-prefix	websearch_to_tsquery	english	fox:*B	'fox' & 'b'	\N	\N
+weights-03	websearch_to_tsquery	english	fox:AB	'fox' & 'ab'	\N	\N
+weights-03-prefix	websearch_to_tsquery	english	fox:*AB	'fox' & 'ab'	\N	\N
+weights-04	websearch_to_tsquery	english	fox:C	'fox' & 'c'	\N	\N
+weights-04-prefix	websearch_to_tsquery	english	fox:*C	'fox' & 'c'	\N	\N
+weights-05	websearch_to_tsquery	english	fox:AC	'fox' & 'ac'	\N	\N
+weights-05-prefix	websearch_to_tsquery	english	fox:*AC	'fox' & 'ac'	\N	\N
+weights-06	websearch_to_tsquery	english	fox:BC	'fox' & 'bc'	\N	\N
+weights-06-prefix	websearch_to_tsquery	english	fox:*BC	'fox' & 'bc'	\N	\N
+weights-07	websearch_to_tsquery	english	fox:ABC	'fox' & 'abc'	\N	\N
+weights-07-prefix	websearch_to_tsquery	english	fox:*ABC	'fox' & 'abc'	\N	\N
+weights-08	websearch_to_tsquery	english	fox:D	'fox' & 'd'	\N	\N
+weights-08-prefix	websearch_to_tsquery	english	fox:*D	'fox' & 'd'	\N	\N
+weights-09	websearch_to_tsquery	english	fox:AD	'fox' & 'ad'	\N	\N
+weights-09-prefix	websearch_to_tsquery	english	fox:*AD	'fox' & 'ad'	\N	\N
+weights-10	websearch_to_tsquery	english	fox:BD	'fox' & 'bd'	\N	\N
+weights-10-prefix	websearch_to_tsquery	english	fox:*BD	'fox' & 'bd'	\N	\N
+weights-11	websearch_to_tsquery	english	fox:ABD	'fox' & 'abd'	\N	\N
+weights-11-prefix	websearch_to_tsquery	english	fox:*ABD	'fox' & 'abd'	\N	\N
+weights-12	websearch_to_tsquery	english	fox:CD	'fox' & 'cd'	\N	\N
+weights-12-prefix	websearch_to_tsquery	english	fox:*CD	'fox' & 'cd'	\N	\N
+weights-13	websearch_to_tsquery	english	fox:ACD	'fox' & 'acd'	\N	\N
+weights-13-prefix	websearch_to_tsquery	english	fox:*ACD	'fox' & 'acd'	\N	\N
+weights-14	websearch_to_tsquery	english	fox:BCD	'fox' & 'bcd'	\N	\N
+weights-14-prefix	websearch_to_tsquery	english	fox:*BCD	'fox' & 'bcd'	\N	\N
+weights-15	websearch_to_tsquery	english	fox:ABCD	'fox' & 'abcd'	\N	\N
+weights-15-prefix	websearch_to_tsquery	english	fox:*ABCD	'fox' & 'abcd'	\N	\N
+stop-left-and	websearch_to_tsquery	english	the & fox	'fox'	\N	\N
+stop-right-and	websearch_to_tsquery	english	fox & the	'fox'	\N	\N
+stop-both-and	websearch_to_tsquery	english	the & and		\N	\N
+bind-and-and	websearch_to_tsquery	english	fox & cat & rat	'fox' & 'cat' & 'rat'	\N	\N
+left-and-and	websearch_to_tsquery	english	(fox & cat) & rat	'fox' & 'cat' & 'rat'	\N	\N
+right-and-and	websearch_to_tsquery	english	fox & (cat & rat)	'fox' & 'cat' & 'rat'	\N	\N
+bind-and-or	websearch_to_tsquery	english	fox & cat | rat	'fox' & 'cat' & 'rat'	\N	\N
+left-and-or	websearch_to_tsquery	english	(fox & cat) | rat	'fox' & 'cat' & 'rat'	\N	\N
+right-and-or	websearch_to_tsquery	english	fox & (cat | rat)	'fox' & 'cat' & 'rat'	\N	\N
+bind-and-phrase	websearch_to_tsquery	english	fox & cat <-> rat	'fox' & 'cat' & 'rat'	\N	\N
+left-and-phrase	websearch_to_tsquery	english	(fox & cat) <-> rat	'fox' & 'cat' & 'rat'	\N	\N
+right-and-phrase	websearch_to_tsquery	english	fox & (cat <-> rat)	'fox' & 'cat' & 'rat'	\N	\N
+bind-and-distance	websearch_to_tsquery	english	fox & cat <3> rat	'fox' & 'cat' & '3' & 'rat'	\N	\N
+left-and-distance	websearch_to_tsquery	english	(fox & cat) <3> rat	'fox' & 'cat' & '3' & 'rat'	\N	\N
+right-and-distance	websearch_to_tsquery	english	fox & (cat <3> rat)	'fox' & 'cat' & '3' & 'rat'	\N	\N
+stop-left-or	websearch_to_tsquery	english	the | fox	'fox'	\N	\N
+stop-right-or	websearch_to_tsquery	english	fox | the	'fox'	\N	\N
+stop-both-or	websearch_to_tsquery	english	the | and		\N	\N
+bind-or-and	websearch_to_tsquery	english	fox | cat & rat	'fox' & 'cat' & 'rat'	\N	\N
+left-or-and	websearch_to_tsquery	english	(fox | cat) & rat	'fox' & 'cat' & 'rat'	\N	\N
+right-or-and	websearch_to_tsquery	english	fox | (cat & rat)	'fox' & 'cat' & 'rat'	\N	\N
+bind-or-or	websearch_to_tsquery	english	fox | cat | rat	'fox' & 'cat' & 'rat'	\N	\N
+left-or-or	websearch_to_tsquery	english	(fox | cat) | rat	'fox' & 'cat' & 'rat'	\N	\N
+right-or-or	websearch_to_tsquery	english	fox | (cat | rat)	'fox' & 'cat' & 'rat'	\N	\N
+bind-or-phrase	websearch_to_tsquery	english	fox | cat <-> rat	'fox' & 'cat' & 'rat'	\N	\N
+left-or-phrase	websearch_to_tsquery	english	(fox | cat) <-> rat	'fox' & 'cat' & 'rat'	\N	\N
+right-or-phrase	websearch_to_tsquery	english	fox | (cat <-> rat)	'fox' & 'cat' & 'rat'	\N	\N
+bind-or-distance	websearch_to_tsquery	english	fox | cat <3> rat	'fox' & 'cat' & '3' & 'rat'	\N	\N
+left-or-distance	websearch_to_tsquery	english	(fox | cat) <3> rat	'fox' & 'cat' & '3' & 'rat'	\N	\N
+right-or-distance	websearch_to_tsquery	english	fox | (cat <3> rat)	'fox' & 'cat' & '3' & 'rat'	\N	\N
+stop-left-phrase	websearch_to_tsquery	english	the <-> fox	'fox'	\N	\N
+stop-right-phrase	websearch_to_tsquery	english	fox <-> the	'fox'	\N	\N
+stop-both-phrase	websearch_to_tsquery	english	the <-> and		\N	\N
+bind-phrase-and	websearch_to_tsquery	english	fox <-> cat & rat	'fox' & 'cat' & 'rat'	\N	\N
+left-phrase-and	websearch_to_tsquery	english	(fox <-> cat) & rat	'fox' & 'cat' & 'rat'	\N	\N
+right-phrase-and	websearch_to_tsquery	english	fox <-> (cat & rat)	'fox' & 'cat' & 'rat'	\N	\N
+bind-phrase-or	websearch_to_tsquery	english	fox <-> cat | rat	'fox' & 'cat' & 'rat'	\N	\N
+left-phrase-or	websearch_to_tsquery	english	(fox <-> cat) | rat	'fox' & 'cat' & 'rat'	\N	\N
+right-phrase-or	websearch_to_tsquery	english	fox <-> (cat | rat)	'fox' & 'cat' & 'rat'	\N	\N
+bind-phrase-phrase	websearch_to_tsquery	english	fox <-> cat <-> rat	'fox' & 'cat' & 'rat'	\N	\N
+left-phrase-phrase	websearch_to_tsquery	english	(fox <-> cat) <-> rat	'fox' & 'cat' & 'rat'	\N	\N
+right-phrase-phrase	websearch_to_tsquery	english	fox <-> (cat <-> rat)	'fox' & 'cat' & 'rat'	\N	\N
+bind-phrase-distance	websearch_to_tsquery	english	fox <-> cat <3> rat	'fox' & 'cat' & '3' & 'rat'	\N	\N
+left-phrase-distance	websearch_to_tsquery	english	(fox <-> cat) <3> rat	'fox' & 'cat' & '3' & 'rat'	\N	\N
+right-phrase-distance	websearch_to_tsquery	english	fox <-> (cat <3> rat)	'fox' & 'cat' & '3' & 'rat'	\N	\N
+stop-left-distance	websearch_to_tsquery	english	the <3> fox	'3' & 'fox'	\N	\N
+stop-right-distance	websearch_to_tsquery	english	fox <3> the	'fox' & '3'	\N	\N
+stop-both-distance	websearch_to_tsquery	english	the <3> and	'3'	\N	\N
+bind-distance-and	websearch_to_tsquery	english	fox <3> cat & rat	'fox' & '3' & 'cat' & 'rat'	\N	\N
+left-distance-and	websearch_to_tsquery	english	(fox <3> cat) & rat	'fox' & '3' & 'cat' & 'rat'	\N	\N
+right-distance-and	websearch_to_tsquery	english	fox <3> (cat & rat)	'fox' & '3' & 'cat' & 'rat'	\N	\N
+bind-distance-or	websearch_to_tsquery	english	fox <3> cat | rat	'fox' & '3' & 'cat' & 'rat'	\N	\N
+left-distance-or	websearch_to_tsquery	english	(fox <3> cat) | rat	'fox' & '3' & 'cat' & 'rat'	\N	\N
+right-distance-or	websearch_to_tsquery	english	fox <3> (cat | rat)	'fox' & '3' & 'cat' & 'rat'	\N	\N
+bind-distance-phrase	websearch_to_tsquery	english	fox <3> cat <-> rat	'fox' & '3' & 'cat' & 'rat'	\N	\N
+left-distance-phrase	websearch_to_tsquery	english	(fox <3> cat) <-> rat	'fox' & '3' & 'cat' & 'rat'	\N	\N
+right-distance-phrase	websearch_to_tsquery	english	fox <3> (cat <-> rat)	'fox' & '3' & 'cat' & 'rat'	\N	\N
+bind-distance-distance	websearch_to_tsquery	english	fox <3> cat <3> rat	'fox' & '3' & 'cat' & '3' & 'rat'	\N	\N
+left-distance-distance	websearch_to_tsquery	english	(fox <3> cat) <3> rat	'fox' & '3' & 'cat' & '3' & 'rat'	\N	\N
+right-distance-distance	websearch_to_tsquery	english	fox <3> (cat <3> rat)	'fox' & '3' & 'cat' & '3' & 'rat'	\N	\N
+or-lower	websearch_to_tsquery	english	fox or cat	'fox' | 'cat'	\N	\N
+or-upper	websearch_to_tsquery	english	fox OR cat	'fox' | 'cat'	\N	\N
+or-mixed	websearch_to_tsquery	english	fox oR cat	'fox' | 'cat'	\N	\N
+or-alone	websearch_to_tsquery	english	OR		\N	\N
+or-at-start	websearch_to_tsquery	english	OR fox	'fox'	\N	\N
+or-at-end	websearch_to_tsquery	english	fox OR	'fox'	\N	\N
+or-doubled	websearch_to_tsquery	english	fox OR OR cat	'fox' | 'cat'	\N	\N
+or-at-word-start	websearch_to_tsquery	english	fox orchard cat	'fox' & 'orchard' & 'cat'	\N	\N
+or-before-digit	websearch_to_tsquery	english	fox OR2 cat	'fox' & 'or2' & 'cat'	\N	\N
+or-before-underscore	websearch_to_tsquery	english	fox OR_cat	'fox' & 'cat'	\N	\N
+or-before-mark	websearch_to_tsquery	english	fox OR̈cat	'fox' | 'cat'	\N	\N
+or-before-nonlatin	websearch_to_tsquery	english	fox OR猫	'fox' & 'or猫'	\N	\N
+or-before-punctuation	websearch_to_tsquery	english	fox OR, cat	'fox' | 'cat'	\N	\N
+or-before-quote	websearch_to_tsquery	english	fox OR"brown cat"	'fox' | 'brown' <-> 'cat'	\N	\N
+implicit-and-or	websearch_to_tsquery	english	fox owl OR cat rat	'fox' & 'owl' | 'cat' & 'rat'	\N	\N
+excluded-phrase	websearch_to_tsquery	english	fox -"red cat" OR -owl	'fox' & !( 'red' <-> 'cat' ) | !'owl'	\N	\N
+only-minus	websearch_to_tsquery	english	-		\N	\N
+trailing-minus	websearch_to_tsquery	english	fox -	'fox'	\N	\N
+separate-minus	websearch_to_tsquery	english	- fox - cat	!'fox' & !'cat'	\N	\N
+double-minus	websearch_to_tsquery	english	--fox	!!'fox'	\N	\N
+separated-negatives	websearch_to_tsquery	english	fox -cat -owl	'fox' & !'cat' & !'owl'	\N	\N
+quoted-or-minus	websearch_to_tsquery	english	"red OR -fox"	'red' <2> 'fox'	\N	\N
+quoted-gaps	websearch_to_tsquery	english	"the red and the fox of"	'red' <3> 'fox'	\N	\N
+quoted-only-stops	websearch_to_tsquery	english	"of the" OR "and the"		\N	\N
+quoted-with-extra-quote	websearch_to_tsquery	english	"red fox""cat"	'red' <-> 'fox' & 'cat'	\N	\N
+unmatched-quote	websearch_to_tsquery	english	owl -"cat and fox	'owl' & !( 'cat' <2> 'fox' )	\N	\N
+empty-phrase	websearch_to_tsquery	english	fox "" cat	'fox' & 'cat'	\N	\N
+ignored-operators	websearch_to_tsquery	english	(!foo && bar) || | quux	'foo' & 'bar' & 'quux'	\N	\N
+ignored-phrase-syntax	websearch_to_tsquery	english	cat <-> fox	'cat' & 'fox'	\N	\N
+ignored-suffixes	websearch_to_tsquery	english	fox:AB* owl:*D	'fox' & 'ab' & 'owl' & 'd'	\N	\N
+stray-syntax	websearch_to_tsquery	english	(( )) && ! | - "		\N	\N

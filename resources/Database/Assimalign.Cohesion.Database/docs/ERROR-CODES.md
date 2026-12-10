@@ -684,3 +684,9 @@ No model translates these codes yet; model-owned diagnostics belong with the fut
 | `InvalidUnicode` | Input contains an invalid Unicode scalar sequence |
 | `InvalidLexeme` | An explicit lexeme is empty, contains a null or exceeds 2,047 UTF-8 bytes |
 | `VectorTooLarge` | The vector's lexeme/position payload exceeds 1,048,575 bytes |
+| `QuerySyntax` | The input contains an unexpected token, an unclosed group, or an incomplete query expression |
+| `QueryTooLarge` | A query operand exceeds 2,046 UTF-8 bytes or its starting byte offset reaches 1,048,575 |
+| `QueryTooDeep` | The input or resulting expression exceeds 4,096 nesting levels |
+| `InvalidQueryDistance` | An input phrase distance falls outside 0 through 16,384 |
+| `UnsupportedQueryConstruct` | A Lucene query uses a construct outside the supported subset |
+| `InvalidRankWeights` | Fewer than four rank weights were supplied, or one of the first four exceeds one |

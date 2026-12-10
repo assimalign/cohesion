@@ -320,8 +320,8 @@ jobs:
           }
           $checks = & (Join-Path $output "Assimalign.Cohesion.Database.Types.Text.AotSample")
           $checks | Write-Host
-          if ($LASTEXITCODE -ne 0 -or $checks -notcontains "Database.Types.Text NativeAOT: 5/5 checks passed.") {
-            throw "Database.Types.Text.AotSample did not complete all five checks."
+          if ($LASTEXITCODE -ne 0 -or $checks -notcontains "Database.Types.Text NativeAOT: 12/12 checks passed.") {
+            throw "Database.Types.Text.AotSample did not complete all twelve checks."
           }
 
       - name: Publish and smoke-run the NativeAOT statement benchmark
