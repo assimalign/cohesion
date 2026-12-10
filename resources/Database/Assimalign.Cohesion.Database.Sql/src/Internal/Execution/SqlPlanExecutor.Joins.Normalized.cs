@@ -260,6 +260,8 @@ internal sealed partial class SqlPlanExecutor
                 {
                     memory.Retain(row);
                     memory.Reserve(32); // list storage, including growth
+                    buffer.Add(row);
+                    return;
                 }
                 if (SqlJoinInnerSpool.For(buffer) is { } spool) { spool.Append(row, cancellationToken); return; }
                 if (buffer.Count == 0 && SqlStagedSortSource.For(buffer) is { } source) { source.Append(row, cancellationToken); return; }

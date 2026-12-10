@@ -30,30 +30,39 @@ internal sealed partial class SqlPlanExecutor
         var retryMark = scope.Mark;
         int refusals = 0;
         List<MergeWrite>? writes = null;
-        var parent = _subqueryValues;
-        var frames = plan.Actions.Select(action => action.Queries.Count == 0 ? null
-            : new SqlSubqueryValues(parent, action.Queries[0].ScopeId, action.Queries, lazy: true)).ToArray();
-        while (true)
+        var frames = plan.Actions.Select(action => action.Queries.Count == 0 ? null : CreateSubqueryFrame(action.Queries, deferred: true)).ToArray();
+        try
         {
-            try
+            while (true)
             {
-                await AcquireDmlSourceIntentLocksAsync(scope.Plan, statement, cancellationToken, cascade: true).ConfigureAwait(false);
-                await AcquireReferenceIntentLocksAsync(plan.Table, statement, cancellationToken, cascade: true).ConfigureAwait(false);
-                // Keep volatile selection/defaults across a referential lock back-off.
-                if (writes is null)
+                try
                 {
-                    writes = await SelectMergeActionsAsync(plan, statement, cancellationToken, frames).ConfigureAwait(false);
-                    MergeActionsSelected?.Invoke(statement.Metrics);
+                    await AcquireDmlSourceIntentLocksAsync(scope.Plan, statement, cancellationToken, cascade: true).ConfigureAwait(false);
+                    await AcquireReferenceIntentLocksAsync(plan.Table, statement, cancellationToken, cascade: true).ConfigureAwait(false);
+                    // Keep volatile selection/defaults across a referential lock back-off.
+                    if (writes is null)
+                    {
+                        writes = await SelectMergeActionsAsync(plan, statement, cancellationToken, frames).ConfigureAwait(false);
+                        MergeActionsSelected?.Invoke(statement.Metrics);
+                    }
+                    await RecheckMergeActionsAsync(plan, writes, statement, cancellationToken, frames).ConfigureAwait(false);
+                    return await ApplyMergeAsync(plan, writes, statement, cancellationToken).ConfigureAwait(false);
                 }
-                await RecheckMergeActionsAsync(plan, writes, statement, cancellationToken, frames).ConfigureAwait(false);
-                return await ApplyMergeAsync(plan, writes, statement, cancellationToken).ConfigureAwait(false);
+                catch (SqlCascadeLockRetry refused)
+                {
+                    if (++refusals < 3) { locks.ReleaseSince(retryMark); }
+                    await locks.AcquireAsync(statement.Transaction.Sequence, refused.Resource, refused.Mode, cancellationToken).ConfigureAwait(false);
+                    retryMark = locks.MarkStatement(statement.Transaction.Sequence);
+                    statement.References.ClearAfterCascadeRetry();
+                }
             }
-            catch (SqlCascadeLockRetry refused)
+        }
+        finally
+        {
+            foreach (var frame in frames)
             {
-                if (++refusals < 3) { locks.ReleaseSince(retryMark); }
-                await locks.AcquireAsync(statement.Transaction.Sequence, refused.Resource, refused.Mode, cancellationToken).ConfigureAwait(false);
-                retryMark = locks.MarkStatement(statement.Transaction.Sequence);
-                statement.References.ClearAfterCascadeRetry();
+                frame?.ClearCorrelated(RecursiveState?.Memory);
+                frame?.ReleaseMemory();
             }
         }
     }

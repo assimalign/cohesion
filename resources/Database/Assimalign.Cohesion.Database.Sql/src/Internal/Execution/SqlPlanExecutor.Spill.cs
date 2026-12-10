@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -234,11 +235,12 @@ internal sealed partial class SqlPlanExecutor
     }
 
     private bool RetainStagedSortSource(List<object?[]> rows, object?[] row, ref SqlSelectMemory memory,
-        IReadOnlyList<SqlBoundOrdering> orderBy, SqlDatabaseSession? owner, CancellationToken token, bool includeWindow = true, SqlGroupPlan? hashInput = null)
+        IReadOnlyList<SqlBoundOrdering> orderBy, SqlDatabaseSession? owner, CancellationToken token, bool includeWindow = true, SqlGroupPlan? hashInput = null,
+        [CallerMemberName] string retentionOwner = "", [CallerArgumentExpression(nameof(memory))] string buffer = "")
     {
         if (owner is not null && hashInput is null && SqlOutputSpool.For(rows) is { } output) { output.Append(row, token); return false; }
         if (owner is not null && (hashInput is null || rows.Count == 0) && SqlStagedSortSource.For(rows) is { } source) { source.Append(row, token); return false; }
-        try { RetainSelectRow(ref memory, row, includeWindow: includeWindow); return true; }
+        try { RetainSelectRow(ref memory, row, includeWindow: includeWindow, owner: retentionOwner, buffer: buffer); return true; }
         catch (SqlExecutionException exception) when (exception.Diagnostics[0].Code == SqlExecutionException.StatementMemoryBudgetCode)
         {
             if (hashInput is null && orderBy.Count == 0 && owner?.Database.Engine.TempSpace is not null)

@@ -50,7 +50,9 @@ their runs and decode rows in encounter order. Fitting results, observed unorder
 volatile calls, sequence values, the first expression error and RecordsExamined are
 unchanged. File engines use their configured temporary space; in-memory engines require
 an explicit TempDirectory. Membership vectors can spill at child or vector admission. Recursive CTE working rows, shared results
-and UNION duplicate state can spill at their existing memory boundary. Excluded window and joined-DML owners retain their existing paths. INSERT SELECT does not spill and keeps its source uncharged (#1828); CREATE TABLE AS is the only table-writing statement whose source spools.
+and UNION duplicate state can spill at their existing memory boundary. Excluded window and joined-DML owners retain their existing paths.
+INSERT SELECT charges its source against StatementMemoryBudget and keeps it in memory (#1828).
+CREATE TABLE AS is the only table-writing statement whose source spools.
 
 | Retained output | Capacity |
 | --- | --- |
@@ -185,8 +187,8 @@ during CTAS assignment (a conservative exclusion using a private expression scop
 ordered aggregates, ordered sequence deferral, and
 buffers belonging to operators preceding the root sort that have no handoff.
 Window and SQL/JSON owners keep their specific grant codes when they fill first.
-DML sources gain no spill permission. INSERT SELECT's existing source-budgeting gap
-is tracked by #1828 and is unchanged here. Spill also refuses CS05067 without temp space,
+DML sources gain no spill permission. INSERT SELECT and subquery sources in DML can
+refuse CS05067 when their retained rows exhaust the statement grant. Spill also refuses CS05067 without temp space,
 for a nonfixed ordering collation, an unsupported
 row/key family, a binary value returned by an application function (including through CASE
 or a projected cell), or a row above the record bound. Binary columns, binary parameters and
@@ -554,7 +556,7 @@ Compatible groups carry their saved keys; their functions still execute group by
 Observed unordered order, peer ties, DISTINCT's first representative, LIMIT, volatile calls,
 sequence values, expression errors and RecordsExamined retain the fitting path's behavior.
 Eligible hash-aggregation output may feed a window. Unsupported grouped state retains its
-existing refusal. CTAS uses the same source path; INSERT SELECT keeps #1828's existing policy.
+existing refusal. CTAS uses the same source path. INSERT SELECT uses the in-memory window path.
 
 | Window state | Capacity |
 | --- | --- |
@@ -564,7 +566,8 @@ existing refusal. CTAS uses the same source path; INSERT SELECT keeps #1828's ex
 | Stage input and sort handoff | At most 131,072 fixed bytes beyond the grant |
 | Indexed partition evaluation | Row and index readers, aggregate caches and ordered frames share the grant. The live-heap guard allows 65,536 bytes beyond it |
 | Deferred collation, unsupported key family or unencodable cell | Refusals follow the rule below; no approximate encoding or spilled-stage restart |
-| Non-membership correlated/deferred frames, SQL/JSON and DML sources | Existing ownership and refusal |
+| Non-membership correlated/deferred frames and SQL/JSON | Existing ownership and refusal |
+| DML source | In-memory window state and SELECT buffers share the statement grant |
 | Catalog with application or SQL-defined reference/pseudo-type function parameters, application casts, or checked application/SQL domains | Existing window owner; opaque code can observe reference identity that decoded values do not preserve, even if a registration is unused |
 | Catalog with a SQL-defined function taking only value-type parameters | Keeps batch 6 spill for explicit partitions that fit. Unpartitioned windows and partitions that need indexed rows retain the original path |
 
@@ -760,9 +763,12 @@ not a claim that GC heap measurements equal the grant. The ownership ledger itse
 Final ordered collectors remove discarded outputs and keys from the partition cleanup owner
 before releasing their ledger charges, including bounded LIMIT heaps. Cleanup uses counted
 reference-identity membership with bounded dictionary-capacity allowances and O(1) removal.
-In DML and recursion, previously materialized statement subquery vectors and CTE/relation rows
-are admitted when the window owner starts (CS05067 on failed admission); payload aliases remain
-charged once. Plain SELECT caches keep their separate statement reservations.
+At startup the window owner admits statement subquery vectors and CTE/relation rows from
+caches without a separate SELECT reservation. This includes all vectors and rows already in
+those caches during recursive evaluation and relation copies held only by the joined-DML
+ledger. Outside recursion, DML subquery vectors and relation copies keep any existing SELECT
+reservation, as plain SELECT caches do (#1828). Failed admission reports CS05067. The window
+owner charges each shared payload once.
 Scalar, EXISTS and IN/quantified subquery caches share this admission path. Plain children
 clear their owned source cells and buffers after copying the cached values, including unread
 EXISTS rows, so completed async frames cannot keep discarded payloads alive across admission. Computed IN-list
