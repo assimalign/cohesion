@@ -8,10 +8,8 @@ namespace Assimalign.Cohesion.Fabric;
 /// The base class of a resource's desired properties. Each resource type derives its own properties class
 /// from it.
 /// </summary>
-public abstract class ResourceProperties : IResourceProperties
+public abstract class ResourceProperties : Dictionary<string, object>
 {
-
-    ReadOnlyMemory<byte> IResourceProperties.Spec { get; }
 
     internal ResourceProperties Detach() => (ResourceProperties)MemberwiseClone();
 }

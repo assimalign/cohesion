@@ -217,7 +217,7 @@ public sealed class VolumeResourceTests
     private static async Task<string> WriteAsync(IResourceModel model)
     {
         using var stream = new MemoryStream();
-        await ResourceModelSerializer.Default.SerializeAsync(model, stream);
+        await ResourceModelSerializer.Default.SerializeResourceModelAsync(model, stream);
         return Encoding.UTF8.GetString(stream.ToArray());
     }
 
@@ -225,6 +225,6 @@ public sealed class VolumeResourceTests
     {
         var context = new ResourceModelSerializerContext().Add<VolumeResource>();
         using var stream = new MemoryStream(Encoding.UTF8.GetBytes(json));
-        return await ResourceModelSerializer.Default.DeserializeAsync(stream, context);
+        return await ResourceModelSerializer.Default.DeserializeResourceModelAsync(stream, context);
     }
 }

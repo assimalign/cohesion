@@ -9,7 +9,7 @@ namespace Assimalign.Cohesion.Fabric;
 /// <summary>
 /// Builds a resource model from ordered declarations and bindings.
 /// </summary>
-public sealed class ResourceModelBuilder : IResourceModelBuilder
+public sealed class ResourceModelBuilder
 {
     private readonly Lock _gate = new();
     private readonly List<Registration> _registrations = [];
@@ -39,41 +39,41 @@ public sealed class ResourceModelBuilder : IResourceModelBuilder
     /// registrations take the step's position: its resources keep their place among local declarations,
     /// and its external models resolve with every other external model, before the first local declaration.
     /// </remarks>
-    public ResourceModelBuilder Configure(Action<IResourceModelBuilder> configure)
+    public ResourceModelBuilder Configure(Action<ResourceModelBuilder> configure)
     {
         ArgumentNullException.ThrowIfNull(configure);
         return Register(Registration.ForStep(configure));
     }
 
-    /// <inheritdoc cref="IResourceModelBuilder.AddResource(IResource)" />
-    public ResourceModelBuilder AddResource(IResource resource)
+    /// <inheritdoc cref="ResourceModelBuilder.AddResource(Resource)" />
+    public ResourceModelBuilder AddResource(Resource resource)
     {
         ArgumentNullException.ThrowIfNull(resource);
         return AddResource(_ => resource);
     }
 
-    /// <inheritdoc cref="IResourceModelBuilder.AddResource(Func{IResourceModelContext, IResource})" />
-    public ResourceModelBuilder AddResource(Func<IResourceModelContext, IResource> configure)
+    /// <inheritdoc cref="ResourceModelBuilder.AddResource(Func{ResourceModelContext, Resource})" />
+    public ResourceModelBuilder AddResource(Func<ResourceModelContext, Resource> configure)
     {
         ArgumentNullException.ThrowIfNull(configure);
         return Register(Registration.ForResource(configure));
     }
 
-    /// <inheritdoc cref="IResourceModelBuilder.AddRemoteModel(IResourceModel)" />
-    public ResourceModelBuilder AddRemoteModel(IResourceModel model)
+    /// <inheritdoc cref="ResourceModelBuilder.AddRemoteModel(ResourceModel)" />
+    public ResourceModelBuilder AddRemoteModel(ResourceModel model)
     {
         ArgumentNullException.ThrowIfNull(model);
         return AddRemoteModel(_ => model);
     }
 
-    /// <inheritdoc cref="IResourceModelBuilder.AddRemoteModel(Func{IResourceModelContext, IResourceModel})" />
-    public ResourceModelBuilder AddRemoteModel(Func<IResourceModelContext, IResourceModel> configure)
+    /// <inheritdoc cref="IResourceModelBuilder.AddRemoteModel(Func{ResourceModelContext, ResourceModel})" />
+    public ResourceModelBuilder AddRemoteModel(Func<ResourceModelContext, ResourceModel> configure)
     {
         ArgumentNullException.ThrowIfNull(configure);
         return Register(Registration.ForExternalModel(configure));
     }
 
-    /// <inheritdoc cref="IResourceModelBuilder.Build" />
+    /// <inheritdoc cref="ResourceModelBuilder.Build" />
     public ResourceModel Build()
     {
         var registrations = new List<Registration>();
@@ -98,12 +98,6 @@ public sealed class ResourceModelBuilder : IResourceModelBuilder
 
         return build.Complete();
     }
-
-    IResourceModelBuilder IResourceModelBuilder.AddResource(IResource resource) => AddResource(resource);
-    IResourceModelBuilder IResourceModelBuilder.AddResource(Func<IResourceModelContext, IResource> configure) => AddResource(configure);
-    IResourceModelBuilder IResourceModelBuilder.AddRemoteModel(IResourceModel model) => AddRemoteModel(model);
-    IResourceModelBuilder IResourceModelBuilder.AddRemoteModel(Func<IResourceModelContext, IResourceModel> configure) => AddRemoteModel(configure);
-    IResourceModel IResourceModelBuilder.Build() => Build();
 
     private ResourceModelBuilder Register(Registration registration)
     {
@@ -140,13 +134,13 @@ public sealed class ResourceModelBuilder : IResourceModelBuilder
     }
 
     private readonly record struct Registration(
-        Func<IResourceModelContext, IResource>? Resource,
-        Func<IResourceModelContext, IResourceModel>? ExternalModel,
-        Action<IResourceModelBuilder>? Step)
+        Func<ResourceModelContext, Resource>? Resource,
+        Func<ResourceModelContext, ResourceModel>? ExternalModel,
+        Action<ResourceModelBuilder>? Step)
     {
-        internal static Registration ForResource(Func<IResourceModelContext, IResource> configure) => new(configure, null, null);
-        internal static Registration ForExternalModel(Func<IResourceModelContext, IResourceModel> configure) => new(null, configure, null);
-        internal static Registration ForStep(Action<IResourceModelBuilder> configure) => new(null, null, configure);
+        internal static Registration ForResource(Func<ResourceModelContext, Resource> configure) => new(configure, null, null);
+        internal static Registration ForExternalModel(Func<ResourceModelContext, ResourceModel> configure) => new(null, configure, null);
+        internal static Registration ForStep(Action<ResourceModelBuilder> configure) => new(null, null, configure);
     }
 
     private sealed class BuildState
@@ -160,7 +154,7 @@ public sealed class ResourceModelBuilder : IResourceModelBuilder
 
         internal ResourceModelContext Context { get; }
 
-        internal void AddResource(Func<IResourceModelContext, IResource> configure)
+        internal void AddResource(Func<ResourceModelContext, Resource> configure)
         {
             var required = new List<ResourceId>();
             var resource = Context.Configure(() => configure(Context), required);
@@ -169,15 +163,12 @@ public sealed class ResourceModelBuilder : IResourceModelBuilder
 
         internal ResourceModel Complete()
         {
-            var expanded = new List<(IBindableResource Resource, int BindingCount)>();
+            var expanded = new List<(Resource Resource, int BindingCount)>();
             for (var index = 0; index < Context.Resources.Count; index++)
             {
-                if (Context.Resources[index] is not IBindableResource resource)
-                {
-                    continue;
-                }
+                var resource = Context.Resources[index];
 
-                IResourceBinding[] bindings = [.. resource.Bindings];
+                ResourceBinding[] bindings = [.. resource.Bindings];
                 expanded.Add((resource, bindings.Length));
                 foreach (var binding in bindings)
                 {
@@ -198,7 +189,7 @@ public sealed class ResourceModelBuilder : IResourceModelBuilder
                 [.. Context.Resources.Select(resource => Define(resource, [.. _dependencies[resource.Id].Distinct()]))]);
         }
 
-        private void ExpandBinding(IBindableResource resource, IResourceBinding binding)
+        private void ExpandBinding(Resource resource, ResourceBinding binding)
         {
             var required = new List<ResourceId>();
             var reference = Context.Configure(() =>
@@ -222,7 +213,7 @@ public sealed class ResourceModelBuilder : IResourceModelBuilder
             }
         }
 
-        private List<ResourceId> Add(IResource resource)
+        private List<ResourceId> Add(Resource resource)
         {
             if (Context.AddResource(resource))
             {
@@ -231,11 +222,9 @@ public sealed class ResourceModelBuilder : IResourceModelBuilder
             return _dependencies[resource.Id];
         }
 
-        private static ResourceDefinition Define(IResource resource, IReadOnlyList<ResourceId> dependsOn)
+        private static ResourceDefinition Define(Resource resource, IReadOnlyList<ResourceId> dependsOn)
         {
-            var definition = resource is Resource typed
-                ? typed.CreateDefinition(dependsOn)
-                : new ResourceDefinition(resource, dependsOn);
+            var definition = resource.CreateDefinition(dependsOn);
             if (definition is null || !ReferenceEquals(definition.Resource, resource))
             {
                 throw new InvalidOperationException(

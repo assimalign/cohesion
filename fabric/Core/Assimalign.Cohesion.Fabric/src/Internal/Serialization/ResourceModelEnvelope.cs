@@ -8,8 +8,7 @@ using Assimalign.Cohesion.Fabric.Serialization;
 namespace Assimalign.Cohesion.Fabric.Internal.Serialization;
 
 /// <summary>
-/// Writes and reads the envelope of a resource model through a format's writer and reader. Each resource writes and
-/// reads its own properties.
+/// Writes and reads the envelope of a resource model through its format's writer and reader.
 /// </summary>
 internal static class ResourceModelEnvelope
 {
@@ -18,7 +17,7 @@ internal static class ResourceModelEnvelope
     private const string idField = "id";
     private const string dependsOnField = "dependsOn";
     private const string bindingsField = "bindings";
-    private const string allowStateChangeField = "allowStateChange";
+    private const string legacyAllowStateChangeField = "allowStateChange";
     private const string metadataField = "metadata";
     private const string propertiesField = "properties";
     private const string resourceField = "resource";
@@ -28,27 +27,24 @@ internal static class ResourceModelEnvelope
     /// <summary>
     /// Writes a model.
     /// </summary>
-    internal static void Write(IResourceModel model, ResourceModelWriter writer)
+    internal static void Write(IResourceModel model, ResourceModelWriter writer, ResourceModelSerializerReaderContext options)
     {
         writer.WriteStartObject();
         writer.WriteString(applicationField, model.Application.Value);
         writer.WriteStartArray(resourcesField);
         foreach (var definition in model.Definitions)
         {
-            WriteResource(RequireWritable(definition.Resource), definition.DependsOn, writer);
+            WriteResource(definition.Resource, definition.DependsOn, writer, options);
         }
         writer.WriteEndArray();
         writer.WriteEndObject();
     }
 
-    internal static void WriteResource(IResource resource, ResourceModelWriter writer)
-        => WriteResource(RequireWritable(resource), [], writer);
+    internal static void WriteResource(IResource resource, ResourceModelWriter writer, ResourceModelSerializerReaderContext options)
+        => WriteResource(resource, [], writer, options);
 
-    private static Resource RequireWritable(IResource resource)
-        => resource as Resource ?? throw new NotSupportedException(string.Format(CultureInfo.CurrentCulture,
-            ErrorMessages.ModelResourceNotWritable, resource.Id));
-
-    private static void WriteResource(Resource resource, IReadOnlyList<ResourceId> dependsOn, ResourceModelWriter writer)
+    private static void WriteResource(IResource resource, IReadOnlyList<ResourceId> dependsOn, ResourceModelWriter writer,
+        ResourceModelSerializerReaderContext options)
     {
         writer.WriteStartObject();
         writer.WriteString(idField, resource.Id.Value);
@@ -61,10 +57,10 @@ internal static class ResourceModelEnvelope
             }
             writer.WriteEndArray();
         }
-        if (resource.Bindings.Count > 0)
+        if (resource is IBindableResource { Bindings.Count: > 0 } bindable)
         {
             writer.WriteStartArray(bindingsField);
-            foreach (var binding in resource.Bindings)
+            foreach (var binding in bindable.Bindings)
             {
                 writer.WriteStartObject();
                 writer.WriteString(resourceField, binding.Reference.Id.Value);
@@ -82,10 +78,6 @@ internal static class ResourceModelEnvelope
                 writer.WriteEndObject();
             }
             writer.WriteEndArray();
-        }
-        if (!resource.AllowStateChange)
-        {
-            writer.WriteBoolean(allowStateChangeField, false);
         }
         if (resource.Metadata.Count > 0)
         {
@@ -106,14 +98,18 @@ internal static class ResourceModelEnvelope
         }
 
         writer.WriteStartObject(propertiesField);
-        resource.WriteProperties(writer);
+        if (!options.TryGetConverter(resource.Category, out var converter))
+        {
+            throw new NotSupportedException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.ModelResourceNotWritable, resource.Id));
+        }
+        converter.Write(resource, writer);
         writer.WriteEndObject();
         writer.WriteEndObject();
     }
 
-    internal static IResource ReadResource(ApplicationId application, ResourceModelReader item, ResourceModelSerializerContext context)
+    internal static IResource ReadResource(ApplicationId application, ResourceModelReader item, ResourceModelSerializerReaderContext options)
     {
-        var (resource, dependsOn, bindings) = ReadEntry(application, item, context);
+        var (resource, dependsOn, bindings) = ReadEntry(application, item, options);
         if (dependsOn is not null)
         {
             throw Invalid(ErrorMessages.ModelFieldInvalid, dependsOnField);
@@ -121,10 +117,10 @@ internal static class ResourceModelEnvelope
 
         if (bindings is not null)
         {
-            foreach (var binding in bindings.ReadItems())
+            foreach (var binding in bindings.ReadArray())
             {
                 var (target, order) = ReadBinding(resource.Id, binding);
-                resource.BindDeserialized(new SerializedResourceBinding(new ResourceBindingReference(target), order));
+                AddBinding(resource, new SerializedResourceBinding(new ResourceBindingReference(target), order), detached: true);
             }
         }
 
@@ -135,16 +131,16 @@ internal static class ResourceModelEnvelope
     /// <summary>
     /// Reads a model. The reader is on the document's root value.
     /// </summary>
-    internal static ResourceModel Read(ResourceModelReader root, ResourceModelSerializerContext context)
+    internal static ResourceModel Read(ResourceModelReader root, ResourceModelSerializerReaderContext options)
     {
         var application = ReadApplication(Required(root, applicationField));
         var items = Required(root, resourcesField);
 
-        var entries = new List<(Resource Resource, ResourceModelReader? DependsOn, ResourceModelReader? Bindings)>();
-        var byId = new Dictionary<ResourceId, Resource>();
-        foreach (var item in items.ReadItems())
+        var entries = new List<(IResource Resource, ResourceModelReader? DependsOn, ResourceModelReader? Bindings)>();
+        var byId = new Dictionary<ResourceId, IResource>();
+        foreach (var item in items.ReadArray())
         {
-            var entry = ReadEntry(application, item, context);
+            var entry = ReadEntry(application, item, options);
             if (!byId.TryAdd(entry.Resource.Id, entry.Resource))
             {
                 throw Invalid(ErrorMessages.ModelResourceDuplicate, entry.Resource.Id);
@@ -158,12 +154,12 @@ internal static class ResourceModelEnvelope
             {
                 continue;
             }
-            foreach (var binding in bindings.ReadItems())
+            foreach (var binding in bindings.ReadArray())
             {
                 var (target, order) = ReadBinding(resource.Id, binding);
                 var reference = byId.TryGetValue(target, out var found) ? found
                     : throw Invalid(ErrorMessages.ModelReferenceMissing, resource.Id, target);
-                resource.Bind(new SerializedResourceBinding(reference, order));
+                AddBinding(resource, new SerializedResourceBinding(reference, order), detached: false);
             }
         }
 
@@ -173,13 +169,13 @@ internal static class ResourceModelEnvelope
             var dependencies = new List<ResourceId>();
             if (dependsOn is not null)
             {
-                foreach (var dependency in dependsOn.ReadItems())
+                foreach (var dependency in dependsOn.ReadArray())
                 {
                     var id = ReadId(dependency);
                     dependencies.Add(byId.ContainsKey(id) ? id : throw Invalid(ErrorMessages.ModelReferenceMissing, resource.Id, id));
                 }
             }
-            var definition = resource.CreateDefinition(dependencies);
+            var definition = resource is Resource typed ? typed.Define(dependencies) : new ResourceDefinition(resource, dependencies);
             if (definition is null || !ReferenceEquals(definition.Resource, resource))
             {
                 throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture,
@@ -192,36 +188,39 @@ internal static class ResourceModelEnvelope
         return new ResourceModel(application, definitions);
     }
 
-    private static (Resource Resource, ResourceModelReader? DependsOn, ResourceModelReader? Bindings) ReadEntry(
-        ApplicationId application, ResourceModelReader item, ResourceModelSerializerContext context)
+    private static (IResource Resource, ResourceModelReader? DependsOn, ResourceModelReader? Bindings) ReadEntry(
+        ApplicationId application, ResourceModelReader item, ResourceModelSerializerReaderContext options)
     {
         var resourceId = ReadId(Required(item, idField));
         item.TryReadProperty(dependsOnField, out var dependsOn);
         item.TryReadProperty(bindingsField, out var bindings);
-        var allowStateChange = item.ReadBoolean(allowStateChangeField, true);
+        _ = item.ReadBoolean(legacyAllowStateChangeField, true);
         var properties = Required(item, propertiesField);
-        if (!context.TryGetReader(resourceId.Category, out var reader))
+        if (!options.TryGetConverter(resourceId.Category, out var converter))
         {
             throw Invalid(ErrorMessages.ModelCategoryUnknown, resourceId.Category, resourceId);
         }
 
-        Resource resource;
+        var address = new ResourceAddress(application, resourceId);
+        IResource resource;
         try
         {
-            resource = reader(new ResourceAddress(application, resourceId), properties);
+            resource = converter.Read(address, properties);
+            if (resource is null || resource.Id != resourceId)
+            {
+                throw Invalid(ErrorMessages.ModelResourceMismatch, resourceId);
+            }
             properties.EnsureAllRead();
+            if (resource is Resource typed)
+            {
+                typed.RefreshProperties(address);
+            }
         }
         catch (Exception exception) when (exception is InvalidDataException or FormatException or ArgumentException or InvalidOperationException)
         {
             throw new InvalidDataException(string.Format(CultureInfo.CurrentCulture,
                 ErrorMessages.ModelResourceUnreadable, resourceId, exception.Message), exception);
         }
-        if (resource is null || resource.Id != resourceId)
-        {
-            throw Invalid(ErrorMessages.ModelResourceMismatch, resourceId);
-        }
-
-        resource.AllowStateChange = allowStateChange;
         if (item.TryReadProperty(metadataField, out var metadata))
         {
             foreach (var (key, value) in metadata.ReadProperties())
@@ -234,6 +233,20 @@ internal static class ResourceModelEnvelope
             }
         }
         return (resource, dependsOn, bindings);
+    }
+
+    private static void AddBinding(IResource resource, SerializedResourceBinding binding, bool detached)
+    {
+        if (detached && resource is Resource typed)
+        {
+            typed.BindDeserialized(binding);
+            return;
+        }
+        if (resource is not IBindableResource bindable)
+        {
+            throw Invalid(ErrorMessages.ModelFieldInvalid, bindingsField);
+        }
+        bindable.Bind(binding);
     }
 
     private static (ResourceId Target, ResourceBindingOrder Order) ReadBinding(ResourceId owner, ResourceModelReader binding)

@@ -12,7 +12,7 @@ namespace Assimalign.Cohesion.Fabric;
 /// </remarks>
 /// <typeparam name="TResource">The type of the referenced resource.</typeparam>
 /// <param name="Id">The ID of the referenced resource.</param>
-public readonly record struct ResourceReference<TResource>(ResourceId Id) where TResource : IResource
+public readonly record struct ResourceReference<TResource>(ResourceId Id) where TResource : Resource
 {
     /// <summary>
     /// Creates a reference to a resource from the resource itself.

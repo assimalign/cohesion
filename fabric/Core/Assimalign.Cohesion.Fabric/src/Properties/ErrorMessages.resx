@@ -22,13 +22,8 @@
   <data name="ResourceNamespaceReserved" xml:space="preserve"><value>Category '{0}' uses the namespace 'tenants', which is reserved for tenant and application IDs.</value></data>
   <data name="TenantIdInvalid" xml:space="preserve"><value>'{0}' is not a tenant ID: expected tenants/{{tenant}}.</value></data>
   <data name="ApplicationIdInvalid" xml:space="preserve"><value>'{0}' is not an application ID: expected tenants/{{tenant}}/applications/{{application}}.</value></data>
-  <data name="ResourceChangeEmpty" xml:space="preserve"><value>A change must name at least one property.</value></data>
-  <data name="ResourceStateChangeNotAllowed" xml:space="preserve"><value>The resource '{0}' does not allow state change.</value></data>
-  <data name="ResourcePropertyNotWritable" xml:space="preserve"><value>The property '{0}' of the resource '{1}' is not writable.</value></data>
-  <data name="ResourcePropertyChangeRepeated" xml:space="preserve"><value>The property '{0}' of the resource '{1}' is named more than once.</value></data>
-  <data name="ResourcePropertyChangeValueInvalid" xml:space="preserve"><value>The value for the property '{0}' must be a '{1}'.</value></data>
   <data name="SerializerCategoryDuplicate" xml:space="preserve"><value>A resource type for category '{0}' is already in the serializer context.</value></data>
-  <data name="ModelResourceNotWritable" xml:space="preserve"><value>The resource '{0}' does not derive from Resource, so the model serializer cannot write it.</value></data>
+  <data name="ModelResourceNotWritable" xml:space="preserve"><value>No converter is registered to write the resource '{0}'.</value></data>
 
   <data name="ModelJsonInvalid" xml:space="preserve"><value>The resource model document is not valid JSON: {0}</value></data>
 
@@ -43,6 +38,8 @@
   <data name="ModelBindingTargetMissing" xml:space="preserve"><value>A binding of the resource '{0}' names no resource.</value></data>
   <data name="ResourceNotWritable" xml:space="preserve"><value>The resource type '{0}' does not write its properties, so a model serializer cannot write it.</value></data>
   <data name="ModelPropertyNotRead" xml:space="preserve"><value>The property '{0}' at '{1}' was never read.</value></data>
+  <data name="ModelPropertyNullUnsupported" xml:space="preserve"><value>Properties of type '{0}' cannot accept null.</value></data>
+  <data name="ModelPropertiesApplicationRequired" xml:space="preserve"><value>This resource requires an application ID to refresh derived properties.</value></data>
   <data name="ModelValueKindInvalid" xml:space="preserve"><value>The value at '{0}' is not {1}.</value></data>
   <data name="ModelValueUnknown" xml:space="preserve"><value>The value '{0}' of the property '{1}' is neither a literal nor an output.</value></data>
   <data name="ModelReferenceInvalid" xml:space="preserve"><value>The output reference at '{0}' is not valid: {1}</value></data>

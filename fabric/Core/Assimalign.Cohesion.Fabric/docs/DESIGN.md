@@ -37,28 +37,20 @@ and sets properties step by step, and a builder type per resource would have dou
 
 **The build creates the definition** (decided 2026-12-06). After every declaration has run, the model builder calls
 `Resource.CreateDefinition(dependsOn)` once per resource. A package overrides it to return its own
-`ResourceDefinition<TResource>`, which carries three things the resource does not:
+`ResourceDefinition<TResource>` for its prerequisites and validation:
 
 - `DependsOn`, the IDs of the resources in the same model that must be applied first.
 - `ValidateAsync`, the rules on the resource's properties. A broken rule is a `ResourceDiagnostic` with a code and the
   path of the property, added to the `ResourceValidationContext`. Construction checks arguments only, so a model with
   several mistakes reports all of them.
-- `Writable`, the properties a change through the resource manager's API may replace.
 
-**A change replaces listed properties on a copy** (decided 2026-12-07). `ResourceDefinition.WithChanges(changes)`
-copies the resource, sets each named property through its `ResourceWritableProperty`, and returns a definition for
-the copy with the same prerequisites. It throws when the resource has `AllowStateChange` set to `false`, when a
-property is not listed or is named twice, and when a value is missing or has the wrong type. The original resource is
-left as it is, so a change that fails validation costs nothing.
-
-Derived resources can call `Detach()` to prepare a copy for a desired-state transformation. The typed
+Call `Resource.Copy()` or use `Detach()` within a resource to prepare a copy for a desired-state transformation. The typed
 resource copies the properties object so the transformation can replace a property on the copy. Bindings
 and the values of properties the transformation leaves alone are shared.
 
 **Metadata belongs to the resource.** `IResource.Metadata` starts as an empty, ordinal dictionary on `Resource`.
 An AppHost fills it during declaration for people and tools that read resources. Each detached resource gets its
-own dictionary. A resource change carries the metadata forward while applying only the desired properties named by
-the definition.
+own dictionary.
 
 ## Building a model
 
@@ -98,7 +90,7 @@ so a resource manager resolves it at deployment and no string is interpolated.
 ## The document
 
 `ResourceModelSerializer.Default` writes a model as JSON and reads it back. The envelope belongs to this project and
-each resource writes and reads its own properties:
+each resource's converter maps its properties:
 
 ```json
 {
@@ -116,29 +108,27 @@ each resource writes and reads its own properties:
 ```
 
 `dependsOn`, `bindings`, and `metadata` are written only when they have entries. A binding writes `"order": "ownerFirst"`
-only for that order. The document writes `allowStateChange` only when it is `false`.
+only for that order. The legacy `allowStateChange` field is accepted on read and omitted on write.
 The `metadata` object accepts unique, nonempty, case-sensitive keys and string values. An invalid entry fails with
 `InvalidDataException` naming the field.
 
-**A resource writes itself; no JSON type mirrors it** (decided 2026-12-07). `Resource.WriteProperties(writer)` writes property names and
-values through `ResourceModelWriter`. A type that is read back implements `IResourceReadable<TSelf>`, whose static
-`Read(address, reader)` accepts what `WriteProperties` wrote. The rejected alternative was a source-generated JSON
-contract per resource: it needs a second type per resource and a JSON dependency in every area package. With the
-reader and the writer, no public signature of an area names a `System.Text.Json` type.
+**Options register converters by category.** `ResourceModelSerializerOptions.Converters` selects the
+`ResourceModelConverter` that reads and writes each `IResource`. Packages expose registration extensions for
+their internal converters. A reader starts on a value token and advances explicitly. A writer emits property names,
+values, and container boundaries in order. The default implementation keeps JSON types inside the serializer.
 
 **Unknown fields are fatal.** The reader records each property it hands out. After a resource has read its
 properties, and again after the envelope is read, `EnsureAllRead` throws `InvalidDataException` naming the property
 that nobody read. The JSON parser refuses a duplicated field.
-A category that the `ResourceModelSerializerContext` does not list, a duplicated ID, a prerequisite
-or binding that names a missing resource, and a resource whose `Read` throws all refuse the document with
+A category that the serializer options do not list, a duplicated ID, a prerequisite
+or binding that names a missing resource, and a resource whose converter throws all refuse the document with
 `InvalidDataException`.
 
 **A read model is not built again.** A read resource carries the bindings that were written, so prerequisites and
 order survive, and no binding callback runs a second time.
 
 A standalone resource document uses the same entry reader and writer, with binding target IDs
-and order. A complete model read also resolves the targets. Structured HTTP change and action
-values can implement `IResourceModelWritableValue` and declare a reader using `ResourceModelReader`.
+and order. A complete model read also resolves the targets.
 
 ## Error model
 
@@ -147,7 +137,6 @@ values can implement `IResourceModelWritableValue` and declare a reader using `R
 | A malformed name or ID | `FormatException`; `ArgumentException` for a value that is empty |
 | A resource required before it is configured | `KeyNotFoundException` |
 | A build that breaks a rule of the builder (bindings changed during expansion) | `InvalidOperationException` |
-| A change that is not allowed | `InvalidOperationException`, or `ArgumentException` for a bad value |
 | A document that cannot be read | `InvalidDataException` |
 | A broken rule on a resource's properties | No exception: a `ResourceDiagnostic` |
 
@@ -155,16 +144,15 @@ Messages come from `src/Properties/ErrorMessages.resx`.
 
 ## AOT posture
 
-The project uses no reflection over resource types. `ResourceModelSerializerContext.Add<TResource>()` captures the
-static `Read` of the type argument, `ResourceWritableProperty.Create<TProperties, TValue>` captures a typed setter,
-and the JSON reader and writer use `Utf8JsonWriter` and `JsonDocument` directly, with no `JsonSerializer` call.
+Converters access the desired properties through normal typed members. The JSON implementation uses
+`Utf8JsonWriter` and `JsonDocument` directly.
 
 ## Extending
 
 A new resource type lives in an area package and follows the area design rules in
 [`.claude/rules/fabric.md`](../../../../.claude/rules/fabric.md): derive from `Resource<TProperties>`, add the
-category and the ID helper as static extension members, override `CreateDefinition` when the type has rules or
-writable properties, and implement `WriteProperties` and `IResourceReadable<TSelf>` when the type is serialized.
+category and the ID helper as static extension members, and override `CreateDefinition` when the type has rules.
+Supply a separate converter for a serialized category and register it in the serializer options.
 
 ## Non-goals
 

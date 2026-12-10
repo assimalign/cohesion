@@ -7,8 +7,7 @@ using System.IO;
 namespace Assimalign.Cohesion.Fabric.Serialization;
 
 /// <summary>
-/// Reads a resource model in one format: a cursor on one value. A resource reads its properties through it, and a
-/// model serializer reads the envelope around them through it, so the same code serves every format.
+/// Reads the tokens of a resource document in order, starting on the document's first token.
 /// </summary>
 /// <remarks>
 /// The reader is strict. It records which properties of each object were read, and a model serializer refuses a
@@ -23,6 +22,36 @@ public abstract class ResourceModelReader
     protected ResourceModelReader()
     {
     }
+
+    /// <summary>
+    /// Gets the current token.
+    /// </summary>
+    public abstract ResourceModelTokenType TokenType { get; }
+
+    /// <summary>
+    /// Advances to the next token and reports whether one is available.
+    /// </summary>
+    public abstract bool Read();
+
+    /// <summary>
+    /// Reads the name of the current property. Call <see cref="Read"/> to advance to its value.
+    /// </summary>
+    public abstract string ReadPropertyName();
+
+    /// <summary>
+    /// Requires the current token to be of the given kind.
+    /// </summary>
+    public abstract void RequireToken(ResourceModelTokenType tokenType);
+
+    /// <summary>
+    /// Skips a container through its closing token.
+    /// </summary>
+    public abstract void Skip();
+
+    /// <summary>
+    /// Creates an error for an unexpected property at the current object.
+    /// </summary>
+    public abstract InvalidDataException UnexpectedProperty(string name);
 
     /// <summary>
     /// Gets whether the value is null.
@@ -71,7 +100,7 @@ public abstract class ResourceModelReader
     /// </summary>
     /// <returns>A reader on each item, in order.</returns>
     /// <exception cref="System.IO.InvalidDataException">The value is not an array.</exception>
-    public abstract IEnumerable<ResourceModelReader> ReadItems();
+    public abstract IEnumerable<ResourceModelReader> ReadArray();
 
     /// <summary>
     /// Reads every property of the value, which is an object, and marks each as read.
@@ -200,8 +229,17 @@ public abstract class ResourceModelReader
         {
             return null;
         }
-        return value.TryReadReference(out var reference)
+        return value.ReadValue(readLiteral);
+    }
+
+    /// <summary>
+    /// Reads the current value as a literal or a resource output.
+    /// </summary>
+    public ResourceValue<T> ReadValue<T>(Func<ResourceModelReader, T> readLiteral) where T : notnull
+    {
+        ArgumentNullException.ThrowIfNull(readLiteral);
+        return TryReadReference(out var reference)
             ? new ResourceValue<T>.Output(reference)
-            : new ResourceValue<T>.Literal(readLiteral(value));
+            : new ResourceValue<T>.Literal(readLiteral(this));
     }
 }

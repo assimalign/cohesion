@@ -124,7 +124,7 @@ internal sealed class ResourceManagerHttpService : IHostService, IDisposable, IA
         ResourceModel model;
         try
         {
-            model = (ResourceModel)await ResourceModelSerializer.Default.DeserializeAsync(
+            model = (ResourceModel)await ResourceModelSerializer.Default.DeserializeResourceModelAsync(
                 context.Request.Body, _manager.Context.SerializerContext, context.RequestCancelled).ConfigureAwait(false);
         }
         catch (InvalidDataException exception)

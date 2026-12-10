@@ -12,7 +12,7 @@ namespace Assimalign.Cohesion.Fabric;
 /// </summary>
 public static partial class ResourceExtensions
 {
-    extension(IBindableResource resource)
+    extension(Resource resource)
     {
         /// <summary>
         /// Gets the first binding of the resource that has the requested type.
@@ -21,7 +21,7 @@ public static partial class ResourceExtensions
         /// <param name="binding">The binding, when the resource has one of that type.</param>
         /// <returns><see langword="true"/> when the resource has a binding of that type.</returns>
         /// <exception cref="ArgumentNullException">The resource is <see langword="null"/>.</exception>
-        public bool TryGetBinding<TBinding>([NotNullWhen(true)] out TBinding? binding) where TBinding : class, IResourceBinding
+        public bool TryGetBinding<TBinding>([NotNullWhen(true)] out TBinding? binding) where TBinding : class, ResourceBinding
         {
             ArgumentNullException.ThrowIfNull(resource);
             binding = resource.Bindings.OfType<TBinding>().FirstOrDefault();
@@ -29,7 +29,7 @@ public static partial class ResourceExtensions
         }
     }
 
-    extension(IResourceModelContext context)
+    extension(ResourceModelContext context)
     {
         /// <summary>
         /// Gets a configured local resource as the requested type and records it as a prerequisite of the
@@ -40,9 +40,9 @@ public static partial class ResourceExtensions
         /// <returns>The resource configured earlier in this build.</returns>
         /// <exception cref="KeyNotFoundException">The resource has not been configured in this model.</exception>
         /// <exception cref="InvalidOperationException">The resource is not a <typeparamref name="TResource"/>.</exception>
-        public TResource Require<TResource>(ResourceId resourceId) where TResource : IResource
+        public TResource Require<TResource>(ResourceId resourceId) where TResource : Resource
         {
-            IResource resource = context.Require(resourceId);
+            Resource resource = context.Require(resourceId);
 
             return resource is TResource typed ? typed
                 : throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture,
@@ -71,7 +71,7 @@ public static partial class ResourceExtensions
         public TResource Require<TResource>(
             TenantName tenant,
             ApplicationName application,
-            ResourceId resourceId) where TResource : IResource
+            ResourceId resourceId) where TResource : Resource
         {
             ArgumentNullException.ThrowIfNull(context);
 
@@ -80,7 +80,7 @@ public static partial class ResourceExtensions
                 return context.Require<TResource>(resourceId);
             }
 
-            IResourceModel? model = context.RemoteModels.FirstOrDefault(model =>
+            ResourceModel? model = context.RemoteModels.FirstOrDefault(model =>
             {
                 return model.Tenant.Name.Equals(tenant) && model.Application.Name.Equals(application);
             });
@@ -91,7 +91,7 @@ public static partial class ResourceExtensions
                     ErrorMessages.RemoteModelMissing, application, tenant));
             }
 
-            IResourceDefinition? definition = model.Definitions.FirstOrDefault(p => p.Resource.Id == resourceId);
+            ResourceDefinition? definition = model.Definitions.FirstOrDefault(p => p.Resource.Id == resourceId);
 
             if (definition is null)
             {
@@ -118,14 +118,14 @@ public static partial class ResourceExtensions
         /// <exception cref="ArgumentException">The reference carries no ID.</exception>
         /// <exception cref="KeyNotFoundException">The resource has not been configured in this model.</exception>
         /// <exception cref="InvalidOperationException">The resource is not a <typeparamref name="TResource"/>.</exception>
-        public TResource Require<TResource>(ResourceReference<TResource> reference) where TResource : IResource
+        public TResource Require<TResource>(ResourceReference<TResource> reference) where TResource : Resource
         {
             return context.Require<TResource>(reference.Id);
         }
     }
 
 
-    extension(IResourceModel model)
+    extension(ResourceModel model)
     {
         /// <summary>
         /// Gets the model's resources of the requested type in declaration order.
@@ -133,15 +133,15 @@ public static partial class ResourceExtensions
         /// <typeparam name="TResource">The resource type to find.</typeparam>
         /// <returns>The resources assignable to <typeparamref name="TResource"/>.</returns>
         /// <exception cref="ArgumentNullException">The model is <see langword="null"/>.</exception>
-        public IEnumerable<TResource> GetResourceOfType<TResource>() where TResource : IResource
+        public IEnumerable<TResource> GetResourceOfType<TResource>() where TResource : Resource
         {
             ArgumentNullException.ThrowIfNull(model);
 
-            IReadOnlyList<IResourceDefinition> entries = model.Definitions;
+            IReadOnlyList<ResourceDefinition> entries = model.Definitions;
 
             for (int i = 0; i < entries.Count; i++)
             {
-                IResourceDefinition entry = entries[i];
+                ResourceDefinition entry = entries[i];
 
                 if (entry.Resource is TResource resource)
                 {
@@ -152,7 +152,7 @@ public static partial class ResourceExtensions
     }
 
 
-    extension(IResourceModelBuilder builder)
+    extension(ResourceModelBuilder builder)
     {
         /// <summary>
         /// Registers an asynchronous model resolver to run during build, before every local resource
@@ -164,14 +164,14 @@ public static partial class ResourceExtensions
         /// <param name="configure">The resolver that returns the external model.</param>
         /// <returns>The builder.</returns>
         /// <exception cref="ArgumentNullException">The builder is <see langword="null"/>.</exception>
-        public IResourceModelBuilder AddExternalModel(Func<IResourceModelContext, Task<IResourceModel>> configure)
+        public ResourceModelBuilder AddExternalModel(Func<ResourceModelContext, Task<ResourceModel>> configure)
         {
             ArgumentNullException.ThrowIfNull(builder);
 
             return builder.AddRemoteModel((context) =>
             {
                 // We can allow thread blocking here since build is synchronous
-                IResourceModel model = configure.Invoke(context)
+                ResourceModel model = configure.Invoke(context)
                     .ConfigureAwait(false)
                     .GetAwaiter()
                     .GetResult();

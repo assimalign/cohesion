@@ -3,8 +3,6 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
-using System.Threading;
-using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Fabric.Serialization;
 
@@ -15,17 +13,72 @@ namespace Assimalign.Cohesion.Fabric.Tests;
 
 public sealed class ResourceModelReaderTests
 {
-    private const string map = "$.resources[0].properties.map";
+    private const string map = "$.map";
+
+    [Fact(DisplayName = "Cohesion Test [Fabric] - ResourceModelReader: Should advance from a property name to its value")]
+    public void Read_WithObjectTokens_ShouldAdvanceInDocumentOrder()
+    {
+        Read("{\"name\":\"one\",\"array\":[1,null]}", reader =>
+        {
+            reader.TokenType.ShouldBe(ResourceModelTokenType.StartObject);
+            reader.Read().ShouldBeTrue();
+            reader.TokenType.ShouldBe(ResourceModelTokenType.PropertyName);
+            reader.ReadPropertyName().ShouldBe("name");
+            reader.Read().ShouldBeTrue();
+            reader.ReadString().ShouldBe("one");
+            reader.Read().ShouldBeTrue();
+            reader.ReadPropertyName().ShouldBe("array");
+            reader.Read().ShouldBeTrue();
+            reader.TokenType.ShouldBe(ResourceModelTokenType.StartArray);
+            reader.Read().ShouldBeTrue();
+            reader.ReadInt64().ShouldBe(1);
+            reader.Read().ShouldBeTrue();
+            reader.IsNull.ShouldBeTrue();
+            reader.Read().ShouldBeTrue();
+            reader.TokenType.ShouldBe(ResourceModelTokenType.EndArray);
+            reader.Read().ShouldBeTrue();
+            reader.TokenType.ShouldBe(ResourceModelTokenType.EndObject);
+            reader.Read().ShouldBeFalse();
+        });
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Fabric] - ResourceModelReader: Should advance past a captured subtree and a skipped value")]
+    public void Read_WithCapturedAndSkippedValues_ShouldContinueAtNextProperty()
+    {
+        Read("{\"child\":{\"count\":2},\"ignored\":[{\"x\":1}],\"last\":true}", reader =>
+        {
+            reader.Read().ShouldBeTrue();
+            reader.ReadPropertyName().ShouldBe("child");
+            reader.Read().ShouldBeTrue();
+            var child = reader.ReadSubtree();
+            reader.TokenType.ShouldBe(ResourceModelTokenType.EndObject);
+            child.Read().ShouldBeTrue();
+            child.ReadPropertyName().ShouldBe("count");
+            child.Read().ShouldBeTrue();
+            child.ReadInt64().ShouldBe(2);
+            child.Read().ShouldBeTrue();
+            child.TokenType.ShouldBe(ResourceModelTokenType.EndObject);
+
+            reader.Read().ShouldBeTrue();
+            reader.ReadPropertyName().ShouldBe("ignored");
+            reader.Skip();
+            reader.TokenType.ShouldBe(ResourceModelTokenType.EndArray);
+            reader.Read().ShouldBeTrue();
+            reader.ReadPropertyName().ShouldBe("last");
+            reader.Read().ShouldBeTrue();
+            reader.ReadBoolean().ShouldBeTrue();
+        });
+    }
 
     [Fact(DisplayName = "Cohesion Test [Fabric] - ReadProperties: Should return the keys in document order")]
-    public async Task ReadProperties_WithKeyedObject_ShouldKeepDocumentOrder()
+    public void ReadProperties_WithKeyedObject_ShouldKeepDocumentOrder()
     {
         // Arrange
         var keys = new List<string>();
         var values = new List<long>();
 
         // Act
-        await ReadAsync("{\"map\":{\"b\":1,\"a\":2,\"c\":3}}", reader =>
+        Read("{\"map\":{\"b\":1,\"a\":2,\"c\":3}}", reader =>
         {
             reader.TryReadProperty("map", out var value).ShouldBeTrue();
             foreach (var (key, item) in value!.ReadProperties())
@@ -41,13 +94,13 @@ public sealed class ResourceModelReaderTests
     }
 
     [Fact(DisplayName = "Cohesion Test [Fabric] - ReadProperties: Should count a property that was only enumerated as read")]
-    public async Task ReadProperties_WithOnlyEnumeratedProperties_ShouldPassUnknownFieldCheck()
+    public void ReadProperties_WithOnlyEnumeratedProperties_ShouldPassUnknownFieldCheck()
     {
         // Arrange
         var keys = new List<string>();
 
         // Act
-        await ReadAsync("{\"map\":{\"x\":\"one\",\"y\":2}}", reader =>
+        Read("{\"map\":{\"x\":\"one\",\"y\":2}}", reader =>
         {
             reader.TryReadProperty("map", out var value).ShouldBeTrue();
             keys.AddRange(value!.ReadProperties().Select(static property => property.Key));
@@ -58,10 +111,10 @@ public sealed class ResourceModelReaderTests
     }
 
     [Fact(DisplayName = "Cohesion Test [Fabric] - ReadProperties: Should refuse a property inside an enumerated value that nobody read and name its path")]
-    public async Task ReadProperties_WithUnreadNestedProperty_ShouldThrowNamingPath()
+    public void ReadProperties_WithUnreadNestedProperty_ShouldThrowNamingPath()
     {
         // Act
-        var exception = await Should.ThrowAsync<InvalidDataException>(() => ReadAsync("{\"map\":{\"x\":{\"port\":1,\"extra\":true}}}", reader =>
+        var exception = Should.Throw<InvalidDataException>(() => Read("{\"map\":{\"x\":{\"port\":1,\"extra\":true}}}", reader =>
         {
             reader.TryReadProperty("map", out var value).ShouldBeTrue();
             foreach (var (_, item) in value!.ReadProperties())
@@ -76,7 +129,7 @@ public sealed class ResourceModelReaderTests
     }
 
     [Fact(DisplayName = "Cohesion Test [Fabric] - ReadProperties: Should give one reader to a property read by name and by enumeration")]
-    public async Task ReadProperties_ThenTryReadProperty_ShouldShareReader()
+    public void ReadProperties_ThenTryReadProperty_ShouldShareReader()
     {
         // Arrange
         ResourceModelReader? enumerated = null;
@@ -84,7 +137,7 @@ public sealed class ResourceModelReaderTests
         ResourceValue<string>? read = null;
 
         // Act
-        await ReadAsync("{\"map\":{\"x\":{\"$ref\":\"tenants/t/applications/other/providers/tests/keyed/resources/two\",\"output\":\"url\"}}}", reader =>
+        Read("{\"map\":{\"x\":{\"$ref\":\"tenants/t/applications/other/providers/tests/keyed/resources/two\",\"output\":\"url\"}}}", reader =>
         {
             reader.TryReadProperty("map", out var value).ShouldBeTrue();
             enumerated = value!.ReadProperties().Single().Value;
@@ -95,18 +148,18 @@ public sealed class ResourceModelReaderTests
         // Assert
         named.ShouldBeSameAs(enumerated);
         var output = read.ShouldBeOfType<ResourceValue<string>.Output>();
-        output.Reference.ShouldBe(new ResourceOutputReference("t", "other", new ResourceId("two", KeyedResource.KeyedCategory), "url"));
+        output.Reference.ShouldBe(new ResourceOutputReference("t", "other", new ResourceId("two", new ResourceCategory("tests", "keyed")), "url"));
     }
 
     [Fact(DisplayName = "Cohesion Test [Fabric] - ReadProperties: Should give one reader to a property read by name before enumeration")]
-    public async Task TryReadProperty_ThenReadProperties_ShouldShareReader()
+    public void TryReadProperty_ThenReadProperties_ShouldShareReader()
     {
         // Arrange
         ResourceModelReader? named = null;
         ResourceModelReader? enumerated = null;
 
         // Act
-        await ReadAsync("{\"map\":{\"x\":{\"port\":1}}}", reader =>
+        Read("{\"map\":{\"x\":{\"port\":1}}}", reader =>
         {
             reader.TryReadProperty("map", out var value).ShouldBeTrue();
             value!.TryReadProperty("x", out named).ShouldBeTrue();
@@ -122,10 +175,10 @@ public sealed class ResourceModelReaderTests
     [InlineData("[1,2]")]
     [InlineData("\"text\"")]
     [InlineData("3")]
-    public async Task ReadProperties_WithValueNotObject_ShouldThrowNamingField(string value)
+    public void ReadProperties_WithValueNotObject_ShouldThrowNamingField(string value)
     {
         // Act
-        var exception = await Should.ThrowAsync<InvalidDataException>(() => ReadAsync("{\"map\":" + value + "}", reader =>
+        var exception = Should.Throw<InvalidDataException>(() => Read("{\"map\":" + value + "}", reader =>
         {
             reader.TryReadProperty("map", out var item).ShouldBeTrue();
             _ = item!.ReadProperties();
@@ -135,44 +188,12 @@ public sealed class ResourceModelReaderTests
         exception.Message.ShouldContain(map);
     }
 
-    private static async Task ReadAsync(string properties, Action<ResourceModelReader> read)
+    private static void Read(string properties, Action<ResourceModelReader> read)
     {
-        var json = "{\"application\":\"tenants/t/applications/a\",\"resources\":[{\"id\":\"tests/keyed/one\",\"properties\":" + properties + "}]}";
-        KeyedResource.Reading.Value = read;
-        try
+        ResourceModelSerializer.Default.DeserializeValue(Encoding.UTF8.GetBytes(properties), reader =>
         {
-            var context = new ResourceModelSerializerContext().Add<KeyedResource>();
-            using var stream = new MemoryStream(Encoding.UTF8.GetBytes(json));
-            var model = await ResourceModelSerializer.Default.DeserializeAsync(stream, context);
-            model.Definitions.ShouldHaveSingleItem().Resource.ShouldBeOfType<KeyedResource>();
-        }
-        finally
-        {
-            KeyedResource.Reading.Value = null;
-        }
-    }
-
-    private sealed class KeyedResource : Resource, IResourceReadable<KeyedResource>
-    {
-        internal static readonly AsyncLocal<Action<ResourceModelReader>?> Reading = new();
-
-        internal static ResourceCategory KeyedCategory { get; } = new("tests", "keyed");
-
-        private KeyedResource(ResourceName name)
-        {
-            Name = name;
-        }
-
-        public override ResourceName Name { get; }
-
-        public override ResourceCategory Category => KeyedCategory;
-
-        static ResourceCategory IResourceReadable<KeyedResource>.Category => KeyedCategory;
-
-        static KeyedResource IResourceReadable<KeyedResource>.Read(ResourceAddress address, ResourceModelReader reader)
-        {
-            Reading.Value?.Invoke(reader);
-            return new KeyedResource(address.Resource.Name);
-        }
+            read(reader);
+            return true;
+        });
     }
 }

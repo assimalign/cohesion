@@ -329,7 +329,7 @@ public sealed class ResourceModelSerializerTests
     private static async Task<string> WriteAsync(IResourceModel model)
     {
         using var stream = new MemoryStream();
-        await ResourceModelSerializer.Default.SerializeAsync(model, stream);
+        await ResourceModelSerializer.Default.SerializeResourceModelAsync(model, stream);
         return Encoding.UTF8.GetString(stream.ToArray());
     }
 
@@ -348,7 +348,7 @@ public sealed class ResourceModelSerializerTests
             .Add<IdentityRoleDefinitionResource>()
             .Add<IdentityRoleAssignmentResource>();
         using var stream = new MemoryStream(Encoding.UTF8.GetBytes(json));
-        return await ResourceModelSerializer.Default.DeserializeAsync(stream, context);
+        return await ResourceModelSerializer.Default.DeserializeResourceModelAsync(stream, context);
     }
 
     private static TResource Single<TResource>(IResourceModel model) where TResource : IResource

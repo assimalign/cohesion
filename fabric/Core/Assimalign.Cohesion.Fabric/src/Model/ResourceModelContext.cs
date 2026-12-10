@@ -7,12 +7,12 @@ namespace Assimalign.Cohesion.Fabric;
 /// <summary>
 /// Exposes resources and external models configured during a model build.
 /// </summary>
-public sealed class ResourceModelContext : IResourceModelContext
+public sealed class ResourceModelContext
 {
-    private readonly List<IResource> _resources = [];
-    private readonly Dictionary<ResourceId, IResource> _resourcesById = [];
-    private readonly List<IResourceModel> _remoteModels = [];
-    private readonly Dictionary<ApplicationId, IResourceModel> _remoteModelsById = [];
+    private readonly List<Resource> _resources = [];
+    private readonly Dictionary<ResourceId, Resource> _resourcesById = [];
+    private readonly List<ResourceModel> _remoteModels = [];
+    private readonly Dictionary<ApplicationId, ResourceModel> _remoteModelsById = [];
     private List<ResourceId>? _dependencies;
 
     internal ResourceModelContext(ApplicationId application)
@@ -29,15 +29,15 @@ public sealed class ResourceModelContext : IResourceModelContext
     public ApplicationId Application { get; }
 
     /// <inheritdoc />
-    public IReadOnlyList<IResource> Resources { get; }
+    public IReadOnlyList<Resource> Resources { get; }
 
     /// <inheritdoc />
-    public IReadOnlyList<IResourceModel> RemoteModels { get; }
+    public IReadOnlyList<ResourceModel> RemoteModels { get; }
 
     /// <inheritdoc />
     /// <exception cref="ArgumentException"><paramref name="resourceId"/> has no value.</exception>
     /// <exception cref="KeyNotFoundException">The resource has not been configured in this model.</exception>
-    public IResource Require(ResourceId resourceId)
+    public Resource Require(ResourceId resourceId)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(resourceId.Value, nameof(resourceId));
         if (!_resourcesById.TryGetValue(resourceId, out var resource))
@@ -48,7 +48,7 @@ public sealed class ResourceModelContext : IResourceModelContext
         return resource;
     }
 
-    internal bool AddResource(IResource resource)
+    internal bool AddResource(Resource resource)
     {
         ArgumentNullException.ThrowIfNull(resource);
         var id = resource.Id;
@@ -65,7 +65,7 @@ public sealed class ResourceModelContext : IResourceModelContext
         return false;
     }
 
-    internal void AddExternalModel(IResourceModel model)
+    internal void AddExternalModel(ResourceModel model)
     {
         ArgumentNullException.ThrowIfNull(model);
         var key = model.Application;

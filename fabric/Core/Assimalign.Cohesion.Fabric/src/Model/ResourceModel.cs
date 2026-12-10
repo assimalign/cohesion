@@ -6,7 +6,7 @@ namespace Assimalign.Cohesion.Fabric;
 /// <summary>
 /// The typed desired resources and their apply prerequisites for one application.
 /// </summary>
-public sealed class ResourceModel : IResourceModel
+public sealed class ResourceModel
 {
     /// <summary>
     /// Creates the model of an application from its resource definitions.
@@ -23,16 +23,18 @@ public sealed class ResourceModel : IResourceModel
         Definitions = Array.AsReadOnly<ResourceDefinition>([.. entries]);
     }
 
-    /// <inheritdoc />
+    /// <summary>
+    /// The tenant that the application belongs to.
+    /// </summary>
     public TenantId Tenant => Application.Tenant;
 
-    /// <inheritdoc />
+    /// <summary>
+    /// The application that the resource model represents.
+    /// </summary>
     public ApplicationId Application { get; }
 
     /// <summary>
     /// Gets the resource definitions of the application.
     /// </summary>
     public IReadOnlyList<ResourceDefinition> Definitions { get; }
-
-    IReadOnlyList<IResourceDefinition> IResourceModel.Definitions => Definitions;
 }

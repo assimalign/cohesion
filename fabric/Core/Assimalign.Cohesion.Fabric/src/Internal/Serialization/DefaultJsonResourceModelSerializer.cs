@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Buffers;
 using System.Globalization;
 using System.IO;
@@ -11,32 +11,40 @@ using Assimalign.Cohesion.Fabric.Serialization;
 namespace Assimalign.Cohesion.Fabric.Internal.Serialization;
 
 /// <summary>
-/// Writes and reads a resource model as JSON, through the JSON resource model writer and reader.
+/// Reads and writes resource documents with JSON as the default format.
 /// </summary>
 internal sealed class DefaultJsonResourceModelSerializer : ResourceModelSerializer
 {
-    private static readonly JsonDocumentOptions _documentOptions = new() { AllowDuplicateProperties = false };
+    internal DefaultJsonResourceModelSerializer() : base(new ResourceModelSerializerOptions()) { }
 
-    public override ReadOnlyMemory<byte> SerializeResource(IResource resource)
+    public override ReadOnlyMemory<byte> SerializeResourceAsync(IResource resource, ResourceModelSerializerReaderContext context)
     {
         ArgumentNullException.ThrowIfNull(resource);
-        return SerializeValue(writer => ResourceModelEnvelope.WriteResource(resource, writer));
+        ArgumentNullException.ThrowIfNull(context);
+
+        using var stream = new MemoryStream();
+        using (var writer = context.Writer(stream))
+        {
+            ResourceModelEnvelope.WriteResource(resource, writer, context);
+        }
+        return stream.ToArray();
     }
 
-    public override IResource DeserializeResource(ApplicationId application, ReadOnlyMemory<byte> document,
-        ResourceModelSerializerContext context)
+    public override IResource DeserializeResourceAsync(ApplicationId application, ReadOnlyMemory<byte> document,
+        ResourceModelSerializerReaderContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
-        return DeserializeValue(document, reader => ResourceModelEnvelope.ReadResource(application, reader, context));
+        using var stream = new MemoryStream(document.ToArray(), writable: false);
+        return ReadDocument(stream, context, reader => ResourceModelEnvelope.ReadResource(application, reader, context));
     }
 
     public override ReadOnlyMemory<byte> SerializeValue(Action<ResourceModelWriter> write)
     {
         ArgumentNullException.ThrowIfNull(write);
         var buffer = new ArrayBufferWriter<byte>();
-        using (var writer = new Utf8JsonWriter(buffer))
+        using (var writer = new JsonResourceModelWriter(new Utf8JsonWriter(buffer)))
         {
-            write(new JsonResourceModelWriter(writer));
+            write(writer);
         }
         return buffer.WrittenMemory;
     }
@@ -46,52 +54,40 @@ internal sealed class DefaultJsonResourceModelSerializer : ResourceModelSerializ
         ArgumentNullException.ThrowIfNull(read);
         try
         {
-            using var parsed = JsonDocument.Parse(document, _documentOptions);
-            var reader = new JsonResourceModelReader(parsed.RootElement, "$");
+            using var parsed = JsonDocument.Parse(document, JsonResourceModelReader.DocumentOptions);
+            using var reader = new JsonResourceModelReader(parsed.RootElement, "$");
             var value = read(reader);
             reader.Verify();
             return value;
         }
         catch (JsonException exception)
         {
-            throw new InvalidDataException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.ModelJsonInvalid, exception.Message), exception);
+            throw InvalidJson(exception);
         }
     }
 
-    public override async Task<IResourceModel> DeserializeAsync(
-        Stream stream,
-        ResourceModelSerializerContext context,
+    public override Task<IResourceModel> DeserializeResourceModelAsync(Stream stream, ResourceModelSerializerReaderContext context,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(stream);
         ArgumentNullException.ThrowIfNull(context);
-        JsonDocument document;
+        cancellationToken.ThrowIfCancellationRequested();
+        return Task.FromResult<IResourceModel>(ReadDocument(stream, context, reader => ResourceModelEnvelope.Read(reader, context)));
+    }
+
+    private static T ReadDocument<T>(Stream stream, ResourceModelSerializerReaderContext context, Func<ResourceModelReader, T> read)
+    {
         try
         {
-            document = await JsonDocument.ParseAsync(stream, _documentOptions, cancellationToken).ConfigureAwait(false);
+            using var reader = context.Reader(stream);
+            return read(reader);
         }
         catch (JsonException exception)
         {
-            throw new InvalidDataException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.ModelJsonInvalid, exception.Message), exception);
-        }
-        using (document)
-        {
-            return ResourceModelEnvelope.Read(new JsonResourceModelReader(document.RootElement, "$"), context);
+            throw InvalidJson(exception);
         }
     }
 
-    public override async Task SerializeAsync(
-        IResourceModel model,
-        Stream stream,
-        CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(model);
-        ArgumentNullException.ThrowIfNull(stream);
-        var buffer = new ArrayBufferWriter<byte>();
-        using (var writer = new Utf8JsonWriter(buffer))
-        {
-            ResourceModelEnvelope.Write(model, new JsonResourceModelWriter(writer));
-        }
-        await stream.WriteAsync(buffer.WrittenMemory, cancellationToken).ConfigureAwait(false);
-    }
+    private static InvalidDataException InvalidJson(JsonException exception)
+        => new(string.Format(CultureInfo.CurrentCulture, ErrorMessages.ModelJsonInvalid, exception.Message), exception);
 }

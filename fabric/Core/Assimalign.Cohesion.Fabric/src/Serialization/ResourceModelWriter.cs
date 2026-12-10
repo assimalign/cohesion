@@ -162,21 +162,31 @@ public abstract class ResourceModelWriter
         where T : notnull
     {
         ArgumentNullException.ThrowIfNull(writeLiteral);
+        if (value is not null)
+        {
+            WritePropertyName(name);
+            WriteValue(value, writeLiteral);
+        }
+    }
+
+    /// <summary>
+    /// Writes a literal or resource output as the next value.
+    /// </summary>
+    public void WriteValue<T>(ResourceValue<T> value, Action<ResourceModelWriter, T> writeLiteral) where T : notnull
+    {
+        ArgumentNullException.ThrowIfNull(value);
+        ArgumentNullException.ThrowIfNull(writeLiteral);
         switch (value)
         {
-            case null:
-                return;
             case ResourceValue<T>.Literal literal:
-                WritePropertyName(name);
                 writeLiteral(this, literal.Value);
                 return;
             case ResourceValue<T>.Output output:
-                WritePropertyName(name);
                 WriteReference(output.Reference);
                 return;
             default:
                 throw new ArgumentException(string.Format(CultureInfo.CurrentCulture,
-                    ErrorMessages.ModelValueUnknown, value.GetType().Name, name), nameof(value));
+                    ErrorMessages.ModelValueUnknown, value.GetType().Name, nameof(value)), nameof(value));
         }
     }
 }

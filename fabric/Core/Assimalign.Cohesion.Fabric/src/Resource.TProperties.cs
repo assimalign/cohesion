@@ -6,27 +6,32 @@ namespace Assimalign.Cohesion.Fabric;
 /// A resource with typed desired properties.
 /// </summary>
 /// <typeparam name="TProperties">The type of the resource properties.</typeparam>
-public abstract class Resource<TProperties> : Resource, IResource 
+public abstract class Resource<TProperties> : Resource
     where TProperties : ResourceProperties
 {
     private TProperties? _properties;
+
+
+    protected Resource(ResourceName name, ResourceCategory category)
+        : base(name, category)
+    {
+    }
+
+    protected Resource(ResourceName name, ResourceCategory category, TProperties properties)
+        : base(name, category, properties)
+    {
+    }
 
     /// <summary>
     /// Gets or sets the resource's desired properties.
     /// </summary>
     /// <exception cref="InvalidOperationException">The properties have yet to be assigned.</exception>
     /// <exception cref="ArgumentNullException">The assigned value is <see langword="null"/>.</exception>
-    public TProperties Properties
+    public virtual new TProperties? Properties
     {
-        get => _properties ?? throw new InvalidOperationException(ErrorMessages.ResourcePropertiesUnassigned);
-        set
-        {
-            ArgumentNullException.ThrowIfNull(value);
-            _properties = value;
-        }
+        get => (TProperties?)base.Properties;
+        set => base.Properties = value;
     }
-
-    IResourceProperties? IResource.Properties => _properties;
 
     internal override Resource DetachCore()
     {

@@ -70,10 +70,10 @@ internal static class ResourceManagerHttpProtocol
     }
 
     internal static JsonElement WriteResource(IResource resource)
-        => ParseElement(ResourceModelSerializer.Default.SerializeResource(resource));
+        => ParseElement(ResourceModelSerializer.Default.SerializeResourceAsync(resource));
 
     internal static IResource ReadResource(ApplicationId application, JsonElement element, ResourceModelSerializerContext context)
-        => ResourceModelSerializer.Default.DeserializeResource(application, DocumentBytes(element), context);
+        => ResourceModelSerializer.Default.DeserializeResourceAsync(application, DocumentBytes(element), context);
 
     internal static ReadOnlyMemory<byte> DocumentBytes(JsonElement element) => Encoding.UTF8.GetBytes(element.GetRawText());
 

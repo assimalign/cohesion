@@ -96,7 +96,7 @@ public sealed class ResourceManagerClient : IResourceManagerClient, IDisposable
         RequireTenant(model.Application);
         var path = ResourceManagerHttpProtocol.ApplicationPath(model.Application);
         using var stream = new MemoryStream();
-        await ResourceModelSerializer.Default.SerializeAsync(model, stream, cancellationToken).ConfigureAwait(false);
+        await ResourceModelSerializer.Default.SerializeResourceModelAsync(model, stream, cancellationToken).ConfigureAwait(false);
         stream.Position = 0;
         using var request = new HttpRequestMessage(HttpMethod.Put, path)
         {

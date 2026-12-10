@@ -331,7 +331,7 @@ public sealed class WorkloadResourceTests
     private static async Task<string> WriteAsync(IResourceModel model)
     {
         using var stream = new MemoryStream();
-        await ResourceModelSerializer.Default.SerializeAsync(model, stream);
+        await ResourceModelSerializer.Default.SerializeResourceModelAsync(model, stream);
         return Encoding.UTF8.GetString(stream.ToArray());
     }
 
@@ -339,6 +339,6 @@ public sealed class WorkloadResourceTests
     {
         var context = new ResourceModelSerializerContext().Add<WorkloadResource>();
         using var stream = new MemoryStream(Encoding.UTF8.GetBytes(json));
-        return await ResourceModelSerializer.Default.DeserializeAsync(stream, context);
+        return await ResourceModelSerializer.Default.DeserializeResourceModelAsync(stream, context);
     }
 }

@@ -4,7 +4,7 @@
 /// A binding whose contributed resource has a known type.
 /// </summary>
 /// <typeparam name="TReference">The type of the contributed resource.</typeparam>
-public abstract class ResourceBinding<TReference> : ResourceBinding where TReference : IResource
+public abstract class ResourceBinding<TReference> : ResourceBinding where TReference : Resource
 {
     /// <summary>
     /// Creates a binding that contributes the given resource.
@@ -18,5 +18,5 @@ public abstract class ResourceBinding<TReference> : ResourceBinding where TRefer
     /// <summary>
     /// Gets the resource contributed by the binding, as its own type.
     /// </summary>
-    public new virtual TReference Reference => (TReference)base.Reference;
+    public new TReference Reference => (TReference)base.Reference;
 }

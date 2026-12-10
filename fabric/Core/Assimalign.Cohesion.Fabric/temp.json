@@ -1,0 +1,83 @@
+{
+    "application": "tenants/playground/applications/storefront",
+    "definitions": [
+        {
+            "category": "cohesion.identity/roleDefinition",
+            "resource": {
+                "id": "cohesion.identity/roleDefinition/storefront-reader",
+                "name": "storefront-reader",
+                "properties": {
+                    "roleValue": "Storefront.Read",
+                    "permissions": [
+                        {
+                            "name": "read",
+                            "value": "cohesion.web/app/read"
+                        },
+                        {
+                            "name": "write",
+                            "value": "cohesion.web/app/write"
+                        }
+                    ]
+                }
+            }
+        },
+        {
+            "category": "cohesion.web/app",
+            "resource": {
+                "id": "cohesion.web/app/storefront",
+                "name": "storefront",
+                "properties": {
+                    "cors": {
+                        "allowedOrigins": [
+                            "https://example.test",
+                            "https://admin.example.test"
+                        ]
+                    },
+                    "upstreamUrl": "https://catalog.example.test",
+                    "program": {
+                        "projectPath": "src/Storefront/Storefront.csproj",
+                        "assemblyName": "Storefront"
+                    }
+                },
+                "bindings": [
+                    {
+                        "resource": "cohesion.identity/identity/storefront-operations"
+                    }
+                ]
+            },
+            "dependsOn": [
+                "cohesion.identity/identity/storefront-operations"
+            ]
+        },
+        {
+            "category": "cohesion.identity/identity",
+            "resource": {
+                "id": "cohesion.identity/identity/storefront-operations",
+                "bindings": [
+                    {
+                        "resource": "cohesion.identity/roleAssignment/storefront-operations-storefront-reader",
+                        "order": "ownerFirst"
+                    }
+                ],
+                "properties": {
+                    "description": "Runs the storefront."
+                }
+            }
+        },
+        {
+            "category": "cohesion.identity/roleAssignment",
+            "resource": {
+                "id": "cohesion.identity/roleAssignment/storefront-operations-storefront-reader",
+                "properties": {
+                    "identityResourceId": "cohesion.identity/identity/storefront-operations",
+                    "roleId": "cohesion.identity/roleDefinition/storefront-reader",
+                    "scopeId": "cohesion.web/app/storefront"
+                }
+            },
+            "dependsOn": [
+                "cohesion.identity/roleDefinition/storefront-reader",
+                "cohesion.identity/identity/storefront-operations"
+            ]
+        }
+    ]
+}

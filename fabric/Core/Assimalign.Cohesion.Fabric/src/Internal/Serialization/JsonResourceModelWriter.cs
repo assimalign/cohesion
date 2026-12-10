@@ -40,6 +40,8 @@ internal sealed class JsonResourceModelWriter : ResourceModelWriter
 
     public override void WriteEndArray() => _writer.WriteEndArray();
 
+    public override void Dispose() => _writer.Dispose();
+
     public override void WriteReference(ResourceOutputReference reference)
     {
         ArgumentNullException.ThrowIfNull(reference);

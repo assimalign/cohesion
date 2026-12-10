@@ -1,55 +1,70 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 
-using Assimalign.Cohesion.Fabric.Serialization;
 
 namespace Assimalign.Cohesion.Fabric;
 
 /// <summary>
 /// Provides identity and binding registration for a typed resource.
 /// </summary>
-public abstract class Resource : IBindableResource
+public abstract class Resource
 {
-    private readonly List<IResourceBinding> _bindings = [];
-    private Dictionary<string, string> _metadata = new(StringComparer.Ordinal);
+    private readonly List<ResourceBinding> _bindings;
+    private Dictionary<string, string> _metadata;
 
     /// <summary>
     /// Initializes a resource.
     /// </summary>
-    protected Resource()
+    protected Resource(ResourceName name, ResourceCategory category)
     {
-        Bindings = _bindings.AsReadOnly();
+        _bindings = [];
+        _metadata = new(StringComparer.Ordinal);
+
+        Id = new(name, category);
+        Name = name;
     }
 
-    /// <inheritdoc />
-    public virtual ResourceId Id => new(Name, Category);
-
-    /// <inheritdoc />
-    public abstract ResourceName Name { get; }
-
-    /// <inheritdoc />
-    public abstract ResourceCategory Category { get; }
-
-    /// <inheritdoc />
-    public IDictionary<string, string> Metadata => _metadata;
-
-    /// <inheritdoc />
-    public IReadOnlyList<IResourceBinding> Bindings { get; }
-
-    IResourceProperties? IResource.Properties => null;
+    protected Resource(ResourceName name, ResourceCategory category, ResourceProperties properties)
+        : this(name, category)
+    {
+        Properties = properties;
+    }
 
     /// <summary>
-    /// Gets or sets whether a remote change may replace this resource's properties. The default is
-    /// <see langword="true"/>. What can change is limited to what the resource's definition lists.
+    /// Gets the resource identifier.
     /// </summary>
-    public bool AllowStateChange { get; set; } = true;
+    public ResourceId Id { get; }
+
+    /// <summary>
+    /// Gets the name of the resource.
+    /// </summary>
+    public ResourceName Name { get; }
+
+    /// <summary>
+    /// Gets the desired properties, if the resource has properties.
+    /// </summary>
+    public virtual ResourceProperties? Properties { get; protected set; }
+
+    /// <summary>
+    /// Gets the resource's case-sensitive metadata.
+    /// </summary>
+    public Dictionary<string, string> Metadata => _metadata;
+
+    /// <summary>
+    /// Gets the bindings of the resource.
+    /// </summary>
+    public IReadOnlyList<ResourceBinding> Bindings => _bindings.AsReadOnly();
 
     /// <summary>
     /// Copies the resource for a desired-state transformation, keeping its identity and bindings.
     /// </summary>
     /// <returns>A copy with its own metadata dictionary.</returns>
     protected Resource Detach() => DetachCore();
+
+    /// <summary>
+    /// Copies the resource and its properties while preserving identity and bindings.
+    /// </summary>
+    public Resource Copy() => DetachCore();
 
     internal virtual Resource DetachCore()
     {
@@ -59,34 +74,48 @@ public abstract class Resource : IBindableResource
     }
 
     /// <inheritdoc />
-    public void Bind(IResourceBinding binding)
+    public void Bind(ResourceBinding binding)
     {
         ArgumentNullException.ThrowIfNull(binding);
         OnBind(binding);
         _bindings.Add(binding);
     }
 
-    internal void BindDeserialized(IResourceBinding binding) => _bindings.Add(binding);
+    internal void BindDeserialized(ResourceBinding binding) => _bindings.Add(binding);
 
     /// <summary>
     /// Runs before a binding is added to this resource.
     /// </summary>
     /// <param name="binding">The binding being added.</param>
-    protected virtual void OnBind(IResourceBinding binding) { }
+    protected virtual void OnBind(ResourceBinding binding) { }
 
     /// <summary>
-    /// Writes the resource's properties.
+    /// Gets whether refreshing derived properties requires the owning application's ID.
     /// </summary>
-    /// <param name="writer">The writer, positioned inside the resource's properties object.</param>
-    /// <remarks>
-    /// A model serializer calls this for each resource it writes; the method writes property names and values only.
-    /// A type that a model serializer reads back also implements <see cref="IResourceReadable{TSelf}"/>, whose
-    /// <c>Read</c> accepts what this writes. The base method throws: a type that is never serialized does not
-    /// override it.
-    /// </remarks>
-    /// <exception cref="NotSupportedException">The resource type does not write its properties.</exception>
-    protected internal virtual void WriteProperties(ResourceModelWriter writer)
-        => throw new NotSupportedException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.ResourceNotWritable, GetType().FullName));
+    protected virtual bool RequiresApplicationForDerivedState => false;
+
+    /// <summary>
+    /// Refreshes derived state from the current declared properties and address.
+    /// </summary>
+    public void RefreshProperties(ResourceAddress address)
+    {
+        if (RequiresApplicationForDerivedState && address.Application.Value is null)
+        {
+            throw new ArgumentException(ErrorMessages.ModelPropertiesApplicationRequired, nameof(address));
+        }
+        OnPropertiesUpdated(address);
+    }
+
+    /// <summary>
+    /// Updates derived state after properties are read or replaced.
+    /// </summary>
+    /// <param name="address">The resource's address.</param>
+    protected virtual void OnPropertiesUpdated(ResourceAddress address) { }
+
+    /// <summary>
+    /// Creates the resource's definition with the supplied prerequisites.
+    /// </summary>
+    public ResourceDefinition Define(IReadOnlyList<ResourceId> dependsOn) => CreateDefinition(dependsOn);
 
     /// <summary>
     /// Creates the definition that registers this resource in a built model.
