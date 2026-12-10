@@ -763,9 +763,12 @@ not a claim that GC heap measurements equal the grant. The ownership ledger itse
 Final ordered collectors remove discarded outputs and keys from the partition cleanup owner
 before releasing their ledger charges, including bounded LIMIT heaps. Cleanup uses counted
 reference-identity membership with bounded dictionary-capacity allowances and O(1) removal.
-In DML and recursion, previously materialized statement subquery vectors and CTE/relation rows
-are admitted when the window owner starts (CS05067 on failed admission); payload aliases remain
-charged once. Plain SELECT caches keep their separate statement reservations.
+At startup the window owner admits statement subquery vectors and CTE/relation rows from
+caches without a separate SELECT reservation. This includes all vectors and rows already in
+those caches during recursive evaluation and relation copies held only by the joined-DML
+ledger. Outside recursion, DML subquery vectors and relation copies keep any existing SELECT
+reservation, as plain SELECT caches do (#1828). Failed admission reports CS05067. The window
+owner charges each shared payload once.
 Scalar, EXISTS and IN/quantified subquery caches share this admission path. Plain children
 clear their owned source cells and buffers after copying the cached values, including unread
 EXISTS rows, so completed async frames cannot keep discarded payloads alive across admission. Computed IN-list
