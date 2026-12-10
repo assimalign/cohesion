@@ -18,8 +18,9 @@ flowchart LR
 The fixed pipeline tokenizes, optionally removes canonical accents, folds case,
 and for English removes stop words and applies Porter2. `simple` is the default.
 Both analyzers preserve accents by default and assign weight D. Text parses and
-renders queries, matches a vector and computes document-local ranks. Posting
-storage, index evaluation, BM25 and bulk builds belong to the index runs.
+renders queries, matches a vector and computes document-local ranks.
+Database.Indexing stores postings and physical ranking counters. Index query
+evaluation, BM25 and sorted bulk builds belong to #1626.
 Custom analyzers and other languages are outside this project's scope.
 `FoldAccents` removes every combining mark (`Mn`, `Mc`
 and `Me`), including vowel signs: `काम` and `कम` both fold to `कम`.

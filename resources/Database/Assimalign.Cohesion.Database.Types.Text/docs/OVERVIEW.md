@@ -43,8 +43,8 @@ The overloads taking `ReadOnlySpan<float>` use the first four supplied weights
 in that order. Negative values and NaN select the slot's default. Fewer than
 four weights or a selected weight above one raises `InvalidRankWeights`.
 Combine `TextRankNormalization` flags to apply several normalization factors.
-Posting storage, index-wide BM25 and SQL, OQL and GQL integration belong to
-later runs.
+Database.Indexing owns compressed posting storage and physical ranking counters.
+Index-wide BM25 and SQL, OQL and GQL integration belong to #1626.
 
 The ordinary test project runs without PostgreSQL or a local packed SDK. Its
 checked-in oracle data was captured from PostgreSQL 17.11. The NativeAOT guard is

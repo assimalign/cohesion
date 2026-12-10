@@ -25,4 +25,12 @@
   <data name="FormatExceptionDescribeIndexFormat" xml:space="preserve"><value>{0}: Index '{1}' on object {2}</value></data>
   <data name="FormatExceptionDescribeIndexFormat2" xml:space="preserve"><value>This engine does not upgrade index pages: export the data with the engine that wrote it, drop the database and create it again with this engine (on-disk format upgrades are tracked by assimalign/cohesion#1152).</value></data>
   <data name="FormatExceptionDescribeIndexFormat3" xml:space="preserve"><value>The index was written by a newer engine; open it with that engine.</value></data>
+  <data name="PostingFormatRefused" xml:space="preserve"><value>{0}: Posting index '{1}' on owner {2} has an invalid root {3} or unsupported format {4}. The supported posting format is {5}.</value></data>
+  <data name="PostingPageDamaged" xml:space="preserve"><value>{0}: Posting index '{1}' reached damaged page {2} (found format {3}, supported {4}).</value></data>
+  <data name="PostingOwnerInUse" xml:space="preserve"><value>The posting index requires a distinct physical page owner.</value></data>
+  <data name="PostingTermInvalid" xml:space="preserve"><value>A posting term must contain between 1 and 1,024 bytes.</value></data>
+  <data name="PostingTermOrder" xml:space="preserve"><value>Document terms must be distinct and sorted by unsigned byte order.</value></data>
+  <data name="PostingTermLimit" xml:space="preserve"><value>A document exceeds the posting term limit.</value></data>
+  <data name="PostingConflict" xml:space="preserve"><value>The current document version conflicts with this posting operation.</value></data>
+  <data name="PostingUndoMismatch" xml:space="preserve"><value>The undo receipt belongs to a different posting structure.</value></data>
 </root>

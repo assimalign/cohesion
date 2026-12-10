@@ -64,7 +64,7 @@ namespace Assimalign.Cohesion.Database.Indexing;
 /// </remarks>
 [global::System.Diagnostics.DebuggerDisplay("BTreeIndex")]
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Indexing.BTreeIndex.DebugView))]
-public sealed class BTreeIndex
+public sealed partial class BTreeIndex
 {
     // Optional test observer of physical entry-directory reads. The ordinary path neither
     // counts work nor performs a process-wide atomic operation (#1285, #1194).
@@ -102,7 +102,8 @@ public sealed class BTreeIndex
         ulong objectId,
         IndexDefinition definition,
         long rootPageId,
-        Func<TransactionSequence>? pruneBound = null)
+        Func<TransactionSequence>? pruneBound = null,
+        StoragePageLatch? structureLatch = null)
     {
         _storage = storage;
         _transactionSource = transactionSource;
@@ -111,7 +112,7 @@ public sealed class BTreeIndex
         Name = definition.Name;
         IsUnique = definition.IsUnique;
         _rootPageId = rootPageId;
-        _latch = BTreeLatches.Get(storage, rootPageId);
+        _latch = structureLatch ?? BTreeLatches.Get(storage, rootPageId);
         _pruneBound = pruneBound;
     }
 
@@ -522,59 +523,62 @@ public sealed class BTreeIndex
         ValidatePayload(payload);
         cancellationToken.ThrowIfCancellationRequested();
         _latch.EnterWrite();
-        try
+        try { return new(ReplacePhysicalPayload(transaction, key, entryReference, payload, cancellationToken)); }
+        finally { _latch.ExitWrite(); }
+    }
+
+    private bool ReplacePhysicalPayload(StorageTransaction transaction, IndexKey key, ulong entryReference,
+        ReadOnlyMemory<byte> payload, CancellationToken cancellationToken)
+    {
+        if (!TryFindNewestEntry(key.Encoded.Span, entryReference, EntryMatch.AnyOf(entryReference), out long leafId, out int at))
+        { return false; }
+        using (var handle = _storage.PageManager.GetPage((PageId)leafId))
         {
-            if (!TryFindNewestEntry(key.Encoded.Span, entryReference, EntryMatch.AnyOf(entryReference), out long leafId, out int at))
-            { return new ValueTask<bool>(false); }
-            using (var handle = _storage.PageManager.GetPage((PageId)leafId))
+            var leaf = OpenNode(handle.Page.AsBodySpan(), leafId);
+            if (leaf.GetWriter(at) != 0 || leaf.GetDeleter(at) != 0)
+            { throw new IndexException(ErrorMessages.PayloadReplacementRequiresPhysical); }
+        }
+        var position = BTreeSearchKey.AtEntry(key.Encoded.Span, entryReference, 0);
+        List<PathEntry>? path = null;
+        int needed = BTreeNode.LeafEntrySize(key.Length, payload.Length);
+        while (true)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            using (var handle = _storage.OpenPageForWrite(transaction, (PageId)leafId, _latch))
             {
                 var leaf = OpenNode(handle.Page.AsBodySpan(), leafId);
-                if (leaf.GetWriter(at) != 0 || leaf.GetDeleter(at) != 0)
-                { throw new IndexException(ErrorMessages.PayloadReplacementRequiresPhysical); }
+                var oldPayload = leaf.GetPayload(at);
+                if (oldPayload.SequenceEqual(payload.Span)) { return true; }
+                if (oldPayload.Length == payload.Length)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    payload.Span.CopyTo(oldPayload);
+                    handle.MarkDirty();
+                    return true;
+                }
+
+                int old = BTreeNode.LeafEntrySize(key.Length, oldPayload.Length) + BTreeNode.DirectorySlotSize;
+                if (needed <= leaf.FreeSpace + leaf.OrphanedLeafBytes + old)
+                {
+                    ReplaceLeafPayload(leaf, at, key.Encoded.Span, entryReference, payload.Span, cancellationToken);
+                    handle.MarkDirty();
+                    return true;
+                }
             }
-            var position = BTreeSearchKey.AtEntry(key.Encoded.Span, entryReference, 0);
-            List<PathEntry>? path = null;
-            int needed = BTreeNode.LeafEntrySize(key.Length, payload.Length);
-            while (true)
+
+            cancellationToken.ThrowIfCancellationRequested();
+            if (path is null)
             {
-                cancellationToken.ThrowIfCancellationRequested();
-                using (var handle = _storage.OpenPageForWrite(transaction, (PageId)leafId, _latch))
-                {
-                    var leaf = OpenNode(handle.Page.AsBodySpan(), leafId);
-                    var oldPayload = leaf.GetPayload(at);
-                    if (oldPayload.SequenceEqual(payload.Span)) { return new ValueTask<bool>(true); }
-                    if (oldPayload.Length == payload.Length)
-                    {
-                        cancellationToken.ThrowIfCancellationRequested();
-                        payload.Span.CopyTo(oldPayload);
-                        handle.MarkDirty();
-                        return new ValueTask<bool>(true);
-                    }
-
-                    int old = BTreeNode.LeafEntrySize(key.Length, oldPayload.Length) + BTreeNode.DirectorySlotSize;
-                    if (needed <= leaf.FreeSpace + leaf.OrphanedLeafBytes + old)
-                    {
-                        ReplaceLeafPayload(leaf, at, key.Encoded.Span, entryReference, payload.Span, cancellationToken);
-                        handle.MarkDirty();
-                        return new ValueTask<bool>(true);
-                    }
-                }
-
-                cancellationToken.ThrowIfCancellationRequested();
-                if (path is null)
-                {
-                    path = new List<PathEntry>();
-                    leafId = Descend(position, path);
-                }
-                leafId = SplitLeaf(transaction, path, leafId, at, position, needed, replacing: true);
-                using var read = _storage.PageManager.GetPage((PageId)leafId);
-                at = OpenNode(read.Page.AsBodySpan(), leafId).FindLowerBound(position);
-                // Both halves are nonempty, so the target leaf loses at least one entry.
-                // A leaf holding only the old entry always fits its bounded replacement:
-                // even its maximum key and payload occupy only 2,078 of 8,064 bytes.
+                path = new List<PathEntry>();
+                leafId = Descend(position, path);
             }
+            leafId = SplitLeaf(transaction, path, leafId, at, position, needed, replacing: true);
+            using var read = _storage.PageManager.GetPage((PageId)leafId);
+            at = OpenNode(read.Page.AsBodySpan(), leafId).FindLowerBound(position);
+            // Both halves are nonempty, so the target leaf loses at least one entry.
+            // A leaf holding only the old entry always fits its bounded replacement:
+            // even its maximum key and payload occupy only 2,078 of 8,064 bytes.
         }
-        finally { _latch.ExitWrite(); }
     }
 
     private static void ReplaceLeafPayload(BTreeNode leaf, int at, ReadOnlySpan<byte> key,

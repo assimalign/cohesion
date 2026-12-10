@@ -15,4 +15,9 @@ public enum IndexKind : byte
     /// A hash table: point lookups only, no ordering. Post-MVP.
     /// </summary>
     Hash,
+
+    /// <summary>
+    /// A term dictionary and its compressed, versioned posting lists.
+    /// </summary>
+    Posting = 2,
 }

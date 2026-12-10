@@ -176,6 +176,7 @@ internal static class Program
             await RunJointMigrationAsync();
             await RunTempSpaceAsync();
             await RunSpilledOrderAsync();
+            Check("posting store: insert, read, delete and reopen", await PostingStoreSmoke.RunAsync(), true);
         }
         catch (Exception exception)
         {

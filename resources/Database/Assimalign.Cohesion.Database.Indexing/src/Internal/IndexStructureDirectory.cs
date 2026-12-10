@@ -16,14 +16,24 @@ internal sealed class IndexStructureDirectory
     private readonly Dictionary<IndexStructure, int> _positions = [];
     private readonly object _sync = new();
     private int _position;
+    private HashSet<ulong>? _exclusiveOwners;
 
-    internal void Add(IndexStructure structure)
+    // Catalog mutations are serialized by the composing manager's directory lock.
+    internal bool IsExclusiveOwner(ulong owner) => _exclusiveOwners?.Contains(owner) == true;
+
+    internal bool ContainsOwner(ulong owner)
+    {
+        lock (_sync) { return _structures.Exists(structure => structure.OwnerId == owner); }
+    }
+
+    internal void Add(IndexStructure structure, bool exclusiveOwner = false)
     {
         lock (_sync)
         {
             _byIdentity.Add((structure.OwnerId, structure.Name), structure);
             _positions.Add(structure, _structures.Count);
             _structures.Add(structure);
+            if (exclusiveOwner) { (_exclusiveOwners ??= []).Add(structure.OwnerId); }
         }
     }
 
@@ -40,6 +50,7 @@ internal sealed class IndexStructureDirectory
             _structures[position] = last;
             _positions[last] = position;
             _structures.RemoveAt(_structures.Count - 1);
+            _exclusiveOwners?.Remove(owner);
             _positions.Remove(structure);
             _byIdentity.Remove((owner, name));
         }

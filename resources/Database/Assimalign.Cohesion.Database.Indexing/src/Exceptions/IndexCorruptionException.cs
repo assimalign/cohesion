@@ -1,9 +1,8 @@
 namespace Assimalign.Cohesion.Database.Indexing;
 
 /// <summary>
-/// Raised when an attached index reaches a page that is not a B-tree node of the page
-/// format this engine reads (<see cref="BTreeIndexManager.FormatVersion"/>): the index
-/// is damaged.
+/// Raised when an attached index reaches damaged metadata or a node outside its
+/// supported format.
 /// </summary>
 /// <remarks>
 /// A tree is attached only after its root page passed the format check
@@ -34,6 +33,15 @@ public sealed class IndexCorruptionException : IndexException
     public IndexCorruptionException(string indexName, long pageId, int foundVersion)
         : base(
             string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.IndexCorruptionExceptionIndex, ErrorCode, indexName, pageId, BTreeIndexManager.FormatVersion, foundVersion))
+    {
+        IndexName = indexName;
+        PageId = pageId;
+        FoundVersion = foundVersion;
+    }
+
+    internal IndexCorruptionException(string indexName, long pageId, int foundVersion, int supportedVersion)
+        : base(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.PostingPageDamaged,
+            ErrorCode, indexName, pageId, foundVersion, supportedVersion))
     {
         IndexName = indexName;
         PageId = pageId;
