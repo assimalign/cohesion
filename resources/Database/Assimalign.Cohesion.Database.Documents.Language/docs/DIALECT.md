@@ -418,10 +418,10 @@ General ON predicates, ON KEYS, expression/derived right-hand sources and comma 
 named CK00001 refusals. No format or wire
 version changes are required.
 
-## MERGE (#1804, OQ-M1)
+## MERGE (#1804)
 
-Both Couchbase forms parse, bind and plan. They accept at least one action, each at most once,
-in UPDATE, DELETE, INSERT order:
+MERGE accepts a lookup key or an ANSI key equality. It accepts at least one action, each at most
+once, in UPDATE, DELETE, INSERT order. [Couchbase MERGE grammar](https://github.com/couchbaselabs/docs-devex/blob/c3bb1549af4887019b9983e371d9e8b4f569052c/modules/n1ql/partials/grammar/dml.ebnf#L45-L114).
 
 ```sql
 MERGE INTO targets [AS t] USING sources [AS s] ON [PRIMARY] KEY s.key
@@ -451,11 +451,9 @@ key, including a correlated subquery capturing the target, receives CK00001. UPD
 WHERE, and DELETE WHERE, see both sides. INSERT key, value and WHERE see the source and a
 MISSING target binding, including MISSING target metadata. RETURNING keeps ordinary target-image
 field and META() binding; source references remain CK00001 until their scope is established.
-Lookup INSERT inherits the ON KEY
-key; ANSI INSERT currently requires explicit KEY and VALUE expressions. The omitted KEY/VALUE
-rules are not established by the available references and receive CK00001. Outside nested SELECTs
-and RETURNING, value paths must
-name a visible source, target or local expression variable; unqualified field resolution remains
+Lookup INSERT inherits the ON KEY value. ANSI INSERT requires explicit KEY and VALUE expressions.
+Omitting either receives CK00001. Outside nested SELECTs and RETURNING, value paths must
+name a visible source, target or local expression variable. Unqualified field resolution remains
 CK00001. META requires an explicit visible binding; its unqualified form outside RETURNING stays
 CK00001. Expression and derived source metadata retain the existing NULL rule. An unavailable ON KEY
 target binding or invalid META receiver gives CD01040. UPDATE destination paths keep existing target-
@@ -475,21 +473,43 @@ arithmetic, prefixes and IS tests. Only the two reserved system collection names
 qualification; a user name such as "COHESION_SCHEMA." remains one quoted identifier.
 The MERGE constructors reject null required members and null mutation-list elements and take
 read-only snapshots of the SET/UNSET lists. Parse recovery returns a renderable empty expression
-instead of an incomplete MERGE. The executable profile's Supports("MERGE") remains false.
+instead of an incomplete MERGE. The executable profile advertises MERGE.
 MERGE remains contextual: SELECT merge.x FROM c merge parses. A nested MERGE statement in an
 expression retains its single CK00001 refusal. EXPLAIN MERGE validates bindings and describes
 Merge, its source plan, KeyLookup or KeyJoin access, ordered MergeUpdate/MergeDelete/MergeInsert
 actions and RETURNING. It does not evaluate source/action expressions, perform key probes, read
 documents or write. Source plans retain their collection/derived/expression operators.
 
-Execution is deliberately unavailable until OQ-M2: a valid executed MERGE receives one located
-CD05022, with no source reads or writes. It follows the existing statement failure and explicit-
-transaction abort contract. RETURNING's image, count and snapshot execution semantics remain
-OQ-M2 work. There is no disk, catalog or wire format change.
+Each source row matches against the statement snapshot. Only an ordinal string can identify a document.
+A missing document, NULL, MISSING or another key type takes the not-matched branch. An action
+WHERE must be true before its values are evaluated. An absent action contributes zero.
+
+| Target at statement start | Action WHERE results | Effect |
+| --- | --- | --- |
+| Present | Only UPDATE qualifies | Apply SET/UNSET to the original image |
+| Present | Only DELETE qualifies | Delete the original document |
+| Present | Both qualify | Fail with CD01046 |
+| Present | Neither qualifies | Skip the row |
+| Absent | INSERT qualifies | Insert using the lookup key or the explicit ANSI KEY |
+| Absent | INSERT absent or filtered out | Skip the row |
+
+Two selected matched actions for one identity give CD01046, including actions selected by
+different source rows. Two selected inserts with the same destination give CD05023. A selected
+insert requires a nonblank string key (INSERT's CD02008). A staged insert stays invisible to
+subsequent source rows. The duplicate checks follow Couchbase's nonlegacy execution.
+Cohesion treats unknown lookup keys as misses, evaluates the insert WHERE before the explicit
+key, and propagates expression errors through ordinary OQL statement failure.
+[Couchbase MERGE execution](https://github.com/couchbase/query/blob/6d40d1dd24e256588af2ff5bf6627ca76135397c/execution/merge.go#L340-L598).
+
+The affected count sums updates, deletes and inserts. RETURNING projects the updated or
+inserted post-image and the deleted pre-image. Subqueries in those expressions still read the
+statement snapshot. MERGE uses the ordinary RETURNING preflight and wire completion. Failure
+or cancellation rolls back every write, including index maintenance. A failed statement in an
+explicit transaction aborts the whole transaction.
 
 ## RETURNING (#1727)
 
-INSERT and UPSERT (VALUES or SELECT), UPDATE and DELETE accept a final
+INSERT and UPSERT (VALUES or SELECT), UPDATE, DELETE and MERGE accept a final
 `RETURNING expr [AS alias], ...`, `RETURNING RAW expr` or `RETURNING VALUE expr`.
 RAW and VALUE are synonyms for exactly one unwrapped expression without an alias or star.
 A lone `RETURNING *` returns the complete image, preserving its stored UTF-8 bytes.

@@ -7,12 +7,12 @@
 
 `Assimalign.Cohesion.Database.Documents` implements named logical databases containing
 versioned UTF-8 JSON documents. Each session is bound to one database. The engine
-supports document CRUD, OQL queries, KEY/VALUE INSERT and UPSERT, SET/UNSET UPDATE, DELETE and collection/index DDL, secondary B+Tree indexes,
+supports document CRUD, OQL queries, KEY/VALUE INSERT and UPSERT, SET/UNSET UPDATE, DELETE, MERGE and collection/index DDL, secondary B+Tree indexes,
 snapshot and read-committed transactions, durable file or in-memory storage, and a wire server.
 
-Lookup and key-equality ANSI MERGE bind both source names, action scopes and ordinary UPDATE paths.
-EXPLAIN describes the complete source, key access and actions without reading documents. MERGE
-execution refuses with CD05022 until OQ-M2; no disk or wire format changes are introduced.
+Lookup and key-equality ANSI MERGE stage updates, deletes and inserts against the statement snapshot
+before writing. EXPLAIN describes the source, key access and actions without reading documents.
+RETURNING projects the updated or inserted post-image or the deleted pre-image.
 
 OQL executes ranking and navigation through OVER and WINDOW with complete partitions, JSON peer semantics, named copies and statement memory/work accounting. Frames and aggregate windows remain deferred.
 

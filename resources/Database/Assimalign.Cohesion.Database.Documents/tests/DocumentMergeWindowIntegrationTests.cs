@@ -11,10 +11,10 @@ namespace Assimalign.Cohesion.Database.Documents.Tests;
 
 public sealed class DocumentMergeWindowIntegrationTests
 {
-    [Theory(DisplayName = "Cohesion Test [Documents] - MERGE window source renders, explains and refuses execution before reads (#1804, #1805)")]
+    [Theory(DisplayName = "Cohesion Test [Documents] - MERGE window source renders, explains and applies the window value (#1804, #1805)")]
     [InlineData("ROW_NUMBER() OVER (PARTITION BY s.p ORDER BY s.n)", "")]
     [InlineData("ROW_NUMBER() OVER w", " WINDOW w AS (PARTITION BY s.p ORDER BY s.n)")]
-    public async Task ExecuteAsync_MergeWindowSource_ShouldExplainAndRefuseWithoutReads(string expression, string window)
+    public async Task ExecuteAsync_MergeWindowSource_ShouldExplainAndApplyWindowValue(string expression, string window)
     {
         // Arrange.
         await using var engine = DocumentDatabaseEngine.Create("merge-windows", new());
@@ -22,7 +22,7 @@ public sealed class DocumentMergeWindowIntegrationTests
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         await session.ExecuteAsync("CREATE COLLECTION targets", cancellationToken: CancellationToken.None);
         await session.ExecuteAsync("CREATE COLLECTION sources", cancellationToken: CancellationToken.None);
-        await session.ExecuteAsync("INSERT INTO targets (KEY, VALUE) VALUES ('a', {n:1})", cancellationToken: CancellationToken.None);
+        await session.ExecuteAsync("INSERT INTO targets (KEY, VALUE) VALUES ('a', {n:7})", cancellationToken: CancellationToken.None);
         await session.ExecuteAsync("INSERT INTO sources (KEY, VALUE) VALUES ('a', {k:'a',p:1,n:2})", cancellationToken: CancellationToken.None);
         string sql = $"MERGE INTO targets t USING (SELECT s.k AS k,{expression} AS n FROM sources s{window}) q ON KEY q.k WHEN MATCHED THEN UPDATE SET t.n=q.n";
         var parsed = DocumentQueryRequest.FromOql(sql).Statement.OqlExpression.ShouldBeOfType<OqlMergeExpression>();
@@ -44,12 +44,10 @@ public sealed class DocumentMergeWindowIntegrationTests
         detail.ShouldContain("partition=[\"s\".\"p\"]", Case.Sensitive);
         detail.ShouldContain("order=[\"s\".\"n\" ASC NULLS FIRST]", Case.Sensitive);
         session.LastQueryDocumentsRead.ShouldBe(0);
-        var failure = await Should.ThrowAsync<DatabaseException>(async () =>
-            await session.ExecuteAsync(canonical, cancellationToken: CancellationToken.None));
-        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CD05022");
-        session.LastQueryDocumentsRead.ShouldBe(0);
-        session.LastQueryKeyLookups.ShouldBe(0);
-        session.LastQuerySubqueriesExecuted.ShouldBe(0);
+        var result = await session.ExecuteAsync(canonical, cancellationToken: CancellationToken.None);
+        result.AffectedCount.ShouldBe(1);
+        session.LastQueryKeyLookups.ShouldBe(1);
+        (await DocumentSubqueryTests.RowsAsync(session, "SELECT RAW targets.n FROM targets")).ShouldHaveSingleItem().GetValue(0).ShouldBe(1m);
     }
 
     [Theory(DisplayName = "Cohesion Test [Documents] - MERGE application window-name calls retain reserved-name refusal (#1804, #1805)")]

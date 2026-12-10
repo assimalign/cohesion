@@ -491,17 +491,17 @@ internal static class Program
                 document.GetProperty("detail").GetString() == "filter=True; access=IndexSeek"), "DELETE EXPLAIN seek");
             foreach (string on in new[] { "KEY s.k", "META(t).id = s.k" })
             {
-                string merge = "MERGE INTO archive t USING [{k:'f'}] AS s ON " + on + " WHEN MATCHED THEN DELETE";
+                await connection.PutAsync("archive", "merge-aot", "{\"n\":9}"u8.ToArray(), cancellationToken: token);
+                string merge = "MERGE INTO archive t USING [{k:'merge-aot'}] AS s ON " + on + " WHEN MATCHED THEN DELETE RETURNING RAW t";
                 var mergeAst = (OqlMergeExpression)((OqlQueryStatement)new OqlQueryParser().Parse(merge)).OqlExpression;
                 Check(!new OqlQueryParser().Parse(mergeAst.ToString()).Diagnostics.Any(), "MERGE canonical rendering");
                 var mergePlan = await connection.QueryAsync("EXPLAIN " + merge, cancellationToken: token);
                 Check(mergePlan.Documents.Any(document => document.GetProperty("operator").GetString() == "Merge"), "MERGE EXPLAIN");
                 Check(mergePlan.Documents.Any(document => document.GetProperty("operator").GetString() == (on.StartsWith("KEY", StringComparison.Ordinal) ? "KeyLookup" : "KeyJoin")), "MERGE key access");
-                bool refused = false;
-                try { await connection.QueryAsync(merge, cancellationToken: token); }
-                catch (DocumentClientException exception)
-                { refused = exception.Code == ProtocolErrorCode.ExecutionFailure && exception.Diagnostics.Count == 1 && exception.Diagnostics[0].Code == "CD05022"; }
-                Check(refused, "MERGE deferred execution diagnostic");
+                var removed = await connection.QueryAsync(merge, cancellationToken: token);
+                Check(removed.AffectedCount == 1 && removed.Documents.Count == 1 && removed.Documents[0].GetProperty("n").GetInt32() == 9,
+                    "MERGE DELETE returns the pre-image and affected count");
+                Check(await connection.GetAsync("archive", "merge-aot", token) is null, "MERGE DELETE readback");
             }
             Check(await connection.ExecuteAsync("DELETE FROM archive", cancellationToken: token) == 1, "DELETE all affected count");
             Check((await connection.QueryAsync("SELECT * FROM COHESION_SCHEMA.INDEXES WHERE COLLECTION_NAME = 'archive'", cancellationToken: token)).Count == 1, "DELETE retains index");

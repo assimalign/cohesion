@@ -44,18 +44,22 @@ internal sealed class DocumentNestedExecutionContext : IDisposable
     }
 
     internal DocumentEvaluationContext? Lookup(Guid collection, string id,
-        DocumentAggregateMemory.Reservation active, CancellationToken cancellationToken)
+        DocumentAggregateMemory.Reservation active, CancellationToken cancellationToken, bool chargeWork = true, bool retainRawContent = false)
     {
-        ConsumeWork(cancellationToken);
+        if (chargeWork) { ConsumeWork(cancellationToken); }
         _lookups ??= new();
         _lookupOrder ??= new();
-        if (_lookups.TryGetValue((collection, id), out var cached))
+        if (_lookups.TryGetValue((collection, id), out var cached) &&
+            (!retainRawContent || cached.Value.Result is not { RawContent.IsEmpty: true }))
         {
             _lookupOrder.Remove(cached);
             _lookupOrder.AddLast(cached);
             RetainActive(cached.Value.Result, active);
             return cached.Value.Result;
         }
+        // A preceding nested join may have cached only the parsed document. A
+        // DELETE RETURNING request upgrades that entry once, on this same snapshot.
+        if (cached is not null) { EvictLookup(cached); }
         var memory = _operation.GetStatementMemory(cancellationToken);
         using var scratch = memory.Reserve();
         scratch.Charge(256L + 2L * id.Length);
@@ -68,7 +72,12 @@ internal sealed class DocumentNestedExecutionContext : IDisposable
             var document = ReadDocument(found);
             using var json = JsonDocument.Parse(document.Content, new JsonDocumentOptions { MaxDepth = 128 });
             scratch.Retain(json.RootElement);
-            result = new DocumentEvaluationContext(json.RootElement.Clone(), found.Id, found.Version);
+            // DELETE RETURNING * also preserves the original UTF-8 image, including
+            // surrounding whitespace. Nested joins in the same MERGE share this cache.
+            if (retainRawContent && _database.SkipMergeCharge?.Invoke(DocumentMergeCharge.LookupContent) != true)
+            { scratch.Charge(document.Content.Length); }
+            result = new DocumentEvaluationContext(json.RootElement.Clone(), found.Id, found.Version,
+                retainRawContent ? document.Content : default);
         }
         // Rows own a separate conservative reservation, even while the cache also
         // retains the representation. Eviction can therefore release only its owner.
@@ -110,10 +119,12 @@ internal sealed class DocumentNestedExecutionContext : IDisposable
         return array;
     }
 
-    private static void RetainActive(DocumentEvaluationContext? result, DocumentAggregateMemory.Reservation active)
+    private void RetainActive(DocumentEvaluationContext? result, DocumentAggregateMemory.Reservation active)
     {
         if (result is not { } row) { return; }
         active.Charge(128);
+        if (!row.RawContent.IsEmpty && _database.SkipMergeCharge?.Invoke(DocumentMergeCharge.ActiveLookupContent) != true)
+        { active.Charge(row.RawContent.Length); }
         active.Retain(row.Id);
         active.Retain(row.Content);
     }

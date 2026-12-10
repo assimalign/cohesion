@@ -12,8 +12,8 @@ ALL/DISTINCT aggregate metadata, native parse-time arity checks and static resul
 parser default reports CD00008 for unknown calls; engine requests defer additional named calls to
 the executing engine's function catalog.
 `OqlMergeExpression` and its sealed source/action records describe Couchbase lookup and key-equality
-ANSI MERGE, with canonical rendering, action WHERE clauses and RETURNING. Both forms bind and
-EXPLAIN shows their source, key access and actions. Execution refuses with CD05022 until OQ-M2.
+ANSI MERGE, with canonical rendering, action WHERE clauses and RETURNING. The language profile
+advertises both executable forms. EXPLAIN shows their source, key access and actions.
 MERGE remains contextual, including as an unquoted FROM alias.
 BEGIN/START, COMMIT, ROLLBACK and named SAVEPOINT/RELEASE/ROLLBACK TO execute on in-process and wire sessions. Snapshot is the default;
 explicit SNAPSHOT and READ COMMITTED are supported. Wire sessions negotiate transaction status;

@@ -90,7 +90,7 @@ internal sealed partial class DocumentPlanner
             var mergeNodes = new List<DatabasePlanNode>
             {
                 new() { NodeId = 0, Operator = "Merge", Target = merge.Collection.Name,
-                    Detail = "source=" + merge.SourceName + "; target=" + merge.TargetName + "; execution=deferred" },
+                    Detail = "source=" + merge.SourceName + "; target=" + merge.TargetName },
                 new() { NodeId = 1, ParentId = 0, Operator = merge.Statement.IsLookup ? "KeyLookup" : "KeyJoin", Target = merge.Collection.Name,
                     Detail = "key_scope=" + (merge.Statement.IsLookup ? "source" : "source,target") },
             };

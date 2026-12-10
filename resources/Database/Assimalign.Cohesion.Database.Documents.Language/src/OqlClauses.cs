@@ -49,7 +49,9 @@ public static class OqlClauses
     /// <summary>Deletes documents from one collection.</summary>
     public const string Delete = "DELETE";
 
-    /// <summary>Plans lookup or key-equality ANSI MERGE; execution is deferred.</summary>
+    /// <summary>
+    /// Merges source rows into a target collection by document key.
+    /// </summary>
     public const string Merge = "MERGE";
 
     /// <summary>Projects each affected document, optionally as one RAW or VALUE expression.</summary>

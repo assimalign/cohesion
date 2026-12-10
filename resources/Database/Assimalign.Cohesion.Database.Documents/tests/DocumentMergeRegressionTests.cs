@@ -87,11 +87,10 @@ public sealed class DocumentMergeRegressionTests
         string text = "MERGE INTO targets t USING sources s ON KEY s.k WHEN MATCHED THEN UPDATE SET t.n = 1 WHERE t.status = 'open' AND t.region = 'eu'";
         // Act
         if (explain) { await DocumentSubqueryTests.RowsAsync(session, "EXPLAIN " + text); }
-        else { (await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync(text, cancellationToken: CancellationToken.None))).Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CD05022"); }
+        else { (await session.ExecuteAsync(text, cancellationToken: CancellationToken.None)).AffectedCount.ShouldBe(1); }
         // Assert
         database.Catalog.IndexRangesCounted.ShouldBe(before);
-        session.LastQueryDocumentsRead.ShouldBe(0);
-        session.LastQueryKeyLookups.ShouldBe(0);
+        session.LastQueryKeyLookups.ShouldBe(explain ? 0 : 1);
     }
 
     [Theory(DisplayName = "Cohesion Test [Documents] - MERGE: every unbound named value root uses the capability refusal")]
@@ -111,16 +110,16 @@ public sealed class DocumentMergeRegressionTests
         error.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CK00001");
     }
 
-    [Theory(DisplayName = "Cohesion Test [Documents] - MERGE: keys actions and returning never evaluate before execution support")]
+    [Theory(DisplayName = "Cohesion Test [Documents] - MERGE: only execution evaluates keys, actions and RETURNING")]
     [InlineData(false, "ON KEY 1/0 WHEN MATCHED THEN DELETE")]
     [InlineData(true, "ON KEY 1/0 WHEN MATCHED THEN DELETE")]
     [InlineData(false, "ON KEY s.k WHEN MATCHED THEN UPDATE SET t.n = 1/0")]
     [InlineData(true, "ON KEY s.k WHEN MATCHED THEN UPDATE SET t.n = 1/0")]
-    [InlineData(false, "ON KEY s.k WHEN MATCHED THEN DELETE WHERE t.x = 1/0")]
-    [InlineData(true, "ON KEY s.k WHEN MATCHED THEN DELETE WHERE t.x = 1/0")]
-    [InlineData(false, "ON KEY tick('a') WHEN MATCHED THEN UPDATE SET t.n = tick(1) WHERE tick(TRUE) WHEN MATCHED THEN DELETE WHERE tick(TRUE) WHEN NOT MATCHED THEN INSERT tick(s) RETURNING tick(t.n)")]
-    [InlineData(true, "ON KEY tick('a') WHEN MATCHED THEN UPDATE SET t.n = tick(1) WHERE tick(TRUE) WHEN MATCHED THEN DELETE WHERE tick(TRUE) WHEN NOT MATCHED THEN INSERT tick(s) RETURNING tick(t.n)")]
-    public async Task Execute_ActionExpressions_ShouldNeverEvaluateAsync(bool explain, string suffix)
+    [InlineData(false, "ON KEY s.k WHEN MATCHED THEN DELETE WHERE 1/0 > 0")]
+    [InlineData(true, "ON KEY s.k WHEN MATCHED THEN DELETE WHERE 1/0 > 0")]
+    [InlineData(false, "ON KEY tick('a') WHEN MATCHED THEN UPDATE SET t.n = tick(1) WHERE tick(TRUE) WHEN MATCHED THEN DELETE WHERE tick(FALSE) WHEN NOT MATCHED THEN INSERT tick(s) RETURNING tick(t.n)")]
+    [InlineData(true, "ON KEY tick('a') WHEN MATCHED THEN UPDATE SET t.n = tick(1) WHERE tick(TRUE) WHEN MATCHED THEN DELETE WHERE tick(FALSE) WHEN NOT MATCHED THEN INSERT tick(s) RETURNING tick(t.n)")]
+    public async Task Execute_ActionExpressions_ShouldEvaluateOnlyDuringExecutionAsync(bool explain, string suffix)
     {
         // Arrange
         int calls = 0;
@@ -132,16 +131,27 @@ public sealed class DocumentMergeRegressionTests
         await SeedAsync(session);
         string text = "MERGE INTO targets t USING sources s " + suffix;
         // Act
-        if (explain) { await DocumentSubqueryTests.RowsAsync(session, "EXPLAIN " + text); }
-        else { (await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync(text, cancellationToken: CancellationToken.None))).Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CD05022"); }
-        // Assert
-        calls.ShouldBe(0);
-        session.LastQueryDocumentsRead.ShouldBe(0);
-        session.LastQueryKeyLookups.ShouldBe(0);
-        session.LastQuerySubqueriesExecuted.ShouldBe(0);
+        if (explain)
+        {
+            await DocumentSubqueryTests.RowsAsync(session, "EXPLAIN " + text);
+            calls.ShouldBe(0);
+            session.LastQueryDocumentsRead.ShouldBe(0);
+            session.LastQueryKeyLookups.ShouldBe(0);
+        }
+        else if (suffix.Contains("tick", StringComparison.Ordinal))
+        {
+            var result = await session.ExecuteAsync(text, cancellationToken: CancellationToken.None);
+            result.AffectedCount.ShouldBe(1);
+            calls.ShouldBe(5);
+        }
+        else
+        {
+            var error = await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync(text, cancellationToken: CancellationToken.None));
+            error.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CD02006");
+        }
     }
 
-    [Fact(DisplayName = "Cohesion Test [Documents] - MERGE: refusal aborts the entire explicit transaction under #1225")]
+    [Fact(DisplayName = "Cohesion Test [Documents] - MERGE: a duplicate target aborts the entire explicit transaction under #1225")]
     public async Task Execute_ExplicitTransaction_ShouldAbortPriorWritesAsync()
     {
         // Arrange
@@ -152,10 +162,9 @@ public sealed class DocumentMergeRegressionTests
         await using var transaction = await session.BeginTransactionAsync(CancellationToken.None);
         await session.ExecuteAsync("INSERT INTO targets (KEY, VALUE) VALUES ('pending', {n:9})", cancellationToken: CancellationToken.None);
         // Act
-        var error = await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync("MERGE INTO targets t USING sources s ON KEY s.k WHEN MATCHED THEN DELETE", cancellationToken: CancellationToken.None));
+        var error = await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync("MERGE INTO targets t USING ['a','a'] AS s ON KEY s WHEN MATCHED THEN DELETE", cancellationToken: CancellationToken.None));
         // Assert
-        error.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CD05022");
-        error.Message.ShouldNotContain("OQ-M2", Case.Sensitive);
+        error.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CD01046");
         transaction.State.ShouldBe(TransactionState.Faulted);
         await using (var observer = await database.CreateSessionAsync(CancellationToken.None))
         { (await DocumentSubqueryTests.RowsAsync(observer, "SELECT RAW targets.n FROM targets")).ShouldHaveSingleItem().GetValue(0).ShouldBe(1m); }
@@ -197,8 +206,7 @@ public sealed class DocumentMergeRegressionTests
         thread.Start();
         thread.Join(TimeSpan.FromSeconds(30)).ShouldBeTrue();
         // Assert
-        if (explain) { failure.ShouldBeNull(); }
-        else { failure.ShouldBeAssignableTo<DatabaseException>().ShouldNotBeNull().Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CD05022"); }
+        failure.ShouldBeNull();
     }
 
     [Theory(DisplayName = "Cohesion Test [Documents] - MERGE: traversal threshold minus one remains stack-safe in every recursive position")]
@@ -229,10 +237,10 @@ public sealed class DocumentMergeRegressionTests
         Exception? execute = Run(() => session.ExecuteAsync(new DocumentQueryRequest(new OqlQueryStatement(merge)), CancellationToken.None).AsTask().GetAwaiter().GetResult());
         // Assert
         string? explainCode = explain is null ? null : ((DatabaseException)database.TranslateFailure(explain)).Diagnostics.ShouldHaveSingleItem().Code;
-        string? executeCode = execute.ShouldBeAssignableTo<DatabaseException>().ShouldNotBeNull().Diagnostics.ShouldHaveSingleItem().Code;
+        string? executeCode = execute is null ? null : execute.ShouldBeAssignableTo<DatabaseException>().ShouldNotBeNull().Diagnostics.ShouldHaveSingleItem().Code;
         if (explainCode is not null) { explainCode.ShouldBe("CD05021"); }
-        new[] { "CD05021", "CD05022" }.ShouldContain(executeCode);
-        _output.WriteLine($"position={position}; guarded threshold={upper}; tested depth={lower}; EXPLAIN={explainCode ?? "success"}; execution={executeCode}");
+        if (executeCode is not null) { executeCode.ShouldBe("CD05021"); }
+        _output.WriteLine($"position={position}; guarded threshold={upper}; tested depth={lower}; EXPLAIN={explainCode ?? "success"}; execution={executeCode ?? "success"}");
 
         static Exception? Run(Action action)
         {
@@ -250,11 +258,20 @@ public sealed class DocumentMergeRegressionTests
 
     private static OqlMergeExpression MergeAtDepth(string position, int depth)
     {
-        OqlExpression deep = position == "source" ? new OqlLiteralExpression(1) : Path(position == "returning" ? "t" : "s", "k");
+        OqlExpression deep = position switch
+        {
+            "source" => new OqlLiteralExpression(1),
+            "where" => new OqlLiteralExpression(true),
+            "returning" => Path("t", "n"),
+            _ => Path("s", "k"),
+        };
         for (int index = 1; index < depth; index++)
-        { deep = position == "where" ? new OqlBinaryExpression(deep, "AND", new OqlLiteralExpression(true)) : new OqlUnaryExpression("IS NULL", deep); }
+        {
+            deep = position == "where" ? new OqlBinaryExpression(deep, "AND", new OqlLiteralExpression(true)) : new OqlUnaryExpression("IS NULL", deep);
+        }
+        var key = Path("s", "k");
         return new OqlMergeExpression("targets", "t", position == "source" ? new("", "s", deep) : new("sources", "s"),
-            position == "key" ? deep : Path("s", "k"), true,
+            position == "key" ? new OqlCaseExpression(null, [new(deep, key)], key) : key, true,
             update: new([new(Path("t", "n"), position == "set" ? deep : new OqlLiteralExpression(1))], [], position == "where" ? deep : null),
             returning: position == "returning" ? new([new(deep, "n")]) : null);
     }

@@ -132,7 +132,7 @@ Lexical recognition preserves the established vocabulary so rejected constructs 
 | `UPDATE` | Yes | One collection, optional alias, SET assignments and/or UNSET paths, optional WHERE |
 | `UNSET` | Yes | Removes properties in UPDATE; a final array index is invalid |
 | `DELETE` | Yes | `DELETE FROM collection [AS? alias] [WHERE expression]`; keeps the collection and indexes |
-| `RETURNING` | Yes | Affected-image expressions with optional AS labels, or one RAW/VALUE expression, on INSERT/UPSERT/UPDATE/DELETE and planned MERGE |
+| `RETURNING` | Yes | Affected-image expressions with optional AS labels, or one RAW/VALUE expression, on INSERT/UPSERT/UPDATE/DELETE and MERGE |
 | `OPTIONS` | No | INSERT/UPSERT header element; one CK00001 at OPTIONS, including directly after KEY; no TTL or version precondition in T1 |
 | `VALUES` | Yes | One or more parenthesized key/value pairs for INSERT or UPSERT |
 | `FROM` | Yes | One collection or reserved `COHESION_SCHEMA` source, optional iteration variable, then ordered UNNEST/JOIN/NEST bindings |
@@ -163,7 +163,7 @@ Lexical recognition preserves the established vocabulary so rejected constructs 
 | `DROP INDEX` | Yes | One named index in one collection, optional IF EXISTS; ON is required |
 | `SUBQUERY` | Yes | Parenthesized SELECT returns an array; lexical correlation and DML expression positions execute |
 | `EXISTS` | Yes | Unary collection operator; arrays test nonemptiness, MISSING propagates, other inputs give NULL |
-| `MERGE` | Plan/EXPLAIN | Couchbase lookup and key-equality ANSI forms; execution refuses with CD05022 until OQ-M2 (#1804) |
+| `MERGE` | Yes | Lookup and key-equality ANSI forms execute snapshot-staged UPDATE, DELETE and INSERT actions with optional RETURNING (#1804) |
 
 `OqlFunctions.All` is the public, immutable standard-function metadata consumed by the
 standalone parser, profile and engine's native registrations. It classifies scalar, aggregate and window
@@ -331,7 +331,7 @@ rule, including repeated literal names; arrays preserve source order and replace
 with JSON null. Constructors use Utf8JsonWriter and owned JsonElement values, preserving decimal
 scale and the decimal scalar domain. The existing 128-level parser limit also covers constructors.
 
-### MERGE grammar and planning (#1804, OQ-M1)
+### MERGE grammar and execution (#1804)
 
 OqlMergeExpression is a sealed statement leaf with sealed UPDATE, DELETE and INSERT action
 records and an OqlMergeSource record. Each action and source record uses an explicit constructor
@@ -356,12 +356,14 @@ actions bind both names. INSERT binds the source and a MISSING target, including
 Expression/derived source metadata retains the existing NULL rule.
 The engine validates direct AST declarations with CD01023 and form/action shape with CD01039;
 CD01040 identifies an unavailable ON KEY target binding, unnamed AST root or invalid metadata receiver. Unqualified value
-paths and ANSI INSERT KEY/VALUE omission rules remain CK00001 until their semantics are settled.
+paths and ANSI INSERT forms that omit KEY or VALUE remain CK00001.
 RETURNING retains ordinary target-image scope; source references remain CK00001. Other MERGE
 expressions require explicit META receivers. UPDATE destination paths retain ordinary target-relative
 rules and CD02016/CD01017.
-EXPLAIN plans the full source and actions without evaluation; execution receives CD05022.
-See [DIALECT](DIALECT.md#merge-1804-oq-m1) for grammar, refusals and scope details.
+EXPLAIN describes the source and actions without evaluation. Execution matches the statement
+snapshot, tests each eligible action predicate and stages the writes. RETURNING exposes the
+deleted pre-image or the inserted or updated post-image with its actual document version.
+See the [MERGE dialect](DIALECT.md#merge-1804) for the truth table and supported forms.
 
 ### RETURNING (#1727)
 
@@ -942,7 +944,9 @@ The keyword-disposition corpus covers these identifiers both with and without th
 | Code | Meaning |
 | --- | --- |
 | `CK00001` | A recognized clause or operation lies outside the executable profile, reported once at the word that names it (see Keyword disposition) |
-| `CD05022` | MERGE execution is deferred until OQ-M2; EXPLAIN is available |
+| `CD05022` | Retired and reserved for the former MERGE execution refusal |
+| `CD05023` | MERGE selects two inserts for the same destination key |
+| `CD01046` | MERGE selects two matched mutations for the same target |
 | `CD00001` | Empty statement, including whitespace/comment-only text |
 | `CD00002` | Syntax error, missing token, invalid identifier/path, multiple statements or leftover tokens, or a character OQL does not use (`?`, `#`, `^`, `§`, ...) |
 | `CD00003` | Unterminated quoted text or block comment |
