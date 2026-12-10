@@ -301,9 +301,7 @@ that construct page workloads use `AllocatePageForWrite` and `OpenPageForWrite` 
 physical brackets, including the checkpoint latency probe; no cross-assembly visibility grant
 or unjournaled setup is needed.
 
-The area is concrete-first (`.claude/rules/database-area.md`); the project declares no
-interface since phase 2 of the concrete-types program
-(`docs/programs/DATABASE_CONCRETE_TYPES_PLAN.md`).
+The kernel types follow the [Database type-shape rules](../../../../.claude/rules/database-area.md#type-shape).
 
 - **Sealed, with internal constructors:** `TransactionManager` (since #1257) and
   `TransactionContext` (the most-consumed kernel contract, so every call on it is direct).
@@ -1083,7 +1081,7 @@ internal constructor and `new LockManager()`; the `ILockManager` interface and t
 lock manager of another type passed to `TransactionManager.Create` left a deferred writer's
 queued requests queued). The coordinator used to hand engine code a private decorator over the
 manager's lock manager; a sealed type cannot be decorated, so the decorator became an internal
-mode of the one instance (plan §6.2), installed once by the coordinator
+mode of the one instance, installed once by the coordinator
 (`EnterEngineMode(manager.IsTracked)`):
 
 - the public `ReleaseAll` releases nothing for a transaction the transaction manager still
@@ -1741,8 +1739,7 @@ no stream-level failure rejects one record and leaves the storage online.
 ## Diagnostics
 
 The kernel raises its own events through one internal event source, named for the assembly:
-`Assimalign.Cohesion.Database.Transactions` (`src/Internal/EventSource/TransactionEventSource.cs`;
-catalog: `docs/programs/DATABASE_EVENT_SOURCES_PLAN.md` §4.3). Every engine model composes its
+`Assimalign.Cohesion.Database.Transactions` (`src/Internal/EventSource/TransactionEventSource.cs`). Every engine model composes its
 database's kernel through `TransactionCoordinator`, so the one source covers the transactions of
 all five engines. The explicit transaction a session runs is the root's
 (`Assimalign.Cohesion.Database`); the events here are the kernel transactions: one under each
@@ -1761,7 +1758,7 @@ so the coordinator hands `Storage.Name` to the two it builds, through internal m
 events the coordinator writes itself read the name from its storage inside the enabled check. A
 standalone `TransactionManager.Create` or `new LockManager()` reports an empty `database`.
 
-**Payloads carry identifiers only** (event-source.md rule 11; plan D8): a sequence, a lock mode,
+**Payloads carry identifiers only** (event-source.md rule 11; #1343 D8): a sequence, a lock mode,
 a lock resource's kind and object id, a storage-offline cause, counts, and, for the kernel's own
 device and infrastructure failures (events 4, 5, 11, 13 and 17), an exception's type full name
 and `Message`. No record, key or value. **`resource` never carries an entry's id**
@@ -1818,7 +1815,7 @@ cause captured when the request leaves the queue drives both this event and its 
 registration is disposed inside that `try`, as soon as the await ends and before the stop is
 written, the order the wait had before it was traced. The wait is timed whether or not anyone
 listens: it already costs a queued waiter, a completion source and a registration, and a listener
-that attaches during a long wait then learns its full length (plan D5 (b)). The deadlock victim's
+that attaches during a long wait then learns its full length (#1343 D5). The deadlock victim's
 event is written after the lock table's lock is released, just before the refusal is thrown; a
 victim a grant chose has its event written after the lock is released, just before its wait is
 failed. `LockWaitBlocked` (19) is written on the timer's thread, after the lock table's lock that
@@ -1830,14 +1827,14 @@ as Storage's own `StorageOffline` is; a listener's synchronous work runs there, 
 the buffer pool's events. No other event here is written under the lock table's or the manager's
 lock.
 
-**The slow-lock-wait threshold** is an EventSource argument, not API (plan D7): each session that
+**The slow-lock-wait threshold** is an EventSource argument, not API (#1343 D7): each session that
 enables the source sets it to its `SlowLockWaitThresholdMs` argument, or to 1000 ms when it passes
 none or a value that is not a finite, non-negative number, as the in-process forwarder does. The
 last enabling session wins, and any session's disable restores the 1000 ms default until the next
 enable, as the root's `SlowStatementThresholdMs` does: a brief tool session's 0 ms never outlives
 it under a forwarder that stays enabled. PostgreSQL logs lock waits
 past `deadlock_timeout` (1 s) by default (`log_lock_waits`, `src/backend/storage/lmgr/proc.c:1700`);
-the 1000 ms default follows it, pending owner question Q2 of the plan:
+the 1000 ms default follows it (#1343 Q2, applied 2026-10-08).
 
 ```bash
 dotnet-trace collect --process-id <pid> \
@@ -1865,11 +1862,11 @@ expose retained pin registrations. A pin keeps its ordinary manager registration
 end claim and lock release. It writes no journal lifecycle records (#1280); registered statement
 snapshots without kernel contexts are outside #1351. The lock counters count every lock manager.
 The transaction rates move once at a non-pin kernel transaction's begin and once at its end,
-which is once per autocommit statement (plan D6 reads statement throughput from
+which is once per autocommit statement (#1343 D6 reads statement throughput from
 `transactions-per-second`), beside a per-database lock; only writers append journal records
 (#1280). No counter moves per row or per frame. The transaction and lock backing fields are process-global and sit
 together, so the begin and end `Interlocked` operations of every database in the process share
-them (plan D6 sanctions these counters).
+them (#1343 D6 sanctions these counters).
 
 **A begin racing the coordinator's disposal.** `BeginAsync` tracks the context after the
 manager's begin returns. The coordinator's disposal aborts every active context and then clears

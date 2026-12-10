@@ -13,8 +13,8 @@ implementation's core runs.
   area is concrete-first (`.claude/rules/database-area.md`), and this base is an
   inverted seam: the model servers in other assemblies call it, and the application
   implements it, so its constructor is `protected`. The public `AuthenticateAsync` is
-  non-virtual. It rejects a null database or principal and a canceled token, then
-  calls the `protected abstract AuthenticateCoreAsync`, so an implementation never
+  non-virtual. Owner decision 28 (2026-10-06) puts the null database/principal guards and
+  cancellation check before the call to `protected abstract AuthenticateCoreAsync`, so an implementation never
   sees a null name or an already-canceled call. `AllowAll` is a static property on the
   base that returns an internal leaf (the `Aes.Create()` shape). The base replaced the
   `IDatabaseAuthenticator` interface and the static `DatabaseAuthenticator` factory
@@ -68,12 +68,10 @@ authenticator and every application's.
 | 3 | `AuthenticationFailed` | Error | `authenticator`, `database`, `principal`, `exceptionType` (full name), `exceptionMessage` |
 
 A verdict is Verbose: the model server's own refused-handshake warning is the operator-facing
-record of a rejection. A core that throws is an infrastructure failure, so an Error. A cancellation
-is not a failure and writes nothing, which narrows the plan's catalog ("when the core throws"): a
-server's authentication timeout cancels the core, so it leaves no Security event, and the model
-server's own handshake event is its record. The evidence is never written; the principal is (owner
-question Q4 of the event-source plan). The database and principal are what an unauthenticated peer
-sent in its startup frame, which bounds neither below a frame's size, so each is cut to 256
+record of a rejection. A core that throws is an infrastructure failure, so an Error. Cancellation
+during authentication writes no Security event. The model server reports its own handshake timeout.
+Authentication events identify the principal and omit the evidence (#1343 Q4). The database and
+principal come from the peer's startup frame, so each is cut to 256
 characters and marked with `...`, as the model servers cut the same names in `HandshakeRefused`
 and the root cuts the principal in `ServerSessionAuthenticated`. An authenticator's failure is an
 infrastructure failure, so event 3 keeps the exception's `Message` (the area's failure rule in

@@ -156,10 +156,9 @@ session close; the SQL design records its bounded result and reader ownership.
 
 Database.Execution owns the non-virtual ordinal row guards and protected typed cores used by
 all six sealed row leaves, including plan descriptions and the remote Documents row.
-Database.Language owns non-virtual parser/analyzer entry points; its DESIGN records source
-retention, model serialization and the real SqlQueryParserOptions subtype. Existing conversions,
-result streaming, grammar, wire and disk formats remain unchanged. The remaining public
-interface inventory is exactly the three application composition seams and the Testing factory.
+See the [row access contract](../../Assimalign.Cohesion.Database.Execution/docs/DESIGN.md#row-access-contract-1264)
+for ordinal checks and conversions. [Parser and analyzer entry points](../../Assimalign.Cohesion.Database.Language/docs/DESIGN.md#parser-and-analyzer-type-shape-audit-1264)
+cover model serialization, source retention and the `SqlQueryParserOptions` subtype.
 
 ## Shared plan-description contract (#1522)
 
@@ -260,9 +259,9 @@ surface. Child roots never reference the root.
 
 ## Phase 29 composition contract (current)
 
-The approved [hosting composition](../../../../docs/programs/DATABASE_HOSTING_DESIGN.md) supersedes the historical builder/worker descriptions below. `IDatabaseApplicationBuilder` exposes exactly borrowed `AddEngine(DatabaseEngine)`, owned and named `AddEngine(string name, Func<IDatabaseApplicationContext, DatabaseEngine>)`, and one-shot `Build()`. The owned overload names the engine as its first argument, so the hosting layer reserves the name, and refuses a duplicate, when a model verb registers the engine, before any factory runs (owner decision 52 of 2026-10-09): a model's factory can open and provision databases, which a duplicate engine must never reach. The nameless factory overload is deleted. There is no builder engine enumeration, application-level AddServer, or Use stage. `IDatabaseApplication` inherits `IAsyncDisposable`; its context observes every engine (`IReadOnlyList<DatabaseEngine> Engines`), nested servers (`IReadOnlyList<DatabaseServer> Servers`), and ordinal `GetEngine(name)` lookup, which returns the root base; the static extension `GetEngine<TEngine>(name) where TEngine : DatabaseEngine` (`Extensions/DatabaseApplicationContextExtensions.cs`) returns a model's engine typed, refusing an engine of another type with `InvalidOperationException`. These three are three of the area's five kept interfaces (`database-area.md`); since phase 6 of the concrete-types plan (#1262) they name the root bases, and every other root interface is deleted. All four named engine operations use the existing `DatabaseName` value object; its implicit string conversions preserve straightforward callers while implementations use the typed contract.
+The approved [hosting composition](../../../../docs/programs/DATABASE_HOSTING_DESIGN.md) supersedes the historical builder/worker descriptions below. `IDatabaseApplicationBuilder` exposes exactly borrowed `AddEngine(DatabaseEngine)`, owned and named `AddEngine(string name, Func<IDatabaseApplicationContext, DatabaseEngine>)`, and one-shot `Build()`. The owned overload names the engine as its first argument, so the hosting layer reserves the name, and refuses a duplicate, when a model verb registers the engine, before any factory runs (owner decision 52 of 2026-10-09): a model's factory can open and provision databases, which a duplicate engine must never reach. The nameless factory overload is deleted. There is no builder engine enumeration, application-level AddServer, or Use stage. `IDatabaseApplication` inherits `IAsyncDisposable`; its context observes every engine (`IReadOnlyList<DatabaseEngine> Engines`), nested servers (`IReadOnlyList<DatabaseServer> Servers`), and ordinal `GetEngine(name)` lookup, which returns the root base; the static extension `GetEngine<TEngine>(name) where TEngine : DatabaseEngine` (`Extensions/DatabaseApplicationContextExtensions.cs`) returns a model's engine typed, refusing an engine of another type with `InvalidOperationException`. These three application interfaces and the Database.Testing factory are the area's four public interfaces. All four named engine operations use the existing `DatabaseName` value object; its implicit string conversions preserve straightforward callers while implementations use the typed contract.
 
-Each model ships a sealed engine builder (`SqlDatabaseEngineBuilder` and its siblings) with typed `AddWorker(Func<TEngine, DatabaseEngineWorker>)` and `AddServer(Func<TEngine, DatabaseServer>)`; the former root `IDatabaseEngineBuilder` they implemented is deleted (row 6 of the plan). Shared construction/rollback source is owned in this project's `shared/Engine/` (`DatabaseEngineBuilderState<TEngine>`) and compiled by each model through `CohesionSharedSource`. Since B3 of the engine extensibility design the state also holds the databases a non-SQL builder declares (`AddDatabase(name)`), hands them to the built engine and opens or creates each before the build returns, disposing the engine on a failure; `shared/Engine/DatabaseDeclarations.cs` words the duplicate-declaration and drop refusals for all five models (the SQL builder keeps its richer declarations), `shared/Engine/DatabaseEngineOptionChecks.cs` makes each model's option checks name the engine (`{Model} engine '{name}': {Option} …`), and `shared/Engine/DatabaseFileNames.cs` is the one name rule every model applies to a database it stores and the one mapping from a name to its directory and file sets (the rule is checked in each engine's create, open and drop cores and by each builder's `AddDatabase`; see "A database's name maps to its files", below). No model options type carries an engine name: the name is the builder's, or `Create(name, options)`'s. No separate generic application composition algorithm consumes arbitrary model options. The 2026-10-02 ruling that omitted typed worker/server factory overloads is superseded (D5): since step P4.0 the shared build state is typed over each model's engine, and since phase 4 each model's sealed builder offers typed `AddWorker` and `AddServer` ("Root bases", below).
+Each model ships a sealed engine builder (`SqlDatabaseEngineBuilder` and its siblings) with typed `AddWorker(Func<TEngine, DatabaseEngineWorker>)` and `AddServer(Func<TEngine, DatabaseServer>)`. Shared construction/rollback source is owned in this project's `shared/Engine/` (`DatabaseEngineBuilderState<TEngine>`) and compiled by each model through `CohesionSharedSource`. Since B3 of the engine extensibility design the state also holds the databases a non-SQL builder declares (`AddDatabase(name)`), hands them to the built engine and opens or creates each before the build returns, disposing the engine on a failure; `shared/Engine/DatabaseDeclarations.cs` words the duplicate-declaration and drop refusals for all five models (the SQL builder keeps its richer declarations), `shared/Engine/DatabaseEngineOptionChecks.cs` makes each model's option checks name the engine (`{Model} engine '{name}': {Option} …`), and `shared/Engine/DatabaseFileNames.cs` is the one name rule every model applies to a database it stores and the one mapping from a name to its directory and file sets (the rule is checked in each engine's create, open and drop cores and by each builder's `AddDatabase`; see "A database's name maps to its files", below). No model options type carries an engine name: the name is the builder's, or `Create(name, options)`'s. No separate generic application composition algorithm consumes arbitrary model options. The 2026-10-02 ruling that omitted typed worker/server factory overloads is superseded (D5): since step P4.0 the shared build state is typed over each model's engine, and since phase 4 each model's sealed builder offers typed `AddWorker` and `AddServer` ("Root bases", below).
 
 Workers remain scheduled and quiesced by their engine. Every worker derives from `DatabaseEngineWorker`, whose non-virtual `Run(CancellationToken)` is the pump the engine runs on the thread it owns. `DatabaseEngine.Servers` enables hosting to discover nested servers. Engines own factory-produced workers and servers; hosting snapshots servers for lifecycle only. Application-created engines are disposed by the application; instance-registered engines remain caller-owned.
 
@@ -279,19 +278,9 @@ classDiagram
 
 ## Root bases (concrete-types plan, phases 3 and 6, #1259 and #1262)
 
-The area's concrete-first rule (`.claude/rules/database-area.md`, owner decision O34a) replaces
-the root's engine-model interfaces with abstract bases whose public members are non-virtual and
-call protected cores (the ADO.NET shape). Phase 3 of
-[the plan](../../../../docs/programs/DATABASE_CONCRETE_TYPES_PLAN.md) added the bases **beside**
-the interfaces, each implementing its old interface (explicitly where the base retyped a member),
-so `Database.Hosting`, `Database.Embedded` and every model kept compiling against the interfaces.
-Each model moved its leaves onto them in its own phase-4 PR (#1260), KeyValuePair first, Graph
-second, Documents third, Blob fourth and Sql last. Phase 6 (#1262) retyped the hosting layer,
-`Database.Embedded` and the kept composition seams onto the bases and deleted the ten root
-interfaces, the bridges' explicit implementations and the server context (`IDatabaseServerContext`,
-the four model context classes and the test doubles' contexts): the bases are the API, and
-the root keeps only `IDatabaseApplication`, `IDatabaseApplicationBuilder` and
-`IDatabaseApplicationContext`. Every base carries the deviation marker.
+Hosting and Embedded use the same abstract bases as the five models. Public non-virtual members
+own the lifecycle checks and invoke protected model cores. The three root interfaces describe
+application composition under [O34a](../../../../docs/DEVELOPER_EXPERIENCE_DESIGN.md#4-decisions-in-force).
 
 | Base | Replaced (deleted in phase 6) | The leaf supplies | The base owns |
 |---|---|---|---|
@@ -335,7 +324,7 @@ carried: `DatabaseEngine` and `DatabaseInstance` are `IAsyncDisposable` and `IDi
   other models use null/defaults. Neither path needs an options wrapper or generic virtual
   dispatch, and the default handoff allocates nothing. First-chance exception callbacks and
   listeners can re-enter creation without inheriting another call's state.
-- **Engine composition is attached, then frozen** (§6.5 of the plan). A leaf's constructor attaches
+- **Engine composition is attached, then frozen.** A leaf's constructor attaches
   its built-in workers and its build path attaches the composed workers and servers through the
   protected, non-virtual `AttachWorker` and `AttachServer`, then calls `CompleteComposition()`;
   an attach after that throws `InvalidOperationException` (`ObjectDisposedException` after
@@ -376,8 +365,7 @@ carried: `DatabaseEngine` and `DatabaseInstance` are `IAsyncDisposable` and `IDi
   lane workers join the work they left running), then the leaf closes its databases
   (`DisposeAsyncCore`). Every step runs whatever an earlier one threw, and the failures are
   reported together in one `AggregateException`.
-- **A worker belongs to one engine and is released once, by its owner** (plan row 7, landed with
-  the last model's phase-4 PR). `DatabaseEngineWorker` has a `protected virtual DisposeAsyncCore`
+- **A worker belongs to one engine and is released once, by its owner.** `DatabaseEngineWorker` has a `protected virtual DisposeAsyncCore`
   release hook with an empty default, the second lifecycle hook beside `WaitForTrigger`, and no
   public disposal: it is neither `IAsyncDisposable` nor `IDisposable`. `AttachWorker` claims the
   worker before it starts the pump and refuses one that is not free (another engine owns it, or
@@ -394,8 +382,8 @@ carried: `DatabaseEngine` and `DatabaseInstance` are `IAsyncDisposable` and `IDi
   worker was `IAsyncDisposable` with a public, ownership-guarded `DisposeAsync`, on the reading
   that only an internal entry could keep it off the public surface; the review applied the
   protected-static shape instead, which needs no grant.
-- **The explicit-transaction state machine lives once, in `DatabaseTransaction`** (§6.4 of the
-  plan; #1188, #1225, #1226). Graph, Documents, Blob and KeyValuePair each carried a copy. One end
+- **The explicit-transaction state machine lives once, in `DatabaseTransaction`** (#1188,
+  #1225, #1226). Graph, Documents, Blob and KeyValuePair each carried a copy. One end
   gate serializes commit, rollback, disposal, an abort for a failed operation (`AbortAsync`) and
   the session's teardown (`CloseAsync`). `AbortAsync` is `protected`: no root type calls it, and a
   model session reaches it through its own leaf either way. `IsOpen`, `IsUsable`, `CreateRefusal`
@@ -514,18 +502,10 @@ carried: `DatabaseEngine` and `DatabaseInstance` are `IAsyncDisposable` and `IDi
   throws `ObjectDisposedException`); stop is idempotent and runs for a server that never started,
   so the leaf releases its listener either way; disposal stops. One gate serializes start and
   stop. Blob's server differed on one path until its phase-4 PR moved it onto the base (below).
-- **Departures from the plan's rows, as landed.** The plan's `DatabaseServerSession` constructor
-  took the protocol version and principal; a server session exists from accept, before either is
-  known, so the base generates the identity and takes the two values through protected one-shot
-  setters. Rule 6 of `database-area.md` still lists the protocol version and principal among the
-  values fixed at construction; amending it is an owner decision, open at the phase-3 merge (plan
-  §7). The plan's `Abort(Exception)` is `AbortAsync`, because the abort rolls back under the end
-  gate, and the teardown's `CloseAsync` (Documents, Blob and KeyValuePair carried it) joined it.
-  `OfflineDatabases` arrived on the former `IDatabaseEngine` after the plan (#1243) and is the
-  engine's one abstract public member.
-- **What moves in phase 4, per model.** Adopting the bases changes a model's behavior only where
-  the base consolidates; §6.4 of the plan lists each change, and each model's PR updates the
-  assertions it moves:
+- **Server session identity.** The base creates the ID on accept. Protected one-shot setters
+  record the version negotiated during the handshake and the principal authenticated by the
+  server (owner decision 30, 2026-10-06).
+- **Shared lifecycle behavior.** The following checks and outcomes apply across the models.
   - the messages above, the session-disposal shape (always an `AggregateException` named "The
     session failed to close.": Graph, Documents and Blob change only the message, while SQL and
     KeyValuePair, whose teardown let the transaction's failure out unwrapped, gain the wrapper) and
@@ -541,8 +521,7 @@ carried: `DatabaseEngine` and `DatabaseInstance` are `IAsyncDisposable` and `IDi
     at session disposal with the teardown cause;
   - Blob's server, whose start refused while its engine is not running left the server inert (a
     later start could retry, and a later stop disposed the listener): under the base that start is
-    terminal, so its start core disposes the listener before it rethrows (landed with Blob's
-    phase-4 PR; the terminal refusal is pending owner confirmation, plan §7);
+    terminal, so its start core disposes the listener before it rethrows (owner decision 31, 2026-10-06);
   - the worker-name uniqueness check for the models that did not check it, and the engine disposal
     order for SQL and KeyValuePair (all workers last attached first, instead of the checkpointer
     first);
@@ -1084,7 +1063,7 @@ ordinary storage transaction contention is retried as busy.
   package that wants a registration verb to reference the composition surface,
   which is precisely what the hosting-isolation rule forbids.
 - **Schemas and their provisioning belong to the model** (owner decisions 49 to 51 of
-  2026-10-09, B1 of `docs/programs/DATABASE_ENGINE_EXTENSIBILITY_DESIGN.md`). The root holds no
+  2026-10-09). The root holds no
   schema type. It used to carry a model-agnostic `CompiledSchema` identity (format, name, engine
   model, canonical document and its hash), a `SchemaMigrationResult` value, and a
   `DatabaseInstance` capability (`SupportsSchemaProvisioning`, `ApplySchemaAsync`) that a hosting
@@ -1300,15 +1279,14 @@ shipped-assembly visibility grant, no project-reference change and no NativeAOT-
 ## Diagnostics
 
 The root raises its own events through one internal event source, named for the assembly:
-`Assimalign.Cohesion.Database` (`src/Internal/EventSource/DatabaseEventSource.cs`; #1268 review,
-extended by batch B1 of `docs/programs/DATABASE_EVENT_SOURCES_PLAN.md`). A behavior every model
+`Assimalign.Cohesion.Database` (`src/Internal/EventSource/DatabaseEventSource.cs`). A behavior every model
 shares lives once in the root bases (`database-area.md`, rule 8), so its events are written once,
 here: every model's engine, worker, server, server session, session and explicit transaction
-derives from these bases, and the one source covers all five models (the plan's D1). The model
+derives from these bases, and the one source covers all five models (#1343 D1). The model
 sources carry only what a model owns (its server's accept loop and sessions, Graph and Documents
 index recovery); the kernel children (`Database.Storage`, `Database.Transactions`,
 `Database.Indexing`) and the wire and client packages have sources of their own
-([`docs/resources/Database/DESIGN.md`](../../../../docs/resources/Database/DESIGN.md), "Diagnostics").
+([area Diagnostics](../../../../docs/resources/Database/DESIGN.md#diagnostics-one-event-source-per-assembly)).
 
 Levels follow `event-source.md` rule 7: `Error` is an operation that failed, `Warning` degraded but
 recovered, `Informational` lifecycle, `Verbose` per-operation detail. `Start`/`Stop` pairs are only
@@ -1331,7 +1309,7 @@ forwards, so keywords scope out-of-process tools only.
 | 6 | `EngineDisposeStart` | Informational | — | `engineName`, `model` | `DatabaseEngine.DisposeAsync`, after the once-only exchange |
 | 7 | `EngineDisposeStop` | Informational | — | `engineName`, `model`, `status` (`Success`; `Error` when a component failed to close, or for an `OutOfMemoryException` no step catches), `failureCount`, `durationMilliseconds` | the same, on every path, from a `finally` |
 | 8 | `WorkerLoopFaulted` | Error | — | `engineName`, `workerName`, `workerKind`, `exceptionType`, `exceptionMessage` | the engine's pump, when a worker's `Run` returned before the engine stopped it or threw (the base's loop allows neither; the frame and its event are kept so the pump never ends silently) |
-| 9 | `DatabaseCreated` | Informational | — | `engineName`, `model`, `database`, `durationMilliseconds` | `CreateDatabaseAsync`, including SQL's collation overload through this same NVI (batch D part 1); event 13 follows the same path, with no model-side duplicate writer |
+| 9 | `DatabaseCreated` | Informational | — | `engineName`, `model`, `database`, `durationMilliseconds` | `CreateDatabaseAsync`, including SQL's collation overload through this same NVI; event 13 follows the same path, with no model-side duplicate writer |
 | 10 | `DatabaseOpened` | Informational | — | `engineName`, `model`, `database`, `waitedForClose`, `durationMilliseconds` | `OpenDatabaseAsync`, once per instance an open made: an open that returns the instance the leaf already held writes nothing, and concurrent first opens of a closed database, which share one instance, write it once |
 | 11 | `DatabaseDropped` | Informational | — | `engineName`, `model`, `database` | `DropDatabaseAsync` |
 | 12 | `DatabaseClosed` | Informational | — | `engineName`, `model`, `database` | `ForgetClosedDatabase`, which every first close reaches: a holder's, a drop's, a reopen's after the database went offline, the engine's disposal |
@@ -1365,14 +1343,13 @@ reports several failures of one database (one per file set) counts once, and the
 the engine's `WorkerFailureMinimumPasses` is compared with (owner decision 42; the window is
 timed, not counted, and is in the give-up's reason).
 
-**Payloads.** Names follow the plan's vocabulary, so one query works across every Database
-source: `engineName`, `model` (the `EngineModel` name), `database`, `sessionNumber`,
+**Payloads.** The same names appear across Database sources: `engineName`, `model` (the `EngineModel` name), `database`, `sessionNumber`,
 `transactionId`, `workerName`, `workerKind`, `exceptionType`, `exceptionMessage`,
 `durationMilliseconds`. `sessionNumber` is a process-wide sequence the base gives a session the
 first time an event needs it (no public surface). No payload carries statement text, parameter
-values, keys, values or authentication evidence (rule 11; the plan's D8, owner question Q3): a
+values, keys, values or authentication evidence (rule 11, #1343 Q3): a
 statement is located by its session, its request kind, its status and its diagnostic code, and a
-principal's name is an identifier (owner question Q4), cut to 256 characters because the peer sent
+principal's name is an identifier (#1343 Q4), cut to 256 characters because the peer sent
 it. The area's one failure rule
 ([`docs/resources/Database/DESIGN.md`](../../../../docs/resources/Database/DESIGN.md#diagnostics-one-event-source-per-assembly))
 applies: an operation's failure (a statement, an aborted transaction, a commit) is written by its
@@ -1403,7 +1380,10 @@ before parsing write no root statement event. Event 10 is throttled to one per s
 with `suppressedCount`; its occurrence counter includes suppressed and disabled reports.
 Blob has no execute member; its operations use kernel, server and client events.
 
-**Cost while nobody listens** (rule 9; the plan's D5). Every write is behind
+`StatementFailed` (28) reports every enabled failure, including caller errors (#1343 Q1).
+Rate limiting this event remains open (#1576).
+
+**Cost while nobody listens** (rule 9; #1343 D5). Every write is behind
 `IsEnabled(level, keywords)`, and every string a payload needs is computed inside that check. The
 members that time their work (both `ExecuteAsync` overloads, `CreateDatabaseAsync`,
 `OpenDatabaseAsync`, `DropDatabaseAsync`) return their core directly while the source is disabled.
@@ -1425,7 +1405,7 @@ synchronous core); under a `Warning` listener (an application that forwards at `
 allocates nothing for a synchronous core in an optimized or an unoptimized build.
 
 **Arguments.** `SlowStatementThresholdMs` sets how long a statement runs before event 27 reports it,
-in milliseconds; the default is 1000 (the plan's D7, owner question Q2). Each enabling session sets
+in milliseconds; the default is 1000 (#1343 Q2). Each enabling session sets
 it, to its argument or, when it passes none or one that is not a finite non-negative number, to the
 default, so the last session to enable the source wins. A session that disables the source
 restores the default, so a brief tool session's threshold never outlives it; another session that
@@ -1435,7 +1415,7 @@ set its own loses it then too. The in-process forwarder passes no arguments and 
 **Counter.** `current-sessions` ("Current Sessions", a gauge): sessions constructed and not yet
 closed, process-wide. The `DatabaseSession` constructor counts a session in and its one close
 transition counts it out, whether or not anyone listens, so a tool that attaches late reads the exact
-value. It is created on the first enable command. No per-statement counter is kept (the plan's D6:
+value. It is created on the first enable command. No per-statement counter is kept (#1343 D6,
 a process-global `Interlocked` on every statement is a contention point); throughput is the kernel's
 `transactions-per-second`, since every autocommit statement is one kernel transaction.
 
@@ -1460,8 +1440,8 @@ root, and the root may expose no public entry point into this internal source
 (`.claude/rules/event-source.md`, rule 2). The hosting module's source reports the application's
 reopen of such a database (`Assimalign.Cohesion.Database.Hosting`, owner decision 22).
 
-Not instrumented here: schema provisioning, which left the root for the SQL model (owner decision
-50); its events are the SQL source's (the engine extensibility design's §8).
+The SQL model owns schema provisioning (owner decision 50, 2026-10-09) and emits its
+[provisioning events](../../Assimalign.Cohesion.Database.Sql/docs/DESIGN.md#diagnostics).
 
 ## AOT posture
 

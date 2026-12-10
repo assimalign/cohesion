@@ -2,8 +2,8 @@
 	<PropertyGroup>
 		<RootNamespace>Assimalign.Cohesion.Database.Sql.Benchmarks</RootNamespace>
 		<!--
-		    The SQL engine's NativeAOT statement benchmark (DATABASE_ENGINE_EXTENSIBILITY_DESIGN.md
-		    section 10): an in-memory engine over a 100,000-row table, cases Q1 to Q3 and Q7, best of
+		    The SQL engine's NativeAOT statement benchmark uses an in-memory engine over a
+		    100,000-row table for cases Q1 to Q3 and Q7, best of
 		    five medians with bytes per row from GC.GetAllocatedBytesForCurrentThread. It lives here,
 		    beside the library it measures, until cohesion-benchmarks has a Database harness. It is a
 		    harness, not a library: never packed, and outside the resource guards by its samples/ path.

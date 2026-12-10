@@ -13,8 +13,7 @@ using Assimalign.Cohesion.Database.Execution;
 namespace Assimalign.Cohesion.Database.Sql.Benchmarks;
 
 /// <summary>
-/// The SQL engine's NativeAOT statement benchmark (section 10 of
-/// <c>docs/programs/DATABASE_ENGINE_EXTENSIBILITY_DESIGN.md</c>). Each case runs once to warm up,
+/// The SQL engine's NativeAOT statement benchmark. Each case runs once to warm up,
 /// then a fixed number of measured iterations; the report gives every iteration and the median
 /// and best of them, in nanoseconds per row (Q1 to Q3) or per statement (Q7), wall clock and process
 /// processor time, with the bytes the measuring thread allocated per row or statement

@@ -3472,11 +3472,8 @@ builder implements no root interface: no Hosting code consumed
 
 ## Concrete types (concrete-types plan, phase 4, #1260)
 
-The model is the second to adopt the root bases
-([plan](../../../../docs/programs/DATABASE_CONCRETE_TYPES_PLAN.md) `7). Its public types
-are sealed leaves; it has no public interface left, and no `Abstractions/` folder. Its
-child roots collapsed the same way: `GraphCatalog` and `GraphStore` are sealed types behind
-their `Open` factories.
+The engine, database, session and transaction are sealed leaves of the root bases.
+The `Open` factories construct the sealed `GraphCatalog` and `GraphStore`.
 
 | Type | Base | Was |
 |---|---|---|
@@ -3551,8 +3548,7 @@ This model's public create uses null/defaults; the root continues to own validat
 create telemetry, with no per-call options allocation or additional model event.
 
 The model raises its own events through one internal event source, named for the assembly:
-`Assimalign.Cohesion.Database.Graph` (`src/Internal/EventSource/GraphDatabaseEventSource.cs`;
-database event-sources plan, batch B5). It reports the wire server and its sessions, the index
+`Assimalign.Cohesion.Database.Graph` (`src/Internal/EventSource/GraphDatabaseEventSource.cs`). It reports the wire server and its sessions, the index
 recovery of a reopened database, and the wire statement that fails to parse. A statement's
 outcome, the engine, its databases and its workers are the root source's
 (`Assimalign.Cohesion.Database`); kernel transactions, locks and storage are the Transactions and
@@ -3581,6 +3577,9 @@ four servers.
 | 17 | `IndexBuildEnded` | Informational | — | `database`, `objectId`, `succeeded` |
 | 18 | `PagesReclaimed` | Informational | — | `database`, `objectId`, `pages` |
 
+`StatementParseFailed` (12) reports each enabled failure before root execution. Rate limiting
+this wire-path event remains open (#1576).
+
 `SessionClosed`'s `reason` is `PeerClosed`, `Terminated`, `IdleTimeout`, `Shutdown` (the
 graceful drain closed it at a frame boundary), `HandshakeTimedOut`, `HandshakeRefused`,
 `ProtocolViolation`, `Cancelled` (the server stopped or aborted the session mid-frame),
@@ -3591,22 +3590,23 @@ not Startup and an answer that is not AuthenticateResponse, with `UnsupportedVer
 (#1243). `SessionFaulted` is the catch-all that used to leave only an internal-error frame; the
 handshake timeout and the session-close failures were silent before.
 
-**A peer that hangs up is not a fault** (plan D9). A transport failure from the peer's side
+**A peer that hangs up is not a fault** (#1343 D9). A transport failure from the peer's side
 reaches the pump as the TCP driver's raw `SocketException`, a `ConnectionException`
 (`ConnectionResetException`, `ConnectionAbortedException`), or an `IOException` that wraps one.
-The four servers classify it with one rule, in identical private copies (`TransportCloseReason`,
-plan D2), and close the session with `TransportFailed` or `ConnectionAborted`, writing no
-`SessionFaulted` and no error frame. A bare `IOException` stays a fault: it can be the storage
+All five model servers use the same `TransportCloseReason` rule. A direct
+`ConnectionAbortedException` closes the session with `ConnectionAborted`. The other matched
+exceptions close it with `TransportFailed`. Neither path writes
+`SessionFaulted` or an error frame. A bare `IOException` stays a fault: it can be the storage
 device's. The TCP driver reports a reset its receive sees as the end of the stream, so a session
 idle in its ready loop that the peer resets closes as `PeerClosed`; a reset that fails a send the
 pump is blocked in raises the raw `SocketException`, which was a `SessionFaulted` (Error) before
 this rule. Under the duplex contracts (#1459) a transport signals `ConnectionClosed` as soon as it sees
 the close, and the session's lifetime follows that token, so a reset can also end the blocked read
 or write as a cancellation the server did not request: the pump reports it as `TransportFailed`
-too, and keeps `Cancelled` for the server's own stop or abort. **A session leaves the server once**: its cleanup releases its resources in a `try`
-and completes the session with the server in the `finally`, so a disposal that throws, which
-still propagates, neither leaves `current-server-sessions` raised nor skips `SessionClosed`, and
-its `MaxSessions` slot is freed.
+too, and keeps `Cancelled` for the server's own stop or abort. Cleanup reports each disposal
+failure other than `OutOfMemoryException` and attempts the remaining releases. Its `finally`
+notifies the server. Only a successful removal frees the slot and records `SessionClosed`,
+so the session is counted out once even when disposal throws.
 
 Every open of an existing database writes `IndexRecoveryStart` and `IndexRecoveryStop` around
 `GraphStore.RecoverIndexesAsync`, from the constructor that recovers it; a create writes neither.

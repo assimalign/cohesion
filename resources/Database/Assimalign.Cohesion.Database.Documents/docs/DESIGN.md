@@ -413,8 +413,8 @@ session-less copies that always ran automatic transactions. The engine has one w
 so a write through one of them while the caller's own session held an explicit transaction's
 writer lock waited for that transaction, and a caller that awaited it before ending the
 transaction waited until the call's token was canceled. With the session as the one entry point
-that self-wait cannot happen. `session.Database` is the unbound database (option B of the
-concrete-types plan, §6.6): disposing it closes the database for every session, never the
+that self-wait cannot happen. `session.Database` is the unbound database. Disposing it
+closes the database for every session, never the
 session itself. Once that close ends the engine forgets the database, so a later
 `OpenDatabaseAsync` opens it again from its files ("Lifecycle and durability", owner decision 33).
 
@@ -2707,11 +2707,9 @@ builder implements no root interface: no Hosting code consumed
 
 ## Concrete types (concrete-types plan, phase 4, #1260)
 
-The model is the third to adopt the root bases
-([plan](../../../../docs/programs/DATABASE_CONCRETE_TYPES_PLAN.md) §7), after KeyValuePair and
-Graph. Its public types are sealed leaves; it has no public interface left, and no
-`Abstractions/` folder. Its child root collapsed the same way: `DocumentCatalog` is a sealed
-type behind its `Open` factory. DocumentDatabaseServer is a sealed DatabaseServer leaf; its session is internal sealed and calls the internal statement entry.
+The engine, database, session and transaction are sealed leaves of the root bases.
+`DocumentCatalog.Open` constructs the sealed catalog. `DocumentDatabaseServer` is a sealed
+`DatabaseServer` leaf. Its internal sealed session calls the internal statement entry.
 
 | Type | Base | Was |
 |---|---|---|
@@ -2723,7 +2721,7 @@ type behind its `Open` factory. DocumentDatabaseServer is a sealed DatabaseServe
 | `DocumentDatabaseEngineBuilder` | none | `IDocumentDatabaseEngineBuilder` and its internal implementation |
 | `DocumentStorageStrategy` (internal abstract) | none | `IDocumentStorageStrategy` |
 
-- **Option B for the session's database** (plan §6.6). The session-bound view gave `Dispose` two
+- **The session's database.** The session-bound view gave `Dispose` two
   meanings: disposing a session's database closed the session, disposing the database itself
   closed the database. The session now runs its collection operations itself
   (`CreateCollectionAsync`, `GetCollectionAsync`, `DropCollectionAsync`, `GetCollectionsAsync`,
@@ -2737,7 +2735,7 @@ type behind its `Open` factory. DocumentDatabaseServer is a sealed DatabaseServe
   so the engine stays `Running`; until they did, option B made the version-purge worker's endless
   failure on a closed database, which a directly disposed database always caused, reachable from
   a session's own property.
-- **Session-only collection operations** (owner decision 32 of 2026-10-06, plan §6.6). Phase 4
+- **Session-only collection operations** (owner decision 32 of 2026-10-06). Phase 4
   kept the database's own `CreateCollectionAsync`, `GetCollectionAsync`, `DropCollectionAsync` and
   `GetCollectionsAsync`, which ran in autocommit outside any session. A write through one of them
   while the caller's session held an explicit transaction's writer lock waited for that
@@ -2765,7 +2763,7 @@ type behind its `Open` factory. DocumentDatabaseServer is a sealed DatabaseServe
   `CD06102`, the kernel calls and the translation of the kernel's exceptions. It keeps its
   per-statement rule (#1225): a failed statement aborts the explicit transaction through the
   base's `AbortAsync`, and a statement holds the session from its start to its end.
-- **What changed for a caller** (plan §6.4): a closed session fails every operation with "The
+- **What changed for a caller** (#1260): a closed session fails every operation with "The
   session is closed." (was "The document session is closed."); BEGIN refuses a closed session,
   then an active transaction or operation, then a canceled token, before the isolation-level and
   offline refusals, which came first; on an offline database BEGIN from the session that holds an
@@ -2821,8 +2819,7 @@ create telemetry, with no per-call options allocation or additional model event.
 
 The model raises its own events through one internal event source, named for the assembly:
 `Assimalign.Cohesion.Database.Documents`
-(`src/Internal/EventSource/DocumentDatabaseEventSource.cs`; database event-sources plan, batch
-B5). Engine sessions, statements, transactions and storage remain reported by the root, Transactions and Storage sources. This source owns index recovery and the wire server lifecycle. Recovery IDs 1-2 are preserved; Graph uses 10-11 for those events.
+(`src/Internal/EventSource/DocumentDatabaseEventSource.cs`). Engine sessions, statements, transactions and storage remain reported by the root, Transactions and Storage sources. This source owns index recovery and the wire server lifecycle. Recovery IDs 1-2 are preserved; Graph uses 10-11 for those events.
 
 | Id | Event | Level | Payload |
 | --- | --- | --- | --- |

@@ -171,8 +171,7 @@ Wire/client behavior and protocol remain unchanged.
 
 ## Concrete types (concrete-types plan, phase 5, #1261)
 
-The package has no public interface left and no `Abstractions/` folder
-([plan](../../../../docs/programs/DATABASE_CONCRETE_TYPES_PLAN.md) §7, "P5, as landed").
+The package exposes the following concrete types.
 
 | Type | Shape | Was |
 |---|---|---|
@@ -192,8 +191,7 @@ The package has no public interface left and no `Abstractions/` folder
   `KeyValueClient` and `KeyValueConnection` (Studio's key-value workspace was retyped), and an
   observer overrides `protected` hooks instead of implementing public ones. An observer cannot
   forward to another observer instance: outside this assembly the hooks are protected (CS1540),
-  so an application that needs several sinks fans out inside one subclass (plan §7, "P5, as
-  landed", owner review 38).
+  so an application that needs several sinks fans out inside one subclass (owner decision 38, 2026-10-07).
 - **Disposal is final for the instance.** The pool now reuses an internal connector behind a new core lease on
   every rent (#1313); `KeyValueConnection` keeps its own disposed flag, as `GraphConnection` and
   `BlobConnection` do: after `DisposeAsync` every command throws `ObjectDisposedException` before

@@ -1292,9 +1292,7 @@ internal on the builder as on the options (D9).
 
 ## Concrete types (concrete-types plan, phase 4, #1260)
 
-The model is the first to adopt the root bases
-([plan](../../../../docs/programs/DATABASE_CONCRETE_TYPES_PLAN.md) §7). Its public types
-are sealed leaves; it has no public interface left, and no `Abstractions/` folder.
+The engine, database, session and transaction are sealed leaves of the root bases.
 
 | Type | Base | Was |
 |---|---|---|
@@ -1330,7 +1328,7 @@ are sealed leaves; it has no public interface left, and no `Abstractions/` folde
   per-command rule for ordinary errors (the owner's 2026-10-04 decision); storage corruption
   and I/O failures abort through the base's `AbortAsync` (#1364). Commands do
   not take the session's operation hold.
-- **What changed for a caller** (plan §6.4): BEGIN on an active session fails with
+- **What changed for a caller** (#1260): BEGIN on an active session fails with
   "A transaction or operation is already active on this session." (was "A transaction
   is already active on this session."), and fails that way before the Serializable and
   offline refusals; BEGIN refuses a transaction the kernel ended under its caller
@@ -1371,8 +1369,7 @@ create telemetry, with no per-call options allocation or additional model event.
 
 The model raises its own events through one internal event source, named for the assembly:
 `Assimalign.Cohesion.Database.KeyValuePair`
-(`src/Internal/EventSource/KeyValueDatabaseEventSource.cs`; database event-sources plan, batch
-B5). It reports the wire server and its sessions. A command's outcome, the engine, its
+(`src/Internal/EventSource/KeyValueDatabaseEventSource.cs`). It reports the wire server and its sessions. A command's outcome, the engine, its
 databases and its workers are the root source's (`Assimalign.Cohesion.Database`); kernel
 transactions, locks and storage are the Transactions and Storage sources'. The SQL, Graph and
 Blob servers write events 1-9 with the same ids, names and payloads from their own sources
@@ -1418,22 +1415,23 @@ not Startup and an answer that is not AuthenticateResponse, with `UnsupportedVer
 (#1243). `SessionFaulted` is the catch-all that used to leave only an internal-error frame; the
 handshake timeout and the session-close failure were silent before.
 
-**A peer that hangs up is not a fault** (plan D9). A transport failure from the peer's side
+**A peer that hangs up is not a fault** (#1343 D9). A transport failure from the peer's side
 reaches the pump as the TCP driver's raw `SocketException`, a `ConnectionException`
 (`ConnectionResetException`, `ConnectionAbortedException`), or an `IOException` that wraps one.
-The four servers classify it with one rule, in identical private copies (`TransportCloseReason`,
-plan D2), and close the session with `TransportFailed` or `ConnectionAborted`, writing no
-`SessionFaulted` and no error frame. A bare `IOException` stays a fault: it can be the storage
+All five model servers use the same `TransportCloseReason` rule. A direct
+`ConnectionAbortedException` closes the session with `ConnectionAborted`. The other matched
+exceptions close it with `TransportFailed`. Neither path writes
+`SessionFaulted` or an error frame. A bare `IOException` stays a fault: it can be the storage
 device's. The TCP driver reports a reset its receive sees as the end of the stream, so a session
 idle in its ready loop that the peer resets closes as `PeerClosed`; a reset that fails a send the
 pump is blocked in raises the raw `SocketException`, which was a `SessionFaulted` (Error) before
 this rule. Under the duplex contracts (#1459) a transport signals `ConnectionClosed` as soon as it sees
 the close, and the session's lifetime follows that token, so a reset can also end the blocked read
 or write as a cancellation the server did not request: the pump reports it as `TransportFailed`
-too, and keeps `Cancelled` for the server's own stop or abort. **A session leaves the server once**: its cleanup releases its resources in a `try`
-and completes the session with the server in the `finally`, so a disposal that throws, which
-still propagates, neither leaves `current-server-sessions` raised nor skips `SessionClosed`, and
-its `MaxSessions` slot is freed.
+too, and keeps `Cancelled` for the server's own stop or abort. Cleanup reports each disposal
+failure other than `OutOfMemoryException` and attempts the remaining releases. Its `finally`
+notifies the server. Only a successful removal frees the slot and records `SessionClosed`,
+so the session is counted out once even when disposal throws.
 
 Counters are maintained whether or not anyone listens, on accept, rejection, close and command
 parse failure, never per row: `current-server-sessions` (gauge: up when the accept loop
