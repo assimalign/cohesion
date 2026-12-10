@@ -105,8 +105,26 @@ internal class SqlSubqueryValues
         owner.PendingStatementBytes = previousPending;
     }
 
+    // A refused transfer can retire any live independent set slot in this cache.
+    // The outermost frame holds a single statement reservation for them all. Free
+    // its already-paid part first, leaving earlier parent-window transfers intact.
+    internal bool ReleaseCachedVector(long bytes, long previousPending)
+    {
+        BudgetedValues? owner = null;
+        for (var frame = this; frame is not null; frame = frame._parent)
+        { if (frame is BudgetedValues budgeted) { owner = budgeted; } }
+        if (owner is null || bytes > owner.StatementBytes + (owner.PendingStatementBytes - previousPending)) { return false; }
+        long paid = Math.Min(bytes, owner.StatementBytes);
+        owner.StatementBytes -= paid;
+        owner.Metrics.ReleasePlainSelectMemory(paid);
+        owner.PendingStatementBytes -= bytes - paid;
+        return true;
+    }
+
     internal void ReleaseMemory()
     {
+        if (_parent is null)
+        { foreach (var pair in StatementValues) { SqlMembershipVector.For(pair.Value)?.Dispose(); } }
         if (this is not BudgetedValues budgeted) { return; }
         budgeted.Metrics.ReleasePlainSelectMemory(budgeted.StatementBytes + budgeted.CorrelatedBytes);
         budgeted.StatementBytes = 0; budgeted.CorrelatedBytes = 0; budgeted.PendingStatementBytes = 0;
@@ -140,7 +158,11 @@ internal class SqlSubqueryValues
         foreach (var query in Queries.Values)
         {
             if (!query.IsCorrelated) { continue; }
-            if (memory is not null && TryGet(query.Slot, out var values)) { memory.ReleaseRow(values); }
+            if (TryGet(query.Slot, out var values))
+            {
+                if (SqlMembershipVector.For(values) is { } vector) { vector.Dispose(); }
+                else { memory?.ReleaseRow(values); }
+            }
             Clear(query.Slot);
         }
     }

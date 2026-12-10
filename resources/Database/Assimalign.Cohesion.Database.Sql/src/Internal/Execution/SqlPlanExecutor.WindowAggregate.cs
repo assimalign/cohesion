@@ -36,7 +36,7 @@ internal sealed partial class SqlPlanExecutor
         {
             inputResult = await (spillOwner is null
                 ? ExecuteAsync(plan.Input, statement, cancellationToken)
-                : ExecuteSpillRootAsync(plan.Input, statement, cancellationToken, spillOwner, null)).ConfigureAwait(false);
+                : ExecuteSpillWindowInputAsync(plan.Input, statement, cancellationToken, spillOwner)).ConfigureAwait(false);
         }
         catch (SqlExecutionException failure) when (spillOwner is not null && (SqlWindowInputSpool.IsMemoryRefusal(failure)
             || failure.Diagnostics[0].Code is StorageTempException.EngineQuotaCode or StorageTempException.StatementQuotaCode or StorageTempException.FreeSpaceCode))
@@ -176,7 +176,7 @@ internal sealed partial class SqlPlanExecutor
                 : MaterializeSelect(rows, plan.Projections, plan.OrderBy, plan.Limit, plan.Offset, plan.IsDistinct,
                     evaluator, plan.OrderByProjections, cancellationToken);
             memory.Dispose();
-            _subqueryValues?.AdmitPendingStatementMemory(previousPending);
+            AdmitWindowSubqueryMemory(previousPending, statement, cancellationToken);
             return result;
         }
         catch (SqlExecutionException failure) when (spillOwner is not null && SqlWindowInputSpool.IsMemoryRefusal(failure))

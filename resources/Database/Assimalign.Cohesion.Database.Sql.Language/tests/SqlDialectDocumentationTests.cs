@@ -94,6 +94,20 @@ public sealed class SqlDialectDocumentationTests
         design.ShouldContain("DML on untouched tables remains available", Case.Sensitive);
     }
 
+    [Fact(DisplayName = "Cohesion Test [Sql.Language] - Memory contract describes membership and recursive spill admission (#1789)")]
+    public void Documentation_MembershipAndRecursiveSpill_ShouldDescribeAdmission()
+    {
+        // Arrange
+        string dialect = ReadDialect();
+        string sql = ReadDocumentation("Sql", "DESIGN.md");
+        string area = ReadAreaDesign();
+
+        // Act / Assert
+        dialect.ShouldContain("Membership vectors can spill at child or vector admission.", Case.Sensitive);
+        sql.ShouldContain("Recursive execution appends rows in producer order.", Case.Sensitive);
+        area.ShouldContain("UNION indexes previously accepted rows.", Case.Sensitive);
+    }
+
     [Fact(DisplayName = "Cohesion Test [Sql.Language] - Recursive docs: bounded-state consumers run until cancellation (#1719)")]
     public void Documentation_RecursiveConsumers_ShouldDescribeCancellation()
     {

@@ -1105,6 +1105,8 @@ internal sealed partial class SqlExpressionEvaluator
         if (candidates.Length == 0) { return Box(expression.All); }
         object? value = EvaluateCore(expression.Operand, row);
         if (value is null) { return null; }
+        if (SqlMembershipVector.For(candidates) is { } vector)
+        { return vector.Probe(value, expression.Collation, _subqueryValues, expression.Operator, expression.All); }
         bool unknown = false;
         foreach (var candidate in candidates)
         {
@@ -1147,6 +1149,11 @@ internal sealed partial class SqlExpressionEvaluator
             return null;
         }
 
+        if (SqlMembershipVector.For(candidates) is { } vector)
+        {
+            var match = vector.Probe(value, expression.Collation, _subqueryValues, SqlBinaryOperator.Equal, false);
+            return match is bool membership ? Box(membership != expression.IsNegated) : null;
+        }
         bool hasUnknown = false;
         foreach (object? candidateValue in candidates)
         {

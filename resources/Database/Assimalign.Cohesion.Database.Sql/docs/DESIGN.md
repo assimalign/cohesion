@@ -67,7 +67,7 @@ Window admission retains this capture too: a later DROP of the last reference-pa
 function cannot admit window spilling that the statement's original environment excluded.
 Catalogs with reference-bearing or pseudo-type application/SQL
 parameters, application casts or checked domains keep the base owner. Joined DML,
-correlated/lateral inputs, recursion, SQL/JSON and window ledgers retain their paths.
+lateral join inputs, SQL/JSON and window ledgers retain their paths. Recursive tables and membership slots have separate spill owners.
 Temporary failures following a new handoff preserve the original CS05067 and message,
 with the temp cause in Data. Existing temp failures reached before a new handoff retain
 their original code. Relation-cache read failures retain their origin through located
@@ -101,6 +101,105 @@ its writer, and inners sample both writing and rereading. Live ledger assertions
 79,616 B UNION stage, 25,344 B sequential writer, 8,704 B selected writer and each inner's
 8,192 + L + 256 + 2D reader allowance independently of those heap bounds.
 
+## Membership subqueries and recursive tables (#1789)
+
+A membership slot first attempts the materialized child result and vector under the existing statement grant.
+When admission refuses, the slot takes the evaluated prefix and continues the same enumeration.
+An independent slot lives for the statement. A correlated slot belongs to its outer row.
+Equality probes (IN, NOT IN, = ANY and <> ALL) use the SQL comparison hash for the resolved collation.
+The low three hash bits select a partition in an on-disk index of hashes and row positions.
+During the index build, a bounded table compares values under the probe collation.
+A repeat found in the table needs no index entry or temp read. The table charges its array
+and retained values to at most a quarter of the remaining grant, capped at 128 KiB. It
+releases that reservation when the index needs workspace or the build finishes.
+Bounded blocks of index entries merge into sorted runs. A completed membership index uses
+one run and a bounded sparse directory. The probe searches its partition and compares
+candidate values with the SQL comparer. Within a hash collision it binary-searches by SQL
+value, so duplicate keys and collisions cannot force an outer row to rescan the vector.
+Ordered comparisons retain the extrema required by their quantifier. An empty vector and a vector
+containing NULL carry distinct truth values, including for a NULL probe.
+
+An aggregate or GROUP BY directly over a subquery-filtered source still materializes the passing
+rows. Its row collector can refuse with CS05067 after the membership child has spilled and been
+read in full. A COUNT(*) over a derived table containing the same filter can stream the passing
+rows and complete at the same grant.
+
+Recursive execution appends rows in producer order. An indexed result run serves the previous
+iteration's working range and each consumer's independent read position. A reader sees only the
+prefix available when it opens. It can resume after the producer appends another generation.
+UNION indexes accepted rows in hash partitions and compares colliding rows under the existing
+column collations. On migration it writes the already-distinct rows of the in-memory seen set
+directly. A Bloom filter can prove absence without reading the index. A possible match in the
+pending block uses a hash lookup when the grant permits. For flushed keys, a recent-hit
+hint locates the exact index record or a directory locates an interval in a sorted level.
+The probe reads the index record and compares the stored row under SQL equality. Another
+operator can reclaim the filter, directories, extra readers and expanded pending block.
+Before giving back the block, a suspended producer writes complete 256-entry blocks to temp
+and keeps the remainder in its fixed reservation. It can then binary-search the on-disk levels.
+If this writeback exhausts temp space, the requesting operator's reservation raises CK05002
+and later probes of the seen set rethrow that first failure.
+UNION ALL skips this index. LIMIT and EXISTS keep their original stopping points.
+
+Both operators use the statement's captured value-identity gate and shared temp quota.
+The maximum encoded row is 16,384 bytes. Internal runs use no client-result slot.
+EXPLAIN ANALYZE adds spilled_bytes, spill_partitions and spill_passes to the child subquery
+or RecursiveUnion that wrote to temp.
+
+### Membership and recursion timings
+
+Times are median elapsed milliseconds on Windows ARM64, Release, SDK 11.0.100 and .NET 11.0.1,
+with tiered compilation disabled. The in-memory engine used a local temp directory and a 2 GiB
+statement temp quota. Each statement ran once to warm it, then three times for the median,
+including result enumeration and disposal.
+EXPLAIN ANALYZE ran separately.
+
+The membership query is `SELECT COUNT(*) FROM probes WHERE` followed by the predicate in the
+table. The 200,000 rows of `big(i BIGINT, c BIGINT, s VARCHAR(20))` have unique `i` starting
+at zero, `c = (i * 7919) % 200` and `s` equal to the letter c followed by the decimal category.
+The 1,000 probe keys are `3 * n` starting at zero. The recursive chains use the row limit and
+union operator shown in the table. Both graph queries use a one-column table, `g2(v BIGINT)`
+with rows `(0),(1)` or `g8(v BIGINT)` with that pair inserted four times. Each graph reaches
+100,000 distinct vertices. The recursive term produces 200,000 candidates with g2 and 800,000
+with g8. The grouped query replaces `g2 g` with `(SELECT v FROM g8 GROUP BY v) g`,
+giving it the same two edges per vertex as g2. Its control uses g2 directly and both
+return `COUNT(*), SUM(n)`. A new candidate ruled out by the filter costs zero probe reads. In the 65,280-key
+integer test, 1,000 dispersed duplicate probes read at most two pages each at 16 MiB for the
+payload and nine each at 256 KiB for the index and payload together.
+
+```sql
+WITH RECURSIVE r(n) AS (
+    SELECT CAST(1 AS BIGINT)
+    UNION
+    SELECT n+1 FROM r WHERE n<20000
+) SELECT COUNT(*) FROM r
+
+WITH RECURSIVE r(n) AS (
+    SELECT CAST(0 AS BIGINT)
+    UNION
+    SELECT (r.n*2+g.v) % 100000 FROM r CROSS JOIN g2 g
+) SELECT COUNT(*) FROM r
+```
+
+| Membership predicate or recursive CTE | 1 GiB | 16 MiB | 256 KiB |
+| --- | ---: | ---: | ---: |
+| `k IN (SELECT i FROM big)` | 221 | 369 | 558 |
+| `k IN (SELECT c FROM big)` | 3,988 | 229 | 172 |
+| `CAST(k AS VARCHAR(20)) IN (SELECT s FROM big)` | 8,323 | 248 | 179 |
+| `k NOT IN (SELECT c FROM big)` | 3,867 | 219 | 171 |
+| `k > ALL (SELECT c FROM big)` | 4,077 | 159 | 127 |
+| Recursive `UNION`, 20,000-row chain | 118 | 87 | 390 |
+| Recursive `UNION`, 100,000-row chain | 533 | 1,115 | 2,165 |
+| Recursive `UNION ALL`, 100,000-row chain | 344 | 351 | 344 |
+| Recursive `UNION`, g2 graph (dup2) | 792 | 2,040 | 3,372 |
+| Recursive `UNION`, g8 graph (dup8) | 1,668 | 4,769 | 7,428 |
+| Recursive `UNION`, g2 graph with `COUNT(*), SUM(n)` | 731 | 1,861 | 3,385 |
+| Recursive `UNION`, grouped g8 graph with `COUNT(*), SUM(n)` | 1,554 | 3,110 | 4,344 |
+
+The 1 GiB cases used the fitting path. At both spilling grants, the duplicate numeric and text
+indexes held 200 entries each. On their owning subqueries, EXPLAIN ANALYZE reported eight hash
+partitions and two passes, with 7,258,112 bytes for the numeric input and 7,028,736 bytes for
+the text input, including child materialization.
+
 ## Retained SELECT output spooling (#1789; #1838)
 
 Unordered root SELECT output, ordered index scans (primary or secondary), unordered CTAS sources and
@@ -123,9 +222,8 @@ join the existing temporary statement owner, so later operators share its physic
 Relation caches, scalar/EXISTS bodies and CTAS source spools do not consume the eight client-result slots.
 A correlated subquery over a spilled CTE re-reads and decodes its run for each outer row.
 Each rescan opens a reader workspace; CHAR and binary conversion repeats on each read.
-Root completion, error and cancellation close cached runs. Correlated/deferred frames,
-oversized or excluded window stages, recursive owners, every membership vector (IN, = ANY, > ALL and NOT IN), and joined DML keep their existing
-operator paths. INSERT SELECT does not spill and keeps its source uncharged (#1828); CREATE TABLE AS is the only table-writing statement whose source spools.
+Root completion, error and cancellation close cached runs. Excluded window stages, joined DML
+and correlated inputs outside membership evaluation keep their existing operator paths. INSERT SELECT does not spill and keeps its source uncharged (#1828); CREATE TABLE AS is the only table-writing statement whose source spools.
 The context's unused UTC-tick sign bit suppresses inherited permission for excluded
 owners without enlarging the context or cloning a provisioning name pair. Reading the
 transaction timestamp masks that bit; schema, database identity and lock timeout survive
@@ -590,7 +688,7 @@ between processes, so partition membership, batch/pass counts and EXPLAIN counte
 Near the eight-level limit, a statement may succeed in one process and refuse in another;
 the equality-compatible hash and existing pass limit are unchanged.
 
-The commerce-shaped default-grant probe completes a 1.5-million-row annual repeat-customers slice with 250,000 groups. The 500,000-product category-rank CTE/window shape inherits nested aggregation and partitioned window spooling (#1789). The 800,000-row NOT IN child first refuses its materialized SELECT input, before completing the eager membership vector. The eager NOT IN input/vector retains its existing refusal (#1789). These probes preserve those explicit scope boundaries.
+The commerce-shaped default-grant probe completes a 1.5-million-row annual repeat-customers slice with 250,000 groups. The 500,000-product category-rank CTE/window shape inherits nested aggregation and partitioned window spooling (#1789). The 800,000-row NOT IN child reaches the grant while collecting its SELECT input. Membership execution can spool the child before it builds the probe index.
 
 No durable write or flush boundary is added. Crash images captured at partition append
 and ordinal-merge completion, with the fault-injecting durable recorder armed, reopen
@@ -605,7 +703,7 @@ as exception data.
 
 A root plain SELECT may spill ORDER BY, its bounded OFFSET + LIMIT heap, and ordered
 DISTINCT when the existing reservation refuses CS05067. A fitting collector keeps its existing representation; application-binary provenance
-accounting is described below. Permission starts with an explicit root argument and independent nested SELECT bodies inherit it. Correlated/deferred frames, recursion and grouping sets retain their existing operator paths. CTAS grants permission to its source as described below. DML sources
+accounting is described below. Permission starts with an explicit root argument and independent nested SELECT bodies inherit it. Grouping sets and non-membership correlated/deferred frames retain their existing operator paths. CTAS grants permission to its source as described below. DML sources
 gain no spill permission and keep their existing policy: INSERT SELECT sort/output
 buffers bypass SELECT charging under _isDml; that budgeting gap belongs to #1828.
 An ordered index scan omits sorting and can spool its output through retained SELECT output spooling.
@@ -1654,7 +1752,7 @@ CS05079 before computing that cell, the caller receives CS05079 and the capacity
 An attempted memory/quota/floor fallback
 which cannot complete preserves the original memory refusal and message, with the temp cause
 in exception data. No diagnostic, persistent format, journal or MVCC contract changes.
-Correlated/deferred frames, SQL/JSON, recursion and DML sources keep their existing paths.
+Non-membership correlated/deferred frames, SQL/JSON and DML sources keep their existing paths.
 Grouped input uses hash aggregation's existing eligibility; grouping sets, ordered or opaque
 group state and unproved hash expressions keep refusing rather than replaying expressions.
 Application callbacks can observe CLR reference identity even for immutable TEXT. Because
@@ -2943,8 +3041,9 @@ results retain their statement lifetime.
 
 The working/intermediate ranges, shared buffer, DISTINCT hash state and retained
 query scratch share StatementMemoryBudget (default 64 MiB). Reservations include
-container growth and reference-identity payload accounting; CS05067 refuses an
-over-budget recursive operation. Cancellation is checked on every produced or
+container growth and reference-identity payload accounting. Eligible working rows, retained results
+and UNION duplicate state spill at their original admission boundary. Other recursive scratch
+retains its original CS05067 memory refusal. Cancellation is checked on every produced or
 scanned row and at each iteration. All grants unwind on completion, early stop,
 refusal or cancellation. EXPLAIN shows RecursiveUnion and WorkTableScan;
 EXPLAIN ANALYZE adds iteration, accepted-row and candidate counters. Recursive iterations include the terminal empty pass; candidates include anchor and recursive rows before DISTINCT, while accepted rows count the shared output.

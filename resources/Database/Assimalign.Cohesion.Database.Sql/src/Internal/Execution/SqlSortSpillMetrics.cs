@@ -14,6 +14,18 @@ internal sealed class SqlSortSpillMetrics
     internal long Runs { get; private set; }
     internal int MergePasses { get; private set; }
     internal static SqlSortSpillMetrics? For(SqlStatementMetrics metrics) => _values.TryGetValue(metrics, out var value) ? value : null;
+    internal static SqlSortSpillMetrics? Take(SqlStatementMetrics metrics)
+    {
+        if (!_values.TryGetValue(metrics, out var value)) { return null; }
+        _values.Remove(metrics);
+        return value;
+    }
+
+    internal static void Restore(SqlStatementMetrics metrics, SqlSortSpillMetrics? previous)
+    {
+        if (previous is not null) { _values.Add(metrics, previous); }
+    }
+
     internal static void Record(SqlStatementMetrics metrics, StorageTempStatement statement, StorageTempSorter sorter)
     {
         var value = _values.GetValue(metrics, _ => new());

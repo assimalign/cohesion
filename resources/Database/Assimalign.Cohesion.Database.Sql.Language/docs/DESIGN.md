@@ -271,8 +271,9 @@ DISTINCT retains its membership set throughout production.
 
 The working/intermediate ranges, shared buffer, DISTINCT hash state and retained
 query scratch share StatementMemoryBudget (default 64 MiB). Reservations include
-container growth and reference-identity payload accounting; CS05067 refuses an
-over-budget recursive operation. Cancellation is checked on every produced or
+container growth and reference-identity payload accounting. Eligible working rows, retained results
+and UNION duplicate state spill at their original admission boundary. Other recursive scratch
+retains its original CS05067 memory refusal. Cancellation is checked on every produced or
 scanned row and at each iteration. All grants unwind on completion, early stop,
 refusal or cancellation. EXPLAIN shows RecursiveUnion and WorkTableScan;
 EXPLAIN ANALYZE adds iteration, accepted-row and candidate counters.
@@ -316,7 +317,7 @@ parse_agg.c:1327-1334 (aggregates); nodeRecursiveunion.c:68-167 (working-table f
 | CS02065 | Recursive anchor, recursive output or declared column-list width mismatch | 42601 |
 | CS02066 | Recursive UNION changes the anchor type, domain or type modifiers; cast hint | 42804 |
 | CS02067 | Recursive UNION changes or conflicts with the anchor collation; COLLATE hint | 42P21 |
-| CS05067 | Recursive tables, DISTINCT state or shared buffer exceed StatementMemoryBudget | 53200 |
+| CS05067 | Recursive memory admission fails and eligible temp storage cannot complete it | 53200 |
 
 ## Joined-DML statement memory (#1715, #1751)
 

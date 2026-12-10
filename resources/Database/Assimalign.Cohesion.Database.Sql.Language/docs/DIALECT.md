@@ -30,7 +30,7 @@ ANALYZE adds spill bytes and runs only when a stage actually spills.
 | INTERSECT/EXCEPT counts and representatives | Both sides partition by comparison hash; bounded local counts/seen sets; survivors return to left ordinal order |
 | Nested-loop reader | One live allowance of 8,192 + L + 256 + 2D bytes per staged buffer, for largest record L and decoded row cost D; each pass opens a fresh independent page and record destination |
 | Stage handoff | Fixed workspace; at most 65,536 bytes beyond the statement grant |
-| Excluded values and contexts | Deferred collations, mixed comparison families per set column, unsupported codec cells or record capacity, reference-observing catalogs, correlated/lateral inputs, recursive or window ledgers, SQL/JSON and joined DML keep their existing refusals |
+| Excluded values and contexts | Deferred collations, mixed comparison families per set column, unsupported codec cells or record capacity, reference-observing catalogs, lateral join inputs, excluded window ledgers, SQL/JSON and joined DML keep their existing refusals |
 
 The value-identity exclusion covers catalogs with reference-bearing or pseudo-type
 application/SQL parameters, application casts or checked domains, including unused
@@ -49,8 +49,8 @@ SELECTs inherit the outer statement's spill permission; derived/view/CTE caches 
 their runs and decode rows in encounter order. Fitting results, observed unordered order,
 volatile calls, sequence values, the first expression error and RecordsExamined are
 unchanged. File engines use their configured temporary space; in-memory engines require
-an explicit TempDirectory. Oversized or excluded window, recursive, every membership vector (IN, = ANY, > ALL and NOT IN), and joined-DML owners retain
-their existing paths. INSERT SELECT does not spill and keeps its source uncharged (#1828); CREATE TABLE AS is the only table-writing statement whose source spools.
+an explicit TempDirectory. Membership vectors can spill at child or vector admission. Recursive CTE working rows, shared results
+and UNION duplicate state can spill at their existing memory boundary. Excluded window and joined-DML owners retain their existing paths. INSERT SELECT does not spill and keeps its source uncharged (#1828); CREATE TABLE AS is the only table-writing statement whose source spools.
 
 | Retained output | Capacity |
 | --- | --- |
@@ -96,7 +96,7 @@ join-spill exclusions. Join-output DISTINCT excludes hash-build spill; eligible 
 retained buffers of a normalized join tree (left inputs and intermediate outputs) can stage under SQ-L2's exact row codec and
 grant-derived record bound. This applies to probe payloads too: application-produced binary
 probe cells refuse CS05067 when that input must stage; fitting inputs keep their existing admission.
-Final result spooling is described above. Eligible windows can spool a partition larger than the remaining grant. Excluded window families, recursion and membership vectors retain their existing refusals.
+Final result spooling is described above. Eligible windows can spool a partition larger than the remaining grant. Excluded window families retain their existing refusals.
 
 Sorting shares the exact temporary statement and physical quota. FULL can stage already
 evaluated output/key records until its unmatched sort releases the grant. Top-N ties keep
@@ -564,7 +564,7 @@ existing refusal. CTAS uses the same source path; INSERT SELECT keeps #1828's ex
 | Stage input and sort handoff | At most 131,072 fixed bytes beyond the grant |
 | Indexed partition evaluation | Row and index readers, aggregate caches and ordered frames share the grant. The live-heap guard allows 65,536 bytes beyond it |
 | Deferred collation, unsupported key family or unencodable cell | Refusals follow the rule below; no approximate encoding or spilled-stage restart |
-| Correlated/deferred frames, recursion, SQL/JSON and DML sources | Existing ownership and refusal |
+| Non-membership correlated/deferred frames, SQL/JSON and DML sources | Existing ownership and refusal |
 | Catalog with application or SQL-defined reference/pseudo-type function parameters, application casts, or checked application/SQL domains | Existing window owner; opaque code can observe reference identity that decoded values do not preserve, even if a registration is unused |
 | Catalog with a SQL-defined function taking only value-type parameters | Keeps batch 6 spill for explicit partitions that fit. Unpartitioned windows and partitions that need indexed rows retain the original path |
 
@@ -3798,8 +3798,9 @@ DISTINCT retains its membership set throughout production.
 
 The working/intermediate ranges, shared buffer, DISTINCT hash state and retained
 query scratch share StatementMemoryBudget (default 64 MiB). Reservations include
-container growth and reference-identity payload accounting; CS05067 refuses an
-over-budget recursive operation. Cancellation is checked on every produced or
+container growth and reference-identity payload accounting. Eligible working rows, retained results
+and UNION duplicate state spill at their original admission boundary. Other recursive scratch
+retains its original CS05067 memory refusal. Cancellation is checked on every produced or
 scanned row and at each iteration. All grants unwind on completion, early stop,
 refusal or cancellation. EXPLAIN shows RecursiveUnion and WorkTableScan;
 EXPLAIN ANALYZE adds iteration, accepted-row and candidate counters.
@@ -3845,7 +3846,7 @@ parse_agg.c:1327-1334 (aggregates); nodeRecursiveunion.c:68-167 (working-table f
 | CS02065 | Recursive anchor, recursive output or declared column-list width mismatch | 42601 |
 | CS02066 | Recursive UNION changes the anchor type, domain or type modifiers; cast hint | 42804 |
 | CS02067 | Recursive UNION changes or conflicts with the anchor collation; COLLATE hint | 42P21 |
-| CS05067 | Recursive tables, DISTINCT state or shared buffer exceed StatementMemoryBudget | 53200 |
+| CS05067 | Recursive memory admission fails and eligible temp storage cannot complete it | 53200 |
 
 ## Derived tables and DML predicates (#1113, part b)
 

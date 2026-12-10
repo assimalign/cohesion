@@ -8,7 +8,9 @@ using Assimalign.Cohesion.Database.Storage.Internal;
 
 namespace Assimalign.Cohesion.Database.Storage;
 
-/// <summary>Reads a sealed run with one private page and caller-owned record memory.</summary>
+/// <summary>
+/// Reads a sealed run or a captured prefix with one private page and caller-owned record memory.
+/// </summary>
 [DebuggerDisplay("StorageTempRunReader")]
 [DebuggerTypeProxy(typeof(DebugView))]
 public sealed class StorageTempRunReader : IDisposable
@@ -24,7 +26,20 @@ public sealed class StorageTempRunReader : IDisposable
     private int _seekOffset;
     private bool _seeked;
     private bool _checkBoundary;
+    private readonly long _prefixLength = -1;
+    private readonly long _prefixCount;
+    private readonly long _prefixStride;
+    private readonly int _prefixMaximum;
+    private long _nextPosition;
     internal StorageTempRunReader(StorageTempRun run, Memory<byte> page) { _run = run; _page = page; }
+    internal StorageTempRunReader(StorageTempRun run, Memory<byte> page, bool prefix) : this(run, page)
+    {
+        if (prefix)
+        {
+            _prefixLength = run.Position; _prefixCount = run.RecordCount;
+            _prefixStride = run.FixedRecordStride; _prefixMaximum = run.MaximumRecordLength;
+        }
+    }
     internal StorageTempRunReader(StorageTempRun run, Memory<byte> page, long position)
     {
         _run = run;
@@ -48,7 +63,7 @@ public sealed class StorageTempRunReader : IDisposable
         {
             CheckSeek();
             ArgumentOutOfRangeException.ThrowIfNegative(position);
-            ArgumentOutOfRangeException.ThrowIfGreaterThan(position, _run.Position);
+            ArgumentOutOfRangeException.ThrowIfGreaterThan(position, _prefixLength >= 0 ? _prefixLength : _run.Position);
             PositionAt(position);
         }
     }
@@ -67,8 +82,8 @@ public sealed class StorageTempRunReader : IDisposable
         {
             CheckSeek();
             ArgumentOutOfRangeException.ThrowIfNegative(ordinal);
-            ArgumentOutOfRangeException.ThrowIfGreaterThan(ordinal, _run.RecordCount);
-            long stride = _run.FixedRecordStride;
+            ArgumentOutOfRangeException.ThrowIfGreaterThan(ordinal, _prefixLength >= 0 ? _prefixCount : _run.RecordCount);
+            long stride = _prefixLength >= 0 ? _prefixStride : _run.FixedRecordStride;
             if (stride == 0)
             {
                 throw new InvalidOperationException(ErrorMessages.TempVariableRecordSizes);
@@ -86,6 +101,7 @@ public sealed class StorageTempRunReader : IDisposable
 
     private void PositionAt(long position, bool checkBoundary = true)
     {
+        _nextPosition = position;
         _seeked = true;
         _records = 0;
         _seekOffset = 0;
@@ -124,14 +140,16 @@ public sealed class StorageTempRunReader : IDisposable
         lock (_run.Sync)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
-            if (destination.Length < _run.MaximumRecordLength) { throw new ArgumentException(ErrorMessages.TempDestinationSmall, nameof(destination)); }
+            int maximum = _prefixLength >= 0 ? _prefixMaximum : _run.MaximumRecordLength;
+            if (destination.Length < maximum) { throw new ArgumentException(ErrorMessages.TempDestinationSmall, nameof(destination)); }
             length = 0;
             if (_failed) { throw new StorageTempException(StorageTempException.DamageCode, ErrorMessages.TempReaderFailed); }
             try
             {
                 _run.Check(); cancellationToken.ThrowIfCancellationRequested();
                 if (_records == 0) { _run.ValidateLength(); }
-                if (!_seeked && _records == _run.RecordCount || _seeked && _pageIndex == _run.PageCount && _position == _used)
+                if (_prefixLength >= 0 && _nextPosition == _prefixLength) { _run.ValidateLength(); return false; }
+                if (_prefixLength < 0 && (!_seeked && _records == _run.RecordCount || _seeked && _pageIndex == _run.PageCount && _position == _used))
                 {
                     _run.ValidateLength();
                     if (_position != _used || _pageIndex != _run.PageCount) { throw StorageTempException.Damage(); }
@@ -140,8 +158,10 @@ public sealed class StorageTempRunReader : IDisposable
                 Span<byte> header = stackalloc byte[4];
                 Read(header, cancellationToken);
                 int size = BinaryPrimitives.ReadInt32LittleEndian(header);
-                if (size < 0 || size > _run.MaximumRecordLength) { throw StorageTempException.Damage(); }
+                if (size < 0 || size > maximum || _prefixLength >= 0 && size > _prefixLength - _nextPosition - sizeof(int))
+                { throw StorageTempException.Damage(); }
                 Read(destination[..size], cancellationToken);
+                if (_prefixLength >= 0) { _nextPosition += sizeof(int) + (long)size; }
                 _records++;
                 length = size; return true;
             }

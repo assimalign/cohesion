@@ -28,7 +28,7 @@ internal sealed partial class SqlPlanExecutor
                 if (!frame.StatementValues.TryGetValue(query.Slot, out var values))
                 {
                     values = await MaterializeSubqueryAsync(query, statement, cancellationToken).ConfigureAwait(false);
-                    frame.Admit(values, correlated: false);
+                    values = AdmitSubqueryValues(frame, query, values, statement, cancellationToken);
                     frame.StatementValues.Add(query.Slot, values);
                 }
                 frame.Set(query.Slot, values);
@@ -50,6 +50,7 @@ internal sealed partial class SqlPlanExecutor
         long resultBytes = 0;
         SqlSelectMemory retainedBytes = default, vectorBytes = default;
         statement.Metrics.BeginInternalResult();
+        if (CanSpillMembership(query, statement)) { statement.Metrics.BeginStageResult(); }
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -63,51 +64,61 @@ internal sealed partial class SqlPlanExecutor
                 _definitions.ObserveSelectRetention?.Invoke("subquery-body", boundedBody, 0);
                 await using var result = (DatabaseResultSet)await (boundedBody
                     ? ExecuteBoundedSubqueryBodyAsync(query.Query, statement, cancellationToken, 2)
-                    : ExecuteAsync(query.Query, statement, cancellationToken)).ConfigureAwait(false);
-                resultBytes += AdmitSelectResult(result, cancellationToken);
-                if (result is SqlSpilledResultSet spilled)
-                { resultBytes += spilled.ReserveReader(statement.Metrics, _definitions.StatementMemoryBudget); }
-                if (!boundedBody && result is SqlMaterializedResultSet body)
-                { _definitions.ObserveSelectRetention?.Invoke("subquery-body", false, body.Rows.Count); }
+                    : ExecuteMembershipChildAsync(query, statement, cancellationToken)).ConfigureAwait(false);
                 var rows = new List<object?>();
-                bool found = false;
-                await foreach (var row in result.GetRowsAsync(cancellationToken).ConfigureAwait(false))
+                try
                 {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    if (query.Kind == SqlSubqueryKind.Scalar && found)
+                    resultBytes += AdmitMembershipInput(result, rows, query, statement, cancellationToken);
+                    if (result is SqlSpilledResultSet spilled)
+                    { resultBytes += spilled.ReserveReader(statement.Metrics, _definitions.StatementMemoryBudget); }
+                    if (!boundedBody && result is SqlMaterializedResultSet body)
+                    { _definitions.ObserveSelectRetention?.Invoke("subquery-body", false, body.Rows.Count); }
+                    bool found = false;
+                    await foreach (var row in result.GetRowsAsync(cancellationToken).ConfigureAwait(false))
                     {
-                        throw new SqlExecutionException(SqlExecutionException.CardinalityCode, ErrorMessages.ScalarSubqueryCardinality);
+                        cancellationToken.ThrowIfCancellationRequested();
+                        if (query.Kind == SqlSubqueryKind.Scalar && found)
+                        {
+                            throw new SqlExecutionException(SqlExecutionException.CardinalityCode, ErrorMessages.ScalarSubqueryCardinality);
+                        }
+                        found = true;
+                        if (query.Kind == SqlSubqueryKind.Exists) { break; }
+                        var value = SqlCharacter.Input(row.GetValue(0), result.Columns[0].Type);
+                        AppendMembership(result, rows, value, ref retainedBytes, query, statement, cancellationToken);
                     }
-                    found = true;
-                    if (query.Kind == SqlSubqueryKind.Exists) { break; }
-                    var value = SqlCharacter.Input(row.GetValue(0), result.Columns[0].Type);
-                    RetainSelectValue(ref retainedBytes, value, 8);
-                    rows.Add(value);
-                }
-                if (query.Kind == SqlSubqueryKind.Exists) { rows.Add(query.IsNegated ? !found : found); }
-                else if (query.Kind == SqlSubqueryKind.Scalar && !found) { rows.Add(null); }
-                // Completed async frames can retain a disposed child, especially when
-                // EXISTS stopped enumeration early. Only the copied values belong to
-                // the statement cache; drop the child's owned source cells and buffer
-                // before a subsequent window acquires its grant.
-                if (result is SqlMaterializedResultSet materialized)
-                {
-                    for (int index = 0; index < materialized.Rows.Count; index++)
+                    if (query.Kind == SqlSubqueryKind.Exists) { rows.Add(query.IsNegated ? !found : found); }
+                    else if (query.Kind == SqlSubqueryKind.Scalar && !found) { rows.Add(null); }
+                    // Completed async frames can retain a disposed child, especially when
+                    // EXISTS stopped enumeration early. Only the copied values belong to
+                    // the statement cache; drop the child's owned source cells and buffer
+                    // before a subsequent window acquires its grant.
+                    if (result is SqlMaterializedResultSet materialized)
                     {
-                        Array.Clear(materialized.Rows[index]);
+                        for (int index = 0; index < materialized.Rows.Count; index++)
+                        {
+                            Array.Clear(materialized.Rows[index]);
+                        }
+                        materialized.ClearRows();
+                        ReleaseSelectMemory(ref resultBytes);
                     }
-                    materialized.ClearRows();
-                    ReleaseSelectMemory(ref resultBytes);
+                    if (result is SqlSpilledResultSet) { ReleaseSelectMemory(ref resultBytes); }
+                    if (rows is not [SqlMembershipVector] &&
+                        AdmitMembershipCopy(rows, null, 24L + 8L * rows.Count, ref retainedBytes, ref vectorBytes, query, statement, cancellationToken))
+                    {
+                        foreach (var value in rows)
+                        {
+                            if (!AdmitMembershipCopy(rows, value, 0, ref retainedBytes, ref vectorBytes, query, statement, cancellationToken)) { break; }
+                        }
+                    }
+                    return FinishMembership(rows);
                 }
-                if (result is SqlSpilledResultSet) { ReleaseSelectMemory(ref resultBytes); }
-                ReserveSelectMemory(ref vectorBytes, 24L + 8L * rows.Count);
-                foreach (var value in rows) { RetainSelectValue(ref vectorBytes, value); }
-                return rows.ToArray();
+                finally { DiscardMembership(rows); }
             }
             finally { _subqueryValues = parent; }
         }
         finally
         {
+            if (CanSpillMembership(query, statement)) { statement.Metrics.EndStageResult(); }
             statement.Metrics.EndInternalResult();
             ReleaseSelectMemory(ref retainedBytes); ReleaseSelectMemory(ref vectorBytes); ReleaseSelectMemory(ref resultBytes);
         }
@@ -124,15 +135,30 @@ internal sealed partial class SqlPlanExecutor
         _subqueryValues = new SqlSubqueryValues(parent);
         try
         {
-            await using var result = (DatabaseResultSet)await ExecuteAsync(query.Query, statement, cancellationToken).ConfigureAwait(false);
-            // An inner window transfers its result after releasing its own stage grant.
-            // Adopt those rows immediately; a plain child already shares this owner.
-            if (result is SqlMaterializedResultSet materialized)
-            { foreach (var source in materialized.Rows) { memory.Retain(source); } }
+            await using var result = (DatabaseResultSet)await ExecuteMembershipChildAsync(query, statement, cancellationToken).ConfigureAwait(false);
             var rows = new List<object?>();
             long bufferBytes = 0;
             try
             {
+                // The child crossed its original result admission before the window
+                // could adopt it. Keep the vector indexed on this transfer too.
+                if (SqlMembershipVector.InputRefusal(result) is { } childRefusal)
+                { DrainMembership(rows, query, statement, childRefusal, cancellationToken); }
+                // An inner window transfers its result after releasing its stage grant.
+                else if (result is SqlMaterializedResultSet materialized)
+                {
+                    int adopted = 0;
+                    try
+                    {
+                        foreach (var source in materialized.Rows) { memory.Retain(source); adopted++; }
+                    }
+                    catch (SqlExecutionException failure) when (SqlWindowInputSpool.IsMemoryRefusal(failure) && CanSpillMembership(query, statement))
+                    {
+                        ValidateMembershipInput(result, failure, cancellationToken);
+                        for (int i = 0; i < adopted; i++) { memory.ReleaseRow(materialized.Rows[i]); }
+                        DrainMembership(rows, query, statement, failure, cancellationToken);
+                    }
+                }
                 bool found = false;
                 await foreach (var row in result.GetRowsAsync(cancellationToken).ConfigureAwait(false))
                 {
@@ -147,28 +173,63 @@ internal sealed partial class SqlPlanExecutor
                 }
                 if (query.Kind == SqlSubqueryKind.Exists) { Add(query.IsNegated ? !found : found); }
                 else if (query.Kind == SqlSubqueryKind.Scalar && !found) { Add(null); }
-                var values = rows.ToArray();
-                memory.RetainResult(values, transient: query.IsCorrelated);
-                return values;
+                if (rows is not [SqlMembershipVector])
+                {
+                    var values = rows.ToArray();
+                    try { memory.RetainResult(values, transient: query.IsCorrelated); return values; }
+                    catch (SqlExecutionException failure) when (SqlWindowInputSpool.IsMemoryRefusal(failure) && CanSpillMembership(query, statement))
+                    { StartVector(failure); }
+                }
+                var handle = ((SqlMembershipVector)rows[0]!).Finish();
+                rows.Clear();
+                return handle;
 
                 void Add(object? value)
                 {
-                    if (rows.Count == rows.Capacity)
+                    if (rows is [SqlMembershipVector vector]) { vector.Append(value); vector.ClearConsumed(result, memory); return; }
+                    try
                     {
-                        int capacity = rows.Capacity == 0 ? 4 : checked(rows.Capacity * 2);
-                        long next = 24L + 8L * capacity;
-                        memory.Reserve(next);
-                        rows.Capacity = capacity;
-                        memory.Release(bufferBytes);
-                        bufferBytes = next;
+                        if (rows.Count == rows.Capacity)
+                        {
+                            int capacity = rows.Capacity == 0 ? 4 : checked(rows.Capacity * 2);
+                            long next = 24L + 8L * capacity;
+                            memory.Reserve(next);
+                            rows.Capacity = capacity;
+                            memory.Release(bufferBytes);
+                            bufferBytes = next;
+                        }
+                        if (value is not null) { memory.RetainValue(value); }
+                        rows.Add(value);
                     }
-                    if (value is not null) { memory.RetainValue(value); }
-                    rows.Add(value);
+                    catch (SqlExecutionException failure) when (SqlWindowInputSpool.IsMemoryRefusal(failure) && CanSpillMembership(query, statement))
+                    {
+                        SqlMembershipVector.Validate(value, _definitions.StatementMemoryBudget, failure, cancellationToken);
+                        var spill = StartVector(failure);
+                        spill.Append(value);
+                        spill.ClearConsumed(result, memory);
+                    }
+                }
+
+                SqlMembershipVector StartVector(SqlExecutionException failure)
+                {
+                    foreach (var value in rows) { if (value is not null) { memory.ReleaseValue(value); } }
+                    memory.Release(bufferBytes);
+                    bufferBytes = 0;
+                    try
+                    {
+                        ValidateMembershipInput(result, failure, cancellationToken);
+                        var vector = DrainMembership(rows, query, statement, failure, cancellationToken);
+                        vector.OwnsWindowInput = true;
+                        vector.ClearConsumed(result, memory);
+                        return vector;
+                    }
+                    catch { DiscardMembership(rows); rows.Clear(); throw; }
                 }
             }
             finally
             {
-                foreach (var value in rows) { if (value is not null) { memory.ReleaseValue(value); } }
+                if (rows is [SqlMembershipVector vector]) { vector.Dispose(); }
+                else { foreach (var value in rows) { if (value is not null) { memory.ReleaseValue(value); } } }
                 memory.Release(bufferBytes);
             }
         }
