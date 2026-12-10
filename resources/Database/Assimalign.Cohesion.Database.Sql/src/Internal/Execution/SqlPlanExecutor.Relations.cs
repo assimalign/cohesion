@@ -50,6 +50,8 @@ internal sealed partial class SqlPlanExecutor
                     {
                         memory.Retain(values);
                         memory.Reserve(32);
+                        rows.Add(values);
+                        continue;
                     }
                     try { RetainSelectRow(ref retainedBytes, values, includeWindow: true); }
                     catch (SqlExecutionException failure) when (failure.Diagnostics[0].Code == SqlExecutionException.StatementMemoryBudgetCode

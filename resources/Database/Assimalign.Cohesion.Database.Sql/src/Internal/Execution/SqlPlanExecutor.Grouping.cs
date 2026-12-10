@@ -161,7 +161,8 @@ internal sealed partial class SqlPlanExecutor
                     {
                         if (ChargesAdditionalSelectBuffers) { aggregateMemory ??= new SqlSelectMemory[3 * aggregates.Count]; }
                         AddAggregateInput(state, aggregates[i], aggregateCollations[i], evaluator, row, cancellationToken,
-                        statement.TransactionStart, RecursiveScratch, RecursiveScratch is not null, ref retainedBytes, ChargesAdditionalSelectBuffers ? _metrics : null, _definitions.StatementMemoryBudget, aggregateMemory, i);
+                            statement.TransactionStart, RecursiveScratch, RecursiveScratch is not null, ref retainedBytes, ChargesAdditionalSelectBuffers ? _metrics : null,
+                            _definitions.StatementMemoryBudget, aggregateMemory, i, _isDml ? SkipDmlSourceReservation : null);
                     }
                 }
             }
@@ -634,7 +635,7 @@ internal sealed partial class SqlPlanExecutor
     private static long AddAggregateInput(GroupAggregateState state, SqlGroupAggregate aggregate, Collation collation,
         SqlExpressionEvaluator evaluator, object?[] source, CancellationToken cancellationToken, DateTimeOffset transactionTimestamp,
         SqlWindowMemory? windowMemory, bool retainDistinct, ref long reserved, SqlStatementMetrics? metrics, long budget,
-        SqlSelectMemory[]? aggregateMemory = null, int aggregateIndex = 0)
+        SqlSelectMemory[]? aggregateMemory = null, int aggregateIndex = 0, Func<string, SqlStatementMetrics, bool>? skip = null)
     {
         var values = new SqlValue[aggregate.Arguments.Length];
         EvaluateArguments(aggregate, evaluator, source, values);
@@ -651,6 +652,7 @@ internal sealed partial class SqlPlanExecutor
             aggregate.Function is SqlStringAggregateFunction && values[0].IsNull) { return 0; }
         if (state.Distinct is not null)
         {
+            bool chargeDistinct = metrics is not null && skip?.Invoke("aggregate-distinct", metrics) != true;
             if (state.Distinct.TryGetValue(tuple, out var previous))
             {
                 // Same tuple, but possibly a different spelling under its collation. Keep
@@ -658,8 +660,9 @@ internal sealed partial class SqlPlanExecutor
                 if (state.Inputs is not null && CompareAggregateInputs(row, previous, aggregate, evaluator, cancellationToken) < 0)
                 {
                     bool distinctWide = false, inputWide = false;
-                    long distinctDifference = metrics is null ? 0 : aggregateMemory![3 * aggregateIndex].ReplacementBytes(row, [], previous, [], out distinctWide);
-                    long inputDifference = metrics is null ? 0 : aggregateMemory![3 * aggregateIndex + 1].ReplacementBytes(row, [], previous, [], out inputWide);
+                    long distinctDifference = chargeDistinct ? aggregateMemory![3 * aggregateIndex].ReplacementBytes(row, [], previous, [], out distinctWide) : 0;
+                    long inputDifference = metrics is null || skip?.Invoke("aggregate-ordered", metrics) == true ? 0
+                        : aggregateMemory![3 * aggregateIndex + 1].ReplacementBytes(row, [], previous, [], out inputWide);
                     long difference = distinctDifference + inputDifference;
                     if (difference > 0 && metrics is not null) { metrics.ReservePlainSelectMemory(difference, budget); reserved += difference; }
                     if (metrics is not null)
@@ -676,17 +679,17 @@ internal sealed partial class SqlPlanExecutor
             }
             if (retainDistinct)
             { windowMemory!.Retain(tuple); windowMemory.Retain(row); windowMemory.Reserve(64); }
-            if (metrics is not null)
+            if (chargeDistinct)
             {
                 long charge = aggregateMemory![3 * aggregateIndex].EntryBytes(tuple, row, out bool wide, 64);
-                metrics.ReservePlainSelectMemory(charge, budget); reserved += charge;
+                metrics!.ReservePlainSelectMemory(charge, budget); reserved += charge;
                 if (wide) { aggregateMemory![3 * aggregateIndex].AddRow(tuple); aggregateMemory![3 * aggregateIndex].AddRow(row); }
             }
             state.Distinct.Add(tuple, row);
         }
         if (state.Inputs is null)
         {
-            long credit = AdmitNativeAggregateState(state, aggregate, collation, values, cancellationToken, ref reserved, metrics, budget, ref aggregateMemory, null, aggregateIndex);
+            long credit = AdmitNativeAggregateState(state, aggregate, collation, values, cancellationToken, ref reserved, metrics, budget, ref aggregateMemory, null, aggregateIndex, skip);
             state.Accumulator.AddResolved(new SqlArguments(values, aggregate.Database, collation, cancellationToken, transactionTimestamp));
             if (credit != 0) { metrics!.ReleasePlainSelectMemory(credit); reserved -= credit; }
             return 0;
@@ -702,7 +705,7 @@ internal sealed partial class SqlPlanExecutor
         // Allow for list growth, stable-sort tuples/indexes and the sort's key arrays.
         long bytes = windowMemory is null ? 0 : 128L + row.Length * 16L + SqlHashJoinTable.RowBytes(row);
         windowMemory?.Reserve(bytes);
-        if (metrics is not null)
+        if (metrics is not null && skip?.Invoke("aggregate-ordered", metrics) != true)
         {
             long charge = aggregateMemory![3 * aggregateIndex + 1].RowBytes(row, out bool wide);
             metrics.ReservePlainSelectMemory(charge, budget); reserved += charge;
@@ -721,20 +724,23 @@ internal sealed partial class SqlPlanExecutor
         SqlValueBuffer buffer = default;
         Span<SqlValue> values = buffer[..aggregate.Arguments.Length];
         EvaluateArguments(aggregate, evaluator, row, values);
-        long credit = AdmitNativeAggregateState(state, aggregate, collation, values, cancellationToken, ref reserved, _metrics, _definitions.StatementMemoryBudget, ref aggregateMemory, aggregates, aggregateIndex);
+        long credit = AdmitNativeAggregateState(state, aggregate, collation, values, cancellationToken, ref reserved, _metrics, _definitions.StatementMemoryBudget,
+            ref aggregateMemory, aggregates, aggregateIndex, _isDml ? SkipDmlSourceReservation : null);
         state.Accumulator.AddResolved(new SqlArguments(values, aggregate.Database, collation, cancellationToken, timestamp));
         if (credit != 0) { _metrics!.ReleasePlainSelectMemory(credit); reserved -= credit; }
     }
 
     private static long AdmitNativeAggregateState(GroupAggregateState state, SqlGroupAggregate aggregate, Collation collation,
         ReadOnlySpan<SqlValue> values, CancellationToken cancellationToken, ref long reserved, SqlStatementMetrics? metrics, long budget,
-        ref SqlSelectMemory[]? aggregateMemory, IReadOnlyList<SqlGroupAggregate>? aggregates, int aggregateIndex)
+        ref SqlSelectMemory[]? aggregateMemory, IReadOnlyList<SqlGroupAggregate>? aggregates, int aggregateIndex,
+        Func<string, SqlStatementMetrics, bool>? skip = null)
     {
         if (metrics is null || aggregate.Function is not (SqlExtremumFunction or SqlStringAggregateFunction)) { return 0; }
         if (values[0].IsNull) { return 0; }
         long credit = 0;
         if (aggregate.Function is SqlExtremumFunction)
         {
+            if (skip?.Invoke("aggregate-extremum", metrics) == true) { return 0; }
             var extreme = (ExtremumGroupAggregateState)state;
             var previous = extreme.Value;
             if (previous.IsNull || Math.Sign(SqlValue.Compare(values[0], previous, collation)) == (aggregate.Function.Name == "MAX" ? 1 : -1))
@@ -770,7 +776,8 @@ internal sealed partial class SqlPlanExecutor
             long characters = ((string)values[0].ToObject()!).Length
                 + (state.StringCount == 0 || values.Length == 1 ? 0 : ((string?)values[1].ToObject())?.Length ?? 0);
             SqlBuiltinScalarFunction.CheckLength(state.StringLength + characters);
-            metrics.ReservePlainSelectMemory(2L * characters, budget); reserved += 2L * characters;
+            if (skip?.Invoke("aggregate-string", metrics) != true)
+            { metrics.ReservePlainSelectMemory(2L * characters, budget); reserved += 2L * characters; }
             state.StringLength += characters; state.StringCount++;
         }
 
@@ -792,7 +799,8 @@ internal sealed partial class SqlPlanExecutor
         var values = new SqlValue[aggregate.Arguments.Length];
         for (int i = 0; i < values.Length; i++) { values[i] = SqlValue.FromObject(row[i]); }
         long credit = AdmitNativeAggregateState(state, aggregate, collation, values, cancellationToken, ref reserved,
-            ChargesAdditionalSelectBuffers ? _metrics : null, _definitions.StatementMemoryBudget, ref aggregateMemory, aggregates, aggregateIndex);
+            ChargesAdditionalSelectBuffers ? _metrics : null, _definitions.StatementMemoryBudget, ref aggregateMemory, aggregates, aggregateIndex,
+            _isDml ? SkipDmlSourceReservation : null);
         state.Accumulator.AddResolved(new SqlArguments(values, aggregate.Database, collation, cancellationToken, timestamp));
         if (credit != 0) { _metrics!.ReleasePlainSelectMemory(credit); reserved -= credit; }
     }

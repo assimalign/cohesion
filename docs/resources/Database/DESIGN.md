@@ -447,18 +447,20 @@ SQL retained SELECT buffers share the statement memory grant. Eligible ORDER BY,
 DISTINCT and joins spill after their original admission refuses. Every eligible retained SELECT
 output has a spill owner: final-result spools, unordered CTAS sources, primary-key scans, nested
 SELECTs and hash-aggregation output. Window stages process one partition at a time and spool its rows when it exceeds the remaining grant.
-A window without PARTITION BY treats its entire input as one partition. Set operations and nested-loop inners spool in input order. INSERT SELECT keeps its existing
-uncharged-source policy (#1828). Temporary files share engine and statement quotas; in-memory
+A window without PARTITION BY treats its entire input as one partition. Set operations and nested-loop inners spool in input order.
+INSERT SELECT and subqueries read by DML reserve the same statement grant. Their retained rows stay
+in memory, so a source that exceeds the grant can now refuse with CS05067 before the write (#1828).
+Temporary files share engine and statement quotas; in-memory
 engines need an explicit temp directory. Delivery owns bounded readers and no database locks.
 Membership equality probes use a partitioned temp hash index. Ordered quantified comparisons reduce
 to extrema and NULL/empty flags. Recursive CTEs spool the working range and shared result, and
-UNION indexes previously accepted rows. Ordered DISTINCT's seen set, joined DML (#1828), SQL/JSON,
+UNION indexes previously accepted rows. Ordered DISTINCT's seen set, joined DML, SQL/JSON,
 deferred collations and cells the temp codec cannot encode retain their refusals. The planner
 refuses non-equi FULL joins with `CS05070`. The SQL project DESIGN holds the eligibility and
 lifetime details.
 Spilling only adds capability: a statement that completes at the prior statement grant and temp
-quota still completes there, with the same rows, CLR types and metadata; statements without a
-join keep their original memory arithmetic (#1789). EXPLAIN output differs only in the hash_budget value and the added hash_status field. Index builds are the exception: they charge
+quota still completes there, with the same rows, CLR types and metadata (#1789). Charging DML
+sources to the shared grant can refuse statements that completed before #1828. EXPLAIN output differs only in the hash_budget value and the added hash_status field. Index builds also charge
 their build workspace (#1808), so a build whose chunk does not fit the grant refuses CS05067 (schema apply reports CS03402 with that cause).
 Result corrections are recorded under their own issue, including ungrouped typed-NULL
 CASE/COALESCE refusing CS02011 instead of returning text under Int64 metadata (#1788).

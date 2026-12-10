@@ -66,7 +66,7 @@ public sealed partial class SqlSortSpillConformanceTests
         TempBytes(engine.TempSpace!).ShouldBe(0);
     }
 
-    [Theory(DisplayName = "Cohesion Test [Sql] - Membership and recursion preserve archived rows, evaluation counts and grant refusals (#1789)")]
+    [Theory(DisplayName = "Cohesion Test [Sql] - Membership and recursion preserve archived results and charge DML subqueries (#1789, #1828)")]
     [InlineData(SqlRecursiveSpillCorpus.FittingGrant, SqlRecursiveSpillCorpus.AmpleQuota)]
     [InlineData(SqlRecursiveSpillCorpus.SmallGrant, SqlRecursiveSpillCorpus.AmpleQuota)]
     [InlineData(SqlRecursiveSpillCorpus.SmallGrant, 0L)]
@@ -102,6 +102,21 @@ public sealed partial class SqlSortSpillConformanceTests
             var expected = refused
                 ? (archived.SmallCode, $"The statement memory budget of {grant} bytes was exceeded.", archived.SmallExamined, archived.SmallCalls)
                 : ("ok", archived.Values, archived.Examined, archived.Calls);
+            // These four DML sources completed on the archive at 256 KiB.
+            // Their first refused SELECT admission now stops the scan at either temp quota.
+            if (grant == SqlRecursiveSpillCorpus.SmallGrant)
+            {
+                long? dmlExamined = name switch
+                {
+                    "update" => 2980,
+                    "delete" => 3642,
+                    "correlated-update" => 2981,
+                    "correlated-delete" => 3643,
+                    _ => null,
+                };
+                if (dmlExamined.HasValue)
+                { expected = ("CS05067", $"The statement memory budget of {grant} bytes was exceeded.", dmlExamined.Value, 0); }
+            }
             string values = actual.Code == "ok" && name.StartsWith("plan-", StringComparison.Ordinal)
                 ? Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(actual.Values))) : actual.Values;
             var observed = (actual.Code, values, actual.Examined, observedCalls);

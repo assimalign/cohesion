@@ -20,16 +20,16 @@ public sealed partial class SqlSequenceThirdPassTests
 
     public SqlSequenceThirdPassTests(ITestOutputHelper output) { _output = output; }
 
-    [Theory(DisplayName = "Cohesion Test [Sql] - Sequence retention: unbounded grouped and correlated queries match ordinary memory accounting")]
+    [Theory(DisplayName = "Cohesion Test [Sql] - Sequence retention: unbounded grouped and correlated queries stay within the grant at their measured peaks")]
     [InlineData(0, false)]
     [InlineData(1, false)]
     [InlineData(2, false)]
     [InlineData(0, true)]
     [InlineData(1, true)]
     [InlineData(2, true)]
-    public async Task Execute_UnboundedSequenceCorpus_ShouldMatchSequenceFreeBudget(int shape, bool ordered)
+    public async Task Execute_UnboundedSequenceCorpus_ShouldMatchOrdinaryAndSequencePeaks(int shape, bool ordered)
     {
-        // Arrange: the old 296+ byte charge admits fewer than 28 of these 128 rows.
+        // Arrange
         const int count = 128;
         await using var engine = SqlDatabaseEngine.Create("third-pass", new() { StatementMemoryBudget = 131072 });
         var db = await engine.CreateDatabaseAsync("db", CancellationToken.None);
@@ -47,6 +47,8 @@ public sealed partial class SqlSequenceThirdPassTests
         ordinary.Length.ShouldBe(count);
         long ordinaryPeak = session.LastStatementMetrics!.PeakHashMemoryBytes;
         ordinaryPeak.ShouldBe(new long[,] { { 40960, 49152 }, { 12384, 20480 }, { 53248, 78848 } }[shape, ordered ? 1 : 0]);
+        session.LastStatementMetrics.PlainSelectMemoryBytes.ShouldBe(0);
+        session.LastStatementMetrics.HashMemoryBytes.ShouldBe(0);
         int retained = 0;
         SqlPlanExecutor.SequenceCandidatesRetained = value => retained = Math.Max(retained, value);
         try
@@ -56,7 +58,11 @@ public sealed partial class SqlSequenceThirdPassTests
             if (shape == 0)
             {
                 await Exec(session, "INSERT INTO dim(id,k) SELECT nextval('s'), t.k" + clauses);
-                session.LastStatementMetrics!.PeakHashMemoryBytes.ShouldBe(0);
+                var insertMetrics = session.LastStatementMetrics!;
+                insertMetrics.PeakHashMemoryBytes.ShouldBe(ordered ? 84_992L : 58_368L);
+                insertMetrics.PlainSelectMemoryBytes.ShouldBe(0);
+                insertMetrics.HashMemoryBytes.ShouldBe(0);
+                _output.WriteLine($"INSERT SELECT peak={insertMetrics.PeakHashMemoryBytes}");
                 rows = await Rows(session, "SELECT id,k FROM dim ORDER BY id");
             }
             else { rows = await Rows(session, "SELECT nextval('s'), t.k" + clauses); }
@@ -66,10 +72,11 @@ public sealed partial class SqlSequenceThirdPassTests
             rows.Select(row => row[0]).ShouldBe(Enumerable.Range(1, count).Select(i => (object?)(long)i));
             rows.Select(row => row[1]).ShouldBe(ordinary.Select(row => row[0]));
             session.LastStatementMetrics!.PeakHashMemoryBytes.ShouldBe(new long[,] { { 25600, 25600 }, { 17504, 31744 }, { 58368, 84992 } }[shape, ordered ? 1 : 0]);
+            session.LastStatementMetrics.PlainSelectMemoryBytes.ShouldBe(0);
             session.LastStatementMetrics.HashMemoryBytes.ShouldBe(0);
             retained.ShouldBe(ordered ? count : 0);
             (await Rows(session, "SELECT currval('s')"))[0][0].ShouldBe((long)count);
-            _output.WriteLine($"shape={shape}; ordered={ordered}; ordinary={ordinary.Length}; sequence={rows.Length}; retained={retained}; peak grant=0; final grant=0; currval={count}");
+            _output.WriteLine($"shape={shape}; ordered={ordered}; ordinary peak={ordinaryPeak}; sequence rows={rows.Length}; retained={retained}; currval={count}");
         }
         finally
         {

@@ -33,7 +33,8 @@ internal sealed partial class SqlPlanExecutor
             {
                 if (binding.Source.Derived is not { } derived) { continue; }
                 var materialized = await MaterializeRelationAsync(derived, statement, cancellationToken).ConfigureAwait(false);
-                if (derived.IsCorrelated) { derivedBytes += AdmitSelectRows(materialized, cancellationToken, includeWindow: true); }
+                if (derived.IsCorrelated && materialized.Count != 0 && statement.Metrics.DmlMemory(_definitions.StatementMemoryBudget) is null)
+                { derivedBytes += AdmitSelectRows(materialized, cancellationToken, includeWindow: true); }
                 (derivedRows ??= new(ReferenceEqualityComparer.Instance))[derived] = materialized;
             }
             foreach (var table in plan.Bindings.Select(binding => binding.Source.Table).OfType<SqlCatalogTable>().DistinctBy(table => table.ObjectId).OrderBy(table => table.ObjectId))
@@ -65,8 +66,9 @@ internal sealed partial class SqlPlanExecutor
                     {
                         memory.Retain(row);
                         memory.Reserve(32);
+                        matches.Add(row);
                     }
-                    if (RetainStagedSortSource(matches, row, ref matchBytes, plan.OrderBy,
+                    else if (RetainStagedSortSource(matches, row, ref matchBytes, plan.OrderBy,
                         sourceOwner, cancellationToken, hashInput: hashInput)) { matches.Add(row); }
                 }
             }
@@ -304,8 +306,9 @@ internal sealed partial class SqlPlanExecutor
                                     {
                                         memory.Retain(item);
                                         memory.Reserve(32); // list storage, including growth
+                                        buffer.Add(item);
                                     }
-                                    RetainNestedLoopInner(buffer, item, ref buffered[level].Memory, plan, spillOwner, cancellationToken);
+                                    else { RetainNestedLoopInner(buffer, item, ref buffered[level].Memory, plan, spillOwner, cancellationToken); }
                                 }
                                 SqlJoinInnerSpool.For(buffer)?.Seal(cancellationToken);
                                 SqlRowCollector.ObserveBuffer?.Invoke("join-inner", buffer);

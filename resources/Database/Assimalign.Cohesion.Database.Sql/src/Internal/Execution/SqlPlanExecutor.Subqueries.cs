@@ -16,9 +16,7 @@ internal sealed partial class SqlPlanExecutor
         var parent = _subqueryValues;
         bool deferred = false;
         for (int index = 0; index < queries.Count; index++) { deferred |= queries[index].IsDeferred; }
-        var frame = ChargesAdditionalSelectBuffers
-            ? SqlSubqueryValues.WithMemory(parent, queries[0].ScopeId, queries, deferred, statement.Metrics, _definitions.StatementMemoryBudget)
-            : new SqlSubqueryValues(parent, queries[0].ScopeId, queries, lazy: deferred);
+        var frame = CreateSubqueryFrame(queries, deferred);
         _subqueryValues = frame;
         try
         {
@@ -37,6 +35,11 @@ internal sealed partial class SqlPlanExecutor
         }
         finally { frame.ClearCorrelated(RecursiveState?.Memory); frame.ReleaseMemory(); _subqueryValues = parent; }
     }
+
+    private SqlSubqueryValues CreateSubqueryFrame(IReadOnlyList<SqlSubqueryBinding> queries, bool deferred)
+        => ChargesAdditionalSelectBuffers && !SkipsDmlReservation("frame")
+            ? SqlSubqueryValues.WithMemory(_subqueryValues, queries[0].ScopeId, queries, deferred, _metrics!, _definitions.StatementMemoryBudget)
+            : new SqlSubqueryValues(_subqueryValues, queries[0].ScopeId, queries, lazy: deferred);
 
     private Task<object?[]> MaterializeSubqueryAsync(SqlSubqueryBinding query, SqlStatementContext statement, CancellationToken cancellationToken)
         => RecursiveState is not null ? MaterializeRecursiveSubqueryAsync(query, statement, cancellationToken)
