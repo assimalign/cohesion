@@ -35,7 +35,7 @@ internal static partial class GraphExpressionEvaluator
                 GqlLiteralExpression literal => literal.Value,
                 GqlParameterExpression parameter => Parameter(parameter, parameters),
                 GqlVariableExpression variable => bindings[variable.Variable],
-                GqlPropertyExpression property => Member(context.Current(bindings[property.Variable]), property.Property, property),
+                GqlPropertyExpression property => Member(bindings[property.Variable], property.Property, property, context),
                 GqlBinaryExpression binary => Binary(binary, bindings, context, parameters),
                 GqlLogicalExpression logical => Logical(logical, bindings, context, parameters),
                 GqlLabeledPredicate labeled => Labeled(labeled, bindings, context),
@@ -53,12 +53,15 @@ internal static partial class GraphExpressionEvaluator
                 GqlCaseExpression conditional => Case(conditional, bindings, context, parameters),
                 GqlCoalesceExpression coalesce => Coalesce(coalesce, bindings, context, parameters),
                 GqlNullIfExpression nullIf => NullIf(nullIf, bindings, context, parameters),
-                GqlMemberExpression member => Member(Evaluate(member.Operand, bindings, context, parameters), member.Member, member),
+                GqlMemberExpression member => Member(Evaluate(member.Operand, bindings, context, parameters), member.Member, member, context),
                 GqlSubscriptExpression subscript => Subscript(subscript, bindings, context, parameters),
                 GqlInExpression membership => In(membership, bindings, context, parameters),
                 GqlStringPredicateExpression predicate => StringPredicate(predicate, bindings, context, parameters),
                 _ => throw new GraphPlanningException("CG05001", ErrorMessages.EvaluatorEvaluateGraphPlanning),
             };
+            if (expression is GqlParameterExpression && context.Operation is { } operation &&
+                operation.QueryBudget?.CallEffects is { } effects && GraphCompositeValues.IsComposite(result))
+            { effects.RetainParameter(result!, operation.FunctionCancellation); }
             result = context.Current(result);
             if (result is string || GraphCompositeValues.IsComposite(result))
             {
@@ -67,6 +70,12 @@ internal static partial class GraphExpressionEvaluator
                 { throw new GraphPlanningException("CG02013", error.Message, expression.Location, error); }
             }
             return result;
+        }
+        catch (GraphPlanningException error) when (expression is GqlExistsExpression or GqlPatternComprehensionExpression &&
+            expression.Location is not null && context.HasDeletedEntities && error.Diagnostics[0] is { Code: "CG03003", Start: null })
+        {
+            // The MATCH stages synthesized from correlated patterns have no individual span.
+            throw error.At(expression.Location);
         }
         catch (ArithmeticException error)
         {
@@ -148,7 +157,7 @@ internal static partial class GraphExpressionEvaluator
     private static object? Labeled(GqlLabeledPredicate labeled, IReadOnlyDictionary<string, object?> bindings, GraphEvaluationContext context)
     {
         if (!bindings.TryGetValue(labeled.Variable, out var entity) || entity is null) { return null; }
-        bool matches = context.Current(entity) switch
+        bool matches = context.Read(entity, labeled.Location) switch
         {
             GraphNode node => GraphLabelEvaluator.Matches(labeled.LabelExpression, node.Labels),
             GraphRelationship relationship => GraphLabelEvaluator.Matches(labeled.LabelExpression, relationship.Type),

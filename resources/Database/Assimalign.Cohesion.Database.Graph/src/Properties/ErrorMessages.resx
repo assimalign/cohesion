@@ -61,7 +61,10 @@
   <data name="CallReturnAliasRequired" xml:space="preserve"><value>A computed CALL result requires an alias.</value></data>
   <data name="CallReturnShadow" xml:space="preserve"><value>CALL result '{0}' is already declared in the outer scope.</value></data>
   <data name="CallImportWithUnsupported" xml:space="preserve"><value>The importing WITH cannot be represented by one CALL scope clause.</value></data>
-  <data name="CallReadOnlyReturnRequired" xml:space="preserve"><value>CALL currently requires a read-only query with RETURN.</value></data>
+  <data name="CallQueryBodyRequired" xml:space="preserve"><value>CALL requires a nonempty query body.</value></data>
+  <data name="CallBodyConclusionRequired" xml:space="preserve"><value>A CALL body must end with RETURN or contain a data-modifying clause. WITH cannot conclude the body.</value></data>
+  <data name="CallCompositeWrite" xml:space="preserve"><value>A composite query cannot materialize writes for each CALL invocation.</value></data>
+  <data name="CallOptionalUnit" xml:space="preserve"><value>OPTIONAL is redundant on a unit CALL.</value></data>
   <data name="DuplicateResultColumn" xml:space="preserve"><value>Result column '{0}' is declared more than once.</value></data>
   <data name="PathProjectionRequired" xml:space="preserve"><value>Path execution requires a read-only MATCH with exactly one path or bound entity projection.</value></data>
   <data name="OptionalPathProjection" xml:space="preserve"><value>Path execution cannot project a variable bound only by OPTIONAL MATCH.</value></data>
@@ -357,4 +360,5 @@
   <data name="RootModeChangeFailed" xml:space="preserve">
     <value>This account cannot change the mode of engine root directory '{0}' from {1} to 0700. Use 0700 or 0750, with no group write and no access to others. Point RootPath at a new subdirectory, which the engine creates with mode 0700, or make this account the directory's owner and run chmod 700 "{0}".</value>
   </data>
+  <data name="EntityDeletedInStatement" xml:space="preserve"><value>The entity was deleted earlier in this statement.</value></data>
 </root>

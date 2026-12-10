@@ -7,7 +7,7 @@ namespace Assimalign.Cohesion.Database.Graph.Internal;
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Graph.Internal.GraphQueryMemoryBuffers.DebugView))]
 internal sealed class GraphQueryMemoryBuffers
 {
-    internal Dictionary<object, (int References, long Bytes)> Values { get; } = new(ReferenceEqualityComparer.Instance);
+    internal Dictionary<object, (int References, GraphQueryMemory.ContainerShape Shape, long Bytes)> Values { get; } = new(ReferenceEqualityComparer.Instance);
     internal Stack<object?> Pending { get; } = new();
     internal List<object> Journal { get; } = [];
 

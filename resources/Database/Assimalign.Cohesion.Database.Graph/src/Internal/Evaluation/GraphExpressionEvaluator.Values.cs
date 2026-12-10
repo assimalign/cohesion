@@ -206,11 +206,11 @@ internal static partial class GraphExpressionEvaluator
         return GraphCompositeValues.Equal(left, right) == true ? null : left;
     }
 
-    private static object? Member(object? operand, string key, GqlExpression expression)
+    private static object? Member(object? operand, string key, GqlExpression expression, GraphEvaluationContext context)
         => operand switch
         {
             null => null,
-            GraphNode or GraphRelationship => Property(operand, key),
+            GraphNode or GraphRelationship => Property(context.Read(operand, expression.Location), key),
             IReadOnlyDictionary<string, object?> map => map.TryGetValue(key, out var value) ? value : null,
             _ => throw new GraphPlanningException("CG02013", ErrorMessages.CompositeRequired, expression.Location),
         };
@@ -220,7 +220,7 @@ internal static partial class GraphExpressionEvaluator
         var operand = Evaluate(subscript.Operand, bindings, context, parameters);
         var index = Evaluate(subscript.Index, bindings, context, parameters);
         if (operand is null || index is null) { return null; }
-        if (operand is IReadOnlyDictionary<string, object?> or GraphNode or GraphRelationship && index is string key) { return Member(operand, key, subscript); }
+        if (operand is IReadOnlyDictionary<string, object?> or GraphNode or GraphRelationship && index is string key) { return Member(operand, key, subscript, context); }
         if (operand is object?[] list && index is byte or sbyte or short or ushort or int or uint or long or ulong)
         {
             if (index is ulong large && large > long.MaxValue) { return null; }

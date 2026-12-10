@@ -20,7 +20,7 @@ public sealed partial class GqlQueryParser
             var next = Previous;
             if (stages.Count == 0 || stages[^1] is GqlReturnStage { IsWith: true } ||
                 stages[^1] is not (GqlReturnStage or GqlCompositeStage) &&
-                !stages.Exists(stage => stage is GqlInsertStage or GqlMergeStage or GqlDeleteStage or GqlSetStage or GqlRemoveStage) ||
+                !stages.Exists(stage => stage.ContainsWrites()) ||
                 Current.Type is TokenType.Eof or TokenType.Semicolon or TokenType.RightParen || Is("NEXT"))
             { Error("CG00002", ErrorMessages.GqlQueryParserParseQueryVoid, next); break; }
             stages.Add(new GqlNextStage(Span(next, next)));

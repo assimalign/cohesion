@@ -8,4 +8,5 @@
   <data name="UncommittedUpdateSurvived" xml:space="preserve"><value>An uncommitted update survived recovery.</value></data>
   <data name="LabelSnapshotChanged" xml:space="preserve"><value>The committed label scan changed during an uncommitted write or its recovery.</value></data>
   <data name="UncommittedRelabelSurvived" xml:space="preserve"><value>An uncommitted relabel survived recovery.</value></data>
+  <data name="CallRecoveryMismatch" xml:space="preserve"><value>Recovered CALL rows differ from the committed indexed values.</value></data>
 </root>

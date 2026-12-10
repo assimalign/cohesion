@@ -1,7 +1,11 @@
 using System;
+using System.Collections;
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Collections.Generic;
 using System.Threading;
+
+using Assimalign.Cohesion.Database.Graph.Protocol;
 
 namespace Assimalign.Cohesion.Database.Graph.Internal;
 
@@ -12,7 +16,7 @@ internal sealed class GraphQueryMemory
 {
     private GraphQueryMemoryPool? _pool;
     private GraphQueryMemoryBuffers? _buffers;
-    private Dictionary<object, (int References, long Bytes)>? _values;
+    private Dictionary<object, (int References, ContainerShape Shape, long Bytes)>? _values;
     private Stack<object?>? _pending;
     private List<object>? _journal;
     internal GraphQueryMemory(long limit, GraphQueryMemoryPool? pool = null)
@@ -27,12 +31,65 @@ internal sealed class GraphQueryMemory
     internal int ActiveLeases { get; private set; }
     internal long RetainedBufferCapacity => (long)(_values?.EnsureCapacity(0) ?? 0) + (_pending?.EnsureCapacity(0) ?? 0) + (_journal?.Capacity ?? 0);
 
+    internal enum ContainerShape : byte
+    {
+        Unknown,
+        Scalar,
+        HasGraphElement
+    }
+
+    private static readonly AsyncLocal<Func<object, string, bool>?> _callContainerHook = new();
+
+    internal static Func<object, string, bool>? CallContainerTestHook
+    {
+        get => _callContainerHook.Value;
+        set => _callContainerHook.Value = value;
+    }
+
+    // The outer binding table owns its imported values throughout CALL. Store the shape in
+    // the existing identity entry so repeated imports require neither a walk nor a new grant.
+    internal bool IsScalarContainer(object value, CancellationToken token)
+    {
+        if (value is GraphNode or GraphRelationship or GraphPath or IReadOnlyList<GraphNode> or IReadOnlyList<GraphRelationship>) { return false; }
+        if (value is not (IList or IReadOnlyDictionary<string, object?>) || value is byte[]) { return true; }
+        if (_values is null || !_values.TryGetValue(value, out var retained)) { return false; }
+        var hook = CallContainerTestHook;
+        if (hook?.Invoke(value, "cache") == false) { return false; }
+        if (retained.Shape != ContainerShape.Unknown) { return retained.Shape == ContainerShape.Scalar; }
+        RuntimeHelpers.EnsureSufficientExecutionStack();
+        bool scalar = true;
+        if (value is IReadOnlyDictionary<string, object?> map)
+        {
+            foreach (var entry in map)
+            {
+                if (!ScalarElement(entry.Value)) { scalar = false; break; }
+            }
+        }
+        else if (value is IList list)
+        {
+            for (int i = 0; i < list.Count; i++)
+            {
+                if (!ScalarElement(list[i])) { scalar = false; break; }
+            }
+        }
+        _values[value] = (retained.References, scalar ? ContainerShape.Scalar : ContainerShape.HasGraphElement, retained.Bytes);
+        return scalar;
+
+        bool ScalarElement(object? element)
+        {
+            hook?.Invoke(value, "refresh");
+            token.ThrowIfCancellationRequested();
+            return element is null || IsScalarContainer(element, token);
+        }
+    }
+
     internal void RetainValue(object? value, CancellationToken token)
     {
         var buffers = _buffers ??= _pool?.RentBuffers() ?? new();
         var values = _values ??= buffers.Values;
         var pending = _pending ??= buffers.Pending;
         var journal = _journal ??= buffers.Journal;
+        var visit = CallContainerTestHook;
         long scalars = 0;
         pending.Push(value);
         try
@@ -45,7 +102,7 @@ internal sealed class GraphQueryMemory
                 {
                     long scalarBytes = GraphValueMemory.Shallow(current);
                     Add(scalarBytes); scalars += scalarBytes;
-                    GraphValueMemory.PushChildren(current, pending);
+                    GraphValueMemory.PushChildren(current, pending, token, visit);
                     continue;
                 }
                 if (values.TryGetValue(current, out var retained))
@@ -59,7 +116,7 @@ internal sealed class GraphQueryMemory
                         long rootBytes = 96 + GraphValueMemory.Shallow(current);
                         if (rootBytes > retainedBytes) { Add(rootBytes - retainedBytes); retainedBytes = rootBytes; }
                     }
-                    values[current] = (references, retainedBytes);
+                    values[current] = (references, retained.Shape, retainedBytes);
                     journal.Add(current);
                     continue;
                 }
@@ -67,9 +124,9 @@ internal sealed class GraphQueryMemory
                 // owner-map bookkeeping; containers keep the conservative combined grant.
                 long bytes = (current is ValueType && !ReferenceEquals(current, value) ? 48 : 96) + GraphValueMemory.Shallow(current);
                 Add(bytes);
-                values.Add(current, (1, bytes));
+                values.Add(current, (1, ContainerShape.Unknown, bytes));
                 journal.Add(current);
-                GraphValueMemory.PushChildren(current, pending);
+                GraphValueMemory.PushChildren(current, pending, token, visit);
             }
         }
         catch
@@ -80,7 +137,7 @@ internal sealed class GraphQueryMemory
                 var current = journal[i];
                 var retained = values[current];
                 if (retained.References == 1) { values.Remove(current); Release(retained.Bytes); }
-                else { values[current] = (retained.References - 1, retained.Bytes); }
+                else { values[current] = (retained.References - 1, retained.Shape, retained.Bytes); }
             }
             Release(scalars);
             throw;
@@ -99,7 +156,7 @@ internal sealed class GraphQueryMemory
             if (!GraphValueMemory.IsTracked(current))
             { Release(GraphValueMemory.Shallow(current)); GraphValueMemory.PushChildren(current, pending); continue; }
             var retained = values[current];
-            if (retained.References > 1) { values[current] = (retained.References - 1, retained.Bytes); continue; }
+            if (retained.References > 1) { values[current] = (retained.References - 1, retained.Shape, retained.Bytes); continue; }
             values.Remove(current);
             Release(retained.Bytes);
             GraphValueMemory.PushChildren(current, pending);

@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Execution.Internal;
 using Assimalign.Cohesion.Database.Graph.Language;
+using Assimalign.Cohesion.Database.Language;
 using Assimalign.Cohesion.Database.Transactions;
 using Assimalign.Cohesion.Database.Types;
 
@@ -58,7 +59,7 @@ internal static partial class GraphPlanExecutor
         if (plan.Writes)
         {
             try { await database.LockWriterAsync(operation, token).ConfigureAwait(false); }
-            catch (TransactionAbortedException) when (plan.Stages.Any(static stage => stage.Stage is GqlMergeStage))
+            catch (TransactionAbortedException) when (GraphPlanner.ContainsMerge(plan))
             {
                 // MERGE also waits here before its first stage and lazy tracker exist.
                 database.Coordinator.LockManager.ReleaseAll(operation.Context.Sequence);
@@ -78,100 +79,99 @@ internal static partial class GraphPlanExecutor
         }
         var budget = operation.QueryBudget ??= new ExpansionBudget();
         using var executionMemory = budget.Memory.Reserve(512);
-        var bindings = new List<Dictionary<string, object?>> { new(StringComparer.Ordinal) };
-        var bindingMemory = new GraphMemoryOwner(budget.Memory);
-        bindingMemory.Add(256);
-        bindingMemory.RetainValue(bindings[0], token);
+        using var table = new GraphWriteTable(budget, token);
         using var layoutMemory = new GraphMemoryOwner(budget.Memory);
         var layout = new GraphBindingLayout(layoutMemory);
+        using var effects = HasWritingCall(plan) ? new GraphCallEffects(budget) : null;
+        long affected = await RunWritingStagesAsync(database, operation, plan, table, layout, budget, token).ConfigureAwait(false);
+        affected += effects?.ChangedCount ?? 0;
+        affected += await operation.Updates.PublishAsync(token).ConfigureAwait(false);
+        if (plan.Projections.Count == 0) { return new GraphMutationResult(affected, plan.Warnings); }
+        return await ProjectResultAsync(database, operation, plan, StreamBindingsAsync(table.Bindings, token),
+            parameters, token, paths, scalarsOnly, compositeValues, affected).ConfigureAwait(false);
+    }
+
+    private static bool HasWritingCall(GraphPlan plan)
+    {
+        for (int i = 0; i < plan.Stages.Count; i++)
+        { if (plan.Stages[i] is GraphCallStagePlan { Inner.Writes: true }) { return true; } }
+        return false;
+    }
+
+    private static async ValueTask<long> RunWritingStagesAsync(GraphDatabase database, GraphOperation operation,
+        GraphPlan plan, GraphWriteTable table, GraphBindingLayout layout, ExpansionBudget budget, CancellationToken token,
+        IReadOnlyDictionary<string, object?>? imports = null)
+    {
+        var parameters = plan.Parameters;
         long affected = 0;
-        try
-        {
         for (int stageIndex = 0; stageIndex < plan.Stages.Count; stageIndex++)
         {
             token.ThrowIfCancellationRequested();
             operation.EnsureActive();
-            var stage = plan.Stages[stageIndex].Stage;
-            var stagePlan = plan.Stages[stageIndex].Plan;
+            var current = plan.Stages[stageIndex];
+            var stage = current.Stage;
+            var stagePlan = current.Plan;
             switch (stage)
             {
+                case GqlCompositeStage when current is GraphCompositeStagePlan composite:
+                    var rows = StreamCompositeBindingsAsync(database, operation, composite.Composite,
+                        StreamBindingsAsync(table.Bindings, token), token, imports);
+                    await table.ReplaceAsync(budget, token, imports is null ? rows : RestoreCallImportsAsync(rows, imports, layout, budget, token)).ConfigureAwait(false);
+                    break;
                 case GqlMatchStage:
                     foreach (var clause in stagePlan.MatchClauses)
                     {
-                        await ReplaceBindingsAsync(StreamMatchClauseAsync(database, operation, clause,
-                            StreamBindingsAsync(bindings, token), layout, budget, parameters, token)).ConfigureAwait(false);
+                        await table.ReplaceAsync(budget, token, StreamMatchClauseAsync(database, operation, clause,
+                            StreamBindingsAsync(table.Bindings, token), layout, budget, parameters, token)).ConfigureAwait(false);
                     }
                     break;
                 case GqlCallStage:
-                    await ReplaceBindingsAsync(StreamCallAsync(database, operation, (GraphCallStagePlan)plan.Stages[stageIndex],
-                        StreamBindingsAsync(bindings, token), layout, budget, token)).ConfigureAwait(false);
+                    var call = (GraphCallStagePlan)current;
+                    var callCount = call.Inner.Writes ? new System.Runtime.CompilerServices.StrongBox<long>() : null;
+                    await table.ReplaceAsync(budget, token, StreamCallAsync(database, operation, call, StreamBindingsAsync(table.Bindings, token),
+                        layout, budget, token, callCount)).ConfigureAwait(false);
+                    if (callCount is not null) { affected += callCount.Value; }
                     break;
                 case GqlLetStage or GqlFilterStage or GqlForStage:
-                    await ReplaceBindingsAsync(StreamStageAsync(plan.Stages[stageIndex], StreamBindingsAsync(bindings, token),
+                    await table.ReplaceAsync(budget, token, StreamStageAsync(current, StreamBindingsAsync(table.Bindings, token),
                         layout, budget, operation, parameters, token)).ConfigureAwait(false);
                     break;
                 case GqlMergeStage merge:
                     // Capturing affected in a callback allocates a closure for ordinary queries too.
                     var mergeCount = new System.Runtime.CompilerServices.StrongBox<long>();
-                    await ReplaceBindingsAsync(StreamMergeAsync(database, operation, merge,
-                        stagePlan.MatchClauses[0].Paths[0], bindings, budget, parameters,
-                        mergeCount, token)).ConfigureAwait(false);
+                    await table.ReplaceAsync(budget, token, StreamMergeAsync(database, operation, merge,
+                        stagePlan.MatchClauses[0].Paths[0], table.Bindings, budget, parameters,
+                        mergeCount, token, writerLockHeld: imports is not null)).ConfigureAwait(false);
                     affected += mergeCount.Value;
-                    operation.Updates.RefreshMergeBindings(bindings, token, bindingMemory);
+                    operation.Updates.RefreshMergeBindings(table.Bindings, token, table.Memory);
                     break;
                 case GqlInsertStage insertion:
-                    foreach (var binding in bindings)
+                    foreach (var binding in table.Bindings)
                     {
                         token.ThrowIfCancellationRequested();
-                        bindingMemory.ReleaseValue(binding);
+                        table.Memory?.ReleaseValue(binding);
                         foreach (var path in insertion.Paths)
-                        { affected += await CreateAsync(database, operation, path, binding, parameters, token).ConfigureAwait(false); }
-                        bindingMemory.RetainValue(binding, token);
+                        { affected += await CreateAsync(database, operation, path, binding, parameters, insertion.Location, token).ConfigureAwait(false); }
+                        table.Memory?.RetainValue(binding, token);
                     }
                     break;
                 case GqlDeleteStage deletion:
-                    affected += await DeleteAsync(database, operation, deletion, bindings, token, bindingMemory).ConfigureAwait(false);
+                    affected += await DeleteAsync(database, operation, deletion, table.Bindings, token, table.Memory).ConfigureAwait(false);
                     break;
                 case GqlSetStage or GqlRemoveStage:
-                    await operation.Updates.ApplyAsync(stage, bindings, parameters, token, bindingMemory).ConfigureAwait(false);
+                    await operation.Updates.ApplyAsync(stage, table.Bindings, parameters, token, table.Memory).ConfigureAwait(false);
                     break;
                 case GqlReturnStage projection when stageIndex != plan.Stages.Count - 1:
-                    await ReplaceBindingsAsync(StreamBoundaryAsync(stagePlan, projection, StreamBindingsAsync(bindings, token),
-                        layout, budget, operation, parameters, token)).ConfigureAwait(false);
+                    await table.ReplaceAsync(budget, token, StreamBoundaryAsync(stagePlan, projection, StreamBindingsAsync(table.Bindings, token),
+                        layout, budget, operation, parameters, token, imports)).ConfigureAwait(false);
                     break;
-                case GqlNextStage when plan.Stages[stageIndex - 1].Stage is not GqlReturnStage:
-                    await ReplaceBindingsAsync(SeedBindingAsync(layout, budget, token)).ConfigureAwait(false);
+                case GqlNextStage when plan.Stages[stageIndex - 1].Stage is not (GqlReturnStage or GqlCompositeStage):
+                    await table.ReplaceAsync(budget, token, imports is null ? SeedBindingAsync(layout, budget, token) :
+                        RestoreCallImportsAsync(SeedBindingAsync(layout, budget, token), imports, layout, budget, token)).ConfigureAwait(false);
                     break;
             }
         }
-        affected += await operation.Updates.PublishAsync(token).ConfigureAwait(false);
-        if (plan.Projections.Count == 0) { return new GraphMutationResult(affected, plan.Warnings); }
-        return await ProjectResultAsync(database, operation, plan, StreamBindingsAsync(bindings, token),
-            parameters, token, paths, scalarsOnly, compositeValues, affected).ConfigureAwait(false);
-        }
-        finally { bindings.Clear(); bindingMemory.Dispose(); }
-
-        async ValueTask ReplaceBindingsAsync(IAsyncEnumerable<IReadOnlyDictionary<string, object?>> source)
-        {
-            var nextMemory = new GraphMemoryOwner(budget.Memory);
-            var next = new List<Dictionary<string, object?>>();
-            try
-            {
-                await foreach (var binding in source.ConfigureAwait(false))
-                {
-                    token.ThrowIfCancellationRequested();
-                    var copy = new Dictionary<string, object?>(binding, StringComparer.Ordinal);
-                    nextMemory.Add(64);
-                    nextMemory.RetainValue(copy, token);
-                    next.Add(copy);
-                }
-                bindings.Clear();
-                bindings = next;
-                bindingMemory.Dispose();
-                bindingMemory = nextMemory;
-            }
-            catch { next.Clear(); nextMemory.Dispose(); throw; }
-        }
+        return affected;
     }
 
     internal static async ValueTask<long> DeleteAsync(GraphDatabase database, GraphOperation operation, GqlDeleteStage deletion,
@@ -198,6 +198,7 @@ internal static partial class GraphPlanExecutor
         foreach (var id in relationships)
         {
             if (operation.Updates.FindRelationship(id.Value) is not null) { affected++; }
+            else if (operation.QueryBudget?.CallEffects is not null) { continue; }
             if (!operation.Updates.IsCreated(false, id.Value))
             { await database.Store.DeleteRelationshipAsync(id.Value, operation.Context, token).ConfigureAwait(false); }
             operation.Updates.DeletedRelationship(id.Value);
@@ -205,6 +206,7 @@ internal static partial class GraphPlanExecutor
         foreach (var id in nodes)
         {
             if (operation.Updates.FindNode(id.Value) is not null) { affected++; }
+            else if (operation.QueryBudget?.CallEffects is not null) { continue; }
             var incident = await operation.Updates.GetIncidentAsync(id.Value, token).ConfigureAwait(false);
             if (!deletion.Detach && incident.Any(edge => operation.Updates.IsCreated(false, edge.Id)))
             { throw new InvalidOperationException(ErrorMessages.ConnectedNodeDeletion); }
@@ -288,7 +290,7 @@ internal static partial class GraphPlanExecutor
             actual.TryGetValue(item.Key, out var value) && GraphExpressionEvaluator.Equal(GraphExpressionEvaluator.PropertyScalar(item.Value, bindings, context, parameters), value));
 
     private static async ValueTask<long> CreateAsync(GraphDatabase database, GraphOperation operation, GqlPathPattern path,
-        Dictionary<string, object?> bindings, IReadOnlyDictionary<string, object?>? parameters, CancellationToken token)
+        Dictionary<string, object?> bindings, IReadOnlyDictionary<string, object?>? parameters, Location? location, CancellationToken token)
     {
         long affected = 0;
         _ = GraphPathShape.Create(path, creating: true);
@@ -298,6 +300,7 @@ internal static partial class GraphPlanExecutor
             var pattern = path.Nodes[i];
             if (pattern.Variable is { } variable && bindings.TryGetValue(variable, out var bound))
             {
+                if (operation.QueryBudget?.CallEffects is not null) { bound = operation.Updates.Read(bound, location); }
                 if (bound is not GraphNode node || !AcceptNode(pattern, node, bindings, operation.EvaluationContext, parameters))
                 { throw new GraphPlanningException("CG03003", ErrorMessages.InsertEndpointInvalid); }
                 nodes[i] = node;
@@ -342,6 +345,11 @@ internal static partial class GraphPlanExecutor
             WorkLimit = workLimit;
             Memory = new(memoryLimit, pool);
         }
+        internal GraphCallEffects? CallEffects
+        {
+            get => _observations?.CallEffects;
+            set => (_observations ??= new()).CallEffects = value;
+        }
         internal long WorkLimit { get; }
         internal GraphQueryMemory Memory { get; }
         internal long SelectorPairs
@@ -372,7 +380,7 @@ internal static partial class GraphPlanExecutor
             selector = new SelectorObservations
             {
                 OnFrontier = _observations?.OnFrontier, OnCandidate = _observations?.OnCandidate,
-                OnConsume = _observations?.OnConsume,
+                OnConsume = _observations?.OnConsume, CallEffects = _observations?.CallEffects,
             };
             _observations = selector;
             return selector;
@@ -394,6 +402,7 @@ internal static partial class GraphPlanExecutor
 
         private class BudgetObservations
         {
+            public GraphCallEffects? CallEffects { get; set; }
             public Action<int>? OnFrontier { get; set; }
             public Action<int>? OnCandidate { get; set; }
             public Action<int>? OnConsume { get; set; }
