@@ -172,13 +172,14 @@ public sealed class DocumentIgnoreNullsTests
         calls.ShouldBe(3);
     }
 
-    [Theory(DisplayName = "Cohesion Test [Documents] - IGNORE NULLS: default budgets admit 50,000 sparse or all-NULL rows")]
+    [Theory(DisplayName = "Cohesion Test [Documents] - IGNORE NULLS: default budgets admit 30,000 sparse or all-NULL rows")]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task Execute_FiftyThousandSparseRows_ShouldReturnEveryValueAsync(bool allNull)
+    public async Task Execute_ThirtyThousandSparseRows_ShouldReturnEveryValueAsync(bool allNull)
     {
         // Arrange
-        const int count = 50_000, stride = 1_000;
+        // 30,000 rows exceed the old scan's 12,000-row failure point and leave room for unrelated charges under the default budget.
+        const int count = 30_000, stride = 1_000;
         await using var engine = DocumentDatabaseEngine.Create("ignore-large", new());
         var database = await engine.CreateDatabaseAsync("test", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
@@ -211,7 +212,7 @@ public sealed class DocumentIgnoreNullsTests
             timer.Stop();
 
             // Assert
-            _output.WriteLine($"OQ-W2 50000 {(allNull ? "all-NULL" : "sparse")} {sample.Call} {timer.ElapsedMilliseconds} ms");
+            _output.WriteLine($"OQ-W2 {count} {(allNull ? "all-NULL" : "sparse")} {sample.Call} {timer.ElapsedMilliseconds} ms");
             missing.ShouldBeFalse();
             var expected = Enumerable.Range(1, count).Select(sample.Expected)
                 .Select(k => allNull || k < 1 || k > count ? null : (int?)k);

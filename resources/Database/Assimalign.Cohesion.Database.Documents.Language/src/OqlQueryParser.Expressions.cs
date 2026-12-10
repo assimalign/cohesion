@@ -369,8 +369,6 @@ public sealed partial class OqlQueryParser
                     bool last = Is("LAST");
                     Advance();
                     from = new OqlWindowFrom(last, Span(modifier, Previous));
-                    if (definition?.WindowKind != OqlWindowFunctionKind.NthValue)
-                    { WindowError("CD01050", ErrorMessages.WindowFromInvalid, from); }
                 }
                 if (!Failed && (Is("RESPECT") || Is("IGNORE")) && _position + 1 < _tokens.Count && IsWord(_tokens[_position + 1], "NULLS"))
                 {
@@ -379,7 +377,14 @@ public sealed partial class OqlQueryParser
                     Advance();
                     Advance();
                     nulls = new OqlWindowNulls(ignore, Span(modifier, Previous));
-                    if (definition?.WindowKind is not (OqlWindowFunctionKind.FirstValue or OqlWindowFunctionKind.LastValue or
+                }
+                // Only the planner can resolve an application function in a complete window call.
+                if ((from is not null || nulls is not null) &&
+                    (definition is not null || !Is("OVER") || !IsWindowTarget(_position + 1)))
+                {
+                    if (from is not null && definition?.WindowKind != OqlWindowFunctionKind.NthValue)
+                    { WindowError("CD01050", ErrorMessages.WindowFromInvalid, from); }
+                    else if (nulls is not null && definition?.WindowKind is not (OqlWindowFunctionKind.FirstValue or OqlWindowFunctionKind.LastValue or
                         OqlWindowFunctionKind.NthValue or OqlWindowFunctionKind.Lag or OqlWindowFunctionKind.Lead))
                     { WindowError("CD01051", ErrorMessages.WindowNullsInvalid, nulls); }
                 }

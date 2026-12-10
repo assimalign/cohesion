@@ -168,7 +168,7 @@ public sealed class OqlWindowParserTests
     [InlineData("SELECT SUM(x) OVER (ORDER BY x ROWS 1+2 PRECEDING) FROM c", "1+2", "CK00001")]
     [InlineData("SELECT SUM(x) OVER (ORDER BY x ROWS 9223372036854775808 PRECEDING) FROM c", "9223372036854775808", "CK00001")]
     [InlineData("SELECT FIRST_VALUE(x) FROM LAST IGNORE NULLS OVER () FROM c", "FROM LAST", "CD01050")]
-    [InlineData("SELECT RATIO_TO_REPORT(x) IGNORE NULLS OVER () FROM c", "IGNORE", "CD01051")]
+    [InlineData("SELECT RATIO_TO_REPORT(x) IGNORE NULLS OVER () FROM c", "IGNORE NULLS", "CD01051")]
     [InlineData("SELECT first_value(c.x) AS v FROM c", "first_value", "CD01044")]
     [InlineData("SELECT x FROM c WHERE FIRST_VALUE(x) RESPECT NULLS OVER () = 1", "FIRST_VALUE", "CD01044")]
     [InlineData("SELECT LAG(NTH_VALUE(x, 1) FROM LAST OVER ()) OVER () FROM c", "NTH_VALUE", "CD01045")]
@@ -185,7 +185,7 @@ public sealed class OqlWindowParserTests
         diagnostic.Code.ShouldBe(code);
         diagnostic.Start.ShouldBe(text.IndexOf(marker, StringComparison.Ordinal));
         diagnostic.End!.Value.ShouldBeGreaterThan(diagnostic.Start!.Value);
-        if (code == "CD00008") { diagnostic.End.ShouldBe(diagnostic.Start + marker.Length); }
+        if (code is "CD00008" or "CD01050" or "CD01051") { diagnostic.End.ShouldBe(diagnostic.Start + marker.Length); }
     }
 
     [Theory(DisplayName = "Cohesion Test [OQL] - Incomplete window modifiers retain the source clause diagnostic")]

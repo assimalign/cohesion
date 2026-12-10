@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -143,23 +144,42 @@ public sealed class DocumentFrameStageTests
         diagnostic.End.ShouldNotBeNull().ShouldBeGreaterThan(start);
     }
 
-    [Theory(DisplayName = "Cohesion Test [Documents] - Unknown functions retain their written name and token span with or without OVER")]
-    [InlineData("SELECT nosuch(x) FROM [] AS x", "nosuch", "nosuch")]
-    [InlineData("SELECT nosuch(x) OVER () FROM [] AS x", "nosuch", "nosuch")]
-    [InlineData("EXPLAIN SELECT \"No\"\"Such\" (x) OVER () FROM [] AS x", "\"No\"\"Such\"", "No\"Such")]
-    public async Task Execute_UnknownFunction_ShouldLocateWrittenNameAsync(string text, string token, string name)
+    [Theory(DisplayName = "Cohesion Test [Documents] - Frames: function and modifier errors identify the offending text")]
+    [InlineData("SELECT nosuch(x) FROM [] AS x", "nosuch", "CD00008", "Unknown OQL function 'nosuch'.", false)]
+    [InlineData("SELECT nosuch(x) OVER () FROM [] AS x", "nosuch", "CD00008", "Unknown OQL function 'nosuch'.", false)]
+    [InlineData("EXPLAIN SELECT \"No\"\"Such\" (x) OVER () FROM [] AS x", "\"No\"\"Such\"", "CD00008", "Unknown OQL function 'No\"Such'.", false)]
+    [InlineData("SELECT nosuch(x) IGNORE NULLS OVER () AS v FROM @rows AS x", "nosuch", "CD00008", "Unknown OQL function 'nosuch'.", false)]
+    [InlineData("SELECT nosuch(x) IGNORE NULLS OVER () AS v FROM @rows AS x", "nosuch", "CD00008", "Unknown OQL function 'nosuch'.", true)]
+    [InlineData("SELECT nosuch(x) FROM FIRST OVER () AS v FROM @rows AS x", "nosuch", "CD00008", "Unknown OQL function 'nosuch'.", false)]
+    [InlineData("SELECT nosuch(x) FROM FIRST OVER () AS v FROM @rows AS x", "nosuch", "CD00008", "Unknown OQL function 'nosuch'.", true)]
+    [InlineData("SELECT LAST_VALEU(x) IGNORE NULLS OVER (ORDER BY x) AS v FROM @rows AS x", "LAST_VALEU", "CD00008", "Unknown OQL function 'LAST_VALEU'.", false)]
+    [InlineData("SELECT LAST_VALEU(x) IGNORE NULLS OVER (ORDER BY x) AS v FROM @rows AS x", "LAST_VALEU", "CD00008", "Unknown OQL function 'LAST_VALEU'.", true)]
+    [InlineData("SELECT app_agg(x) IGNORE NULLS OVER () AS v FROM @rows AS x", "IGNORE NULLS", "CD01051", "This function does not accept RESPECT NULLS or IGNORE NULLS.", true)]
+    [InlineData("SELECT app_agg(x) FROM FIRST OVER () AS v FROM @rows AS x", "FROM FIRST", "CD01050", "FROM FIRST or FROM LAST requires NTH_VALUE.", true)]
+    [InlineData("SELECT app_scalar(x) IGNORE NULLS OVER () AS v FROM @rows AS x", "app_scalar(x)", "CD01052", "OVER requires an aggregate or window function.", true)]
+    [InlineData("SELECT nosuch(x) IGNORE NULLS FROM @rows AS x", "IGNORE NULLS", "CD01051", "This function does not accept RESPECT NULLS or IGNORE NULLS.", false)]
+    [InlineData("SELECT nosuch(x) FROM FIRST RESPECT NULLS FROM @rows AS x", "FROM FIRST", "CD01050", "FROM FIRST or FROM LAST requires NTH_VALUE.", false)]
+    public async Task Execute_InvalidFunctionOrModifier_ShouldLocateDiagnosticAsync(string text, string token, string code, string message, bool registerFunctions)
     {
         // Arrange
-        await using var engine = DocumentDatabaseEngine.Create("frame-unknown", new());
+        var builder = DocumentDatabaseEngine.CreateBuilder("frame-unknown");
+        if (registerFunctions)
+        {
+            builder.Functions.Add(DocumentAggregateFunction.Create<decimal, decimal, decimal>("app_agg", () => 0m, (sum, x) => sum + x, sum => sum));
+            builder.Functions.Add(DocumentScalarFunction.Create<decimal, decimal>("app_scalar", x => x));
+        }
+        await using var engine = builder.Build();
         var db = await engine.CreateDatabaseAsync("db", CancellationToken.None);
         await using var session = await db.CreateSessionAsync(CancellationToken.None);
         int start = text.IndexOf(token, System.StringComparison.Ordinal);
+        using var rows = JsonDocument.Parse("[]");
+        var parameters = new Dictionary<string, object?> { ["rows"] = rows.RootElement };
         // Act
-        var error = await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync(text, cancellationToken: CancellationToken.None));
+        var error = await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync(text, parameters, CancellationToken.None));
         // Assert
         var diagnostic = error.Diagnostics.ShouldHaveSingleItem();
-        diagnostic.Code.ShouldBe("CD00008");
-        diagnostic.Message.ShouldBe($"Unknown OQL function '{name}'.");
+        diagnostic.Code.ShouldBe(code);
+        diagnostic.Message.ShouldBe(message);
         diagnostic.Start.ShouldBe(start);
         diagnostic.End.ShouldBe(start + token.Length);
     }
