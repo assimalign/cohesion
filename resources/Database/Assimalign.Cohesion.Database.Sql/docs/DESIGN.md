@@ -702,6 +702,33 @@ session and an explicit transaction usable. Input producers release page latches
 every temporary call. Disposal preserves the initiating error and records cleanup failure
 as exception data.
 
+## DISTINCT ON
+
+The planner binds each DISTINCT ON expression in the ORDER BY scope. A bare output ordinal
+or alias reads the completed projection. The initial ORDER BY terms must cover the group keys
+before any other expression. They may reorder or repeat those keys. If ORDER BY ends with a
+partial prefix, or is absent, the remaining keys use ascending order and NULLS FIRST. Each
+matching term keeps its ordering direction, null placement and collation. CS01074 locates the
+first unrelated term that interrupts the prefix, including in EXPLAIN.
+
+SqlDistinctOnPlan takes the completed input after WHERE, grouping, HAVING and windows.
+SqlRowCollector sorts all candidates with its existing stable input ordinal and writes the
+evaluated group keys into private output slots. The sorter charges entries to the statement
+and hands them off to the existing external sort on refusal when its input has spill permission.
+The selected payload and its evaluated keys stay together through the handoff. A matching
+OrderedIndexScan supplies this order directly. The filter can then close the index cursor as
+soon as LIMIT groups have been delivered after OFFSET.
+
+SqlPlanExecutor compares adjacent keys with GROUP BY's collation-aware cell equality, including
+NULL equal to NULL. It retains the first row of each group. Its workspace and one previous key
+vector use ReservePlainSelectMemory. Replacing the vector releases the previous charge.
+Disposing the filter releases all remaining charges on completion, early stop, failure and
+cancellation. The materialized input is charged while being drained, or the spilled input owns
+a charged run reader. The existing SELECT output collector owns retained visible rows.
+EXPLAIN names the operator DistinctOn. ANALYZE reports rows_in presented to the filter and
+groups_out accepted before pagination. Equal sort keys keep their encounter order for a given
+input path. Callers can specify a final unique tie-breaker to select a particular row.
+
 ## Root SELECT sort spilling (#1789, SQ-L2b)
 
 A root plain SELECT may spill ORDER BY, its bounded OFFSET + LIMIT heap, and ordered
@@ -710,7 +737,7 @@ accounting is described below. Permission starts with an explicit root argument 
 reserve the statement grant for sort entries and retained output. They execute in memory,
 including when temporary space is available (#1828).
 An ordered index scan omits sorting and can spool its output through retained SELECT output spooling.
-Its DISTINCT uses the incremental seen set over the ordered stream. Ordered aggregate
+Its plain DISTINCT uses the incremental seen set over the ordered stream. Ordered aggregate
 inputs keep CS05067 and never enable a root spill that would starve a later group sort.
 Ordered sequence deferral stays in memory. A staged volatile input or join writes its
 already evaluated source rows in input order on refusal, finishing all predicates before
@@ -770,7 +797,7 @@ leaves it intact. TCP exchange cancellation aborts the broken client transport, 
 server delivery to unwind before the client lease is disposed. A stalled, uncancelled delivery
 has no time bound: IdleTimeout applies only at the next-frame read; quotas bound retained
 temp bytes and MaxSessions bounds accepted sessions, until connection end or shutdown.
-Ordered DISTINCT uses the existing GroupKeyComparer across the whole sorted
+Ordered plain DISTINCT uses the existing GroupKeyComparer across the whole sorted
 stream, retains the first representative, charges its seen set and refuses CS05067 if that
 set itself exceeds the grant. Its output is a rewindable run.
 
@@ -1165,7 +1192,7 @@ neither an index list nor candidate paths. Complete unique equality lookups bypa
 candidate construction and costing probes because at most one row can qualify. Integer, decimal, IEEE, Boolean, binary, GUID, temporal
 and index-backed text/CHAR codecs have the same order as the SQL comparer. JSON ordering remains
 on the existing sorter. Queries with scalar subqueries, volatile projections, recursive demand,
-joins, groups or windows retain their existing sorting operators. DISTINCT can omit sorting but
+joins, groups or windows retain their existing sorting operators. Plain DISTINCT can omit sorting but
 still consumes all candidates before duplicate elimination and pagination.
 
 ORDER BY keeps its existing defaults, ASC NULLS FIRST and DESC NULLS LAST. Index DDL now
@@ -1197,7 +1224,7 @@ its known lower bound (at least 1,024). Remaining residual restrictions use Post
 src/include/utils/selfuncs.h:34-55 defaults: equality 0.005, one inequality 1/3, a two-sided range
 0.005 and LIKE 0.005; independent conjuncts multiply. Restrictions enforced by the candidate or
 counted sibling are not charged again. Deferred count expressions execute only at startup;
-DISTINCT gets no early-stop credit. The winning full unbounded unconditional index proves the same population as the heap, permitting
+Plain DISTINCT gets no early-stop credit. DISTINCT ON uses its outer pagination as a lower bound on candidate visits when costing an ordered path. The winning full unbounded unconditional index proves the same population as the heap, permitting
 scan-versus-sort comparison even when its probe is a lower bound; selective paths still require
 an exact base count before abandoning index access. These are planning heuristics, never persisted
 statistics. A selective ordered path wins while a broad heap-fetch path can lose to scan-plus-sort.

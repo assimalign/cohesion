@@ -64,7 +64,8 @@ internal sealed partial class SqlPlanner
         // Aggregate operands run over source rows, before the grouped output frame exists.
         if (select.Columns.Any(column => UnderAggregate(column.Expression, source, false)) ||
             select.Having is not null && UnderAggregate(select.Having, source, false) ||
-            select.OrderBy.Any(order => UnderAggregate(order.Expression, source, false))) { return scope; }
+            select.OrderBy.Any(order => UnderAggregate(order.Expression, source, false)) ||
+            select.DistinctOn.Count > 0 && select.DistinctOn.Any(key => UnderAggregate(key, source, false))) { return scope; }
         // A repeated complete group key reads its retained value, so its children bind over
         // source rows just as the original key does. A matching subquery alone is insufficient.
         if (SubqueryRoots(select).Any(expression => WithinRepeatedGroupKey(expression))) { return scope; }

@@ -1137,4 +1137,7 @@
   <data name="SetConstraintsOutside" xml:space="preserve"><value>SET CONSTRAINTS has no effect outside a transaction block.</value></data>
   <data name="DeferredForeignKeyBudgetExceeded" xml:space="preserve"><value>Deferred foreign-key checks and their rollback records exceed the transaction memory budget of {0} bytes.</value></data>
   <data name="DeferrableSchemaReconstruction" xml:space="preserve"><value>The deferrable foreign key {0}.{1}.{2} cannot be represented in a typed schema declaration.</value></data>
+  <data name="DistinctOnOrderingMismatch" xml:space="preserve">
+    <value>SELECT DISTINCT ON expressions must match the initial ORDER BY expressions.</value>
+  </data>
 </root>

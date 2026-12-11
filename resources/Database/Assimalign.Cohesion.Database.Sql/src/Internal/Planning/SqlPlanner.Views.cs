@@ -168,6 +168,7 @@ internal sealed partial class SqlPlanner
     {
         if (ViewDefinitionBinding is not { } binding) { return; }
         var ordering = select.OrderBy.Select(order => order.Expression).ToHashSet();
+        if (select.DistinctOn.Count > 0) { ordering.UnionWith(select.DistinctOn); }
         foreach (var root in SqlViewQuery.Expressions(select).Where(root => !ordering.Contains(root) &&
             !SourceJoins(select.From).Any(join => ReferenceEquals(join.Condition, root))))
         { CaptureViewExpression(root, columns, bindings, select.From.FirstOrDefault()?.Table, scope); }
@@ -215,6 +216,8 @@ internal sealed partial class SqlPlanner
         IReadOnlyList<SqlRelationBinding>? bindings, SqlExpressionEvaluator scope, IReadOnlyDictionary<SqlExpression, int> outputs)
     {
         if (ViewDefinitionBinding is null) { return; }
+        for (int i = 0; i < select.DistinctOn.Count; i++)
+        { CaptureViewExpression(select.DistinctOn[i], columns, bindings, select.From.FirstOrDefault()?.Table, scope, outputs); }
         foreach (var order in select.OrderBy)
         { CaptureViewExpression(order.Expression, columns, bindings, select.From.FirstOrDefault()?.Table, scope, outputs); }
     }

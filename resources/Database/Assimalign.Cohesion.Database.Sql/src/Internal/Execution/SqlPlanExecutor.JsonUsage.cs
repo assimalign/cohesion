@@ -49,6 +49,7 @@ internal sealed partial class SqlPlanExecutor
                     if (JsonExpressions(aggregate.Arguments, token) || JsonExpression(aggregate.Filter, token) || JsonOrder(aggregate.OrderBy, token)) { return true; }
                 }
                 return JsonExpression(group.Having, token) || JsonOrder(group.OrderBy, token);
+            case SqlDistinctOnPlan distinct: return PlanUsesJson(distinct.Input, token);
             case SqlWindowAggregatePlan window:
                 if (PlanUsesJson(window.Input, token)) { return true; }
                 for (int index = 0; index < window.Groups.Count; index++)
@@ -204,6 +205,7 @@ internal sealed partial class SqlPlanExecutor
         {
             SqlConstantPlan p => (p.Limit, p.Offset), SqlSelectPlan p => (p.Limit, p.Offset),
             SqlSystemViewPlan p => (p.Limit, p.Offset), SqlJoinPlan p => (p.Limit, p.Offset),
+            SqlDistinctOnPlan p => (p.Limit, p.Offset),
             SqlGroupPlan p => (p.Limit, p.Offset), SqlWindowAggregatePlan p => (p.Limit, p.Offset),
             SqlSetOperationPlan p => (p.Limit, p.Offset), _ => (null, null),
         };

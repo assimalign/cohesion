@@ -199,15 +199,15 @@ public sealed class SqlDialectDocumentationTests
         // Arrange
         string dialect = ReadDialect();
         int supported = SqlLanguageProfile.Instance.Clauses.Count();
-        const int exclusions = 1;
+        const int declared = 96;
 
         // Act
         string matrix = dialect.Split("## Statement matrix")[1].Split("\n## ")[0];
 
         // Assert
-        matrix.ShouldContain($"**{supported} of {supported + exclusions} declared clauses**", Case.Sensitive);
+        matrix.ShouldContain($"**{supported} of {declared} declared clauses**", Case.Sensitive);
         matrix.Split("Phase 22")[0].ShouldContain("FILTER (#1720)", Case.Sensitive);
-        dialect.ShouldContain($"These contextual exclusions do not change the {supported}/{supported + exclusions} declared-clause count.", Case.Sensitive);
+        dialect.ShouldContain($"These contextual exclusions do not change the {supported}/{declared} declared-clause count.", Case.Sensitive);
     }
 
     private static string ReadDialect([CallerFilePath] string source = "")

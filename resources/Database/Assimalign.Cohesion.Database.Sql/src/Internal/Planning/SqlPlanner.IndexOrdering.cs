@@ -34,7 +34,8 @@ internal sealed partial class SqlPlanner
                 int output = slot.Ordinal - table.Columns.Count;
                 if ((uint)output >= (uint)projections.Count || projections[output].ColumnOrdinal is null) { return original; }
             }
-            else if (ordering[i].Key is not SqlBoundColumn || UnwrapCollation(select.OrderBy[i].Expression) is not SqlColumnReferenceExpression)
+            else if (ordering[i].Key is not SqlBoundColumn || (ordering is SqlDistinctOnOrdering distinct
+                ? distinct.HasComputedColumn : UnwrapCollation(select.OrderBy[i].Expression) is not SqlColumnReferenceExpression))
             { return original; }
             int ordinal = OrderingOrdinal(ordering[i], table, projections);
             var metadata = table.Columns[ordinal];

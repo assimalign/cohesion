@@ -60,6 +60,7 @@ internal sealed partial class SqlPlanExecutor
                     foreach (var operand in set.Operands)
                     { if (HasOperatorSpillCorrelation(operand.Query)) { return true; } }
                     return false;
+                case SqlDistinctOnPlan distinctOn: return HasOperatorSpillCorrelation(distinctOn.Input);
                 case SqlGroupPlan group: return HasOperatorSpillCorrelation(group.Input);
                 case SqlWindowAggregatePlan window: return HasOperatorSpillCorrelation(window.Input);
                 case SqlSequenceScopePlan sequence: return HasOperatorSpillCorrelation(sequence.Input);

@@ -78,6 +78,7 @@ public static class SqlLanguageProfile
     private static readonly string[] _clauses =
     [
         SqlClauses.Select,
+        SqlClauses.All,
         SqlClauses.Explain,
         SqlClauses.Insert,
         SqlClauses.OnConflict,

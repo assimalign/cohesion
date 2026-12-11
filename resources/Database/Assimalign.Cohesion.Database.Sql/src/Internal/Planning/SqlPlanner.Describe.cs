@@ -55,6 +55,7 @@ internal sealed partial class SqlPlanner
 
     internal static string DescribeOperator(SqlPlan plan) => plan switch
     {
+        SqlDistinctOnPlan => "DistinctOn",
         SqlWindowAggregatePlan => "Window",
         SqlSequenceScopePlan => "Sequences",
         SqlSelectPlan => "Select",
@@ -166,6 +167,8 @@ internal sealed partial class SqlPlanner
             };
             string? detail = current switch
             {
+                SqlDistinctOnPlan p => $"keys={p.KeySlots.Count}; limit={p.Limit}; offset={p.Offset}"
+                    + (metrics is null ? "" : $"; rows_in={metrics.ActualCandidates(p) ?? 0}; groups_out={metrics.Analysis(p)?.DistinctOnGroups ?? 0}"),
                 SqlWindowAggregatePlan p => QueryDetail(false, p.OrderBy, p.IsDistinct, p.Limit, p.Offset),
                 SqlJoinPlan { Steps.Count: 0 } p => QueryDetail(p.Where is not null, p.OrderBy, p.IsDistinct, p.Limit, p.Offset),
                 SqlConstantPlan p => QueryDetail(p.Where is not null, p.OrderBy, p.IsDistinct, p.Limit, p.Offset),
@@ -232,6 +235,9 @@ internal sealed partial class SqlPlanner
             }
             switch (current)
             {
+                case SqlDistinctOnPlan distinct:
+                    Visit(distinct.Input, id);
+                    break;
                 case SqlWindowAggregatePlan window:
                     int windowParent = id;
                     // Parents describe later stages; the first execution group is nearest its input.

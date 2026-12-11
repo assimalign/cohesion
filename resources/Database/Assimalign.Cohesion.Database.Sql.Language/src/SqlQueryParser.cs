@@ -1323,14 +1323,6 @@ public sealed partial class SqlQueryParser : QueryParser
 
             if (lexer.Current.Type == TokenType.Keyword)
             {
-                if (token.Equals(SqlClauses.All, StringComparison.OrdinalIgnoreCase) &&
-                    previousToken?.Equals(SqlClauses.Select, StringComparison.OrdinalIgnoreCase) == true)
-                {
-                    clause = SqlClauses.All;
-                    location = tokenLocation;
-                    return true;
-                }
-
                 bool cteIdentifier = cteNames?.Contains(CurrentIdentifierText(ref lexer)) == true && IsCommonTableNameToken(ref lexer) &&
                     !(IsKeyword(ref lexer, "RECURSIVE") && string.Equals(previousToken, "WITH", StringComparison.OrdinalIgnoreCase)) &&
                     (inWithDefinitions && fromScopes.Count == 0 &&

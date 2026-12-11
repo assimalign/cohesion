@@ -127,11 +127,12 @@ public sealed partial class SqlQueryParser
             Advance(ref lexer);
             ExpectKeyword(ref lexer, "BY", "BY after ORDER");
 
-            orderBy.Add(ParseOrderByColumn(ref lexer));
+            bool locateDistinctOnKey = query is SqlSelectExpression { DistinctOn.Count: > 0 };
+            orderBy.Add(ParseOrderByColumn(ref lexer, locateDistinctOnKey: locateDistinctOnKey));
             while (!IsAtEnd(ref lexer) && lexer.Current.Type == TokenType.Comma)
             {
                 Advance(ref lexer);
-                orderBy.Add(ParseOrderByColumn(ref lexer));
+                orderBy.Add(ParseOrderByColumn(ref lexer, locateDistinctOnKey: locateDistinctOnKey));
             }
         }
 

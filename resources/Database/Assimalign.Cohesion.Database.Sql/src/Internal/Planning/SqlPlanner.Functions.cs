@@ -190,6 +190,7 @@ internal sealed partial class SqlPlanner
         ValidateFunctionCalls(select.Where, allowNextValue: false);
         foreach (var key in select.GroupBy) { ValidateFunctionCalls(key, allowNextValue: false); }
         ValidateFunctionCalls(select.Having, allowNextValue: false);
+        for (int i = 0; i < select.DistinctOn.Count; i++) { ValidateFunctionCalls(select.DistinctOn[i], allowNextValue: false, allowWindows: true); }
         foreach (var order in select.OrderBy) { ValidateFunctionCalls(order.Expression, allowNextValue: false, allowWindows: true); }
         ValidateFunctionCalls(select.Limit, allowNextValue: false);
         ValidateFunctionCalls(select.Offset, allowNextValue: false);
