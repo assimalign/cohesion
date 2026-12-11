@@ -98,6 +98,7 @@ public sealed class SqlCast
     /// </exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="context"/> is not defined.</exception>
     /// <exception cref="NotSupportedException">A type argument has no SQL type.</exception>
+    /// <exception cref="DatabaseException">The source or target CLR type is a dense vector (CS05057).</exception>
     /// <example>
     /// <code>
     /// sql.Types.AddCast(SqlCast.Create&lt;string, string&gt;(SqlType.Text, EmailType.Domain,

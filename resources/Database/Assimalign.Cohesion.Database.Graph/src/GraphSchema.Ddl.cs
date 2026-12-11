@@ -26,7 +26,7 @@ public sealed partial class GraphSchema
             await WriteAsync(async op =>
             {
                 ParameterBindings.Normalize(parameters, name => new GraphPlanningException("CG01014",
-                    string.Format(CultureInfo.CurrentCulture, ErrorMessages.ParameterCollision, name)));
+                    string.Format(CultureInfo.CurrentCulture, ErrorMessages.ParameterCollision, name)), GraphCompositeValues.RefuseVectorParameter);
                 if (graphType.Operation is GqlGraphTypeOperation.Close or GqlGraphTypeOperation.Open)
                 {
                     await ChangeGraphTypeModeCoreAsync(op, graphType.Operation == GqlGraphTypeOperation.Close, token).ConfigureAwait(false);
@@ -99,7 +99,7 @@ public sealed partial class GraphSchema
         await WriteAsync(async op =>
         {
             ParameterBindings.Normalize(parameters, name => new GraphPlanningException("CG01014",
-                string.Format(CultureInfo.CurrentCulture, ErrorMessages.ParameterCollision, name)));
+                string.Format(CultureInfo.CurrentCulture, ErrorMessages.ParameterCollision, name)), GraphCompositeValues.RefuseVectorParameter);
             string name = command.Name ?? GeneratedName(command);
             if (command.Kind is GqlSchemaObjectKind.Label or GqlSchemaObjectKind.RelationshipType)
             {

@@ -17,6 +17,24 @@ namespace Assimalign.Cohesion.Database.Graph.Tests;
 
 public sealed class GraphParameterTests
 {
+    [Fact(DisplayName = "Cohesion Test [Graph] - Vector parameters, properties and typed declarations are refused")]
+    public async Task Execute_VectorInput_ShouldRefuseBeforePublishingAndKeepSession()
+    {
+        await using var engine = GraphDatabaseEngine.Create("parameters", new());
+        var database = await engine.CreateDatabaseAsync("graph");
+        await using var session = await database.CreateSessionAsync();
+        var vector = DatabaseVector.Create([1f, 2f]);
+        var parameters = new Dictionary<string, object?> { ["v"] = vector };
+        var parameter = await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync("RETURN $v", parameters));
+        parameter.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG03003");
+        var property = await Should.ThrowAsync<DatabaseException>(async () => await database.CreateNodeAsync(session, ["Item"], parameters));
+        property.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG03003");
+        Should.Throw<DatabaseException>(() => GraphPropertyType.Create("v", DatabaseType.Vector)).Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG03003");
+        Should.Throw<DatabaseException>(() => GraphFunctionType.Of<DatabaseVector>()).Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG03003");
+        (await RowsAsync(session, "MATCH (n) RETURN n")).ShouldBeEmpty();
+        (await session.ExecuteAsync("INSERT (:After)")).AffectedCount.ShouldBe(1);
+    }
+
     [Theory(DisplayName = "Cohesion Test [Graph] - Parameters: unbound execution and EXPLAIN abort an explicit transaction until rollback")]
     [InlineData("INSERT (:P {k: $missing})")]
     [InlineData("INSERT (:P {k: @missing})")]

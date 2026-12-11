@@ -113,6 +113,7 @@ public abstract class SqlAggregateFunction : SqlFunction
     /// <paramref name="name"/> is blank, or the aggregate is called on NULL input and <typeparamref name="T1"/> cannot hold NULL.
     /// </exception>
     /// <exception cref="NotSupportedException"><typeparamref name="T1"/> or <typeparamref name="TResult"/> has no SQL type.</exception>
+    /// <exception cref="DatabaseException">An argument or result type is a dense vector (CS05057).</exception>
     public static SqlAggregateFunction Create<TState, T1, TResult>(string name, Func<TState> seed,
         Func<TState, T1, TState> step, Func<TState, TResult> finish,
         SqlNullBehavior nullBehavior = SqlNullBehavior.ReturnsNullOnNullInput)

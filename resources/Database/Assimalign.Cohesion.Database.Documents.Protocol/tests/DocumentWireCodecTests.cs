@@ -12,6 +12,16 @@ namespace Assimalign.Cohesion.Database.Documents.Protocol.Tests;
 
 public sealed class DocumentWireCodecTests
 {
+    [Fact(DisplayName = "Cohesion Test [Documents.Protocol] - A vector result column is invalid on read and write")]
+    public void ResultHeader_VectorType_ShouldRefuseBothDirections()
+    {
+        var header = new DocumentProtocolResultHeaderMessage([("v", (byte)DatabaseType.Vector)], false);
+        Should.Throw<ProtocolException>(() => header.Encode());
+        byte[] encoded = new DocumentProtocolResultHeaderMessage([("v", (byte)DatabaseType.String)], false).Encode();
+        encoded[^1] = (byte)DatabaseType.Vector;
+        Should.Throw<ProtocolException>(() => DocumentProtocolResultHeaderMessage.Decode(encoded));
+    }
+
     [Fact(DisplayName = "Cohesion Test [Documents.Protocol] - Transaction status is the Documents capability and is absent from legacy Ready (#1725)")]
     public void Family_TransactionStatus_ShouldNegotiateWithoutDiagnostics()
     {

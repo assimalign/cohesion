@@ -37,6 +37,7 @@ internal static class KeyValueFunctionValues
     {
         if (!TryGetType(value, out _))
         {
+            if (value is DatabaseVector) { throw DatabaseException.CreateKeyValueVectorFailure(); }
             throw new ArgumentException(string.Format(CultureInfo.CurrentCulture,
                 ErrorMessages.FunctionValueUnsupported, value!.GetType().Name), parameterName);
         }
@@ -91,6 +92,7 @@ internal static class KeyValueFunctionValues
         if (type == typeof(DateTimeOffset) || type == typeof(DateTimeOffset?)) { return DatabaseType.DateTimeOffset; }
         if (type == typeof(TimeSpan) || type == typeof(TimeSpan?)) { return DatabaseType.TimeSpan; }
         if (type == typeof(Guid) || type == typeof(Guid?)) { return DatabaseType.Guid; }
+        if (type == typeof(DatabaseVector)) { throw DatabaseException.CreateKeyValueVectorFailure(); }
         throw new NotSupportedException(string.Format(CultureInfo.CurrentCulture,
             ErrorMessages.FunctionClrTypeUnsupported, type.Name));
     }

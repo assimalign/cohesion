@@ -336,6 +336,23 @@ public sealed class DatabaseKeyWriter
         return this;
     }
 
+    /// <summary>Appends a vector in lexicographic coordinate order.</summary>
+    /// <param name="value">The vector to encode.</param>
+    /// <returns>This writer.</returns>
+    /// <exception cref="ArgumentNullException">The vector is null.</exception>
+    /// <exception cref="OverflowException">The resulting key length exceeds <see cref="int.MaxValue"/>.</exception>
+    public DatabaseKeyWriter AppendVector(DatabaseVector value)
+    {
+        ArgumentNullException.ThrowIfNull(value);
+        int length = sizeof(uint) * (value.Dimension + 1);
+        int end = checked(_length + 1 + length);
+        EnsureCapacity(end - _length);
+        _buffer[_length] = (byte)DatabaseType.Vector;
+        VectorComponentEncoding.Write(_buffer.AsSpan(_length + 1, length), value.Components);
+        _length = end;
+        return this;
+    }
+
     internal void WriteByte(byte value)
     {
         EnsureCapacity(1);

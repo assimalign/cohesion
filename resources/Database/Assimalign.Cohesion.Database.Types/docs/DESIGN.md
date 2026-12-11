@@ -17,6 +17,41 @@ raw unsigned byte compare.** That is the design center `Database.Indexing` docum
 for `IndexKey` (the memcmp-key approach of InnoDB and FoundationDB tuples) — this
 project owns the encodings; Indexing owns the physical structures that compare them.
 
+## Numeric vector components (#1627)
+
+`DatabaseVector.Create(ReadOnlySpan<float>)` copies 1 through 16,000 coordinates into
+owned storage. The dimension is fixed for the lifetime of the value. `Components`
+returns a read-only span without copying. NaN and infinity can make distances
+undefined. Construction rejects them and canonicalizes negative zero to positive
+zero. All other finite values, including subnormals, retain their IEEE 754 bits.
+For `DatabaseTypeInfo(Vector)`, a supplied `MaxLength` is the exact dimension.
+A null dimension admits any supported vector. Decimal precision and scale have
+no role in vector values or their encoding.
+
+The key and parameter encodings start with the tag byte `14` (hex), followed by
+one four-byte big-endian word per coordinate and the four-byte terminator
+`00 00 00 00`. The coordinate word is the binary32 bit pattern with the sign bit
+flipped for nonnegative values and every bit complemented for negative values.
+Finite words run from `00800000` through `FF7FFFFF`. The reader also excludes
+`7FFFFFFF`, the noncanonical encoding of negative zero. It inspects words only
+at coordinate boundaries, so zero bytes inside a coordinate cannot end a vector.
+The component occupies exactly `4 × dimension + 5` bytes, at most 64,005 bytes.
+
+Vectors compare lexicographically by numeric coordinate, including across dimensions.
+The first differing coordinate decides the order. A proper prefix sorts first because
+its terminator is smaller than every coordinate word. Equal vectors have the same
+dimension, coordinates, encoding and hash code. The hash serves in-process collections.
+Cross-type comparison uses the tag. For example, `[-1, 0, 1]` encodes as
+`14 407FFFFF 80000000 BF800000 00000000`.
+
+`ReadVector` and `Skip` validate coordinates and bounds through the terminator.
+Only the typed read materializes the vector. A dimension outside the supported
+range raises `DatabaseTypeException` (CK02003). A nonfinite coordinate or an
+encoded negative zero raises the same exception (CK02004). Truncation follows the
+ordinary key error path. A reader built before tag 20 raises `DatabaseTypeException`
+when reading or skipping the new component in a key or decoding a statement
+parameter. The component encoding is independent of page storage.
+
 ## Shared diagnostics (#1577)
 
 `Diagnostic`, `DiagnosticSeverity` and `DiagnosticLocation` moved here from Language on

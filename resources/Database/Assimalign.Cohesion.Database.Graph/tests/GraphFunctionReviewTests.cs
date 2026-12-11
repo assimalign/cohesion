@@ -9,11 +9,54 @@ using Shouldly;
 using Xunit;
 
 using Assimalign.Cohesion.Database.Execution;
+using Assimalign.Cohesion.Database.Graph.Protocol;
+using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Graph.Tests;
 
 public sealed class GraphFunctionReviewTests
 {
+    [Theory(DisplayName = "Cohesion Test [Graph] - Callback entity properties preserve cyclic, deep and large values and refuse a nested vector")]
+    [InlineData("node")]
+    [InlineData("relationship")]
+    [InlineData("path")]
+    public void Invoke_NestedEntityProperty_ShouldValidateResultBeforeReturning(string shape)
+    {
+        var properties = new Dictionary<string, object?>();
+        var node = new GraphNode(new GraphNodeId(1), ["Item"], properties);
+        var edge = new GraphRelationship(new GraphRelationshipId(1), "R", node.Id, node.Id, properties);
+        object entity = shape switch
+        {
+            "node" => node,
+            "relationship" => edge,
+            _ => new GraphPath([node, node], [edge])
+        };
+        var function = GraphScalarFunction.Create<object>("entity_result", () => entity);
+
+        var leaf = new Dictionary<string, object?> { ["value"] = 17L };
+        var wide = new object?[GraphValueCodec.MaxValueCount + 1];
+        wide[^1] = leaf;
+        object deep = wide;
+        for (int i = 0; i <= GraphValueCodec.MaxDepth; i++) { deep = new object?[] { deep }; }
+        var children = new object?[] { properties, deep };
+        properties["p"] = children;
+        properties["alias"] = children;
+
+        function.Invoke(new GraphArguments([])).ShouldBeSameAs(entity);
+        var vector = DatabaseVector.Create([1f]);
+        leaf["value"] = vector;
+        Should.Throw<DatabaseException>(() => function.Invoke(new GraphArguments([])))
+            .Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG05021");
+
+        properties.Count.ShouldBe(2);
+        properties["p"].ShouldBeSameAs(children);
+        properties["alias"].ShouldBeSameAs(children);
+        children[0].ShouldBeSameAs(properties);
+        children[1].ShouldBeSameAs(deep);
+        wide[^1].ShouldBeSameAs(leaf);
+        leaf["value"].ShouldBeSameAs(vector);
+    }
+
     [Theory(DisplayName = "Cohesion Test [Graph] - Functions: application timeout and I/O receive callback diagnostics")]
     [InlineData("timeout")]
     [InlineData("io")]

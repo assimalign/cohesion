@@ -23,6 +23,7 @@ internal static class DocumentTypedValue<T>
         if (typeof(T) == typeof(bool) || typeof(T) == typeof(bool?)) { return DatabaseType.Boolean; }
         if (typeof(T) == typeof(long) || typeof(T) == typeof(long?)) { return DatabaseType.Int64; }
         if (typeof(T) == typeof(int) || typeof(T) == typeof(int?) || typeof(T) == typeof(decimal) || typeof(T) == typeof(decimal?)) { return DatabaseType.Decimal; }
+        if (typeof(T) == typeof(DatabaseVector)) { throw new DocumentPlanningException("CD02008", ErrorMessages.FunctionClrTypeInvalid); }
         throw new NotSupportedException(ErrorMessages.FunctionClrTypeInvalid);
     }
     internal static void RequireNullable(DocumentNullBehavior behavior)

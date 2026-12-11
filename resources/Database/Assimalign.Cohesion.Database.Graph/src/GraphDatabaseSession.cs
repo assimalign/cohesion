@@ -310,6 +310,10 @@ public sealed class GraphDatabaseSession : DatabaseLanguageSession<GraphRequest>
         if (request.Statement.GqlExpression.TransactionCommand != GqlTransactionCommand.None &&
             !request.Statement.Diagnostics.Any(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error))
         {
+            if (request.Parameters is not null)
+            {
+                foreach (var pair in request.Parameters) { GraphCompositeValues.RefuseVectorParameter(pair.Value); }
+            }
             return ExecuteTransactionControlAsync(request, cancellationToken);
         }
         if (request.Statement.GqlExpression.SchemaCommand is { } schema &&

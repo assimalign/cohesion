@@ -384,6 +384,11 @@ internal sealed partial class DocumentExpressionEvaluator
         return source.Id is null ? null : expression.Member == "id" ? source.Id : (decimal)source.Version;
     }
 
+    internal static void RefuseVectorParameter(object? value)
+    {
+        if (value is Types.DatabaseVector) { throw new DocumentPlanningException("CD02008", ErrorMessages.EvaluatorNormalizeCoreFailure); }
+    }
+
     internal static object? Normalize(object? value)
     {
         try
