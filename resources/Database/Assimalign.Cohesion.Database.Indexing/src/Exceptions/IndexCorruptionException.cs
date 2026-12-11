@@ -39,8 +39,9 @@ public sealed class IndexCorruptionException : IndexException
         FoundVersion = foundVersion;
     }
 
-    internal IndexCorruptionException(string indexName, long pageId, int foundVersion, int supportedVersion)
-        : base(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.PostingPageDamaged,
+    internal IndexCorruptionException(string indexName, long pageId, int foundVersion, int supportedVersion,
+        string? messageTemplate = null)
+        : base(string.Format(System.Globalization.CultureInfo.CurrentCulture, messageTemplate ?? ErrorMessages.PostingPageDamaged,
             ErrorCode, indexName, pageId, foundVersion, supportedVersion))
     {
         IndexName = indexName;
