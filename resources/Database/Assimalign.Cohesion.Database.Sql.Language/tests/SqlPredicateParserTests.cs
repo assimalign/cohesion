@@ -8,6 +8,28 @@ namespace Assimalign.Cohesion.Database.Sql.Language.Tests;
 public sealed class SqlPredicateParserTests
 {
     [Theory(DisplayName = "Cohesion Test [Sql.Language] - Predicates: PostgreSQL precedence matches explicit grouping")]
+    [InlineData("-2 ^ 2", "POWER((-2), 2)")]
+    [InlineData("2 ^ 3 ^ 2", "POWER(POWER(2, 3), 2)")]
+    [InlineData("2 ^ -1", "POWER(2, (-1))")]
+    [InlineData("a * b ^ c / d % e", "((a * POWER(b, c)) / d) % e")]
+    [InlineData("a IN (b) ^ c", "POWER((a IN (b)), c)")]
+    [InlineData("a IN (b) * c ^ d", "(a IN (b)) * POWER(c, d)")]
+    [InlineData("a ^ b::INT", "POWER(a, CAST(b AS INT))")]
+    [InlineData("a ^ b COLLATE binary", "POWER(a, (b COLLATE binary))")]
+    [InlineData("a ~ -b", "a ~ (-b)")]
+    [InlineData("a ~-b", "a ~ (-b)")]
+    [InlineData("a = b ~ c", "a = (b ~ c)")]
+    [InlineData("a ~ b + c", "a ~ (b + c)")]
+    [InlineData("a ~ b || c", "(a ~ b) || c")]
+    [InlineData("a || b !~* c", "(a || b) !~* c")]
+    [InlineData("~a ~* b", "(~a) ~* b")]
+    [InlineData("a # b !~ c", "(a # b) !~ c")]
+    [InlineData("a IS NULL !~ b", "(a IS NULL) !~ b")]
+    [InlineData("s LIKE 'x' ~ 'y'", "s LIKE ('x' ~ 'y')")]
+    [InlineData("a BETWEEN 1 AND 2 ~ 3", "a BETWEEN 1 AND (2 ~ 3)")]
+    [InlineData("a IN (b) ~ c", "(a IN (b)) ~ c")]
+    [InlineData("a = b NOT SIMILAR TO c", "a = (b NOT SIMILAR TO c)")]
+    [InlineData("NOT a SIMILAR TO b || c ESCAPE d || e", "NOT (a SIMILAR TO (b || c) ESCAPE (d || e))")]
     [InlineData("a OR b AND c", "a OR (b AND c)")]
     [InlineData("a AND NOT b", "a AND (NOT b)")]
     [InlineData("NOT a IS NULL", "NOT (a IS NULL)")]
@@ -81,6 +103,8 @@ public sealed class SqlPredicateParserTests
     [InlineData("name LIKE pattern ESCAPE escape_column")]
     [InlineData("name ILIKE pattern ESCAPE escape_column")]
     [InlineData("name NOT ILIKE @p ESCAPE @e")]
+    [InlineData("similar NOT SIMILAR TO @p ESCAPE @e")]
+    [InlineData("name SIMILAR TO 'a%' ESCAPE NULL")]
     [InlineData("name LIKE 'a%' ESCAPE NULL")]
     public void Parse_PredicateOperands_ShouldRoundTrip(string text)
     {
@@ -92,6 +116,11 @@ public sealed class SqlPredicateParserTests
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql.Language] - Predicates: incomplete forms report one syntax error at the missing token")]
+    [InlineData("a SIMILAR p", "p")]
+    [InlineData("a NOT SIMILAR TO;", ";")]
+    [InlineData("a SIMILAR TO 'x' ESCAPE;", ";")]
+    [InlineData("a ~;", ";")]
+    [InlineData("a ^;", ";")]
     [InlineData("a IS DISTINCT b", "b")]
     [InlineData("a IS NOT banana", "banana")]
     [InlineData("a IS DISTINCT FROM;", ";")]
@@ -115,9 +144,6 @@ public sealed class SqlPredicateParserTests
     [InlineData("a notnull", "NOTNULL")]
     [InlineData("a notnull FROM t", "NOTNULL")]
     [InlineData("a notnull + 1 FROM t", "NOTNULL")]
-    [InlineData("a SIMILAR TO p", "SIMILAR TO")]
-    [InlineData("a NOT SIMILAR TO p", "NOT SIMILAR TO")]
-    [InlineData("a ^ b", "^")]
     [InlineData("a IS JSON WITH UNIQUE KEYS", "IS JSON WITH UNIQUE KEYS")]
     [InlineData("a IS OF (INT)", "IS OF")]
     [InlineData("a IS NORMALIZED", "IS NORMALIZED")]
@@ -142,6 +168,23 @@ public sealed class SqlPredicateParserTests
         statement.Diagnostics.ShouldBeEmpty();
         var expression = statement.SqlExpression.ShouldBeOfType<SqlSelectExpression>().Columns.ShouldHaveSingleItem().Expression;
         SqlExpressionRenderer.Render(expression).ShouldBe("a < -1");
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Sql.Language] - Predicates: regex operators consume adjacent tokens and retain the operator span")]
+    [InlineData("~", SqlBinaryOperator.RegexMatch)]
+    [InlineData("~*", SqlBinaryOperator.RegexMatchInsensitive)]
+    [InlineData("!~", SqlBinaryOperator.RegexNotMatch)]
+    [InlineData("!~*", SqlBinaryOperator.RegexNotMatchInsensitive)]
+    public void Parse_RegexOperator_ShouldRetainKindAndLocation(string spelling, SqlBinaryOperator expected)
+    {
+        // Arrange / Act
+        var expression = Parse("a" + spelling + "b").ShouldBeOfType<SqlBinaryExpression>();
+
+        // Assert
+        expression.Operator.ShouldBe(expected);
+        expression.Location!.Start.ShouldBe("SELECT a".Length);
+        expression.Location.End.ShouldBe("SELECT a".Length + spelling.Length);
+        SqlExpressionRenderer.Render(expression).ShouldBe("a " + spelling + " b");
     }
 
     [Fact(DisplayName = "Cohesion Test [Sql.Language] - Predicates: contextual operator words remain ordinary identifiers")]
@@ -176,6 +219,8 @@ public sealed class SqlPredicateParserTests
     [InlineData("a = b = c", "=")]
     [InlineData("a IS DISTINCT FROM b IS NULL", "IS")]
     [InlineData("a LIKE b LIKE c", "LIKE")]
+    [InlineData("a LIKE b SIMILAR TO c", "SIMILAR")]
+    [InlineData("a SIMILAR TO b ILIKE c", "ILIKE")]
     [InlineData("a ILIKE b ILIKE c", "ILIKE")]
     [InlineData("a BETWEEN 1 AND 2 LIKE c", "LIKE")]
     public void Parse_NonassociativeChain_ShouldLocateSecondOperator(string text, string second)

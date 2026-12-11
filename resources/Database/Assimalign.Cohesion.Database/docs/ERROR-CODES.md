@@ -106,7 +106,7 @@ existing InvalidDocument schema.format condition.
 ILIKE and postfix casts (#1721, SQ-O1) allocate no diagnostic identity. ILIKE reuses
 CS02034 for malformed ESCAPE and CS05040 for the existing linguistic work budget.
 Postfix casts use the existing CAST CS02 conditions; malformed suffixes use CS00003.
-Regex, SIMILAR TO and deferred operators retain CK00001; ^ names exponentiation.
+The PostgreSQL LIKE operator spellings `~~`, `~~*`, `!~~` and `!~~*` produce CK00001. Exponentiation uses the diagnostics of POWER.
 
 Sequence session reset (#1717) reuses CS04070 for DISCARD inside BEGIN and CK07002 for malformed
 two-byte statement Ready (I/T/E plus 0/1 retained state). Host timeout reset values survive DISCARD;
@@ -196,7 +196,7 @@ structured-carrier messages remain unprefixed.
 | COHSQLE012 | CS02012 | Values/types |
 | COHSQLE018 | CS02018 | Values/types |
 | COHSQLE022 | CS02022 | Values/types |
-| COHSQLE034 | CS02034 | Values/types |
+| COHSQLE034 | CS02034 | A LIKE, ILIKE or SIMILAR TO escape is neither empty nor one Unicode scalar, or a LIKE or ILIKE pattern ends with its escape character |
 | COHSQLE046 | CS02046 | Values/types |
 | COHSQLE047 | CS02047 | Values/types |
 | COHSQLE048 | CS02048 | Values/types |
@@ -224,6 +224,10 @@ structured-carrier messages remain unprefixed.
 | New (#1722, SQ-N2) | CS02082 | Strict SQL/JSON accessor structural error (2203A) |
 | New (#1722, SQ-N2) | CS02083 | Empty SQL/JSON sequence with ERROR ON EMPTY (2203F) |
 | New (#1722, SQ-N2) | CS02084 | SQL/JSON context number exceeds jsonb exponent, precision or scale bounds (22003) |
+| New | CS02085 | An ARE or SIMILAR TO pattern has invalid syntax or uses an unsupported construct |
+| New | CS02086 | A pattern exceeds a syntax or automaton admission limit |
+| New | CS02087 | A regex operand, SIMILAR TO pattern or escape has a non-text type |
+| New | CS02088 | The effective collation of a regular-expression predicate is nondeterministic |
 | COHSQLE024 | CS03024 | Schema/constraints |
 | COHSQLE025 | CS03025 | Schema/constraints |
 | COHSQLE027 | CS03027 | Schema/constraints |
@@ -346,6 +350,7 @@ structured-carrier messages remain unprefixed.
 | New (#1724, SQ-C1) | CS05096 | COPY TO requires its SQL outbound-stream capability and consumer API |
 | New (#1792, SQ-J3 fix) | CS05097 | Syntactic or expanded target list exceeds 1,664 entries (54011); reports limit and attempted count |
 | New | CS05098 | Deferred foreign-key checks and their rollback records exceed the transaction memory budget |
+| New | CS05099 | The deterministic work charge for one regular-expression evaluation exceeds its limit |
 | COHSQLE041 | CS06041 | SQL storage/durability failure, including refusal of earlier record-space formats before any file write; current format 40 retains applied-schema history and per-index owners (#1779, #1808) |
 | COHSQLE058 | CS06058 | Storage/durability |
 

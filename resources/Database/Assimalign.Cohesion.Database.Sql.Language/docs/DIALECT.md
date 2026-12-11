@@ -1524,7 +1524,7 @@ src/backend/commands/tablecmds.c:2033-2090 and src/backend/catalog/heap.c:3701-3
 
 ## Statement matrix
 
-With INSERT ... ON CONFLICT (#1118), DML RETURNING (#1117), persisted CREATE/DROP VIEW (#1124), CREATE/DROP SCHEMA (#1030), set operations (#1114), quantified comparisons (#1718), UPDATE ... FROM / DELETE ... USING (#1714), TRUNCATE and CREATE TABLE AS (#1716), table COPY TO STDOUT (#1724, +1 clause), SQL/JSON path functions JSON_VALUE, JSON_QUERY and JSON_EXISTS (#1722, +3 clauses), MERGE (#1715), aggregate FILTER (#1720), grouping sets (#1720), and sequence DDL, NEXT VALUE FOR and DISCARD ALL (#1717), window functions, frame modes, exclusion and NULL treatment (#1526) and identity, SERIAL and OVERRIDING forms (#1717), and foreign-key ON UPDATE declarations (#1723, SQ-F1), plus isolation options and SET TRANSACTION (#1012) and named savepoints (+3 clauses, #1726), and partial index predicates (#1630, SQ-P1), plus per-column index ordering (#1631, SQ-K1), NATURAL joins and LATERAL subqueries (#1792, one clause each), and two clauses for foreign-key timing and SET CONSTRAINTS (#1794), explicit SELECT ALL brings the profile to **96 of 96 declared clauses** measured against the live SQL engine, including MERGE actions and RETURNING. WITH RECURSIVE (#1719, SQ-R1/SQ-R2) includes one measured clause with demand-driven recursive fixpoints.
+With INSERT ... ON CONFLICT (#1118), DML RETURNING (#1117), persisted CREATE/DROP VIEW (#1124), CREATE/DROP SCHEMA (#1030), set operations (#1114), quantified comparisons (#1718), UPDATE ... FROM / DELETE ... USING (#1714), TRUNCATE and CREATE TABLE AS (#1716), table COPY TO STDOUT (#1724, +1 clause), SQL/JSON path functions JSON_VALUE, JSON_QUERY and JSON_EXISTS (#1722, +3 clauses), MERGE (#1715), aggregate FILTER (#1720), grouping sets (#1720), and sequence DDL, NEXT VALUE FOR and DISCARD ALL (#1717), window functions, frame modes, exclusion and NULL treatment (#1526) and identity, SERIAL and OVERRIDING forms (#1717), and foreign-key ON UPDATE declarations (#1723, SQ-F1), plus isolation options and SET TRANSACTION (#1012) and named savepoints (+3 clauses, #1726), and partial index predicates (#1630, SQ-P1), plus per-column index ordering (#1631, SQ-K1), NATURAL joins and LATERAL subqueries (#1792, one clause each), and two clauses for foreign-key timing and SET CONSTRAINTS (#1794), explicit SELECT ALL and SIMILAR TO bring the profile to **97 of 97 declared clauses** measured against the live SQL engine, including MERGE actions and RETURNING. WITH RECURSIVE (#1719, SQ-R1/SQ-R2) includes one measured clause with demand-driven recursive fixpoints.
 Phase 22 measured 33 of 49.
 The earlier 32/48 figure included `JOIN`, `GROUP BY`, `HAVING`, and `SUBQUERY`,
 removed in Phase 12e (#1019–#1021), plus a no-op `CAST` removed in Phase 13.
@@ -1573,6 +1573,7 @@ All declared clauses have execution coverage. The boundaries below describe each
 | `ORDER BY` | Supported subset, measured | Multiple source-column/scalar-expression keys, projection aliases (bare or nested in expressions), and one-based select-list ordinals execute with ASC/DESC. Unqualified aliases take precedence over same-named source columns; qualified references bind to the source. Composes with DISTINCT, LIMIT/OFFSET, supported joins, grouped/aggregate queries, and system relations. Zero, negative, out-of-range, and non-integer numeric ordinals error; `1 + 1` remains a constant expression. Explicit NULLS FIRST/LAST and derived-table output ordering execute; GROUP BY ordinals report `CK00001`. See the ordering contract below (#1024). |
 | `JSON_VALUE` / `JSON_QUERY` / `JSON_EXISTS` | Supported accessor subset, measured (+3 clauses) | Lax/strict paths, RETURNING, wrappers, quotes, empty/error behavior and statement budgets; see SQL/JSON path functions below. |
 | `CAST` | Supported subset, measured | Built-in conversions across all 19 shared types according to the [conversion matrix](#explicit-conversion-cast-1022-e3), plus application-registered casts (E3's cast registry), in projections, predicates, ordering, and DML expressions, including the SQL server/client. See the exact pair and error contract below. CAST executes in DEFAULT; CHECK still rejects CAST. |
+| `[NOT] SIMILAR TO` | Supported subset, measured | Whole-string match with an optional scalar ESCAPE expression. See [regular expressions](#regular-expressions). |
 | `COLLATE` | Supported subset, measured | Column and expression overrides: `binary`, `case_insensitive`, `case_accent_insensitive`, plus compatibility `invariant` with scan execution only. Effective collation governs comparisons, `LIKE`, ordering, grouping, `DISTINCT`, and unique keys. See the collation contract below. |
 | `JOIN` / `USING` / `LATERAL` | Supported subset, measured | N-way INNER (or bare JOIN), LEFT [OUTER], RIGHT [OUTER], FULL [OUTER], CROSS and comma joins over stored/system/derived sources, with parenthesized join groups. INNER/LEFT/RIGHT/FULL require ON or USING; CROSS accepts neither. FULL requires hash-compatible conditions (CS05070 otherwise). NATURAL and qualified SELECT wildcards execute. A LATERAL subquery can read preceding FROM items through comma, INNER, LEFT and CROSS joins. See the precise contract below. |
 | `GROUP BY` / `HAVING` | Supported subset, measured | One or more grouping expressions; `WHERE` filters input rows and `HAVING` filters groups after aggregation. Composes with supported N-way joins, `ORDER BY`, `LIMIT`, and `OFFSET`, including server/client execution. Ungrouped, unaggregated projected columns are errors. `DISTINCT`/`ALL` and aggregate input `ORDER BY` execute; STRING_AGG and LISTAGG concatenate text. GROUPING SETS, ROLLUP, CUBE, empty sets and GROUPING masks execute; aggregate windows execute; other ordered-set aggregates report `CK00001`. |
@@ -1834,7 +1835,7 @@ Lexical errors are reported too. A string literal, quoted identifier or block
 comment without its closing delimiter would otherwise run to the end of the text
 as one token and swallow the clauses after it: `DELETE FROM t /* WHERE id = 1;`
 deleted every row. Each reports `CS00003` at its opening delimiter. A character
-outside the dialect, such as `?`, `#`, `^`, `§`, a backtick or a zero-width space,
+outside the dialect, such as `?`, `§`, a backtick or a zero-width space,
 lexes as `TokenType.Unrecognized` and reports one `CS00003` at the character
 (#1101). It used to lex as a one-character identifier, so `SELECT * FROM t ?` bound
 `?` as an alias and ran, and `SELECT ? FROM t` returned a column named `?`. The
@@ -1855,7 +1856,7 @@ reports `CS00003` at the literal; it also used to fail only at execution.
 | `DELETE FROM t WHRE id = 1` | Leftover text after the DELETE; the message adds that `WHRE` was read as an alias of table `t` | `id` |
 | `UPDATE t SET a = 1 WHRE id = 1`, `UPDATE t SET a = 1 FROM u FROM v` | Leftover text after the UPDATE | `WHRE`, the second `FROM` |
 | `SELECT ... LIMIT 1 FETCH FIRST 1 ROW ONLY` | two row-limit clauses in one SELECT | `FETCH` |
-| `a NOT NULL`, `flag NOT FALSE`, `x NOT y` | `NOT` after an operand must begin a recognized predicate: BETWEEN, IN, LIKE and ILIKE execute; unsupported SIMILAR forms use CK00001. It used to parse as `x AND NOT y` | the token after `NOT` |
+| `a NOT NULL`, `flag NOT FALSE`, `x NOT y` | `NOT` after an operand must begin a recognized predicate: BETWEEN, IN, LIKE, ILIKE and SIMILAR TO execute. It used to parse as `x AND NOT y` | the token after `NOT` |
 | `WHERE id = :id`, `SET a = :a`, `WHERE id = ;`, a statement ending in `WHERE` or `=` | Expected an expression; the NULL literal the parser used to substitute is gone | the token, or the end of the text |
 | `WHERE (id = 1`, `id IN (1, 2`, `id BETWEEN 1 2`, `CASE WHEN c 'a' END`, `ORDER id`, `UPDATE t;`, `DELETE;`, `VALUES (1), ()` | The missing token, keyword, name or value | where it was expected |
 | `VARCHAR(25 5)`, `DECIMAL(10, 2, 5)`, `VARCHAR(-5)`, `CHAR(MAX)` | Type arguments must be one or two unsigned integer literals, except MAX on VARCHAR/NVARCHAR/VARBINARY | the first offending token |
@@ -3990,7 +3991,7 @@ and complete strengths follow PostgreSQL `src/backend/parser/gram.y:13119-13176,
 WITH RECURSIVE before MERGE is refused with CK00001 at RECURSIVE, even for acyclic
 definitions (PostgreSQL `src/backend/parser/parse_merge.c:124-129`). Plain WITH
 before MERGE remains supported and shares SELECT's CTE binding and materialization.
-These contextual exclusions do not change the 96/96 declared-clause count.
+These contextual exclusions do not change the 97/97 declared-clause count.
 
 References re-derived from the local PostgreSQL clone: src/backend/parser/parse_cte.c:
 345-400 (output checks and hints), 580-632 (unknown anchor output), 648-725 and 863-906
@@ -4322,11 +4323,23 @@ stray `?` keeps its generic message. SQL `expr::type` uses the CAST target gramm
 ParameterConformanceTests, ParameterBindingTests and SqlParameterWireTests cover
 these rules without changing SQL request payloads.
 
-Precedence, low to high: `OR` < `AND` < `NOT` < `IS` tests and distinct
-predicates < comparison (`=`, `<>`, `<`, `>`, `<=`, `>=`) < `[NOT] BETWEEN`,
-`[NOT] IN`, `[NOT] LIKE` < `ESCAPE` < generic operators (`||`, `&`, `|`, `#`, `<<`, `>>`, prefix `~`) < additive (`+`, `-`)
-< multiplicative (`*`, `/`, `%`) < `COLLATE` < unary signs (`-`, `+`) < primary.
-This follows PostgreSQL `src/backend/parser/gram.y:847-853,904-910`.
+| Precedence from lowest to highest | Binding |
+| --- | --- |
+| `OR`, then `AND` | Left |
+| `NOT` | Prefix |
+| `IS` tests and distinct predicates | Postfix tests and nonassociative binary predicates |
+| `=`, `<>`, `<`, `>`, `<=`, `>=` | Nonassociative |
+| `[NOT] BETWEEN`, `[NOT] IN`, `[NOT] LIKE`, `[NOT] ILIKE`, `[NOT] SIMILAR TO` | Nonassociative, except completed IN forms |
+| `ESCAPE` | Pattern predicate modifier |
+| Concatenation, bitwise operators including prefix `~`, JSON arrows, `~`, `~*`, `!~`, `!~*` | Generic operator level, binary forms associate left |
+| Binary `+`, `-` | Left |
+| `*`, `/`, `%` | Left |
+| `^` | Left |
+| `COLLATE` | Left |
+| Unary `-`, `+` | Prefix |
+| Postfix cast `::`, primary expressions | Tightest |
+
+This follows PostgreSQL's [operator precedence](https://www.postgresql.org/docs/16/sql-syntax-lexical.html#SQL-PRECEDENCE).
 Compared with the earlier ladder, IS moves below comparison, BETWEEN/IN/LIKE
 move above comparison, LIKE pattern and ESCAPE operands include concatenation,
 concatenation moves below addition, and the lower BETWEEN bound admits restricted
@@ -4359,12 +4372,107 @@ levels by default (configurable per engine within 32..4096), and its parentheses
 most as many pairs; a chain of `AND` (or `OR`) terms is one level however long, and
 deeper text reports `CS00006` (see [Expression nesting limit](#expression-nesting-limit-1151)).
 
-Prefix `~` is integer bitwise NOT (#1721, below). Infix `a ~ 'x'` remains
-PostgreSQL regular-expression matching and reports one located CK00001 naming the infix
-operator. The deferred family remains `~*`, `!~`, `!~*`, `~~`, `~~*`, `!~~`,
-and `!~~*`. Contiguous compound spellings remain deferred in prefix positions too;
-use `~ ~1` or `~(~1)` for two bitwise NOTs. Each deferred form is reported once, including after completed
-IS, IN, LIKE and BETWEEN predicates. SIMILAR TO remains deferred too.
+Prefix `~` is integer bitwise NOT. Infix `~` matches a regular expression.
+`#` is integer XOR. `^` lowers to `POWER(left, right)` and takes the same
+result type and errors as that function. Thus `-2 ^ 2` is 4, `2 ^ 3 ^ 2` is 64,
+and `2 ^ -1` is 0.5. Exponentiation of exact operands with an integer exponent
+returns DECIMAL. An approximate base with an integer exponent retains its type.
+Other exponent types yield DOUBLE PRECISION. For example `0 ^ -1` reports
+CS02002. PostgreSQL 16.15 returns the same three values above as DOUBLE PRECISION
+for integer operands. Its NUMERIC overload returns NUMERIC for two NUMERIC operands,
+including an integral-valued NUMERIC exponent. Cohesion follows its existing POWER
+result-type rule in each case. Canonical SQL spells exponentiation as POWER.
+
+## Regular expressions
+
+The `~` and `!~` operators test whether a substring matches. The starred forms
+`~*` and `!~*` ignore case. The negated forms invert the Boolean result.
+The SQL parser recognizes adjacent punctuation, so `!` alone is a syntax error and
+`!=` is inequality. PostgreSQL's symbolic LIKE aliases `~~`, `~~*`, `!~~`
+and `!~~*` report CK00001. A compound regex operator in prefix position also
+reports CK00001. Use `~ ~1` or `~(~1)` for two integer complements.
+Both `a ~ -b` and `a ~-b` parse with a unary-minus right operand. PostgreSQL
+scans the second spelling as a single operator named `~-`. A numeric right
+operand in Cohesion fails the text type check.
+
+| Supported ARE construct | Matching rule |
+| --- | --- |
+| Literal scalars, escaped punctuation, `.` | One Unicode scalar per atom, including supplementary characters. By default the dot matches LF. |
+| `[abc]`, `[^abc]`, scalar ranges | A leading `]` and a hyphen at either edge are literals. Ranges use scalar code-point order. |
+| POSIX bracket classes | `alnum`, `alpha`, `ascii`, `blank`, `cntrl`, `digit`, `graph`, `lower`, `print`, `punct`, `space`, `upper`, `word`, `xdigit`. |
+| `\w`, `\d`, `\s`, `\W`, `\D`, `\S` | Word, digit, whitespace and their complements. Word includes underscore. |
+| `^`, `$`, `\A`, `\Z` | Strict beginning and end of the string by default. A terminal LF is significant. |
+| `\m`, `\M`, `\y`, `\Y` | Word start, word end, word boundary and non-boundary at Unicode scalar positions. |
+| Groups, `(?:...)`, alternatives | Parentheses group subexpressions. Captures have no effect on a Boolean result. |
+| `*`, `+`, `?`, `{m}`, `{m,}`, `{m,n}`, lazy suffix `?` | Bounds are inclusive. Lazy and greedy forms recognize the same strings. |
+| `***:`, `***=`, leading `(?flags)` | ARE and literal directors. `i/c` select case sensitivity, `t/x` tight or expanded syntax, and `q` literal mode. |
+| Newline flags | `s` selects the default. `n` (also `m`) treats LF as a line boundary and excludes LF from dot and negated classes. `p` changes dot and negated classes only. `w` changes line anchors only. |
+| Character escapes | `\a`, `\b`, `\B`, `\e`, `\f`, `\n`, `\r`, `\t`, `\v`. Here `\b` is backspace and `\B` is a literal backslash. |
+
+Unsupported constructs include backreferences, lookaround, conditional, atomic and
+balancing groups, scoped option groups, BRE/ERE directors, collating elements,
+equivalence classes, numeric character escapes and unknown alphanumeric escapes.
+They report CS02085, as do malformed AREs. PostgreSQL prefers the leftmost-longest
+matching alternative and .NET prefers the first alternative at that position.
+The existence of a match is identical, including when one alternative is a prefix
+of another. No substring or capture is returned.
+
+Character classification targets PostgreSQL 16.15 under C.UTF-8. Digits and hex
+digits use ASCII. Case-insensitive literals use the pattern scalar's simple case
+variants. For example `'é' ~* 'É'` and `'Σ' ~* 'ς'` are true, while
+`'ς' ~* 'σ'` is false. The Arabic-Indic digit `٣` matches `\w` but does not
+match `\d` in this locale. The engine uses the runtime's Unicode general categories and case data,
+while PostgreSQL's locale provider supplies its own Unicode tables. In particular
+U+0345 COMBINING GREEK YPOGEGRAMMENI is both alphabetic and lowercase in that
+locale. Its general category is NonSpacingMark, so it matches neither class here.
+Supplementary scalars occupy one regex position and combining marks have their own
+position. The engine translates line anchors explicitly to preserve PostgreSQL's
+default treatment of final newlines.
+
+`subject [NOT] SIMILAR TO pattern [ESCAPE e]` matches the whole string.
+`%` means zero or more scalars and `_` one scalar. Inside brackets they
+are literals. Outside brackets, period, caret, dollar and backslash are
+escaped for ARE matching. Vertical bar, groups and quantifiers have their
+regular-expression meanings. PostgreSQL's `similar_escape_internal` groups
+the whole pattern and the sections separated by up to two escaped double quotes.
+The default escape is backslash, an empty string disables escapes, and an
+unpaired trailing escape is discarded. ESCAPE accepts one Unicode scalar,
+including a supplementary scalar. A longer escape reports CS02034. The translation
+preserves PostgreSQL 16.15's handling of multibyte escapes inside brackets. For
+example, with `ESCAPE '😀'`, `'[é]_'` matches `'é_'` because the translator
+copies `é` without advancing its bracket position and treats the underscore literally.
+
+All operands are text values. After binding, NULL in the subject, pattern or explicit
+escape returns NULL. Constant patterns and escapes are validated during binding,
+even on an empty input table. Thus `NULL ~ '('` reports CS02085 and
+`x SIMILAR TO NULL ESCAPE 'ab'` reports CS02034. PostgreSQL 16.15 returns NULL
+for both expressions. An explicit NULL escape suppresses translation
+of the SIMILAR pattern. A non-text operand reports CS02087. The usual collation resolution
+includes an explicit COLLATE on either operand. Among candidates with the same precedence, the leftmost wins. A nondeterministic effective collation reports
+CS02088. Binary collation admits these operators.
+
+| Admission condition | Maximum |
+| --- | --- |
+| Original pattern length in UTF-16 code units | 1,024 |
+| Syntax nodes | 256 |
+| Group nesting | 32 |
+| Numeric repetition bound | 255 |
+| Product of nested repetitions | 255 |
+| Members per class, counting each scalar of an explicit range and each named class once | 256 |
+| Estimated automaton size | 10,000 |
+
+Exceeding an admission limit reports CS02086, including rejection by the .NET
+non-backtracking engine's construction guard. SQL enforces its expanded-tree
+limit independently. The .NET 11 symbolic engine has a separate estimated NFA
+threshold of 10,000 by default, configurable by the host through
+`REGEX_NONBACKTRACKING_MAX_AUTOMATA_SIZE`. Constant patterns are admitted at
+binding, before scanning rows. A computed pattern passes the same checks on
+first use. A statement caches up to 32 compiled patterns within its memory grant.
+Each evaluation charges `(input UTF-16 length + 1) × pattern work size`, with a
+limit of 1,000,000 units (CS05099). Work size covers the original pattern length,
+the expanded syntax estimate and the boundary symbols needed for assertions.
+Cancellation is checked between evaluations. SQL format and wire layout retain
+their current versions. The word `similar` retains its ordinary identifier spelling.
 
 ## Distinct predicates, Boolean tests and LIKE ESCAPE (#1111)
 
@@ -4452,9 +4560,8 @@ INFORMATION_SCHEMA.CHECK_CONSTRAINTS. SQL record-space format 40 refuses older f
 there is no upgrade reader. No named clause is added; the profile count does not change.
 ESCAPE and UNKNOWN stay contextual. ISNULL and NOTNULL are recognized in
 postfix position and refused with one CK00001; explicit AS aliases and ordinary
-identifier positions keep their meaning. SIMILAR TO and NOT SIMILAR TO report one
-CK00001; ordinary identifiers `ilike` and `similar` retain their canonical spelling.
-`^` (exponentiation, never XOR), IS OF and IS NORMALIZED report
+identifier positions keep their meaning. Ordinary identifiers `ilike` and `similar` retain their canonical spelling.
+IS OF and IS NORMALIZED report
 one CK00001 at the operator. Missing FROM/comparands or ESCAPE operands remain
 CS00003 at the offending or missing token. Adjacent `<-` is less-than followed by a unary minus operand (#1647).
 
@@ -4492,7 +4599,7 @@ postfix cast follows, keeping +1 and ORDER BY +1 unchanged. Both `+1::TEXT` and
 minus forms; +1::INT is 1. Other types require contiguous ::; the previously accepted
 REGCLASS separated-colon spelling remains available. ILIKE remains contextual; ordinary
 identifiers and stored canonical text are unchanged, so neither the SQL nor the
-compiled-schema format changes. Regex and SIMILAR TO remain deferred; SQ-O2 delivers bitwise execution below.
+compiled-schema format changes.
 PostgreSQL references: src/backend/parser/gram.y:904-914 and
 src/backend/utils/adt/like.c:186-221 (determinism admission and LOWER before matching).
 
@@ -5567,7 +5674,7 @@ pin in the same change.
 
 | Code | Severity | Meaning |
 |---|---|---|
-| `CK00001` | Error | Recognized clause, keyword, function, operator or type modifier is not supported by the SQL model surface, including prefix and infix `~` (#1101), temporal precision and INTERVAL field qualifiers in declarations and CAST (#1438); the message names the construct and, for a modifier, its declaration |
+| `CK00001` | Error | Recognized clause, keyword, function, operator or type modifier is not supported by the SQL model surface, including PostgreSQL’s symbolic LIKE aliases, temporal precision and INTERVAL field qualifiers in declarations and CAST (#1438); the message names the construct and, for a modifier, its declaration |
 | `CS00001` | Error | Empty query text |
 | `CS00002` | Error | Unknown command (recognized unsupported clauses use `CK00001`) |
 | `CS00003` | Error | Malformed syntax: text after a complete statement or after its terminating `;`; a missing expression, closing token, keyword, name or `VALUES` row; an unterminated string, quoted identifier or block comment; a character outside the dialect, such as `?` or a non-ASCII digit, which binds no alias or column (#1101); a numeric literal whose exponent has no digits; an incomplete or malformed IS predicate; `NOT` after an operand without a recognized predicate; an incomplete LIKE ESCAPE; mixed or duplicate pagination clauses, incomplete FETCH, or malformed TOP; an incomplete `IF [NOT] EXISTS`; `ALTER` without `TABLE`; an unknown or incomplete `ALTER TABLE` action; and missing set operands or an unparenthesized operand window before a set operator; malformed transaction-control, JOIN, GROUP BY, HAVING, CAST, COLLATE, or constraint/DDL syntax |
@@ -5614,7 +5721,12 @@ pin in the same change.
 | `CS05097` | Error | Syntactic or expanded target list exceeds 1,664 entries; names the limit and attempted count (SQLSTATE 54011, too_many_columns; #1792) |
 | `CS04044` | Error | Individual lock-wait timeout, including unique-key waits (SQLSTATE 55P03, lock_not_available); same statement-atomic failure contract as CS05043 (#1231) |
 | `CS05045` | Error | Result encoding/preparation failed. Writing statements prepare header/rows before commit and any result frame; DML failures roll back only the statement. Read-only SELECT, EXPLAIN, system views and SHOW encode during delivery and may fail after partial frames, which the client discards. Includes encoding failures or a header/row above ProtocolFrameHeader.MaxPayloadLength (currently 16 MiB); there is no aggregate result cap. Size refusals map to SQLSTATE 54000 and report encoded size and frame limit. The connection and explicit transaction remain usable on result failures; transport failures are terminal (#1651). |
-| `CS02034` | Error | Invalid LIKE/ILIKE ESCAPE: escape is neither empty nor one Unicode scalar, or a pattern ends with the escape character (SQLSTATE 22025); ExecutionFailure leaves the connection usable |
+| `CS02034` | Error | A LIKE, ILIKE or SIMILAR TO escape is neither empty nor one Unicode scalar, or a LIKE/ILIKE pattern ends with the escape character (SQLSTATE 22025); ExecutionFailure leaves the connection usable |
+| `CS02085` | Error | A regular-expression pattern is malformed or contains an unsupported construct. |
+| `CS02086` | Error | A pattern exceeds a syntax, repetition, class or automaton limit. |
+| `CS02087` | Error | A regular-expression operand or SIMILAR TO escape has a non-text type. |
+| `CS02088` | Error | The effective collation of the match is nondeterministic. |
+| `CS05099` | Error | One match exceeds 1,000,000 work units. |
 | `CS03035` | Error | ON CONFLICT has no matching unique arbiter, a named target is not a unique index, or DO UPDATE omitted its target (PostgreSQL 42P10) |
 | `CS05036` | Error | ON CONFLICT DO UPDATE or MERGE cannot affect a row a second time (PostgreSQL 21000) |
 | `CS05085` | Error | Conflicting replacement of one column through referential actions (27000) |
@@ -5695,7 +5807,7 @@ SELECT-tail `FOR UPDATE` / `FOR NO KEY UPDATE` / `FOR SHARE` /
 `FOR KEY SHARE`,
 `CREATE COLLATION`, `CREATE FULLTEXT`, and
 `WITHIN GROUP` after a non-LISTAGG call, LISTAGG ON OVERFLOW (contextual), the `ANY`/`SOME` (and `ALL`) array comparisons,
-`~`, plus `PERCENT` and `WITH TIES` after
+plus `PERCENT` and `WITH TIES` after
 FETCH or TOP. The sequence words `SEQUENCE`, `MINVALUE`, `MAXVALUE`, `CYCLE`, `CACHE` and
 `RESTART` are profile keywords since sequence DDL executes (#1717); only the recursive-CTE
 `SEARCH`/`CYCLE` clause is still rejected. Identifiers spelled like these recognized-unsupported words,

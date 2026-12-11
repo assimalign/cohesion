@@ -16,10 +16,11 @@ public sealed partial class SqlQueryParser
     //   ParseOr                 → ParseAnd (OR ParseAnd)*      one n-ary node per chain
     //   ParseAnd                → ParseNot (AND ParseNot)*     one n-ary node per chain
     //   ParseNot                 → NOT ParseNot | ParseComparison
-    //   ParseComparison          → IS (low), comparison, BETWEEN/IN/LIKE (high), nonassociative
-    //   ParseConcat              → ParseAddition ((|| | & | | | # | << | >> | -> | ->>) ParseAddition)*
+    //   ParseComparison          → IS (low), comparison, BETWEEN/IN/LIKE/ILIKE/SIMILAR TO (high), nonassociative
+    //   ParseConcat              → ParseAddition (generic operator ParseAddition)*
     //   ParseAddition            → ParseMultiplication ((+|-) ParseMultiplication)*
-    //   ParseMultiplication     → ParseCollate ((*|/|%) ParseCollate)*
+    //   ParseMultiplication     → ParsePower ((*|/|%) ParsePower)*
+    //   ParsePower              → ParseCollate (^ ParseCollate)*
     //   ParseUnary              → (-|+) ParseUnary | ~ ParseAddition | ParsePrimary (:: type)*
     //                            (prefix ~ has PostgreSQL's generic-operator precedence;
     //                            a + before an uncast numeric literal stays part of the literal)
@@ -146,7 +147,7 @@ public sealed partial class SqlQueryParser
         int previous = 0;
         while (!IsAtEnd(ref lexer))
         {
-            if (IsInfixTilde(ref lexer))
+            if (IsLikeOperatorAlias(lexer))
             {
                 RejectTildeOperator(ref lexer, afterPredicate: true);
                 continue;
@@ -240,23 +241,31 @@ public sealed partial class SqlQueryParser
             // A completed postfix form has no right operand to absorb a following
             // tighter operator (NULL IS NULL || 'x', or a IN (1) + 1). Resume that
             // operator over the completed left node, as PostgreSQL's a_expr does.
-            bool generic = TryGetGenericOperator(lexer, out var genericOperator, out bool shift);
+            if (IsPower(lexer))
+            {
+                left = ParsePowerOperand(ref lexer, left);
+                previous = 0;
+                continue;
+            }
+            int operatorWidth = lexer.Current.Value.Length;
+            bool generic = TryGetGenericOperator(lexer, out var genericOperator, out int extraTokens);
             var arithmetic = generic ? ((SqlBinaryOperator?)genericOperator, OperandRule.Addition) : lexer.Current.Type switch
             {
                 TokenType.Concat => ((SqlBinaryOperator?)SqlBinaryOperator.Concat, OperandRule.Addition),
                 TokenType.Plus => (SqlBinaryOperator.Add, OperandRule.Multiplication),
                 TokenType.Minus => (SqlBinaryOperator.Subtract, OperandRule.Multiplication),
-                TokenType.Asterisk => (SqlBinaryOperator.Multiply, OperandRule.Collate),
-                TokenType.Slash => (SqlBinaryOperator.Divide, OperandRule.Collate),
-                TokenType.Percent => (SqlBinaryOperator.Modulo, OperandRule.Collate),
+                TokenType.Asterisk => (SqlBinaryOperator.Multiply, OperandRule.Power),
+                TokenType.Slash => (SqlBinaryOperator.Divide, OperandRule.Power),
+                TokenType.Percent => (SqlBinaryOperator.Modulo, OperandRule.Power),
                 _ => ((SqlBinaryOperator?)null, OperandRule.Unary),
             };
             if (arithmetic.Item1 is { } arithmeticOperator)
             {
                 Advance(ref lexer);
-                if (shift) { Advance(ref lexer); }
+                for (int i = 0; i < extraTokens; i++) { Advance(ref lexer); }
                 var right = ParseOperand(ref lexer, arithmetic.Item2);
-                left = Nest(ref lexer, new SqlBinaryExpression(left, arithmeticOperator, right, Location.Create(1, 1, pos, pos)));
+                int end = generic && IsRegexOperator(arithmeticOperator) ? pos + operatorWidth + extraTokens : pos;
+                left = Nest(ref lexer, new SqlBinaryExpression(left, arithmeticOperator, right, Location.Create(1, 1, pos, end)));
                 previous = 0;
                 continue;
             }
@@ -296,12 +305,6 @@ public sealed partial class SqlQueryParser
             if (restricted || !predicate || minimum > 3) { break; }
             if (previous == 3) { AddSyntaxDiagnostic(ref lexer, ErrorMessages.SqlQueryParserParsePredicatesVoid3); SkipQueryRemainder(ref lexer); break; }
             if (notBefore) { Advance(ref lexer); }
-            if (IsWord(ref lexer, "SIMILAR"))
-            {
-                RejectPredicateOperator(ref lexer, pos, (notBefore ? "NOT " : "") +
-                    "SIMILAR TO");
-                break;
-            }
             if (IsWord(ref lexer, "BETWEEN"))
             {
                 Advance(ref lexer);
@@ -318,10 +321,18 @@ public sealed partial class SqlQueryParser
                 previous = left is SqlInExpression ? 0 : 3;
                 continue;
             }
-            else if (IsWord(ref lexer, "LIKE") || IsWord(ref lexer, "ILIKE"))
+            else if (IsWord(ref lexer, "LIKE") || IsWord(ref lexer, "ILIKE") || IsWord(ref lexer, "SIMILAR"))
             {
                 bool ignoreCase = IsWord(ref lexer, "ILIKE");
+                bool similar = IsWord(ref lexer, "SIMILAR");
                 Advance(ref lexer);
+                int operatorEnd = pos;
+                if (similar)
+                {
+                    if (!IsWord(ref lexer, "TO")) { AddSyntaxDiagnostic(ref lexer, ErrorMessages.SimilarToExpected); break; }
+                    operatorEnd = CurrentTokenEnd(ref lexer);
+                    Advance(ref lexer);
+                }
                 var pattern = ParseOperand(ref lexer, OperandRule.PatternOperand);
                 SqlExpression? escape = null;
                 if (IsWord(ref lexer, "ESCAPE"))
@@ -329,7 +340,7 @@ public sealed partial class SqlQueryParser
                     Advance(ref lexer);
                     escape = ParseOperand(ref lexer, OperandRule.PatternOperand);
                 }
-                left = Nest(ref lexer, new SqlLikeExpression(left, pattern, notBefore, Location.Create(1, 1, pos, pos), escape, ignoreCase));
+                left = Nest(ref lexer, new SqlLikeExpression(left, pattern, notBefore, Location.Create(1, 1, pos, operatorEnd), escape, ignoreCase, similar));
             }
             else
             {
@@ -348,31 +359,10 @@ public sealed partial class SqlQueryParser
 
     private void RejectPredicateOperator(ref TokenLexer lexer, int start, string form)
     {
-        int end = lexer.Current.Position + lexer.Current.Value.Length;
-        bool pair = form is "<<" or ">>";
-        bool similar = IsWord(ref lexer, "SIMILAR");
+        RequireSkippedConstruct(start, CurrentTokenEnd(ref lexer), form);
         bool of = IsWord(ref lexer, "OF");
-        bool terminal = IsWord(ref lexer, "JSON") || IsWord(ref lexer, "NORMALIZED");
-        if ((pair || similar) && TryPeekToken(lexer, out string next, out int nextEnd) &&
-            (pair || next.Equals("TO", StringComparison.OrdinalIgnoreCase)))
-        {
-            end = nextEnd;
-            Advance(ref lexer);
-        }
-        RequireSkippedConstruct(start, end, form);
         Advance(ref lexer);
-        if (terminal) { return; }
-        if (of)
-        {
-            if (lexer.Current.Type == TokenType.LeftParen) { SkipParenthesized(ref lexer); }
-            return;
-        }
-        if (CanStartOperand(ref lexer)) { ParseOperand(ref lexer, OperandRule.Concat); }
-        if (IsWord(ref lexer, "ESCAPE"))
-        {
-            Advance(ref lexer);
-            if (CanStartOperand(ref lexer)) { ParseOperand(ref lexer, OperandRule.Concat); }
-        }
+        if (of && lexer.Current.Type == TokenType.LeftParen) { SkipParenthesized(ref lexer); }
     }
 
     private SqlExpression ParseInPredicate(ref TokenLexer lexer, SqlExpression left, bool notBefore)
@@ -451,31 +441,43 @@ public sealed partial class SqlQueryParser
     private SqlExpression ParseConcat(ref TokenLexer lexer)
     {
         var left = ParseAddition(ref lexer);
-        while (!IsAtEnd(ref lexer) && TryGetGenericOperator(lexer, out var op, out bool shift))
+        while (!IsAtEnd(ref lexer) && TryGetGenericOperator(lexer, out var op, out int extraTokens))
         {
             int pos = lexer.Current.Position;
+            int end = op == SqlBinaryOperator.Concat ? pos : CurrentTokenEnd(ref lexer) + extraTokens;
             Advance(ref lexer);
-            if (shift) { Advance(ref lexer); }
+            for (int i = 0; i < extraTokens; i++) { Advance(ref lexer); }
             var right = ParseOperand(ref lexer, OperandRule.Addition);
-            int end = op == SqlBinaryOperator.Concat ? pos : op is SqlBinaryOperator.JsonAccess or SqlBinaryOperator.JsonTextAccess
-                ? pos + (shift ? 3 : 2) : pos + (shift ? 2 : 1);
             left = Nest(ref lexer, new SqlBinaryExpression(left, op, right, Location.Create(1, 1, pos, end)));
         }
         return left;
     }
 
     // Keep the shared lexer's tokenization byte-for-byte unchanged for OQL and GQL.
-    // SQL interprets # locally, joins adjacent angle brackets into a shift, and joins
-    // the existing graph arrow with an immediately adjacent > for JSON text access.
-    private static bool TryGetGenericOperator(TokenLexer lexer, out SqlBinaryOperator op, out bool shift)
+    // Extra tokens are adjacent single-code-unit punctuation. SQL recognizes their
+    // combined spelling here, including the optional ! and * of a regex operator.
+    private bool TryGetGenericOperator(TokenLexer lexer, out SqlBinaryOperator op, out int extraTokens)
     {
-        shift = false;
+        extraTokens = 0;
         switch (lexer.Current.Type)
         {
             case TokenType.RightArrow:
                 int arrowEnd = lexer.Current.Position + 2;
-                shift = lexer.MoveNext() && lexer.Current.Type == TokenType.GreaterThan && lexer.Current.Position == arrowEnd;
-                op = shift ? SqlBinaryOperator.JsonTextAccess : SqlBinaryOperator.JsonAccess;
+                bool textAccess = lexer.MoveNext() && lexer.Current.Type == TokenType.GreaterThan && lexer.Current.Position == arrowEnd;
+                extraTokens = textAccess ? 1 : 0;
+                op = textAccess ? SqlBinaryOperator.JsonTextAccess : SqlBinaryOperator.JsonAccess;
+                return true;
+            case TokenType.Bang or TokenType.Tilde:
+                int length = TildeOperatorLength(lexer, out bool like, out bool negated, out bool insensitive);
+                if (length == 0 || like) { break; }
+                extraTokens = length - 1;
+                op = (negated, insensitive) switch
+                {
+                    (true, true) => SqlBinaryOperator.RegexNotMatchInsensitive,
+                    (true, false) => SqlBinaryOperator.RegexNotMatch,
+                    (false, true) => SqlBinaryOperator.RegexMatchInsensitive,
+                    _ => SqlBinaryOperator.RegexMatch,
+                };
                 return true;
             case TokenType.Concat: op = SqlBinaryOperator.Concat; return true;
             case TokenType.Ampersand: op = SqlBinaryOperator.BitwiseAnd; return true;
@@ -488,7 +490,7 @@ public sealed partial class SqlQueryParser
                 if (lexer.MoveNext() && lexer.Current.Type == type && lexer.Current.Position == end)
                 {
                     op = type == TokenType.LessThan ? SqlBinaryOperator.ShiftLeft : SqlBinaryOperator.ShiftRight;
-                    shift = true;
+                    extraTokens = 1;
                     return true;
                 }
                 break;
@@ -512,7 +514,7 @@ public sealed partial class SqlQueryParser
             {
                 op = SqlBinaryOperator.Subtract;
             }
-            else if (IsInfixTilde(ref lexer))
+            else if (IsLikeOperatorAlias(lexer))
             {
                 RejectTildeOperator(ref lexer, afterPredicate: false);
                 continue;
@@ -533,7 +535,7 @@ public sealed partial class SqlQueryParser
 
     private SqlExpression ParseMultiplication(ref TokenLexer lexer)
     {
-        var left = ParseCollate(ref lexer);
+        var left = ParsePower(ref lexer);
 
         while (!IsAtEnd(ref lexer))
         {
@@ -557,24 +559,39 @@ public sealed partial class SqlQueryParser
 
             var pos = lexer.Current.Position;
             Advance(ref lexer);
-            var right = ParseOperand(ref lexer, OperandRule.Collate);
+            var right = ParseOperand(ref lexer, OperandRule.Power);
             left = Nest(ref lexer, new SqlBinaryExpression(left, op, right, Location.Create(1, 1, pos, pos)));
         }
 
         return left;
     }
 
+    private static bool IsPower(TokenLexer lexer) =>
+        lexer.Current.Type == TokenType.Unrecognized && lexer.Current.Value.SequenceEqual("^");
+
+    private SqlExpression ParsePower(ref TokenLexer lexer)
+    {
+        var left = ParseCollate(ref lexer);
+        while (IsPower(lexer)) { left = ParsePowerOperand(ref lexer, left); }
+        return left;
+    }
+
+    private SqlExpression ParsePowerOperand(ref TokenLexer lexer, SqlExpression left)
+    {
+        int position = lexer.Current.Position;
+        Advance(ref lexer);
+        var right = ParseOperand(ref lexer, OperandRule.Collate);
+        return Nest(ref lexer, new SqlFunctionCallExpression("POWER", [left, right],
+            Location.Create(1, 1, position, position + 1)));
+    }
+
     // The operand of a sign is itself a unary expression, so - -1 is 1 and + -a is -a, as in
     // ISO SQL.
     private SqlExpression ParseUnary(ref TokenLexer lexer)
     {
-        // Contiguous regex/LIKE spellings remain one deferred operator, even where a
-        // prefix could occur. In particular ~~1 must not become two bitwise NOTs;
-        // the supported spelling for that tree is ~ ~1 or ~(~1).
-        var next = lexer;
-        if (IsInfixTilde(ref lexer) && (lexer.Current.Type == TokenType.Bang ||
-            next.MoveNext() && next.Current.Position == lexer.Current.Position + 1 &&
-            next.Current.Type is TokenType.Tilde or TokenType.Asterisk))
+        // Only the single ~ is a prefix operator. Compound spellings retain one
+        // diagnostic over the entire operator. Adjacent ~~ never becomes two NOTs.
+        if (TildeOperatorLength(lexer, out _, out _, out _) > 1)
         {
             int pos = lexer.Current.Position;
             RejectTildeOperator(ref lexer, afterPredicate: false, prefix: true);
@@ -634,53 +651,38 @@ public sealed partial class SqlQueryParser
             lexer.Current.Type != TokenType.Colon || !AdvancePastComments(ref lexer) || !IsWord(ref lexer, "REGCLASS");
     }
 
-    /// <summary>
-    /// Whether an infix <c>~</c> operator starts at the current token: <c>~</c> itself, or
-    /// <c>!</c> directly followed by <c>~</c> (PostgreSQL's negated <c>!~</c> forms).
-    /// </summary>
-    private static bool IsInfixTilde(ref TokenLexer lexer)
-    {
-        if (lexer.Current.Type == TokenType.Tilde)
-        {
-            return true;
-        }
+    private static bool IsRegexOperator(SqlBinaryOperator op) =>
+        op is SqlBinaryOperator.RegexMatch or SqlBinaryOperator.RegexMatchInsensitive
+            or SqlBinaryOperator.RegexNotMatch or SqlBinaryOperator.RegexNotMatchInsensitive;
 
-        var next = lexer;
-        return lexer.Current.Type == TokenType.Bang && next.MoveNext() &&
-               next.Current.Type == TokenType.Tilde && next.Current.Position == lexer.Current.Position + 1;
+    private bool IsLikeOperatorAlias(TokenLexer lexer) =>
+        TildeOperatorLength(lexer, out bool like, out _, out _) > 0 && like;
+
+    // The shared lexer already returns each character of [!]~[~][*] separately.
+    // Inspect the original span so whitespace and comments cannot join operators.
+    private int TildeOperatorLength(TokenLexer lexer, out bool like, out bool negated, out bool insensitive)
+    {
+        negated = lexer.Current.Type == TokenType.Bang;
+        like = false;
+        insensitive = false;
+        if (!negated && lexer.Current.Type != TokenType.Tilde) { return 0; }
+
+        var text = _sourceText.AsSpan(lexer.Current.Position);
+        int index = negated ? 1 : 0;
+        if (index == text.Length || text[index] != '~') { return 0; }
+        index++;
+        like = index < text.Length && text[index] == '~';
+        if (like) { index++; }
+        insensitive = index < text.Length && text[index] == '*';
+        return insensitive ? index + 1 : index;
     }
 
-    /// <summary>
-    /// Rejects an infix <c>~</c>, PostgreSQL's regular-expression match, and its family
-    /// <c>~*</c>, <c>!~</c>, <c>!~*</c> and the LIKE forms <c>~~</c>, <c>~~*</c>, <c>!~~</c>,
-    /// <c>!~~*</c>, each as one operator. The dialect has no rule for them, so they used to
-    /// fall to the leftover-token check with a generic message, or report twice. It is checked
-    /// wherever an additive operator may follow an operand, and after a comparison predicate.
-    /// The right operand is parsed for recovery and no node is built (#1101).
-    /// </summary>
-    /// <param name="lexer">The lexer, at the operator.</param>
-    /// <param name="afterPredicate">Whether the operator follows a whole comparison predicate.</param>
-    /// <param name="prefix">Whether a compound deferred spelling occurs in operand position.</param>
     private void RejectTildeOperator(ref TokenLexer lexer, bool afterPredicate, bool prefix = false)
     {
         int start = lexer.Current.Position;
-        if (lexer.Current.Type == TokenType.Bang)
-        {
-            Advance(ref lexer); // to the adjacent ~
-        }
-
-        int end = lexer.Current.Position + 1;
-        Advance(ref lexer);
-        if (lexer.Current.Type == TokenType.Tilde && lexer.Current.Position == end)
-        {
-            end++;
-            Advance(ref lexer);
-        }
-        if (lexer.Current.Type == TokenType.Asterisk && lexer.Current.Position == end)
-        {
-            end++;
-            Advance(ref lexer);
-        }
+        int length = TildeOperatorLength(lexer, out _, out _, out _);
+        int end = start + length;
+        for (int i = 0; i < length; i++) { Advance(ref lexer); }
 
         string spelling = _sourceText.Substring(start, end - start);
         string meaning = spelling.Contains("~~", StringComparison.Ordinal) ? "LIKE match" : "regular-expression match";

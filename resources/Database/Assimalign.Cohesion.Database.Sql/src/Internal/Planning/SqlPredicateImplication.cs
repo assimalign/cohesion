@@ -180,6 +180,9 @@ internal static class SqlPredicateImplication
             (SqlBoundBetween q, SqlBoundBetween p) => q.IsNegated == p.IsNegated && SameCollation(q.LowCollation, p.LowCollation) &&
                 SameCollation(q.HighCollation, p.HighCollation) && Same(q.LowOperand, p.LowOperand, offset) && Same(q.HighOperand, p.HighOperand, offset) &&
                 Same(q.Low, p.Low, offset) && Same(q.High, p.High, offset),
+            (SqlBoundRegex q, SqlBoundRegex p) => q.Negated == p.Negated && q.IgnoreCase == p.IgnoreCase &&
+                SameCollation(q.Collation, p.Collation) && Same(q.Operand, p.Operand, offset) &&
+                Same(q.Pattern, p.Pattern, offset) && SameOptional(q.Escape, p.Escape, offset),
             (SqlBoundLike q, SqlBoundLike p) => q.IsNegated == p.IsNegated && q.IsCaseInsensitive == p.IsCaseInsensitive &&
                 SameCollation(q.Collation, p.Collation) && Same(q.Operand, p.Operand, offset) && Same(q.Pattern, p.Pattern, offset) && Same(q.Escape, p.Escape, offset),
             (SqlBoundIn q, SqlBoundIn p) => q.IsNegated == p.IsNegated && q.ComparisonType == p.ComparisonType &&
@@ -284,6 +287,7 @@ internal static class SqlPredicateImplication
             SqlBoundCoalesce coalesce => coalesce.Arguments.All(Local),
             SqlBoundDistinct distinct => Local(distinct.Left) && Local(distinct.Right),
             SqlBoundBetween between => Local(between.LowOperand) && Local(between.HighOperand) && Local(between.Low) && Local(between.High),
+            SqlBoundRegex regex => Local(regex.Operand) && Local(regex.Pattern) && (regex.Escape is null || Local(regex.Escape)),
             SqlBoundLike like => Local(like.Operand) && Local(like.Pattern) && Local(like.Escape),
             SqlBoundIn member => Local(member.Operand) && member.Candidates.All(Local),
             SqlBoundSpecialForm special => special.Arguments.All(Local),
@@ -328,6 +332,8 @@ internal static class SqlPredicateImplication
             SqlBoundCoalesce coalesce => "COALESCE(" + string.Join(", ", coalesce.Arguments.Select(Render)) + ")",
             SqlBoundDistinct distinct => Render(distinct.Left) + (distinct.IsNegated ? " IS NOT DISTINCT FROM " : " IS DISTINCT FROM ") + Render(distinct.Right),
             SqlBoundBetween between => Render(between.LowOperand) + (between.IsNegated ? " NOT BETWEEN " : " BETWEEN ") + Render(between.Low) + " AND " + Render(between.High),
+            SqlBoundRegex regex => Render(regex.Operand) + " " + regex.Operator + " " + Render(regex.Pattern) +
+                (regex.Escape is null ? "" : " ESCAPE " + Render(regex.Escape)),
             SqlBoundLike like => Render(like.Operand) + (like.IsNegated ? " NOT" : "") + (like.IsCaseInsensitive ? " ILIKE " : " LIKE ") + Render(like.Pattern) + " ESCAPE " + Render(like.Escape),
             SqlBoundIn member => Render(member.Operand) + (member.IsNegated ? " NOT IN (" : " IN (") + string.Join(", ", member.Candidates.Select(Render)) + ")",
             SqlBoundSpecialForm special => special.Name + "(" + string.Join(", ", special.Arguments.Select(Render)) + ")",

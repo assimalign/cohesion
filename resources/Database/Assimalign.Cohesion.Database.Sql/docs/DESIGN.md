@@ -9811,7 +9811,6 @@ existing contiguous :: token. Direct numeric plus retains its documented literal
 without a following cast, preserving +1 and ORDER BY +1. A postfix cast keeps the sign
 outside the cast: +1::TEXT and + 1::TEXT fail with CS02003, while +1::INT is 1.
 ILIKE remains contextual, preserving identifier quoting.
-Regex and SIMILAR TO remain CK00001. SQ-O2 delivers bitwise operators above; ^ remains deferred exponentiation, never XOR.
 
 The persisted-expression audit found unchanged canonical text and tree interpretation for
 existing views, CHECKs, column/domain defaults, SQL functions, generated declaration metadata
@@ -9819,6 +9818,66 @@ and compiled-schema expressions, so SQL format 30 and compiled-schema v9 remain 
 New :: trees use existing CAST text and ILIKE retains its own spelling;
 canonical/tree comparisons, renderer fixed points and durable reopen tests cover that
 contract without changing catalog fields, compiled codecs or value wire representation.
+
+## Regular-expression evaluation
+
+The parser represents the four infix match operators as binary expressions and
+SIMILAR TO as a LIKE-family predicate with its own discriminator. The binder
+builds a `SqlBoundRegex` from the subject, pattern, optional escape and effective
+collation. Text and character domains follow their storage type. A fixed-width
+CHAR subject includes its padding. Coercion to text trims padding from a CHAR
+pattern or escape. A NULL operand yields SQL NULL. The binder checks constant
+patterns before opening the input and checks dynamic patterns when their row is
+evaluated. If only the SIMILAR pattern is constant, its raw length can be checked
+during binding. Its row-dependent escape determines the syntax to admit. A deterministic binary collation permits the comparison. The ordinary
+collation resolver considers both operands and an explicit ESCAPE.
+
+`SqlSimilarPattern` translates SQL wildcard and escape syntax to a whole-string
+ARE. `SqlRegexParser` parses ARE syntax into bounded `SqlRegexNode` groups,
+repetitions, alternatives, character sets and assertions. The parser checks
+length, node count, group depth, repetition bounds and class cardinality.
+The tree measures nested repetition products and expanded size. The emitter
+constructs .NET syntax exclusively from these nodes. `SqlRegexPattern` uses an
+instance of `Regex` with `NonBacktracking | CultureInvariant`. Its input encodes
+each Unicode scalar as a character-class symbol and a literal identity. Patterns
+with word or line assertions also encode boundary flags. This lets an atom
+consume a supplementary character and lets a directional word boundary inspect
+both neighbours without lookaround. Supported options, admission limits and PostgreSQL differences appear in the
+[SQL dialect](../../Assimalign.Cohesion.Database.Sql.Language/docs/DIALECT.md#regular-expressions).
+
+`SqlRegexCache` belongs to the statement's scalar evaluation scope. It keeps at
+most 32 entries in most-recently-used order. Keys contain the source pattern,
+case flag, resolved collation and SIMILAR escape. Opposite Boolean polarities
+share an entry. A column-valued pattern incurs a key lookup for each evaluated
+row and compiles only on a miss. Constant validation and execution use the same
+statement grant. A persisted bound expression retains the operands and flags so
+the next statement can compile under its own grant.
+
+The lazy entry table reserves 384 bytes. An entry reserves 96 bytes plus two
+bytes per source UTF-16 code unit and, for SIMILAR, 32 bytes plus two bytes per
+escape code unit. The compiled estimate adds 1,024 bytes, two bytes per emitted
+pattern code unit, 64 bytes per distinct literal identity and 256 bytes per
+expanded tree-size unit. `ReserveHashMemory` deducts this estimate before the
+.NET constructor runs. LRU eviction and failed construction release the
+corresponding reservation through `ReleaseHashMemory`. The scope and session
+cleanup dispose the cache on success, planning or evaluation error and
+cancellation. EXPLAIN validates the constant pattern and releases the planning
+reservation through the same session cleanup.
+
+For each attempted match, the cache multiplies (subject UTF-16 length + 1) by
+the maximum of source length, expanded size and boundary copies + 2. A charge
+over 1,000,000 raises CS05099 before encoding the subject. A non-empty encoding
+buffer reserves 24 bytes plus twice its character capacity, and releases those
+bytes in a `finally` block. The capacity is (2 + boundary copies) times the
+subject UTF-16 length, plus boundary copies. Cancellation is checked before and
+after a match. This work limit is independent of elapsed time and of the
+statement memory grant. Insufficient grant raises CS05067. Existing EXPLAIN
+operators describe scans and filters that consume these Boolean expressions.
+
+The parser lowers left-associative exponentiation to a two-argument POWER call.
+The engine therefore uses the same overload, result type, strictness, arithmetic
+errors and persisted call metadata for both spellings. Stored CHECK, view,
+DEFAULT and index expressions use canonical SQL and the ordinary reopen path.
 
 ## Predicate execution (#1111, #1166)
 

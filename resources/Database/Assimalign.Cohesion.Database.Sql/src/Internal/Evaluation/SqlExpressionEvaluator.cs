@@ -365,6 +365,8 @@ internal sealed partial class SqlExpressionEvaluator
                 return EvaluateQuantifiedComparison((SqlBoundQuantifiedComparison)expression, row);
             case SqlBoundExpressionKind.InSubquery:
                 return EvaluateInSubquery((SqlBoundInSubquery)expression, row);
+            case SqlBoundExpressionKind.Regex:
+                return EvaluateRegex((SqlBoundRegex)expression, row);
             case SqlBoundExpressionKind.Like:
                 return EvaluateLike((SqlBoundLike)expression, row);
             case SqlBoundExpressionKind.Case:

@@ -161,6 +161,13 @@ internal sealed partial class SqlPlanExecutor
                 break;
             case SqlBoundInSubquery member: yield return member.Operand; break;
             case SqlBoundQuantifiedComparison quantified: yield return quantified.Operand; break;
+            case SqlBoundRegex:
+                // Reuse the iterator's expression field. A regex local live across yields
+                // adds a reference to every BoundChildren iterator, including visits to leaves.
+                yield return ((SqlBoundRegex)expression).Operand;
+                yield return ((SqlBoundRegex)expression).Pattern;
+                if (((SqlBoundRegex)expression).Escape is { } escape) { yield return escape; }
+                break;
             case SqlBoundLike like: yield return like.Operand; yield return like.Pattern; yield return like.Escape; break;
             case SqlBoundCall call:
                 foreach (var argument in call.Arguments) { yield return argument; }

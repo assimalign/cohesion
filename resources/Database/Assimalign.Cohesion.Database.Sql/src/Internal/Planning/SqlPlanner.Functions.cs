@@ -234,6 +234,9 @@ internal sealed partial class SqlPlanner
         { throw new SqlPlanningException("CS05076", string.Format(CultureInfo.CurrentCulture, ErrorMessages.WindowRequiresOver, bare.FunctionName), expression.Location); }
         RecordSequenceUsage(expression);
         _containsLike |= expression is SqlLikeExpression;
+        if (expression is SqlLikeExpression { IsSimilar: true } ||
+            expression is SqlBinaryExpression binary && SqlBoundRegex.IsOperator(binary.Operator))
+        { _containsJsonPath = true; }
         if (expression is SqlJsonFunctionExpression json)
         { _containsJsonPath = true; SqlExpressionEvaluator.BindJsonPath(json, _parameters); }
         // Subqueries recurse through here as well as children (#1151).

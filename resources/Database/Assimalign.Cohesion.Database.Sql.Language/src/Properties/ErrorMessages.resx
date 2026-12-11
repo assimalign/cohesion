@@ -81,6 +81,7 @@
   <data name="QueryParserParseIntervalQualifierVoid" xml:space="preserve"><value>Invalid INTERVAL field range '{0} TO {1}'.</value></data>
   <data name="SqlQueryParserParseCreateFunctionVoid" xml:space="preserve"><value>Function volatility may be declared only once.</value></data>
   <data name="SqlQueryParserParseCreateFunctionVoid2" xml:space="preserve"><value>Function null behavior may be declared only once.</value></data>
+  <data name="SimilarToExpected" xml:space="preserve"><value>Expected TO after SIMILAR.</value></data>
   <data name="SqlQueryParserParsePredicatesVoid" xml:space="preserve"><value>IS DISTINCT FROM predicates require parentheses to chain.</value></data>
   <data name="SqlQueryParserParsePredicatesVoid2" xml:space="preserve"><value>Comparison operators require parentheses to chain.</value></data>
   <data name="SqlQueryParserParsePredicatesVoid3" xml:space="preserve"><value>Predicates require parentheses to chain.</value></data>

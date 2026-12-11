@@ -199,7 +199,7 @@ public sealed class SqlDialectDocumentationTests
         // Arrange
         string dialect = ReadDialect();
         int supported = SqlLanguageProfile.Instance.Clauses.Count();
-        const int declared = 96;
+        const int declared = 97;
 
         // Act
         string matrix = dialect.Split("## Statement matrix")[1].Split("\n## ")[0];

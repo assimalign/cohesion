@@ -143,6 +143,7 @@ public static class SqlLanguageProfile
         SqlClauses.Except,
         SqlClauses.Subquery,
         SqlClauses.QuantifiedComparison,
+        SqlClauses.SimilarTo,
         SqlClauses.Cte,
         SqlClauses.Recursive,
         SqlClauses.Case,

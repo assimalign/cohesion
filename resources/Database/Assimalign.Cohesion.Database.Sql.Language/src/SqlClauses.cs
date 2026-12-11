@@ -6,6 +6,9 @@ namespace Assimalign.Cohesion.Database.Sql.Language;
 /// </summary>
 public static class SqlClauses
 {
+    /// <summary>The SIMILAR TO string-pattern predicate.</summary>
+    public const string SimilarTo = "SIMILAR TO";
+
     /// <summary>A <c>SELECT</c> statement.</summary>
     public const string Select = "SELECT";
 

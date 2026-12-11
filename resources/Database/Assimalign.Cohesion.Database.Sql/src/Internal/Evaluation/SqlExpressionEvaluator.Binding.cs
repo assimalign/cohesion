@@ -196,6 +196,13 @@ internal sealed partial class SqlExpressionEvaluator
     [MethodImpl(MethodImplOptions.NoInlining)]
     private SqlBoundExpression BindBinary(SqlBinaryExpression binary, out SqlCollationCandidate collation, bool statisticsInput)
     {
+        if (SqlBoundRegex.IsOperator(binary.Operator))
+        {
+            return BindRegex(binary, binary.Left, binary.Right, null, false,
+                binary.Operator is SqlBinaryOperator.RegexMatchInsensitive or SqlBinaryOperator.RegexNotMatchInsensitive,
+                binary.Operator is SqlBinaryOperator.RegexNotMatch or SqlBinaryOperator.RegexNotMatchInsensitive,
+                out collation, statisticsInput);
+        }
         if (SqlJsonAccess.IsOperator(binary.Operator))
         {
             var types = new Dictionary<SqlExpression, DatabaseType>();
@@ -371,6 +378,10 @@ internal sealed partial class SqlExpressionEvaluator
     [MethodImpl(MethodImplOptions.NoInlining)]
     private SqlBoundExpression BindLike(SqlLikeExpression like, out SqlCollationCandidate collation, bool statisticsInput)
     {
+        if (like.IsSimilar)
+        {
+            return BindRegex(like, like.Operand, like.Pattern, like.Escape, true, false, like.IsNegated, out collation, statisticsInput);
+        }
         var operand = Bind(like.Operand, out SqlCollationCandidate operandCollation, statisticsInput: statisticsInput);
         var pattern = Bind(like.Pattern, out SqlCollationCandidate patternCollation, statisticsInput: statisticsInput);
         SqlCollationCandidate escapeCollation = default;
