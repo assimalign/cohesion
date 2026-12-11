@@ -8979,7 +8979,6 @@ The engine, database, session and transaction are sealed leaves of the root base
 | `SqlDatabaseServer` | `DatabaseServer` | a sealed `IDatabaseServer` |
 | `SqlDatabaseServerSession` (internal) | `DatabaseServerSession` | an internal `IDatabaseServerSession` |
 | `SqlDatabaseEngineBuilder` | none | `ISqlDatabaseEngineBuilder` and its internal implementation |
-| `SqlAggregateExpression` | none | `ISqlAggregateExpression` over an internal positional record |
 | `SqlStorageStrategy` (internal abstract) | none | `ISqlStorageStrategy` |
 
 `SqlDatabaseEngineFactory`, a static class that forwarded to `SqlDatabaseEngine.Create`, is

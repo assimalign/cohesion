@@ -1036,7 +1036,7 @@ object ids, so a table scan stops decoding the whole database.
   directory could drift from reality; headers cannot (the FSM precedent).
 - **Free-byte hints are in memory only (#1288).** An indexed maximum heap per owner
   stores one node per data page. A node holds the bytes available for an insertion
-  after packing, including the cost of its new slot entry:
+  after packing, including the cost of a new internal `PageSlot` entry:
   `Page.Size - Page.HeaderSize - (SlotCount + 1) * sizeof(PageSlot) - liveRecordBytes`.
   Insert subtracts payload plus entry size, delete/purge adds the deleted length,
   and update adds old length minus new length. Compaction does not change aggregate

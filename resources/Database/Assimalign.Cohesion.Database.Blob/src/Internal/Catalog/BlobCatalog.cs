@@ -4,12 +4,11 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
-using Assimalign.Cohesion.Database.Blob.Internal;
 using Assimalign.Cohesion.Database.Blob.Storage;
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Transactions;
 
-namespace Assimalign.Cohesion.Database.Blob.Catalog;
+namespace Assimalign.Cohesion.Database.Blob.Internal;
 
 /// <summary>The snapshot-visible container and blob metadata of one logical database.</summary>
 /// <remarks>
@@ -26,8 +25,8 @@ namespace Assimalign.Cohesion.Database.Blob.Catalog;
 /// </para>
 /// </remarks>
 [global::System.Diagnostics.DebuggerDisplay("BlobCatalog")]
-[global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Blob.Catalog.BlobCatalog.DebugView))]
-public sealed partial class BlobCatalog
+[global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Blob.Internal.BlobCatalog.DebugView))]
+internal sealed partial class BlobCatalog
 {
     private readonly BlobStorage _storage;
     private readonly TransactionCoordinator _coordinator;
@@ -583,7 +582,7 @@ public sealed partial class BlobCatalog
 
     private sealed class DebugView
     {
-        public DebugView(global::Assimalign.Cohesion.Database.Blob.Catalog.BlobCatalog value)
+        public DebugView(global::Assimalign.Cohesion.Database.Blob.Internal.BlobCatalog value)
         {
             _ = value;
         }

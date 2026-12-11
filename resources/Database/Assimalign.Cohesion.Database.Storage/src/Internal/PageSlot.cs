@@ -1,6 +1,6 @@
 using System.Runtime.InteropServices;
 
-namespace Assimalign.Cohesion.Database.Storage;
+namespace Assimalign.Cohesion.Database.Storage.Internal;
 
 /// <summary>
 /// Describes the location and size of a single variable-length record within a slotted page.
@@ -17,7 +17,7 @@ namespace Assimalign.Cohesion.Database.Storage;
 /// A deleted slot is indicated by a <see cref="Length"/> of zero.
 /// </remarks>
 [StructLayout(LayoutKind.Sequential, Size = 4, Pack = 1)]
-public struct PageSlot
+internal struct PageSlot
 {
     /// <summary>
     /// The byte offset of the record data, measured from the start of the page.
