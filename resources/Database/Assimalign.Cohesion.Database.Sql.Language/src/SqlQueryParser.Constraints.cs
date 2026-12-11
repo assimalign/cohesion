@@ -27,6 +27,7 @@ public sealed partial class SqlQueryParser
             Advance(ref lexer);
             if (primary) { ExpectDdlKeyword(ref lexer, "KEY"); }
             if (columnName is null) { columns = ParseConstraintColumns(ref lexer); }
+            RefuseConstraintTiming(ref lexer, primary ? "PRIMARY KEY" : "UNIQUE", unsupported: true);
             return new SqlConstraintDefinition(name,
                 primary ? SqlConstraintKind.PrimaryKey : SqlConstraintKind.Unique, columns);
         }
@@ -46,6 +47,7 @@ public sealed partial class SqlQueryParser
                 ? _sourceText[start..end].Trim()
                 : string.Empty;
             ExpectDdlToken(ref lexer, TokenType.RightParen, "')'");
+            RefuseConstraintTiming(ref lexer, "CHECK", unsupported: columnName is null);
             return new SqlConstraintDefinition(name, SqlConstraintKind.Check, columns,
                 checkExpression: expression, checkExpressionText: text);
         }
@@ -90,8 +92,54 @@ public sealed partial class SqlQueryParser
         {
             AddSyntaxDiagnostic(ref lexer, ErrorMessages.SqlQueryParserParseConstraintVoid7);
         }
+        var timing = ParseConstraintTiming(ref lexer);
         return new SqlConstraintDefinition(name, SqlConstraintKind.ForeignKey, columns,
-            parent, parentColumns, onDelete, onUpdate: onUpdate);
+            parent, parentColumns, onDelete, onUpdate: onUpdate,
+            isDeferrable: timing.IsDeferrable, initiallyDeferred: timing.InitiallyDeferred);
+    }
+
+    private static bool StartsConstraintTiming(ref TokenLexer lexer) =>
+        IsWord(ref lexer, "DEFERRABLE") || IsWord(ref lexer, "INITIALLY") ||
+        IsWord(ref lexer, "NOT") && NextWord(lexer, "DEFERRABLE");
+
+    private (bool IsDeferrable, bool InitiallyDeferred) ParseConstraintTiming(ref TokenLexer lexer)
+    {
+        if (!StartsConstraintTiming(ref lexer)) { return default; }
+        RequireSchemaClause(ref lexer, SqlClauses.DeferrableForeignKey);
+        bool deferrable = IsWord(ref lexer, "DEFERRABLE");
+        if (IsWord(ref lexer, "NOT")) { Advance(ref lexer); }
+        if (IsWord(ref lexer, "DEFERRABLE")) { Advance(ref lexer); }
+
+        bool deferred = false;
+        if (IsWord(ref lexer, "INITIALLY"))
+        {
+            int start = lexer.Current.Position;
+            Advance(ref lexer);
+            deferred = IsWord(ref lexer, "DEFERRED");
+            if (deferred || IsWord(ref lexer, "IMMEDIATE")) { Advance(ref lexer); }
+            else { AddExpectedDiagnostic(ref lexer, "DEFERRED or IMMEDIATE"); }
+            if (deferred && !deferrable)
+            {
+                AddSyntaxDiagnostic(start, _lastTokenEnd, ErrorMessages.InitiallyDeferredRequiresDeferrable);
+            }
+        }
+        return (deferrable, deferred);
+    }
+
+    private void RefuseConstraintTiming(ref TokenLexer lexer, string kind, bool unsupported)
+    {
+        if (!StartsConstraintTiming(ref lexer)) { return; }
+        int start = lexer.Current.Position;
+        if (IsWord(ref lexer, "NOT")) { Advance(ref lexer); }
+        if (IsWord(ref lexer, "DEFERRABLE")) { Advance(ref lexer); }
+        if (IsWord(ref lexer, "INITIALLY"))
+        {
+            Advance(ref lexer);
+            if (IsWord(ref lexer, "IMMEDIATE") || IsWord(ref lexer, "DEFERRED")) { Advance(ref lexer); }
+        }
+        string message = string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ConstraintTimingUnsupported, kind);
+        if (unsupported) { AddUnsupportedSurfaceDiagnostic(start, _lastTokenEnd, message); }
+        else { AddSyntaxDiagnostic(start, _lastTokenEnd, message); }
     }
 
     private SqlReferentialAction ParseReferentialAction(ref TokenLexer lexer)

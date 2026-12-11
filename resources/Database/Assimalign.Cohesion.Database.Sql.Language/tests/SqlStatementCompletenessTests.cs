@@ -157,6 +157,8 @@ public sealed class SqlStatementCompletenessTests
             "CREATE TABLE c (p INT REFERENCES t (id) ON DELETE RESTRICT)",
             "ALTER TABLE c ADD CONSTRAINT fk FOREIGN KEY (p) REFERENCES t (id) ON DELETE RESTRICT",
         ],
+        [SqlClauses.DeferrableForeignKey] = ["CREATE TABLE c (p INT REFERENCES t (id) DEFERRABLE INITIALLY DEFERRED)"],
+        [SqlClauses.SetConstraints] = ["SET CONSTRAINTS ALL IMMEDIATE", "SET CONSTRAINTS fk, app.other DEFERRED"],
         [SqlClauses.Begin] = ["BEGIN", "START TRANSACTION", "BEGIN WORK"],
         [SqlClauses.IsolationLevel] = ["BEGIN ISOLATION LEVEL READ COMMITTED", "START TRANSACTION ISOLATION LEVEL REPEATABLE READ"],
         [SqlClauses.SetTransaction] = ["SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED"],

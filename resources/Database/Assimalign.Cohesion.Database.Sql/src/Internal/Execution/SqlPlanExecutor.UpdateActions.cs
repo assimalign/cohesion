@@ -116,7 +116,7 @@ internal sealed partial class SqlPlanExecutor
                             !ReferencedKeyChanged(edge.ParentKey, original, parent.NewValues, statement.Metrics)) { continue; }
                         var oldKey = edge.ParentKey.Read(original);
                         if (FinalConstraintRows(edge.ChildKey, oldKey, statement, cancellationToken, deletions, inputRows,
-                            ConstraintCurrentSnapshot(statement)).Any()) { throw Violation(edge.Child, edge.Constraint, oldKey); }
+                            IncomingSnapshot(edge, statement)).Any()) { throw Violation(edge.Child, edge.Constraint, oldKey); }
                     }
                 }
                 foreach (var reference in IncomingReferences(parent.Table, statement, cancellationToken))
@@ -136,7 +136,7 @@ internal sealed partial class SqlPlanExecutor
                     memory?.Reserve(128);
                     // Materialize and dispose every storage cursor before lock waits.
                     var matches = CollectConstraintMatches(FinalConstraintRows(reference.ChildKey, keys, statement, cancellationToken,
-                        deletions, inputRows, ConstraintCurrentSnapshot(statement)), statement);
+                        deletions, inputRows, IncomingSnapshot(reference, statement)), statement);
                     foreach (var match in matches)
                     {
                         cancellationToken.ThrowIfCancellationRequested();
@@ -381,7 +381,7 @@ internal sealed partial class SqlPlanExecutor
             if (row.Location.PageId.Value < 0) { continue; }
             TombstoneVersion(statement, bracket, row.Location.PageId, row.Location.SlotIndex);
             await TombstoneIndexEntriesAsync(statement, GetLiveIndexes(row.Table, statement), row.Table, row.OldValues,
-                SqlRecordLocation.Pack(row.Location.PageId, row.Location.SlotIndex), cancellationToken).ConfigureAwait(false);
+                SqlRecordLocation.Pack(row.Location.PageId, row.Location.SlotIndex), cancellationToken, row.NewValues).ConfigureAwait(false);
         }
         foreach (var row in updates.Values)
         {

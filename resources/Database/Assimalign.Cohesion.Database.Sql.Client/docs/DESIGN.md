@@ -477,7 +477,11 @@ SQL transactions currently use ordinary `BEGIN`, `COMMIT` and `ROLLBACK` command
 on one connection. The wire protocol does not expose a durable transaction token,
 status lookup or replay deduplication. A connection loss after the server publishes
 COMMIT but before the response reaches the client has an unknown outcome. Client
-exceptions do not promise that a failed COMMIT left no writes. Callers must reconcile
+transport errors cannot establish the outcome. A server-reported CS03039 from COMMIT
+names the deferred foreign key and confirms that the server rolled back every write.
+The existing error and diagnostic frames are followed by Ready idle. A second BEGIN
+can use the same physical connection. Returning a connection with pending checks
+rolls it back through the pool's ordinary reset. Callers must reconcile
 an uncertain outcome through application state before deciding whether to retry;
 the client provides no automatic replay or reconciliation operation.
 

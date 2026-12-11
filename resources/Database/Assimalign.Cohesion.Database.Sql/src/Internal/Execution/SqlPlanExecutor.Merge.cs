@@ -499,7 +499,7 @@ internal sealed partial class SqlPlanExecutor
                     EnsureLatestVersion(update.Table, update.Location.PageId, update.Location.SlotIndex, statement.Transaction.Sequence, codeSerialization: true);
                     TombstoneVersion(statement, bracket, update.Location.PageId, update.Location.SlotIndex);
                     await TombstoneIndexEntriesAsync(statement, GetLiveIndexes(update.Table, statement), update.Table, update.OldValues,
-                        SqlRecordLocation.Pack(update.Location.PageId, update.Location.SlotIndex), cancellationToken).ConfigureAwait(false);
+                        SqlRecordLocation.Pack(update.Location.PageId, update.Location.SlotIndex), cancellationToken, update.NewValues).ConfigureAwait(false);
                 }
                 foreach (var update in updates.Values)
                 {

@@ -254,7 +254,13 @@ public static class SqlClauses
     /// <summary>Assigns defaults through a foreign-key action.</summary>
     public const string SetDefault = "SET DEFAULT";
 
-    /// <summary>Checks foreign-key references at statement end.</summary>
+    /// <summary>Declares a foreign key's constraint timing.</summary>
+    public const string DeferrableForeignKey = "DEFERRABLE FOREIGN KEY";
+
+    /// <summary>Sets the checking mode of transaction-deferrable foreign keys.</summary>
+    public const string SetConstraints = "SET CONSTRAINTS";
+
+    /// <summary>Checks foreign-key references at the selected constraint time.</summary>
     public const string NoAction = "NO ACTION";
 
     /// <summary>A <c>BEGIN</c> transaction-control statement.</summary>

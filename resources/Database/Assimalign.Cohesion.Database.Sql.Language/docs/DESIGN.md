@@ -84,7 +84,7 @@ covers default ORDER BY against default indexes on primary keys and filtered nul
 persisted contract; earlier artifacts are refused, with no upgrade reader.
 
 
-The current record-space format is 39; index predicates are persisted by Sql, independently
+The current record-space format is 40; index predicates are persisted by Sql, independently
 of this parser assembly. Earlier catalog formats are refused without conversion.
 
 
@@ -211,7 +211,7 @@ CREATE/ALTER/DROP SEQUENCE use sealed statement leaves and a closed option list 
 
 ## Sequence catalog review (#1717)
 
-DIALECT.md distinguishes format 27's TYPE default-assignment flag from current format 39's
+DIALECT.md distinguishes format 27's TYPE default-assignment flag from current format 40's
 sequence records. Existing-sequence relation collisions use CS03070 (42P07) and identify the
 existing kind; table-on-table collisions retain their existing identity. The engine conformance
 regressions exercise CREATE TABLE, CTAS, RENAME and CREATE VIEW at this boundary. Sequence SQL
@@ -613,6 +613,11 @@ specifies filtering, aggregation and wildcard refusal. No profile count changes.
 Column DEFAULT uses the restricted comparison/distinct expression grammar, leaving following column constraints
 unconsumed (PostgreSQL gram.y:4032-4037). Parentheses, CAST and scalar calls execute; the
 engine enforces variable-free definitions and volatility. NO and ACTION are contextual words.
+SqlConstraintDefinition retains IsDeferrable and InitiallyDeferred. SqlTransactionExpression represents
+SET CONSTRAINTS with an ordered selection of schema and constraint names or an empty selection for ALL.
+Its mode and the foreign-key timing attributes use contextual words. The renderer preserves qualified
+names and writes each deferrable key's initial mode after the referential actions.
+
 The five delete actions are retained in the AST; omitted references use NoAction (#1121).
 SET column lists retain CK00001. The profile and live clause corpus add exactly three clauses.
 
@@ -648,8 +653,8 @@ combinations and keeps direct mutation sources excluded. Qualified stars parse o
 standalone SELECT targets; generic expression parsing and RETURNING retain CK00001.
 The renderer round-trips both forms for binding, while CREATE VIEW stores only their
 expanded forms. The natural/lateral identifier corpus confirms unchanged canonical quoting.
-NATURAL and LATERAL each have a measured clause. The profile covers 93 of 94 declared
-clauses. Zero-name LEFT/RIGHT retain ON TRUE; FULL retains its executable-subset refusal.
+NATURAL and LATERAL each have a measured clause. Foreign-key timing and SET CONSTRAINTS (#1794) add two more. The profile covers
+95 of 96 declared clauses. Zero-name LEFT/RIGHT retain ON TRUE; FULL retains its executable-subset refusal.
 Star aliases are discarded as in PostgreSQL parse_target.c:148-152. A star followed by
 a row-expression operator keeps the QualifiedStarContext CK00001 refusal. NATURAL never
 consumes ON, allowing INSERT SELECT ON CONFLICT and retaining syntax errors elsewhere.

@@ -87,6 +87,8 @@ public class SqlLanguageProfileTests
     [InlineData(SqlClauses.UniqueConstraint, "CREATE TABLE t (email TEXT UNIQUE);")]
     [InlineData(SqlClauses.Cascade, "CREATE TABLE t (parent_id INT REFERENCES parent(id) ON DELETE CASCADE);")]
     [InlineData(SqlClauses.Restrict, "CREATE TABLE t (parent_id INT REFERENCES parent(id) ON DELETE RESTRICT);")]
+    [InlineData(SqlClauses.DeferrableForeignKey, "CREATE TABLE t (parent_id INT REFERENCES parent(id) DEFERRABLE);")]
+    [InlineData(SqlClauses.SetConstraints, "SET CONSTRAINTS ALL DEFERRED;")]
     [InlineData(SqlClauses.Begin, "BEGIN;")]
     [InlineData(SqlClauses.IsolationLevel, "BEGIN ISOLATION LEVEL READ COMMITTED;")]
     [InlineData(SqlClauses.SetTransaction, "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ;")]

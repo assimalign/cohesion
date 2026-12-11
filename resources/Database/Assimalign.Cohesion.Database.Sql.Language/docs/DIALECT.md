@@ -339,7 +339,7 @@ constraint column lists reject these options with CS00003; index expressions and
 remain excluded. The profile adds CREATE INDEX KEY ORDER (+1 declared clause).
 
 Format 36 introduced ASC NULLS FIRST as the default key order (#1787). Current
-catalog/record-space format 39 stores every key's effective order in mandatory index extension 3;
+catalog/record-space format 40 stores every key's effective order in mandatory index extension 3;
 compiled-schema v12 carries KeyOrders. The language, catalog and compiled enums use zero for
 ASC NULLS FIRST; an omitted or zero-filled KeyOrders vector has that default. PRIMARY KEY and
 UNIQUE-constraint indexes also take it. Format 36 and earlier databases and v11 and earlier
@@ -458,9 +458,68 @@ NULL-containing partial keys neither conflict nor take uniqueness locks, includi
 COHESION_SCHEMA.INDEXES and its nonstandard INFORMATION_SCHEMA.INDEXES alias expose nullable
 canonical PREDICATE text per key column. Views over these relations retain that text. Partial
 unique indexes are excluded from TABLE_CONSTRAINTS because their uniqueness is conditional.
-Current SQL record-space format is 39 and compiled-schema format is v12; earlier files and
+Current SQL record-space format is 40 and compiled-schema format is v12; earlier files and
 artifacts are refused with the existing coded format gates and no upgrade reader.
 
+
+## Foreign-key constraint timing
+
+Column references and table foreign keys accept the same timing clause in CREATE TABLE and ALTER TABLE ADD.
+
+```sql
+[CONSTRAINT name] REFERENCES parent (columns) [referential_actions] [constraint_timing]
+[CONSTRAINT name] FOREIGN KEY (columns) REFERENCES parent (columns) [referential_actions] [constraint_timing]
+constraint_timing ::= [NOT] DEFERRABLE [INITIALLY { IMMEDIATE | DEFERRED }] | INITIALLY IMMEDIATE
+SET CONSTRAINTS { ALL | [schema.]name [, ...] } { DEFERRED | IMMEDIATE }
+```
+
+Foreign keys default to NOT DEFERRABLE and INITIALLY IMMEDIATE. Canonical SQL emits both timing attributes
+for a deferrable foreign key. DEFERRABLE, INITIALLY, DEFERRED, IMMEDIATE and CONSTRAINTS remain contextual.
+The following table shows checks and actions while a foreign key is deferred. Each action applies independently
+to ON DELETE and ON UPDATE. A child key containing NULL needs no check under MATCH SIMPLE.
+
+| Referential action | Child insert | Child key update | Parent delete | Parent key update |
+|---|---|---|---|---|
+| NO ACTION | Queue existence check | Queue existence check | Queue old key check | Queue old key check |
+| RESTRICT | Queue existence check | Queue existence check | Check at statement | Check at statement |
+| CASCADE | Queue existence check | Queue existence check | Delete children at statement | Update children at statement |
+| SET NULL | Queue existence check | Queue existence check | Set child keys at statement | Set child keys at statement |
+| SET DEFAULT | Queue existence check | Queue existence check | Set defaults and recheck the removed key at the statement | Set defaults and recheck the old key at the statement |
+
+A referential action that writes a new child key follows the same child-side rule. Checks evaluate surviving
+references, including parent reinsertion and child deletion or re-keying before validation. In immediate mode
+the usual statement checks and referential action order apply. An autocommit statement validates before
+publishing its changes. A foreign key added to existing data validates immediately. TRUNCATE uses its table-set
+dependency rules and COPY TO reads rows.
+
+SET CONSTRAINTS ALL changes every deferrable foreign key. A schema-qualified name selects every matching
+constraint in that schema. Unqualified names resolve in dbo. The catalog compares names case-insensitively, including quoted names. A missing name reports
+CS01052 (42704). A named nondeferrable constraint accepts IMMEDIATE and refuses DEFERRED with CS03406 (42809).
+SET CONSTRAINTS outside a block accepts a valid selection with warning CS04076 and has no lasting effect.
+IMMEDIATE first checks all pending keys in its selection. Failure reports CS03039 (23503) with the constraint name
+and preserves the previous modes and pending checks. The transaction can continue after the statement failure.
+PostgreSQL requires rollback of its failed block or subtransaction before another write.
+ROLLBACK TO restores both as of the marker, including
+checks consumed by a successful IMMEDIATE. RELEASE preserves the current modes and checks.
+
+COMMIT and SET CONSTRAINTS IMMEDIATE lock each matching parent row through transaction end.
+Validation waits for a writer deleting or updating that row. An uncommitted parent insert in
+another transaction cannot satisfy the check. Transactions referencing disjoint parent rows
+can validate concurrently.
+
+An unsatisfied check at COMMIT reports CS03039 with the constraint name and rolls back the transaction.
+The session accepts a new statement on the same connection. The existing error and ready frames carry the outcome.
+
+INITIALLY DEFERRED requires explicit DEFERRABLE (CS00003). PostgreSQL also accepts bare INITIALLY DEFERRED.
+CHECK and NOT NULL cannot be declared DEFERRABLE. The column forms report CS00003 (42601) and a table CHECK
+reports CK00001 (0A000), matching the recorded PostgreSQL 16 diagnostics. Deferrable UNIQUE, PRIMARY KEY
+and ALTER TABLE ALTER CONSTRAINT report CK00001. Typed declarations of deferrable foreign keys are not available yet.
+
+PostgreSQL 16.15 sources cover the [parent action timing](https://github.com/postgres/postgres/blob/REL_16_15/src/backend/commands/tablecmds.c#L12065-L12151),
+[child existence checks](https://github.com/postgres/postgres/blob/REL_16_15/src/backend/utils/adt/ri_triggers.c#L242-L275),
+[commit checks](https://github.com/postgres/postgres/blob/REL_16_15/src/backend/commands/trigger.c#L5241-L5268),
+[rollback to a savepoint](https://github.com/postgres/postgres/blob/REL_16_15/src/backend/commands/trigger.c#L5442-L5479)
+and [SET CONSTRAINTS](https://github.com/postgres/postgres/blob/REL_16_15/src/backend/commands/trigger.c#L5721-L5867).
 
 ## Foreign-key update actions (#1723, SQ-F1/SQ-F2)
 
@@ -470,7 +529,7 @@ ON DELETE and ON UPDATE can appear in either order, once each; omitted actions i
 mean NO ACTION. Canonical constraint SQL renders ON DELETE before ON UPDATE. Duplicate actions
 and incomplete actions report CS00003. Action column lists remain CK00001.
 
-Catalog format 39 and compiled-schema v12 retain OnUpdate; INFORMATION_SCHEMA.REFERENTIAL_CONSTRAINTS
+Catalog format 40 and compiled-schema v12 retain OnUpdate; INFORMATION_SCHEMA.REFERENTIAL_CONSTRAINTS
 and views over it report the stored UPDATE_RULE. CompiledSchemaConstraint exposes the action;
 the typed References builder keeps its existing declaration and defaults update metadata to NO ACTION.
 Declared provisioning scripts may carry the SQL clause and persistent views over its metadata.
@@ -478,7 +537,7 @@ Declared provisioning scripts may carry the SQL clause and persistent views over
 UPDATE, UPDATE FROM, ON CONFLICT DO UPDATE and MERGE execute CASCADE, SET NULL and
 SET DEFAULT through a bounded statement closure before applying any row. DELETE SET actions
 also seed update actions when they change a referenced key. RESTRICT checks immediately;
-NO ACTION checks the final state, including another final parent supplying the old key.
+NO ACTION checks the final state at the selected constraint time, including another parent supplying the old key.
 Action eligibility compares stored binary key images, including case/accent changes under an
 insensitive collation; an old key containing NULL matches no child (MATCH SIMPLE).
 
@@ -823,7 +882,7 @@ execute through the existing request and Ready frames. READ COMMITTED maps to Re
 REPEATABLE READ to Snapshot, and READ UNCOMMITTED to ReadCommitted. A state-valid control with
 SERIALIZABLE anywhere in its mode list is refused with CS04073 (0A000). Commas are optional between complete modes;
 repeated supported levels use the last mode. All mode words remain contextual identifiers.
-READ ONLY, READ WRITE, DEFERRABLE and NOT DEFERRABLE report CK00001 naming the form.
+The transaction modes READ ONLY, READ WRITE, DEFERRABLE and NOT DEFERRABLE report CK00001 naming the form.
 Incomplete or malformed isolation modes report CS00012 (42601).
 
 Outside a block, SET succeeds with Warning CS04071 (25000) and has no effect, including for
@@ -1222,7 +1281,7 @@ Duplicate whole-column SET targets in DO UPDATE fail at binding before any write
 In RETURNING, a real visible target table or alias named excluded remains referenceable;
 the EXCLUDED pseudo-relation itself is out of scope.
 
-Multi-row UPDATE validates outgoing foreign keys and incoming NO ACTION foreign keys against
+In immediate mode, multi-row UPDATE validates outgoing foreign keys and incoming NO ACTION foreign keys against
 the complete final replacement state (#1667), under Snapshot and ReadCommitted; incoming
 RESTRICT is checked immediately and accepts no substitute parent (#1723). It refuses
 a dangling child authorized only by a replaced parent key, permits moving a self-reference
@@ -1463,7 +1522,7 @@ src/backend/commands/tablecmds.c:2033-2090 and src/backend/catalog/heap.c:3701-3
 
 ## Statement matrix
 
-With INSERT ... ON CONFLICT (#1118), DML RETURNING (#1117), persisted CREATE/DROP VIEW (#1124), CREATE/DROP SCHEMA (#1030), set operations (#1114), quantified comparisons (#1718), UPDATE ... FROM / DELETE ... USING (#1714), TRUNCATE and CREATE TABLE AS (#1716), table COPY TO STDOUT (#1724, +1 clause), SQL/JSON path functions JSON_VALUE, JSON_QUERY and JSON_EXISTS (#1722, +3 clauses), MERGE (#1715), aggregate FILTER (#1720), grouping sets (#1720), and sequence DDL, NEXT VALUE FOR and DISCARD ALL (#1717), window functions, frame modes, exclusion and NULL treatment (#1526) and identity, SERIAL and OVERRIDING forms (#1717), and foreign-key ON UPDATE declarations (#1723, SQ-F1), plus isolation options and SET TRANSACTION (#1012) and named savepoints (+3 clauses, #1726), and partial index predicates (#1630, SQ-P1), plus per-column index ordering (#1631, SQ-K1), NATURAL joins and LATERAL subqueries (#1792, one clause each), the profile has **93 of 94 declared clauses** measured against the live SQL engine, including MERGE actions and RETURNING. WITH RECURSIVE (#1719, SQ-R1/SQ-R2) includes one measured clause with demand-driven recursive fixpoints.
+With INSERT ... ON CONFLICT (#1118), DML RETURNING (#1117), persisted CREATE/DROP VIEW (#1124), CREATE/DROP SCHEMA (#1030), set operations (#1114), quantified comparisons (#1718), UPDATE ... FROM / DELETE ... USING (#1714), TRUNCATE and CREATE TABLE AS (#1716), table COPY TO STDOUT (#1724, +1 clause), SQL/JSON path functions JSON_VALUE, JSON_QUERY and JSON_EXISTS (#1722, +3 clauses), MERGE (#1715), aggregate FILTER (#1720), grouping sets (#1720), and sequence DDL, NEXT VALUE FOR and DISCARD ALL (#1717), window functions, frame modes, exclusion and NULL treatment (#1526) and identity, SERIAL and OVERRIDING forms (#1717), and foreign-key ON UPDATE declarations (#1723, SQ-F1), plus isolation options and SET TRANSACTION (#1012) and named savepoints (+3 clauses, #1726), and partial index predicates (#1630, SQ-P1), plus per-column index ordering (#1631, SQ-K1), NATURAL joins and LATERAL subqueries (#1792, one clause each), and two clauses for foreign-key timing and SET CONSTRAINTS (#1794), the profile has **95 of 96 declared clauses** measured against the live SQL engine, including MERGE actions and RETURNING. WITH RECURSIVE (#1719, SQ-R1/SQ-R2) includes one measured clause with demand-driven recursive fixpoints.
 Phase 22 measured 33 of 49.
 The earlier 32/48 figure included `JOIN`, `GROUP BY`, `HAVING`, and `SUBQUERY`,
 removed in Phase 12e (#1019–#1021), plus a no-op `CAST` removed in Phase 13.
@@ -1530,8 +1589,9 @@ complete ISO SQL support; the boundaries below are part of the contract.
 | `CREATE [OR REPLACE] VIEW` / `DROP VIEW` | Yes | Persisted read-only views; DROP defaults to RESTRICT and supports CASCADE |
 | `CONSTRAINT` / `FOREIGN KEY` / `REFERENCES` / `CHECK` / `UNIQUE` constraints | Supported subset, measured | Column and table declarations normalize into constraint definitions; UNIQUE lowers to a unique catalog index. NULL is an equal index key: a second NULL violates a single-column UNIQUE constraint. Foreign-key NULL values are allowed; CHECK accepts UNKNOWN and rejects FALSE. CHECK expressions must be deterministic Boolean row expressions with the engine's scalar functions (built-in or registered, `IMMUTABLE` only), each called with arguments its signature accepts (`CS01006` otherwise); parameters and aggregates are excluded. CHECK predicates and DEFAULT expressions are stored as canonical text and parsed once per table version; see [Persisted definitions are canonical](#persisted-definitions-are-canonical). |
 | `ON DELETE CASCADE` / `RESTRICT` / `NO ACTION` / `SET NULL` / `SET DEFAULT` | Supported | omitted deletion action defaults to `NO ACTION`; a cascade deletes its whole transitive closure with no depth limit, so a self-referencing chain deletes however long it is (#1164), and a cycle deletes each row once; `DROP TABLE ... CASCADE` is not supported |
-| `ON UPDATE` | Supported | CASCADE, SET NULL, SET DEFAULT, RESTRICT and NO ACTION; defaults to NO ACTION. Either order beside ON DELETE, once each. UPDATE_RULE reports the stored action. Actions execute on UPDATE, UPDATE FROM, ON CONFLICT DO UPDATE and MERGE, including self-references and mixed delete/update chains. Stored key representation changes fire actions even under an equality collation; NULL keys use MATCH SIMPLE. RESTRICT checks existing children immediately and rejects parent substitution; NO ACTION checks the complete statement state and accepts another final parent. SET DEFAULT evaluates per row, including sequence/identity defaults; absent defaults assign NULL. Conflicting cascade assignments fail with CS05085 (27000); the whole statement rolls back. |
+| `ON UPDATE` | Supported | CASCADE, SET NULL, SET DEFAULT, RESTRICT and NO ACTION; defaults to NO ACTION. Either order beside ON DELETE, once each. UPDATE_RULE reports the stored action. Actions execute on UPDATE, UPDATE FROM, ON CONFLICT DO UPDATE and MERGE, including self-references and mixed delete/update chains. Stored key representation changes fire actions even under an equality collation; NULL keys use MATCH SIMPLE. RESTRICT checks existing children immediately and rejects parent substitution; NO ACTION accepts another final parent and checks at the selected constraint time. SET DEFAULT evaluates per row, including sequence/identity defaults; absent defaults assign NULL. Conflicting cascade assignments fail with CS05085 (27000); the whole statement rolls back. |
 | `START TRANSACTION` / `BEGIN [WORK\|TRANSACTION]` / `COMMIT [WORK\|TRANSACTION]` / `END` / `ROLLBACK [WORK\|TRANSACTION]` | Supported | Spellings map to the existing BEGIN/COMMIT/ROLLBACK session commands (+0 clauses). Like every SQL statement, a valid spelling without `;` receives informational CS00009, with no error or warning; with `;` it has no parser diagnostics. START and WORK are contextual, so columns named start/work remain valid. END takes no suffix; without a transaction its CS04002 message names COMMIT. Commit and rollback observe caller cancellation only before their end starts (#1246); a pre-canceled explicit end leaves the transaction usable. Once execution completes, automatic commit ignores caller cancellation and delivers the committed result; real append and durability failures retain their normal errors. Catalog DDL that self-committed finishes mandatory cleanup with CancellationToken.None and delivers its committed result even if the caller canceled; a successful CREATE TABLE requires no retry and exists once after reopen. `SqlCommitCancellationConformanceTests` covers the end boundary and committed rows after reopen. END WORK/TRANSACTION, AND [NO] CHAIN, BEGIN TRAN/named transactions and COMMIT PREPARED stay CS00003. ABORT [WORK\|TRANSACTION] and PREPARE TRANSACTION stay CS00002; TRANSACTION alone is not a statement. |
+| `DEFERRABLE` / `SET CONSTRAINTS` | Supported for foreign keys (+2 clauses) | Column and table declarations set the initial mode. SET CONSTRAINTS changes the selected modes and IMMEDIATE checks outstanding references. A failed COMMIT reports CS03039 and rolls back. |
 | `BEGIN` / `START TRANSACTION ... ISOLATION LEVEL` and `SET TRANSACTION ISOLATION LEVEL` | Supported (+2 clauses) | READ COMMITTED, READ UNCOMMITTED and REPEATABLE READ execute; SERIALIZABLE is CS04073. SET is early-block-only, with an outside-block CS04071 warning/no-op and CS04072 late-state refusals. See Transaction isolation (#1012) for mode lists, timing and begin-snapshot semantics. |
 | `MERGE` | Ordered actions, BY SOURCE and RETURNING, ReadCommitted target rechecks and mixed-action final-state foreign keys | Existing constraint/action codes; CS04064 for Snapshot target conflicts |
 | `GRANT` | Not in the dialect | `CS00002` |
@@ -1732,7 +1792,7 @@ publication and CS03403 for an unconfirmed commit.
 
 Referential SET NULL and SET DEFAULT update only matching foreign-key columns, using the
 ordinary domain, nullability, CHECK, outgoing/incoming FK, MVCC and index machinery.
-NO ACTION and RESTRICT check the complete statement deletion set. A row also reached
+Immediate NO ACTION and RESTRICT check the complete statement deletion set. Deferred NO ACTION checks the surviving references at validation time. A row also reached
 by CASCADE is deleted once and receives no SET action. Any child failure rolls back the
 whole delete. Snapshot-isolated SET actions reject child versions newer than the transaction
 snapshot; their first-updater-wins diagnostic names the action. ReadCommitted SET actions
@@ -2268,9 +2328,8 @@ conformance corpus covers owner retention, constraint failures, mixed publicatio
 SQL format 35 introduced separate tree ownership and durable per-table classification; format 34
 introduced the Joint/ kind-9 meaning. Format 37 introduced mandatory joint publication for every deferred
 job and fenced all per-step 49a intents. Format 38 introduced chunked hash-only applied-schema history
-(kind 20), atomically with every kind-6 publication, and never shipped on its own. Current format 39
-adds physical per-index owners (registration kind 21); all earlier formats, including 37 and 38,
-refuse CS06041 before any write. Compiled-schema v12 and wire messages are unchanged.
+(kind 20), atomically with every kind-6 publication, and never shipped on its own. Format 39 added physical per-index owners (registration kind 21). Current format 40 adds constraint timing in table extension 9.
+Opening any earlier format, including 37, 38 and 39, reports CS06041 before any write. Compiled-schema v12 and wire messages are unchanged.
 SQL format 27 introduced the per-column TYPE default-assignment flag in table extension 7; older files
 refuse without an upgrade reader. Compiled-schema v8 was unchanged by SQ-A.
 Compiled-schema v11 was unchanged by SQ-A3.
@@ -2563,8 +2622,8 @@ column1 is an authored identifier and remains valid. Existing wire-visible colum
 are unchanged. Stored, derived, persisted-view and system inputs all participate.
 In stored views, a same-name AS alias over a synthesized source can also have come from
 older frozen star expansion. That ambiguous stored shape conservatively requires a fresh alias;
-current format 39 has no record of which spelling was authored.
-The same format-39 ambiguity affects an older explicit view column list whose name matches
+current format 40 has no record of which spelling was authored.
+The same ambiguity affects an older explicit view column list whose name matches
 an unnamed expression's generated name: CREATE VIEW legacy(column1) AS SELECT CAST(1 AS BIGINT)
 stored only SELECT CAST(1 AS BIGINT) and the catalog name column1. NATURAL conservatively
 refuses that input with CS01015, even though the original list was authored. Wrap the view in
@@ -2620,7 +2679,7 @@ is not a departure. NATURAL is risky in an ad-hoc
 query under schema change (PostgreSQL doc/src/sgml/queries.sgml:391-405); views avoid that risk.
 The canonical audit of columns named natural and lateral retains the same quoting.
 That change retained SQL format 37 and the wire contract; format 38 introduced applied-schema
-history and never shipped on its own; current format 39 also records per-index
+history and never shipped on its own; format 39 added per-index
 owners. SqlNaturalJoinTests records independent,
 hand-derived PostgreSQL-oracle rows, with the documented dialect departures.
 
@@ -2841,7 +2900,7 @@ row disappears. Snapshot retains a retryable serialization refusal with CS04064.
 use ordinary uniqueness enforcement. Independent action subqueries remain cached per statement;
 scalar assignments reevaluate on a target recheck.
 
-Foreign keys see the composed final INSERT/UPDATE/DELETE rows, including overlapping CASCADE,
+Immediate foreign keys see the composed final INSERT/UPDATE/DELETE rows, including overlapping CASCADE,
 SET NULL and SET DEFAULT effects. A child moved away from a deleted parent survives. NO ACTION
 allows a replacement parent key within the statement; RESTRICT refuses substitution. Children
 moved to a deleted parent and then cascaded away retain locks on their old stored
@@ -2849,7 +2908,7 @@ parents through commit or rollback, so a concurrent parent delete waits before r
 Direct CHECK/domain and unique proposal failures remain errors even when a cascade would remove the
 proposed row. RETURNING and affected counts describe direct actions before referential effects.
 An UPDATE removed by a cascade still validates children of its old stored parent key against
-the final state; surviving old-key children refuse the whole statement with CS03039. Immediate
+the final state. In immediate mode, surviving old-key children refuse the whole statement with CS03039. Immediate
 direct-proposal uniqueness takes precedence over final-state foreign-key failures and
 NOT NULL, CHECK, domain or identity failures on SET NULL/DEFAULT rows, following PostgreSQL
 executor/nodeModifyTable.c:2371-2383 and utils/adt/ri_triggers.c:887,923-955. A retained failure
@@ -2985,10 +3044,10 @@ database is refused too. Format 6 (#1241) keeps format 5's rows and index trees
 but records each table's dropped-column positions in the catalog and decodes
 rows through them, so a format-5 database is refused too. The engine has no
 upgrade path (#1152). It refuses to
-open a database on any format but 39 — older or newer — with an error that names
+open a database on any format except 40 with an error that names
 the database, the format it found and the format it supports. The check reads
 only the database's catalog and runs before the engine opens the data files, so
-a refused open never touches them. Catalog and data format checks read Storage's
+a refused open never touches them. If either journal needs replay, catalog and data format checks use Storage's
 recovered read-only view before either original file set opens for writing (#1744).
 Clean and crashed databases are left byte-identical, including their journals. Separately,
 B-tree page format 3 (#1809) is required; format-2 trees are refused with CK06101
@@ -2997,7 +3056,7 @@ its data with the engine that wrote it (which can still open it), drop the
 database (`DropDatabaseAsync`), create it again and reload the data. A database
 whose creation was interrupted before its format was recorded reads as format 1
 and needs only the drop and create. Upgrading databases across format versions
-is tracked by #1152. Format 29 added owned-sequence metadata to format 28's shared sequence records and retained TYPE default assignment coercion. Format 30 added foreign-key ON UPDATE metadata; new databases use format 39, recording per-index owners and retaining partial predicates and directed keys and fencing SQL/JSON function spelling; earlier files are refused. Recoverable table rewrite and dropped-ordinal compaction (#1265) reuse its existing records and TRUNCATE publication contract. SqlDatabase.RewriteTableAsync is a C# maintenance operation on the provisioning worker; it adds no SQL statement. Read-only snapshots retain the original layout until they end. Writers bound to a retired table, including old snapshot transactions reading it inside DML, abort retryably with CS04006; retry the entire transaction. FK probes against a replacement their probe snapshot cannot see also abort with CS04006, including after a parent rename. Empty DML input, MATCH SIMPLE null keys and self-keys satisfied by the same input do not probe a parent and do not trigger this refusal. Read-committed ON CONFLICT checks its refreshed probe snapshot after arbitration. Format 26 fenced changed temporal DEFAULT and frozen missing-value text (#1422). Format 25 admits distinct predicates, Boolean tests and LIKE ESCAPE in persisted expressions and views; format 24 admits explicit NULL placement in
+is tracked by #1152. Format 29 added owned-sequence metadata to format 28's shared sequence records and retained TYPE default assignment coercion. Format 30 added foreign-key ON UPDATE metadata; new databases use format 40, recording foreign-key timing and per-index owners and retaining partial predicates and directed keys and fencing SQL/JSON function spelling; earlier files are refused. Recoverable table rewrite and dropped-ordinal compaction (#1265) reuse its existing records and TRUNCATE publication contract. SqlDatabase.RewriteTableAsync is a C# maintenance operation on the provisioning worker; it adds no SQL statement. Read-only snapshots retain the original layout until they end. Writers bound to a retired table, including old snapshot transactions reading it inside DML, abort retryably with CS04006; retry the entire transaction. FK probes against a replacement their probe snapshot cannot see also abort with CS04006, including after a parent rename. Empty DML input, MATCH SIMPLE null keys and self-keys satisfied by the same input do not probe a parent and do not trigger this refusal. Read-committed ON CONFLICT checks its refreshed probe snapshot after arbitration. Format 26 fenced changed temporal DEFAULT and frozen missing-value text (#1422). Format 25 admits distinct predicates, Boolean tests and LIKE ESCAPE in persisted expressions and views; format 24 admits explicit NULL placement in
 stored view bodies; earlier formats are refused at open, with no upgrade reader.
 
 From format 4 on, the catalog stores the format marker in a record that engines
@@ -3876,7 +3935,7 @@ and complete strengths follow PostgreSQL `src/backend/parser/gram.y:13119-13176,
 WITH RECURSIVE before MERGE is refused with CK00001 at RECURSIVE, even for acyclic
 definitions (PostgreSQL `src/backend/parser/parse_merge.c:124-129`). Plain WITH
 before MERGE remains supported and shares SELECT's CTE binding and materialization.
-These contextual exclusions do not change the 93/94 declared-clause count.
+These contextual exclusions do not change the 95/96 declared-clause count.
 
 References re-derived from the local PostgreSQL clone: src/backend/parser/parse_cte.c:
 345-400 (output checks and hints), 580-632 (unknown anchor output), 648-725 and 863-906
@@ -4121,7 +4180,7 @@ conventions, not the complete ISO view layouts. Columns below are listed in
 | `INFORMATION_SCHEMA.VIEWS` | `TABLE_CATALOG`, `TABLE_SCHEMA`, `TABLE_NAME`, `VIEW_DEFINITION`, `CHECK_OPTION`, `IS_UPDATABLE` | Persisted canonical body; `NONE`, `NO` for every read-only view |
 | `INFORMATION_SCHEMA.SCHEMATA` | `CATALOG_NAME`, `SCHEMA_NAME`, `SCHEMA_OWNER`, `DEFAULT_CHARACTER_SET_CATALOG`, `DEFAULT_CHARACTER_SET_SCHEMA`, `DEFAULT_CHARACTER_SET_NAME`, `SQL_PATH` | Persisted namespaces, including empty namespaces and dbo, from the statement's captured catalog. Owner principal, default character set and SQL path are NULL because those SQL facilities are not implemented. |
 | `INFORMATION_SCHEMA.COLUMNS` | `TABLE_CATALOG`, `TABLE_SCHEMA`, `TABLE_NAME`, `COLUMN_NAME`, `ORDINAL_POSITION`, `COLUMN_DEFAULT`, `IS_NULLABLE`, `DATA_TYPE`, `CHARACTER_MAXIMUM_LENGTH`, `CHARACTER_OCTET_LENGTH`, `NUMERIC_PRECISION`, `NUMERIC_PRECISION_RADIX`, `NUMERIC_SCALE`, `DATETIME_PRECISION`, `IS_IDENTITY`, `IDENTITY_GENERATION`, `IDENTITY_START`, `IDENTITY_INCREMENT`, `IDENTITY_MAXIMUM`, `IDENTITY_MINIMUM`, `IDENTITY_CYCLE` | One row per live table or view column; view names, types, domains and collations are frozen, and every view column reports IS_NULLABLE = YES without body binding. Ordinals start at one and have no gap where a table column was dropped. All 19 DATA_TYPE names parse in DDL and CAST; aliases report canonical identity and modifiers. COLUMN_DEFAULT renders resolved temporal and binary literal values with typed prefixes, including defaults declared as plain strings; other defaults retain canonical SQL |
-| `INFORMATION_SCHEMA.TABLE_CONSTRAINTS` | `CONSTRAINT_CATALOG`, `CONSTRAINT_SCHEMA`, `CONSTRAINT_NAME`, `TABLE_CATALOG`, `TABLE_SCHEMA`, `TABLE_NAME`, `CONSTRAINT_TYPE`, `IS_DEFERRABLE`, `INITIALLY_DEFERRED` | Primary keys, unique indexes/constraints, foreign keys, and explicit checks; both deferral fields are `NO` |
+| `INFORMATION_SCHEMA.TABLE_CONSTRAINTS` | `CONSTRAINT_CATALOG`, `CONSTRAINT_SCHEMA`, `CONSTRAINT_NAME`, `TABLE_CATALOG`, `TABLE_SCHEMA`, `TABLE_NAME`, `CONSTRAINT_TYPE`, `IS_DEFERRABLE`, `INITIALLY_DEFERRED` | Primary keys, unique indexes/constraints, foreign keys, and explicit checks; the two timing fields report the declared foreign-key flags as `YES` or `NO`. Both are `NO` for every other constraint |
 | `INFORMATION_SCHEMA.KEY_COLUMN_USAGE` | `CONSTRAINT_CATALOG`, `CONSTRAINT_SCHEMA`, `CONSTRAINT_NAME`, `TABLE_CATALOG`, `TABLE_SCHEMA`, `TABLE_NAME`, `COLUMN_NAME`, `ORDINAL_POSITION` | One row per primary, unique, or foreign-key column, in constraint order |
 | `INFORMATION_SCHEMA.REFERENTIAL_CONSTRAINTS` | `CONSTRAINT_CATALOG`, `CONSTRAINT_SCHEMA`, `CONSTRAINT_NAME`, `UNIQUE_CONSTRAINT_CATALOG`, `UNIQUE_CONSTRAINT_SCHEMA`, `UNIQUE_CONSTRAINT_NAME`, `MATCH_OPTION`, `UPDATE_RULE`, `DELETE_RULE` | Foreign keys with the referenced key identity; `MATCH_OPTION = 'NONE'`; update and delete rules report the stored `RESTRICT`, `CASCADE`, `NO ACTION`, `SET NULL` or `SET DEFAULT` action. Omitted SQL actions default to `NO ACTION` |
 | `INFORMATION_SCHEMA.CHECK_CONSTRAINTS` | `CONSTRAINT_CATALOG`, `CONSTRAINT_SCHEMA`, `CONSTRAINT_NAME`, `CHECK_CLAUSE` | Explicit checks; `CHECK_CLAUSE` is the persisted canonical predicate (see [Persisted definitions are canonical](#persisted-definitions-are-canonical)) |
@@ -4334,7 +4393,7 @@ and `parse_expr.c:2541-2560,3085-3105`.
 
 These forms are storable in CHECK, parenthesized DEFAULT, domain definitions,
 SQL function bodies and views. Canonical CHECK text is exposed by
-INFORMATION_SCHEMA.CHECK_CONSTRAINTS. SQL record-space format 39 refuses older files;
+INFORMATION_SCHEMA.CHECK_CONSTRAINTS. SQL record-space format 40 refuses older files;
 there is no upgrade reader. No named clause is added; the profile count does not change.
 ESCAPE and UNKNOWN stay contextual. ISNULL and NOTNULL are recognized in
 postfix position and refused with one CK00001; explicit AS aliases and ordinary
@@ -4444,7 +4503,7 @@ ALTER DOMAIN, function replacement, expression indexes and generated columns ret
 their existing refusals. ALTER COLUMN TYPE rebinds affected CHECKs/defaults, dependency
 checks refuse dropping a called function, and view replacement preserves existing column
 signatures. Valid mixed alternatives retain values, metadata and constraint refusals across
-file reopen. Persisted view columns are not migrated: this change ships in current format 39,
+file reopen. Persisted view columns are not migrated: this change shipped in format 39,
 with SQ-A7 history and IX-S1 owners. Format 38 never shipped on its own; common-type resolution adds no
 format bump or compatibility reader.
 
@@ -5506,7 +5565,7 @@ pin in the same change.
 | `CS05085` | Error | Conflicting replacement of one column through referential actions (27000) |
 | `CS03037` | Error | UNIQUE, PRIMARY KEY or unique-index violation, including a second unique index during ON CONFLICT DO UPDATE (SQLSTATE 23505, unique_violation) |
 | `CS03038` | Error | Table CHECK or domain-check violation, including writes, CAST to a domain and function domain arguments/results (SQLSTATE 23514, check_violation) |
-| `CS03039` | Error | FOREIGN KEY violation: missing parent on INSERT/UPDATE, or referenced key protected by RESTRICT/NO ACTION on DELETE/UPDATE, including final-row checks (SQLSTATE 23503, foreign_key_violation) |
+| `CS03039` | Error | FOREIGN KEY violation: missing parent on INSERT/UPDATE, or referenced key protected by RESTRICT/NO ACTION on DELETE/UPDATE, including deferred checks at SET CONSTRAINTS IMMEDIATE or COMMIT (SQLSTATE 23503, foreign_key_violation) |
 
 Each SqlConstraintViolationException carries exactly one Error diagnostic. Its message names
 the constraint and table (no table for a domain CAST), without raw unique keys or unrelated
@@ -5701,7 +5760,7 @@ wrappers and domain CHECKs, including domains in casts and function parameter/re
 Reopening with the original compatible registration restores use.
 New declarations still reject incompatible volatility. CHECK rechecks Immutable-only admission
 on every bind. Domain defaults remain literal-only
-and carry an empty call list. Call vectors were introduced in format 10; the current record-space format is 39, with no compatibility reader.
+and carry an empty call list. Call vectors were introduced in format 10; the current record-space format is 40, with no compatibility reader.
 Format 28 adds the internal sequence definition and reservation records (#1717). Relation-name
 collisions involving an existing sequence use CS03070 (42P07), as sequence creation does for any
 occupied relation name; the diagnostic names the existing kind. Table-on-table collisions retain
@@ -5867,7 +5926,7 @@ SQL does not infer it from a CLR exception type. This follows PostgreSQL datetim
 REAL and DOUBLE text retain CS02022 / 22P02 for malformed input and CS02002 / 22003
 for overflow/underflow. Floating assignment rejects 1,000 and overflowing 1e400, as CAST does.
 
-Catalog format 39 and compiled-schema v12 refuse earlier definitions rather than reinterpret
+Catalog format 40 and compiled-schema v12 refuse earlier definitions rather than reinterpret
 retained default text. Format-25 INTERVAL defaults such as '12' (formerly days) and
 '2.03:04:05.1234567' are never rebound by this engine. A catalog refusal carries CS06041;
 a schema refusal uses InvalidDocument at schema.format. Export with the writing engine,

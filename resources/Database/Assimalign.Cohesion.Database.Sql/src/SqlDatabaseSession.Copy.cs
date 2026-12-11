@@ -69,7 +69,7 @@ public sealed partial class SqlDatabaseSession
         if (CopyDestination(request) is null)
         {
             if (Volatile.Read(ref _copyOperation) is not null) { throw new InvalidOperationException(ErrorMessages.CopyAlreadyActive); }
-            if (request.Statement.SqlExpression is not SqlTransactionExpression && !TryEnterOperation())
+            if (request.Statement.SqlExpression is not SqlTransactionExpression { CommandType: not SqlQueryCommandType.SetConstraints } && !TryEnterOperation())
             {
                 // Preserve an active transaction's more specific recovery/state refusal.
                 ThrowIfPartialUndoPending();
@@ -83,7 +83,7 @@ public sealed partial class SqlDatabaseSession
 
     private void ExitExecution(SqlQueryRequest request)
     {
-        if (request.Statement.SqlExpression is not SqlTransactionExpression && CopyDestination(request) is null) { ExitOperation(); }
+        if (request.Statement.SqlExpression is not SqlTransactionExpression { CommandType: not SqlQueryCommandType.SetConstraints } && CopyDestination(request) is null) { ExitOperation(); }
     }
 
     /// <inheritdoc />

@@ -584,6 +584,14 @@ internal sealed partial class SqlSchemaProvisioner
                     string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ProvisionerSnapshotCatalogFailure, Describe(), catalogTable.Schema, catalogTable.Name));
             }
 
+            foreach (var constraint in catalogTable.Constraints)
+            {
+                if (constraint.IsDeferrable)
+                {
+                    throw CodedMigrationFailure(SqlProvisioningCodes.PolicyRefused, string.Format(CultureInfo.CurrentCulture,
+                        ErrorMessages.DeferrableSchemaReconstruction, catalogTable.Schema, catalogTable.Name, constraint.Name));
+                }
+            }
             desiredTables.TryGetValue(catalogTable.Name, out CompiledSchemaTable? desiredTable);
             var columns = new List<CompiledSchemaColumn>(catalogTable.Columns.Count);
             foreach (SqlCatalogColumn column in catalogTable.Columns)
@@ -711,7 +719,7 @@ internal sealed partial class SqlSchemaProvisioner
                     !NamesEqual(persisted.ReferencedColumns, constraint.ReferencedColumns) ||
                     !string.Equals(persisted.ReferencedTable, constraint.ReferencedObject, StringComparison.OrdinalIgnoreCase) ||
                     (persisted.Kind == SqlCatalogConstraintKind.Reference && !string.Equals(persisted.ReferencedSchema, SqlPlanner.DefaultSchema, StringComparison.OrdinalIgnoreCase)) ||
-                    CompiledDeleteAction(persisted.OnDelete) != constraint.OnDelete ||
+                    persisted.IsDeferrable || CompiledDeleteAction(persisted.OnDelete) != constraint.OnDelete ||
                     CompiledUpdateAction(persisted.OnUpdate) != constraint.OnUpdate ||
                     !string.Equals(persisted.CheckExpression, CanonicalCheck(constraint.Expression?.CanonicalText), StringComparison.Ordinal))
                 {

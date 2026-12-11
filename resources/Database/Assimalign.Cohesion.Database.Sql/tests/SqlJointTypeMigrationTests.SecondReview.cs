@@ -56,7 +56,7 @@ public sealed partial class SqlJointTypeMigrationTests
         Table(db).ObjectId.ShouldBe(owner);
         db.IndexManager.ExportRegistrations().Count.ShouldBe(1);
         await DrainReclamationAsync(db, token);
-        // Defensive costing still covers abandoned heap-tagged pages, although format 39
+        // Defensive costing still covers abandoned heap-tagged pages, although format 40
         // never creates a live heap-owned tree. Recreate the old leak as an unregistered
         // physical tree, without a compatibility reader or a live registration.
         await SeedUnregisteredHeapTreeAsync(db, owner, 16384, token);

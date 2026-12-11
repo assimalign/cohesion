@@ -98,7 +98,7 @@ Foreign-key ON UPDATE execution (#1723, SQ-F2) adds CS05085 for different action
 proposing conflicting stored values. A same-parent-row/constraint revisit replaces its earlier
 proposal; actions match the statement's completed direct assignments. Every referential closure,
 including plain UPDATE, upsert and DELETE, obeys CS05067's retained-memory budget.
-RESTRICT uses the existing CS03039 FK violation immediately; NO ACTION checks statement-end state.
+RESTRICT reports CS03039 immediately. A deferred child or NO ACTION check reports CS03039 when SET CONSTRAINTS switches it to IMMEDIATE or at commit.
 Update-action snapshot conflicts retain CS04064 (40001) through the existing serialization condition. Malformed/duplicate
 action syntax retains CS00003; malformed catalog action metadata retains CS06059, unsupported
 table extensions CS06060, and earlier SQL record-space formats CS06041. Compiled v8 is refused as the
@@ -141,7 +141,7 @@ structured-carrier messages remain unprefixed.
 |---|---|---|
 | SQL0001 | CS00001 | Language/syntax |
 | SQL0002 | CS00002 | Language/syntax |
-| SQL0003 | CS00003 | Language/syntax |
+| SQL0003 | CS00003 | Invalid SQL syntax, including INITIALLY DEFERRED without DEFERRABLE or timing on CHECK or NOT NULL (42601) |
 | SQL0004 | CS00004 | Retired (E3): non-built-in type names are left to the engine catalog; identity remains reserved |
 | SQL0005 | CS00005 | Language/syntax |
 | SQL0006 | CS00006 | Language/syntax |
@@ -165,7 +165,7 @@ structured-carrier messages remain unprefixed.
 | COHSQLE026 | CS01026 | Binding/names |
 | COHSQLE028 | CS01028 | Binding/names |
 | COHSQLE051 | CS01051 | Binding/names |
-| COHSQLE052 | CS01052 | Binding/names |
+| COHSQLE052 | CS01052 | A referenced object is undefined, including a SET CONSTRAINTS name absent from its schema (42704) |
 | New (#1715, SQ-M1) | CS01053 | Binding/names — merge_action() outside MERGE RETURNING |
 | New (#1719, SQ-R1) | CS01054 | Binding/names — Recursive definition lacks a top-level anchor UNION [ALL] recursive term (42P19) |
 | New (#1719, SQ-R1) | CS01055 | Binding/names — Recursive reference in the anchor (42P19) |
@@ -233,7 +233,7 @@ structured-carrier messages remain unprefixed.
 | COHSQLE035 | CS03035 | Schema/constraints |
 | COHSQLE037 | CS03037 | Schema/constraints |
 | COHSQLE038 | CS03038 | Schema/constraints |
-| COHSQLE039 | CS03039 | Schema/constraints |
+| COHSQLE039 | CS03039 | A foreign-key check fails at the statement, SET CONSTRAINTS IMMEDIATE, or commit (23503) |
 | COHSQLE049 | CS03049 | Schema/constraints |
 | COHSQLE050 | CS03050 | Schema/constraints |
 | COHSQLE053 | CS03053 | Schema/constraints |
@@ -271,6 +271,7 @@ structured-carrier messages remain unprefixed.
 | New (#1447, SQ-A3 fix) | CS03403 | Joint publication commit unconfirmed; recovery determines old/new schema |
 | New (#1447, SQ-A3 fix) | CS03404 | Session relation creation or table rename names an unpublished table reserved by a pending joint plan |
 | New (#1779, SQ-A7) | CS03405 | Build holds an earlier first-applied schema whose reversal is non-Safe, re-creates a dropped table/column or validates existing data; stored schema stays online, Degraded, with hashes and refused steps |
+| New | CS03406 | SET CONSTRAINTS DEFERRED names a nondeferrable constraint (42809) |
 | COHSQLS001 | CS03201 | Schema/constraints |
 | COHSQLS002 | CS03202 | Schema/constraints |
 | COHSQLS003 | CS03203 | Schema/constraints |
@@ -300,6 +301,7 @@ structured-carrier messages remain unprefixed.
 | New (#1012, SQ-I1) | CS04073 | SERIALIZABLE text transaction isolation is unsupported (0A000) |
 | New (#1726, XT-4) | CS04074 | SET TRANSACTION inside an active named savepoint (25001) |
 | New (#1724, SQ-C1) | CS04075 | COPY inside an explicit transaction (25001, Cohesion policy) |
+| New | CS04076 | SET CONSTRAINTS runs outside a transaction block and returns a warning (25P01) |
 | COHSQLE004 | CS05004 | Statement parsing, planning or execution needs more execution stack than the executing thread has left; the statement fails and the session stays open (SQLSTATE 54001) |
 | COHSQLE007 | CS05007 | Execution/budgets |
 | COHSQLE013 | CS05013 | Execution/budgets |
@@ -342,7 +344,8 @@ structured-carrier messages remain unprefixed.
 | New (#1724, SQ-C1) | CS05095 | A streaming COPY consumer was given another statement kind |
 | New (#1724, SQ-C1) | CS05096 | COPY TO requires its SQL outbound-stream capability and consumer API |
 | New (#1792, SQ-J3 fix) | CS05097 | Syntactic or expanded target list exceeds 1,664 entries (54011); reports limit and attempted count |
-| COHSQLE041 | CS06041 | SQL storage/durability failure, including refusal of earlier record-space formats before any file write; current format 39 retains applied-schema history and per-index owners (#1779, #1808) |
+| New | CS05098 | Deferred foreign-key checks and their rollback records exceed the transaction memory budget |
+| COHSQLE041 | CS06041 | SQL storage/durability failure, including refusal of earlier record-space formats before any file write; current format 40 retains applied-schema history and per-index owners (#1779, #1808) |
 | COHSQLE058 | CS06058 | Storage/durability |
 
 SQLSTATE meanings remain those in [the SQL dialect](../../Assimalign.Cohesion.Database.Sql.Language/docs/DIALECT.md); the Cohesion identities changed, not ISO/PostgreSQL SQLSTATE values.

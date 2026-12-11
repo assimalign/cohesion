@@ -316,7 +316,7 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
         }
         var statementTimeout = StatementTimeout ?? _database.Engine.EngineOptions.StatementTimeout;
         var lockTimeout = LockTimeout ?? _database.Engine.EngineOptions.LockTimeout;
-        return request.Statement.SqlExpression is SqlTransactionExpression || (statementTimeout == TimeSpan.Zero && lockTimeout == TimeSpan.Zero)
+        return request.Statement.SqlExpression is SqlTransactionExpression { CommandType: not SqlQueryCommandType.SetConstraints } || (statementTimeout == TimeSpan.Zero && lockTimeout == TimeSpan.Zero)
             ? ExecuteUntimedRequestAsync(request, cancellationToken, scriptReceipt)
             : ExecuteTimedRequestAsync(request, statementTimeout, lockTimeout, cancellationToken, scriptReceipt);
     }
@@ -743,6 +743,11 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
             {
                 await CompleteScriptStatementAsync(result, context, receipt, cancellationToken).ConfigureAwait(false);
             }
+            if (context.BeforeCommit is { } validate)
+            {
+                await validate(cancellationToken).ConfigureAwait(false);
+                cancellationToken.ThrowIfCancellationRequested();
+            }
             // Execution is complete: disarm the statement deadline before entering commit.
             // The linked caller token is also absent from the commit, as #1246 requires.
             _statementTimer?.CancelAfter(Timeout.InfiniteTimeSpan);
@@ -783,6 +788,11 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
         {
             if (scriptReceipt is { } receipt && !IsSelfCommitting(request))
             { await CompleteScriptStatementAsync(result, context, receipt, cancellationToken).ConfigureAwait(false); }
+            if (context.BeforeCommit is { } validate)
+            {
+                await validate(cancellationToken).ConfigureAwait(false);
+                cancellationToken.ThrowIfCancellationRequested();
+            }
             _statementTimer?.CancelAfter(Timeout.InfiniteTimeSpan);
             await _coordinator.CommitAsync(context).ConfigureAwait(false);
             return result;
@@ -972,7 +982,9 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
     // add no fields or allocations to an ordinary BEGIN/COMMIT/ROLLBACK control frame.
     private ValueTask<DatabaseResult> ExecuteTransactionControlAsync(
         SqlTransactionExpression control, IReadOnlyDictionary<string, object?>? parameters, CancellationToken cancellationToken)
-        => control.SavepointName is { } name
+        => control.CommandType == SqlQueryCommandType.SetConstraints
+            ? ExecuteSetConstraintsAsync(control, cancellationToken)
+            : control.SavepointName is { } name
             ? ExecuteSavepointControlAsync(control, name, parameters, cancellationToken)
             : ExecuteWholeTransactionControlAsync(control, cancellationToken);
 

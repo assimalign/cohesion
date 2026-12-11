@@ -85,6 +85,7 @@ public sealed class SqlCatalogTable
         for (int index = 0; index < constraintCopy.Length; index++)
         {
             constraintCopy[index] = constraints![index] ?? throw new ArgumentException(ErrorMessages.SqlCatalogTableArgument, nameof(constraints));
+            HasDeferrableForeignKeys |= constraintCopy[index].IsDeferrable;
         }
         Constraints = Array.AsReadOnly(constraintCopy);
 
@@ -179,6 +180,8 @@ public sealed class SqlCatalogTable
 
     /// <summary>Gets the immutable foreign-key and check constraint definitions.</summary>
     public IReadOnlyList<SqlCatalogConstraint> Constraints { get; }
+
+    internal bool HasDeferrableForeignKeys { get; }
 
     /// <summary>
     /// Gets the physical ordinal of a live column: the position of its component in every

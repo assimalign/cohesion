@@ -274,8 +274,8 @@ internal sealed partial class SqlPlanExecutor
                         if (keys.Any(value => value is null)) { continue; }
                         var actionView = final;
                         var matches = CollectConstraintMatches(actionView is null
-                            ? FindConstraintRows(reference.ChildKey, keys, statement, cancellationToken, ConstraintCurrentSnapshot(statement))
-                            : FinalConstraintRows(reference.ChildKey, keys, statement, cancellationToken, deletions, actionView, ConstraintCurrentSnapshot(statement)), statement);
+                            ? FindConstraintRows(reference.ChildKey, keys, statement, cancellationToken, IncomingSnapshot(reference, statement))
+                            : FinalConstraintRows(reference.ChildKey, keys, statement, cancellationToken, deletions, actionView, IncomingSnapshot(reference, statement)), statement);
                         var bound = _definitions.Get(child, cancellationToken);
                         foreach (var match in matches)
                         {
@@ -346,7 +346,7 @@ internal sealed partial class SqlPlanExecutor
                         {
                             if (CascadeKeys(deletion.EffectiveValues ?? deletion.Values, reference) is not { } keys) { continue; }
                             var matches = CollectConstraintMatches(FinalConstraintRows(reference.ChildKey, keys, statement, cancellationToken,
-                                deletions, current, ConstraintCurrentSnapshot(statement)), statement);
+                                deletions, current, IncomingSnapshot(reference, statement)), statement);
                             foreach (var match in matches)
                             { await CollectCascadeDeletesAsync(reference.Child, match.Location, match.Values, deletions, scannedTables,
                                 releasedDeletes, statement, cancellationToken, current).ConfigureAwait(false); }

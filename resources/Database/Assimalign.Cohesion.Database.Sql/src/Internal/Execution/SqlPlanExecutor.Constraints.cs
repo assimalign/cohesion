@@ -376,7 +376,7 @@ internal sealed partial class SqlPlanExecutor
                 }
 
                 foreach (var match in FindConstraintRows(reference.ParentKey, keys, statement, cancellationToken,
-                    ConstraintCurrentSnapshot(statement)))
+                    IncomingSnapshot(reference, statement)))
                 {
                     references.Add(new SqlParentReference(parent, match.Location.PageId, match.Location.SlotIndex));
                 }
@@ -413,6 +413,10 @@ internal sealed partial class SqlPlanExecutor
     // instead (EnsureSnapshotSeesCascadeRow, #1370).
     private static TransactionSnapshot ConstraintCurrentSnapshot(SqlStatementContext statement)
         => new(statement.Transaction.Sequence, new TransactionSequence(ulong.MaxValue), new TransactionSequence(ulong.MaxValue), Array.Empty<TransactionSequence>());
+
+    // A deferred child can have an undecided writer without a shared parent-row lock.
+    private static TransactionSnapshot IncomingSnapshot(SqlBoundReference reference, SqlStatementContext statement)
+        => reference.Constraint.IsDeferrable ? statement.Transaction.CaptureCommittedSnapshot() : ConstraintCurrentSnapshot(statement);
 
     private IReadOnlyList<SqlBoundReference> IncomingReferences(
         SqlCatalogTable parent, SqlStatementContext statement, CancellationToken cancellationToken)
@@ -692,7 +696,7 @@ internal sealed partial class SqlPlanExecutor
                 }
                 continue;
             }
-            if (checksOnly) { continue; }
+            if (checksOnly || (!current && constraint.IsDeferrable && statement.IsDeferred(constraint))) { continue; }
             var parent = ReferenceParent(table, constraint, statement);
             if (parent is null) { continue; }
             var reference = BindReference(table, constraint, parent, statement, cancellationToken);
@@ -764,6 +768,17 @@ internal sealed partial class SqlPlanExecutor
         }
     }
 
+    // SET DEFAULT rechecks the removed key after applying all substitutions. A default
+    // equal to that key can leave the original reference intact (PostgreSQL ri_set).
+    // In immediate mode the existing child-side validation already checks the defaults.
+    private static bool CheckRemovedKey(SqlCatalogConstraint constraint, SqlCatalogReferentialAction action, SqlStatementContext statement)
+        => action switch
+        {
+            SqlCatalogReferentialAction.NoAction => !statement.IsDeferred(constraint),
+            SqlCatalogReferentialAction.SetDefault => statement.IsDeferred(constraint),
+            _ => false,
+        };
+
     private void ValidateParentUpdate(SqlCatalogTable table, object?[] oldValues, object?[] newValues,
         SqlStatementContext statement, CancellationToken cancellationToken,
         Dictionary<(ulong ObjectId, ulong Location), SqlConstraintDelete>? deletions = null,
@@ -785,16 +800,16 @@ internal sealed partial class SqlPlanExecutor
                 // Immediate RESTRICT observes existing children and never substitutes
                 // another final parent (ri_triggers.c:897-904,945-955).
                 if (FindConstraintRows(reference.ChildKey, keys, statement,
-                    cancellationToken, ConstraintCurrentSnapshot(statement)).Any())
+                    cancellationToken, IncomingSnapshot(reference, statement)).Any())
                 { throw Violation(child, constraint, keys); }
                 continue;
             }
-            if (restrictOnly || constraint.OnUpdate != SqlCatalogReferentialAction.NoAction) { continue; }
+            if (restrictOnly || !CheckRemovedKey(constraint, constraint.OnUpdate, statement)) { continue; }
             // A different replacement may retain the old referenced key (a swap). Only
             // removing that key from the final parent state can orphan an incoming child.
             if (changed && updates is not null && HasPendingParent(reference.ParentKey, keys, updates, deletions, statement.Metrics, cancellationToken)) { continue; }
             if (changed && FinalConstraintRows(reference.ChildKey, keys, statement, cancellationToken,
-                deletions, updates, ConstraintCurrentSnapshot(statement)).Any())
+                deletions, updates, IncomingSnapshot(reference, statement)).Any())
             {
                 throw Violation(child, constraint, keys);
             }
@@ -1096,8 +1111,8 @@ internal sealed partial class SqlPlanExecutor
             }
 
             frame.Matches = CollectConstraintMatches(finalRows is null
-                ? FindConstraintRows(reference.ChildKey, keys, statement, cancellationToken, ConstraintCurrentSnapshot(statement))
-                : FinalConstraintRows(reference.ChildKey, keys, statement, cancellationToken, deletions, finalRows, ConstraintCurrentSnapshot(statement)), statement);
+                ? FindConstraintRows(reference.ChildKey, keys, statement, cancellationToken, IncomingSnapshot(reference, statement))
+                : FinalConstraintRows(reference.ChildKey, keys, statement, cancellationToken, deletions, finalRows, IncomingSnapshot(reference, statement)), statement);
             frame.Match = 0;
         }
     }
@@ -1114,7 +1129,7 @@ internal sealed partial class SqlPlanExecutor
             foreach (var reference in IncomingReferences(deletion.Table, statement, cancellationToken))
             {
                 var (child, constraint) = reference;
-                if (constraint.OnDelete is not (SqlCatalogReferentialAction.Restrict or SqlCatalogReferentialAction.NoAction))
+                if (constraint.OnDelete != SqlCatalogReferentialAction.Restrict && !CheckRemovedKey(constraint, constraint.OnDelete, statement))
                 {
                     continue;
                 }
@@ -1125,11 +1140,11 @@ internal sealed partial class SqlPlanExecutor
                 }
                 // NO ACTION permits a replacement parent key in this statement. RESTRICT
                 // retains its immediate referenced-row refusal (ri_triggers.c:944-959).
-                if (constraint.OnDelete == SqlCatalogReferentialAction.NoAction &&
+                if (constraint.OnDelete != SqlCatalogReferentialAction.Restrict &&
                     FinalConstraintRows(reference.ParentKey, keys, statement, cancellationToken,
-                        deletions, updates, ConstraintCurrentSnapshot(statement)).Any()) { continue; }
+                        deletions, updates, IncomingSnapshot(reference, statement)).Any()) { continue; }
                 foreach (var match in FinalConstraintRows(reference.ChildKey, keys, statement, cancellationToken,
-                    deletions, updates, ConstraintCurrentSnapshot(statement)))
+                    deletions, updates, IncomingSnapshot(reference, statement)))
                 {
                     if (!deletions.ContainsKey((child.ObjectId, SqlRecordLocation.Pack(match.Location.PageId, match.Location.SlotIndex))))
                     {
@@ -1329,7 +1344,8 @@ internal sealed partial class SqlPlanExecutor
                 throw new SqlExecutionException(SqlExecutionException.InvalidForeignKeyCode, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ForeignKeyUniqueRequired, name));
             }
 
-            result.Add(new SqlCatalogConstraint(name, SqlCatalogConstraintKind.Reference, definition.Columns, schema, referenced.TableName,
+            result.Add(new SqlCatalogConstraint(name, SqlCatalogConstraintKind.Reference, definition.Columns,
+                definition.IsDeferrable, definition.InitiallyDeferred, schema, referenced.TableName,
                 definition.ReferencedColumns, onDelete: definition.OnDelete switch
                 {
                     SqlReferentialAction.Restrict => SqlCatalogReferentialAction.Restrict,

@@ -21,7 +21,7 @@ namespace Assimalign.Cohesion.Database.Sql;
 /// <b>The end state machine is the root base's</b> (<see cref="DatabaseTransaction"/>, the #1188
 /// contract): commit, rollback, disposal and the session's teardown pass one end gate, so they
 /// never race into the kernel; a transaction that did not commit accepts any number of rollbacks;
-/// a token is observed only before a commit or rollback starts; a commit while a statement of the
+/// commit validation observes cancellation until kernel commit starts; a commit while a statement of the
 /// transaction still runs is refused and leaves it active; and a transaction the kernel ended under
 /// its caller (its database was dropped or closed, say) reports <see cref="TransactionState.Faulted"/>
 /// and refuses statements, BEGIN and COMMIT with <c>CS04005</c> until the caller rolls it back.
@@ -96,6 +96,13 @@ public sealed class SqlDatabaseTransaction : DatabaseTransaction
     /// </summary>
     internal SqlCatalogSnapshot? CatalogSnapshot => IsolationLevel == IsolationLevel.Snapshot ? _catalogSnapshot : null;
 
+    internal int PendingForeignKeyCount => (Context.BeforeCommit?.Target as SqlDeferredForeignKeys)?.PendingKeyCount ?? 0;
+
+    internal SqlDeferredForeignKeys GetDeferredForeignKeys()
+        => SqlDeferredForeignKeys.Find(Context) ?? new SqlDeferredForeignKeys(
+            _database.Definitions.StatementMemoryBudget, new SqlPlanExecutor(_database.DataStorage, _database.Catalog,
+                _database.IndexManager, _database.Definitions), Context, KernelCoordinator);
+
     internal bool HasSavepointScope => HasSavepoints;
 
     internal bool TrySetIsolationLevel(IsolationLevel isolationLevel)
@@ -104,7 +111,10 @@ public sealed class SqlDatabaseTransaction : DatabaseTransaction
         return TryConfigureIsolationLevel(isolationLevel, () =>
         {
             if (_dataStatementStarted) { return false; }
-            UpdateSavepointContext(KernelCoordinator.ReplaceIsolationLevel(KernelContext, isolationLevel));
+            var previous = KernelContext;
+            var replacement = KernelCoordinator.ReplaceIsolationLevel(previous, isolationLevel);
+            UpdateSavepointContext(replacement);
+            SqlDeferredForeignKeys.ReplaceContext(previous, replacement);
             return true;
         });
     }
@@ -188,8 +198,8 @@ public sealed class SqlDatabaseTransaction : DatabaseTransaction
 
     /// <inheritdoc />
     /// <remarks>
-    /// The caller's token is not passed on: under the base a token is observed only before the
-    /// commit starts. While the database closes, the kernel refuses every end before it starts: a
+    /// The root end gate has completed any deferred validation with the caller's token.
+    /// Kernel commit runs to completion. While the database closes, the kernel refuses every end before it starts: a
     /// commit then fails with <see cref="ObjectDisposedException"/>, and the base reports the
     /// transaction ended with nothing committed. A commit whose record was written but could not be
     /// made durable throws <see cref="DatabaseTransactionCommitUnconfirmedException"/> and leaves the

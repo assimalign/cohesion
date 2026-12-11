@@ -1,0 +1,5 @@
+parent_change	isolation	parent_statement_sqlstate	child_statement_sqlstate	commit_sqlstate	cohesion_departure
+appears	READ COMMITTED	00000	00000	00000	-
+appears	REPEATABLE READ	00000	00000	23503	-
+disappears	READ COMMITTED	00000	00000	23503	-
+disappears	REPEATABLE READ	00000	00000	40001	CS03039

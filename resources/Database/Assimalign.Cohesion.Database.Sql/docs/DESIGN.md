@@ -1038,7 +1038,11 @@ independent deadline, as with ordinary SELECT delivery; a delivery deadline rema
 The SQL session dispatches SAVEPOINT name, RELEASE [SAVEPOINT] name and ROLLBACK TO
 [SAVEPOINT] name through protected root controls before opening autocommit work. Names and
 duplicate/descendant lifetime belong to the root transaction; row/index/lock undo remains in
-the existing model adapters. The enclosing transaction stays open and can commit after undo.
+the existing model adapters. Deferred foreign-key entries and timing changes have memory
+before-images in the same ledger. ROLLBACK TO restores the mode and pending keys at the
+target, including keys consumed by a successful SET CONSTRAINTS IMMEDIATE. RELEASE keeps
+both the changes and their history for an enclosing marker. The enclosing transaction stays
+open and can commit after undo.
 SQL statement failures remain statement-atomic. SET TRANSACTION inside an active savepoint
 is CS04074; releasing the last scope permits otherwise-early configuration again.
 The owner's unconditional refusal includes idempotent SET. The local PostgreSQL reference
@@ -1103,7 +1107,7 @@ storage type. Non-NULL ascending values keep their previous bytes, except floati
 zero and NaN: SQL canonicalizes signed zeros and moves NaN below negative infinity to match
 SqlValueComparer. The shared Indexing/Types encodings and page layouts are unchanged, so their
 format versions do not change. Row storage retains the original values. SQL catalog/record-space
-format 36 introduced the default key order (#1787); current format 39 and mandatory index
+format 36 introduced the default key order (#1787); current format 40 and mandatory index
 extension 3 fence these SQL-specific keys and metadata. Compiled
 schema v12 carries the same effective orders. All three enums use AscendingNullsFirst = 0,
 AscendingNullsLast = 1, DescendingNullsFirst = 2 and DescendingNullsLast = 3; bit 0 means NULLS
@@ -1230,7 +1234,7 @@ and fresh READ COMMITTED transactions, with deterministic monitor-entry counters
 
 CREATE [UNIQUE] INDEX accepts WHERE with an immutable Boolean row predicate. The engine
 stores canonical text, column dependencies and exact function-call identities in index
-extension 3. Current catalog/record-space format 39 refuses all earlier files before writable data recovery;
+extension 3. Current catalog/record-space format 40 refuses all earlier files before writable data recovery;
 compiled-schema v12 retains CompiledSchemaIndex.Predicate (introduced in v10) and refuses earlier artifacts.
 No upgrade reader or wire change is introduced. Defaults remain unconditional indexes and
 no predicate. FALSE and UNKNOWN rows have no entry. A partial UNIQUE index permits repeated
@@ -2518,7 +2522,7 @@ canonical body. FROM-less correlated projections also retain provenance when the
 display name differs from the referenced column, or that column was already synthesized.
 An authored view name identical to a synthesized name is also expressed
 as a derived column list in that body; different catalog names already prove an explicit
-list supplied them. Star expansion avoids inventing aliases for synthesized names. That change retained SQL format 37; format 38 added applied-schema history and never shipped on its own; current format 39 records physical index owners.
+list supplied them. Star expansion avoids inventing aliases for synthesized names. That change retained SQL format 37; format 38 added applied-schema history and never shipped on its own; current format 40 records physical index owners.
 An older frozen star's same-name AS alias is indistinguishable from an authored re-alias;
 stored-body binding conservatively retains synthesized provenance for that shape (CS01015).
 New fully named same-name re-alias views persist an explicit output list. A mixed view can
@@ -2528,7 +2532,7 @@ An older explicit view column list matching a generated name is ambiguous too: t
 legacy(column1) AS SELECT CAST(1 AS BIGINT) as that body alone plus the name column1.
 It conservatively retains synthesized provenance and refuses NATURAL with CS01015; wrapping
 the view in a derived query with an explicit column list or recreating it resolves this. A reopen fixture writes the base's
-exact body and column contract through the unchanged kind-17 catalog writer in current format 39,
+exact body and column contract through the unchanged kind-17 catalog writer in current format 40,
 alongside a new view whose stored wrapper retains the explicit list. No format changes.
 Each BindItem join checks cancellation; NATURAL skips merged-column scans until a binding
 actually has UsingColumns. A synchronous parameter-read witness tests cancellation after
@@ -5445,7 +5449,7 @@ resolve those columns to the primary key first (including the legacy fallback),
 then to a matching unique index ordered deterministically by name. Foreign keys
 report `MATCH_OPTION = 'NONE'`; UPDATE_RULE and DELETE_RULE each report the stored
 RESTRICT, CASCADE, NO ACTION, SET NULL or SET DEFAULT action. Omitted SQL actions default
-to NO ACTION. Constraints are not deferrable; RESTRICT checks updates immediately and NO ACTION checks the complete statement state.
+to NO ACTION. RESTRICT checks updates immediately. NO ACTION checks the final statement state unless the foreign key is deferred.
 
 Constraint names remain unique within a table, as the catalog already requires,
 rather than within the entire SQL schema. Consequently `CHECK_CONSTRAINTS` and
@@ -6078,7 +6082,7 @@ project reference or InternalsVisibleTo change is required.
   format, no upgrade path.** The catalog stores the format version of the whole
   data file set, rows and the index trees that ride it (a kind-4 record for
   versions 1–3, a kind-8 record from version 4). The engine reads and writes
-  format 39 only: format 6's stamped rows in per-object page chains whose index keys use the
+  format 40 only: format 6's stamped rows in per-object page chains whose index keys use the
   temporal identity encoding (#1099, below), in index trees of B-tree page format
   2, which order entries by key, entry reference and writer (#1194,
   `Database.Indexing` DESIGN), decoded through each table's physical column
@@ -6703,7 +6707,7 @@ running platform.
 
 ## Per-index owners and bounded builds (#1808)
 
-SQL record-space format 39 and catalog registration kind 21 require a separate owner for every
+SQL record-space format 40 and catalog registration kind 21 require a separate owner for every
 physical index, including first Build and ordinary constraint trees. Each registration persists
 logical table id, name/kind/uniqueness, fixed root and physical owner id. Root headers must agree
 with that map; owners cannot alias a table, sequence, retired owner or another live tree. The
@@ -7666,8 +7670,11 @@ pin and context, two-session visibility and InMemory/TCP diagnostics and failure
 Automatic commit follows the same cancellation boundary as every other engine (#1246):
 once statement execution has completed, the session ends its context without forwarding the
 caller token. A cancellation during that commit cannot change success into an abort; real
-append and durability failures retain their existing outcomes. Explicit commit and rollback
-observe cancellation only before their shared end starts. See the Transactions DESIGN,
+append and durability failures retain their existing outcomes. When a deferred foreign-key check is pending, statement execution includes that validation
+for automatic commit. Explicit COMMIT runs validation under the transaction end gate, with the
+caller's token, before SqlDatabaseTransaction.CommitCoreAsync enters the kernel. A canceled or
+failed check rolls the writer back. An empty registration adds one branch to commit. Rollback
+and a kernel commit already in progress run to completion. See the Transactions DESIGN,
 "Ending a transaction", for the kernel rule. Catalog DDL that self-committed finishes
 mandatory cleanup with `CancellationToken.None` and delivers its committed result even if the
 caller canceled. A successful CREATE TABLE needs no retry; the table exists once after reopen.
@@ -7688,7 +7695,7 @@ Begin/Commit/Rollback commands (#1125), so END without a transaction reports the
 canonical `CS04002` message, "COMMIT requires an open transaction." The session
 dispatches their parsed AST before creating an auto-commit transaction. `BEGIN`
 opens a coordinator context; subsequent queries and DML share that context and
-its visibility snapshot. `COMMIT` awaits the coordinator's durable commit;
+its visibility snapshot. `COMMIT` validates pending foreign keys and awaits the coordinator's durable commit;
 `ROLLBACK` undoes row and index versions and releases locks. Closing the session,
 including EOF, explicit wire termination, or server shutdown, rolls back an open
 transaction before releasing the session. The C# transaction API and SQL control
@@ -7729,7 +7736,8 @@ stateDiagram-v2
     [*] --> Idle
     Idle --> Open: BEGIN
     Open --> Open: query or DML
-    Open --> Idle: COMMIT or ROLLBACK
+    Open --> Idle: successful COMMIT or ROLLBACK
+    Open --> Idle: deferred COMMIT check fails and rolls back
     Open --> Closed: disconnect rolls back
     Open --> Faulted: the kernel ends it under the caller
     Faulted --> Idle: ROLLBACK, or COMMIT failing with CS04005
@@ -7828,6 +7836,15 @@ The cache expires at statement end even inside an explicit transaction. Snapshot
 BEGIN-time catalog image serves metadata relations; integrity checks use the live,
 lock-protected definitions and latest-state row checks, never that older image.
 
+At a deferred check, READ COMMITTED admits a parent another transaction has since
+inserted. REPEATABLE READ requires the parent version to be visible in the fixed
+snapshot as well as still live. If another transaction committed the parent's deletion,
+both levels report the named foreign-key violation CS03039. PostgreSQL 16.15 reports
+23503 at READ COMMITTED and 40001 at REPEATABLE READ when the locking read encounters
+that deletion. SQL keeps the constraint identity in the commit diagnostic at both
+levels. [PostgreSQL parent lookup](https://github.com/postgres/postgres/blob/REL_16_15/src/backend/utils/adt/ri_triggers.c#L338-L384)
+and [fixed-snapshot lock failure](https://github.com/postgres/postgres/blob/REL_16_15/src/backend/executor/nodeLockRows.c#L218-L224).
+
 Foreign-key child ordinals bind when their owning `SqlBoundTable` is built; referenced
 ordinals and effective collations bind lazily in the parent's bound version (#1366).
 The immutable constraint's column-list identity keys each projection, with weak keys
@@ -7909,14 +7926,15 @@ so child-first names and cyclic reference graphs provision deterministically.
 `SqlPlanExecutor` enforces checks and outgoing references on inserted or updated
 rows, and incoming references on parent deletes or key changes. Checks reject a
 false result; SQL unknown/null passes. Foreign keys with null components are
-not checked (MATCH SIMPLE). A non-null child key needs a parent visible through
-the statement snapshot. Delete defaults to `NO ACTION`; `CASCADE` collects the
+not checked (MATCH SIMPLE). An immediate non-null child key needs a parent visible through
+the statement snapshot. A deferred constraint records the child for validation at SET
+CONSTRAINTS IMMEDIATE or commit. Delete defaults to `NO ACTION`; `CASCADE` collects the
 transitive closure of child deletions into the same statement apply bracket (see
 [The cascade walk](#the-cascade-walk-a-worklist-not-a-recursion) below); under a
 snapshot fixed at the transaction's begin, every child version in that closure must
 be one the snapshot sees
 ([Cascades under a fixed snapshot](#cascades-under-a-fixed-snapshot-1370)). Parent key
-updates execute their stored ON UPDATE action through the same statement closure; RESTRICT is immediate and NO ACTION sees its final state.
+updates execute their stored ON UPDATE action through the same statement closure; RESTRICT is immediate and immediate NO ACTION sees the closure's final state.
 
 Checks require Boolean predicates made from supported deterministic row
 expressions. Parameters, subqueries, aggregates, unsupported functions and casts
@@ -7947,13 +7965,79 @@ in the key, including its duplicate check. A single numeric or Boolean offending
 value is carried when available; strings, binary values and composite keys are
 omitted, including the encoded index exception that could disclose them.
 
-**Referential enforcement locks parent rows, not reference graphs.** Every
+### Deferred foreign-key validation
+
+A non-null child key queues its existence check in deferred mode for any parent action.
+The physical write path also records replacement child versions whose key is unchanged. This
+preserves a witness when several actions replace the same child in one statement. PostgreSQL's
+RI update trigger can omit an unchanged key on a row inserted by an earlier transaction.
+Parent deletes and parent key updates queue incoming checks for NO ACTION. RESTRICT checks at
+the statement. CASCADE, SET NULL and SET DEFAULT apply their row changes in the statement's
+physical bracket. After SET DEFAULT, a child that still references the departing key must have
+a replacement parent in the statement's final state. That check is immediate. A different
+key assigned by the action follows the child's foreign-key mode, as in PostgreSQL's
+`ri_set` in `src/backend/utils/adt/ri_triggers.c`. ADD CONSTRAINT checks existing data at once. TRUNCATE retains its structural reference check and
+explicit-transaction refusal. COPY TO exports rows.
+
+The SQL catalog stores the two timing bits with each foreign key. A transaction starts with
+each declaration's initial mode. SET CONSTRAINTS ALL overrides the defaults, and a named SET
+overrides the current ALL setting for its constraints. A new ALL supersedes earlier named
+settings. Unqualified names resolve in the default schema. A schema-qualified name selects
+every constraint of that name in the schema. IMMEDIATE validates its selection before changing
+any mode or consuming any pending key. A failure preserves the entries and modes for repair.
+
+SqlDeferredForeignKeys groups live child version locations by constraint identity and encoded
+unique parent key. A child insert adds its new row location. A child update removes its old
+location and records the replacement. A delete removes its old location. A parent NO ACTION
+delete or key change records committed children that reference the departing key, including
+the writer's own children. Duplicate locations add no entry. These updates run with heap and
+index mutations under the physical statement bracket, including INSERT SELECT, conflict
+updates, UPDATE FROM, MERGE and cascaded writes. The bracket's memory undo restores the
+previous locations if result preparation or any later effect fails.
+
+At COMMIT or SET CONSTRAINTS IMMEDIATE, each distinct pending key needs one exact probe of
+the unique parent index unless a concurrent update or delete retires the matched version.
+The probe sees the transaction's own writes and committed parents. An absent key, including
+one inserted only by another open transaction, fails immediately without a gap lock.
+For a match, validation takes Shared on `LockResource.Entry(parent.ObjectId, rowLocation)`.
+A parent deleter or updater takes Exclusive on the same row. If that writer already holds
+the lock, validation waits. Rollback restores the original version. A committed tombstone
+causes a fresh probe of the same key so a replacement parent can satisfy the check.
+Under READ COMMITTED a current committed replacement qualifies. If the opening snapshot includes
+an older active transaction, validation pins the pruning horizon before its first probe so the old
+version survives the wait and stamp check. Otherwise its own transaction sequence supplies that floor.
+REPEATABLE READ already holds its snapshot horizon. The matched parent writer must also be
+visible to that fixed snapshot.
+
+The Shared grant lasts through kernel publication, including when SET CONSTRAINTS IMMEDIATE
+has already consumed the pending key. A later parent deleter or key updater must obtain its
+Exclusive row lock before inspecting children, so it sees the committed child after the wait.
+Transactions validating different parent rows can proceed concurrently. A cycle between
+row locks uses ordinary deadlock detection. Concurrent deferred child inserts each validate
+their own parent. A child that releases a reference also finds and locks its parent under
+current committed visibility. Incoming checks and actions exclude undecided inserts.
+
+The transaction's deferred queue and its undo history share a byte limit equal to the engine's
+StatementMemoryBudget. Each witness change reserves 256 bytes plus encoded key length and an
+additional 512 bytes for a new distinct key. A mode change reserves 320 bytes plus 96 per
+previous named mode, selected constraint and consumed key. Checks charge before retaining the
+change, accounting for other statement buffers still live when recording it. Rollback restores
+earlier charges together with the entries. Successful validation
+retains its before-images through transaction end for savepoint rollback. CS05098 refuses an
+over-budget statement and leaves the transaction active.
+
+COMMIT and automatic commit report a missing parent with CS03039 and the constraint name.
+Rollback undoes all row and index writes before the session becomes available again. Disposal
+and pooled-session cleanup roll back an open writer. Wire errors use the existing Error and
+Ready frames.
+
+**Immediate referential enforcement uses parent row locks.** Every
 constraint check needs one guarantee from the lock manager: *before a statement
 reads a table's latest state for some key, every other writer of that key is
 already decided* — committed, or rolled back with its undo complete. Two
 conflicting locks on the **parent row** deliver it:
 
-- A child writer (INSERT, or an UPDATE that sets a foreign key) takes `Shared`
+- In immediate mode a child writer (INSERT, or an UPDATE that sets a foreign key) takes `Shared`
   on the parent row version it matched, then re-checks that version's stamps
   under the lock. Holding it is what stops a concurrent parent delete from
   admitting an orphan; the stamp check is what rejects a parent the writer's own
@@ -7973,7 +8057,7 @@ conflicting locks on the **parent row** deliver it:
   incompatible, so by the time that read happens every child writer that acquired
   *or released* a reference to the row has been decided.
 
-Table-grain locks stay intent-only: `IntentShared` on the adjacent tables a
+Immediate table-grain grants stay intent-only: `IntentShared` on the adjacent tables a
 statement reads for constraint purposes, which is compatible with other writers'
 `IntentExclusive` and blocks only table-grain DDL, keeping parent definitions
 stable for the life of the statement. A parent's plain or joined non-key UPDATE takes no child
@@ -9599,7 +9683,7 @@ a deferred failure stays deferred. Constant conversion retains parameter provena
 Statistical transitions and JSON's grouped conversions
 retain their contracts. CHECK and SQL function creation fully bind
 before publication, as defaults, views and partial predicates already do. Accepted definitions
-round-trip through file reopen. SQL format 39 includes applied-schema history and index owners. View columns are not migrated;
+round-trip through file reopen. SQL format 40 includes applied-schema history and index owners. View columns are not migrated;
 common-type resolution changes neither format nor compatibility policy. This follows PostgreSQL parse_expr.c:1742-1763,2244-2255 and
 parse_coerce.c:1357-1456. Bound selectors retain their SQL type and member/index overload;
 evaluation converts alternatives to that type before access.
@@ -9810,7 +9894,7 @@ two questions for the planner: *what objects exist* (with stable identities) and
 #### Catalog: Standalone sequences and shared allocation (#1717, SQ-S1)
 
 SQL format **28** introduced kind **18** sequence definitions and kind **19** reservations;
-format **29** introduced kind 18 ownership; current format **39** retains it and refuses earlier files. Kind 18 stores object id, SQL namespace, relation name, integer type, START,
+format **29** introduced kind 18 ownership; current format **40** retains it and refuses earlier files. Kind 18 stores object id, SQL namespace, relation name, integer type, START,
 INCREMENT, MINVALUE, MAXVALUE, CACHE and CYCLE as a typed tuple. Kind 19 stores object id,
 durable endpoint and a called flag; a false flag persists an explicit restart before first use.
 Earlier database formats are refused by the existing format gate; compiled-schema v12 is current.
@@ -10138,7 +10222,7 @@ Typed-schema worker handoff and joint crash/wire convergence are described in SQ
 CS02064 identifies a missing assignment cast for an old value, USING result or default (42804).
 Existing constraint, conversion, view, locking and storage codes retain their conditions.
 SQL format 27 introduced table extension 7's RecastDefault Boolean beside each missing-value literal
-(format 28 added sequence records; the current format is 39); earlier SQL files are refused without an upgrade reader. Compiled-schema v11, dense row encoding,
+(format 28 added sequence records; the current format is 40); earlier SQL files are refused without an upgrade reader. Compiled-schema v11, dense row encoding,
 replacement markers and reclamation intents are unchanged. The language assembly
 adds the public sealed SqlAlterColumnTypeAction leaf and SqlExpressionRenderer.Render(SqlAlterTableExpression)
 overload; canonical rendering quotes the AST's decoded domain name, including names whose actual
@@ -10468,7 +10552,7 @@ domain conversions require opt-in because application casts are unknown to the s
 existing metadata-only gating stays unchanged.
 
 Kind 9 identifies joint jobs with Joint/ step kinds; kind 6 and kind 14 keep their encodings.
-SQL catalog/record-space format 34 introduced this kind-9 meaning (#1152). Current format 39
+SQL catalog/record-space format 34 introduced this kind-9 meaning (#1152). Current format 40
 also fences the separate tree owners and classification steps described below; every earlier
 format is refused by the existing read-only gate, with no upgrade reader.
 Compiled-schema v12 stays current. There is no new public interface, reference or wire message.
@@ -10506,7 +10590,7 @@ unless the declaration has that index name or the plan drops it. A declared name
 a script claim, including a stale receipt. Publication refuses duplicate index names with
 CS05060 before opening its catalog transaction. Dropping a preserved index dependency column
 refuses before intent save with CS03105, naming the blocking index through CS03056 (#1821).
-Every tree has its own owner in format 39 (#1808). Index drops and same-name replacements
+Every tree has its own owner in format 40 (#1808). Index drops and same-name replacements
 keep the heap when its physical layout permits; kind 14 reclaims the separate old tree owner.
 The former heap-owned replacement exception no longer forces RewriteOwner. Kind 9 records Joint/KeepOwner or
 Joint/RewriteOwner for each existing target. Empty Build, RunMigrationsInline, ApplySchemaAsync
@@ -10615,7 +10699,7 @@ Before any inline DDL commits, the provisioner classifies the complete rendered 
 UNIQUE, FK and NOT NULL validation, bounded facet changes and required/domain column backfills.
 Cheap additions, drops and other steps in that plan remain unpublished too. Additive index
 changes, drops and same-name replacements keep their heaps using the separate tree owners
-required by format 39 (#1808). One catalog commit publishes every change and
+required by format 40 (#1808). One catalog commit publishes every change and
 the applied marker.
 RunMigrationsInline, empty-table Build and ApplySchemaAsync use the same joint executor inline
 (#1778, SQ-A6). Default-only changes publish jointly, including SET and DROP DEFAULT.
@@ -10728,7 +10812,7 @@ emptiness probe. An empty or fully tombstoned table retains 49a's exception for 
 table and evaluator per scan. Metadata-only admission visits no heap rows or retained trees;
 JointSpace still supplies the metadata floor, publication bound, engine reserve and watchdog.
 Index drops, same-name replacements and constraint removal keep the heap when its layout
-permits. Each retired tree is reclaimed separately under format 39 (#1808). Script-index preservation and the
+permits. Each retired tree is reclaimed separately under format 40 (#1808). Script-index preservation and the
 existing declared-name precedence remain unchanged; promotion policy is not changed here.
 
 No new durable boundary is introduced. Inline/default/kept-layout crash images cover every
@@ -10875,7 +10959,7 @@ The #1443 review kept record-space format 11 unchanged. #1437 advances it to 12 
 
 #### Catalog: Applied-schema history and held declarations (#1779, SQ-A7)
 
-SQL record-space format 38 introduced catalog kind 20, distinct from the current kind-6 state; format 38 never shipped on its own. Current format 39 retains that history and adds physical per-index owners.
+SQL record-space format 38 introduced catalog kind 20, distinct from the current kind-6 state; format 38 never shipped on its own. Format 39 added physical per-index owners. Format 40 retains both records and adds foreign-key timing.
 Each hash-only history entry stores ContentHash, FirstAppliedGeneration and LastAppliedGeneration.
 Entries are never evicted: forgetting one could let an old opted-in declaration delete newer data.
 A chunk holds at most 32 entries. With 64-character SHA-256 hashes each entry is 86 encoded bytes;
@@ -10997,7 +11081,7 @@ would tell every caller the value is changeable and then guard that promise at
 runtime.
 
 Table metadata extension version 2 introduced one collation identifier per column
-after the existing constraints. Current format 39 requires the complete table extension 8 record,
+after the existing constraints. Current format 40 requires the complete table extension 9 record,
 including resolved-call vectors, identity facets and frozen missing-value literals described below. Column additions,
 drops, and restart preserve explicit overrides. An index inherits its key
 columns' effective collations; the SQL engine verifies index eligibility and
@@ -11075,7 +11159,7 @@ codec, the key encoding and every comparison read, so they do not consult the do
   column (the primary key's implicit NOT NULL).
 - **Persistence: table extension version 4** (data-storage format 7). After the dropped
   ordinals, one optional string per live column, NULL for a column of a built-in type,
-  which this catalog always writes. Current format 39 also requires extension 8's OnUpdate byte, alongside call vectors, identity facets and the missing-value literals and TYPE default-assignment flags introduced in extension 7;
+  which this catalog always writes. Current format 40 also requires extension 9's foreign-key timing byte and extension 8's OnUpdate byte, alongside call vectors, identity facets and the missing-value literals and TYPE default-assignment flags introduced in extension 7;
   the format gate refuses earlier databases rather than loading their definitions. A persisted blank
   name fails the load with `SqlCatalogException`, as does a blank `domainName` at the
   column's constructor (`ArgumentException`).
@@ -11335,7 +11419,7 @@ then child locks in ascending ObjectId order, rechecking identity and ownership 
 #### Catalog: Constraint persistence
 
 Table records append a versioned extension after ownership: its current version is
-`6` (#1122), followed by constraint count and each immutable foreign-key/check definition.
+`9`, followed by constraint count and each immutable foreign-key/check definition.
 Later fields retain collations, physical layout, domains, call vectors and identity facets. A reference
 stores its ordered local and target columns, target SQL namespace/table, and
 one of five delete actions in its action byte: `RESTRICT` (0), `CASCADE` (1),

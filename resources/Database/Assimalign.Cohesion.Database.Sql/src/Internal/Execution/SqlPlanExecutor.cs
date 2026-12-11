@@ -982,7 +982,7 @@ internal sealed partial class SqlPlanExecutor
             return await statement.Coordinator.ApplyStatementAsync(statement.Transaction, async bracket =>
             {
                 int applied = 0;
-                foreach (var (pageId, slotIndex, oldValues, _, _) in replacements)
+                foreach (var (pageId, slotIndex, oldValues, newValues, _) in replacements)
                 {
                     if ((applied++ & 63) == 0) { cancellationToken.ThrowIfCancellationRequested(); }
                     EnsureLatestVersion(plan.Table, pageId, slotIndex, statement.Transaction.Sequence);
@@ -995,7 +995,7 @@ internal sealed partial class SqlPlanExecutor
                     // location gets fresh entries with the same writer.
                     TombstoneVersion(statement, bracket, pageId, slotIndex);
                     await TombstoneIndexEntriesAsync(
-                        statement, indexes, plan.Table, oldValues, SqlRecordLocation.Pack(pageId, slotIndex), cancellationToken).ConfigureAwait(false);
+                        statement, indexes, plan.Table, oldValues, SqlRecordLocation.Pack(pageId, slotIndex), cancellationToken, newValues).ConfigureAwait(false);
 
                 }
                 // Release every replaced unique mapping before inserting replacements,
@@ -1113,7 +1113,7 @@ internal sealed partial class SqlPlanExecutor
                             cancellationToken.ThrowIfCancellationRequested();
                             TombstoneVersion(statement, bracket, update.Location.PageId, update.Location.SlotIndex);
                             await TombstoneIndexEntriesAsync(statement, GetLiveIndexes(update.Table, statement), update.Table, update.OldValues,
-                                SqlRecordLocation.Pack(update.Location.PageId, update.Location.SlotIndex), cancellationToken).ConfigureAwait(false);
+                                SqlRecordLocation.Pack(update.Location.PageId, update.Location.SlotIndex), cancellationToken, update.NewValues).ConfigureAwait(false);
                         }
                         foreach (var update in updates.Values)
                         {
@@ -1424,6 +1424,10 @@ internal sealed partial class SqlPlanExecutor
         ulong entryReference,
         CancellationToken cancellationToken)
     {
+        if (table.HasDeferrableForeignKeys)
+        {
+            ChangeDeferredChildWitnesses(statement, table, values, entryReference, add: true, cancellationToken);
+        }
         foreach (var liveIndex in indexes)
         {
             if (!MatchesIndex(table, liveIndex.Metadata, values, prepared: true)) { continue; }
@@ -1460,8 +1464,17 @@ internal sealed partial class SqlPlanExecutor
         SqlCatalogTable table,
         object?[] values,
         ulong entryReference,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        object?[]? replacement = null)
     {
+        if (table.HasDeferrableForeignKeys)
+        {
+            ChangeDeferredChildWitnesses(statement, table, values, entryReference, add: false, cancellationToken);
+        }
+        if (_catalog.HasIncomingDeferrableReferences(table))
+        {
+            RecordDeferredParentRemoval(statement, table, values, replacement, cancellationToken);
+        }
         foreach (var liveIndex in indexes)
         {
             if (!MatchesIndex(table, liveIndex.Metadata, values, prepared: true)) { continue; }
@@ -1542,8 +1555,7 @@ internal sealed partial class SqlPlanExecutor
     }
 
     /// <summary>
-    /// Reads the writer and deleter stamps of the row version in a slot. The caller holds the
-    /// row's exclusive lock, so the slot holds a live version the purge cannot reclaim.
+    /// Reads the writer and deleter stamps of a retained row version under its row lock.
     /// </summary>
     /// <exception cref="StorageCorruptionException">
     /// The slot holds a record too short for its version stamps: damage, not a version to retry
