@@ -1,6 +1,6 @@
 using System;
 
-namespace Assimalign.Cohesion.Database.Blob.Catalog;
+namespace Assimalign.Cohesion.Database.Blob.Internal;
 
 /// <summary>Describes a complete blob version and references the head of its immutable chunk chain.</summary>
 /// <param name="ContainerId">The containing container's stable identity.</param>
@@ -12,7 +12,7 @@ namespace Assimalign.Cohesion.Database.Blob.Catalog;
 /// <param name="ModifiedAt">The time this version was written.</param>
 /// <param name="Checksum">The CRC-32 checksum of the complete content.</param>
 /// <param name="HeadLocation">The encoded head chunk location; zero for empty content.</param>
-public readonly record struct BlobCatalogEntry(
+internal readonly record struct BlobCatalogEntry(
     Guid ContainerId,
     string Name,
     long Length,

@@ -1,5 +1,3 @@
-using Assimalign.Cohesion.Database.Blob.Catalog;
-
 namespace Assimalign.Cohesion.Database.Blob.Internal;
 
 /// <summary>

@@ -719,7 +719,7 @@ public sealed class BlobDatabaseEngine : DatabaseEngine
                 throw new DatabaseException(message, [new Types.Diagnostic
                 { Code = "CB06005", Message = message, Severity = Types.DiagnosticSeverity.Error }], exception);
             }
-            catch (Blob.Catalog.BlobCatalogException exception)
+            catch (BlobCatalogException exception)
             {
                 storage?.Dispose();
                 throw new DatabaseException(exception.Message, [new Types.Diagnostic

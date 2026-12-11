@@ -2,13 +2,12 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 
-using Assimalign.Cohesion.Database.Blob.Internal;
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Transactions;
 
-namespace Assimalign.Cohesion.Database.Blob.Catalog;
+namespace Assimalign.Cohesion.Database.Blob.Internal;
 
-public sealed partial class BlobCatalog
+internal sealed partial class BlobCatalog
 {
     private sealed class Reference
     {
@@ -29,7 +28,7 @@ public sealed partial class BlobCatalog
     }
 
     [global::System.Diagnostics.DebuggerDisplay("Versions Count={Count}")]
-    [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Blob.Catalog.BlobCatalog.Versions.DebugView))]
+    [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Blob.Internal.BlobCatalog.Versions.DebugView))]
     private sealed class Versions
     {
         private readonly Dictionary<(PageId Page, int Slot), Reference> _locations = new();
@@ -187,18 +186,18 @@ public sealed partial class BlobCatalog
 
         private sealed class DebugView
         {
-            private readonly global::Assimalign.Cohesion.Database.Blob.Catalog.BlobCatalog.Versions _target;
+            private readonly global::Assimalign.Cohesion.Database.Blob.Internal.BlobCatalog.Versions _target;
 
-            public DebugView(global::Assimalign.Cohesion.Database.Blob.Catalog.BlobCatalog.Versions value)
+            public DebugView(global::Assimalign.Cohesion.Database.Blob.Internal.BlobCatalog.Versions value)
             {
                 _target = value;
             }
 
-            public global::Assimalign.Cohesion.Database.Blob.Catalog.BlobCatalog.Reference? First => _target.First;
-            public global::Assimalign.Cohesion.Database.Blob.Catalog.BlobCatalog.Reference? Current => _target.Current;
+            public global::Assimalign.Cohesion.Database.Blob.Internal.BlobCatalog.Reference? First => _target.First;
+            public global::Assimalign.Cohesion.Database.Blob.Internal.BlobCatalog.Reference? Current => _target.Current;
             public bool TerminalKnown => _target.TerminalKnown;
             public int Count => _target.Count;
-            public global::System.Collections.Generic.LinkedListNode<global::Assimalign.Cohesion.Database.Blob.Catalog.BlobCatalog.Versions>? MaintenanceNode => _target.MaintenanceNode;
+            public global::System.Collections.Generic.LinkedListNode<global::Assimalign.Cohesion.Database.Blob.Internal.BlobCatalog.Versions>? MaintenanceNode => _target.MaintenanceNode;
             public global::System.Func<global::Assimalign.Cohesion.Database.Blob.Internal.CatalogRecord, bool> Matches => _target.Matches;
             public global::System.Action Retire => _target.Retire;
         }

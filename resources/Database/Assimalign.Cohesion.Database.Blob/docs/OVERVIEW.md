@@ -131,22 +131,21 @@ and inherits no unsupported query-language operation.
 
 ## Catalog component
 
-The Catalog component is part of `Assimalign.Cohesion.Database.Blob`, with public types in `src/Catalog/` and helpers in `src/Internal/Catalog/`. Its namespaces are unchanged; it is not a separate project or assembly. The [model component boundaries](DESIGN.md#model-component-boundaries) govern its dependencies.
+The Catalog component is internal to `Assimalign.Cohesion.Database.Blob` and lives in `src/Internal/Catalog/`. The [model component boundaries](DESIGN.md#model-component-boundaries) govern its dependencies.
 
 ### Catalog: Blob catalog
 
-The `src/Catalog/` component persists the containers and blob metadata of
-one logical database through the sealed `BlobCatalog`, which `BlobCatalog.Open` returns; its
-record and codec are internal. It depends on the Database root for the ownership vocabulary, Blob.Storage
-for record access, and the shared Storage and Transactions kernels for durability and MVCC.
+The catalog persists the containers and blob metadata of one logical database. It depends on the Database
+root for the ownership vocabulary, Blob.Storage for record access, and the shared Storage and
+Transactions kernels for durability and MVCC.
 
-Open `BlobCatalog` after the database coordinator has scrubbed recovered records. Container
+The engine opens `BlobCatalog` after the database coordinator has scrubbed recovered records. Container
 records carry a stable identity, case-sensitive name, `DatabaseObjectOwner`, and optional owning
 schema. Blob records carry the container identity, name, length, media type, entity tag,
 creation/modification times, content checksum, and chunk-chain head.
 
-Supply a `TransactionContext` to every mutation and a `TransactionSnapshot` to every read.
-The caller acquires the model locks and owns commit or rollback. The catalog never commits
+The engine supplies a `TransactionContext` to every catalog mutation and a `TransactionSnapshot`
+to every read. It acquires the model locks and owns commit or rollback. The catalog never commits
 the supplied transaction. Its metadata shares the content storage and journal so publication
 of a new head and its chunks has one logical commit decision.
 
@@ -195,8 +194,8 @@ Deadline-dependent peers and busy test drivers use the linked Storage test helpe
 ## Confirmed decode failures (#1372)
 
 Storage's D1 seqlock confirms private record copies before models decode them. Malformed
-copies report the existing corruption code with page and slot. Direct catalog APIs retain
-their model exception type and cause; engine boundaries use the common corruption exception. The shared version store rejects records shorter than its
+copies report the existing corruption code with page and slot. Internal catalog operations retain
+their model exception type and cause. Engine boundaries use the common corruption exception. The shared version store rejects records shorter than its
 16-byte stamp header and retains failed undo/prune work for retry. StorageCorruptionException
 adds a record-scoped constructor and nullable SlotIndex. Formats and wire frames are unchanged.
 
@@ -248,13 +247,13 @@ paths retain their allocation and exception-identity behavior.
 
 ## Internal convention maintenance
 
-Internal conflict/resource helpers and private names follow the coding rules. Public component namespaces, transfer behavior and error identities are preserved; see [DESIGN.md](DESIGN.md).
+Internal conflict/resource helpers and private names follow the coding rules. See [DESIGN.md](DESIGN.md) for the Storage namespace, transfer behavior and error identities.
 
 ## Direct catalog diagnostics
 
 `BlobCatalogException.Diagnostics` is non-null and preserves the existing catalog error identities
 without changing exception ancestry or message text. See [DESIGN.md](DESIGN.md#direct-catalog-diagnostic-carriers)
-for producer codes and the legacy public-constructor contract.
+for producer codes and the constructors that leave the collection empty.
 
 ## Shared lifecycle diagnostic completion
 

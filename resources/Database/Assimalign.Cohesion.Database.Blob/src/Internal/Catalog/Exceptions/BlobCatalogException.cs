@@ -3,10 +3,10 @@ using System.Collections.Generic;
 
 using Assimalign.Cohesion.Database.Types;
 
-namespace Assimalign.Cohesion.Database.Blob.Catalog;
+namespace Assimalign.Cohesion.Database.Blob.Internal;
 
 /// <summary>Reports malformed or unsupported persisted blob catalog metadata.</summary>
-public sealed class BlobCatalogException : Exception
+internal sealed class BlobCatalogException : Exception
 {
     /// <summary>Gets the structured diagnostics; empty when none were supplied.</summary>
     public IReadOnlyList<Diagnostic> Diagnostics { get; } = Array.Empty<Diagnostic>();
