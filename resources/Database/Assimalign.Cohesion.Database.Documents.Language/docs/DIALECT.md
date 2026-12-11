@@ -984,7 +984,7 @@ typed-column trial pins the surviving left and right representatives through Jso
 scale (3.00 and 4.50). The same generator runs 288 cases over TCP; the wider conformance corpus
 checks equality, budgets and both transports.
 
-## Window stage (#1805, OQ-W1/OQ-W2)
+## Window stage (#1805)
 
 OVER accepts an inline (PARTITION BY ... ORDER BY ...) specification, OVER name, or a
 parenthesized copy (name ...). WINDOW name AS (...) declarations follow GROUP BY, GROUP AS
@@ -1078,10 +1078,12 @@ ordering fails CD01048. ROW_NUMBER, RANK, DENSE_RANK, PERCENT_RANK, CUME_DIST, N
 and LEAD refuse explicit frames with CD01049.
 
 ```text
-frame       ::= (ROWS | RANGE) (bound | BETWEEN bound AND bound)
+frame       ::= (ROWS | RANGE | GROUPS) (bound | BETWEEN bound AND bound) [ exclusion ]
+exclusion   ::= EXCLUDE (CURRENT ROW | GROUP | TIES | NO OTHERS)
 bound       ::= UNBOUNDED PRECEDING | offset PRECEDING | CURRENT ROW
               | offset FOLLOWING | UNBOUNDED FOLLOWING
-offset      ::= [ + ] nonnegative-Int64-literal
+offset      ::= [ + ] nonnegative-Int64-literal       (ROWS, GROUPS)
+              | [ + ] nonnegative-Decimal-literal     (RANGE)
 modifiers   ::= [ FROM (FIRST | LAST) ] [ (RESPECT | IGNORE) NULLS ]
 ```
 
@@ -1089,9 +1091,37 @@ The short form ends at CURRENT ROW. UNBOUNDED FOLLOWING cannot start a frame, UN
 PRECEDING cannot end one, and the start category must precede or equal the end category in the
 order shown above (CD01047). Same-direction offsets can yield an empty frame. ROWS counts in
 window order, zero means the current row, and the result intersects the partition. Even
-9223372036854775807 cannot wrap across it. Dynamic or noninteger offsets refuse with CK00001.
-RANGE CURRENT ROW includes every peer. RANGE with an offset, GROUPS and EXCLUDE remain
-located CK00001 for OQ-W3.
+9223372036854775807 cannot wrap across it. GROUPS counts distinct ORDER BY peer groups and
+includes every row of the selected groups. ROWS retains CK00001 for unsupported offsets.
+An invalid GROUPS offset gives CD01056. An invalid RANGE offset gives CD01055. OQL accepts
+literal offsets with an optional leading plus. Couchbase also accepts static expressions.
+The short form cannot start at FOLLOWING because its end is CURRENT ROW.
+[Couchbase frame extents](https://github.com/couchbase/query/blob/6d40d1dd/semantics/semantics_agg.go#L155-L205)
+
+RANGE CURRENT ROW includes every peer. An offset RANGE requires exactly one effective ordering
+term (CD01054 for multiple terms). PRECEDING subtracts the offset in ascending order and adds
+it in descending order. FOLLOWING reverses those operations. Numeric comparisons include keys
+equal to the boundary. OQL compares coefficients on a common decimal scale, including when
+the mathematical boundary lies outside Decimal. Ordinary OQL numeric normalization applies
+before boundary arithmetic. The offset moves neither a NULL nor a MISSING key. Each uses its
+own peer boundary, as in the Couchbase operator. A current Boolean, string, array or object
+produces an empty offset frame. With a numeric current key, nonnumeric candidates retain
+their ordering position. A frame bounded on both sides by numeric keys excludes them, and an
+unbounded side can include them. Explicit NULLS placement applies to the comparison.
+[Couchbase ordering restriction and default results](https://github.com/couchbaselabs/docs-devex/blob/c3bb1549/modules/n1ql/pages/n1ql-language-reference/window.adoc#L252-L257),
+[ordering-key arithmetic](https://github.com/couchbase/query/blob/6d40d1dd/execution/window.go#L1055-L1082)
+and [candidate collation](https://github.com/couchbase/query/blob/6d40d1dd/execution/window.go#L1213-L1236).
+
+EXCLUDE follows an explicit frame (CD01057). All three units use the same peer definition.
+CURRENT ROW removes the current physical row. GROUP removes it and all of its peers. TIES
+removes the other peers and preserves the current row only if the bounds include it. NO OTHERS
+is the default and can be written explicitly. Aggregate and frame value functions use the
+remaining members. FIRST_VALUE, LAST_VALUE and NTH_VALUE apply their null treatment to that
+sequence. RATIO_TO_REPORT applies exclusion to the denominator and keeps the current numerator.
+The eight ranking and navigation calls retain CD01049 for every explicit frame.
+[Couchbase exclusions](https://github.com/couchbaselabs/docs-devex/blob/c3bb1549/modules/n1ql/pages/n1ql-language-reference/window.adoc#L312-L338),
+[value selection](https://github.com/couchbase/query/blob/6d40d1dd/execution/window.go#L843-L885)
+and [ratio evaluation](https://github.com/couchbase/query/blob/6d40d1dd/execution/window.go#L1523-L1543).
 
 With no frame, an unordered aggregate or frame value function sees the whole partition. With
 ORDER BY it sees RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW, through the last peer.
@@ -1118,11 +1148,32 @@ and [LAST_VALUE](https://github.com/couchbaselabs/docs-devex/blob/c3bb1549/modul
 LAG and LEAD preserve MISSING when they read a missing target under RESPECT NULLS.
 Other window and aggregate functions refuse a nulls modifier with CD01051.
 
-Each whole-partition aggregate folds once. For a changing frame with an unbounded start,
-deterministic built-ins advance one state through each newly admitted row. Moving starts replay
-members. On a changing frame, callback aggregates and volatile aggregate arguments replay per
-output row and share the statement's 1,000,000-visit
-limit (CD05024). Every member visit consumes statement work (CD05020). EXPLAIN's WindowAggregate
+A whole-partition aggregate folds once. A deterministic built-in can extend an unexcluded
+prefix in window order. A moving start or exclusion uses these transitions over at most three
+ordered intervals.
+
+| Function | Moving state |
+| --- | --- |
+| COUNT(*) and COUNT(expr) | COUNT(*) keeps an interval count. COUNT(expr) records admission in packed flags and skips NULL and MISSING. |
+| BOOL_AND, BOOL_OR, EVERY | Record Boolean admission and truth in packed flags and maintain both counts. |
+| SUM, AVG, RATIO_TO_REPORT denominator | Add and remove exact scaled integers when the sum of absolute values at the highest active scale fits a 96-bit Decimal coefficient. Preserve the ordinary fold's result scale. A negative zero input, mixed-scale zero result or possible intermediate rounding or overflow switches the rest of the partition to ordered replay. AVG divides by the admitted count. |
+| STDDEV, VARIANCE | Add and remove exact scaled first and second moments, then use the ordinary sample-statistic finalization. |
+| MIN, MAX, including DISTINCT | Monotonic queues retain live candidates under the OQL value comparer. The earliest equal value in window order wins. |
+| ARRAY_AGG and remaining DISTINCT aggregates | Replay in order to preserve array order, distinct admission and result representation. |
+| Arguments containing subqueries | Replay moving frames to preserve when the subquery executes. |
+| Registered aggregates and volatile arguments | Replay changing frames in order. A successful nonempty callback fold finishes once. |
+
+Numeric moving aggregates retain one Decimal and an admission flag per partition position.
+An extremum releases a candidate's payload when it expires or a better value displaces it.
+The executor releases moving state at partition exit. If the state or a row's evaluation
+and result do not fit the statement memory budget together, it releases the moving state,
+replays that row's frame in window order and finishes the partition by ordered replay.
+
+OQL normalizes finite floating inputs to Decimal before aggregation. Computed Int64 inputs
+participate in decimal arithmetic. The existing numeric type and overflow diagnostics apply.
+Callbacks and volatile aggregate arguments share a 1,000,000-member replay limit across the
+statement (CD05024). Boundary moves, transitions, comparisons and member visits consume
+statement work (CD05020). EXPLAIN's WindowAggregate
 details give the written or default frame for functions that use one.
 
 Function registration reserves all twelve window names: ROW_NUMBER, RANK, DENSE_RANK,

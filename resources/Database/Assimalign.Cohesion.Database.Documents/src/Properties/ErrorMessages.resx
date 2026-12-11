@@ -263,6 +263,7 @@
   <data name="StatementTooComplex" xml:space="preserve"><value>Statement too complex: running it needs more stack than the executing thread has left. Reduce its query and expression nesting, or run it on a thread with a larger stack.</value></data>
   <data name="WindowPlacementInvalid" xml:space="preserve"><value>Window functions require OVER in a projection or ORDER BY.</value></data>
   <data name="WindowFunctionDeferred" xml:space="preserve"><value>This window function or modifier is not supported.</value></data>
+  <data name="WindowRangeOrderArity" xml:space="preserve"><value>A RANGE offset frame requires exactly one ORDER BY term.</value></data>
   <data name="WindowFrameOrderRequired" xml:space="preserve"><value>An explicit window frame requires ORDER BY.</value></data>
   <data name="WindowFrameFunctionInvalid" xml:space="preserve"><value>This function does not accept an explicit window frame.</value></data>
   <data name="WindowFromInvalid" xml:space="preserve"><value>FROM FIRST or FROM LAST requires NTH_VALUE.</value></data>

@@ -17,16 +17,33 @@ internal sealed class DocumentSampleStatistics
 
     internal DocumentSampleStatistics() { }
 
-    internal void Add(decimal value)
+    internal static BigInteger ScaleFactor(int scale) => _powers[28 - scale];
+
+    internal static BigInteger Scaled(decimal value)
     {
         Span<int> bits = stackalloc int[4];
         decimal.GetBits(value, bits);
         BigInteger coefficient = (uint)bits[0] + ((BigInteger)(uint)bits[1] << 32) + ((BigInteger)(uint)bits[2] << 64);
-        coefficient *= _powers[28 - ((bits[3] >> 16) & 255)];
-        if (bits[3] < 0) { coefficient = -coefficient; }
-        _count = checked(_count + 1);
-        _sum += coefficient;
-        _squares += coefficient * coefficient;
+        coefficient *= ScaleFactor(value.Scale);
+        return bits[3] < 0 ? -coefficient : coefficient;
+    }
+
+    internal void Add(decimal value) => Change(value, 1);
+
+    internal void Change(decimal value, int direction)
+    {
+        var coefficient = Scaled(value);
+        _count = checked(_count + direction);
+        if (direction > 0)
+        {
+            _sum += coefficient;
+            _squares += coefficient * coefficient;
+        }
+        else
+        {
+            _sum -= coefficient;
+            _squares -= coefficient * coefficient;
+        }
     }
 
     internal decimal Finish(bool standardDeviation)

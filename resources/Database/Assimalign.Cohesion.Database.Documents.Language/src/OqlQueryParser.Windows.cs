@@ -56,14 +56,16 @@ public sealed partial class OqlQueryParser
             } while (!Failed && Take(TokenType.Comma));
         }
         OqlWindowFrame? frame = null;
-        if (!Failed && (Is("ROWS") || Is("RANGE")))
+        if (!Failed && (Is("ROWS") || Is("RANGE") || Is("GROUPS")))
         {
             frame = ParseWindowFrame();
             if (!Failed && frame is not null && ordering.Count == 0 && reference is null)
             { WindowError("CD01048", ErrorMessages.WindowFrameOrderRequired, frame); }
+            else if (!Failed && frame is { Unit: OqlWindowFrameUnit.Range, HasOffset: true } && ordering.Count > 1)
+            { WindowError("CD01054", ErrorMessages.WindowRangeOrderRequired, frame); }
         }
-        if (!Failed && (Is("GROUPS") || Is("EXCLUDE")))
-        { _diagnostics.Add(QueryDiagnostics.UnsupportedClause("window " + Current.Text.ToUpperInvariant(), Profile.Language, Span(Current, Current))); }
+        if (!Failed && frame is null && Is("EXCLUDE"))
+        { Error("CD01057", ErrorMessages.WindowExclusionFrameRequired, Current); }
         if (!Failed) { Expect(TokenType.RightParen, "')'"); }
         return new OqlWindowSpecification(partitions, ordering, reference, Span(start, Previous), frame);
     }
@@ -71,24 +73,34 @@ public sealed partial class OqlQueryParser
     private OqlWindowFrame? ParseWindowFrame()
     {
         var unitToken = Current;
-        var unit = Is("ROWS") ? OqlWindowFrameUnit.Rows : OqlWindowFrameUnit.Range;
+        var unit = Is("ROWS") ? OqlWindowFrameUnit.Rows :
+            Is("RANGE") ? OqlWindowFrameUnit.Range : OqlWindowFrameUnit.Groups;
         Advance();
         bool between = Take("BETWEEN");
-        var start = ParseWindowBound(unit, unitToken);
+        var start = ParseWindowBound(unit);
         if (start is null || Failed) { return null; }
         if (between) { Expect("AND"); }
         if (Failed) { return null; }
-        var end = between ? ParseWindowBound(unit, unitToken) : new OqlWindowBound(OqlWindowBoundKind.CurrentRow);
+        var end = between ? ParseWindowBound(unit) : new OqlWindowBound(OqlWindowBoundKind.CurrentRow);
         if (end is null || Failed) { return null; }
         if (!OqlWindowFrame.IsValid(start, end))
         {
             Error("CD01047", ErrorMessages.WindowBoundsInvalid, unitToken);
             return null;
         }
-        return new OqlWindowFrame(unit, start, end, between, Span(unitToken, Previous));
+        OqlWindowExclusion? exclusion = null;
+        if (Take("EXCLUDE"))
+        {
+            if (Take("CURRENT")) { Expect("ROW"); exclusion = OqlWindowExclusion.CurrentRow; }
+            else if (Take("TIES")) { exclusion = OqlWindowExclusion.Ties; }
+            else if (Take("GROUP")) { exclusion = OqlWindowExclusion.Group; }
+            else if (Take("NO")) { Expect("OTHERS"); exclusion = OqlWindowExclusion.NoOthers; }
+            else { Error("CD00002", ErrorMessages.WindowExclusionExpected, Current); }
+        }
+        return Failed ? null : new OqlWindowFrame(unit, start, end, between, Span(unitToken, Previous), exclusion);
     }
 
-    private OqlWindowBound? ParseWindowBound(OqlWindowFrameUnit unit, Lexeme unitToken)
+    private OqlWindowBound? ParseWindowBound(OqlWindowFrameUnit unit)
     {
         var start = Current;
         if (Take("CURRENT"))
@@ -97,21 +109,29 @@ public sealed partial class OqlQueryParser
             return new OqlWindowBound(OqlWindowBoundKind.CurrentRow, location: Span(start, Previous));
         }
         bool unbounded = Take("UNBOUNDED");
-        long offset = 0;
+        decimal offset = 0;
         if (!unbounded)
         {
+            Take(TokenType.Plus);
+            bool hasDirection = _position + 1 < _tokens.Count &&
+                (IsWord(_tokens[_position + 1], "PRECEDING") || IsWord(_tokens[_position + 1], "FOLLOWING"));
             if (unit == OqlWindowFrameUnit.Range)
             {
-                _diagnostics.Add(QueryDiagnostics.UnsupportedClause("window RANGE offset", Profile.Language, Span(unitToken, unitToken)));
-                return null;
+                if (!hasDirection || Current.Type is not (TokenType.Float or TokenType.Integer) ||
+                    !TryParseRangeOffset(Current.Text, out offset))
+                {
+                    Error("CD01055", ErrorMessages.WindowRangeOffset, start);
+                    return null;
+                }
             }
-            Take(TokenType.Plus);
-            if (Current.Type != TokenType.Integer || !long.TryParse(Current.Text, NumberStyles.None, CultureInfo.InvariantCulture, out offset) ||
-                _position + 1 >= _tokens.Count || !(IsWord(_tokens[_position + 1], "PRECEDING") || IsWord(_tokens[_position + 1], "FOLLOWING")))
+            else if (!hasDirection || Current.Type != TokenType.Integer ||
+                !long.TryParse(Current.Text, NumberStyles.None, CultureInfo.InvariantCulture, out long integer))
             {
-                _diagnostics.Add(QueryDiagnostics.UnsupportedClause("window ROWS offset", Profile.Language, Span(start, start)));
+                if (unit == OqlWindowFrameUnit.Groups) { Error("CD01056", ErrorMessages.WindowGroupsOffset, start); }
+                else { _diagnostics.Add(QueryDiagnostics.UnsupportedClause("window ROWS offset", Profile.Language, Span(start, start))); }
                 return null;
             }
+            else { offset = integer; }
             Advance();
         }
         bool preceding = Take("PRECEDING");
@@ -124,6 +144,33 @@ public sealed partial class OqlQueryParser
             (false, false) => OqlWindowBoundKind.Following,
         };
         return new OqlWindowBound(kind, offset, Span(start, Previous));
+    }
+
+    // Decimal.TryParse can round a literal across a key. Form the exact coefficient and
+    // scale from the already-tokenized number, dropping only insignificant zeroes.
+    private static bool TryParseRangeOffset(string literal, out decimal offset)
+    {
+        offset = 0;
+        int exponentStart = literal.AsSpan().IndexOfAny('e', 'E');
+        string mantissa = exponentStart < 0 ? literal : literal[..exponentStart];
+        int point = mantissa.IndexOf('.');
+        int fractionalDigits = point < 0 ? 0 : mantissa.Length - point - 1;
+        var digits = (point < 0 ? mantissa : mantissa.Remove(point, 1)).AsSpan().TrimStart('0');
+        // The lexer can include an exponent marker and sign without any following digit.
+        if (digits.IsEmpty) { return char.IsAsciiDigit(literal[^1]); }
+
+        int exponent = 0;
+        if (exponentStart >= 0 && !int.TryParse(literal.AsSpan(exponentStart + 1), NumberStyles.AllowLeadingSign,
+            CultureInfo.InvariantCulture, out exponent)) { return false; }
+        var significant = digits.TrimEnd('0');
+        long scale = (long)fractionalDigits - exponent - (digits.Length - significant.Length);
+        if (scale > 28 || significant.Length > 29 || significant.Length - scale > 29 ||
+            !UInt128.TryParse(significant, NumberStyles.None, CultureInfo.InvariantCulture, out var coefficient)) { return false; }
+        while (scale < 0) { coefficient *= 10; scale++; }
+        if ((coefficient >> 96) != 0) { return false; }
+        offset = new decimal(unchecked((int)coefficient), unchecked((int)(coefficient >> 32)),
+            unchecked((int)(coefficient >> 64)), false, (byte)scale);
+        return true;
     }
 
     // WINDOW stays usable as an implicit source/group alias outside declaration heads.

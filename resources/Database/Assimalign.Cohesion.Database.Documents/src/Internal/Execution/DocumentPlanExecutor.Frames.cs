@@ -10,7 +10,7 @@ namespace Assimalign.Cohesion.Database.Documents.Internal;
 internal static partial class DocumentPlanExecutor
 {
     private static async ValueTask ApplyFrameAsync(OqlWindowExpression window, OqlWindowFunctionKind kind, long offset,
-        OqlWindowFrame? frame, bool ordered, List<EvaluatedRow> rows, int[] indexes, int start, int count, Comparison<int> comparePeers,
+        OqlWindowFrame? frame, OqlOrdering? order, object?[][] ordering, List<EvaluatedRow> rows, int[] indexes, int start, int count, Comparison<int> comparePeers,
         Dictionary<OqlWindowExpression, object?>[] results, DocumentExpressionEvaluator evaluator, DocumentNestedExecutionContext nested,
         DocumentAggregateMemory.Reservation retained, CancellationToken cancellationToken)
     {
@@ -18,19 +18,33 @@ internal static partial class DocumentPlanExecutor
         if (!nested.SkipWindowCharge(DocumentWindowCharge.FrameState)) { partition.Charge(512); }
         using var scratch = evaluator.Memory.Reserve();
         bool ratio = kind == OqlWindowFunctionKind.RatioToReport;
-        bool whole = frame is null ? !ordered || ratio :
+        int slots = DocumentWindowIntervals.SlotCount(frame?.Exclusion);
+        bool whole = frame is null ? order is null || ratio : slots == 1 &&
             frame.Start.Kind == OqlWindowBoundKind.UnboundedPreceding && frame.End.Kind == OqlWindowBoundKind.UnboundedFollowing;
-        bool prefix = frame is null || frame.Start.Kind == OqlWindowBoundKind.UnboundedPreceding;
+        bool prefix = slots == 1 && (frame is null || frame.Start.Kind == OqlWindowBoundKind.UnboundedPreceding);
         bool navigation = kind is OqlWindowFunctionKind.Lag or OqlWindowFunctionKind.Lead;
         bool fromLast = kind is OqlWindowFunctionKind.LastValue or OqlWindowFunctionKind.Lag || window.From?.Last == true;
         long nth = kind == OqlWindowFunctionKind.NthValue ? DocumentPlanner.WindowInteger(window.Call.Arguments[1], true) : 1;
         using var fold = kind == OqlWindowFunctionKind.None || ratio ?
             new DocumentExpressionEvaluator.WindowFold(evaluator, window.Call, ratio, nested, partition) : null;
         bool callback = fold?.RequiresRestart == true;
-        bool restart = !whole && (!prefix || callback);
+        bool forced = fold is not null && !callback && nested.SkipWindowCharge(DocumentWindowCharge.ForceRestart);
+        bool replay = forced || !whole && (!prefix || callback);
+        var boundaries = whole || navigation ? null : new DocumentWindowBoundaries(frame, indexes, start, count,
+            ordering, order, comparePeers, nested, partition, cancellationToken);
+        using var movingMemory = replay && !forced && !callback && fold?.SupportsMoving == true ? evaluator.Memory.Reserve() : null;
+        DocumentMovingWindowFold? moving = null;
+        if (movingMemory is not null)
+        {
+            try
+            {
+                moving = fold!.CreateMoving(count, slots, movingMemory, scratch,
+                    member => ReadAsync(window.Call.Arguments[0], member, true), cancellationToken);
+            }
+            catch (DocumentPlanningException error) when (CanFallBack(error)) { FallBack(); }
+        }
         int advanced = 0, previousEnd = -1;
         object? cached = null;
-        int peerStart = 0, peerEnd = 0;
         int[]? valuedCounts = null;
         object?[]? valuedInputs = null;
         object? previousIndexedResult = null;
@@ -57,23 +71,27 @@ internal static partial class DocumentPlanExecutor
         for (int position = 0; position < count; position++)
         {
             nested.ConsumeWork(cancellationToken);
-            if (position == peerEnd && !whole && !navigation && (frame is null || frame.Unit == OqlWindowFrameUnit.Range))
-            {
-                peerStart = position;
-                peerEnd = position + 1;
-                while (peerEnd < count)
-                {
-                    nested.ConsumeWork(cancellationToken);
-                    if (comparePeers(indexes[start + position], indexes[start + peerEnd]) != 0) { break; }
-                    peerEnd++;
-                }
-            }
-            int first = whole ? 0 : Boundary(frame?.Start, true, position);
-            int end = whole ? count : Boundary(frame?.End, false, position);
+            var intervals = boundaries is null ? new DocumentWindowIntervals(0, count, position, 0, count, null) : boundaries.Move(position);
+            int end = intervals[0].End;
             bool shared = false;
             object? value;
             try
             {
+                if (moving is not null)
+                {
+                    try
+                    {
+                        var (applied, aggregate) = intervals.Slots == 0 ? (true, fold!.Result(true, true, scratch)) :
+                            await moving.TryMoveAsync(intervals).ConfigureAwait(false);
+                        if (applied)
+                        {
+                            Bind(position, ratio ? await RatioAsync(aggregate, position).ConfigureAwait(false) : aggregate, false);
+                            continue;
+                        }
+                        ReleaseMoving();
+                    }
+                    catch (DocumentPlanningException error) when (CanFallBack(error)) { FallBack(); }
+                }
                 if (navigation)
                 {
                     if (offset == 0) { value = await ReadAsync(window.Call.Arguments[0], position, true).ConfigureAwait(false); }
@@ -89,75 +107,107 @@ internal static partial class DocumentPlanExecutor
                     shared = whole && position > 0;
                     if (!shared)
                     {
-                        var selected = await SelectAsync(first, end, nth).ConfigureAwait(false);
+                        var selected = await SelectFrameAsync(intervals, nth).ConfigureAwait(false);
                         cached = selected.Value is DocumentMissing ? null : selected.Value;
                     }
                     value = cached;
                 }
                 else
                 {
-                    shared = !restart && end == previousEnd;
-                    if (!shared)
+                    if (intervals.Slots == 0)
                     {
-                        if (restart) { advanced = first; }
-                        if (first < end && (restart || advanced == 0)) { fold.Reset(); }
-                        while (advanced < end)
-                        {
-                            Visit(restart && callback);
-                            var row = rows[indexes[start + advanced++]];
-                            await fold.AddAsync(row.Document, row.Group, scratch).ConfigureAwait(false);
-                        }
-                        cached = fold.Result(first >= end, whole || restart || end == count, scratch);
-                        previousEnd = end;
+                        value = fold.Result(true, true, scratch);
                     }
-                    value = cached;
+                    else if (replay)
+                    {
+                        value = await ReplayAsync(intervals).ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        shared = end == previousEnd;
+                        if (!shared)
+                        {
+                            if (end > 0 && advanced == 0) { fold.Reset(); }
+                            while (advanced < end)
+                            {
+                                Visit(false);
+                                var row = rows[indexes[start + advanced++]];
+                                await fold.AddAsync(row.Document, row.Group, scratch).ConfigureAwait(false);
+                            }
+                            cached = fold.Result(end == 0, whole || end == count, scratch);
+                            previousEnd = end;
+                        }
+                        value = cached;
+                    }
                     if (ratio)
                     {
                         shared = false;
-                        if (cached is decimal sum && sum != 0)
-                        {
-                            var numerator = await ReadAsync(window.Call.Arguments[0], position, false).ConfigureAwait(false);
-                            value = numerator is decimal or long ? DocumentExpressionEvaluator.Number(numerator) / sum : null;
-                        }
-                        else { value = null; }
+                        value = await RatioAsync(value, position).ConfigureAwait(false);
                     }
                 }
-                if (!nested.SkipWindowCharge(DocumentWindowCharge.Result))
-                {
-                    if (valuedInputs is not null)
-                    {
-                        // The result dictionary already owns its reference slot. Only a new
-                        // payload must survive disposal of the partition's input index.
-                        if (value is not null && !ReferenceEquals(value, previousIndexedResult)) { retained.Retain(value); }
-                        previousIndexedResult = value;
-                    }
-                    else if (shared) { retained.Charge(32); }
-                    else { retained.Retain(value); }
-                }
-                results[indexes[start + position]].Add(window, value);
-                if (fold is not null && (whole || restart || end == count)) { fold.ReleaseState(); }
+                Bind(position, value, shared);
+                if (fold is not null && (whole || replay || intervals.Slots > 0 && end == count)) { fold.ReleaseState(); }
             }
             finally { scratch.Rewind(0); }
         }
 
-        // Half-open positions let either boundary clamp to 0 or count without overflowing Int64.
-        int Boundary(OqlWindowBound? bound, bool lower, int position)
+        bool CanFallBack(DocumentPlanningException error) => error.Diagnostics[0].Code == "CD05018" &&
+            !nested.SkipWindowCharge(DocumentWindowCharge.DisableMovingFallback);
+
+        void ReleaseMoving()
         {
-            var category = bound?.Kind ?? (lower ? OqlWindowBoundKind.UnboundedPreceding : OqlWindowBoundKind.CurrentRow);
-            switch (category)
+            moving = null;
+            movingMemory!.Rewind(0);
+            scratch.Rewind(0);
+        }
+
+        void FallBack()
+        {
+            // Retry the same intervals. The result dictionary changes only after its charge succeeds.
+            ReleaseMoving();
+            nested.SkipWindowCharge(DocumentWindowCharge.MovingFallback);
+        }
+
+        void Bind(int position, object? value, bool shared)
+        {
+            if (!nested.SkipWindowCharge(DocumentWindowCharge.Result))
             {
-                case OqlWindowBoundKind.UnboundedPreceding: return 0;
-                case OqlWindowBoundKind.UnboundedFollowing: return count;
-                case OqlWindowBoundKind.Preceding:
-                    if (bound!.Offset > position) { return 0; }
-                    return position - (int)bound.Offset + (lower ? 0 : 1);
-                case OqlWindowBoundKind.Following:
-                    if (bound!.Offset >= count - position) { return count; }
-                    return position + (int)bound.Offset + (lower ? 0 : 1);
-                default:
-                    if (frame?.Unit == OqlWindowFrameUnit.Rows) { return position + (lower ? 0 : 1); }
-                    return lower ? peerStart : peerEnd;
+                if (valuedInputs is not null)
+                {
+                    // The result dictionary already owns its reference slot. Only a new
+                    // payload must survive disposal of the partition's input index.
+                    if (value is not null && !ReferenceEquals(value, previousIndexedResult)) { retained.Retain(value); }
+                    previousIndexedResult = value;
+                }
+                else if (shared) { retained.Charge(32); }
+                else { retained.Retain(value); }
             }
+            results[indexes[start + position]].Add(window, value);
+        }
+
+        async ValueTask<object?> RatioAsync(object? denominator, int position)
+        {
+            if (denominator is not decimal sum || sum == 0) { return null; }
+            var numerator = await ReadAsync(window.Call.Arguments[0], position, false).ConfigureAwait(false);
+            return numerator is decimal or long ? DocumentExpressionEvaluator.Number(numerator) / sum : null;
+        }
+
+        async ValueTask<object?> ReplayAsync(DocumentWindowIntervals intervals)
+        {
+            bool empty = true;
+            for (int slot = 0; slot < intervals.Slots; slot++)
+            {
+                var (first, end) = intervals[slot];
+                if (first == end) { continue; }
+                if (empty) { fold!.Reset(); empty = false; }
+                for (int member = first; member < end; member++)
+                {
+                    Visit(callback);
+                    var row = rows[indexes[start + member]];
+                    await fold!.AddAsync(row.Document, row.Group, scratch).ConfigureAwait(false);
+                }
+            }
+            return fold!.Result(empty, true, scratch);
         }
 
         void Visit(bool capped)
@@ -173,13 +223,24 @@ internal static partial class DocumentPlanExecutor
             return evaluator.ReadWindowInputAsync(expression, row.Document, row.Group, nested, scratch);
         }
 
+        async ValueTask<(bool Found, object? Value)> SelectFrameAsync(DocumentWindowIntervals intervals, long index)
+        {
+            for (int i = 0; i < intervals.Slots; i++)
+            {
+                var (first, end) = intervals[fromLast ? intervals.Slots - 1 - i : i];
+                int length = DensePosition(end) - DensePosition(first);
+                if (index <= length) { return await SelectAsync(first, end, index).ConfigureAwait(false); }
+                index -= length;
+            }
+            return (false, null);
+        }
+
+        int DensePosition(int position) => valuedCounts is null || position == 0 ? position : valuedCounts[position - 1];
+
         async ValueTask<(bool Found, object? Value)> SelectAsync(int first, int end, long index)
         {
-            if (valuedCounts is not null)
-            {
-                first = first == 0 ? 0 : valuedCounts[first - 1];
-                end = end == 0 ? 0 : valuedCounts[end - 1];
-            }
+            first = DensePosition(first);
+            end = DensePosition(end);
             if (index > end - first) { return (false, null); }
             int at = fromLast ? end - (int)index : first + ((int)index - 1);
             if (valuedInputs is not null) { return (true, valuedInputs[at]); }

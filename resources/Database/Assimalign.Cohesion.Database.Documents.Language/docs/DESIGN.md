@@ -153,7 +153,7 @@ Lexical recognition preserves the established vocabulary so rejected constructs 
 | `GROUP AS` | Yes | Array of input binding wrappers, including group-term aliases |
 | `HAVING` | Yes | Group filtering, including aggregate calls |
 | `OVER` / `WINDOW` | Yes | Ranking, navigation, value and aggregate windows with named definitions and earlier-name copies |
-| ROWS / offset-free RANGE window frame | Yes | Short or BETWEEN bounds with a window ORDER BY |
+| ROWS / RANGE / GROUPS window frame and EXCLUDE | Yes | Short or BETWEEN bounds with a window ORDER BY. An offset RANGE has exactly one ordering term. |
 | Window NULL treatment / FROM FIRST or LAST | Yes | RESPECT or IGNORE NULLS for navigation and frame value calls, direction for NTH_VALUE |
 | `ORDER BY` | Yes | One or more expressions, each optionally `ASC` or `DESC`, then `NULLS FIRST` or `LAST` |
 | `LIMIT` | Yes | Non-negative signed Int64 integer literal or parameter, applied after ordering |
@@ -392,11 +392,11 @@ Older clients can reject the successful completion after an autocommit write has
 so retrying may repeat the write; disconnect rolls back explicit uncommitted work. The dialect
 states both outcomes beside the compatibility contract, and permanent wire probes cover them.
 
-## Window AST and grammar (#1805, OQ-W1/OQ-W2)
+## Window AST and grammar (#1805)
 
 Sealed OqlWindowExpression, OqlWindowSpecification and OqlWindowDefinition nodes retain
 function calls, partition/order keys, direct names and copied references. OqlWindowFrame holds the
-unit, inclusive OqlWindowBound pair and short/BETWEEN spelling. OqlWindowFrom and OqlWindowNulls
+unit, inclusive OqlWindowBound pair, short/BETWEEN spelling and explicit exclusion. RANGE bounds retain their exact Decimal offset. The renderer preserves explicit EXCLUDE NO OTHERS. OqlWindowFrom and OqlWindowNulls
 retain the written modifiers and their spans. OqlFunction.WindowKind classifies twelve window-only
 functions. Aggregate windows retain the original call and its quantifier.
 WINDOW metadata travels with the existing optional GroupBy wrapper, preserving ordinary SELECT
@@ -404,7 +404,7 @@ instance layouts and allocation guards. Lists snapshot their declarations and ke
 The parser reports located CD01044 for invalid placement or a window-only call missing OVER,
 and CD01045 for a window nested in a window argument/key. Invalid frame categories, missing order,
 unsupported function modifiers, scalar OVER and copying a framed name have distinct CD01047–53
-diagnostics. RANGE offsets, GROUPS and EXCLUDE remain CK00001 for OQ-W3. The engine binds the
+diagnostics. Offset RANGE arity, invalid RANGE or GROUPS offsets, and EXCLUDE without a frame have distinct CD01054–57 diagnostics. The engine binds the
 effective frame after resolving names and checks registered functions against its catalog.
 Named binding uses CD01041-43. The post-parse walk uses the non-throwing stack backstop (CD00005).
 Window keys and arguments do not see projection aliases. OVER selects the nested execution

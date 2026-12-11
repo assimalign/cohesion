@@ -10,15 +10,15 @@ public enum OqlWindowBoundKind
     /// </summary>
     UnboundedPreceding,
     /// <summary>
-    /// A given number of rows before the current row.
+    /// A given offset before the current row.
     /// </summary>
     Preceding,
     /// <summary>
-    /// The current row, including its peers for RANGE.
+    /// The current row, including its peers for RANGE and GROUPS.
     /// </summary>
     CurrentRow,
     /// <summary>
-    /// A given number of rows after the current row.
+    /// A given offset after the current row.
     /// </summary>
     Following,
     /// <summary>
