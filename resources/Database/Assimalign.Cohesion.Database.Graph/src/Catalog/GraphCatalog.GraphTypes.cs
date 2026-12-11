@@ -16,6 +16,77 @@ public sealed partial class GraphCatalog
     internal Action<string>? AfterGraphTypeMutation { get; set; }
     internal Action<string>? BeforeGraphTypeValidation { get; set; }
 
+    // The writer's statement context shares its transaction's terminal state. Session
+    // teardown can end that context while the old C# flow is unwinding. Such a flow must
+    // neither consume an active proposal nor overwrite a successor's publication.
+    private GraphClosedEndpoints? _closedEndpoints;
+    private GraphClosedEndpoints? _proposedEndpoints;
+    private TransactionContext? _modeWriter;
+
+    internal GraphClosedEndpoints? ClosedEndpoints
+    {
+        get
+        {
+            if (Volatile.Read(ref _modeWriter) is null) { return _closedEndpoints; }
+            lock (_sync)
+            {
+                AdoptCompletedGraphTypeMode();
+                return _closedEndpoints;
+            }
+        }
+    }
+
+    private void AdoptCompletedGraphTypeMode()
+    {
+        if (_modeWriter is null) { return; }
+        var state = _modeWriter.State;
+        if (state == TransactionState.Active) { return; }
+        if (state == TransactionState.Committed) { _closedEndpoints = _proposedEndpoints; }
+        _proposedEndpoints = null;
+        Volatile.Write(ref _modeWriter, null);
+    }
+
+    internal void TrackGraphTypeMode(TransactionContext context, GraphTypeDeclaration? type, Action? consume = null, Action<long>? reserve = null)
+    {
+        GraphClosedEndpoints? proposed = null;
+        if (type?.IsClosed == true)
+        {
+            proposed = new();
+            foreach (var edge in type.EdgeTypes)
+            {
+                consume?.Invoke();
+                AddClosedEndpoint(proposed, edge, context.Snapshot, reserve);
+            }
+        }
+        lock (_sync)
+        {
+            EnsureActive(context);
+            AdoptCompletedGraphTypeMode();
+            _proposedEndpoints = proposed;
+            Volatile.Write(ref _modeWriter, context);
+        }
+    }
+
+    private void AddClosedEndpoint(GraphClosedEndpoints endpoints, GraphEdgeTypeDeclaration edge, TransactionSnapshot snapshot, Action<long>? reserve = null)
+    {
+        var token = Find(2, Guid.Empty, edge.RelationshipType, snapshot, reserve);
+        if (token is null) { throw new GraphCatalogException("CG06006", ErrorMessages.GraphTypeRecordInvalid); }
+        endpoints.Add(edge, token.Value.Record.Id);
+    }
+
+    internal void CheckClosedMarker(TransactionSnapshot snapshot, TransactionSnapshot latest, Action<long> reserve)
+    {
+        var previous = Find(6, Guid.Empty, "CURRENT", snapshot, latest, out var current, reserve);
+        if (previous?.Reference != current?.Reference || current?.Record.GraphType?.IsClosed != true) { throw Conflict(); }
+    }
+
+    // Per-catalog fault injection for the close validation budget guards.
+    internal bool SkipClosedValidationWorkCharge { get; set; }
+    internal bool SkipClosedValidationMemoryCharge { get; set; }
+
+    internal Found? GetGraphTypeMarker(TransactionSnapshot snapshot, Action<long>? reserve = null)
+        => Find(6, Guid.Empty, "CURRENT", snapshot, reserve);
+
     internal bool HasGraphTypeMarker()
     {
         lock (_sync) { return _versions.ContainsKey((6, Guid.Empty, "CURRENT")); }
@@ -28,26 +99,31 @@ public sealed partial class GraphCatalog
 
     internal GraphTypeDeclaration? LoadGraphType(TransactionSnapshot snapshot, Action<long>? reserve, out IReadOnlyList<Found> records)
     {
-        var marker = Find(6, Guid.Empty, "CURRENT", snapshot, reserve);
+        var marker = GetGraphTypeMarker(snapshot, reserve);
         if (marker is null) { records = []; return null; }
-        var nodes = List(7, GraphTypeId, snapshot, reserve);
-        var edges = List(8, GraphTypeId, snapshot, reserve);
-        records = new[] { marker.Value }.Concat(nodes).Concat(edges).ToArray();
-        return GraphTypeDeclaration.Create(nodes.Select(item => item.Record.NodeType!), edges.Select(item => item.Record.EdgeType!));
+        return LoadGraphType(marker.Value, snapshot, reserve, out records);
     }
 
-    internal GraphNodeTypeDeclaration? GetNodeTypeForWrite(string label, TransactionSnapshot snapshot, TransactionSnapshot latest)
+    internal GraphTypeDeclaration LoadGraphType(Found marker, TransactionSnapshot snapshot, Action<long>? reserve, out IReadOnlyList<Found> records)
+    {
+        var nodes = List(7, GraphTypeId, snapshot, reserve);
+        var edges = List(8, GraphTypeId, snapshot, reserve);
+        records = new[] { marker }.Concat(nodes).Concat(edges).ToArray();
+        return GraphTypeDeclaration.Create(nodes.Select(item => item.Record.NodeType!), edges.Select(item => item.Record.EdgeType!)).WithMode(marker.Record.GraphType!.IsClosed);
+    }
+
+    internal GraphNodeTypeDeclaration? GetNodeTypeForWrite(string label, TransactionSnapshot snapshot, TransactionSnapshot latest, Action<long>? reserve = null)
     {
         // One physical read/decode per candidate pins the immutable declaration for both
         // visibility decisions and the ensuing validation. No mutable metadata cache.
-        var previous = Find(7, GraphTypeId, label, snapshot, latest, out var current);
+        var previous = Find(7, GraphTypeId, label, snapshot, latest, out var current, reserve);
         if (previous?.Reference != current?.Reference) { throw Conflict(); }
         return previous?.Record.NodeType;
     }
 
-    internal GraphEdgeTypeDeclaration? GetEdgeTypeForWrite(string type, TransactionSnapshot snapshot, TransactionSnapshot latest)
+    internal GraphEdgeTypeDeclaration? GetEdgeTypeForWrite(string type, TransactionSnapshot snapshot, TransactionSnapshot latest, Action<long>? reserve = null)
     {
-        var previous = Find(8, GraphTypeId, type, snapshot, latest, out var current);
+        var previous = Find(8, GraphTypeId, type, snapshot, latest, out var current, reserve);
         if (previous?.Reference != current?.Reference) { throw Conflict(); }
         return previous?.Record.EdgeType;
     }
@@ -122,12 +198,15 @@ public sealed partial class GraphCatalog
     }
 
     internal async ValueTask SetGraphTypeAsync(GraphTypeDeclaration? type, IReadOnlyList<Found> previous,
-        TransactionContext context, CancellationToken token)
+        TransactionContext context, CancellationToken token, Action? consume = null, Action<long>? reserve = null)
     {
         System.Diagnostics.Debug.Assert(context.IsolationLevel == IsolationLevel.ReadCommitted);
         EnsureActive(context);
         // The sole caller asserts autocommit and writer-lock ownership, and refreshed its ReadCommitted
         // snapshot before loading these records. Reuse that load and its decode grants.
+        bool wasClosed = previous.Count != 0 && previous[0].Record.GraphType!.IsClosed;
+        bool closed = type?.IsClosed == true;
+        bool needsMarker = type is not null && (previous.Count == 0 || wasClosed != closed);
         var nodes = type?.NodeTypes.ToDictionary(item => item.IdentifyingLabel, StringComparer.Ordinal) ?? [];
         var edges = type?.EdgeTypes.ToDictionary(item => item.RelationshipType, StringComparer.Ordinal) ?? [];
         var removed = new List<Found?>();
@@ -135,7 +214,7 @@ public sealed partial class GraphCatalog
         {
             bool unchanged = old.Record.Kind switch
             {
-                6 => type is not null,
+                6 => type is not null && !needsMarker,
                 7 => nodes.TryGetValue(old.Record.Name, out var node) && GraphTypeChanges.Same(old.Record.NodeType!, node),
                 8 => edges.TryGetValue(old.Record.Name, out var edge) && GraphTypeChanges.Same(old.Record.EdgeType!, edge),
                 _ => false,
@@ -147,17 +226,22 @@ public sealed partial class GraphCatalog
             }
             else { removed.Add(old); }
         }
+        // A closed marker pins the complete endpoint routing index. Replace it for any
+        // change to the closed declarations so each write needs just one epoch check.
+        if (closed && !needsMarker && (removed.Count != 0 || nodes.Count != 0 || edges.Count != 0))
+        {
+            needsMarker = true;
+            removed.Add(previous[0]);
+        }
+        if (wasClosed && type is null || needsMarker && (wasClosed || closed))
+        { TrackGraphTypeMode(context, type, consume, reserve); }
         if (removed.Count != 0)
         {
             await DeleteAsync(removed, context, token).ConfigureAwait(false);
             AfterGraphTypeMutation?.Invoke("tombstones");
         }
         if (type is null) { return; }
-        if (previous.Count == 0)
-        {
-            await SaveAsync(new CatalogRecord(graphType: GraphTypeDeclaration.Create()), null, context, token).ConfigureAwait(false);
-            AfterGraphTypeMutation?.Invoke("marker");
-        }
+        if (needsMarker) { await SaveGraphTypeMarkerAsync(closed, context, token).ConfigureAwait(false); }
         foreach (var node in nodes.Values)
         {
             await SaveAsync(new CatalogRecord(nodeType: node), null, context, token).ConfigureAwait(false);
@@ -168,5 +252,20 @@ public sealed partial class GraphCatalog
             await SaveAsync(new CatalogRecord(edgeType: edge), null, context, token).ConfigureAwait(false);
             AfterGraphTypeMutation?.Invoke("edge:" + edge.RelationshipType);
         }
+    }
+
+    internal async ValueTask ReplaceGraphTypeMarkerAsync(Found marker, GraphTypeDeclaration type, TransactionContext context,
+        CancellationToken token, Action consume, Action<long> reserve)
+    {
+        TrackGraphTypeMode(context, type, consume, reserve);
+        await DeleteAsync([marker], context, token).ConfigureAwait(false);
+        AfterGraphTypeMutation?.Invoke("tombstones");
+        await SaveGraphTypeMarkerAsync(type.IsClosed, context, token).ConfigureAwait(false);
+    }
+
+    private async ValueTask SaveGraphTypeMarkerAsync(bool closed, TransactionContext context, CancellationToken token)
+    {
+        await SaveAsync(new CatalogRecord(graphType: GraphTypeDeclaration.Create().WithMode(closed)), null, context, token).ConfigureAwait(false);
+        AfterGraphTypeMutation?.Invoke("marker");
     }
 }

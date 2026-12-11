@@ -4,6 +4,7 @@
   <resheader name="version"><value>2.0</value></resheader>
   <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
   <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
+  <data name="FixtureArgumentsInvalid" xml:space="preserve"><value>Usage: seed|verify directory; allocations injectedKind [injectedBytes]; typed-allocations|closed-allocations|indexed-allocations|text-indexed-allocations|remove-label-allocations injectedKind [injectedBytes]</value></data>
   <data name="OriginalUpdateMissing" xml:space="preserve"><value>The original indexed and scanned update version was not recovered.</value></data>
   <data name="UncommittedUpdateSurvived" xml:space="preserve"><value>An uncommitted update survived recovery.</value></data>
   <data name="LabelSnapshotChanged" xml:space="preserve"><value>The committed label scan changed during an uncommitted write or its recovery.</value></data>

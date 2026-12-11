@@ -57,7 +57,7 @@ The existing Graph event source reports each successful tightening exactly once:
 CREATE TEXT INDEX [name] [IF NOT EXISTS] FOR (n:Label) ON (n.property) shares schema
 autocommit, ordinal names and token discovery with exact indexes. GraphIndexMetadata.IsText
 and its v4 kind-4 payload byte (0 exact, 1 text) identify the kind; malformed bytes use existing
-CG06006. Catalog v4 and earlier are refused with CG06019 through the recovered read-only gate, including
+CG06006. Catalog v5 and earlier are refused with CG06019 through the recovered read-only gate, including
 WAL-only records, preserving every file. No legacy reader is present. The mutually exclusive catalog definition slot holds a shared
 text-kind tag in memory, preserving ordinary CatalogRecord size. Physical kind-3 index
 definitions reuse their existing revision word as the immutable discriminator (0 exact,
@@ -202,8 +202,8 @@ now yields before each candidate/page batch to size/interval checkpoints, pendin
 signals and admission pauses. Maintenance owns the coordinator apply gate already; the shared
 physical freeing helper does not recursively acquire it. The registry/rebuild lock order,
 read-only discriminator/liveness preflight and receipt validation remain unchanged.
-Graph catalog format 5, record format 5 and B-tree format 3 are current. The index lifecycle
-changes introduce no new persisted discriminator; graph-type enforcement requires catalog v5. Start/stop events 16/17 carry database, physical
+Graph catalog format 6, record format 5 and B-tree format 3 are current. The index lifecycle
+changes introduce no new persisted discriminator; graph-type modes require catalog v6. Start/stop events 16/17 carry database, physical
 objectId and succeeded on stop; PagesReclaimed (18, #1842) reports each committed owner-page
 batch. No indexed value is emitted and no diagnostic identity is added.
 With 8 nodes each contributing 1,022 distinct trigrams (8,176 postings) and a 64 KiB checkpoint trigger, the controlled whole-bracket
@@ -239,7 +239,7 @@ four real writers therefore reach admission in each episode; this probe does not
 simultaneous kernel waiters. The disabled comparison uses the same load and never cancels
 because it records no admission waits. Production cancellation and writer locking are unchanged.
 
-## Open graph types (#1806)
+## Graph types (#1806)
 
 Graph-type marker, node and edge publication and tombstones reuse the catalog SaveAsync/DeleteAsync
 helpers. Each physical write enters the data coordinator's checkpoint interlock; its release
@@ -260,7 +260,7 @@ label cannot be any node type's identifying label (CG03011), matching Neo4j's
 labelIdentifyingAndImplied check in GraphType.scala:114-127 in the local clone cited below.
 
 GraphSchema supplies GetGraphTypeAsync, SetGraphTypeAsync, AddGraphTypeAsync,
-AlterGraphTypeAsync and DropGraphTypeAsync. An absent type reads as null; a set empty type is a non-null
+AlterGraphTypeAsync, DropGraphTypeAsync, CloseGraphTypeAsync, OpenGraphTypeAsync and GetGraphTypeModeAsync. An absent type reads as null; a set empty type is a non-null
 GraphType with empty collections. SET replaces the whole type. ADD introduces new element names
 and refuses existing names. ALTER replaces complete declarations of existing elements and cannot
 introduce names. Unmentioned elements survive ADD/ALTER. Selective DROP requires existing names
@@ -295,7 +295,7 @@ types and NOT NULL rules. Missing implied labels are refused, never synthesized.
 node types all apply. Open semantics keep additional labels, types and properties writable. Validation uses ValidateNodeAsync for typed creates and staged INSERT,
 CREATE, MERGE, SET and REMOVE. MERGE defers required properties and implied labels until its
 final working copy, permitting ON CREATE to complete them. Removing an identifying label removes
-that membership; deleting a node is permitted. Missing implied labels use CG03012; property
+that membership. A closed node must retain at least one membership; deleting a node is permitted. Missing implied labels use CG03012; property
 type and NOT NULL violations retain CG03003. Snapshot writes
 compare the selected node-type record against latest visibility, including an absent old rule;
 a stale writer reports CG04007. The existing database writer lock serializes DDL and data through
@@ -303,27 +303,76 @@ commit or rollback. Edge properties and endpoints are enforced on writes. Select
 physical references at snapshot and latest visibility, as node types do. Staged relationship
 creation passes the already loaded endpoint nodes into validation. Typed creation checks endpoints before properties and rechecks them in the internal store callback
 against latest endpoint reads. Relationship property writes check properties without rereading
-endpoints. A matching MERGE validates only its writes. Label additions do no edge work. For removals,
+endpoints. A matching MERGE validates only its writes. Label additions do no edge work. For removals under an open type,
 one statement-local map selects declarations by identifying label and source/outgoing or target/incoming
 direction. Each selected type receives one stale check per statement; each seek consumes one work unit, even
 when empty. Validation reads only that node/direction/type range and its corresponding created-edge
 incident list, then checks final endpoint labels. Each REMOVE stage first checks the current-type marker
 without a memory or work charge. Without a current type, including after DROP, it allocates no map or
-write-index slot and lists or decodes no edge declarations. A typed statement builds its deterministically
+write-index slot and lists or decodes no edge declarations. An open typed statement builds its deterministically
 charged map on the first removal under the writer lock. Only selected labels retain per-node removal
 state and its memory grant. Untyped removals preserve base memory; untyped and unrelated removals
 preserve ordinary write work. Index probes test overlay entries rather than the shared slot's presence.
 Untyped edges add no
 endpoint read or expansion work. Missing endpoint membership is CG03013, distinct from CG03010
 for existing data during schema validation; property violations retain CG03003. Independent
-relationship key/constraint types are checked in both publication orders with CG03009. Closed
-graph types remain unsupported.
+relationship key/constraint types are checked in both publication orders with CG03009.
+
+A type starts OPEN. Closing it requires an existing type, including a set empty type. Reopening
+reads only CURRENT and preserves absence. The public GraphType carries declarations. Typed SET,
+ADD, ALTER and selective DROP preserve the current mode, and whole-type DROP removes the marker.
+A private, fieldless subclass of GraphTypeDeclaration carries CLOSED so decoding an OPEN marker keeps its original allocation.
+A text body with an explicit mode publishes both changes under one schema writer lock.
+
+In CLOSED mode every node needs an identifying label. Each remaining label and each property
+must be allowed by at least one matching node declaration. Each relationship needs its own edge
+declaration and may carry only that declaration's properties. The existing implied-label,
+property and endpoint rules still apply. Data writes reuse existing database-wide property tokens
+and validate independent owner metadata. They create no catalog records, including redundant
+per-owner property discoveries. Explicit label, relationship type, index and constraint DDL still
+use ordinary schema admission. Tokens alone grant no membership. DELETE and DETACH DELETE
+remove entities and preserve the invariant on surviving elements.
+
+A close holds the database writer lock through commit. GraphSchema visits the store's retained
+label and relationship-type directories and seeks postings for undeclared names. An empty or
+historical range is harmless. An identity scan finds unlabeled nodes and checks each visible
+node's complete label and property union. Declared edge postings supply individual relationships
+and their two latest endpoints. Self-loops reuse the source lookup. The first violating member
+returns CG03010 with its identity and failed rule. Work includes token names, posting visits,
+members, endpoint reads and the rules they check. The memory grant covers declaration and token
+directories, the node identity list, posting cursors, and one member with its endpoints at a time. CG05004 or CG05020 stops
+publication, so the previous mode and declarations remain available.
+
+A committed closed type has a reverse lookup from endpoint labels to declared incident types
+and directions, including their relationship token IDs. Schema changes prepare it while holding
+the writer lock and charge a keyed token read for each edge declaration. The next writer uses
+the publishing transaction's terminal state to select the committed lookup. Recovery reconstructs
+it from the recovered marker and visible edge declarations. When present, each element create or update checks the
+physical reference of kind 6 CURRENT at its statement snapshot and at latest visibility. A writer
+whose snapshot predates closing gets CG04007 even for a write with no matching kind 7 or 8
+record. A semantic change to a CLOSED declaration also replaces CURRENT, so one marker
+check pins the reverse lookup for every removed label. A writer already holding the lock must finish before the close begins its proof.
+With no closed type the lookup is null, so these checks add no catalog reads, work units or
+memory grants. MATCH and property-name warning resolution use their existing snapshots.
+
+Closed element creation and updates consume a work unit for CURRENT, each supplied label or relationship
+type and each property token checked. The catalog routes directly by name. Node checks reserve
+128 bytes plus 16 per supplied label for matching declarations. CURRENT and selected node or edge
+declarations reserve 512 bytes plus 32 per physical record byte for each candidate decoded.
+Typed creates validate and store the same private input with ordinal keys. The label copy reserves
+32 bytes plus 8 per label, and a supplied property map reserves 128 bytes plus 96 per entry.
+Typed deletes, DELETE and DETACH DELETE skip CURRENT and use the same catalog reads and work units in both modes.
+Label removal selects the incident types through the
+reverse lookup pinned by CURRENT and checks only the corresponding incident ranges. A data write
+never lists all element declarations or scans the graph to enforce closedness.
 
 Before publication, structural comparison by identifying label selects only new or strengthened
 node declarations for owner-posting validation under latest visibility and the writer lock.
 Unchanged declarations, removed elements, nullable-property relaxations, removed property rules
-and removed implied labels scan no members under open semantics. Closed semantics would make
-removal a tightening and require broader validation selection. Scalar declarations currently use exact types after
+and removed implied labels scan no members under open semantics. A proposed closed type that
+loses a declaration, implied label or property must pass the same complete proof as a close.
+This includes selective DROP. Two matching declarations can still cover the same label or key.
+Other changes retain the existing owner-posting selection. Scalar declarations currently use exact types after
 CLR normalization, without scalar subtyping; changing the scalar type requires validation.
 New or strengthened edge declarations stream relationship-type postings and validate endpoints and properties; unchanged or relaxed declarations scan no edges. Skipping these scans preserves deployment availability
 when previously validated typed owners have grown beyond the work budget, and avoids holding
@@ -371,7 +420,7 @@ those discoveries. Failed operations roll all new tokens back. The defaults rema
 work units and 256 MiB retained memory. Every grant unwinds on success, cancellation or failure.
 
 Catalog v3 introduced kind 6 (current-type marker), 7 (node declaration) and 8 (edge declaration).
-Catalog v5 retains their fields and makes kind-8 records enforced invariants; v4 and earlier are refused.
+Catalog v5 enforced kind-8 records. Catalog v6 stores the mode on kind 6 and refuses earlier versions.
 The storage adapter captures an owner-zero record before deletion and notifies the catalog only
 after deletion succeeds, including when the last slot frees its page and clears the owner tag.
 Equal entity/catalog version numbers therefore cannot misclassify an entity rollback as a catalog mutation.
@@ -379,9 +428,9 @@ The private fixed GUID 672bf6e9-3491-4306-a153-2a0f4c0370ed routes only these ki
 a graph token identity. Membership remains label-derived and graph entity format stays 5.
 Only changed or removed kind-7/8 records are tombstoned; only new or changed declarations are
 inserted through the existing physical apply brackets in one logical transaction. Structural
-comparison covers every encoded field. The kind-6 marker changes only between absent and present
-types. Unchanged records retain their physical identity and version chain: an unrelated ADD
-causes no false CG04007 conflict for node-property writes or label additions. Label removals compare
+comparison covers every encoded field. Changing mode or editing closed declarations also replaces the kind-6 marker.
+Unchanged element records retain their physical identity and version chain. Under OPEN, an unrelated ADD
+causes no false CG04007 conflict for node-property writes or label additions. OPEN label removals compare
 only latest edge types that name a removed identifying label in the matching direction. Added
 or changed selected edge rules conflict; a dropped edge rule is no longer selected by a label removal.
 Node and relationship writes still conflict on removed declarations they select. Typed-label validation decodes each
@@ -389,18 +438,17 @@ candidate once and pins the same immutable declaration for both visibility check
 The publication
 boundaries are token discovery, old-record tombstones, marker, each node, each edge, and the
 logical commit. Recovery scrubs every abandoned creator and restores its deleters; committed
-replacement publishes the complete type. No independently committed metadata or mutable type
-cache exists. Crash-image tests interrupt after tombstones, marker and each element publication,
+replacement publishes the complete type. The marker and all changed declarations share this commit. Crash-image tests interrupt after tombstones, marker and each element publication,
 and check exact state on two successive reopens; the fault-injecting storage also supplies
 images at the logical commit record before flush confirmation and after confirmed replacement
-and drop. Version 4 and earlier, including journal-only images, refuse with CG06019 through the
+and drop. Version 5 and earlier, including journal-only images, refuse with CG06019 through the
 existing recovered read-only gate before any write. No upgrade or legacy reader is added.
 
 GraphTypeTests and GraphTypeDdlTests cover typed and text schema changes, node and edge writes,
 rollback state and lease release. GraphTypeTextRecoveryTests interrupts same-name text edge ALTER
 at tombstones, edge publication and logical commit, checks exact state twice after reopen, and
 cancels edge validation. GraphTypeWireTests verifies node and edge refusals and continued session
-use over InMemory and TCP. Catalog-format tests pin v5 for every record kind and byte-preserving
+use over InMemory and TCP. Catalog-format tests pin v6 for every record kind and byte-preserving
 earlier-version refusal. The NativeAOT sample exercises all five schema verbs, text DDL, canonical
 SHOW, and node and edge enforcement. No new interface, assembly reference, wire message
 or EventSource is introduced. This follows the concrete-first Database rule (database-area.md).
@@ -413,18 +461,19 @@ fragment replacement/default rules above define Cohesion's typed API contract.
 | --- | --- |
 | CG03003 | A node or edge write violates a property-type or NOT NULL rule, or a declared token is still in use |
 | CG03009 | A node or edge declaration conflicts with an independent property-type constraint or declared key type |
-| CG03010 | Existing member data violates a proposed graph type |
-| CG03011 | ADD/ALTER/DROP names or edge node-type references are invalid, or identifying/implied labels overlap |
+| CG03010 | Existing data violates a proposed graph type or the requirements for closing it |
+| CG03011 | ADD/ALTER/DROP names or edge node-type references are invalid, or identifying/implied labels overlap, or a close has no current type |
 | CG03012 | A node write omits a required implied label |
 | CG03013 | A relationship or endpoint-label write violates declared source/target membership |
+| CG03014 | A closed data write needs a new token, lacks a declared node or edge type, or leaves a label or property outside its matching declarations |
 | CG04025 | A schema mutation is attempted inside an explicit transaction |
 | CG05004 / CG05020 | Schema work / retained-memory budget is exhausted |
-| CG06019 | A catalog record version differs from v5 |
+| CG06019 | A catalog record version differs from v6 |
 
 ## Refused opens preserve every file (#1744)
 
 GraphStore.EnsureIndexFormat and GraphCatalog.EnsureFormat read graph headers, physical index
-definition revisions, signed index registrations and roots, and catalog v5 records including
+definition revisions, signed index registrations and roots, and catalog v6 records including
 index-kind bytes. Receipt checks use read-only lifecycle classification to determine recovered liveness. The engine validates these through Storage's recovered read-only
 view before acquiring writable file handles.
 The graph entity/registration and B-tree gates precede the catalog gate. An image with both
@@ -455,10 +504,10 @@ analysis, including correlated EXISTS and pattern comprehensions. Results, expli
 EXPLAIN performs the same admission and reports the same warnings without execution.
 
 The catalog maintains a property-name directory alongside its existing version directory, loaded
-from existing v5 records and updated on publication, undo and version purge. Resolution checks snapshot-visible
+from catalog records and updated on publication, undo and version purge. Resolution checks snapshot-visible
 writer stamps in memory, without decoding catalog records or scanning labels, types or entities.
 Entity records currently embed string keys; there is no separate property-token identity to consult.
-Unlabeled writes and undeclared keys on schema-owned definitions therefore save untyped kind-3
+In OPEN or untyped databases, unlabeled writes and undeclared keys on schema-owned definitions save untyped kind-3
 discovery records with private identities, using the same publication, visibility and undo path.
 They do not attach metadata to a definition or change its declared rules. Removal of a value retains
 its discovery across reopen. The existing record codec and format fence remain unchanged.
@@ -591,10 +640,10 @@ a named rule into an unnamed declaration. CreateConstraintAsync validates names,
 owner identities and supported types before statement admission, leaving an explicit transaction
 usable after a bad argument. D2 applies this order to the remaining schema mutations. Oversized encoded constraint metadata reports DatabaseException with CG02009.
 
-The catalog record codec is v5 for every kind (1 label, 2 relationship type, 3 property, 4 index,
+The catalog record codec is v6 for every kind (1 label, 2 relationship type, 3 property, 4 index,
 5 constraint, 6 current-type marker, 7 node type, 8 edge type). Its prefix remains writer/deleter u64 stamps, kind byte, version byte, GUID and
 length-prefixed UTF-8 name. Constraint payload is a length-prefixed UTF-8 property key followed
-by one type byte (255 for existence). Other payload layouts are unchanged. Earlier or future
+by one type byte (255 for existence). Kind 6 stores the current mode after its name. Earlier or future
 versions refuse with CG06019 before logical recovery scrub; no legacy reader or upgrade exists.
 When replay is needed, the refusal happens through Storage's recovered read-only view. With no
 applicable journal pages the writable open gates before any write (#1744). CG06019 names the database,
@@ -616,7 +665,7 @@ records to refuse. No wire bytes, public interface or assembly boundary changes 
 | CG03009 | Duplicate constraint kind or incompatible property type rules |
 | CG03010 | Existing data violates a new named constraint |
 | CG04025 | Schema DDL inside an explicit transaction (Cohesion policy) |
-| CG06019 | Unsupported catalog record format; only v5 is admitted |
+| CG06019 | Unsupported catalog record format; only v6 is admitted |
 
 ## Schema text coordination (#1738, GQ-D2; #1249)
 
@@ -2739,7 +2788,7 @@ are GUIDs, and `IS_REQUIRED` and `IS_UNIQUE` are Booleans.
 | `SHOW RELATIONSHIP TYPES` | `DATABASE_NAME`, `RELATIONSHIP_TYPE_ID`, `RELATIONSHIP_TYPE_NAME` |
 | `SHOW PROPERTY KEYS` | `DATABASE_NAME`, `DEFINITION_TYPE`, `DEFINITION_ID`, `DEFINITION_NAME`, `PROPERTY_KEY`, `DATA_TYPE`, `IS_REQUIRED` |
 | `SHOW INDEXES` | `DATABASE_NAME`, `LABEL_ID`, `LABEL_NAME`, `INDEX_NAME`, `PROPERTY_KEY`, `IS_UNIQUE` |
-| `SHOW CURRENT GRAPH TYPE` | `DATABASE_NAME`, `MODE`, `DEFINITION` (all STRING, non-nullable; OPEN and canonical SET DDL; no row for an absent type) |
+| `SHOW CURRENT GRAPH TYPE` | `DATABASE_NAME`, `MODE`, `DEFINITION` (all STRING, non-nullable; OPEN or CLOSED and canonical SET DDL with CLOSED appended for a closed type; no row for an absent type) |
 | `SHOW OBJECT OWNERSHIP` | `DATABASE_NAME`, `DEFINITION_TYPE`, `DEFINITION_ID`, `DEFINITION_NAME`, `OBJECT_TYPE`, `OBJECT_NAME`, `OWNER`, `OWNING_SCHEMA` |
 
 `DEFINITION_TYPE` distinguishes `LABEL` from `RELATIONSHIP TYPE`, including when both have the same
@@ -3847,21 +3896,20 @@ The payload begins at byte 16:
 | Offset / order | Encoding | Meaning |
 | --- | --- | --- |
 | 16 | byte | Kind: 1 label, 2 relationship type, 3 property key, 4 named index, 5 named constraint, 6 current graph type, 7 node type, 8 edge type |
-| 17 | byte | Format version 5 for every kind; earlier versions refuse with CG06019 before any write |
+| 17 | byte | Format version 6 for every kind; earlier versions refuse with CG06019 before any write |
 | 18 | 16 bytes | CLR `Guid.ToByteArray()` representation: definition ID for kinds 1/2, parent ID for kinds 3/4/5, private current-type GUID for kinds 6/7/8 |
 | 34 | string | Definition name, property key, or index name |
 | Following name, kinds 1/2 | byte, string | `DatabaseObjectOwner` value and owning schema |
 | Following name, kind 3 | byte, byte | Shared `DatabaseType` value (255 means unconstrained), required flag (0 or 1) |
 | Following name, kind 4 | string + byte | Indexed property key, then kind (0 exact, 1 text) |
 | Following name, kind 5 | string, byte | Constrained property key and type (255 means existence) |
-| Following name, kind 6 | none | Marker name is CURRENT; distinguishes an empty type from no type |
+| Following name, kind 6 | empty or byte 1 | CURRENT with no payload means OPEN. Exactly one byte 1 means CLOSED. An absent marker means no type |
 | Following name, kind 7 | int32, strings, properties | Implied-label count and labels, then property declarations |
 | Following name, kind 8 | string, string, properties | Source and target node identifying labels, then property declarations |
 | Properties in kinds 7/8 | int32, repeated (string, byte, byte) | Property count, then name, DatabaseType and NOT NULL flag (0 or 1) |
 
-Catalog v5 preserves the v4 field layout but changes kind-8 declarations from unenforced metadata
-to invariants. The existing read-only format gate refuses v4 and earlier before any write; no
-legacy reader or upgrade path is provided. Graph entity format remains 5.
+The v6 decoder rejects any other CURRENT payload with CG06006. The recovered read-only gate
+refuses earlier format versions with CG06019 before any write. There is no upgrade path. Graph entity format remains 5.
 
 All fixed-width numeric values are little-endian. Strings use a signed 32-bit little-endian
 UTF-8 byte length followed by exactly that many strict UTF-8 bytes. Length -1 represents

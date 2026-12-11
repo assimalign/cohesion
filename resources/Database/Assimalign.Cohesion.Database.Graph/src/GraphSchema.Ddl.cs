@@ -27,6 +27,11 @@ public sealed partial class GraphSchema
             {
                 ParameterBindings.Normalize(parameters, name => new GraphPlanningException("CG01014",
                     string.Format(CultureInfo.CurrentCulture, ErrorMessages.ParameterCollision, name)));
+                if (graphType.Operation is GqlGraphTypeOperation.Close or GqlGraphTypeOperation.Open)
+                {
+                    await ChangeGraphTypeModeCoreAsync(op, graphType.Operation == GqlGraphTypeOperation.Close, token).ConfigureAwait(false);
+                    return;
+                }
                 using var memory = new GraphMemoryOwner(op.QueryBudget!.Memory);
                 // Admit lowering buffers before constructing immutable declarations or mutation maps.
                 foreach (var node in graphType.Nodes)
@@ -70,7 +75,7 @@ public sealed partial class GraphSchema
                         foreach (string name in nodes) { budget.Consume(); if (!remainingNodes.Remove(name)) { throw InvalidGraphTypeChange("DROP", name); } }
                         foreach (string name in edges) { budget.Consume(); if (!remainingEdges.Remove(name)) { throw InvalidGraphTypeChange("DROP", name); } }
                         return GraphType.Create(remainingNodes.Values, remainingEdges.Values);
-                    }, token).ConfigureAwait(false);
+                    }, token, closed: graphType.IsClosed).ConfigureAwait(false);
                 }
                 else
                 {
@@ -85,7 +90,7 @@ public sealed partial class GraphSchema
                     catch (ArgumentException)
                     { throw DatabaseException.CreateGraphFailure("CG03011", ErrorMessages.GraphTypeDuplicate); }
                     await ChangeGraphTypeCoreAsync(op, (previous, _) => graphType.Operation == GqlGraphTypeOperation.Set ? type :
-                        MergeGraphTypes(previous, type, graphType.Operation == GqlGraphTypeOperation.Alter), token, type).ConfigureAwait(false);
+                        MergeGraphTypes(previous, type, graphType.Operation == GqlGraphTypeOperation.Alter), token, type, graphType.IsClosed).ConfigureAwait(false);
                 }
             }, token, limits, location).ConfigureAwait(false);
             return new GraphMutationResult(1, []);

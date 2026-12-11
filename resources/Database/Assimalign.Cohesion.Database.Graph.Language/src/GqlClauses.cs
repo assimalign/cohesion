@@ -8,8 +8,20 @@ public static class GqlClauses
 {
     /// <summary>The Cohesion database-scoped catalog introspection extension.</summary>
     public const string Show = "SHOW";
-    /// <summary>Alters the database-scoped open graph type.</summary>
+    /// <summary>
+    /// Alters the declarations or mode of the database-scoped graph type.
+    /// </summary>
     public const string AlterCurrentGraphType = "ALTER CURRENT GRAPH TYPE";
+
+    /// <summary>
+    /// Validates existing data and closes the current graph type.
+    /// </summary>
+    public const string CloseCurrentGraphType = "ALTER CURRENT GRAPH TYPE CLOSED";
+
+    /// <summary>
+    /// Opens the current graph type.
+    /// </summary>
+    public const string OpenCurrentGraphType = "ALTER CURRENT GRAPH TYPE OPEN";
 
     /// <summary>Create a named undo scope.</summary>
     public const string Savepoint = "SAVEPOINT";

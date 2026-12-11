@@ -100,6 +100,8 @@ public static class GqlLanguageProfile
         GqlClauses.Unwind,
         GqlClauses.Show,
         GqlClauses.AlterCurrentGraphType,
+        GqlClauses.CloseCurrentGraphType,
+        GqlClauses.OpenCurrentGraphType,
         GqlClauses.Savepoint,
         GqlClauses.ReleaseSavepoint,
         GqlClauses.RollbackToSavepoint,

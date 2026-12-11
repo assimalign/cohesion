@@ -14,7 +14,7 @@ namespace Assimalign.Cohesion.Database.Graph.Internal;
 
 internal static class GraphCatalogCodec
 {
-    internal const byte FormatVersion = 5;
+    internal const byte FormatVersion = 6;
 
     private static readonly UTF8Encoding _utf8 = new(false, true);
 
@@ -48,6 +48,10 @@ internal static class GraphCatalogCodec
         {
             WriteString(binary, constraint.PropertyKey);
             binary.Write(constraint.Type is { } type ? (byte)type : byte.MaxValue);
+        }
+        else if (record.GraphType?.IsClosed == true)
+        {
+            binary.Write((byte)1);
         }
         else if (record.NodeType is { } node)
         {
@@ -143,7 +147,12 @@ internal static class GraphCatalogCodec
             {
                 if (id != GraphCatalog.GraphTypeId || kind == 6 && name != "CURRENT")
                 { throw new ArgumentException(ErrorMessages.GraphTypeRecordInvalid); }
-                if (kind == 6) { result = new CatalogRecord(graphType: GraphTypeDeclaration.Create()); }
+                if (kind == 6)
+                {
+                    bool closed = stream.Position < stream.Length;
+                    if (closed && reader.ReadByte() != 1) { throw new ArgumentException(ErrorMessages.GraphTypeRecordInvalid); }
+                    result = new CatalogRecord(graphType: GraphTypeDeclaration.Create().WithMode(closed));
+                }
                 else if (kind == 7)
                 {
                     int count = ReadCount(reader);
@@ -252,7 +261,7 @@ internal static class GraphCatalogCodec
         }
         if (record.EdgeType is { } edge)
         { return size + StringSize(edge.SourceNodeType) + StringSize(edge.TargetNodeType) + PropertySize(edge.Properties); }
-        return size;
+        return record.GraphType?.IsClosed == true ? size + 1 : size;
 
         static long PropertySize(System.Collections.Generic.IReadOnlyList<GraphPropertyTypeDeclaration> properties)
         {

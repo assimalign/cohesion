@@ -6,8 +6,10 @@ using Assimalign.Cohesion.Database.Graph.Internal;
 
 namespace Assimalign.Cohesion.Database.Graph;
 
-/// <summary>An immutable, open, database-scoped graph type.</summary>
-/// <remarks>Membership derives from labels. Unmentioned labels, relationship types and properties remain writable.</remarks>
+/// <summary>
+/// The immutable element declarations of a database-scoped graph type.
+/// </summary>
+/// <remarks>Node membership derives from identifying labels. GraphSchema manages the enforcement mode separately.</remarks>
 public sealed class GraphType
 {
     [System.Diagnostics.DebuggerBrowsable(System.Diagnostics.DebuggerBrowsableState.Never)]
@@ -21,7 +23,9 @@ public sealed class GraphType
     /// <summary>Gets edge types in ordinal relationship-type order.</summary>
     public IReadOnlyList<GraphEdgeType> EdgeTypes { get; }
 
-    /// <summary>Creates an open graph type, copying the element collections.</summary>
+    /// <summary>
+    /// Creates a graph type, copying the element collections.
+    /// </summary>
     /// <param name="nodeTypes">Node declarations, or null for none.</param>
     /// <param name="edgeTypes">Edge declarations, or null for none.</param>
     /// <returns>The immutable type. An empty type is valid.</returns>

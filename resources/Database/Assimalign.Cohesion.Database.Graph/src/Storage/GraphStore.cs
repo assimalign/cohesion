@@ -279,6 +279,51 @@ public sealed partial class GraphStore
             .Select(node => node!.Value).OrderBy(node => node.Id).ToArray();
     }
 
+    // Retained posting ranges include historical names. Only a visible member proves a violation.
+    internal string[] GetStoredTokenNames(bool relationships, CancellationToken token, Action visit, Action<long> reserve)
+    {
+        lock (_sync)
+        {
+            var directory = relationships ? _relationshipTypeTokens : _labelTokens;
+            reserve(32L + 8L * directory.Count);
+            var names = new string[directory.Count];
+            int i = 0;
+            foreach (string name in directory.Keys)
+            {
+                token.ThrowIfCancellationRequested();
+                visit();
+                names[i++] = name;
+            }
+            return names;
+        }
+    }
+
+    internal IEnumerable<StoredGraphNode> StreamNodesForClosedType(TransactionSnapshot snapshot, CancellationToken token,
+        Action visit, Action<long> reserve)
+    {
+        // Validate in directory order. The close proof needs neither a sorted result nor
+        // a copy of unrelated element identities. Charge even historical directory keys.
+        reserve(64);
+        var ids = new List<ulong>();
+        lock (_sync)
+        {
+            foreach (var key in _records.Keys)
+            {
+                token.ThrowIfCancellationRequested();
+                visit();
+                if (key.Kind != 1) { continue; }
+                reserve(16);
+                ids.Add(key.Id);
+            }
+        }
+        foreach (ulong id in ids)
+        {
+            token.ThrowIfCancellationRequested();
+            visit();
+            if (FindNode(id, snapshot) is { } node) { yield return node; }
+        }
+    }
+
     internal IEnumerable<StoredGraphNode> StreamAllNodes(TransactionSnapshot snapshot, CancellationToken token,
         Action visit, Action<long> reserve)
     {

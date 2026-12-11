@@ -45,8 +45,7 @@ and existence constraints are independently droppable; creation checks existing 
 entity writes enforce the effective rules. SHOW PROPERTY KEYS reports their combined type and
 required state; SHOW OBJECT OWNERSHIP includes named CONSTRAINT rows with parent ownership.
 The existing column contracts remain fixed. D2 adds the schema commands and transaction policy below. Duplicate names use CG03008, conflicting rules CG03009,
-invalid existing data CG03010 and an absent named drop CG01021. Graph catalog v2 refuses with
-CG06019; only v5 is read.
+invalid existing data CG03010 and an absent named drop CG01021. Graph catalogs before v6 refuse with CG06019.
 
 A named constraint may repeat an identical unnamed property rule. The declarations are
 independent: dropping that constraint preserves the unnamed rule. Typed GetPropertyKeysAsync
@@ -54,8 +53,12 @@ returns declared metadata only; SHOW PROPERTY KEYS continues to report effective
 
 ## Schema DDL (#1738, GQ-D2; #1249)
 
-`ALTER CURRENT GRAPH TYPE (SET | ADD | ALTER | DROP) { ... }` operates on the database's
-open type (#1806). Node declarations are `(:Label => :Implied & Other {p :: STRING NOT NULL})`;
+`ALTER CURRENT GRAPH TYPE (SET | ADD | ALTER | DROP) { ... } [CLOSED | OPEN]` changes the
+database's graph type. A new type is OPEN by default. Omitting the suffix preserves the current
+mode. A suffix changes the declarations and mode atomically. `ALTER CURRENT GRAPH TYPE CLOSED`
+and `ALTER CURRENT GRAPH TYPE OPEN` change just the mode. Mode words are case-insensitive in
+these positions and remain ordinary identifiers elsewhere. Canonical rendering places an explicit
+mode after the body or directly after TYPE for a mode-only command. Node declarations are `(:Label => :Implied & Other {p :: STRING NOT NULL})`;
 implied labels and property lists may be empty. Edge declarations are `(:Source)-[:TYPE => {p :: INT64}]->(:Target)`.
 `IMPLIES` aliases `=>`; `TYPED` or an omitted type separator aliases `::`. Optional node variables
 can name references within the same body, including forward references. Canonical rendering resolves
@@ -68,7 +71,7 @@ An endpoint accepts an optional variable and one optional label; `=>` and `IMPLI
 Endpoints must reference declared node types of the resulting type. Unlike Neo4j, `()` endpoints
 refuse with CK00001 and plain or implied labels that are not node types refuse with CG03011.
 Dangling endpoint references also refuse with CG03011.
-Empty ADD, ALTER and DROP preserve the current state; SET {} sets an empty type. Every successful
+Empty ADD, ALTER and DROP preserve the declarations. SET {} sets an empty type. Every successful
 text graph-type command reports affected count 1. An absent type differs from an empty set type.
 
 Nodes with an identifying label require each implied label and declared scalar property rules.
@@ -76,32 +79,80 @@ Declared edges require source and target identifying labels and declared propert
 INSERT and the MERGE create branch. Relationship property SET/REMOVE checks properties; matching
 MERGE rows validate only their writes. Label additions do no edge work. A label removal that breaks an incident declared edge
 refuses with CG03013. Missing node implied labels use CG03012; property violations retain CG03003.
-Other labels, relationship types and properties remain writable. MERGE ON CREATE can complete
-required labels and properties before final validation. Proposed SET/ADD/ALTER validates only new or
+In OPEN mode other labels, relationship types and properties remain writable. MERGE ON CREATE
+can complete required labels and properties before final validation. In OPEN mode SET/ADD/ALTER validates only new or
 strengthened members through owner postings under CG05004/CG05020; violations use CG03010 and leave
 the previous type available. Independent constraints must agree with declared scalar types (CG03009)
 and cannot be altered through a graph-type command. Unlike Neo4j, SET replaces element types while
 keeping independent constraints, and DEFINITION omits those constraints. Rules are checked per write
-and per SET/REMOVE stage, so clause order matters: `REMOVE a:A DELETE r` refuses while
-`DELETE r REMOVE a:A` succeeds for an otherwise matching declared edge. Neo4j checks at commit.
-Inline IS KEY / IS UNIQUE, element-level IS or REQUIRE and graph-type
-constraint specifications remain one CK00001. CLOSED/OPEN mode clauses and ISO CREATE [CLOSED]
-GRAPH TYPE also remain CK00001; closed mode is not implemented.
+and per SET/REMOVE stage. For an otherwise matching declared edge, `REMOVE a:A DELETE r`
+refuses and `DELETE r REMOVE a:A` succeeds if the resulting node meets its type's rules.
+Neo4j checks at commit.
+
+CLOSED is an opt-in Cohesion extension. At each write stage, including typed creation, writes
+in CALL and either writing branch of MERGE, the following rules apply.
+
+1. Each visible node carries at least one node type's identifying label. Removing the last
+   identifying label refuses, even if a later clause would add another. Adding the new identifying
+   label first can make the removal valid.
+2. Each additional label belongs to the node as an identifying label or an implied label of one
+   of its matching node types. Every matching type still requires its implied labels (CG03012).
+3. Each node property is declared by at least one matching node type. All matching declarations
+   still enforce their own scalar types and NOT NULL requirements (CG03003).
+4. Each relationship has a declared edge type. Its source and target must carry the identifying
+   labels required for their respective direction (CG03013).
+5. Each relationship property is declared by its edge type and satisfies its scalar type and
+   NOT NULL requirements (CG03003).
+6. Data writes cannot discover a label, relationship type or property key. Unknown tokens refuse
+   before creation. A known token alone does not declare membership or authorize a property.
+   MERGE ON CREATE may complete a new node's labels and properties before final validation.
+7. DELETE and DETACH DELETE admit the removal of elements.
+
+Under CLOSED, writes add no per-label or per-relationship-type rows to `SHOW PROPERTY KEYS`, so a database
+without earlier discoveries lists only explicitly declared property definitions.
+`INSERT (:A {k: null})` refuses an unknown key `k` because OPEN would discover it, while
+`SET n.k = null` and `REMOVE n.k` admit an unknown key and store nothing.
+
+A violation of the additional closed write rules raises CG03014. A failed statement rolls back
+its data and token changes. Reads keep their usual results and unknown-property warnings (CG01023).
+Explicit schema commands can create labels, relationship types, indexes and constraints because
+they declare metadata without creating elements.
+
+Closing checks all stored nodes and relationships against the complete proposed type while
+holding the writer lock. A nonconforming element refuses with CG03010. A database that exceeds
+the validation work budget (CG05004) or memory grant (CG05020) cannot be closed within those
+limits. A failed close preserves both declarations and mode, so the prior writes remain
+available. Reopening skips data validation. With no type set, CLOSED refuses with CG03011 and
+OPEN preserves absence. A set empty CLOSED type permits no node or relationship creation.
+Dropping the whole type removes its mode as well.
+
+While CLOSED, removing an element, property declaration or implied label validates the complete
+result against stored data before publication. Other declaration changes validate new and
+strengthened rules against their members. A refusal preserves the previous declarations and mode.
+Any change to the CLOSED type's declarations replaces its marker, so a Snapshot transaction that predates
+the change gets CG04007 on its next node or relationship create or update and can retry in a new
+transaction, while ReadCommitted statements see the new type.
+
+Inline IS KEY / IS UNIQUE, element-level IS or REQUIRE, graph-type constraint specifications,
+a mode before a declaration body, ISO CREATE [CLOSED] GRAPH TYPE and CREATE GRAPH ... TYPED
+remain CK00001.
 Property types accept only unquoted BOOLEAN/BOOL, INT8, INT16, INT32, INT64/INTEGER/INT,
 FLOAT32, FLOAT64/FLOAT, DECIMAL and STRING. Nonempty quoted spellings, unions and `!` nullability
 suffixes refuse with CK00001, including standalone `IS :: type` constraints.
 Unsupported identifier names also use CK00001; missing, numeric or punctuation type tokens use CG00002.
 An empty delimited type name (`IS :: ""` or `{p :: ""}`) is CG00002, "An identifier cannot be empty."
 
-`SHOW CURRENT GRAPH TYPE` returns DATABASE_NAME (STRING), MODE (STRING, OPEN), and DEFINITION
-(STRING, canonical complete ALTER CURRENT GRAPH TYPE SET DDL). All columns are non-nullable.
-An absent type returns no rows; a set empty type returns one row with SET {}. The definition reparses
-to the same element type; SHOW uses existing row framing on InMemory and TCP. This three-column
-shape and absent state depart from Neo4j's single `specification` column and initially empty type.
+`SHOW CURRENT GRAPH TYPE` returns DATABASE_NAME (STRING), MODE (STRING, OPEN or CLOSED), and
+DEFINITION (STRING, canonical complete ALTER CURRENT GRAPH TYPE SET DDL). All columns are
+non-nullable. An absent type returns no rows. A set empty type returns one row with SET {} and
+the CLOSED suffix when applicable. Executing DEFINITION on an empty database reproduces its
+declarations and mode. OPEN definitions omit the suffix. SHOW uses existing row framing on
+InMemory and TCP. AS and YIELD variants of SHOW CURRENT GRAPH TYPE refuse with CK00001.
+This three-column shape and absent state depart from Neo4j's single `specification` column and initially empty type.
 Only the typed `DropGraphTypeAsync()` can restore absence; no text command does so. Explicit-transaction DDL
 remains CG04025. GraphTypeDdlTests, GraphTypeWireTests and GqlGraphTypeParserTests extend the
-conformance corpus. Catalog format 5 marks edge declarations as enforced invariants; v4 and earlier
-refuse with CG06019 before any write, without an upgrade path. Entity format 5 is unchanged.
+conformance corpus. Catalog format 6 records the graph-type mode. Other catalog versions refuse
+with CG06019 before any write, without an upgrade path. Graph entities use format 5.
 
 Standalone commands run on the session's database:
 
@@ -121,7 +172,7 @@ FLOAT32, FLOAT64 (alias FLOAT), DECIMAL and STRING. Type rules allow absent/NULL
 existence rules require non-NULL. Matching uses the stored scalar type without coercion.
 These spellings follow the approved Neo4j-style DDL surface, with Cohesion's existing scalar
 storage types. INTEGER/INT mean Int64 here; CAST retains its documented Int32 meaning.
-UNIQUE, composite constraints/indexes, relationship property indexes, closed graph types and
+UNIQUE, composite constraints/indexes, relationship property indexes, ISO CREATE GRAPH TYPE and
 unsupported constraint types refuse with CK00001 naming the form. A mismatched FOR variable is CG01022.
 No DDL parameters, query composition or EXPLAIN are admitted; identifiers retain ordinary quoting.
 
@@ -159,7 +210,7 @@ remain ordinal and case-sensitive across the shared database-wide namespace.
 SHOW CONSTRAINTS returns DATABASE_NAME, DEFINITION_TYPE, DEFINITION_ID, DEFINITION_NAME,
 CONSTRAINT_NAME, PROPERTY_KEY, DATA_TYPE and IS_REQUIRED, ordered by label name then constraint
 name, followed by relationship type name then constraint name. Other SHOW column contracts
-stay fixed. Graph catalog is v5 (#1806); graph entity format remains 5.
+stay fixed. Graph catalog uses v6 and graph entities use format 5.
 
 Read-only statements warn with structured CG01023 for each distinct, ordinal, statically named
 entity property unknown database-wide (#1249, GQ-D3). This includes MATCH node/relationship
@@ -970,8 +1021,8 @@ Retirement yields to size/interval checkpoints and pending checkpoint requests. 
 build grants remain statement-owned; direct GraphStore callers retain caller-owned accounting.
 Exact-key workspace is reserved only by builds, through their high-water mark. No text index
 adds exact-key workspace charges to ordinary CREATE, SET or DELETE, including one on the same label and property.
-Catalog v5 admits this index kind and refuses v4 and earlier with CG06019 without changing files; graph
-entity layout remains format 5.
+Catalog v6 admits this index kind and refuses earlier versions with CG06019 before writing. Graph
+entities use format 5.
 
 A real text seek shares exact seeks' candidate-dependent error evaluation. For example,
 MATCH (n:N) WHERE n.p CONTAINS 'abc' AND n.q + 1 > 0 RETURN n.k can avoid CG02013 on

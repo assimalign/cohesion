@@ -65,8 +65,15 @@ public sealed partial class GraphCatalog
         {
             var unit = iterator.Current;
             var record = GraphCatalogCodec.Decode(unit.Data.Span, unit.PageId, unit.SlotIndex);
-            var (writer, _) = RecordVersionStamp.ReadStamps(unit.Data.Span);
+            var (writer, deleter) = RecordVersionStamp.ReadStamps(unit.Data.Span);
+            if (record.GraphType?.IsClosed == true && deleter == TransactionSequence.None) { catalog._closedEndpoints = new(); }
             catalog.Add(record, new Reference(unit.PageId, unit.SlotIndex, writer, record.Id));
+        }
+        if (catalog._closedEndpoints is { } endpoints)
+        {
+            var recovered = new TransactionSnapshot(TransactionSequence.None, TransactionSequence.None, new TransactionSequence(ulong.MaxValue), []);
+            foreach (var edge in catalog.List(8, GraphTypeId, recovered))
+            { catalog.AddClosedEndpoint(endpoints, edge.Record.EdgeType!, recovered); }
         }
         storage.CatalogVersionDeleted = catalog.VersionDeleted;
         return catalog;
