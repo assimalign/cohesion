@@ -72,7 +72,8 @@ internal abstract class TimeoutResilienceStrategyBase
 
                 try
                 {
-                    // WaitAsync disposes its timer when either the callback or the deadline wins.
+                    // WaitAsync completes its returned task before disposing its timer on the completing thread.
+                    // That disposal can occur after this method returns.
                     // The callback adapters represent failures as outcomes, including TimeoutException.
                     outcome = await executionTask.WaitAsync(timeout, TimeProvider)
                         .ConfigureAwait(context.ContinueOnCapturedContext);
