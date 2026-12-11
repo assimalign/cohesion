@@ -86,12 +86,7 @@ internal sealed partial class SqlPlanner
             }
             else if (column.Expression is SqlQualifiedStarExpression star)
             {
-                var ordinals = evaluator.QualifiedStarOrdinals(star);
-                EnsureTargetCapacity(projections, ordinals.Count, star.Location);
-                foreach (int ordinal in ordinals)
-                {
-                    projections.Add(PassThrough(columns[ordinal].Name, ordinal, columns, evaluator, merged: false));
-                }
+                BindQualifiedStar(projections, star, evaluator);
             }
             else if (column.Expression is SqlColumnReferenceExpression reference && !evaluator.IsOuterColumn(reference))
             {

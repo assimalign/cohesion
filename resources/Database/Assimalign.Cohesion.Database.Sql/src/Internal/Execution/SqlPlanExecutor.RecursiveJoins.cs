@@ -13,7 +13,7 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 
 internal sealed partial class SqlPlanExecutor
 {
-    private async IAsyncEnumerable<object?[]> ReadRecursiveJoinAsync(SqlJoinPlan plan, SqlSubqueryValues? frame,
+    private async IAsyncEnumerable<object?[]> ReadIndependentRecursiveJoinAsync(SqlJoinPlan plan, SqlSubqueryValues? frame,
         SqlStatementContext statement, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         foreach (var table in plan.Bindings.Select(b => b.Source.Table).OfType<SqlCatalogTable>()

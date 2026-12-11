@@ -274,6 +274,7 @@ internal sealed partial class SqlPlanExecutor
                     ? binding with { Source = new SqlRelationSource(RewriteRelation(derived)) } : binding).ToArray() };
             }
             if (join.Steps.Count == 0) { return join; }
+            if (HasLateralLoop(join)) { return join; }
             // Preserve the allocation/probe contract of one- and two-relation queries.
             if (join.InputEstimates is null && join.Bindings.Count >= 3 &&
                 TrySearchJoin(join, pinFirst) is { } searched)

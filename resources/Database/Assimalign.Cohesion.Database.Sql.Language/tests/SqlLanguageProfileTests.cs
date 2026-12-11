@@ -115,6 +115,7 @@ public class SqlLanguageProfileTests
 
     [Theory]
     [InlineData(SqlClauses.Using, "SELECT * FROM t JOIN u USING (id);")]
+    [InlineData(SqlClauses.Lateral, "SELECT * FROM t CROSS JOIN LATERAL (SELECT t.id) d;")]
     [InlineData(SqlClauses.Natural, "SELECT * FROM t NATURAL JOIN u;")]
     [InlineData(SqlClauses.Cte, "WITH cte AS (SELECT * FROM t) SELECT * FROM cte;")]
     [InlineData(SqlClauses.Subquery, "SELECT * FROM t WHERE id IN (SELECT id FROM u);")]

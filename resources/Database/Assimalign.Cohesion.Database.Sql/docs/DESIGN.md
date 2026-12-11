@@ -68,7 +68,7 @@ Window admission retains this capture too: a later DROP of the last reference-pa
 function cannot admit window spilling that the statement's original environment excluded.
 Catalogs with reference-bearing or pseudo-type application/SQL
 parameters, application casts or checked domains keep the base owner. Joined DML,
-lateral join inputs, SQL/JSON and window ledgers retain their paths. Recursive tables and membership slots have separate spill owners.
+parameterized LATERAL inputs, SQL/JSON and window ledgers have separate memory owners. Recursive tables and membership slots have separate spill owners.
 Temporary failures following a new handoff preserve the original CS05067 and message,
 with the temp cause in Data. Existing temp failures reached before a new handoff retain
 their original code. Relation-cache read failures retain their origin through located
@@ -2377,6 +2377,38 @@ gaps. ALWAYS accepts UPDATE DEFAULT, and explicit INSERT values require OVERRIDI
 VALUE. OVERRIDING USER VALUE generates either kind. The shared allocator, owned-sequence
 lifecycle, recoverable populated-table backfill and lock order are described above.
 
+## Parameterized LATERAL joins (#1792)
+
+`SqlLateralScope` resolves a body's sibling references against the visible prefix of its FROM list.
+Merged USING/NATURAL names retain their bound expressions and qualified names retain their physical
+column ordinals. The binder records the lexical scope and the ordinals it reads in `SqlLateralRelation`.
+Each written join that supplies columns to its right subtree becomes a `SqlLateralLoopStep`.
+A right group can receive columns at several such steps. Both exact and greedy search keep the
+containing join tree in bound order. Eligible joins inside the body have their own plans. An
+independent LATERAL body uses ordinary derived binding, costing and statement materialization.
+
+For each left row, `SqlPlanExecutor` installs its values in a named correlation frame, links the
+body to that frame and executes the child under the statement context. ON runs on each produced
+pair. A LEFT loop emits its left row with NULL right slots when the body is empty or ON accepts
+no pair. A volatile expression runs wherever the body evaluates it, including separate calls for
+duplicate outer rows. EXPLAIN marks each parameterized edge LateralLoop and lists the supplying
+columns. EXPLAIN ANALYZE reports the body execution count and the rows it produced before ON.
+
+The loop borrows the outer row from its left buffer. Its fixed 1,024-byte frame allowance covers
+the parameter and child frames. A 512-byte cache frame owns independent subquery slots
+when an ordinary loop has no enclosing budgeted frame or a recursive loop has no frame.
+A recursive term shares its enclosing frame's independent slots across working frontiers.
+The recursive statement ledger owns their in-memory vectors and closes spilled membership
+handles at statement end. The child result stays admitted during the copy into the inner
+buffer. Materialized results use their row grant and file-backed results reserve their reader
+workspace. Copied inner rows and retained join rows use the statement's plain SELECT ledger,
+including row arrays, list growth and wide values. A dependent right input releases its rows
+before the next left row. Success, failure and cancellation release the same reservations.
+The loop checks cancellation before each outer row and while copying and joining inner rows.
+Its retained buffers refuse CS05067 when the next reservation would exceed the grant. Sort,
+hash, aggregate and window operators inside the body keep their own spill eligibility and
+workspace accounting. INSERT SELECT uses the same loop grant before inserting its source rows.
+
 ## RIGHT normalization and grouped namespaces (#1525, SQ-J1)
 
 RIGHT [OUTER] JOIN executes by swapping physical children and applying LEFT's ON and
@@ -3247,7 +3279,7 @@ Access-path selection uses the bound scope,
 so an outer-only predicate cannot narrow an inner index. No correlation-value memoization, child
 execution metric, per-row child seek or semi/anti-join rewrite is introduced.
 EXPLAIN maps CorrelatedSubqueries and retains each complete child subtree.
-Derived siblings still require LATERAL; references to enclosing query scopes execute.
+A derived body can read preceding sibling inputs when marked LATERAL. Enclosing query scopes remain visible.
 Relation sources bind once per lexical SELECT scope: namespace construction and
 relational planning reuse the same source plans and metadata, so derived nesting
 never re-plans bodies or consumes discarded subquery slots. Every nested query
@@ -3262,7 +3294,7 @@ evaluator layout and synchronous execution path, preserving its allocation budge
 PostgreSQL's source references and SQL-visible errors are recorded in DIALECT.md.
 Parsing and planning enforce at most 32
 subquery levels, counting derived bodies too. UPDATE SET, VALUES, CHECK/DEFAULT and LIMIT/OFFSET expression
-subqueries, nested CTEs and lateral joins remain
+subqueries and nested CTEs remain
 outside the profile. Every FROM-less SELECT uses one implicit row, with ordinary filters, aggregation and row windows. Subquery resolution binds
 each use site to its slot number when the statement is planned; it needs no
 language-assembly friend access or public AST constructors. See [DIALECT.md](../../Assimalign.Cohesion.Database.Sql.Language/docs/DIALECT.md#subqueries-and-query-source-inserts-1021)
@@ -3273,7 +3305,7 @@ for the exact supported forms and semantics.
 `SqlRelationReference` is the closed public AST variant base for named and derived
 relations. `SqlFromItem` and `SqlJoinClause` retain that relation directly; DML and
 DDL targets remain named tables. `SqlDerivedTableReference` carries the body,
-required alias and optional complete output-name list. No interface, assembly
+required alias, optional complete output-name list and the IsLateral flag. No interface, assembly
 reference or visibility grant is added. Admission, canonical rendering, expression
 depth, function validation and persisted-tree equivalence visit the body.
 
@@ -8871,7 +8903,7 @@ Identity columns, standalone sequences, identity ALTER/RESTART, OVERRIDING, SERI
 Compiled typed schemas cannot declare identity metadata; SQL scripts can create
 identity tables through the ordinary SQL executor.
 
-LATERAL joins, UPDATE SET subqueries, `Serializable`
+LATERAL table functions, direct LATERAL sources of joined DML, UPDATE SET subqueries, `Serializable`
 isolation (rejected at begin), persisted statistics, standalone ANALYZE,
 and index-only result production (a seek always fetches the row).
 (Row-level MVCC visibility and secondary indexes — DDL, write-path maintenance, and planner seek
@@ -11888,7 +11920,7 @@ changes no format or wire contract, and introduces no diagnostic identity.
 The legal graph deliberately implements a conservative subset of PostgreSQL's outer-join
 identities: every outer join is a barrier, including RIGHT's existing physical normalization
 and FULL's preserved sides. An entire SELECT containing such a boundary retains bound order.
-Derived/view/system inputs, LATERAL, semi/anti subquery predicates, correlated slots, application
+Derived/view/system inputs (including LATERAL), semi/anti subquery predicates, correlated slots, application
 calls and expressions lacking the existing non-throwing restriction proof also prevent search.
 Only INNER/CROSS nodes with proven-safe ON/WHERE conjuncts commute/associate. Each conjunct
 is attached at the lowest subtree containing all its references; singleton restrictions use
@@ -12136,7 +12168,8 @@ reservation refuses CS05067 before the target changes. Increasing StatementMemor
 allows a larger source to run. Source evaluation keeps its existing order, including any
 sequence values consumed before refusal. The common VALUES/SELECT insert write set
 (coerced values and encoded records) falls outside this source reservation.
-Planning, traversal stacks, current row/evaluated frames, collation arrays and storage-level
+Parameterized LATERAL frames and retained rows use the loop reservations described above.
+Planning, traversal stacks, ordinary current row/evaluated frames, collation arrays and storage-level
 scan/seek/system-view scratch remain outside the grant. COUNT(*) and low-cardinality GROUP BY
 can consume input much larger than the budget on the pipelined path.
 Every exit releases reservations, including cancellation, failed decoding and budget refusal.

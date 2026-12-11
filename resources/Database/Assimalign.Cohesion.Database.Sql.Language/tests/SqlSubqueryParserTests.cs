@@ -29,6 +29,7 @@ public sealed class SqlSubqueryParserTests
     [InlineData("SELECT 'ANY (SELECT), LATERAL, SOME (SELECT)' FROM t;")]
     [InlineData("SELECT \"ANY\", \"LATERAL\" FROM t;")]
     [InlineData("SELECT id, lateral FROM t;")]
+    [InlineData("SELECT * FROM LATERAL (SELECT id FROM u) q;")]
     public void Parse_UncorrelatedSubquery_ReportsNoError(string sql)
     {
         var statement = new SqlQueryParser().Parse(sql);
@@ -105,9 +106,6 @@ public sealed class SqlSubqueryParserTests
     }
 
     [Theory(DisplayName = "Cohesion Test [Database.Sql.Language] - Subquery: Excludes unsupported forms")]
-    [InlineData("SELECT * FROM LATERAL (SELECT id FROM u) q;", "LATERAL")]
-
-
     [InlineData("INSERT INTO t VALUES ((SELECT id FROM u));", "SUBQUERY in INSERT VALUES")]
     [InlineData("SELECT id FROM t LIMIT (SELECT id FROM u);", "LIMIT")]
     [InlineData("SELECT id FROM t OFFSET (SELECT id FROM u);", "OFFSET")]

@@ -213,6 +213,8 @@ public static class SqlClauses
     /// <summary>A <c>NATURAL</c> join modifier.</summary>
     public const string Natural = "NATURAL";
 
+    internal const string Lateral = "LATERAL";
+
     /// <summary>A join <c>USING</c> clause.</summary>
     public const string Using = "USING";
 

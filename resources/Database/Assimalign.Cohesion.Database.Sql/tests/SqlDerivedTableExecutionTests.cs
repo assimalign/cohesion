@@ -263,15 +263,33 @@ public sealed class SqlDerivedTableExecutionTests
         await session.ExecuteAsync("CREATE TABLE u (k INT);", cancellationToken: CancellationToken.None);
 
         // Act
-        var result = await session.ExecuteAsync(sql, cancellationToken: CancellationToken.None);
-        if (result is DatabaseResultSet unexpectedRows) { await unexpectedRows.DisposeAsync(); }
+        var error = await Should.ThrowAsync<SqlPlanningException>(() => RowsAsync(session, sql));
 
         // Assert
-        result.Status.ShouldBe(DatabaseResultStatus.Error);
-        var diagnostic = result.Diagnostics.ShouldHaveSingleItem();
-        diagnostic.Code.ShouldBe("CK00001");
+        var diagnostic = error.Diagnostics.ShouldHaveSingleItem();
+        diagnostic.Code.ShouldBe("CS01073");
         diagnostic.Message!.ShouldContain("LATERAL", Case.Sensitive);
         sql[diagnostic.Start!.Value..diagnostic.End!.Value].ShouldBe(reference);
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Sql] - Derived SELECT bodies admit LATERAL inside joined DML")]
+    [InlineData("UPDATE t SET id=t.id+10 FROM ", " WHERE t.id=s.id RETURNING t.id", 11)]
+    [InlineData("DELETE FROM t USING ", " WHERE t.id=s.id RETURNING t.id", 1)]
+    [InlineData("MERGE INTO t USING ", " ON t.id=s.id WHEN MATCHED THEN UPDATE SET id=t.id+10 RETURNING t.id", 11)]
+    public async Task Execute_LateralInsideDerivedMutationSource_ShouldUseSelectScope(string prefix, string suffix, int expected)
+    {
+        // Arrange
+        await using var engine = SqlDatabaseEngine.Create("lateral-dml-select", new());
+        var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
+        await using var session = await database.CreateSessionAsync(CancellationToken.None);
+        await SeedAsync(session);
+        const string source = "(SELECT d.id FROM t r CROSS JOIN LATERAL (SELECT r.id AS id) d WHERE r.id=1) s";
+
+        // Act
+        var rows = await RowsAsync(session, prefix + source + suffix);
+
+        // Assert
+        rows.ShouldHaveSingleItem().ShouldHaveSingleItem().ShouldBe(expected);
     }
 
     [Fact(DisplayName = "Cohesion Test [Sql] - Derived tables: enclosing query references execute in the outer frame")]

@@ -89,7 +89,7 @@ public sealed class SqlKeywordDispositionTests
         ["CROSS"] = Parses("SELECT * FROM t CROSS JOIN u"),
         ["NATURAL"] = Parses("SELECT * FROM t NATURAL JOIN u"),
         ["USING"] = Parses("SELECT * FROM t JOIN u USING (id)"),
-        ["LATERAL"] = Rejects("SELECT * FROM t JOIN LATERAL (SELECT b FROM u) x ON TRUE", "LATERAL subquery"),
+        ["LATERAL"] = Parses("SELECT * FROM t JOIN LATERAL (SELECT t.b) x ON TRUE"),
         // Clauses and modifiers
         ["AS"] = Parses("SELECT a AS b FROM t"),
         ["GROUP"] = Parses("SELECT a FROM t GROUP BY a"),

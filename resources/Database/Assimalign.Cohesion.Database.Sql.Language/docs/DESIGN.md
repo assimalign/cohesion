@@ -648,9 +648,8 @@ combinations and keeps direct mutation sources excluded. Qualified stars parse o
 standalone SELECT targets; generic expression parsing and RETURNING retain CK00001.
 The renderer round-trips both forms for binding, while CREATE VIEW stores only their
 expanded forms. The natural/lateral identifier corpus confirms unchanged canonical quoting.
-The profile gains exactly one measured clause (92/93); vocabulary, keyword disposition,
-completeness, positive/negative and live conformance cases advance together. LATERAL is
-unchanged. Zero-name LEFT/RIGHT retain ON TRUE; FULL retains its executable-subset refusal.
+NATURAL and LATERAL each have a measured clause. The profile covers 93 of 94 declared
+clauses. Zero-name LEFT/RIGHT retain ON TRUE; FULL retains its executable-subset refusal.
 Star aliases are discarded as in PostgreSQL parse_target.c:148-152. A star followed by
 a row-expression operator keeps the QualifiedStarContext CK00001 refusal. NATURAL never
 consumes ON, allowing INSERT SELECT ON CONFLICT and retaining syntax errors elsewhere.
@@ -709,7 +708,16 @@ Rendering and query depth visit every body. Derived-name classification waits fo
 catalog binding: only actual sibling references require LATERAL, enclosing-query
 references resolve through the lexical scope chain, and unknown/hidden names retain CS01015.
 Correlated and uncorrelated UPDATE/DELETE WHERE children use ordinary subquery grammar;
-UPDATE SET and lateral references remain explicit capability refusals.
+UPDATE SET subqueries and direct LATERAL sources in joined mutations retain CK00001.
+
+`SqlDerivedTableReference.IsLateral` records sibling visibility on the existing sealed
+derived node. The parser recognizes the keyword in the relation grammar and parses its
+body with the ordinary derived depth limits and output-name rules. An aliased join
+group containing a marked member retains its written group syntax in the renderer.
+LATERAL is a profile keyword. Columns and aliases named lateral keep their canonical
+double quotes. An ordinary derived body that requires a sibling receives CS01073.
+The diagnostic suggests LATERAL when adding it would make the reference legal. A reference across a RIGHT or FULL boundary gets CS01072. Views retain
+the canonical keyword in SQL text.
 Outer ordering binds derived outputs, including projection aliases and ordinals, with
 the same per-key NULL placement as stored inputs (#1112). Ordering inside derived
 bodies executes, including over nested derived inputs. Set-operation bodies execute through the query-body variant (#1114).
@@ -829,7 +837,7 @@ src/backend/parser/parse_cte.c:214-229 supplies declaration-order visibility.
 FROM exposes one SqlFromItem join tree per comma item (#1109), preserving JOIN precedence
 and ON scopes without recovering grouping from flattened text. SqlJoinClause retains ordered
 UsingColumns separately from ON. The capability pre-scan skips advertised clauses and reports
-the first unadvertised construct, so USING cannot mask LATERAL or deferred window forms.
+the first unadvertised construct, including deferred window forms after USING or LATERAL.
 The renderer and nesting measure traverse every item and condition; catalog-aware correlation binding belongs to the engine.
 The engine implements written-order steps; DIALECT.md defines LEFT null extension and the
 common-typed merged expressions and modifier clearing for USING. Qualified SELECT wildcards expand each input's own visible columns; row-valued and qualified RETURNING uses keep CK00001. ORDER BY aliases and ordinals count visible wildcard output after USING merges.
@@ -977,7 +985,7 @@ its ordinary bare output alias before SET.
 ## Non-goals (current dialect)
 
 CORRESPONDING, nested or data-modifying CTEs,
-FROM FIRST/LAST, LATERAL,
+FROM FIRST/LAST, LATERAL table functions and direct joined mutation sources,
 UPDATE SET subqueries,
 RETURNING subqueries/OLD/NEW/INTO and cost-hint syntax.
 Each is an additive dialect extension when its engine feature

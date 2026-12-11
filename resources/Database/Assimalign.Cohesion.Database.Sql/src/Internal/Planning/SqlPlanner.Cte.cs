@@ -17,7 +17,7 @@ internal sealed partial class SqlPlanner
             outerScope: OuterScope, outerDependencies: OuterDependencies);
         foreach (var column in select.Columns)
         {
-            if (column.Expression is SqlQualifiedStarExpression star) { evaluator.QualifiedStarOrdinals(star); }
+            if (column.Expression is SqlQualifiedStarExpression star) { QualifiedStarColumns(evaluator, star, out _); }
         }
         if (select.Columns.Any(column => column.Expression is SqlStarExpression))
         {
@@ -33,20 +33,26 @@ internal sealed partial class SqlPlanner
         var projections = new List<SqlProjection>(select.Columns.Count);
         foreach (var column in select.Columns)
         {
+            if (column.Expression is SqlQualifiedStarExpression star)
+            {
+                BindQualifiedStar(projections, star, evaluator);
+                continue;
+            }
             ValidateExpression(column.Expression, evaluator, _subqueryTypes);
             var value = evaluator.Bind(column.Expression, out var collation, out var candidate);
-            string name = column.Alias ?? $"column{projections.Count + 1}";
+            var siblingColumn = value is SqlBoundOuterColumn outer && IsLateralScope(outer.Reference.Scope) ? outer.Reference.Column : null;
+            string name = column.Alias ?? siblingColumn?.Name ?? $"column{projections.Count + 1}";
             projections.Add(new SqlProjection(name, null, column.Expression,
                 GroupExpressionType(column.Expression, Array.Empty<SqlCatalogColumn>(), evaluator))
             {
                 Value = value, Collation = collation, Metadata = CaptureProjectionMetadata(candidate, expression: column.Expression, evaluator: evaluator),
                 HasOutputName = column.Alias is not null || column.Expression is SqlColumnReferenceExpression,
-                // Keep the existing wire name and CTAS policy, but flag a display name that
-                // differs from the correlated reference's name before it can feed NATURAL.
+                // A sibling reference carries the visible column's name. Enclosing-only
+                // references retain their columnN display name and its NATURAL provenance.
                 HasSynthesizedName = column.Alias is null && (column.Expression is not SqlColumnReferenceExpression reference ||
                     !string.Equals(name, reference.ColumnName, StringComparison.OrdinalIgnoreCase) ||
                     evaluator.ColumnMetadata(reference).HasSynthesizedName),
-                MaxLength = evaluator.MaximumLengthOf(column.Expression),
+                MaxLength = evaluator.MaximumLengthOf(column.Expression), IsNullable = siblingColumn?.IsNullable ?? true,
             });
         }
         SqlBoundExpression? where = null;
@@ -55,7 +61,7 @@ internal sealed partial class SqlPlanner
             ValidatePredicate(select.Where, evaluator, "WHERE", _subqueryTypes);
             where = evaluator.BindPredicate(select.Where);
         }
-        var outputSlots = BindOrderByProjections(select, projections, 0);
+        var outputSlots = BindOrderByProjections(select, projections, 0, evaluator);
         CaptureViewOrdering(select, [], null, evaluator, outputSlots);
         foreach (var order in select.OrderBy) { ValidateExpression(order.Expression, evaluator, _subqueryTypes, outputSlots); }
         return new SqlConstantPlan(projections, where,

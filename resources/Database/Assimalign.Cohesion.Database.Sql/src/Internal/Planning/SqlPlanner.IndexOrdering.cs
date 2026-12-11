@@ -19,10 +19,10 @@ internal sealed partial class SqlPlanner
         IReadOnlyList<SqlProjection> projections, IReadOnlyList<SqlBoundOrdering> ordering,
         SqlBoundExpression? where, SqlExpressionEvaluator evaluator)
     {
-        var original = SelectAccessPath(table, select.Where, OuterScope is null ? null : evaluator, out var predicates);
+        var original = SelectAccessPath(table, select.Where, HasOuterAccessScope ? evaluator : null, out var predicates);
         if (original is SqlIndexSeekPath { Index.IsUnique: true } unique && unique.EqualityValues.Count == unique.Index.ColumnNames.Count)
         { return original; }
-        if (ordering.Count == 0 || _subquerySlots.Count != 0 || OuterScope is not null || _queryScopes?.DeferQueryEvaluation == true ||
+        if (ordering.Count == 0 || _subquerySlots.Count != 0 || HasOuterAccessScope || _queryScopes?.DeferQueryEvaluation == true ||
             ViewDefinitionBinding is not null || _inferringTableOutput && !_tableAsWithData || _commonTableState?.BindingUnused == true)
         { return original; }
         // Reject expressions even if constant folding happens to turn them into a column.

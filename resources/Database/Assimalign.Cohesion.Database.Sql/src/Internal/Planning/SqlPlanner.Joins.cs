@@ -40,7 +40,7 @@ internal sealed partial class SqlPlanner
         {
             int start = bindings.Count;
             int stepStart = allSteps.Count;
-            var part = BindItem(item);
+            var part = BindItem(item, null);
             if (start > 0)
             {
                 var comma = new SqlJoinStep(start, SqlJoinType.Cross, null, null);
@@ -54,13 +54,18 @@ internal sealed partial class SqlPlanner
         steps = allSteps;
         outputOrdinals = output;
         tree = treeNeeded ? whole : null;
+        if (bindings.Exists(static binding => binding.Source.Derived is SqlLateralRelation))
+        {
+            // A dependency can reach into a comma item's JOIN tree.
+            tree = MarkLateralSteps(tree ?? LateralJoinTree(from, allSteps), bindings, allSteps);
+        }
         return bindings;
 
-        (List<int> Visible, SqlJoinTree? Tree) BindItem(SqlFromItem item)
+        (List<int> Visible, SqlJoinTree? Tree) BindItem(SqlFromItem item, HashSet<int>? inaccessible)
         {
             RuntimeHelpers.EnsureSufficientExecutionStack();
             int start = bindings.Count;
-            var left = AddReference(item.Table, false);
+            var left = AddReference(item.Table, false, inaccessible);
             var visible = left.Visible;
             var root = left.Tree;
             foreach (var join in item.Joins)
@@ -68,7 +73,13 @@ internal sealed partial class SqlPlanner
                 _cancellationToken.ThrowIfCancellationRequested();
                 var kind = join.JoinType;
                 int rightIndex = bindings.Count;
-                var rightPart = AddReference(join.Table, kind == SqlJoinType.LeftOuter && !join.IsNatural);
+                var rightScope = inaccessible;
+                if (kind is SqlJoinType.RightOuter or SqlJoinType.FullOuter && ContainsLateralInput(join.Table))
+                {
+                    rightScope = inaccessible is null ? [] : new(inaccessible);
+                    for (int i = start; i < rightIndex; i++) { rightScope.Add(i); }
+                }
+                var rightPart = AddReference(join.Table, kind == SqlJoinType.LeftOuter && !join.IsNatural, rightScope);
                 var scope = new SqlExpressionEvaluator(allColumns, _parameters, bindings.Skip(start).ToArray(),
                     defaultCollation: _catalog.DefaultCollation, subquerySlots: _subquerySlots,
                     functions: _functions, cancellationToken: _cancellationToken, foldConstants: FoldQueryConstants,
@@ -279,17 +290,17 @@ internal sealed partial class SqlPlanner
             return (visible, root);
         }
 
-        (List<int> Visible, SqlJoinTree? Tree) AddReference(SqlRelationReference reference, bool nullable)
+        (List<int> Visible, SqlJoinTree? Tree) AddReference(SqlRelationReference reference, bool nullable, HashSet<int>? inaccessible)
         {
             if (reference is SqlJoinedTableReference group)
             {
                 int start = bindings.Count;
-                var part = BindItem(group.Item);
+                var part = BindItem(group.Item, inaccessible);
                 if (nullable) { Nullify(start, bindings.Count, []); }
                 return part;
             }
             int index = bindings.Count;
-            Add(reference, nullable);
+            Add(reference, nullable, inaccessible);
             return (Enumerable.Range(bindings[index].Offset, bindings[index].Source.Columns.Count).ToList(),
                 treeNeeded ? new(index) : null);
         }
@@ -326,9 +337,12 @@ internal sealed partial class SqlPlanner
             : new SqlCatalogColumn(column.Name, column.Type, true, column.DefaultLiteral,
                 column.Collation, column.DomainName, column.DefaultFunctionCalls) { HasSynthesizedName = column.HasSynthesizedName };
 
-        void Add(SqlRelationReference reference, bool nullable)
+        void Add(SqlRelationReference reference, bool nullable, HashSet<int>? inaccessible)
         {
-            var source = bindings.Count == 0 ? first : ResolveRelation(reference, queryOwner);
+            var source = bindings.Count == 0 ? first
+                : reference is SqlDerivedTableReference { IsLateral: true } lateral && queryOwner is not null
+                    ? ResolveLateralRelation(lateral, queryOwner, bindings, allColumns, inaccessible)
+                    : ResolveRelation(reference, queryOwner);
             string name = reference.Alias ?? source.Name;
             if (bindings.Any(binding => string.Equals(name, binding.Reference.Alias ?? binding.Source.Name, StringComparison.OrdinalIgnoreCase) &&
                 (reference.Alias is not null || binding.Reference.Alias is not null ||

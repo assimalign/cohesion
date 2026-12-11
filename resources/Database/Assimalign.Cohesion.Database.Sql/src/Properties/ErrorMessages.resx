@@ -145,7 +145,19 @@
     <value>Invalid JSON text (maximum depth 128).</value>
   </data>
   <data name="DerivedTableOuterReference" xml:space="preserve">
-    <value>A derived table cannot reference sibling relations without LATERAL. {0}</value>
+    <value>invalid reference to FROM-clause entry for table "{0}". There is an entry for table "{0}", but it cannot be referenced from this part of the query.</value>
+  </data>
+  <data name="DerivedTableLateralHint" xml:space="preserve">
+    <value>To reference that table, you must mark this subquery with LATERAL.</value>
+  </data>
+  <data name="DerivedColumnOuterReference" xml:space="preserve">
+    <value>column "{0}" does not exist. There is a column named "{0}" in table "{1}", but it cannot be referenced from this part of the query.</value>
+  </data>
+  <data name="DerivedColumnLateralHint" xml:space="preserve">
+    <value>To reference that column, you must mark this subquery with LATERAL.</value>
+  </data>
+  <data name="LateralJoinType" xml:space="preserve">
+    <value>invalid reference to FROM-clause entry for table "{0}". The combining JOIN type must be INNER or LEFT for a LATERAL reference.</value>
   </data>
   <data name="SetColumnTypes" xml:space="preserve">
     <value>Set operation column {0}: types {1} and {2} cannot be matched by implicit conversion.</value>
