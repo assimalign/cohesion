@@ -188,17 +188,25 @@ internal sealed partial class SqlPlanner
             var star = column.Expression;
             bool qualified = star is SqlQualifiedStarExpression;
             if (!qualified) { CheckTargetList(targetCount, outputOrdinals?.Count ?? columns.Count, star.Location); }
-            var ordinals = star is SqlQualifiedStarExpression selected ? scope.QualifiedStarOrdinals(selected)
+            SqlLateralScope? sibling = null;
+            var ordinals = star is SqlQualifiedStarExpression selected ? QualifiedStarColumns(scope, selected, out sibling)
                 : outputOrdinals ?? Enumerable.Range(0, columns.Count).ToArray();
+            var starScope = sibling?.Local ?? scope;
+            var starColumns = starScope.Columns;
+            var starBindings = sibling?.Bindings ?? bindings;
             CheckTargetList(targetCount, ordinals.Count, star.Location);
             targetCount += ordinals.Count;
             var names = new List<string>(ordinals.Count);
             foreach (int ordinal in ordinals)
             {
-                string name = RenderViewColumn(ordinal, columns, bindings, select.From[0].Table, scope, merged: !qualified);
+                string name = RenderViewColumn(ordinal, starColumns, starBindings, sibling?.Bindings![0].Reference ?? select.From[0].Table, starScope, merged: !qualified);
                 // A generated AS would turn a display-only name into an authored alias on reopen.
-                names.Add(columns[ordinal].HasSynthesizedName ? name : name + " AS " + SqlObjectIdentity.Quote(columns[ordinal].Name));
+                names.Add(starColumns[ordinal].HasSynthesizedName ? name : name + " AS " + SqlObjectIdentity.Quote(starColumns[ordinal].Name));
             }
+            // An aliased lateral join group has an implicit star. Record its column
+            // dependencies above; the canonical group text has no star token to replace.
+            if (star.Location is { Start: 0, End: 0 } && _queryScopes?.Scopes.TryPeek(out var owner) == true &&
+                owner.Derived is { IsLateral: true } group && ReferenceEquals(select, group.Query)) { continue; }
             binding.Edits[star.Location!.Start] = (star.Location.End - star.Location.Start, string.Join(", ", names));
         }
     }

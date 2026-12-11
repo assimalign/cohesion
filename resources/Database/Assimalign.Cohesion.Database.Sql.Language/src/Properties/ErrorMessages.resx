@@ -190,4 +190,5 @@
   <data name="TargetListLimit" xml:space="preserve">
     <value>A target list can have at most {0} entries; this expansion reaches {1} entries.</value>
   </data>
+  <data name="LateralQueryRequired" xml:space="preserve"><value>LATERAL requires a parenthesized query.</value></data>
 </root>

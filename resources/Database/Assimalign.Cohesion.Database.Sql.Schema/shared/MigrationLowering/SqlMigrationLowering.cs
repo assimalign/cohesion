@@ -302,9 +302,10 @@ internal static partial class SqlMigrationLowering
         {
             throw new ArgumentException(SqlTypeModifiers.GetError(name, null, null), nameof(name));
         }
+        // LATERAL introduces a FROM item and remains usable as a domain name.
         foreach (string keyword in SqlLanguageProfile.Instance.Keywords)
         {
-            if (string.Equals(keyword, name, StringComparison.OrdinalIgnoreCase))
+            if (keyword != "LATERAL" && string.Equals(keyword, name, StringComparison.OrdinalIgnoreCase))
             {
                 throw new ArgumentException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.RulesValidateSqlDomainNameArgument, name), nameof(name));
             }

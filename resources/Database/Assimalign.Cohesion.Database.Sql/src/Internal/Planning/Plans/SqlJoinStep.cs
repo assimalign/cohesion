@@ -5,7 +5,7 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 /// <summary>One written join step; comma items introduce unconditional CROSS steps.</summary>
 [global::System.Diagnostics.DebuggerDisplay("SqlJoinStep")]
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Sql.Internal.SqlJoinStep.DebugView))]
-internal sealed record SqlJoinStep(int Binding, SqlJoinType Kind, SqlBoundExpression? Condition, SqlJoinIndexPath? Access)
+internal record SqlJoinStep(int Binding, SqlJoinType Kind, SqlBoundExpression? Condition, SqlJoinIndexPath? Access)
 {
     internal SqlHashJoinPath? Hash { get; init; }
 

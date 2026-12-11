@@ -26,7 +26,7 @@ public static class SqlLanguageProfile
         "CASCADE", "RESTRICT",
         // Joins
         "JOIN", "LEFT", "RIGHT", "INNER", "OUTER",
-        "CROSS", "FULL", "NATURAL", "ON", "USING",
+        "CROSS", "FULL", "NATURAL", SqlClauses.Lateral, "ON", "USING",
         // Clauses and modifiers
         "AS", "GROUP", "BY", "ORDER", "ASC", "DESC",
         "HAVING", "FILTER", "LIMIT", "OFFSET", "FETCH", "NEXT",
@@ -115,6 +115,7 @@ public static class SqlLanguageProfile
         SqlClauses.Join,
         SqlClauses.Using,
         SqlClauses.Natural,
+        SqlClauses.Lateral,
         SqlClauses.Where,
         SqlClauses.GroupBy,
         SqlClauses.GroupingSets,

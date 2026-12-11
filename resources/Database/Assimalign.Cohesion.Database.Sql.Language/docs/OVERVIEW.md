@@ -26,8 +26,9 @@ discards its target and descendants. SET TRANSACTION refuses inside an active sc
 
 NATURAL before INNER/LEFT/RIGHT/FULL and qualified SELECT wildcards (`t.*`, `schema.table.*`)
 execute through the existing USING and projection machinery (#1792, SQ-J3). Views freeze
-both forms before persistence. LATERAL and row-valued wildcards retain CK00001; see DIALECT
-for zero-name outer joins, the NATURAL CROSS syntax refusal and mutation-source boundaries.
+both forms before persistence. LATERAL subqueries can read earlier FROM items and retain
+the keyword in view text. Row-valued wildcards and direct LATERAL mutation sources retain
+CK00001. DIALECT describes the join scopes, syntax and memory contract.
 
 Aggregate calls retain FILTER conditions, DISTINCT/ALL and ordered inputs. The executable
 profile includes BOOL_AND/BOOL_OR/EVERY and sample/population variance and standard deviation

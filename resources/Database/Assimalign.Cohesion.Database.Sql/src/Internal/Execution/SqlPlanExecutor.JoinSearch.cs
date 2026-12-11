@@ -13,6 +13,8 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 
 internal sealed partial class SqlPlanExecutor
 {
+    internal static Func<bool>? PreferGreedyJoinSearchForTest { get; set; }
+
     private SqlJoinPlan? SearchJoinOrder(SqlJoinPlan plan, bool sourceOnly,
         Func<SqlCatalogTable, SqlAccessPath, SqlAccessPath> choose,
         Func<SqlCatalogTable, SqlIndexSeekPath?, BTreeRangeCount?> probe,
@@ -42,7 +44,8 @@ internal sealed partial class SqlPlanExecutor
         var sourceSteps = sourceTree is null ? plan.Steps : TreeSteps(sourceTree).ToArray();
         if (sourceSteps.Any(step => step.Kind is not (SqlJoinType.Inner or SqlJoinType.Cross))) { return null; }
         var terms = new List<(int Mask, SqlBoundExpression Expression)>();
-        var largeTerms = count > SqlJoinSearch.ExactRelationLimit ? new List<(int[] Bindings, SqlBoundExpression Expression)>() : null;
+        bool greedy = count > SqlJoinSearch.ExactRelationLimit || PreferGreedyJoinSearchForTest?.Invoke() == true;
+        var largeTerms = greedy ? new List<(int[] Bindings, SqlBoundExpression Expression)>() : null;
         var targetTerms = new List<SqlBoundExpression>();
         var seen = new HashSet<SqlBoundExpression>(ReferenceEqualityComparer.Instance);
         foreach (var expression in sourceSteps.Select(step => step.Condition).Append(plan.Where))

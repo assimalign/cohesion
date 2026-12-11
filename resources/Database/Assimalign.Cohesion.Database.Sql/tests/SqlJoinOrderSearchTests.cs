@@ -171,15 +171,9 @@ public sealed class SqlJoinOrderSearchTests
         { for (int i = 0; i < from.Length; i++) { yield return [seed, from[i], i < 6]; } }
     }
 
-    [Fact(DisplayName = "Cohesion Test [Sql] - Join search: LATERAL retains the base dialect refusal (#1629)")]
-    public void Plan_LateralSource_ShouldRetainUnsupportedDiagnostic()
-    {
-        // Arrange / Act
-        var failure = Should.Throw<DatabaseParseException>(() => SqlQueryRequest.FromSql("SELECT a.id FROM a CROSS JOIN LATERAL (SELECT a.id) b"));
-
-        // Assert
-        failure.Diagnostics.ShouldContain(diagnostic => diagnostic.Code == "CK00001");
-    }
+    [Fact(DisplayName = "Cohesion Test [Sql] - Exact join search: a lateral input follows both dependencies (#1792)")]
+    public Task Cost_ExactLateralGraph_ShouldPreserveDependencyOrder()
+        => SqlLateralOracleTests.AssertDependencyOrderAsync(2);
 
     [Theory(DisplayName = "Cohesion Test [Sql] - Join search: DML source search fixes the target boundary and matches written execution (#1629)")]
     [InlineData("UPDATE t SET v=c.v FROM a JOIN c ON a.id=c.id WHERE t.id=c.id", false)]

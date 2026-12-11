@@ -479,7 +479,7 @@ internal sealed partial class SqlExpressionEvaluator
     }
 
     /// <summary>Expands a local relation's own columns, including columns hidden by USING.</summary>
-    internal IReadOnlyList<int> QualifiedStarOrdinals(SqlQualifiedStarExpression star)
+    internal IReadOnlyList<int> QualifiedStarOrdinals(SqlQualifiedStarExpression star, bool allowMissing = false)
     {
         if (_relations is IReadOnlyList<SqlRelationBinding> bindings)
         {
@@ -500,8 +500,9 @@ internal sealed partial class SqlExpressionEvaluator
         {
             return Enumerable.Range(0, _columns.Count).ToArray();
         }
+        if (allowMissing) { return []; }
         throw new SqlPlanningException("CS01015", string.Format(CultureInfo.CurrentCulture,
-            ErrorMessages.MissingFromClauseEntry, star.SchemaName is null ? star.TableName : star.SchemaName + "." + star.TableName), star.Location);
+            ErrorMessages.MissingFromClauseEntry, star.SchemaName is null ? star.TableName : star.SchemaName + "." + star.TableName), star.Location) { UnresolvedStar = star };
     }
 
     private static SqlPlanningException UnknownColumn(SqlColumnReferenceExpression column, bool localQualifier = false)

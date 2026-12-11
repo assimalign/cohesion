@@ -12,8 +12,7 @@ internal enum SqlWordPosition
     /// <c>COLLATION</c> and <c>FULLTEXT</c> after <c>CREATE</c>;
     /// <c>PERCENT</c> and <c>WITH TIES</c> after FETCH or TOP;
     /// <c>WITHIN GROUP</c> after a non-LISTAGG call;
-    /// <c>ANY</c> and <c>SOME</c> with an array operand after a comparison operator; <c>LATERAL</c> after
-    /// <c>FROM</c> or <c>JOIN</c>; and <c>~</c> in prefix or infix position.
+    /// <c>ANY</c> and <c>SOME</c> with an array operand after a comparison operator; and <c>~</c> in prefix or infix position.
     /// </summary>
     Rule,
 

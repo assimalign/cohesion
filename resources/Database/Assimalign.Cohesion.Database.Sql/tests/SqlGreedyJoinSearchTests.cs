@@ -451,19 +451,9 @@ public sealed class SqlGreedyJoinSearchTests
         result.Pairs.ShouldBe((long)(count - 1) * (3 * count - 2) / 2);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Sql] - Join search: large LATERAL retains the dialect refusal (#1629)")]
-    public void Plan_LargeLateralGraph_ShouldRetainUnsupportedDiagnostic()
-    {
-        // Arrange
-        string query = "SELECT r0.id FROM " + string.Join(" CROSS JOIN ", Enumerable.Range(0, 9).Select(i => $"t r{i}")) +
-            " CROSS JOIN LATERAL (SELECT r0.id) x";
-
-        // Act
-        var failure = Should.Throw<DatabaseParseException>(() => SqlQueryRequest.FromSql(query));
-
-        // Assert
-        failure.Diagnostics.ShouldContain(diagnostic => diagnostic.Code == "CK00001");
-    }
+    [Fact(DisplayName = "Cohesion Test [Sql] - Greedy join search: a lateral input follows both dependencies (#1792)")]
+    public Task Cost_GreedyLateralGraph_ShouldPreserveDependencyOrder()
+        => SqlLateralOracleTests.AssertDependencyOrderAsync(9);
 
     private static IEnumerable<(int Left, int Right)> Edges(int count, string shape)
     {

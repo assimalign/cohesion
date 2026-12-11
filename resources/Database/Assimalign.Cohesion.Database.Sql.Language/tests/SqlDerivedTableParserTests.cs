@@ -31,6 +31,60 @@ public sealed class SqlDerivedTableParserTests
         SqlExpressionRenderer.Render(reparsed.SqlExpression.ShouldBeOfType<SqlSelectExpression>()).ShouldBe(rendered);
     }
 
+    [Theory(DisplayName = "Cohesion Test [Sql.Language] - LATERAL retains the body, alias and source grouping in canonical SQL")]
+    [InlineData("SELECT d.v FROM LATERAL (SELECT 1) d(v)")]
+    [InlineData("SELECT d.v FROM a, lateral (SELECT a.v) d(v)")]
+    [InlineData("SELECT d.v FROM a JOIN LATERAL (SELECT a.v) d(v) ON d.v = a.v")]
+    [InlineData("SELECT d.v FROM a LEFT OUTER JOIN LATERAL ((SELECT a.v) UNION ALL SELECT 2) d(v) ON TRUE")]
+    [InlineData("SELECT g.v FROM p, (a CROSS JOIN LATERAL (SELECT p.id) d(v)) g", "(a CROSS JOIN LATERAL (SELECT p.id) AS d (v)) AS g")]
+    public void Parse_LateralRelation_ShouldKeepCanonicalShape(string sql, string expected = "LATERAL (")
+    {
+        // Arrange / Act
+        var statement = (SqlQueryStatement)new SqlQueryParser().Parse(sql);
+        statement.Diagnostics.ShouldNotContain(d => d.Severity == DiagnosticSeverity.Error);
+        var select = statement.SqlExpression.ShouldBeOfType<SqlSelectExpression>();
+        string canonical = SqlExpressionRenderer.Render(select);
+        var reopened = (SqlQueryStatement)new SqlQueryParser().Parse(canonical);
+
+        // Assert
+        canonical.ShouldContain(expected, Case.Sensitive);
+        reopened.Diagnostics.ShouldNotContain(d => d.Severity == DiagnosticSeverity.Error);
+        SqlTreeDump.Dump(reopened.SqlExpression.ShouldBeOfType<SqlSelectExpression>()).ShouldBe(SqlTreeDump.Dump(select));
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Sql.Language] - LATERAL requires a parenthesized SELECT body")]
+    [InlineData("SELECT * FROM LATERAL a")]
+    [InlineData("SELECT * FROM LATERAL SELECT 1")]
+    [InlineData("SELECT * FROM LATERAL 1")]
+    [InlineData("SELECT * FROM a CROSS JOIN LATERAL f(1) d(v)")]
+    [InlineData("SELECT * FROM LATERAL (a CROSS JOIN b) d")]
+    public void Parse_LateralNonQuery_ShouldLocateKeyword(string sql)
+    {
+        // Arrange / Act
+        var parsed = new SqlQueryParser().Parse(sql);
+        var error = parsed.Diagnostics.Where(item => item.Severity == DiagnosticSeverity.Error).ShouldHaveSingleItem();
+
+        // Assert
+        error.Code.ShouldBe("CS00013");
+        error.Message.ShouldBe("LATERAL requires a parenthesized query.");
+        sql[error.Start!.Value..error.End!.Value].ShouldBe("LATERAL");
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Sql.Language] - LATERAL remains an identifier outside a relation prefix")]
+    [InlineData("CREATE TABLE lateral (lateral INT);")]
+    [InlineData("INSERT INTO lateral(lateral) VALUES (1);")]
+    [InlineData("UPDATE lateral SET lateral=2 WHERE lateral=1;")]
+    [InlineData("DELETE FROM lateral WHERE lateral=2;")]
+    [InlineData("WITH lateral AS (SELECT 1 AS lateral) SELECT lateral FROM lateral;")]
+    public void Parse_LateralIdentifier_ShouldAcceptNamedObject(string sql)
+    {
+        // Arrange / Act
+        var statement = new SqlQueryParser().Parse(sql);
+
+        // Assert
+        statement.Diagnostics.ShouldNotContain(d => d.Severity == DiagnosticSeverity.Error);
+    }
+
     [Theory(DisplayName = "Cohesion Test [Sql.Language] - DML subqueries: WHERE accepts SELECT bodies")]
     [InlineData("UPDATE t SET id = 2 WHERE EXISTS (SELECT id FROM u);")]
     [InlineData("DELETE FROM t WHERE id IN (SELECT id FROM u);")]
@@ -90,11 +144,13 @@ public sealed class SqlDerivedTableParserTests
     [Theory(DisplayName = "Cohesion Test [Sql.Language] - Derived tables: bodies count toward the 32-level query limit")]
     [InlineData(32, false)]
     [InlineData(33, true)]
-    public void Parse_NestedDerivedTables_ShouldEnforceDepth(int depth, bool rejected)
+    [InlineData(32, false, "LATERAL ")]
+    [InlineData(33, true, "LATERAL ")]
+    public void Parse_NestedDerivedTables_ShouldEnforceDepth(int depth, bool rejected, string prefix = "")
     {
         // Arrange
         string sql = "SELECT id FROM t";
-        for (int i = 0; i < depth; i++) { sql = $"SELECT * FROM ({sql}) d"; }
+        for (int i = 0; i < depth; i++) { sql = $"SELECT * FROM {prefix}({sql}) d"; }
 
         // Act
         var statement = new SqlQueryParser().Parse(sql);

@@ -100,7 +100,6 @@ public sealed class SqlNaturalJoinParserTests
     [InlineData("UPDATE t SET id=1 FROM a NATURAL LEFT JOIN b")]
     [InlineData("DELETE FROM t USING (a NATURAL JOIN b)")]
     [InlineData("MERGE INTO t USING a NATURAL JOIN b ON t.id=a.id WHEN MATCHED THEN DO NOTHING")]
-    [InlineData("SELECT * FROM t JOIN LATERAL (SELECT id FROM u) d ON TRUE")]
     public void Parse_ExcludedPosition_ShouldKeepCapabilityRefusal(string sql)
     {
         // Arrange / Act
@@ -128,6 +127,12 @@ public sealed class SqlNaturalJoinParserTests
     [InlineData("SELECT t.natural, t.lateral FROM t", "SELECT t.\"natural\", t.\"lateral\" FROM t")]
     [InlineData("SELECT \"natural\".\"lateral\" FROM t AS \"natural\"", "SELECT \"natural\".\"lateral\" FROM t AS \"natural\"")]
     [InlineData("WITH natural AS (SELECT id FROM t) SELECT * FROM natural NATURAL JOIN u", "WITH \"natural\" AS (SELECT id FROM t) SELECT * FROM \"natural\" NATURAL INNER JOIN u")]
+    [InlineData("SELECT lateral.lateral AS lateral FROM t AS lateral", "SELECT \"lateral\".\"lateral\" AS \"lateral\" FROM t AS \"lateral\"")]
+    [InlineData("SELECT lateral lateral FROM t lateral", "SELECT \"lateral\" AS \"lateral\" FROM t AS \"lateral\"")]
+    [InlineData("SELECT lateral FROM lateral", "SELECT \"lateral\" FROM \"lateral\"")]
+    [InlineData("SELECT t.lateral FROM lateral AS t", "SELECT t.\"lateral\" FROM \"lateral\" AS t")]
+    [InlineData("SELECT t.lateral FROM dbo.lateral t", "SELECT t.\"lateral\" FROM dbo.\"lateral\" AS t")]
+    [InlineData("SELECT \"lateral\".\"lateral\" FROM \"lateral\" AS \"lateral\"", "SELECT \"lateral\".\"lateral\" FROM \"lateral\" AS \"lateral\"")]
     public void Render_ContextualIdentifier_ShouldKeepCanonicalSpelling(string sql, string expected)
     {
         // Arrange / Act

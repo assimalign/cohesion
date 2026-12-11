@@ -203,15 +203,15 @@ public sealed class SqlParseStrictnessTests
     }
 
     /// <summary>
-    /// Each used to report its CK00001 plus a second diagnostic from the text after it: a
-    /// quantified operand parsed as a call to a function named ANY, LATERAL bound as a table
-    /// name, and WITHIN read as a column alias.
+    /// Recovery consumes each refused construct so its operand and alias produce one diagnostic.
     /// </summary>
     /// <param name="marked">The statement; the reported span sits between '«' and '»'.</param>
     /// <param name="construct">The construct the message names.</param>
     [Theory(DisplayName = "Cohesion Test [Sql.Language] - Strictness: a recognized construct is one CK00001 and its text is skipped")]
-    [InlineData("SELECT * FROM t JOIN «LATERAL» (SELECT 1) x ON TRUE;", "LATERAL subquery")]
-    [InlineData("SELECT * FROM «LATERAL» (SELECT b FROM u) AS x;", "LATERAL subquery")]
+    [InlineData("UPDATE t SET a=1 FROM u JOIN «LATERAL» (SELECT 1) x ON TRUE;", "LATERAL subquery")]
+    [InlineData("DELETE FROM t USING «LATERAL» (SELECT b FROM u) AS x;", "LATERAL subquery")]
+    [InlineData("UPDATE t SET a=1 FROM u, («LATERAL» (SELECT u.a) x JOIN v ON TRUE) g;", "LATERAL subquery")]
+    [InlineData("MERGE INTO t USING «LATERAL» (SELECT 1) AS x ON TRUE WHEN MATCHED THEN DELETE;", "LATERAL subquery")]
     [InlineData("SELECT PERCENTILE_CONT(0.5) «WITHIN GROUP» (ORDER BY a) FROM t;", "WITHIN GROUP")]
     [InlineData("SELECT MODE() «WITHIN GROUP» (ORDER BY a) AS m FROM t;", "WITHIN GROUP")]
     [InlineData("CREATE «MATERIALIZED» VIEW v AS SELECT a FROM t;", "CREATE MATERIALIZED VIEW")]

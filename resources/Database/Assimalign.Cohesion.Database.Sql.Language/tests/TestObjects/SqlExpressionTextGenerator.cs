@@ -38,6 +38,13 @@ internal sealed class SqlExpressionTextGenerator
     /// <summary>Generates WITH roots with ordered bodies and optional output-name lists.</summary>
     internal string NextQuery(int depth)
     {
+        if (_random.Next(5) == 0)
+        {
+            string join = Pick(" CROSS JOIN ", ", ", " INNER JOIN ", " LEFT OUTER JOIN ");
+            string condition = join is " CROSS JOIN " or ", " ? string.Empty : " ON d.y = t.a";
+            return "WITH t AS (SELECT a FROM src) SELECT d.y FROM t" + join + Pick("lateral", "LATERAL /* body */") +
+                " (SELECT " + Value(depth) + " AS x FROM u WHERE u.a = t.a) AS d (y)" + condition;
+        }
         if (_random.Next(3) == 0)
         {
             string left = "SELECT " + Value(depth) + " AS x FROM t";

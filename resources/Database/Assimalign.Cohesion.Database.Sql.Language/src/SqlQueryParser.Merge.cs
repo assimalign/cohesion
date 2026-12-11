@@ -13,8 +13,8 @@ public sealed partial class SqlQueryParser
         ExpectKeyword(ref lexer, "INTO", "INTO after MERGE");
         var table = ParseRequiredTableReference(ref lexer, dmlTarget: true);
         ExpectKeyword(ref lexer, "USING", "USING after the MERGE target");
-        var relation = ParseRelationReference(ref lexer);
-        var source = new SqlFromItem(relation, ParseJoinClauses(ref lexer, mergeSource: true));
+        var relation = ParseRelationReference(ref lexer, dmlSource: true);
+        var source = new SqlFromItem(relation, ParseJoinClauses(ref lexer, dmlSource: true, mergeSource: true));
         RejectNaturalDmlSources([source]);
         // The deferred capability scan may own an unconsumed source suffix. Remember where
         // its recovery begins so ParseCore can discard cascading ON/WHEN errors in that case.
