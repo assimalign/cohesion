@@ -250,7 +250,7 @@ internal sealed partial class SqlPlanExecutor
             var aggregates = plan.Aggregates;
             int projectionStart = keys.Count + aggregates.Count + (plan.GroupingArguments?.Length ?? 0);
             var matches = new List<object?[]>();
-            var sequenceOrdering = !plan.IsDistinct && HasSequenceProjection(plan.Projections)
+            var sequenceOrdering = !plan.IsDistinct && plan.OrderBy is not SqlDistinctOnOrdering && HasSequenceProjection(plan.Projections)
                 ? OrderingOutputSlots(plan.OrderBy, projectionStart) : null;
             bool deferredSequence = sequenceOrdering is not null && plan.OrderBy.Count > 0 && !OrderingUsesSequence(plan.Projections, sequenceOrdering);
             bool correlatedOrdering = _subqueryValues is { HasCorrelatedQueries: true } && plan.OrderBy.Count > 0;

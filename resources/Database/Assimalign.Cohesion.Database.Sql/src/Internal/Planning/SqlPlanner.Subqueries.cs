@@ -55,6 +55,7 @@ internal sealed partial class SqlPlanner
         if (OuterScope is not null && _queryScopes!.HasGroupingCalls) { BindOuterGroupingCalls(select); }
         var queries = BindSubqueries(SubquerySources(select), select);
         var input = PlanSelectCore(select);
+        if (select.DistinctOn.Count > 0) { input = PlanDistinctOn((SqlRelationPlan)input); }
         return WrapSubqueries(input, queries);
     }
 
@@ -181,7 +182,8 @@ internal sealed partial class SqlPlanner
     }
 
     private static IEnumerable<SqlExpression> SubqueryRoots(SqlSelectExpression select)
-        => select.Windows.Count == 0 ? OrdinarySubqueryRoots(select)
+        => select.DistinctOn.Count > 0 ? OrdinarySubqueryRoots(select).Concat(select.DistinctOn).Concat(WindowDefinitionRoots(select))
+            : select.Windows.Count == 0 ? OrdinarySubqueryRoots(select)
             : OrdinarySubqueryRoots(select).Concat(WindowDefinitionRoots(select));
 
     private static IEnumerable<SqlExpression> WindowDefinitionRoots(SqlSelectExpression select)

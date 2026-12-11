@@ -187,6 +187,7 @@ structured-carrier messages remain unprefixed.
 | New (#1724, SQ-C1) | CS01071 | Duplicate COPY output column or FORCE_QUOTE column outside the export |
 | New (#1792) | CS01072 | A LATERAL body references a relation across the left-to-right boundary of a RIGHT or FULL join (42P10) |
 | New (#1792) | CS01073 | A derived body references a preceding FROM item without LATERAL. The hint to add the keyword appears when the intervening joins permit that reference (42P01 for a table, 42703 for an unqualified column) |
+| New (#1793) | CS01074 | An ORDER BY expression precedes a still-unmatched DISTINCT ON key (42P10) |
 | COHSQLE001 | CS02001 | Values/types |
 | COHSQLE002 | CS02002 | Values/types — identity or standalone sequence range exhaustion (#1717) |
 | COHSQLE003 | CS02003 | Values/types |

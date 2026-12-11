@@ -193,7 +193,7 @@ internal sealed partial class SqlPlanExecutor
         bool distinct, SqlExpressionEvaluator evaluator, SqlStatementContext statement, CancellationToken cancellationToken,
         SqlBoundExpression? where = null)
     {
-        return !distinct && HasSequenceProjection(projections)
+        return !distinct && orderBy is not SqlDistinctOnOrdering && HasSequenceProjection(projections)
             ? MaterializeSequenceCandidatesAsync(matches, projections, orderBy, limit, offset, evaluator, statement, cancellationToken, where)
             : MaterializeOrdinaryCorrelatedSelectAsync(matches, projections, orderBy, limit, offset, distinct, evaluator, statement, cancellationToken, where);
     }

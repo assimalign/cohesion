@@ -240,6 +240,7 @@ internal sealed partial class SqlPlanner
 
         var orderByProjections = BindOrderByProjections(select, projections, outputOrdinals?.Count ?? columns.Count, evaluator);
         CaptureViewOrdering(select, columns, bindings, evaluator, orderByProjections);
+        for (int i = 0; i < select.DistinctOn.Count; i++) { ValidateExpression(select.DistinctOn[i], evaluator, _subqueryTypes, orderByProjections); }
         foreach (var orderBy in select.OrderBy)
         {
             ValidateExpression(orderBy.Expression, evaluator, _subqueryTypes, orderByProjections);
@@ -248,7 +249,7 @@ internal sealed partial class SqlPlanner
         // Ordering keys that name an output by alias or position read it from the slots that
         // follow the source row during one-pass projection/key evaluation; every other
         // key reads the source row. Only outputs and fixed keys are retained.
-        var ordering = BindOrdering(select.OrderBy, evaluator.ForOrdering(projections, orderByProjections, columns.Count));
+        var ordering = BindSelectOrdering(select, evaluator, projections, orderByProjections, columns.Count);
 
         if (bindings is not null)
         {
@@ -1937,6 +1938,7 @@ internal sealed partial class SqlPlanner
                 return true;
             }
         }
+        for (int i = 0; i < select.DistinctOn.Count; i++) { if (ContainsAggregate(select.DistinctOn[i])) { return true; } }
         for (int index = 0; index < select.OrderBy.Count; index++)
         {
             if (ContainsAggregate(select.OrderBy[index].Expression))

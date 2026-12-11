@@ -65,7 +65,10 @@ internal sealed partial class SqlPlanner
     }
 
     private static IEnumerable<SqlWindowExpression> WindowExpressions(SqlSelectExpression select)
-        => select.Columns.Select(column => column.Expression).Concat(select.OrderBy.Select(key => key.Expression)).SelectMany(WalkWindows);
+    {
+        var expressions = select.Columns.Select(column => column.Expression).Concat(select.OrderBy.Select(key => key.Expression));
+        return (select.DistinctOn.Count == 0 ? expressions : expressions.Concat(select.DistinctOn)).SelectMany(WalkWindows);
+    }
 
     private static IEnumerable<SqlWindowExpression> WalkWindows(SqlExpression expression)
     {
@@ -78,6 +81,7 @@ internal sealed partial class SqlPlanner
     private static bool HasWindows(SqlSelectExpression select)
     {
         for (int i = 0; i < select.Columns.Count; i++) { if (ContainsWindow(select.Columns[i].Expression)) { return true; } }
+        for (int i = 0; i < select.DistinctOn.Count; i++) { if (ContainsWindow(select.DistinctOn[i])) { return true; } }
         for (int i = 0; i < select.OrderBy.Count; i++) { if (ContainsWindow(select.OrderBy[i].Expression)) { return true; } }
         return false;
     }
@@ -380,9 +384,10 @@ internal sealed partial class SqlPlanner
             relation: select.From.Count == 0 ? null : select.From[0].Table);
         var projections = BindProjections(select.Columns, columns, outputScope, outputOrdinals);
         var orderSlots = BindOrderByProjections(select, projections, outputOrdinals?.Count ?? columns.Count, outputScope);
+        for (int i = 0; i < select.DistinctOn.Count; i++) { ValidateExpression(select.DistinctOn[i], outputScope, _subqueryTypes, orderSlots); }
         foreach (var order in select.OrderBy) { ValidateExpression(order.Expression, outputScope, _subqueryTypes, orderSlots); }
         CaptureViewOrdering(select, columns, bindings, outputScope, orderSlots);
-        var ordering = BindOrdering(select.OrderBy, outputScope.ForOrdering(projections, orderSlots, columns.Count + slots.Count));
+        var ordering = BindSelectOrdering(select, outputScope, projections, orderSlots, columns.Count + slots.Count);
         if (select.Where is not null) { ValidatePredicate(select.Where, scope, "WHERE", _subqueryTypes); }
         var where = select.Where is null ? null : scope.BindPredicate(select.Where);
         var source = columns.Select((column, i) => PassThrough(column.Name, i, columns, scope)).ToArray();
@@ -395,7 +400,7 @@ internal sealed partial class SqlPlanner
     }
 
     private SqlPlan FinishWindowGroup(SqlSelectExpression select, SqlGroupPlan plan, SqlExpressionEvaluator scope,
-        List<SqlWindowGroup> groups, int width, IReadOnlyDictionary<SqlExpression, int>? orderSlots)
+        List<SqlWindowGroup> groups, int width, Dictionary<SqlExpression, int> orderSlots)
     {
         var values = new SqlProjection[width];
         for (int i = 0; i < width; i++)
@@ -406,8 +411,7 @@ internal sealed partial class SqlPlanner
             values[i] = new SqlProjection("slot" + i, null, syntax, DatabaseType.Null) { Value = new SqlBoundSlot(i) };
         }
         var input = plan with { Projections = values, OrderBy = [], Limit = null, Offset = null, IsDistinct = false };
-        var ordering = BindOrdering(select.OrderBy, scope.ForOrdering(plan.Projections, orderSlots,
-            width + groups.Sum(group => group.Functions.Count)));
+        var ordering = BindSelectOrdering(select, scope, plan.Projections, orderSlots, width + groups.Sum(group => group.Functions.Count));
         return new SqlWindowAggregatePlan(input, plan.SourceColumns, plan.Bindings, width, groups,
             plan.Projections, ordering, plan.Limit, plan.Offset, plan.IsDistinct, orderSlots);
     }

@@ -16,6 +16,8 @@ namespace Assimalign.Cohesion.Database.Sql.Language.Tests;
 public class SqlLanguageProfileTests
 {
     [Theory]
+    [InlineData(SqlClauses.Select, "SELECT DISTINCT ON (id) * FROM t;")]
+    [InlineData(SqlClauses.All, "SELECT ALL id FROM t;")]
     [InlineData(SqlClauses.Select, "SELECT 1;")]
     [InlineData(SqlClauses.JsonValue, "SELECT JSON_VALUE(doc,'$.a' RETURNING INT) FROM t;")]
     [InlineData(SqlClauses.JsonQuery, "SELECT JSON_QUERY(doc,'$[*]' WITH WRAPPER) FROM t;")]
@@ -141,26 +143,6 @@ public class SqlLanguageProfileTests
     public void Profile_JoinType_DeclaresExactExecutionSurface(SqlJoinType joinType, bool supported)
     {
         SqlLanguageProfile.SupportsJoin(joinType).ShouldBe(supported);
-    }
-
-    [Theory]
-    [InlineData(SqlClauses.All)]
-    public void Profile_UnsupportedClause_IsNotDeclared(string clause)
-    {
-        SqlLanguageProfile.Instance.Supports(clause).ShouldBeFalse();
-    }
-
-    [Theory]
-    [InlineData(SqlClauses.All, "SELECT ALL id FROM t;")]
-    public void Parse_UnsupportedClause_EmitsModelSpecificDiagnostic(string clause, string sql)
-    {
-        var statement = (SqlQueryStatement)new SqlQueryParser().Parse(sql);
-
-        var diagnostic = statement.Diagnostics.Single(item => item.Code == "CK00001");
-        diagnostic.Message.ShouldNotBeNull();
-        diagnostic.Message!.ShouldContain(clause);
-        diagnostic.Message.ShouldContain("SQL");
-        statement.Diagnostics.ShouldNotContain(item => item.Code == "CS00002");
     }
 
     [Fact]

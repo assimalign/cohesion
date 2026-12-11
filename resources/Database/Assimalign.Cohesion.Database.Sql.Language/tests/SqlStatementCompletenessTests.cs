@@ -23,7 +23,8 @@ public sealed class SqlStatementCompletenessTests
     /// </summary>
     private static readonly Dictionary<string, string[]> _corpus = new(StringComparer.Ordinal)
     {
-        [SqlClauses.Select] = ["SELECT 1", "SELECT a, b AS c FROM t", "SELECT DISTINCT a FROM t"],
+        [SqlClauses.Select] = ["SELECT 1", "SELECT a, b AS c FROM t", "SELECT DISTINCT a FROM t", "SELECT DISTINCT ON (a, b) * FROM t ORDER BY b, a"],
+        [SqlClauses.All] = ["SELECT ALL 1", "SELECT ALL a FROM t"],
         [SqlClauses.Explain] =
         [
             "EXPLAIN SELECT * FROM t", "EXPLAIN SELECT a FROM t WHERE a = 1",

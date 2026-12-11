@@ -438,6 +438,17 @@ ON CONFLICT uses refreshed probe visibility. Engine conformance cases exercise e
 empty INSERT SELECT and all-null FK inserts across a retained parent rewrite. Grammar, AST,
 diagnostic identities and format 26 are unchanged.
 
+## SELECT quantifiers
+
+`SqlSelectExpression.IsDistinct` covers both DISTINCT forms. `DistinctOn` exposes the key
+expressions in source order and is empty for plain DISTINCT, explicit ALL and default SELECT.
+The internal constructor and read-only key list preserve this relationship. Keys share the
+optional grouping/window storage so ordinary queries keep their allocation size.
+`SqlQueryParser` reads the quantifier at the start of each SELECT body, before TOP.
+`SqlExpressionRenderer` writes the key list for DISTINCT ON and omits the default ALL,
+including in stored view definitions. Binding, group selection and pagination are described
+in [DIALECT.md](DIALECT.md#distinct-on).
+
 ## Bounded SELECT evaluation (#1523)
 
 DIALECT.md records early termination across stored/system, grouped, correlated,
@@ -578,7 +589,6 @@ FILTER and Boolean/statistical aggregates (#1720, SQ-H1) extend this representat
 SqlFunctionCallExpression.Filter retains the optional condition, including depth and source
 extent. Rendering, semantic child walks, aggregate-level correlation and persisted equality
 include it. FILTER adds one named clause and nine function names join the executable profile.
-The profile has 59 declared clauses, or 64 including the five documented exclusions.
 Aggregate windows and their FILTER execute; window calls inside a plain aggregate's FILTER fail
 with CS05076 and inside a window aggregate's FILTER with CS05077 (both 42P20). The catalog owns aggregate
 admission (CS05072 for FILTER on scalar calls); a same-scope aggregate in the condition is
@@ -654,7 +664,7 @@ standalone SELECT targets; generic expression parsing and RETURNING retain CK000
 The renderer round-trips both forms for binding, while CREATE VIEW stores only their
 expanded forms. The natural/lateral identifier corpus confirms unchanged canonical quoting.
 NATURAL and LATERAL each have a measured clause. Foreign-key timing and SET CONSTRAINTS (#1794) add two more. The profile covers
-95 of 96 declared clauses. Zero-name LEFT/RIGHT retain ON TRUE; FULL retains its executable-subset refusal.
+all 96 declared clauses, including SELECT ALL. Zero-name LEFT/RIGHT retain ON TRUE; FULL retains its executable-subset refusal.
 Star aliases are discarded as in PostgreSQL parse_target.c:148-152. A star followed by
 a row-expression operator keeps the QualifiedStarContext CK00001 refusal. NATURAL never
 consumes ON, allowing INSERT SELECT ON CONFLICT and retaining syntax errors elsewhere.

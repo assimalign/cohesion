@@ -67,7 +67,7 @@ internal sealed partial class SqlPlanExecutor
         => spillOwner?.Database.Engine.TempSpace is not null && !_isDml && RecursiveState is null
             && SqlWindowMemory.For(_metrics) is null
             && _subqueryValues is not { HasCorrelatedQueries: true }
-            && plan is SqlSelectPlan or SqlJoinPlan or SqlGroupPlan or SqlSystemViewPlan or SqlConstantPlan or SqlWithPlan or SqlSubqueryPlan or SqlWindowAggregatePlan or SqlSetOperationPlan
+            && plan is SqlDistinctOnPlan or SqlSelectPlan or SqlJoinPlan or SqlGroupPlan or SqlSystemViewPlan or SqlConstantPlan or SqlWithPlan or SqlSubqueryPlan or SqlWindowAggregatePlan or SqlSetOperationPlan
             && StatementInput(plan) is SqlRelationPlan
             && plan is not SqlGroupingSetsPlan && !plan.ContainsRecursion && !PlanUsesJson(plan, cancellationToken)
             && (plan is not SqlSubqueryPlan subquery || !subquery.Queries.Any(query => query.IsCorrelated || query.IsDeferred))
@@ -116,7 +116,7 @@ internal sealed partial class SqlPlanExecutor
             {
                 result = initialized switch
                 {
-                    SqlPlan stage when stage is SqlCreateTableAsPlan or SqlWindowAggregatePlan or SqlSetOperationPlan => await ExecuteSpillStageAsync(stage, statement, cancellationToken, spillOwner).ConfigureAwait(false),
+                    SqlPlan stage when stage is SqlDistinctOnPlan or SqlCreateTableAsPlan or SqlWindowAggregatePlan or SqlSetOperationPlan => await ExecuteSpillStageAsync(stage, statement, cancellationToken, spillOwner).ConfigureAwait(false),
                     SqlSelectPlan scan => ExecuteSelect(scan, statement, cancellationToken, null, plan, spillOwner, hashInput),
                     SqlSystemViewPlan view => ExecuteSystemView(view, statement, cancellationToken, plan, spillOwner, hashInput),
                     SqlConstantPlan constant => ExecuteRootConstant(constant, plan, cancellationToken, spillOwner),
@@ -166,8 +166,9 @@ internal sealed partial class SqlPlanExecutor
     // an admitted window or set plan.
     private Task<DatabaseResult> ExecuteSpillStageAsync(SqlPlan plan, SqlStatementContext statement,
         CancellationToken token, SqlDatabaseSession owner)
-        => plan is SqlWindowAggregatePlan window
-            ? ExecuteWindowAggregateAsync(window, statement, token, owner)
+        => plan is SqlDistinctOnPlan distinctOn
+            ? ExecuteDistinctOnAsync(distinctOn, statement, token, owner)
+            : plan is SqlWindowAggregatePlan window ? ExecuteWindowAggregateAsync(window, statement, token, owner)
             : plan is SqlSetOperationPlan set ? ExecuteSetOperationAsync(set, statement, token)
             : ExecuteCreateTableAsAsync((SqlCreateTableAsPlan)plan, statement, token, owner);
 
@@ -290,6 +291,7 @@ internal sealed partial class SqlPlanExecutor
                 }
                 var keys = new object?[orderBy.Count];
                 for (int i = 0; i < keys.Length; i++) { token.ThrowIfCancellationRequested(); keys[i] = evaluator.Evaluate(orderBy[i].Key, ordered); }
+                if (orderBy is SqlDistinctOnOrdering distinctOn) { distinctOn.CaptureKeys(output, keys); }
                 if (!SqlTempSortKeyCodec.TryEncode(keys, columns, families, out var key)
                     || !SqlTempRowCodec.TryGetLength(output, out int size) || 16L + key.Length + size > bound
                     || !SqlTempRowCodec.TryEncode(output, out var value))

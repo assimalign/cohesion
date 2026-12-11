@@ -247,6 +247,28 @@ public sealed class SqlParseStrictnessTests
         ], ignoreOrder: true);
     }
 
+    [Theory(DisplayName = "Cohesion Test [Sql.Language] - SELECT: Invalid set quantifiers and missing targets report their location")]
+    [InlineData("SELECT DISTINCT ON («)» a FROM t;")]
+    [InlineData("SELECT DISTINCT ON («)»;")]
+    [InlineData("SELECT DISTINCT ON (a,«)» a FROM t;")]
+    [InlineData("SELECT DISTINCT ON (a) «ALL» a FROM t;")]
+    [InlineData("SELECT ALL «DISTINCT» ON (a) a FROM t;")]
+    [InlineData("SELECT ALL «FROM» t;")]
+    [InlineData("SELECT all «FROM» t;")]
+    public void Parse_InvalidSelectQuantifier_ShouldLocateSyntaxError(string marked)
+    {
+        // Arrange
+        var (sql, start, end) = Unmark(marked);
+
+        // Act
+        var error = Errors(Parse(sql)).ShouldHaveSingleItem();
+
+        // Assert
+        error.Code.ShouldBe("CS00003");
+        error.Start.ShouldBe(start);
+        error.End.ShouldBe(end);
+    }
+
     private static (string Sql, int Start, int End) Unmark(string marked)
     {
         int start = marked.IndexOf('«', StringComparison.Ordinal);

@@ -84,6 +84,7 @@ internal sealed partial class SqlPlanner
 
         var orderByProjections = BindOrderByProjections(select, projections, columns.Count);
         CaptureViewOrdering(select, columns, bindings, evaluator, orderByProjections);
+        for (int i = 0; i < select.DistinctOn.Count; i++) { BindKey(select.DistinctOn[i], orderByProjections); }
         foreach (var order in select.OrderBy)
         {
             BindKey(order.Expression, orderByProjections);
@@ -168,8 +169,7 @@ internal sealed partial class SqlPlanner
 
         if (select.Having is not null) { ValidatePredicate(select.Having, groupScope, "HAVING", _subqueryTypes); }
         var having = select.Having is null ? null : groupScope.BindPredicate(select.Having);
-        var ordering = BindOrdering(select.OrderBy,
-            groupScope.ForOrdering(projections, orderByProjections, keys.Length + boundAggregates.Length + (groupingCalls?.Count ?? 0)));
+        var ordering = BindSelectOrdering(select, groupScope, projections, orderByProjections, keys.Length + boundAggregates.Length + (groupingCalls?.Count ?? 0));
 
         var result = new SqlGroupingSetsPlan(new SqlGroupPlan(input, columns, bindings, keys, boundAggregates, projections,
             having, ordering, BindCount(select.Limit, LimitClause(select)), BindCount(select.Offset, "OFFSET"), select.IsDistinct),

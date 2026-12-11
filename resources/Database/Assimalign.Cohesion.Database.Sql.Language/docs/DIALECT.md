@@ -371,8 +371,9 @@ Equal ordering keys have unspecified tie order; use a unique final key to pin pa
 
 Costing credits the avoided sort and top-N work against random base-row fetches; a large full
 ordered scan can lose to heap-scan-plus-sort. Both directions retain the statement's MVCC snapshot
-and full WHERE check. Non-DISTINCT LIMIT/OFFSET stops after enough qualifying entries; DISTINCT
-consumes all candidates before duplicate elimination. Subqueries, volatile projections, recursive
+and full WHERE check. A plain LIMIT/OFFSET stops after enough qualifying entries. Full-row DISTINCT consumes
+all candidates before duplicate elimination. DISTINCT ON over a matching ordered scan stops
+after enough distinct groups to satisfy OFFSET and LIMIT. Subqueries, volatile projections, recursive
 queries, joins, grouping, windows and JSON ordering retain their existing sort path. EXPLAIN
 reports OrderedIndexScan, direction=forward/backward and sort_removed=true, with implication proof
 for partial indexes. Index-only reads and INCLUDE remain T3 (#1739); LIKE-prefix bounds remain
@@ -965,10 +966,11 @@ specifications (parse_agg.c:1103-1112). Equal scalar keys in other windows, or i
 PostgreSQL's target matching evaluates them once (parse_clause.c:2205-2206,2815-2826).
 Equal whole aggregate keys reuse a target's aggregate results (below). Multi-row VALUES assigns
 values in written tuple and expression order. INSERT SELECT assigns in the
-source's evaluation order. Independent sequence outputs evaluate after ORDER BY and before
-LIMIT/OFFSET, including ordering by another output's alias or ordinal; these independent outputs
+source's evaluation order. Except for DISTINCT ON, independent sequence outputs evaluate
+after ORDER BY and before LIMIT/OFFSET, including ordering by another output's alias or ordinal; these independent outputs
 beyond OFFSET + LIMIT are not projected. Every path projects qualifying OFFSET rows in their own
-row scopes and consumes their sequence values before discarding them.
+row scopes and consumes their sequence values before discarding them. With DISTINCT ON the
+child projects each candidate it reads, including candidates discarded as duplicates.
 GROUPING SETS, ROLLUP, CUBE and GROUPING() follow these rules for every completed group,
 including subtotals and empty groups, after HAVING.
 Rows rejected by WHERE/HAVING consume no projection values. With a fresh s, LIMIT 1 OFFSET 1
@@ -1522,7 +1524,7 @@ src/backend/commands/tablecmds.c:2033-2090 and src/backend/catalog/heap.c:3701-3
 
 ## Statement matrix
 
-With INSERT ... ON CONFLICT (#1118), DML RETURNING (#1117), persisted CREATE/DROP VIEW (#1124), CREATE/DROP SCHEMA (#1030), set operations (#1114), quantified comparisons (#1718), UPDATE ... FROM / DELETE ... USING (#1714), TRUNCATE and CREATE TABLE AS (#1716), table COPY TO STDOUT (#1724, +1 clause), SQL/JSON path functions JSON_VALUE, JSON_QUERY and JSON_EXISTS (#1722, +3 clauses), MERGE (#1715), aggregate FILTER (#1720), grouping sets (#1720), and sequence DDL, NEXT VALUE FOR and DISCARD ALL (#1717), window functions, frame modes, exclusion and NULL treatment (#1526) and identity, SERIAL and OVERRIDING forms (#1717), and foreign-key ON UPDATE declarations (#1723, SQ-F1), plus isolation options and SET TRANSACTION (#1012) and named savepoints (+3 clauses, #1726), and partial index predicates (#1630, SQ-P1), plus per-column index ordering (#1631, SQ-K1), NATURAL joins and LATERAL subqueries (#1792, one clause each), and two clauses for foreign-key timing and SET CONSTRAINTS (#1794), the profile has **95 of 96 declared clauses** measured against the live SQL engine, including MERGE actions and RETURNING. WITH RECURSIVE (#1719, SQ-R1/SQ-R2) includes one measured clause with demand-driven recursive fixpoints.
+With INSERT ... ON CONFLICT (#1118), DML RETURNING (#1117), persisted CREATE/DROP VIEW (#1124), CREATE/DROP SCHEMA (#1030), set operations (#1114), quantified comparisons (#1718), UPDATE ... FROM / DELETE ... USING (#1714), TRUNCATE and CREATE TABLE AS (#1716), table COPY TO STDOUT (#1724, +1 clause), SQL/JSON path functions JSON_VALUE, JSON_QUERY and JSON_EXISTS (#1722, +3 clauses), MERGE (#1715), aggregate FILTER (#1720), grouping sets (#1720), and sequence DDL, NEXT VALUE FOR and DISCARD ALL (#1717), window functions, frame modes, exclusion and NULL treatment (#1526) and identity, SERIAL and OVERRIDING forms (#1717), and foreign-key ON UPDATE declarations (#1723, SQ-F1), plus isolation options and SET TRANSACTION (#1012) and named savepoints (+3 clauses, #1726), and partial index predicates (#1630, SQ-P1), plus per-column index ordering (#1631, SQ-K1), NATURAL joins and LATERAL subqueries (#1792, one clause each), and two clauses for foreign-key timing and SET CONSTRAINTS (#1794), explicit SELECT ALL brings the profile to **96 of 96 declared clauses** measured against the live SQL engine, including MERGE actions and RETURNING. WITH RECURSIVE (#1719, SQ-R1/SQ-R2) includes one measured clause with demand-driven recursive fixpoints.
 Phase 22 measured 33 of 49.
 The earlier 32/48 figure included `JOIN`, `GROUP BY`, `HAVING`, and `SUBQUERY`,
 removed in Phase 12e (#1019–#1021), plus a no-op `CAST` removed in Phase 13.
@@ -1543,13 +1545,12 @@ projection aliases, including aliases inside scalar expressions, and select-list
 ordinals through the SQL server/client (#1024). At Phase 22 the count remained 33/49 because
 `ALTER TABLE` and `ORDER BY` were already advertised for smaller executable subsets.
 
-The **1 excluded clause** is `ALL`. Counts describe named clauses, not
-complete ISO SQL support; the boundaries below are part of the contract.
+All declared clauses have execution coverage. The boundaries below describe each clause's executable forms.
 
 | Statement | Status | Notes |
 |---|---|---|
 | `DISCARD ALL` | Supported, measured | Clear sequence state and restore the timeout values set before the session's first statement, outside an explicit transaction; pool return uses the existing Execute exchange. |
-| `SELECT` | Supported subset, measured | Stored tables, persisted read-only views, virtual system relations and aliased derived queries, with written-order N-way INNER/LEFT/RIGHT/FULL/CROSS joins and comma items over these source kinds; `DISTINCT`, projections and aliases, scalar expressions, `WHERE`, grouping, multi-expression `ORDER BY ASC/DESC` with per-key `NULLS FIRST`/`NULLS LAST`, nonnegative integer `LIMIT`/`OFFSET`, ISO `FETCH FIRST`/`NEXT`, and the SQL Server `TOP` lexical alias. `COUNT(*)`, `COUNT(expr)`, `SUM`, `AVG`, `MIN`, `MAX`, `STRING_AGG`, and `LISTAGG` execute in grouped and ungrouped queries, with DISTINCT/ALL and ordered inputs. See the aggregate contract below. `SELECT` without `FROM` uses one implicit row, including in CTE bodies. |
+| `SELECT` | Supported subset, measured | Stored tables, persisted read-only views, virtual system relations and aliased derived queries, with written-order N-way INNER/LEFT/RIGHT/FULL/CROSS joins and comma items over these source kinds; `DISTINCT`, `DISTINCT ON`, projections and aliases, scalar expressions, `WHERE`, grouping, multi-expression `ORDER BY ASC/DESC` with per-key `NULLS FIRST`/`NULLS LAST`, nonnegative integer `LIMIT`/`OFFSET`, ISO `FETCH FIRST`/`NEXT`, and the SQL Server `TOP` lexical alias. `COUNT(*)`, `COUNT(expr)`, `SUM`, `AVG`, `MIN`, `MAX`, `STRING_AGG`, and `LISTAGG` execute in grouped and ungrouped queries, with DISTINCT/ALL and ordered inputs. See the aggregate contract below. `SELECT` without `FROM` uses one implicit row, including in CTE bodies. |
 | CREATE / ALTER / DROP SEQUENCE | Supported, measured | Standalone integer sequences, guarded DDL, all documented options, restart and list drops; see the sequence contract above. |
 | NEXT VALUE FOR | Supported, measured | Per-row sequence value sharing in SELECT, VALUES and SET; refused in RETURNING with CS03076, following Microsoft's OUTPUT exclusion. nextval/currval/setval/lastval remain volatile BIGINT functions. |
 | `EXPLAIN` | Supported extension, measured | SELECT, INSERT (including query sources), UPDATE, DELETE or MERGE returns the chosen plan as ordinary rows without executing it. Plain EXPLAIN remains nonexecuting. SELECT-only `EXPLAIN ANALYZE` executes the query and reports actual candidate work (#1522); data changes, including WITH data changes, normally fail `CS05057` (0A000), retaining the earlier `CS04021` read-only catalog refusal where applicable. Sequence DDL is also describable (#1717); other DDL, transaction control and nested EXPLAIN report `CK00001`. Standalone ANALYZE remains unsupported. |
@@ -1577,7 +1578,8 @@ complete ISO SQL support; the boundaries below are part of the contract.
 | `GROUP BY` / `HAVING` | Supported subset, measured | One or more grouping expressions; `WHERE` filters input rows and `HAVING` filters groups after aggregation. Composes with supported N-way joins, `ORDER BY`, `LIMIT`, and `OFFSET`, including server/client execution. Ungrouped, unaggregated projected columns are errors. `DISTINCT`/`ALL` and aggregate input `ORDER BY` execute; STRING_AGG and LISTAGG concatenate text. GROUPING SETS, ROLLUP, CUBE, empty sets and GROUPING masks execute; aggregate windows execute; other ordered-set aggregates report `CK00001`. |
 | Subqueries / `INSERT ... SELECT` | Supported subset, measured | Correlated and uncorrelated scalar, `IN`/`NOT IN`, `EXISTS`/`NOT EXISTS`, and scalar `op ANY`, `op SOME` or `op ALL` queries in supported SELECT expressions and UPDATE/DELETE WHERE predicates, plus aliased derived tables and transactional insert-source queries. Each body may be a set operation (#1114). All use the outer statement snapshot; nesting is limited to 32 subquery levels, within the statement's expression nesting limit (256 levels by default, `CS00006`). Subqueries in UPDATE SET, VALUES, CHECK/DEFAULT, and LIMIT/OFFSET/FETCH/TOP expressions report `CK00001`. See the subquery contract below. |
 | `TOP` / `FETCH` | Supported subset, measured | Row counts normalize to LIMIT/Offset plan fields; see [Pagination](#pagination-1107). PERCENT, WITH TIES and DML TOP retain CK00001. |
-| `SELECT ALL` | Recognized, not supported | rejected with `CK00001` |
+| `SELECT ALL` | Supported, measured | The explicit default preserves all rows and canonical SQL omits the quantifier. |
+| `SELECT DISTINCT ON` | Supported, measured | The first row of each ordered key group survives. See [DISTINCT ON](#distinct-on). |
 | DML `RETURNING` | Supported subset, measured | Written-row SELECT list and affected count; see the RETURNING contract below |
 | `NATURAL JOIN` | Supported, measured | Derives USING names in left-output order; frozen in views. No common names lowers INNER to CROSS and preserves LEFT/RIGHT with ON TRUE; FULL refuses with CS05070. |
 | `UNION` / `INTERSECT` / `EXCEPT` | Supported, measured | Each accepts ALL or DISTINCT (default); available in every query position, with parenthesized operands and combined ordering/paging. See [Set operations](#set-operations-1114). |
@@ -2100,6 +2102,59 @@ overload of the name since E2 lets an application add one for another arity, so 
 function the engine no longer registers: the database opens and writes fail with
 `CS01009` (see [Builtin functions](#builtin-functions)).
 
+## DISTINCT ON
+
+```sql
+SELECT [ ALL | DISTINCT [ ON (expression [, ...]) ] ] select_list ...
+```
+
+Every SELECT body accepts the same quantifiers, including a view definition, a scalar
+subquery, a derived or LATERAL table, a CTE, a set operand, INSERT SELECT and CREATE TABLE AS.
+ALL is the default and disappears from canonical SQL. Plain DISTINCT compares whole output rows.
+DISTINCT ON compares only its listed keys. WHERE, grouping, HAVING and window evaluation finish
+before DISTINCT ON chooses the first row of each group. OFFSET and LIMIT then count surviving
+groups. In an unparenthesized set operand, DISTINCT ON belongs to that SELECT and a final
+ORDER BY belongs to the combined query. Parenthesize the operand to order its own rows.
+
+Keys bind like ORDER BY expressions, including output aliases and one-based output ordinals
+after star expansion. Unqualified aliases take precedence over input columns. The initial
+ORDER BY keys must cover the DISTINCT ON expressions in any order before a different expression
+appears. Repeated keys count once. If ORDER BY ends after a partial match, the remaining group
+keys complete the ordering with their defaults. A constant expression such as `1 + 1` still
+participates in this check. DESC and NULL placement affect sorting and preserve key identity.
+An explicit COLLATE participates in expression identity. A mismatch raises CS01074 at the first
+offending ORDER BY expression during planning, including EXPLAIN.
+
+Trailing ORDER BY keys select the representative. Equal keys use the grouping collation,
+with NULL equal to NULL. With no ORDER BY the engine orders by the group keys and retains the
+first input row among ties. A given plan and input have deterministic results. Callers who
+need a particular representative must supply an ORDER BY that breaks ties.
+
+The sort receives projected rows. A volatile select-list expression such as `nextval`
+therefore runs for each sorted candidate, even for a duplicate or a group beyond LIMIT.
+PostgreSQL can defer a volatile output independent of the keys until after its Unique
+step. A matching ordered scan projects only the candidates it reads before early stop.
+
+Cohesion shares its ORDER BY rules with DISTINCT ON. ASC defaults to NULLS FIRST and DESC to
+NULLS LAST, the reverse of PostgreSQL. Bare nonnumeric literals can be constant keys and
+nested scalar expressions may reference output aliases. PostgreSQL rejects bare noninteger
+constants in this position and treats names inside scalar expressions as input names.
+Cohesion rejects ambiguous output aliases even when their expressions are identical. PostgreSQL
+accepts the alias when the matching output expressions agree. Cohesion treats a signed
+`+1` as output ordinal 1. PostgreSQL parses unary plus as an expression. When matching
+keys, Cohesion retains explicit casts. For an INT column `k`, PostgreSQL matches
+`k::INT` with `k`. Cohesion reports CS01074 because the spelled cast is a separate
+key expression.
+Cohesion locates a key mismatch in ORDER BY, while PostgreSQL locates the conflicting DISTINCT
+ON expression. The dialect requires a select list after ALL, where PostgreSQL permits zero
+columns. After plain DISTINCT a bare `on` or `all` can name a column, and `"on"(a)` calls
+the named function. PostgreSQL reserves the two unquoted words. In `DISTINCT on(a) item`
+the following item starts the select list, including a signed expression such as `+1`
+or `-x`. Quote the function name to request a call with an implicit alias or arithmetic.
+An explicit `AS` or a clause boundary after `on(a)` keeps the call interpretation.
+`on(a) * x` keeps multiplication. Write `ON (a) *` or `ON (a) * AS x` for a wildcard.
+An empty DISTINCT ON key list and combining DISTINCT ON with ALL are syntax errors.
+
 ## Ordering, output aliases and ordinals (#1024)
 
 `ORDER BY` evaluates its keys before `OFFSET` and `LIMIT`, using the result of
@@ -2139,7 +2194,7 @@ input. They are never executed as constant keys. In contrast, an expression
 such as `ORDER BY 1 + 1` is evaluated normally as a constant, not ordinal 2;
 use another ordering key when such an expression leaves every row tied.
 Parameters and numeric literals inside larger expressions are values, not
-output positions. Ordinals are available only in ORDER BY. Standalone numeric
+output positions. DISTINCT ON accepts the same output ordinals. Standalone numeric
 GROUP BY keys report `CK00001`; `GROUP BY 1 + 1` remains a constant grouping
 expression. WHERE/HAVING predicates and LIMIT/OFFSET values retain their normal
 expression meanings and never refer to select-list positions.
@@ -3158,8 +3213,8 @@ constant grammar: bare `1+1` receives CS00003, while `(1+1)` is accepted and ren
 as `(1 + 1)`. Names, parameters, function calls and CASE expressions are primary
 expressions; signs on other operands and infix operators require parentheses.
 
-The D1 SQL Server lexical aliases are `SELECT [DISTINCT] TOP (expression) ...` and
-`SELECT [DISTINCT] TOP n ...`. Unparenthesized TOP consumes exactly one integer
+The D1 SQL Server lexical aliases are `SELECT [quantifier] TOP (expression) ...` and
+`SELECT [quantifier] TOP n ...`. The SELECT quantifier is optional and precedes TOP. Unparenthesized TOP consumes exactly one integer
 literal or parameter token; a signed count or other expression requires parentheses.
 TOP applies after ordering, grouping/HAVING and DISTINCT, as every row-limit spelling does.
 Without ORDER BY, the count still applies but the choice of rows has no ordering guarantee.
@@ -3935,7 +3990,7 @@ and complete strengths follow PostgreSQL `src/backend/parser/gram.y:13119-13176,
 WITH RECURSIVE before MERGE is refused with CK00001 at RECURSIVE, even for acyclic
 definitions (PostgreSQL `src/backend/parser/parse_merge.c:124-129`). Plain WITH
 before MERGE remains supported and shares SELECT's CTE binding and materialization.
-These contextual exclusions do not change the 95/96 declared-clause count.
+These contextual exclusions do not change the 96/96 declared-clause count.
 
 References re-derived from the local PostgreSQL clone: src/backend/parser/parse_cte.c:
 345-400 (output checks and hints), 580-632 (unknown anchor output), 648-725 and 863-906
@@ -5632,11 +5687,11 @@ carried per node.
 **Keyword disposition (#1101).** Every keyword of the profile, and every entry of
 the internal recognized-unsupported table (`SqlUnsupportedVocabulary`), either
 parses inside a supported clause or reports exactly one `CK00001` naming its
-construct. The table holds the clause keywords the preflight scan rejects,
-such as `SELECT ALL` in the statement matrix. UNION, INTERSECT and EXCEPT remain profile keywords and execute; CORRESPONDING is rejected contextually after an operator and optional quantifier, without reserving that identifier. It also holds every other word or
+construct. The table identifies clause keywords for the preflight scan.
+UNION, INTERSECT and EXCEPT remain profile keywords and execute; CORRESPONDING is rejected contextually after an operator and optional quantifier, without reserving that identifier. It also holds every other word or
 operator outside the profile's keywords that a dedicated rule recognizes and
 rejects with `CK00001`: `[NOT] MATERIALIZED`, `SEARCH`/`CYCLE`,
-`SELECT ALL`, SELECT-tail `FOR UPDATE` / `FOR NO KEY UPDATE` / `FOR SHARE` /
+SELECT-tail `FOR UPDATE` / `FOR NO KEY UPDATE` / `FOR SHARE` /
 `FOR KEY SHARE`,
 `CREATE COLLATION`, `CREATE FULLTEXT`, and
 `WITHIN GROUP` after a non-LISTAGG call, LISTAGG ON OVERFLOW (contextual), the `ANY`/`SOME` (and `ALL`) array comparisons,

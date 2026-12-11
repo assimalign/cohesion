@@ -722,6 +722,10 @@ public static partial class SqlExpressionRenderer
         if (select.IsDistinct)
         {
             builder.Append("DISTINCT ");
+            if (select.DistinctOn.Count > 0)
+            {
+                builder.Append("ON (").Append(List(select.DistinctOn)).Append(") ");
+            }
         }
         if (select.LimitSyntaxKind == SqlLimitSyntaxKind.Top)
         {

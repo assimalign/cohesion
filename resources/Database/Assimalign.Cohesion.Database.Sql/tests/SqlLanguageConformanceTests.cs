@@ -527,7 +527,7 @@ public sealed class SqlLanguageConformanceTests
         // Named savepoint controls (#1726, XT-4) add exactly three measured clauses.
         // SQL/JSON query functions (#1722, SQ-N2) add three measured expression clauses.
         // Table COPY TO STDOUT (#1724, SQ-C1) adds one measured streaming clause.
-        SqlLanguageProfile.Instance.Clauses.Count().ShouldBe(95);
+        SqlLanguageProfile.Instance.Clauses.Count().ShouldBe(96);
         RequireExecutionCases(SqlLanguageProfile.Instance.Clauses, cases);
         cases.Keys.Except(SqlLanguageProfile.Instance.Clauses).ShouldBeEmpty("Cases must describe the current profile.");
 
@@ -1114,6 +1114,8 @@ public sealed class SqlLanguageConformanceTests
                 (await ReadRowsAsync(result)).Select(row => row[0]).ShouldBe(["DELETE", "DELETE", "DELETE"]);
                 await ExpectRowsAsync(session, "SELECT id FROM t", []);
             }),
+        [SqlClauses.All] = Query("SELECT ALL 1 FROM t;", expression => expression is SqlSelectExpression { IsDistinct: false }
+            && expression.Text!.Contains("SELECT ALL", StringComparison.OrdinalIgnoreCase), [[1L], [1L], [1L]]),
         [SqlClauses.Select] = new("SELECT id, age + 1 AS next_age FROM t ORDER BY id;", _seed,
             expression => expression is SqlSelectExpression,
             async (session, result) =>

@@ -178,7 +178,7 @@ internal sealed partial class SqlSchemaProvisioner
                 }
                 var expressions = select.Columns.Select(value => value.Expression)
                     .Concat(select.From.SelectMany(item => item.Joins).Select(value => value.Condition))
-                    .Concat(select.GroupBy).Concat(select.OrderBy.Select(value => value.Expression))
+                    .Concat(select.GroupBy).Concat(select.DistinctOn).Concat(select.OrderBy.Select(value => value.Expression))
                     .Append(select.Where).Append(select.Having).Append(select.Limit).Append(select.Offset);
                 foreach (var expression in expressions)
                 {

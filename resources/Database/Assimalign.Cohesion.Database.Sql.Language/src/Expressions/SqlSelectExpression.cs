@@ -28,6 +28,7 @@ public sealed class SqlSelectExpression : SqlQueryBodyExpression
     /// <param name="limitSyntaxKind">The spelling that supplied the row limit.</param>
     /// <param name="isGroupByDistinct">Whether duplicate expanded grouping sets are removed.</param>
     /// <param name="windows">The optional named windows in declaration order.</param>
+    /// <param name="distinctOn">The optional DISTINCT ON key expressions in written order.</param>
     internal SqlSelectExpression(
         IReadOnlyList<SqlSelectColumn> columns,
         IReadOnlyList<SqlFromItem> from,
@@ -41,24 +42,27 @@ public sealed class SqlSelectExpression : SqlQueryBodyExpression
         string? text,
         Location? location,
         SqlLimitSyntaxKind? limitSyntaxKind = null,
-        bool isGroupByDistinct = false, IReadOnlyList<SqlNamedWindow>? windows = null)
+        bool isGroupByDistinct = false, IReadOnlyList<SqlNamedWindow>? windows = null,
+        IReadOnlyList<SqlExpression>? distinctOn = null)
         : base(text, location)
     {
         Columns = columns;
         From = from;
         Where = where;
-        _grouping = windows is { Count: > 0 } ? new WindowClause(groupBy, windows) : groupBy;
+        _grouping = distinctOn is { Count: > 0 } ? new DistinctOnClause(groupBy, windows ?? [], distinctOn) :
+            windows is { Count: > 0 } ? new WindowClause(groupBy, windows) : groupBy;
         IsGroupByDistinct = isGroupByDistinct;
         Having = having;
         OrderBy = orderBy;
         Limit = limit;
         LimitSyntaxKind = limit is null ? null : limitSyntaxKind ?? SqlLimitSyntaxKind.Limit;
         Offset = offset;
-        IsDistinct = isDistinct;
+        IsDistinct = isDistinct || _grouping is DistinctOnClause;
 
         int depth = System.Math.Max(SqlExpression.DepthOf(where), SqlExpression.DepthOf(having));
         depth = System.Math.Max(depth, System.Math.Max(SqlExpression.DepthOf(limit), SqlExpression.DepthOf(offset)));
         depth = System.Math.Max(depth, SqlExpression.DepthOf(groupBy));
+        depth = System.Math.Max(depth, SqlExpression.DepthOf(distinctOn));
         foreach (var column in columns)
         {
             depth = System.Math.Max(depth, column.Expression.Depth);
@@ -126,7 +130,18 @@ public sealed class SqlSelectExpression : SqlQueryBodyExpression
     /// <summary>Gets the named windows, in declaration order.</summary>
     public IReadOnlyList<SqlNamedWindow> Windows => (_grouping as WindowClause)?.Windows ?? [];
 
-    private sealed record WindowClause(IReadOnlyList<SqlExpression> GroupBy, IReadOnlyList<SqlNamedWindow> Windows);
+    private record WindowClause(IReadOnlyList<SqlExpression> GroupBy, IReadOnlyList<SqlNamedWindow> Windows);
+
+    private sealed record DistinctOnClause : WindowClause
+    {
+        public DistinctOnClause(IReadOnlyList<SqlExpression> groupBy, IReadOnlyList<SqlNamedWindow> windows,
+            IReadOnlyList<SqlExpression> keys) : base(groupBy, windows)
+        {
+            Keys = keys;
+        }
+
+        public IReadOnlyList<SqlExpression> Keys { get; }
+    }
 
     /// <summary>Gets whether GROUP BY DISTINCT removes duplicate expanded grouping sets.</summary>
     public bool IsGroupByDistinct { get; }
@@ -140,4 +155,9 @@ public sealed class SqlSelectExpression : SqlQueryBodyExpression
     /// Gets whether DISTINCT was specified.
     /// </summary>
     public bool IsDistinct { get; }
+
+    /// <summary>
+    /// Gets the DISTINCT ON key expressions in written order, or an empty list when the clause is absent.
+    /// </summary>
+    public IReadOnlyList<SqlExpression> DistinctOn => (_grouping as DistinctOnClause)?.Keys ?? [];
 }

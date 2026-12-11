@@ -15,6 +15,8 @@ internal sealed class SqlOperatorWork
     internal long RecursiveIterations { get => WindowTransitions; set => WindowTransitions = value; }
     internal long RecursiveRows { get => WindowInverseTransitions; set => WindowInverseTransitions = value; }
 
+    internal long DistinctOnGroups { get => WindowTransitions; set => WindowTransitions = value; }
+
     internal long LateralExecutions { get => WindowTransitions; set => WindowTransitions = value; }
 
     private sealed class DebugView

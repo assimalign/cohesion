@@ -181,7 +181,7 @@ internal sealed partial class SqlPlanExecutor
 
             int projectionStart = keys.Count + aggregates.Count;
             var matches = new List<object?[]>();
-            var sequenceOrdering = !plan.IsDistinct && HasSequenceProjection(plan.Projections)
+            var sequenceOrdering = !plan.IsDistinct && plan.OrderBy is not SqlDistinctOnOrdering && HasSequenceProjection(plan.Projections)
                 ? OrderingOutputSlots(plan.OrderBy, projectionStart) : null;
             bool deferredSequence = sequenceOrdering is not null && plan.OrderBy.Count > 0 && !OrderingUsesSequence(plan.Projections, sequenceOrdering);
             bool correlatedOrdering = _subqueryValues is { HasCorrelatedQueries: true } && plan.OrderBy.Count > 0;
@@ -418,7 +418,7 @@ internal sealed partial class SqlPlanExecutor
 
                 int projectionStart = keys.Count + aggregates.Count;
                 var matches = new List<object?[]>();
-                var sequenceOrdering = !plan.IsDistinct && HasSequenceProjection(plan.Projections)
+                var sequenceOrdering = !plan.IsDistinct && plan.OrderBy is not SqlDistinctOnOrdering && HasSequenceProjection(plan.Projections)
                     ? OrderingOutputSlots(plan.OrderBy, projectionStart) : null;
                 bool deferredSequence = sequenceOrdering is not null && plan.OrderBy.Count > 0 && !OrderingUsesSequence(plan.Projections, sequenceOrdering);
                 bool correlatedOrdering = _subqueryValues is { HasCorrelatedQueries: true } && plan.OrderBy.Count > 0;
@@ -954,14 +954,16 @@ internal sealed partial class SqlPlanExecutor
             for (int i = 0; i < left.Length; i++)
             {
                 if (_constraintMetrics is not null) { _constraintMetrics.ConstraintKeyComparisons++; }
-                if (left[i] is null ? right[i] is not null : right[i] is null
-                    || SqlValueComparer.Compare(left[i]!, right[i]!, _collations[i]) != 0)
+                if (!EqualCell(left[i], right[i], _collations[i]))
                 {
                     return false;
                 }
             }
             return true;
         }
+
+        internal static bool EqualCell(object? left, object? right, Collation collation)
+            => left is null ? right is null : right is not null && SqlValueComparer.Compare(left, right, collation) == 0;
 
         public int GetHashCode(object?[] values)
         {

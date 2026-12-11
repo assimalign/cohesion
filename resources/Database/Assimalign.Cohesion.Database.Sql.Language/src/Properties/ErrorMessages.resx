@@ -194,4 +194,7 @@
   <data name="InitiallyDeferredRequiresDeferrable" xml:space="preserve"><value>A constraint declared INITIALLY DEFERRED must be DEFERRABLE.</value></data>
   <data name="ConstraintTimingUnsupported" xml:space="preserve"><value>{0} constraints do not support constraint timing clauses.</value></data>
   <data name="ConstraintAllRequiresSingleTarget" xml:space="preserve"><value>ALL must be the only target of SET CONSTRAINTS.</value></data>
+  <data name="ConflictingSelectQuantifiers" xml:space="preserve"><value>SELECT accepts only one set quantifier.</value></data>
+  <data name="SelectTargetExpected" xml:space="preserve"><value>a SELECT list item</value></data>
+  <data name="DistinctOnClosingParenthesis" xml:space="preserve"><value>')' after the DISTINCT ON keys</value></data>
 </root>

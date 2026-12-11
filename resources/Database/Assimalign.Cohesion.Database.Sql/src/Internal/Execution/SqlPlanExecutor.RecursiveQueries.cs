@@ -12,7 +12,13 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 
 internal sealed partial class SqlPlanExecutor
 {
-    private async IAsyncEnumerable<object?[]> ReadRecursiveQueryAsync(SqlPlan plan, SqlSubqueryValues? frame,
+    private IAsyncEnumerable<object?[]> ReadRecursiveQueryAsync(SqlPlan plan, SqlSubqueryValues? frame,
+        SqlStatementContext statement, CancellationToken cancellationToken)
+        => plan is SqlDistinctOnPlan distinctOn
+            ? ReadRecursiveDistinctOnAsync(distinctOn, frame, statement, cancellationToken)
+            : ReadRecursiveInputQueryAsync(plan, frame, statement, cancellationToken);
+
+    private async IAsyncEnumerable<object?[]> ReadRecursiveInputQueryAsync(SqlPlan plan, SqlSubqueryValues? frame,
         SqlStatementContext statement, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         RuntimeHelpers.EnsureSufficientExecutionStack();
@@ -82,7 +88,8 @@ internal sealed partial class SqlPlanExecutor
             finally { _subqueryValues = parent; }
             await using ((DatabaseResultSet)result)
             {
-                foreach (var row in RecursiveResultRows(result, statement.Metrics, cancellationToken))
+                foreach (var row in RecursiveResultRows(result, statement.Metrics, cancellationToken,
+                    plan is SqlGroupPlan { OrderBy: SqlDistinctOnOrdering } or SqlWindowAggregatePlan { OrderBy: SqlDistinctOnOrdering }))
                 { cancellationToken.ThrowIfCancellationRequested(); yield return row; }
             }
             yield break;
@@ -100,11 +107,11 @@ internal sealed partial class SqlPlanExecutor
             frame, statement, cancellationToken).ConfigureAwait(false)) { yield return row; }
     }
 
-    private IEnumerable<object?[]> RecursiveResultRows(DatabaseResult result, SqlStatementMetrics metrics, CancellationToken token)
+    private IEnumerable<object?[]> RecursiveResultRows(DatabaseResult result, SqlStatementMetrics metrics, CancellationToken token, bool rawValues)
         => result switch
         {
             SqlWindowInputSpool stage => stage.Read(token),
-            SqlSpilledResultSet spilled => spilled.ReadValues(metrics, _definitions.StatementMemoryBudget, token),
+            SqlSpilledResultSet spilled => spilled.ReadValues(metrics, _definitions.StatementMemoryBudget, token, rawValues),
             _ => ((SqlMaterializedResultSet)result).Rows,
         };
 
@@ -126,7 +133,7 @@ internal sealed partial class SqlPlanExecutor
             _definitions.StatementMemoryBudget, statementBudgetOnly: true);
         var collector = ordering.Count == 0 ? null : new SqlRowCollector(ordering, frame,
             distinct ? null : limit, distinct ? null : offset, cancellationToken, statement.Metrics, SelectBufferBudget);
-        bool deferred = collector is not null && !distinct &&
+        bool deferred = collector is not null && !distinct && ordering is not SqlDistinctOnOrdering &&
             (HasSequenceProjection(projections) && !OrderingUsesSequence(projections, outputSlots?.Values) ||
                 outputSlots is not { Count: > 0 } && projections.Any(projection => ContainsVolatileCall(projection.Value)));
         var completed = deferred ? outputSlots?.Values.ToHashSet() : null;

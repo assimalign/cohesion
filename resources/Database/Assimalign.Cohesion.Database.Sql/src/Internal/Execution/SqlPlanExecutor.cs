@@ -165,6 +165,8 @@ internal sealed partial class SqlPlanExecutor
             {
                 case SqlWindowAggregatePlan window:
                     return await ExecuteWindowAggregateAsync(window, statement, cancellationToken).ConfigureAwait(false);
+                case SqlDistinctOnPlan distinctOn:
+                    return await ExecuteDistinctOnAsync(distinctOn, statement, cancellationToken, statement.MembershipSession).ConfigureAwait(false);
                 case SqlSetOperationPlan set:
                     return await ExecuteSetOperationAsync(set, statement, cancellationToken).ConfigureAwait(false);
                 case SqlConstantPlan constant:
@@ -464,7 +466,7 @@ internal sealed partial class SqlPlanExecutor
                 }
                 return projected;
             }
-            if (HasSequenceProjection(projections) &&
+            if (orderBy is not SqlDistinctOnOrdering && HasSequenceProjection(projections) &&
                 !OrderingUsesSequence(projections, outputSlots?.Values))
             {
                 // PostgreSQL planner.c:6703-6763 postpones volatile outputs independent of
@@ -492,7 +494,7 @@ internal sealed partial class SqlPlanExecutor
                 }
                 return ApplyRowWindow(projected, limit, offset);
             }
-            if (outputSlots is not { Count: > 0 } && projections.Any(projection => ContainsVolatileCall(projection.Value)))
+            if (orderBy is not SqlDistinctOnOrdering && outputSlots is not { Count: > 0 } && projections.Any(projection => ContainsVolatileCall(projection.Value)))
             {
                 // Preserve the old sort-then-project path, including its call count before
                 // pagination. PostgreSQL planner.c:6649-6662 likewise postpones independent

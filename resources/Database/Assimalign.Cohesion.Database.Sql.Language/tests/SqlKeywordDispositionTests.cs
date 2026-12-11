@@ -110,7 +110,7 @@ public sealed class SqlKeywordDispositionTests
         ["ROWS"] = Parses("SELECT a FROM t FETCH NEXT 1 ROWS ONLY"),
         ["ONLY"] = Parses("SELECT a FROM t FETCH NEXT 1 ROWS ONLY"),
         ["DISTINCT"] = Parses("SELECT DISTINCT a FROM t"),
-        ["ALL"] = Rejects("SELECT ALL a FROM t", SqlClauses.All),
+        ["ALL"] = Parses("SELECT ALL a FROM t"),
         ["TOP"] = Parses("SELECT TOP 1 a FROM t"),
         // Set operations
         ["UNION"] = Parses("SELECT a FROM t UNION SELECT a FROM u"),

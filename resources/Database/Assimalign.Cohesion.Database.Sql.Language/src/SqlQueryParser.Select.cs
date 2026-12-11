@@ -14,12 +14,27 @@ public sealed partial class SqlQueryParser
         var pos = lexer.Current.Position;
         Advance(ref lexer); // consume SELECT
 
-        // DISTINCT
-        bool isDistinct = false;
-        if (!IsAtEnd(ref lexer) && IsKeyword(ref lexer, "DISTINCT"))
+        bool isDistinct = IsKeyword(ref lexer, "DISTINCT");
+        bool explicitAll = IsKeyword(ref lexer, "ALL");
+        IReadOnlyList<SqlExpression>? distinctOn = null;
+        if (isDistinct || explicitAll)
         {
-            isDistinct = true;
             Advance(ref lexer);
+            if (explicitAll && IsKeyword(ref lexer, "DISTINCT"))
+            {
+                AddSyntaxDiagnostic(ref lexer, ErrorMessages.ConflictingSelectQuantifiers);
+                Advance(ref lexer);
+                isDistinct = true;
+            }
+            if (isDistinct && IsKeyword(ref lexer, "ON") && StartsDistinctOn(lexer))
+            {
+                distinctOn = ParseDistinctOn(ref lexer);
+                if (IsKeyword(ref lexer, "ALL"))
+                {
+                    AddSyntaxDiagnostic(ref lexer, ErrorMessages.ConflictingSelectQuantifiers);
+                    Advance(ref lexer);
+                }
+            }
         }
 
         SqlExpression? limit = null;
@@ -33,7 +48,13 @@ public sealed partial class SqlQueryParser
         }
 
         // Parse SELECT column list
-        var columns = ParseSelectColumns(ref lexer);
+        bool missingTarget = (explicitAll || distinctOn is not null) &&
+            (IsAtEnd(ref lexer) || IsKeyword(ref lexer, "FROM") || lexer.Current.Type is TokenType.RightParen or TokenType.Semicolon);
+        if (missingTarget && _parseDiagnostics.Count == 0)
+        {
+            AddExpectedDiagnostic(ref lexer, ErrorMessages.SelectTargetExpected);
+        }
+        var columns = missingTarget ? [] : ParseSelectColumns(ref lexer);
 
         // FROM
         IReadOnlyList<SqlFromItem> from = [];
@@ -113,7 +134,71 @@ public sealed partial class SqlQueryParser
         return new SqlSelectExpression(
             columns, from, where, groupBy, having, [],
             limit, null, isDistinct, null,
-            Location.Create(1, 1, pos, _lastTokenEnd), limitSyntaxKind, groupByDistinct, windows);
+            Location.Create(1, 1, pos, _lastTokenEnd), limitSyntaxKind, groupByDistinct, windows, distinctOn);
+    }
+
+    // A bare ON remains a column. When on(args) is a complete select item, or has
+    // an explicit alias, preserve its existing function-call interpretation.
+    private static bool StartsDistinctOn(TokenLexer lexer)
+    {
+        if (!AdvancePastComments(ref lexer) || lexer.Current.Type != TokenType.LeftParen) { return false; }
+        bool empty = true;
+        int depth = 1;
+        while (AdvancePastComments(ref lexer))
+        {
+            if (lexer.Current.Type == TokenType.LeftParen) { depth++; }
+            else if (lexer.Current.Type == TokenType.RightParen && --depth == 0) { break; }
+            empty = false;
+        }
+        if (depth != 0) { return true; } // the key-list parser locates an unclosed list
+        if (!AdvancePastComments(ref lexer) || lexer.Current.Type == TokenType.Semicolon) { return empty; }
+
+        var next = lexer;
+        if (lexer.Current.Type == TokenType.Asterisk)
+        {
+            // on(a) * 2 is multiplication, whereas ON (a) * FROM t projects the wildcard.
+            return !AdvancePastComments(ref next) || IsKeyword(ref next, "AS") || !CanStartOperand(ref next);
+        }
+        if (IsKeyword(ref lexer, "NOT") && AdvancePastComments(ref next) &&
+            (IsKeyword(ref next, "IN") || IsKeyword(ref next, "LIKE") || IsWord(ref next, "ILIKE") || IsKeyword(ref next, "BETWEEN")))
+        {
+            return false;
+        }
+        if (IsKeyword(ref lexer, "FILTER") && AdvancePastComments(ref next) && next.Current.Type == TokenType.LeftParen &&
+            AdvancePastComments(ref next) && IsKeyword(ref next, "WHERE"))
+        {
+            return false;
+        }
+        if (IsKeyword(ref lexer, "AS") || IsKeyword(ref lexer, "COLLATE") || IsKeyword(ref lexer, "IS") ||
+            IsKeyword(ref lexer, "IN") || IsKeyword(ref lexer, "LIKE") || IsWord(ref lexer, "ILIKE") ||
+            IsKeyword(ref lexer, "BETWEEN") || IsKeyword(ref lexer, "AND") || IsKeyword(ref lexer, "OR"))
+        {
+            return false;
+        }
+        return lexer.Current.Type is TokenType.Integer or TokenType.Float or TokenType.String or TokenType.Parameter or
+            TokenType.Plus or TokenType.Minus or TokenType.Tilde or TokenType.LeftParen ||
+            IsIdentifierOrKeyword(ref lexer) && (!IsStatementBoundaryKeyword(ref lexer) || IsKeyword(ref lexer, "ON"));
+    }
+
+    private IReadOnlyList<SqlExpression> ParseDistinctOn(ref TokenLexer lexer)
+    {
+        Advance(ref lexer); // ON
+        int start = lexer.Current.Position;
+        Advance(ref lexer); // (
+        if (!TryEnterParenthesis(ref lexer, start)) { return []; }
+        try
+        {
+            var keys = new List<SqlExpression>();
+            do
+            {
+                keys.Add(ParseExpression(ref lexer));
+                if (lexer.Current.Type != TokenType.Comma) { break; }
+                Advance(ref lexer);
+            } while (true);
+            Expect(ref lexer, TokenType.RightParen, ErrorMessages.DistinctOnClosingParenthesis);
+            return keys.AsReadOnly();
+        }
+        finally { _parenthesisDepth--; }
     }
 
     private IReadOnlyList<SqlFromItem> ParseFromItems(ref TokenLexer lexer, bool dmlSource = false)
@@ -640,9 +725,23 @@ public sealed partial class SqlQueryParser
         }
     }
 
-    private SqlOrderByColumn ParseOrderByColumn(ref TokenLexer lexer, bool aggregateInput = false)
+    private SqlOrderByColumn ParseOrderByColumn(ref TokenLexer lexer, bool aggregateInput = false, bool locateDistinctOnKey = false)
     {
+        var first = lexer;
         var expr = aggregateInput ? ParseOperand(ref lexer, OperandRule.Expression) : ParseExpression(ref lexer);
+        if (locateDistinctOnKey && expr is SqlCollateExpression collate)
+        {
+            // The ordinary COLLATE node locates its suffix through the lookahead token.
+            // A prefix mismatch names the whole key, including any quoted collation name.
+            int start = first.Current.Position;
+            int end = start;
+            while (!IsAtEnd(ref first) && (IsAtEnd(ref lexer) || first.Current.Position < lexer.Current.Position))
+            {
+                end = CurrentTokenEnd(ref first);
+                if (!AdvancePastComments(ref first)) { break; }
+            }
+            expr = new SqlCollateExpression(collate.Operand, collate.CollationName, Location.Create(1, 1, start, end));
+        }
         bool isDescending = false;
 
         if (!IsAtEnd(ref lexer) && IsKeyword(ref lexer, "DESC"))

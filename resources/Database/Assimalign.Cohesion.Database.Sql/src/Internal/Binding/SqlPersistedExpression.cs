@@ -445,7 +445,7 @@ internal static class SqlPersistedExpression
         }
         var first = (SqlSelectExpression)left;
         var second = (SqlSelectExpression)right;
-        return first.IsDistinct == second.IsDistinct && first.IsGroupByDistinct == second.IsGroupByDistinct &&
+        return first.IsDistinct == second.IsDistinct && SameList(first.DistinctOn, second.DistinctOn, AreEquivalent) && first.IsGroupByDistinct == second.IsGroupByDistinct &&
             SameList(first.Columns, second.Columns, (a, b) => Same(a.Alias, b.Alias) && AreEquivalent(a.Expression, b.Expression)) &&
             SameList(first.From, second.From, (a, b) => SameTable(a.Table, b.Table) &&
                 SameList(a.Joins, b.Joins, (x, y) => x.JoinType == y.JoinType && x.IsNatural == y.IsNatural && SameTable(x.Table, y.Table) &&
