@@ -10,8 +10,8 @@ The internal IndexStructure NVI base is the maintenance boundary. Its leaves own
 validation, writer purge, bounded pruning and retirement; public structures remain sealed.
 IndexStructureDirectory contains identities and base instances, with no B-tree casts or
 kind-specific maintenance loops. BTreeIndexManager supplies the B-tree adapter and preserves
-its public lookup/registration surface. A posting or HNSW implementation supplies another
-internal adapter when that structure ships. Format validation visits every adapter before
+its public lookup/registration surface. PostingIndexManager registers PostingStructure in the
+same directory. An HNSW implementation can supply its own adapter. Format validation visits every adapter before
 attaching any tree. One call grants 64 leaf pages across the directory, preserving the
 B-tree round-robin position and empty-leaf behavior. Retirement removes an adapter with
 constant directory work and leaves detached handles valid under the model's reader horizon.
@@ -55,6 +55,249 @@ page-batch retyping before commit, confirmed page-batch commit, and receipt/inte
 Crash images on both sides of these boundaries converge to exact owners and registrations;
 root pages remain fixed through splits. The storage size trigger can overshoot by the currently
 admitted chunk. Online builds, leaf merges and empty-leaf reclamation remain outside this work.
+
+## Full-text posting storage (#1626)
+
+PostingIndex stores the complete set of terms extracted from a document. Its
+dictionary reuses the format-3 B+Tree with one physical entry per term. The entry
+reference, writer and deleter of each dictionary mapping are zero. Its payload
+holds an inline list or the address of a tree of compressed posting pages. A
+frequent term pays for its key once. PostgreSQL GIN uses this dictionary/list/tree
+shape and variable-byte reference differences. Our postings also need logical
+versions, per-document payloads, physical undo and storage-owner reclamation.
+[PostgreSQL GIN design](https://github.com/postgres/postgres/blob/master/src/backend/access/gin/README)
+
+### Format 1
+
+Offsets below start at the page body after Storage’s 96-byte header. Fixed-width
+integers use little-endian order. Pages have type Index and carry the model’s
+exclusively reserved physical owner. The fixed registration root is a metadata
+page. Promotion also fixes the term’s external root id. Growth rewrites that root
+as a branch, and contraction copies its surviving child over it.
+
+| Body bytes | Metadata page |
+| --- | --- |
+| 0–3, 4, 5–7 | ASCII `POST`, version 1, reserved zero |
+| 8–15 | Signed 64-bit dictionary root page id |
+| 16–23, 24–31 | Signed 64-bit physical document-version count and sum of document lengths |
+| 32–end | Reserved |
+
+| Payload bytes | Dictionary value |
+| --- | --- |
+| 0–3, 4 | ASCII `PLST`, version 1 |
+| 5, 6, 7 | Kind (0 inline, 1 tree), undo-floor-present flag (0 or 1), reserved zero |
+| 8–15 | Signed 64-bit physical posting count |
+| 16–end, inline | Ordered posting stream, then optional unsigned 64-bit undo floor. Entire payload fits in 192 bytes. |
+| 16–23, 24–31, tree | Signed 64-bit posting root and term-local free-list head. Zero means an empty free list. The optional undo floor occupies bytes 32–39. |
+
+| Body bytes | Posting page |
+| --- | --- |
+| 0–3, 4, 5 | ASCII `PGST`, version 1, kind (0 leaf, 1 branch, 2 free) |
+| 6–7, 8–9, 10–15 | Unsigned 16-bit entry count and used byte length including header, then reserved zero |
+| 16–23, 24–31 | Inclusive maximum unsigned reference and version ordinal. A free page uses bytes 16–23 for its next page id. |
+| 32–used, leaf | Ordered posting stream |
+| 32–used, branch | 24 bytes per child. Unsigned maximum reference, unsigned maximum ordinal and signed child page id, eight bytes each. |
+
+A stream starts at reference zero. Each record stores the unsigned reference
+delta, then `(payloadLength << 3) | flags`. Both are unsigned base-128 integers
+with the least significant seven bits first and bit 7 indicating continuation.
+Bit 2 adds a version ordinal, bit 0 a writer, and bit 1 a deleter followed by its
+deletion ordinal, in that field order. Each optional field uses the same integer
+encoding. The final bytes are the exact opaque payload. A frozen first version
+therefore needs only the reference delta, length descriptor and payload.
+
+The model supplies sorted, distinct, nonempty byte keys of at most 1,024 bytes.
+Indexing refuses a longer key before the first write. For a lexeme of 1,025
+through 2,047 bytes, the adopting model decides whether to refuse the row or
+omit the lexeme, which then never matches. Keeping complete keys preserves
+unsigned byte order and exact prefix-range enumeration.
+
+MaxTerms is 355,626, the largest distinct lexeme count a TextVector can hold.
+A stripped vector spends its 1,048,575-byte area entirely on lexeme text.
+There are 127 non-NUL one-byte spellings and 18,049 two-byte spellings
+(127 × 127 ASCII pairs and 1,920 two-byte Unicode scalars). They occupy
+36,225 bytes. The remaining 1,012,350 bytes hold 337,450 distinct three-byte
+spellings, which can all be ASCII triples. Positions can only reduce the
+available space. The vector’s directory is outside this budget. The Release
+boundary test inserts 32,768 three-byte terms in one document and checks
+snapshot visibility and counters. The full case took 0.164 seconds on the
+four-vCPU guest used for the size measurement below.
+
+The 520-byte payload holds 256 two-byte positions
+(14 position bits and two weight bits) and eight further bytes. A model can keep
+frequency, normalization inputs or flags there. The empty dictionary key holds
+one version per document, including documents with zero terms. Its four-byte
+signed payload is the nonnegative document length. GetDocumentLength selects the
+version at the supplied snapshot. This contract keeps Indexing independent of
+Database.Types.Text.
+
+### Mutation, visibility and logical undo
+
+InsertAsync and DeleteAsync accept a paired logical context or an explicit
+physical bracket and pinned statement snapshot. The caller passes all old terms
+to delete, and new terms to insert. An update can call both in one bracket.
+One write-latch hold covers the hidden document entry and its counter changes.
+Each subsequent term gets its own hold covering its physical dictionary payload
+and every page touched in its posting tree. The caller owns bracket resolution
+and must roll back the entire bracket on any failure. Large documents release
+the read/write latch between terms.
+
+The metadata root identifies the one latch shared by dictionary nodes, posting
+pages and counters, including across handle reattachment. A model acquires
+logical writer or unique-key locks before entering the structure. Indexing takes
+the structure latch before page pins and fail-fast physical page locks. All
+document writers claim the metadata page at the start. No operation awaits a
+logical lock, durable flush or a second index latch while holding this latch.
+Storage restores unlatched pages first, then takes the transaction’s enlisted
+latches in creation order and restores all their page pre-images. The initial metadata allocation establishes its latch identity. Creation enlists
+the root before publishing it. All later writes and allocations enlist this latch. Reader and rollback consequently
+agree on the lifetime of a pointer in an uncommitted dictionary payload. Stamps
+alone cannot protect a pointer while its target is restored. The latch alone
+cannot tell which logical transactions a snapshot observed.
+
+Each posting carries a writer and an optional deleter. A pinned snapshot sees
+its own or a visible writer and requires an absent or invisible deleter. A new
+version requires the preceding version’s deletion to be visible to the writer.
+A concurrent insertion, an uncommitted deletion by another writer, or a stale
+attempt to delete a newer version fails. A reader therefore sees at most one
+payload per reference. The first cursor batch copies one result. Continuing batches own up to 64
+results and examine up to 256 candidates beyond the seek position. Finding the
+seek position can first decode the preceding delta stream of the same bounded leaf. Across a
+latch release the cursor retains only copied result bytes, term and logical
+(reference, ordinal) continuation. CurrentPayload is valid through the next
+move. The caller holds its snapshot pin until enumeration finishes.
+
+GetDocumentLength decodes the four-byte length of the visible marker directly
+from its inline stream or pinned leaf. It releases the read latch between
+bounded passes over invisible versions. Each pass copies the empty key’s
+dictionary value so the dictionary leaf pin can close before the posting-tree
+seek. On the Release x86-64 allocation test, 1,000 warmed lookups in a single
+external marker leaf allocated 200 bytes per call for both a hit and a miss,
+including the dictionary value and Storage page handles. The same lookups
+through the cursor’s one-result array and 520-byte payload slab allocated
+824 bytes per call. The pin allows at most 224 bytes per direct call and
+requires a saving of at least 600 bytes per call against that control.
+
+PostingUndo owns the changed terms, reference, per-term version ordinal, original
+writer and deletion identity. Inside the statement apply callback, the model calls
+receipt.Record(coordinator.VersionStore). The ledger then owns the receipt and
+applies it on savepoint or transaction rollback before releasing writer ownership.
+Two bindings for the same receipt compare equal across statement markers. A model
+with its own ledger retains successful statement receipts and calls UndoAsync in
+reverse order in a fresh physical bracket. Erase matches version and writer. Clear also matches the deleter
+and deletion ordinal. A successful undo advances that term’s durable ordinal
+floor, including in an empty dictionary value. Erasing or clearing, redoing with
+the same writer, and replaying the first receipt cannot undo the later operation.
+Ordinals allocate no bytes on an ordinary first version. Physical rollback of an
+undo restores the floor with the posting. A receipt binds to the physical
+structure latch. Recovery after loss of the in-memory ledger scrubs aborted
+writer stamps through the directory in the caller’s recovery bracket.
+
+### Bounds, maintenance and durability
+
+The first inline list exceeding 192 bytes moves to posting pages. Navigation
+binary-searches child maxima on (reference, ordinal), then decodes one bounded
+leaf. A predecessor check may require a second descent. One mutation takes
+O(dictionary height + posting height) page visits per term, including cascading
+splits. No call materializes a term’s whole external list. Leaf splits balance
+encoded bytes. Branch splits divide child entries. Empty children are unlinked
+and chained for term-local reuse. A one-child root can collapse in place.
+Nonempty nodes retain their split headroom. An emptied term keeps its dictionary
+entry and, if promoted, its root page until the structure is dropped. The
+dictionary therefore grows with the vocabulary ever indexed. EnumerateTerms
+pays one dictionary value read for each empty term and skips it when the
+physical count is zero.
+Reclaiming emptied terms belongs to #1626.
+
+IndexException reports a duplicate physical owner, conflicting document version,
+oversize term or payload, invalid term order, excess terms or an undo receipt
+bound to another structure. Framework argument guards cover null input, zero
+writer or owner, and negative document length. StorageTransactionException
+reports a held physical page lock. Cancellation uses OperationCanceledException.
+IndexFormatException (CK06101) identifies a refused registration and
+IndexCorruptionException (CK06102) identifies damaged data reached after attach.
+
+The open gate checks the metadata version and dictionary root before attaching
+any posting registration. A catalog with registrations of both kinds calls each
+manager’s static EnsureFormat before attaching either set. Subsequent posting
+page reads validate the owner,
+magic and version. The same directory dispatches aborted-writer removal and
+the shared 64-page prune grant. Each posting grant handles one inline list or
+one external leaf plus its search path, dictionary value and affected counters.
+Pruning takes the write latch for every visit, including unchanged leaves.
+Readers can enter between visits. Each hold covers at most one source leaf’s
+decode and the updates it needs. An unchanged page generates no storage bracket
+or journal record. The adapter
+publishes the next term and logical position after a changed page’s bracket commits. A committed tombstone strictly below the coordinator’s safe
+prune horizon is removed. A live writer strictly below that bound becomes zero,
+with no stamp bytes. As with B-tree dead-version removal, the caller of
+PruneAsync supplies a horizon that protects pinned snapshots and guarantees
+that writers below the bound have no outstanding undo receipts. Every entitled
+snapshot already sees the frozen writer. If the caller passes an unsafe bound,
+a frozen posting’s zero writer no longer matches its insert receipt, so the
+erase becomes a no-op and the posting stays.
+Purge erases aborted inserts and clears aborted deletions.
+
+GetCounters reads the term’s physical posting count and both metadata counters
+under one read hold. Counts include open statement writes and retained dead
+versions. Pruning a document marker decrements the count and length sum once.
+Pruning a term posting decrements its own dictionary count. A running pass can
+therefore have reached one kind of record before the other. The counters always
+describe the respective stored records.
+
+Storage journals a full page image on the first change in a checkpoint interval
+and writes committed deltas. A crash before the bracket commit marker exposes
+the preceding state. Open-time writer scrub distinguishes physical statement
+commit from logical commit. The model owns durable definition publication,
+retirement receipts and snapshot pins. A detached cursor keeps its handle until
+that horizon. Reclamation commits bounded FreeOwnerPages calls until the owner
+directory is empty, covering dictionary pages, posting trees, free pages and
+metadata. The ordinary build loop commits each 64-document chunk before final
+catalog publication.
+
+A failed B-tree dictionary split can temporarily misroute a term lookup until
+the caller rolls back (#1835). A posting split claims the existing ancestor
+path before narrowing a leaf. A held parent page therefore fails fast while
+its committed references remain findable. A later I/O or allocation failure
+during non-root split publication can still leave an old bound in place until
+rollback. A seek past the narrowed leaf’s maximum can end a scan early on the
+rightmost path. If the path has a right neighbor, the old bound can repeatedly
+route the same position to that leaf. Each cursor pass releases the read latch
+and checks cancellation on re-entry. GetDocumentLength has no cancellation
+token and can retry for as long as the failed bracket’s owner delays rollback.
+StoragePageLatch uses a nonrecursive ReaderWriterLockSlim, which gives a queued
+writer precedence over new readers. Rollback can therefore restore the path between passes. In
+this window a reader can miss postings visible at its snapshot. Every posting
+it returns still passes that snapshot’s writer and deleter checks.
+The shared rollback latch protects the restore itself. The crash tests exercise
+insert, delete, promotion, split, prune and owner reclamation at each write with
+0, 1 and 16 durable torn sectors. They reopen both streams and compare visible
+payloads and physical counts.
+
+### Owner-page measurement, 2026-12-10
+
+PostingSizeTests generated 100,000 documents with four weighted positions each
+from a 128-term Zipf(1) distribution, seed 1626. Deduplication within each
+document gave 369,591 postings. Both structures received identical seven-byte
+terms, references and weighted-position bytes through their ordinary insert
+paths. The measurement followed a full freeze pass and counted every 8,192-byte
+owner page on a four-vCPU Linux x86-64 KVM guest (Intel Xeon, .NET 11 Release).
+
+| Structure | Owner pages | Bytes per posting |
+| --- | ---: | ---: |
+| Posting dictionary, metadata, document markers and posting trees | 667 | 14.784 |
+| One B-tree entry per (term, reference) | 3,545 | 78.575 |
+
+The B-tree occupied 5.315 times as many bytes. Weighted-position payloads,
+document-length records and space left by splits limit the saving. Freezing
+shortens records on their existing pages. It does not repack a term into a new
+tree. Reading ten results allocated 38,256 bytes for the 55,703-posting list
+and 38,160 bytes for the 584-posting list. The allocation test allows 40 KiB
+and a difference of at most 1 KiB. With 320 references, a middle insert,
+delete and seek opened 10, 9 and 2 posting pages including document markers.
+With 4,800 references the same operations opened 16, 14 and 3 pages.
+Query evaluation, ranking, model adoption and sorted bulk builds belong to
+#1626.
 
 ## Undo binding identity (#1726)
 
@@ -225,7 +468,7 @@ verification remains the external hardening gate, not a local benchmark claim.
 
 ### Type shape: sealed types, no interfaces (#1258)
 
-The engine ships one index structure, the B+Tree. Its public types follow the
+The B+Tree public types follow the
 [Database type-shape rules](../../../../.claude/rules/database-area.md#type-shape).
 
 - **`BTreeIndex`** (was `IIndex` over an internal class) and **`BTreeCursor`** (was
@@ -1048,9 +1291,8 @@ and a duplicate identity are the caller's and write none.
 ## Diagnostics
 
 The index raises its own events through one internal event source, named for the assembly:
-`Assimalign.Cohesion.Database.Indexing` (`src/Internal/EventSource/IndexEventSource.cs`). Every engine model's secondary indexes are
-`BTreeIndex` trees under a `BTreeIndexManager`, so the one source covers the indexes of every
-engine. The `database` payload is the name of the storage whose pages hold the tree: the manager
+`Assimalign.Cohesion.Database.Indexing` (`src/Internal/EventSource/IndexEventSource.cs`). Model secondary indexes use BTreeIndex. PostingIndex uses the same source for its
+physical structure and dictionary. The `database` payload is the name of the storage whose pages hold the tree: the manager
 reads it from `BTreeIndexManagerOptions.Storage`, and a tree from the storage it was attached
 over, inside the enabled check. Payloads name an index by its owning object's id and its name and
 a page by its id; no key, entry reference or other indexed value is ever written (event-source.md
@@ -1062,13 +1304,13 @@ Keyword: `Splits = 0x1`; the other events check `EventKeywords.None`.
 
 | Id | Event | Level | Keyword | Payload | Written by |
 | --- | --- | --- | --- | --- | --- |
-| 1 | `IndexCreated` | Verbose | — | `database`, `objectId`, `index`, `kind` | `BTreeIndexManager.CreateIndexAsync`, once the tree's root is allocated and registered |
-| 2 | `IndexDropped` | Verbose | — | `database`, `objectId`, `index` | `BTreeIndexManager.DropIndexAsync` |
-| 3 | `IndexFormatRefused` | Error | — | `database`, `objectId`, `index`, `rootPageId`, `foundFormat` | the attach-time format check (`BTreeIndexManager.Create`/`EnsureFormat`), before `IndexFormatException` (`CK06101`) |
+| 1 | `IndexCreated` | Verbose | — | `database`, `objectId`, `index`, `kind` | `BTreeIndexManager.CreateIndexAsync` and `PostingIndexManager.CreateIndexAsync` after registration |
+| 2 | `IndexDropped` | Verbose | — | `database`, `objectId`, `index` | BTreeIndexManager.DropIndexAsync and PostingIndexManager.DropIndexAsync |
+| 3 | `IndexFormatRefused` | Error | — | `database`, `objectId`, `index`, `rootPageId`, `foundFormat` | either manager’s attach-time format check, before `IndexFormatException` (`CK06101`) |
 | 4 | `IndexCorruptionDetected` | Error | — | `database`, `index`, `pageId`, `formatVersion` (what the page claims) | any operation that reaches a page of an attached tree that is not a current-format node, before `IndexCorruptionException` (`CK06102`); once per failing operation |
-| 5 | `IndexInvariantViolated` | Error | — | `database`, `index`, `pageId`, `detail` (the `IndexException` message, which names pages and positions, never keys) | the five split checks: a leaf or internal node too small to split, a leaf out of order, a separator position out of range, a separator that would misorder its parent |
-| 6 | `PageSplit` | Verbose | Splits | `database`, `index`, `pageId`, `leaf`, `entries` (before the split) | `SplitLeaf` and `SplitInternal`, once the page's halves are written and before the parent takes the separator |
-| 7 | `RootGrown` | Verbose | Splits | `database`, `index`, `rootPageId` | `GrowRoot`: the root split in place and the tree grew a level |
+| 5 | `IndexInvariantViolated` | Error | — | `database`, `index`, `pageId`, `detail` (the `IndexException` message, which names pages and positions, never keys) | B-tree split checks: a leaf or internal node too small to split, a leaf out of order, a separator position out of range, a separator that would misorder its parent |
+| 6 | `PageSplit` | Verbose | Splits | `database`, `index`, `pageId`, `leaf`, `entries` (before the split) | `SplitLeaf` and `SplitInternal`, and posting leaf and branch splits |
+| 7 | `RootGrown` | Verbose | Splits | `database`, `index`, `rootPageId` | In-place root growth in a B-tree dictionary, a standalone B-tree or a term posting tree |
 | 8 | `WritersPurged` | Informational | — | `database`, `writers`, `entriesRemoved`, `durationMilliseconds` | `BTreeIndexManager.PurgeWritersAsync` with at least one writer: open-time recovery's scrub of unproven writers. Informational, as Graph's and Documents' `IndexRecoveryStart`/`Stop` are: it is Sql's and KeyValuePair's only record of index recovery on open, written once per open, never per operation |
 
 A split is written as it happens, inside the statement's storage bracket: a split whose parent
@@ -1088,9 +1330,9 @@ writes two or three pages; no event is written on a lookup, a cursor or an inser
 
 ## Non-goals
 
-- Full-text, spatial and HNSW structures are separate implementations; this substrate supplies their maintenance directory, not those index algorithms.
+- Full-text query evaluation, ranking and sorted posting builds belong to #1626. Spatial and HNSW implementations can share the maintenance directory.
 - No online index rebuild in the contract yet — DDL-blocking builds first.
-- No cost/statistics surface here — planners get statistics through their model catalogs.
+- Planners own cost estimation and catalog statistics. PostingIndex exposes physical counts for #1626.
 - No in-place upgrade of index pages from an older page format (#1152).
 
 The crash suites link Storage's canonical `CrashSimulationStream`, `CrashPoint` and

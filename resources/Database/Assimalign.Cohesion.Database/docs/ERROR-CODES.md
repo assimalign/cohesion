@@ -71,8 +71,8 @@ error and has no production diagnostic code.
 | COHDBS003 | CK06003 | Record or page corruption |
 | New (#1283) | CK06006 | Write admission paused for a pending journal checkpoint (Degraded health) |
 | New (owner decisions 115 and 121) | CK06007 | Unix root grants group write or access to others; a named foreign entry, failed directory inspection or failed mode change prevents automatic tightening |
-| COHDBI001 | CK06101 | Index format refusal |
-| COHDBI002 | CK06102 | Index corruption |
+| COHDBI001 | CK06101 | A registered index root has an unsupported physical format |
+| COHDBI002 | CK06102 | An attached index reaches damaged metadata or node data |
 | COHDBP001 | CK07001 | Diagnostic truncation notice |
 | COHDBP002 | CK07002 | Transaction status refusal |
 | COHDBTCP001 | CK07101 | TCP listener host/address refusal |
