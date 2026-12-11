@@ -688,12 +688,15 @@ them alone and `--filter "Category!=Interop"` leaves them out; CI runs both.
 **Reading a failure.** Each test prints every frame AMQPNetLite sent and received. A failure is
 Cohesion's when its frames break a rule, which the compliance maps name; it is the peer's when
 AMQPNetLite's frames break one or it lacks the feature. A peer's failure moves the scenario to the
-list below with the evidence: no test is skipped. Two harness rules follow from how AMQPNetLite
+list below with the evidence: no test is skipped. Three harness rules follow from how AMQPNetLite
 works. It completes sends on its I/O thread, so a test never blocks a continuation (a blocking
 `TransactionScope` commit there deadlocks the peer; the tests commit with
-`CommittableTransaction.BeginCommit`). And its `CloseAsync(timeout, error)` fails with the error it
+`CommittableTransaction.BeginCommit`). Its `CloseAsync(timeout, error)` fails with the error it
 sent even when the answering `close` carries none, so the tests read the `close` they received
-through a protocol handler (`AmqpNetLiteConnectionEvents`).
+through a protocol handler (`AmqpNetLiteConnectionEvents`). And it traces a frame it sends only
+after handing it to the transport, so a test that asserts frame order waits until the trace holds
+every frame it expects and, when the test thread and the reader thread both send, checks the order
+in each direction on its own.
 
 What the suite does not cover, and why:
 
