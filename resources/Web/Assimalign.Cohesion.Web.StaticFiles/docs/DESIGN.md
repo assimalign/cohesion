@@ -39,7 +39,7 @@ ranges, and `HEAD` in the package (see "Response helpers" below).
   the hosting runtime — and pass every request through when the application has no web root.
   Until 2026-09 the parameterless verb mounted `ContentRootPath`, which Web.Hosting never set, so it
   fell back to the process working directory; `.json` is a served content type, which exposed
-  `appsettings*.json`. The options are configured once, where the middleware is registered, and
+  `appconfig*.json`. The options are configured once, where the middleware is registered, and
   `StaticFilesBuilder.Build` validates and snapshots them (they used to be rebuilt on every
   request). `UseStaticFiles()` only mounts the web root under that snapshot when the pipeline is
   built, so an options object changed after registration is never read.

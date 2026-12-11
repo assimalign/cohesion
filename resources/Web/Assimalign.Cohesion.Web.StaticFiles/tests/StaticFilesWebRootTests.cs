@@ -31,7 +31,7 @@ public sealed class StaticFilesWebRootTests : IDisposable
     {
         _contentRootPath = Path.Combine(Path.GetTempPath(), $"cohesion-static-files-{Guid.NewGuid():N}");
         Directory.CreateDirectory(_contentRootPath);
-        File.WriteAllText(Path.Combine(_contentRootPath, "appsettings.json"), """{"Secret":"do-not-serve"}""");
+        File.WriteAllText(Path.Combine(_contentRootPath, "appconfig.json"), """{"Secret":"do-not-serve"}""");
     }
 
     public void Dispose()
@@ -67,8 +67,8 @@ public sealed class StaticFilesWebRootTests : IDisposable
         // Act
         using HttpResponseMessage page = await client.GetAsync("/index.html", cancellation.Token);
         using HttpResponseMessage root = await client.GetAsync("/", cancellation.Token);
-        using HttpResponseMessage settings = await client.GetAsync("/appsettings.json", cancellation.Token);
-        using HttpResponseMessage traversal = await client.GetAsync("/../appsettings.json", cancellation.Token);
+        using HttpResponseMessage settings = await client.GetAsync("/appconfig.json", cancellation.Token);
+        using HttpResponseMessage traversal = await client.GetAsync("/../appconfig.json", cancellation.Token);
 
         // Assert
         page.StatusCode.ShouldBe(NetHttpStatusCode.OK);
@@ -81,14 +81,14 @@ public sealed class StaticFilesWebRootTests : IDisposable
     [Fact(DisplayName = "Cohesion Test [Web.StaticFiles] - Web root: without wwwroot every request passes through")]
     public async Task UseStaticFiles_NoWebRoot_ShouldPassThrough()
     {
-        // Arrange — the content root holds appsettings.json but no wwwroot.
+        // Arrange — the content root holds appconfig.json but no wwwroot.
         using CancellationTokenSource cancellation = new(_testTimeout);
         await using WebApplicationTestFactory factory = CreateFactory();
         factory.Application.UseStaticFiles();
         using HttpClient client = factory.CreateClient();
 
         // Act
-        using HttpResponseMessage settings = await client.GetAsync("/appsettings.json", cancellation.Token);
+        using HttpResponseMessage settings = await client.GetAsync("/appconfig.json", cancellation.Token);
 
         // Assert
         settings.StatusCode.ShouldBe(NetHttpStatusCode.NotFound);

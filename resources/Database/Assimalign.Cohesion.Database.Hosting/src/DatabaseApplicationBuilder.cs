@@ -122,8 +122,8 @@ public sealed class DatabaseApplicationBuilder : IDatabaseApplicationBuilder
     /// </summary>
     /// <remarks>
     /// <see cref="DatabaseApplication.CreateBuilder(string[])"/> adds the default sources when it
-    /// creates the builder: optional <c>appsettings.json</c> and
-    /// <c>appsettings.{Environment}.json</c> under the content root, environment variables prefixed
+    /// creates the builder: optional <c>appconfig.json</c> and
+    /// <c>appconfig.{Environment}.json</c> under the content root, environment variables prefixed
     /// <c>COHESION_CONFIG__</c>, then the command-line arguments;
     /// later sources win. Registered in <see cref="Services"/> as <see cref="IConfiguration"/> at
     /// Build and owned by the application, which disposes it. A provider added after Build is
@@ -582,8 +582,8 @@ public sealed class DatabaseApplicationBuilder : IDatabaseApplicationBuilder
     }
 
     /// <summary>
-    /// Adds the default configuration sources, in order: optional <c>appsettings.json</c> and
-    /// <c>appsettings.{Environment}.json</c> under the content root (the options' content root, or
+    /// Adds the default configuration sources, in order: optional <c>appconfig.json</c> and
+    /// <c>appconfig.{Environment}.json</c> under the content root (the options' content root, or
     /// the application base directory), environment variables prefixed <c>COHESION_CONFIG__</c>,
     /// then the command-line arguments. Later sources win.
     /// </summary>
@@ -600,8 +600,8 @@ public sealed class DatabaseApplicationBuilder : IDatabaseApplicationBuilder
         try
         {
             Configuration
-                .AddJsonFile(contentRoot, "appsettings.json", optional: true)
-                .AddJsonFile(contentRoot, $"appsettings.{Environment.Name}.json", optional: true)
+                .AddJsonFile(contentRoot, "appconfig.json", optional: true)
+                .AddJsonFile(contentRoot, $"appconfig.{Environment.Name}.json", optional: true)
                 .AddEnvironmentVariables("COHESION_CONFIG__")
                 .AddCommandLine([.. args]);
         }
