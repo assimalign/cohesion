@@ -119,7 +119,7 @@ internal sealed partial class SqlPlanExecutor
             {
                 RecheckDmlTargets(plan.Table, associations, statement, cancellationToken);
                 int applied = 0;
-                foreach (var (pageId, slotIndex, oldValues, _, _) in replacements)
+                foreach (var (pageId, slotIndex, oldValues, newValues, _) in replacements)
                 {
                     if ((applied++ & 63) == 0) { cancellationToken.ThrowIfCancellationRequested(); }
                     EnsureLatestVersion(plan.Table, pageId, slotIndex, statement.Transaction.Sequence);
@@ -132,7 +132,7 @@ internal sealed partial class SqlPlanExecutor
                     // location gets fresh entries with the same writer.
                     TombstoneVersion(statement, bracket, pageId, slotIndex);
                     await TombstoneIndexEntriesAsync(
-                        statement, indexes, plan.Table, oldValues, SqlRecordLocation.Pack(pageId, slotIndex), cancellationToken).ConfigureAwait(false);
+                        statement, indexes, plan.Table, oldValues, SqlRecordLocation.Pack(pageId, slotIndex), cancellationToken, newValues).ConfigureAwait(false);
 
                 }
                 // Release every replaced unique mapping before inserting replacements,
@@ -263,7 +263,7 @@ internal sealed partial class SqlPlanExecutor
                             cancellationToken.ThrowIfCancellationRequested();
                             TombstoneVersion(statement, bracket, update.Location.PageId, update.Location.SlotIndex);
                             await TombstoneIndexEntriesAsync(statement, GetLiveIndexes(update.Table, statement), update.Table, update.OldValues,
-                                SqlRecordLocation.Pack(update.Location.PageId, update.Location.SlotIndex), cancellationToken).ConfigureAwait(false);
+                                SqlRecordLocation.Pack(update.Location.PageId, update.Location.SlotIndex), cancellationToken, update.NewValues).ConfigureAwait(false);
                         }
                         foreach (var update in updates.Values)
                         {

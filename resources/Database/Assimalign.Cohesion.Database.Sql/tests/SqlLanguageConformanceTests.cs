@@ -527,7 +527,7 @@ public sealed class SqlLanguageConformanceTests
         // Named savepoint controls (#1726, XT-4) add exactly three measured clauses.
         // SQL/JSON query functions (#1722, SQ-N2) add three measured expression clauses.
         // Table COPY TO STDOUT (#1724, SQ-C1) adds one measured streaming clause.
-        SqlLanguageProfile.Instance.Clauses.Count().ShouldBe(93);
+        SqlLanguageProfile.Instance.Clauses.Count().ShouldBe(95);
         RequireExecutionCases(SqlLanguageProfile.Instance.Clauses, cases);
         cases.Keys.Except(SqlLanguageProfile.Instance.Clauses).ShouldBeEmpty("Cases must describe the current profile.");
 
@@ -1637,6 +1637,27 @@ public sealed class SqlLanguageConformanceTests
                 await VerifyReferenceAsync(session, result);
                 await SqlConstraintAssertions.ThrowAsync(() => ExecuteAsync(session, "DELETE FROM t WHERE id = 1;"));
                 await ExpectRowsAsync(session, "SELECT pid FROM c WHERE pid = 1;", [[1]]);
+            }),
+        [SqlClauses.DeferrableForeignKey] = new("CREATE TABLE c (pid INT REFERENCES t(id) DEFERRABLE INITIALLY DEFERRED);", _seed,
+            expression => expression is SqlCreateTableExpression create && create.Constraints.Single().InitiallyDeferred,
+            async (session, _) =>
+            {
+                await ExecuteAsync(session, "BEGIN;");
+                await ExecuteAsync(session, "INSERT INTO c VALUES(4);");
+                await ExecuteAsync(session, "INSERT INTO t VALUES(4, 'parent', 40);");
+                await ExecuteAsync(session, "COMMIT;");
+                await ExpectRowsAsync(session, "SELECT pid FROM c;", [[4]]);
+            }),
+        [SqlClauses.SetConstraints] = new("SET CONSTRAINTS fk DEFERRED;",
+            [.. _seed, "CREATE TABLE c (pid INT CONSTRAINT fk REFERENCES t(id) DEFERRABLE);", "BEGIN;"],
+            expression => expression is SqlTransactionExpression { CommandType: SqlQueryCommandType.SetConstraints, DeferConstraints: true },
+            async (session, _) =>
+            {
+                await ExecuteAsync(session, "INSERT INTO c VALUES(4);");
+                await ExecuteAsync(session, "INSERT INTO t VALUES(4, 'parent', 40);");
+                await ExecuteAsync(session, "SET CONSTRAINTS fk IMMEDIATE;");
+                await ExecuteAsync(session, "COMMIT;");
+                await ExpectRowsAsync(session, "SELECT pid FROM c;", [[4]]);
             }),
         [SqlClauses.Begin] = new("BEGIN;", _seed,
             expression => expression is SqlTransactionExpression { CommandType: SqlQueryCommandType.Begin }, VerifyBeginAsync),

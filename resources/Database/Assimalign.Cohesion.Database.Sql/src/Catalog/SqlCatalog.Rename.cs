@@ -164,7 +164,7 @@ public sealed partial class SqlCatalog
                 var table = slot.Table;
                 var constraints = table.Constraints.Select(constraint => new SqlCatalogConstraint(constraint.Name, constraint.Kind,
                     own ? constraint.Columns.Select(RenameColumn).ToArray() : constraint.Columns,
-                    constraint.ReferencedSchema,
+                    constraint.IsDeferrable, constraint.InitiallyDeferred, constraint.ReferencedSchema,
                     References(constraint) && columnName is null ? newName : constraint.ReferencedTable,
                     References(constraint) ? constraint.ReferencedColumns.Select(RenameColumn).ToArray() : constraint.ReferencedColumns,
                     own && constraint.Kind == SqlCatalogConstraintKind.Check ? checkExpressions[constraint.Name] : constraint.CheckExpression,

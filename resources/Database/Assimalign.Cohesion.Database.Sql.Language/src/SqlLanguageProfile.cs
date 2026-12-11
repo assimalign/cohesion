@@ -152,6 +152,8 @@ public static class SqlLanguageProfile
         SqlClauses.Collate,
         SqlClauses.Constraint,
         SqlClauses.ForeignKey,
+        SqlClauses.DeferrableForeignKey,
+        SqlClauses.SetConstraints,
         SqlClauses.References,
         SqlClauses.OnUpdate,
         SqlClauses.Check,

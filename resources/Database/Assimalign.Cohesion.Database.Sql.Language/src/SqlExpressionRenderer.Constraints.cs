@@ -23,7 +23,8 @@ public static partial class SqlExpressionRenderer
             SqlConstraintKind.Check => "CHECK (" + Render(constraint.CheckExpression!) + ")",
             SqlConstraintKind.ForeignKey => "FOREIGN KEY" + columns + " REFERENCES " +
                 SequenceName(constraint.ReferencedTable!) + " (" + string.Join(", ", constraint.ReferencedColumns.Select(Identifier)) +
-                ") ON DELETE " + ReferentialAction(constraint.OnDelete) + " ON UPDATE " + ReferentialAction(constraint.OnUpdate),
+                ") ON DELETE " + ReferentialAction(constraint.OnDelete) + " ON UPDATE " + ReferentialAction(constraint.OnUpdate) +
+                (constraint.IsDeferrable ? (constraint.InitiallyDeferred ? " DEFERRABLE INITIALLY DEFERRED" : " DEFERRABLE INITIALLY IMMEDIATE") : ""),
             _ => throw new NotSupportedException(ErrorMessages.ConstraintRenderingUnknown),
         });
     }

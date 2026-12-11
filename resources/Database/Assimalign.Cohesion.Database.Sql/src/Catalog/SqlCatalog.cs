@@ -85,11 +85,12 @@ public sealed partial class SqlCatalog
     private const int schemaStateChunkSize = 3 * 1024;
 
     // The version of a table record's trailing extension this catalog writes; it reads
-    // only the current version. Version 8 adds each constraint's ON UPDATE action;
+    // only the current version. Version 9 records foreign-key check timing.
+    // Version 8 adds each constraint's ON UPDATE action;
     // version 7 adds TYPE default assignment coercion;
     // version 6 adds frozen missing values; version 5 adds identity facets; version 3 adds the dropped columns' physical ordinals (#1241),
     // version 4 (data-storage format 7, phase E3) each column's domain name.
-    private const int tableExtensionVersion = 8;
+    private const int tableExtensionVersion = 9;
 
     private static readonly Encoding _strictUtf8 = new UTF8Encoding(
         encoderShouldEmitUTF8Identifier: false,
@@ -1861,6 +1862,7 @@ public sealed partial class SqlCatalog
             }
             AppendOptionalString(ref writer, constraint.CheckExpression);
             writer.AppendInt8((sbyte)constraint.OnDelete).AppendInt8((sbyte)constraint.OnUpdate);
+            writer.AppendInt8((sbyte)((constraint.IsDeferrable ? 1 : 0) | (constraint.InitiallyDeferred ? 2 : 0)));
         }
         foreach (var column in table.Columns)
         {
@@ -2018,9 +2020,14 @@ public sealed partial class SqlCatalog
                 string? expression = ReadOptionalString(ref reader);
                 var onDelete = (SqlCatalogReferentialAction)reader.ReadInt8();
                 var onUpdate = (SqlCatalogReferentialAction)reader.ReadInt8();
+                var timing = reader.ReadInt8();
+                if (timing is not (0 or 1 or 3))
+                {
+                    throw new SqlCatalogException("CS06059", ErrorMessages.ConstraintTimingInvalid);
+                }
                 try
                 {
-                    constraints.Add(new SqlCatalogConstraint(constraintName, kind, localColumns,
+                    constraints.Add(new SqlCatalogConstraint(constraintName, kind, localColumns, timing != 0, timing == 3,
                         referencedSchema, referencedTable, referencedColumns, expression, onDelete, onUpdate: onUpdate));
                 }
                 catch (ArgumentException exception)
@@ -2091,7 +2098,7 @@ public sealed partial class SqlCatalog
             }
             var constraint = constraints[index];
             constraints[index] = new SqlCatalogConstraint(constraint.Name, constraint.Kind, constraint.Columns,
-                constraint.ReferencedSchema, constraint.ReferencedTable, constraint.ReferencedColumns,
+                constraint.IsDeferrable, constraint.InitiallyDeferred, constraint.ReferencedSchema, constraint.ReferencedTable, constraint.ReferencedColumns,
                 constraint.CheckExpression, constraint.OnDelete, ReadFunctionCalls(ref reader, constraint.CheckExpression?.Length ?? 0), constraint.OnUpdate);
         }
         for (int index = 0; index < columns.Count; index++)

@@ -328,6 +328,7 @@ public sealed partial class SqlQueryParser
                     isNullable = false;
                     sawNotNull = true;
                     Advance(ref lexer);
+                    RefuseConstraintTiming(ref lexer, "NOT NULL", unsupported: false);
                 }
                 else
                 {
@@ -620,8 +621,7 @@ public sealed partial class SqlQueryParser
         Advance(ref lexer);
         if (IsWord(ref lexer, "CONSTRAINT"))
         {
-            RejectAlterTableAction(ref lexer);
-            ConsumeRemaining(ref lexer);
+            RejectAlterForm(ref lexer, "ALTER CONSTRAINT");
             return null;
         }
         if (IsWord(ref lexer, "COLUMN")) { Advance(ref lexer); }

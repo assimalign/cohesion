@@ -146,7 +146,8 @@ internal sealed partial class SqlPlanExecutor
                         yield return
                         [
                             database, table.Schema, constraint.Name, database, table.Schema, table.Name,
-                            constraint.Kind == SqlCatalogConstraintKind.Reference ? "FOREIGN KEY" : "CHECK", "NO", "NO",
+                            constraint.Kind == SqlCatalogConstraintKind.Reference ? "FOREIGN KEY" : "CHECK",
+                            constraint.IsDeferrable ? "YES" : "NO", constraint.InitiallyDeferred ? "YES" : "NO",
                         ];
                     }
                     break;
@@ -306,7 +307,7 @@ internal sealed partial class SqlPlanExecutor
         }
     }
 
-    private static IEnumerable<(string Name, IReadOnlyList<string> Columns, bool IsPrimaryKey)> SystemKeyConstraints(
+    internal static IEnumerable<(string Name, IReadOnlyList<string> Columns, bool IsPrimaryKey)> SystemKeyConstraints(
         SqlCatalogSnapshot catalog, SqlCatalogTable table)
     {
         var indexes = catalog.GetIndexes(table.ObjectId);

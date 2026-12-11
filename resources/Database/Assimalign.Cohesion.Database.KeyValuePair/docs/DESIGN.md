@@ -1547,7 +1547,7 @@ converge on two reopens to the exact registered primary owner and its readable e
 - **The `SqlCatalog` persistence pattern, reduced** (the former `DefaultSqlCatalog`,
   collapsed into `SqlCatalog` at phase 4 of the concrete-types plan). One tuple-codec record
   per concern (kind 1 = registrations, kind 2 = format version), rewritten in
-  place when it fits and relocated when it grows. The registration codec remains model-owned; SQL format 39 additionally persists an explicit index-to-table/owner map; a
+  place when it fits and relocated when it grows. The registration codec remains model-owned; SQL format 40 also persists an explicit index-to-table/owner map; a
   shared registration-codec helper is deliberately not extracted yet (two
   instances, both trivial — the extraction threshold is the third model).
 - **Format version named `EntrySpaceFormatVersion`, not `RecordSpaceFormatVersion`.**

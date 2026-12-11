@@ -191,4 +191,7 @@
     <value>A target list can have at most {0} entries; this expansion reaches {1} entries.</value>
   </data>
   <data name="LateralQueryRequired" xml:space="preserve"><value>LATERAL requires a parenthesized query.</value></data>
+  <data name="InitiallyDeferredRequiresDeferrable" xml:space="preserve"><value>A constraint declared INITIALLY DEFERRED must be DEFERRABLE.</value></data>
+  <data name="ConstraintTimingUnsupported" xml:space="preserve"><value>{0} constraints do not support constraint timing clauses.</value></data>
+  <data name="ConstraintAllRequiresSingleTarget" xml:space="preserve"><value>ALL must be the only target of SET CONSTRAINTS.</value></data>
 </root>

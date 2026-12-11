@@ -112,7 +112,11 @@ public sealed partial class SqlQueryParser : QueryParser
         SqlQueryExpression expression;
 
         if (IsWord(ref lexer, "COPY")) { expression = ParseCopy(ref lexer); }
-        else if (IsWord(ref lexer, "SAVEPOINT") || IsWord(ref lexer, "RELEASE") || IsWord(ref lexer, "SET") && StartsSetTransaction(lexer))
+        else if (IsWord(ref lexer, "SET") && NextWord(lexer, "CONSTRAINTS"))
+        {
+            expression = ParseSetConstraints(ref lexer);
+        }
+        else if (IsWord(ref lexer, "SAVEPOINT") || IsWord(ref lexer, "RELEASE") || IsWord(ref lexer, "SET") && NextWord(lexer, "TRANSACTION"))
         {
             expression = ParseTransaction(ref lexer);
         }
@@ -757,6 +761,7 @@ public sealed partial class SqlQueryParser : QueryParser
             SqlQueryCommandType.Drop => "DROP",
             SqlQueryCommandType.Begin => "BEGIN",
             SqlQueryCommandType.SetTransaction => "SET TRANSACTION",
+            SqlQueryCommandType.SetConstraints => "SET CONSTRAINTS",
             SqlQueryCommandType.Commit => "COMMIT",
             SqlQueryCommandType.Rollback => "ROLLBACK",
             SqlQueryCommandType.Savepoint => "SAVEPOINT",

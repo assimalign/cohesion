@@ -382,6 +382,13 @@ internal static class Program
     {
         engine.TryGetDatabase(databaseName, out SqlDatabase? database);
         await using SqlDatabaseSession session = await database!.CreateSessionAsync(CancellationToken.None);
+        await session.ExecuteAsync("CREATE TABLE fk_native(id INT PRIMARY KEY, pid INT, CONSTRAINT fk_cycle FOREIGN KEY(pid) REFERENCES fk_native(id) DEFERRABLE INITIALLY DEFERRED)");
+        foreach (var command in new[] { "BEGIN", "INSERT INTO fk_native VALUES(1,2)", "INSERT INTO fk_native VALUES(2,1)", "COMMIT",
+            "BEGIN", "INSERT INTO fk_native VALUES(3,4)" })
+        { await session.ExecuteAsync(command); }
+        CheckFailure("deferred foreign key at commit", await FailureAsync(() => session.ExecuteAsync("COMMIT").AsTask()), "CS03039");
+        Check("deferred cycle and rollback", await RowsAsync(session, "SELECT id FROM fk_native ORDER BY id"), [[1], [2]]);
+        await session.ExecuteAsync("DROP TABLE fk_native");
         await session.ExecuteAsync("CREATE TABLE copy_native(id INT, flag BOOLEAN)");
         await session.ExecuteAsync("INSERT INTO copy_native VALUES(1,TRUE),(2,NULL)");
         using var copyText = new MemoryStream();

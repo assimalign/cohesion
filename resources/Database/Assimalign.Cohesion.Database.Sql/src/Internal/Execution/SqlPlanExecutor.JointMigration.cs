@@ -563,7 +563,8 @@ internal sealed partial class SqlPlanExecutor
             string.Equals(left.ReferencedTable, right.ReferencedTable, StringComparison.OrdinalIgnoreCase) &&
             left.ReferencedColumns.SequenceEqual(right.ReferencedColumns, StringComparer.OrdinalIgnoreCase) &&
             left.CheckExpression == right.CheckExpression && left.CheckFunctionCalls.SequenceEqual(right.CheckFunctionCalls) &&
-            left.OnDelete == right.OnDelete && left.OnUpdate == right.OnUpdate;
+            left.OnDelete == right.OnDelete && left.OnUpdate == right.OnUpdate &&
+            left.IsDeferrable == right.IsDeferrable && left.InitiallyDeferred == right.InitiallyDeferred;
 
     private static SqlCatalogTable WithOwner(SqlCatalogTable shape, ulong id)
         => new(id, shape.Schema, shape.Name, shape.Columns, shape.PrimaryKeyColumns, shape.Owner, shape.OwningSchema, shape.Constraints);
