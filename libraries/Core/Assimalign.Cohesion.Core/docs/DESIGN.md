@@ -308,6 +308,21 @@ signatures are unchanged, and so are the limits the overview lists: alternatives
 order without backtracking, and empty alternatives and wildcards inside alternatives are not
 supported. `GlobBraceGroupingTests` pins each case.
 
+## Sum types removed (2026-12-11)
+
+`Either<T1, T2>` through `Either<T1, T2, T3, T4, T5>`, `ValueEither<T1, T2>` and `IEither`, all declared in
+the `System` namespace under `src/System/SumTypes/`, were deleted. C# 15 union types replace them: a
+`union` declaration, or a struct marked `[System.Runtime.CompilerServices.Union]` when the type needs its own
+fields. The only code that used them was Resilience's `Outcome` and `Outcome<TResult>`, which became custom
+unions in the same change. The removal is source and binary breaking under the preview compatibility policy;
+replace an `Either<T1, T2>` with `union MyChoice(T1, T2);` and its `Match` and `Switch` calls with a `switch`
+over the case types.
+
+The same change deleted the public `System.Runtime.CompilerServices.UnionAttribute` and `IUnion` that
+`src/Properties/AssemblyInfo.cs` declared before .NET 11 shipped them. Once the runtime carried its own,
+any assembly referencing Core that declared a union had two definitions of each type in scope. Unions now
+bind to the runtime's types.
+
 ## AOT posture
 
 Runtime-contract parsing uses direct string, integer, and URI operations. It performs no
