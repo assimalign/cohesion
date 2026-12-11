@@ -13,7 +13,7 @@ public sealed partial class GraphSchema
 {
     /// <summary>Reads the current graph type using the session's snapshot.</summary>
     /// <param name="cancellationToken">Cancels the read.</param>
-    /// <returns>The immutable open type, or null when no type is set.</returns>
+    /// <returns>The immutable element declarations, or null when no type is set.</returns>
     /// <exception cref="DatabaseException">The session is unavailable or its transaction refuses statements.</exception>
     /// <exception cref="DatabaseOfflineException">The database is offline (CG06012).</exception>
     /// <exception cref="ObjectDisposedException">The database is disposed.</exception>
@@ -21,7 +21,9 @@ public sealed partial class GraphSchema
     public ValueTask<GraphType?> GetGraphTypeAsync(CancellationToken cancellationToken = default)
         => _database.RunAsync(_session, op => new ValueTask<GraphType?>(_database.Catalog.GetGraphType(op.Context.Snapshot) is { } type ? GraphType.FromDeclaration(type) : null), cancellationToken);
 
-    /// <summary>Atomically replaces the current open graph type after validating existing member nodes and relationships.</summary>
+    /// <summary>
+    /// Atomically replaces the current declarations after validating existing data. Preserves the mode of an existing type.
+    /// </summary>
     /// <param name="type">The complete replacement, including any edge declarations.</param>
     /// <param name="cancellationToken">Cancels the operation.</param>
     /// <returns>Completion after commit.</returns>
@@ -39,7 +41,9 @@ public sealed partial class GraphSchema
         return ChangeGraphTypeAsync((_, _) => type, cancellationToken, type);
     }
 
-    /// <summary>Adds new element types, preserving existing declarations.</summary>
+    /// <summary>
+    /// Adds new element types, preserving existing declarations and the current mode.
+    /// </summary>
     /// <param name="additions">New element types; existing identifying names are refused.</param>
     /// <param name="cancellationToken">Cancels the operation.</param>
     /// <returns>Completion after validation and commit.</returns>
@@ -57,7 +61,9 @@ public sealed partial class GraphSchema
         return ChangeGraphTypeAsync((previous, _) => MergeGraphTypes(previous, additions, alter: false), cancellationToken, additions);
     }
 
-    /// <summary>Replaces the complete declarations of existing element types, preserving unmentioned types.</summary>
+    /// <summary>
+    /// Replaces the complete declarations of existing element types, preserving unmentioned types and the current mode.
+    /// </summary>
     /// <param name="alterations">Replacement declarations; every identifying name must already exist.</param>
     /// <param name="cancellationToken">Cancels the operation.</param>
     /// <returns>Completion after validation and commit.</returns>
@@ -75,7 +81,9 @@ public sealed partial class GraphSchema
         return ChangeGraphTypeAsync((previous, _) => MergeGraphTypes(previous, alterations, alter: true), cancellationToken, alterations);
     }
 
-    /// <summary>Removes the current type and its rules, retaining tokens and independent schema constraints.</summary>
+    /// <summary>
+    /// Removes the current type, its mode and its rules, retaining tokens and independent schema constraints.
+    /// </summary>
     /// <param name="cancellationToken">Cancels the operation.</param>
     /// <returns>Completion after commit; dropping an absent type succeeds.</returns>
     /// <exception cref="DatabaseException">Session state, budgets or explicit-transaction policy refuses the operation.</exception>
@@ -92,7 +100,7 @@ public sealed partial class GraphSchema
     /// <param name="nodeTypes">Identifying labels of node types to remove.</param>
     /// <param name="edgeTypes">Relationship types of edge types to remove.</param>
     /// <param name="cancellationToken">Cancels the operation.</param>
-    /// <returns>Completion after commit. Removing the last elements leaves an empty type set; empty name lists preserve the current state.</returns>
+    /// <returns>Completion after commit. Removing the last elements leaves an empty type with its current mode. Empty name lists preserve the current state.</returns>
     /// <exception cref="ArgumentException">A collection is null or contains a blank or repeated name.</exception>
     /// <exception cref="DatabaseException">An element is absent or an edge would have a dangling reference (CG03011); validation, budgets, session state or explicit-transaction policy refuses the operation.</exception>
     /// <exception cref="DatabaseTransactionAbortedException">The snapshot is stale.</exception>
@@ -174,7 +182,7 @@ public sealed partial class GraphSchema
         => WriteAsync(op => ChangeGraphTypeCoreAsync(op, change, token, input), token);
 
     private async ValueTask ChangeGraphTypeCoreAsync(GraphOperation op,
-        Func<GraphType?, GraphPlanExecutor.ExpansionBudget, GraphType?> change, CancellationToken token, GraphType? input = null)
+        Func<GraphType?, GraphPlanExecutor.ExpansionBudget, GraphType?> change, CancellationToken token, GraphType? input = null, bool? closed = null)
     {
         using var memory = new GraphMemoryOwner(op.QueryBudget!.Memory);
         op.QueryBudget.Consume();
@@ -201,7 +209,16 @@ public sealed partial class GraphSchema
         var loaded = _database.Catalog.LoadGraphType(op.Context.Snapshot, memory.Add, out var records);
         var previous = loaded is null ? null : GraphType.FromDeclaration(loaded);
         var type = change(previous, op.QueryBudget);
-        if (ReferenceEquals(type, previous)) { return; }
+        if (type is null && closed == true) { throw MissingTypeForClose(); }
+        if (ReferenceEquals(type, previous))
+        {
+            if (loaded is not null && closed is { } mode && mode != loaded.IsClosed)
+            {
+                await PublishGraphTypeModeAsync(op, loaded, records[0], mode, memory, token).ConfigureAwait(false);
+            }
+            return;
+        }
+        var declaration = type?.Declaration.WithMode(closed ?? loaded?.IsClosed ?? false);
         var oldNodes = (previous?.NodeTypes ?? []).ToDictionary(item => item.IdentifyingLabel, StringComparer.Ordinal);
         var oldEdges = (previous?.EdgeTypes ?? []).ToDictionary(item => item.RelationshipType, StringComparer.Ordinal);
         var newNodes = (type?.NodeTypes ?? []).ToDictionary(item => item.IdentifyingLabel, StringComparer.Ordinal);
@@ -258,34 +275,13 @@ public sealed partial class GraphSchema
                 EnsureMutableDefinition(edge.RelationshipType, true);
                 _database.Catalog.EnsureEdgeTypeCompatible(edge.Declaration, op.Context.Snapshot, op.QueryBudget.Consume, memory.Add);
             }
-            var latest = _database.LatestSnapshot(op.Context);
-            foreach (var nodeType in type.NodeTypes)
+            if (declaration!.IsClosed && (loaded?.IsClosed != true || RemovesClosedRule(oldNodes, newNodes, oldEdges, newEdges, op.QueryBudget, token)))
             {
-                if (!GraphTypeChanges.RequiresValidation(oldNodes.GetValueOrDefault(nodeType.IdentifyingLabel)?.Declaration, nodeType.Declaration)) { continue; }
-                using var cursorMemory = new GraphMemoryOwner(op.QueryBudget.Memory);
-                foreach (var node in _database.Store.StreamLabels([nodeType.IdentifyingLabel], latest, token, op.QueryBudget.Consume, cursorMemory.Add))
-                {
-                    using var nodeMemory = new GraphMemoryOwner(op.QueryBudget.Memory);
-                    nodeMemory.RetainValue(GraphDatabase.Materialize(node), token);
-                    GraphDatabase.ValidateNodeType(nodeType.Declaration, node.Labels, node.Properties, false, existingData: true);
-                }
+                ValidateClosedGraphType(op, declaration, token);
             }
-            foreach (var edgeType in type.EdgeTypes)
+            else
             {
-                if (!GraphTypeChanges.RequiresValidation(oldEdges.GetValueOrDefault(edgeType.RelationshipType)?.Declaration, edgeType.Declaration)) { continue; }
-                _database.Catalog.BeforeGraphTypeValidation?.Invoke(edgeType.RelationshipType);
-                using var cursorMemory = new GraphMemoryOwner(op.QueryBudget.Memory);
-                foreach (var edge in _database.Store.StreamRelationshipTypes([edgeType.RelationshipType], latest, token, op.QueryBudget.Consume, cursorMemory.Add))
-                {
-                    using var edgeMemory = new GraphMemoryOwner(op.QueryBudget.Memory);
-                    edgeMemory.RetainValue(GraphDatabase.Materialize(edge), token);
-                    op.QueryBudget.Consume();
-                    var source = _database.Store.FindNode(edge.SourceId, latest);
-                    var target = edge.SourceId == edge.TargetId ? source : _database.Store.FindNode(edge.TargetId, latest);
-                    if (source is { } from) { edgeMemory.RetainValue(GraphDatabase.Materialize(from), token); }
-                    if (target is { } to && edge.SourceId != edge.TargetId) { edgeMemory.RetainValue(GraphDatabase.Materialize(to), token); }
-                    GraphDatabase.ValidateEdgeType(edgeType.Declaration, source?.Labels ?? [], target?.Labels ?? [], edge.Properties, false, true);
-                }
+                ValidateStrengthenedMembers(op, type, oldNodes, oldEdges, token);
             }
             // Discover tokens in the same logical transaction, independently of type enforcement.
             foreach (var node in type.NodeTypes)
@@ -323,7 +319,15 @@ public sealed partial class GraphSchema
             }
         }
         op.AssertGraphTypePublication();
-        await _database.Catalog.SetGraphTypeAsync(type?.Declaration, records, op.Context, token).ConfigureAwait(false);
+        if (declaration?.IsClosed == true)
+        {
+            ReserveClosedRoutes(memory, declaration);
+            await _database.Catalog.SetGraphTypeAsync(declaration, records, op.Context, token, op.QueryBudget.Consume, memory.Add).ConfigureAwait(false);
+        }
+        else
+        {
+            await _database.Catalog.SetGraphTypeAsync(declaration, records, op.Context, token).ConfigureAwait(false);
+        }
 
         void EnsureNodeMutable(GraphNodeType node)
         {
@@ -335,6 +339,41 @@ public sealed partial class GraphSchema
             token.ThrowIfCancellationRequested();
             op.QueryBudget.Consume();
             _database.Catalog.EnsureGraphTypeDefinitionMutable(name, relationship, op.Context.Snapshot);
+        }
+    }
+
+    private void ValidateStrengthenedMembers(GraphOperation op, GraphType type, Dictionary<string, GraphNodeType> oldNodes,
+        Dictionary<string, GraphEdgeType> oldEdges, CancellationToken token)
+    {
+        var budget = op.QueryBudget!;
+        var latest = _database.LatestSnapshot(op.Context);
+        foreach (var nodeType in type.NodeTypes)
+        {
+            if (!GraphTypeChanges.RequiresValidation(oldNodes.GetValueOrDefault(nodeType.IdentifyingLabel)?.Declaration, nodeType.Declaration)) { continue; }
+            using var cursorMemory = new GraphMemoryOwner(budget.Memory);
+            foreach (var node in _database.Store.StreamLabels([nodeType.IdentifyingLabel], latest, token, budget.Consume, cursorMemory.Add))
+            {
+                using var nodeMemory = new GraphMemoryOwner(budget.Memory);
+                nodeMemory.RetainValue(GraphDatabase.Materialize(node), token);
+                GraphDatabase.ValidateNodeType(nodeType.Declaration, node.Labels, node.Properties, false, existingData: true);
+            }
+        }
+        foreach (var edgeType in type.EdgeTypes)
+        {
+            if (!GraphTypeChanges.RequiresValidation(oldEdges.GetValueOrDefault(edgeType.RelationshipType)?.Declaration, edgeType.Declaration)) { continue; }
+            _database.Catalog.BeforeGraphTypeValidation?.Invoke(edgeType.RelationshipType);
+            using var cursorMemory = new GraphMemoryOwner(budget.Memory);
+            foreach (var edge in _database.Store.StreamRelationshipTypes([edgeType.RelationshipType], latest, token, budget.Consume, cursorMemory.Add))
+            {
+                using var edgeMemory = new GraphMemoryOwner(budget.Memory);
+                edgeMemory.RetainValue(GraphDatabase.Materialize(edge), token);
+                budget.Consume();
+                var source = _database.Store.FindNode(edge.SourceId, latest);
+                var target = edge.SourceId == edge.TargetId ? source : _database.Store.FindNode(edge.TargetId, latest);
+                if (source is { } from) { edgeMemory.RetainValue(GraphDatabase.Materialize(from), token); }
+                if (target is { } to && edge.SourceId != edge.TargetId) { edgeMemory.RetainValue(GraphDatabase.Materialize(to), token); }
+                GraphDatabase.ValidateEdgeType(edgeType.Declaration, source?.Labels ?? [], target?.Labels ?? [], edge.Properties, false, true);
+            }
         }
     }
 }

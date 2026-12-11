@@ -5,7 +5,7 @@ using System.Collections.Generic;
 // keep the Execution namespace when compiled into language and engine assemblies (#1102, D15).
 namespace Assimalign.Cohesion.Database.Execution.Internal;
 
-internal static class ParameterBindings
+internal static partial class ParameterBindings
 {
     internal static string BareName(string name)
         => name.Length > 0 && name[0] is '@' or '$' ? name[1..] : name;
@@ -23,18 +23,7 @@ internal static class ParameterBindings
         return true;
     }
 
-    // Copy by enumeration: the caller's comparer must never decide parameter matching.
-    // Only one sigil is presentation. Unused keys need no validation or value conversion.
     internal static IReadOnlyDictionary<string, object?>? Normalize(
         IReadOnlyDictionary<string, object?>? parameters, Func<string, Exception> collision)
-    {
-        if (parameters is null) { return null; }
-        var normalized = new Dictionary<string, object?>(parameters.Count, StringComparer.Ordinal);
-        foreach (var pair in parameters)
-        {
-            string name = BareName(pair.Key);
-            if (!normalized.TryAdd(name, pair.Value)) { throw collision(name); }
-        }
-        return normalized;
-    }
+        => Normalize(parameters, collision, null);
 }

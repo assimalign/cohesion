@@ -583,6 +583,8 @@ Statement-snapshot registration without kernel contexts remains a follow-up.
 
 ## Typed execution and the wire command grammar
 
+Key-value commands and typed scalar functions refuse vector parameters and declarations with `CV02017`, including unused wire parameters, and the session remains ready for the next command.
+
 `KeyValueDatabaseSession` derives from `DatabaseExecutionSession<KeyValueRequest>`.
 It accepts typed commands only; the request root has no statement or parameter map.
 The server's internal `ExecuteCommandTextAsync` entry parses the grammar in

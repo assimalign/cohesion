@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Documents.Language;
@@ -56,6 +57,15 @@ internal sealed partial class DocumentExpressionEvaluator
                 return false;
             }
         }
+
+        internal bool SupportsMoving => _function is null or DocumentBuiltinAggregateFunction &&
+            !DocumentPlanner.HasSubquery(_call, _evaluator._cancellationToken) &&
+            (_name is "MIN" or "MAX" || _call.Quantifier != OqlAggregateQuantifier.Distinct &&
+            _name is "COUNT" or "SUM" or "AVG" or "RATIO_TO_REPORT" or "BOOL_AND" or "BOOL_OR" or "EVERY" or "STDDEV" or "VARIANCE");
+
+        internal DocumentMovingWindowFold CreateMoving(int count, int slots, DocumentAggregateMemory.Reservation partition,
+            DocumentAggregateMemory.Reservation scratch, Func<int, ValueTask<object?>> read, CancellationToken cancellationToken)
+            => new(_name, _function?.MinimumArguments == 0, count, slots, _nested, partition, scratch, read, cancellationToken);
 
         internal void Reset()
         {

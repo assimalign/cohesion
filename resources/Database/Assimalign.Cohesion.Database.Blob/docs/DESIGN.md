@@ -319,7 +319,7 @@ when the message does not already contain that prefix.
 
 ## Model component boundaries
 
-Catalog, Storage and the empty Security satellite projects are consolidated into Assimalign.Cohesion.Database.Blob. Public Catalog and Storage types keep their existing namespaces and live under src/Catalog and src/Storage; their assembly identity is now Assimalign.Cohesion.Database.Blob. Internal component types live under src/Internal/Catalog and src/Internal/Storage and declare Assimalign.Cohesion.Database.Blob.Internal.
+Catalog, Storage and the empty Security satellite projects are consolidated into Assimalign.Cohesion.Database.Blob. The Catalog component is internal. Public Storage types live under `src/Storage/` in the `Assimalign.Cohesion.Database.Blob.Storage` namespace. Internal component types live under src/Internal/Catalog and src/Internal/Storage and declare Assimalign.Cohesion.Database.Blob.Internal.
 
 Engine-owned storage strategies, row/entry codecs and catalog-aware persistence glue live in src/Internal/Engine/Storage; the architecture test enforces strategy placement there. TransactionRecordSpace implementations and physical location-packing helpers belong to the Storage layer (src/Internal/Storage, or nested within a public Storage type); adapter placement is also enforced. This refines the original fold folder map without changing namespaces, members or behavior.
 
@@ -366,7 +366,7 @@ flowchart LR
 | `Assimalign.Cohesion.Database.Blob.Protocol` | Shared Blob message family, codecs and transferred values |
 | `Assimalign.Cohesion.Connections` | Generic connection and listener contracts; no concrete transport |
 | `Assimalign.Cohesion.Database.Protocol` | Shared framing, handshake, versioning, errors and family-bound channels |
-| `Catalog/` in Database.Blob | Metadata versions, directory and ordered listings |
+| `Internal/Catalog/` in Database.Blob | Metadata versions, directory and ordered listings |
 | `Storage/` in Database.Blob | Stream adapters and chunk encoding |
 | `Assimalign.Cohesion.Database.Transactions` | MVCC contexts, coordinator, locks and version ledger |
 | `Assimalign.Cohesion.Database.Storage` | Shared page pool, allocator, WAL, CRC and physical recovery |
@@ -1272,7 +1272,7 @@ builder implements no root interface: no Hosting code consumed
 ## Concrete types (concrete-types plan, phase 4, #1260)
 
 The engine, database, session and transaction are sealed leaves of the root bases.
-`BlobCatalog.Open` constructs the sealed catalog.
+`BlobCatalog.Open` constructs the internal sealed catalog.
 
 | Type | Base | Was |
 |---|---|---|
@@ -1555,7 +1555,7 @@ The endpoint participates in protocol 2.1: Startup may carry capability names an
 
 ## Catalog component
 
-The Catalog component is part of `Assimalign.Cohesion.Database.Blob`, with public types in `src/Catalog/` and helpers in `src/Internal/Catalog/`. Its namespaces are unchanged; it is not a separate project or assembly. The [model component boundaries](DESIGN.md#model-component-boundaries) govern its dependencies.
+The Catalog component is internal to `Assimalign.Cohesion.Database.Blob` and lives in `src/Internal/Catalog/`. The [model component boundaries](DESIGN.md#model-component-boundaries) govern its dependencies.
 
 ### Catalog: Blob catalog design
 
@@ -1577,7 +1577,7 @@ flowchart LR
 
 | Component or package | Role |
 | --- | --- |
-| `src/Catalog/` in `Database.Blob` | Metadata format, directory, snapshot selection |
+| `src/Internal/Catalog/` in `Database.Blob` | Metadata format, directory, snapshot selection |
 | `src/Storage/` in `Database.Blob` | Metadata record access and chunk storage |
 | `Assimalign.Cohesion.Database.Transactions` | Shared coordinator, snapshots, undo and purge ledger |
 | `Assimalign.Cohesion.Database.Storage` | Pages, page CRC, storage brackets and journal |
@@ -1586,8 +1586,7 @@ flowchart LR
 `BlobCatalog.Open` returns the sealed `BlobCatalog`, which has a private constructor; its record
 and codec are internal. The former `IBlobCatalog` interface, `BlobCatalog` static factory and
 internal `DefaultBlobCatalog` collapsed into it (concrete-types plan, phase 4, #1260); the members
-and their argument checks are the implementation's, unchanged. Public metadata records are
-immutable values.
+and their argument checks are the implementation's, unchanged. The internal metadata records `BlobCatalogEntry` and `BlobContainerMetadata` are immutable values.
 
 #### Catalog: Directory and visibility
 
@@ -1874,10 +1873,7 @@ outside this component.
 
 ## Public assembly identity changes
 
-The following public types move from their Catalog or Storage assembly into Assimalign.Cohesion.Database.Blob. Their namespaces, members, diagnostic codes and serialized representations are unchanged. Public members whose signatures expose these types also reference their new assembly identity. Consumers must replace satellite project/package/assembly references with the model reference and recompile; assembly-qualified type names change. No type forwarding or compatibility assembly is supplied. Empty Security (and Cache Catalog/Storage) projects had no public types.
-
-- From `Assimalign.Cohesion.Database.Blob.Catalog`: `Assimalign.Cohesion.Database.Blob.Catalog.BlobCatalog`, `Assimalign.Cohesion.Database.Blob.Catalog.BlobCatalogEntry`, `Assimalign.Cohesion.Database.Blob.Catalog.BlobCatalogException`, `Assimalign.Cohesion.Database.Blob.Catalog.BlobContainerMetadata`.
-- From `Assimalign.Cohesion.Database.Blob.Storage`: `Assimalign.Cohesion.Database.Blob.Storage.BlobContentReference`, `Assimalign.Cohesion.Database.Blob.Storage.BlobStorage`.
+`BlobContentReference` and `BlobStorage` moved from the Storage assembly to `Assimalign.Cohesion.Database.Blob` and kept their `Assimalign.Cohesion.Database.Blob.Storage` namespace. The move preserved their members, diagnostics and serialized representations. Consumers must reference the model assembly and recompile because the satellite supplied no type forwarders. The catalog types are internal to the model. Empty Security (and Cache Catalog/Storage) projects had no public types.
 
 ## Checkpoint progress observations (#1284)
 
@@ -2013,13 +2009,13 @@ paths retain their allocation and exception-identity behavior.
 
 ## Internal convention maintenance
 
-Catalog conflict extension members and assembly-local Engine resource bindings live under `src/Internal/`. The bindings retain the shared module's marked namespace exception. Public Catalog and Storage namespaces, cached conflict text and exception identity remain unchanged. Private identifiers follow the field and constant conventions; transport payload names and values are preserved.
+Catalog conflict extension members and assembly-local Engine resource bindings live under `src/Internal/`. The bindings retain the shared module's marked namespace exception. Public Storage types keep their namespace. Catalog conflicts retain their cached text and exception identity. Private identifiers follow the field and constant conventions; transport payload names and values are preserved.
 
 ## Direct catalog diagnostic carriers
 
-`BlobCatalogException` keeps its existing base class and public constructors and adds
-`public IReadOnlyList<Diagnostic> Diagnostics { get; }`. The collection is never null; existing
-public constructors leave it empty. Internal catalog producers attach `CB06006` for malformed or unsupported catalog data.
+The internal `BlobCatalogException` carries a non-null `IReadOnlyList<Diagnostic>` in
+`Diagnostics`. Its message-only and message-and-cause constructors leave the collection empty.
+Catalog producers attach `CB06006` for malformed or unsupported catalog data.
 Exception types, message text, locations and inner causes remain intact. Engine boundaries
 retain these diagnostics while applying their existing corruption/I/O translation. No catalog
 format, protocol layout or version changes.

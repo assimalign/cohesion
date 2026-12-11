@@ -54,6 +54,9 @@ internal static class DocumentJsonValues
                 writer.WriteNumberValue(Convert.ToDecimal(value, CultureInfo.InvariantCulture)); break;
             case float number when float.IsFinite(number): writer.WriteNumberValue(Convert.ToDecimal(number)); break;
             case double number when double.IsFinite(number): writer.WriteNumberValue(Convert.ToDecimal(number)); break;
+            case DatabaseVector:
+                throw new DocumentClientException(ProtocolErrorCode.ExecutionFailure,
+                    ErrorMessages.JsonScalarInvalid, diagnostics: [new Diagnostic { Code = "CD02008", Message = ErrorMessages.JsonScalarInvalid, Severity = DiagnosticSeverity.Error }]);
             default: throw new ArgumentException(ErrorMessages.JsonScalarInvalid, nameof(value));
         }
     }

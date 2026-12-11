@@ -90,7 +90,8 @@ internal static partial class DocumentPlanExecutor
                             // A copied window cannot inherit a frame. Its inline frame belongs to
                             // this call even when another frame supplies the shared sort keys.
                             var frame = function.Specification is { } inline ? inline.Frame : definitions[function.Name!].Frame;
-                            await ApplyFrameAsync(function, kind, offset, frame, specification.OrderBy.Count != 0,
+                            var order = specification.OrderBy.Count == 0 ? null : specification.OrderBy[0];
+                            await ApplyFrameAsync(function, kind, offset, frame, order, ordering,
                                 rows, indexes, start, count, ComparePeers, results, evaluator, nested, retained, cancellationToken).ConfigureAwait(false);
                         }
                         catch (DocumentPlanningException error) when (error.Diagnostics[0].Start is null && function.Location is not null)

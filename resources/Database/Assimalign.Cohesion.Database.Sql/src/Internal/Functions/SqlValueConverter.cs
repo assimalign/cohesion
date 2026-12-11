@@ -30,8 +30,16 @@ internal static class SqlValueConverter<T>
 
     /// <summary>Gets the SQL type of <typeparamref name="T"/>.</summary>
     /// <exception cref="NotSupportedException"><typeparamref name="T"/> has no SQL type.</exception>
-    internal static SqlType Type => _type ?? throw new NotSupportedException(
-        string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SqlValueConverterNotSupported, typeof(T).Name));
+    /// <exception cref="DatabaseException"><typeparamref name="T"/> is a dense vector (CS05057).</exception>
+    internal static SqlType Type => _type ?? throw UnsupportedType();
+
+    private static Exception UnsupportedType()
+    {
+        string message = string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SqlValueConverterNotSupported, typeof(T).Name);
+        return typeof(T) == typeof(Types.DatabaseVector)
+            ? new SqlExecutionException(SqlExecutionException.UnsupportedCode, message)
+            : new NotSupportedException(message);
+    }
 
     /// <summary>
     /// Checks that an argument of <typeparamref name="T"/> can receive NULL, as one of a function

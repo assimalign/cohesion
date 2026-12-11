@@ -14,6 +14,47 @@ namespace Assimalign.Cohesion.Database.Graph.Client.Tests;
 
 public sealed class GraphFunctionWireTests
 {
+    [Theory(DisplayName = "Cohesion Test [Graph.Client] - The server refuses vector parameters and reuses the connection")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task QueryAsync_VectorParameter_ShouldRefuseScalarAndNestedValues(bool tcp)
+    {
+        await using var harness = await GraphClientTestHarness.StartAsync(tcp, functions =>
+        {
+            functions.Add(GraphScalarFunction.Create<long, object>("vector_result", value => value == 0
+                ? new object[] { 1L }
+                : new object[] { DatabaseVector.Create([1f]) }));
+            functions.Add(GraphScalarFunction.Create<long, GraphNode>("entity_result", value =>
+                new GraphNode(new GraphNodeId(7), ["Item"], new Dictionary<string, object?>
+                {
+                    ["p"] = new object[] { value == 0 ? (object)1L : DatabaseVector.Create([1f]) }
+                })));
+        });
+        await using var connection = await harness.Client.ConnectAsync(harness.Token);
+        Guid session = harness.Server.Sessions.ShouldHaveSingleItem().Id;
+        var vector = DatabaseVector.Create([1f, 2f]);
+        foreach (object value in new object[] { vector, new object[] { new Dictionary<string, object?> { ["x"] = vector } } })
+        {
+            var parameters = new Dictionary<string, object?> { ["v"] = value };
+            foreach (string query in new[] { "RETURN $v", "RETURN 1" })
+            {
+                var failure = await Should.ThrowAsync<GraphClientException>(async () => await connection.QueryAsync(query, parameters, harness.Token));
+                failure.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
+                failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG03003");
+            }
+        }
+        // The wire accepts a scalar size projection; the dynamic callback result is checked during evaluation.
+        (await connection.QueryAsync("RETURN size(vector_result(0))", cancellationToken: harness.Token)).ShouldHaveSingleItem()[0].ShouldBe(1L);
+        var resultFailure = await Should.ThrowAsync<GraphClientException>(async () => await connection.QueryAsync("RETURN size(vector_result(1))", cancellationToken: harness.Token));
+        resultFailure.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
+        resultFailure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG05021");
+        (await connection.QueryAsync("RETURN element_id(entity_result(0))", cancellationToken: harness.Token)).ShouldHaveSingleItem()[0].ShouldBe("7");
+        var entityFailure = await Should.ThrowAsync<GraphClientException>(async () => await connection.QueryAsync("RETURN element_id(entity_result(1))", cancellationToken: harness.Token));
+        entityFailure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG05021");
+        (await connection.QueryAsync("RETURN 1", cancellationToken: harness.Token)).ShouldHaveSingleItem()[0].ShouldBe(1L);
+        harness.Server.Sessions.ShouldHaveSingleItem().Id.ShouldBe(session);
+    }
+
     [Theory(DisplayName = "Cohesion Test [Graph.Client] - Functions: scalar, composite, CAST and temporal results round-trip over both transports")]
     [InlineData(false)]
     [InlineData(true)]

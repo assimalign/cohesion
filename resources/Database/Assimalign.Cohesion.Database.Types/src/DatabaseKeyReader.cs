@@ -103,6 +103,9 @@ public ref struct DatabaseKeyReader
             case DatabaseType.Binary:
                 KeyComponentEncoding.SkipEscaped(_source, ref _position);
                 break;
+            case DatabaseType.Vector:
+                VectorComponentEncoding.TakeCoordinates(_source, ref _position);
+                break;
             default:
                 throw new DatabaseTypeException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.DatabaseKeyReaderSkipDatabaseType2, type));
         }
@@ -320,6 +323,15 @@ public ref struct DatabaseKeyReader
     {
         Expect(DatabaseType.Guid);
         return new Guid(TakeSpan(16), bigEndian: true);
+    }
+
+    /// <summary>Consumes a vector component, validating its dimension, coordinates and terminator.</summary>
+    /// <returns>The decoded vector, which owns its components.</returns>
+    /// <exception cref="DatabaseTypeException">The next component is missing, malformed or of another type.</exception>
+    public DatabaseVector ReadVector()
+    {
+        Expect(DatabaseType.Vector);
+        return VectorComponentEncoding.Decode(VectorComponentEncoding.TakeCoordinates(_source, ref _position));
     }
 
     private void Expect(DatabaseType expected)

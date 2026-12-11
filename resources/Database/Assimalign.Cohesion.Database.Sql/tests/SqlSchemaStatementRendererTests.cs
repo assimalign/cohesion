@@ -3,6 +3,7 @@ using System;
 using Shouldly;
 using Xunit;
 
+using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Sql.Schema;
 using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Sql.Language;
@@ -18,7 +19,7 @@ public class SqlSchemaStatementRendererTests
         // Arrange
         foreach (var type in Enum.GetValues<DatabaseType>())
         {
-            if (type == DatabaseType.Null) { continue; }
+            if (type is DatabaseType.Null or DatabaseType.Vector) { continue; }
             int? length = type is DatabaseType.Character or DatabaseType.String or DatabaseType.Binary ? 20 : null;
             int? precision = type == DatabaseType.Decimal ? 12 : null;
             int? scale = type == DatabaseType.Decimal ? 3 : null;
@@ -37,6 +38,19 @@ public class SqlSchemaStatementRendererTests
             resolved.Precision.ShouldBe(precision);
             resolved.Scale.ShouldBe(scale);
         }
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Sql] - Schema statements refuse vector storage in typed and rendered columns")]
+    public void CreateTable_VectorColumn_ShouldRefuseCatalogAndMigration()
+    {
+        var function = Should.Throw<DatabaseException>(() => SqlScalarFunction.Create<DatabaseVector, int>("vector_argument", _ => 1));
+        function.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS05057");
+        var catalog = Should.Throw<SqlCatalogException>(() => new SqlCatalogColumn("v", new DatabaseTypeInfo(DatabaseType.Vector)));
+        catalog.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS05057");
+        var column = new CompiledSchemaColumn("v", DatabaseType.Vector, true, CustomType: "INT");
+        var table = new CompiledSchemaTable("t", "Row", [column], null, [], []);
+        var migration = Should.Throw<DatabaseException>(() => SqlSchemaStatementRenderer.CreateTable(table));
+        migration.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS05057");
     }
 
     [Fact(DisplayName = "Cohesion Test [Sql] - Schema statements: CREATE TABLE is deterministic and executable")]

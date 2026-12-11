@@ -111,29 +111,14 @@ public sealed partial class SqlQueryParser
         TokenLexer lexer,
         string firstToken,
         string? previousToken,
-        string? previousPreviousToken,
         bool insertValues,
         bool dmlWhere,
         bool returning,
         bool onConflictUpdate,
-        bool followsFromComma,
         out string clause)
     {
         clause = string.Empty;
-        if (lexer.Current.Type is not (TokenType.Identifier or TokenType.Keyword))
-        {
-            return false;
-        }
-
-        string token = CurrentText(ref lexer);
-        if (token.Equals("LATERAL", StringComparison.OrdinalIgnoreCase) &&
-                 (string.Equals(previousToken, "FROM", StringComparison.OrdinalIgnoreCase) ||
-                  string.Equals(previousToken, "JOIN", StringComparison.OrdinalIgnoreCase) || previousToken == "," && followsFromComma))
-        {
-            clause = "LATERAL subquery";
-        }
-        else if (lexer.Current.Type == TokenType.Keyword &&
-                 token.Equals("SELECT", StringComparison.OrdinalIgnoreCase) && previousToken is not null)
+        if (IsKeyword(ref lexer, "SELECT") && previousToken is not null)
         {
             if (onConflictUpdate)
             {

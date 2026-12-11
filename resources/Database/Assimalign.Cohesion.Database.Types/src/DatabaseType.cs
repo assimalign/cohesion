@@ -45,4 +45,6 @@ public enum DatabaseType : byte
     JsonBinary,
     /// <summary>Fixed-length Unicode string, blank-padded with trailing ASCII spaces ignored in comparison.</summary>
     Character,
+    /// <summary>Fixed-dimension vector of finite IEEE 754 single-precision components.</summary>
+    Vector = 20,
 }

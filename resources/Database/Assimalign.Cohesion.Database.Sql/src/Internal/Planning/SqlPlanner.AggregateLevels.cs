@@ -40,7 +40,8 @@ internal sealed partial class SqlPlanner
     // Inspect namespace names before grouped-row substitution or child planning:
     // arguments of an aggregate of a grouped level may read its ungrouped source
     // columns (parse_agg.c:1385-1405). This walk never plans a derived body or sublink.
-    private int AggregateLevel(SqlFunctionCallExpression call, List<SqlSelectExpression?> scopes, SqlExpression? argument = null)
+    private int AggregateLevel(SqlFunctionCallExpression call, List<SqlSelectExpression?> scopes, SqlExpression? argument = null,
+        Dictionary<SqlSelectExpression, HashSet<SqlRelationReference>>? prefixes = null)
     {
         int minimum = int.MaxValue;
         bool unresolved = false;
@@ -57,7 +58,7 @@ internal sealed partial class SqlPlanner
                 int index = 0;
                 foreach (var scope in scopes)
                 {
-                    var match = scope is null ? (Found: false, Stops: false) : AggregateNameMatch(scope, column);
+                    var match = scope is null ? (Found: false, Stops: false) : AggregateNameMatch(scope, column, prefixes?.GetValueOrDefault(scope));
                     if (match.Stops)
                     {
                         if (match.Found) { Include(index - depth); }
@@ -68,7 +69,14 @@ internal sealed partial class SqlPlanner
                 }
                 for (var outer = OuterScope; outer is not null; outer = outer.Parent, index++)
                 {
-                    try { outer.Local.ResolveLocalColumn(column); }
+                    var lateral = outer as SqlLateralScope;
+                    lateral?.CheckGroupAmbiguity(column);
+                    lateral?.CheckQualifier(column);
+                    try
+                    {
+                        int ordinal = outer.Local.ResolveLocalColumn(column);
+                        lateral?.CheckAccess(ordinal, column);
+                    }
                     catch (SqlPlanningException exception) when (exception.UnresolvedColumn is not null && !exception.HasLocalQualifier) { continue; }
                     Include(index - depth);
                     return;
@@ -78,7 +86,7 @@ internal sealed partial class SqlPlanner
             }
             if (expression is SqlFunctionCallExpression nested && IsAggregate(nested))
             {
-                int level = AggregateLevel(nested, scopes);
+                int level = AggregateLevel(nested, scopes, prefixes: prefixes);
                 if (level < 0) { unresolved = true; }
                 else { Include(level - depth); }
                 // Its level already summarizes every dependency in its arguments. Walking
@@ -117,19 +125,27 @@ internal sealed partial class SqlPlanner
             try
             {
                 foreach (var root in SubqueryRoots(query)) { Visit(root, depth); }
-                // Non-LATERAL bodies cannot see this query's siblings, but its lexical
-                // level still counts when adjusting references to enclosing queries.
-                scopes[0] = null;
                 foreach (var relation in QueryRelations(query))
                 {
-                    if (relation is SqlDerivedTableReference derived) { VisitQuery(derived.Query, depth + 1); }
+                    if (relation is not SqlDerivedTableReference derived) { continue; }
+                    // Count every derived query level. Only a marked body sees this
+                    // level's preceding siblings while classifying aggregate arguments.
+                    scopes[0] = derived.IsLateral ? query : null;
+                    if (derived.IsLateral)
+                    {
+                        (prefixes ??= [])[query] = SourceRelations(query.From)
+                            .TakeWhile(item => !ReferenceEquals(item, derived)).ToHashSet();
+                    }
+                    try { VisitQuery(derived.Query, depth + 1); }
+                    finally { if (derived.IsLateral) { prefixes!.Remove(query); } }
                 }
             }
             finally { scopes.RemoveAt(0); }
         }
     }
 
-    private (bool Found, bool Stops) AggregateNameMatch(SqlSelectExpression select, SqlColumnReferenceExpression column)
+    private (bool Found, bool Stops) AggregateNameMatch(SqlSelectExpression select, SqlColumnReferenceExpression column,
+        HashSet<SqlRelationReference>? prefix)
     {
         int matches = 0;
         bool qualifier = false;
@@ -139,6 +155,11 @@ internal sealed partial class SqlPlanner
             var leftNames = item.Joins.Any(join => join.IsNatural) ? AggregateColumnNames(item.Table, select).ToList() : null;
             foreach (var join in item.Joins)
             {
+                if (prefix is not null && !RelationLeaves(join.Table).All(prefix.Contains))
+                {
+                    Match(join.Table, false);
+                    break;
+                }
                 if (leftNames is null)
                 {
                     Match(join.Table, column.TableAlias is null && join.UsingColumns.Contains(column.ColumnName, StringComparer.OrdinalIgnoreCase));
@@ -161,6 +182,11 @@ internal sealed partial class SqlPlanner
                 var leftNames = group.Item.Joins.Any(join => join.IsNatural) ? AggregateColumnNames(group.Item.Table, select).ToList() : null;
                 foreach (var join in group.Item.Joins)
                 {
+                    if (prefix is not null && !RelationLeaves(join.Table).All(prefix.Contains))
+                    {
+                        Match(join.Table, hidden);
+                        break;
+                    }
                     if (leftNames is null)
                     {
                         Match(join.Table, hidden || column.TableAlias is null && join.UsingColumns.Contains(column.ColumnName, StringComparer.OrdinalIgnoreCase));
@@ -173,7 +199,7 @@ internal sealed partial class SqlPlanner
                 }
                 return;
             }
-            if (hidden || !SqlExpressionEvaluator.MatchesQualifier(relation, column)) { return; }
+            if (hidden || prefix is not null && !prefix.Contains(relation) || !SqlExpressionEvaluator.MatchesQualifier(relation, column)) { return; }
             qualifier |= column.TableAlias is not null;
             matches += AggregateColumnNames(relation, select).Count(name => string.Equals(name, column.ColumnName, StringComparison.OrdinalIgnoreCase));
         }

@@ -311,7 +311,8 @@ public sealed class KeyValueConnection : IAsyncDisposable
         {
             string parameter = "p" + index.ToString(CultureInfo.InvariantCulture);
             object? value = arguments[index];
-            if (!TryGetFunctionType(value, out _))
+            // Encodable vectors receive the model's coded refusal from the server.
+            if (value is not DatabaseVector && !TryGetFunctionType(value, out _))
             {
                 throw new ArgumentException(ErrorMessages.FunctionArgumentUnsupported, nameof(arguments));
             }

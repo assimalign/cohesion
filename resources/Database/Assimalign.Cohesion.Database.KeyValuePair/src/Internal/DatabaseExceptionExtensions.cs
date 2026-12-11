@@ -7,6 +7,9 @@ internal static partial class DatabaseExceptionExtensions
 {
     extension(DatabaseException)
     {
+        internal static DatabaseException CreateKeyValueVectorFailure()
+            => DatabaseException.CreateKeyValuePairFailure("CV02017", ErrorMessages.VectorUnsupported);
+
         internal static DatabaseException CreateKeyValuePairFailure(string code, string message)
             => new(message, [new Diagnostic { Code = code, Message = message, Severity = DiagnosticSeverity.Error }]);
     }

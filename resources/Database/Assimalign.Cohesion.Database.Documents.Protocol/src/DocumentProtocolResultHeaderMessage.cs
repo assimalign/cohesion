@@ -22,7 +22,7 @@ public sealed record DocumentProtocolResultHeaderMessage(IReadOnlyList<(string N
         ProtocolPayload.WriteInt32(buffer, Columns.Count);
         foreach (var (name, type) in Columns)
         {
-            if (string.IsNullOrEmpty(name) || !Enum.IsDefined((DatabaseType)type)) { throw new ProtocolException(ErrorMessages.ResultColumnInvalid); }
+            if (string.IsNullOrEmpty(name) || type > (byte)DatabaseType.Character) { throw new ProtocolException(ErrorMessages.ResultColumnInvalid); }
             ProtocolPayload.WriteString(buffer, name);
             buffer.Add(type);
         }
@@ -44,7 +44,7 @@ public sealed record DocumentProtocolResultHeaderMessage(IReadOnlyList<(string N
         for (int index = 0; index < count; index++)
         {
             string name = ProtocolPayload.ReadString(payload, ref position);
-            if (string.IsNullOrEmpty(name) || position >= payload.Length || !Enum.IsDefined((DatabaseType)payload[position]))
+            if (string.IsNullOrEmpty(name) || position >= payload.Length || payload[position] > (byte)DatabaseType.Character)
             {
                 throw new ProtocolException(ErrorMessages.ResultColumnInvalid);
             }

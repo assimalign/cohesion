@@ -45,12 +45,13 @@ internal static class GraphCatalogIntrospection
                 var command = new GqlGraphTypeCommand
                 {
                     Operation = GqlGraphTypeOperation.Set,
+                    IsClosed = declaration.IsClosed ? true : null,
                     Nodes = declaration.NodeTypes.Select(node => new GqlGraphNodeType(node.IdentifyingLabel, node.ImpliedLabels,
                         node.Properties.Select(Property).ToArray())).ToArray(),
                     Edges = declaration.EdgeTypes.Select(edge => new GqlGraphEdgeType(edge.RelationshipType, edge.SourceNodeType, edge.TargetNodeType,
                         edge.Properties.Select(Property).ToArray())).ToArray(),
                 };
-                rows.Add([name, "OPEN", command.ToString()]);
+                rows.Add([name, declaration.IsClosed ? "CLOSED" : "OPEN", command.ToString()]);
             }
             return new GraphQueryResult(columns, rows);
             GqlGraphPropertyType Property(GraphPropertyTypeDeclaration property)

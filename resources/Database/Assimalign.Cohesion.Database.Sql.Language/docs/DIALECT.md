@@ -30,7 +30,7 @@ ANALYZE adds spill bytes and runs only when a stage actually spills.
 | INTERSECT/EXCEPT counts and representatives | Both sides partition by comparison hash; bounded local counts/seen sets; survivors return to left ordinal order |
 | Nested-loop reader | One live allowance of 8,192 + L + 256 + 2D bytes per staged buffer, for largest record L and decoded row cost D; each pass opens a fresh independent page and record destination |
 | Stage handoff | Fixed workspace; at most 65,536 bytes beyond the statement grant |
-| Excluded values and contexts | Deferred collations, mixed comparison families per set column, unsupported codec cells or record capacity, reference-observing catalogs, lateral join inputs, excluded window ledgers, SQL/JSON and joined DML keep their existing refusals |
+| Excluded values and contexts | Deferred collations, mixed comparison families per set column, unsupported codec cells or record capacity, reference-observing catalogs, excluded window ledgers, SQL/JSON and joined DML keep their existing refusals |
 
 The value-identity exclusion covers catalogs with reference-bearing or pseudo-type
 application/SQL parameters, application casts or checked domains, including unused
@@ -1172,7 +1172,7 @@ remain target columns. An alias hides the original relation name; self-joins req
 visible names. Unknown or ambiguous columns use located CS01015, absent tables CS01014, and
 duplicate visible relation names CS01019. Each source JOIN ON sees only its own comma item's
 join tree, excluding the target and other comma items. Derived source bodies cannot reference
-the target or sibling inputs; explicit LATERAL remains excluded. Source columns in RETURNING
+the target or sibling inputs. Direct LATERAL mutation sources receive CK00001. Source columns in RETURNING
 retain type, length, collation and outer-join nullability. Bare RETURNING * follows PostgreSQL
 (`src/backend/parser/parse_target.c:1301-1321`): target columns first, then each visible source's
 columns in FROM/USING order. JOIN USING preserves its visible output order (merged keys first,
@@ -1463,7 +1463,7 @@ src/backend/commands/tablecmds.c:2033-2090 and src/backend/catalog/heap.c:3701-3
 
 ## Statement matrix
 
-With INSERT ... ON CONFLICT (#1118), DML RETURNING (#1117), persisted CREATE/DROP VIEW (#1124), CREATE/DROP SCHEMA (#1030), set operations (#1114), quantified comparisons (#1718), UPDATE ... FROM / DELETE ... USING (#1714), TRUNCATE and CREATE TABLE AS (#1716), table COPY TO STDOUT (#1724, +1 clause), SQL/JSON path functions JSON_VALUE, JSON_QUERY and JSON_EXISTS (#1722, +3 clauses), MERGE (#1715), aggregate FILTER (#1720), grouping sets (#1720), and sequence DDL, NEXT VALUE FOR and DISCARD ALL (#1717), window functions, frame modes, exclusion and NULL treatment (#1526) and identity, SERIAL and OVERRIDING forms (#1717), and foreign-key ON UPDATE declarations (#1723, SQ-F1), plus isolation options and SET TRANSACTION (#1012) and named savepoints (+3 clauses, #1726), and partial index predicates (#1630, SQ-P1), plus per-column index ordering (#1631, SQ-K1), NATURAL joins (#1792, SQ-J3, +1 clause), the profile has **92 of 93 declared clauses** measured against the live SQL engine, including MERGE actions and RETURNING. WITH RECURSIVE (#1719, SQ-R1/SQ-R2) includes one measured clause with demand-driven recursive fixpoints.
+With INSERT ... ON CONFLICT (#1118), DML RETURNING (#1117), persisted CREATE/DROP VIEW (#1124), CREATE/DROP SCHEMA (#1030), set operations (#1114), quantified comparisons (#1718), UPDATE ... FROM / DELETE ... USING (#1714), TRUNCATE and CREATE TABLE AS (#1716), table COPY TO STDOUT (#1724, +1 clause), SQL/JSON path functions JSON_VALUE, JSON_QUERY and JSON_EXISTS (#1722, +3 clauses), MERGE (#1715), aggregate FILTER (#1720), grouping sets (#1720), and sequence DDL, NEXT VALUE FOR and DISCARD ALL (#1717), window functions, frame modes, exclusion and NULL treatment (#1526) and identity, SERIAL and OVERRIDING forms (#1717), and foreign-key ON UPDATE declarations (#1723, SQ-F1), plus isolation options and SET TRANSACTION (#1012) and named savepoints (+3 clauses, #1726), and partial index predicates (#1630, SQ-P1), plus per-column index ordering (#1631, SQ-K1), NATURAL joins and LATERAL subqueries (#1792, one clause each), the profile has **93 of 94 declared clauses** measured against the live SQL engine, including MERGE actions and RETURNING. WITH RECURSIVE (#1719, SQ-R1/SQ-R2) includes one measured clause with demand-driven recursive fixpoints.
 Phase 22 measured 33 of 49.
 The earlier 32/48 figure included `JOIN`, `GROUP BY`, `HAVING`, and `SUBQUERY`,
 removed in Phase 12e (#1019–#1021), plus a no-op `CAST` removed in Phase 13.
@@ -1514,7 +1514,7 @@ complete ISO SQL support; the boundaries below are part of the contract.
 | `JSON_VALUE` / `JSON_QUERY` / `JSON_EXISTS` | Supported accessor subset, measured (+3 clauses) | Lax/strict paths, RETURNING, wrappers, quotes, empty/error behavior and statement budgets; see SQL/JSON path functions below. |
 | `CAST` | Supported subset, measured | Built-in conversions across all 19 shared types according to the [conversion matrix](#explicit-conversion-cast-1022-e3), plus application-registered casts (E3's cast registry), in projections, predicates, ordering, and DML expressions, including the SQL server/client. See the exact pair and error contract below. CAST executes in DEFAULT; CHECK still rejects CAST. |
 | `COLLATE` | Supported subset, measured | Column and expression overrides: `binary`, `case_insensitive`, `case_accent_insensitive`, plus compatibility `invariant` with scan execution only. Effective collation governs comparisons, `LIKE`, ordering, grouping, `DISTINCT`, and unique keys. See the collation contract below. |
-| `JOIN` / `USING` | Supported subset, measured | N-way INNER (or bare JOIN), LEFT [OUTER], RIGHT [OUTER], FULL [OUTER], CROSS and comma joins over stored/system/derived sources, with parenthesized join groups. INNER/LEFT/RIGHT/FULL require ON or USING; CROSS accepts neither. FULL requires hash-compatible conditions (CS05070 otherwise). NATURAL and qualified SELECT wildcards execute as described below; LATERAL remains excluded. See the precise contract below. |
+| `JOIN` / `USING` / `LATERAL` | Supported subset, measured | N-way INNER (or bare JOIN), LEFT [OUTER], RIGHT [OUTER], FULL [OUTER], CROSS and comma joins over stored/system/derived sources, with parenthesized join groups. INNER/LEFT/RIGHT/FULL require ON or USING; CROSS accepts neither. FULL requires hash-compatible conditions (CS05070 otherwise). NATURAL and qualified SELECT wildcards execute. A LATERAL subquery can read preceding FROM items through comma, INNER, LEFT and CROSS joins. See the precise contract below. |
 | `GROUP BY` / `HAVING` | Supported subset, measured | One or more grouping expressions; `WHERE` filters input rows and `HAVING` filters groups after aggregation. Composes with supported N-way joins, `ORDER BY`, `LIMIT`, and `OFFSET`, including server/client execution. Ungrouped, unaggregated projected columns are errors. `DISTINCT`/`ALL` and aggregate input `ORDER BY` execute; STRING_AGG and LISTAGG concatenate text. GROUPING SETS, ROLLUP, CUBE, empty sets and GROUPING masks execute; aggregate windows execute; other ordered-set aggregates report `CK00001`. |
 | Subqueries / `INSERT ... SELECT` | Supported subset, measured | Correlated and uncorrelated scalar, `IN`/`NOT IN`, `EXISTS`/`NOT EXISTS`, and scalar `op ANY`, `op SOME` or `op ALL` queries in supported SELECT expressions and UPDATE/DELETE WHERE predicates, plus aliased derived tables and transactional insert-source queries. Each body may be a set operation (#1114). All use the outer statement snapshot; nesting is limited to 32 subquery levels, within the statement's expression nesting limit (256 levels by default, `CS00006`). Subqueries in UPDATE SET, VALUES, CHECK/DEFAULT, and LIMIT/OFFSET/FETCH/TOP expressions report `CK00001`. See the subquery contract below. |
 | `TOP` / `FETCH` | Supported subset, measured | Row counts normalize to LIMIT/Offset plan fields; see [Pagination](#pagination-1107). PERCENT, WITH TIES and DML TOP retain CK00001. |
@@ -1821,12 +1821,9 @@ comment's own line is still comment text, vertical tab and form feed do not end 
 comment, and a string literal or block comment may span lines. `//` is not a
 comment: `/` is the division operator, so `//` is a syntax error.
 
-A recognized clause outside the profile keeps its `CK00001`, for example
-`JOIN LATERAL (SELECT ...) alias`. The parser stops at such a clause by design, so the text
-from that clause on adds no second diagnostic. Text the parser stopped at before
-it reached the clause still reports `CS00003`: `DELETE FROM t WHRE id = 1
-JOIN LATERAL (SELECT id FROM u) x ON TRUE` reports both, so fixing the unsupported source does not reveal a new error. A
-derived table, `(SELECT ...) alias`, is parsed as a query relation; its alias is required.
+A recognized clause outside the profile, such as a direct LATERAL source in
+DELETE USING, receives a located `CK00001`. Recovery consumes the refused
+source and its alias. A derived table, `(SELECT ...) alias`, requires its alias.
 Named `:name` parameters are not part of the dialect; bind `@name` or `$1`.
 
 A syntax error is reported once per position: recovery leaves the offending
@@ -2500,8 +2497,58 @@ registered INFORMATION_SCHEMA/COHESION_SCHEMA relation or aliased derived query,
 (including bare JOIN), LEFT [OUTER], RIGHT [OUTER], FULL [OUTER], or CROSS joins. INNER, LEFT, RIGHT and FULL require exactly one
 ON predicate or USING (column [, column ...]); CROSS accepts neither. Missing ON/USING
 retains CK00001; malformed joins and CROSS with a condition fail
-with an error and never execute as a product. LATERAL keeps CK00001.
-Derived comma inputs, FROM t, (SELECT ...) d, execute.
+with an error and never execute as a product. Derived comma inputs execute.
+
+`LATERAL (query) [AS] alias [(column, ...)]` can start a SELECT's FROM list,
+follow a comma, or supply a join input. Its body sees its own tables first,
+then earlier inputs of the same FROM level, then enclosing query levels.
+A comma adds all completed join trees to that namespace. A join makes its left
+subtree visible inside its right subtree. Thus a LATERAL body on the right of
+a LEFT join can use both members of an unaliased left group. USING and NATURAL
+expose one merged value per unqualified common name. The member qualifiers still
+select their individual values. A group alias hides those member qualifiers.
+A body nested inside another LATERAL body follows the same rules.
+
+A later FROM item is outside scope (`CS01015`). A RIGHT or FULL join whose right
+subtree reads the left subtree reports `CS01072` at the reference. An independent
+right subtree follows the ordinary RIGHT or FULL rules. A derived body that needs
+a sibling reference but lacks the keyword receives `CS01073`. The diagnostic hints
+to mark the subquery with LATERAL when the intervening joins permit that reference.
+Both binding diagnostics point to the reference.
+
+Each outer row sets the referenced slots and runs the dependent body under the same
+statement snapshot. A volatile call runs when evaluation reaches it. An independent
+body materializes once per statement. A body that depends only on an enclosing
+query re-evaluates per enclosing frame. ON tests each resulting pair. INNER and CROSS
+produce no pair for an empty body. LEFT emits one null-extended row when the body
+is empty or every pair fails ON. Each dependent loop keeps its written position.
+EXPLAIN identifies LateralLoop and its outer references. EXPLAIN ANALYZE also counts
+body executions and the inner rows produced before ON.
+
+The loop charges retained inner rows to the statement grant for one outer row.
+A failed reservation reports `CS05067`. The loop releases its inner reservation
+before advancing and on error or cancellation. The body's sort, hash, aggregate
+and window operators retain their own spill rules. INSERT SELECT uses the same grant.
+
+SELECT bodies in views, CTEs, subqueries, compound operands, INSERT SELECT and
+CREATE TABLE AS use this syntax. Derived bodies count toward the 32-level nesting
+limit. Direct LATERAL sources in UPDATE FROM, DELETE USING and MERGE USING retain
+`CK00001` at the keyword, including inside direct source join groups. A table name
+or function call used as the operand of LATERAL receives `CS00013` at the keyword.
+
+PostgreSQL 16.15 supplied the recorded answers in `LateralPostgres16_15.tsv`.
+The recorded departures are the three direct mutation sources, a table function,
+an omitted derived alias, a partial column-alias list, and a bare column named
+`lateral`. The direct mutation forms and table functions are outside this dialect's
+execution surface. Derived tables require an alias and any column list must cover
+the full output width. PostgreSQL permits an omitted alias and a shorter list.
+Cohesion accepts `lateral` as a column, output alias, relation alias, or unambiguous
+table name with or without double quotes. This includes CTE names, DDL and mutation
+targets, and INSERT column lists. `FROM lateral AS t` names the table.
+`FROM lateral t` treats `t` as the attempted LATERAL operand. Quote the table or use
+AS for its alias. A quoted identifier always names an object and canonical view text
+retains that quoting. PostgreSQL reserves the unquoted word in more positions while
+allowing output labels and fields selected after a dot.
 
 NATURAL precedes bare JOIN, INNER, or LEFT/RIGHT/FULL [OUTER] JOIN.
 NATURAL CROSS JOIN is a syntax error (CS00003), as is an explicit ON or USING. Binding derives common
@@ -2558,7 +2605,7 @@ including COUNT(t.*), remain CK00001. UPDATE FROM, DELETE USING and MERGE USING 
 accept a wildcard as a relation or scalar expression; SELECT bodies in those sources may
 project qualified wildcards. Qualified RETURNING wildcards retain CK00001, as do direct
 NATURAL mutation-source joins; ordinary RETURNING * and explicit qualified columns retain
-their existing behavior. LATERAL's refusal is unchanged.
+their existing behavior. Direct LATERAL mutation sources also retain CK00001.
 
 An aliased source group, UPDATE t SET v=1 FROM (a NATURAL JOIN b) AS j WHERE t.id=j.id,
 executes through its derived SELECT, matching PostgreSQL. INSERT SELECT can end a NATURAL
@@ -2625,7 +2672,7 @@ component, considering connected joins before cross products. It uses no fixed-w
 and keeps bound order without search above the heuristic limit of 64. Such statements remain
 executable; EXPLAIN reports join_search=bound. One and two inputs
 keep existing costing. Every outer join is a conservative barrier: its inputs and ON level
-stay fixed. Derived inputs, LATERAL (currently refused with CK00001), subquery predicates,
+stay fixed. Derived inputs, including dependent LATERAL bodies, subquery predicates,
 application calls and potentially throwing expressions prevent reassociation. Mandatory safe
 ON/WHERE conjunctions move to the lowest subtree containing their referenced inputs; local
 restrictions also remain on scans. Physical columns, USING outputs and ORDER BY semantics
@@ -2713,7 +2760,7 @@ index inner is freshly decoded. Earlier indexed inputs retained by later steps a
 copied on delivery, as are unmatched LEFT outer values used in multiple results.
 
 Capability preflight skips advertised clauses and reports the first unadvertised
-one. Thus USING cannot mask a later LATERAL source or a later FOR UPDATE/SHARE clause. MERGE INTO ... USING
+one. USING and LATERAL can precede a located refusal for FOR UPDATE/SHARE. MERGE INTO ... USING
 binds and explains; DELETE ... USING executes; CREATE INDEX ... USING remains a syntax error.
 
 ## MERGE syntax, binding and execution (#1715, SQ-M1/SQ-M2/SQ-M3)
@@ -3546,8 +3593,7 @@ materialize both operands and a hash membership/count table in O(L+R). Every rem
 execution level checks the stack and reports CS05004. Sorting adds O(N log N). Execution
 remains blocking; eligible set owners may spill as described above.
 CORRESPONDING (including BY forms) remains T2 and reports one contextual CK00001.
-Nested WITH, LATERAL and outer ORDER BY keys bound to derived outputs retain their
-existing exclusions.
+Nested WITH remains excluded. LATERAL inputs and ORDER BY keys bound to derived outputs execute.
 
 Reference anchors in the local PostgreSQL clone: `src/backend/parser/gram.y:845-846,13103-13115`
 (precedence and select_with_parens), `parse_coerce.c:1362-1457,1648-1678` (types, unknowns
@@ -3692,8 +3738,7 @@ clauses nest below it, so the [expression nesting limit](#expression-nesting-lim
 (256 levels by default) bounds the statement as a whole, subqueries included. The
 32-level subquery limit is fixed; it does not follow the configured expression limit.
 
-Nested WITH, lateral joins,
-and subqueries in UPDATE SET, INSERT VALUES, CHECK/DEFAULT,
+Nested WITH and subqueries in UPDATE SET, INSERT VALUES, CHECK/DEFAULT,
 or LIMIT/OFFSET/FETCH/TOP expressions remain excluded with `CK00001`. Ordinary numeric
 LIMIT/OFFSET/FETCH/TOP clauses on queries containing subqueries do execute. CHECK remains
 a deterministic row-local expression and still rejects every subquery form.
@@ -3831,7 +3876,7 @@ and complete strengths follow PostgreSQL `src/backend/parser/gram.y:13119-13176,
 WITH RECURSIVE before MERGE is refused with CK00001 at RECURSIVE, even for acyclic
 definitions (PostgreSQL `src/backend/parser/parse_merge.c:124-129`). Plain WITH
 before MERGE remains supported and shares SELECT's CTE binding and materialization.
-These contextual exclusions do not change the 92/93 declared-clause count.
+These contextual exclusions do not change the 93/94 declared-clause count.
 
 References re-derived from the local PostgreSQL clone: src/backend/parser/parse_cte.c:
 345-400 (output checks and hints), 580-632 (unknown anchor output), 648-725 and 863-906
@@ -3879,7 +3924,7 @@ the session's uncommitted changes; rollback restores target rows and cascades.
 System relations in these predicates and in derived bodies request the same one
 statement catalog snapshot as ordinary SELECT children.
 
-A derived reference that binds to a sibling FROM item receives `CK00001` naming LATERAL at that reference.
+An unmarked derived body that needs a sibling FROM item receives `CS01073` at that reference. A LATERAL hint appears when adding the keyword would make the sibling visible. LATERAL bodies use the preceding namespace described under Joins.
 Typos and nonexistent or hidden qualifiers retain located `CS01015`.
 An enclosing-query reference from a derived table nested in a subquery resolves
 through the ordinary outer scope chain and executes for that outer row. Independent
@@ -5536,7 +5581,7 @@ rejects with `CK00001`: `[NOT] MATERIALIZED`, `SEARCH`/`CYCLE`,
 `FOR KEY SHARE`,
 `CREATE COLLATION`, `CREATE FULLTEXT`, and
 `WITHIN GROUP` after a non-LISTAGG call, LISTAGG ON OVERFLOW (contextual), the `ANY`/`SOME` (and `ALL`) array comparisons,
-`LATERAL`, `~`, plus `PERCENT` and `WITH TIES` after
+`~`, plus `PERCENT` and `WITH TIES` after
 FETCH or TOP. The sequence words `SEQUENCE`, `MINVALUE`, `MAXVALUE`, `CYCLE`, `CACHE` and
 `RESTART` are profile keywords since sequence DDL executes (#1717); only the recursive-CTE
 `SEARCH`/`CYCLE` clause is still rejected. Identifiers spelled like these recognized-unsupported words,
@@ -5548,7 +5593,7 @@ executable window and datetime names live in the profile. Profile keywords
 that start an unsupported form by another rule, such as `LEFT` or `CROSS`, need no entry.
 A recognized construct is skipped once it is reported, so the text after it adds
 no second diagnostic: `= ANY (array_operand)` no longer parses as a call to a
-function named `ANY`, `LATERAL` is no longer bound as a table name, and `WITHIN`
+function named `ANY`, and `WITHIN`
 is no longer read as a column alias. `SqlKeywordDispositionTests` (Sql.Language)
 holds one case per word. It fails when a keyword or table entry is added without
 one, so the item that adds a word adds its case in the same change. It also fails

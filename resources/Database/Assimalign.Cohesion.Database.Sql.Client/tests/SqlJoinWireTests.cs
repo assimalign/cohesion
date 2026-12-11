@@ -116,11 +116,9 @@ public sealed class SqlJoinWireTests
         { Enumerable.Range(0, width).Select(ordinal => result[i][ordinal]).ShouldBe(expected[i]); }
     }
 
-    [Theory(DisplayName = "Cohesion Test [Sql.Client] - JOIN: LATERAL and row-valued wildcards retain CK00001 (#1792)")]
+    [Theory(DisplayName = "Cohesion Test [Sql.Client] - JOIN: row-valued wildcards retain CK00001 (#1792)")]
     [InlineData(false, "SELECT COUNT(u.*) FROM users u")]
     [InlineData(true, "SELECT COUNT(u.*) FROM users u")]
-    [InlineData(false, "SELECT u.id FROM users u JOIN LATERAL (SELECT id FROM users) d ON TRUE")]
-    [InlineData(true, "SELECT u.id FROM users u JOIN LATERAL (SELECT id FROM users) d ON TRUE")]
     public async Task QueryAsync_ExcludedJoin_ShouldReportCapabilityDiagnosticOverTheWire(bool tcp, string statement)
     {
         // Arrange
@@ -134,6 +132,36 @@ public sealed class SqlJoinWireTests
         error.Message.ShouldContain("CK00001", Case.Sensitive);
         (await connection.QueryAsync("SELECT u.id FROM users u JOIN users v ON u.id = v.id ORDER BY u.id",
             cancellationToken: SqlClientTestHarness.Timeout(30))).Select(row => row[0]).ShouldBe(new object?[] { 1, 2 });
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Sql.Client] - LATERAL returns typed rows after a located join refusal")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task QueryAsync_InvalidLateralJoin_ShouldLeaveConnectionUsable(bool tcp)
+    {
+        // Arrange
+        await using var harness = await SqlClientTestHarness.StartAsync(tcp: tcp);
+        await using var connection = await harness.Client.ConnectAsync(SqlClientTestHarness.Timeout(30));
+
+        const string invalid = "SELECT u.id FROM users u RIGHT JOIN LATERAL (SELECT u.id) d ON TRUE";
+
+        // Act
+        var failure = await Should.ThrowAsync<SqlClientException>(async () => await connection.QueryAsync(
+            invalid, cancellationToken: SqlClientTestHarness.Timeout(30)));
+        var result = await connection.QueryAsync(
+            "SELECT u.id, d.name FROM users u LEFT JOIN LATERAL (SELECT u.name AS name WHERE u.id=1) d ON TRUE ORDER BY u.id",
+            cancellationToken: SqlClientTestHarness.Timeout(30));
+
+        // Assert
+        failure.Kind.ShouldBe(SqlClientErrorKind.ExecutionFailure);
+        var diagnostic = failure.Diagnostics.ShouldHaveSingleItem();
+        diagnostic.Code.ShouldBe("CS01072");
+        diagnostic.Start.ShouldBe(invalid.LastIndexOf("u.id", StringComparison.Ordinal));
+        diagnostic.End.ShouldBe(diagnostic.Start + "u.id".Length);
+        failure.ConnectionUsable.ShouldBeTrue();
+        result.Columns.Select(column => column.Type).ShouldBe([DatabaseType.Int32, DatabaseType.String]);
+        result.Select(row => row[0]).ShouldBe(new object?[] { 1, 2 });
+        result.Select(row => row[1]).ShouldBe(new object?[] { "ada", null });
     }
 
     /// <summary>Ambiguous binding errors remain explicit and leave the client connection usable.</summary>

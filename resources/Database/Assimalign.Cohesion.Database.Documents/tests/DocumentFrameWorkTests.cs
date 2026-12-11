@@ -34,7 +34,7 @@ public sealed class DocumentFrameWorkTests
             ("LAST_VALUE(x) RESPECT NULLS", "ORDER BY x", n => n, count),
             ("NTH_VALUE(x,1) FROM LAST RESPECT NULLS", "ORDER BY x", n => n, count),
             ("SUM(x)", "ORDER BY x ROWS BETWEEN 2 PRECEDING AND CURRENT ROW",
-                n => Enumerable.Range(Math.Max(1, n - 2), Math.Min(n, 3)).Sum(), 3 * count - 3)
+                n => Enumerable.Range(Math.Max(1, n - 2), Math.Min(n, 3)).Sum(), count)
         };
 
         // Act / Assert

@@ -16,7 +16,7 @@
   <data name="GqlQueryParserExpectVoid" xml:space="preserve"><value>Expected {0}.</value></data>
   <data name="SchemaVariableMismatch" xml:space="preserve"><value>The schema property must reference the variable declared by FOR.</value></data>
   <data name="SchemaIndexParentheses" xml:space="preserve"><value>ON requires a parenthesized property reference.</value></data>
-  <data name="GraphTypeOperationExpected" xml:space="preserve"><value>Expected SET, ADD, ALTER or DROP for the current graph type.</value></data>
+  <data name="GraphTypeOperationExpected" xml:space="preserve"><value>Expected SET, ADD, ALTER, DROP, CLOSED or OPEN for the current graph type.</value></data>
   <data name="GraphTypeEndpointExpected" xml:space="preserve"><value>An edge endpoint must reference a node type without an inline declaration.</value></data>
   <data name="GraphTypeNodeExpected" xml:space="preserve"><value>A node type requires an identifying label followed by IMPLIES or =&gt;.</value></data>
   <data name="GraphTypeImpliesExpected" xml:space="preserve"><value>Expected IMPLIES or =&gt; after the identifying name.</value></data>

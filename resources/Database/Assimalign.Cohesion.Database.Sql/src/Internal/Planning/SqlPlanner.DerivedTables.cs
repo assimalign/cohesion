@@ -30,38 +30,62 @@ internal sealed partial class SqlPlanner
             source?.DomainName ?? (declared is { IsDomain: true } ? declared.Name : expression is null ? null : evaluator!.OutputDomainName(expression)));
     }
 
-    private SqlRelationSource BindDerivedTable(SqlDerivedTableReference derived, SqlSelectExpression? owner)
+    private SqlRelationSource BindDerivedTable(SqlDerivedTableReference derived, SqlSelectExpression? owner,
+        SqlLateralScope? lateral = null)
     {
         if (_subqueryDepth >= 32)
         {
             throw new SqlUnsupportedQueryException(ErrorMessages.SubqueryNestingDepth, location: derived.Query.Location);
         }
+        var parent = OuterScope;
         var parentDependencies = OuterDependencies;
-        var dependencies = new HashSet<int>();
+        // SqlExpression maps an absent source span to 0..0. An authored star always
+        // occupies a token; only the parser's aliased join group has this empty star.
+        var dependencies = lateral is not null && derived.Query is SqlSelectExpression
+            { Columns: [{ Expression: SqlStarExpression { Location: { Start: 0, End: 0 } } }] } group
+            ? new SqlLateralGroupPrefix(group, lateral) : new HashSet<int>();
         OuterDependencies = dependencies;
-        SqlPlan child;
+        if (lateral is not null && dependencies is not SqlLateralGroupPrefix) { OuterScope = lateral; }
         (_queryScopes ??= new()).Scopes.Push((owner, null, derived));
         _subqueryDepth++;
         try
         {
-            child = PlanQuery(derived.Query);
+            var child = PlanQuery(derived.Query);
+            var source = BindDerivedOutput(child, derived.Alias!, derived.Columns, derived.Query, dependencies.Count > 0);
+            if (lateral is not null && dependencies.Remove(lateral.Id))
+            {
+                source = new SqlRelationSource(lateral.Bind(source.Derived!));
+            }
+            parentDependencies?.UnionWith(dependencies);
+            return source;
         }
-        catch (SqlPlanningException exception) when (exception.UnresolvedColumn is not null && !exception.HasLocalQualifier)
+        catch (SqlPlanningException exception) when (!derived.IsLateral && !exception.HasLocalQualifier &&
+            (exception.UnresolvedColumn is not null || exception.UnresolvedStar is not null))
         {
             var column = exception.UnresolvedColumn;
-            // This level's FROM items need LATERAL. Enclosing query levels already resolve
-            // through the lexical scope chain. PostgreSQL parse_relation.c:3759-3789.
-            if (owner is not null && ReferenceBindsIn(owner, column))
+            var star = exception.UnresolvedStar;
+            var sibling = owner is null ? null : FindPrecedingSibling(owner, derived, column, star);
+            if (sibling is null && parentDependencies is SqlLateralGroupPrefix prefix && ReferenceEquals(owner, prefix.Owner))
+            { sibling = prefix.Scope.FindSibling(column, star); }
+            if (sibling is { } match)
             {
-                throw new SqlUnsupportedQueryException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.DerivedTableOuterReference, exception.Message),
-                    exception, column.Location);
+                bool unqualified = column is { TableAlias: null };
+                string message = unqualified
+                    ? string.Format(CultureInfo.CurrentCulture, ErrorMessages.DerivedColumnOuterReference, column!.ColumnName, match.Name)
+                    : string.Format(CultureInfo.CurrentCulture, ErrorMessages.DerivedTableOuterReference, match.Name);
+                if (match.CanSeeWithLateral)
+                { message += " " + (unqualified ? ErrorMessages.DerivedColumnLateralHint : ErrorMessages.DerivedTableLateralHint); }
+                throw new SqlPlanningException("CS01073", message, column?.Location ?? star?.Location);
             }
             throw;
         }
-        finally { _subqueryDepth--; _queryScopes.Scopes.Pop(); OuterDependencies = parentDependencies; }
-        parentDependencies?.UnionWith(dependencies);
-
-        return BindDerivedOutput(child, derived.Alias!, derived.Columns, derived.Query, dependencies.Count > 0);
+        finally
+        {
+            _subqueryDepth--;
+            _queryScopes.Scopes.Pop();
+            OuterScope = parent;
+            OuterDependencies = parentDependencies;
+        }
     }
 
     private SqlRelationSource BindDerivedOutput(SqlPlan child, string relationName, IReadOnlyList<string> names, SqlQueryBodyExpression query,
@@ -139,17 +163,42 @@ internal sealed partial class SqlPlanner
         return BindSubqueries(where is null ? [] : WalkSubqueries(where), dml: table);
     }
 
-    private bool ReferenceBindsIn(SqlSelectExpression select, SqlColumnReferenceExpression column)
-        => select.From.Any(item => ReferenceBindsTo(item.Table, column, select) ||
-            item.Joins.Any(join => ReferenceBindsTo(join.Table, column, select)));
-
-    private bool ReferenceBindsTo(SqlRelationReference? reference, SqlColumnReferenceExpression column, SqlSelectExpression? owner = null)
+    private (string Name, bool CanSeeWithLateral)? FindPrecedingSibling(SqlSelectExpression select, SqlDerivedTableReference derived,
+        SqlColumnReferenceExpression? column, SqlQualifiedStarExpression? star)
     {
-        if (reference is SqlJoinedTableReference group)
+        foreach (var relation in SourceRelations(select.From))
         {
-            return SourceRelations([group.Item]).Any(child => ReferenceBindsTo(child, column, owner));
+            if (ReferenceEquals(relation, derived)) { break; }
+            if (column is not null ? ReferenceBindsTo(relation, column, select)
+                : SqlExpressionEvaluator.MatchesQualifier(relation, star!.TableName, star.SchemaName) &&
+                    (star.SchemaName is null || ResolveRelation(relation, select).Derived is not { IsCommonTable: true }))
+            {
+                string name = relation.Alias ?? ((SqlTableReference)relation).TableName;
+                return (name, !select.From.Any(item => CrossesOuterJoin(item, relation, derived)));
+            }
         }
-        if (reference is null || (_queryScopes?.Scopes.Any(scope => ReferenceEquals(scope.Derived, reference)) ?? false) || !SqlExpressionEvaluator.MatchesQualifier(reference, column))
+        return null;
+    }
+
+    // Used only for a located missing-keyword diagnostic. PostgreSQL suppresses
+    // its hint where adding LATERAL still leaves a RIGHT/FULL boundary.
+    private static bool CrossesOuterJoin(SqlFromItem item, SqlRelationReference source, SqlDerivedTableReference body)
+    {
+        System.Runtime.CompilerServices.RuntimeHelpers.EnsureSufficientExecutionStack();
+        if (item.Table is SqlJoinedTableReference first && CrossesOuterJoin(first.Item, source, body)) { return true; }
+        bool left = RelationLeaves(item.Table).Contains(source);
+        foreach (var join in item.Joins)
+        {
+            if (left && join.JoinType is SqlJoinType.RightOuter or SqlJoinType.FullOuter && RelationLeaves(join.Table).Contains(body)) { return true; }
+            if (join.Table is SqlJoinedTableReference right && CrossesOuterJoin(right.Item, source, body)) { return true; }
+            left |= RelationLeaves(join.Table).Contains(source);
+        }
+        return false;
+    }
+
+    private bool ReferenceBindsTo(SqlRelationReference reference, SqlColumnReferenceExpression column, SqlSelectExpression owner)
+    {
+        if ((_queryScopes?.Scopes.Any(scope => ReferenceEquals(scope.Derived, reference)) ?? false) || !SqlExpressionEvaluator.MatchesQualifier(reference, column))
         {
             return false;
         }

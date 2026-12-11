@@ -174,8 +174,8 @@ language's syntax code. The rules, shared by SQL, OQL and GQL:
   operator such as SQL `~`. A statement whose first word is unsupported is one construct; the
   scan reports that word and nothing after it. A construct owns its modifiers and its operand:
   GQL `ALL TRAIL PATHS` and OQL `UNION ALL` are one construct each, and SQL skips the text of
-  `= ANY (SELECT ...)`, `LATERAL (...)` or `WITHIN GROUP (...)` once it is reported, so that text
-  adds no second diagnostic.
+  `WITHIN GROUP (...)` or a direct `LATERAL (...)` source in joined DML once it is reported.
+  The skipped text adds no second diagnostic.
 - **Each table has a corpus.** `SqlKeywordDispositionTests`, `OqlKeywordDispositionTests` and
   `GqlKeywordDispositionTests` enumerate the profile's keywords plus the table. They fail unless
   every word has a positive case inside a supported clause, or a case with exactly one

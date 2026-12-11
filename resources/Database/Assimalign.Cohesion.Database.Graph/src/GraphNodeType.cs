@@ -19,7 +19,9 @@ public sealed class GraphNodeType
     public string IdentifyingLabel { get; }
     /// <summary>Gets the additional labels every member must already carry.</summary>
     public IReadOnlyList<string> ImpliedLabels { get; }
-    /// <summary>Gets the declared properties; additional properties remain permitted.</summary>
+    /// <summary>
+    /// Gets the properties declared by this node type.
+    /// </summary>
     public IReadOnlyList<GraphPropertyType> Properties { get; }
 
     /// <summary>Creates a node type with copied, ordinally ordered declarations.</summary>

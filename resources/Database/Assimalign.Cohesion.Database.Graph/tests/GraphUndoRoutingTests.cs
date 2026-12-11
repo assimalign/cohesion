@@ -18,7 +18,7 @@ namespace Assimalign.Cohesion.Database.Graph.Tests;
 [Collection(nameof(GraphConcurrencyCollection))]
 public sealed class GraphUndoRoutingTests
 {
-    [Fact(DisplayName = "Cohesion Test [Graph] - Undo routing: equal entity/catalog formats keep entity rollback out of the catalog (#1806)")]
+    [Fact(DisplayName = "Cohesion Test [Graph] - Undo routing: entity rollback preserves every catalog record (#1806)")]
     public async Task RollbackAsync_EntityVersion_ShouldPreserveExactCatalogAsync()
     {
         // Arrange
@@ -34,7 +34,6 @@ public sealed class GraphUndoRoutingTests
         var catalogBefore = CatalogBytes(database);
         await using var transaction = await session.BeginTransactionAsync(IsolationLevel.Snapshot, token);
         await session.ExecuteAsync("INSERT (:Kept)", cancellationToken: token);
-        GraphRecordCodec.FormatVersion.ShouldBe(GraphCatalogCodec.FormatVersion);
         using (var entities = database.DataStorage.GetUnitIterator(2))
         { entities.MoveNext().ShouldBeTrue(); entities.MoveNext().ShouldBeFalse(); }
         int catalogDeletes = 0;
@@ -85,11 +84,10 @@ public sealed class GraphUndoRoutingTests
         var writer = await database.Coordinator.BeginAsync(IsolationLevel.Snapshot, token);
         var label = new GraphLabelMetadata(Guid.NewGuid(), "Transient");
         await database.Catalog.SaveLabelAsync(label, writer, token);
-        GraphRecordCodec.FormatVersion.ShouldBe(GraphCatalogCodec.FormatVersion);
         using (var records = database.DataStorage.GetUnitIterator(0))
         {
             records.MoveNext().ShouldBeTrue();
-            records.Current.Data.Span[17].ShouldBe(GraphRecordCodec.FormatVersion);
+            records.Current.Data.Span[17].ShouldBe(GraphCatalogCodec.FormatVersion);
             records.MoveNext().ShouldBeFalse();
         }
         int deleted = 0, captured = 0;
@@ -98,7 +96,7 @@ public sealed class GraphUndoRoutingTests
         {
             deleted++;
             bytes.Span[16].ShouldBe((byte)1);
-            bytes.Span[17].ShouldBe(GraphRecordCodec.FormatVersion);
+            bytes.Span[17].ShouldBe(GraphCatalogCodec.FormatVersion);
             using (var handle = database.DataStorage.PageManager.GetPage(page))
             { handle.Page.Type.ShouldBe(PageType.Reclaimed); handle.Page.OwnerId.ShouldBe(0UL); }
             if (crashDuringDelete) { Capture(); }

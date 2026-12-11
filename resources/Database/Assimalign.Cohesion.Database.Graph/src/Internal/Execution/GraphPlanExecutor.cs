@@ -39,7 +39,7 @@ internal static partial class GraphPlanExecutor
             // Catalog requests have no parameter operands, but the shared contract still rejects
             // ambiguous normalized keys, including unused ones, on every execution.
             ParameterBindings.Normalize(parameters, name => new GraphPlanningException("CG01014",
-                string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ParameterCollision, name), statement.GqlExpression.Location));
+                string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ParameterCollision, name), statement.GqlExpression.Location), GraphCompositeValues.RefuseVectorParameter);
             return GraphCatalogIntrospection.Execute(database, operation, statement.GqlExpression, surface, token);
         }
         var plan = new GraphPlanner(database, operation.Context.Snapshot).Plan(statement.GqlExpression, parameters, paths, token);

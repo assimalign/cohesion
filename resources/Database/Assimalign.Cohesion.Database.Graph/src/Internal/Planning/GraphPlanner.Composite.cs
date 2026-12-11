@@ -17,7 +17,7 @@ internal sealed partial class GraphPlanner
         using var ownedTokens = tokens is null ? new GraphTokenResolver(_database.Catalog, _snapshot) : null;
         tokens ??= ownedTokens!;
         var normalized = inputShapes is not null ? parameters : ParameterBindings.Normalize(parameters, name => new GraphPlanningException("CG01014",
-            string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ParameterCollision, name), query.Location));
+            string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ParameterCollision, name), query.Location), GraphCompositeValues.RefuseVectorParameter);
         var operation = query.Composite!.Operator;
         var pending = new Stack<(GqlQueryExpression Query, int Parent, bool Right)>();
         var nodes = new List<GraphCompositeNode>();

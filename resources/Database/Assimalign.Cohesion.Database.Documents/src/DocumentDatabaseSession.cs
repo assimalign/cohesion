@@ -417,6 +417,10 @@ public sealed class DocumentDatabaseSession : DatabaseLanguageSession<DocumentQu
         if (request.Statement.OqlExpression is OqlTransactionExpression transaction &&
             !request.Statement.Diagnostics.Any(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error))
         {
+            if (request.Parameters is not null)
+            {
+                foreach (var pair in request.Parameters) { DocumentExpressionEvaluator.RefuseVectorParameter(pair.Value); }
+            }
             return ExecuteTransactionControlAsync(transaction, cancellationToken);
         }
         return _database.RunAsync(this, operation =>
@@ -440,7 +444,8 @@ public sealed class DocumentDatabaseSession : DatabaseLanguageSession<DocumentQu
                 throw new DocumentPlanningException("CD04105", ErrorMessages.TransactionDdlInvalid, request.Statement.OqlExpression.Location);
             }
             var parameters = ParameterBindings.Normalize(request.Parameters, name =>
-                new DocumentPlanningException("CD01009", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SessionExecuteCoreAsyncFailure, name)));
+                new DocumentPlanningException("CD01009", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SessionExecuteCoreAsyncFailure, name)),
+                DocumentExpressionEvaluator.RefuseVectorParameter);
             if (request.Statement.OqlExpression is OqlExplainExpression explain)
             {
                 operation.EnsureActive();

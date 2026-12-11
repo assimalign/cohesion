@@ -32,6 +32,26 @@ public sealed class SqlDomainTests
     private static SqlType Email() => SqlType.CreateDomain("email", SqlType.VarChar(320),
         SqlScalarFunction.Create("is_email", static (string value) => value.Contains('@'), SqlFunctionVolatility.Immutable));
 
+    [Theory(DisplayName = "Cohesion Test [SqlEngine] - Domains: a domain named lateral is usable bare or delimited")]
+    [InlineData("lateral")]
+    [InlineData("\"lateral\"")]
+    public async Task ExecuteAsync_DomainNamedLateral_ShouldRetainItsTypeName(string spelling)
+    {
+        // Arrange
+        await using var engine = await BuildAsync(static _ => { });
+        var database = await engine.CreateDatabaseAsync("crm");
+        await using var session = await database.CreateSessionAsync(CancellationToken.None);
+
+        // Act
+        await ExecuteAsync(session, $"CREATE DOMAIN {spelling} AS INT");
+        await ExecuteAsync(session, $"CREATE TABLE example (id {spelling})");
+        await ExecuteAsync(session, "INSERT INTO example VALUES (42)");
+
+        // Assert
+        (await RowsAsync(session, $"SELECT CAST(id AS {spelling}) FROM example"))
+            .ShouldHaveSingleItem().ShouldHaveSingleItem().ShouldBe(42);
+    }
+
     [Fact(DisplayName = "Cohesion Test [SqlEngine] - Domains: DDL names a domain, its column stores the base type, and every write that assigns it is checked")]
     public async Task DomainColumn_ShouldStoreTheBaseTypeAndCheckEveryAssignment()
     {

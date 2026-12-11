@@ -30,11 +30,28 @@ public sealed class DocumentFrameBudgetTests
     [InlineData("ArrayOutput", "ARRAY_AGG(x)")]
     [InlineData("ReplayScratch", "record_sum(x)")]
     [InlineData("ReplayScratch", "LAST_VALUE(x) IGNORE NULLS")]
-    public async Task Execute_BufferReservation_ShouldBoundPeakAndKillSkippedChargeAsync(string name, string call)
+    public Task Execute_BufferReservation_ShouldBoundPeakAndKillSkippedChargeAsync(string name, string call)
+        => VerifyReservationAsync(name, call, "ROWS UNBOUNDED PRECEDING");
+
+    [Theory(DisplayName = "Cohesion Test [Documents] - Moving frames: every retained buffer refuses one byte below its measured peak")]
+    [InlineData("PeerIndex", "COUNT(*)", "GROUPS BETWEEN 1 PRECEDING AND 1 FOLLOWING")]
+    [InlineData("RangeCursors", "SUM(x)", "RANGE BETWEEN 1 PRECEDING AND 1 FOLLOWING")]
+    [InlineData("ExclusionIntervals", "SUM(x)", "ROWS BETWEEN 1 PRECEDING AND 1 FOLLOWING EXCLUDE TIES")]
+    [InlineData("MovingState", "VARIANCE(x)", "ROWS BETWEEN 1 PRECEDING AND 1 FOLLOWING")]
+    [InlineData("MovingQueue", "MIN(x)", "ROWS BETWEEN 1 PRECEDING AND 1 FOLLOWING EXCLUDE TIES")]
+    [InlineData("MovingInputs", "COUNT(x)", "ROWS BETWEEN 1 PRECEDING AND 1 FOLLOWING")]
+    [InlineData("MovingInputs", "SUM(x)", "ROWS BETWEEN 1 PRECEDING AND 1 FOLLOWING")]
+    [InlineData("MovingInputs", "MAX(x)", "ROWS BETWEEN 1 PRECEDING AND 1 FOLLOWING")]
+    public Task Execute_MovingBuffer_ShouldBoundPeakAndKillSkippedChargeAsync(string name, string call, string frame)
+        => VerifyReservationAsync(name, call, frame);
+
+    private async Task VerifyReservationAsync(string name, string call, string frame)
     {
         // Arrange. LIMIT keeps scalar output small while all frame values and live fold state coexist.
         var category = Enum.Parse<DocumentWindowCharge>(name);
-        var query = DocumentQueryRequest.FromOql($"SELECT {call} OVER (ORDER BY x ROWS UNBOUNDED PRECEDING) IS VALUED AS v FROM [1,2,3,4] AS x LIMIT 1");
+        bool mandatoryBoundary = category is DocumentWindowCharge.PeerIndex or DocumentWindowCharge.RangeCursors or DocumentWindowCharge.ExclusionIntervals;
+        bool optionalState = category is DocumentWindowCharge.MovingState or DocumentWindowCharge.MovingQueue or DocumentWindowCharge.MovingInputs;
+        var query = DocumentQueryRequest.FromOql($"SELECT {call} OVER (ORDER BY x {frame}) IS VALUED AS v FROM [1,2,3,4] AS x LIMIT 1");
         long peak = await RunAsync(1_000_000, false, false);
 
         // Act / Assert
@@ -46,7 +63,7 @@ public sealed class DocumentFrameBudgetTests
 
         async Task<long> RunAsync(long grant, bool skip, bool refuse)
         {
-            int hits = 0;
+            int hits = 0, forced = 0, disabled = 0;
             var builder = DocumentDatabaseEngine.CreateBuilder("frame-grant");
             builder.Options.StatementMemoryBudget = grant;
             builder.Functions.Add(DocumentAggregateFunction.Create<decimal, decimal, decimal>("record_sum", () => 0m, (state, x) => state + x, x => x));
@@ -55,6 +72,10 @@ public sealed class DocumentFrameBudgetTests
             await using var session = await db.CreateSessionAsync(CancellationToken.None);
             db.SkipWindowCharge = charge =>
             {
+                // Isolate required boundary storage from optional moving state. A failed
+                // optional reservation is observable only when the mutant disables replay.
+                if (mandatoryBoundary && charge == DocumentWindowCharge.ForceRestart) { forced++; return true; }
+                if (optionalState && charge == DocumentWindowCharge.DisableMovingFallback) { disabled++; return true; }
                 if (charge != category) { return false; }
                 hits++;
                 return skip;
@@ -84,6 +105,8 @@ public sealed class DocumentFrameBudgetTests
                 }, CancellationToken.None);
                 retained.ShouldNotBeNull().WindowRestartVisits.ShouldBe(0);
                 hits.ShouldBeGreaterThan(0);
+                if (mandatoryBoundary) { forced.ShouldBe(1); }
+                if (optionalState && refuse) { disabled.ShouldBe(1); }
                 observed.ShouldBeLessThanOrEqualTo(grant);
                 return observed;
             }
@@ -110,7 +133,7 @@ public sealed class DocumentFrameBudgetTests
         var mutant = await RunAsync(high - 1, true);
 
         // Assert
-        exact.ShouldBe((true, 37));
+        exact.ShouldBe((true, 8));
         shortGrant.Success.ShouldBeFalse();
         shortGrant.Visits.ShouldBeGreaterThan(0);
         mutant.ShouldBe(exact);

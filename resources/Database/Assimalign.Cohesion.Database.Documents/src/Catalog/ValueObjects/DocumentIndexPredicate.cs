@@ -84,12 +84,14 @@ public sealed record DocumentIndexPredicate
     /// Byte, SByte, Int16, UInt16, Int32, UInt32, Int64, UInt64, Decimal or String. Single and Double
     /// constants are refused even when finite and exactly representable as Decimal.</exception>
     /// <exception cref="ArgumentOutOfRangeException">The comparison is unknown.</exception>
+    /// <exception cref="DocumentCatalogException">The comparison value is a vector (CD02008).</exception>
     public static DocumentIndexPredicate Compare(string path, DocumentIndexComparison comparison, object? value)
     {
         ValidatePath(path);
         ArgumentOutOfRangeException.ThrowIfGreaterThan((byte)comparison, (byte)DocumentIndexComparison.GreaterThanOrEqual);
         if (value is byte or sbyte or short or ushort or int or uint or long or ulong)
         { value = Convert.ToDecimal(value, CultureInfo.InvariantCulture); }
+        if (value is Types.DatabaseVector) { throw new DocumentCatalogException("CD02008", ErrorMessages.IndexPredicateConstantInvalid); }
         if (value is not (null or bool or decimal or string))
         { throw new ArgumentException(ErrorMessages.IndexPredicateConstantInvalid, nameof(value)); }
         return new DocumentIndexPredicate(1, path, comparison, value);

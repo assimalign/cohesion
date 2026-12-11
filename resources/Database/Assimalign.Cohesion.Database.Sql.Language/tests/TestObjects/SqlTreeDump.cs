@@ -293,7 +293,7 @@ internal static class SqlTreeDump
         }
         if (relation is SqlDerivedTableReference derived)
         {
-            var builder = new StringBuilder("Derived(");
+            var builder = new StringBuilder(derived.IsLateral ? "Lateral(" : "Derived(");
             Append(builder, derived.Query);
             return builder.Append(", ").Append(Text(derived.Alias)).Append(", [")
                 .Append(string.Join(", ", derived.Columns.Select(Text))).Append("])").ToString();

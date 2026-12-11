@@ -15,7 +15,7 @@ namespace Assimalign.Cohesion.Database.Graph.Catalog.Tests;
 
 public sealed class GraphCatalogConstraintTests
 {
-    [Theory(DisplayName = "Cohesion Test [Graph.Catalog] - Codec: v5 is symmetric for all record kinds and refuses earlier catalogs")]
+    [Theory(DisplayName = "Cohesion Test [Graph.Catalog] - Codec: v6 is symmetric for all record kinds and refuses earlier catalogs")]
     [InlineData(0)]
     [InlineData(1)]
     [InlineData(2)]
@@ -23,7 +23,7 @@ public sealed class GraphCatalogConstraintTests
     [InlineData(4)]
     [InlineData(5)]
     [InlineData(6)]
-    public void Codec_VersionFive_ShouldRoundTripAndRefuseEarlierCatalogs(int kind)
+    public void Codec_VersionSix_ShouldRoundTripAndRefuseEarlierCatalogs(int kind)
     {
         // Arrange
         Guid id = Guid.NewGuid();
@@ -40,9 +40,9 @@ public sealed class GraphCatalogConstraintTests
 
         // Act / Assert
         byte[] bytes = GraphCatalogCodec.Encode(record, new TransactionSequence(7));
-        bytes[17].ShouldBe((byte)5);
+        bytes[17].ShouldBe((byte)6);
         GraphCatalogCodec.Decode(bytes).ShouldBe(record);
-        foreach (byte version in new byte[] { 2, 3, 4 })
+        foreach (byte version in new byte[] { 2, 3, 4, 5 })
         {
             bytes[17] = version;
             var failure = Should.Throw<GraphCatalogException>(() => GraphCatalogCodec.Decode(bytes));

@@ -5,7 +5,7 @@ namespace Assimalign.Cohesion.Database.Graph.RecoveryFixture;
 
 internal static class GraphWriteAllocations
 {
-    internal static long[] Measure(int injectedKind, int injectedBytes = 1024, bool typed = false, bool indexed = false, bool textIndexed = false, bool removeLabels = false)
+    internal static long[] Measure(int injectedKind, int injectedBytes = 1024, bool typed = false, bool indexed = false, bool textIndexed = false, bool removeLabels = false, bool closed = false)
     {
         var engine = GraphDatabaseEngine.Create("allocation", new()
         {
@@ -20,12 +20,13 @@ internal static class GraphWriteAllocations
             var schema = GraphSchema.Open(database, session);
             schema.SaveLabelAsync(new(new Guid("00000000-0000-0000-0000-000000000001"), "Counter"), CancellationToken.None).GetAwaiter().GetResult();
             schema.SaveLabelAsync(new(new Guid("00000000-0000-0000-0000-000000000002"), "Temporary"), CancellationToken.None).GetAwaiter().GetResult();
-            if (typed)
+            if (typed || closed)
             {
                 schema.SetGraphTypeAsync(GraphType.Create([
                     GraphNodeType.Create("Counter", properties: [GraphPropertyType.Create("c", Types.DatabaseType.Int64, true)]),
                     GraphNodeType.Create("Temporary", properties: [GraphPropertyType.Create("id", Types.DatabaseType.Int64, true)])]), CancellationToken.None).GetAwaiter().GetResult();
             }
+            if (closed) { schema.CloseGraphTypeAsync(CancellationToken.None).GetAwaiter().GetResult(); }
             if (indexed)
             {
                 session.ExecuteAsync("CREATE INDEX counter_c FOR (n:Counter) ON (n.c)", cancellationToken: CancellationToken.None).GetAwaiter().GetResult();
@@ -46,7 +47,7 @@ internal static class GraphWriteAllocations
             // pressure, by reserving before warming and draining startup finalizers.
             // EndNoGCRegion verifies that the reservation held; byte ceilings, sampling
             // rounds and injected allocations are unchanged.
-            bool stablePools = indexed || typed || removeLabels;
+            bool stablePools = indexed || typed || removeLabels || closed;
             if (stablePools && !GC.TryStartNoGCRegion(268435456, 67108864))
             { throw new InvalidOperationException("Could not reserve the allocation measurement window."); }
             long windowStart = GC.GetAllocatedBytesForCurrentThread();

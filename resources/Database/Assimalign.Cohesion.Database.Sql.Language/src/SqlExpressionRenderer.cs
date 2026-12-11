@@ -862,8 +862,16 @@ public static partial class SqlExpressionRenderer
         }
         if (relation is SqlDerivedTableReference derived)
         {
-            return "(" + Select(derived.Query) + ") AS " + Identifier(derived.Alias!) +
-                (derived.Columns.Count == 0 ? string.Empty : " (" + string.Join(", ", derived.Columns.Select(Identifier)) + ")");
+            string alias = ") AS " + Identifier(derived.Alias!) + (derived.Columns.Count == 0
+                ? string.Empty : " (" + string.Join(", ", derived.Columns.Select(Identifier)) + ")");
+            if (derived.IsLateral && derived.Query is SqlSelectExpression
+                { Columns: [{ Expression: SqlStarExpression { Location: { Start: 0, End: 0 } } }] } joined)
+            {
+                var builder = new StringBuilder("(");
+                AppendSources(builder, joined.From, string.Empty);
+                return builder.Append(alias).ToString();
+            }
+            return (derived.IsLateral ? "LATERAL (" : "(") + Select(derived.Query) + alias;
         }
         var table = (SqlTableReference)relation;
         string name = table.SchemaName is null

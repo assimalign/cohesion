@@ -7,7 +7,7 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 /// <summary>A child query's output schema and plan, without a storage identity.</summary>
 [global::System.Diagnostics.DebuggerDisplay("SqlDerivedRelation {Name,nq}")]
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Sql.Internal.SqlDerivedRelation.DebugView))]
-internal sealed record SqlDerivedRelation(string Name, SqlPlan Query, IReadOnlyList<SqlCatalogColumn> Columns, bool IsCorrelated = false)
+internal record SqlDerivedRelation(string Name, SqlPlan Query, IReadOnlyList<SqlCatalogColumn> Columns, bool IsCorrelated = false)
 {
     internal bool IsCommonTable { get; init; }
     internal bool IsRecursiveReference { get; init; }

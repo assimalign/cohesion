@@ -21,6 +21,7 @@ public sealed class KeyValueFunctionRequest : KeyValueRequest
     /// <param name="arguments">Native primitive values in signature order; NULL is permitted.</param>
     /// <exception cref="ArgumentNullException">The argument list is null.</exception>
     /// <exception cref="ArgumentException">The name is default, or an argument is not a supported primitive.</exception>
+    /// <exception cref="DatabaseException">An argument is a vector (CV02017).</exception>
     public KeyValueFunctionRequest(KeyValueFunctionName name, IReadOnlyList<object?> arguments)
         : base(KeyValueOperation.Function)
     {

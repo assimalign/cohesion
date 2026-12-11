@@ -38,7 +38,7 @@ internal sealed partial class SqlPlanner
                 }
             }
             projectionIndex += column.Expression is SqlStarExpression ? wildcardColumnCount
-                : column.Expression is SqlQualifiedStarExpression star ? scope!.QualifiedStarOrdinals(star).Count : 1;
+                : column.Expression is SqlQualifiedStarExpression star ? QualifiedStarColumns(scope!, star, out _).Count : 1;
         }
 
         var slots = new Dictionary<SqlExpression, int>();

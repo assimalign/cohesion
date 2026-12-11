@@ -17,6 +17,9 @@
 		<CohesionProjectReference Include="Assimalign.Cohesion.Database.Indexing" />
 	</ItemGroup>
 	<ItemGroup>
+		<CohesionSharedSource Include="Assimalign.Cohesion.Database.Indexing" Module="Build" />
+	</ItemGroup>
+	<ItemGroup>
 		<Compile Include="..\..\Assimalign.Cohesion.Database.Storage\tests\TestObjects\SimulatedDurableFileHandle.cs" Link="TestObjects\SimulatedDurableFileHandle.cs" />
 		<Compile Include="..\..\Assimalign.Cohesion.Database.Storage\tests\TestObjects\CrashSimulationStream.cs" Link="TestObjects\CrashSimulationStream.cs" />
 		<Compile Include="..\..\Assimalign.Cohesion.Database.Storage\tests\TestObjects\CrashPoint.cs" Link="TestObjects\CrashPoint.cs" />

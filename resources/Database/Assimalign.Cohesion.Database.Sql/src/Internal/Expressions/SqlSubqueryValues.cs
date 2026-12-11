@@ -28,12 +28,12 @@ internal class SqlSubqueryValues
     private readonly int _scope;
 
     internal SqlSubqueryValues(SqlSubqueryValues? parent = null, int scope = -1,
-        IReadOnlyList<SqlSubqueryBinding>? queries = null, bool lazy = false)
+        IReadOnlyList<SqlSubqueryBinding>? queries = null, bool lazy = false, bool ownStatementValues = false)
     {
         _parent = parent;
         _scope = scope;
         Queries = queries?.ToDictionary(query => query.Slot) ?? [];
-        StatementValues = parent?.StatementValues ?? [];
+        StatementValues = ownStatementValues || parent is null ? [] : parent.StatementValues;
         HasCorrelatedQueries = lazy || Queries.Values.Any(query => query.IsCorrelated);
         Evaluated = HasCorrelatedQueries ? new() : null;
     }
@@ -48,8 +48,8 @@ internal class SqlSubqueryValues
     // Only a frame registering queries needs a reservation. Ordinary per-invocation
     // evaluation frames keep their original layout and allocation.
     internal static SqlSubqueryValues WithMemory(SqlSubqueryValues? parent, int scope,
-        IReadOnlyList<SqlSubqueryBinding> queries, bool lazy, SqlStatementMetrics metrics, long budget)
-        => new BudgetedValues(parent, scope, queries, lazy, metrics, budget);
+        IReadOnlyList<SqlSubqueryBinding> queries, bool lazy, SqlStatementMetrics metrics, long budget, bool ownStatementValues = false)
+        => new BudgetedValues(parent, scope, queries, lazy, metrics, budget, ownStatementValues);
 
     internal SqlStatementMetrics? MemoryMetrics
     {
@@ -123,7 +123,7 @@ internal class SqlSubqueryValues
 
     internal void ReleaseMemory()
     {
-        if (_parent is null)
+        if (_parent is null || !ReferenceEquals(_parent.StatementValues, StatementValues))
         { foreach (var pair in StatementValues) { SqlMembershipVector.For(pair.Value)?.Dispose(); } }
         if (this is not BudgetedValues budgeted) { return; }
         budgeted.Metrics.ReleasePlainSelectMemory(budgeted.StatementBytes + budgeted.CorrelatedBytes);
@@ -139,7 +139,7 @@ internal class SqlSubqueryValues
         internal long CorrelatedBytes;
 
         internal BudgetedValues(SqlSubqueryValues? parent, int scope, IReadOnlyList<SqlSubqueryBinding> queries,
-            bool lazy, SqlStatementMetrics metrics, long budget) : base(parent, scope, queries, lazy)
+            bool lazy, SqlStatementMetrics metrics, long budget, bool ownStatementValues) : base(parent, scope, queries, lazy, ownStatementValues)
         { Metrics = metrics; Budget = budget; }
     }
 

@@ -1,0 +1,90 @@
+using System;
+using System.Collections.Generic;
+using System.Threading;
+
+using Assimalign.Cohesion.Database.Indexing.Internal;
+using Assimalign.Cohesion.Database.Storage;
+using Assimalign.Cohesion.Database.Transactions;
+
+namespace Assimalign.Cohesion.Database.Indexing;
+
+public sealed partial class PostingIndex
+{
+    private IndexKey _pruneTerm;
+    private PostingPosition _prunePosition;
+    internal long CompletedPrunePasses { get; private set; }
+
+    internal (long Removed, bool Completed) PruneLeaf(TransactionSequence bound, CancellationToken token)
+    {
+        var term = _pruneTerm;
+        var position = _prunePosition;
+        StorageTransaction? bracket = null;
+        try
+        {
+            long removed = Maintain(() => bracket ??= Storage.BeginTransaction("IndexPrune", unchecked((long)Registration.OwnerId)),
+                ref term, ref position, bound.Value, null, token, out bool completed);
+            token.ThrowIfCancellationRequested();
+            bracket?.Commit();
+            _pruneTerm = term;
+            _prunePosition = position;
+            if (completed) { CompletedPrunePasses++; }
+            return (removed, completed);
+        }
+        finally { bracket?.Dispose(); }
+    }
+
+    internal long Purge(StorageTransaction bracket, IReadOnlySet<TransactionSequence> aborted)
+    {
+        IndexKey term = default;
+        PostingPosition position = default;
+        long changed = 0;
+        bool completed;
+        do
+        {
+            changed += Maintain(() => bracket, ref term, ref position, 0, aborted, default, out completed);
+        } while (!completed);
+        return changed;
+    }
+
+    private long Maintain(Func<StorageTransaction> getBracket, ref IndexKey term, ref PostingPosition position,
+        ulong bound, IReadOnlySet<TransactionSequence>? aborted, CancellationToken token, out bool completed)
+    {
+        Latch.EnterWrite();
+        try
+        {
+            token.ThrowIfCancellationRequested();
+            if (!_dictionary.TryGetDictionaryKey(term, true, out term))
+            {
+                completed = true;
+                term = default;
+                position = default;
+                return 0;
+            }
+            var key = term;
+            var state = _dictionary.ReadDictionaryValue(key);
+            StorageTransaction? bracket = null;
+            StorageTransaction ClaimWrite()
+            {
+                bracket = getBracket();
+                ClaimMetadata(bracket);
+                _dictionary.ClaimDictionaryLeaf(bracket, key);
+                return bracket;
+            }
+            var value = _tree.MaintainPage(ClaimWrite, state, ref position, bound, aborted, term.Length == 0,
+                out long removed, out long restored, out long removedLength, out bool endOfTerm, token);
+            if (bracket is not null)
+            {
+                _dictionary.WriteDictionaryValue(bracket, key, state, value);
+                if (key.Length == 0 && removed != 0) { AdjustCounters(bracket, -removed, -removedLength); }
+            }
+            completed = false;
+            if (endOfTerm)
+            {
+                position = default;
+                completed = !_dictionary.TryGetDictionaryKey(term, false, out term);
+            }
+            return removed + restored;
+        }
+        finally { Latch.ExitWrite(); }
+    }
+}

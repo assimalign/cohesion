@@ -12,6 +12,11 @@ internal sealed class SqlPlanningException : DatabaseException
     /// <summary>The reference that failed local binding; used to distinguish sibling access from an unknown name.</summary>
     internal SqlColumnReferenceExpression? UnresolvedColumn { get; init; }
 
+    /// <summary>
+    /// The qualified wildcard whose relation is missing from the local namespace.
+    /// </summary>
+    internal SqlQualifiedStarExpression? UnresolvedStar { get; init; }
+
     /// <summary>A matching local qualifier shadows the same qualifier in every enclosing scope.</summary>
     internal bool HasLocalQualifier { get; init; }
 
@@ -34,5 +39,5 @@ internal sealed class SqlPlanningException : DatabaseException
 
     internal SqlPlanningException At(Location? location) => Diagnostics[0].Start is not null || location is null
         ? this : new(Diagnostics[0].Code!, Message, location, InnerException)
-        { UnresolvedColumn = UnresolvedColumn, HasLocalQualifier = HasLocalQualifier };
+        { UnresolvedColumn = UnresolvedColumn, UnresolvedStar = UnresolvedStar, HasLocalQualifier = HasLocalQualifier };
 }

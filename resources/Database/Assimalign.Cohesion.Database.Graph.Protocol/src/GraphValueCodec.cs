@@ -28,6 +28,11 @@ public static class GraphValueCodec
     /// <param name="payload">The complete component.</param>
     /// <returns>The decoded value with scalar runtime types preserved.</returns>
     /// <exception cref="ProtocolException">The component is malformed or exceeds a bound.</exception>
-    public static object? Decode(ReadOnlySpan<byte> payload) => GraphValueEncoding.Decode<GraphEncodingMessages>(payload);
+    public static object? Decode(ReadOnlySpan<byte> payload)
+    {
+        var decoded = GraphValueEncoding.Decode<GraphEncodingMessages>(payload);
+        if (decoded.ContainsVector) { throw new ProtocolException(ErrorMessages.CompositeMalformed); }
+        return decoded.Value;
+    }
 
 }

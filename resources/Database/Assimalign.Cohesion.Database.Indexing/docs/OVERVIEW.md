@@ -1,6 +1,6 @@
 # Assimalign.Cohesion.Database.Indexing — Overview
 
-Shared index infrastructure for every Cohesion database engine: order-preserving byte-comparable keys, index and cursor contracts, and per-database index management. B+Tree is the first physical structure; hash indexes follow post-MVP.
+Shared index infrastructure for every Cohesion database engine: order-preserving byte-comparable keys, index and cursor contracts, and per-database index management. B+Tree and compressed posting indexes share storage, recovery and maintenance.
 
 ## Scope
 
@@ -9,10 +9,15 @@ Shared index infrastructure for every Cohesion database engine: order-preserving
 - `BTreeCursor` — incremental forward/reverse scans with bounded owned key/payload batches and cancellation (sealed)
 - `BTreeIndexManager` / `IndexDefinition` — create/drop/open per logical database, and the
   registrations a catalog persists (sealed; `BTreeIndexManager.Create`)
-- `IndexKind` — BTree (default), Hash (post-MVP)
+- `PostingIndexManager` — full-text structure registration in the shared maintenance directory
+- `PostingIndex` / `PostingCursor` — whole-document updates, physical ranking counters, term ranges and snapshot reads of one term in reference order
+- `IndexKind` — BTree (default), Hash (reserved) and Posting
+- `VectorDistance.Measure` computes L2, cosine, negative inner product and L1 on `DatabaseVector` values. Four fixed binary64 lanes give scalar and hardware-accelerated scans the same reduction order.
+- `ExactVectorSearch.FindNearestAsync` ranks visible entries supplied by a caller, breaking distance ties by unsigned entry reference. It retains up to k reference/distance pairs. The exact scan serves as a fallback and a recall oracle for #1627.
 
 ## Dependencies
 
+- `Assimalign.Cohesion.Database.Types` (byte-comparable keys and dense vectors)
 - `Assimalign.Cohesion.Database.Storage` (pages the structures are built on)
 - `Assimalign.Cohesion.Database.Transactions` (mutations ride the owning transaction)
 

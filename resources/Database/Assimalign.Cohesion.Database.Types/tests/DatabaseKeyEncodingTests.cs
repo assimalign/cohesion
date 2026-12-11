@@ -242,7 +242,8 @@ public class DatabaseKeyEncodingTests
             .AppendDateTime(timestamp)
             .AppendDateTimeOffset(offsetValue)
             .AppendTimeSpan(TimeSpan.FromMinutes(-90))
-            .AppendGuid(guid);
+            .AppendGuid(guid)
+            .AppendVector(DatabaseVector.Create([-2f, 1f]));
 
         // Act / Assert
         var reader = new DatabaseKeyReader(writer.WrittenSpan);
@@ -273,6 +274,7 @@ public class DatabaseKeyEncodingTests
 
         reader.ReadTimeSpan().ShouldBe(TimeSpan.FromMinutes(-90));
         reader.ReadGuid().ShouldBe(guid);
+        reader.ReadVector().Components.ToArray().ShouldBe(new[] { -2f, 1f });
         reader.IsAtEnd.ShouldBeTrue();
     }
 
@@ -300,7 +302,7 @@ public class DatabaseKeyEncodingTests
     {
         "null", "boolean", "int8", "int16", "int32", "int64", "float32", "float64", "decimal-zero", "decimal-positive",
         "decimal-negative", "string-binary", "string-folded", "string-legacy-invariant", "binary", "date", "time",
-        "datetime", "datetimeoffset", "timespan", "guid",
+        "datetime", "datetimeoffset", "timespan", "guid", "vector",
     };
 
     [Theory(DisplayName = "Cohesion Test [Database.Types] - Reader: Skip consumes exactly one component of every type")]
@@ -396,6 +398,7 @@ public class DatabaseKeyEncodingTests
         "datetimeoffset" => Encode(w => w.AppendDateTimeOffset(new DateTimeOffset(2026, 10, 3, 8, 0, 0, TimeSpan.FromHours(2)))),
         "timespan" => Encode(w => w.AppendTimeSpan(TimeSpan.FromMinutes(-90))),
         "guid" => Encode(w => w.AppendGuid(Guid.Parse("5b8f8a59-7a2c-4b45-9d55-0a4d3a5f0c11"))),
+        "vector" => Encode(w => w.AppendVector(DatabaseVector.Create([-2f, 1f]))),
         _ => throw new ArgumentOutOfRangeException(nameof(component), component, null),
     };
 

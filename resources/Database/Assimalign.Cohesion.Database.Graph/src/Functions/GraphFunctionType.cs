@@ -79,6 +79,7 @@ public sealed class GraphFunctionType
     public static GraphFunctionType Of<T>()
     {
         Type type = Nullable.GetUnderlyingType(typeof(T)) ?? typeof(T);
+        if (type == typeof(DatabaseVector)) { throw DatabaseException.CreateGraphFailure("CG03003", ErrorMessages.VectorUnsupported); }
         if (type == typeof(object)) { return Any; }
         if (type == typeof(GraphNode)) { return Node; }
         if (type == typeof(GraphRelationship)) { return Relationship; }

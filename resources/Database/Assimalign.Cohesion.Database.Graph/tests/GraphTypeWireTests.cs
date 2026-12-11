@@ -60,6 +60,18 @@ public sealed class GraphTypeWireTests
         refused.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG03010");
         shown.Columns.Select(column => column.Name).ShouldBe(["DATABASE_NAME", "MODE", "DEFINITION"]);
         (await connection.ExecuteAsync("SHOW CURRENT GRAPH TYPE", cancellationToken: token)).Rows.ShouldHaveSingleItem()[2].ShouldBe(canonical);
+        await connection.ExecuteAsync("ALTER CURRENT GRAPH TYPE CLOSED", cancellationToken: token);
+        var closed = await connection.ExecuteAsync("SHOW CURRENT GRAPH TYPE", cancellationToken: token);
+        closed.Columns.Select(column => column.Name).ShouldBe(["DATABASE_NAME", "MODE", "DEFINITION"]);
+        var row = closed.Rows.ShouldHaveSingleItem();
+        row[0].ShouldBe("graph");
+        row[1].ShouldBe("CLOSED");
+        row[2].ShouldBe(canonical + " CLOSED");
+        const string write = "INSERT (:Outside)";
+        var outside = await Should.ThrowAsync<DatabaseClientException>(async () => await connection.ExecuteAsync(write, cancellationToken: token));
+        outside.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG03014");
+        await connection.ExecuteAsync("ALTER CURRENT GRAPH TYPE OPEN", cancellationToken: token);
+        (await connection.ExecuteAsync(write, cancellationToken: token)).AffectedCount.ShouldBe(1);
         await connection.ExecuteAsync("ALTER CURRENT GRAPH TYPE ADD {(:C =>)}", cancellationToken: token);
         await connection.ExecuteAsync("ALTER CURRENT GRAPH TYPE DROP {(:C =>)}", cancellationToken: token);
         await connection.ExecuteAsync("ALTER CURRENT GRAPH TYPE SET {}", cancellationToken: token);

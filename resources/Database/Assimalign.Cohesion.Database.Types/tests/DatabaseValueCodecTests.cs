@@ -35,6 +35,7 @@ public class DatabaseValueCodecTests
             new DateTimeOffset(2026, 7, 12, 13, 30, 5, TimeSpan.FromHours(-4)),
             TimeSpan.FromMinutes(90),
             Guid.Parse("1c9b02f4-3a55-4a9e-9d5a-46e2f2e1c2aa"),
+            DatabaseVector.Create([1f, -2f]),
         ];
 
         var writer = new DatabaseKeyWriter();

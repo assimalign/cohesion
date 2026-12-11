@@ -4,12 +4,29 @@ using System.Linq;
 
 namespace Assimalign.Cohesion.Database.Graph.Internal;
 
-/// <summary>An immutable, open, database-scoped graph type.</summary>
-/// <remarks>Membership derives from labels. Unmentioned labels, relationship types and properties remain writable.</remarks>
-internal sealed class GraphTypeDeclaration
+/// <summary>
+/// An immutable database-scoped graph type.
+/// </summary>
+/// <remarks>Node membership derives from identifying labels. The current type marker selects enforcement mode.</remarks>
+internal class GraphTypeDeclaration
 {
     private GraphTypeDeclaration(IReadOnlyList<GraphNodeTypeDeclaration> nodeTypes, IReadOnlyList<GraphEdgeTypeDeclaration> edgeTypes)
         => (NodeTypes, EdgeTypes) = (nodeTypes, edgeTypes);
+
+    // The closed variant adds no fields. Ordinary open marker reads keep their original allocation.
+    private sealed class ClosedDeclaration : GraphTypeDeclaration
+    {
+        internal ClosedDeclaration(IReadOnlyList<GraphNodeTypeDeclaration> nodes, IReadOnlyList<GraphEdgeTypeDeclaration> edges)
+            : base(nodes, edges) { }
+    }
+
+    internal bool IsClosed => this is ClosedDeclaration;
+
+    internal GraphTypeDeclaration WithMode(bool closed)
+    {
+        if (closed == IsClosed) { return this; }
+        return closed ? new ClosedDeclaration(NodeTypes, EdgeTypes) : new GraphTypeDeclaration(NodeTypes, EdgeTypes);
+    }
 
     /// <summary>Gets node types in ordinal identifying-label order.</summary>
     public IReadOnlyList<GraphNodeTypeDeclaration> NodeTypes { get; }

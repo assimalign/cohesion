@@ -151,10 +151,10 @@ public sealed partial class SqlSubqueryExecutionTests
         await SeedMembershipAsync(session);
 
         // Act
-        var result = await ExecuteAsync(session, sql);
+        var result = await Should.ThrowAsync<SqlPlanningException>(() => RowsAsync(session, sql));
 
         // Assert
-        result.Diagnostics.ShouldNotBeNull().ShouldContain(d => d.Code == "CK00001" && d.Message!.Contains("LATERAL", StringComparison.Ordinal));
+        result.Diagnostics.ShouldNotBeNull().ShouldContain(d => d.Code == "CS01073" && d.Message!.Contains("LATERAL", StringComparison.Ordinal));
     }
 
     [Fact(DisplayName = "Cohesion Test [Sql] - Correlation: derived sibling diagnostics distinguish grouped ancestors and outward bindings")]
@@ -172,8 +172,9 @@ public sealed partial class SqlSubqueryExecutionTests
         await ExecuteAsync(session, "INSERT INTO v VALUES (3)");
 
         // Act / Assert
-        var lateral = await ExecuteAsync(session, "SELECT (SELECT 1 FROM u, (SELECT k FROM v) d) FROM t GROUP BY t.g");
-        lateral.Diagnostics.ShouldNotBeNull().ShouldContain(d => d.Code == "CK00001" && d.Message!.Contains("LATERAL", StringComparison.Ordinal));
+        var lateral = await Should.ThrowAsync<SqlPlanningException>(() => RowsAsync(session,
+            "SELECT (SELECT 1 FROM u, (SELECT k FROM v) d) FROM t GROUP BY t.g"));
+        lateral.Diagnostics.ShouldNotBeNull().ShouldContain(d => d.Code == "CS01073" && d.Message!.Contains("LATERAL", StringComparison.Ordinal));
         var unknown = await Should.ThrowAsync<SqlPlanningException>(() => RowsAsync(session,
             "SELECT (SELECT 1 FROM u, (SELECT missing FROM v) d) FROM t GROUP BY t.g"));
         unknown.Diagnostics.ShouldContain(d => d.Code == "CS01015");

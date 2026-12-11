@@ -45,6 +45,29 @@ public sealed class GraphOrdinaryWriteAllocationTests
         minima[2].ShouldBeLessThanOrEqualTo(49_456 + 128);
     }
 
+    [Theory(DisplayName = "Cohesion Test [Graph] - Closed graph type CREATE and SET retain exact allocation minima")]
+    [InlineData(-1)]
+    [InlineData(0)]
+    [InlineData(1)]
+    public async Task Execute_ClosedWrites_ShouldRetainExactAllocationMinimaAsync(int injectedKind)
+    {
+        // Arrange
+        long[] expected = [39_080, 66_448];
+
+        // Act
+        var minima = await MeasureAsync(injectedKind, 129, closed: true);
+
+        // Assert
+        _output.WriteLine($"closed writes bytes/statement: CREATE={minima[0]}; SET={minima[1]}");
+        for (int kind = 0; kind < expected.Length; kind++)
+        {
+            long actual = minima[kind];
+            long pinned = expected[kind];
+            if (kind == injectedKind) { Should.Throw<ShouldAssertException>(() => actual.ShouldBe(pinned)); }
+            else { actual.ShouldBe(pinned); }
+        }
+    }
+
     [Theory(DisplayName = "Cohesion Test [Graph] - Untyped label REMOVE retains base allocations and rejects injected regressions (#1806)")]
     [InlineData(-1, 129)]
     [InlineData(0, 129)]
@@ -152,7 +175,7 @@ public sealed class GraphOrdinaryWriteAllocationTests
         minima[2].ShouldBeLessThanOrEqualTo(53_152 + 128);
     }
 
-    private async Task<long[]> MeasureAsync(int injectedKind, int injectedBytes = 1024, bool typed = false, bool indexed = false, bool textIndexed = false, bool removeLabels = false)
+    private async Task<long[]> MeasureAsync(int injectedKind, int injectedBytes = 1024, bool typed = false, bool indexed = false, bool textIndexed = false, bool removeLabels = false, bool closed = false)
     {
         string fixture = Path.Combine(AppContext.BaseDirectory, "GraphAllocationFixture", "Assimalign.Cohesion.Database.Graph.RecoveryFixture.dll");
         // PATH can select arm64 even when --arch x64 runs an x64 testhost.
@@ -166,7 +189,7 @@ public sealed class GraphOrdinaryWriteAllocationTests
         start.Environment["DOTNET_TieredCompilation"] = "0";
         if (indexed) { start.Environment["T3_ALLOCATION_PROBE"] = "1"; }
         start.ArgumentList.Add(fixture);
-        start.ArgumentList.Add(removeLabels ? "remove-label-allocations" : textIndexed ? "text-indexed-allocations" : indexed ? "indexed-allocations" : typed ? "typed-allocations" : "allocations");
+        start.ArgumentList.Add(closed ? "closed-allocations" : removeLabels ? "remove-label-allocations" : textIndexed ? "text-indexed-allocations" : indexed ? "indexed-allocations" : typed ? "typed-allocations" : "allocations");
         start.ArgumentList.Add(injectedKind.ToString(CultureInfo.InvariantCulture));
         start.ArgumentList.Add(injectedBytes.ToString(CultureInfo.InvariantCulture));
         using var process = Process.Start(start) ?? throw new InvalidOperationException("Could not start graph allocation fixture.");

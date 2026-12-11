@@ -24,7 +24,7 @@ public sealed class GraphMergeThirdPassDocumentationTests
     [Theory(DisplayName = "Cohesion Test [Graph] - recovery fixture documents its allocation mode (#1735)")]
     [InlineData("docs/OVERVIEW.md", "allocations")]
     [InlineData("docs/DESIGN.md", "allocations")]
-    [InlineData("Program.cs", "Usage: seed|verify directory; allocations injectedKind")]
+    [InlineData("Properties/ErrorMessages.resx", "Usage: seed|verify directory; allocations injectedKind")]
     public void Documentation_AllocationMode_ShouldDescribeUsage(string file, string expected)
     {
         // Arrange

@@ -42,6 +42,9 @@ public sealed class BTreeIndexManager
     private readonly object _sync = new();
     private readonly object _pruneSync = new();
     private readonly IndexStructureDirectory _structures = new();
+    internal BTreeIndexManagerOptions Options => _options;
+    internal IndexStructureDirectory Structures => _structures;
+    internal object DirectoryLock => _sync;
     internal const int PrunePageBudget = 64;
 
     private BTreeIndexManager(BTreeIndexManagerOptions options)
@@ -144,6 +147,7 @@ public sealed class BTreeIndexManager
         lock (_sync)
         {
             var key = (objectId, definition.Name);
+            if (_structures.IsExclusiveOwner(objectId)) { throw new IndexException(ErrorMessages.PostingOwnerInUse); }
 
             if (_indexes.ContainsKey(key))
             {

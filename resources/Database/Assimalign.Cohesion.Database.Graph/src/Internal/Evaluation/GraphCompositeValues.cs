@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Linq;
 using Assimalign.Cohesion.Database.Language;
+using Assimalign.Cohesion.Database.Types;
 
 using Assimalign.Cohesion.Database.Graph.Protocol;
 
@@ -12,6 +13,32 @@ namespace Assimalign.Cohesion.Database.Graph.Internal;
 internal static class GraphCompositeValues
 {
     internal static bool IsComposite(object? value) => value is IList and not byte[] or IReadOnlyDictionary<string, object?>;
+
+    internal static void RefuseVectorParameter(object? value)
+    {
+        int remaining = GraphValueCodec.MaxValueCount;
+        Visit(value, 0, ref remaining);
+
+        static void Visit(object? current, int depth, ref int remaining)
+        {
+            if (current is DatabaseVector) { throw new GraphPlanningException("CG03003", ErrorMessages.VectorUnsupported); }
+            // Irregular or oversize containers retain the ordinary binding refusal when used.
+            if (depth == GraphValueCodec.MaxDepth || --remaining <= 0) { return; }
+            if (current is IList list and not byte[])
+            {
+                if (list is Array array && (array.Rank != 1 || array.GetLowerBound(0) != 0)) { return; }
+                for (int index = 0; index < list.Count && remaining > 0; index++) { Visit(list[index], depth + 1, ref remaining); }
+            }
+            else if (current is IReadOnlyDictionary<string, object?> map)
+            {
+                foreach (var pair in map)
+                {
+                    if (remaining <= 0) { break; }
+                    Visit(pair.Value, depth + 1, ref remaining);
+                }
+            }
+        }
+    }
 
     internal static object? Snapshot(object? value, Location? location = null)
     {

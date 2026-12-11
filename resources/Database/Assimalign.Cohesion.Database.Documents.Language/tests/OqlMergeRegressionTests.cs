@@ -174,9 +174,13 @@ public sealed class OqlMergeRegressionTests
         // Arrange
         const int seed = 1804;
         var random = new Random(seed);
+        var frameRandom = new Random(1805);
         var kinds = new HashSet<string>(StringComparer.Ordinal);
         var arrayKinds = new HashSet<string>(StringComparer.Ordinal);
         var listKinds = new HashSet<string>(StringComparer.Ordinal);
+        var renderedFrameUnits = new HashSet<OqlWindowFrameUnit>();
+        var renderedExclusions = new HashSet<OqlWindowExclusion>();
+        bool renderedFractionalRange = false;
         var windowShapes = new Dictionary<string, int>(StringComparer.Ordinal);
         string[] names = ["c", "\"COHESION_SCHEMA.\"", "\"COHESION_SCHEMA.custom\"", "\"SELECT\"", "\"a\"\"b\"", "\"with space\""];
         // Act / Assert
@@ -209,12 +213,24 @@ public sealed class OqlMergeRegressionTests
             "LEAD arguments=1", "LEAD arguments=2", "LEAD arguments=3",
             "FIRST_VALUE", "LAST_VALUE", "NTH_VALUE", "RATIO_TO_REPORT", "SUM", "SUM DISTINCT", "FROM FIRST", "FROM LAST",
             "IGNORE NULLS", "RESPECT NULLS", "ROWS", "RANGE", "short", "BETWEEN", "UNBOUNDED PRECEDING", "CURRENT ROW",
-            "UNBOUNDED FOLLOWING", "1 PRECEDING", "9223372036854775807 FOLLOWING" })
+            "UNBOUNDED FOLLOWING", "1 PRECEDING", "9223372036854775807 FOLLOWING", "GROUPS", "1.5 PRECEDING",
+            "EXCLUDE NO OTHERS", "EXCLUDE CURRENT ROW", "EXCLUDE GROUP", "EXCLUDE TIES" })
         { windowShapes.ShouldContainKey(shape); }
+
+        foreach (var unit in Enum.GetValues<OqlWindowFrameUnit>()) { renderedFrameUnits.ShouldContain(unit); }
+        foreach (var exclusion in Enum.GetValues<OqlWindowExclusion>()) { renderedExclusions.ShouldContain(exclusion); }
+        renderedFractionalRange.ShouldBeTrue();
 
         void Collect(OqlExpression node)
         {
             kinds.Add(node.GetType().Name);
+            if (node is OqlWindowFrame frame)
+            {
+                renderedFrameUnits.Add(frame.Unit);
+                if (frame.Exclusion is { } exclusion) { renderedExclusions.Add(exclusion); }
+                renderedFractionalRange |= frame.Unit == OqlWindowFrameUnit.Range &&
+                    (frame.Start.RangeOffset % 1 != 0 || frame.End.RangeOffset % 1 != 0);
+            }
             if (node is OqlMergeExpression merge)
             { foreach (var assignment in merge.Update?.Assignments ?? []) { kinds.Add(assignment.GetType().Name); } }
             if (node is OqlSelectExpression select)
@@ -283,9 +299,10 @@ public sealed class OqlMergeRegressionTests
             if (function is "LAST_VALUE" or "FIRST_VALUE" or "NTH_VALUE" or "RATIO_TO_REPORT" or "SUM" && random.Next(2) == 0)
             {
                 bool rows = random.Next(2) == 0;
-                string unit = rows ? "ROWS" : "RANGE";
+                string unit = rows ? new[] { "ROWS", "RANGE", "GROUPS" }[frameRandom.Next(3)] : "RANGE";
                 string[] bounds = rows ? ["UNBOUNDED PRECEDING", "1 PRECEDING", "CURRENT ROW", "9223372036854775807 FOLLOWING", "UNBOUNDED FOLLOWING"] :
                     ["UNBOUNDED PRECEDING", "CURRENT ROW", "UNBOUNDED FOLLOWING"];
+                if (rows && unit == "RANGE") { bounds[1] = "1.5 PRECEDING"; }
                 bool between = random.Next(2) == 0;
                 int first = random.Next(between ? bounds.Length - 1 : bounds.Length / 2 + 1);
                 string frame = bounds[first];
@@ -297,6 +314,8 @@ public sealed class OqlMergeRegressionTests
                     Seen(end); Seen("BETWEEN");
                 }
                 else { Seen("short"); }
+                string exclusion = new[] { "", "EXCLUDE NO OTHERS", "EXCLUDE CURRENT ROW", "EXCLUDE GROUP", "EXCLUDE TIES" }[frameRandom.Next(5)];
+                if (exclusion.Length > 0) { Seen(exclusion); frame += " " + exclusion; }
                 return function + "(" + arguments + ")" + modifiers + " OVER (ORDER BY q.o " + unit + " " + frame + ")";
             }
             string over;

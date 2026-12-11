@@ -17,6 +17,22 @@ namespace Assimalign.Cohesion.Database.Documents.Client.Tests;
 
 public sealed class DocumentClientWireTests
 {
+    [Theory(DisplayName = "Cohesion Test [Documents.Client] - Vector parameter refusal preserves an established connection")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task QueryAsync_VectorParameter_ShouldRefuseBeforeJsonEncodingAndKeepConnection(bool tcp)
+    {
+        await using var harness = await DocumentClientTestHarness.StartAsync(tcp);
+        await using var connection = await harness.Client.ConnectAsync(harness.Token);
+        await connection.CreateCollectionAsync("items", harness.Token);
+        Guid session = harness.Server.Sessions.ShouldHaveSingleItem().Id;
+        var parameters = new Dictionary<string, object?> { ["v"] = Types.DatabaseVector.Create([1f]) };
+        var failure = await Should.ThrowAsync<DocumentClientException>(async () => await connection.QueryAsync("SELECT $v FROM items", parameters, harness.Token));
+        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CD02008");
+        (await connection.QueryAsync("SELECT COUNT(*) FROM items", cancellationToken: harness.Token)).ShouldHaveSingleItem()[0].ShouldBe(0L);
+        harness.Server.Sessions.ShouldHaveSingleItem().Id.ShouldBe(session);
+    }
+
     [Theory(DisplayName = "Cohesion Test [Documents.Client] - SQL++ function categories preserve embedded values and Int64 types")]
     [InlineData(false)]
     [InlineData(true)]

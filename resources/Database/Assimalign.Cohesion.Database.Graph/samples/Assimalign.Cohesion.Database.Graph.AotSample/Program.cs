@@ -8,6 +8,7 @@ using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Graph;
 using Assimalign.Cohesion.Database.Graph.Language;
 using Assimalign.Cohesion.Database.Graph.Protocol;
+using Assimalign.Cohesion.Database.Indexing;
 using Assimalign.Cohesion.Database.Types;
 
 var builder = GraphDatabaseEngine.CreateBuilder("graph-aot");
@@ -19,6 +20,8 @@ var database = await engine.CreateDatabaseAsync("app", CancellationToken.None);
 await using var session = await database.CreateSessionAsync(CancellationToken.None);
 var parameters = new Dictionary<string, object?> { ["xs"] = Enumerable.Range(0, 317).ToArray() };
 int checks = 0;
+
+await CheckVectorSubstrate();
 
 var renderedPath = GraphQueryRequest.FromGql("MATCH p = SHORTEST 2 WALK GROUPS ((a WHERE a.k>0)->{0,3}(b) WHERE a.k<>b.k) RETURN p")
     .Statement.GqlExpression.Matches[0].ToString();
@@ -223,6 +226,36 @@ try
 catch (DatabaseException error) when (error.Diagnostics.Any(item => item.Code == "CG03013")) { checks++; }
 await session.ExecuteAsync("ALTER CURRENT GRAPH TYPE SET {}", cancellationToken: CancellationToken.None);
 checks++;
+await using (var modeDatabase = await engine.CreateDatabaseAsync("modes", CancellationToken.None))
+await using (var modeSession = await modeDatabase.CreateSessionAsync(CancellationToken.None))
+{
+    await modeSession.ExecuteAsync("ALTER CURRENT GRAPH TYPE SET {}", cancellationToken: CancellationToken.None);
+    await modeSession.ExecuteAsync("ALTER CURRENT GRAPH TYPE CLOSED", cancellationToken: CancellationToken.None);
+    await using (var shown = (DatabaseResultSet)await modeSession.ExecuteAsync("SHOW CURRENT GRAPH TYPE", cancellationToken: CancellationToken.None))
+    {
+        int rows = 0;
+        await foreach (var row in shown.GetRowsAsync(CancellationToken.None))
+        {
+            if (row.FieldCount != 3 || !Equals(row.GetValue(0), "modes") || !Equals(row.GetValue(1), "CLOSED") ||
+                !Equals(row.GetValue(2), "ALTER CURRENT GRAPH TYPE SET {} CLOSED"))
+            { throw new InvalidOperationException("Closed graph type SHOW mismatch."); }
+            rows++;
+        }
+        if (rows != 1) { throw new InvalidOperationException("Closed graph type SHOW row count mismatch."); }
+        checks++;
+    }
+    const string outside = "INSERT (:Outside)";
+    try
+    {
+        await modeSession.ExecuteAsync(outside, cancellationToken: CancellationToken.None);
+        throw new InvalidOperationException("Expected closed graph type refusal.");
+    }
+    catch (DatabaseException error) when (error.Diagnostics.Count == 1 && error.Diagnostics[0].Code == "CG03014") { checks++; }
+    await modeSession.ExecuteAsync("ALTER CURRENT GRAPH TYPE OPEN", cancellationToken: CancellationToken.None);
+    if ((await modeSession.ExecuteAsync(outside, cancellationToken: CancellationToken.None)).AffectedCount != 1)
+    { throw new InvalidOperationException("Reopened graph type write mismatch."); }
+    checks++;
+}
 Guid schemaLabel = Guid.NewGuid();
 await schema.SaveLabelAsync(new(schemaLabel, "SchemaSmoke"), CancellationToken.None);
 await schema.CreateConstraintAsync(new(schemaLabel, "schema_type", "p", Assimalign.Cohesion.Database.Types.DatabaseType.Int64), CancellationToken.None);
@@ -291,6 +324,46 @@ await Check("FOR k IN [3,3] CALL (k) { MERGE (n:CallSmoke {k:k}) ON CREATE SET n
 await Check("FOR k IN [1,2] CALL (k) { CREATE (:UnitSmoke {k:k}) } RETURN k", [[1L],[2L]]);
 await Check("MATCH (n:UnitSmoke) RETURN n.k ORDER BY n.k", [[1L],[2L]]);
 Console.WriteLine($"Graph NativeAOT: {checks}/{checks} checks passed.");
+
+async Task CheckVectorSubstrate()
+{
+    var query = DatabaseVector.Create([536870912f, 1f, 1073741824f, 2f, 1f, 3f, 5f, 7f, -1f, 1f, 1f]);
+    var candidate = DatabaseVector.Create([2147483648f, 1f, -1073741824f, 2f, 1f, 2f, 5f, -1f, 1f, 1f, 1f]);
+    byte[] encoded = DatabaseValueCodec.EncodeComponent(query);
+    if (DatabaseValueCodec.DecodeComponent(encoded) is not DatabaseVector decoded ||
+        !query.Equals(decoded) || query.CompareTo(candidate) >= 0 ||
+        encoded.AsSpan().SequenceCompareTo(DatabaseValueCodec.EncodeComponent(candidate)) >= 0)
+    {
+        throw new InvalidOperationException("Vector component or ordering mismatch.");
+    }
+    checks++;
+
+    // Coordinate products at positions 0 and 2 are +2^60 and -2^60. The four
+    // fixed lanes reduce to a dot product of -3. Sequential addition gives 30.
+    (VectorMetric Metric, long Bits)[] expected =
+    [
+        (VectorMetric.L2, 0x41E4_0000_0000_0000),
+        (VectorMetric.Cosine, 0x3FF0_0000_0000_0000),
+        (VectorMetric.InnerProduct, 0x4008_0000_0000_0000),
+        (VectorMetric.L1, 0x41EC_0000_0160_0000),
+    ];
+    foreach (var (metric, bits) in expected)
+    {
+        if (BitConverter.DoubleToInt64Bits(VectorDistance.Measure(metric, decoded, candidate)) != bits)
+        {
+            throw new InvalidOperationException($"Vector distance mismatch for {metric}.");
+        }
+        checks++;
+    }
+
+    (ulong EntryReference, DatabaseVector Vector)[] entries = [(9, candidate), (50, decoded), (2, candidate)];
+    var nearest = await ExactVectorSearch.FindNearestAsync(VectorMetric.L1, query, 2, entries.ToAsyncEnumerable(), CancellationToken.None);
+    if (nearest.Length != 2 || nearest.Span[0] != (50UL, 0d) || nearest.Span[1] != (2UL, 3758096395d))
+    {
+        throw new InvalidOperationException("Exact vector neighbor mismatch.");
+    }
+    checks++;
+}
 
 async Task Check(string query, long[][] expected)
 {

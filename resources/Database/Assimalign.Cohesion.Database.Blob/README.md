@@ -5,7 +5,7 @@ Catalog and Storage are components of this assembly; wire contracts live in `Blo
 
 ## Catalog component
 
-`src/Catalog/` owns versioned container and blob metadata, ownership and transactional publication.
+The internal catalog in `src/Internal/Catalog/` owns versioned container and blob metadata, ownership and transactional publication.
 
 ## Storage component
 

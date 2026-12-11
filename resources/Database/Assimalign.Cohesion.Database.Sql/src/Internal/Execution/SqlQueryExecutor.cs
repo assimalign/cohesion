@@ -45,7 +45,11 @@ internal sealed partial class SqlQueryExecutor
 
     internal static IReadOnlyDictionary<string, object?>? NormalizeParameters(IReadOnlyDictionary<string, object?>? parameters)
         => ParameterBindings.Normalize(parameters, name =>
-            new SqlPlanningException("CS01023", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.NormalizeParametersSqlPlanning, name)));
+            new SqlPlanningException("CS01023", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.NormalizeParametersSqlPlanning, name)),
+            static value =>
+            {
+                if (value is DatabaseVector) { throw new SqlExecutionException(SqlExecutionException.UnsupportedCode, ErrorMessages.VectorParameterUnsupported); }
+            });
 
     internal SqlCatalogSnapshot CaptureCatalogSnapshot()
     {

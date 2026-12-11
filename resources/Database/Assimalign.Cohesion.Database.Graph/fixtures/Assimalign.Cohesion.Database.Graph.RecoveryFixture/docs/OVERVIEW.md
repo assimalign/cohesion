@@ -11,5 +11,6 @@ allocated bytes per statement. `injectedKind` is -1 for no injection or 0/1/2 fo
 the optional payload defaults to 1024 bytes and lets the guards prove their allocation headroom.
 
 The typed-allocations mode takes the same arguments and measures writes after publishing
-required Int64 property declarations for both labels. Both modes report process architecture
-so the parent can verify native and x64 measurement hosts.
+required Int64 property declarations for both labels. The closed-allocations mode closes that
+type before warmup. Each mode reports process architecture so the parent can verify native and
+x64 measurement hosts.

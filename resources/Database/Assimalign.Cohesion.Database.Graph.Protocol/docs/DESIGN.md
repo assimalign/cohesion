@@ -1,5 +1,7 @@
 # Assimalign.Cohesion.Database.Graph.Protocol design
 
+The existing scalar envelope can carry a shared vector to statement admission, while a vector in a result is a protocol violation.
+
 This independently consumable contract library owns Graph framing payloads, validation and transferred values. Its direct contract references are Database.Protocol and Database.Types for scalar and diagnostic values. The engine and client use the same CLR DTO types and family singleton; there are no duplicate DTOs or type forwarders. Model request, planner, executor, catalog, storage and server state remain engine-owned.
 
 The arrows show references:

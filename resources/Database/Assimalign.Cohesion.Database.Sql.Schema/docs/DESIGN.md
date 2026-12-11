@@ -1,5 +1,7 @@
 # Assimalign.Cohesion.Database.Sql.Schema — Design
 
+Compiled columns and domains with vector storage fail validation with `UnsupportedType`.
+
 ## TYPE migration safety (#1447, SQ-A3)
 
 Same-name domain changes compare their effective storage facets on every referring column.

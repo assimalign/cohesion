@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Threading;
 using Assimalign.Cohesion.Database.Graph.Language;
+using Assimalign.Cohesion.Database.Graph.Protocol;
 
 using Assimalign.Cohesion.Database.Language;
 using Assimalign.Cohesion.Database.Types;
@@ -27,23 +28,83 @@ internal sealed class GraphPlanningException : DatabaseException
         catch (DatabaseTypeException error) when (argument)
         { throw new GraphPlanningException("CG02013", error.Message, innerException: error); }
         catch (DatabaseTypeException error) { throw FunctionFailed(function.Name, error); }
-        if (!type.Accepts(value) || !Finite(value))
+        if (!type.Accepts(value) || !SupportedScalars(value))
         {
             if (argument) { throw new GraphPlanningException("CG02013", string.Format(CultureInfo.CurrentCulture, ErrorMessages.FunctionValue, function.Name)); }
             throw FunctionContract(function.Name);
         }
     }
 
-    // Measure has already enforced depth/count bounds, including cyclic containers.
-    private static bool Finite(object? value)
+    // Measure has already bounded ordinary lists and maps. Graph entities are opaque to it.
+    private static bool SupportedScalars(object? value)
     {
+        if (value is DatabaseVector) { return false; }
+        if (value is GraphNode node) { return SupportedProperties(node.Properties); }
+        if (value is GraphRelationship edge) { return SupportedProperties(edge.Properties); }
+        if (value is GraphPath path)
+        {
+            if (path.Nodes is { } nodes)
+            { foreach (var item in nodes) { if (!SupportedProperties(item.Properties)) { return false; } } }
+            if (path.Relationships is { } edges)
+            { foreach (var item in edges) { if (!SupportedProperties(item.Properties)) { return false; } } }
+        }
         if (value is double number) { return double.IsFinite(number); }
         if (value is float single) { return float.IsFinite(single); }
         if (value is IReadOnlyDictionary<string, object?> map)
-        { foreach (var child in map.Values) { if (!Finite(child)) { return false; } } }
-        else if (value is IList list)
-        { foreach (var child in list) { if (!Finite(child)) { return false; } } }
+        { foreach (var pair in map) { if (!SupportedScalars(pair.Value)) { return false; } } }
+        else if (value is IList list && value is not byte[])
+        { foreach (var child in list) { if (!SupportedScalars(child)) { return false; } } }
         return true;
+    }
+
+    // Callback-created entities may contain shared or cyclic property collections. Examine each
+    // reachable container once by reference, without copying, mutating or imposing a wire limit.
+    private static bool SupportedProperties(IReadOnlyDictionary<string, object?>? properties)
+    {
+        if (properties is null) { return true; }
+        Stack<object>? pending = null;
+        HashSet<object>? visited = null;
+        foreach (var pair in properties)
+        { if (!Visit(pair.Value)) { return false; } }
+
+        while (pending is { Count: > 0 })
+        {
+            switch (pending.Pop())
+            {
+                case IReadOnlyDictionary<string, object?> map:
+                    foreach (var pair in map) { if (!Visit(pair.Value)) { return false; } }
+                    break;
+                case IList list:
+                    foreach (var item in list) { if (!Visit(item)) { return false; } }
+                    break;
+                case GraphPath path:
+                    if (path.Nodes is { } nodes)
+                    { foreach (var node in nodes) { if (!Visit(node.Properties)) { return false; } } }
+                    if (path.Relationships is { } edges)
+                    { foreach (var edge in edges) { if (!Visit(edge.Properties)) { return false; } } }
+                    break;
+            }
+        }
+        return true;
+
+        bool Visit(object? value)
+        {
+            if (value is DatabaseVector) { return false; }
+            object? container = value switch
+            {
+                GraphNode node => node.Properties,
+                GraphRelationship edge => edge.Properties,
+                GraphPath or IReadOnlyDictionary<string, object?> => value,
+                IList when value is not byte[] => value,
+                _ => null
+            };
+            if (container is not null)
+            {
+                visited ??= new HashSet<object>(ReferenceEqualityComparer.Instance) { properties };
+                if (visited.Add(container)) { (pending ??= new Stack<object>()).Push(container); }
+            }
+            return true;
+        }
     }
 
     internal GraphPlanningException(string code, string message, Location? location = null, Exception? innerException = null)

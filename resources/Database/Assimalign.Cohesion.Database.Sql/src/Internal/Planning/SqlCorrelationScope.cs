@@ -8,7 +8,7 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 /// <summary>A lexical scope, searched before its parent; views share the same execution frame.</summary>
 [global::System.Diagnostics.DebuggerDisplay("SqlCorrelationScope")]
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Sql.Internal.SqlCorrelationScope.DebugView))]
-internal sealed class SqlCorrelationScope
+internal class SqlCorrelationScope
 {
     private readonly object? _groupBy;
 
@@ -30,13 +30,20 @@ internal sealed class SqlCorrelationScope
 
     internal SqlOuterReference Resolve(SqlColumnReferenceExpression column)
     {
-        try { Local.ResolveLocalColumn(column); }
+        if (this is SqlLateralScope group)
+        {
+            group.CheckGroupAmbiguity(column);
+            group.CheckQualifier(column);
+        }
+        int ordinal;
+        try { ordinal = Local.ResolveLocalColumn(column); }
         catch (SqlPlanningException exception) when (exception.UnresolvedColumn is not null &&
             !exception.HasLocalQualifier && Parent is not null)
         {
             return Parent.Resolve(column);
         }
         var value = Local.Bind(column);
+        if (this is SqlLateralScope lateral) { lateral.Record(ordinal, column, value); }
         if (GroupBy is not null)
         {
             int key = -1;

@@ -310,6 +310,10 @@ public sealed class GraphDatabaseSession : DatabaseLanguageSession<GraphRequest>
         if (request.Statement.GqlExpression.TransactionCommand != GqlTransactionCommand.None &&
             !request.Statement.Diagnostics.Any(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error))
         {
+            if (request.Parameters is not null)
+            {
+                foreach (var pair in request.Parameters) { GraphCompositeValues.RefuseVectorParameter(pair.Value); }
+            }
             return ExecuteTransactionControlAsync(request, cancellationToken);
         }
         if (request.Statement.GqlExpression.SchemaCommand is { } schema &&
@@ -361,6 +365,8 @@ public sealed class GraphDatabaseSession : DatabaseLanguageSession<GraphRequest>
         if (command.GraphType is { } graphType)
         {
             return command.Kind == GqlSchemaObjectKind.GraphType && Enum.IsDefined(graphType.Operation) && graphType.Nodes is not null && graphType.Edges is not null &&
+                (graphType.Operation is not (GqlGraphTypeOperation.Close or GqlGraphTypeOperation.Open) ||
+                    graphType.Nodes.Count == 0 && graphType.Edges.Count == 0 && graphType.IsClosed is null) &&
                 !command.Drop && !command.IsText && !command.IfExists && command.Name is null && command.Definition is null &&
                 command.Variable is null && command.Property is null && command.Type is null && !command.Relationship;
         }

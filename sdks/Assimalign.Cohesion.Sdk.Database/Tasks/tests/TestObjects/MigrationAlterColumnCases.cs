@@ -72,7 +72,7 @@ internal static class MigrationAlterColumnCases
         }
         foreach (DatabaseType type in Enum.GetValues<DatabaseType>())
         {
-            if (type == DatabaseType.Null) { continue; }
+            if (type is DatabaseType.Null or DatabaseType.Vector) { continue; }
             yield return ($"storage-{type}", new("Value", type, true), new("Value", type, false));
             yield return ($"storage-nullable-{type}", new("Value", type, false), new("Value", type, true));
         }

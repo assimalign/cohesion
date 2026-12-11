@@ -13,7 +13,7 @@ representation — model-specific layouts live in the Storage components of each
   Temporary I/O failures refuse the statement without taking durable databases offline.
 
 - **Pages** — 8 KiB `Page` unit with a 96-byte header (id, LSN, CRC-32C checksum, type,
-  flags, slot bookkeeping), `SlottedPage` variable-length record layout, `PageSlot`
+  flags, slot bookkeeping), `SlottedPage` variable-length record layout and its internal `PageSlot`
   directory entries.
 - **Buffer pool** — an internal pin/unpin cache over a `StorageStream`;
   checksum stamped on write-back, verified on load. 4,096 pages (32 MiB) by default,

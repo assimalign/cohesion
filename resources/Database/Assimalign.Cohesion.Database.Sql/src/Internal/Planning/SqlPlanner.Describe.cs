@@ -176,7 +176,7 @@ internal sealed partial class SqlPlanner
                 SqlSelectPlan p => QueryDetail(p.Where is not null, p.OrderBy, p.IsDistinct, p.Limit, p.Offset) +
                     (p.Access is SqlOrderedIndexPath ? "; sort_removed=true; order_source=index" : ""),
                 SqlSystemViewPlan p => QueryDetail(p.Where is not null, p.OrderBy, p.IsDistinct, p.Limit, p.Offset),
-                SqlJoinPlan p => string.Join("; ", p.Steps.Select(step => $"{step.Kind}: {(recursiveDemand ? "demand-driven inputs" : step.Hash is not null ? metrics?.SpilledHash(step) == true ? "bounded hash" : "bounded in-memory hash" : step.Access is null ? "buffered inputs" : "correlated equality-prefix seek")}")) + "; " +
+                SqlJoinPlan p => string.Join("; ", p.Steps.Select(step => $"{step.Kind}: {(step is SqlLateralLoopStep ? "LateralLoop" : recursiveDemand ? "demand-driven inputs" : step.Hash is not null ? metrics?.SpilledHash(step) == true ? "bounded hash" : "bounded in-memory hash" : step.Access is null ? "buffered inputs" : "correlated equality-prefix seek")}")) + "; " +
                     QueryDetail(p.Where is not null, p.OrderBy, p.IsDistinct, p.Limit, p.Offset) + JoinSearchDetail(p),
                 SqlGroupPlan p => $"keys={p.Keys.Count}; aggregates={p.Aggregates.Count}; having={p.Having is not null}; " +
                     (p is not SqlGroupingSetsPlan extended ? "" : GroupingSetsDetail(extended)) +
@@ -290,11 +290,12 @@ internal sealed partial class SqlPlanner
                                 continue;
                             }
                             int treeId = nodes.Count;
-                            string algorithm = recursiveDemand ? treeStep.Kind == SqlJoinType.FullOuter ? "FullNestedLoop; unmatched=both" : treeStep.Access is not null ? "IndexNestedLoop" : "NestedLoop"
+                            string algorithm = treeStep is SqlLateralLoopStep lateralStep ? "LateralLoop; outer_refs=" + string.Join(", ", lateralStep.OuterReferences)
+                                : recursiveDemand ? treeStep.Kind == SqlJoinType.FullOuter ? "FullNestedLoop; unmatched=both" : treeStep.Access is not null ? "IndexNestedLoop" : "NestedLoop"
                                 : treeStep.Kind == SqlJoinType.FullOuter ? "FullHashJoin; unmatched=both"
                                 : treeStep.Hash is not null ? "HashJoin" : treeStep.Access is not null ? "IndexNestedLoop" : "NestedLoop";
                             string normalization = treeStep.Kind == SqlJoinType.RightOuter ? "; normalized RIGHT to LEFT; physical=LeftOuter" : string.Empty;
-                            Add("JoinStep", next.Parent, Target(join.Bindings[treeStep.Binding].Source),
+                            Add(treeStep is SqlLateralLoopStep ? "LateralLoop" : "JoinStep", next.Parent, Target(join.Bindings[treeStep.Binding].Source),
                                 detail: $"{treeStep.Kind}; {algorithm}{normalization}{HashPolicy(join, treeStep)}",
                                 actual: metrics?.ActualCandidates(treeStep));
                             if (treeStep.Access is not null)
@@ -401,7 +402,17 @@ internal sealed partial class SqlPlanner
             if (source.Derived is { } derived)
             {
                 int id = nodes.Count;
-                Add(derived.CatalogView is null ? "DerivedTable" : "View", parent, Target(source));
+                string? detail = null;
+                if (derived is SqlLateralRelation lateral)
+                {
+                    detail = "outer_refs=" + string.Join(", ", lateral.OuterReferences);
+                    if (metrics is not null)
+                    {
+                        var work = metrics.Analysis(lateral);
+                        detail += $"; executions={work?.LateralExecutions ?? 0}; rows={work?.Candidates ?? 0}";
+                    }
+                }
+                Add(derived.CatalogView is null ? "DerivedTable" : "View", parent, Target(source), detail: detail);
                 using var analysis = metrics?.EnterRelationAnalysis(derived);
                 Visit(derived.Query, id);
             }

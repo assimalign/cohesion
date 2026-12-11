@@ -15,7 +15,7 @@ namespace Assimalign.Cohesion.Database.Types;
 /// these boundaries). Supported runtime types: <c>bool</c>, <c>sbyte</c>,
 /// <c>short</c>, <c>int</c>, <c>long</c>, <c>float</c>, <c>double</c>,
 /// <c>decimal</c>, <c>string</c>, <c>byte[]</c>, <c>DateOnly</c>, <c>TimeOnly</c>,
-/// <c>DateTime</c>, <c>DateTimeOffset</c>, <c>TimeSpan</c>, <c>Guid</c>, and null.
+/// <c>DateTime</c>, <c>DateTimeOffset</c>, <c>TimeSpan</c>, <c>Guid</c>, <see cref="DatabaseVector"/>, and null.
 /// </remarks>
 public static class DatabaseValueCodec
 {
@@ -50,6 +50,7 @@ public static class DatabaseValueCodec
             case DateTimeOffset typed: writer.AppendDateTimeOffset(typed); break;
             case TimeSpan typed: writer.AppendTimeSpan(typed); break;
             case Guid typed: writer.AppendGuid(typed); break;
+            case DatabaseVector typed: writer.AppendVector(typed); break;
             default:
                 throw new DatabaseTypeException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.DatabaseValueCodecAppendDatabaseType, value.GetType()));
         }
@@ -82,6 +83,7 @@ public static class DatabaseValueCodec
             DatabaseType.DateTimeOffset => reader.ReadDateTimeOffset(),
             DatabaseType.TimeSpan => reader.ReadTimeSpan(),
             DatabaseType.Guid => reader.ReadGuid(),
+            DatabaseType.Vector => reader.ReadVector(),
             var other => throw new DatabaseTypeException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.DatabaseValueCodecReadDatabaseType, other)),
         };
     }

@@ -178,6 +178,8 @@ public sealed partial class GraphSchema
     /// <exception cref="DatabaseException">The statement work or retained-memory budget is exhausted (CG05004/CG05020).</exception>
     public ValueTask SavePropertyKeyAsync(GraphPropertyKeyMetadata definition, CancellationToken cancellationToken = default)
     {
+        // The catalog's on-disk type bound predates the shared vector tag.
+        if (definition.Type == Types.DatabaseType.Vector) { ValidatePropertyType(definition.Type); }
         GraphCatalogCodec.Validate(new CatalogRecord(property: definition));
         ValidatePropertyType(definition.Type);
         return WriteAsync(async op =>

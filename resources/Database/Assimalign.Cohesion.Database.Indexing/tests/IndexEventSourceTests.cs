@@ -30,6 +30,62 @@ public sealed class IndexEventSourceTests
 {
     private const ulong objectId = 9;
 
+    [Fact(DisplayName = "Cohesion Test [Database.Indexing] - Posting events: DDL, aborted-writer purge and damaged posting leaf carry only their declared fields (#1626)")]
+    public async Task MoveNextAsync_DamagedPostingLeaf_ShouldReportCorruptionAndBoundedEventPayloads()
+    {
+        // Arrange: an oversized inline payload promotes this term to its own external leaf.
+        string database = UniqueName();
+        await using var harness = new IndexTestHarness(name: database);
+        using var recorder = new IndexEventRecorder(EventLevel.Verbose);
+        var (manager, index) = await PostingTestModel.CreateAsync(harness);
+        var payload = new byte[PostingIndex.MaxPayloadLength];
+        "private position data"u8.CopyTo(payload);
+        var term = new PostingTerm(new IndexKey("private lexeme"u8.ToArray()), payload);
+        using (var bracket = harness.Storage.BeginTransaction())
+        {
+            await index.InsertAsync(bracket, PostingTestModel.View(10), 54321, 3, [term]);
+            await index.InsertAsync(bracket, PostingTestModel.View(11), 54322, 5, [term]);
+            bracket.Commit();
+        }
+        using (var purge = harness.Storage.BeginTransaction())
+        {
+            (await harness.IndexManager.PurgeWritersAsync(purge, new HashSet<TransactionSequence> { new(11) })).ShouldBe(2);
+            purge.Commit();
+        }
+        index.GetCounters(term.Term).ShouldBe(new PostingCounters(1, 1, 3));
+        long leaf = harness.Storage.GetOwnerIndexPages(PostingTestModel.Owner).Single(page =>
+        {
+            using var pin = harness.Storage.PageManager.GetPage(page);
+            return pin.Page.AsBodySpan().StartsWith("PGST"u8);
+        });
+        RewritePage(harness.Storage, leaf, body => body[4] = 99);
+
+        // Act: the attached cursor reaches the damaged page and emits one corruption event.
+        await using var cursor = index.OpenCursor(PostingTestModel.View(), term.Term);
+        var failure = await Should.ThrowAsync<IndexCorruptionException>(async () => await cursor.MoveNextAsync());
+        var drop = await harness.BeginAsync();
+        await manager.DropIndexAsync(drop, PostingTestModel.Owner, PostingTestModel.Name);
+        await harness.CommitAsync(drop);
+
+        // Assert: exact fields exclude the indexed lexeme, both references and all position data.
+        failure.Message.ShouldStartWith("CK06102");
+        failure.PageId.ShouldBe(leaf);
+        failure.FoundVersion.ShouldBe(99);
+        recorder.ShouldHaveNoInstrumentationError();
+        var events = recorder.For(database);
+        events.Select(e => e.EventId).ShouldBe([1, 8, 4, 2]);
+        events[0].PayloadNames.ShouldBe(["database", "objectId", "index", "kind"]);
+        events[0].Payload.ShouldBe([database, (long)PostingTestModel.Owner, PostingTestModel.Name, nameof(IndexKind.Posting)]);
+        events[1].PayloadNames.ShouldBe(["database", "writers", "entriesRemoved", "durationMilliseconds"]);
+        events[1].Payload!.Take(3).ShouldBe([database, 1, 2L]);
+        ((double)events[1].Payload![3]!).ShouldBeGreaterThanOrEqualTo(0);
+        events[2].Level.ShouldBe(EventLevel.Error);
+        events[2].PayloadNames.ShouldBe(["database", "index", "pageId", "formatVersion"]);
+        events[2].Payload.ShouldBe([database, PostingTestModel.Name, leaf, 99]);
+        events[3].PayloadNames.ShouldBe(["database", "objectId", "index"]);
+        events[3].Payload.ShouldBe([database, (long)PostingTestModel.Owner, PostingTestModel.Name]);
+    }
+
     [Fact(DisplayName = "Cohesion Test [Database.Indexing] - IndexEventSource: Should be named for its assembly")]
     public void GetName_IndexEventSource_ShouldEqualAssemblyName()
     {

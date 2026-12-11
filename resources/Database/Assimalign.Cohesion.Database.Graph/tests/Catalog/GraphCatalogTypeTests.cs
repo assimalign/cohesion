@@ -12,7 +12,7 @@ namespace Assimalign.Cohesion.Database.Graph.Catalog.Tests;
 
 public sealed class GraphCatalogTypeTests
 {
-    [Theory(DisplayName = "Cohesion Test [Graph.Catalog] - Graph types: every new kind round-trips only at v5")]
+    [Theory(DisplayName = "Cohesion Test [Graph.Catalog] - Graph types: every new kind round-trips only at v6")]
     [InlineData(6)]
     [InlineData(7)]
     [InlineData(8)]
@@ -32,7 +32,7 @@ public sealed class GraphCatalogTypeTests
         var decoded = GraphCatalogCodec.Decode(bytes);
 
         // Assert
-        bytes[17].ShouldBe((byte)5);
+        bytes[17].ShouldBe((byte)6);
         decoded.Kind.ShouldBe(kind);
         decoded.Id.ShouldBe(GraphCatalog.GraphTypeId);
         decoded.Name.ShouldBe(record.Name);
@@ -47,10 +47,35 @@ public sealed class GraphCatalogTypeTests
             (decoded.EdgeType!.SourceNodeType, decoded.EdgeType.TargetNodeType).ShouldBe(("N", "M"));
             decoded.EdgeType.Properties.ShouldHaveSingleItem().Required.ShouldBeTrue();
         }
-        foreach (byte version in new byte[] { 3, 4 })
+        foreach (byte version in new byte[] { 3, 4, 5 })
         {
             bytes[17] = version;
             Should.Throw<GraphCatalogException>(() => GraphCatalogCodec.Decode(bytes)).Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG06019");
+        }
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Graph.Catalog] - Mode: only an empty payload or one CLOSED byte identifies CURRENT")]
+    [InlineData("")]
+    [InlineData("01")]
+    [InlineData("00")]
+    [InlineData("02")]
+    [InlineData("0100")]
+    public void Decode_CurrentModePayload_ShouldAcceptOnlyCanonicalModes(string hex)
+    {
+        // Arrange
+        byte[] marker = GraphCatalogCodec.Encode(new CatalogRecord(graphType: GraphTypeDeclaration.Create()), new TransactionSequence(7));
+        byte[] bytes = [.. marker, .. Convert.FromHexString(hex)];
+
+        // Act / Assert
+        if (hex is "" or "01")
+        {
+            var record = GraphCatalogCodec.Decode(bytes);
+            record.GraphType!.IsClosed.ShouldBe(hex == "01");
+            GraphCatalogCodec.Encode(record, new TransactionSequence(7)).ShouldBe(bytes);
+        }
+        else
+        {
+            Should.Throw<GraphCatalogException>(() => GraphCatalogCodec.Decode(bytes)).Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG06006");
         }
     }
 

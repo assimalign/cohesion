@@ -139,6 +139,8 @@ internal sealed partial class DocumentPlanner
         {
             if (specification.Frame is { } frame && specification.OrderBy.Count == 0)
             { throw new DocumentPlanningException("CD01048", ErrorMessages.WindowFrameOrderRequired, frame.Location); }
+            if (specification.OrderBy.Count > 1 && specification.Frame is { Unit: OqlWindowFrameUnit.Range, HasOffset: true } range)
+            { throw new DocumentPlanningException("CD01054", ErrorMessages.WindowRangeOrderArity, range.Location); }
             foreach (var key in specification.PartitionBy) { ValidateNoNestedWindow(key); Validate(key, true, functions: functions); ValidateQueryMetadata(key, query, outerNames); }
             foreach (var order in specification.OrderBy)
             {
@@ -259,8 +261,9 @@ internal sealed partial class DocumentPlanner
         var defaultEnd = orderedDefault ? OqlWindowBoundKind.CurrentRow : OqlWindowBoundKind.UnboundedFollowing;
         return (left?.Unit ?? OqlWindowFrameUnit.Range) == (right?.Unit ?? OqlWindowFrameUnit.Range) &&
             (left?.Start.Kind ?? OqlWindowBoundKind.UnboundedPreceding) == (right?.Start.Kind ?? OqlWindowBoundKind.UnboundedPreceding) &&
-            (left?.Start.Offset ?? 0) == (right?.Start.Offset ?? 0) &&
+            (left?.Exclusion ?? OqlWindowExclusion.NoOthers) == (right?.Exclusion ?? OqlWindowExclusion.NoOthers) &&
+            (left?.Start.RangeOffset ?? 0) == (right?.Start.RangeOffset ?? 0) &&
             (left?.End.Kind ?? defaultEnd) == (right?.End.Kind ?? defaultEnd) &&
-            (left?.End.Offset ?? 0) == (right?.End.Offset ?? 0);
+            (left?.End.RangeOffset ?? 0) == (right?.End.RangeOffset ?? 0);
     }
 }

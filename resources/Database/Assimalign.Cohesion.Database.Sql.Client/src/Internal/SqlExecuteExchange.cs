@@ -62,6 +62,7 @@ internal sealed class SqlExecuteExchange : DatabaseProtocolExchange<DatabaseClie
                     var decoded = new List<DatabaseClientColumn>(header.Columns.Count);
                     foreach ((string name, byte type, int? maxLength) in header.Columns)
                     {
+                        if ((DatabaseType)type == DatabaseType.Vector) { throw new ProtocolException(ErrorMessages.VectorResultUnsupported); }
                         decoded.Add(new DatabaseClientColumn(name, (DatabaseType)type, maxLength));
                     }
                     columns = decoded;
@@ -104,6 +105,7 @@ internal sealed class SqlExecuteExchange : DatabaseProtocolExchange<DatabaseClie
         var reader = new DatabaseKeyReader(payload);
         while (!reader.IsAtEnd)
         {
+            if (reader.PeekType() == DatabaseType.Vector) { throw new ProtocolException(ErrorMessages.VectorResultUnsupported); }
             values.Add(DatabaseValueCodec.Read(ref reader));
         }
         return [.. values];

@@ -11,6 +11,17 @@ namespace Assimalign.Cohesion.Database.Sql.Schema.Tests;
 
 public class CompiledSchemaValidationTests
 {
+    [Fact(DisplayName = "Cohesion Test [Database] - Compiled schema validation rejects vector columns and domains")]
+    public void Create_VectorColumnAndDomain_ShouldReportUnsupportedTypes()
+    {
+        var table = new CompiledSchemaTable("items", "Row", [new CompiledSchemaColumn("v", DatabaseType.Vector, true)], null, [], []);
+        var domain = new CompiledSchemaType("embedding", DatabaseType.Vector, null, null);
+        var failure = Should.Throw<SqlSchemaValidationException>(() => new SqlCompiledSchema(
+            SqlCompiledSchema.CurrentFormat, "items", false, [domain], [table], []));
+        failure.Errors.ShouldContain(error => error.Code == SqlSchemaValidationErrorCode.UnsupportedType && error.Declaration.Contains("embedding"));
+        failure.Errors.ShouldContain(error => error.Code == SqlSchemaValidationErrorCode.UnsupportedType && error.Declaration.Contains("columns.v"));
+    }
+
     [Fact(DisplayName = "Cohesion Test [Database] - Compiled schema validation: malformed AST reports named declaration paths")]
     public void Create_WithMalformedAst_ShouldReportNamedDeclarationPaths()
     {

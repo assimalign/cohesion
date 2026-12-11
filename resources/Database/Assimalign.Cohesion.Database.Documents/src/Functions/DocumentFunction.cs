@@ -25,6 +25,7 @@ public abstract class DocumentFunction
         ArgumentOutOfRangeException.ThrowIfLessThan(maximumArguments, minimumArguments);
         if (nullBehavior is not (DocumentNullBehavior.PropagateMissingOrNull or DocumentNullBehavior.CalledOnNullOrMissingInput))
         { throw new ArgumentOutOfRangeException(nameof(nullBehavior), nullBehavior, ErrorMessages.FunctionMetadataInvalid); }
+        if (returnType == DatabaseType.Vector) { throw DatabaseException.CreateDocumentsFailure("CD02008", ErrorMessages.FunctionMetadataInvalid); }
         if (returnType is not (DatabaseType.Null or DatabaseType.Boolean or DatabaseType.Int64 or DatabaseType.Decimal or DatabaseType.String or DatabaseType.Json))
         { throw new ArgumentOutOfRangeException(nameof(returnType), returnType, ErrorMessages.FunctionMetadataInvalid); }
         foreach (var argument in argumentKinds)

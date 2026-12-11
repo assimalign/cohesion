@@ -297,6 +297,11 @@ internal sealed partial class SqlPlanner
         }
         if (reference is SqlDerivedTableReference derived)
         {
+            if (derived.IsLateral && OuterDependencies is SqlLateralGroupPrefix prefix && ReferenceEquals(owner, prefix.Owner))
+            {
+                // The first member of an aliased group can read the surrounding prefix.
+                return ResolveLateralRelation(derived, prefix.Owner, [], [], null);
+            }
             return BindDerivedTable(derived, owner);
         }
         var named = (SqlTableReference)reference;

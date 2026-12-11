@@ -43,7 +43,6 @@ internal static class SqlUnsupportedVocabulary
         new("WITHIN", "WITHIN GROUP", SqlWordPosition.Rule),
         new("ANY", "ANY array comparison", SqlWordPosition.Rule),
         new("SOME", "SOME array comparison", SqlWordPosition.Rule),
-        new("LATERAL", "LATERAL subquery", SqlWordPosition.Rule),
         new("~", "infix ~ operator", SqlWordPosition.Rule),
     ];
 

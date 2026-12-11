@@ -73,12 +73,29 @@ public class GqlLanguageProfileTests
         tokenTypes.ShouldBe([TokenType.Keyword, TokenType.Keyword]);
     }
 
+    [Theory(DisplayName = "Cohesion Test [Graph.Language] - Graph type modes: contextual words keep their identifier tokens")]
+    [InlineData("open")]
+    [InlineData("closed")]
+    public void ToLexerOptions_ModeWord_ShouldRemainAnIdentifier(string word)
+    {
+        // Arrange
+        var lexer = new TokenLexer(word, GqlLanguageProfile.Instance.ToLexerOptions());
+        var types = new List<TokenType>();
+
+        // Act
+        foreach (var token in lexer) { types.Add(token.Type); }
+
+        // Assert
+        types.ShouldContain(TokenType.Identifier);
+        types.ShouldNotContain(TokenType.Keyword);
+    }
+
     [Fact]
     public void Profile_AdvertisesOnlyExecutableClauses()
     {
         GqlLanguageProfile.Instance.Clauses.ShouldBe([
             GqlClauses.Match, GqlClauses.QuantifiedPath, GqlClauses.PathMode, GqlClauses.PathSelector, GqlClauses.OptionalMatch, GqlClauses.Explain, GqlClauses.Return, GqlClauses.SetOperation, GqlClauses.UnionDistinct, GqlClauses.UnionAll, GqlClauses.Except, GqlClauses.ExceptDistinct, GqlClauses.ExceptAll, GqlClauses.Intersect, GqlClauses.IntersectDistinct, GqlClauses.IntersectAll, GqlClauses.Otherwise, GqlClauses.Next, GqlClauses.With, GqlClauses.Call, GqlClauses.GroupBy, GqlClauses.OrderBy, GqlClauses.Offset, GqlClauses.Skip, GqlClauses.Limit, GqlClauses.Exists, GqlClauses.Case, GqlClauses.ListComprehension, GqlClauses.PatternComprehension, GqlClauses.ListSlice, GqlClauses.Reduce, GqlClauses.ListPredicate, GqlClauses.Create, GqlClauses.Insert, GqlClauses.Merge,
-            GqlClauses.Set, GqlClauses.Remove, GqlClauses.Delete, GqlClauses.DetachDelete, GqlClauses.Where, GqlClauses.Filter, GqlClauses.Let, GqlClauses.For, GqlClauses.Unwind, GqlClauses.Show, GqlClauses.AlterCurrentGraphType, GqlClauses.Savepoint, GqlClauses.ReleaseSavepoint, GqlClauses.RollbackToSavepoint, GqlClauses.CreateIndex, GqlClauses.CreateTextIndex, GqlClauses.DropIndex, GqlClauses.CreateConstraint, GqlClauses.DropConstraint, GqlClauses.CreateLabel, GqlClauses.DropLabel, GqlClauses.CreateRelationshipType, GqlClauses.DropRelationshipType,
+            GqlClauses.Set, GqlClauses.Remove, GqlClauses.Delete, GqlClauses.DetachDelete, GqlClauses.Where, GqlClauses.Filter, GqlClauses.Let, GqlClauses.For, GqlClauses.Unwind, GqlClauses.Show, GqlClauses.AlterCurrentGraphType, GqlClauses.CloseCurrentGraphType, GqlClauses.OpenCurrentGraphType, GqlClauses.Savepoint, GqlClauses.ReleaseSavepoint, GqlClauses.RollbackToSavepoint, GqlClauses.CreateIndex, GqlClauses.CreateTextIndex, GqlClauses.DropIndex, GqlClauses.CreateConstraint, GqlClauses.DropConstraint, GqlClauses.CreateLabel, GqlClauses.DropLabel, GqlClauses.CreateRelationshipType, GqlClauses.DropRelationshipType,
             GqlClauses.LabelExpression]);
     }
 

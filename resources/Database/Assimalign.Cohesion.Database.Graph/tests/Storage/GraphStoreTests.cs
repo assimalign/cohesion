@@ -10,6 +10,7 @@ using Assimalign.Cohesion.Database.Indexing;
 using Assimalign.Cohesion.Database.Indexing.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Transactions;
+using Assimalign.Cohesion.Database.Types;
 using Shouldly;
 using Xunit;
 
@@ -17,6 +18,26 @@ namespace Assimalign.Cohesion.Database.Graph.Storage.Tests;
 
 public sealed partial class GraphStoreTests
 {
+    [Fact(DisplayName = "Cohesion Test [Graph] - Direct store refuses vector properties and index keys and preserves the transaction")]
+    public async Task SearchIndexAsync_VectorValue_ShouldRefuseWritesAndLookupsWithGraphCode()
+    {
+        await using var fixture = new Fixture();
+        var writer = await fixture.Begin();
+        await fixture.Store.CreateIndexAsync("Person", "p", writer);
+        var vector = DatabaseVector.Create([1f]);
+        var node = new StoredGraphNode((ulong)fixture.Storage.ReserveTransactionSequence(), ["Person"], Properties("p", vector));
+        var write = await Should.ThrowAsync<ArgumentException>(async () =>
+            await fixture.Store.CreateNodeAsync(node, TestLabelIds.All, writer));
+        write.Data[nameof(Diagnostic.Code)].ShouldBe("CG03003");
+        fixture.Store.FindNode(node.Id, writer.Snapshot).ShouldBeNull();
+
+        var bound = await Should.ThrowAsync<ArgumentException>(async () =>
+            await fixture.Store.SearchIndexAsync("Person", "p", vector, writer.Snapshot));
+        bound.Data[nameof(Diagnostic.Code)].ShouldBe("CG03003");
+        (await fixture.Store.SearchIndexAsync("Person", "p", 1L, writer.Snapshot)).ShouldBeEmpty();
+        await fixture.Coordinator.CommitAsync(writer);
+    }
+
     [Fact]
     public async Task RelationshipsPublishBothAdjacenciesAndRollbackRemovesAllEffects()
     {

@@ -223,6 +223,7 @@ public abstract class SqlScalarFunction : SqlFunction
     /// <exception cref="ArgumentNullException"><paramref name="name"/> or <paramref name="body"/> is null.</exception>
     /// <exception cref="ArgumentException"><paramref name="name"/> is blank, or the function is called on NULL input and a parameter type cannot hold NULL.</exception>
     /// <exception cref="NotSupportedException">A type argument has no SQL type.</exception>
+    /// <exception cref="DatabaseException">An argument or result type is a dense vector (CS05057).</exception>
     public static SqlScalarFunction Create<T1, TResult>(string name, Func<T1, TResult> body,
         SqlFunctionVolatility volatility = SqlFunctionVolatility.Volatile,
         SqlNullBehavior nullBehavior = SqlNullBehavior.ReturnsNullOnNullInput)
@@ -244,6 +245,7 @@ public abstract class SqlScalarFunction : SqlFunction
     /// <exception cref="ArgumentNullException"><paramref name="name"/> or <paramref name="body"/> is null.</exception>
     /// <exception cref="ArgumentException"><paramref name="name"/> is blank, or the function is called on NULL input and a parameter type cannot hold NULL.</exception>
     /// <exception cref="NotSupportedException">A type argument has no SQL type.</exception>
+    /// <exception cref="DatabaseException">An argument or result type is a dense vector (CS05057).</exception>
     public static SqlScalarFunction Create<T1, T2, TResult>(string name, Func<T1, T2, TResult> body,
         SqlFunctionVolatility volatility = SqlFunctionVolatility.Volatile,
         SqlNullBehavior nullBehavior = SqlNullBehavior.ReturnsNullOnNullInput)
@@ -266,6 +268,7 @@ public abstract class SqlScalarFunction : SqlFunction
     /// <exception cref="ArgumentNullException"><paramref name="name"/> or <paramref name="body"/> is null.</exception>
     /// <exception cref="ArgumentException"><paramref name="name"/> is blank, or the function is called on NULL input and a parameter type cannot hold NULL.</exception>
     /// <exception cref="NotSupportedException">A type argument has no SQL type.</exception>
+    /// <exception cref="DatabaseException">An argument or result type is a dense vector (CS05057).</exception>
     public static SqlScalarFunction Create<T1, T2, T3, TResult>(string name, Func<T1, T2, T3, TResult> body,
         SqlFunctionVolatility volatility = SqlFunctionVolatility.Volatile,
         SqlNullBehavior nullBehavior = SqlNullBehavior.ReturnsNullOnNullInput)
@@ -289,6 +292,7 @@ public abstract class SqlScalarFunction : SqlFunction
     /// <exception cref="ArgumentNullException"><paramref name="name"/> or <paramref name="body"/> is null.</exception>
     /// <exception cref="ArgumentException"><paramref name="name"/> is blank, or the function is called on NULL input and a parameter type cannot hold NULL.</exception>
     /// <exception cref="NotSupportedException">A type argument has no SQL type.</exception>
+    /// <exception cref="DatabaseException">An argument or result type is a dense vector (CS05057).</exception>
     public static SqlScalarFunction Create<T1, T2, T3, T4, TResult>(string name, Func<T1, T2, T3, T4, TResult> body,
         SqlFunctionVolatility volatility = SqlFunctionVolatility.Volatile,
         SqlNullBehavior nullBehavior = SqlNullBehavior.ReturnsNullOnNullInput)

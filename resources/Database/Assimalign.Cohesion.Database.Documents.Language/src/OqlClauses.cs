@@ -129,9 +129,24 @@ public static class OqlClauses
     public const string WindowRows = "ROWS window frame";
 
     /// <summary>
-    /// An offset-free peer-based window frame.
+    /// A window frame delimited by ordering key values.
     /// </summary>
     public const string WindowRange = "RANGE window frame";
+
+    /// <summary>
+    /// A value-distance window frame with a numeric offset.
+    /// </summary>
+    public const string WindowRangeOffset = "RANGE offset window frame";
+
+    /// <summary>
+    /// A window frame counting peer groups.
+    /// </summary>
+    public const string WindowGroups = "GROUPS window frame";
+
+    /// <summary>
+    /// Explicit member exclusion from a window frame.
+    /// </summary>
+    public const string WindowExclude = "EXCLUDE window frame";
 
     /// <summary>
     /// Explicit NULL and MISSING treatment in a window call.

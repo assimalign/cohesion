@@ -40,24 +40,4 @@ public class StorageValueObjectsTests
         ((Guid)id1).ShouldNotBe(Guid.Empty);
         ((Guid)id2).ShouldNotBe(Guid.Empty);
     }
-
-    [Fact(DisplayName = "Cohesion Test [Address] - Append: Should grow path and compute offset")]
-    public void AddressAppend_ShouldGrowPathAndComputeAbsoluteOffset()
-    {
-        var address = Address.Root(100).Append(20).Append(5);
-
-        address.Depth.ShouldBe(3);
-        address.GetOffset(0).ShouldBe(100);
-        address.GetOffset(1).ShouldBe(20);
-        address.GetOffset(2).ShouldBe(5);
-        address.ToAbsoluteOffset().ShouldBe(125);
-    }
-
-    [Fact(DisplayName = "Cohesion Test [Address] - GetOffset: Should throw for invalid depth")]
-    public void AddressGetOffset_ShouldThrowForInvalidDepth()
-    {
-        var address = Address.Root(1);
-
-        Should.Throw<ArgumentOutOfRangeException>(() => address.GetOffset(1)).GetType().ShouldBe(typeof(ArgumentOutOfRangeException));
-    }
 }

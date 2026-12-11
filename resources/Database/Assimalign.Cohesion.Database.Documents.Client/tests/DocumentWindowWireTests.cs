@@ -60,6 +60,32 @@ public sealed class DocumentWindowWireTests
         rows.Columns.Select(column => column.Type).ShouldBe(new[] { DatabaseType.Decimal, DatabaseType.Decimal });
     }
 
+    [Theory(DisplayName = "Cohesion Test [Documents.Client] - RANGE and GROUPS preserve values and connection reuse after a located arity error")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Query_RangeAndExcludedGroups_ShouldReuseConnectionAsync(bool tcp)
+    {
+        // Arrange
+        await using var harness = await DocumentClientTestHarness.StartAsync(tcp);
+        await using var connection = await harness.Client.ConnectAsync(harness.Token);
+        const string invalid = "SELECT COUNT(*) OVER (ORDER BY x,x RANGE 1 PRECEDING) FROM [] AS x";
+
+        // Act
+        var failure = await Should.ThrowAsync<DocumentClientException>(async () =>
+            await connection.QueryAsync(invalid, cancellationToken: harness.Token));
+        var rows = await connection.QueryAsync("SELECT COUNT(*) OVER (ORDER BY x RANGE 1.5 PRECEDING) AS nearby," +
+            "SUM(x) OVER (ORDER BY x GROUPS 1 PRECEDING EXCLUDE GROUP) AS previous FROM [1,2,2,4] AS x ORDER BY x",
+            cancellationToken: harness.Token);
+
+        // Assert
+        var diagnostic = failure.Diagnostics.ShouldHaveSingleItem();
+        diagnostic.Code.ShouldBe("CD01054");
+        diagnostic.Start.ShouldBe(invalid.IndexOf("RANGE", StringComparison.Ordinal));
+        rows.Select(row => row["nearby"]).ShouldBe(new object?[] { 1L, 3L, 3L, 1L });
+        rows.Select(row => row["previous"]).ShouldBe(new object?[] { null, 1m, 1m, 4m });
+        rows.Columns.Select(column => column.Type).ShouldBe(new[] { DatabaseType.Int64, DatabaseType.Decimal });
+    }
+
     [Theory(DisplayName = "Cohesion Test [Documents.Client] - Windows: memory refusal is structured and a later query reuses the connection")]
     [InlineData(false)]
     [InlineData(true)]

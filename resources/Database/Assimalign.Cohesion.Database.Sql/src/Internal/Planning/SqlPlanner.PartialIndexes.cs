@@ -42,6 +42,7 @@ internal sealed partial class SqlPlanner
         if (!partial) { return plan; }
 
         var nullable = new bool[plan.Bindings.Count];
+        bool lateralLoop = false;
         HashSet<SqlJoinStep>? probeSteps = plan.Tree is null ? null : new(ReferenceEqualityComparer.Instance);
         if (plan.Tree is { } tree)
         {
@@ -50,6 +51,7 @@ internal sealed partial class SqlPlanner
             while (pending.TryPop(out var node))
             {
                 if (node.Step is not { } step) { continue; }
+                lateralLoop |= step is SqlLateralLoopStep;
                 if (node.Right!.Step is null) { probeSteps!.Add(step); }
                 if (step.Kind is SqlJoinType.LeftOuter or SqlJoinType.RightOuter or SqlJoinType.FullOuter)
                 { foreach (int input in node.Right!.Leaves()) { nullable[input] = true; } }
@@ -115,6 +117,9 @@ internal sealed partial class SqlPlanner
             var access = SelectAccessPath(table, bounds, restrictions: restrictions[i], offset: binding.Offset);
             if (access is SqlPartialIndexSeekPath) { inputs[i] = inputs[i] with { Access = access }; }
         }
+        // The lateral loop can scan stored leaves through a proven partial index.
+        // Its join steps buffer independent inputs and perform no per-row index probe.
+        if (lateralLoop) { return plan with { Inputs = inputs }; }
         var steps = plan.Steps.ToArray();
         var replacements = new Dictionary<SqlJoinStep, SqlJoinStep>(ReferenceEqualityComparer.Instance);
         for (int i = 0; i < steps.Length; i++)

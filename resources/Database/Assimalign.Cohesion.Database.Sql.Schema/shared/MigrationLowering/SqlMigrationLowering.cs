@@ -13,7 +13,7 @@ using ErrorMessages = Assimalign.Cohesion.Database.Sql.Schema.Internal.SqlMigrat
 namespace Assimalign.Cohesion.Database.Sql.Schema.Internal;
 
 /// <summary>Per-statement ALTER COLUMN lowering, shared without an engine dependency.</summary>
-internal static class SqlMigrationLowering
+internal static partial class SqlMigrationLowering
 {
     // The caller owns literal parsing and its diagnostic carrier. No callbacks or state are retained.
     internal static void RenderAlterColumns(SqlSchemaMigrationOperation operation,
@@ -118,6 +118,7 @@ internal static class SqlMigrationLowering
     internal static DatabaseTypeInfo ResolveAlterColumnType(CompiledSchemaColumn column, out string? domain)
     {
         domain = null;
+        RefuseVectorColumn(column);
         if (column.CustomType is not { } declared)
         {
             return new DatabaseTypeInfo(column.Type, column.MaxLength, column.Precision,
@@ -171,6 +172,7 @@ internal static class SqlMigrationLowering
 
     internal static string TypeName(CompiledSchemaColumn column)
     {
+        RefuseVectorColumn(column);
         if (column.CustomType is { } declared)
         {
             // A domain's name or a built-in type name as declared, which the engine's DDL
@@ -300,9 +302,10 @@ internal static class SqlMigrationLowering
         {
             throw new ArgumentException(SqlTypeModifiers.GetError(name, null, null), nameof(name));
         }
+        // LATERAL introduces a FROM item and remains usable as a domain name.
         foreach (string keyword in SqlLanguageProfile.Instance.Keywords)
         {
-            if (string.Equals(keyword, name, StringComparison.OrdinalIgnoreCase))
+            if (keyword != "LATERAL" && string.Equals(keyword, name, StringComparison.OrdinalIgnoreCase))
             {
                 throw new ArgumentException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.RulesValidateSqlDomainNameArgument, name), nameof(name));
             }
@@ -334,7 +337,7 @@ internal static class SqlMigrationLowering
             DatabaseType.Decimal => "NUMERIC",
             DatabaseType.Character => "CHAR(1)",
             DatabaseType.Binary => "BINARY",
-            DatabaseType.Null => "unknown",
+            DatabaseType.Null or DatabaseType.Vector => "unknown",
             _ when !Enum.IsDefined(type) => "unknown",
             _ => TypeName(new CompiledSchemaColumn("type", type, true)),
         };

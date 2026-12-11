@@ -175,6 +175,7 @@ internal static class GraphRecordCodec
                 case decimal value: output.Write((byte)11); output.Write(value); break;
                 case double value when double.IsFinite(value): output.Write((byte)12); output.Write(value); break;
                 case float value when float.IsFinite(value): output.Write((byte)13); output.Write(value); break;
+                case DatabaseVector: throw new GraphUnsupportedPropertyException();
                 default: throw new ArgumentException(ErrorMessages.GraphRecordCodecPropertiesArgument);
             }
         }
@@ -250,6 +251,7 @@ internal static class GraphRecordCodec
             string text => IndexKey.From(writer.AppendBinary(Encoding.BigEndianUnicode.GetBytes(text))),
             decimal or byte or sbyte or short or ushort or int or uint or long or ulong or double or float
                 => IndexKey.From(writer.AppendFloat64(NumberKey(value))),
+            DatabaseVector => throw new GraphUnsupportedPropertyException(),
             _ => throw new ArgumentException(ErrorMessages.GraphRecordCodecTryKeyArgument, nameof(value))
         };
         return key.Length <= MaximumKeyPrefix;

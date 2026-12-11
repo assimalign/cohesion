@@ -59,7 +59,7 @@ error and has no production diagnostic code.
 
 | Previous code | Code | Condition family |
 |---|---|---|
-| COHDBL001 | CK00001 | Unsupported language clause |
+| COHDBL001 | CK00001 | Unsupported language clause, including a direct LATERAL source item in UPDATE FROM, DELETE USING or MERGE USING |
 | New (#1789, EN-X1) | CK05001 | Engine temporary physical-byte quota exceeded |
 | New (#1789, EN-X1) | CK05002 | Statement temporary physical-byte quota exceeded |
 | New (#1789, EN-X1) | CK05003 | Temporary page would cross the engine free-space reserve |
@@ -71,8 +71,8 @@ error and has no production diagnostic code.
 | COHDBS003 | CK06003 | Record or page corruption |
 | New (#1283) | CK06006 | Write admission paused for a pending journal checkpoint (Degraded health) |
 | New (owner decisions 115 and 121) | CK06007 | Unix root grants group write or access to others; a named foreign entry, failed directory inspection or failed mode change prevents automatic tightening |
-| COHDBI001 | CK06101 | Index format refusal |
-| COHDBI002 | CK06102 | Index corruption |
+| COHDBI001 | CK06101 | A registered index root has an unsupported physical format |
+| COHDBI002 | CK06102 | An attached index reaches damaged metadata or node data |
 | COHDBP001 | CK07001 | Diagnostic truncation notice |
 | COHDBP002 | CK07002 | Transaction status refusal |
 | COHDBTCP001 | CK07101 | TCP listener host/address refusal |
@@ -151,12 +151,13 @@ structured-carrier messages remain unprefixed.
 | New (#1720, SQ-H2 fixes) | CS00010 | Language/syntax — GROUPING SETS inside ROLLUP or CUBE (42601) |
 | New (#1526, SQ-W1) | CS00011 | Window function argument count or call modifier (42601) |
 | New (#1012, SQ-I1) | CS00012 | Malformed or incomplete transaction isolation mode (42601) |
+| New (#1792) | CS00013 | LATERAL introduces a source other than a parenthesized query, including a table function |
 | COHSQLE005 | CS01005 | Binding/names |
 | COHSQLE006 | CS01006 | Binding/names |
 | COHSQLE008 | CS01008 | Binding/names |
 | COHSQLE009 | CS01009 | Binding/names |
 | COHSQLE014 | CS01014 | Binding/names |
-| COHSQLE015 | CS01015 | Binding/names |
+| COHSQLE015 | CS01015 | A column or qualified relation cannot be bound, including an unknown or ambiguous reference, an unusable NATURAL or USING column, or a LATERAL body referencing a later FROM item |
 | COHSQLE016 | CS01016 | Binding/names |
 | COHSQLE019 | CS01019 | Binding/names |
 | COHSQLE020 | CS01020 | Binding/names |
@@ -184,6 +185,8 @@ structured-carrier messages remain unprefixed.
 | New (#1722, SQ-N2) | CS01069 | Invalid SQL/JSON context, path, DEFAULT or RETURNING signature (42804) |
 | New (#1724, SQ-C1) | CS01070 | Invalid, duplicate or incompatible COPY option |
 | New (#1724, SQ-C1) | CS01071 | Duplicate COPY output column or FORCE_QUOTE column outside the export |
+| New (#1792) | CS01072 | A LATERAL body references a relation across the left-to-right boundary of a RIGHT or FULL join (42P10) |
+| New (#1792) | CS01073 | A derived body references a preceding FROM item without LATERAL. The hint to add the keyword appears when the intervening joins permit that reference (42P01 for a table, 42703 for an unqualified column) |
 | COHSQLE001 | CS02001 | Values/types |
 | COHSQLE002 | CS02002 | Values/types — identity or standalone sequence range exhaustion (#1717) |
 | COHSQLE003 | CS02003 | Values/types |
@@ -309,7 +312,7 @@ structured-carrier messages remain unprefixed.
 | COHSQLE045 | CS05045 | Execution/budgets |
 | COHSQLE057 | CS05057 | Execution/budgets |
 | COHSQLE060 | CS05060 | Execution/budgets |
-| COHSQLE067 | CS05067 | Execution/budgets — retained statement memory, including recursive working/intermediate ranges, shared CTE buffers and DISTINCT state (#1719), grouping-set state, index-build chunk workspace (CREATE [UNIQUE] INDEX, UNIQUE/PRIMARY KEY constraints and migration/rollback rebuilds; #1808), rewrite/backfill chunks and plain DELETE CASCADE closures (about 840 B per two-column row; default 64 MiB caps the closure at about 79,900 rows; the 100,000-row chain needs about 84 MB and a larger StatementMemoryBudget); plain SELECT join buffers, matches, groups, aggregate inputs, sorting/top-N, output/DISTINCT, retained results, relation/subquery caches and set state share the grant; SQL spilled-result reader workspace, retained decoded rows and decoding overlap share the result grant; application-produced binary rows/keys and an undeliverable first reader refuse spilling and a session caps undisposed spilled client results at eight; CTAS admits kept rows, independent of capacity (#1776, #1762); plain hash aggregation/DISTINCT spill eligibility, key/record codec limits, an over-budget single group and eight-level repartition exhaustion retain this code; hash joins retain it for ineligible or oversized build records, decoded records that cannot fit G/4, insufficient minimum working sets, and reservations that optional arenas cannot satisfy (#1789) |
+| COHSQLE067 | CS05067 | Execution/budgets — retained statement memory, including recursive working/intermediate ranges, shared CTE buffers and DISTINCT state (#1719), grouping-set state, index-build chunk workspace (CREATE [UNIQUE] INDEX, UNIQUE/PRIMARY KEY constraints and migration/rollback rebuilds; #1808), rewrite/backfill chunks and plain DELETE CASCADE closures (about 840 B per two-column row; default 64 MiB caps the closure at about 79,900 rows; the 100,000-row chain needs about 84 MB and a larger StatementMemoryBudget); plain SELECT join buffers, matches, groups, aggregate inputs, sorting/top-N, output/DISTINCT, retained results, relation/subquery caches, LATERAL loop frames, retained inner rows and joined output, and set state share the grant; SQL spilled-result reader workspace, retained decoded rows and decoding overlap share the result grant; application-produced binary rows/keys and an undeliverable first reader refuse spilling and a session caps undisposed spilled client results at eight; CTAS admits kept rows, independent of capacity (#1776, #1762); plain hash aggregation/DISTINCT spill eligibility, key/record codec limits, an over-budget single group and eight-level repartition exhaustion retain this code; hash joins retain it for ineligible or oversized build records, decoded records that cannot fit G/4, insufficient minimum working sets, and reservations that optional arenas cannot satisfy (#1789) |
 | New (#1714) | CS05068 | Execution/budgets — UPDATE target matched by multiple source associations (before writes) |
 | New (#1525, SQ-J1) | CS05069 | Execution/budgets — direct RIGHT, FULL or parenthesized joined DML source would require a different target-outer execution tree |
 | New (#1525, SQ-J2) | CS05070 | Execution/capabilities — FULL JOIN lacks a safe mandatory hash equality or has an unproven ON evaluation |
@@ -421,6 +424,10 @@ payload accepts rows plus a matching affected count without capability negotiati
 | New (#1805, OQ-W2) | CD01051 | RESPECT NULLS or IGNORE NULLS is applied to a function other than FIRST_VALUE, LAST_VALUE, NTH_VALUE, LAG or LEAD |
 | New (#1805, OQ-W2) | CD01052 | OVER is applied to a known scalar function |
 | New (#1805, OQ-W2) | CD01053 | A parenthesized specification copies a named window that carries a frame |
+| New (#1805) | CD01054 | An offset RANGE frame resolves to more than one ORDER BY term |
+| New (#1805) | CD01055 | A RANGE offset is not a nonnegative numeric literal exactly representable as Decimal |
+| New (#1805) | CD01056 | A GROUPS offset is not a nonnegative Int64 integer literal |
+| New (#1805) | CD01057 | EXCLUDE appears without an explicit window frame |
 | New (#1767) | CD01036 | Binding/names — VALUES references its destination binding without a source row or local declaration |
 | New (#1803, OQ-S1) | CD01037 | Binding/names — ORDER BY over an all-RAW/VALUE compound has no named result members |
 | New (#1803, OQ-S1) | CD01038 | Binding/names — compound ORDER BY uses an unbound result member, source metadata or star |
@@ -511,10 +518,11 @@ transaction-state diagnostics; it allocates no new identity. These changes add n
 | New (#1735, GQ-M2 fixes) | CG03007 | Constraints — MERGE relationship variable is already declared before the clause |
 | New (#1738, GQ-D1) | CG03008 | Schema — database-wide index/constraint name is already used |
 | New (#1738, GQ-D1) | CG03009 | Constraints — duplicate constraint kind or incompatible property type rule |
-| New (#1738, GQ-D1; #1806, GQ-T1) | CG03010 | Constraints — existing data violates a newly created named constraint or proposed graph type, including edge endpoints and properties |
-| New (#1806, GQ-T1) | CG03011 | Schema — graph-type declaration or ADD/ALTER/DROP element name is invalid, an edge references an absent node type, or identifying and implied labels overlap |
+| New (#1738, GQ-D1; #1806, GQ-T1) | CG03010 | Constraints — existing data violates a new named constraint, a proposed graph type, or the requirements for closing the current type |
+| New (#1806, GQ-T1) | CG03011 | Schema — graph-type declaration or ADD/ALTER/DROP element name is invalid, an edge references an absent node type, identifying and implied labels overlap, or a request closes an absent type |
 | New (#1806, GQ-T1) | CG03012 | Constraints — a node write omits an implied label required by its node type |
 | New (#1806, GQ-T2) | CG03013 | Constraints — a relationship or endpoint-label write violates its edge type's source/target node-type membership |
+| New (#1806) | CG03014 | Constraints — a data write under a CLOSED graph type requires a new token, leaves a node without a matching node type, or leaves an undeclared label, relationship type or property on an element |
 | COHDBG007 | CG04007 | Transactions/locking |
 | COHDBG022 | CG04022 | Transactions/locking |
 | COHDBG023 | CG04023 | Transactions/locking |
@@ -540,7 +548,7 @@ transaction-state diagnostics; it allocates no new identity. These changes add n
 | COHDBG012 | CG06012 | Storage/durability |
 | COHDBG017 | CG06017 | Storage/durability |
 | COHDBG018 | CG06018 | Storage/durability |
-| New (#1738, GQ-D1; #1806, GQ-T1) | CG06019 | Format — graph catalog record version differs from v5; recreate database, no legacy reader |
+| New (#1738, GQ-D1; #1806, GQ-T1) | CG06019 | Format — the graph catalog record version differs from 6. Recreate the database. The engine has no legacy reader |
 | COHDBG005 | CG07005 | Protocol/transport |
 | COHDBG016 | CG07016 | Protocol/transport |
 | COHDBG021 | CG08021 | Configuration |
@@ -598,6 +606,9 @@ and invariant exceptions and lower child-root typed failures retain their docume
 |---|---|---|
 | CK02001 | Row accessor requires another value type | — |
 | CK02002 | Required row value is NULL | — |
+| CK02003 | A dense vector has a dimension outside 1 through 16,000 | — |
+| CK02004 | A dense vector component is nonfinite or its encoded zero is noncanonical | — |
+| CK02005 | A distance comparison receives vectors with different dimensions | — |
 | CK03001 | Logical database or storage already exists | — |
 | CK03002 | Logical database is absent | — |
 | CK04001 | Requested isolation level is unsupported | — |
@@ -669,6 +680,7 @@ failures use the binding category; return-type failures use the value category.
 | CV01020 | No key-value function overload accepts the exact argument types | — |
 | CV01021 | More than one key-value function overload accepts the NULL-compatible arguments | — |
 | CV02016 | Key-value function result violates its declared return type | — |
+| CV02017 | A key-value command parameter, scalar-function argument or scalar-function declaration uses a dense vector | — |
 | CV05003 | Key-value application function callback failed | — |
 
 ## Text analysis conditions

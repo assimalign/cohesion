@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using Shouldly;
 using Xunit;
 
+using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Graph.Protocol;
 using Assimalign.Cohesion.Database.Graph.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Transactions;
@@ -198,6 +199,95 @@ public sealed class GraphTypeDdlTests
         type.EdgeTypes.ShouldBeEmpty(); type.NodeTypes.Select(node => node.IdentifyingLabel).ShouldBe(["B", "C"]);
         await session.ExecuteAsync("ALTER CURRENT GRAPH TYPE SET {}", cancellationToken: CancellationToken.None);
         (await GraphCatalogIntrospectionTests.Rows(session, "SHOW CURRENT GRAPH TYPE")).ShouldHaveSingleItem()[2].ShouldBe("ALTER CURRENT GRAPH TYPE SET {}");
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Graph] - SHOW graph type: replaying the definition reproduces declarations and mode")]
+    [InlineData("OPEN")]
+    [InlineData("CLOSED")]
+    public async Task Execute_ShowDefinitionInEmptyDatabase_ShouldReproduceTypeAndModeAsync(string mode)
+    {
+        // Arrange
+        await using var engine = GraphDatabaseEngine.Create("type-copy", new());
+        var source = await engine.CreateDatabaseAsync("source", CancellationToken.None);
+        var target = await engine.CreateDatabaseAsync("target", CancellationToken.None);
+        await using var writer = await source.CreateSessionAsync(CancellationToken.None);
+        await using var reader = await target.CreateSessionAsync(CancellationToken.None);
+        await writer.ExecuteAsync(definition + " " + mode, cancellationToken: CancellationToken.None);
+        var original = (await GraphCatalogIntrospectionTests.Rows(writer, "SHOW CURRENT GRAPH TYPE")).ShouldHaveSingleItem();
+
+        // Act
+        await reader.ExecuteAsync((string)original[2]!, cancellationToken: CancellationToken.None);
+
+        // Assert
+        var copy = (await GraphCatalogIntrospectionTests.Rows(reader, "SHOW CURRENT GRAPH TYPE")).ShouldHaveSingleItem();
+        original[1].ShouldBe(mode);
+        copy[1].ShouldBe(mode);
+        copy[2].ShouldBe(original[2]);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Graph] - SHOW PROPERTY KEYS: closed multi-label writes preserve owner rows and reopening restores discovery")]
+    public async Task Execute_ClosedMultiLabelInsertThenOpenSet_ShouldDiscoverOwnerPropertyRowsOnlyAfterReopenAsync()
+    {
+        // Arrange
+        var token = CancellationToken.None;
+        await using var engine = GraphDatabaseEngine.Create("closed-owner-keys", new());
+        var database = await engine.CreateDatabaseAsync("graph", token);
+        await using var session = await database.CreateSessionAsync(token);
+        await session.ExecuteAsync("ALTER CURRENT GRAPH TYPE SET {(:A => {p :: INT64}), (:B =>)}", cancellationToken: token);
+        await session.ExecuteAsync("CREATE CONSTRAINT marker FOR (n:A) REQUIRE n.marker IS :: STRING", cancellationToken: token);
+        await session.ExecuteAsync("ALTER CURRENT GRAPH TYPE CLOSED", cancellationToken: token);
+        const string show = "SHOW PROPERTY KEYS";
+        var baseline = (await GraphCatalogIntrospectionTests.Rows(session, show)).ShouldHaveSingleItem();
+        var labels = (await GraphCatalogIntrospectionTests.Rows(session, "SHOW LABELS")).ToDictionary(row => (string)row[2]!, row => (Guid)row[1]!);
+        baseline.ShouldBe(new object?[] { "graph", "LABEL", labels["A"], "A", "marker", "String", false });
+
+        // Act
+        await session.ExecuteAsync("INSERT (:A:B {p:1})", cancellationToken: token);
+        var closed = await GraphCatalogIntrospectionTests.Rows(session, show);
+        await session.ExecuteAsync("ALTER CURRENT GRAPH TYPE OPEN", cancellationToken: token);
+        await session.ExecuteAsync("MATCH (n:A) SET n.p=2", cancellationToken: token);
+        var reopened = await GraphCatalogIntrospectionTests.Rows(session, show);
+
+        // Assert
+        closed.ShouldHaveSingleItem().ShouldBe(baseline);
+        reopened.Count.ShouldBe(3);
+        reopened[0].ShouldBe(baseline);
+        reopened[1].ShouldBe(new object?[] { "graph", "LABEL", labels["A"], "A", "p", null, false });
+        reopened[2].ShouldBe(new object?[] { "graph", "LABEL", labels["B"], "B", "p", null, false });
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Graph] - Closed graph type reads: missing names preserve rows and warnings")]
+    [InlineData("MATCH (n:Outside) RETURN n.unknownProperty", 0)]
+    [InlineData("MATCH ()-[r:Outside]->() RETURN r.unknownProperty", 0)]
+    [InlineData("MATCH (n:A) RETURN n.unknownProperty", 1)]
+    public async Task Execute_ReadWithUnknownName_ShouldPreserveRowsAndWarningsAfterCloseAsync(string query, int expectedRows)
+    {
+        // Arrange
+        await using var engine = GraphDatabaseEngine.Create("closed-read", new());
+        var database = await engine.CreateDatabaseAsync("graph", CancellationToken.None);
+        await using var session = await database.CreateSessionAsync(CancellationToken.None);
+        await session.ExecuteAsync(definition, cancellationToken: CancellationToken.None);
+        await session.ExecuteAsync("INSERT (:A)", cancellationToken: CancellationToken.None);
+        var before = await ReadAsync();
+
+        // Act
+        await session.ExecuteAsync("ALTER CURRENT GRAPH TYPE CLOSED", cancellationToken: CancellationToken.None);
+        var after = await ReadAsync();
+
+        // Assert
+        before.Values.Count.ShouldBe(expectedRows);
+        after.Values.ShouldBe(before.Values);
+        before.Diagnostics.ShouldContain(item => item.Code == "CG01023" && item.Severity == DiagnosticSeverity.Warning);
+        after.Diagnostics.Select(item => (item.Code, item.Message, item.Start, item.End, item.Severity))
+            .ShouldBe(before.Diagnostics.Select(item => (item.Code, item.Message, item.Start, item.End, item.Severity)));
+
+        async Task<(List<object?> Values, IReadOnlyList<Diagnostic> Diagnostics)> ReadAsync()
+        {
+            await using var result = (DatabaseResultSet)await session.ExecuteAsync(query, cancellationToken: CancellationToken.None);
+            var values = new List<object?>();
+            await foreach (var row in result.GetRowsAsync(CancellationToken.None)) { values.Add(row.GetValue(0)); }
+            return (values, result.Diagnostics);
+        }
     }
 
     [Theory(DisplayName = "Cohesion Test [Graph] - Graph type validation: existing edge endpoints and properties preserve prior rules on refusal")]

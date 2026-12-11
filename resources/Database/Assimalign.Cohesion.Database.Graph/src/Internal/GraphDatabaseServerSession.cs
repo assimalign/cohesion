@@ -432,7 +432,7 @@ internal sealed class GraphDatabaseServerSession : DatabaseServerSession
                 try
                 {
                     parameters[name] = _channel!.Capabilities.Contains(GraphProtocol.CompositeValues.Name)
-                        ? GraphValueCodec.Decode(encoded) : DatabaseValueCodec.DecodeComponent(encoded);
+                        ? GraphCompositeEncoding.DecodeParameter(encoded) : DatabaseValueCodec.DecodeComponent(encoded);
                 }
                 catch (DatabaseTypeException exception)
                 {

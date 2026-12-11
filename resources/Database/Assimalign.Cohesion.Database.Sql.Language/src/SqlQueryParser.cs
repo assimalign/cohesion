@@ -851,16 +851,21 @@ public sealed partial class SqlQueryParser : QueryParser
     /// </summary>
     private SqlTableReference ParseRequiredTableReference(ref TokenLexer lexer, bool insertTarget = false, bool dmlTarget = false)
     {
-        // LATERAL (SELECT ...) alias used to bind LATERAL as the table name, so the JOIN it
-        // followed also reported a missing ON predicate (#1101).
-        if (IsWord(ref lexer, "LATERAL") && TryPeekToken(lexer, out string next, out _) && next == "(")
+        // An INSERT column list can immediately follow the table named lateral.
+        // A parenthesized query in the same position remains a refused mutation target.
+        if (IsWord(ref lexer, SqlClauses.Lateral))
         {
-            int start = lexer.Current.Position;
-            RequireSkippedConstruct(start, start + lexer.Current.Value.Length, "LATERAL subquery");
-            Advance(ref lexer);
-            SkipParenthesized(ref lexer);
-            SkipTableAlias(ref lexer);
-            return new SqlTableReference("?", null, null);
+            var operand = lexer;
+            if (AdvancePastComments(ref operand) && operand.Current.Type == TokenType.LeftParen &&
+                (!insertTarget || !AdvancePastComments(ref operand) || !IsNameToken(ref operand)))
+            {
+                int start = lexer.Current.Position;
+                RequireSkippedConstruct(start, CurrentTokenEnd(ref lexer), "LATERAL subquery");
+                Advance(ref lexer);
+                SkipParenthesized(ref lexer);
+                SkipTableAlias(ref lexer);
+                return new SqlTableReference("?", null, null);
+            }
         }
 
         if (IsNameToken(ref lexer) || !insertTarget && !dmlTarget && IsContextualCommonTableKeyword(ref lexer))
@@ -1076,7 +1081,6 @@ public sealed partial class SqlQueryParser : QueryParser
         string? pendingExecutionClause = null;
         Location? pendingExecutionLocation = null;
         string? previousToken = null;
-        string? previousPreviousToken = null;
         string? firstToken = null;
         bool insertValues = false;
         bool dmlWhere = false;
@@ -1085,8 +1089,6 @@ public sealed partial class SqlQueryParser : QueryParser
         bool returning = false;
         bool onConflictUpdate = false;
         bool inFrom = false;
-        bool previousFromComma = false;
-        bool previousPreviousFromComma = false;
         var fromScopes = new Stack<bool>();
         var callNames = new Stack<string?>();
         bool closedListagg = false;
@@ -1110,7 +1112,6 @@ public sealed partial class SqlQueryParser : QueryParser
             // validates the syntax; this scan only locates complete lexical suffixes.
             if (TrySkipIdentityOptions(ref lexer, firstToken, previousToken) || TrySkipTimeZoneType(ref lexer))
             {
-                previousPreviousToken = previousToken;
                 previousToken = CurrentText(ref lexer).ToUpperInvariant();
                 previousPosition = lexer.Current.Position;
                 continue;
@@ -1154,7 +1155,6 @@ public sealed partial class SqlQueryParser : QueryParser
                 }
                 firstToken = "SELECT";
                 previousToken = null;
-                previousPreviousToken = null;
                 continue;
             }
             // A WITH-prefixed INSERT's SELECT source can change firstToken below. Retain
@@ -1222,8 +1222,7 @@ public sealed partial class SqlQueryParser : QueryParser
             }
 
             if (TryFindUnsupportedSubqueryForm(lexer, firstToken.Equals("WITH", StringComparison.OrdinalIgnoreCase) ? "SELECT" : firstToken, previousToken,
-                previousPreviousToken, insertValues, dmlWhere, returning, onConflictUpdate,
-                previousFromComma || previousPreviousFromComma, out clause))
+                insertValues, dmlWhere, returning, onConflictUpdate, out clause))
             {
                 location = tokenLocation;
                 return true;
@@ -1375,9 +1374,6 @@ public sealed partial class SqlQueryParser : QueryParser
                     token.Equals("INTERSECT", StringComparison.OrdinalIgnoreCase) ||
                     token.Equals("EXCEPT", StringComparison.OrdinalIgnoreCase)) { inFrom = false; }
             }
-            previousPreviousFromComma = previousFromComma;
-            previousFromComma = inFrom && lexer.Current.Type == TokenType.Comma;
-            previousPreviousToken = previousToken;
             previousToken = token;
             previousPosition = lexer.Current.Position;
         }

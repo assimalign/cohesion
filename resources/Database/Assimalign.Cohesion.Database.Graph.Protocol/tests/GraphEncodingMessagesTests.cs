@@ -16,6 +16,17 @@ namespace Assimalign.Cohesion.Database.Graph.Protocol.Tests;
 
 public sealed class GraphEncodingMessagesTests
 {
+    [Fact(DisplayName = "Cohesion Test [Graph.Protocol] - A vector parameter uses the existing scalar envelope and cannot become a result")]
+    public void Decode_VectorInComposite_ShouldRefuseResultAndMeasureParameterExactly()
+    {
+        object?[] parameter = [new Dictionary<string, object?> { ["v"] = DatabaseVector.Create([1f, 2f]) }];
+        byte[] encoded = GraphValueCodec.Encode(parameter);
+        GraphValueEncoding.Measure<CountingGraphEncodingMessages>(parameter).ShouldBe(encoded.Length);
+        var decoded = GraphValueEncoding.Decode<CountingGraphEncodingMessages>(encoded);
+        decoded.ContainsVector.ShouldBeTrue();
+        Should.Throw<ProtocolException>(() => GraphValueCodec.Decode(encoded));
+    }
+
     [Fact(DisplayName = "Cohesion Test [Graph.Protocol] - Successful size and codec operations perform zero message lookups")]
     public void Encoding_ValidValues_ShouldPerformZeroMessageLookups()
     {

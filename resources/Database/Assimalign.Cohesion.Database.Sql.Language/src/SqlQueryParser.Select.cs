@@ -116,17 +116,17 @@ public sealed partial class SqlQueryParser
             Location.Create(1, 1, pos, _lastTokenEnd), limitSyntaxKind, groupByDistinct, windows);
     }
 
-    private IReadOnlyList<SqlFromItem> ParseFromItems(ref TokenLexer lexer, bool natural = true)
+    private IReadOnlyList<SqlFromItem> ParseFromItems(ref TokenLexer lexer, bool dmlSource = false)
     {
         var items = new List<SqlFromItem>();
         do
         {
-            var relation = ParseRelationReference(ref lexer);
-            items.Add(new SqlFromItem(relation, ParseJoinClauses(ref lexer)));
+            var relation = ParseRelationReference(ref lexer, dmlSource);
+            items.Add(new SqlFromItem(relation, ParseJoinClauses(ref lexer, dmlSource)));
             if (IsAtEnd(ref lexer) || lexer.Current.Type != TokenType.Comma) { break; }
             Advance(ref lexer);
         } while (true);
-        if (!natural) { RejectNaturalDmlSources(items); }
+        if (dmlSource) { RejectNaturalDmlSources(items); }
         return items;
     }
 
@@ -279,7 +279,7 @@ public sealed partial class SqlQueryParser
         return new SqlSelectColumn(expr, expr is SqlStarExpression or SqlQualifiedStarExpression ? null : alias);
     }
 
-    private List<SqlJoinClause> ParseJoinClauses(ref TokenLexer lexer, bool mergeSource = false)
+    private List<SqlJoinClause> ParseJoinClauses(ref TokenLexer lexer, bool dmlSource, bool mergeSource = false)
     {
         var joins = new List<SqlJoinClause>();
 
@@ -322,7 +322,7 @@ public sealed partial class SqlQueryParser
             }
 
             // Expect table reference after JOIN keyword
-            var table = ParseRelationReference(ref lexer);
+            var table = ParseRelationReference(ref lexer, dmlSource);
 
             // ON condition
             SqlExpression? condition = null;
@@ -402,8 +402,32 @@ public sealed partial class SqlQueryParser
         return joins;
     }
 
-    private SqlRelationReference ParseRelationReference(ref TokenLexer lexer)
+    private SqlRelationReference ParseRelationReference(ref TokenLexer lexer, bool dmlSource)
     {
+        bool lateral = StartsLateralReference(lexer);
+        if (lateral)
+        {
+            int start = lexer.Current.Position;
+            int end = CurrentTokenEnd(ref lexer);
+            Advance(ref lexer);
+            var body = lexer;
+            if (dmlSource || body.Current.Type != TokenType.LeftParen || !AdvancePastComments(ref body) || !StartsQuery(body))
+            {
+                if (dmlSource) { RequireSkippedConstruct(start, end, "LATERAL subquery"); }
+                else
+                {
+                    _parseDiagnostics.Add(new Diagnostic
+                    {
+                        Code = "CS00013", Message = ErrorMessages.LateralQueryRequired,
+                        Severity = DiagnosticSeverity.Error, Location = DiagnosticLocation.Absolute,
+                        Start = start, End = end,
+                    });
+                }
+                SkipLateralInput(ref lexer);
+                return new SqlTableReference("?", null, null);
+            }
+        }
+
         if (lexer.Current.Type != TokenType.LeftParen)
         {
             return ParseRequiredTableReference(ref lexer);
@@ -420,8 +444,8 @@ public sealed partial class SqlQueryParser
             SqlFromItem item;
             try
             {
-                var left = ParseRelationReference(ref lexer);
-                item = new SqlFromItem(left, ParseJoinClauses(ref lexer));
+                var left = ParseRelationReference(ref lexer, dmlSource);
+                item = new SqlFromItem(left, ParseJoinClauses(ref lexer, dmlSource));
             }
             finally { _parenthesisDepth--; }
             if (lexer.Current.Type == TokenType.RightParen) { Advance(ref lexer); }
@@ -430,7 +454,9 @@ public sealed partial class SqlQueryParser
             {
                 return new SqlJoinedTableReference(item);
             }
-            // A group alias hides its constituent namespaces just like a derived SELECT *.
+            // The implicit SELECT * hides member aliases. Only marked members can
+            // read relations preceding the group, even when the group itself has an alias.
+            lateral = HasLateralMember(item);
             query = new SqlSelectExpression([new SqlSelectColumn(new SqlStarExpression(null), null)], [item],
                 null, [], null, [], null, null, false, null, Location.Create(1, 1, groupStart, _lastTokenEnd));
         }
@@ -468,7 +494,54 @@ public sealed partial class SqlQueryParser
             if (lexer.Current.Type == TokenType.RightParen) { Advance(ref lexer); }
             else { AddSyntaxDiagnostic(ref lexer, ErrorMessages.QueryParserParseRelationReferenceVoid5); }
         }
-        return new SqlDerivedTableReference(query, alias, columns.AsReadOnly());
+        return new SqlDerivedTableReference(query, alias, columns.AsReadOnly(), lateral);
+    }
+
+    private void SkipLateralInput(ref TokenLexer lexer)
+    {
+        if (IsKeyword(ref lexer, "SELECT")) { ParseSubquery(ref lexer); }
+        else
+        {
+            // A non-query operand may be a qualified function followed by arguments.
+            if (lexer.Current.Type != TokenType.LeftParen)
+            {
+                Advance(ref lexer);
+                if (lexer.Current.Type == TokenType.Dot)
+                {
+                    Advance(ref lexer);
+                    if (IsNameToken(ref lexer)) { Advance(ref lexer); }
+                }
+            }
+            if (lexer.Current.Type == TokenType.LeftParen) { SkipParenthesized(ref lexer); }
+        }
+        SkipTableAlias(ref lexer);
+        if (lexer.Current.Type == TokenType.LeftParen) { SkipParenthesized(ref lexer); }
+    }
+
+    private static bool StartsLateralReference(TokenLexer lexer)
+    {
+        if (!IsWord(ref lexer, SqlClauses.Lateral) || !AdvancePastComments(ref lexer)) { return false; }
+        // Bare and schema-qualified table names and explicit aliases are unambiguous.
+        // In "LATERAL name", the second name starts an unsupported source operand.
+        if (lexer.Current.Type is TokenType.Eof or TokenType.Dot or TokenType.Semicolon or TokenType.RightParen or TokenType.Comma ||
+            IsKeyword(ref lexer, "AS")) { return false; }
+        return !IsStatementBoundaryKeyword(ref lexer) || IsKeyword(ref lexer, "SELECT") ||
+            IsKeyword(ref lexer, "WITH") || IsKeyword(ref lexer, "VALUES");
+    }
+
+    private static bool HasLateralMember(SqlFromItem item)
+    {
+        System.Runtime.CompilerServices.RuntimeHelpers.EnsureSufficientExecutionStack();
+        if (IsLateralMember(item.Table)) { return true; }
+        foreach (var join in item.Joins)
+        {
+            if (IsLateralMember(join.Table)) { return true; }
+        }
+        return false;
+
+        static bool IsLateralMember(SqlRelationReference reference) =>
+            reference is SqlDerivedTableReference { IsLateral: true } ||
+            reference is SqlJoinedTableReference group && HasLateralMember(group.Item);
     }
 
     private void AddUnsupportedSurfaceDiagnostic(int start, int end, string message)

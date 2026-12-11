@@ -28,8 +28,10 @@ public sealed class GraphPropertyType
     /// <param name="required">Whether a non-null value is required.</param>
     /// <returns>The immutable declaration.</returns>
     /// <exception cref="ArgumentException">The name is blank or the scalar type is unsupported.</exception>
+    /// <exception cref="DatabaseException">The property type is a vector (CG03003).</exception>
     public static GraphPropertyType Create(string name, DatabaseType type, bool required = false)
     {
+        if (type == DatabaseType.Vector) { throw DatabaseException.CreateGraphFailure("CG03003", ErrorMessages.VectorUnsupported); }
         return new(GraphPropertyTypeDeclaration.Create(name, type, required));
     }
 

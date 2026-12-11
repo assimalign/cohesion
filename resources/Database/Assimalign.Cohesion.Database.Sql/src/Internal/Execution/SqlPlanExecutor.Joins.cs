@@ -31,7 +31,7 @@ internal sealed partial class SqlPlanExecutor
             Dictionary<SqlDerivedRelation, List<object?[]>>? derivedRows = null;
             foreach (var binding in plan.Bindings)
             {
-                if (binding.Source.Derived is not { } derived) { continue; }
+                if (binding.Source.Derived is not { } derived || derived is SqlLateralRelation) { continue; }
                 var materialized = await MaterializeRelationAsync(derived, statement, cancellationToken).ConfigureAwait(false);
                 if (derived.IsCorrelated && materialized.Count != 0 && statement.Metrics.DmlMemory(_definitions.StatementMemoryBudget) is null)
                 { derivedBytes += AdmitSelectRows(materialized, cancellationToken, includeWindow: true); }
@@ -148,7 +148,7 @@ internal sealed partial class SqlPlanExecutor
             Dictionary<SqlDerivedRelation, List<object?[]>>? derivedRows = null;
             foreach (var binding in plan.Bindings)
             {
-                if (binding.Source.Derived is not { } derived) { continue; }
+                if (binding.Source.Derived is not { } derived || derived is SqlLateralRelation) { continue; }
                 var materialized = await MaterializeRelationAsync(derived, statement, cancellationToken).ConfigureAwait(false);
                 if (derived.IsCorrelated) { derivedBytes += AdmitSelectRows(materialized, cancellationToken, includeWindow: true); }
                 (derivedRows ??= new(ReferenceEqualityComparer.Instance))[derived] = materialized;
@@ -197,7 +197,7 @@ internal sealed partial class SqlPlanExecutor
         if (plan.Tree is not null)
         {
             // All tree inputs may be reused by a parent; delivery detaches selected cells.
-            await foreach (var row in EnumerateNormalizedJoinRowsAsync(plan, statement, ReadInput, cancellationToken, dmlTarget?.Binding,
+            await foreach (var row in EnumerateJoinTreeRowsAsync(plan, statement, ReadInput, cancellationToken, dmlTarget?.Binding,
                 (streamRoot ? SqlJoinRowMode.StreamRoot : SqlJoinRowMode.None) | (spillOwner is not null ? SqlJoinRowMode.AllowSpill : SqlJoinRowMode.None)).ConfigureAwait(false))
             {
                 yield return row;
