@@ -1,6 +1,7 @@
 using System;
 using System.Linq;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -106,9 +107,10 @@ public sealed partial class SqlSortSpillConformanceTests
         {
             Fill(0, small);
             images.Drain(pool);
-            long baseline = (readHeap ?? LiveHeap.Read)();
+            readHeap ??= LiveHeap.Read;
+            long baseline = ReadJoinBaseline(readHeap, pool);
             Fill(small, large);
-            long live = (readHeap ?? LiveHeap.Read)() - baseline;
+            long live = readHeap() - baseline;
             GC.KeepAlive(roots); GC.KeepAlive(cleanup);
             return (live, unit * (large - small));
         }
@@ -184,6 +186,24 @@ public sealed partial class SqlSortSpillConformanceTests
                 }
             }
         }
+    }
+
+    private static long ReadJoinBaseline(Func<long> readHeap, HashPoolEvents pool)
+    {
+        // Take the first repeatable live reading after the drain. The window still
+        // tracks trims from the first candidate through the large population.
+        long start = Stopwatch.GetTimestamp();
+        long previous = readHeap();
+        long trims = Volatile.Read(ref pool.TrimEvents);
+        do
+        {
+            long current = readHeap();
+            long currentTrims = Volatile.Read(ref pool.TrimEvents);
+            if (current == previous && currentTrims == trims) { return current; }
+            previous = current;
+            trims = currentTrims;
+        } while (Stopwatch.GetElapsedTime(start) < TimeSpan.FromSeconds(10));
+        throw new TimeoutException("The join component's live heap and array pool did not settle before sampling.");
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql] - FULL joins, groups and deferred collectors share one live allowance (#1789)")]
