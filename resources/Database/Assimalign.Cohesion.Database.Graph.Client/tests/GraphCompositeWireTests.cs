@@ -167,6 +167,14 @@ public sealed class GraphCompositeWireTests
             error.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
             error.Message.ShouldContain("CG07016", Case.Sensitive);
         }
+        var vector = Types.DatabaseValueCodec.EncodeComponent(Types.DatabaseVector.Create([1f]));
+        await Send((ProtocolMessageType)GraphProtocolMessageType.Execute,
+            new GraphProtocolExecuteMessage("RETURN $v", new Dictionary<string, byte[]> { ["v"] = vector }).Encode());
+        var vectorFailure = await Read();
+        vectorFailure.Type.ShouldBe(ProtocolMessageType.Error);
+        var vectorError = ProtocolErrorMessage.Decode(vectorFailure.Payload.Span);
+        vectorError.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
+        vectorError.Message.ShouldContain("CG03003", Case.Sensitive);
         await Execute("MATCH (n:Unwritten) RETURN 1");
         (await Read()).Type.ShouldBe((ProtocolMessageType)GraphProtocolMessageType.ResultHeader);
         (await Read()).Type.ShouldBe((ProtocolMessageType)GraphProtocolMessageType.ResultComplete);

@@ -294,6 +294,8 @@ through the client.
 
 ## Parameter contract (#1102)
 
+The server refuses vector parameters with `CS05057`, and a vector result from a peer is a protocol violation.
+
 SqlParameterCollection strips one leading sigil and keeps ordinal case-sensitive bare
 names; `$name`, `@name` and numeric names such as `$1` follow the
 [shared parameter contract](../../Assimalign.Cohesion.Database.Language/docs/DESIGN.md#parameter-contract-1102).

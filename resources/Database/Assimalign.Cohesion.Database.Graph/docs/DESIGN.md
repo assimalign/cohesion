@@ -1,5 +1,7 @@
 # Graph engine design
 
+Graph refuses shared vectors in parameters (including lists and maps), properties, index lookups, function declarations and property or constraint metadata with `CG03003`, and uses the callback contract failure `CG05021` for a vector returned by an application function. Direct `GraphStore` callers receive `CG03003` in `ArgumentException.Data["Code"]` for a vector property or lookup key.
+
 ## Engine root permissions (owner decisions 115 and 121)
 
 The model constructors prepare their roots before other file work through the internal

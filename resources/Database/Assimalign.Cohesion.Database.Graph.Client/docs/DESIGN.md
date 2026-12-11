@@ -1,5 +1,7 @@
 # Graph client design
 
+A vector can be sent in a scalar parameter or inside a composite parameter and produces a recoverable `CG03003` statement failure.
+
 ## Savepoint lifecycle conformance (#1726, XT-5)
 
 Explicit wire lifecycle probes require canceled-before-dispatch controls to take no kernel admission;

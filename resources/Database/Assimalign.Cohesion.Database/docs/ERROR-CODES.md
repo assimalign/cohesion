@@ -603,6 +603,9 @@ and invariant exceptions and lower child-root typed failures retain their docume
 |---|---|---|
 | CK02001 | Row accessor requires another value type | — |
 | CK02002 | Required row value is NULL | — |
+| CK02003 | A dense vector has a dimension outside 1 through 16,000 | — |
+| CK02004 | A dense vector component is nonfinite or its encoded zero is noncanonical | — |
+| CK02005 | A distance comparison receives vectors with different dimensions | — |
 | CK03001 | Logical database or storage already exists | — |
 | CK03002 | Logical database is absent | — |
 | CK04001 | Requested isolation level is unsupported | — |
@@ -674,6 +677,7 @@ failures use the binding category; return-type failures use the value category.
 | CV01020 | No key-value function overload accepts the exact argument types | — |
 | CV01021 | More than one key-value function overload accepts the NULL-compatible arguments | — |
 | CV02016 | Key-value function result violates its declared return type | — |
+| CV02017 | A key-value command parameter, scalar-function argument or scalar-function declaration uses a dense vector | — |
 | CV05003 | Key-value application function callback failed | — |
 
 ## Text analysis conditions

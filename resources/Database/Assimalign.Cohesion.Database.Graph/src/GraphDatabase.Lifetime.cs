@@ -118,6 +118,8 @@ public sealed partial class GraphDatabase
         DatabaseOfflineException or DatabaseTransactionCommitUnconfirmedException
             or DatabaseTransactionAbortedException or DatabaseTransactionDeadlockException => error,
         DatabaseException { Diagnostics.Count: > 0 } => error,
+        GraphUnsupportedPropertyException => new DatabaseException(error.Message, [new Types.Diagnostic
+            { Code = GraphUnsupportedPropertyException.Code, Message = error.Message, Severity = Types.DiagnosticSeverity.Error }], error),
         TransactionDeadlockException => new DatabaseTransactionDeadlockException(error.Message, error),
         TransactionAbortedException => new DatabaseTransactionAbortedException(error.Message, error),
         TransactionCommitUnconfirmedException unconfirmed => DatabaseTransactionCommitUnconfirmedException.Create(OfflineCode, Name, unconfirmed),

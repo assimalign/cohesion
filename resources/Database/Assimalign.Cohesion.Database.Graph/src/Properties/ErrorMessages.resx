@@ -372,4 +372,5 @@
     <value>This account cannot change the mode of engine root directory '{0}' from {1} to 0700. Use 0700 or 0750, with no group write and no access to others. Point RootPath at a new subdirectory, which the engine creates with mode 0700, or make this account the directory's owner and run chmod 700 "{0}".</value>
   </data>
   <data name="EntityDeletedInStatement" xml:space="preserve"><value>The entity was deleted earlier in this statement.</value></data>
+  <data name="VectorUnsupported" xml:space="preserve"><value>The graph model does not accept vector values or vector property types.</value></data>
 </root>

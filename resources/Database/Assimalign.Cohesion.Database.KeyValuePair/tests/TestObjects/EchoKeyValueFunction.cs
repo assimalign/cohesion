@@ -7,8 +7,8 @@ namespace Assimalign.Cohesion.Database.KeyValuePair.Tests;
 
 internal sealed class EchoKeyValueFunction : KeyValueFunction
 {
-    public EchoKeyValueFunction(KeyValueFunctionName name, DatabaseType type)
-        : base(name, [type], type, KeyValueNullBehavior.CalledOnNullInput) { }
+    public EchoKeyValueFunction(KeyValueFunctionName name, DatabaseType type, DatabaseType? returnType = null)
+        : base(name, [type], returnType ?? type, KeyValueNullBehavior.CalledOnNullInput) { }
 
     public int Calls { get; private set; }
     public DatabaseName Database { get; private set; }

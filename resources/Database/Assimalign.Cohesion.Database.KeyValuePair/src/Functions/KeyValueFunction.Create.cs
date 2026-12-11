@@ -17,6 +17,7 @@ public abstract partial class KeyValueFunction
     /// <exception cref="ArgumentException">The name is default, or a called-on-NULL parameter cannot hold NULL.</exception>
     /// <exception cref="ArgumentOutOfRangeException">The NULL policy is undefined.</exception>
     /// <exception cref="NotSupportedException">An argument or result CLR type is not a supported scalar primitive.</exception>
+    /// <exception cref="DatabaseException">The delegate declares a vector argument or result (CV02017).</exception>
     public static KeyValueFunction Create<TResult>(KeyValueFunctionName name, Func<TResult> body,
         KeyValueNullBehavior nullBehavior = KeyValueNullBehavior.ReturnsNullOnNullInput)
         => new KeyValueTypedFunction<TResult>(name, body, nullBehavior);
@@ -32,6 +33,7 @@ public abstract partial class KeyValueFunction
     /// <exception cref="ArgumentException">The name is default, or a called-on-NULL parameter cannot hold NULL.</exception>
     /// <exception cref="ArgumentOutOfRangeException">The NULL policy is undefined.</exception>
     /// <exception cref="NotSupportedException">An argument or result CLR type is not a supported scalar primitive.</exception>
+    /// <exception cref="DatabaseException">The delegate declares a vector argument or result (CV02017).</exception>
     public static KeyValueFunction Create<T1, TResult>(KeyValueFunctionName name, Func<T1, TResult> body,
         KeyValueNullBehavior nullBehavior = KeyValueNullBehavior.ReturnsNullOnNullInput)
         => new KeyValueTypedFunction<T1, TResult>(name, body, nullBehavior);
@@ -48,6 +50,7 @@ public abstract partial class KeyValueFunction
     /// <exception cref="ArgumentException">The name is default, or a called-on-NULL parameter cannot hold NULL.</exception>
     /// <exception cref="ArgumentOutOfRangeException">The NULL policy is undefined.</exception>
     /// <exception cref="NotSupportedException">An argument or result CLR type is not a supported scalar primitive.</exception>
+    /// <exception cref="DatabaseException">The delegate declares a vector argument or result (CV02017).</exception>
     public static KeyValueFunction Create<T1, T2, TResult>(KeyValueFunctionName name, Func<T1, T2, TResult> body,
         KeyValueNullBehavior nullBehavior = KeyValueNullBehavior.ReturnsNullOnNullInput)
         => new KeyValueTypedFunction<T1, T2, TResult>(name, body, nullBehavior);
@@ -65,6 +68,7 @@ public abstract partial class KeyValueFunction
     /// <exception cref="ArgumentException">The name is default, or a called-on-NULL parameter cannot hold NULL.</exception>
     /// <exception cref="ArgumentOutOfRangeException">The NULL policy is undefined.</exception>
     /// <exception cref="NotSupportedException">An argument or result CLR type is not a supported scalar primitive.</exception>
+    /// <exception cref="DatabaseException">The delegate declares a vector argument or result (CV02017).</exception>
     public static KeyValueFunction Create<T1, T2, T3, TResult>(KeyValueFunctionName name, Func<T1, T2, T3, TResult> body,
         KeyValueNullBehavior nullBehavior = KeyValueNullBehavior.ReturnsNullOnNullInput)
         => new KeyValueTypedFunction<T1, T2, T3, TResult>(name, body, nullBehavior);
@@ -83,6 +87,7 @@ public abstract partial class KeyValueFunction
     /// <exception cref="ArgumentException">The name is default, or a called-on-NULL parameter cannot hold NULL.</exception>
     /// <exception cref="ArgumentOutOfRangeException">The NULL policy is undefined.</exception>
     /// <exception cref="NotSupportedException">An argument or result CLR type is not a supported scalar primitive.</exception>
+    /// <exception cref="DatabaseException">The delegate declares a vector argument or result (CV02017).</exception>
     public static KeyValueFunction Create<T1, T2, T3, T4, TResult>(KeyValueFunctionName name, Func<T1, T2, T3, T4, TResult> body,
         KeyValueNullBehavior nullBehavior = KeyValueNullBehavior.ReturnsNullOnNullInput)
         => new KeyValueTypedFunction<T1, T2, T3, T4, TResult>(name, body, nullBehavior);

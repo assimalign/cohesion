@@ -2641,6 +2641,9 @@ No interface, visibility grant, reflection or dynamic code is added.
 
 ## Request parameters (#1102)
 
+SQL refuses a shared vector statement parameter or typed catalog column with `CS05057` and reports an unregistered `VECTOR` column type name with `CS02010`.
+Typed scalar functions, aggregates and application casts also refuse a vector argument or result with `CS05057` when their signature is created.
+
 Each execution copies request parameters into an ordinal, bare-name dictionary using
 Execution's stateless shared source. Missing parameters fail while validating/binding
 expressions, before data rows are read or written, with CS01020 and the reference's

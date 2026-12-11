@@ -1,5 +1,7 @@
 # Assimalign.Cohesion.Database.Documents.Protocol design
 
+The Documents result-header type range ends at `Character`, and statement parameters are JSON objects.
+
 This independently consumable contract library owns Documents framing payloads, validation and transferred values. Its direct contract references are Database.Protocol and Database.Types for scalar and diagnostic values. The engine and client use the same CLR DTO types and family singleton; there are no duplicate DTOs or type forwarders. Model request, planner, executor, catalog, storage and server state remain engine-owned.
 
 The arrows show references:

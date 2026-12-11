@@ -4,6 +4,60 @@
 
 Every model needs ordered lookups: SQL secondary indexes, document indexes, graph adjacency, the KV primary structure. Building four bespoke trees would quadruple the hardest code in the platform, so index structures live in the kernel and models bring only their key extraction. The SQL engine is the first real consumer (#912): CREATE/DROP INDEX, write-path maintenance, and planner seeks all compose this package's manager, trees, and cursors.
 
+## Dense vector distances and exact nearest neighbors (#1627)
+
+Indexing owns the metrics and the exact scan so index maintenance and model scans can
+use the same ranking function. Types supplies the immutable float32 coordinates and
+their component encoding. The exact scan serves as the fallback and the recall oracle
+for the approximate index in #1627.
+
+Let `a` and `b` have the same dimension. Widen each coordinate to binary64 before
+subtracting or multiplying. Every intermediate and the returned distance is binary64.
+The numeric metric identifiers are reserved for persisted index definitions.
+
+| ID | Metric | Distance |
+|---|---|---|
+| 1 | L2 | Square root of the sum of squared coordinate differences |
+| 2 | Cosine | One minus the dot product divided by the square root of the product of the two sums of squares. Clamp similarity to [−1, 1] before subtraction. Either zero norm gives positive infinity. |
+| 3 | Inner product | Negated sum of coordinate products, so a larger dot product is nearer |
+| 4 | L1 | Sum of absolute coordinate differences |
+
+Each sum starts with four positive zeros. Coordinate `i` contributes to lane `i % 4`
+in increasing coordinate order. Reduce the lanes as `((lane0 + lane1) + lane2) + lane3`.
+The cosine dot product and both squared norms follow this rule independently in the
+same pass. Hardware acceleration widens four floats to two pairs of doubles and uses
+separate multiply and add operations. The scalar path and scalar tail keep exactly
+the same lane assignments. A distance visits each coordinate once and allocates zero
+managed bytes. The finite binary32 range and the 16,000-coordinate limit keep even
+the product of two squared norms within binary64 range. Dimension mismatch raises
+`IndexException` (CK02005). The public distance is also the value used for ranking,
+including the L2 square root, so rounding ties always use the entry reference.
+
+The definitions follow pgvector's four operators and clamp. Its float accumulators can
+overflow on finite coordinates, and its cosine formula returns NaN for a zero norm.
+Binary64 and fixed additions preserve a portable ranking. Positive infinity explicitly
+places undefined cosine distances last and orders those entries by reference.
+[pgvector distance functions](https://github.com/pgvector/pgvector/blob/778dacf20c07caf904557a88705142631818d8cb/src/vector.c)
+
+`ExactVectorSearch.FindNearestAsync` takes an asynchronous stream of (unsigned 64-bit
+entry reference, vector) pairs. A synchronous enumeration uses the framework's
+`ToAsyncEnumerable()` adapter. The caller supplies the entries visible to its snapshot
+and owns the enumerator's storage and any page I/O. The scan consumes each entry once,
+measures its actual distance once and retains the best k in a max-heap. It sorts that
+heap in place for ascending distance and ascending unsigned reference. An empty stream
+returns empty. Zero k skips enumeration, and k above the count returns every entry.
+Negative k and unknown metric identifiers raise `ArgumentOutOfRangeException`.
+Cancellation passes to the enumerator and is checked before enumeration, between
+candidates and at completion. Failure or cancellation disposes the enumerator.
+
+For n candidates the scan uses O(n log(k + 1)) comparisons plus O(min(k, n) log(min(k, n) + 1))
+to sort. The heap grows on demand to at most k slots, each containing a reference number
+and a distance (16 bytes total). A caller can reserve `32L * k` bytes of array payload
+for both arrays during a resize, plus fixed overhead for two array headers, the heap
+and the async operation. The returned read-only memory shares the final array, whose
+payload is at most `16L * k` bytes. Candidate vectors never enter the production heap.
+The consumer that supplies the stream budgets its own buffers separately.
+
 ## Structure directory (#1808)
 
 The internal IndexStructure NVI base is the maintenance boundary. Its leaves own format

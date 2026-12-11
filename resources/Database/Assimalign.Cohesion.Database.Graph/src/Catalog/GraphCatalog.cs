@@ -283,6 +283,7 @@ public sealed partial class GraphCatalog
         Action? consume, Action<long>? reserve)
     {
         EnsureActive(context);
+        if (property.Type == Types.DatabaseType.Vector) { throw new GraphCatalogException("CG03003", ErrorMessages.VectorUnsupported) { IsCallerError = true }; }
         var record = new CatalogRecord(property: property);
         GraphCatalogCodec.Validate(record);
         RequireMutableDefinition(property.DefinitionId, context.Snapshot, "ALTER");
@@ -371,6 +372,7 @@ public sealed partial class GraphCatalog
         Action? consume, Action<long>? reserve)
     {
         EnsureActive(context);
+        if (constraint.Type == Types.DatabaseType.Vector) { throw new GraphCatalogException("CG03003", ErrorMessages.VectorUnsupported) { IsCallerError = true }; }
         var record = new CatalogRecord(constraint: constraint);
         GraphCatalogCodec.Validate(record);
         RequireMutableDefinition(constraint.DefinitionId, context.Snapshot, "ALTER");

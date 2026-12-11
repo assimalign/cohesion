@@ -5,6 +5,7 @@
   <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
   <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
   <data name="CursorNotPositioned" xml:space="preserve"><value>The cursor is not positioned on an entry.</value></data>
+  <data name="VectorDimensionMismatch" xml:space="preserve"><value>CK02005: Cannot measure a distance between vectors of dimensions {0} and {1}.</value></data>
   <data name="LiveLookupRequiresUnique" xml:space="preserve"><value>Latest live-entry lookup requires a unique index.</value></data>
   <data name="BTreeIndexInsertAsyncIndex" xml:space="preserve"><value>Index key of {0} bytes exceeds the {1}-byte maximum.</value></data>
   <data name="PayloadTooLarge" xml:space="preserve"><value>Index payload of {0} bytes exceeds the {1}-byte maximum.</value></data>

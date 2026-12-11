@@ -4,6 +4,7 @@ using System.Threading;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Execution;
+using Assimalign.Cohesion.Database.Types;
 using Assimalign.Cohesion.Database.Documents.Language;
 
 using Shouldly;
@@ -13,6 +14,25 @@ namespace Assimalign.Cohesion.Database.Documents.Tests;
 
 public sealed class ParameterBindingTests
 {
+    [Fact(DisplayName = "Cohesion Test [Documents] - Vector parameters and function result declarations are refused")]
+    public async Task Execute_VectorParameter_ShouldRefuseBeforeProcessingAndKeepSession()
+    {
+        await using var engine = DocumentDatabaseEngine.Create("parameters", new());
+        var database = await engine.CreateDatabaseAsync("parameters", CancellationToken.None);
+        await using var session = await database.CreateSessionAsync(CancellationToken.None);
+        var collection = await session.CreateCollectionAsync("items", CancellationToken.None);
+        var parameters = new Dictionary<string, object?> { ["v"] = DatabaseVector.Create([1f]) };
+        foreach (string query in new[] { "SELECT $v FROM items", "SELECT * FROM items", "BEGIN" })
+        {
+            var failure = await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync(query, parameters, CancellationToken.None));
+            failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CD02008");
+        }
+        Should.Throw<DatabaseException>(() => new DocumentContextFunction(DatabaseType.Vector)).Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CD02008");
+        Should.Throw<DatabaseException>(() => DocumentScalarFunction.Create<DatabaseVector, string>("bad", _ => "v")).Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CD02008");
+        Should.Throw<Catalog.DocumentCatalogException>(() => Catalog.DocumentIndexPredicate.Compare("v", Catalog.DocumentIndexComparison.Equal, parameters["v"])).Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CD02008");
+        await collection.PutAsync(session, "next", "{}"u8.ToArray(), cancellationToken: CancellationToken.None);
+    }
+
     [Theory(DisplayName = "Cohesion Test [Documents] - Parameters: Unicode numeric names never bind matching map keys")]
     [InlineData("$\u0661")]
     [InlineData("@\u0661")]

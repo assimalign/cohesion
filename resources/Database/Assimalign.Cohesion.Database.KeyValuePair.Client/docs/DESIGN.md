@@ -74,6 +74,8 @@ Keys and values remain byte-oriented and use `DatabaseValueCodec` binary
 components. Typed serialization belongs to consumers; public client entry/range
 types remain independent from engine request types.
 
+A vector argument to `InvokeFunctionAsync` receives the server's `CV02017` refusal, and the same connection can execute another command.
+
 ## Conditional outcomes
 
 An etag mismatch is a first-class outcome: conditional put returns

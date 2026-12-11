@@ -308,6 +308,8 @@ The dependency direction remains engine → Catalog → Storage → shared kerne
 
 ## Request parameters (#1102)
 
+Documents refuses shared vector parameters and function return types with `CD02008`, including client-side parameter encoding for its JSON-only wire representation.
+
 The session copies the caller map once per execution with Execution's stateless shared
 source, inside the operation bracket so a failure retains the usual transaction-abort
 behavior. It validates every parameter reference before planning/executing data access,

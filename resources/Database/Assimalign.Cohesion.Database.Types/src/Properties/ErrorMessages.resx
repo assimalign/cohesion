@@ -26,4 +26,7 @@
   <data name="EncodingSkipDecimalDatabaseType4" xml:space="preserve"><value>Malformed key: unterminated decimal digits.</value></data>
   <data name="EncodingSkipDecimalDatabaseType5" xml:space="preserve"><value>Malformed key: invalid decimal digit byte 0x{0:X2}.</value></data>
   <data name="EncodingSkipDecimalDatabaseType6" xml:space="preserve"><value>Malformed key: decimal component has no digits.</value></data>
+  <data name="VectorDimension" xml:space="preserve"><value>CK02003: A vector dimension must be between 1 and 16,000.</value></data>
+  <data name="VectorNonfinite" xml:space="preserve"><value>CK02004: Vector coordinates must be finite.</value></data>
+  <data name="VectorInvalidCoordinate" xml:space="preserve"><value>CK02004: The encoded vector contains a nonfinite or noncanonical coordinate.</value></data>
 </root>

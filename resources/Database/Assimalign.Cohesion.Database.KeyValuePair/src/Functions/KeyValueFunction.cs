@@ -30,12 +30,14 @@ public abstract partial class KeyValueFunction
     /// <param name="nullBehavior">Whether NULL arguments skip or enter the body.</param>
     /// <exception cref="ArgumentException">The name is default.</exception>
     /// <exception cref="ArgumentOutOfRangeException">A type is not a supported primitive, or the NULL policy is undefined.</exception>
+    /// <exception cref="DatabaseException">A parameter or the result declares a vector (CV02017).</exception>
     protected KeyValueFunction(KeyValueFunctionName name, ReadOnlySpan<DatabaseType> parameters,
         DatabaseType returnType, KeyValueNullBehavior nullBehavior = KeyValueNullBehavior.ReturnsNullOnNullInput)
     {
         if (name.Value is null) { throw new ArgumentException(ErrorMessages.FunctionNameRequired, nameof(name)); }
         if ((byte)returnType > (byte)DatabaseType.Guid)
         {
+            if (returnType == DatabaseType.Vector) { throw DatabaseException.CreateKeyValueVectorFailure(); }
             throw new ArgumentOutOfRangeException(nameof(returnType), returnType, ErrorMessages.FunctionReturnTypeUnsupported);
         }
         if (nullBehavior is not (KeyValueNullBehavior.ReturnsNullOnNullInput or KeyValueNullBehavior.CalledOnNullInput))
@@ -47,6 +49,7 @@ public abstract partial class KeyValueFunction
         {
             if ((byte)parameter > (byte)DatabaseType.Guid)
             {
+                if (parameter == DatabaseType.Vector) { throw DatabaseException.CreateKeyValueVectorFailure(); }
                 throw new ArgumentOutOfRangeException(nameof(parameters), parameter, ErrorMessages.FunctionParameterTypeUnsupported);
             }
         }
@@ -73,7 +76,7 @@ public abstract partial class KeyValueFunction
     /// <returns>The declared primitive value, detached binary bytes, or null.</returns>
     /// <exception cref="ArgumentException">The direct call has a different count or non-NULL argument type.</exception>
     /// <exception cref="OperationCanceledException">The statement's own token is canceled.</exception>
-    /// <exception cref="DatabaseException">The callback failed (CV05003), returned another type (CV02016), or supplied its own database failure.</exception>
+    /// <exception cref="DatabaseException">An argument is a vector (CV02017), the callback failed (CV05003), returned another type (CV02016), or supplied its own database failure.</exception>
     public object? Invoke(scoped in KeyValueArguments arguments)
     {
         if (arguments.Count != _parameters.Length)

@@ -65,6 +65,7 @@ public sealed class GraphConcurrencyTests
     [InlineData(DatabaseType.Guid)]
     [InlineData(DatabaseType.Json)]
     [InlineData(DatabaseType.JsonBinary)]
+    [InlineData(DatabaseType.Vector)]
     public async Task UnsupportedSchemaScalar_ShouldBeRejectedWithoutPublishingMetadata(DatabaseType unsupported)
     {
         await using var engine = GraphDatabaseEngine.Create("graph-engine", new());
