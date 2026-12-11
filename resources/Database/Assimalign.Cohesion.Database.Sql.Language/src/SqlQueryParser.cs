@@ -94,9 +94,9 @@ public sealed partial class SqlQueryParser : QueryParser
         bool skippedStrayCharacter = false;
         while (lexer.Current.Type == TokenType.Unrecognized)
         {
-            // # is an operator only inside an expression. Lexical preflight deliberately
+            // # and ^ are operators only inside expressions. Lexical preflight deliberately
             // leaves it to SQL syntax, so recovery must still refuse it at the command head.
-            if (lexer.Current.Value.SequenceEqual("#"))
+            if (lexer.Current.Value.SequenceEqual("#") || lexer.Current.Value.SequenceEqual("^"))
             {
                 AddExpectedDiagnostic(ref lexer, ErrorMessages.SqlStatementSubject);
                 _sawUnrecognizedCharacter = true;
@@ -530,8 +530,8 @@ public sealed partial class SqlQueryParser : QueryParser
     /// diagnostic: <c>DELETE FROM t /* WHERE id = 1;</c> deleted every row (#1068). A
     /// character outside the dialect, such as <c>?</c> or a zero-width space,
     /// lexes as <see cref="TokenType.Unrecognized"/>. It used to lex as a one-character
-    /// identifier that the parser bound as an alias or a column (#1101). Deferred PostgreSQL
-    /// # and ^ symbols receive the existing unsupported-surface identity instead (#1721).
+    /// identifier that the parser bound as an alias or a column (#1101). SQL consumes
+    /// the raw # and ^ tokens as expression operators.
     /// </summary>
     private void RejectLexicalErrors(TokenLexer lexer)
     {
@@ -553,15 +553,8 @@ public sealed partial class SqlQueryParser : QueryParser
                     AddSyntaxDiagnostic(position, position + 2,
                         ErrorMessages.SqlQueryParserRejectLexicalErrorsVoid3);
                     break;
-                case TokenType.Unrecognized when value.SequenceEqual("#"):
-                    // SQL consumes this spelling as XOR; other language profiles keep their
-                    // existing lexical refusal and the shared token type stays unchanged.
-                    break;
-                case TokenType.Unrecognized when value.SequenceEqual("^"):
-                    _sawUnrecognizedCharacter = true;
-                    AddUnsupportedSurfaceDiagnostic(position, position + value.Length,
-                        string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.DeferredOperator,
-                            "^ (exponentiation)"));
+                case TokenType.Unrecognized when value.SequenceEqual("#") || value.SequenceEqual("^"):
+                    // SQL parses these characters at their operator precedence levels.
                     break;
                 case TokenType.Unrecognized:
                     _sawUnrecognizedCharacter = true;

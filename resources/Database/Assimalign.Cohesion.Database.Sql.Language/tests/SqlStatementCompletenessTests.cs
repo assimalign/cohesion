@@ -43,6 +43,8 @@ public sealed class SqlStatementCompletenessTests
             "SELECT * FROM t WHERE a = 1",
             "SELECT * FROM t WHERE a IS NOT NULL",
             "SELECT * FROM t WHERE a LIKE 'x%'",
+            "SELECT 2 ^ 3 FROM t",
+            "SELECT * FROM t WHERE a ~ 'x' AND a ~* 'x' AND a !~ 'y' AND a !~* 'y'",
             "SELECT * FROM t WHERE a ILIKE 'X%'",
             "SELECT * FROM t WHERE a NOT BETWEEN 1 AND 2",
             "SELECT * FROM t WHERE a NOT IN (1, 2)",
@@ -73,6 +75,7 @@ public sealed class SqlStatementCompletenessTests
         [SqlClauses.Except] = ["SELECT a FROM t EXCEPT DISTINCT SELECT a FROM u"],
         [SqlClauses.Recursive] = ["WITH RECURSIVE r(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM r) SELECT n FROM r"],
         [SqlClauses.Cte] = ["WITH c AS (SELECT a FROM t) SELECT * FROM c", "WITH c AS (SELECT a FROM t) DELETE FROM t WHERE a IN (SELECT a FROM c)", "INSERT INTO t WITH c AS (SELECT a FROM t) SELECT * FROM c"],
+        [SqlClauses.SimilarTo] = ["SELECT a SIMILAR TO p FROM t", "SELECT a NOT SIMILAR TO p ESCAPE e FROM t"],
         [SqlClauses.QuantifiedComparison] = ["SELECT a = ANY (SELECT b FROM u) FROM t", "SELECT a <> SOME (SELECT b FROM u) FROM t", "SELECT a < ALL (SELECT b FROM u) FROM t"],
         [SqlClauses.Subquery] =
         [
@@ -182,7 +185,7 @@ public sealed class SqlStatementCompletenessTests
     /// </summary>
     private static readonly string[] _leftovers =
     [
-        " x y", " 1", " )", " WHRE id = 1", "; x", "; DELETE FROM t", ";;", " 'x", " /* x", " ^ x",
+        " x y", " 1", " )", " WHRE id = 1", "; x", "; DELETE FROM t", ";;", " 'x", " /* x", " ! x",
         " -- c\n x y", " -- c\r x y", " -- c\r\n x y", " -- c" + (char)0x0085 + " x y",
         " -- c" + (char)0x2028 + " x y", " -- c" + (char)0x2029 + " x y",
     ];

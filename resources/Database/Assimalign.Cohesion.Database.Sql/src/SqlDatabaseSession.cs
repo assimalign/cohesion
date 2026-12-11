@@ -424,7 +424,12 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
             finally
             {
                 // The session retains metrics after execution, but wire buffers belong to delivery.
-                if (_lastStatementMetrics is not null) { _lastStatementMetrics.ResultPreparation = null; }
+                if (_lastStatementMetrics is { } completed)
+                {
+                    completed.ResultPreparation = null;
+                    // EXPLAIN and failures during planning can admit a pattern without entering an execution scope.
+                    SqlJsonPathExecution.RegexCacheFor(completed)?.Dispose();
+                }
                 try { _database.TableReclamation.ExitStatement(readerEpoch); }
                 finally { ExitExecution(request); }
             }

@@ -664,7 +664,7 @@ standalone SELECT targets; generic expression parsing and RETURNING retain CK000
 The renderer round-trips both forms for binding, while CREATE VIEW stores only their
 expanded forms. The natural/lateral identifier corpus confirms unchanged canonical quoting.
 NATURAL and LATERAL each have a measured clause. Foreign-key timing and SET CONSTRAINTS (#1794) add two more. The profile covers
-all 96 declared clauses, including SELECT ALL. Zero-name LEFT/RIGHT retain ON TRUE; FULL retains its executable-subset refusal.
+all 97 declared clauses, including SELECT ALL and SIMILAR TO. Zero-name LEFT/RIGHT retain ON TRUE; FULL retains its executable-subset refusal.
 Star aliases are discarded as in PostgreSQL parse_target.c:148-152. A star followed by
 a row-expression operator keeps the QualifiedStarContext CK00001 refusal. NATURAL never
 consumes ON, allowing INSERT SELECT ON CONFLICT and retaining syntax errors elsewhere.
@@ -1474,6 +1474,24 @@ Deterministic three-round allocation minima prove linear input-size allocation; 
 Release query/DML guards protect non-JSON paths. No reflection, JsonSerializer, public
 interface, cross-assembly visibility grant or wire value type is introduced.
 
+## Regular-expression predicates and exponentiation
+
+The SQL parser recognizes the adjacent punctuation of `~`, `~*`, `!~` and
+`!~*` at the left-associative generic operator level. Four appended members
+of SqlBinaryOperator identify these forms for the engine and canonical renderer.
+The shared lexer continues to expose its original tokens. Prefix `~` retains
+its bitwise meaning. The SQL pattern predicate shares SqlLikeExpression's
+operand, pattern, optional escape and negation fields. Its IsSimilar flag selects
+SIMILAR TO syntax at the LIKE precedence level. SqlClauses.SimilarTo adds one
+measured clause. The positional word SIMILAR can still name a column or table
+and retains its original canonical spelling.
+
+The power precedence level sits between multiplication and COLLATE. The parser
+builds a POWER function call for each left-associated `^`, so binding, evaluation,
+type inference, expression depth and persisted canonical SQL use the existing
+function path. See [regular expressions](DIALECT.md#regular-expressions) for the
+engine's admitted ARE and SQL patterns and scalar matching semantics.
+
 ## Integer bitwise operators (#1721, SQ-O2)
 
 The existing binary/unary nodes carry integer bitwise operations. All binary operators
@@ -1531,8 +1549,7 @@ while still matching _. The two index-backed insensitive transforms remain uncha
 PostgreSQL src/backend/parser/gram.y:904-914 supplies precedence; like.c:186-221 supplies
 determinism admission and lowercasing. The shared lexer is unchanged. All three language profiles
 pin ::, adjacent colons and ~~* token sequences; GQL labels retain their colon grammar.
-SQ-O2 consumes # in SQL syntax; ^ retains its named CK00001 lexical refusal as
-exponentiation (PostgreSQL src/include/catalog/pg_operator.dat:2119,2300). No public interface,
+SQL consumes # and ^ in its expression grammar. No public interface,
 diagnostic identity, format or wire layout is added.
 Persisted-expression equality and grouping identity distinguish LIKE from ILIKE. Existing
 persisted canonical text, including contextual ilike identifiers and REGCLASS casts, keeps its form.
@@ -1543,8 +1560,7 @@ Dedicated SqlDistinctExpression and SqlBooleanTestExpression nodes retain negati
 SqlTruthValue selects TRUE, FALSE or UNKNOWN. SqlLikeExpression adds an optional Escape
 operand. Depth accounting, canonical rendering and the complete tree dump include every
 operand. The parser uses PostgreSQL's IS/comparison/predicate/ESCAPE ladder and separates
-concatenation from addition; no named clause or keyword is added. SIMILAR is refused
-positionally, so ordinary identifier quoting stays unchanged. ISNULL/NOTNULL are likewise
+concatenation from addition; no named clause or keyword is added. SIMILAR is recognized positionally before TO. Ordinary identifier quoting stays unchanged. ISNULL/NOTNULL are likewise
 postfix capability refusals. Both list and subquery IN/NOT IN forms complete at the
 closing parenthesis and can feed another predicate (gram.y:15632-15668); binary
 comparison, distinct, LIKE and BETWEEN rungs still refuse chaining once at the second operator. Unary signs

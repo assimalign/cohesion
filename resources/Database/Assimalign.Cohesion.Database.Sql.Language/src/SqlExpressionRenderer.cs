@@ -389,8 +389,9 @@ public static partial class SqlExpressionRenderer
         SqlQuantifiedComparisonExpression quantified => Operand(quantified.Operand, predicateLevel) + " " +
             OperatorText(quantified.Operator) + " " + quantified.Quantifier.ToString().ToUpperInvariant() +
             " (" + Select(quantified.Subquery) + ")",
-        SqlLikeExpression like => Operand(like.Operand, concatLevel) + (like.IsCaseInsensitive
-            ? like.IsNegated ? " NOT ILIKE " : " ILIKE "
+        SqlLikeExpression like => Operand(like.Operand, concatLevel) + (like.IsSimilar
+            ? like.IsNegated ? " NOT SIMILAR TO " : " SIMILAR TO "
+            : like.IsCaseInsensitive ? like.IsNegated ? " NOT ILIKE " : " ILIKE "
             : like.IsNegated ? " NOT LIKE " : " LIKE ") +
             Operand(like.Pattern, collateLevel) + (like.Escape is null ? "" : " ESCAPE " + Operand(like.Escape, collateLevel)),
         SqlCollateExpression collate => Operand(collate.Operand, collateLevel) + " COLLATE " + collate.CollationName,
@@ -483,7 +484,8 @@ public static partial class SqlExpressionRenderer
         SqlBinaryExpression { Operator: SqlBinaryOperator.Multiply or SqlBinaryOperator.Divide or SqlBinaryOperator.Modulo } => multiplicativeLevel,
         SqlBinaryExpression { Operator: SqlBinaryOperator.BitwiseAnd or SqlBinaryOperator.BitwiseOr
             or SqlBinaryOperator.BitwiseXor or SqlBinaryOperator.ShiftLeft or SqlBinaryOperator.ShiftRight
-            or SqlBinaryOperator.JsonAccess or SqlBinaryOperator.JsonTextAccess } => concatLevel,
+            or SqlBinaryOperator.JsonAccess or SqlBinaryOperator.JsonTextAccess or SqlBinaryOperator.RegexMatch
+            or SqlBinaryOperator.RegexMatchInsensitive or SqlBinaryOperator.RegexNotMatch or SqlBinaryOperator.RegexNotMatchInsensitive } => concatLevel,
         SqlBinaryExpression binary => throw new NotSupportedException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ExpressionRendererLevelNotSupported, binary.Operator)),
         SqlUnaryExpression { Operator: SqlUnaryOperator.BitwiseNot } => concatLevel,
         SqlUnaryExpression => unaryLevel,
@@ -544,6 +546,10 @@ public static partial class SqlExpressionRenderer
         SqlBinaryOperator.BitwiseXor => "#",
         SqlBinaryOperator.ShiftLeft => "<<",
         SqlBinaryOperator.ShiftRight => ">>",
+        SqlBinaryOperator.RegexMatch => "~",
+        SqlBinaryOperator.RegexMatchInsensitive => "~*",
+        SqlBinaryOperator.RegexNotMatch => "!~",
+        SqlBinaryOperator.RegexNotMatchInsensitive => "!~*",
         SqlBinaryOperator.JsonAccess => "->",
         SqlBinaryOperator.JsonTextAccess => "->>",
         SqlBinaryOperator.Equal => "=",

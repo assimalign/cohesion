@@ -18,6 +18,7 @@ public class SqlLanguageProfileTests
     [Theory]
     [InlineData(SqlClauses.Select, "SELECT DISTINCT ON (id) * FROM t;")]
     [InlineData(SqlClauses.All, "SELECT ALL id FROM t;")]
+    [InlineData(SqlClauses.SimilarTo, "SELECT a NOT SIMILAR TO 'x!%' ESCAPE '!' FROM t;")]
     [InlineData(SqlClauses.Select, "SELECT 1;")]
     [InlineData(SqlClauses.JsonValue, "SELECT JSON_VALUE(doc,'$.a' RETURNING INT) FROM t;")]
     [InlineData(SqlClauses.JsonQuery, "SELECT JSON_QUERY(doc,'$[*]' WITH WRAPPER) FROM t;")]

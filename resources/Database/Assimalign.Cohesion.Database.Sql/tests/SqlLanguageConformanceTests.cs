@@ -527,7 +527,7 @@ public sealed class SqlLanguageConformanceTests
         // Named savepoint controls (#1726, XT-4) add exactly three measured clauses.
         // SQL/JSON query functions (#1722, SQ-N2) add three measured expression clauses.
         // Table COPY TO STDOUT (#1724, SQ-C1) adds one measured streaming clause.
-        SqlLanguageProfile.Instance.Clauses.Count().ShouldBe(96);
+        SqlLanguageProfile.Instance.Clauses.Count().ShouldBe(97);
         RequireExecutionCases(SqlLanguageProfile.Instance.Clauses, cases);
         cases.Keys.Except(SqlLanguageProfile.Instance.Clauses).ShouldBeEmpty("Cases must describe the current profile.");
 
@@ -1154,6 +1154,8 @@ public sealed class SqlLanguageConformanceTests
                 (await session.ExecuteAsync("WITH a AS (SELECT id FROM t WHERE age > 40) DELETE FROM t WHERE id IN (SELECT id FROM a);", cancellationToken: CancellationToken.None)).AffectedCount.ShouldBe(2);
                 await ExpectRowsAsync(session, "SELECT id FROM t;", [[1]]);
             }),
+        [SqlClauses.SimilarTo] = Query("SELECT id FROM t WHERE name NOT SIMILAR TO '(Alan|Grace)' ESCAPE '!' ORDER BY id;",
+            expression => expression is SqlSelectExpression { Where: SqlLikeExpression { IsSimilar: true, IsNegated: true, Escape: not null } }, [[1]]),
         [SqlClauses.QuantifiedComparison] = Query("SELECT id FROM t WHERE age >= ALL (SELECT age FROM t) AND id = SOME (SELECT id FROM t) AND id = ANY (SELECT id FROM t) ORDER BY id;",
             expression => expression is SqlSelectExpression { Where: SqlLogicalExpression }, [[2]]),
         [SqlClauses.Subquery] = new("SELECT id, (SELECT MAX(age) FROM t) AS oldest FROM t WHERE id IN (SELECT id FROM t WHERE age > 40) AND EXISTS (SELECT id FROM t WHERE age = 36) ORDER BY id;", _seed,

@@ -547,6 +547,8 @@ internal static class Program
         Check("in process: SQL/JSON path clauses and coercions", await RowsAsync(session, jsonPaths), _jsonPaths);
         Check("in process: distinct truth tests and ESCAPE", await RowsAsync(session, predicates), _predicates);
         Check("in process: integer bitwise types and precedence", await RowsAsync(session, bitwise), _bitwise);
+        Check("in process: regex built from each row", await RowsAsync(session,
+            "SELECT Name ~ ('^' || SUBSTRING(Name, 1, 1) || '.*$') FROM customers ORDER BY Id"), [[true], [true]]);
         Check("in process: ordinary invariant LIKE anchors", await RowsAsync(session,
             "SELECT RPAD('a', 200000, 'a') COLLATE invariant LIKE '%a', " +
             "(RPAD('z', 199997, 'z') || 'abc') COLLATE invariant LIKE '%abc%', " +

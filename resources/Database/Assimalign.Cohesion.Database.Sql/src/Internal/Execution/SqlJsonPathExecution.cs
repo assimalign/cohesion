@@ -6,7 +6,7 @@ using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql.Internal;
 
-/// <summary>A JSON-only scope sharing the statement's retained memory ledger.</summary>
+/// <summary>A scalar execution scope sharing the statement's retained memory ledger across JSON paths and regex matching.</summary>
 [System.Diagnostics.DebuggerDisplay("SQL/JSON execution")]
 [System.Diagnostics.DebuggerTypeProxy(typeof(DebugView))]
 internal sealed class SqlJsonPathExecution : IDisposable
@@ -17,18 +17,37 @@ internal sealed class SqlJsonPathExecution : IDisposable
     [ThreadStatic] private static long _planningBudget;
     [ThreadStatic] private static CancellationToken _planningToken;
     private SqlJsonPathExecution? _previous;
-    private readonly SqlStatementMetrics? _metrics;
+    // Only a statement using regex replaces its direct metrics reference with a cache.
+    // Both scalar facilities continue charging the same ledger, and JSON-only scopes keep their size.
+    private object? _ledger;
+    private SqlStatementMetrics? Metrics => _ledger is SqlRegexCache cache ? cache.Metrics : (SqlStatementMetrics?)_ledger;
     private readonly long _budget;
     private readonly CancellationToken _cancellationToken;
     private long _reserved;
     private long _visits;
 
+    internal static SqlRegexCache? ActiveRegexCache
+    {
+        get
+        {
+            var work = _planningMetrics is { } metrics ? ForStatement(metrics, _planningBudget, _planningToken) : Current;
+            if (work is null) { return null; }
+            if (work._ledger is SqlRegexCache cache) { return cache; }
+            cache = new SqlRegexCache(work.Metrics, work._budget, work._cancellationToken);
+            work._ledger = cache;
+            return cache;
+        }
+    }
+
+    internal static SqlRegexCache? RegexCacheFor(SqlStatementMetrics metrics)
+        => _statements.TryGetValue(metrics, out var work) ? work._ledger as SqlRegexCache : null;
+
     internal SqlJsonPathExecution(SqlStatementMetrics? metrics = null, long budget = 64L * 1024 * 1024,
         CancellationToken cancellationToken = default)
-    { _metrics = metrics; _budget = budget; _cancellationToken = cancellationToken; _previous = Current; }
+    { _ledger = metrics; _budget = budget; _cancellationToken = cancellationToken; _previous = Current; }
 
     internal static SqlJsonPathExecution? Current => _current.Value;
-    internal static bool IsStatement(SqlStatementMetrics metrics) => Current?._metrics == metrics;
+    internal static bool IsStatement(SqlStatementMetrics metrics) => Current?.Metrics == metrics;
     internal static SqlJsonPathExecution ForStatement(SqlStatementMetrics metrics, long budget, CancellationToken token)
         => _statements.GetValue(metrics, key => new SqlJsonPathExecution(key, budget, token));
     internal static long VisitsFor(SqlStatementMetrics metrics)
@@ -47,15 +66,15 @@ internal sealed class SqlJsonPathExecution : IDisposable
     {
         _cancellationToken.ThrowIfCancellationRequested();
         // Like window recomputation, path work has one statement-wide cap.
-        if (_visits >= SqlStatementMetrics.StatementWorkVisitLimit - (_metrics?.WindowFrameWorkVisits ?? 0))
+        if (_visits >= SqlStatementMetrics.StatementWorkVisitLimit - (Metrics?.WindowFrameWorkVisits ?? 0))
         { throw new SqlExecutionException("CS05094", ErrorMessages.JsonPathBudget); }
         _visits++;
     }
     internal void Reserve(long bytes)
     {
-        if (bytes < 0 || bytes > _budget - (_metrics is null ? _reserved : _metrics.HashMemoryBytes - _metrics.PlainSelectMemoryBytes))
+        if (bytes < 0 || bytes > _budget - (Metrics is { } metrics ? metrics.HashMemoryBytes - metrics.PlainSelectMemoryBytes : _reserved))
         { throw new SqlExecutionException("CS05094", ErrorMessages.JsonPathBudget); }
-        _metrics?.ReserveHashMemory(bytes, _budget); _reserved += bytes;
+        Metrics?.ReserveHashMemory(bytes, _budget); _reserved += bytes;
     }
     internal void ReserveConversion(SqlType target, object? value)
     {
@@ -68,9 +87,10 @@ internal sealed class SqlJsonPathExecution : IDisposable
         Reserve(128 + multiplier * length);
     }
     internal void ReleaseTo(long reserved)
-    { _metrics?.ReleaseHashMemory(_reserved - reserved); _reserved = reserved; }
+    { Metrics?.ReleaseHashMemory(_reserved - reserved); _reserved = reserved; }
     public void Dispose()
     {
+        (_ledger as SqlRegexCache)?.Dispose();
         ReleaseTo(0);
         if (ReferenceEquals(Current, this)) { _current.Value = _previous; }
     }
