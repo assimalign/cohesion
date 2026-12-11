@@ -199,14 +199,13 @@ discarding them, consuming their
 sequence values. Rows rejected by WHERE/HAVING consume no projection values.
 GROUPING SETS, ROLLUP, CUBE and GROUPING() follow the same sequence row scopes and windows,
 including subtotal and empty groups; HAVING runs before projection.
-Unordered grouped and correlated inputs apply WHERE/HAVING, project each qualifying row immediately,
-discard OFFSET rows and stop at LIMIT, without deferred
-input retention or charges. Ordered deferral uses the ordinary uncharged sort collector on plain,
-correlated, grouped and grouping-set paths, including LIMIT and deep OFFSET pages. Plain and
-correlated retention is bounded by OFFSET + LIMIT when ordering collations are fixed; grouped and
-grouping-set deferral retains every group that passes HAVING, and deferred collations require full
-retention. Grouping-set group/aggregate state retains its existing statement-budget charge on
-both sequence and sequence-free paths; sequence deferral adds none.
+In plain SELECTs and DML sources, unordered sequence projection processes qualifying grouped or
+correlated rows individually after WHERE/HAVING, discards OFFSET rows and stops at LIMIT. It
+charges retained output rows without buffering inputs for deferred projection. Ordered deferral
+charges sort entries, then selected inputs and their projected rows. With fixed ordering collations,
+plain and correlated sorts retain at most OFFSET + LIMIT candidates. Deferred collations require
+all candidates. Grouped and grouping-set deferral also retains and charges every group that passes
+HAVING. Group and aggregate state charge the statement grant with or without sequence outputs.
 
 CREATE/ALTER/DROP SEQUENCE use sealed statement leaves and a closed option list preserving explicit NO bounds and bare RESTART. NEXT VALUE FOR is a scalar leaf; REGCLASS and its PostgreSQL suffix normalize to the existing cast AST. Sequence DDL and NEXT VALUE have independent profile gates and renderer round trips. Existing syntax identities reject malformed or duplicate options; OWNED BY is represented by its owning table and column, or NONE. Five advertised function signatures execute in SQL, with per-row standard sharing independent of nextval. The language and live SQL conformance tables cover all four new clauses; no storage or wire contract changes. See DIALECT for defaults and accepted exclusions.
 
@@ -271,8 +270,9 @@ DISTINCT retains its membership set throughout production.
 
 The working/intermediate ranges, shared buffer, DISTINCT hash state and retained
 query scratch share StatementMemoryBudget (default 64 MiB). Reservations include
-container growth and reference-identity payload accounting; CS05067 refuses an
-over-budget recursive operation. Cancellation is checked on every produced or
+container growth and reference-identity payload accounting. Eligible working rows, retained results
+and UNION duplicate state spill at their original admission boundary. Other recursive scratch
+retains its original CS05067 memory refusal. Cancellation is checked on every produced or
 scanned row and at each iteration. All grants unwind on completion, early stop,
 refusal or cancellation. EXPLAIN shows RecursiveUnion and WorkTableScan;
 EXPLAIN ANALYZE adds iteration, accepted-row and candidate counters.
@@ -316,7 +316,7 @@ parse_agg.c:1327-1334 (aggregates); nodeRecursiveunion.c:68-167 (working-table f
 | CS02065 | Recursive anchor, recursive output or declared column-list width mismatch | 42601 |
 | CS02066 | Recursive UNION changes the anchor type, domain or type modifiers; cast hint | 42804 |
 | CS02067 | Recursive UNION changes or conflicts with the anchor collation; COLLATE hint | 42P21 |
-| CS05067 | Recursive tables, DISTINCT state or shared buffer exceed StatementMemoryBudget | 53200 |
+| CS05067 | Recursive memory admission fails and eligible temp storage cannot complete it | 53200 |
 
 ## Joined-DML statement memory (#1715, #1751)
 

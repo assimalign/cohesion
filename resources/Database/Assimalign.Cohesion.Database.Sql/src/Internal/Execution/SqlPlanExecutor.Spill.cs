@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -22,7 +23,45 @@ internal sealed partial class SqlPlanExecutor
             ? ExecuteSpillRootAsync(plan, statement, cancellationToken, spillOwner, location)
             : CanExecuteSpillSelect(plan, spillOwner, cancellationToken)
                 ? ExecuteSpillRootAsync(plan, statement, cancellationToken, spillOwner!, location)
-                : ExecuteAsync(plan, statement, cancellationToken);
+                : spillOwner?.Database.Engine.TempSpace is not null && ValueSpillMode == SqlValueSpillMode.ValueRunsAndIndexedPartitions &&
+                    (plan is SqlSubqueryPlan or SqlCorrelatedSubqueryPlan || plan.ContainsRecursion &&
+                     StatementInput(plan) is SqlRelationPlan && !PlanUsesJson(plan, cancellationToken))
+                    ? ExecuteIndexedRootAsync(plan, statement.WithSession(spillOwner), cancellationToken, location)
+                    : ExecuteAsync(plan, statement, cancellationToken);
+
+    private Task<DatabaseResult> ExecuteIndexedRootAsync(SqlPlan plan, SqlStatementContext statement, CancellationToken token, Location? location)
+    {
+        bool root = _metrics is null;
+        var task = ExecuteAsync(plan, statement.WithoutSession(), token);
+        if (!root) { return task; }
+        if (task.IsCompletedSuccessfully)
+        {
+            CloseJoinTemp(statement.Metrics, task.Result, location);
+            return task;
+        }
+        return CompleteAsync(task, statement.Metrics, location);
+
+        static async Task<DatabaseResult> CompleteAsync(Task<DatabaseResult> pending, SqlStatementMetrics metrics, Location? location)
+        {
+            DatabaseResult result;
+            try { result = await pending.ConfigureAwait(false); }
+            catch (System.Exception failure)
+            {
+                if (SqlOperatorSpillRefusal.For(metrics) is { } refusal && !ReferenceEquals(refusal, failure) &&
+                    (SqlOperatorSpillRefusal.IsTemporary(metrics, failure) ||
+                        failure is SqlExecutionException sql && SqlWindowInputSpool.IsMemoryRefusal(sql)))
+                {
+                    refusal.Data[nameof(SqlOperatorSpillRefusal)] = failure;
+                    CloseJoinTemp(metrics, refusal, location);
+                    throw refusal.At(location);
+                }
+                CloseJoinTemp(metrics, failure, location);
+                throw;
+            }
+            CloseJoinTemp(metrics, result, location);
+            return result;
+        }
+    }
 
     private bool CanExecuteSpillSelect(SqlPlan plan, SqlDatabaseSession? spillOwner, CancellationToken cancellationToken)
         => spillOwner?.Database.Engine.TempSpace is not null && !_isDml && RecursiveState is null
@@ -48,6 +87,12 @@ internal sealed partial class SqlPlanExecutor
         }
         return true;
     }
+
+    private Task<DatabaseResult> ExecuteSpillWindowInputAsync(SqlPlan plan, SqlStatementContext statement,
+        CancellationToken cancellationToken, SqlDatabaseSession spillOwner)
+        => RecursiveConsumer == recursiveWindowInput
+            ? ExecuteAsync(plan, statement.WithoutSession(), cancellationToken)
+            : ExecuteSpillRootAsync(plan, statement, cancellationToken, spillOwner, null);
 
     private async Task<DatabaseResult> ExecuteSpillRootAsync(SqlPlan plan, SqlStatementContext statement,
         CancellationToken cancellationToken, SqlDatabaseSession spillOwner, Location? location, SqlGroupPlan? hashInput = null)
@@ -137,8 +182,7 @@ internal sealed partial class SqlPlanExecutor
     private async Task<DatabaseResult> ExecuteRootSubqueriesAsync(SqlPlan input, IReadOnlyList<SqlSubqueryBinding> queries,
         SqlStatementContext statement, CancellationToken token, SqlDatabaseSession owner, Location? location)
     {
-        // Independent scalar/EXISTS bodies inherit permission. Eager membership vectors
-        // retain their existing vector ledger and refusal boundary.
+        // Each child owns its internal result while its scalar or set slot is built.
         var parent = _subqueryValues;
         var frame = SqlSubqueryValues.WithMemory(parent, queries[0].ScopeId, queries, false, statement.Metrics, _definitions.StatementMemoryBudget);
         _subqueryValues = frame;
@@ -150,7 +194,7 @@ internal sealed partial class SqlPlanExecutor
                 {
                     values = await MaterializeSubqueryAsync(query,
                         query.Kind is SqlSubqueryKind.Scalar or SqlSubqueryKind.Exists ? statement : statement.WithoutSession(), token).ConfigureAwait(false);
-                    frame.Admit(values, correlated: false); frame.StatementValues.Add(query.Slot, values);
+                    values = AdmitSubqueryValues(frame, query, values, statement, token); frame.StatementValues.Add(query.Slot, values);
                 }
                 frame.Set(query.Slot, values);
             }
@@ -191,11 +235,12 @@ internal sealed partial class SqlPlanExecutor
     }
 
     private bool RetainStagedSortSource(List<object?[]> rows, object?[] row, ref SqlSelectMemory memory,
-        IReadOnlyList<SqlBoundOrdering> orderBy, SqlDatabaseSession? owner, CancellationToken token, bool includeWindow = true, SqlGroupPlan? hashInput = null)
+        IReadOnlyList<SqlBoundOrdering> orderBy, SqlDatabaseSession? owner, CancellationToken token, bool includeWindow = true, SqlGroupPlan? hashInput = null,
+        [CallerMemberName] string retentionOwner = "", [CallerArgumentExpression(nameof(memory))] string buffer = "")
     {
         if (owner is not null && hashInput is null && SqlOutputSpool.For(rows) is { } output) { output.Append(row, token); return false; }
         if (owner is not null && (hashInput is null || rows.Count == 0) && SqlStagedSortSource.For(rows) is { } source) { source.Append(row, token); return false; }
-        try { RetainSelectRow(ref memory, row, includeWindow: includeWindow); return true; }
+        try { RetainSelectRow(ref memory, row, includeWindow: includeWindow, owner: retentionOwner, buffer: buffer); return true; }
         catch (SqlExecutionException exception) when (exception.Diagnostics[0].Code == SqlExecutionException.StatementMemoryBudgetCode)
         {
             if (hashInput is null && orderBy.Count == 0 && owner?.Database.Engine.TempSpace is not null)

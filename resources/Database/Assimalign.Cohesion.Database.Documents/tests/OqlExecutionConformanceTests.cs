@@ -121,6 +121,12 @@ public sealed class OqlExecutionConformanceTests
                 new("DELETE FROM items", [["by_score"]], ["CREATE INDEX by_score ON items (details.score)"],
                     "SELECT INDEX_NAME FROM COHESION_SCHEMA.INDEXES", ExpectedAffectedCount: 4),
             ],
+            [OqlClauses.Merge] =
+            [
+                new("MERGE INTO items t USING ['a','e'] AS s ON KEY s WHEN MATCHED THEN UPDATE SET t.name = 'updated' " +
+                    "WHEN NOT MATCHED THEN INSERT {name:'inserted'} RETURNING name",
+                    [["updated"], ["inserted"]], ExpectedAffectedCount: 2),
+            ],
             [OqlClauses.Returning] =
             [
                 new("INSERT INTO items (KEY, VALUE) VALUES ('e', {name:'echo'}) RETURNING name", [["echo"]], ExpectedAffectedCount: 1),
@@ -134,6 +140,10 @@ public sealed class OqlExecutionConformanceTests
             ],
             [OqlClauses.Over] = [new("SELECT ROW_NUMBER() OVER (ORDER BY name) AS n FROM items ORDER BY n", [[1L], [2L], [3L], [4L]])],
             [OqlClauses.Window] = [new("SELECT RANK() OVER w AS n FROM items WINDOW w AS ()", [[1L], [1L], [1L], [1L]])],
+            [OqlClauses.WindowRows] = [new("SELECT COUNT(*) OVER (ORDER BY name ROWS CURRENT ROW) AS n FROM items ORDER BY name", [[1L], [1L], [1L], [1L]])],
+            [OqlClauses.WindowRange] = [new("SELECT COUNT(*) OVER (ORDER BY category RANGE CURRENT ROW) AS n FROM items ORDER BY name", [[3L], [3L], [3L], [1L]])],
+            [OqlClauses.WindowNullTreatment] = [new("SELECT FIRST_VALUE(amount) IGNORE NULLS OVER (ORDER BY name DESC) AS n FROM items ORDER BY name", [[4L], [4L], [4L], [4L]])],
+            [OqlClauses.WindowFrom] = [new("SELECT NTH_VALUE(name,1) FROM LAST OVER (ORDER BY name) AS n FROM items ORDER BY name", [["alpha"], ["beta"], ["delta"], ["gamma"]])],
             [OqlClauses.Union] =
             [
                 new("SELECT 1 AS n FROM items UNION SELECT 1 AS n FROM items", [[1m]]),
@@ -476,7 +486,7 @@ public sealed class OqlExecutionConformanceTests
 
                 // Assert: DDL must change catalog state; queries must return the exact values and order.
                 result.Status.ShouldBe(DatabaseResultStatus.Success, context);
-                if (clause == OqlClauses.Returning) { result.AffectedCount.ShouldBe(execution.ExpectedAffectedCount, context); }
+                if (clause is OqlClauses.Returning or OqlClauses.Merge) { result.AffectedCount.ShouldBe(execution.ExpectedAffectedCount, context); }
                 if (execution.VerificationStatement is string verification)
                 {
                     result.AffectedCount.ShouldBe(execution.ExpectedAffectedCount, context);
@@ -567,6 +577,10 @@ public sealed class OqlExecutionConformanceTests
             ["NTILE"] = new("NTILE(9) OVER (ORDER BY META().id)", [[1L], [2L], [3L], [4L]]),
             ["LAG"] = new("LAG(name,1,'before') OVER (ORDER BY META().id)", [["before"], ["alpha"], ["beta"], ["gamma"]]),
             ["LEAD"] = new("LEAD(name,1,'after') OVER (ORDER BY META().id)", [["beta"], ["gamma"], ["delta"], ["after"]]),
+            ["FIRST_VALUE"] = ScalarCase("FIRST_VALUE(name) OVER (ORDER BY META().id)", "alpha"),
+            ["LAST_VALUE"] = new("LAST_VALUE(name) OVER (ORDER BY META().id)", [["alpha"], ["beta"], ["gamma"], ["delta"]]),
+            ["NTH_VALUE"] = ScalarCase("NTH_VALUE(1,1) FROM LAST OVER ()", 1L),
+            ["RATIO_TO_REPORT"] = ScalarCase("RATIO_TO_REPORT(1) OVER (ORDER BY META().id)", 0.25m),
             ["LOWER"] = ScalarCase("LOWER('AbC')", "abc"),
             ["UPPER"] = ScalarCase("UPPER('AbC')", "ABC"),
             ["LENGTH"] = ScalarCase("LENGTH('😀a')", 2L),
@@ -697,7 +711,7 @@ public sealed class OqlExecutionConformanceTests
     private static bool ContainsClause(OqlExpression expression, string clause) => clause switch
     {
         OqlClauses.Returning => expression is OqlInsertExpression { Returning: not null } or OqlUpsertExpression { Returning: not null }
-            or OqlUpdateExpression { Returning: not null } or OqlDeleteExpression { Returning: not null },
+            or OqlUpdateExpression { Returning: not null } or OqlDeleteExpression { Returning: not null } or OqlMergeExpression { Returning: not null },
         OqlClauses.Begin => expression is OqlTransactionExpression { Command: OqlTransactionCommand.Begin },
         OqlClauses.Commit => expression is OqlTransactionExpression { Command: OqlTransactionCommand.Commit },
         OqlClauses.Savepoint => expression is OqlTransactionExpression { Command: OqlTransactionCommand.Savepoint },
@@ -707,6 +721,7 @@ public sealed class OqlExecutionConformanceTests
         OqlClauses.Explain => expression is OqlExplainExpression,
         OqlClauses.Insert => expression is OqlInsertExpression,
         OqlClauses.Upsert => expression is OqlUpsertExpression,
+        OqlClauses.Merge => expression is OqlMergeExpression,
         OqlClauses.Delete => expression is OqlDeleteExpression,
         OqlClauses.Update => expression is OqlUpdateExpression,
         OqlClauses.Unset => expression is OqlUpdateExpression { Unset.Count: > 0 },
@@ -743,6 +758,10 @@ public sealed class OqlExecutionConformanceTests
         OqlClauses.GroupAs => expression is OqlSelectExpression { GroupAs: not null },
         OqlClauses.Having => expression is OqlSelectExpression { Having: not null },
         OqlClauses.Over => expression is OqlSelectExpression windows && Assimalign.Cohesion.Database.Documents.Internal.DocumentPlanner.HasWindows(windows),
+        OqlClauses.WindowRows => expression is OqlSelectExpression rows && rows.Projections.Any(p => p.Expression is OqlWindowExpression { Specification.Frame.Unit: OqlWindowFrameUnit.Rows }),
+        OqlClauses.WindowRange => expression is OqlSelectExpression range && range.Projections.Any(p => p.Expression is OqlWindowExpression { Specification.Frame.Unit: OqlWindowFrameUnit.Range }),
+        OqlClauses.WindowNullTreatment => expression is OqlSelectExpression nulls && nulls.Projections.Any(p => p.Expression is OqlWindowExpression { Nulls: not null }),
+        OqlClauses.WindowFrom => expression is OqlSelectExpression direction && direction.Projections.Any(p => p.Expression is OqlWindowExpression { From: not null }),
         OqlClauses.Window => expression is OqlSelectExpression { Windows.Count: > 0 },
         OqlClauses.OrderBy => expression is OqlSelectExpression { OrderBy.Count: > 0 },
         OqlClauses.Limit => expression is OqlSelectExpression { Limit: not null },

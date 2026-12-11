@@ -44,13 +44,12 @@ deletion that survived transaction end. Leading array definitions keep IncludeMi
 These are catalog checks;
 the client API and wire contract do not change. OQL array-index DDL and planning follow in OQ-I2.
 
-## Window wire conformance (#1805, OQ-W1)
+## Window wire conformance (#1805, OQ-W1/OQ-W2)
 
-Ranking/navigation use existing OQL text, Int64/Decimal headers and JSON cells on InMemory
-and TCP. Named-window copies, peers, MISSING/NULL partitions, complete-partition paging,
-WindowAggregate EXPLAIN, located CK00001 and CD05018 refusal/reuse have permanent tests.
-The NativeAOT consumer executes all eight functions and EXPLAIN on both transports.
-No API, capability, frame, codec or protocol version changes.
+Ranking, navigation, value functions and aggregate frames travel as ordinary OQL over InMemory
+and TCP. Results use the existing typed headers and JSON cells. Both transports exercise frame
+results, null treatment, located refusals and reuse of the same connection. The NativeAOT
+consumer executes window queries and EXPLAIN on both transports.
 
 ## Aggregate wire conformance (#1729, OQ-G1)
 
@@ -136,13 +135,12 @@ Direct references are Database.Client, Documents.Protocol, Database.Types, Datab
 
 `DocumentClientException` derives directly from `System.Exception`. It preserves constructors, wire codes, inner exception and connection-usability behavior. Its locally declared Diagnostics is never null: explicit diagnostics are defensively copied into a read-only snapshot, stably ordered by offset with unlocated entries last. SQL and Graph wrappers copy from DatabaseClientException or their own nested client exception. Documents retains its explicit diagnostics parameter and returns an empty collection when none was supplied. Engine-side DatabaseException remains in the area root; catching it intentionally no longer catches remote client failures.
 
-## MERGE planning wire conformance (#1804, OQ-M1)
+## MERGE wire conformance (#1804)
 
-Lookup and key-equality ANSI MERGE use existing OQL request text and EXPLAIN result rows.
-DocumentMergeWireTests and the NativeAOT consumer check both forms on InMemory/TCP: the plan
-includes Merge, source access and actions; execution reports one located CD05022/ExecutionFailure
-and leaves document contents intact. The same connection accepts the next query. No client API,
-capability, frame or version changes are needed; execution remains OQ-M2 work.
+Lookup and key-equality ANSI MERGE use the existing OQL request and result frames. On InMemory
+and TCP, DocumentMergeWireTests checks EXPLAIN operators, affected counts, RETURNING images and
+versions, and connection reuse after CD01046/ExecutionFailure. The NativeAOT consumer checks
+canonical rendering, EXPLAIN, the DELETE pre-image and count, and the absence of the deleted document.
 
 ## Key join wire results (#1732)
 

@@ -67,7 +67,7 @@ internal sealed partial class SqlSpilledResultSet : DatabaseResultSet
     internal static IEnumerable<object?[]> ReadRelation(List<object?[]> rows, SqlStatementMetrics metrics, long budget, CancellationToken token)
         => _relations?.TryGetValue(rows, out var retained) == true ? retained.ReadValues(metrics, budget, token) : rows;
 
-    private IEnumerable<object?[]> ReadValues(SqlStatementMetrics metrics, long budget, CancellationToken token)
+    internal IEnumerable<object?[]> ReadValues(SqlStatementMetrics metrics, long budget, CancellationToken token)
     {
         // Relation materialization delivers CHAR through its declared type and copies
         // binary cells. Four raw-row allowances cover decoding, conversion and old/new

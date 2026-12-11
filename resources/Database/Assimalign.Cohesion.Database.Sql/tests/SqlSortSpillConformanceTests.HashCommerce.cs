@@ -16,8 +16,8 @@ namespace Assimalign.Cohesion.Database.Sql.Tests;
 
 public sealed partial class SqlSortSpillConformanceTests
 {
-    [Fact(DisplayName = "Cohesion Test [Sql] - Commerce hash shapes: default-grant annual aggregation and category rank complete; NOT IN keeps its owner (#1789)")]
-    public async Task ExecuteAsync_CommerceHashShapes_ShouldCompleteRootGroupAndReportRemainingOwners()
+    [Fact(DisplayName = "Cohesion Test [Sql] - Commerce hash shapes: annual aggregation, category rank and unshipped orders complete at the default grant (#1789)")]
+    public async Task ExecuteAsync_CommerceHashShapes_ShouldCompleteAtDefaultGrant()
     {
         // Arrange: exact SQL shapes from cohesion-benchmarks SQL.md:775,835,915.
         // SF10 has 10m orders over the calendar and 500k products. Use a 1.5m-row
@@ -71,7 +71,7 @@ public sealed partial class SqlSortSpillConformanceTests
             "WITH revenues AS (SELECT p.category_id,p.product_id,SUM(i.line_total) AS revenue FROM products p INNER JOIN order_items i ON p.product_id=i.product_id GROUP BY p.category_id,p.product_id), ranked AS (SELECT category_id,product_id,revenue,RANK() OVER(PARTITION BY category_id ORDER BY revenue DESC) AS revenue_rank FROM revenues) SELECT category_id,product_id,revenue,revenue_rank FROM ranked WHERE revenue_rank<=3 ORDER BY category_id,revenue_rank,product_id",
             "SELECT order_id,customer_id,order_date,total FROM orders WHERE status='paid' AND order_date<@end AND order_id NOT IN(SELECT order_id FROM shipments) ORDER BY order_date,order_id",
         ];
-        // The category-rank window completes; the eager NOT IN vector still refuses.
+        // The archive refused the shipments child during its first materialization.
         foreach (string sql in remaining)
         {
             if (sql.StartsWith("WITH", StringComparison.Ordinal))
@@ -93,13 +93,38 @@ public sealed partial class SqlSortSpillConformanceTests
                 TempBytes(engine.TempSpace!).ShouldBe(0); Files(engine).ShouldBe(0);
                 continue;
             }
-            var error = await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync(sql, parameters, guard.Token));
-            error.Diagnostics.ShouldContain(d => d.Code == "CS05067");
+            await using (var result = (DatabaseResultSet)await session.ExecuteAsync(sql, parameters, guard.Token))
+            {
+                long expected = 800000;
+                await foreach (var row in result.GetRowsAsync(guard.Token))
+                {
+                    row.GetInt64(0).ShouldBe(expected);
+                    row.GetInt64(1).ShouldBe(expected % 250000);
+                    row.GetValue(2).ShouldBe(new DateTime(2025, 6, 1));
+                    row.GetValue(3).ShouldBe(10m);
+                    expected++;
+                }
+                expected.ShouldBe(1500000);
+            }
             var metrics = session.LastStatementMetrics!;
-            _output.WriteLine($"COMMERCE_REMAINING|shape={(sql.StartsWith("WITH", StringComparison.Ordinal) ? "category-rank-window" : "unshipped-orders")}|code={error.Diagnostics[0].Code}|peak_memory={metrics.PeakHashMemoryBytes}|examined={metrics.RecordsExamined}|message={error.Message}");
-            _output.WriteLine($"COMMERCE_STACK|{error.InnerException?.StackTrace ?? error.StackTrace}");
+            metrics.RecordsExamined.ShouldBe(2300000);
             metrics.HashMemoryBytes.ShouldBe(0); metrics.PlainSelectMemoryBytes.ShouldBe(0);
             TempBytes(engine.TempSpace!).ShouldBe(0); Files(engine).ShouldBe(0);
+
+            // Each new temp statement reads the engine quota, so the same orders
+            // and shipments also exercise the archive's zero-quota refusal.
+            long? previousQuota = engine.EngineOptions.StatementTempSpaceQuota;
+            try
+            {
+                engine.EngineOptions.StatementTempSpaceQuota = 0;
+                var failure = await Should.ThrowAsync<DatabaseException>(() => session.ExecuteAsync(sql, parameters, guard.Token).AsTask());
+                var diagnostic = failure.Diagnostics.ShouldHaveSingleItem();
+                diagnostic.Code.ShouldBe("CS05067");
+                diagnostic.Message.ShouldBe("The statement memory budget of 67108864 bytes was exceeded.");
+                session.LastStatementMetrics!.RecordsExamined.ShouldBe(699051);
+                TempBytes(engine.TempSpace!).ShouldBe(0); Files(engine).ShouldBe(0);
+            }
+            finally { engine.EngineOptions.StatementTempSpaceQuota = previousQuota; }
         }
     }
     [Fact(DisplayName = "Cohesion Test [Sql] - Unordered repeat customers proxy uses one ordinal sort and an output spool (#1789)")]

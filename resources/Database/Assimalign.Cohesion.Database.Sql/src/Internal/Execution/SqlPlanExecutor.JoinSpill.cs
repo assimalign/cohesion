@@ -39,6 +39,7 @@ internal sealed partial class SqlPlanExecutor
 
     private static void CloseJoinTemp(SqlStatementMetrics metrics, object? outcome, Location? location)
     {
+        SqlMembershipVector.CloseStatement(metrics);
         if (SqlHashSpillMetrics.DetachJoinTemp(metrics) is not { } statement) { return; }
         SqlHashSpillMetrics.RefreshJoin(metrics, statement);
         var recorded = SqlHashSpillMetrics.For(metrics)!.JoinCleanupFailure;

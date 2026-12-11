@@ -58,7 +58,7 @@ internal sealed partial class SqlPlanExecutor
     // bound expressions of this statement, even if another session refreshes DDL.
     private byte _expressionFlags;
     private bool ContainsLike { get => (_expressionFlags & 1) != 0; set { if (value) { _expressionFlags |= 1; } } }
-    private SqlValueSpillMode ValueSpillMode => (SqlValueSpillMode)(_expressionFlags >> 1);
+    private SqlValueSpillMode ValueSpillMode => (SqlValueSpillMode)((_expressionFlags >> 1) & 3);
     private bool CanSpillValues => ValueSpillMode != SqlValueSpillMode.None;
     private bool _isDml;
     private SqlStatementMetrics? _metrics;
@@ -178,7 +178,7 @@ internal sealed partial class SqlPlanExecutor
                     return MaterializeSelect(evaluator.Matches(constant.Where, []) ? [Array.Empty<object?>()] : [],
                         constant.Projections, constant.OrderBy, constant.Limit, constant.Offset, constant.IsDistinct,
                         evaluator, constant.OrderByProjections, cancellationToken,
-                        incrementalDistinct: CanPipelinePlainDistinct(plan));
+                        incrementalDistinct: CanPipelinePlainDistinct(plan), spillOwner: statement.MembershipSession);
                 case SqlWithPlan with:
                     foreach (var relation in RecursiveState is null ? with.Relations : Array.Empty<SqlDerivedRelation>())
                     {
@@ -201,13 +201,13 @@ internal sealed partial class SqlPlanExecutor
                         ? await ExecuteCorrelatedSelectAsync(ReadCorrelatedSystemRelation(systemView.View, statement, cancellationToken),
                             systemView.Projections, systemView.Where, systemView.OrderBy, systemView.Limit, systemView.Offset,
                             systemView.IsDistinct, statement, cancellationToken).ConfigureAwait(false)
-                        : ExecuteSystemView(systemView, statement, cancellationToken, plan);
+                        : ExecuteSystemView(systemView, statement, cancellationToken, plan, statement.MembershipSession);
                 case SqlSelectPlan select:
                     return _subqueryValues is { HasCorrelatedQueries: true }
                         ? await ExecuteCorrelatedSelectAsync(EnumerateRows(select.Table, select.Access, statement, cancellationToken).Select(row => row.Values),
                             select.Projections, select.Where, select.OrderBy, select.Limit, select.Offset, select.IsDistinct,
                             statement, cancellationToken).ConfigureAwait(false)
-                        : ExecuteSelect(select, statement, cancellationToken, retainRows: null, retentionPlan: plan);
+                        : ExecuteSelect(select, statement, cancellationToken, retainRows: null, retentionPlan: plan, spillOwner: statement.MembershipSession);
                 case SqlJoinPlan join:
                     // Keep this dispatcher Task-based: a new ValueTask awaiter would grow
                     // its state machine even for ordinary DML with exact allocation guards.

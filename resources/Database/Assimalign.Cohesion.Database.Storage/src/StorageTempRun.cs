@@ -11,7 +11,9 @@ using Assimalign.Cohesion.Database.Storage.Internal;
 
 namespace Assimalign.Cohesion.Database.Storage;
 
-/// <summary>An append-only byte-record run, sealed before opening independent readers.</summary>
+/// <summary>
+/// Stores append-only byte records with independent readers over sealed runs or captured prefixes.
+/// </summary>
 [DebuggerDisplay("StorageTempRun {RecordCount}")]
 [DebuggerTypeProxy(typeof(DebugView))]
 public sealed class StorageTempRun : IDisposable
@@ -141,6 +143,15 @@ public sealed class StorageTempRun : IDisposable
     private void FlushPage()
     {
         var page = _page.Span;
+        StampPage(page);
+        Space.BeforePageWrite?.Invoke();
+        RandomAccess.Write(_handle, page, _writtenPages * StorageTempSpace.PageSize);
+        _writtenPages++; Space.Written(); _used = 0;
+        _firstRecordOffset = ushort.MaxValue;
+    }
+
+    private void StampPage(Span<byte> page)
+    {
         BinaryPrimitives.WriteInt32LittleEndian(page, Magic);
         BinaryPrimitives.WriteInt32LittleEndian(page[4..], FormatVersion);
         BinaryPrimitives.WriteInt64LittleEndian(page[8..], _writtenPages);
@@ -150,10 +161,6 @@ public sealed class StorageTempRun : IDisposable
         // The CRC covers framing as well as payload; the CRC field itself is zero while stamping.
         BinaryPrimitives.WriteUInt32LittleEndian(page[28..], 0);
         BinaryPrimitives.WriteUInt32LittleEndian(page[28..], Crc32C.Compute(page));
-        Space.BeforePageWrite?.Invoke();
-        RandomAccess.Write(_handle, page, _writtenPages * StorageTempSpace.PageSize);
-        _writtenPages++; Space.Written(); _used = 0;
-        _firstRecordOffset = ushort.MaxValue;
     }
 
     /// <summary>Finishes the tail page and permits multiple independent readers.</summary>
@@ -191,6 +198,23 @@ public sealed class StorageTempRun : IDisposable
         return OpenReader(new byte[StorageTempSpace.PageSize]);
     }
 
+    /// <summary>
+    /// Opens an independent reader over the records already appended, including the current writer page.
+    /// </summary>
+    /// <param name="memoryGrant">At least one private 8 KiB page.</param>
+    /// <returns>A reader whose end, record widths and seek bounds are fixed at the call.</returns>
+    /// <exception cref="ArgumentOutOfRangeException">The grant is less than one page.</exception>
+    /// <exception cref="ObjectDisposedException">The run or its statement is disposed.</exception>
+    public StorageTempRunReader OpenPrefixReader(long memoryGrant)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(memoryGrant, StorageTempSpace.PageSize);
+        lock (Sync)
+        {
+            Check();
+            return new StorageTempRunReader(this, new byte[StorageTempSpace.PageSize], prefix: true);
+        }
+    }
+
     /// <summary>Opens an independent reader at a position saved before an append.</summary>
     /// <param name="memoryGrant">At least one 8 KiB page; the destination is caller-owned.</param>
     /// <param name="position">A Position saved from this run, or its end position.</param>
@@ -226,6 +250,12 @@ public sealed class StorageTempRun : IDisposable
     {
         Check();
         Space.BeforePageRead?.Invoke();
+        if (index == _writtenPages && _used > 0)
+        {
+            _page.Span.CopyTo(destination);
+            StampPage(destination);
+            return;
+        }
         int total = 0;
         while (total < destination.Length)
         {
@@ -236,7 +266,7 @@ public sealed class StorageTempRun : IDisposable
     }
     internal void ValidateLength()
     {
-        if (RandomAccess.GetLength(_handle) != _pages * StorageTempSpace.PageSize)
+        if (RandomAccess.GetLength(_handle) != _writtenPages * StorageTempSpace.PageSize)
         { throw StorageTempException.Damage(); }
     }
     internal void Check() { ObjectDisposedException.ThrowIf(_disposed, this); _statement.Check(); }

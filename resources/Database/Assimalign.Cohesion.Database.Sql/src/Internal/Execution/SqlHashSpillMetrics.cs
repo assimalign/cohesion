@@ -29,6 +29,7 @@ internal sealed class SqlHashSpillMetrics
     private long _joinPhysicalBytes;
     private int _fullJoinDebts;
     private SqlHashJoinSpill? _optionalArenas;
+    internal SqlSpillHashSet? SeenFilterOwner { get; set; }
     private bool _yielding;
     private bool _resultOwner;
     internal bool HasOptionalArenas => _optionalArenas is not null;
@@ -49,13 +50,14 @@ internal sealed class SqlHashSpillMetrics
     {
         var state = For(metrics);
         if (state is null || state._yielding) { return; }
-        long available = budget - metrics.HashMemoryBytes;
-        for (var arena = state._optionalArenas; arena is not null; arena = arena.NextOptionalArena)
-        { available += arena.OptionalArenaBytes; }
-        if (bytes > available) { return; }
         state._yielding = true;
         try
         {
+            long available = budget - metrics.HashMemoryBytes + (state.SeenFilterOwner?.OptionalMemoryBytes ?? 0);
+            for (var arena = state._optionalArenas; arena is not null; arena = arena.NextOptionalArena)
+            { available += arena.OptionalArenaBytes; }
+            if (bytes > available) { return; }
+            state.SeenFilterOwner?.ReleaseSeenFilter();
             while (bytes > budget - metrics.HashMemoryBytes && state._optionalArenas is { } arena)
             { arena.YieldOptionalArena(); }
         }
@@ -65,11 +67,11 @@ internal sealed class SqlHashSpillMetrics
     { Begin(metrics); For(metrics)!.JoinCleanupFailure ??= failure; }
     internal static SqlHashSpillMetrics? For(SqlStatementMetrics metrics) => _values.TryGetValue(metrics, out var value) ? value : null;
     internal static void Begin(SqlStatementMetrics metrics) => _values.GetValue(metrics, _ => new());
-    internal static StorageTempStatement JoinTemp(SqlStatementMetrics metrics, SqlDatabaseSession owner)
+    internal static StorageTempStatement JoinTemp(SqlStatementMetrics metrics, SqlDatabaseSession owner, bool reportJoin = true)
     {
         Begin(metrics);
         var value = For(metrics)!;
-        value._resultOwner = false;
+        if (reportJoin || value.JoinStatement is null) { value._resultOwner = !reportJoin; }
         return value.JoinStatement ??= owner.Database.Engine.TempSpace!.CreateStatement(owner.Database.Engine.StatementTempSpaceQuota);
     }
     internal static bool AdoptTemp(SqlStatementMetrics metrics, StorageTempStatement statement)

@@ -22,8 +22,8 @@ namespace Assimalign.Cohesion.Database.Transactions.Tests;
 
 /// <summary>
 /// The transaction kernel's event source against the repository's EventSource convention
-/// (<c>.claude/rules/event-source.md</c>) and the plan of record's catalog
-/// (<c>docs/programs/DATABASE_EVENT_SOURCES_PLAN.md</c>, §4.3): each event is raised once by a real
+/// (<c>.claude/rules/event-source.md</c>) and the catalog in the Transactions project's
+/// <c>docs/DESIGN.md#diagnostics</c>. Each event is raised once by a real
 /// operation on a real coordinator, storage and journal, with its declared payload; the counters
 /// publish and the transaction gauge returns to where it started; and an uncontended lock request
 /// allocates nothing more for the instrumentation.

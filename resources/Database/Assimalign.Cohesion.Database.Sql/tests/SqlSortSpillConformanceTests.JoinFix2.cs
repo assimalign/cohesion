@@ -96,9 +96,13 @@ public sealed partial class SqlSortSpillConformanceTests
         await using var b = await (await engine.CreateDatabaseAsync("db")).CreateSessionAsync();
         foreach (var session in new[] { a, b })
         {
-            await SeedFix2Owner(session, 1000);
+            const int count = 1000;
+            await SeedFix2Owner(session, count);
             foreach (string table in new[] { "jc", "jd" })
-            { await session.ExecuteAsync($"CREATE TABLE {table}(id INT,payload TEXT)"); await session.ExecuteAsync($"INSERT INTO {table} SELECT id,payload FROM jl"); }
+            {
+                await session.ExecuteAsync($"CREATE TABLE {table}(id INT,payload TEXT)");
+                await CopyFix2Rows(session, "jl", table, count);
+            }
         }
         const string sql = "SELECT l.id,l.payload FROM (jl l FULL JOIN jr r ON l.id=r.id) JOIN (jc c JOIN jd d ON c.id=d.id) ON l.id=c.id ORDER BY l.id LIMIT 600";
         await using var expected = (DatabaseResultSet)await a.ExecuteAsync(sql);
@@ -406,7 +410,8 @@ public sealed partial class SqlSortSpillConformanceTests
         await using var b = await (await engine.CreateDatabaseAsync("db")).CreateSessionAsync();
         foreach (var session in new[] { a, b })
         {
-            await SeedFix2Owner(session, 2500);
+            const int count = 2500;
+            await SeedFix2Owner(session, count);
             await session.ExecuteAsync("CREATE TABLE jt(id INT,payload TEXT)");
             if (smallLeft)
             {
@@ -416,7 +421,7 @@ public sealed partial class SqlSortSpillConformanceTests
                 await session.ExecuteAsync("INSERT INTO jt VALUES" + values);
                 await session.ExecuteAsync("UPDATE jr SET id=1000+(id%3)");
             }
-            else { await session.ExecuteAsync("INSERT INTO jt SELECT id,payload FROM jr"); }
+            else { await CopyFix2Rows(session, "jr", "jt", count); }
         }
         const string sql = "SELECT l.id,r.id,t.payload FROM jl l FULL JOIN (jr r FULL JOIN jt t ON r.id=t.id) ON l.id=r.id ORDER BY t.id IS NULL LIMIT 600";
         await using var expected = (DatabaseResultSet)await a.ExecuteAsync(sql);
@@ -669,6 +674,26 @@ public sealed partial class SqlSortSpillConformanceTests
         }
         await session.ExecuteAsync("UPDATE jl SET id=NULL WHERE id%127=0");
         await session.ExecuteAsync("UPDATE jr SET id=NULL WHERE id%127=0");
+    }
+
+    private static async Task CopyFix2Rows(SqlDatabaseSession session, string source, string target, int count)
+    {
+        // Preserve the source scan order, including updated NULL keys, in the VALUES batches.
+        const int batchSize = 100;
+        for (int offset = 0; offset < count; offset += batchSize)
+        {
+            var rows = await SqlPredicateExecutionTests.RowsAsync(session, $"SELECT id,payload FROM {source} LIMIT {batchSize} OFFSET {offset}");
+            var parameters = new Dictionary<string, object?>();
+            var values = new string[rows.Count];
+            for (int i = 0; i < rows.Count; i++)
+            {
+                values[i] = $"(@id{i},@payload{i})";
+                parameters[$"id{i}"] = rows[i][0];
+                parameters[$"payload{i}"] = rows[i][1];
+            }
+            var result = await session.ExecuteAsync(SqlQueryRequest.FromSql($"INSERT INTO {target} VALUES {string.Join(',', values)}", parameters));
+            result.AffectedCount.ShouldBe(Math.Min(batchSize, count - offset));
+        }
     }
 
     private static string Fix2Fingerprint(IEnumerable<RowValues> rows)

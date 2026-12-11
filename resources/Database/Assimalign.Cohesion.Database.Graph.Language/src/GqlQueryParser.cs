@@ -742,10 +742,11 @@ public sealed partial class GqlQueryParser : QueryParser
     }
     private void Unsupported(string clause, Lexeme token) =>
         _diagnostics.Add(QueryDiagnostics.UnsupportedClause(clause, Profile.Language, Span(token, token)));
-    private void Error(string code, string message, Lexeme token) => _diagnostics.Add(new Diagnostic
+    private void Error(string code, string message, Lexeme token) => Error(code, message, token.Start, token.End, token.Line);
+    private void Error(string code, string message, int start, int end, int line) => _diagnostics.Add(new Diagnostic
     {
-        Code = code, Message = message, Start = token.Start, End = token.End,
-        Line = token.Line, Severity = DiagnosticSeverity.Error, Location = DiagnosticLocation.Absolute,
+        Code = code, Message = message, Start = start, End = end,
+        Line = line, Severity = DiagnosticSeverity.Error, Location = DiagnosticLocation.Absolute,
     });
     /// <summary>
     /// Names a character as written, or by code point when it is invisible or is a

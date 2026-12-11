@@ -158,8 +158,7 @@ cancellation the caller did not request is the transport's own timeout (the TLS 
 cancels a handshake that outlives `TlsClientOptions.HandshakeTimeout`), so it is wrapped
 like any other dial failure, with a message that says the attempt timed out.
 `RentAsync` then releases the pool slot, so an unreachable endpoint never exhausts the
-pool. (A failed TLS upgrade still leaves its dialed TCP connection open inside the
-Connections layering, which never reaches this client; plan §12.) The model clients
+pool. The model clients
 translate this exception as they translate a handshake rejection: SQL and Key-Value map
 the code to their `ConnectionFailure` kind, and Graph and Blob keep the code.
 
@@ -172,7 +171,7 @@ transport's error. The TCP transport completes the connection's input with the r
 handshake and the exchanges translate `IOException`, `SocketException`,
 `ConnectionAbortedException` and `ConnectionResetException` alike; no transport
 exception leaves `RentAsync` or `ExecuteAsync` raw. Whether a handshake-phase break
-should report `ConnectionFailure` instead is an owner question (plan §12).
+should report `ConnectionFailure` remains an owner question.
 
 ```mermaid
 flowchart TD
@@ -384,8 +383,7 @@ TLS remains a connection-factory concern.
 
 ## Concrete types (concrete-types plan, phase 5, #1261)
 
-The client core has no public interface left and no `Abstractions/` folder
-([plan](../../../../docs/programs/DATABASE_CONCRETE_TYPES_PLAN.md) §7, "P5, as landed").
+The client core exposes the following concrete types.
 
 | Type | Shape | Was |
 |---|---|---|
@@ -407,17 +405,17 @@ The client core has no public interface left and no `Abstractions/` folder
   of the Sql, Key-Value and Graph exchanges (and Graph's test exchange).
   `DatabaseExchangeHealthTests.ExecuteAsync_ReusedExchangeWithoutNewEvidence_ShouldDiscardSession`
   pins the reset: it fails when the entry stops clearing the evidence.
-- **Internal entry points.** The run entries (`ExecuteAsync`, `OpenAsync`, `CopyToAsync`) are
+- **Internal entry points (owner decision 36, 2026-10-07).** The run entries (`ExecuteAsync`, `OpenAsync`, `CopyToAsync`) are
   internal over protected abstract cores. Only a connection runs an exchange, so no public entry
   exists that runs one over another reader and writer, for the same reason the engine worker has
   no public release.
 - **No generic virtual method.** `DatabaseConnection.ExecuteAsync<TResult>` was a generic
   interface call, which NativeAOT never devirtualizes; it is a non-virtual generic method on the
   sealed connection (rule 5).
-- **`DatabaseConnector.OpenAsync` is internal.** The client opens every connection before its
+- **`DatabaseConnector.OpenAsync` is internal (owner decision 37, 2026-10-07).** The client opens every connection before its
   first rental, and nothing else called it. Public, it reopened a broken connection by dialing a
   second transport over the first without releasing it.
-- **The streaming extension is folded in** (plan §5.2). `DatabaseClient.ExecuteStreamingAsync` is
+- **Streaming starts on the client.** `DatabaseClient.ExecuteStreamingAsync` is
   an instance member, and it rejects an exchange of another family before it rents
   (`DatabaseStreamingExchangeTests.ExecuteStreamingAsync_DifferentFamily_ShouldRejectBeforeRenting`);
   the extension rented first (dialing when no connection was idle) and then returned the rental.
@@ -437,7 +435,7 @@ The client core has no public interface left and no `Abstractions/` folder
 - **Dial failures are wrapped (resolved).** The P5 review found that `RentAsync` wrapped
   handshake failures in `DatabaseClientException` while a transport dial failure (a
   `SocketException` from `TcpConnectionFactory`) reached the caller unchanged, through each
-  model's `ConnectAsync` as well (plan §7, "P5, as landed", owner review 39). Owner decision 39
+  model's `ConnectAsync` as well. Owner decision 39
   of 2026-10-07 wraps it with `ProtocolErrorCode.ConnectionFailure` ("Lifecycle and errors",
   above); the XML documentation of `RentAsync` and the four `ConnectAsync` members says so.
   `DatabaseClientDialFailureTests` pins the refused TCP dial (and that the slot is released),

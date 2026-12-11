@@ -139,9 +139,25 @@ public sealed class SqlJsonPathFixTests
             statement = "INSERT INTO target SELECT doc FROM input";
         }
         // Act / Assert
-        var failure = await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync(statement, cancellationToken: CancellationToken.None));
-        failure.Diagnostics[0].Code.ShouldBe("CS05094");
-        session.LastStatementMetrics.ShouldNotBeNull().HashMemoryBytes.ShouldBe(0);
+        bool insertSelect = definition is "check" or "domain" or "index";
+        // The retained INSERT source and JSON work together exceed the shared grant (#1828).
+        await AssertRefusalAsync(statement, insertSelect ? "CS05067" : "CS05094");
+        if (insertSelect)
+        {
+            // Exercise the same target definition with only JSON work charging the grant.
+            string values = definition == "index" ? $"(1,'{document}')" : $"('{document}')";
+            await AssertRefusalAsync("INSERT INTO target VALUES " + values, "CS05094");
+        }
+
+        async Task AssertRefusalAsync(string sql, string expectedCode)
+        {
+            var failure = await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync(sql, cancellationToken: CancellationToken.None));
+            failure.Diagnostics[0].Code.ShouldBe(expectedCode);
+            var metrics = session.LastStatementMetrics.ShouldNotBeNull();
+            metrics.HashMemoryBytes.ShouldBe(0);
+            metrics.PlainSelectMemoryBytes.ShouldBe(0);
+            if (insertSelect) { (await SqlPredicateExecutionTests.RowsAsync(session, "SELECT 1 FROM target")).ShouldBeEmpty(); }
+        }
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql] - SQL/JSON: 100000-item wildcards retain their complete work budget (#1722)")]

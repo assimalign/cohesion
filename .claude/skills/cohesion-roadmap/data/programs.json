@@ -106,7 +106,6 @@
       "epic": 31,
       "boardStatus": "In progress",
       "createdAt": "2026-10-09",
-      "planDoc": "docs/programs/DATABASE_ENGINE_EXTENSIBILITY_DESIGN.md",
       "planStatus": "approved 2026-10-09 (owner decisions 49-73); 49a accepted 2026-10-11; 74-82 added through E4 (2026-10-15)",
       "summary": "Three composition levels (application / engine / database), provisioning owned by each model's engine Build, and one public SQL function-and-type abstraction the built-ins themselves run on.",
       "phases": [
@@ -236,7 +235,6 @@
       "wbs": "L03.02.01.56",
       "epic": 31,
       "boardStatus": "In progress",
-      "planDoc": "docs/programs/DATABASE_CONCRETE_TYPES_PLAN.md",
       "planStatus": "owner approved 2026-10-04 ('approve all recommendations'); decisions 27-48; rules in .claude/rules/database-area.md",
       "summary": "Collapse 106 public interfaces in resources/Database into sealed and abstract NVI types, one phase at a time, model by model. A sanctioned deviation from the repo-wide interface-first rule, scoped to resources/Database/**.",
       "linear": true,
@@ -325,7 +323,6 @@
       "wbs": "L03.02.01.77",
       "epic": 31,
       "boardStatus": "In progress",
-      "planDoc": "docs/programs/DATABASE_EVENT_SOURCES_PLAN.md",
       "summary": "147 new events across 16 sources in five parallel batches, plus a batch D that had to wait for the engine redesign. 178 active events over 17 sources when complete.",
       "parallel": true,
       "phases": [

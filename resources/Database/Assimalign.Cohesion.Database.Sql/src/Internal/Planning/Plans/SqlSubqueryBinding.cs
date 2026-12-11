@@ -9,7 +9,7 @@ internal sealed record SqlSubqueryBinding(
     SqlPlan Query,
     int Slot,
     DatabaseType Type,
-    Collation Collation,
+    SqlSubquerySlot UseSite,
     SqlSubqueryKind Kind,
     bool IsNegated,
     int ScopeId,

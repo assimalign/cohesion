@@ -47,6 +47,7 @@ public sealed class OqlMergeParserTests
     [InlineData("MERGE INTO c USING d ON KEY d.k WHEN MATCHED THEN DELETE WHERE (NOT d.ok) LIKE 'x'")]
     [InlineData("MERGE INTO c USING ((SELECT RAW x FROM d x) UNION ALL (SELECT RAW x FROM e x)) AS s ON KEY s.k WHEN MATCHED THEN DELETE")]
     [InlineData("MERGE INTO \"c\"\"q\" AS \"t\"\"q\" USING [\"hello\"] AS s ON KEY 'a' WHEN NOT MATCHED THEN INSERT {text:'it''s', value:FIRST x FOR x IN s END} RETURNING VALUE \"t\"\"q\"")]
+    [InlineData("MERGE INTO c t USING [{k:NULL},{n:2}] AS s ON META(t).id = s.k WHEN NOT MATCHED THEN INSERT (KEY s.k, VALUE s) RETURNING RAW t")]
     public void Parse_SupportedForms_ShouldRoundTrip(string text)
     {
         // Arrange / Act
@@ -217,6 +218,10 @@ public sealed class OqlMergeParserTests
             OqlMetaExpression m => m.Member ?? "",
             OqlWindowExpression w => w.Name ?? "inline",
             OqlWindowDefinition w => w.Name,
+            OqlWindowBound b => b.Kind + ":" + b.Offset,
+            OqlWindowFrame f => f.Unit + ":" + f.Between,
+            OqlWindowFrom f => f.Last.ToString(),
+            OqlWindowNulls n => n.Ignore.ToString(),
             OqlWindowSpecification w => w.Reference + ":" + w.PartitionBy.Count + ":" + string.Join("|", w.OrderBy.Select(o => o.Descending + ":" + o.NullPlacement)),
             OqlCallExpression c => c.Name + ":" + c.Quantifier,
             OqlObjectExpression o => string.Join("|", o.Members.Select(m => m.Key)),

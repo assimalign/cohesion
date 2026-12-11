@@ -5,8 +5,10 @@ using Assimalign.Cohesion.Database.Language;
 
 namespace Assimalign.Cohesion.Database.Documents.Language;
 
-/// <summary>A Couchbase lookup or key-equality ANSI MERGE statement.</summary>
-/// <remarks>Actions occur in UPDATE, DELETE, INSERT order. Execution is deferred to a later release; EXPLAIN is available.</remarks>
+/// <summary>
+/// A Couchbase lookup or key-equality ANSI MERGE statement.
+/// </summary>
+/// <remarks>Action predicates and values are evaluated against the statement snapshot before writes.</remarks>
 [System.Diagnostics.DebuggerDisplay("OqlMergeExpression")]
 [System.Diagnostics.DebuggerTypeProxy(typeof(OqlMergeExpression.DebugView))]
 public sealed class OqlMergeExpression : OqlExpression

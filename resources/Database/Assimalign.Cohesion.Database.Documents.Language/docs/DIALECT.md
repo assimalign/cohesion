@@ -418,10 +418,10 @@ General ON predicates, ON KEYS, expression/derived right-hand sources and comma 
 named CK00001 refusals. No format or wire
 version changes are required.
 
-## MERGE (#1804, OQ-M1)
+## MERGE (#1804)
 
-Both Couchbase forms parse, bind and plan. They accept at least one action, each at most once,
-in UPDATE, DELETE, INSERT order:
+MERGE accepts a lookup key or an ANSI key equality. It accepts at least one action, each at most
+once, in UPDATE, DELETE, INSERT order. [Couchbase MERGE grammar](https://github.com/couchbaselabs/docs-devex/blob/c3bb1549af4887019b9983e371d9e8b4f569052c/modules/n1ql/partials/grammar/dml.ebnf#L45-L114).
 
 ```sql
 MERGE INTO targets [AS t] USING sources [AS s] ON [PRIMARY] KEY s.key
@@ -451,11 +451,9 @@ key, including a correlated subquery capturing the target, receives CK00001. UPD
 WHERE, and DELETE WHERE, see both sides. INSERT key, value and WHERE see the source and a
 MISSING target binding, including MISSING target metadata. RETURNING keeps ordinary target-image
 field and META() binding; source references remain CK00001 until their scope is established.
-Lookup INSERT inherits the ON KEY
-key; ANSI INSERT currently requires explicit KEY and VALUE expressions. The omitted KEY/VALUE
-rules are not established by the available references and receive CK00001. Outside nested SELECTs
-and RETURNING, value paths must
-name a visible source, target or local expression variable; unqualified field resolution remains
+Lookup INSERT inherits the ON KEY value. ANSI INSERT requires explicit KEY and VALUE expressions.
+Omitting either receives CK00001. Outside nested SELECTs and RETURNING, value paths must
+name a visible source, target or local expression variable. Unqualified field resolution remains
 CK00001. META requires an explicit visible binding; its unqualified form outside RETURNING stays
 CK00001. Expression and derived source metadata retain the existing NULL rule. An unavailable ON KEY
 target binding or invalid META receiver gives CD01040. UPDATE destination paths keep existing target-
@@ -475,21 +473,43 @@ arithmetic, prefixes and IS tests. Only the two reserved system collection names
 qualification; a user name such as "COHESION_SCHEMA." remains one quoted identifier.
 The MERGE constructors reject null required members and null mutation-list elements and take
 read-only snapshots of the SET/UNSET lists. Parse recovery returns a renderable empty expression
-instead of an incomplete MERGE. The executable profile's Supports("MERGE") remains false.
+instead of an incomplete MERGE. The executable profile advertises MERGE.
 MERGE remains contextual: SELECT merge.x FROM c merge parses. A nested MERGE statement in an
 expression retains its single CK00001 refusal. EXPLAIN MERGE validates bindings and describes
 Merge, its source plan, KeyLookup or KeyJoin access, ordered MergeUpdate/MergeDelete/MergeInsert
 actions and RETURNING. It does not evaluate source/action expressions, perform key probes, read
 documents or write. Source plans retain their collection/derived/expression operators.
 
-Execution is deliberately unavailable until OQ-M2: a valid executed MERGE receives one located
-CD05022, with no source reads or writes. It follows the existing statement failure and explicit-
-transaction abort contract. RETURNING's image, count and snapshot execution semantics remain
-OQ-M2 work. There is no disk, catalog or wire format change.
+Each source row matches against the statement snapshot. Only an ordinal string can identify a document.
+A missing document, NULL, MISSING or another key type takes the not-matched branch. An action
+WHERE must be true before its values are evaluated. An absent action contributes zero.
+
+| Target at statement start | Action WHERE results | Effect |
+| --- | --- | --- |
+| Present | Only UPDATE qualifies | Apply SET/UNSET to the original image |
+| Present | Only DELETE qualifies | Delete the original document |
+| Present | Both qualify | Fail with CD01046 |
+| Present | Neither qualifies | Skip the row |
+| Absent | INSERT qualifies | Insert using the lookup key or the explicit ANSI KEY |
+| Absent | INSERT absent or filtered out | Skip the row |
+
+Two selected matched actions for one identity give CD01046, including actions selected by
+different source rows. Two selected inserts with the same destination give CD05023. A selected
+insert requires a nonblank string key (INSERT's CD02008). A staged insert stays invisible to
+subsequent source rows. The duplicate checks follow Couchbase's nonlegacy execution.
+Cohesion treats unknown lookup keys as misses, evaluates the insert WHERE before the explicit
+key, and propagates expression errors through ordinary OQL statement failure.
+[Couchbase MERGE execution](https://github.com/couchbase/query/blob/6d40d1dd24e256588af2ff5bf6627ca76135397c/execution/merge.go#L340-L598).
+
+The affected count sums updates, deletes and inserts. RETURNING projects the updated or
+inserted post-image and the deleted pre-image. Subqueries in those expressions still read the
+statement snapshot. MERGE uses the ordinary RETURNING preflight and wire completion. Failure
+or cancellation rolls back every write, including index maintenance. A failed statement in an
+explicit transaction aborts the whole transaction.
 
 ## RETURNING (#1727)
 
-INSERT and UPSERT (VALUES or SELECT), UPDATE and DELETE accept a final
+INSERT and UPSERT (VALUES or SELECT), UPDATE, DELETE and MERGE accept a final
 `RETURNING expr [AS alias], ...`, `RETURNING RAW expr` or `RETURNING VALUE expr`.
 RAW and VALUE are synonyms for exactly one unwrapped expression without an alias or star.
 A lone `RETURNING *` returns the complete image, preserving its stored UTF-8 bytes.
@@ -964,27 +984,28 @@ typed-column trial pins the surviving left and right representatives through Jso
 scale (3.00 and 4.50). The same generator runs 288 cases over TCP; the wider conformance corpus
 checks equality, budgets and both transports.
 
-## Window stage (#1805, OQ-W1)
+## Window stage (#1805, OQ-W1/OQ-W2)
 
 OVER accepts an inline (PARTITION BY ... ORDER BY ...) specification, OVER name, or a
 parenthesized copy (name ...). WINDOW name AS (...) declarations follow GROUP BY, GROUP AS
 and HAVING and precede final ORDER BY/LIMIT/OFFSET. LETTING remains CK00001. Names preserve
 OQL's ordinal, case-sensitive identifier rules. The new window words remain usable as field,
 collection, alias and binding names in window-free statements, including inside call arguments.
-Only a call's closing parenthesis can introduce its OVER suffix. After an ordinary call, OVER
+A function call introduces its OVER suffix, optionally through function modifiers. After an ordinary call, OVER
 starts a window before a parenthesized specification or a name token that cannot begin a clause
 after an implicit alias. Otherwise the base implicit-alias rules apply. After any of the twelve
-window-only names listed below, OVER is always the window keyword; FIRST_VALUE, LAST_VALUE,
-NTH_VALUE and RATIO_TO_REPORT with a valid target remain unsupported (CK00001). A missing or invalid target
+window-only names listed below, OVER is always the window keyword. A missing or invalid target
 receives CD00002 at that target, asking for a window name or parenthesized specification and
 explaining that clause-word names must be quoted. WINDOW followed by
 an identifier (including a function name) or quoted identifier, then AS, starts a declaration. RESPECT and IGNORE are modifiers only
-as RESPECT NULLS or IGNORE NULLS immediately after a call's closing parenthesis. Definitions may copy earlier definitions only;
+as RESPECT NULLS or IGNORE NULLS following a call or its FROM FIRST/LAST modifier. Definitions may copy earlier definitions only;
 self/forward references fail CD01042. Duplicate or empty names fail CD01041. A copy cannot
 supply PARTITION BY, even when its base has none, or replace an existing ORDER BY (CD01043).
+A framed name can be referenced directly by OVER name. Copying it in parentheses or in a
+later definition fails CD01053.
 A direct AST with neither or both a name and specification also fails CD01043.
 
-ROW_NUMBER, RANK, DENSE_RANK, PERCENT_RANK, CUME_DIST, NTILE, LAG and LEAD require OVER.
+All twelve window-only functions require OVER.
 They execute after WHERE, grouping and HAVING, before projection, DISTINCT, final ordering and
 paging. SELECT projections and SELECT ORDER BY are their only positions at each query level.
 Aggregate arguments, SATISFIES and comprehension bodies, WHERE, GROUP BY, HAVING,
@@ -996,15 +1017,17 @@ A compound's result-only ORDER BY fails CD01044 for window calls; wrap the compo
 Grouped expressions and ordinary aggregate results may supply window arguments and keys.
 Window keys and arguments do not see projection aliases, including in final ORDER BY.
 A window named rows, range, groups, exclude or partition must be quoted in a parenthesized
-copy, for example OVER ("rows" ORDER BY x); frame vocabulary belongs to the later frame stage.
+copy, for example OVER ("rows" ORDER BY x). In that position the unquoted word introduces its clause.
 After OVER, names spelled UNNEST, NEST, JOIN, LEFT, INNER, UNION, INTERSECT, EXCEPT, RETURNING,
 LETTING or WINDOW must be quoted, for example OVER "union". These words can introduce clauses
 after a base implicit alias; reserved clause keywords such as ORDER also require quoting.
 Function-name tokens otherwise follow the ordinary name rules.
 
-A non-window, non-aggregate function with OVER is never valid. For example, LOWER(x) OVER ()
-retains CK00001 in OQ-W1. A distinct diagnostic waits for OQ-W2, whose aggregate OVER support
-must distinguish valid aggregate windows from invalid scalar functions.
+A known scalar function with OVER, such as LOWER(x) OVER (), fails CD01052. An unknown function
+name fails CD00008 on a plain call or a call with a complete OVER clause, even with modifiers.
+Without a window, the engine parser reports CD01051 for IGNORE NULLS or RESPECT NULLS on an
+unknown call. If FROM FIRST or FROM LAST precedes either modifier, the parser reports CD01050.
+Built-in and registered aggregate calls accept OVER.
 
 Partitions use GROUP BY equality: MISSING and NULL are different partitions, numeric
 representations compare by value, strings use ordinal collation, and arrays/objects use the
@@ -1020,18 +1043,22 @@ ROW_NUMBER and ranks are one-based Int64; RANK leaves gaps and DENSE_RANK counts
 PERCENT_RANK is (rank-1)/(partition rows-1), or Decimal zero for a singleton; CUME_DIST is the
 last peer's position divided by partition rows, also Decimal. NTILE returns Int64 bucket numbers:
 larger buckets precede smaller ones, with trailing buckets empty when buckets exceed rows.
-W1 accepts positive Int64 integer literal bucket counts and nonnegative Int64 integer literal
+OQL accepts positive Int64 integer literal bucket counts and nonnegative Int64 integer literal
 navigation offsets, optionally unary plus. Zero navigation offsets read the current row.
 Parameters, noninteger, NULL/MISSING, negative and row-dependent counts/offsets retain CK00001,
-including on empty input. LAG/LEAD default to offset 1 and fallback NULL, respect both NULL and
-MISSING, and use the current row's explicit default only for an out-of-partition target.
-Value expressions evaluate only at selected target rows; an out-of-partition target never
-evaluates the value expression. Constant offsets visit each target at most once per call. This
-rule follows SQL's documented contract and PostgreSQL utils/adt/windowfuncs.c:558-574;
-no SQL common-type coercion is introduced over JSON values.
+including on empty input. LAG/LEAD default to offset 1, fallback NULL and RESPECT NULLS.
+IGNORE NULLS skips both NULL and MISSING when counting toward an offset. Zero reads the current
+row. The current row's explicit default is evaluated only when the requested target is absent.
+Under RESPECT NULLS, LAG and LEAD evaluate the value expression only at a selected target. A
+constant offset visits each target at most once per call, following PostgreSQL
+utils/adt/windowfuncs.c:558-574. Under IGNORE NULLS, all five functions evaluate their value
+expression once per partition row in window order and reuse the result. This also applies to
+volatile expressions. The planner treats calls to application functions, NOW_STR and NOW_MILLIS
+as volatile.
+OQL preserves JSON value types.
 
 Every partition sees the complete input. LIMIT/OFFSET and index-order shortcuts cannot truncate
-it; LIMIT 0 retains eager validation and skips execution. Equal specifications share a sort and
+it. LIMIT 0 retains eager validation and skips execution. Equal partition and order keys share a sort and
 key evaluation using scoped expression equivalence, including implicit aliases. Independent
 specifications evaluate keys independently. Window row storage, result bindings, sort indexes,
 key payloads, navigation values and output charge StatementMemoryBudget (CD05018); there is
@@ -1041,18 +1068,67 @@ input values; its detail names partition/order keys and groups that share a sort
 children have separate iterators; the shared planner and MERGE child iterators retain their base
 instance layouts (21 and 28 fields respectively). Exact JOIN-plan and MERGE-parse allocation
 guards pin the window-free paths on ARM64 and x64, including an OVER field name.
-Using OVER as an identifier does not start the post-parse window walk. Deferred value-function names
+Using OVER as an identifier does not start the post-parse window walk. Value-function names
 also remain usable as collection and header-alias names before a parenthesized key/value list.
 Adding OVER selects the nested execution path for the entire statement: scan predicates and
 projections also consume StatementWorkBudget and can refuse with CD05020.
 
-Frames (ROWS/RANGE/GROUPS/EXCLUDE), aggregate OVER, FIRST_VALUE/LAST_VALUE/NTH_VALUE,
-RATIO_TO_REPORT and RESPECT/IGNORE NULLS remain located CK00001 for OQ-W2/OQ-W3.
+A frame follows window ORDER BY, including an inherited ordering. An explicit frame without
+ordering fails CD01048. ROW_NUMBER, RANK, DENSE_RANK, PERCENT_RANK, CUME_DIST, NTILE, LAG
+and LEAD refuse explicit frames with CD01049.
+
+```text
+frame       ::= (ROWS | RANGE) (bound | BETWEEN bound AND bound)
+bound       ::= UNBOUNDED PRECEDING | offset PRECEDING | CURRENT ROW
+              | offset FOLLOWING | UNBOUNDED FOLLOWING
+offset      ::= [ + ] nonnegative-Int64-literal
+modifiers   ::= [ FROM (FIRST | LAST) ] [ (RESPECT | IGNORE) NULLS ]
+```
+
+The short form ends at CURRENT ROW. UNBOUNDED FOLLOWING cannot start a frame, UNBOUNDED
+PRECEDING cannot end one, and the start category must precede or equal the end category in the
+order shown above (CD01047). Same-direction offsets can yield an empty frame. ROWS counts in
+window order, zero means the current row, and the result intersects the partition. Even
+9223372036854775807 cannot wrap across it. Dynamic or noninteger offsets refuse with CK00001.
+RANGE CURRENT ROW includes every peer. RANGE with an offset, GROUPS and EXCLUDE remain
+located CK00001 for OQ-W3.
+
+With no frame, an unordered aggregate or frame value function sees the whole partition. With
+ORDER BY it sees RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW, through the last peer.
+RATIO_TO_REPORT is the exception. With no explicit frame it divides by the sum over the entire
+partition, even with ORDER BY. Only numeric frame members contribute to the sum. A nonnumeric
+current value or a zero or absent sum gives NULL.
+
+Every ordinary aggregate, including a registered aggregate, accepts OVER. ALL and DISTINCT
+follow ordinary aggregate semantics, including with ORDER BY or a frame. The result is the
+ordinary fold over the members in window order. An empty frame gives COUNT zero and NULL for
+all other aggregates. ARRAY_AGG preserves window order, skips MISSING, includes NULL, and
+returns NULL for an empty or all-MISSING frame.
+
+FIRST_VALUE and LAST_VALUE return the first or last eligible frame value. NTH_VALUE takes a
+positive Int64 literal index and counts eligible members from the first by default. FROM LAST
+counts backward. An empty frame or absent index returns NULL.
+FROM FIRST/LAST on another window or aggregate function fails CD01050.
+These three functions and LAG/LEAD accept RESPECT NULLS (default) and IGNORE
+NULLS. IGNORE skips NULL and MISSING. For the three frame value functions, selecting a MISSING
+member under RESPECT NULLS yields NULL. OQL extends Couchbase's rule for an all-NULL-or-MISSING
+frame to the selected member of each of these functions. See the return values for
+[FIRST_VALUE](https://github.com/couchbaselabs/docs-devex/blob/c3bb1549/modules/n1ql/pages/n1ql-language-reference/windowfun.adoc#L383-L385)
+and [LAST_VALUE](https://github.com/couchbaselabs/docs-devex/blob/c3bb1549/modules/n1ql/pages/n1ql-language-reference/windowfun.adoc#L624-L626).
+LAG and LEAD preserve MISSING when they read a missing target under RESPECT NULLS.
+Other window and aggregate functions refuse a nulls modifier with CD01051.
+
+Each whole-partition aggregate folds once. For a changing frame with an unbounded start,
+deterministic built-ins advance one state through each newly admitted row. Moving starts replay
+members. On a changing frame, callback aggregates and volatile aggregate arguments replay per
+output row and share the statement's 1,000,000-visit
+limit (CD05024). Every member visit consumes statement work (CD05020). EXPLAIN's WindowAggregate
+details give the written or default frame for functions that use one.
+
 Function registration reserves all twelve window names: ROW_NUMBER, RANK, DENSE_RANK,
 PERCENT_RANK, CUME_DIST, NTILE, LAG, LEAD, FIRST_VALUE, LAST_VALUE, NTH_VALUE and RATIO_TO_REPORT.
 Application functions (scalar or aggregate) with these names are refused at registration.
 Registering one throws ArgumentException for the function parameter before engine build.
-The four deferred value/ratio names follow the existing REGEXP_* reservation policy.
 No implicit frame is evaluated by these ranking/navigation functions. No storage or wire
 version changes. The sealed window AST and OqlFunction.WindowKind are public metadata;
 MERGE's canonical renderer traverses declarations, keys and arguments within its 128-level bound.

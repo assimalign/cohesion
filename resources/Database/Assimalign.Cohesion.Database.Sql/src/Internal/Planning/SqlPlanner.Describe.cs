@@ -130,7 +130,7 @@ internal sealed partial class SqlPlanner
                 + (metrics is null ? "" : "; hash_status=" + (spilled ? "spilled" : "fitting"));
         }
 
-        void Visit(SqlPlan current, int? parent)
+        void Visit(SqlPlan current, int? parent, SqlSubqueryBinding? subqueryBinding = null)
         {
             System.Runtime.CompilerServices.RuntimeHelpers.EnsureSufficientExecutionStack();
             int id = nodes.Count;
@@ -197,6 +197,11 @@ internal sealed partial class SqlPlanner
                 },
                 _ => null,
             };
+            if (metrics is not null && (subqueryBinding is not null || current is SqlRecursiveUnionPlan))
+            {
+                string spillDetail = SqlIndexedSpillMetrics.Detail(metrics, (object?)subqueryBinding ?? current);
+                if (spillDetail.Length > 0) { detail = string.IsNullOrEmpty(detail) ? spillDetail : detail + "; " + spillDetail; }
+            }
             if (current.ContainsSequences) { detail = (detail is null ? "" : detail + "; ") + "sequences=volatile; object_locks=transaction"; }
             bool describeRootSpill = ReferenceEquals(current, spillPlan) &&
                 (current is not SqlWindowAggregatePlan windowOutput || metrics is null || !SqlWindowSpillMetrics.HasMaterializedOutput(metrics, windowOutput));
@@ -341,11 +346,11 @@ internal sealed partial class SqlPlanner
                     Visit(group.Input, id);
                     break;
                 case SqlCorrelatedSubqueryPlan correlated:
-                    foreach (var child in correlated.Queries) { Visit(child.Query, id); }
+                    foreach (var child in correlated.Queries) { Visit(child.Query, id, child); }
                     Visit(correlated.Input, id);
                     break;
                 case SqlSubqueryPlan subqueries:
-                    foreach (var child in subqueries.Queries) { Visit(child.Query, id); }
+                    foreach (var child in subqueries.Queries) { Visit(child.Query, id, child); }
                     Visit(subqueries.Input, id);
                     break;
                 case SqlWithPlan with:
@@ -368,7 +373,7 @@ internal sealed partial class SqlPlanner
                         var action = merge.Actions[actionIndex];
                         int actionId = nodes.Count;
                         Add("MergeAction", id, Target(merge.Table), detail: $"order={actionIndex + 1}; {action.MatchKind}; {action.Action}; condition={action.Condition is not null}; assignments={action.Assignments.Count}; insert_columns={action.InsertOrdinals.Count}");
-                        foreach (var query in action.Queries) { Visit(query.Query, actionId); }
+                        foreach (var query in action.Queries) { Visit(query.Query, actionId, query); }
                     }
                     break;
                 case SqlUpdatePlan update:

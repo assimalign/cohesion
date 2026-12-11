@@ -6,6 +6,7 @@ using System.Threading;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Execution;
+using Assimalign.Cohesion.Database.Storage;
 
 namespace Assimalign.Cohesion.Database.Sql.Internal;
 
@@ -38,7 +39,7 @@ internal sealed partial class SqlPlanExecutor
     {
         using var rows = new RecursiveRows(RecursiveState!.Memory);
         await foreach (var row in ReadRecursiveQueryAsync(plan, _subqueryValues, statement, cancellationToken).ConfigureAwait(false))
-        { rows.Add(row); }
+        { AddRecursiveRow(rows, row, plan, statement, cancellationToken); }
         while (true)
         {
             if (plan is SqlWithPlan with) { plan = with.Input; }
@@ -46,7 +47,19 @@ internal sealed partial class SqlPlanExecutor
             else if (plan is SqlCorrelatedSubqueryPlan correlated) { plan = correlated.Input; }
             else { break; }
         }
-        return MaterializeProjected(((SqlRelationPlan)plan).OutputProjections, rows.Detach());
+        return FinishRecursiveRows(rows, (SqlRelationPlan)plan, statement);
+    }
+
+    private DatabaseResult FinishRecursiveRows(RecursiveRows rows, SqlRelationPlan plan, SqlStatementContext statement)
+    {
+        var projections = plan.OutputProjections;
+        if (rows.Spool is not { } spool) { return MaterializeProjected(projections, rows.Detach()); }
+        try
+        {
+            var columns = ((DatabaseResultSet)MaterializeProjected(projections, [])).Columns;
+            return spool.Take(columns, windowInput: RecursiveConsumer == recursiveWindowInput);
+        }
+        catch (Exception failure) when (failure is SqlExecutionException or StorageTempException) { throw spool.Preserve(failure); }
     }
 
     private async IAsyncEnumerable<object?[]> ReadRecursiveRelationAsync(SqlDerivedRelation relation,
@@ -110,6 +123,43 @@ internal sealed partial class SqlPlanExecutor
             }
         }
         finally { await table.CloseReaderAsync(reader).ConfigureAwait(false); }
+    }
+
+    private bool CanSpillRecursive(SqlStatementContext statement)
+        => !_isDml && ValueSpillMode == SqlValueSpillMode.ValueRunsAndIndexedPartitions
+            && statement.ExecutionSession?.Database.Engine.TempSpace is not null;
+
+    private SqlRecursiveSpool SpillRecursiveRows(RecursiveRows rows, object?[] pending, SqlPlan plan,
+        SqlStatementContext statement, CancellationToken token, RecursiveDistinct? seen, SqlExecutionException refusal)
+    {
+        SqlRecursiveSpool? spool = null;
+        try
+        {
+            SqlOperatorSpillRefusal.Record(statement.Metrics, refusal);
+            spool = new(statement.Metrics, statement.ExecutionSession!, plan, indexed: plan is SqlRecursiveUnionPlan,
+                _definitions.StatementMemoryBudget, refusal, token);
+            rows.Migrate(spool, seen, pending);
+            spool.AdmitWorkspace();
+            return spool;
+        }
+        catch (Exception failure) when (failure is SqlExecutionException or StorageTempException)
+        { spool?.Dispose(); refusal.Data[nameof(SqlRecursiveSpool)] = failure; throw refusal; }
+        catch { spool?.Dispose(); throw; }
+    }
+
+    private void AddRecursiveRow(RecursiveRows rows, object?[] row, SqlPlan plan, SqlStatementContext statement,
+        CancellationToken token, RecursiveDistinct? seen = null)
+    {
+        var spool = rows.Spool;
+        if (spool is null)
+        {
+            try { rows.Add(row); return; }
+            catch (SqlExecutionException failure) when (failure.Diagnostics[0].Code == SqlExecutionException.StatementMemoryBudgetCode &&
+                CanSpillRecursive(statement) && (plan is SqlRecursiveUnionPlan || RecursiveConsumer != excludedWindowInput))
+            { spool = SpillRecursiveRows(rows, row, plan, statement, token, seen, failure); }
+        }
+        try { rows.Append(spool, row); }
+        catch (Exception failure) when (failure is SqlExecutionException or StorageTempException) { throw spool.Preserve(failure); }
     }
 
     [System.Diagnostics.DebuggerDisplay("RecursiveExecution")]
@@ -208,7 +258,9 @@ internal sealed partial class SqlPlanExecutor
 
         internal async ValueTask CloseReaderAsync(RecursiveReader? reader)
         {
-            if (reader is null) { return; }
+            // A blocking consumer may now take a workspace sized from the remaining
+            // grant, even if another reader will later reopen this same CTE.
+            if (reader is null) { Rows.Spool?.Seen?.ReleaseSeenFilter(); return; }
             _readers!.Remove(reader); _memory.Release(128);
             if (_unopenedReaders == 0 && _readers.Count == 0)
             {
@@ -220,6 +272,7 @@ internal sealed partial class SqlPlanExecutor
                 Rows.Dispose();
                 return;
             }
+            Rows.Spool?.Seen?.ReleaseSeenFilter();
             Reclaim();
         }
 
@@ -263,18 +316,20 @@ internal sealed partial class SqlPlanExecutor
                                 evaluator.Evaluate(values[index], row), plan.Projections[index].Type));
                         }
                         row = converted;
-                        if (Seen is not null && !Seen.Add(row)) { continue; }
+                        if (Seen is not null && !Admit(row, plan)) { continue; }
                         if (work is not null) { work.RecursiveRows++; }
                     }
-                    Rows.Add(row);
+                    if (plan is null) { Rows.Add(row); }
+                    else { _executor.AddRecursiveRow(Rows, row, plan, _statement, _cancellationToken, Seen); }
                     if (plan is not null) { RecursiveProgress?.Invoke(_iterations, _candidates, Rows.Count); }
                     return true;
                 }
                 await CloseAsync().ConfigureAwait(false);
                 if (plan is null || Rows.Count == WorkingEnd)
-                { _complete = true; Reclaim(); return false; }
+                { _complete = true; Rows.Spool?.Seen?.FinishGrowing(); Reclaim(); return false; }
                 WorkingStart = WorkingEnd;
                 WorkingEnd = Rows.Count;
+                Rows.Spool?.FrontierReady();
                 Reclaim();
                 _recursing = true;
                 _iterations++;
@@ -290,6 +345,19 @@ internal sealed partial class SqlPlanExecutor
             var producer = _producer; _producer = null;
             if (producer is not null) { await producer.DisposeAsync().ConfigureAwait(false); }
         }
+        private bool Admit(object?[] row, SqlRecursiveUnionPlan plan)
+        {
+            var spool = Rows.Spool;
+            if (spool is null)
+            {
+                try { return Seen!.Add(row); }
+                catch (SqlExecutionException failure) when (failure.Diagnostics[0].Code == SqlExecutionException.StatementMemoryBudgetCode &&
+                    _executor.CanSpillRecursive(_statement))
+                { spool = _executor.SpillRecursiveRows(Rows, row, plan, _statement, _cancellationToken, Seen, failure); }
+            }
+            try { return spool.Admit(row); }
+            catch (Exception failure) when (failure is SqlExecutionException or StorageTempException) { throw spool.Preserve(failure); }
+        }
         private sealed class DebugView { public DebugView(RecursiveTable value) { _ = value; } }
     }
 
@@ -302,6 +370,7 @@ internal sealed partial class SqlPlanExecutor
     [System.Diagnostics.DebuggerTypeProxy(typeof(DebugView))]
     private sealed class RecursiveRows : IDisposable
     {
+        private static ConditionalWeakTable<RecursiveRows, SqlRecursiveSpool>? _spools;
         private readonly SqlWindowMemory _memory;
         private List<object?[]> _rows = [];
         private long _start;
@@ -309,7 +378,30 @@ internal sealed partial class SqlPlanExecutor
         private long _bytes;
         internal RecursiveRows(SqlWindowMemory memory) { _memory = memory; }
         internal long Count { get; private set; }
-        internal object?[] this[long index] => _rows[(int)((_head + index - _start) % _rows.Capacity)];
+        // A negative ring head means the row array has been handed to temp.
+        // Fitting readers do not enter the spill registry on any lookup.
+        internal SqlRecursiveSpool? Spool => _head < 0 && _spools!.TryGetValue(this, out var spool) ? spool : null;
+        internal object?[] this[long index] => Spool is { } spool ? spool.Read(index - (Count - spool.Count))
+            : _rows[(int)((_head + index - _start) % _rows.Capacity)];
+        internal void Migrate(SqlRecursiveSpool spool, RecursiveDistinct? seen, object?[] pending)
+        {
+            spool.Validate(pending);
+            for (long i = _start; i < Count; i++) { spool.Validate(this[i]); }
+            seen?.Validate(spool);
+            long end = Count;
+            for (long i = _start; i < end; i++)
+            {
+                spool.Append(this[i]);
+                ReleaseBefore(i + 1);
+            }
+            Dispose();
+            _start = Count = end;
+            seen?.Migrate(spool);
+            LazyInitializer.EnsureInitialized(ref _spools).Add(this, spool);
+            _head = -1;
+        }
+        internal void Append(SqlRecursiveSpool spool, object?[] row)
+        { spool.Append(row); _start++; Count++; }
         internal void Add(object?[] row)
         {
             int retained = checked((int)(Count - _start));
@@ -363,6 +455,7 @@ internal sealed partial class SqlPlanExecutor
         }
         public void Dispose()
         {
+            if (Spool is { } spool) { _spools!.Remove(this); spool.Dispose(); }
             ReleaseBefore(Count);
             _memory.Release(_bytes); _bytes = 0; _rows = []; _start = 0; Count = 0; _head = 0;
         }
@@ -396,6 +489,11 @@ internal sealed partial class SqlPlanExecutor
             }
             _memory.Retain(row); _rows.Add(row); return true;
         }
+        internal void Validate(SqlRecursiveSpool spool)
+        {
+            foreach (var row in _rows!) { spool.Validate(row); }
+        }
+        internal void Migrate(SqlRecursiveSpool spool) => spool.MigrateSeen(_rows!, Dispose);
         public void Dispose()
         {
             if (_rows is null) { return; }

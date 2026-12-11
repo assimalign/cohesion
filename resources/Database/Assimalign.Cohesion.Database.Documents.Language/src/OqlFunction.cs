@@ -44,6 +44,10 @@ public sealed class OqlFunction
         "NTILE" => OqlWindowFunctionKind.Ntile,
         "LAG" => OqlWindowFunctionKind.Lag,
         "LEAD" => OqlWindowFunctionKind.Lead,
+        "FIRST_VALUE" => OqlWindowFunctionKind.FirstValue,
+        "LAST_VALUE" => OqlWindowFunctionKind.LastValue,
+        "NTH_VALUE" => OqlWindowFunctionKind.NthValue,
+        "RATIO_TO_REPORT" => OqlWindowFunctionKind.RatioToReport,
         _ => OqlWindowFunctionKind.None,
     };
 

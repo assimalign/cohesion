@@ -1,6 +1,6 @@
 # SQL benchmark harness
 
-This executable measures the SQL cases in the engine extensibility design's section 10. It uses
+This executable measures SQL statement execution and schema provisioning. It uses
 public engine APIs and supports Release JIT runs and NativeAOT publishing. Build `build/Tasks`
 in the selected configuration before using the harness in a fresh worktree.
 

@@ -21,8 +21,7 @@ using Assimalign.Cohesion.Database.Types;
 namespace Assimalign.Cohesion.Database.Sql.AotSample;
 
 /// <summary>
-/// The NativeAOT guard for the SQL engine's function ABI and its types (phases E2 and E3 of
-/// <c>docs/programs/DATABASE_ENGINE_EXTENSIBILITY_DESIGN.md</c>). It registers a typed scalar of each
+/// The NativeAOT guard for the SQL engine's function ABI and its types. It registers a typed scalar of each
 /// <c>Create</c> arity, a typed aggregate over a reference-type state, a hand-written scalar and
 /// aggregate leaf, and a strict and a non-strict function; a domain with a check and a domain with
 /// application casts to and from it; declares a schema whose <c>table.Check</c> calls a registered

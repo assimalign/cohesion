@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 
 using Assimalign.Cohesion.Database.Documents.Language.Internal;
 using Assimalign.Cohesion.Database.Language;
@@ -54,10 +55,75 @@ public sealed partial class OqlQueryParser
                 ordering.Add(new OqlOrdering(expression, descending, placement));
             } while (!Failed && Take(TokenType.Comma));
         }
-        if (!Failed && IsWindowFrame())
+        OqlWindowFrame? frame = null;
+        if (!Failed && (Is("ROWS") || Is("RANGE")))
+        {
+            frame = ParseWindowFrame();
+            if (!Failed && frame is not null && ordering.Count == 0 && reference is null)
+            { WindowError("CD01048", ErrorMessages.WindowFrameOrderRequired, frame); }
+        }
+        if (!Failed && (Is("GROUPS") || Is("EXCLUDE")))
         { _diagnostics.Add(QueryDiagnostics.UnsupportedClause("window " + Current.Text.ToUpperInvariant(), Profile.Language, Span(Current, Current))); }
         if (!Failed) { Expect(TokenType.RightParen, "')'"); }
-        return new OqlWindowSpecification(partitions, ordering, reference, Span(start, Previous));
+        return new OqlWindowSpecification(partitions, ordering, reference, Span(start, Previous), frame);
+    }
+
+    private OqlWindowFrame? ParseWindowFrame()
+    {
+        var unitToken = Current;
+        var unit = Is("ROWS") ? OqlWindowFrameUnit.Rows : OqlWindowFrameUnit.Range;
+        Advance();
+        bool between = Take("BETWEEN");
+        var start = ParseWindowBound(unit, unitToken);
+        if (start is null || Failed) { return null; }
+        if (between) { Expect("AND"); }
+        if (Failed) { return null; }
+        var end = between ? ParseWindowBound(unit, unitToken) : new OqlWindowBound(OqlWindowBoundKind.CurrentRow);
+        if (end is null || Failed) { return null; }
+        if (!OqlWindowFrame.IsValid(start, end))
+        {
+            Error("CD01047", ErrorMessages.WindowBoundsInvalid, unitToken);
+            return null;
+        }
+        return new OqlWindowFrame(unit, start, end, between, Span(unitToken, Previous));
+    }
+
+    private OqlWindowBound? ParseWindowBound(OqlWindowFrameUnit unit, Lexeme unitToken)
+    {
+        var start = Current;
+        if (Take("CURRENT"))
+        {
+            Expect("ROW");
+            return new OqlWindowBound(OqlWindowBoundKind.CurrentRow, location: Span(start, Previous));
+        }
+        bool unbounded = Take("UNBOUNDED");
+        long offset = 0;
+        if (!unbounded)
+        {
+            if (unit == OqlWindowFrameUnit.Range)
+            {
+                _diagnostics.Add(QueryDiagnostics.UnsupportedClause("window RANGE offset", Profile.Language, Span(unitToken, unitToken)));
+                return null;
+            }
+            Take(TokenType.Plus);
+            if (Current.Type != TokenType.Integer || !long.TryParse(Current.Text, NumberStyles.None, CultureInfo.InvariantCulture, out offset) ||
+                _position + 1 >= _tokens.Count || !(IsWord(_tokens[_position + 1], "PRECEDING") || IsWord(_tokens[_position + 1], "FOLLOWING")))
+            {
+                _diagnostics.Add(QueryDiagnostics.UnsupportedClause("window ROWS offset", Profile.Language, Span(start, start)));
+                return null;
+            }
+            Advance();
+        }
+        bool preceding = Take("PRECEDING");
+        if (!preceding) { Expect("FOLLOWING"); }
+        var kind = (unbounded, preceding) switch
+        {
+            (true, true) => OqlWindowBoundKind.UnboundedPreceding,
+            (true, false) => OqlWindowBoundKind.UnboundedFollowing,
+            (false, true) => OqlWindowBoundKind.Preceding,
+            (false, false) => OqlWindowBoundKind.Following,
+        };
+        return new OqlWindowBound(kind, offset, Span(start, Previous));
     }
 
     // WINDOW stays usable as an implicit source/group alias outside declaration heads.
@@ -65,9 +131,18 @@ public sealed partial class OqlQueryParser
         _tokens[_position + 1].Type is TokenType.Identifier or TokenType.QuotedIdentifier or TokenType.Function &&
         IsWord(_tokens[_position + 2], "AS");
 
-    private bool IsCallNullModifier(int index)
+    private bool IsFromModifier(int index) => index + 3 < _tokens.Count && IsWord(_tokens[index], "FROM") &&
+        (IsWord(_tokens[index + 1], "FIRST") || IsWord(_tokens[index + 1], "LAST")) &&
+        (IsWord(_tokens[index + 2], "OVER") && IsWindowTarget(index + 3) ||
+         (IsWord(_tokens[index + 2], "RESPECT") || IsWord(_tokens[index + 2], "IGNORE")) && IsWord(_tokens[index + 3], "NULLS"));
+
+    // Return the token immediately after the call even when modifiers separate it from OVER.
+    private int WindowSuffixStart(int index)
     {
-        return index + 1 < _tokens.Count && IsWord(_tokens[index + 1], "NULLS") && FollowsCall(index);
+        if (index >= 2 && IsWord(_tokens[index - 1], "NULLS") &&
+            (IsWord(_tokens[index - 2], "RESPECT") || IsWord(_tokens[index - 2], "IGNORE"))) { index -= 2; }
+        if (index >= 2 && IsFromModifier(index - 2)) { index -= 2; }
+        return index;
     }
 
     private bool HasWindowSuffix()
@@ -75,7 +150,7 @@ public sealed partial class OqlQueryParser
         if (_callPairs.Length == 0) { return false; }
         for (int index = 1; index + 1 < _tokens.Count; index++)
         {
-            if (IsWord(_tokens[index], "OVER") && IsWindowTarget(index + 1) && FollowsCall(index))
+            if (IsWord(_tokens[index], "OVER") && IsWindowTarget(index + 1) && FollowsCall(WindowSuffixStart(index)))
             { return true; }
         }
         return false;
@@ -86,11 +161,11 @@ public sealed partial class OqlQueryParser
 
     private bool IsWindowOnlyCall(int index)
     {
+        index = WindowSuffixStart(index);
         if (!FollowsCall(index)) { return false; }
         var token = _tokens[_callPairs[index - 1] - 2];
         string name = token.Type == TokenType.QuotedIdentifier ? token.Text[1..^1].Replace("\"\"", "\"", StringComparison.Ordinal) : token.Text;
-        return OqlFunctions.Find(name)?.WindowKind is not (null or OqlWindowFunctionKind.None) ||
-            name.ToUpperInvariant() is "FIRST_VALUE" or "LAST_VALUE" or "NTH_VALUE" or "RATIO_TO_REPORT";
+        return OqlFunctions.Find(name)?.WindowKind is not (null or OqlWindowFunctionKind.None);
     }
 
     private bool IsWindowTarget(int index) => _tokens[index].Type == TokenType.LeftParen ||
@@ -184,11 +259,12 @@ public sealed partial class OqlQueryParser
                     insideWindow ? ErrorMessages.WindowNestingInvalid : ErrorMessages.WindowPlacementInvalid, window);
                 return;
             }
-            if (OqlFunctions.Find(window.Call.Name)?.WindowKind is null or OqlWindowFunctionKind.None)
-            {
-                _diagnostics.Add(QueryDiagnostics.UnsupportedClause("window function", Profile.Language, window.Location!));
-                return;
-            }
+            var function = OqlFunctions.Find(window.Call.Name);
+            if (function is { IsAggregate: false, WindowKind: OqlWindowFunctionKind.None })
+            { WindowError("CD01052", ErrorMessages.WindowFunctionInvalid, window); return; }
+            if (window.Specification?.Frame is { } frame &&
+                function?.WindowKind is >= OqlWindowFunctionKind.RowNumber and <= OqlWindowFunctionKind.Lead)
+            { WindowError("CD01049", ErrorMessages.WindowFrameInvalid, frame); return; }
             foreach (var argument in window.Call.Arguments) { ValidateWindowPositions(argument, insideWindow: true); }
             if (window.Specification is not null) { ValidateWindowPositions(window.Specification, insideWindow: true); }
             return;

@@ -49,7 +49,7 @@ internal sealed partial class SqlPlanExecutor
             {
                 await foreach (var row in ReadRecursiveQueryAsync(input, child, statement, cancellationToken).ConfigureAwait(false)) { yield return row; }
             }
-            finally { child.ClearCorrelated(RecursiveState!.Memory); }
+            finally { child.ClearCorrelated(RecursiveState!.Memory); child.ReleaseMemory(); }
             yield break;
         }
         if (plan is SqlSetOperationPlan { Operator: SqlSetOperator.Union } union)
@@ -68,17 +68,21 @@ internal sealed partial class SqlPlanExecutor
             _subqueryValues = frame;
             try
             {
+                // Each invocation owns its counts, including a blocking child reopened by a recursive term.
+                plan = InitializeWindow(plan, cancellationToken);
                 result = plan switch
                 {
-                    SqlGroupPlan group => await ExecuteGroupAsync(group, statement, cancellationToken).ConfigureAwait(false),
-                    SqlWindowAggregatePlan window => await ExecuteWindowAggregateAsync(window, statement, cancellationToken).ConfigureAwait(false),
-                    _ => await ExecuteSetOperationAsync((SqlSetOperationPlan)plan, statement, cancellationToken).ConfigureAwait(false),
+                    SqlGroupPlan group => await (RecursiveConsumer == 0 ? ExecuteGroupAsync(group, statement, cancellationToken)
+                        : ExecuteRecursiveBlockingAsync(group, statement, cancellationToken)).ConfigureAwait(false),
+                    SqlWindowAggregatePlan window => await ExecuteRecursiveBlockingAsync(window, statement, cancellationToken).ConfigureAwait(false),
+                    _ => await (RecursiveConsumer == 0 ? ExecuteSetOperationAsync((SqlSetOperationPlan)plan, statement, cancellationToken)
+                        : ExecuteRecursiveBlockingAsync(plan, statement, cancellationToken)).ConfigureAwait(false),
                 };
             }
             finally { _subqueryValues = parent; }
             await using ((DatabaseResultSet)result)
             {
-                foreach (var row in ((SqlMaterializedResultSet)result).Rows)
+                foreach (var row in RecursiveResultRows(result, statement.Metrics, cancellationToken))
                 { cancellationToken.ThrowIfCancellationRequested(); yield return row; }
             }
             yield break;
@@ -95,6 +99,14 @@ internal sealed partial class SqlPlanExecutor
             parts.Projections, parts.Where, parts.OrderBy, parts.Limit, parts.Offset, parts.IsDistinct, parts.OrderByProjections,
             frame, statement, cancellationToken).ConfigureAwait(false)) { yield return row; }
     }
+
+    private IEnumerable<object?[]> RecursiveResultRows(DatabaseResult result, SqlStatementMetrics metrics, CancellationToken token)
+        => result switch
+        {
+            SqlWindowInputSpool stage => stage.Read(token),
+            SqlSpilledResultSet spilled => spilled.ReadValues(metrics, _definitions.StatementMemoryBudget, token),
+            _ => ((SqlMaterializedResultSet)result).Rows,
+        };
 
     private async IAsyncEnumerable<object?[]> ReadRecursiveSelectAsync(SqlPlan plan, IAsyncEnumerable<object?[]> source,
         IReadOnlyList<SqlProjection> projections, SqlBoundExpression? where, IReadOnlyList<SqlBoundOrdering> ordering,
@@ -202,21 +214,51 @@ internal sealed partial class SqlPlanExecutor
     {
         var memory = RecursiveState!.Memory;
         using var rows = new RecursiveRows(memory);
-        bool found = false;
-        await foreach (var row in ReadRecursiveQueryAsync(query.Query, new SqlSubqueryValues(_subqueryValues), statement, cancellationToken).ConfigureAwait(false))
+        SqlMembershipVector? spill = null;
+        try
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (query.Kind == SqlSubqueryKind.Scalar && found)
-            { throw new SqlExecutionException(SqlExecutionException.CardinalityCode, ErrorMessages.ScalarSubqueryCardinality); }
-            found = true;
-            if (query.Kind == SqlSubqueryKind.Exists) { break; }
-            rows.Add(row);
+            bool found = false;
+            await foreach (var row in ReadRecursiveQueryAsync(query.Query, new SqlSubqueryValues(_subqueryValues), statement, cancellationToken).ConfigureAwait(false))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (query.Kind == SqlSubqueryKind.Scalar && found)
+                { throw new SqlExecutionException(SqlExecutionException.CardinalityCode, ErrorMessages.ScalarSubqueryCardinality); }
+                found = true;
+                if (query.Kind == SqlSubqueryKind.Exists) { break; }
+                if (spill is null)
+                {
+                    try { rows.Add(row); continue; }
+                    catch (SqlExecutionException failure) when (SqlWindowInputSpool.IsMemoryRefusal(failure) && CanSpillMembership(query, statement))
+                    {
+                        for (long i = 0; i < rows.Count; i++)
+                        { SqlMembershipVector.Validate(rows[i][0], _definitions.StatementMemoryBudget, failure, cancellationToken); }
+                        SqlMembershipVector.Validate(row[0], _definitions.StatementMemoryBudget, failure, cancellationToken);
+                        spill = new SqlMembershipVector(query, statement, _definitions.StatementMemoryBudget, failure, cancellationToken);
+                        for (long i = 0; i < rows.Count; i++) { spill.Append(rows[i][0]); rows.ReleaseBefore(i + 1); }
+                        rows.Dispose();
+                    }
+                }
+                spill.Append(row[0]);
+            }
+            if (spill is null)
+            {
+                var values = query.Kind == SqlSubqueryKind.Exists ? new object?[] { query.IsNegated ? !found : found }
+                    : query.Kind == SqlSubqueryKind.Scalar && !found ? new object?[] { null } : new object?[rows.Count];
+                for (int index = 0; index < rows.Count; index++) { values[index] = SqlBinaryValue.CopyShared(rows[index][0]); }
+                try { memory.Retain(values); return values; }
+                catch (SqlExecutionException failure) when (SqlWindowInputSpool.IsMemoryRefusal(failure) && CanSpillMembership(query, statement))
+                {
+                    foreach (var value in values) { SqlMembershipVector.Validate(value, _definitions.StatementMemoryBudget, failure, cancellationToken); }
+                    spill = new SqlMembershipVector(query, statement, _definitions.StatementMemoryBudget, failure, cancellationToken);
+                    rows.Dispose();
+                    for (int i = 0; i < values.Length; i++) { spill.Append(values[i]); values[i] = null; }
+                }
+            }
+            var handle = spill.Finish();
+            spill = null;
+            return handle;
         }
-        var values = query.Kind == SqlSubqueryKind.Exists ? new object?[] { query.IsNegated ? !found : found }
-            : query.Kind == SqlSubqueryKind.Scalar && !found ? new object?[] { null } : new object?[rows.Count];
-        for (int index = 0; index < rows.Count; index++) { values[index] = SqlBinaryValue.CopyShared(rows[index][0]); }
-        memory.Retain(values);
-        return values;
+        finally { spill?.Dispose(); }
     }
 
     private async ValueTask<object?> EvaluateRecursiveSetAsync(SqlBoundExpression expression, SqlSubqueryBinding query,

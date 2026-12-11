@@ -27,5 +27,7 @@
 	<ItemGroup>
 		<None Include="../../Assimalign.Cohesion.Database.Types.Text/docs/SNOWBALL_LICENSE.txt"
 		      Pack="true" PackagePath="licenses/Database.Types.Text/SNOWBALL_LICENSE.txt" />
+		<None Include="../../Assimalign.Cohesion.Database.Types.Text/docs/POSTGRESQL_LICENSE.txt"
+		      Pack="true" PackagePath="licenses/Database.Types.Text/POSTGRESQL_LICENSE.txt" />
 	</ItemGroup>
 </Project>

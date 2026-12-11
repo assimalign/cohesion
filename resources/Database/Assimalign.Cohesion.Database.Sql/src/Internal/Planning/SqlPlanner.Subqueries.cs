@@ -150,7 +150,7 @@ internal sealed partial class SqlPlanner
         // The slot keeps the membership element type; the predicate itself produces BOOLEAN.
         _subqueryTypes[source] = kind == SqlSubqueryKind.Scalar ? type : DatabaseType.Boolean;
         _subquerySlots[source] = slot;
-        queries.Add(new SqlSubqueryBinding(child, slot.Id, type, collation, kind, negated,
+        queries.Add(new SqlSubqueryBinding(child, slot.Id, type, slot, kind, negated,
             scope.Id, dependencies.Count > 0, deferred));
     }
 

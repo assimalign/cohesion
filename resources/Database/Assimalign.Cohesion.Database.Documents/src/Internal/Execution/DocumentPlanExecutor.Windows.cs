@@ -34,7 +34,7 @@ internal static partial class DocumentPlanExecutor
             foreach (var function in compatible) { pending.Remove(function); }
             var prepared = compatible.Select(function =>
             {
-                var kind = OqlFunctions.Find(function.Call.Name)!.WindowKind;
+                var kind = OqlFunctions.Find(function.Call.Name)?.WindowKind ?? OqlWindowFunctionKind.None;
                 long buckets = kind == OqlWindowFunctionKind.Ntile ? DocumentPlanner.WindowInteger(function.Call.Arguments[0], true) : 0;
                 long offset = kind is OqlWindowFunctionKind.Lag or OqlWindowFunctionKind.Lead && function.Call.Arguments.Count > 1
                     ? DocumentPlanner.WindowInteger(function.Call.Arguments[1], false) : 1;
@@ -82,6 +82,23 @@ internal static partial class DocumentPlanExecutor
                 int count = end - start;
                 foreach (var (function, kind, buckets, offset) in prepared)
                 {
+                    if (kind is OqlWindowFunctionKind.None or OqlWindowFunctionKind.FirstValue or OqlWindowFunctionKind.LastValue or
+                        OqlWindowFunctionKind.NthValue or OqlWindowFunctionKind.RatioToReport || function.Nulls?.Ignore == true)
+                    {
+                        try
+                        {
+                            // A copied window cannot inherit a frame. Its inline frame belongs to
+                            // this call even when another frame supplies the shared sort keys.
+                            var frame = function.Specification is { } inline ? inline.Frame : definitions[function.Name!].Frame;
+                            await ApplyFrameAsync(function, kind, offset, frame, specification.OrderBy.Count != 0,
+                                rows, indexes, start, count, ComparePeers, results, evaluator, nested, retained, cancellationToken).ConfigureAwait(false);
+                        }
+                        catch (DocumentPlanningException error) when (error.Diagnostics[0].Start is null && function.Location is not null)
+                        { throw error.At(function.Location); }
+                        catch (OverflowException error)
+                        { throw new DocumentPlanningException("CD02007", ErrorMessages.ExpressionEvaluatorEvaluateFailure2, function.Location, error); }
+                        continue;
+                    }
                     long dense = 0;
                     int peerStart = 0;
                     while (peerStart < count)

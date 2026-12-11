@@ -50,11 +50,16 @@ internal sealed partial class SqlPlanExecutor
                     {
                         memory.Retain(values);
                         memory.Reserve(32);
+                        rows.Add(values);
+                        continue;
                     }
                     try { RetainSelectRow(ref retainedBytes, values, includeWindow: true); }
                     catch (SqlExecutionException failure) when (failure.Diagnostics[0].Code == SqlExecutionException.StatementMemoryBudgetCode
                         && !relation.IsCorrelated && statement.Session?.Database.Engine.TempSpace is not null && result is SqlMaterializedResultSet)
                     {
+                        // Membership children previously had no spill permission for
+                        // their derived inputs. Preserve this exact copy refusal.
+                        if (statement.MembershipSession is not null) { SqlOperatorSpillRefusal.Record(statement.Metrics, failure); }
                         rows.Clear(); rows.Capacity = 0; ReleaseSelectMemory(ref retainedBytes);
                         var cache = SqlOutputSpool.SpillMaterialized((SqlMaterializedResultSet)result, statement.Metrics,
                             _definitions.StatementMemoryBudget, statement.Session, ref resultBytes, cancellationToken);

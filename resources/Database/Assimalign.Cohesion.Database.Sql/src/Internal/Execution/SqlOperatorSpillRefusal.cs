@@ -10,9 +10,28 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 // their diagnostics when they precede that operator's original memory boundary.
 internal static class SqlOperatorSpillRefusal
 {
-    private static ConditionalWeakTable<SqlStatementMetrics, SqlExecutionException>? _refusals;
+    [System.Diagnostics.DebuggerDisplay("SQL operator spill refusals")]
+    [System.Diagnostics.DebuggerTypeProxy(typeof(DebugView))]
+    private sealed class Refusals
+    {
+        internal Refusals(SqlExecutionException first)
+        {
+            First = first;
+            Last = first;
+        }
+
+        internal SqlExecutionException First { get; }
+        internal SqlExecutionException Last { get; set; }
+
+        private sealed class DebugView { public DebugView(Refusals value) { } }
+    }
+
+    private static ConditionalWeakTable<SqlStatementMetrics, Refusals>? _refusals;
     internal static void Record(SqlStatementMetrics metrics, SqlExecutionException refusal)
-        => LazyInitializer.EnsureInitialized(ref _refusals).GetValue(metrics, _ => refusal);
+        => LazyInitializer.EnsureInitialized(ref _refusals).GetValue(metrics, _ => new(refusal)).Last = refusal;
+
+    internal static SqlExecutionException? Latest(SqlStatementMetrics metrics)
+        => _refusals?.TryGetValue(metrics, out var refusals) == true ? refusals.Last : null;
     internal static void RecordOutputHandoff(SqlStatementMetrics metrics, SqlExecutionException refusal)
     {
         if (metrics.IsStageResult || metrics.IsSetOutput) { Record(metrics, refusal); }
@@ -27,7 +46,7 @@ internal static class SqlOperatorSpillRefusal
         return false;
     }
     internal static SqlExecutionException? For(SqlStatementMetrics metrics)
-        => _refusals?.TryGetValue(metrics, out var refusal) == true ? refusal : null;
+        => _refusals?.TryGetValue(metrics, out var refusals) == true ? refusals.First : null;
     internal static SqlExecutionException Preserve(SqlStatementMetrics metrics, Exception cause, long budget)
     {
         var refusal = For(metrics) ?? SqlExecutionException.StatementMemoryBudget(budget);

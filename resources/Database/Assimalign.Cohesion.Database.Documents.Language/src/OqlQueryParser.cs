@@ -74,7 +74,11 @@ public sealed partial class OqlQueryParser : QueryParser
             }
             else
             {
-                if (_tokens.Count > 0 && _tokens[^1].Type == TokenType.RightParen &&
+                // Only a call-close can introduce modifiers. A field named LAST (or NULLS)
+                // followed by the implicit alias OVER needs no call-pair table.
+                if (!needsCallPairs && (_tokens.Count > 0 && _tokens[^1].Type == TokenType.RightParen ||
+                    _tokens.Count >= 3 && _tokens[^3].Type == TokenType.RightParen && IsWord(_tokens[^2], "FROM") &&
+                    (IsWord(_tokens[^1], "FIRST") || IsWord(_tokens[^1], "LAST"))) &&
                     (IsWord(item, "OVER") || IsWord(item, "RESPECT") || IsWord(item, "IGNORE")))
                 { needsCallPairs = true; }
                 _tokens.Add(item);
@@ -374,6 +378,8 @@ public sealed partial class OqlQueryParser : QueryParser
             }
             // ColLabel accepts reserved words after AS; quantifier pins remain positional.
             if (inSelectList && index > 0 && IsWord(_tokens[index - 1], "AS")) { continue; }
+            // FROM FIRST/LAST following a call belongs to that call, including inside a SELECT list.
+            if (value == "FROM" && IsFromModifier(index) && FollowsCall(index)) { index++; continue; }
             if (value == "FROM") { inSelectList = false; }
             if (value == "RETURNING" && index > statementStart && parentheses == 0 && EndsOperand(index - 1) &&
                 !IsWord(_tokens[index - 1], "INTO") && !IsWord(_tokens[index - 1], "FROM") && !IsWord(_tokens[index - 1], "AS"))
@@ -544,22 +550,6 @@ public sealed partial class OqlQueryParser : QueryParser
                 continue;
             }
 
-            if (value is "RESPECT" or "IGNORE" && !IsCallNullModifier(index)) { continue; }
-            if (value is "FIRST_VALUE" or "LAST_VALUE" or "NTH_VALUE" or "RATIO_TO_REPORT" && index > 0 &&
-                (IsWord(_tokens[index - 1], "INTO") || IsWord(_tokens[index - 1], "AS") ||
-                 IsWord(_tokens[index - 1], "ON") && IsIndexStatement("CREATE"))) { continue; }
-            if (value is "FIRST_VALUE" or "LAST_VALUE" or "NTH_VALUE" or "RATIO_TO_REPORT" &&
-                index + 1 < _callPairs.Length && _tokens[index + 1].Type == TokenType.LeftParen)
-            {
-                int windowCallEnd = _callPairs[index + 1];
-                if (windowCallEnd > 0 && windowCallEnd + 1 < _tokens.Count && IsWord(_tokens[windowCallEnd], "OVER") &&
-                    !IsWindowTarget(windowCallEnd + 1))
-                {
-                    Error("CD00002", ErrorMessages.WindowTargetExpected, _tokens[windowCallEnd + 1]);
-                    break;
-                }
-            }
-
             // Words of other languages are not reserved field names: they name a construct
             // only where it can start, so mixed-shape fields such as fetch still parse. A
             // statement verb names one only as the first word, so an AS-less FROM alias named
@@ -585,7 +575,6 @@ public sealed partial class OqlQueryParser : QueryParser
             var reported = token;
 
             result.Add((word.Construct, reported));
-            if (value is "FIRST_VALUE" or "LAST_VALUE" or "NTH_VALUE" or "RATIO_TO_REPORT" or "RESPECT" or "IGNORE") { break; }
             if (value == "FETCH") { fetchHead = index; }
 
             // A statement that does not start as OQL is one unsupported construct; the rest of

@@ -4,6 +4,8 @@ using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Threading;
 
+using Assimalign.Cohesion.Database.Documents.Language;
+
 namespace Assimalign.Cohesion.Database.Documents.Internal;
 
 [global::System.Diagnostics.DebuggerDisplay("DocumentAggregateMemory")]
@@ -14,6 +16,9 @@ internal sealed class DocumentAggregateMemory
     private readonly CancellationToken _cancellationToken;
     private long _bytes;
     private int _generation;
+    private int _windowRestartVisits;
+
+    internal int WindowRestartVisits => _windowRestartVisits;
 
     internal long Bytes => _bytes;
     internal int Generation => _generation;
@@ -61,7 +66,14 @@ internal sealed class DocumentAggregateMemory
 
     internal void Release(long bytes) => _bytes -= bytes;
 
-    internal void Clear() { _bytes = 0; _generation++; }
+    internal void CountWindowRestart(OqlWindowExpression window)
+    {
+        if (_windowRestartVisits == 1_000_000)
+        { throw new DocumentPlanningException("CD05024", ErrorMessages.WindowRestartLimitExceeded, window.Location); }
+        _windowRestartVisits++;
+    }
+
+    internal void Clear() { _bytes = 0; _windowRestartVisits = 0; _generation++; }
 
     internal void ReleaseResult(long bytes, int generation)
     { if (generation == _generation) { Release(bytes); } }

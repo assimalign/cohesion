@@ -33,6 +33,20 @@ public sealed class OqlWindowParserTests
     [InlineData("NTILE(7) OVER w")]
     [InlineData("LAG(c.v,0,NULL) OVER w")]
     [InlineData("LEAD(c.v,9223372036854775807,c.d) OVER w")]
+    [InlineData("SUM(DISTINCT c.v) OVER (ORDER BY c.o ROWS BETWEEN +1 PRECEDING AND 9223372036854775807 FOLLOWING)")]
+    [InlineData("COUNT(*) OVER (ORDER BY c.o ROWS BETWEEN 0 FOLLOWING AND 0 FOLLOWING)")]
+    [InlineData("ARRAY_AGG(ALL c.v) OVER (ORDER BY c.o RANGE BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)")]
+    [InlineData("FIRST_VALUE(c.v) RESPECT NULLS OVER w")]
+    [InlineData("LAST_VALUE(c.v) IGNORE NULLS OVER w")]
+    [InlineData("NTH_VALUE(c.v,2) FROM LAST IGNORE NULLS OVER w")]
+    [InlineData("NTH_VALUE(c.v,2) FROM FIRST RESPECT NULLS OVER w")]
+    [InlineData("RATIO_TO_REPORT(c.v) OVER ()")]
+    [InlineData("LAG(c.v) RESPECT NULLS OVER w")]
+    [InlineData("LEAD(c.v) IGNORE NULLS OVER w")]
+    [InlineData("\"first_value\"(c.v) OVER w")]
+    [InlineData("\"last_value\"(c.v) OVER w")]
+    [InlineData("\"nth_value\"(c.v,2) OVER w")]
+    [InlineData("\"ratio_to_report\"(c.v) OVER w")]
     public void Parse_WindowCall_ShouldRetainSpecification(string call)
     {
         // Arrange / Act
@@ -44,6 +58,70 @@ public sealed class OqlWindowParserTests
         query.Windows.Count.ShouldBe(2);
         query.Windows[1].Specification.Reference.ShouldBe("base");
         query.Limit.ShouldNotBeNull();
+    }
+
+    [Theory(DisplayName = "Cohesion Test [OQL] - Frame words preserve identifiers in paths, aliases, collections and bindings")]
+    [InlineData("ROWS")] [InlineData("RANGE")] [InlineData("GROUPS")] [InlineData("EXCLUDE")]
+    [InlineData("UNBOUNDED")] [InlineData("PRECEDING")] [InlineData("FOLLOWING")] [InlineData("CURRENT")] [InlineData("ROW")]
+    [InlineData("RESPECT")] [InlineData("IGNORE")] [InlineData("FIRST_VALUE")] [InlineData("LAST_VALUE")]
+    [InlineData("NTH_VALUE")] [InlineData("RATIO_TO_REPORT")]
+    public void Parse_ContextualFrameWord_ShouldPreserveIdentifiers(string word)
+    {
+        // Arrange / Act / Assert
+        Parse($"SELECT {word}.{word} AS {word} FROM {word} AS {word}").Diagnostics.ShouldBeEmpty();
+        Parse($"SELECT ARRAY {word}.{word} FOR {word} IN c.a END FROM c").Diagnostics.ShouldBeEmpty();
+    }
+
+    [Theory(DisplayName = "Cohesion Test [OQL] - Reserved FIRST and LAST retain their existing property and projection alias positions")]
+    [InlineData("FIRST")] [InlineData("LAST")]
+    public void Parse_ReservedDirectionWord_ShouldPreservePropertyAndAlias(string word)
+    {
+        // Arrange / Act / Assert
+        Parse($"SELECT c.{word} AS {word} FROM c").Diagnostics.ShouldBeEmpty();
+    }
+
+    [Fact(DisplayName = "Cohesion Test [OQL] - Window frame and modifier spans retain explicit syntax")]
+    public void Parse_ModifiedFrame_ShouldLocateSyntaxNodes()
+    {
+        // Arrange
+        const string text = "SELECT NTH_VALUE(x,1) FROM FIRST RESPECT NULLS OVER (ORDER BY k ROWS +2 PRECEDING) FROM c";
+        // Act
+        var parsed = Parse(text);
+        parsed.Diagnostics.ShouldBeEmpty();
+        var window = parsed.OqlExpression.ShouldBeOfType<OqlSelectExpression>().Projections[0].Expression.ShouldBeOfType<OqlWindowExpression>();
+        var frame = window.Specification.ShouldNotBeNull().Frame.ShouldNotBeNull();
+        // Assert
+        frame.Between.ShouldBeFalse();
+        frame.Start.Offset.ShouldBe(2);
+        frame.Start.Kind.ShouldBe(OqlWindowBoundKind.Preceding);
+        frame.End.Kind.ShouldBe(OqlWindowBoundKind.CurrentRow);
+        frame.End.Location.ShouldBeNull();
+        frame.ToString().ShouldBe("ROWS 2 PRECEDING");
+        Slice(frame).ShouldBe("ROWS +2 PRECEDING");
+        Slice(frame.Start).ShouldBe("+2 PRECEDING");
+        Slice(window.Call).ShouldBe("NTH_VALUE(x,1)");
+        Slice(window.From.ShouldNotBeNull()).ShouldBe("FROM FIRST");
+        Slice(window.Nulls.ShouldNotBeNull()).ShouldBe("RESPECT NULLS");
+
+        static string Slice(OqlExpression node) => text[node.Location!.Start..node.Location.End];
+    }
+
+    [Fact(DisplayName = "Cohesion Test [OQL] - Frame constructors enforce boundary and unit domains")]
+    public void Construct_InvalidFrame_ShouldRejectUnsupportedShapes()
+    {
+        // Arrange
+        var current = new OqlWindowBound(OqlWindowBoundKind.CurrentRow);
+        var preceding = new OqlWindowBound(OqlWindowBoundKind.Preceding, 1);
+        var following = new OqlWindowBound(OqlWindowBoundKind.Following, long.MaxValue);
+        // Act / Assert
+        Should.Throw<ArgumentNullException>(() => new OqlWindowFrame(OqlWindowFrameUnit.Rows, null!, current));
+        Should.Throw<ArgumentOutOfRangeException>(() => new OqlWindowBound((OqlWindowBoundKind)17));
+        Should.Throw<ArgumentOutOfRangeException>(() => new OqlWindowFrame((OqlWindowFrameUnit)17, current, current));
+        Should.Throw<ArgumentOutOfRangeException>(() => new OqlWindowBound(OqlWindowBoundKind.CurrentRow, 2));
+        Should.Throw<ArgumentOutOfRangeException>(() => new OqlWindowBound(OqlWindowBoundKind.Preceding, -1));
+        Should.Throw<ArgumentException>(() => new OqlWindowFrame(OqlWindowFrameUnit.Rows, following, preceding));
+        Should.Throw<ArgumentException>(() => new OqlWindowFrame(OqlWindowFrameUnit.Rows, preceding, following, between: false));
+        Should.Throw<ArgumentException>(() => new OqlWindowFrame(OqlWindowFrameUnit.Range, preceding, current));
     }
 
     [Fact(DisplayName = "Cohesion Test [OQL] - Windows: function-name tokens remain valid named-window identifiers (#1805)")]
@@ -69,23 +147,31 @@ public sealed class OqlWindowParserTests
     [InlineData("UPDATE c SET x = ROW_NUMBER() OVER ()", "ROW_NUMBER", "CD01044")]
     [InlineData("DELETE FROM c RETURNING RANK() OVER ()", "RANK", "CD01044")]
     [InlineData("MERGE INTO c USING s ON KEY s.k WHEN MATCHED THEN UPDATE SET x = RANK() OVER ()", "RANK", "CD01044")]
-    [InlineData("SELECT SUM(x) OVER () FROM c", "SUM", "CK00001")]
-    [InlineData("SELECT LOWER(c.x) OVER () FROM c", "LOWER", "CK00001")]
-    [InlineData("SELECT RANK() OVER (ORDER BY x ROWS UNBOUNDED PRECEDING) FROM c", "ROWS", "CK00001")]
-    [InlineData("SELECT RANK() OVER (ORDER BY x RANGE CURRENT ROW) FROM c", "RANGE", "CK00001")]
-    [InlineData("SELECT RANK() OVER (ORDER BY x GROUPS CURRENT ROW) FROM c", "GROUPS", "CK00001")]
-    [InlineData("SELECT RANK() OVER (ORDER BY x EXCLUDE TIES) FROM c", "EXCLUDE", "CK00001")]
-    [InlineData("SELECT FIRST_VALUE(x) FROM LAST IGNORE NULLS OVER () FROM c", "FIRST_VALUE", "CK00001")]
-    [InlineData("SELECT first_value(c.x) AS v FROM c", "first_value", "CK00001")]
-    [InlineData("SELECT LAST_VALUE(x) OVER () FROM c", "LAST_VALUE", "CK00001")]
-    [InlineData("SELECT NTH_VALUE(x,2) OVER () FROM c", "NTH_VALUE", "CK00001")]
-    [InlineData("SELECT RATIO_TO_REPORT(x) OVER () FROM c", "RATIO_TO_REPORT", "CK00001")]
-    [InlineData("SELECT \"first_value\"(x) OVER () FROM c", "\"first_value\"", "CK00001")]
-    [InlineData("SELECT \"last_value\"(x) OVER () FROM c", "\"last_value\"", "CK00001")]
-    [InlineData("SELECT \"nth_value\"(x,2) OVER () FROM c", "\"nth_value\"", "CK00001")]
-    [InlineData("SELECT \"ratio_to_report\"(x) OVER () FROM c", "\"ratio_to_report\"", "CK00001")]
-    [InlineData("SELECT LAG(x) RESPECT NULLS OVER () FROM c", "RESPECT", "CK00001")]
-    [InlineData("SELECT LEAD(x) IGNORE NULLS OVER () FROM c", "IGNORE", "CK00001")]
+    [InlineData("SELECT nosuch(c.x) FROM c", "nosuch", "CD00008")]
+    [InlineData("SELECT nosuch(c.x) OVER () FROM c", "nosuch", "CD00008")]
+    [InlineData("SELECT SUMM(x) OVER (ORDER BY x) FROM c", "SUMM", "CD00008")]
+    [InlineData("SELECT MEDIAN(x) OVER () FROM c", "MEDIAN", "CD00008")]
+    [InlineData("SELECT COUNTN(x) OVER () FROM c", "COUNTN", "CD00008")]
+    [InlineData("SELECT LOWER(c.x) OVER () FROM c", "LOWER", "CD01052")]
+    [InlineData("SELECT META().id FROM c ORDER BY META() OVER ()", "META() OVER", "CD01052")]
+    [InlineData("SELECT RANK() OVER (ORDER BY x ROWS UNBOUNDED PRECEDING) FROM c", "ROWS", "CD01049")]
+    [InlineData("SELECT LAG(x) OVER (ORDER BY x RANGE CURRENT ROW) FROM c", "RANGE", "CD01049")]
+    [InlineData("SELECT SUM(x) OVER (ORDER BY x GROUPS CURRENT ROW) FROM c", "GROUPS", "CK00001")]
+    [InlineData("SELECT SUM(x) OVER (ORDER BY x RANGE BETWEEN CURRENT ROW AND 2 FOLLOWING) FROM c", "RANGE", "CK00001")]
+    [InlineData("SELECT SUM(x) OVER (ORDER BY x ROWS CURRENT ROW EXCLUDE TIES) FROM c", "EXCLUDE", "CK00001")]
+    [InlineData("SELECT SUM(x) OVER (ROWS CURRENT ROW) FROM c", "ROWS", "CD01048")]
+    [InlineData("SELECT SUM(x) OVER (ORDER BY x ROWS BETWEEN UNBOUNDED FOLLOWING AND CURRENT ROW) FROM c", "ROWS", "CD01047")]
+    [InlineData("SELECT SUM(x) OVER (ORDER BY x ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED PRECEDING) FROM c", "ROWS", "CD01047")]
+    [InlineData("SELECT SUM(x) OVER (ORDER BY x ROWS BETWEEN 0 FOLLOWING AND 0 PRECEDING) FROM c", "ROWS", "CD01047")]
+    [InlineData("SELECT SUM(x) OVER (ORDER BY x ROWS 1 FOLLOWING) FROM c", "ROWS", "CD01047")]
+    [InlineData("SELECT SUM(x) OVER (ORDER BY x ROWS $n PRECEDING) FROM c", "$n", "CK00001")]
+    [InlineData("SELECT SUM(x) OVER (ORDER BY x ROWS 1+2 PRECEDING) FROM c", "1+2", "CK00001")]
+    [InlineData("SELECT SUM(x) OVER (ORDER BY x ROWS 9223372036854775808 PRECEDING) FROM c", "9223372036854775808", "CK00001")]
+    [InlineData("SELECT FIRST_VALUE(x) FROM LAST IGNORE NULLS OVER () FROM c", "FROM LAST", "CD01050")]
+    [InlineData("SELECT RATIO_TO_REPORT(x) IGNORE NULLS OVER () FROM c", "IGNORE NULLS", "CD01051")]
+    [InlineData("SELECT first_value(c.x) AS v FROM c", "first_value", "CD01044")]
+    [InlineData("SELECT x FROM c WHERE FIRST_VALUE(x) RESPECT NULLS OVER () = 1", "FIRST_VALUE", "CD01044")]
+    [InlineData("SELECT LAG(NTH_VALUE(x, 1) FROM LAST OVER ()) OVER () FROM c", "NTH_VALUE", "CD01045")]
     [InlineData("SELECT ROW_NUMBER() FROM c", "ROW_NUMBER", "CD01044")]
     [InlineData("SELECT RANK() OVER (PARTITION BY ROW_NUMBER() OVER ()) FROM c", "ROW_NUMBER", "CD01045")]
     [InlineData("SELECT RANK() OVER w FROM c WINDOW w AS (PARTITION BY ROW_NUMBER() OVER ())", "ROW_NUMBER", "CD01045")]
@@ -99,6 +185,24 @@ public sealed class OqlWindowParserTests
         diagnostic.Code.ShouldBe(code);
         diagnostic.Start.ShouldBe(text.IndexOf(marker, StringComparison.Ordinal));
         diagnostic.End!.Value.ShouldBeGreaterThan(diagnostic.Start!.Value);
+        if (code is "CD00008" or "CD01050" or "CD01051") { diagnostic.End.ShouldBe(diagnostic.Start + marker.Length); }
+    }
+
+    [Theory(DisplayName = "Cohesion Test [OQL] - Incomplete window modifiers retain the source clause diagnostic")]
+    [InlineData("SELECT COUNT(1) FROM last over", "last", "CK00001", "The LAST clause is not supported by the OQL surface of this database model.")]
+    [InlineData("SELECT COUNT(1) FROM first ignore", "", "CD00002", "Expected FOR.")]
+    [InlineData("SELECT COUNT(1) FROM first respect WHERE true", "WHERE", "CD00002", "Expected FOR.")]
+    public void Parse_IncompleteFromModifier_ShouldKeepSourceDiagnostic(string text, string marker, string code, string message)
+    {
+        // Arrange
+        int start = marker.Length == 0 ? text.Length : text.IndexOf(marker, StringComparison.Ordinal);
+        // Act
+        var diagnostic = Parse(text).Diagnostics.ShouldHaveSingleItem();
+        // Assert
+        diagnostic.Code.ShouldBe(code);
+        diagnostic.Message.ShouldBe(message);
+        diagnostic.Start.ShouldBe(start);
+        diagnostic.End.ShouldBe(start + marker.Length);
     }
 
     [Fact(DisplayName = "Cohesion Test [OQL] - Windows: subqueries own their placement and metadata lists are immutable")]
@@ -112,7 +216,7 @@ public sealed class OqlWindowParserTests
         // Assert
         statement.Diagnostics.ShouldBeEmpty();
         specification.PartitionBy.ShouldHaveSingleItem().ShouldNotBeNull();
-        OqlFunctions.All.Count(f => f.WindowKind != OqlWindowFunctionKind.None).ShouldBe(8);
+        OqlFunctions.All.Count(f => f.WindowKind != OqlWindowFunctionKind.None).ShouldBe(12);
     }
 
     [Fact(DisplayName = "Cohesion Test [OQL] - Windows: SELECT copies retain immutable window and group declarations")]

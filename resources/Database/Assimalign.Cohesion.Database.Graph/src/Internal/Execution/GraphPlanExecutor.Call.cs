@@ -1,13 +1,122 @@
+using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 
+using Assimalign.Cohesion.Database.Graph.Language;
+
 namespace Assimalign.Cohesion.Database.Graph.Internal;
 
 internal static partial class GraphPlanExecutor
 {
-    private static async IAsyncEnumerable<IReadOnlyDictionary<string, object?>> StreamCallAsync(GraphDatabase database,
+    private static readonly AsyncLocal<Func<string, bool>?> _callReservationHook = new();
+
+    internal static Func<string, bool>? CallReservationTestHook
+    {
+        get => _callReservationHook.Value;
+        set => _callReservationHook.Value = value;
+    }
+
+    internal static bool ReserveCallBuffer(string name) => CallReservationTestHook?.Invoke(name) != false;
+
+    private static Dictionary<string, object?> ReadCallImports(GraphCallStagePlan call, IReadOnlyDictionary<string, object?> binding,
+        GraphOperation operation, GraphMemoryOwner memory, CancellationToken token)
+    {
+        var imports = new Dictionary<string, object?>(StringComparer.Ordinal);
+        if (operation.QueryBudget?.CallEffects is null)
+        {
+            foreach (string name in call.Imports) { imports.Add(name, binding[name]); }
+            memory.RetainValue(imports, token);
+            return imports;
+        }
+
+        // Refreshing the next import may copy another list, map or path. Keep every completed
+        // key and value charged while that happens. This map's storage is owned directly here.
+        memory.Add(128L + 80L * call.Imports.Count);
+        foreach (string name in call.Imports)
+        {
+            token.ThrowIfCancellationRequested();
+            var value = operation.Updates.Current(binding[name]);
+            memory.RetainValue(name, token);
+            memory.RetainValue(value, token);
+            imports.Add(name, value);
+        }
+        return imports;
+    }
+
+    private static IAsyncEnumerable<IReadOnlyDictionary<string, object?>> StreamCallAsync(GraphDatabase database,
+        GraphOperation operation, GraphCallStagePlan call, IAsyncEnumerable<IReadOnlyDictionary<string, object?>> input,
+        GraphBindingLayout layout, ExpansionBudget budget, CancellationToken token, StrongBox<long>? affected = null)
+        => call.Inner.Writes
+            ? StreamMaterializedCallAsync(database, operation, call, input, layout, budget, token, affected)
+            : StreamReturningCallAsync(database, operation, call, input, layout, budget, token);
+
+    private static async IAsyncEnumerable<IReadOnlyDictionary<string, object?>> StreamMaterializedCallAsync(GraphDatabase database,
+        GraphOperation operation, GraphCallStagePlan call, IAsyncEnumerable<IReadOnlyDictionary<string, object?>> input,
+        GraphBindingLayout layout, ExpansionBudget budget, [EnumeratorCancellation] CancellationToken token, StrongBox<long>? affected)
+    {
+        RuntimeHelpers.EnsureSufficientExecutionStack();
+        using var iteratorMemory = budget.Memory.Reserve(256);
+        var parentBindings = operation.FunctionBindings;
+        try
+        {
+            await foreach (var binding in input.ConfigureAwait(false))
+            {
+                token.ThrowIfCancellationRequested(); operation.EnsureActive(); budget.Consume();
+                // Release a unit invocation's entire table before returning its borrowed outer row.
+                {
+                    using var argumentsMemory = new GraphMemoryOwner(budget.Memory);
+                    var imports = ReadCallImports(call, binding, operation, argumentsMemory, token);
+                    using var executionMemory = budget.Memory.Reserve(512);
+                    using var table = new GraphWriteTable(budget, token, imports);
+                    using var layoutMemory = new GraphMemoryOwner(budget.Memory);
+                    var innerLayout = new GraphBindingLayout(layoutMemory);
+                    using var effects = new GraphCallEffects(budget);
+                    operation.FunctionBindings = call.Inner.FunctionBindings;
+                    long changed = await RunWritingStagesAsync(database, operation, call.Inner, table, innerLayout, budget, token, imports).ConfigureAwait(false);
+                    if (affected is not null) { affected.Value += changed + effects.ChangedCount; }
+                    if (!call.IsUnit)
+                    {
+                        var final = call.Inner.Stages[^1];
+                        var projection = StreamBoundaryAsync(final.Plan, (GqlReturnStage)final.Stage, StreamBindingsAsync(table.Bindings, token),
+                            innerLayout, budget, operation, call.Inner.Parameters, token, imports, exhaustive: true);
+                        await using var cursor = projection.GetAsyncEnumerator(token);
+                        bool found = false;
+                        while (true)
+                        {
+                            operation.FunctionBindings = call.Inner.FunctionBindings;
+                            bool moved;
+                            try { moved = await cursor.MoveNextAsync().ConfigureAwait(false); }
+                            finally { operation.FunctionBindings = parentBindings; }
+                            if (!moved) { break; }
+                            token.ThrowIfCancellationRequested(); operation.EnsureActive(); budget.Consume();
+                            found = true;
+                            var row = new GraphBindingRow(layout, binding);
+                            foreach (var column in call.Inner.Projections) { row.Add(column.BindingName!, cursor.Current[column.BindingName!]); }
+                            using (budget.Memory.Reserve(row.RetainedBytes)) { yield return row; }
+                        }
+                        if (!found && call.Call.Optional)
+                        {
+                            token.ThrowIfCancellationRequested(); operation.EnsureActive(); budget.Consume();
+                            var row = new GraphBindingRow(layout, binding);
+                            foreach (var column in call.Inner.Projections) { row.Add(column.BindingName!, null); }
+                            using (budget.Memory.Reserve(row.RetainedBytes)) { yield return row; }
+                        }
+                    }
+                }
+                if (call.IsUnit)
+                {
+                    token.ThrowIfCancellationRequested(); operation.EnsureActive(); budget.Consume();
+                    operation.FunctionBindings = parentBindings;
+                    yield return binding;
+                }
+            }
+        }
+        finally { operation.FunctionBindings = parentBindings; }
+    }
+
+    private static async IAsyncEnumerable<IReadOnlyDictionary<string, object?>> StreamReturningCallAsync(GraphDatabase database,
         GraphOperation operation, GraphCallStagePlan call, IAsyncEnumerable<IReadOnlyDictionary<string, object?>> input,
         GraphBindingLayout layout, ExpansionBudget budget, [EnumeratorCancellation] CancellationToken token)
     {
@@ -19,10 +128,8 @@ internal static partial class GraphPlanExecutor
             await foreach (var binding in input.ConfigureAwait(false))
             {
                 token.ThrowIfCancellationRequested(); operation.EnsureActive(); budget.Consume();
-                var imports = new Dictionary<string, object?>(System.StringComparer.Ordinal);
-                foreach (string name in call.Imports) { imports.Add(name, binding[name]); }
                 using var argumentsMemory = new GraphMemoryOwner(budget.Memory);
-                argumentsMemory.RetainValue(imports, token);
+                var imports = ReadCallImports(call, binding, operation, argumentsMemory, token);
                 IReadOnlyDictionary<string, object?>[] incoming = [imports];
                 using var inputMemory = budget.Memory.Reserve(32 + 8);
                 var source = call.Composite is { } composite

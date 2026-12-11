@@ -295,7 +295,7 @@ The function table advertises the aggregates and core scalar functions listed be
 | `FOR` | `FOR variable IN expression` | Expands a list; NULL yields zero rows; a non-list is CG02013 |
 | `UNWIND` | Cypher spelling `UNWIND expression AS variable` | The same list expansion, with the scalar divergence below |
 | `NEXT` | Separates linear segments after RETURN or a modifying segment | Carries projected columns, or one empty binding after a modifying segment without RETURN |
-| `CALL` | Optional inline read-only body with RETURN and omitted, named, all or empty imports | Apply per input row; OPTIONAL CALL null-extends an empty invocation |
+| `CALL` | Inline query with omitted, named, all or empty imports | Returning calls join results per input row. Unit calls preserve every input row. Writing invocations see prior writes. |
 | `WITH` | Cypher projection spelling, including DISTINCT/ALL, star, GROUP BY, ordering/paging and WHERE | Projects a new scope; applies WHERE after ordering/paging |
 | `UNION [DISTINCT]` | Complete read-only operands with matching columns | Existing structural tuple equality removes duplicates; all operands are planned first |
 | `UNION ALL` | The same operands, without mixing modes | Streams every occurrence in operand order into the ordinary final result collector |
@@ -818,10 +818,10 @@ Standalone ORDER BY/OFFSET/SKIP/LIMIT after NEXT retains CK00001 naming the unsu
 INSERT followed by NEXT RETURN * parses, but its empty final projection is CG05001 during planning,
 before acquiring the writer lock or applying any mutation.
 
-## Inline CALL subqueries (#1807, GQ-N1)
+## Inline CALL subqueries (#1807, GQ-N1 and GQ-N2)
 
-[OPTIONAL] CALL [(a, b) | (*) | ()] { query } runs a read-only query with RETURN for each
-incoming row. An omitted scope imports nothing; () explicitly imports nothing; (*) imports
+[OPTIONAL] CALL [(a, b) | (*) | ()] { query } runs its body once for each incoming row, in input order.
+A body may use MATCH, INSERT/CREATE, MERGE, SET, REMOVE and DELETE. A body without a final RETURN must write. An omitted scope imports nothing; () explicitly imports nothing; (*) imports
 all current bindings; a name list imports exactly those names. Imports retain their binding kinds
 and remain visible across inner WITH, NEXT and composite boundaries. Inner declarations stay
 inside the call. Returned bare variables or aliased expressions add bindings to the outer row;
@@ -837,11 +837,11 @@ WHERE. Explicit ALL is harmless. After the importing WITH, no later WITH, NEXT o
 stage may occur: its scope lifetime must map exactly to one scope clause. Composite operands
 must import the same set (order may differ); otherwise the translation is CK00001. With an
 explicit scope, WITH is an ordinary inner projection. Imports cannot be rebound (CG03003);
-a missing import is CG05001, and importing a deleted variable is CG03003. Variables
+a missing import is CG05001. Variables
 introduced inside one invocation cannot escape except through its final RETURN.
 
 The existing read-only UNION, EXCEPT, INTERSECT, OTHERWISE and NEXT rules apply inside the
-braces, including validation of operands that will be empty or skipped. CALL joins every result
+braces, including validation of operands that will be empty or skipped. A returning CALL joins every result
 row; zero results remove the input row. OPTIONAL CALL instead emits exactly one row with NULL
 for each returned binding when the invocation is empty; an existing NULL result is a real row.
 Empty outer input invokes nothing. Inner grouping, DISTINCT, ordering and paging apply separately
@@ -853,14 +853,43 @@ The inner query shares the GraphOperation, snapshot, parameters, transaction clo
 physical-work budget and retained-memory budget. Each invocation and emitted CALL row consumes
 one work unit in addition to its inner operators. Borrowed arguments/results, grouping state,
 composite state and cursors release their grants on completion, early exit, refusal or cancellation.
-EXPLAIN describes Apply or OptionalApply and their nested plans without executing them.
+EXPLAIN uses Apply or OptionalApply for a read-only returning body, WriteApply or OptionalWriteApply
+for a writing returning body, and UnitApply for a unit. Each operator describes its inner plan.
 A read-only body can follow an outer write and sees that statement's update overlay.
 
-Writes and bodies without RETURN remain CK00001 at GraphPlanner.ValidateCallReadOnly, the single
-admission boundary GQ-N2 will lift. Named CALL proc(...) YIELD, FOREACH and CALL ... IN TRANSACTIONS
-remain CK00001. There is no wire or disk-format change.
+A unit subquery has no final RETURN and contains a data-modifying clause, directly or in a nested
+CALL. A nonempty body that ends in WITH, or has neither a write nor a final RETURN, fails with
+CG00002 at its final clause. A write may be followed by MATCH. A unit executes its entire body and passes the incoming row
+on exactly once, even when the body produces zero or many matches. A terminal unit CALL has
+no result columns or rows. OPTIONAL adds no rows to a unit call and reports warning CG01025.
+The affected count sums creations, deletions and each invocation's distinct surviving changes
+to pre-existing entities. Repeated no-op updates contribute zero. An empty block is CK00001.
+
+Before a writing CALL, the executor finishes reading its outer input. It runs each invocation to
+completion in input order. A later invocation can match earlier creations, sees current properties
+and skips deleted entities. A row or import, including CALL (*), may carry a deleted node or
+relationship directly or inside lists, maps and paths. DELETE and DETACH DELETE of an already
+deleted entity succeed and add zero to the affected count, including after a detach removed an edge.
+IS NULL and equality use identity or nullness. COUNT, COLLECT and list size can consume such values.
+Reading a deleted entity's properties or labels, updating it with SET or REMOVE, using it as a
+MATCH anchor or an INSERT or MERGE endpoint, or delivering it anywhere in a statement result
+fails the whole statement with CG03003. The diagnostic identifies the clause or expression and
+says the entity was deleted earlier in this statement.
+
+A shared scalar-only list or map reuses its shape and retained-memory charge across invocations.
+A container holding graph elements can take work proportional to its elements times its invocations
+to resolve current entities. The walk observes cancellation.
+
+Inside the body, each stage consumes the complete table from the
+previous stage. A final RETURN can therefore read what the invocation just wrote. Nested CALLs
+share the same statement and can write. A composite operand containing a writing CALL fails
+during planning with CG05033. EXISTS and pattern comprehensions accept pattern expressions only.
+COUNT and COLLECT do not accept general query bodies. Named procedures, FOREACH and CALL ...
+IN TRANSACTIONS retain CK00001.
 
 Behavior consulted, no code copied, relative to C:/Source/repos/neo4j/neo4j:
+community/cypher/interpreted-runtime/src/main/scala/org/neo4j/cypher/internal/runtime/interpreted/pipes/DeletePipe.scala:74-82
+checks whether a node or relationship was already deleted in this transaction before issuing its delete, including detach.
 community/cypher/front-end/ast/src/main/scala/org/neo4j/cypher/internal/ast/Clause.scala:2501-2530,2663-2750
 checks isolated imported scope and outer output collisions;
 community/cypher/front-end/ast/src/main/scala/org/neo4j/cypher/internal/ast/Query.scala:698-711
@@ -872,15 +901,18 @@ and scoping/checker/GQL_42N44_InaccessibleVariableTest.scala:66-73 in that same 
 pin scope-clause import persistence across WITH.
 scoping/checker/GQL_42N62_VariableNotDefinedTest.scala:89-99,858-868 in that directory
 pins the different lifetime and permitted rebinding of legacy importing WITH.
-The Cypher 25 grammar is
-community/cypher/front-end/parser/v25/parser/src/main/antlr4/org/neo4j/cypher/internal/parser/v25/Cypher25Parser.g4:320-357.
+The GQ-N2 reference checkout is `c68156edf241`. In that checkout, Cypher25Parser.g4:212-220
+defines inline CALL and its scope. Clause.scala:1858-1874,1918-1922,1992-2029 checks the
+subquery and its imports and warns on redundant OPTIONAL. SubqueryCallPlanningIntegrationTest.scala:
+351-365,435-506,759-806 tests exhaustive effects, terminal and nested unit calls, cardinality and
+nested writes. Lines 862-882 show an eager scan before conflicting creations in a batched call.
+Cohesion applies the same visibility boundary within one statement and transaction.
 ISO GQL inline-call clause numbers remain unverified; this is no claim of full ISO conformance.
 
 The sealed GqlCallStage leaf carries Body, Imports, ImportAll and Optional. A null Imports list
 records an omitted scope; an empty list records (). The capability scanner visits braced CALL
 bodies with fresh query context, preserving map/label/property identifiers. Named procedures
-retain the CALL vocabulary refusal even though the profile advertises inline CALL. Parsing keeps
-write/unit bodies available for one planner admission check; no write can execute through this run.
+retain the CALL vocabulary refusal even though the profile advertises inline CALL. The planner derives writing intent from the complete stage tree, including nested CALLs.
 Rendering walks semantic children through the existing explicit-stack renderer. Parser, keyword,
 live-profile, generated oracle, InMemory/TCP and NativeAOT cases cover the admitted surface.
 Nested operands retain the parser's one captured source string instead of overlapping substrings;
@@ -891,13 +923,13 @@ retain the source marker, so child planning preserves parsed provenance after no
 
 The stage list is the planner/executor input. A leading NEXT or WITH immediately followed by NEXT is CG00002. A hand-built RETURN predicate is CG05001; predicates belong to WITH. The original constructors retain the owner-selected single-segment facade for hand-built ASTs; SHOW composition is rejected through either shape. Empty or missing mandatory stage operands are refused by the planner with CG05001. NEXT and FOR are profile keywords and also remain legal variable names and aliases, so `RETURN a AS next NEXT ...` and property keys named next or for remain valid.
 
-LET adds new bindings, evaluating comma-separated assignments in order. Value variables may hold maps, lists or entities; member access admits maps/entities, preserving the accessed value shape. A known scalar owner is CG03003 during planning; an invalid runtime container is CG02013. FILTER (also FILTER WHERE) keeps only TRUE. FOR and Cypher UNWIND expand a list per incoming row; NULL gives zero rows. A non-list, including string or byte[], is CG02013. The ISO WITH ORDINALITY and WITH OFFSET suffixes are excluded with one CK00001 naming FOR ORDINALITY/OFFSET SUFFIX. FOREACH, named CALL and NEXT YIELD remain capability refusals; inline returning CALL is described above; UNION is a composite-query conjunction. Standalone ORDER BY/OFFSET/SKIP/LIMIT stages, including after LET, FILTER, FOR or writes, remain CK00001 under the owner default.
+LET adds new bindings, evaluating comma-separated assignments in order. Value variables may hold maps, lists or entities; member access admits maps/entities, preserving the accessed value shape. A known scalar owner is CG03003 during planning; an invalid runtime container is CG02013. FILTER (also FILTER WHERE) keeps only TRUE. FOR and Cypher UNWIND expand a list per incoming row; NULL gives zero rows. A non-list, including string or byte[], is CG02013. The ISO WITH ORDINALITY and WITH OFFSET suffixes are excluded with one CK00001 naming FOR ORDINALITY/OFFSET SUFFIX. FOREACH, named CALL and NEXT YIELD remain capability refusals; inline returning and unit CALL are described above; UNION is a composite-query conjunction. Standalone ORDER BY/OFFSET/SKIP/LIMIT stages, including after LET, FILTER, FOR or writes, remain CK00001 under the owner default.
 
 RETURN followed by NEXT and WITH retain only aliased columns and bare-variable projections. Carried names are decoded variable names, including under star; displayed quotes and grouping do not create different bindings. Duplicate carried bindings are CG01015 during planning, including EXPLAIN. Star expands all current bindings in scope order, including LET/FOR values and the preceding projection's order. Unaliased computed columns are accepted but cannot be referenced in a later stage; this is an explicit superset divergence from Cypher. WITH DISTINCT uses the same exact numeric tuple comparer as RETURN DISTINCT. Entity kinds, optionality, possible composite values and Int64 COUNT types survive boundaries. An unbound variable is CG05001; LET/FOR rebinding, a scalar used as an entity, or a later reference to a deleted variable is CG03003. A NEXT after a modifying segment without RETURN starts with one empty binding and no scope.
 
 WITH's ORDER BY and WHERE see both projected aliases and the incoming scope when neither DISTINCT nor grouping is present. Aliases shadow incoming names. With DISTINCT or grouping, only projected/grouped values remain visible. WHERE applies after ORDER BY, OFFSET and LIMIT. Each projection has its own grouping and ordering state, so one stage's aliases never validate a later stage. Function detection applies to every new value position, including row-evaluated pattern maps. Pattern maps evaluate scalar expressions against each row; list/map syntax keeps its graph-storage CK00001 and composite values remain CG03003.
 
-Read stages stream borrowed slot bindings in source order; retention acquires explicit value ownership. Mutation target tables materialize before applying their write stage. Unknown labels empty their MATCH stage only, and names introduced by an earlier INSERT are treated as available. A statement sees its own writes under Snapshot and ReadCommitted. A write anywhere takes the writer lock before the first stage. FOR elements and selected MATCH candidates share the physical-work budget; retained tables/results share the memory budget (#1533). Only the final columns determine Execute admission; a scalar LET/FOR variable is scalar, possible composites require negotiation, and carried entities still require ExecutePaths. ExecutePaths accepts a read-only composed statement with one mandatory entity/path final column and rejects any write stage.
+Read stages stream borrowed slot bindings in source order; retention acquires explicit value ownership. Mutation target tables materialize before applying their write stage, per invocation inside a writing CALL. Unknown labels empty their MATCH stage only, and names introduced by an earlier INSERT are treated as available. A statement sees its own writes under Snapshot and ReadCommitted. A write anywhere takes the writer lock before the first stage. FOR elements and selected MATCH candidates share the physical-work budget; retained tables/results share the memory budget (#1533). Only the final columns determine Execute admission; a scalar LET/FOR variable is scalar, possible composites require negotiation, and carried entities still require ExecutePaths. ExecutePaths accepts a read-only composed statement with one mandatory entity/path final column and rejects any write stage.
 
 Behavior consulted, no code copied, relative to `C:/Source/repos/neo4j/neo4j`:
 `community/cypher/front-end/ast/src/main/scala/org/neo4j/cypher/internal/ast/Clause.scala:1965-1970` defines WITH's incoming scope;

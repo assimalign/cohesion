@@ -17,6 +17,44 @@ namespace Assimalign.Cohesion.Database.Documents.Tests;
 
 public sealed class DocumentWindowTests
 {
+    [Fact(DisplayName = "Cohesion Test [Documents] - Frames: an independent subquery repeats its registered window aggregate")]
+    public async Task Execute_UncorrelatedCallbackWindow_ShouldRepeatForEachOuterRowAsync()
+    {
+        // Arrange
+        int finished = 0;
+        var builder = DocumentDatabaseEngine.CreateBuilder("window-subquery-callback");
+        builder.Functions.Add(DocumentAggregateFunction.Create<decimal, decimal, decimal>("sequence_value",
+            () => 0m, (sum, item) => sum + item, sum => sum + ++finished));
+        await using var engine = builder.Build();
+        var database = await engine.CreateDatabaseAsync("test", CancellationToken.None);
+        await using var session = await database.CreateSessionAsync(CancellationToken.None);
+
+        // Act
+        var rows = await RowsAsync(session,
+            "SELECT RAW (SELECT RAW sequence_value(v) OVER () FROM [10] AS v) FROM [1,2] AS x");
+
+        // Assert
+        rows.Select(row => ((JsonElement)row[0]!).GetRawText()).ShouldBe(new[] { "[11]", "[12]" });
+        finished.ShouldBe(2);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Documents] - Frames: a named frame follows each captured array source")]
+    public async Task Execute_CapturedArrayWindow_ShouldPreserveNamedFrameAsync()
+    {
+        // Arrange
+        await using var engine = DocumentDatabaseEngine.Create("window-captured-frame", new());
+        var database = await engine.CreateDatabaseAsync("test", CancellationToken.None);
+        await using var session = await database.CreateSessionAsync(CancellationToken.None);
+
+        // Act
+        var rows = await RowsAsync(session,
+            "SELECT RAW (SELECT RAW SUM(x) OVER w FROM items AS x " +
+            "WINDOW w AS (ORDER BY x ROWS UNBOUNDED PRECEDING) ORDER BY x) FROM [[3,1,2],[4,2]] AS items");
+
+        // Assert
+        rows.Select(row => ((JsonElement)row[0]!).GetRawText()).ShouldBe(new[] { "[1,3,6]", "[2,6]" });
+    }
+
     [Theory(DisplayName = "Cohesion Test [Documents] - Windows: seeded brute force partition peer and navigation oracle")]
     [InlineData(false, "")]
     [InlineData(true, "")]

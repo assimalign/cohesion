@@ -2,8 +2,8 @@
 	<PropertyGroup>
 		<RootNamespace>Assimalign.Cohesion.Database.Sql.AotSample</RootNamespace>
 		<!--
-		    The NativeAOT guard for the SQL engine's function ABI (DATABASE_ENGINE_EXTENSIBILITY_DESIGN.md
-		    phase E2): it registers typed scalar functions of every Create arity, a typed aggregate, a
+		    The NativeAOT guard for the SQL engine's function ABI registers typed scalar functions
+		    of every Create arity, a typed aggregate, a
 		    hand-written scalar and aggregate leaf, and a strict and a non-strict function, declares a
 		    schema whose table.Check calls one, runs them in process and over the wire (Sql.Client on the
 		    in-memory driver), and prints a smoke result; it exits 1 when a check fails. Two layers, as

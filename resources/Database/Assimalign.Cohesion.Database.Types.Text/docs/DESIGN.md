@@ -16,10 +16,12 @@ flowchart LR
 ```
 
 The fixed pipeline tokenizes, optionally removes canonical accents, folds case,
-and for English removes stop words and applies Porter2. `simple` is the default;
-both analyzers preserve accents by default and assign weight D. Custom analyzers,
-other languages, queries, ranking, canonical rendering, postings, evaluation and
-bulk builds are non-goals. `FoldAccents` removes every combining mark (`Mn`, `Mc`
+and for English removes stop words and applies Porter2. `simple` is the default.
+Both analyzers preserve accents by default and assign weight D. Text parses and
+renders queries, matches a vector and computes document-local ranks. Posting
+storage, index evaluation, BM25 and bulk builds belong to the index runs.
+Custom analyzers and other languages are outside this project's scope.
+`FoldAccents` removes every combining mark (`Mn`, `Mc`
 and `Me`), including vowel signs: `काम` and `कम` both fold to `कम`.
 
 ## Determinism and analyzer identity
@@ -106,6 +108,11 @@ columns in `ParserPostgres17.tsv` and terminal-weight observations in
 separately assert documented departure outputs. Ordinary tests need no server.
 The generator's pinned vocabulary revision makes capture reproducible.
 
+Its sibling `scripts/resources/Database/Generate-TextQueryOracle.ps1` checks
+the same server pin and captures query, limit, match and rank observations in
+read-only transactions. It accepts an existing Podman container name and defaults
+to `text-oracle`. Both generators leave container management to the caller.
+
 The 127 stop words equal REL_17_11
 `src/backend/snowball/stopwords/english.stop:1-127`. Source headers cite and retain
 Snowball v2.2.0's BSD-3 notice, stored verbatim in `docs/SNOWBALL_LICENSE.txt`.
@@ -185,6 +192,200 @@ over canonical-spelling agreement at these boundaries.
 `한국어` (24 bytes rather than 9). Korean lexemes roughly triple in size;
 the **2,047-byte** value limit applies to the folded form.
 
+## Query value
+
+`TextQuery.Create(root)` snapshots an expression by retaining its immutable
+`TextQueryNode` root. The two node factories create a case-preserving operand or
+an operator with already-validated children. The empty expression is a singleton.
+Operand masks select any combination of D, C, B and A. Zero means unrestricted.
+A prefix can occur with any mask. The ordered children expose both the eligible
+and scoring-only subexpressions to a future index scorer.
+
+Nodes cache height, total operand bytes and the last operand's size. Combining
+children checks the maximum operand start in constant time, including when
+callers reuse a subtree. Nesting is bounded at 4,096 operator levels. A contiguous
+associative run of `&` or `|` counts as one level because PostgreSQL prints it as
+a flat expression regardless of its original grouping. The reader also bounds
+the open parentheses and pending negations in the input.
+
+Rendering walks an explicit stack. It doubles literal quotes and backslashes,
+writes prefix before weights in A/B/C/D order, and preserves the grouping of
+right-nested phrases. Equality compares the same ordered stream of operands,
+operators and necessary parentheses, distinguishing reordered children and
+different restrictions. Hashing uses the same stream. For *N* node occurrences,
+*B* operand characters and physical tree depth *D*, each traversal takes
+O(N + B) work and O(D) auxiliary space. Formatting additionally retains the
+output characters. Construction, equality, matching and ranking require no
+recursive descent through the user-supplied tree.
+
+## PostgreSQL query readers
+
+| Entry point | PostgreSQL counterpart | Contract |
+|---|---|---|
+| `TextQuery.Parse(analyzer, text)` | `to_tsquery` | Reads single-quoted or bare operands, parentheses, `!`, `&`, `\|` and `<->` or `<N>`. A backslash escapes the following character. Single quotes may be doubled inside a quoted operand. A colon introduces the prefix asterisk and zero or more A/B/C/D weights. |
+| `ParsePlain(analyzer, text)` | `plainto_tsquery` | Analyzes the whole input and joins surviving terms in input order with `&`. Repeated lexemes produce separate operands. |
+| `ParsePhrase(analyzer, text)` | `phraseto_tsquery` | Analyzes the whole input and requires surviving terms at their original relative distances. |
+| `ParseWeb(analyzer, text)` | `websearch_to_tsquery` | Double quotes group text as a phrase, a leading minus excludes its operand, adjacent operands require both and a standalone infix `or` accepts either. Unmatched quotes consume through the end of input. Punctuation produces no syntax error. Size and nesting limits still apply. |
+| `ParseLiteral(text)` | `text::tsquery` | Reads PostgreSQL operator syntax directly, preserving operand spelling, separators and case. Uses the same syntax and size limits as the operator reader. |
+| `ParseCanonical(text)` | Value rendering | Also accepts the signed distance produced by stop-word cleanup and the optional-clause operator emitted for Lucene values. |
+
+Operator precedence, highest first, is `!`, `<N>`, `&`, `|`. Unary negation associates right.
+Binary operators associate left. The analyzed operator reader and the websearch reader
+join positions within a single input operand using phrase operators. Weights and prefix
+apply to every analyzed lexeme from that operand. The analyzer exposes each surviving
+occurrence in token order before vector sorting, merging and position-count truncation.
+All three words in `fox fox dog` remain in the query even when position saturation puts
+them at the same position. A single position with several words requires them all
+with `&`. The built-in analyzers emit one dictionary variant per word.
+[REL_17_11 query reader](https://github.com/postgres/postgres/blob/REL_17_11/src/backend/utils/adt/tsquery.c#L103-L504) · [Lexeme grouping by position and variant](https://github.com/postgres/postgres/blob/REL_17_11/src/backend/tsearch/to_tsany.c#L478-L689)
+
+An operand with no surviving term disappears. A binary operator with one remaining
+operand collapses to that operand. If a phrase loses an edge, its distance propagates
+toward the next surviving phrase. A negation passes its child's edge distances upward.
+A surviving boolean node consumes its child gap corrections. An all-stop query becomes
+empty. Inside one analyzed operand, leading and trailing stop words have no effect.
+Intervening stop words count toward the distance. For example, with English,
+`(cat <2> the) <3> (and <4> fox)` produces `'cat' <9> 'fox'`.
+[PostgreSQL stop-word cleanup](https://github.com/postgres/postgres/blob/REL_17_11/src/backend/utils/adt/tsquery_cleanup.c#L206-L341)
+
+### Captured query limits
+
+`QueryLimitPostgres17.tsv` contains the exact input recipes, the full canonical
+output or SQLSTATE and message. In the following rows, byte counts are UTF-8 and
+each preceding operand contributes one terminating byte to the start offset.
+
+| Input boundary | PostgreSQL 17.11 | Text |
+|---|---|---|
+| Literal operand of 2,046 / 2,047 bytes, including multibyte input | Accepted / `54000` | Accepted / `QueryTooLarge` |
+| Raw 2,047-byte word in an analyzed query | Word skipped | Same, using the analyzer's raw-word cutoff |
+| U+023E followed by 2,044 ASCII x, operator input | Raw 2,046 bytes fold to 2,047 and raise `54000` | `QueryTooLarge` after folding |
+| Last operand begins at offset 1,048,573 or 1,048,574 | Accepted, including the 2,046-byte final operand at 1,048,574 | Accepted |
+| Last operand begins at offset 1,048,575 | `54000` | `QueryTooLarge` |
+| Input distance 0 / 16,383 / 16,384 / 16,385 | First three accepted, last raises `22023` | First three accepted, last raises `InvalidQueryDistance` |
+| English `fox <N> the <M> dog` for (8192, 8192), (16384, 1), (16384, 16383), (16384, 16384) | Distances 16,384, 16,385, 32,767 and −32,768 after cleanup | Same signed 16-bit results |
+| 33 or 128 consecutive `!`, or 33 leading websearch minuses | `XX000` with message `tsquery stack too small` | Preserves all negations |
+| 200,000 / 250,000 consecutive `!`, or 200,000 leading websearch minuses | `XX000` | `QueryTooDeep` |
+| 200,000 / 250,000 nested parentheses | `54001` | `QueryTooDeep` |
+| Left- and right-grouped AND chains with 2,048 operators | Accepted | Accepted |
+| A plain or phrase query with 254, 255, 256 or 257 copies of `fox` | Every occurrence retained | Same |
+
+PostgreSQL's query text reader checks the **starting offset** of each operand
+before appending it. A final operand can therefore extend the area past 1 MiB.
+The input distance limit also applies before cleanup. The canonical reader accepts
+the full signed width of the resulting value. Iterative parsing and bottom-up
+cleanup use an explicit stack. The input bound is 4,096 pending negations or
+parentheses. This gives a predictable refusal on deeply nested input independently
+of the runtime stack. PostgreSQL's input reader has a separate 32-entry pending
+operator stack in addition to its recursive stack-depth check.
+[Operand limits and operator stack](https://github.com/postgres/postgres/blob/REL_17_11/src/backend/utils/adt/tsquery.c#L523-L654)
+
+### Query oracle and inherited departures
+
+Five read-only capture transactions produced 1,736 query rows, 384 tokenizer
+comparison rows, 257 query limit rows, 912 match rows and 3,615 ranking rows.
+The official PostgreSQL 17.11 Debian image used UTF8 with the C locale provider
+and `en_US.utf8` for collation and ctype. The three x86-64 captures used PowerShell
+7.5.4 on Linux, including one capture against a fresh container. PowerShell 7.7.0
+on Windows ARM64 drove Podman 5.8 for a fourth capture against the ARM64 image.
+All five files matched byte for byte across these four runs, including rank bits.
+These observations cover those two clients and the official Debian builds.
+Windows PowerShell 5.1 and other server builds have no capture evidence.
+Both servers reported `PostgreSQL 17.11 (Debian 17.11-1.pgdg13+2)`, compiled by
+`gcc (Debian 14.2.0-19) 14.2.0, 64-bit`, for `x86_64-pc-linux-gnu` and
+`aarch64-unknown-linux-gnu` respectively. The ARM64 image ID reported by Podman
+was `sha256:f998bd5067cabb2b023800c6fbf04f24bd22fbb7f8430cfd8c8503a6c3834777`.
+Rank, match and tokenizer comparison rows were also spot-checked with independent
+statements on the x86-64 server.
+
+The project inherits the vector tokenizer's letter/digit runs, mark-continuation
+rules, Unicode 17 classification and Types simple case folding described above.
+Their effect appears in 272 comparison rows and ten signed/decimal-number rows
+from the query-entry fixture. The following table includes the web reader's
+punctuation, implicit conjunction and leading-minus handling.
+
+The following rows differ from their captured PostgreSQL result. Each range `q{U+…}z` expands to one `q` + scalar + `z` operand for each scalar in the inclusive range, in order. The indicated operator joins the operands. An empty result renders as the empty string. `O`, `P`, `F`, and `W` denote `to_tsquery`, `plainto_tsquery`, `phraseto_tsquery`, and `websearch_to_tsquery`. The `negative-distance` and `nondecimal-distance` cases occur in the main query fixture. All other rows occur in the tokenizer departure fixture.
+
+| Case | Analyzer and readers | PostgreSQL 17.11 | Text |
+|---|---|---|---|
+| url | simple O/F | `'example.com/a?q=1' <-> 'example.com' <-> '/a?q=1'` | `'https' <-> 'example' <-> 'com' <-> 'a' <-> 'q' <-> '1'` |
+| url | simple P | `'example.com/a?q=1' & 'example.com' & '/a?q=1'` | `'https' & 'example' & 'com' & 'a' & 'q' & '1'` |
+| url | simple W | `'https' & '/example.com/a' <-> 'q' <-> '1'` | `'https' & 'example' <-> 'com' <-> 'a' <-> 'q' <-> '1'` |
+| url | english O/F | `'example.com/a?q=1' <-> 'example.com' <-> '/a?q=1'` | `'https' <-> 'exampl' <-> 'com' <2> 'q' <-> '1'` |
+| url | english P | `'example.com/a?q=1' & 'example.com' & '/a?q=1'` | `'https' & 'exampl' & 'com' & 'q' & '1'` |
+| url | english W | `'https' & '/example.com/a' <-> 'q' <-> '1'` | `'https' & 'exampl' <-> 'com' <2> 'q' <-> '1'` |
+| email | simple O/F/W | `'user.name@example.com'` | `'user' <-> 'name' <-> 'example' <-> 'com'` |
+| email | simple P | `'user.name@example.com'` | `'user' & 'name' & 'example' & 'com'` |
+| email | english O/F/W | `'user.name@example.com'` | `'user' <-> 'name' <-> 'exampl' <-> 'com'` |
+| email | english P | `'user.name@example.com'` | `'user' & 'name' & 'exampl' & 'com'` |
+| host | simple O/F/W | `'www.example.com'` | `'www' <-> 'example' <-> 'com'` |
+| host | simple P | `'www.example.com'` | `'www' & 'example' & 'com'` |
+| host | english O/F/W | `'www.example.com'` | `'www' <-> 'exampl' <-> 'com'` |
+| host | english P | `'www.example.com'` | `'www' & 'exampl' & 'com'` |
+| path | both O/F/W | `'/usr/local/bin'` | `'usr' <-> 'local' <-> 'bin'` |
+| path | both P | `'/usr/local/bin'` | `'usr' & 'local' & 'bin'` |
+| hyphen | simple O/F/W | `'state-of-the-art' <-> 'state' <-> 'of' <-> 'the' <-> 'art'` | `'state' <-> 'of' <-> 'the' <-> 'art'` |
+| hyphen | simple P | `'state-of-the-art' & 'state' & 'of' & 'the' & 'art'` | `'state' & 'of' & 'the' & 'art'` |
+| hyphen | english O/F/W | `'state-of-the-art' <-> 'state' <3> 'art'` | `'state' <3> 'art'` |
+| hyphen | english P | `'state-of-the-art' & 'state' & 'art'` | `'state' & 'art'` |
+| numbers | both O/F | `'-12' <-> '+3' <-> '4.50' <-> '1e3'` | `'12' <-> '3' <-> '4' <-> '50' <-> '1e3'` |
+| numbers | both P | `'-12' & '+3' & '4.50' & '1e3'` | `'12' & '3' & '4' & '50' & '1e3'` |
+| numbers | both W | `!'12' & '+3' & '4.50' & '1e3'` | `!'12' & '3' & '4' <-> '50' & '1e3'` |
+| xml | simple O/F | `'blue' <-> 'red'` | `'title' <-> 'blue' <-> 'title' <-> 'amp' <-> 'red'` |
+| xml | simple P | `'blue' & 'red'` | `'title' & 'blue' & 'title' & 'amp' & 'red'` |
+| xml | simple W | `'title' <-> 'blue' & '/title' & 'amp' & 'red'` | `'title' <-> 'blue' & 'title' & 'amp' & 'red'` |
+| xml | english O/F | `'blue' <-> 'red'` | `'titl' <-> 'blue' <-> 'titl' <-> 'amp' <-> 'red'` |
+| xml | english P | `'blue' & 'red'` | `'titl' & 'blue' & 'titl' & 'amp' & 'red'` |
+| xml | english W | `'titl' <-> 'blue' & '/title' & 'amp' & 'red'` | `'titl' <-> 'blue' & 'titl' & 'amp' & 'red'` |
+| separators | both O/F | `'hello' <-> 'world' <-> 'foo/bar' <-> 'foo.bar'` | `'hello' <-> 'world' <-> 'foo' <-> 'bar' <-> 'foo' <-> 'bar'` |
+| separators | both P | `'hello' & 'world' & 'foo/bar' & 'foo.bar'` | `'hello' & 'world' & 'foo' & 'bar' & 'foo' & 'bar'` |
+| separators | both W | `'hello' <-> 'world' & 'foo/bar' & 'foo.bar'` | `'hello' <-> 'world' & 'foo' <-> 'bar' & 'foo' <-> 'bar'` |
+| multilingual | both O/F | `'中文' <-> '日本語' <-> '한국어' <-> 'привет' <-> 'κόσμος' <-> 'مرحبا'` | `'中文' <-> '日本語' <-> '한국어' <-> 'привет' <-> 'κόσμοσ' <-> 'مرحبا'` |
+| multilingual | both P/W | `'中文' & '日本語' & '한국어' & 'привет' & 'κόσμος' & 'مرحبا'` | `'中文' & '日本語' & '한국어' & 'привет' & 'κόσμοσ' & 'مرحبا'` |
+| marks-and-folding | simple O/F | `'café' <-> 'naïve' <-> 'istanbul' <-> 'σ' <-> 'ς' <-> 'ß' <-> '𐐨'` | `'café' <-> 'naïve' <-> 'İstanbul' <-> 'σ' <-> 'σ' <-> 'ß' <-> '𐐨'` |
+| marks-and-folding | simple P/W | `'café' & 'naïve' & 'istanbul' & 'σ' & 'ς' & 'ß' & '𐐨'` | `'café' & 'naïve' & 'İstanbul' & 'σ' & 'σ' & 'ß' & '𐐨'` |
+| marks-and-folding | english O/F | `'café' <-> 'naïv' <-> 'istanbul' <-> 'σ' <-> 'ς' <-> 'ß' <-> '𐐨'` | `'café' <-> 'naïv' <-> 'İstanbul' <-> 'σ' <-> 'σ' <-> 'ß' <-> '𐐨'` |
+| marks-and-folding | english P/W | `'café' & 'naïv' & 'istanbul' & 'σ' & 'ς' & 'ß' & '𐐨'` | `'café' & 'naïv' & 'İstanbul' & 'σ' & 'σ' & 'ß' & '𐐨'` |
+| long-s-stop | simple O/P/F/W | `'ſo'` | `'so'` |
+| long-s-stop | english O/P/F/W | `'ſo'` | `(empty)` |
+| micro | both O/P/F/W | `'5µm'` | `'5μm'` |
+| cherokee | both O/P/F/W | `'ꭰꭱꭲ'` | `'ᎠᎡᎢ'` |
+| leading-alphabetic-mark | both O/P/F/W | `'ि'` | `(empty)` |
+| leading-mark-word | simple O/P/F/W | `'िa'` | `'a'` |
+| leading-mark-word | english O/P/F/W | `'िa'` | `(empty)` |
+| spacing-mark | simple O/F/W | `'a' <-> 'b'` | `'a𝅥b'` |
+| spacing-mark | simple P | `'a' & 'b'` | `'a𝅥b'` |
+| spacing-mark | english O/P/F/W | `'b'` | `'a𝅥b'` |
+| unicode17 | both O/P/F/W | `(empty)` | `'𲎰'` |
+| fold-00B5 | both O/P/F/W | `'qµz'` | `'qμz'` |
+| fold-017F | both O/P/F/W | `'qſz'` | `'qsz'` |
+| fold-0345 | both O/P/F/W | `'qͅz'` | `'qιz'` |
+| fold-03C2 | both O/P/F/W | `'qςz'` | `'qσz'` |
+| fold-03D0 | both O/F | `'qϐz' <-> 'qϑz'` | `'qβz' <-> 'qθz'` |
+| fold-03D0 | both P/W | `'qϐz' & 'qϑz'` | `'qβz' & 'qθz'` |
+| fold-03D5 | both O/F | `'qϕz' <-> 'qϖz'` | `'qφz' <-> 'qπz'` |
+| fold-03D5 | both P/W | `'qϕz' & 'qϖz'` | `'qφz' & 'qπz'` |
+| fold-03F0 | both O/F | `'qϰz' <-> 'qϱz'` | `'qκz' <-> 'qρz'` |
+| fold-03F0 | both P/W | `'qϰz' & 'qϱz'` | `'qκz' & 'qρz'` |
+| fold-03F5 | both O/P/F/W | `'qϵz'` | `'qεz'` |
+| fold-13A0 | both O/F | `'qꭰz' <-> 'qꭱz' <-> 'qꭲz' <-> 'qꭳz' <-> 'qꭴz' <-> 'qꭵz' <-> 'qꭶz' <-> 'qꭷz' <-> 'qꭸz' <-> 'qꭹz' <-> 'qꭺz' <-> 'qꭻz' <-> 'qꭼz' <-> 'qꭽz' <-> 'qꭾz' <-> 'qꭿz' <-> 'qꮀz' <-> 'qꮁz' <-> 'qꮂz' <-> 'qꮃz' <-> 'qꮄz' <-> 'qꮅz' <-> 'qꮆz' <-> 'qꮇz' <-> 'qꮈz' <-> 'qꮉz' <-> 'qꮊz' <-> 'qꮋz' <-> 'qꮌz' <-> 'qꮍz' <-> 'qꮎz' <-> 'qꮏz' <-> 'qꮐz' <-> 'qꮑz' <-> 'qꮒz' <-> 'qꮓz' <-> 'qꮔz' <-> 'qꮕz' <-> 'qꮖz' <-> 'qꮗz' <-> 'qꮘz' <-> 'qꮙz' <-> 'qꮚz' <-> 'qꮛz' <-> 'qꮜz' <-> 'qꮝz' <-> 'qꮞz' <-> 'qꮟz' <-> 'qꮠz' <-> 'qꮡz' <-> 'qꮢz' <-> 'qꮣz' <-> 'qꮤz' <-> 'qꮥz' <-> 'qꮦz' <-> 'qꮧz' <-> 'qꮨz' <-> 'qꮩz' <-> 'qꮪz' <-> 'qꮫz' <-> 'qꮬz' <-> 'qꮭz' <-> 'qꮮz' <-> 'qꮯz' <-> 'qꮰz' <-> 'qꮱz' <-> 'qꮲz' <-> 'qꮳz' <-> 'qꮴz' <-> 'qꮵz' <-> 'qꮶz' <-> 'qꮷz' <-> 'qꮸz' <-> 'qꮹz' <-> 'qꮺz' <-> 'qꮻz' <-> 'qꮼz' <-> 'qꮽz' <-> 'qꮾz' <-> 'qꮿz' <-> 'qᏸz' <-> 'qᏹz' <-> 'qᏺz' <-> 'qᏻz' <-> 'qᏼz' <-> 'qᏽz'` | `'q{U+13A0…U+13F5}z' joined by <->` |
+| fold-13A0 | both P/W | `'qꭰz' & 'qꭱz' & 'qꭲz' & 'qꭳz' & 'qꭴz' & 'qꭵz' & 'qꭶz' & 'qꭷz' & 'qꭸz' & 'qꭹz' & 'qꭺz' & 'qꭻz' & 'qꭼz' & 'qꭽz' & 'qꭾz' & 'qꭿz' & 'qꮀz' & 'qꮁz' & 'qꮂz' & 'qꮃz' & 'qꮄz' & 'qꮅz' & 'qꮆz' & 'qꮇz' & 'qꮈz' & 'qꮉz' & 'qꮊz' & 'qꮋz' & 'qꮌz' & 'qꮍz' & 'qꮎz' & 'qꮏz' & 'qꮐz' & 'qꮑz' & 'qꮒz' & 'qꮓz' & 'qꮔz' & 'qꮕz' & 'qꮖz' & 'qꮗz' & 'qꮘz' & 'qꮙz' & 'qꮚz' & 'qꮛz' & 'qꮜz' & 'qꮝz' & 'qꮞz' & 'qꮟz' & 'qꮠz' & 'qꮡz' & 'qꮢz' & 'qꮣz' & 'qꮤz' & 'qꮥz' & 'qꮦz' & 'qꮧz' & 'qꮨz' & 'qꮩz' & 'qꮪz' & 'qꮫz' & 'qꮬz' & 'qꮭz' & 'qꮮz' & 'qꮯz' & 'qꮰz' & 'qꮱz' & 'qꮲz' & 'qꮳz' & 'qꮴz' & 'qꮵz' & 'qꮶz' & 'qꮷz' & 'qꮸz' & 'qꮹz' & 'qꮺz' & 'qꮻz' & 'qꮼz' & 'qꮽz' & 'qꮾz' & 'qꮿz' & 'qᏸz' & 'qᏹz' & 'qᏺz' & 'qᏻz' & 'qᏼz' & 'qᏽz'` | `'q{U+13A0…U+13F5}z' joined by &` |
+| fold-13F8 | both O/F | `'qᏸz' <-> 'qᏹz' <-> 'qᏺz' <-> 'qᏻz' <-> 'qᏼz' <-> 'qᏽz'` | `'qᏰz' <-> 'qᏱz' <-> 'qᏲz' <-> 'qᏳz' <-> 'qᏴz' <-> 'qᏵz'` |
+| fold-13F8 | both P/W | `'qᏸz' & 'qᏹz' & 'qᏺz' & 'qᏻz' & 'qᏼz' & 'qᏽz'` | `'qᏰz' & 'qᏱz' & 'qᏲz' & 'qᏳz' & 'qᏴz' & 'qᏵz'` |
+| fold-1C80 | both O/F | `'qᲀz' <-> 'qᲁz' <-> 'qᲂz' <-> 'qᲃz' <-> 'qᲄz' <-> 'qᲅz' <-> 'qᲆz' <-> 'qᲇz' <-> 'qᲈz'` | `'qвz' <-> 'qдz' <-> 'qоz' <-> 'qсz' <-> 'qтz' <-> 'qтz' <-> 'qъz' <-> 'qѣz' <-> 'qꙋz'` |
+| fold-1C80 | both P/W | `'qᲀz' & 'qᲁz' & 'qᲂz' & 'qᲃz' & 'qᲄz' & 'qᲅz' & 'qᲆz' & 'qᲇz' & 'qᲈz'` | `'qвz' & 'qдz' & 'qоz' & 'qсz' & 'qтz' & 'qтz' & 'qъz' & 'qѣz' & 'qꙋz'` |
+| fold-1E9B | both O/P/F/W | `'qẛz'` | `'qṡz'` |
+| fold-1FBE | both O/P/F/W | `'qιz'` | `'qιz'` |
+| fold-1FD3 | both O/P/F/W | `'qΐz'` | `'qΐz'` |
+| fold-1FE3 | both O/P/F/W | `'qΰz'` | `'qΰz'` |
+| fold-AB70 | both O/F | `'q{U+AB70…U+ABBF}z' joined by <->` | `'q{U+13A0…U+13EF}z' joined by <->` |
+| fold-AB70 | both P/W | `'q{U+AB70…U+ABBF}z' joined by &` | `'q{U+13A0…U+13EF}z' joined by &` |
+| fold-FB05 | both O/P/F/W | `'qﬅz'` | `'qﬆz'` |
+| negative-distance | both P | `'fox' & '-2' & 'cat'` | `'fox' & '2' & 'cat'` |
+| nondecimal-distance | both P | `'fox' & '1.5' & 'cat'` | `'fox' & '1' & '5' & 'cat'` |
+| negative-distance | both F | `'fox' <-> '-2' <-> 'cat'` | `'fox' <-> '2' <-> 'cat'` |
+| nondecimal-distance | both F | `'fox' <-> '1.5' <-> 'cat'` | `'fox' <-> '1' <-> '5' <-> 'cat'` |
+| nondecimal-distance | both W | `'fox' & '1.5' & 'cat'` | `'fox' & '1' <-> '5' & 'cat'` |
+
 ## Value model and limits
 
 Values snapshot their input, expose read-only collections, and implement
@@ -247,8 +448,13 @@ Relevant PostgreSQL REL_17_11 sources: `src/include/tsearch/ts_type.h:43-93`
 
 ## Error model, bounds and AOT
 
-`TextException.Code` is `UnknownAnalyzer`, `AnalyzerVersionMismatch`,
-`InvalidUnicode`, `InvalidLexeme`, or `VectorTooLarge` from `TextErrorCode`.
+Analysis and vector conditions are `UnknownAnalyzer`, `AnalyzerVersionMismatch`,
+`InvalidUnicode`, `InvalidLexeme`, and `VectorTooLarge`. Query conditions are
+`QuerySyntax`, `QueryTooLarge`, `QueryTooDeep`, `InvalidQueryDistance` and
+`UnsupportedQueryConstruct`. Ranking reports `InvalidRankWeights`. All are
+members of `TextErrorCode`, exposed through `TextException.Code`.
+`TextException.Position` carries a zero-based UTF-16 offset for diagnostics
+associated with a location in the caller's query string.
 Future model consumers own their diagnostic translations; no model consumes Text
 or translates its codes yet. The
 [area registry](../../Assimalign.Cohesion.Database/docs/ERROR-CODES.md#text-analysis-conditions)
@@ -264,7 +470,202 @@ minimum of five rounds and configuration-specific per-case bounds at approximate
 2.5 times measured allocations, with no elapsed-time assertions.
 
 The NativeAOT guard exercises analysis, folding (including dotted I and Deseret),
-descriptor refusal and immutable values. It uses SDK-default compiler/runtime
-packs and promotes IL diagnostics to errors; all five checks must pass without
-IL2xxx/IL3xxx warnings. Text is synchronous, owns no background process and raises
-no lifecycle events, so it has no EventSource.
+descriptor refusal, explicit values, all five analyzed query readers, literal and
+canonical reads, matching and both ranks. It uses SDK-default compiler/runtime
+packs, promotes IL diagnostics to errors, and requires all twelve checks to pass.
+Text is synchronous, owns no background process and raises no lifecycle events,
+so it has no EventSource.
+
+## Document matching
+
+`query.Matches(vector)` implements PostgreSQL's document-local `@@`. A nonempty vector can
+match an exact lexeme or any lexeme beginning with the operand's prefix. A weight mask
+accepts any indicated position weight. A stripped lexeme satisfies a bare or weight-restricted
+operand. The empty query always returns false. Ordinary Boolean evaluation short-circuits.
+
+Inside a phrase, each operand supplies its matching endpoints and each subexpression
+carries its width. A phrase shifts the left endpoints by the distance plus the right
+subexpression's width. Positional `&` and `|` align their children to the wider child's
+right edge. A positional `!` tracks excluded endpoints, allowing negation on either side
+of a phrase without enumerating absent positions. Nested endpoint shifts use the same
+14-bit position extraction as the server.
+
+If an operand requests positions from a matching stripped lexeme, even one member of a
+prefix expansion, its position is unknown. Negation inside the phrase preserves that
+unknown. At the outermost phrase boundary the document operator converts unknown to false.
+An enclosing Boolean negation then inverts the result. The following oracle rows use the
+same stripped vector literal `a ab b`. [PostgreSQL 17.11 matching and phrase execution](https://github.com/postgres/postgres/blob/REL_17_11/src/backend/utils/adt/tsvector_op.c#L1124-L1870).
+
+| Query | PostgreSQL 17.11 and Text |
+|---|---|
+| `a:B` | true |
+| `a <-> b` | false |
+| `!a <-> b` | false |
+| `!(a <-> b)` | true |
+
+## Document ranking
+
+`query.Rank(vector, weights, normalization)` implements `ts_rank`. It collects operand
+spellings in PostgreSQL query-item order, sorts them and keeps one per spelling. The
+sort's treatment of ties matters when the same spelling appears with and without a
+prefix flag. An `&` or phrase root with two or more distinct spellings scores pairs of
+occurrences by distance and weight. Other roots score frequency, emphasizing the strongest
+occurrence. Stripped terms contribute a synthetic D-weight occurrence. Like the SQL
+function, this score can be positive for a document that fails `@@`. Apply `Matches` when
+the caller needs eligible documents. [PostgreSQL 17.11 frequency and distance ranks](https://github.com/postgres/postgres/blob/REL_17_11/src/backend/utils/adt/tsrank.c#L39-L374).
+
+`query.RankCoverDensity(vector, weights, normalization)` implements `ts_rank_cd`.
+It collects matching weighted positions, omits stripped lexemes, and sorts the occurrences
+by position, weight and lexeme. A forward scan finds the first matching end, a backward
+scan finds the latest matching start, and the next scan begins one entry after that start.
+Both directions call the same query evaluator as `Matches`, with a callback supplying the
+positions accumulated since the beginning of the scan. Each cover contributes its harmonic
+mean weight divided by one plus its count of intervening noise positions. When several
+lexemes collapse onto a position, the server's fallback uses half the cover's index width.
+The accumulator and inverse weights are double precision. Both functions return a
+single-precision result. [PostgreSQL 17.11 cover search and scoring](https://github.com/postgres/postgres/blob/REL_17_11/src/backend/utils/adt/tsrank.c#L489-L898).
+
+A Lucene optional child is a separate scoring group. Its required sibling controls matching.
+When the optional group matches, both functions add its contribution before applying the
+normalization flags. The child remains available to a future index scorer.
+
+Each function has a default-weight overload and an overload taking `ReadOnlySpan<float>`.
+The defaults in D, C, B, A order are `0.1f, 0.2f, 0.4f, 1f`. An explicit span must contain
+at least four values. A negative value, negative infinity or NaN in the first four slots
+selects that slot's default. Zero is valid. A short or empty span, or a selected weight
+above one (including positive infinity), raises `InvalidRankWeights`. Later values are ignored.
+Both overloads take optional `TextRankNormalization` flags with an underlying `int`.
+
+| Normalization flag | Operation in flag order |
+|---|---|
+| `LogDocumentLength` (1) | Divide by log(document length + 1), base 2 for `Rank`, natural log for `RankCoverDensity` |
+| `DocumentLength` (2) | Divide by document length, counting one for each stripped lexeme |
+| `MeanHarmonicExtentDistance` (4) | For `RankCoverDensity`, divide by extent count divided by the sum of inverse distances between successive increasing extent centers, when that sum is positive |
+| `UniqueWordCount` (8) | Divide by distinct document lexeme count |
+| `LogUniqueWordCount` (16) | Divide by log₂(distinct document lexeme count + 1) |
+| `RankPlusOne` (32) | Divide by the current score plus one |
+
+`None` (0) applies no normalization. Unknown bits are ignored, including those in negative
+flag words. `QueryRankPostgres17.tsv` records 3,608 successful scores and seven
+weight-array refusals per function. The span overload reproduces four refusals.
+The three SQL-only rows for a multidimensional array, a null element and an extra null element
+remain in the fixture for the IX-Q2 adapter. The tests compare every score to the server's
+single-precision bits with an absolute error ceiling of 0.000001 and report bit equality
+separately. The fixture includes all 64 normalization combinations and a prefix whose
+union reaches 16,383 positions.
+
+| Release oracle result | Successful scores | Largest absolute difference | Bit-exact scores | Span refusals | SQL-only rows |
+|---|---:|---:|---:|---:|---:|
+| `Rank` / `ts_rank` | 3,608 | 0 | 3,608 | 4 | 3 |
+| `RankCoverDensity` / `ts_rank_cd` | 3,608 | 0 | 3,608 | 4 | 3 |
+
+## Lucene query-string subset
+
+`TextQuery.ParseLucene(analyzer, text)` supports the clause syntax needed by future
+document and graph searches. Couchbase assigns clauses to required, optional and
+prohibited groups. Neo4j full-text indexes accept Lucene query strings and expose
+relevance scores. The classic Lucene parser defines the Boolean spellings, grouping,
+wildcard syntax and escapes on which this subset draws.
+[Couchbase query-string syntax](https://docs.couchbase.com/server/current/search/search-request-params.html#query-string-query-syntax) · [Neo4j full-text queries](https://neo4j.com/docs/cypher-manual/current/indexes/semantic-indexes/full-text-indexes/) · [Lucene classic query parser](https://lucene.apache.org/core/10_4_0/queryparser/org/apache/lucene/queryparser/classic/package-summary.html)
+
+Bare terms default to OR. The analyzer folds and splits each term. Multiple surviving
+positions in one bare term form alternatives. Double quotes group text into a phrase
+with distances that count internal stop words. A trailing `*` on a bare term marks
+its last surviving lexeme as a prefix. A backslash quotes the next character, including
+punctuation, whitespace or part of an operator word. Classic `\uXXXX` escapes denote
+single UTF-16 code units and can be paired for a supplementary scalar. Escaped and
+quoted text still passes through the supplied analyzer.
+
+Each parenthesized group collects occurrences. `+` requires the next clause.
+`-`, uppercase `NOT` and `!` prohibit it. Uppercase `OR` and `||` retain the
+default disjunction. Uppercase `AND` and `&&` require the preceding surviving clause
+and the next clause, preserving prohibitions. In `red OR blue AND green`, blue and
+green are required and red is optional. In `red OR (blue AND green)`, either red or
+the parenthesized conjunction qualifies. When a group contains only prohibited
+clauses, its result is the empty query.
+
+For `+red blue -black`, an `Optional` node keeps `red & !black` as its left
+child and `blue` as its right child. Only the left child determines eligibility.
+The right child earns additional rank when it matches. Both children stay in
+`TextQuery.Root` for a future index scorer. `ParseCanonical` reads the `<?>`
+operator that renders this node, whose score-only child has no PostgreSQL equivalent.
+
+Field selectors, fuzzy terms, phrase proximity, boosts, ranges, comparisons,
+regular expressions, `?` wildcards, leading or interior asterisks, repeated asterisks,
+asterisks applied to quoted phrases and single `&` or `|` are refused with
+`UnsupportedQueryConstruct`. The diagnostic names the construct and its zero-based
+UTF-16 offset. Malformed clauses, unbalanced grouping, incomplete escapes and
+misplaced conjunctions report `QuerySyntax`. Group parsing uses an explicit stack
+and enforces the same 4,096-level bound as the query value.
+
+## Parsing, matching and ranking cost
+
+For *L* input characters and *N* emitted nodes, parsing takes O(L + N) work
+plus the analyzer's token folding and stemming. Each operator is pushed and
+reduced once. Each Lucene group retains its pending clause and up to three
+partial expressions. The result retains O(N + B) space for nodes and *B*
+operand characters. Additional live space is proportional to pending nesting
+and the longest decoded token, plus the analyzer's per-token workspace.
+
+Let *N* be the number of query nodes, *D* their depth and *V* the number of vector
+lexemes. A visited operand costs O(log V + K) lexeme comparisons for a binary search
+and *K* adjacent prefix candidates. Each comparison costs up to the lengths of the
+compared terms. Weight filtering adds linear work in the positions inspected. When
+a positional prefix spans multiple lexemes, sorting and deduplication take O(P log P)
+for *P* matched positions. Each positional join scans its two child lists once. Matching
+uses O(D + P + E) live workspace, where *E* is the total capacity of intermediate
+endpoint lists live in the current joins. Vector and query values remain immutable.
+
+`Rank` uses O(N) working storage and one operand sort. The sort is linear on ordered
+input, O(N log N) on average, and O(N²) in the worst case of PostgreSQL's pivot selection.
+For *T* distinct operand spellings, lookup adds O(T log V) comparisons plus comparisons
+for matching lexemes. Frequency work is linear in the visited occurrences. Proximity
+work is linear in the number of position pairs compared, potentially quadratic in
+the number of occurrences. The length normalization flags additionally visit all *V* lexemes.
+
+For `RankCoverDensity`, let *H* count the associations between query operand occurrences
+and matching weighted vector positions. Building the cover input requires one lookup
+per operand, a scan of positions in matching lexemes and an O(H log H) sort. A single
+rank call allocates O(N + H) bytes in total. Before scanning, an iterative traversal
+reserves a frame stack by depth and one cursor per positional binary operator
+occurrence. Each cursor borrows its operand lists or reads the current endpoint of
+a child cursor. It advances only when its parent requests the next endpoint. An
+explicit stack drives these reads. Boolean-only queries require no cursors. Each
+operand's scan buffer retains at most 16,383 distinct positions. Every forward
+or backward step reuses this storage without allocation, adds the current
+occurrence's operand associations and evaluates the query. The work depends on how
+many steps the covers overlap, the matcher work at each step, and the sum of the
+cover widths for scoring. Starting a scan resets O(N) counters. Simple one-term
+covers visit each occurrence in each direction once. All tree and cover walks use
+explicit stacks or loops.
+
+## Query allocation bounds
+
+The managed tests warm each operation, measure allocated bytes on the current
+thread five times and retain the minimum. The figures below were measured on
+Windows ARM64. The ceilings also hold on Linux x64.
+The parser cases use 32 repeated expressions or text fragments.
+The small execution cases use a weighted prefix inside a phrase and a second
+alternative. The larger cases distribute 5,000 positions evenly among 20 query
+terms. The assertions bound bytes allocated.
+
+| Operation | Measured bytes | Test ceiling in bytes |
+|---|---:|---:|
+| Operator reader | 10,408 | 26,100 |
+| Plain reader | 22,488 | 56,300 |
+| Phrase reader | 22,488 | 56,300 |
+| Web reader | 17,576 | 44,000 |
+| Lucene reader | 28,392 | 71,000 |
+| Match | 1,008 | 2,300 |
+| Frequency rank | 352 | 880 |
+| Cover-density rank | 6,640 | 16,600 |
+| Cover-density rank, 20-term AND | 308,856 | 772,200 |
+| Cover-density rank, 20-term OR | 308,856 | 772,200 |
+| Cover-density rank, 20-term phrase | 311,152 | 777,900 |
+
+Source headers on the adapted query, match, rank and sort code identify their
+PostgreSQL REL_17_11 files. `docs/POSTGRESQL_LICENSE.txt` contains the upstream
+`COPYRIGHT` text followed by the sort template's BSD notice. It ships at
+`licenses/Database.Types.Text/POSTGRESQL_LICENSE.txt` in Text's package, both
+App.Database framework packs and the `Assimalign.Cohesion.Sdk.Database` package.
+[PostgreSQL REL_17_11 notice](https://github.com/postgres/postgres/blob/REL_17_11/COPYRIGHT) · [Operand sort origin and conditions](https://github.com/postgres/postgres/blob/REL_17_11/src/include/lib/sort_template.h#L64-L105)

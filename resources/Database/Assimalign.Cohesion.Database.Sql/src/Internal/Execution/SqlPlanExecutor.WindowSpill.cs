@@ -49,7 +49,7 @@ internal sealed partial class SqlPlanExecutor
     {
         long budget = _definitions.StatementMemoryBudget;
         long metadata = 256L + 64L * (ordering?.Count ?? 0);
-        long grant = Math.Min(int.MaxValue, budget - statement.Metrics.HashMemoryBytes - input.ReadBytes - 32768 - metadata);
+        long grant = Math.Min(int.MaxValue, statement.Metrics.AvailableWithSeenWorkspace(budget) - input.ReadBytes - 32768 - metadata);
         int bound = (int)Math.Min(SqlWindowInputSpool.MaximumRecordBytes, (grant - 32768) / 2 - 8192);
         if (grant < 65536 || bound < 16) { throw SqlExecutionException.StatementMemoryBudget(budget); }
         long maximumDecoded = 0;

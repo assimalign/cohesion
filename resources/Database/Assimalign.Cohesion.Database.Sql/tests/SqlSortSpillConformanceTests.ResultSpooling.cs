@@ -16,7 +16,7 @@ namespace Assimalign.Cohesion.Database.Sql.Tests;
 
 public sealed partial class SqlSortSpillConformanceTests
 {
-    [Theory(DisplayName = "Cohesion Test [Sql] - Result spooling grant sweep preserves rows, order, calls, sequences and work (#1789)")]
+    [Theory(DisplayName = "Cohesion Test [Sql] - Result grant sweep preserves fitting results and refuses oversized INSERT SELECT sources (#1789, #1828)")]
     [InlineData("root")]
     [InlineData("index")]
     [InlineData("ctas")]
@@ -64,27 +64,36 @@ public sealed partial class SqlSortSpillConformanceTests
             else if (quotaZero)
             { new[] { "CS05067", "CK05002" }.ShouldContain(actual.Code); }
             else { actual.Code.ShouldBe("CS05067"); }
-            if (baseline is not null)
+            if (baseline is not null && (shape != "insert" || actual.Code == "ok"))
             {
                 string profile = quotaZero ? Path.Combine(baseline, "quota-zero") : baseline;
                 var before = await File.ReadAllLinesAsync(Path.Combine(profile, shape + "-" + grant + ".txt"));
                 if (before[0] == "ok") { actual.Lines().Take(5).ShouldBe(before.Take(5)); }
-                if (before[0] == "ok" && before[5] == "0" && actual.Runs == 0)
+                if (shape != "insert" && before[0] == "ok" && before[5] == "0" && actual.Runs == 0)
                 { actual.Peak.ShouldBe(long.Parse(before[6], System.Globalization.CultureInfo.InvariantCulture)); }
             }
-            if (!quotaZero && record is null && grant >= (shape == "group" ? 196608 : 262144))
+            if (record is not null) { continue; }
+            if (shape == "insert")
+            {
+                // INSERT SELECT holds each source row and its copy under the grant and cannot spill.
+                // Both quotas refuse below 3,878,400 bytes. The first fitting sweep grant is 4,194,304.
+                const long insertPeak = 3_878_400;
+                actual.Code.ShouldBe(grant >= insertPeak ? "ok" : "CS05067");
+                if (actual.Code == "ok") { actual.Peak.ShouldBe(insertPeak); }
+                continue;
+            }
+            if (!quotaZero && grant >= (shape == "group" ? 196608 : 262144))
             { actual.Code.ShouldBe("ok", customMessage: shape + " at " + grant); }
-            // These 22 base completions used no temporary pages. Six of the 28
-            // regular-quota completions already spilled on the base.
+            // Of the 28 regular-quota base completions, 21 survive #1828: 15 used no temporary
+            // pages and six already spilled. The seven lost completions were uncharged INSERTs.
             bool baseCompleted = shape switch
             {
-                "insert" => true,
                 "group" => grant is 6000000 or 8388608,
                 "copy" => grant is 524288 or 1048576 or 4194304 or 8388608,
                 "nested" => grant == 8388608,
                 _ => grant >= 4194304,
             };
-            if (quotaZero && record is null && baseCompleted) { actual.Code.ShouldBe("ok"); }
+            if (quotaZero && baseCompleted) { actual.Code.ShouldBe("ok"); }
         }
     }
 
@@ -117,7 +126,20 @@ public sealed partial class SqlSortSpillConformanceTests
         DatabaseResult? result = null;
         try
         {
-            result = await session.ExecuteAsync(sql);
+            if (shape == "insert")
+            {
+                var space = engine.TempSpace!;
+                int pagesWritten = 0;
+                BeforeWrite(space, () => pagesWritten++);
+                try { result = await session.ExecuteAsync(sql); }
+                finally
+                {
+                    BeforeWrite(space, null);
+                    pagesWritten.ShouldBe(0);
+                    Statements(space).ShouldBeEmpty();
+                }
+            }
+            else { result = await session.ExecuteAsync(sql); }
             var metrics = session.LastStatementMetrics!;
             examined = metrics.RecordsExamined; peak = metrics.PeakHashMemoryBytes;
             runs = SqlSortSpillMetrics.For(metrics)?.Runs ?? 0;
@@ -136,6 +158,16 @@ public sealed partial class SqlSortSpillConformanceTests
             metrics.HashMemoryBytes.ShouldBe(0); metrics.PlainSelectMemoryBytes.ShouldBe(0);
         }
         finally { if (result is DatabaseResultSet disposable) { await disposable.DisposeAsync(); } }
+        if (shape == "insert")
+        {
+            runs.ShouldBe(0);
+            if (code != "ok")
+            {
+                // A successful read on the same session also verifies that refusal left no target rows.
+                await using var target = (DatabaseResultSet)await session.ExecuteAsync("SELECT id FROM target LIMIT 1");
+                (await Rows(target)).ShouldBeEmpty();
+            }
+        }
         long sequence = 0;
         if (shape == "root" && calls.Count > 0)
         {

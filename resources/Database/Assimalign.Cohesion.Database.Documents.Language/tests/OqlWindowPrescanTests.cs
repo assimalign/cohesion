@@ -15,6 +15,33 @@ public sealed class OqlWindowPrescanTests
 
     public OqlWindowPrescanTests(ITestOutputHelper output) { _output = output; }
 
+#if !DEBUG
+    [Theory(DisplayName = "Cohesion Test [OQL] - Window-free fields followed by the alias OVER keep baseline allocation bytes")]
+    [InlineData("first", 3048)]
+    [InlineData("last", 3040)]
+    [InlineData("nulls", 3048)]
+    public void Parse_FieldBeforeOverAlias_ShouldKeepExactAllocationBytes(string field, long expected)
+    {
+        // Arrange
+        string text = $"SELECT COUNT(*) FROM items r GROUP BY r.{field} over";
+        var parser = new OqlQueryParser();
+        parser.Parse(text).Diagnostics.ShouldBeEmpty();
+        for (int i = 0; i < 100; i++) { GC.KeepAlive(parser.Parse(text)); }
+
+        // Act
+        long minimum = long.MaxValue;
+        for (int round = 0; round < 5; round++)
+        {
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            for (int i = 0; i < 100; i++) { GC.KeepAlive(parser.Parse(text)); }
+            minimum = Math.Min(minimum, GC.GetAllocatedBytesForCurrentThread() - before);
+        }
+
+        // Assert
+        minimum.ShouldBe(expected * 100);
+    }
+#endif
+
     [Theory(DisplayName = "Cohesion Test [OQL] - Null modifier pre-scan stays linear beyond the parser depth limit (#1805)")]
     [InlineData(false)]
     [InlineData(true)]

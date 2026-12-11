@@ -164,7 +164,7 @@ jobs:
 
   # The Database NativeAOT harnesses, published for linux-x64 and run (this machine leg
   # does not exist locally; win-arm64 is published by hand, see each csproj):
-  # - the statement benchmark (DATABASE_ENGINE_EXTENSIBILITY_DESIGN.md section 10), the instrument
+  # - the statement benchmark, the instrument
   #   each engine phase's performance gate is measured with, so it must keep compiling and running
   #   as the public API it drives changes; CI runs every case on a small table as a smoke, and the
   #   timings it prints are not a gate;
@@ -320,8 +320,8 @@ jobs:
           }
           $checks = & (Join-Path $output "Assimalign.Cohesion.Database.Types.Text.AotSample")
           $checks | Write-Host
-          if ($LASTEXITCODE -ne 0 -or $checks -notcontains "Database.Types.Text NativeAOT: 5/5 checks passed.") {
-            throw "Database.Types.Text.AotSample did not complete all five checks."
+          if ($LASTEXITCODE -ne 0 -or $checks -notcontains "Database.Types.Text NativeAOT: 12/12 checks passed.") {
+            throw "Database.Types.Text.AotSample did not complete all twelve checks."
           }
 
       - name: Publish and smoke-run the NativeAOT statement benchmark

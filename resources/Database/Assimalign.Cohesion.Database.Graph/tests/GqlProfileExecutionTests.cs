@@ -234,6 +234,9 @@ public sealed class GqlProfileExecutionTests
                 new("FOR x IN [1,2] CALL (x) { RETURN x+1 AS y } RETURN y ORDER BY y", [[2L], [3L]]),
                 new("OPTIONAL CALL () { MATCH (n:Person {name:'Absent'}) RETURN n.age AS y } RETURN y", [[null]]),
                 new("CALL { RETURN 1 AS y UNION RETURN 2 AS y } RETURN y ORDER BY y", [[1L], [2L]]),
+                new("FOR x IN [1,2] CALL (x) { INSERT (:Visit {v:x}) }", [], AffectedCount: 2,
+                    Verification: [new("MATCH (n:Visit) RETURN n.v ORDER BY n.v", [[1L], [2L]])]),
+                new("CALL () { CREATE (n:Visit {v:3}) RETURN n.v AS v } RETURN v", [[3L]]),
             ],
             [GqlClauses.With] =
             [

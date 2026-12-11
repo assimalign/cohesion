@@ -40,9 +40,12 @@ if (args[0] == "seed")
     await session.ExecuteAsync("CREATE (a:Person {name:'a'})-[r:LINK]->(b:Person {name:'b'})");
     await GraphSchema.Open(db, session).CreateIndexAsync("Person", "by_name", "name");
     await session.ExecuteAsync("MATCH (a:Person {name:'a'}) SET a.committed=TRUE");
+    await session.ExecuteAsync("FOR k IN [1,2,1] CALL (k) { MERGE (n:CallRecovery {k:k}) ON CREATE SET n.visits=1 ON MATCH SET n.visits=n.visits+1 }");
+    await GraphSchema.Open(db, session).CreateIndexAsync("CallRecovery", "by_key", "k");
     await using var observer = await db.CreateSessionAsync();
     var before = await PersonNamesAsync(observer);
     await session.BeginTransactionAsync();
+    await session.ExecuteAsync("FOR k IN [1,3] CALL (k) { MERGE (n:CallRecovery {k:k}) SET n.visits=99 }");
     await session.ExecuteAsync("MATCH (a:Person {name:'a'}) DETACH DELETE a");
     await session.ExecuteAsync("CREATE (a:Person {name:'partial'})-[r:PARTIAL]->(b:Person {name:'partial2'})");
     await session.ExecuteAsync("MATCH (b:Person {name:'b'}) SET b.name='b2'");
@@ -74,6 +77,15 @@ else if (args[0] == "verify")
         { throw new InvalidOperationException("Committed path was not recovered."); }
     }
     if (count != 1) { throw new InvalidOperationException("Expected one committed path."); }
+    foreach (var key in new[] { 1, 2, 3 })
+    {
+        await using var visits = (DatabaseResultSet)await session.ExecuteAsync(
+            "MATCH (n:CallRecovery {k:$key}) RETURN n.visits", new Dictionary<string, object?> { ["key"] = (long)key });
+        var values = new List<long>();
+        await foreach (var row in visits.GetRowsAsync()) { values.Add(row.GetInt64(0)); }
+        long[] expected = key switch { 1 => [2L], 2 => [1L], _ => [] };
+        if (!values.SequenceEqual(expected)) { throw new InvalidOperationException(ErrorMessages.CallRecoveryMismatch); }
+    }
     await using var all = (DatabaseResultSet)await session.ExecuteAsync("MATCH (a:Person) RETURN a");
     count = 0;
     await foreach (var row in all.GetRowsAsync()) { count++; }

@@ -9,6 +9,7 @@ using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Graph.Language;
 using Assimalign.Cohesion.Database.Graph.Storage;
+using Assimalign.Cohesion.Database.Language;
 using Assimalign.Cohesion.Database.Transactions;
 
 using Assimalign.Cohesion.Database.Graph.Protocol;
@@ -31,7 +32,7 @@ internal sealed class GraphUpdates : IDisposable
     private readonly Dictionary<GqlRelationshipPattern, Guid[]?> _typeSelections = new(ReferenceEqualityComparer.Instance);
     private readonly HashSet<(bool Node, ulong Id)> _created = [];
     private readonly HashSet<(bool Node, ulong Id)> _changed = [];
-    private readonly Dictionary<(bool Node, ulong Id), object> _entityValues = [];
+    private readonly Dictionary<(bool Node, ulong Id), object?> _entityValues = [];
     private GraphMemoryOwner? _memory;
     // Lazy write indexes share one slot so ordinary writes retain their object size and allocations.
     // The read override lives on MERGE; endpoint selections are built only for label removals.
@@ -59,6 +60,7 @@ internal sealed class GraphUpdates : IDisposable
             Array.AsReadOnly(labels.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray()),
             new ReadOnlyDictionary<string, object?>(new Dictionary<string, object?>(properties, StringComparer.Ordinal)));
         _created.Add((true, node.Id.Value));
+        _operation.QueryBudget?.CallEffects?.Record(true, node.Id.Value, created: true);
         RememberNode(node, token);
         return node;
     }
@@ -74,6 +76,7 @@ internal sealed class GraphUpdates : IDisposable
         var edge = new GraphRelationship(new GraphRelationshipId((ulong)_database.DataStorage.ReserveTransactionSequence()), type, from, to,
             new ReadOnlyDictionary<string, object?>(new Dictionary<string, object?>(properties, StringComparer.Ordinal)));
         _created.Add((false, edge.Id.Value));
+        _operation.QueryBudget?.CallEffects?.Record(false, edge.Id.Value, created: true);
         AccountEntity(false, edge.Id.Value, edge, token);
         Charge(640); // Created identity, type, global type list and the two incident-list entries.
         _relationships.Add(edge.Id.Value, edge);
@@ -94,21 +97,71 @@ internal sealed class GraphUpdates : IDisposable
     }
 
     internal bool IsCreated(bool node, ulong id) => _created.Contains((node, id));
-    internal object? Current(object? value) => value switch
+    internal object? Current(object? value, bool refreshComposite = true)
+        => Current(value, refreshComposite, requireLive: false, null);
+
+    internal object? Read(object? value, Location? location)
+        => Current(value, refreshComposite: true, requireLive: true, location);
+
+    private object? Current(object? value, bool refreshComposite, bool requireLive, Location? location)
     {
-        GraphNode node when _nodes.TryGetValue(node.Id.Value, out var updated) && node != updated => updated,
-        GraphRelationship edge when _relationships.TryGetValue(edge.Id.Value, out var updated) && edge != updated => updated,
-        _ => value,
-    };
+        if (value is GraphNode node)
+        {
+            if (_nodes.TryGetValue(node.Id.Value, out var updated)) { return node != updated ? updated : value; }
+            if (requireLive && WasDeleted(true, node.Id.Value))
+            { throw new GraphPlanningException("CG03003", ErrorMessages.EntityDeletedInStatement, location); }
+        }
+        else if (value is GraphRelationship edge)
+        {
+            if (_relationships.TryGetValue(edge.Id.Value, out var updated)) { return edge != updated ? updated : value; }
+            if (requireLive && WasDeleted(false, edge.Id.Value))
+            { throw new GraphPlanningException("CG03003", ErrorMessages.EntityDeletedInStatement, location); }
+        }
+        else if (refreshComposite && _operation.QueryBudget?.CallEffects is not null &&
+            value is GraphPath or IReadOnlyDictionary<string, object?> or IList && value is not byte[])
+        {
+            // A binding captured upstream can contain aliases at any depth. Re-resolve the
+            // graph leaves when used, preserving references to unchanged shared containers.
+            if (_operation.QueryBudget.Memory.IsScalarContainer(value, _operation.FunctionCancellation)) { return value; }
+            using var memory = CallAliasMemory();
+            memory?.Add(128);
+            return Refresh(value, null, null, new(ReferenceEqualityComparer.Instance), memory, requireLive, location);
+        }
+        return value;
+    }
+
+    private GraphMemoryOwner? CallAliasMemory()
+        => _operation.QueryBudget is { CallEffects: not null } budget && GraphPlanExecutor.ReserveCallBuffer("aliases")
+            ? new GraphMemoryOwner(budget.Memory) : null;
 
     internal StoredGraphRelationship? FindRelationship(ulong id) => _relationships.TryGetValue(id, out var edge)
         ? new StoredGraphRelationship(id, edge.From.Value, edge.To.Value, edge.Type, edge.Properties)
         : _database.Store.FindRelationship(id, ReadSnapshot);
     internal void DeletedNode(ulong id)
     {
+        RecordDeletion(true, id);
         if (_nodes.Remove(id, out var node)) { UpdateIndexes(node, null); ForgetLabels(node); }
     }
-    internal void DeletedRelationship(ulong id) => _relationships.Remove(id);
+    internal void DeletedRelationship(ulong id)
+    {
+        RecordDeletion(false, id);
+        _relationships.Remove(id);
+    }
+
+    private bool WasDeleted(bool node, ulong id)
+        => _operation.QueryBudget?.CallEffects is { HasDeletions: true } &&
+            _entityValues.TryGetValue((node, id), out var retained) && retained is null;
+
+    private void RecordDeletion(bool node, ulong id)
+    {
+        if (_operation.QueryBudget?.CallEffects is not { } effects) { return; }
+        effects.Delete(node, id);
+        // Reuse the retained-entity slot to distinguish this statement's deletion from
+        // an entity that was never present. Previously untouched identities need one slot.
+        if (_entityValues.TryGetValue((node, id), out var retained)) { _memory!.ReleaseValue(retained); }
+        else { Charge(256); }
+        _entityValues[(node, id)] = null;
+    }
 
     internal StoredGraphNode? FindNode(ulong id) => _nodes.TryGetValue(id, out var node)
         ? new StoredGraphNode(id, node.Labels, node.Properties) : _database.Store.FindNode(id, ReadSnapshot);
@@ -518,6 +571,12 @@ internal sealed class GraphUpdates : IDisposable
         if (first is not null) { System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(first).Throw(); }
     }
 
+    private void RecordChange(bool node, ulong id)
+    {
+        if (_operation.QueryBudget?.CallEffects is { } effects) { effects.Record(node, id, created: false); }
+        else { _changed.Add((node, id)); }
+    }
+
     internal async ValueTask ApplyAsync(GqlStage stage, List<Dictionary<string, object?>> bindings,
         IReadOnlyDictionary<string, object?>? parameters, CancellationToken token, GraphMemoryOwner? bindingMemory = null)
     {
@@ -542,7 +601,7 @@ internal sealed class GraphUpdates : IDisposable
             {
                 foreach (var item in set.Items)
                 {
-                    Apply(item.Variable, item.Location, value => item switch
+                    Apply(item.Variable, item.Location, set.Location, value => item switch
                     {
                         GqlSetPropertyItem property => SetProperty(value, property.Property,
                             GraphExpressionEvaluator.PropertyScalar(property.Value, binding, _operation.EvaluationContext, parameters)),
@@ -556,7 +615,7 @@ internal sealed class GraphUpdates : IDisposable
             {
                 foreach (var item in remove.Items)
                 {
-                    Apply(item.Variable, item.Location, value => item switch
+                    Apply(item.Variable, item.Location, remove.Location, value => item switch
                     {
                         GqlRemovePropertyItem property => SetProperty(value, property.Property, null),
                         GqlRemoveLabelsItem labels => SetLabels(value, labels.Labels, remove: true),
@@ -565,12 +624,12 @@ internal sealed class GraphUpdates : IDisposable
                 }
             }
 
-            void Apply(string variable, Assimalign.Cohesion.Database.Language.Location? location, Func<object, object> update, bool removesLabels = false)
+            void Apply(string variable, Location? location, Location? stageLocation, Func<object, object> update, bool removesLabels = false)
             {
                 if (!binding.TryGetValue(variable, out var value))
                 { throw new GraphPlanningException("CG03003", ErrorMessages.EntityBindingRequired, location); }
                 if (value is null) { return; }
-                value = Current(value);
+                value = Read(value, location ?? stageLocation);
                 if (value is GraphNode node)
                 {
                     if (FindNode(node.Id.Value) is null)
@@ -580,7 +639,7 @@ internal sealed class GraphUpdates : IDisposable
                     {
                         if (removesLabels && !ReferenceEquals(node.Labels, replacement.Labels))
                         { RecordRemovedLabels(node, replacement, token); }
-                        _changed.Add((true, node.Id.Value));
+                        RecordChange(true, node.Id.Value);
                         RememberNode(replacement, token);
                         touchedNodes.Add(node.Id.Value);
                     }
@@ -592,7 +651,7 @@ internal sealed class GraphUpdates : IDisposable
                     var replacement = (GraphRelationship)update(value);
                     if (!Identical(relationship.Properties, replacement.Properties))
                     {
-                        _changed.Add((false, relationship.Id.Value));
+                        RecordChange(false, relationship.Id.Value);
                         AccountEntity(false, relationship.Id.Value, replacement, token);
                         _relationships[relationship.Id.Value] = replacement;
                         touchedRelationships.Add(relationship.Id.Value);
@@ -612,12 +671,14 @@ internal sealed class GraphUpdates : IDisposable
             _nodeIndexes.RemovedLabels = null;
         }
         // Shared composites are traversed once per stage and copied only along changed branches.
+        using var aliases = CallAliasMemory();
+        aliases?.Add(128);
         var refreshed = new Dictionary<object, object?>(ReferenceEqualityComparer.Instance);
         foreach (var binding in bindings)
         {
             bindingMemory?.ReleaseValue(binding);
             foreach (string name in binding.Keys.ToArray())
-            { binding[name] = Refresh(binding[name], touchedNodes, touchedRelationships, refreshed); }
+            { binding[name] = Refresh(binding[name], touchedNodes, touchedRelationships, refreshed, aliases); }
             bindingMemory?.RetainValue(binding, token);
         }
     }
@@ -722,20 +783,22 @@ internal sealed class GraphUpdates : IDisposable
     // MERGE applies a branch per input row. Refresh the complete output table afterward,
     // so a later row's change also reaches earlier rows' nested aliases, as ordinary SET does.
     internal void RefreshMergeBindings(List<Dictionary<string, object?>> bindings, CancellationToken token,
-        GraphMemoryOwner bindingMemory)
+        GraphMemoryOwner? bindingMemory)
     {
         if (bindings.Count == 0 || _nodes.Count == 0 && _relationships.Count == 0) { return; }
         using var memory = _operation.QueryBudget!.Memory.Reserve(128 + 64L * (_nodes.Count + _relationships.Count));
         var nodes = _nodes.Keys.ToHashSet();
         var relationships = _relationships.Keys.ToHashSet();
+        using var aliases = CallAliasMemory();
+        aliases?.Add(128);
         var refreshed = new Dictionary<object, object?>(ReferenceEqualityComparer.Instance);
         foreach (var binding in bindings)
         {
             token.ThrowIfCancellationRequested();
-            bindingMemory.ReleaseValue(binding);
+            bindingMemory?.ReleaseValue(binding);
             foreach (string name in binding.Keys.ToArray())
-            { binding[name] = Refresh(binding[name], nodes, relationships, refreshed); }
-            bindingMemory.RetainValue(binding, token);
+            { binding[name] = Refresh(binding[name], nodes, relationships, refreshed, aliases); }
+            bindingMemory?.RetainValue(binding, token);
         }
     }
 
@@ -805,14 +868,17 @@ internal sealed class GraphUpdates : IDisposable
             .Order(StringComparer.Ordinal).ToArray()) };
     }
 
-    private object? Refresh(object? value, HashSet<ulong> nodes, HashSet<ulong> relationships,
-        Dictionary<object, object?> memo)
+    private object? Refresh(object? value, HashSet<ulong>? nodes, HashSet<ulong>? relationships,
+        Dictionary<object, object?> memo, GraphMemoryOwner? memory = null, bool requireLive = false, Location? location = null)
     {
         RuntimeHelpers.EnsureSufficientExecutionStack();
-        if (value is GraphNode node) { return nodes.Contains(node.Id.Value) ? Current(value) : value; }
-        if (value is GraphRelationship edge) { return relationships.Contains(edge.Id.Value) ? Current(value) : value; }
+        if (value is GraphNode node) { return nodes is null || nodes.Contains(node.Id.Value) ? Current(value, false, requireLive, location) : value; }
+        if (value is GraphRelationship edge) { return relationships is null || relationships.Contains(edge.Id.Value) ? Current(value, false, requireLive, location) : value; }
         if (value is null || value is not (GraphPath or IReadOnlyDictionary<string, object?> or IList) || value is byte[]) { return value; }
+        var token = _operation.FunctionCancellation;
+        if (_operation.QueryBudget is { CallEffects: not null } budget && budget.Memory.IsScalarContainer(value, token)) { return value; }
         if (memo.TryGetValue(value, out var prior)) { return prior; }
+        var visit = GraphQueryMemory.CallContainerTestHook;
         object result = value;
         if (value is IReadOnlyList<GraphNode> nodeList) { result = RefreshList(nodeList); }
         else if (value is IReadOnlyList<GraphRelationship> edgeList) { result = RefreshList(edgeList); }
@@ -828,7 +894,9 @@ internal sealed class GraphUpdates : IDisposable
             Dictionary<string, object?>? copy = null;
             foreach (var pair in map)
             {
-                var next = Refresh(pair.Value, nodes, relationships, memo);
+                visit?.Invoke(value, "refresh");
+                token.ThrowIfCancellationRequested();
+                var next = Refresh(pair.Value, nodes, relationships, memo, memory, requireLive, location);
                 if (!ReferenceEquals(next, pair.Value))
                 { copy ??= new Dictionary<string, object?>(map, StringComparer.Ordinal); copy[pair.Key] = next; }
             }
@@ -839,14 +907,20 @@ internal sealed class GraphUpdates : IDisposable
             object?[]? copy = null;
             for (int i = 0; i < list.Count; i++)
             {
+                visit?.Invoke(value, "refresh");
+                token.ThrowIfCancellationRequested();
                 var original = list[i];
-                var next = Refresh(original, nodes, relationships, memo);
+                var next = Refresh(original, nodes, relationships, memo, memory, requireLive, location);
                 if (!ReferenceEquals(next, original))
                 { copy ??= list.Cast<object?>().ToArray(); copy[i] = next; }
             }
             if (copy is not null) { result = copy; }
         }
-        memo.TryAdd(value, result);
+        if (memo.TryAdd(value, result))
+        {
+            memory?.Add(96);
+            if (!ReferenceEquals(value, result)) { memory?.RetainValue(result, _operation.FunctionCancellation); }
+        }
         return result;
 
         IReadOnlyList<T> RefreshList<T>(IReadOnlyList<T> list) where T : struct
@@ -855,11 +929,15 @@ internal sealed class GraphUpdates : IDisposable
             T[]? copy = null;
             for (int i = 0; i < list.Count; i++)
             {
-                var next = (T)Refresh(list[i], nodes, relationships, memo)!;
+                visit?.Invoke(list, "refresh");
+                token.ThrowIfCancellationRequested();
+                var next = (T)Refresh(list[i], nodes, relationships, memo, memory, requireLive, location)!;
                 if (!EqualityComparer<T>.Default.Equals(next, list[i])) { copy ??= list.ToArray(); copy[i] = next; }
             }
             var refreshed = copy ?? list;
             memo.Add(list, refreshed);
+            memory?.Add(96);
+            if (copy is not null) { memory?.RetainValue(copy, _operation.FunctionCancellation); }
             return refreshed;
         }
     }

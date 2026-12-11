@@ -388,7 +388,7 @@ flowchart TD
     Catalog["Collection and index catalog"] --> Physical
     Physical --> Execute["DocumentPlanExecutor"]
     Data["Snapshot-visible documents"] --> Execute
-    Execute --> Result["Query rows or DDL command result"]
+    Execute --> Result["Query rows or command result"]
 ```
 
 | Component or assembly | Responsibility |
@@ -413,8 +413,8 @@ session-less copies that always ran automatic transactions. The engine has one w
 so a write through one of them while the caller's own session held an explicit transaction's
 writer lock waited for that transaction, and a caller that awaited it before ending the
 transaction waited until the call's token was canceled. With the session as the one entry point
-that self-wait cannot happen. `session.Database` is the unbound database (option B of the
-concrete-types plan, §6.6): disposing it closes the database for every session, never the
+that self-wait cannot happen. `session.Database` is the unbound database. Disposing it
+closes the database for every session, never the
 session itself. Once that close ends the engine forgets the database, so a later
 `OpenDatabaseAsync` opens it again from its files ("Lifecycle and durability", owner decision 33).
 
@@ -689,10 +689,13 @@ CD00007 for the same count rule at parse and plan time:
 | `CD02013` | Invalid evaluated LIKE escape or a pattern ending in its escape character |
 | `CD01014` | DISTINCT ORDER BY expression is absent from the projection |
 | `CD05015` | A query/RETURNING constructor, SELECT projection or result formatter exceeds the 256-level serialized result limit, including the row wrapper |
-| `CD05018` | Retained statement source rows, ordered candidate buckets, key-lookup caches, groups, compound state, RETURNING results or aggregate values exceed the statement memory budget |
-| `CD05020` | Shared expression/lookup/set-operation work budget exhausted across nested queries, expression sources, key joins and compounds |
+| `CD05018` | Retained sources, ordered candidate buckets, key-lookup caches, groups, compound state, pending mutations, RETURNING results, window buffers or aggregate values exceed the statement memory budget |
+| `CD05020` | Expression evaluation, nested queries, MERGE target lookups, key joins, compounds or window comparisons and frame visits exhaust the shared work budget |
+| `CD05024` | Replaying registered aggregates or volatile aggregate arguments exceeds 1,000,000 frame-member visits in one statement |
 | `CD05021` | Planning, EXPLAIN or evaluation needs more execution stack than the executing thread has left; the statement fails and the session stays open |
-| `CD05022` | MERGE execution is deferred until OQ-M2; EXPLAIN is available |
+| `CD05022` | Retired and reserved for the former MERGE execution refusal |
+| `CD05023` | Two selected MERGE inserts have the same destination key |
+| `CD01046` | Two selected MERGE updates or deletes bind the same target identity |
 | `CD00011` | ALL/DISTINCT applied to a scalar or star call |
 | `CD00013` | NULLS without FIRST or LAST |
 | `CD00014` | IN subquery requires RAW/VALUE (direct SELECT or compound, including a parenthesized first operand) |
@@ -1213,13 +1216,13 @@ static headers, cancellation and exact budget release. A controlled commit betwe
 proves one statement view under Snapshot and ReadCommitted. Conformance cases and InMemory/TCP wire
 probes exercise the same contract; the engine-linked NativeAOT consumer checks both transports.
 
-#### Window stage (#1805, OQ-W1)
+#### Window stage (#1805, OQ-W1/OQ-W2)
 
 Documents ports the SQL window contract over JSON without referencing Database.Sql (#1805).
 Window-bearing queries use the existing statement-local async execution context even without
 subqueries. After grouping/HAVING, the window path owns complete representative rows and groups,
 shares equal-specification sorts through EquivalentPath-aware scoped expression equivalence,
-computes peer ranks and navigation values, then projects, deduplicates, orders and pages.
+computes ranks, navigation, value functions and framed aggregates, then projects, deduplicates, orders and pages.
 Ordinary row methods and their closure/state-machine layouts remain unchanged. Window-only
 children use separate iterators; shared NestedChildren and MERGE Children retain the base's
 21 and 28 instance fields. Exact JOIN-plan and MERGE-parse guards pin window-free allocations
@@ -1235,13 +1238,36 @@ the window appears in final ORDER BY. Function kind, bucket count and navigation
 prepared once per function; key-free specifications skip sorting. Navigation values are retained once.
 Cancellation and coded comparer failures retain their identities. LiveHeap.Read plus weak-value
 checks prove completed statements release navigation objects at 256 and 2,048 rows.
-The dedicated window row method keeps ordinary pipeline closures unchanged; OQ-W2 can extend
-this path with frames without altering allocation-pinned window-free execution.
+
+Each function retains its own frame when it shares a sort. ROWS counts physical positions;
+offset-free RANGE uses the first and last peer for CURRENT ROW. Bounds clamp at partition edges,
+including offsets of Int64.MaxValue. A whole-partition aggregate folds once. Built-in aggregates
+whose frames start at UNBOUNDED PRECEDING advance through each member once and publish the current
+result at the frame end. Each ARRAY_AGG snapshot also costs the size of its emitted array.
+A moving start replays the frame in window order. Registered aggregates and aggregates with
+volatile arguments create a fresh accumulator for each replay. A statement can visit at most
+1,000,000 members during these replays (CD05024). Each frame visit also consumes shared work
+(CD05020). FIRST_VALUE, LAST_VALUE and NTH_VALUE read a position directly under RESPECT NULLS.
+Under IGNORE NULLS these functions and LAG/LEAD evaluate the argument once per partition row,
+including volatile arguments. The partition reserves an array of cumulative valued-row counts
+and an array of the corresponding values in window order. Two counts locate the eligible slice
+of any frame, including peer groups, and one array lookup selects the answer. Each evaluation
+charges a frame visit, each output row charges one unit of shared work, and both arrays and their
+payloads are released at partition exit. Zero-offset navigation reads the current row directly.
+RATIO_TO_REPORT divides the current numeric value by its
+frame sum and uses the whole partition when the frame is omitted, even with ORDER BY.
+
+Each partition reserves frame cursors and the argument array. Each fold reserves its accumulator,
+DISTINCT entries, retained extremum or ARRAY_AGG members. Expression scratch covers live arguments
+and the independent JSON snapshot produced by ARRAY_AGG. The fold releases transition state at
+restart or completion. Scratch unwinds after each row and on failure or cancellation. The window
+stage charges per-row results until projection completes. The returned result set owns its output
+until disposal. These reservations share CD05018 with the rest of the statement.
 
 DIALECT's Window stage records every default: ordinal names, MISSING/NULL partition separation,
 ORDER BY null placement, unspecified peer order, Int64 rankings/buckets, Decimal distributions,
 literal-only bucket counts/offsets, offset 1/fallback NULL, lazy per-row defaults and respected
-NULL/MISSING values. Frames, aggregate/value windows and null modifiers remain CK00001.
+NULL/MISSING values. RANGE offsets, GROUPS and EXCLUDE remain CK00001 for OQ-W3.
 WINDOW follows grouping/HAVING; LETTING remains unavailable. Named/copy failures are:
 
 | Code | Condition |
@@ -1251,13 +1277,21 @@ WINDOW follows grouping/HAVING; LETTING remains unavailable. Named/copy failures
 | CD01043 | Invalid copied partition/order clause or direct OVER shape |
 | CD01044 | Window in an invalid position or a window-only function missing OVER |
 | CD01045 | Window nested in a window argument or key |
+| CD01047 | The window frame start and end categories cannot form a frame |
+| CD01048 | An explicit window frame has no ORDER BY after named windows are resolved |
+| CD01049 | The invoked function does not accept an explicit window frame |
+| CD01050 | FROM FIRST or FROM LAST is applied to a function other than NTH_VALUE |
+| CD01051 | RESPECT NULLS or IGNORE NULLS is applied to a function other than FIRST_VALUE, LAST_VALUE, NTH_VALUE, LAG or LEAD |
+| CD01052 | OVER is applied to a known scalar function |
+| CD01053 | A parenthesized specification copies a named window that carries a frame |
 
 Generated brute-force ranking/navigation cases, placement refusals, complete-partition paging,
 EXPLAIN snapshots, InMemory/TCP wire and NativeAOT checks cover this stage. The MERGE source
 renderer round trip draws reference/inline/empty/copied specifications, 0–2 partition/order
-keys, every direction/null placement, all eight functions and escaped names. EXPLAIN names
-partition/order keys and sort-sharing groups. Registration reserves the eight implemented
-window names plus FIRST_VALUE, LAST_VALUE, NTH_VALUE and RATIO_TO_REPORT (the REGEXP_* precedent).
+keys, directions, null placement, frame bounds, function modifiers and escaped names. EXPLAIN
+names partition/order keys and sort-sharing groups. It includes the written or default frame
+on each aggregate and value function. Ranking and navigation retain their existing detail.
+Registration reserves all twelve window-only names.
 No SQL internals, new references, disk or wire formats.
 
 The dedicated window row pipeline intentionally duplicates grouping/HAVING, DISTINCT and final
@@ -1752,7 +1786,7 @@ read the raw B-tree to prove both committed old-key removal and abandoned new-ke
 rather than relying on catalog filtering in a seek. No catalog layout or wire encoding changes;
 no format version or upgrade reader is added.
 
-## MERGE planning boundary (#1804, OQ-M1)
+## MERGE planning and execution (#1804)
 
 The planner binds Couchbase lookup and key-equality ANSI MERGE against snapshot-visible catalog
 metadata. DocumentMergePlan retains the source plan, source and target names, lookup key, reused
@@ -1769,10 +1803,55 @@ measured boundary on a one-MiB thread, including action conjunctions; stack refu
 
 EXPLAIN emits Merge with the complete source, KeyLookup/KeyJoin, ordered action nodes (including
 filters and the MISSING insert target) and RETURNING without reading documents or evaluating
-callbacks, keys or action expressions. DocumentPlanExecutor refuses a planned MERGE with one
-located CD05022 before creating the nested execution context or reading its source. OQ-M2 owns
-snapshot staging, patch/delete/insert application, counts, RETURNING images and duplicate-write
-rules. No storage, catalog or wire contract changes occur in OQ-M1.
+callbacks, keys or action expressions.
+
+DocumentPlanExecutor streams stored, derived or expression rows using SourceInputAsync. Each
+row lends the source value and any stored metadata until the next iteration. The ON key probes
+DocumentNestedExecutionContext.Lookup in the operation's snapshot. Its statement-local cache
+holds both hits and misses by collection identity and ordinal key. A cache hit still consumes
+lookup work. NULL, MISSING and other non-string lookup values cannot identify a document.
+
+For a hit, UPDATE and DELETE each test their WHERE against the same pre-image. Selecting
+both for one row or selecting a second mutation for an earlier target fails with CD01046.
+A filtered row claims no identity. On a miss the INSERT predicate sees a MISSING target.
+A selected INSERT uses INSERT's nonblank string key and storage validation. Repeated insert
+destinations give CD05023. An explicit ANSI insert key that collides with a selected matched
+target gives INSERT's CD03012 in either source order. A staged insert never changes another
+row's match status.
+
+An ordinal, insertion-ordered dictionary in ExecuteMergeAsync owns one destination key and
+action per selected row. UPDATE uses DocumentJsonPatcher on the pre-image. INSERT retains its
+encoded value. DELETE retains the stored bytes and old version when RETURNING needs an image.
+The operation's statement memory owner charges the active row, pending key slots and content,
+cached lookup data and projected results. Each selected action reserves `256 + 2 x key length`
+bytes for its slot and `32 + image bytes` for a retained image, with no image charge for a
+count-only DELETE. The lookup cache is capped at one eighth of `DocumentDatabaseEngineOptions.StatementMemoryBudget`.
+Scoped reservations unwind when their row or statement ends, including on errors and cancellation.
+
+After all decisions, ReturningRows preflights each requested row in source order. UPDATE and
+INSERT reserve the document versions used by the subsequent writes. DELETE returns the original
+version and image, including the stored UTF-8 for RETURNING *. Nested projections read the
+statement snapshot. DocumentCollection.WriteAsync and DeleteAsync apply the staged actions
+under the existing writer lock and transactional index maintenance. A conflict or cancellation
+rolls back the statement, and a failure in an explicit transaction aborts its earlier writes too.
+The result reports the number of selected updates, deletes and inserts.
+
+MERGE stages every decision and preflights requested RETURNING rows before applying the first write.
+
+```mermaid
+flowchart TD
+    Match["Read source rows and match snapshot targets"] --> Stage["Stage actions by destination key"]
+    Stage --> Project["Preflight requested RETURNING rows"]
+    Project --> Apply["Apply staged updates, deletes and inserts"]
+    Apply --> Result["Return the affected count and requested images"]
+```
+
+ReadCommitted pins its horizon for the statement. Under Snapshot and ReadCommitted, a commit
+to a staged destination after the statement snapshot aborts MERGE with CD04102, including a
+concurrent insert of a key staged for INSERT. CD03012 applies only when an explicit ANSI
+insert key names a document already present in the statement snapshot. Re-executing after a retryable
+conflict opens a new operation and lookup cache. Eviction within a statement re-probes its original snapshot.
+Only a selected INSERT can create an absent document.
 
 MERGE action WHERE predicates are residual filters after key matching. Reused UPDATE target
 validation therefore uses a scan placeholder and skips target access-path selection and index-range
@@ -1782,8 +1861,8 @@ retain CD01040. The profile continues to advertise only executable clauses.
 Nested key, action and RETURNING subqueries are parented to the operator that owns them.
 
 The parser, planner and canonical round-trip corpora cover both forms, source shapes, scopes,
-refusals, action bounds and contextual names. InMemory/TCP and the NativeAOT consumer pin the
-EXPLAIN/refusal contract and continued connection usability.
+refusals, action bounds and contextual names. InMemory/TCP and NativeAOT exercise EXPLAIN,
+the affected count, RETURNING images and connection usability after a refusal.
 
 ## EXPLAIN operator vocabulary and wire shape (#1104)
 
@@ -1796,12 +1875,12 @@ It changes no documents or catalog entries, including when its explicit transact
 | Operators | Meaning |
 | --- | --- |
 | `Select`, `Project`, `ProjectValue`, `Group` | The physical query and its logical projection or grouping stage; details include filters and ordering |
-| `WindowAggregate` | Complete partition ranking/navigation after grouping/HAVING, before final projection, DISTINCT and paging |
+| `WindowAggregate` | Ranking, navigation, framed aggregates and value functions after grouping/HAVING and before projection, DISTINCT and paging. Detail lists shared partition/order keys and the effective frame of each frame-capable function |
 | `Union`, `UnionAll` | Set-operation parent with both complete operand trees, result shape, order-key count and resolved paging |
 | `Distinct` | A separate parent node above Project, ProjectValue or Group, preserving the underlying stage |
 | `Unnest`, `LeftUnnest` | Array expansion between projection/grouping and access, with the variable name in Detail |
 | `KeyJoin`, `LeftKeyJoin`, `KeyNest`, `LeftKeyNest` | Key-equality source lookup, including left and nested-image variants |
-| `Merge`, `KeyLookup` | Deferred MERGE statement and its source-key target access; ANSI access uses KeyJoin |
+| `Merge`, `KeyLookup` | MERGE statement and its source-key target access. ANSI access uses KeyJoin |
 | `MergeUpdate`, `MergeDelete`, `MergeInsert` | Ordered actions with residual filters and binding scopes; INSERT retains a MISSING target |
 | `CollectionScan` | Candidate retrieval from the named collection |
 | `IndexSeek` | Catalog index name, collection, inclusive/exclusive bounds and bounded index-entry estimate |
@@ -2660,11 +2739,9 @@ builder implements no root interface: no Hosting code consumed
 
 ## Concrete types (concrete-types plan, phase 4, #1260)
 
-The model is the third to adopt the root bases
-([plan](../../../../docs/programs/DATABASE_CONCRETE_TYPES_PLAN.md) §7), after KeyValuePair and
-Graph. Its public types are sealed leaves; it has no public interface left, and no
-`Abstractions/` folder. Its child root collapsed the same way: `DocumentCatalog` is a sealed
-type behind its `Open` factory. DocumentDatabaseServer is a sealed DatabaseServer leaf; its session is internal sealed and calls the internal statement entry.
+The engine, database, session and transaction are sealed leaves of the root bases.
+`DocumentCatalog.Open` constructs the sealed catalog. `DocumentDatabaseServer` is a sealed
+`DatabaseServer` leaf. Its internal sealed session calls the internal statement entry.
 
 | Type | Base | Was |
 |---|---|---|
@@ -2676,7 +2753,7 @@ type behind its `Open` factory. DocumentDatabaseServer is a sealed DatabaseServe
 | `DocumentDatabaseEngineBuilder` | none | `IDocumentDatabaseEngineBuilder` and its internal implementation |
 | `DocumentStorageStrategy` (internal abstract) | none | `IDocumentStorageStrategy` |
 
-- **Option B for the session's database** (plan §6.6). The session-bound view gave `Dispose` two
+- **The session's database.** The session-bound view gave `Dispose` two
   meanings: disposing a session's database closed the session, disposing the database itself
   closed the database. The session now runs its collection operations itself
   (`CreateCollectionAsync`, `GetCollectionAsync`, `DropCollectionAsync`, `GetCollectionsAsync`,
@@ -2690,7 +2767,7 @@ type behind its `Open` factory. DocumentDatabaseServer is a sealed DatabaseServe
   so the engine stays `Running`; until they did, option B made the version-purge worker's endless
   failure on a closed database, which a directly disposed database always caused, reachable from
   a session's own property.
-- **Session-only collection operations** (owner decision 32 of 2026-10-06, plan §6.6). Phase 4
+- **Session-only collection operations** (owner decision 32 of 2026-10-06). Phase 4
   kept the database's own `CreateCollectionAsync`, `GetCollectionAsync`, `DropCollectionAsync` and
   `GetCollectionsAsync`, which ran in autocommit outside any session. A write through one of them
   while the caller's session held an explicit transaction's writer lock waited for that
@@ -2718,7 +2795,7 @@ type behind its `Open` factory. DocumentDatabaseServer is a sealed DatabaseServe
   `CD06102`, the kernel calls and the translation of the kernel's exceptions. It keeps its
   per-statement rule (#1225): a failed statement aborts the explicit transaction through the
   base's `AbortAsync`, and a statement holds the session from its start to its end.
-- **What changed for a caller** (plan §6.4): a closed session fails every operation with "The
+- **What changed for a caller** (#1260): a closed session fails every operation with "The
   session is closed." (was "The document session is closed."); BEGIN refuses a closed session,
   then an active transaction or operation, then a canceled token, before the isolation-level and
   offline refusals, which came first; on an offline database BEGIN from the session that holds an
@@ -2774,8 +2851,7 @@ create telemetry, with no per-call options allocation or additional model event.
 
 The model raises its own events through one internal event source, named for the assembly:
 `Assimalign.Cohesion.Database.Documents`
-(`src/Internal/EventSource/DocumentDatabaseEventSource.cs`; database event-sources plan, batch
-B5). Engine sessions, statements, transactions and storage remain reported by the root, Transactions and Storage sources. This source owns index recovery and the wire server lifecycle. Recovery IDs 1-2 are preserved; Graph uses 10-11 for those events.
+(`src/Internal/EventSource/DocumentDatabaseEventSource.cs`). Engine sessions, statements, transactions and storage remain reported by the root, Transactions and Storage sources. This source owns index recovery and the wire server lifecycle. Recovery IDs 1-2 are preserved; Graph uses 10-11 for those events.
 
 | Id | Event | Level | Payload |
 | --- | --- | --- | --- |

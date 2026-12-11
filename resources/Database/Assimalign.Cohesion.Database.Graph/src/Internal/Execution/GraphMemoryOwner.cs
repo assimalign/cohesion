@@ -48,6 +48,11 @@ internal sealed class GraphMemoryOwner : IDisposable
         _values[value] = checked(count + 1);
     }
 
+    internal void RetainValueOnce(object value, CancellationToken token)
+    {
+        if (_values?.ContainsKey(value) != true) { RetainValue(value, token); }
+    }
+
     internal void ReleaseValue(object? value)
     {
         if (value is null) { return; }

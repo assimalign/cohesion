@@ -5,20 +5,30 @@ using Assimalign.Cohesion.Database.Types.Text.Internal;
 
 namespace Assimalign.Cohesion.Database.Types.Text;
 
-/// <summary>An immutable PostgreSQL-compatible tsvector value, ordered by UTF-8 lexeme bytes.</summary>
-/// <remarks>This is a value model; no wire format, query parser, index or text renderer is implied.</remarks>
+/// <summary>
+/// An immutable PostgreSQL-compatible tsvector value, ordered by UTF-8 lexeme bytes.
+/// </summary>
+/// <remarks>The vector supplies lexemes and positions for document-local matching and ranking.</remarks>
 public sealed class TextVector : IEquatable<TextVector>
 {
-    /// <summary>The maximum UTF-8 bytes in an explicit lexeme.</summary>
+    /// <summary>
+    /// The maximum UTF-8 bytes in an explicit lexeme.
+    /// </summary>
     public const int MaxLexemeBytes = 2047;
 
-    /// <summary>The maximum stored position; higher input positions clamp to this value.</summary>
+    /// <summary>
+    /// The maximum stored position; higher input positions clamp to this value.
+    /// </summary>
     public const int MaxPosition = 16383;
 
-    /// <summary>The maximum number of distinct positions in an explicit lexeme.</summary>
+    /// <summary>
+    /// The maximum number of distinct positions in an explicit lexeme.
+    /// </summary>
     public const int MaxPositionsPerLexeme = 256;
 
-    /// <summary>The maximum PostgreSQL lexeme/position payload (one MiB minus one byte).</summary>
+    /// <summary>
+    /// The maximum PostgreSQL lexeme/position payload (one MiB minus one byte).
+    /// </summary>
     public const int MaxPayloadBytes = (1 << 20) - 1;
 
     internal TextVector(TextLexeme[] lexemes, int payloadBytes)
@@ -27,17 +37,25 @@ public sealed class TextVector : IEquatable<TextVector>
         PayloadBytes = payloadBytes;
     }
 
-    /// <summary>Gets the empty vector.</summary>
+    /// <summary>
+    /// Gets the empty vector.
+    /// </summary>
     public static TextVector Empty { get; } = new(Array.Empty<TextLexeme>(), 0);
 
-    /// <summary>Gets distinct lexemes in Unicode scalar (UTF-8 byte) order.</summary>
+    /// <summary>
+    /// Gets distinct lexemes in Unicode scalar (UTF-8 byte) order.
+    /// </summary>
     public IReadOnlyList<TextLexeme> Lexemes { get; }
 
-    /// <summary>Gets the PostgreSQL payload size, including alignment and position counts;
-    /// excludes the datum header and four-byte lexeme directory entries.</summary>
+    /// <summary>
+    /// Gets the PostgreSQL payload size, including alignment and position counts;
+    /// excludes the datum header and four-byte lexeme directory entries.
+    /// </summary>
     internal int PayloadBytes { get; }
 
-    /// <summary>Creates a vector by merging explicit lexemes without applying an analyzer.</summary>
+    /// <summary>
+    /// Creates a vector by merging explicit lexemes without applying an analyzer.
+    /// </summary>
     /// <param name="lexemes">Lexemes; duplicate text merges its positions and weights.</param>
     /// <returns>An immutable vector with at most 256 positions per lexeme.</returns>
     /// <exception cref="ArgumentNullException">The sequence or one of its lexemes is null.</exception>

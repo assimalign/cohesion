@@ -46,9 +46,20 @@ internal sealed partial class DocumentPlanner
         foreach (var window in Windows(query).Distinct())
         {
             var specification = ResolveWindow(window, definitions);
+            string function = window.Call.Name;
+            if (window.From is { } from) { function += from.Last ? " FROM LAST" : " FROM FIRST"; }
+            if (window.Nulls is { } nulls) { function += nulls.Ignore ? " IGNORE NULLS" : " RESPECT NULLS"; }
+            if (AcceptsWindowFrame(window))
+            {
+                string frame = specification.Frame?.ToString() ??
+                    (specification.OrderBy.Count == 0 || OqlFunctions.Find(window.Call.Name)?.WindowKind == OqlWindowFunctionKind.RatioToReport
+                        ? "RANGE BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING"
+                        : "RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW");
+                function += " [frame=" + frame + "]";
+            }
             int group = groups.FindIndex(g => EquivalentWindowSpecifications(g.Specification, specification, query));
-            if (group < 0) { groups.Add((specification, [window.Call.Name])); }
-            else { groups[group].Functions.Add(window.Call.Name); }
+            if (group < 0) { groups.Add((specification, [function])); }
+            else { groups[group].Functions.Add(function); }
         }
         return "functions=" + string.Join(",", Windows(query).Select(w => w.Call.Name).Distinct()) +
             "; partitions=complete; spill=False; sort_groups=" + groups.Count + "; " +
@@ -90,7 +101,7 @@ internal sealed partial class DocumentPlanner
             var mergeNodes = new List<DatabasePlanNode>
             {
                 new() { NodeId = 0, Operator = "Merge", Target = merge.Collection.Name,
-                    Detail = "source=" + merge.SourceName + "; target=" + merge.TargetName + "; execution=deferred" },
+                    Detail = "source=" + merge.SourceName + "; target=" + merge.TargetName },
                 new() { NodeId = 1, ParentId = 0, Operator = merge.Statement.IsLookup ? "KeyLookup" : "KeyJoin", Target = merge.Collection.Name,
                     Detail = "key_scope=" + (merge.Statement.IsLookup ? "source" : "source,target") },
             };

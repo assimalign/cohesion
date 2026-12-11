@@ -36,6 +36,30 @@ public sealed class DocumentWindowWireTests
         (await connection.QueryAsync("SELECT RAW ROW_NUMBER() OVER () FROM [1] AS x", cancellationToken: harness.Token)).Documents.ShouldHaveSingleItem().GetInt64().ShouldBe(1L);
     }
 
+    [Theory(DisplayName = "Cohesion Test [Documents.Client] - Frames: moving aggregates and IGNORE NULLS survive a located refusal on either transport")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Query_WindowFrames_ShouldPreserveValuesAndConnectionAsync(bool tcp)
+    {
+        // Arrange
+        await using var harness = await DocumentClientTestHarness.StartAsync(tcp);
+        await using var connection = await harness.Client.ConnectAsync(harness.Token);
+        const string query = "SELECT SUM(x.v) OVER w AS total,NTH_VALUE(x.v,1) FROM LAST IGNORE NULLS OVER w AS tail " +
+            "FROM [{id:1,v:4},{id:2},{id:3,v:7}] AS x WINDOW w AS (ORDER BY x.id ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) ORDER BY x.id";
+
+        // Act
+        var failure = await Should.ThrowAsync<DocumentClientException>(async () => await connection.QueryAsync(
+            "SELECT SUM(x) OVER (ROWS CURRENT ROW) FROM [] AS x", cancellationToken: harness.Token));
+        var rows = await connection.QueryAsync(query, cancellationToken: harness.Token);
+
+        // Assert
+        var diagnostic = failure.Diagnostics.ShouldHaveSingleItem();
+        diagnostic.Code.ShouldBe("CD01048");
+        diagnostic.Start.ShouldNotBeNull();
+        rows.Select(row => (row["total"], row["tail"])).ShouldBe(new (object?, object?)[] { (4m, 4m), (4m, 4m), (7m, 7m) });
+        rows.Columns.Select(column => column.Type).ShouldBe(new[] { DatabaseType.Decimal, DatabaseType.Decimal });
+    }
+
     [Theory(DisplayName = "Cohesion Test [Documents.Client] - Windows: memory refusal is structured and a later query reuses the connection")]
     [InlineData(false)]
     [InlineData(true)]

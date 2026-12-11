@@ -17,7 +17,7 @@ internal static partial class GraphPlanExecutor
         GraphDatabase database, GraphOperation operation, GqlMergeStage stage, GraphPathPlan sourcePlan,
         IReadOnlyList<Dictionary<string, object?>> input, ExpansionBudget budget,
         IReadOnlyDictionary<string, object?>? parameters, StrongBox<long> created,
-        [EnumeratorCancellation] CancellationToken token, Action<bool>? onPatternWait = null)
+        [EnumeratorCancellation] CancellationToken token, Action<bool>? onPatternWait = null, bool writerLockHeld = false)
     {
         foreach (var incoming in input)
         {
@@ -27,7 +27,9 @@ internal static partial class GraphPlanExecutor
             using var memory = new GraphMemoryOwner(budget.Memory);
             memory.Add(512 + 128L * incoming.Count + 256L * (stage.Path.Nodes.Count + stage.Path.Relationships.Count) +
                 320L * (stage.Path.Nodes.Sum(node => (long)node.Properties.Count) + stage.Path.Relationships.Sum(edge => (long)edge.Properties.Count)));
-            var binding = incoming.ToDictionary(pair => pair.Key, pair => operation.Updates.Current(pair.Value), StringComparer.Ordinal);
+            // MERGE carries unrelated outer names. Validate an entity only when the pattern
+            // or an expression reads it, so a prior CALL may delete an otherwise unused alias.
+            var binding = incoming.ToDictionary(pair => pair.Key, pair => operation.Updates.Current(pair.Value, refreshComposite: false), StringComparer.Ordinal);
             var names = new HashSet<string>(binding.Keys, StringComparer.Ordinal);
             foreach (var node in stage.Path.Nodes) { if (node.Variable is { } name) { names.Add(name); } }
             foreach (var edge in stage.Path.Relationships) { if (edge.Variable is { } name) { names.Add(name); } }
@@ -70,7 +72,7 @@ internal static partial class GraphPlanExecutor
             { anchor = anchor with { Value = nodeKeys[anchor.NodeIndex].Properties[anchor.Property!] }; }
             var plan = new GraphPathPlan(path, anchor) { Shape = GraphPathShape.Create(path) };
             var read = await GraphMergeConcurrency.MatchAsync(database, operation, identity, ProbeAsync, token,
-                onPatternWait: onPatternWait).ConfigureAwait(false);
+                onPatternWait: onPatternWait, writerLockHeld: writerLockHeld).ConfigureAwait(false);
             if (read.Matches.Count != 0)
             {
                 foreach (var match in read.Matches)
@@ -132,6 +134,7 @@ internal static partial class GraphPlanExecutor
             ulong? Bound(string? name)
             {
                 if (name is null || !binding.TryGetValue(name, out var value)) { return null; }
+                if (budget.CallEffects is { HasDeletions: true }) { _ = operation.Updates.Read(value, stage.Location); }
                 return value switch
                 {
                     GraphNode item => item.Id.Value,
@@ -177,7 +180,7 @@ internal static partial class GraphPlanExecutor
                         { binding[name] = probeBinding[name]; }
                     }
                     await foreach (var match in MatchCoreStreamAsync(database, operation, plan,
-                        probeBinding, budget, parameters, ct).ConfigureAwait(false))
+                        probeBinding, budget, parameters, ct, location: stage.Location).ConfigureAwait(false))
                     {
                         var copy = new Dictionary<string, object?>(match.Bindings, StringComparer.Ordinal);
                         memory.Add(128);

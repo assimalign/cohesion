@@ -102,10 +102,10 @@ internal sealed partial class GraphPlanner
 
         var deletedVariables = new HashSet<string>(StringComparer.Ordinal);
         var shapes = new Dictionary<string, GraphBindingShape>(StringComparer.Ordinal);
-        bool writes = statementWrites || stages.Any(stage => stage is GqlInsertStage or GqlMergeStage or GqlDeleteStage or GqlSetStage or GqlRemoveStage);
+        bool writes = statementWrites || stages.Any(stage => stage?.ContainsWrites() == true);
         bool hasComposite = false;
         for (int i = 0; i < stages.Count; i++) { hasComposite |= stages[i] is GqlCompositeStage; }
-        if (hasComposite) { ValidateCompositeReadOnly(statement, token); }
+        if (hasComposite) { ValidateCompositeReadOnly(statement, token, insideCall: callImports is not null); }
         var compositeWarnings = hasComposite ? new List<Diagnostic>() : null;
         int reportedWarnings = 0;
         if (pathsRequest && writes)
@@ -208,7 +208,7 @@ internal sealed partial class GraphPlanner
                 }
                 var shared = ReductionState.SharedWork ??= ReductionState.Work ?? new GraphReductionWork(token);
                 var invocation = PlanCall(callStage, statement, variables, InputShape, tokens, shared, token, out var outputs);
-                if (stageIndex == stages.Count - 1)
+                if (stageIndex == stages.Count - 1 && !invocation.IsUnit)
                 { throw new GraphPlanningException("CG05001", ErrorMessages.CallConclusionRequired, callStage.Location); }
                 for (int i = 0; i < invocation.Plan.Projections.Count; i++)
                 {
@@ -307,7 +307,7 @@ internal sealed partial class GraphPlanner
                 case GqlNextStage:
                     if (stageIndex == 0 || stageIndex == stages.Count - 1 ||
                         stages[stageIndex - 1] is GqlReturnStage { IsWith: true } ||
-                        stages[stageIndex - 1] is not (GqlReturnStage or GqlCompositeStage) && !stages.Take(stageIndex).Reverse().TakeWhile(item => item is not GqlNextStage).Any(item => item is GqlInsertStage or GqlMergeStage or GqlDeleteStage or GqlSetStage or GqlRemoveStage))
+                        stages[stageIndex - 1] is not (GqlReturnStage or GqlCompositeStage) && !stages.Take(stageIndex).Reverse().TakeWhile(item => item is not GqlNextStage).Any(item => item?.ContainsWrites() == true))
                     { throw new GraphPlanningException("CG05001", ErrorMessages.NextSegmentInvalid, stage.Location); }
                     if (stages[stageIndex - 1] is not (GqlReturnStage or GqlCompositeStage)) { ClearScope(callImports); }
                     break;
@@ -365,7 +365,7 @@ internal sealed partial class GraphPlanner
                     foreach (var binding in shape.Bindings())
                     { if (!groupVariables.Contains(binding.Name)) { boundVariables.Add(binding.Name); } }
                 }
-                clauses.Add(new GraphMatchClausePlan(paths, clause.Predicate, optional,
+                clauses.Add(new GraphMatchClausePlan(paths, stage, optional,
                     declarations.Skip(firstDeclaration).ToArray(), stage is GqlMergeStage ? false : clauseMatchesNothing));
                 matchesNothing |= stage is not GqlMergeStage && !optional && clauseMatchesNothing;
             }
@@ -415,7 +415,7 @@ internal sealed partial class GraphPlanner
                         : projection.Expression is GqlVariableExpression named && !mandatoryVariables.Contains(named.Variable),
                 });
             }
-            if (stage is GqlReturnStage && stageIndex > 0 && stages[stageIndex - 1] is GqlDeleteStage)
+            if (callImports is null && stage is GqlReturnStage && stageIndex > 0 && stages[stageIndex - 1] is GqlDeleteStage)
             { throw new GraphPlanningException("CG05001", ErrorMessages.DeleteProjectionUnsupported, query.Location); }
             if (pathsRequest && stageIndex == stages.Count - 1)
             {
@@ -565,7 +565,7 @@ internal sealed partial class GraphPlanner
             // governs warning analysis, not their execution/affected-count contract.
             Stages = planned.AsReadOnly(), Writes = writes && correlation is null,
             Parameters = _parameters,
-            Warnings = writes ? [] : compositeWarnings is not null ? compositeWarnings.AsReadOnly() : tokens.Warnings,
+            Warnings = writes ? tokens.WritingWarnings : compositeWarnings is not null ? compositeWarnings.AsReadOnly() : tokens.Warnings,
             FunctionBindings = (_nativeExpressions as CorrelatedPlanningState)?.Subplans is { } subplans
                 ? new GraphCorrelatedBindings(_functions is null ? FrozenDictionary<GqlNamedFunctionCallExpression, GraphFunction>.Empty : _functions, subplans, (_nativeExpressions as CorrelatedPlanningState)?.Anti)
                 : _functions is null ? FrozenDictionary<GqlNamedFunctionCallExpression, GraphFunction>.Empty : _functions,

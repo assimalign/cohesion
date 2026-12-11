@@ -29,18 +29,38 @@ internal sealed partial class SqlPlanExecutor
         }
         List<object?[]> rows = SqlSequenceExecution.Current is not null || plan.Overriding != Language.SqlIdentityOverride.None
             ? new SqlSequenceInsertValues(0, plan.Overriding) : new List<object?[]>();
-        await foreach (var sourceRow in source.GetRowsAsync(cancellationToken).ConfigureAwait(false))
+        SqlSelectMemory retained = default;
+        try
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            var row = new object?[sourceRow.FieldCount];
-            for (int i = 0; i < row.Length; i++)
+            // The child (including a recursive or window child) released its output at
+            // handoff. Both live lists now belong to INSERT, sharing wide cells by identity.
+            var materialized = source as SqlMaterializedResultSet;
+            bool admitResult = materialized is not null && !SkipsDmlReservation("result");
+            if (admitResult)
             {
-                row[i] = SqlCharacter.Input(sourceRow.GetValue(i), source.Columns[i].Type);
+                for (int i = 0; i < materialized!.Rows.Count; i++)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    ReserveSelectRow(ref retained, materialized.Rows[i]);
+                }
             }
-            rows.Add(row);
+            await foreach (var sourceRow in source.GetRowsAsync(cancellationToken).ConfigureAwait(false))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var row = new object?[sourceRow.FieldCount];
+                for (int i = 0; i < row.Length; i++)
+                {
+                    row[i] = SqlCharacter.Input(sourceRow.GetValue(i), source.Columns[i].Type);
+                }
+                if (!SkipsDmlReservation("copy")) { ReserveSelectRow(ref retained, row); }
+                rows.Add(row);
+            }
+            if (admitResult) { ReleaseSelectRows(ref retained, materialized!.Rows); }
+            materialized?.ClearRows();
+            return await ExecuteInsertRowsAsync(plan.Table, plan.TargetOrdinals, rows, statement, cancellationToken, plan.Returning,
+                onConflict: plan.OnConflict).ConfigureAwait(false);
         }
-        return await ExecuteInsertRowsAsync(plan.Table, plan.TargetOrdinals, rows, statement, cancellationToken, plan.Returning,
-            onConflict: plan.OnConflict).ConfigureAwait(false);
+        finally { ReleaseSelectMemory(ref retained); }
     }
 
     /// <summary>

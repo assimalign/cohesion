@@ -89,7 +89,7 @@ internal sealed partial class SqlPlanExecutor
     private bool CanPipelineSelectRetention()
         => !_definitions.ForceSelectRetentionBasePath // Differential tests use the unchanged collectors.
             && RecursiveState is null // Recursive scratch retains its existing ownership and charges.
-            && !_isDml // All write sources retain their existing DML ledger and evaluation.
+            && !_isDml // Write sources preserve their original evaluation order.
             && SqlWindowMemory.For(_metrics) is null // A window's owner keeps its existing charges.
             && (_metrics is null || !SqlJsonPathExecution.IsStatement(_metrics)) // JSON scalar grants must not overlap new hash lifetimes.
             && _subqueryValues is not { HasCorrelatedQueries: true }; // Row preparation must remain staged.

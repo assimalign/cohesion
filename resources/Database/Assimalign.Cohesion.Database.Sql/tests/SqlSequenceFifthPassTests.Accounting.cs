@@ -12,24 +12,35 @@ namespace Assimalign.Cohesion.Database.Sql.Tests;
 
 public sealed partial class SqlSequenceFifthPassTests
 {
-    [Theory(DisplayName = "Cohesion Test [Sql] - Sequence sorting: LIMIT and deep OFFSET have the unchanged DML source accounting")]
-    [InlineData(0, 0)]
-    [InlineData(0, 1)]
-    [InlineData(0, 2)]
-    [InlineData(1, 0)]
-    [InlineData(1, 1)]
-    [InlineData(1, 2)]
-    [InlineData(2, 0)]
-    [InlineData(2, 1)]
-    [InlineData(2, 2)]
-    [InlineData(3, 0)]
-    [InlineData(3, 1)]
-    [InlineData(3, 2)]
-    public async Task Execute_BoundedSequenceSortCorpus_ShouldMatchOrdinaryAccounting(int shape, int window)
+    [Theory(DisplayName = "Cohesion Test [Sql] - Sequence sorting: LIMIT and deep OFFSET bound ordinary and sequence INSERT SELECT peaks")]
+    [InlineData(0, 0, 69_632, 69_632)]
+    [InlineData(0, 1, 272, 272)]
+    [InlineData(0, 2, 40_200, 46_632)]
+    [InlineData(1, 0, 69_632, 69_632)]
+    [InlineData(1, 1, 296, 272)]
+    [InlineData(1, 2, 40_296, 49_848)]
+    [InlineData(2, 0, 178_176, 169_984)]
+    [InlineData(2, 1, 127_176, 106_744)]
+    [InlineData(2, 2, 167_176, 156_344)]
+    [InlineData(3, 0, 318_508, 320_556)]
+    [InlineData(3, 1, 267_508, 247_116)]
+    [InlineData(3, 2, 307_508, 304_716)]
+    public async Task Execute_BoundedSequenceSortCorpus_ShouldMatchOrdinaryAndSequencePeaks(
+        int shape, int window, int ordinaryPeak, int sequencePeak)
     {
-        // Arrange: low budgets reproduce the large default-budget failure with 256 rows.
-        const int count = 256;
-        await using var engine = SqlDatabaseEngine.Create("fifth-pass", new() { StatementMemoryBudget = shape == 3 ? 1048576 : 8192 });
+        await VerifySortPeaksAsync(shape, window, 256, ordinaryPeak, sequencePeak);
+        // An ungrouped sort can keep only the window. Doubling its input must fit the same grant.
+        // GROUP BY and GROUPING SETS must first retain the whole input for their group state.
+        if (shape < 2 && window > 0)
+        {
+            await VerifySortPeaksAsync(shape, window, 512, ordinaryPeak, sequencePeak);
+        }
+    }
+
+    private async Task VerifySortPeaksAsync(int shape, int window, int count, int ordinaryPeak, int sequencePeak)
+    {
+        // Arrange
+        await using var engine = SqlDatabaseEngine.Create("fifth-pass", new() { StatementMemoryBudget = Math.Max(ordinaryPeak, sequencePeak) });
         var db = await engine.CreateDatabaseAsync("db", CancellationToken.None);
         await using var session = await db.CreateSessionAsync(CancellationToken.None);
         await Exec(session, "CREATE SEQUENCE s");
@@ -45,7 +56,11 @@ public sealed partial class SqlSequenceFifthPassTests
         int delivered = window == 0 ? count : 1;
         string page = window == 0 ? " LIMIT 1000000" : window == 1 ? " LIMIT 1" : " LIMIT 1 OFFSET 200";
         await Exec(session, "INSERT INTO dim SELECT CAST(k AS BIGINT), k" + clauses + page);
-        long ordinaryPeak = session.LastStatementMetrics!.PeakHashMemoryBytes;
+        var ordinaryMetrics = session.LastStatementMetrics!;
+        ordinaryMetrics.PeakHashMemoryBytes.ShouldBe((long)ordinaryPeak);
+        ordinaryMetrics.PeakOrderedRows.ShouldBe(offset + delivered);
+        ordinaryMetrics.PlainSelectMemoryBytes.ShouldBe(0);
+        ordinaryMetrics.HashMemoryBytes.ShouldBe(0);
         await Exec(session, "DELETE FROM dim");
         int retained = 0;
         SqlPlanExecutor.SequenceCandidatesRetained = value => retained = Math.Max(retained, value);
@@ -54,21 +69,18 @@ public sealed partial class SqlSequenceFifthPassTests
             // Act
             await Exec(session, "INSERT INTO dim SELECT nextval('s'), k" + clauses + page);
             var metrics = session.LastStatementMetrics!;
-            // Verification reads are now budgeted too. Check the count, then fetch
-            // one expected key at a time; the tested INSERT SELECT keeps its 8 KiB grant.
-            (await Rows(session, "SELECT COUNT(*) FROM dim"))[0][0].ShouldBe((long)delivered);
-            var rows = new object?[delivered][];
-            for (int i = 0; i < delivered; i++)
-            { rows[i] = (await Rows(session, "SELECT id,k FROM dim WHERE k=" + (offset + i + 1))).ShouldHaveSingleItem(); }
 
-            // Assert: grouping-set state retains its own preexisting charge; sort adds none.
-            rows.Length.ShouldBe(delivered);
-            for (int i = 0; i < rows.Length; i++) { rows[i].ShouldBe(new object?[] { (long)(offset + i + 1), offset + i + 1 }); }
-            metrics.PeakHashMemoryBytes.ShouldBe(ordinaryPeak);
+            // Assert
+            metrics.PeakHashMemoryBytes.ShouldBe((long)sequencePeak);
+            metrics.PeakOrderedRows.ShouldBe(offset + delivered);
+            metrics.PlainSelectMemoryBytes.ShouldBe(0);
             metrics.HashMemoryBytes.ShouldBe(0);
             if (shape > 0) { retained.ShouldBe(offset + delivered); }
+            var rows = await Rows(session, "SELECT id,k FROM dim ORDER BY k");
+            rows.Length.ShouldBe(delivered);
+            for (int i = 0; i < rows.Length; i++) { rows[i].ShouldBe(new object?[] { (long)(offset + i + 1), offset + i + 1 }); }
             (await Rows(session, "SELECT nextval('s')"))[0][0].ShouldBe((long)(offset + delivered + 1));
-            _output.WriteLine($"shape={shape}; window={window}; delivered={delivered}; offset={offset}; retained={retained}; ordinary peak={ordinaryPeak}; sequence peak={metrics.PeakHashMemoryBytes}; final grant=0");
+            _output.WriteLine($"shape={shape}; window={window}; input={count}; delivered={delivered}; offset={offset}; retained={retained}; ordinary peak={ordinaryMetrics.PeakHashMemoryBytes}; sequence peak={metrics.PeakHashMemoryBytes}");
         }
         finally { SqlPlanExecutor.SequenceCandidatesRetained = null; }
     }

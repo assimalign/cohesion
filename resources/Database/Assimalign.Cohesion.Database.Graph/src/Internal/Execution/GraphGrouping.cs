@@ -124,6 +124,8 @@ internal static class GraphGrouping
                 {
                     GqlExpression input = expression is GqlNamedFunctionCallExpression call ? call.Arguments[j] : ((GqlAggregateExpression)expression).Operand!;
                     values[j] = GraphExpressionEvaluator.Evaluate(input, binding, _context, _parameters);
+                    if (_context.HasDeletedEntities && group.Accumulators[i] is not GraphNativeAggregateAccumulator)
+                    { values[j] = _context.Read(values[j], expression.Location); }
                 }
                 if (group.Distinct[i] is { } distinct)
                 {

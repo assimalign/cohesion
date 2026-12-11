@@ -471,8 +471,8 @@ boolean and UUID) and native Boolean states qualify; text/binary extrema, unboun
 and unproved sums retain CS05067. Unordered output streams to an input-order spool. Hash DISTINCT preserves its
 first complete representative. Hash DISTINCT over join output retains the existing refusal.
 DESIGN.md records row/state capacity, the eight-level repartitioning bound and the shared quota.
-DML sources gain no spill permission; their existing budgeting policy, including the
-INSERT SELECT gap tracked by #1828, is unchanged.
+DML sources cannot spill. Since #1828, they charge retained buffers to the statement grant in memory.
+The engine refuses the statement with CS05067 if a source reservation would exceed the grant.
 Window and SQL/JSON grants retain their existing refusal codes when they fail without the
 plain SELECT charges.
 Plain EXPLAIN reports estimates without executing its data statement. SELECT-only EXPLAIN ANALYZE

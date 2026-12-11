@@ -13,7 +13,7 @@ internal sealed partial class GraphPlanner
     internal GraphCompositePlan PlanComposite(GqlQueryExpression query, IReadOnlyDictionary<string, object?>? parameters,
         bool paths, CancellationToken token, IReadOnlyDictionary<string, GraphBindingShape>? inputShapes = null, GraphReductionWork? sharedWork = null, GraphTokenResolver? tokens = null, IReadOnlyDictionary<string, GraphBindingShape>? callImports = null)
     {
-        ValidateCompositeReadOnly(query, token);
+        ValidateCompositeReadOnly(query, token, insideCall: callImports is not null);
         using var ownedTokens = tokens is null ? new GraphTokenResolver(_database.Catalog, _snapshot) : null;
         tokens ??= ownedTokens!;
         var normalized = inputShapes is not null ? parameters : ParameterBindings.Normalize(parameters, name => new GraphPlanningException("CG01014",
@@ -58,8 +58,6 @@ internal sealed partial class GraphPlanner
             {
                 if (operand.CatalogSurface is not null || operand.TransactionCommand != GqlTransactionCommand.None || operand.IsExplain)
                 { throw new GraphPlanningException("CG05001", ErrorMessages.UnionOperandMalformed, operand.Location); }
-                if (operand.Stages.Any(stage => stage is GqlInsertStage or GqlMergeStage or GqlDeleteStage or GqlSetStage or GqlRemoveStage))
-                { throw new GraphPlanningException("CG05029", ErrorMessages.CompositeReadOnly, operand.Location); }
                 leaves.Add(operand);
             }
         }
@@ -155,7 +153,7 @@ internal sealed partial class GraphPlanner
         return new(query, operation, plans.AsReadOnly(), tokens.Warnings, kinds!, projections, combinedShapes!, nodes.AsReadOnly(), homogeneousUnion);
     }
 
-    private static void ValidateCompositeReadOnly(GqlQueryExpression query, CancellationToken token)
+    private static void ValidateCompositeReadOnly(GqlQueryExpression query, CancellationToken token, bool insideCall)
     {
         var pending = new Stack<GqlQueryExpression>();
         pending.Push(query);
@@ -172,9 +170,13 @@ internal sealed partial class GraphPlanner
             }
             foreach (var stage in operand.Stages)
             {
-                if (stage is GqlInsertStage or GqlMergeStage or GqlDeleteStage or GqlSetStage or GqlRemoveStage)
-                { throw new GraphPlanningException("CG05029", ErrorMessages.CompositeReadOnly, operand.Location); }
                 if (stage is GqlCompositeStage nested) { pending.Push(new GqlQueryExpression(nested.Query, stage.Location)); }
+                else if (stage?.ContainsWrites(cancellationToken: token) == true)
+                {
+                    if (insideCall || stage is GqlCallStage)
+                    { throw new GraphPlanningException("CG05033", ErrorMessages.CallCompositeWrite, stage.Location ?? operand.Location); }
+                    throw new GraphPlanningException("CG05029", ErrorMessages.CompositeReadOnly, operand.Location);
+                }
             }
         }
     }

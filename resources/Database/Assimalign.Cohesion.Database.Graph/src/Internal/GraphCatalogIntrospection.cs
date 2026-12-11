@@ -16,7 +16,7 @@ internal static class GraphCatalogIntrospection
     {
         // A hand-built AST must obey the same read-only rule as a parsed SHOW statement.
         if (query.Creates.Count != 0 || query.DeleteVariables.Count != 0 || query.DetachDelete ||
-            query.Stages.Any(stage => stage is GqlInsertStage or GqlDeleteStage))
+            query.Stages.Any(stage => stage is GqlInsertStage or GqlDeleteStage || stage?.ContainsWrites(onlyInsideCalls: true) == true))
         {
             throw new GraphPlanningException("CG00007", ErrorMessages.IntrospectionExecuteGraphPlanning, query.Location);
         }

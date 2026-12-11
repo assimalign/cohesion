@@ -59,6 +59,7 @@ public sealed class GqlLinearCompositionTests
     [InlineData("MATCH (a) RETURN a.name NEXT RETURN name", "CG05001")]
     [InlineData("MATCH (a) WITH a.name RETURN name", "CG05001")]
     [InlineData("MATCH (a) DELETE a MATCH (b) RETURN a", "CG03003")]
+    [InlineData("MATCH (n) WITH collect(n) AS ns FOR i IN [0,0,1] LET m=ns[i] DETACH DELETE m", "CG03003")]
     [InlineData("LET x = 1 WITH x ORDER BY x LET y = missing RETURN y", "CG05001")]
     [InlineData("LET x = [1] INSERT (:T {k:x})", "CG03003")]
     [InlineData("FOR x IN 1 RETURN x", "CG02013")]
@@ -218,6 +219,8 @@ public sealed class GqlLinearCompositionTests
             [new GqlInsertStage(null!)],
             [new GqlDeleteStage([])],
             [new GqlDeleteStage(null!)],
+            [.. GraphQueryRequest.FromGql("MATCH (n) DELETE n").Statement.GqlExpression.Stages,
+                new GqlReturnStage([new GqlProjection(new GqlLiteralExpression(1L))])],
             [new GqlReturnStage(null!)],
             [new GqlLetStage(null!), new GqlReturnStage([new GqlProjection(new GqlLiteralExpression(1L))])],
             [new GqlFilterStage(null!), new GqlReturnStage([new GqlProjection(new GqlLiteralExpression(1L))])],
@@ -241,6 +244,15 @@ public sealed class GqlLinearCompositionTests
         var writeRejected = await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync(
             new GraphQueryRequest(new GqlQueryStatement(catalogWrite)), CancellationToken.None));
         writeRejected.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG00007");
+        foreach (var (operand, code) in new[] { ("INSERT (:P) RETURN 1 AS y", "CG05001"),
+            ("CALL () { INSERT (:P) } RETURN 1 AS y", "CG00007") })
+        {
+            var pair = GraphQueryRequest.FromGql("RETURN 0 AS y UNION ALL " + operand).Statement.GqlExpression.Composite!;
+            var mixed = new GqlQueryExpression([new GqlCompositeStage(pair)]) { CatalogSurface = GqlCatalogSurface.Labels };
+            var refusal = await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync(
+                new GraphQueryRequest(new GqlQueryStatement(mixed)), CancellationToken.None));
+            refusal.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe(code);
+        }
     }
 
     [Theory(DisplayName = "Cohesion Test [Graph] - Composition: invalid scopes and duplicate carried names fail during planning, including EXPLAIN")]

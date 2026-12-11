@@ -19,6 +19,48 @@ public sealed class SqlMergeMemoryRegressionTests
 
     public SqlMergeMemoryRegressionTests(ITestOutputHelper output) { _output = output; }
 
+    [Theory(DisplayName = "Cohesion Test [Sql] - MERGE: a deferred action subquery stays charged until recheck or cancellation (#1828)")]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task ExecuteAsync_DeferredActionSubquery_ShouldReleaseItsVectorAfterSelection(bool correlated, bool cancel)
+    {
+        // Arrange
+        using var cancellation = new CancellationTokenSource();
+        await using var engine = SqlDatabaseEngine.Create("merge-action-vector", new());
+        var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
+        await using var session = await database.CreateSessionAsync(CancellationToken.None);
+        foreach (string setup in new[] { "CREATE TABLE t(id INT,v INT)", "CREATE TABLE s(id INT)", "INSERT INTO t VALUES(1,0)", "INSERT INTO s VALUES(1)" })
+        {
+            await session.ExecuteAsync(setup, cancellationToken: CancellationToken.None);
+        }
+        string query = correlated ? "SELECT s.id" : "SELECT id FROM s";
+        string sql = $"MERGE INTO t USING s ON t.id=s.id WHEN MATCHED THEN UPDATE SET v=({query})";
+        long live = -1;
+        SqlPlanExecutor.MergeActionsSelected = metrics =>
+        {
+            live = metrics.PlainSelectMemoryBytes;
+            if (cancel) { cancellation.Cancel(); }
+        };
+
+        // Act
+        try
+        {
+            if (cancel)
+            { await Should.ThrowAsync<OperationCanceledException>(async () => await session.ExecuteAsync(sql, cancellationToken: cancellation.Token)); }
+            else
+            { (await session.ExecuteAsync(sql, cancellationToken: cancellation.Token)).AffectedCount.ShouldBe(1); }
+        }
+        finally { SqlPlanExecutor.MergeActionsSelected = null; }
+
+        // Assert: one cached INT vector covers its frame entry, one-slot array and box.
+        live.ShouldBe(32L + 24 + 8 + 32);
+        session.LastStatementMetrics!.PlainSelectMemoryBytes.ShouldBe(0);
+        session.LastStatementMetrics.HashMemoryBytes.ShouldBe(0);
+        (await RowsAsync(session, "SELECT v FROM t", CancellationToken.None)).ShouldBe([cancel ? "0" : "1"]);
+    }
+
     [Theory(DisplayName = "Cohesion Test [Sql] - MERGE: SET actions charge live projection deltas (#1715)")]
     [InlineData(false, "SET NULL")]
     [InlineData(false, "SET DEFAULT")]

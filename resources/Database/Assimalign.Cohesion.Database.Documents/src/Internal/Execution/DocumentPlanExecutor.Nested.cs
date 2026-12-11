@@ -39,6 +39,7 @@ internal static partial class DocumentPlanExecutor
         long before = memory.Bytes - nested.RetainedBytes;
         try { return plan.Root switch
         {
+            DocumentMergePlan merge => await ExecuteMergeAsync(database, operation, merge, parameters, cancellationToken, nested).ConfigureAwait(false),
             DocumentUpdatePlan update => await ExecuteUpdateAsync(database, operation, update, parameters, cancellationToken, nested).ConfigureAwait(false),
             DocumentDeletePlan delete => await ExecuteDeleteAsync(database, operation, delete, parameters, cancellationToken, nested).ConfigureAwait(false),
             DocumentInsertPlan insert => await ExecuteWriteAsync(database, operation, insert.Collection, insert.Statement, insert.Statement.Values, null, true, insert.Returning, parameters, cancellationToken, nested).ConfigureAwait(false),

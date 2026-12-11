@@ -1157,7 +1157,7 @@ fixture against freshly packed framework/SDK content rather than trusting the re
 
 ## 14. Superseded by B1 of the engine extensibility design (2026-10-09)
 
-B1 of [DATABASE_ENGINE_EXTENSIBILITY_DESIGN.md](DATABASE_ENGINE_EXTENSIBILITY_DESIGN.md) (owner
+B1 of [the model-owned provisioning design](../../resources/Database/Assimalign.Cohesion.Database.Sql/docs/DESIGN.md#compiled-schema-provisioning) (owner
 decisions 49 to 58 of 2026-10-09) changes the composition §13 records. The earlier sections stay as
 the record of how the surface was reached; where they conflict, this section wins.
 

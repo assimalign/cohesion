@@ -93,9 +93,11 @@ public sealed class DocumentReturningWireTests
     }
 
     [Theory(DisplayName = "Cohesion Test [Documents.Client] - RETURNING: oversized serialized projections fail before any header and roll back writes")]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Server_ReturningRowExceedsFrame_ShouldRollbackBeforeResponse(bool tcp)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task Server_ReturningRowExceedsFrame_ShouldRollbackBeforeResponse(bool tcp, bool merge)
     {
         // Arrange: each escaped string fits the frame; the two named fields together do not.
         await using var harness = await DocumentClientTestHarness.StartAsync(tcp);
@@ -113,8 +115,11 @@ public sealed class DocumentReturningWireTests
         (await channel.Reader.ReadFrameAsync(harness.Token)).ShouldNotBeNull().Type.ShouldBe(ProtocolMessageType.Ready);
 
         // Act: the small first image projects successfully, and the next serialized image overflows.
+        string mutation = merge
+            ? "MERGE INTO items t USING ['a','b'] AS s ON KEY s WHEN MATCHED THEN UPDATE SET t.marker = 1"
+            : "UPDATE items SET marker = 1";
         await SendAsync((ProtocolMessageType)DocumentProtocolMessageType.Execute, new DocumentProtocolExecuteMessage(
-            "UPDATE items SET marker = 1 RETURNING CASE WHEN n = 1 THEN 'small' ELSE $large END AS a, " +
+            mutation + " RETURNING CASE WHEN n = 1 THEN 'small' ELSE $large END AS a, " +
             "CASE WHEN n = 1 THEN 'small' ELSE $large END AS b", parameters).Encode());
 
         // Assert

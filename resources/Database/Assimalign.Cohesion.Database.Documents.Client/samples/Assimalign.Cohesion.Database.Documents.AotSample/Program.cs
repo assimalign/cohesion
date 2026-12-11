@@ -235,6 +235,17 @@ internal static class Program
             Check(windowRows.Count == 1 && windowRows[0]["n"] is 2L && windowRows[0]["r"] is 1L && windowRows[0]["d"] is 1L, "window ranking and complete partition paging");
             Check(windowRows[0]["p"] is 0m && windowRows[0]["c"] is decimal cumulative && cumulative == 2m / 3 && windowRows[0]["b"] is 2L, "window distributions and NTILE");
             Check(windowRows[0]["previous"] is 1m && windowRows[0]["next"] is 2m, "window navigation");
+            try
+            {
+                await connection.QueryAsync("SELECT SUM(x) OVER (ROWS CURRENT ROW) FROM [] AS x", cancellationToken: token);
+                throw new InvalidOperationException("A window frame without ordering must refuse.");
+            }
+            catch (DocumentClientException error)
+            { Check(error.Diagnostics.Count == 1 && error.Diagnostics[0].Code == "CD01048" && error.Diagnostics[0].Start is not null, "located frame diagnostic"); }
+            var framed = await connection.QueryAsync("SELECT SUM(x.v) OVER w AS s,NTH_VALUE(x.v,1) FROM LAST IGNORE NULLS OVER w AS n " +
+                "FROM [{i:1,v:3},{i:2},{i:3,v:5}] AS x WINDOW w AS (ORDER BY x.i ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) ORDER BY x.i", cancellationToken: token);
+            Check(framed.Count == 3 && framed[0]["s"] is 3m && framed[1]["s"] is 3m && framed[2]["s"] is 5m, "moving SUM and connection reuse");
+            Check(framed[0]["n"] is 3m && framed[1]["n"] is 3m && framed[2]["n"] is 5m, "NTH_VALUE FROM LAST IGNORE NULLS");
             var windowPlan = await connection.QueryAsync("EXPLAIN SELECT RANK() OVER () AS r FROM [1,2] AS x", cancellationToken: token);
             Check(windowPlan.Documents.Any(d => d.GetProperty("operator").GetString() == "WindowAggregate"), "window EXPLAIN");
             var functions = (await connection.QueryAsync("SELECT LOWER('A') AS s, ROUND(-2.5) AS n, ROUND(4.9999999999999999999999999999,-1) AS edge, MILLIS_TO_STR(0) AS d, TYPE(score) AS t, ARRAY_LENGTH(nested) AS a, IFMISSING(absent,1) AS c, LENGTH('😀a') AS l FROM items", cancellationToken: token)).Single();
@@ -491,17 +502,17 @@ internal static class Program
                 document.GetProperty("detail").GetString() == "filter=True; access=IndexSeek"), "DELETE EXPLAIN seek");
             foreach (string on in new[] { "KEY s.k", "META(t).id = s.k" })
             {
-                string merge = "MERGE INTO archive t USING [{k:'f'}] AS s ON " + on + " WHEN MATCHED THEN DELETE";
+                await connection.PutAsync("archive", "merge-aot", "{\"n\":9}"u8.ToArray(), cancellationToken: token);
+                string merge = "MERGE INTO archive t USING [{k:'merge-aot'}] AS s ON " + on + " WHEN MATCHED THEN DELETE RETURNING RAW t";
                 var mergeAst = (OqlMergeExpression)((OqlQueryStatement)new OqlQueryParser().Parse(merge)).OqlExpression;
                 Check(!new OqlQueryParser().Parse(mergeAst.ToString()).Diagnostics.Any(), "MERGE canonical rendering");
                 var mergePlan = await connection.QueryAsync("EXPLAIN " + merge, cancellationToken: token);
                 Check(mergePlan.Documents.Any(document => document.GetProperty("operator").GetString() == "Merge"), "MERGE EXPLAIN");
                 Check(mergePlan.Documents.Any(document => document.GetProperty("operator").GetString() == (on.StartsWith("KEY", StringComparison.Ordinal) ? "KeyLookup" : "KeyJoin")), "MERGE key access");
-                bool refused = false;
-                try { await connection.QueryAsync(merge, cancellationToken: token); }
-                catch (DocumentClientException exception)
-                { refused = exception.Code == ProtocolErrorCode.ExecutionFailure && exception.Diagnostics.Count == 1 && exception.Diagnostics[0].Code == "CD05022"; }
-                Check(refused, "MERGE deferred execution diagnostic");
+                var removed = await connection.QueryAsync(merge, cancellationToken: token);
+                Check(removed.AffectedCount == 1 && removed.Documents.Count == 1 && removed.Documents[0].GetProperty("n").GetInt32() == 9,
+                    "MERGE DELETE returns the pre-image and affected count");
+                Check(await connection.GetAsync("archive", "merge-aot", token) is null, "MERGE DELETE readback");
             }
             Check(await connection.ExecuteAsync("DELETE FROM archive", cancellationToken: token) == 1, "DELETE all affected count");
             Check((await connection.QueryAsync("SELECT * FROM COHESION_SCHEMA.INDEXES WHERE COLLECTION_NAME = 'archive'", cancellationToken: token)).Count == 1, "DELETE retains index");

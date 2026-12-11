@@ -18,12 +18,27 @@ internal static class GqlPathRenderer
     {
         var builder = new StringBuilder();
         var pending = new Stack<object>();
+        bool renderWrites = false;
         pending.Push(path);
         while (pending.TryPop(out var item))
         {
             switch (item)
             {
                 case string text: builder.Append(text); break;
+                case GqlQueryExpression query:
+                    if (query.IsExplain) { builder.Append("EXPLAIN "); }
+                    if (query.Composite is { } pair) { pending.Push(pair); }
+                    else
+                    {
+                        var stages = query.Stages;
+                        for (int i = stages.Count - 1; i >= 0; i--)
+                        {
+                            if (!renderWrites && stages[i] is GqlCallStage call)
+                            { renderWrites = call.ContainsWrites(); }
+                            Push(i == 0 ? null : " ", stages[i]);
+                        }
+                    }
+                    break;
                 case GqlCompositeQuery composite:
                     Push("(", composite.Left, composite.Operator switch
                     {
@@ -56,6 +71,23 @@ internal static class GqlPathRenderer
                     break;
                 case GqlCompositeStage stage: Push("(", stage.Query, ")"); break;
                 case GqlNextStage: builder.Append("NEXT"); break;
+                case GqlInsertStage insertion when renderWrites:
+                    for (int i = insertion.Paths.Count - 1; i >= 0; i--) { Push(i == 0 ? null : ", ", insertion.Paths[i]); }
+                    pending.Push(insertion.IsCreate ? "CREATE " : "INSERT ");
+                    break;
+                case GqlMergeStage merge when renderWrites: builder.Append(GqlMergeRenderer.Render(merge)); break;
+                case GqlSetStage set when renderWrites: builder.Append("SET ").Append(GqlMergeRenderer.RenderSet(set.Items)); break;
+                case GqlRemoveStage remove when renderWrites:
+                    builder.Append("REMOVE ").AppendJoin(", ", remove.Items.Select(item => item switch
+                    {
+                        GqlRemovePropertyItem property => Name(property.Variable) + "." + Name(property.Property),
+                        GqlRemoveLabelsItem labels => Name(labels.Variable) + ":" + string.Join(":", labels.Labels.Select(Name)),
+                        _ => "<invalid>",
+                    }));
+                    break;
+                case GqlDeleteStage delete when renderWrites:
+                    builder.Append(delete.Detach ? "DETACH DELETE " : "DELETE ").AppendJoin(", ", delete.Variables.Select(Name));
+                    break;
                 case GqlReturnStage result:
                     if (result.Predicate is { } resultPredicate) { Push(" WHERE ", resultPredicate); }
                     if (result.Limit is { } limit) { Push(" LIMIT ", limit); }
@@ -175,15 +207,6 @@ internal static class GqlPathRenderer
         {
             switch (expression)
             {
-                case GqlQueryExpression query:
-                    if (query.IsExplain) { builder.Append("EXPLAIN "); }
-                    if (query.Composite is { } composite) { pending.Push(composite); }
-                    else
-                    {
-                        var stages = query.Stages;
-                        for (int i = stages.Count - 1; i >= 0; i--) { Push(i == 0 ? null : " ", stages[i]); }
-                    }
-                    break;
                 case GqlLiteralExpression literal:
                     builder.Append(literal.Value switch
                     {

@@ -14,6 +14,57 @@ namespace Assimalign.Cohesion.Database.Documents.Tests;
 [Collection("Document index concurrency")]
 public sealed class DocumentIndexOpenRecoveryTests
 {
+    [Theory(DisplayName = "Cohesion Test [Documents] - MERGE crash recovery restores the collection and index at the commit boundary")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task OpenDatabaseAsync_MergeCrashImage_ShouldRecoverCommittedImagesAsync(bool committed)
+    {
+        // Arrange
+        using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(90));
+        var token = guard.Token;
+        var storage = new FaultInjectingJournalStorageStrategy(durable: true);
+        await using var engine = DocumentDatabaseEngine.Create("merge-recovery", new()
+        {
+            StorageStrategy = storage,
+            Durability = StorageCommitDurability.Synchronous,
+            MaintenanceInterval = TimeSpan.FromHours(1),
+            CheckpointInterval = TimeSpan.FromHours(1),
+            PageWriteBackInterval = TimeSpan.FromHours(1),
+        });
+        var database = await engine.CreateDatabaseAsync("source", token);
+        await using var writer = await database.CreateSessionAsync(token);
+        await writer.CreateCollectionAsync("items", token);
+        await writer.ExecuteAsync("INSERT INTO items (KEY, VALUE) VALUES ('u',{n:1}),('d',{n:2})", cancellationToken: token);
+        await writer.ExecuteAsync("CREATE INDEX by_n ON items(n)", cancellationToken: token);
+        database.Coordinator.Checkpoint(token);
+        await using var transaction = await writer.BeginTransactionAsync(token);
+
+        // Act. Capture dirty data pages and journal bytes while the source engine is still open.
+        var result = await writer.ExecuteAsync("MERGE INTO items t USING [{k:'u',n:3},{k:'d',n:4},{k:'i',n:5}] AS s ON KEY s.k" +
+            " WHEN MATCHED THEN UPDATE SET t.n = s.n WHERE s.k = 'u' WHEN MATCHED THEN DELETE WHERE s.k = 'd'" +
+            " WHEN NOT MATCHED THEN INSERT {n:s.n}", cancellationToken: token);
+        result.AffectedCount.ShouldBe(3);
+        if (committed) { await transaction.CommitAsync(token); }
+        database.DataStorage.WriteBackDirtyPages(int.MaxValue);
+        database.DataStorage.WriteAheadJournal.Flush(forceDurable: false);
+        storage.CopyDatabase("source", "image");
+        var recovered = await engine.OpenDatabaseAsync("image", token);
+
+        // Assert. Check each index key, including the retired values, against the recovered images.
+        await using var reader = await recovered.CreateSessionAsync(token);
+        var rows = await DocumentSubqueryTests.RowsAsync(reader, "SELECT META().id AS id, n FROM items ORDER BY id");
+        rows.Select(row => (row.GetString(0).ShouldNotBeNull(), row.GetValue(1))).ShouldBe(committed
+            ? new[] { ("i", (object?)5m), ("u", 3m) }
+            : new[] { ("d", (object?)2m), ("u", 1m) });
+        await using var snapshot = await reader.BeginTransactionAsync(token);
+        var collection = recovered.Catalog.FindCollection("items", snapshot.Context.Snapshot)!.Value;
+        for (int value = 1; value <= 5; value++)
+        {
+            var entries = await recovered.Catalog.SearchIndexAsync(collection.Id, "by_n", (decimal)value, true, (decimal)value, true, snapshot.Context.Snapshot, token);
+            entries.Select(entry => entry.Id).ShouldBe(rows.Where(row => Equals(row.GetValue(1), (decimal)value)).Select(row => row.GetString(0)));
+        }
+    }
+
     [Theory(DisplayName = "Cohesion Test [Documents] - Orphan receipts and open-time detach commits converge twice (#1808)")]
     [InlineData("orphan")]
     [InlineData("detach")]

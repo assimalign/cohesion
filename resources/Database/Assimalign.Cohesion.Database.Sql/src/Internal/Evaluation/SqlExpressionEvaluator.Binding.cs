@@ -643,10 +643,10 @@ internal sealed partial class SqlExpressionEvaluator
             return NotMaterialized(expression.Location);
         }
         operand = BindCharacterComparand(expression.Operand, operand, slot.Type);
-        return new SqlBoundQuantifiedComparison(operand, slot.Id, expression.Operator,
+        return slot.BindComparison(new SqlBoundQuantifiedComparison(operand, slot.Id, expression.Operator,
             expression.Quantifier == SqlComparisonQuantifier.All,
             SqlBoundCollation.Of(operandCollation, new SqlCollationCandidate(slot.Collation, 2), _defaultCollation),
-            expression.Location);
+            expression.Location));
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -674,9 +674,9 @@ internal sealed partial class SqlExpressionEvaluator
 
             operand = BindCharacterComparand(membership.Operand, operand, slot.Type);
             // Every value of one subquery carries the subquery column's collation.
-            return new SqlBoundInSubquery(operand, slot.Id,
+            return slot.BindComparison(new SqlBoundInSubquery(operand, slot.Id,
                 SqlBoundCollation.Of(operandCollation, new SqlCollationCandidate(slot.Collation, 2), _defaultCollation),
-                membership.IsNegated);
+                membership.IsNegated));
         }
 
         if (values is null)

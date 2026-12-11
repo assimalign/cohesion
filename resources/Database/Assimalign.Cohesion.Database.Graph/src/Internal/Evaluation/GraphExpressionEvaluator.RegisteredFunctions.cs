@@ -14,7 +14,12 @@ internal static partial class GraphExpressionEvaluator
         if (function is not GraphScalarFunction scalar) { throw new GraphPlanningException("CG05001", ErrorMessages.AggregatePlacement, call.Location); }
         GraphInlineArguments buffer = default;
         Span<object?> values = call.Arguments.Count <= 3 ? ((Span<object?>)buffer)[..call.Arguments.Count] : new object?[call.Arguments.Count];
-        for (int i = 0; i < values.Length; i++) { values[i] = Evaluate(call.Arguments[i], bindings, context, parameters); }
+        for (int i = 0; i < values.Length; i++)
+        {
+            values[i] = Evaluate(call.Arguments[i], bindings, context, parameters);
+            if (context.HasDeletedEntities && scalar is not GraphNativeScalarFunction { Identity: GqlScalarFunction.Size })
+            { values[i] = context.Read(values[i], call.Location); }
+        }
         var arguments = new GraphArguments(values, new GraphFunctionContext(context));
         try { return scalar.Invoke(in arguments); }
         catch (GraphPlanningException error) { throw error.At(call.Location); }

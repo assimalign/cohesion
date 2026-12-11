@@ -64,7 +64,12 @@ internal readonly struct SqlStatementContext
     /// </summary>
     internal TransactionContext Transaction { get; }
 
-    internal DateTimeOffset TransactionStart => new(_transactionStartTicks & long.MaxValue, TimeSpan.Zero);
+    // DateTime's maximum ticks are below bit 62. Membership children keep the
+    // ordinary dispatcher and can hand their fully evaluated output to temp.
+    private const long membershipBit = 1L << 62;
+    internal DateTimeOffset TransactionStart => new(_transactionStartTicks & (membershipBit - 1), TimeSpan.Zero);
+    internal SqlDatabaseSession? MembershipSession => (_transactionStartTicks & membershipBit) != 0 ? ExecutionSession : null;
+    internal SqlStatementContext ForMembershipChild(bool nestedSpill) => new(this, _names, canSpill: nestedSpill, membership: true);
 
     // Joint jobs retain reservations through publication/discard. Ordinary session DDL
     // uses its transaction owner; tests may supply a retained owner across statements.
@@ -190,7 +195,8 @@ internal readonly struct SqlStatementContext
 
     // UTC ticks are nonnegative. Their unused sign bit suppresses inherited spill
     // permission without growing this struct or cloning a provisioning name pair.
-    internal SqlDatabaseSession? Session => _transactionStartTicks < 0 ? null : _names is ProvisioningNames names
+    internal SqlDatabaseSession? Session => _transactionStartTicks < 0 ? null : ExecutionSession;
+    internal SqlDatabaseSession? ExecutionSession => _names is ProvisioningNames names
         ? names.Database as SqlDatabaseSession : _names as SqlDatabaseSession;
 
     internal SqlStatementContext WithSession(SqlDatabaseSession session)
@@ -203,10 +209,11 @@ internal readonly struct SqlStatementContext
     internal SqlStatementContext WithoutSession() => Session is null ? this
         : new(this, _names, canSpill: false);
 
-    private SqlStatementContext(SqlStatementContext original, object names, bool canSpill = true)
+    private SqlStatementContext(SqlStatementContext original, object names, bool canSpill = true, bool membership = false)
     {
         this = original; _names = names;
-        _transactionStartTicks = canSpill ? original._transactionStartTicks & long.MaxValue : original._transactionStartTicks | long.MinValue;
+        _transactionStartTicks = (original._transactionStartTicks & (membershipBit - 1)) |
+            (canSpill ? 0 : long.MinValue) | (membership ? membershipBit : 0);
     }
 
     /// <summary>Gets the catalog directory paired with this statement's visibility lifetime.</summary>

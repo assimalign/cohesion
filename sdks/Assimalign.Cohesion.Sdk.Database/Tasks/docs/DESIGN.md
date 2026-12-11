@@ -76,8 +76,8 @@ starts an engine, loads a consumer plug-in, or scans `Schema/**/*.sql`. The comp
 declaration into the SQL family's `SqlCompiledSchema` contract and uses the schema's own canonical
 document and hash, so build, migration and provisioning artifacts share one contract.
 
-Two anchors declare a database's schema, one declaration per database (B1 of
-`docs/programs/DATABASE_ENGINE_EXTENSIBILITY_DESIGN.md`, §5.7; owner decision 59 of 2026-10-09):
+Owner decision 59 (2026-10-09) specifies per-database artifacts and the inline schema anchor.
+The SDK accepts one declaration per database through either anchor below.
 
 | Anchor | The database it declares |
 | --- | --- |
@@ -165,7 +165,7 @@ type remains the storage type: `Default<short>(row => checked((short)row.Number)
 `int` member stores literal `7` on an Int32 column. Runtime/SDK canonical document and hash parity
 cover these wrappers across every selector operation.
 
-`table.Check(name, sql)` (E2, design §5.7) extracts as two compile-time string constants into
+`table.Check(name, sql)` extracts as two compile-time string constants into
 a CHECK constraint with the text as written and no columns, the record the runtime compiler
 writes, so the artifact's document and hash equal the runtime's (`CompileDatabaseSchemaTaskTests`).
 The schema extraction task does not parse CHECK SQL, and
@@ -175,7 +175,7 @@ function catalog before it touches a file (`CS03101` when it does not bind). A C
 shares the table's constraint, primary-key and index name space (`COHDBSDK105`, as the runtime
 compiler's `DuplicateDeclaration`).
 
-`table.Column(selector, sqlType)` and `schema.Type<T>` (E3, design §5.7) extract with the same
+`table.Column(selector, sqlType)` and `schema.Type<T>` extract with the same
 parity. The SQL type is a compile-time string constant kept as written (`COHDBSDK104` when it is
 not one), checked for the runtime's identifier/Int32 argument shape and shared modifier
 ranges (`COHDBSDK106`), and a member declared with two names is `COHDBSDK105`. **Domains are
@@ -364,7 +364,7 @@ dependency closure.
 
 ## E4 script artifact decision
 
-Iteration 1 keeps declared scripts outside the v8 typed schema. They require runtime statement
+Declared scripts are outside the SDK's typed schema artifact. They require runtime statement
 receipts and checksummed history that generated SQL alone cannot establish. The extractor emits
 COHDBSDK110 for SqlDatabaseBuilder.Script, preventing incomplete artifacts: migration files that
 carried a script without its receipt would leave a Verify-mode application unable to start, and a

@@ -413,6 +413,14 @@ payload accepts rows plus a matching affected count without capability negotiati
 | New (#1805, OQ-W1) | CD01043 | Binding/names — copied window overrides PARTITION/ORDER BY or direct OVER has neither/both a name and specification |
 | New (#1805, OQ-W1) | CD01044 | Binding/names — window in an invalid position or a window-only function without OVER |
 | New (#1805, OQ-W1) | CD01045 | Binding/names — window nested in another window's argument or key |
+| New (#1804, OQ-M2) | CD01046 | Binding/names — multiple MERGE UPDATE or DELETE actions select the same target document |
+| New (#1805, OQ-W2) | CD01047 | The window frame start and end categories cannot form a frame |
+| New (#1805, OQ-W2) | CD01048 | An explicit window frame has no ORDER BY after named windows are resolved |
+| New (#1805, OQ-W2) | CD01049 | The invoked function does not accept an explicit window frame |
+| New (#1805, OQ-W2) | CD01050 | FROM FIRST or FROM LAST is applied to a function other than NTH_VALUE |
+| New (#1805, OQ-W2) | CD01051 | RESPECT NULLS or IGNORE NULLS is applied to a function other than FIRST_VALUE, LAST_VALUE, NTH_VALUE, LAG or LEAD |
+| New (#1805, OQ-W2) | CD01052 | OVER is applied to a known scalar function |
+| New (#1805, OQ-W2) | CD01053 | A parenthesized specification copies a named window that carries a frame |
 | New (#1767) | CD01036 | Binding/names — VALUES references its destination binding without a source row or local declaration |
 | New (#1803, OQ-S1) | CD01037 | Binding/names — ORDER BY over an all-RAW/VALUE compound has no named result members |
 | New (#1803, OQ-S1) | CD01038 | Binding/names — compound ORDER BY uses an unbound result member, source metadata or star |
@@ -460,7 +468,7 @@ transaction-state diagnostics; it allocates no new identity. These changes add n
 | Previous code | Code | Category |
 |---|---|---|
 | GQL0001 | CG00001 | Language/syntax |
-| GQL0002 | CG00002 | Language/syntax |
+| GQL0002 | CG00002 | Language/syntax, including a CALL body ending in WITH or having neither a write nor a final RETURN |
 | GQL0003 | CG00003 | Language/syntax |
 | GQL0004 | CG00004 | Language/syntax |
 | GQL0005 | CG00005 | Language/syntax |
@@ -489,13 +497,14 @@ transaction-state diagnostics; it allocates no new identity. These changes add n
 | New (#1738, GQ-D2) | CG01022 | Binding/names — schema property references a variable other than its FOR declaration |
 | New (#1249, #1738, GQ-D3) | CG01023 | Warning — statically named entity property is unknown database-wide in a read-only statement |
 | New (#1807, GQ-N1) | CG01024 | Binding/names — a CALL result shadows an outer binding, including imported names and star expansion |
+| New (#1807, GQ-N2) | CG01025 | Warning — OPTIONAL modifies a unit CALL, which already preserves each incoming row |
 | COHDBG009 | CG02009 | Values/types |
 | COHDBG013 | CG02013 | Values/types |
 | New (#1736, GQ-C1) | CG02014 | Values/types — invalid list-operation source or numeric slice-bound kind/range |
 | New (#1736, GQ-C2) | CG02015 | Values/types — reduce or list predicate source is neither list nor NULL |
 | New (#1537, GQ-E1) | CG02016 | Values/types — runtime correlated argument has an incompatible entity kind |
 | New (#1737, GQ-Q1) | CG02017 | Composite operand result shapes are incompatible |
-| COHDBG003 | CG03003 | Schema/constraints |
+| COHDBG003 | CG03003 | Schema/constraints, including inspecting, updating, matching or returning an entity deleted earlier in a statement with a writing CALL |
 | New (#1735, GQ-M2) | CG03004 | Constraints — MERGE equality is null, non-finite or non-scalar |
 | New (#1735, GQ-M2) | CG03005 | Constraints — bound MERGE node is null, absent or incompatible with its node pattern |
 | New (#1735, GQ-M2 fixes) | CG03006 | Constraints — repeated or already-bound MERGE node has labels or properties |
@@ -526,6 +535,7 @@ transaction-state diagnostics; it allocates no new identity. These changes add n
 | New (#1737, GQ-Q1) | CG05030 | UNION duplicate-elimination state exceeds the statement memory budget |
 | New (#1737, GQ-Q1 fixes) | CG05031 | Internal statement lookup unexpectedly lacks its key; original cause is retained |
 | New (#1737, GQ-Q2) | CG05032 | EXCEPT or INTERSECT retained frames/rows/hash state exceeds the statement memory budget |
+| New (#1807, GQ-N2) | CG05033 | A composite operand contains a writing CALL, or a CALL body combines a composite query with a write |
 | COHDBG006 | CG06006 | Storage/durability |
 | COHDBG012 | CG06012 | Storage/durability |
 | COHDBG017 | CG06017 | Storage/durability |
@@ -618,11 +628,13 @@ and invariant exceptions and lower child-root typed failures retain their docume
 | CD04104 | No explicit document transaction is open for COMMIT or ROLLBACK (#1725) | — |
 | CD04105 | OQL collection/index DDL inside an explicit transaction (#1725) | — |
 | CD05016 | Result byte/frame limit exceeded | — |
-| CD05018 | Retained SELECT sources/groups, window partitions/keys/navigation/results, compound equality/multiset/sort/output state, ordered candidate buckets, key-lookup caches, native aggregate state/values, DML pending buffers, RETURNING results or index-build workspace exceed the statement memory budget (#1632, #1727, #1729, #1753, #1755, #1805, #1808) | — |
+| CD05018 | Retained SELECT sources/groups, window partitions/keys/frames/replay inputs/results, compound equality/multiset/sort/output state, ordered candidate buckets, key-lookup caches, aggregate state/values, DML pending buffers including MERGE actions, RETURNING results or index-build workspace exceed the statement memory budget (#1632, #1727, #1729, #1753, #1755, #1804, #1805, #1808) | — |
 | CD05019 | Serialized RETURNING value exceeds 256 levels, including the named projection wrapper (#1727) | — |
-| CD05020 | Shared expression/lookup/set-operation/window work budget exhausted across a statement's subqueries, expression sources, key joins and compounds (#1731, #1732, #1805) | — |
+| CD05020 | Shared work budget exhausted in subqueries, expression sources, key joins, MERGE probes, set operations or windows (#1731, #1732, #1804, #1805) | — |
 | CD05021 | Statement planning, EXPLAIN or evaluation needs more execution stack than the executing thread has left; the statement fails and the session stays open (#1803) | — |
-| CD05022 | MERGE execution is unavailable until OQ-M2; EXPLAIN MERGE remains available (#1804) | — |
+| CD05022 | Retired and reserved. OQ-M1 used this code for a planned MERGE awaiting execution support (#1804). | — |
+| CD05023 | Multiple MERGE INSERT actions select the same destination key (#1804) | — |
+| CD05024 | Replaying frames for registered aggregates or volatile aggregate arguments visits more than 1,000,000 members across the statement (#1805) | — |
 | CD07001 | Session belongs to another database | — |
 | CD07002 | Text transaction control requires the negotiated transaction-status capability (#1725) | — |
 | CD09001 | Collection handle is stale | — |
@@ -672,3 +684,9 @@ No model translates these codes yet; model-owned diagnostics belong with the fut
 | `InvalidUnicode` | Input contains an invalid Unicode scalar sequence |
 | `InvalidLexeme` | An explicit lexeme is empty, contains a null or exceeds 2,047 UTF-8 bytes |
 | `VectorTooLarge` | The vector's lexeme/position payload exceeds 1,048,575 bytes |
+| `QuerySyntax` | The input contains an unexpected token, an unclosed group, or an incomplete query expression |
+| `QueryTooLarge` | A query operand exceeds 2,046 UTF-8 bytes or its starting byte offset reaches 1,048,575 |
+| `QueryTooDeep` | The input or resulting expression exceeds 4,096 nesting levels |
+| `InvalidQueryDistance` | An input phrase distance falls outside 0 through 16,384 |
+| `UnsupportedQueryConstruct` | A Lucene query uses a construct outside the supported subset |
+| `InvalidRankWeights` | Fewer than four rank weights were supplied, or one of the first four exceeds one |

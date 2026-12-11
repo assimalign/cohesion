@@ -115,9 +115,12 @@ internal sealed partial class DocumentPlanner
         if (specification.Reference is null) { return specification; }
         if (!definitions.TryGetValue(specification.Reference, out var source))
         { throw new DocumentPlanningException("CD01042", ErrorMessages.WindowReferenceUnknown, specification.Location); }
+        if (source.Frame is not null)
+        { throw new DocumentPlanningException("CD01053", ErrorMessages.WindowFrameCopyInvalid, specification.Location); }
         if (specification.PartitionBy.Count > 0 || source.OrderBy.Count > 0 && specification.OrderBy.Count > 0)
         { throw new DocumentPlanningException("CD01043", ErrorMessages.WindowSpecificationInvalid, specification.Location); }
-        return new OqlWindowSpecification(source.PartitionBy, specification.OrderBy.Count > 0 ? specification.OrderBy : source.OrderBy, location: specification.Location);
+        return new OqlWindowSpecification(source.PartitionBy, specification.OrderBy.Count > 0 ? specification.OrderBy : source.OrderBy,
+            null, specification.Location, specification.Frame);
     }
 
     private static void ValidateWindows(OqlSelectExpression query, DocumentFunctionCatalog functions, IReadOnlySet<string>? outerNames)
@@ -126,12 +129,16 @@ internal sealed partial class DocumentPlanner
         foreach (var specification in definitions.Values) { ValidateKeys(specification); }
         foreach (var window in Windows(query))
         {
-            ValidateWindowCall(window);
-            ValidateKeys(ResolveWindow(window, definitions));
+            var specification = ResolveWindow(window, definitions);
+            ValidateKeys(specification);
+            if (specification.Frame is { } frame && !AcceptsWindowFrame(window))
+            { throw new DocumentPlanningException("CD01049", ErrorMessages.WindowFrameFunctionInvalid, frame.Location); }
         }
 
         void ValidateKeys(OqlWindowSpecification specification)
         {
+            if (specification.Frame is { } frame && specification.OrderBy.Count == 0)
+            { throw new DocumentPlanningException("CD01048", ErrorMessages.WindowFrameOrderRequired, frame.Location); }
             foreach (var key in specification.PartitionBy) { ValidateNoNestedWindow(key); Validate(key, true, functions: functions); ValidateQueryMetadata(key, query, outerNames); }
             foreach (var order in specification.OrderBy)
             {
@@ -153,21 +160,60 @@ internal sealed partial class DocumentPlanner
         foreach (var child in NestedChildren(expression)) { ValidateNoNestedWindow(child); }
     }
 
-    private static void ValidateWindowCall(OqlWindowExpression window)
+    // Ordinary aggregates and value functions can frame; the eight original ranking and navigation functions cannot.
+    private static bool AcceptsWindowFrame(OqlWindowExpression window) => OqlFunctions.Find(window.Call.Name)?.WindowKind
+        is null or OqlWindowFunctionKind.None or OqlWindowFunctionKind.FirstValue or OqlWindowFunctionKind.LastValue
+            or OqlWindowFunctionKind.NthValue or OqlWindowFunctionKind.RatioToReport;
+
+    private static void ValidateWindowCall(OqlWindowExpression window, DocumentFunctionCatalog functions)
     {
-        var function = OqlFunctions.Find(window.Call.Name);
-        if (function is null || function.WindowKind == OqlWindowFunctionKind.None || window.Call.Quantifier != OqlAggregateQuantifier.None)
+        var call = window.Call;
+        var metadata = OqlFunctions.Find(call.Name);
+        var kind = metadata?.WindowKind ?? OqlWindowFunctionKind.None;
+        if (kind == OqlWindowFunctionKind.None && !functions.IsAggregate(call.Name))
+        {
+            if (metadata is null && !functions.HasName(call.Name))
+            {
+                throw UnknownFunction(call.Name, call.Location ?? window.Location);
+            }
+            throw new DocumentPlanningException("CD01052", ErrorMessages.WindowFunctionRequired, call.Location ?? window.Location);
+        }
+        if (window.From is { } from && kind != OqlWindowFunctionKind.NthValue)
+        { throw new DocumentPlanningException("CD01050", ErrorMessages.WindowFromInvalid, from.Location); }
+        if (window.Nulls is { } nulls && kind is not (OqlWindowFunctionKind.Lag or OqlWindowFunctionKind.Lead
+            or OqlWindowFunctionKind.FirstValue or OqlWindowFunctionKind.LastValue or OqlWindowFunctionKind.NthValue))
+        { throw new DocumentPlanningException("CD01051", ErrorMessages.WindowNullsInvalid, nulls.Location); }
+        if (kind == OqlWindowFunctionKind.None)
+        {
+            bool star = call.Arguments.Count == 1 && call.Arguments[0] is OqlStarExpression;
+            if (call.Quantifier != OqlAggregateQuantifier.None && (call.Arguments.Count != 1 || star ||
+                call.Quantifier is not (OqlAggregateQuantifier.All or OqlAggregateQuantifier.Distinct)))
+            { throw new DocumentPlanningException("CD01029", ErrorMessages.AggregateQuantifierInvalid, call.Location); }
+            var function = functions.Find(call.Name, star ? 0 : call.Arguments.Count);
+            if (function is null)
+            { throw new DocumentPlanningException("CD00006", ErrorMessages.FunctionArgumentsInvalid, call.Location); }
+            if ((function.MinimumArguments == 0) != star)
+            { throw new DocumentPlanningException("CD05001", ErrorMessages.DocumentPlannerValidateFailure, call.Location); }
+            if (!star)
+            {
+                for (int index = 0; index < call.Arguments.Count; index++)
+                { ValidateFunctionKind(function, index, call.Arguments[index]); }
+            }
+            return;
+        }
+        if (call.Quantifier != OqlAggregateQuantifier.None)
         { throw new DocumentPlanningException("CK00001", ErrorMessages.WindowFunctionDeferred, window.Location); }
-        if (!function.AcceptsArity(window.Call.Arguments.Count))
+        if (!metadata!.AcceptsArity(call.Arguments.Count))
         { throw new DocumentPlanningException("CD00006", ErrorMessages.FunctionArgumentsInvalid, window.Location); }
-        if (function.WindowKind == OqlWindowFunctionKind.Ntile)
+        if (kind == OqlWindowFunctionKind.Ntile)
         { WindowInteger(window.Call.Arguments[0], positive: true); }
-        if (function.WindowKind is OqlWindowFunctionKind.Lag or OqlWindowFunctionKind.Lead && window.Call.Arguments.Count > 1)
+        if (kind == OqlWindowFunctionKind.NthValue)
+        { WindowInteger(call.Arguments[1], positive: true, nth: true); }
+        if (kind is OqlWindowFunctionKind.Lag or OqlWindowFunctionKind.Lead && window.Call.Arguments.Count > 1)
         { WindowInteger(window.Call.Arguments[1], positive: false); }
     }
 
-    // W1 deliberately accepts integer literals only; unknown SQL++ argument rules are refused.
-    internal static long WindowInteger(OqlExpression expression, bool positive)
+    internal static long WindowInteger(OqlExpression expression, bool positive, bool nth = false)
     {
         var value = expression;
         if (value is OqlUnaryExpression { Operator: "+" } sign) { value = sign.Operand; }
@@ -179,7 +225,7 @@ internal sealed partial class DocumentPlanner
             _ => null,
         } : null;
         if (number is long result && result >= (positive ? 1 : 0)) { return result; }
-        throw new DocumentPlanningException("CK00001", ErrorMessages.WindowIntegerDeferred, expression.Location);
+        throw new DocumentPlanningException("CK00001", nth ? ErrorMessages.WindowIndexDeferred : ErrorMessages.WindowIntegerDeferred, expression.Location);
     }
 
     internal static bool EquivalentWindowSpecifications(OqlWindowSpecification left, OqlWindowSpecification right, OqlSelectExpression query)
@@ -197,7 +243,24 @@ internal sealed partial class DocumentPlanner
         IReadOnlySet<string>? variables, DocumentBindingScopes scopes, DocumentBindingScope? leftScope, DocumentBindingScope? rightScope, int localDepth)
     {
         var definitions = WindowDefinitions(query);
-        return EquivalentExpression(left.Call, right.Call, query, variables, scopes, leftScope, rightScope, localDepth) &&
-            EquivalentWindowSpecifications(ResolveWindow(left, definitions), ResolveWindow(right, definitions), query);
+        var leftSpec = ResolveWindow(left, definitions);
+        var rightSpec = ResolveWindow(right, definitions);
+        return (left.From?.Last == true) == (right.From?.Last == true) &&
+            (left.Nulls?.Ignore == true) == (right.Nulls?.Ignore == true) &&
+            EquivalentFrames(leftSpec.Frame, rightSpec.Frame, leftSpec.OrderBy.Count != 0 &&
+                OqlFunctions.Find(left.Call.Name)?.WindowKind != OqlWindowFunctionKind.RatioToReport) &&
+            EquivalentExpression(left.Call, right.Call, query, variables, scopes, leftScope, rightScope, localDepth) &&
+            EquivalentWindowSpecifications(leftSpec, rightSpec, query);
+    }
+
+    private static bool EquivalentFrames(OqlWindowFrame? left, OqlWindowFrame? right, bool orderedDefault)
+    {
+        if (ReferenceEquals(left, right)) { return true; }
+        var defaultEnd = orderedDefault ? OqlWindowBoundKind.CurrentRow : OqlWindowBoundKind.UnboundedFollowing;
+        return (left?.Unit ?? OqlWindowFrameUnit.Range) == (right?.Unit ?? OqlWindowFrameUnit.Range) &&
+            (left?.Start.Kind ?? OqlWindowBoundKind.UnboundedPreceding) == (right?.Start.Kind ?? OqlWindowBoundKind.UnboundedPreceding) &&
+            (left?.Start.Offset ?? 0) == (right?.Start.Offset ?? 0) &&
+            (left?.End.Kind ?? defaultEnd) == (right?.End.Kind ?? defaultEnd) &&
+            (left?.End.Offset ?? 0) == (right?.End.Offset ?? 0);
     }
 }

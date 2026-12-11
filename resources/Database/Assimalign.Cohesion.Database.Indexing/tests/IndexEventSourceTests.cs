@@ -17,8 +17,8 @@ namespace Assimalign.Cohesion.Database.Indexing.Tests;
 
 /// <summary>
 /// The B+Tree index's event source against the repository's EventSource convention
-/// (<c>.claude/rules/event-source.md</c>) and the plan of record's catalog
-/// (<c>docs/programs/DATABASE_EVENT_SOURCES_PLAN.md</c>, §4.4): each event is raised once by a real
+/// (<c>.claude/rules/event-source.md</c>) and the catalog in the Indexing project's
+/// <c>docs/DESIGN.md#diagnostics</c>. Each event is raised once by a real
 /// operation on a real tree over a real storage, with its declared payload.
 /// </summary>
 /// <remarks>

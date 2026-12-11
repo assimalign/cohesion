@@ -40,7 +40,7 @@ public sealed partial class SqlBatch06IntegrationTests : IDisposable
         _ => throw new ArgumentOutOfRangeException(nameof(shape)),
     };
 
-    [Theory(DisplayName = "Cohesion Test [Sql] - Batch 6 combined spill chains preserve archived batch-5 completions and refusals (#1789, #1828)")]
+    [Theory(DisplayName = "Cohesion Test [Sql] - Combined spill chains preserve archived results and oversized INSERT sources refuse (#1789, #1828)")]
     [InlineData(0)] [InlineData(1)] [InlineData(2)] [InlineData(3)] [InlineData(4)]
     public async Task ExecuteAsync_CombinedSpillSweep_ShouldKeepArchivedCapability(int shape)
     {
@@ -54,7 +54,14 @@ public sealed partial class SqlBatch06IntegrationTests : IDisposable
                 // Act
                 var actual = await ExecuteAsync(shape, grant, zeroQuota, "");
                 string key = $"sweep-{shape}-{zeroQuota}-{grant}";
-                CheckArchived(key, actual);
+                if (shape is 3 or 4 && grant < fitting.PeakMemory)
+                {
+                    actual.Code.ShouldBe("CS05067", key);
+                }
+                else
+                {
+                    CheckArchived(key, actual);
+                }
 
                 // Assert: completion includes row order, CLR values, metadata, calls, sequence and visits.
                 if (actual.Code == "ok") { actual.Semantics.ShouldBe(fitting.Semantics, key); }
@@ -102,13 +109,14 @@ public sealed partial class SqlBatch06IntegrationTests : IDisposable
         await session.ExecuteAsync("CREATE TABLE sink(id BIGINT,seq BIGINT)"); await session.ExecuteAsync("CREATE SEQUENCE s");
         string code = "ok", detail = "", metadata = "", resultType = "";
         var rows = new List<string>();
-        long records = 0, pairs = 0, spill = 0, affected = -1;
+        long records = 0, pairs = 0, spill = 0, affected = -1, peakMemory = 0;
         try
         {
             var result = await session.ExecuteAsync(prefix + Query(shape), cancellationToken: CancellationToken.None);
             resultType = result.GetType().Name; affected = result.AffectedCount;
             var metrics = session.LastStatementMetrics!;
             records = metrics.RecordsExamined; pairs = metrics.JoinCandidatePairs;
+            peakMemory = metrics.PeakHashMemoryBytes;
             spill = SqlSortSpillMetrics.For(metrics)?.PeakBytes ?? 0;
             if (result is DatabaseResultSet set) { await ReadAsync(set); }
             metrics.HashMemoryBytes.ShouldBe(0); metrics.PlainSelectMemoryBytes.ShouldBe(0);
@@ -142,7 +150,7 @@ public sealed partial class SqlBatch06IntegrationTests : IDisposable
         { Directory.EnumerateFiles(engine.TempSpace!.DirectoryPath, "*.ctmp", SearchOption.AllDirectories).ShouldBeEmpty(); }
         if (prefix.Length > 0 && code == "ok") { detail = string.Join('\n', rows); }
         string semantics = $"{rows.Count},{Hash(rows)},{Hash([metadata])},{calls.Count},{Hash(calls.Select(v => v.ToString(CultureInfo.InvariantCulture)))},{sequence},{records},{pairs},{affected}";
-        return new(code, semantics, calls.Count, records, spill, resultType, detail);
+        return new(code, semantics, calls.Count, records, spill, resultType, detail, peakMemory);
 
         async Task ReadAsync(DatabaseResultSet set)
         {
@@ -157,7 +165,7 @@ public sealed partial class SqlBatch06IntegrationTests : IDisposable
 
     private static string Cell(object? value) => value is null ? "NULL" : value.GetType().Name + ":" + Convert.ToString(value, CultureInfo.InvariantCulture);
     private static string Hash(IEnumerable<string> values) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join('\n', values))));
-    private sealed record Outcome(string Code, string Semantics, int Calls, long Records, long SpillBytes, string ResultType, string Detail);
+    private sealed record Outcome(string Code, string Semantics, int Calls, long Records, long SpillBytes, string ResultType, string Detail, long PeakMemory);
     [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_bytes")]
     private static extern ref long TempBytes(StorageTempSpace space);
 }

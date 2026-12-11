@@ -74,7 +74,7 @@ internal sealed class SqlWindowPartitionSpool : IDisposable
     // readers when the remaining statement grant is tight.
     internal bool TryReserveDequeMemory(long bytes)
     {
-        if (bytes > (_budget - _metrics.HashMemoryBytes) / 8) { return false; }
+        if (bytes > _metrics.AvailableWithSeenWorkspace(_budget) / 8) { return false; }
         ReserveMapMemory(bytes);
         return true;
     }
