@@ -142,7 +142,9 @@ internal static class SqlMigrationDefaultLiteral
     }
 
     private static IEnumerable<SqlExpression> Expressions(SqlQueryBodyExpression query)
-        => query is SqlSelectExpression { Windows.Count: > 0 } select
+        => query is SqlSelectExpression { DistinctOn.Count: > 0 } distinct
+            ? OrdinaryExpressions(query).Concat(distinct.DistinctOn).Concat(WindowDefinitions(distinct))
+            : query is SqlSelectExpression { Windows.Count: > 0 } select
             ? OrdinaryExpressions(query).Concat(WindowDefinitions(select)) : OrdinaryExpressions(query);
 
     private static IEnumerable<SqlExpression> WindowDefinitions(SqlSelectExpression select)
