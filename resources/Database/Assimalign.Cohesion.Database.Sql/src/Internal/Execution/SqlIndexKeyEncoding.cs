@@ -16,7 +16,7 @@ internal static class SqlIndexKeyEncoding
     {
         DatabaseType.String or DatabaseType.Json => collation == Collation.Binary,
         DatabaseType.Boolean or DatabaseType.Int8 or DatabaseType.Int16 or DatabaseType.Int32 or DatabaseType.Int64
-            or DatabaseType.Decimal or DatabaseType.Binary or DatabaseType.JsonBinary or DatabaseType.Guid
+            or DatabaseType.Decimal or DatabaseType.Binary or DatabaseType.Guid
             or DatabaseType.Date or DatabaseType.Time or DatabaseType.TimeSpan => true,
         _ => false,
     };

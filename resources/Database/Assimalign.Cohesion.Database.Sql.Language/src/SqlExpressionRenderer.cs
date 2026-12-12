@@ -382,7 +382,8 @@ public static partial class SqlExpressionRenderer
             (distinct.IsNegated ? " IS NOT DISTINCT FROM " : " IS DISTINCT FROM ") + Operand(distinct.Right, comparisonLevel),
         SqlBooleanTestExpression test => Operand(test.Operand, concatLevel) + (test.IsNegated ? " IS NOT " : " IS ") + test.TruthValue.ToString().ToUpperInvariant(),
         SqlJsonFunctionExpression json => JsonFunction(json),
-        SqlIsJsonExpression json => Operand(json.Operand, concatLevel) + (json.IsNegated ? " IS NOT JSON " : " IS JSON ") + json.Kind.ToString().ToUpperInvariant(),
+        SqlIsJsonExpression json => Operand(json.Operand, concatLevel) + (json.IsNegated ? " IS NOT JSON " : " IS JSON ") + json.Kind.ToString().ToUpperInvariant()
+            + (json.WithUniqueKeys ? " WITH UNIQUE KEYS" : string.Empty),
         SqlIsNullExpression isNull => Operand(isNull.Operand, concatLevel) + (isNull.IsNegated ? " IS NOT NULL" : " IS NULL"),
         SqlBetweenExpression between => Operand(between.Operand, concatLevel) + (between.IsNegated ? " NOT BETWEEN " : " BETWEEN ") +
             Operand(between.Low, concatLevel) + " AND " + Operand(between.High, concatLevel),

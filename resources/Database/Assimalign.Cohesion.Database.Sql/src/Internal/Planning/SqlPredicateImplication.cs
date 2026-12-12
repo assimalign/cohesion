@@ -164,7 +164,7 @@ internal static class SqlPredicateImplication
                 q.Syntax.Path is SqlLiteralExpression && p.Syntax.Path is SqlLiteralExpression &&
                 SqlPersistedExpression.AreEquivalent(q.Syntax.Path, p.Syntax.Path) && Same(q.Context, p.Context, offset) &&
                 Same(q.Conversion, p.Conversion, offset) && SameOptional(q.EmptyDefault, p.EmptyDefault, offset) && SameOptional(q.ErrorDefault, p.ErrorDefault, offset),
-            (SqlBoundIsJson q, SqlBoundIsJson p) => q.Source == p.Source && q.JsonKind == p.JsonKind && q.IsNegated == p.IsNegated &&
+            (SqlBoundIsJson q, SqlBoundIsJson p) => q.Source == p.Source && q.JsonKind == p.JsonKind && q.IsNegated == p.IsNegated && q.WithUniqueKeys == p.WithUniqueKeys &&
                 Same(q.Operand, p.Operand, offset),
             (SqlBoundIsNull q, SqlBoundIsNull p) => q.IsNegated == p.IsNegated && Same(q.Operand, p.Operand, offset),
             (SqlBoundBooleanTest q, SqlBoundBooleanTest p) => q.IsNegated == p.IsNegated && q.TruthValue == p.TruthValue && Same(q.Operand, p.Operand, offset),
@@ -218,6 +218,8 @@ internal static class SqlPredicateImplication
             case DateTimeOffset timestamp:
                 var other = (DateTimeOffset)predicate;
                 return timestamp.Ticks == other.Ticks && timestamp.Offset == other.Offset;
+            case SqlJsonbValue jsonb:
+                return jsonb.Text.AsSpan().SequenceEqual(((SqlJsonbValue)predicate).Text);
             case byte[] bytes:
                 return bytes.AsSpan().SequenceEqual((byte[])predicate);
             default:
@@ -322,7 +324,8 @@ internal static class SqlPredicateImplication
             SqlBoundBinary binary => "(" + Render(binary.Left) + " " + Operator(binary.Operator) + " " + Render(binary.Right) + ")",
             SqlBoundJsonAccess json => "(" + Render(json.Operand) + string.Concat(json.Steps.Select((step, index) =>
                 (json.AsText && index == json.Steps.Length - 1 ? " ->> " : " -> ") + Render(step.Selector))) + ")",
-            SqlBoundIsJson json => Render(json.Operand) + (json.IsNegated ? " IS NOT JSON " : " IS JSON ") + json.JsonKind.ToString().ToUpperInvariant(),
+            SqlBoundIsJson json => Render(json.Operand) + (json.IsNegated ? " IS NOT JSON " : " IS JSON ") + json.JsonKind.ToString().ToUpperInvariant()
+                + (json.WithUniqueKeys ? " WITH UNIQUE KEYS" : string.Empty),
             SqlBoundJsonFunction json => SqlExpressionRenderer.Render(json.Syntax),
             SqlBoundIsNull test => Render(test.Operand) + (test.IsNegated ? " IS NOT NULL" : " IS NULL"),
             SqlBoundCall call => call.Function.Name + "(" + string.Join(", ", call.Arguments.Select(Render)) + ")",

@@ -327,10 +327,11 @@ public sealed class SqlPredicateExecutionTests
         var error = await Should.ThrowAsync<SqlDataStorageFormatException>(async () => await reopened.OpenDatabaseAsync("db", CancellationToken.None));
         // Assert
         error.Message.ShouldContain("uses data-storage format 24", Case.Sensitive);
-        error.Message.ShouldContain("supports only format 41", Case.Sensitive);
+        error.Message.ShouldContain("supports only format 42", Case.Sensitive);
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql] - Persisted predicates: equality distinguishes truth, negation and ESCAPE")]
+    [InlineData("flag IS JSON VALUE WITH UNIQUE KEYS", "flag IS JSON VALUE")]
     [InlineData("flag IS TRUE", "flag IS FALSE")]
     [InlineData("flag IS TRUE", "flag IS NOT TRUE")]
     [InlineData("a IS DISTINCT FROM b", "a IS NOT DISTINCT FROM b")]

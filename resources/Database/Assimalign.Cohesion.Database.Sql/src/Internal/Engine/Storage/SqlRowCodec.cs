@@ -57,6 +57,7 @@ internal static class SqlRowCodec
     /// The format version of the database's data storage (rows and the index
     /// trees that share its file set) this engine reads and writes, persisted in
     /// the catalog. Format 41 records ordered INCLUDE columns and their leaf payload tuple.
+    /// Format 42 stores canonical JSONB text and indexes its structural comparison key.
     /// Format 40 stores foreign-key timing in table extension 9.
     /// Format 39 added physical index owners. Format 38 added hash-only applied-schema history (kind 20, #1779);
     /// 37 requires joint publication for every deferred migration (#1778);
@@ -98,7 +99,7 @@ internal static class SqlRowCodec
     /// There is no upgrade path (owner decisions of 2026-10-01 and 2026-10-02;
     /// upgrades are #1152).
     /// </summary>
-    internal const int RecordSpaceFormatVersion = 41;
+    internal const int RecordSpaceFormatVersion = 42;
 
     /// <summary>
     /// The size of the fixed version-stamp header preceding the tuple payload.
@@ -270,6 +271,11 @@ internal static class SqlRowCodec
             writer.AppendString(value is SqlCharacter character ? character.Text : ((string)value).TrimEnd(' '), collation);
             return;
         }
+        if (type == DatabaseType.JsonBinary && value is not null)
+        {
+            writer.AppendBinary(SqlJsonbValue.Normalize(value).Key);
+            return;
+        }
         AppendValue(writer, type, ToKeyIdentity(value), collation);
     }
 
@@ -374,7 +380,8 @@ internal static class SqlRowCodec
             case DatabaseType.Decimal: writer.AppendDecimal((decimal)value); break;
             case DatabaseType.Character: writer.AppendString(((SqlCharacter)value).Value, collation ?? Collation.Binary); break;
             case DatabaseType.String or DatabaseType.Json: writer.AppendString((string)value, collation ?? Collation.Binary); break;
-            case DatabaseType.Binary or DatabaseType.JsonBinary: writer.AppendBinary((byte[])value); break;
+            case DatabaseType.Binary: writer.AppendBinary((byte[])value); break;
+            case DatabaseType.JsonBinary: writer.AppendBinary(SqlJsonbValue.Normalize(value).Text); break;
             case DatabaseType.Date: writer.AppendDate((DateOnly)value); break;
             case DatabaseType.Time: writer.AppendTime((TimeOnly)value); break;
             case DatabaseType.DateTime: writer.AppendDateTime((DateTime)value); break;
@@ -454,7 +461,8 @@ internal static class SqlRowCodec
             DatabaseType.Decimal => reader.ReadDecimal(),
             DatabaseType.Character => new SqlCharacter(reader.ReadString(out _)),
             DatabaseType.String or DatabaseType.Json => reader.ReadString(out _),
-            DatabaseType.Binary or DatabaseType.JsonBinary => ReadBinary(ref reader),
+            DatabaseType.Binary => ReadBinary(ref reader),
+            DatabaseType.JsonBinary => SqlJsonbValue.FromCanonical(ReadBinary(ref reader)),
             DatabaseType.Date => reader.ReadDate(),
             DatabaseType.Time => reader.ReadTime(),
             DatabaseType.DateTime => reader.ReadDateTime(),

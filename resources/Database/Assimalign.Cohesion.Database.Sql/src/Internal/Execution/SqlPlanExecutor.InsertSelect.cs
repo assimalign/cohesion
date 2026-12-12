@@ -50,7 +50,7 @@ internal sealed partial class SqlPlanExecutor
                 var row = new object?[sourceRow.FieldCount];
                 for (int i = 0; i < row.Length; i++)
                 {
-                    row[i] = SqlCharacter.Input(sourceRow.GetValue(i), source.Columns[i].Type);
+                    row[i] = SqlMaterializedRow.ReadValue(sourceRow, i, source.Columns[i].Type);
                 }
                 if (!SkipsDmlReservation("copy")) { ReserveSelectRow(ref retained, row); }
                 rows.Add(row);

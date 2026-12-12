@@ -207,18 +207,16 @@ public sealed partial class SqlQueryParser
                     else if (IsWord(ref lexer, "ARRAY")) { kind = SqlJsonKind.Array; jsonEnd = CurrentTokenEnd(ref lexer); Advance(ref lexer); }
                     else if (IsWord(ref lexer, "OBJECT")) { kind = SqlJsonKind.Object; jsonEnd = CurrentTokenEnd(ref lexer); Advance(ref lexer); }
                     else if (IsWord(ref lexer, "SCALAR")) { kind = SqlJsonKind.Scalar; jsonEnd = CurrentTokenEnd(ref lexer); Advance(ref lexer); }
-                    if (IsWord(ref lexer, "WITH") || IsWord(ref lexer, "WITHOUT"))
+                    bool withUniqueKeys = false;
+                    if ((IsWord(ref lexer, "WITH") || IsWord(ref lexer, "WITHOUT")) && NextWord(lexer, "UNIQUE"))
                     {
-                        string option = CurrentText(ref lexer).ToUpperInvariant();
-                        int optionEnd = CurrentTokenEnd(ref lexer);
+                        withUniqueKeys = IsWord(ref lexer, "WITH");
                         Advance(ref lexer);
-                        if (IsWord(ref lexer, "UNIQUE")) { optionEnd = CurrentTokenEnd(ref lexer); Advance(ref lexer); }
-                        if (IsWord(ref lexer, "KEYS")) { optionEnd = CurrentTokenEnd(ref lexer); Advance(ref lexer); }
-                        RequireSkippedConstruct(pos, optionEnd, "IS JSON " + option + " UNIQUE KEYS");
-                        SkipQueryRemainder(ref lexer);
-                        break;
+                        Advance(ref lexer); // UNIQUE
+                        if (IsWord(ref lexer, "KEYS")) { Advance(ref lexer); }
+                        jsonEnd = _lastTokenEnd;
                     }
-                    left = Nest(ref lexer, new SqlIsJsonExpression(left, kind, negated, Location.Create(1, 1, pos, jsonEnd)));
+                    left = Nest(ref lexer, new SqlIsJsonExpression(left, kind, negated, withUniqueKeys, Location.Create(1, 1, pos, jsonEnd)));
                     previous = 1;
                     continue;
                 }

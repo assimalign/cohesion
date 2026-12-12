@@ -897,7 +897,7 @@ Utf8.FromUtf16; malformed text retains raw UTF-16 tags so NULs and unpaired surr
 exactly. Text decoding allocates one string without an intermediate char array. CHAR preserves
 its padded Value and reconstructs Text; binary decoding owns a new array. Decimal bits, IEEE
 payloads/signed zero, all DateTime bits and DateTimeOffset's offset survive unchanged.
-JSON projections are strings; JSONB projections are byte[]. Signed SQL numerics, Boolean,
+JSON projections are strings. The JSONB spill-row tag carries length-prefixed canonical UTF-8 and restores the JSONB type and numeric display scale. Signed SQL numerics, Boolean,
 string, CHAR, binary, DateOnly, TimeOnly, DateTime, DateTimeOffset, TimeSpan and Guid are
 supported, as are uncoerced byte/ushort/uint/ulong/char parameters. Unknown objects refuse
 TryEncode; malformed or unknown row formats refuse TryDecode. Caller-owned TryWrite scratch
@@ -913,7 +913,7 @@ The caller holds an initially zero family per key column for the whole sort, inc
 buffered before the first spill. A non-NULL value establishes its column's family; a second
 family returns false so SQ-L2b keeps CS05067. NULL establishes nothing. Families follow
 SqlValueComparer exactly: signed SQL numerics together, string/SqlCharacter together,
-DateOnly/DateTime/DateTimeOffset together, and separate byte[], Boolean, TimeOnly, TimeSpan,
+DateOnly/DateTime/DateTimeOffset together, and separate JSONB, byte[], Boolean, TimeOnly, TimeSpan,
 Guid, byte, ushort, uint, ulong and char families. This may refuse even when an earlier key
 column would prevent the incompatible values from being compared; over-refusal is accepted
 because refusal is today's behavior. Every component is prefix-free within a family, which
@@ -1134,7 +1134,7 @@ storage type. Non-NULL ascending values keep their previous bytes, except floati
 zero and NaN: SQL canonicalizes signed zeros and moves NaN below negative infinity to match
 SqlValueComparer. The shared Indexing/Types encodings and page layouts are unchanged, so their
 format versions do not change. Row storage retains the original values. SQL catalog/record-space
-format 36 introduced the default key order (#1787); current format 41 retains index
+format 36 introduced the default key order (#1787); current format 42 retains index
 extension 3 for plain key indexes and adds extension 4 for indexes with included columns. Compiled
 schema v12 carries the same effective orders. All three enums use AscendingNullsFirst = 0,
 AscendingNullsLast = 1, DescendingNullsFirst = 2 and DescendingNullsLast = 3; bit 0 means NULLS
@@ -1189,7 +1189,7 @@ its metadata changes. Planning takes the existing catalog lock only to obtain th
 vector, then matches outside it. The precheck and allocating pass share one matcher and reuse
 ordinary access's validated equality prefix and partial-index proof. Declining orders allocate
 neither an index list nor candidate paths. Complete unique equality lookups bypass ordered
-candidate construction and costing probes because at most one row can qualify. Integer, decimal, IEEE, Boolean, binary, GUID, temporal
+candidate construction and costing probes because at most one row can qualify. Integer, decimal, IEEE, Boolean, binary, JSONB, GUID, temporal
 and index-backed text/CHAR codecs have the same order as the SQL comparer. JSON ordering remains
 on the existing sorter. Queries with scalar subqueries, volatile projections, recursive demand,
 joins, groups or windows retain their existing sorting operators. Plain DISTINCT can omit sorting but
@@ -1262,7 +1262,7 @@ and fresh READ COMMITTED transactions, with deterministic monitor-entry counters
 
 CREATE [UNIQUE] INDEX accepts WHERE with an immutable Boolean row predicate. The engine
 stores canonical text, column dependencies and exact function-call identities in index
-extension 3 or, for an index with included columns, extension 4. Current catalog/record-space format 41 refuses all earlier files before writable data recovery;
+extension 3 or, for an index with included columns, extension 4. Current catalog/record-space format 42 refuses all earlier files before writable data recovery;
 compiled-schema v12 retains CompiledSchemaIndex.Predicate (introduced in v10) and refuses earlier artifacts.
 No upgrade reader or wire change is introduced. Defaults remain unconditional indexes and
 no predicate. FALSE and UNKNOWN rows have no entry. A partial UNIQUE index permits repeated
@@ -2550,7 +2550,7 @@ canonical body. FROM-less correlated projections also retain provenance when the
 display name differs from the referenced column, or that column was already synthesized.
 An authored view name identical to a synthesized name is also expressed
 as a derived column list in that body; different catalog names already prove an explicit
-list supplied them. Star expansion avoids inventing aliases for synthesized names. That change retained SQL format 37; format 38 added applied-schema history and never shipped on its own; current format 41 records physical index owners.
+list supplied them. Star expansion avoids inventing aliases for synthesized names. That change retained SQL format 37; format 38 added applied-schema history and never shipped on its own; current format 42 records physical index owners.
 An older frozen star's same-name AS alias is indistinguishable from an authored re-alias;
 stored-body binding conservatively retains synthesized provenance for that shape (CS01015).
 New fully named same-name re-alias views persist an explicit output list. A mixed view can
@@ -2560,7 +2560,7 @@ An older explicit view column list matching a generated name is ambiguous too: t
 legacy(column1) AS SELECT CAST(1 AS BIGINT) as that body alone plus the name column1.
 It conservatively retains synthesized provenance and refuses NATURAL with CS01015; wrapping
 the view in a derived query with an explicit column list or recreating it resolves this. A reopen fixture writes the base's
-exact body and column contract through the unchanged kind-17 catalog writer in current format 41,
+exact body and column contract through the unchanged kind-17 catalog writer in current format 42,
 alongside a new view whose stored wrapper retains the explicit list. No format changes.
 Each BindItem join checks cancellation; NATURAL skips merged-column scans until a binding
 actually has UsingColumns. A synchronous parameter-read witness tests cancellation after
@@ -3437,7 +3437,7 @@ another cell, later row, function call, DEFAULT assignment or stored value.
 | Converted literal DEFAULT, including an ADD COLUMN missing tail | DefaultValue copies the cached value once per supplied row. Expression defaults use evaluator delivery. |
 | Scalar subquery or grouped key/aggregate slot | Delivery copies the retained slot value for each use, including native aggregate results. |
 | Repeated projections and join fanout | An owned cell's first projection transfers it; repeated projections detach. Join delivery copies selected retained outer/buffered-inner columns, including indexed inputs retained by later steps; the final indexed inner decodes afresh and transfers. Predicates, discarded candidates and unprojected columns never copy. |
-| Stored Binary/JsonBinary component, by scan or seek | SqlRowCodec reads a fresh nonempty array and transfers it. Only the decoder's shared empty array is replaced at this source. |
+| Stored binary or JSONB component, by scan or seek | The decoder owns the heap bytes. A JSONB cell retains its private canonical bytes and detaches the public result payload. |
 | System/catalog views | Enumerators emit strings and immutable scalars, including rendered DEFAULT text; none exposes a catalog byte array. Binary expressions over these views use the same evaluator delivery. |
 
 Heap scans and heap-fetching seeks decode the stored row. A covered scan reads available key
@@ -4470,9 +4470,10 @@ flowchart LR
   `SqlCast.Create<TSource, TTarget>` maps the CLR types as the typed function shorthands do
   and refuses a CLR type that is not its SQL type's storage. The engine's conversions
   (`SqlStandardCasts`) register through the same AddCast and resolve in the same catalog.
-  Typed shorthands create ordinary storage pairs. JSON and JSONB share CLR string/byte[]
-  representations with TEXT/BYTEA, so their built-in entries use the assembly-local constructor;
-  no public API, visibility grant or new storage wrapper is needed. The bound CAST retains
+  Typed shorthands create ordinary storage pairs. The built-in JSON and JSONB entries use the
+  assembly-local constructor to distinguish their SQL identities from TEXT and BYTEA. A JSONB
+  cell carries canonical UTF-8 inside the engine. Application conversions receive bytes at this
+  boundary. The bound CAST retains
   the source SQL identity so explicit JSON-to-scalar pairs apply JSON kind conversion,
   rather than accidentally treating them as text casts (#1722). All 19 shared SQL types are covered by the
   [dialect matrix](../../Assimalign.Cohesion.Database.Sql.Language/docs/DIALECT.md#explicit-conversion-cast-1022-e3).
@@ -4500,9 +4501,8 @@ flowchart LR
   (datetime.c:4675-4694,4875-4890). TimeSpan normalizes mixed-sign fields to one duration before
   formatting, and every emitted form still passes through SqlLiteralText on input.
   JSON input uses JsonDocument at depth 128 and strict UTF-8, with no reflection or JsonSerializer.
-  JSON text is preserved; JSONB is the same validated UTF-8 without normalization, so equality
-  stays byte equality. A future binary format needs a migration. JSON/JSONB assignments
-  now validate input through SqlJsonAccess before storage (#1722). Binary-producing casts detach delivery through the same
+  JSON keeps its validated input text. A cast or assignment to JSONB admits and normalizes
+  one value through SqlJsonbValue. The heap and result spools retain its canonical UTF-8. Binary-producing casts detach delivery through the same
   ownership path as application casts, including folded/shared constants and empty arrays.
 - **Allocation-free cast lookup (#1422).** The frozen cast index uses a value key holding storage
   ordinals and case-insensitive domain names. Lookup preserves domain-to-domain, domain-to-base,
@@ -6025,7 +6025,7 @@ project reference or InternalsVisibleTo change is required.
   bound, then uniqueness, then name — deterministic), extended by range bounds
   on the next key column. **Range sargability is a type matrix**: only types
   whose evaluator comparison order provably equals the key codec's byte order
-  (integers, decimal, boolean, temporal types and strings under matching
+  (integers, decimal, boolean, JSONB, temporal types and strings under matching
   byte-expressible collations) get range seeks; floats, Guid, binary and json remain equality-only.
   String predicates with expression/index collation mismatch scan. Everything else — `OR` at the top level,
   computed columns, column-to-column comparisons, null comparands — falls
@@ -6112,7 +6112,7 @@ project reference or InternalsVisibleTo change is required.
   format, no upgrade path.** The catalog stores the format version of the whole
   data file set, rows and the index trees that ride it (a kind-4 record for
   versions 1–3, a kind-8 record from version 4). The engine reads and writes
-  format 41 only: format 6's stamped rows in per-object page chains whose index keys use the
+  format 42 only: format 6's stamped rows in per-object page chains whose index keys use the
   temporal identity encoding (#1099, below), in index trees of B-tree page format
   2, which order entries by key, entry reference and writer (#1194,
   `Database.Indexing` DESIGN), decoded through each table's physical column
@@ -6787,10 +6787,10 @@ contain indexed values. No new diagnostic identity or wire format is introduced.
 
 ## Included index columns (#1739)
 
-SQL data-storage format 41 stores the ordered names of included columns in catalog index
+SQL data-storage format 42 stores the ordered names of included columns in catalog index
 extension 4. After the key order vector, the record carries a positive count and that many
 binary-collation names. An index with keys alone keeps its extension 3 record and empty leaf
-payload. The engine stamps every new database with 41. The catalog marker gates open before
+payload. The engine stamps every new database with 42. The catalog marker gates open before
 writable data recovery, including when the previous engine encounters an unknown index
 extension. B-tree page format 3 already stores optional leaf payloads.
 
@@ -6865,7 +6865,8 @@ storage-corruption channel.
 
 | Stored key type | Value available for residuals, ordering and projection |
 | --- | --- |
-| BOOLEAN, signed 8/16/32/64-bit integers, DECIMAL, BINARY, JSONB, DATE, TIME, INTERVAL, UUID | Yes. Reversing the component direction and decoding the typed bytes recovers the heap codec's result. |
+| BOOLEAN, signed 8/16/32/64-bit integers, DECIMAL, BINARY, DATE, TIME, INTERVAL, UUID | Yes. Reversing the component direction and decoding the typed bytes recovers the heap codec's result. |
+| JSONB | No. Structural key bytes omit numeric display scale. An included JSONB column carries its complete heap value. |
 | TEXT/VARCHAR and JSON | Yes under binary collation. Case- or accent-insensitive keys lose spelling. Invariant collation cannot back a SQL index. |
 | REAL and DOUBLE PRECISION | No. SQL canonicalizes signed zeros and NaNs for comparison. |
 | TIMESTAMP and TIMESTAMP WITH TIME ZONE | No. Instant ordering cannot recover the original kind or offset for all stored inputs. |
@@ -6922,7 +6923,7 @@ fetch. An ordinary heap-fetching seek keeps IndexSeek or OrderedIndexScan, inclu
 finds no candidates.
 The statement metrics expose IndexEntriesRead and BaseRowsFetched for a top-level single-table
 SELECT. Access selection is transient. Views store query text, and compiled-schema v12 has no
-physical scan field. SQL format 41, catalog index extensions 3/4, B-tree page format 3,
+physical scan field. SQL format 42, catalog index extensions 3/4, B-tree page format 3,
 protocol 2.1 and SQL result-header format 2 retain their encodings. The eight EXPLAIN columns
 carry the new operator and counters in the existing Operator and Detail cells.
 
@@ -9741,6 +9742,48 @@ successful result is preserved and the session stays reusable. Both the 4,096-en
 and 1 MiB bounds include the notice. See [wire policy](WIRE-PROTOCOL.md#negotiated-statement-diagnostics-1105).
 
 
+## JSONB storage and comparison
+
+SQL record-space format 42 stores canonical JSONB UTF-8 in the ordinary variable-length
+heap component. The existing catalog gate returns CS06041 for earlier or newer formats
+before writable data recovery. Format 41 stored raw bytes in both rows and indexes.
+A database must be created with the current engine.
+
+SqlJsonbValue.Normalize is the admission point for SQL casts, assignments and typed
+function results. Already-admitted cells can be shared internally. The row and key writers
+also check admission. Current-format heap reads, temp-row reads and arrow results from
+a canonical subtree can wrap their owned bytes directly. Public results and the wire
+carry UTF-8 text in the existing binary payload with JSONB column metadata.
+
+The same renderer used for SQL/JSON output sorts and deduplicates object members and
+expands numbers with decimal-string arithmetic. Normalization validates the whole value,
+including overwritten members, at a maximum nesting depth of 128. A 64 MiB per-value
+work budget covers parsing, member tables, numeric expansion and rendering. It charges
+64 bytes per input UTF-16 unit or input byte plus 256 bytes before parsing and checks
+the expanded UTF-8 size before constructing the stored byte array. The renderer also
+enforces its visit limit. Numeric overflow uses CS02084 and exhausted normalization
+work or memory uses CS05094. The representative small-value allocation test includes
+normalization and the first comparison key.
+
+On first comparison, hashing or index encoding, an iterative UTF-8 reader constructs
+a key once per immutable cell. Later comparisons compare those bytes directly. Each
+token starts with a type rank. Only a root empty array ranks below JSON null. Arrays
+and objects carry a four-byte big-endian element or pair count, then their child tokens.
+Objects emit successive key/value pairs in canonical member order. Strings and member
+names compare by decoded UTF-8 with a zero terminator. Admission excludes U+0000.
+Numbers carry a sign class. Nonzero numbers carry a signed-order big-endian decimal
+magnitude followed by significant digits and a terminator. Negative magnitudes and
+digits have their bytes complemented, including the terminator. Display-scale zeros
+do not take part in equality. This works identically beyond the CLR decimal range.
+
+Predicates, grouping, hash joins, DISTINCT, set operations and sort keys use this
+identity. The B-tree wraps it as one escaped binary component and applies the ordinary
+direction and NULL transformation. Seeks with different numeric scales therefore find
+the same key. A primary or unique constraint rejects a second equivalent value.
+A key-only projection cannot recover the original scale. Heap and INCLUDE payloads
+retain it, as do spilled hash groups and sort rows. The dialect specifies how to
+apply the count, type, member and number comparisons in order.
+
 ## SQL/JSON path execution (#1722, SQ-N2)
 
 SqlJsonFunctionExpression retains context, path, RETURNING, wrapper, quotes and both
@@ -9760,8 +9803,7 @@ Context conversion uses the validated N1 reader over pooled input, validating Un
 escapes without materializing unselected strings. Accessors walk the admitted DOM,
 apply last-duplicate membership and UTF-8 length/binary wildcard order, and serialize
 only selected results with jsonb numeric spelling. Narrow-path allocation therefore
-stays flat in unselected padding. Stored JSONB,
-its equality and arrows remain unchanged. Input conversion precedes error handling;
+stays flat in unselected padding. JSONB storage and arrow results share the canonical spelling. Input conversion precedes error handling;
 ON ERROR covers path/cardinality and result coercion only. ERROR ON EMPTY, behavior
 failures, cancellation and budget failures escape. Result conversions reuse the local
 cast registry, modifiers and domain checks without a new assembly boundary. Path
@@ -9792,9 +9834,9 @@ Nested statements retain separate work and memory ledgers.
 | CS02081 | Invalid or unsupported path before rows (42601/0A000) |
 | CS02082 | Strict accessor structural error (2203A) |
 | CS02083 | ERROR ON EMPTY (2203F) |
-| CS02084 | Context jsonb number exceeds exponent, precision or scale bounds (22003) |
+| CS02084 | JSONB input or path context number exceeds exponent, precision or scale bounds (22003) |
 | CS05093 | Result cardinality or scalar-kind error (22034/2203B) |
-| CS05094 | Path size, statement work or memory budget (54000) |
+| CS05094 | Path size, statement work or memory budget, or JSONB normalization budget (54000) |
 
 
 ## JSON access (#1722, SQ-N1)
@@ -9803,8 +9845,8 @@ The existing SqlBinaryExpression gains JsonAccess and JsonTextAccess operators a
 left-associative generic-operator rung. SQL combines the existing RightArrow token
 with an immediately adjacent GreaterThan token for ->>; shared lexer/token/profile
 values and keyword reservations do not change. SqlIsJsonExpression carries one operand,
-negation and SqlJsonKind (default VALUE); its IS precedence and nesting use the existing
-predicate machinery. UNIQUE KEYS variants remain a named CK00001 capability refusal.
+negation, SqlJsonKind (default VALUE) and WithUniqueKeys. Its IS precedence and nesting use the existing
+predicate machinery. WITH UNIQUE KEYS checks member names in each object of a text or JSON input. JSONB already has unique members.
 
 The engine binds dedicated JSON leaves, retaining JSON/JSONB identity without widening
 ordinary bound-node layouts. All scalar walkers traverse the new predicate operand,
@@ -9861,20 +9903,19 @@ evaluation converts alternatives to that type before access.
 Adjacent arrows fold only in the bound tree into ordered selectors over one owned, validated
 document. Intermediate missing values still evaluate later selectors; casts and other
 expressions end a chain. Only the final value is serialized. Structural partial-index proofs
-compare source/selector types, overloads, ordered selectors, text mode and IS JSON kind/negation,
+compare source/selector types, overloads, ordered selectors, text mode, IS JSON kind, negation and uniqueness,
 map column offsets and render their witnesses. JSON restrictions remain outside error-free
 join pushdown because extraction may raise CS02078 on valid stored Unicode escapes.
 The shared reader validates complete input with strict UTF-8 and maximum depth 128;
 missing/wrong-container results, JSON null and SQL NULL remain distinct. The dialect
 specifies extraction, Unicode conversion and numeric/Boolean cast rules and PostgreSQL
-source anchors. JSONB storage, comparison and raw serialization remain unnormalized.
+source anchors. A JSONB arrow selects from the stored canonical text.
 Scalar JSONB roots follow the owner's non-array NULL rule at indexes 0/-1; the local
 PostgreSQL implementation instead indexes its internal raw-scalar wrapper there.
 
 Canonical rendering writes arrows and an explicit predicate kind. The persisted-format
 audit compared 12,951 accepted baseline statements at 311cdf224 with zero canonical
-changes and fixed points in both assemblies. Existing interpretation and stored syntax
-are unchanged; no format bump or compatibility reader is needed. Views, defaults and
+changes and fixed points in both assemblies at the introduction of arrows. Views, defaults and
 CHECK constraints containing the new forms round-trip across restart. JSON assignment
 admission now refuses malformed input; it does not rewrite existing row bytes.
 
@@ -10162,7 +10203,7 @@ two questions for the planner: *what objects exist* (with stable identities) and
 #### Catalog: Standalone sequences and shared allocation (#1717, SQ-S1)
 
 SQL format **28** introduced kind **18** sequence definitions and kind **19** reservations;
-format **29** introduced kind 18 ownership; current format **41** retains it and refuses earlier files. Kind 18 stores object id, SQL namespace, relation name, integer type, START,
+format **29** introduced kind 18 ownership; current format **42** retains it and refuses earlier files. Kind 18 stores object id, SQL namespace, relation name, integer type, START,
 INCREMENT, MINVALUE, MAXVALUE, CACHE and CYCLE as a typed tuple. Kind 19 stores object id,
 durable endpoint and a called flag; a false flag persists an explicit restart before first use.
 Earlier database formats are refused by the existing format gate; compiled-schema v12 is current.
@@ -10490,7 +10531,7 @@ Typed-schema worker handoff and joint crash/wire convergence are described in SQ
 CS02064 identifies a missing assignment cast for an old value, USING result or default (42804).
 Existing constraint, conversion, view, locking and storage codes retain their conditions.
 SQL format 27 introduced table extension 7's RecastDefault Boolean beside each missing-value literal
-(format 28 added sequence records; the current format is 41); earlier SQL files are refused without an upgrade reader. Compiled-schema v11, dense row encoding,
+(format 28 added sequence records; the current format is 42); earlier SQL files are refused without an upgrade reader. Compiled-schema v11, dense row encoding,
 replacement markers and reclamation intents are unchanged. The language assembly
 adds the public sealed SqlAlterColumnTypeAction leaf and SqlExpressionRenderer.Render(SqlAlterTableExpression)
 overload; canonical rendering quotes the AST's decoded domain name, including names whose actual
@@ -10820,7 +10861,7 @@ domain conversions require opt-in because application casts are unknown to the s
 existing metadata-only gating stays unchanged.
 
 Kind 9 identifies joint jobs with Joint/ step kinds; kind 6 and kind 14 keep their encodings.
-SQL catalog/record-space format 34 introduced this kind-9 meaning (#1152). Current format 41
+SQL catalog/record-space format 34 introduced this kind-9 meaning (#1152). Current format 42
 also fences the separate tree owners and classification steps described below; every earlier
 format is refused by the existing read-only gate, with no upgrade reader.
 Compiled-schema v12 stays current. There is no new public interface, reference or wire message.
@@ -11349,7 +11390,7 @@ would tell every caller the value is changeable and then guard that promise at
 runtime.
 
 Table metadata extension version 2 introduced one collation identifier per column
-after the existing constraints. Current format 41 requires the complete table extension 9 record,
+after the existing constraints. Current format 42 requires the complete table extension 9 record,
 including resolved-call vectors, identity facets and frozen missing-value literals described below. Column additions,
 drops, and restart preserve explicit overrides. An index inherits its key
 columns' effective collations; the SQL engine verifies index eligibility and
@@ -11427,7 +11468,7 @@ codec, the key encoding and every comparison read, so they do not consult the do
   column (the primary key's implicit NOT NULL).
 - **Persistence: table extension version 4** (data-storage format 7). After the dropped
   ordinals, one optional string per live column, NULL for a column of a built-in type,
-  which this catalog always writes. Current format 41 also requires extension 9's foreign-key timing byte and extension 8's OnUpdate byte, alongside call vectors, identity facets and the missing-value literals and TYPE default-assignment flags introduced in extension 7;
+  which this catalog always writes. Current format 42 also requires extension 9's foreign-key timing byte and extension 8's OnUpdate byte, alongside call vectors, identity facets and the missing-value literals and TYPE default-assignment flags introduced in extension 7;
   the format gate refuses earlier databases rather than loading their definitions. A persisted blank
   name fails the load with `SqlCatalogException`, as does a blank `domainName` at the
   column's constructor (`ArgumentException`).
@@ -11718,7 +11759,7 @@ metadata, alongside the catalog's table, column, and index mutations.
 Index extensions 3 and 4 carry `IsPrimaryKey`. This identifies the physical index enforcing
 primary-key metadata, allowing schema reconciliation to distinguish it from a separately
 declared unique index on the same columns. Extension 4 appends the included column count and
-names. The marker gates SQL format 41 before opening the data files.
+names. The marker gates SQL format 42 before opening the data files.
 
 #### Catalog: Persisted SQL expressions are canonical text
 

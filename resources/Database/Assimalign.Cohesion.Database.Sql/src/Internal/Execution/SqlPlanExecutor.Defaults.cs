@@ -273,6 +273,7 @@ internal sealed partial class SqlPlanExecutor
         DateTimeOffset instant => "TIMESTAMPTZ '" + instant.ToString("yyyy-MM-dd HH:mm:ss.fffffffzzz", CultureInfo.InvariantCulture) + "'",
         TimeSpan interval => "INTERVAL '" + (interval.Ticks < 0 ? "-PT" : "PT") +
             (Math.Abs((decimal)interval.Ticks) / TimeSpan.TicksPerSecond).ToString("0.#######", CultureInfo.InvariantCulture) + "S'",
+        SqlJsonbValue jsonb => "'\\x" + Convert.ToHexString(jsonb.Text) + "'",
         byte[] bytes when target == DatabaseType.JsonBinary => "'\\x" + Convert.ToHexString(bytes) + "'",
         byte[] bytes => "X'" + Convert.ToHexString(bytes) + "'",
         sbyte or byte or short or int or long or decimal or float or double => Convert.ToString(value, CultureInfo.InvariantCulture)!,
@@ -317,7 +318,7 @@ internal sealed partial class SqlPlanExecutor
                 throw new SqlExecutionException(SqlExecutionException.DatatypeMismatchCode, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.DefaultLiteralTypeMismatch, typed!.LiteralType, column.Type.Type));
             }
             object? value = literalType is not null ? CoerceForColumn(SqlExpressionEvaluator.EvaluateLiteral(typed!), column)
-                : column.Type.Type is DatabaseType.Binary or DatabaseType.JsonBinary
+                : column.Type.Type == DatabaseType.Binary || column.Type.Type == DatabaseType.JsonBinary && defaultValue.StartsWith("\\x", StringComparison.Ordinal)
                 ? CoerceForColumn(ParseBinaryDefault(defaultValue), column)
                 : column.Type.Type == DatabaseType.Decimal
                 // Canonical DEFAULT text preserves quotes. Only an unquoted numeric literal

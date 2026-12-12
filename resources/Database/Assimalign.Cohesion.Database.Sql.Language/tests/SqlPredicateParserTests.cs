@@ -144,7 +144,6 @@ public sealed class SqlPredicateParserTests
     [InlineData("a notnull", "NOTNULL")]
     [InlineData("a notnull FROM t", "NOTNULL")]
     [InlineData("a notnull + 1 FROM t", "NOTNULL")]
-    [InlineData("a IS JSON WITH UNIQUE KEYS", "IS JSON WITH UNIQUE KEYS")]
     [InlineData("a IS OF (INT)", "IS OF")]
     [InlineData("a IS NORMALIZED", "IS NORMALIZED")]
     public void Parse_ExcludedOperator_ShouldReportSingleNamedCapability(string text, string form)

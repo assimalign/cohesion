@@ -108,10 +108,10 @@ internal static class SqlStandardCasts
 
         SqlCast.Create<string, byte[]>(SqlType.Text, SqlType.Binary, static text => SqlCastText.ParseBinary(text), explicitContext),
         new(SqlType.Text, SqlType.Json, explicitContext, static value => SqlCastText.ValidateJson(SqlCastText.CharacterInput(value))),
-        new(SqlType.Text, SqlType.Jsonb, explicitContext, static value => SqlCastText.JsonBytes(SqlCastText.CharacterInput(value))),
+        new(SqlType.Text, SqlType.Jsonb, explicitContext, SqlCastText.ParseJsonb),
         SqlCast.Create<string, byte[]>(SqlType.Character, SqlType.Binary, static text => SqlCastText.ParseBinary(text), explicitContext),
         new(SqlType.Character, SqlType.Json, explicitContext, static value => SqlCastText.ValidateJson(SqlCastText.CharacterInput(value))),
-        new(SqlType.Character, SqlType.Jsonb, explicitContext, static value => SqlCastText.JsonBytes(SqlCastText.CharacterInput(value))),
+        new(SqlType.Character, SqlType.Jsonb, explicitContext, SqlCastText.ParseJsonb),
         new(SqlType.Json, SqlType.Boolean, explicitContext, static value => SqlJsonAccess.Scalar(value, SqlType.Boolean.Storage)),
         new(SqlType.Json, SqlType.TinyInt, explicitContext, static value => SqlJsonAccess.Scalar(value, SqlType.TinyInt.Storage)),
         new(SqlType.Json, SqlType.SmallInt, explicitContext, static value => SqlJsonAccess.Scalar(value, SqlType.SmallInt.Storage)),
@@ -133,7 +133,7 @@ internal static class SqlStandardCasts
         new(SqlType.Json, SqlType.Character, assignmentContext, static value => (string)value),
         new(SqlType.Jsonb, SqlType.Text, assignmentContext, static value => SqlCastText.JsonText((byte[])value)),
         new(SqlType.Jsonb, SqlType.Character, assignmentContext, static value => SqlCastText.JsonText((byte[])value)),
-        new(SqlType.Json, SqlType.Jsonb, assignmentContext, static value => SqlCastText.JsonBytes((string)value)),
+        new(SqlType.Json, SqlType.Jsonb, assignmentContext, SqlCastText.ParseJsonb),
         new(SqlType.Jsonb, SqlType.Json, assignmentContext, static value => SqlCastText.JsonText((byte[])value)),
 
         // To CHAR: PostgreSQL's I/O conversions to a string type are assignment casts.

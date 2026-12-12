@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
@@ -23,10 +24,10 @@ internal static class SqlJsonAccess
         => op == SqlBinaryOperator.JsonTextAccess ? DatabaseType.String
             : source == DatabaseType.JsonBinary ? DatabaseType.JsonBinary : DatabaseType.Json;
 
-    // Retain the existing CAST input depth and strict encoding. JSONB remains original UTF-8;
-    // a reader owns only its transient DOM, never a normalized storage representation.
+    // The same strict Unicode and depth checks apply to both JSON storage types.
     internal static JsonDocument Read(object value)
     {
+        if (value is SqlJsonbValue jsonb) { value = jsonb.Text; }
         if (value is not (string or byte[] or SqlCharacter)) { throw Signature(); }
         try
         {
@@ -70,6 +71,7 @@ internal static class SqlJsonAccess
 
     internal static object? Extract(object value, object selector, DatabaseType source, bool asText, bool isIndex)
     {
+        if (source == DatabaseType.JsonBinary) { value = SqlJsonbValue.Normalize(value); }
         using var document = ReadExtraction(value);
         var selected = Select(document.RootElement, selector, isIndex);
         return selected is null ? null : Serialize(selected.Value, source, asText);
@@ -77,17 +79,19 @@ internal static class SqlJsonAccess
 
     internal static JsonDocument ReadExtraction(object value)
     {
+        if (value is SqlJsonbValue jsonb) { value = jsonb.Text; }
         if (value is not (string or byte[])) { throw Signature(); }
         var document = ReadChecked(value);
         // PostgreSQL get_worker uses need_escapes=true even for a missing member
         // (jsonfuncs.c:1105-1116). Invalid surrogate escapes and \u0000 therefore
-        // fail extraction wherever they occur. IS JSON only checks JSON syntax.
+        // fail extraction wherever they occur. Plain IS JSON checks syntax. WITH UNIQUE
+        // KEYS also needs decoded names and strings.
         try
         {
             if (value is string input ? input.Contains('\\') : ((byte[])value).AsSpan().Contains((byte)'\\'))
             {
-                if (value is string text) { ValidateDecoded(text, []); }
-                else { ValidateDecoded([], (byte[])value); }
+                bool valid = value is string text ? IsDecodable(text, []) : IsDecodable([], (byte[])value);
+                if (!valid) { throw new SqlExecutionException("CS02078", ErrorMessages.JsonInputInvalid); }
             }
             return document;
         }
@@ -133,12 +137,12 @@ internal static class SqlJsonAccess
             catch (InvalidOperationException exception) { throw new SqlExecutionException("CS02078", ErrorMessages.JsonInputInvalid, exception); }
         }
         string raw = selected.GetRawText();
-        return source == DatabaseType.JsonBinary ? _utf8.GetBytes(raw) : raw;
+        return source == DatabaseType.JsonBinary ? SqlJsonbValue.FromCanonical(_utf8.GetBytes(raw)) : raw;
     }
 
-    private static void ValidateDecoded(ReadOnlySpan<char> text, ReadOnlySpan<byte> bytes)
+    private static bool IsDecodable(ReadOnlySpan<char> text, ReadOnlySpan<byte> bytes)
     {
-        // Syntax and literal UTF encoding were admitted by ReadChecked. Inspect the
+        // The reader admitted syntax and literal UTF encoding. Inspect the
         // escape spelling directly so unselected strings never need decoding into
         // document-sized managed strings. Both property names and values participate.
         int length = Math.Max(text.Length, bytes.Length);
@@ -148,15 +152,16 @@ internal static class SqlJsonAccess
             int scalar = Hex(text, bytes, index + 1);
             index += 4;
             if (scalar == 0 || scalar is >= 0xDC00 and <= 0xDFFF)
-            { throw new SqlExecutionException("CS02078", ErrorMessages.JsonInputInvalid); }
+            { return false; }
             if (scalar is >= 0xD800 and <= 0xDBFF)
             {
                 if (index + 6 >= length || Unit(text, bytes, index + 1) != '\\' || Unit(text, bytes, index + 2) != 'u' ||
                     Hex(text, bytes, index + 3) is < 0xDC00 or > 0xDFFF)
-                { throw new SqlExecutionException("CS02078", ErrorMessages.JsonInputInvalid); }
+                { return false; }
                 index += 6;
             }
         }
+        return true;
 
         static int Unit(ReadOnlySpan<char> text, ReadOnlySpan<byte> bytes, int index) => text.IsEmpty ? bytes[index] : text[index];
         static int Hex(ReadOnlySpan<char> text, ReadOnlySpan<byte> bytes, int start)
@@ -171,8 +176,21 @@ internal static class SqlJsonAccess
         }
     }
 
-    internal static bool IsJson(object value, SqlJsonKind kind)
+    internal static bool IsJson(object value, SqlJsonKind kind, bool withUniqueKeys = false)
     {
+        if (value is SqlJsonbValue jsonb)
+        {
+            // Canonical JSONB starts with the root token, and every object is already unique.
+            byte first = jsonb.Text[0];
+            return kind switch
+            {
+                SqlJsonKind.Array => first == (byte)'[',
+                SqlJsonKind.Object => first == (byte)'{',
+                SqlJsonKind.Scalar => first != (byte)'[' && first != (byte)'{',
+                _ => true,
+            };
+        }
+        if (withUniqueKeys) { return IsJsonWithUniqueKeys(value, kind); }
         try
         {
             using var document = Read(value);
@@ -185,6 +203,50 @@ internal static class SqlJsonAccess
             };
         }
         catch (FormatException) { return false; }
+    }
+
+    // PostgreSQL json_validate requests decoded escapes for every token when checking keys.
+    // Only sets belonging to currently open objects are retained; arrays need no set.
+    private static bool IsJsonWithUniqueKeys(object value, SqlJsonKind kind)
+    {
+        try
+        {
+            string text = value is SqlCharacter character ? character.Text : (string)value;
+            var reader = new Utf8JsonReader(_utf8.GetBytes(text), new JsonReaderOptions { MaxDepth = 128 });
+            if (!reader.Read()) { return false; }
+            bool matches = kind switch
+            {
+                SqlJsonKind.Object => reader.TokenType == JsonTokenType.StartObject,
+                SqlJsonKind.Array => reader.TokenType == JsonTokenType.StartArray,
+                SqlJsonKind.Scalar => reader.TokenType is not (JsonTokenType.StartObject or JsonTokenType.StartArray),
+                _ => true,
+            };
+            if (!matches) { return false; }
+            Stack<HashSet<string>>? objects = null;
+            do
+            {
+                switch (reader.TokenType)
+                {
+                    case JsonTokenType.StartObject:
+                        (objects ??= new()).Push(new HashSet<string>(StringComparer.Ordinal));
+                        break;
+                    case JsonTokenType.EndObject:
+                        objects!.Pop();
+                        break;
+                    case JsonTokenType.PropertyName:
+                        if (reader.ValueIsEscaped && !IsDecodable([], reader.ValueSpan)) { return false; }
+                        if (!objects!.Peek().Add(reader.GetString()!)) { return false; }
+                        break;
+                    case JsonTokenType.String:
+                        if (reader.ValueIsEscaped && !IsDecodable([], reader.ValueSpan)) { return false; }
+                        break;
+                }
+            }
+            while (reader.Read());
+            return true;
+        }
+        catch (Exception exception) when (exception is JsonException or EncoderFallbackException)
+        { return false; }
     }
 
     // PostgreSQL jsonb.c:1819-2006: only a JSON number converts to a SQL number,

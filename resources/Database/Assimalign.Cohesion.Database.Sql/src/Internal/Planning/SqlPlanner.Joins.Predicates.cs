@@ -297,6 +297,7 @@ internal sealed partial class SqlPlanner
                 {
                     null => DatabaseType.Null,
                     SqlCharacter => DatabaseType.Character,
+                    SqlJsonbValue => DatabaseType.JsonBinary,
                     string => DatabaseType.String,
                     sbyte => DatabaseType.Int8, short => DatabaseType.Int16, int => DatabaseType.Int32, long => DatabaseType.Int64,
                     float => DatabaseType.Float32, double => DatabaseType.Float64, decimal => DatabaseType.Decimal,

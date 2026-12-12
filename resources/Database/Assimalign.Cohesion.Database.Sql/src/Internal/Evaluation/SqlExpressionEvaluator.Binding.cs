@@ -242,7 +242,7 @@ internal sealed partial class SqlExpressionEvaluator
         }
         if (binary.Operator == SqlBinaryOperator.Concat)
         {
-            // JSONB shares byte[] with BYTEA; retain its declared identity for text output.
+            // Concatenation uses the registered JSONB-to-text cast and its canonical spelling.
             left = JsonBinaryToText(binary.Left, left);
             right = JsonBinaryToText(binary.Right, right);
         }
@@ -892,7 +892,8 @@ internal sealed partial class SqlExpressionEvaluator
             return BindRegexpFunction(call, regexp, arguments, callCollation, fixedArguments, parameterDependent);
         }
         var bound = new SqlBoundCall(scalar, arguments, SqlFunctionResolver.CoercionTargets(scalar, arguments.Length),
-            callCollation, _functions.Database, _cancellationToken, _functions.TransactionStart);
+            callCollation, _functions.Database, _cancellationToken, _functions.TransactionStart)
+        { ReturnsJsonbElement = ReturnsApplicationJsonbElement(scalar, call) };
         return (_foldConstants || _validatingIgnoredIdentityInput) && scalar.Volatility == SqlFunctionVolatility.Immutable && fixedArguments
             ? Fold(bound, parameterDependent) : bound;
     }

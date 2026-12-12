@@ -86,7 +86,7 @@ internal sealed partial class SqlPlanExecutor
                         }
                         found = true;
                         if (query.Kind == SqlSubqueryKind.Exists) { break; }
-                        var value = SqlCharacter.Input(row.GetValue(0), result.Columns[0].Type);
+                        var value = SqlMaterializedRow.ReadValue(row, 0, result.Columns[0].Type);
                         AppendMembership(result, rows, value, ref retainedBytes, query, statement, cancellationToken);
                     }
                     if (query.Kind == SqlSubqueryKind.Exists) { rows.Add(query.IsNegated ? !found : found); }
@@ -172,7 +172,7 @@ internal sealed partial class SqlPlanExecutor
                     }
                     found = true;
                     if (query.Kind == SqlSubqueryKind.Exists) { break; }
-                    Add(SqlCharacter.Input(row.GetValue(0), result.Columns[0].Type));
+                    Add(SqlMaterializedRow.ReadValue(row, 0, result.Columns[0].Type));
                 }
                 if (query.Kind == SqlSubqueryKind.Exists) { Add(query.IsNegated ? !found : found); }
                 else if (query.Kind == SqlSubqueryKind.Scalar && !found) { Add(null); }

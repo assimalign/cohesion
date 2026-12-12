@@ -88,6 +88,22 @@ internal sealed partial class SqlSchemaProvisioner
                         SqlRowCodec.AppendValue(writer, column.Type.Type, missing[ordinal] is SqlBoundConstant value ? value.Value : null);
                         return writer.ToArray().Length;
                     }).ToArray();
+                    int[]? jsonbKeyWidths = null;
+                    for (int ordinal = 0; ordinal < previous.Columns.Count; ordinal++)
+                    {
+                        var column = previous.Columns[ordinal];
+                        if (column.Type.Type != DatabaseType.JsonBinary) { continue; }
+                        foreach (var index in item.Indexes)
+                        {
+                            if (!index.ColumnNames.Contains(column.Name, StringComparer.OrdinalIgnoreCase)) { continue; }
+                            jsonbKeyWidths ??= new int[previous.Columns.Count];
+                            var key = new DatabaseKeyWriter();
+                            SqlRowCodec.AppendKeyValue(key, DatabaseType.JsonBinary,
+                                missing[ordinal] is SqlBoundConstant constant ? constant.Value : null, Collation.Binary);
+                            jsonbKeyWidths[ordinal] = key.Length;
+                            break;
+                        }
+                    }
                     heapPages = _database.DataStorage.GetOwnerPages(previous.ObjectId).Count;
                     if (!item.KeepsOwner) { oldPages += heapPages; }
                     using var units = _database.DataStorage.GetUnitIterator(previous.ObjectId);
@@ -95,10 +111,10 @@ internal sealed partial class SqlSchemaProvisioner
                     {
                         token.ThrowIfCancellationRequested();
                         // The owner-scoped iterator confirms each private byte copy
-                        // against pruning/rollback. No row value is materialized.
+                        // against pruning/rollback. A measured JSONB key needs its structural bytes.
                         rows++;
                         recordBytes += unit.Data.Length + 4;
-                        try { CountJointColumnBytes(unit.Data.Span, previous, columnBytes, keyColumnBytes, missingWidths, nonNullRows); }
+                        try { CountJointColumnBytes(unit.Data.Span, previous, columnBytes, keyColumnBytes, missingWidths, nonNullRows, jsonbKeyWidths); }
                         catch (DatabaseTypeException defect)
                         { throw new StorageCorruptionException(unit.PageId, unit.SlotIndex, ErrorMessages.JointIndexShapeInvalid, defect); }
                     }
@@ -137,7 +153,7 @@ internal sealed partial class SqlSchemaProvisioner
                         {
                             int ordinal = item.Shape.Columns.ToList().FindIndex(column => column.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
                             int oldOrdinal = item.Previous!.Columns.ToList().FindIndex(column => column.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
-                            return JointColumnBytes(item, ordinal, keyColumnBytes, nonNullRows, rows, key: true) - keyColumnBytes[oldOrdinal];
+                            return TargetKeyBytes(ordinal) - keyColumnBytes[oldOrdinal];
                         });
                         foreach (string name in index.IncludedColumns)
                         {
@@ -152,8 +168,8 @@ internal sealed partial class SqlSchemaProvisioner
                     {
                         // New trees: 50% leaf occupancy, 28 bytes per MVCC entry/slot,
                         // then internal levels at minimum fanout three (1024-byte keys).
-                        long keyBytes = 28 * rows + index.ColumnNames.Sum(name => JointColumnBytes(item,
-                            item.Shape.Columns.ToList().FindIndex(column => column.Name.Equals(name, StringComparison.OrdinalIgnoreCase)), keyColumnBytes, nonNullRows, rows, key: true));
+                        long keyBytes = 28 * rows + index.ColumnNames.Sum(name => TargetKeyBytes(
+                            item.Shape.Columns.ToList().FindIndex(column => column.Name.Equals(name, StringComparison.OrdinalIgnoreCase))));
                         if (index.IncludedColumns.Count != 0)
                         {
                             keyBytes += 2 * rows;
@@ -172,6 +188,16 @@ internal sealed partial class SqlSchemaProvisioner
                     // Retained trees use their measured height, independent of row count.
                     touchesPerRow += 4L * height + 3;
                 }
+                long TargetKeyBytes(int ordinal)
+                {
+                    var column = item.Shape.Columns[ordinal];
+                    // A change away from JSONB converts the stored text. The old index's
+                    // measured geometry still supplies the delta subtracted by its caller.
+                    var widths = column.Type.Type != DatabaseType.JsonBinary &&
+                        item.Previous?.FindColumn(column.Name)?.Type.Type == DatabaseType.JsonBinary ? columnBytes : keyColumnBytes;
+                    return JointColumnBytes(item, ordinal, widths, nonNullRows, rows, key: true);
+                }
+
                 maximumChunkTouches = Math.Max(maximumChunkTouches, Math.Min(64, rows) * touchesPerRow);
                 totalTouches += rows * touchesPerRow;
                 chunks += DivideUp(rows, 64) * (item.KeepsOwner ? built : 1) + (item.KeepsOwner ? built : 0);
@@ -372,13 +398,18 @@ internal sealed partial class SqlSchemaProvisioner
                 else { SqlRowCodec.AppendValue(writer, column.Type.Type, constant.Value); }
                 return rows * writer.ToArray().Length;
             }
-            int width = column.Type.Type == DatabaseType.Decimal ? 33 : SqlRowCodec.FixedColumnWidth(column.Type.Type);
+            int width = key && column.Type.Type == DatabaseType.JsonBinary ? BTreeIndex.MaxKeyLength :
+                column.Type.Type == DatabaseType.Decimal ? 33 : SqlRowCodec.FixedColumnWidth(column.Type.Type);
             return checked(rows * (item.Values[ordinal] is null ? 1 : Math.Max(1, width)));
         }
         int oldOrdinal = item.Previous!.Columns.ToList().IndexOf(old);
         long actual = measured[oldOrdinal];
         long nonNull = nonNullRows[oldOrdinal], nulls = rows - nonNull;
         if (item.Values[ordinal] is not SqlBoundCast conversion) { return actual; }
+        // A compact exponent or a change of type can widen an index key. The key
+        // limit bounds every row whose insertion can succeed, including user casts.
+        if (key && column.Type.Type == DatabaseType.JsonBinary && old.Type.Type != DatabaseType.JsonBinary)
+        { return checked(nulls + nonNull * BTreeIndex.MaxKeyLength); }
         if (conversion.Casts[(int)old.Type.Type] is { } cast && !SqlStandardCasts.Contains(cast))
         {
             // NULL never invokes a cast. Opaque output stays 1x, with the known
@@ -427,7 +458,7 @@ internal sealed partial class SqlSchemaProvisioner
     // Walk self-delimiting component lengths, without materializing values. The
     // public reader validates each component; a local length walk avoids widening
     // its API just for this consumer. Row strings always use binary collation.
-    private static void CountJointColumnBytes(ReadOnlySpan<byte> record, SqlCatalogTable table, long[] totals, long[] keyTotals, int[] missingWidths, long[] nonNullRows)
+    private static void CountJointColumnBytes(ReadOnlySpan<byte> record, SqlCatalogTable table, long[] totals, long[] keyTotals, int[] missingWidths, long[] nonNullRows, int[]? jsonbKeyWidths)
     {
         int offset = SqlRowCodec.StampHeaderSize + 9, physical = 0;
         if (offset > record.Length) { throw new DatabaseTypeException(ErrorMessages.JointIndexShapeInvalid); }
@@ -439,7 +470,8 @@ internal sealed partial class SqlSchemaProvisioner
             if (offset == record.Length)
             {
                 totals[column] += missingWidths[column];
-                keyTotals[column] += missingWidths[column];
+                keyTotals[column] += jsonbKeyWidths is not null && jsonbKeyWidths[column] != 0
+                    ? jsonbKeyWidths[column] : missingWidths[column];
                 if (missingWidths[column] > 1) { nonNullRows[column]++; }
                 continue;
             }
@@ -451,6 +483,17 @@ internal sealed partial class SqlSchemaProvisioner
             {
                 // CHAR key identity strips ASCII padding; row bytes retain it.
                 while (keyLength > 4 && record[offset + keyLength - 3] == (byte)' ') { keyLength--; }
+            }
+            else if (jsonbKeyWidths is not null && jsonbKeyWidths[column] != 0 && length > 1)
+            {
+                var reader = new DatabaseKeyReader(record.Slice(offset, length));
+                try
+                {
+                    byte[] key = SqlJsonbValue.FromCanonical(reader.ReadBinary()).Key;
+                    // Binary component tag, zero escapes and two-byte terminator.
+                    keyLength = key.Length + key.AsSpan().Count((byte)0) + 3;
+                }
+                catch (JsonException failure) { throw new DatabaseTypeException(ErrorMessages.JointIndexShapeInvalid, failure); }
             }
             keyTotals[column] += keyLength;
             offset += length;

@@ -54,6 +54,7 @@ public class SqlConformanceTests
 
     [Theory(DisplayName = "Cohesion Test [Sql.Language] - Conformance: supported statements parse without errors")]
     [InlineData("SELECT 1 & 3, 1 | 2, 1 # 3, ~1 + 2, 1 << 2, 8 >> 2;", SqlQueryCommandType.Select)]
+    [InlineData("SELECT doc IS JSON WITH UNIQUE KEYS, doc IS NOT JSON ARRAY WITHOUT UNIQUE KEYS FROM j;", SqlQueryCommandType.Select)]
     [InlineData("SELECT doc->'a'->>-1, doc IS JSON, doc IS NOT JSON VALUE, doc IS JSON ARRAY, doc IS JSON OBJECT, doc IS JSON SCALAR FROM j;", SqlQueryCommandType.Select)]
     [InlineData("SELECT '[10,20]'::JSON ->> CASE WHEN FALSE THEN 1 ELSE '1' END, '[10,20]'::JSON ->> COALESCE(NULL::INT,'1');", SqlQueryCommandType.Select)]
     [InlineData("CREATE INDEX ix ON t(id) WHERE doc->>'k'='x';", SqlQueryCommandType.Create)]

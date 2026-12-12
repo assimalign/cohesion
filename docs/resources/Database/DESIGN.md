@@ -76,7 +76,7 @@ object name, position/total, running state, optional processed/total rows, failu
 and model-supplied detail. It carries no SQL executor or schema interface. Hosting can
 report Degraded during deferred provisioning.
 
-SQL format 41 retains never-evicted hash-only applied-schema history (kind 20), written
+SQL format 42 retains never-evicted hash-only applied-schema history (kind 20), written
 atomically with every current kind-6 marker. Format 38 introduced the history and was never released on its own. An applied declaration whose
 FirstAppliedGeneration precedes the stored schema's is a rollback; a later generation
 is a roll-forward under the declaration's normal opt-in rules. This history supplies the

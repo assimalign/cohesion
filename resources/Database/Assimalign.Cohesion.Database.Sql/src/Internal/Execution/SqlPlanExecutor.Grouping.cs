@@ -96,7 +96,7 @@ internal sealed partial class SqlPlanExecutor
                 var row = new object?[source.FieldCount];
                 for (int i = 0; i < row.Length; i++)
                 {
-                    row[i] = SqlCharacter.Input(source.GetValue(i), input.Columns[i].Type);
+                    row[i] = SqlMaterializedRow.ReadValue(source, i, input.Columns[i].Type);
                 }
                 var key = keys.Count == 0 ? [] : new object?[keys.Count];
                 for (int i = 0; i < key.Length; i++)
@@ -215,7 +215,7 @@ internal sealed partial class SqlPlanExecutor
                         }
                         finally { ReleaseSelectMemory(ref orderedBytes); }
                     }
-                    row[key.Length + i] = state.Accumulator.Finish(cancellationToken).ToObject();
+                    row[key.Length + i] = aggregates[i].Finish(state.Accumulator, cancellationToken);
                 }
                 await PrepareSubqueriesAsync(plan.Having, row, statement, cancellationToken).ConfigureAwait(false);
                 if (!evaluator.Matches(plan.Having, row))
@@ -452,7 +452,7 @@ internal sealed partial class SqlPlanExecutor
                             }
                             finally { ReleaseSelectMemory(ref orderedBytes); }
                         }
-                        row[key.Length + i] = state.Accumulator.Finish(cancellationToken).ToObject();
+                        row[key.Length + i] = aggregates[i].Finish(state.Accumulator, cancellationToken);
                     }
                     await PrepareSubqueriesAsync(plan.Having, row, statement, cancellationToken).ConfigureAwait(false);
                     if (!evaluator.Matches(plan.Having, row))
@@ -786,7 +786,7 @@ internal sealed partial class SqlPlanExecutor
         // Fixed-width values stay inline in the value ABI; size only retained references.
         static long PayloadBytes(SqlValue value, out long raw)
         {
-            raw = value.Type is DatabaseType.String or DatabaseType.Binary or DatabaseType.Character
+            raw = value.Type is DatabaseType.String or DatabaseType.Binary or DatabaseType.Character or DatabaseType.JsonBinary
                 ? SqlHashJoinTable.ValueBytes(value.ToObject()) : 0;
             return Math.Max(0, raw - 32L);
         }

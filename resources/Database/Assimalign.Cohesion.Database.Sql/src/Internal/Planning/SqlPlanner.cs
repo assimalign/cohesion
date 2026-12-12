@@ -794,7 +794,7 @@ internal sealed partial class SqlPlanner
     {
         DatabaseType.Boolean or DatabaseType.String or DatabaseType.Character
             or DatabaseType.Int8 or DatabaseType.Int16 or DatabaseType.Int32 or DatabaseType.Int64
-            or DatabaseType.Decimal
+            or DatabaseType.Decimal or DatabaseType.JsonBinary
             or DatabaseType.Date or DatabaseType.Time or DatabaseType.DateTime
             or DatabaseType.DateTimeOffset or DatabaseType.TimeSpan => true,
         _ => false,

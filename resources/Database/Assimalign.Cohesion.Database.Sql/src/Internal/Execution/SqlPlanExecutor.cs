@@ -2281,6 +2281,8 @@ internal sealed partial class SqlPlanExecutor
                     : Convert.ToDecimal(value, CultureInfo.InvariantCulture),
                 DatabaseType.String or DatabaseType.Character or DatabaseType.Json => value as string
                     ?? Convert.ToString(value, CultureInfo.InvariantCulture)!,
+                DatabaseType.JsonBinary when value is string or byte[] or SqlJsonbValue => value,
+                DatabaseType.Binary when value is SqlJsonbValue => value,
                 DatabaseType.Binary or DatabaseType.JsonBinary => value is byte[] bytes
                     ? bytes
                     : throw new SqlExecutionException(SqlExecutionException.DatatypeMismatchCode, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ColumnBinaryRequired, column.Name)),

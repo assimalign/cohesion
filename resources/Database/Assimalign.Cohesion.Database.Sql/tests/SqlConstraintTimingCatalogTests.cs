@@ -48,7 +48,7 @@ public sealed class SqlConstraintTimingCatalogTests : IDisposable
 
             failure.Diagnostics.ShouldContain(diagnostic => diagnostic.Code == "CS06041");
             failure.Message.ShouldContain("uses data-storage format 39", Case.Sensitive);
-            failure.Message.ShouldContain("supports only format 41", Case.Sensitive);
+            failure.Message.ShouldContain("supports only format 42", Case.Sensitive);
         }
         FormatProbeCrash.AssertUnchanged(_directory, before);
         foreach (var (path, timestamp) in modified) { File.GetLastWriteTimeUtc(path).ShouldBe(timestamp, path); }

@@ -121,6 +121,7 @@ internal sealed partial class SqlExpressionEvaluator
         var input = EvaluateCore(bound.Context, row);
         if (input is null && !bound.Conversion.Target.IsDomain) { return null; }
         if (input is SqlCharacter character) { input = character.Text; }
+        if (input is SqlJsonbValue jsonb) { input = jsonb.Text; }
         var work = SqlJsonPathExecution.ForExpression(_cancellationToken);
         long reserved = work.Reserved;
         try
@@ -235,6 +236,7 @@ internal sealed partial class SqlExpressionEvaluator
             }
             var value = EvaluateCore(cast.Operand, row);
             if (value is null) { return Convert(null); }
+            if (value is SqlJsonbValue jsonbDefault) { value = jsonbDefault.Text; }
             work.Reserve(value is byte[] binary ? binary.LongLength * 6 + 256 : ((string)value).Length * 12L + 256);
             using var source = SqlJsonAccess.ReadExtraction(value);
             bool coercion = cast.Target.Storage.Type != DatabaseType.JsonBinary || cast.Target.IsDomain;

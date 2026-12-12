@@ -26,7 +26,7 @@ internal sealed partial class SqlPlanExecutor
                 if (!AppendWindowKeyByte(destination, ref position, column.NullsFirst ? (byte)0 : (byte)255, false)) { return false; }
                 continue;
             }
-            if (value is not (string or SqlCharacter or byte[]))
+            if (value is not (string or SqlCharacter or byte[] or SqlJsonbValue))
             {
                 if (!SqlTempSortKeyCodec.TryEncode(values.Slice(i, 1), columns.Slice(i, 1), families.Slice(i, 1), out var scalar))
                 { compatible = false; return false; }
@@ -37,7 +37,11 @@ internal sealed partial class SqlPlanExecutor
             if (family == 0 || families[i] != 0 && families[i] != family) { compatible = false; return false; }
             families[i] = family;
             if (!AppendWindowKeyByte(destination, ref position, 128, column.IsDescending)) { return false; }
-            if (value is byte[] binary)
+            if (value is SqlJsonbValue jsonb)
+            {
+                if (!AppendWindowKeyBytes(destination, ref position, jsonb.Key, column.IsDescending)) { return false; }
+            }
+            else if (value is byte[] binary)
             {
                 if (SqlBinaryValue.IsApplicationValue(binary)) { compatible = false; return false; }
                 if (!AppendWindowKeyBytes(destination, ref position, binary, column.IsDescending)) { return false; }

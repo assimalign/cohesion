@@ -27,7 +27,7 @@ public sealed partial class SqlIndexKeyEncodingTests
         [
             ("BOOLEAN", true), ("TINYINT", true), ("SMALLINT", true), ("INT", true), ("BIGINT", true),
             ("NUMERIC(12,2)", true), ("BYTEA", true), ("UUID", true), ("DATE", true), ("TIME", true),
-            ("INTERVAL", true), ("JSONB", true), ("JSON", true), ("VARCHAR(10) COLLATE binary", true),
+            ("INTERVAL", true), ("JSONB", false), ("JSON", true), ("VARCHAR(10) COLLATE binary", true),
             ("TEXT COLLATE case_insensitive", false), ("TEXT COLLATE case_accent_insensitive", false),
             ("CHAR(4) COLLATE binary", false), ("REAL", false), ("DOUBLE PRECISION", false),
             ("TIMESTAMP", false), ("TIMESTAMPTZ", false),
@@ -91,7 +91,7 @@ public sealed partial class SqlIndexKeyEncodingTests
                 {
                     DatabaseType.String or DatabaseType.Json => collation == Collation.Binary,
                     DatabaseType.Character or DatabaseType.Float32 or DatabaseType.Float64 or
-                        DatabaseType.DateTime or DatabaseType.DateTimeOffset => false,
+                        DatabaseType.DateTime or DatabaseType.DateTimeOffset or DatabaseType.JsonBinary => false,
                     _ => true,
                 };
                 SqlIndexKeyEncoding.CanReconstruct(type, collation).ShouldBe(exact);
@@ -127,6 +127,7 @@ public sealed partial class SqlIndexKeyEncodingTests
         (DatabaseType Type, Collation Collation, object First, object Second)[] collisions =
         [
             (DatabaseType.String, Collation.CaseInsensitive, "A", "a"),
+            (DatabaseType.JsonBinary, Collation.Binary, SqlJsonbValue.Normalize("1.0"), SqlJsonbValue.Normalize("1.00")),
             (DatabaseType.Json, Collation.CaseAccentInsensitive, "\"É\"", "\"e\""),
             (DatabaseType.Character, Collation.Binary, new SqlCharacter("x"), new SqlCharacter("x  ")),
             (DatabaseType.Float32, Collation.Binary, 0f, BitConverter.Int32BitsToSingle(int.MinValue)),

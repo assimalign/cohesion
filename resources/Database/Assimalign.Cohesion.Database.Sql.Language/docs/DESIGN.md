@@ -84,7 +84,7 @@ covers default ORDER BY against default indexes on primary keys and filtered nul
 persisted contract; earlier artifacts are refused, with no upgrade reader.
 
 
-The current record-space format is 41; index predicates are persisted by Sql, independently
+The current record-space format is 42; index predicates are persisted by Sql, independently
 of this parser assembly. Earlier catalog formats are refused without conversion.
 
 
@@ -94,7 +94,7 @@ of this parser assembly. Earlier catalog formats are refused without conversion.
 and before the optional predicate. INCLUDE is contextual. The parser shares the strict
 parenthesized column-name grammar used by INSERT. The renderer quotes each identifier
 and writes the clause in the same position. The key and key-order lists continue to
-describe only comparison keys. SQL format 41 records the included names in the catalog.
+describe only comparison keys. SQL format 41 introduced catalog storage for the included names.
 Compiled-schema v12 has no INCLUDE field. The profile measures CREATE INDEX INCLUDE separately.
 
 ## Partial index grammar (#1630, SQ-P1/SQ-P2)
@@ -220,7 +220,7 @@ CREATE/ALTER/DROP SEQUENCE use sealed statement leaves and a closed option list 
 
 ## Sequence catalog review (#1717)
 
-DIALECT.md distinguishes format 27's TYPE default-assignment flag from current format 41's
+DIALECT.md distinguishes format 27's TYPE default-assignment flag from current format 42's
 sequence records. Existing-sequence relation collisions use CS03070 (42P07) and identify the
 existing kind; table-on-table collisions retain their existing identity. The engine conformance
 regressions exercise CREATE TABLE, CTAS, RENAME and CREATE VIEW at this boundary. Sequence SQL
@@ -918,6 +918,8 @@ common-typed merged expressions and modifier clearing for USING. Qualified SELEC
   valid forms (including year-month intervals) report CK00001, invalid contents
   CS00008, both at the complete literal. Canonical rendering retains typed prefixes
   so persisted-expression equivalence checks kind and value without losing type.
+  A JSONB typed string lowers to SqlCastExpression over an ordinary string literal.
+  The catalog renders it as CAST and the engine's JSONB conversion validates it.
   TIME and INTERVAL plain-string assignment share these readers with CAST (#1422).
   An unqualified bare signed interval number means seconds, following PostgreSQL's
   DecodeInterval default (src/backend/utils/adt/datetime.c:3625-3657). DATE and timestamp
@@ -1401,8 +1403,7 @@ The DIALECT records every effective default and the exact PostgreSQL source anch
 Context conversion validates the original DOM through the N1 reader, applies last-duplicate
 membership and UTF-8 length/binary wildcard order during traversal, and serializes only
 selected results. Pooled input and direct Unicode-escape validation keep narrow-path
-allocation flat in unselected padding. Stored JSONB,
-its equality and arrows remain unchanged. Input conversion precedes error handling;
+allocation flat in unselected padding. JSONB paths read the canonical UTF-8 stored by the engine. Input conversion precedes error handling;
 ON ERROR covers path/cardinality and result coercion only. ERROR ON EMPTY, behavior
 failures, cancellation and budget failures escape. Result conversions reuse the local
 cast registry, modifiers and domain checks without a new assembly boundary. $name, @name
@@ -1431,9 +1432,9 @@ Nested statements retain separate work and memory ledgers.
 | CS02081 | Invalid or unsupported path before rows (42601/0A000) |
 | CS02082 | Strict accessor structural error (2203A) |
 | CS02083 | ERROR ON EMPTY (2203F) |
-| CS02084 | Context jsonb number exceeds exponent, precision or scale bounds (22003) |
+| CS02084 | JSONB input or path context number exceeds exponent, precision or scale bounds (22003) |
 | CS05093 | Result cardinality or scalar-kind error (22034/2203B) |
-| CS05094 | Path size, statement work or memory budget (54000) |
+| CS05094 | Path size, statement work or memory budget, or JSONB normalization budget (54000) |
 
 
 ## JSON access (#1722, SQ-N1)
@@ -1441,9 +1442,12 @@ Nested statements retain separate work and memory ledgers.
 The existing SqlBinaryExpression gains JsonAccess and JsonTextAccess operators at the
 left-associative generic-operator rung. SQL combines the existing RightArrow token
 with an immediately adjacent GreaterThan token for ->>; shared lexer/token/profile
-values and keyword reservations do not change. SqlIsJsonExpression carries one operand,
-negation and SqlJsonKind (default VALUE); its IS precedence and nesting use the existing
-predicate machinery. UNIQUE KEYS variants remain a named CK00001 capability refusal.
+values and keyword reservations do not change. SqlIsJsonExpression carries one operand, negation,
+SqlJsonKind (default VALUE) and WithUniqueKeys. The parser consumes WITH or WITHOUT
+when followed by UNIQUE, with optional KEYS. It leaves keyword reservations and the
+IS precedence and nesting rules in place. Omission and WITHOUT share the same false
+flag. Rendering emits WITH UNIQUE KEYS for the true flag. The modifier adds no profile
+clause to the existing 98 declared clauses.
 
 The engine binds dedicated JSON leaves, retaining JSON/JSONB identity without widening
 ordinary bound-node layouts. All scalar walkers traverse the new predicate operand,
@@ -1453,22 +1457,25 @@ positions (#1788), records the selector overload, and folds adjacent bound arrow
 validated document. Alternatives convert at each boundary, with unknown literals converted
 during binding even when skipped; all-unknown sets become TEXT. CS02080 covers incompatible
 declared alternatives in every position. DDL binds definitions before publication; grouped
-output normalization and statistical transitions retain their established contracts. Source syntax and canonical rendering are unchanged. DIALECT.md records unknown
+output normalization and statistical transitions retain their established contracts. DIALECT.md records unknown
 literal coercion and the CS02080 declared-type mismatch refusal; the conformance corpus covers
 common selectors and JSON partial predicates.
 The shared reader validates complete input with strict UTF-8 and maximum depth 128;
 missing/wrong-container results, JSON null and SQL NULL remain distinct. The dialect
 specifies extraction, Unicode conversion and numeric/Boolean cast rules and PostgreSQL
-source anchors. JSONB storage, comparison and raw serialization remain unnormalized.
-Scalar JSONB roots follow the owner's non-array NULL rule at indexes 0/-1; the local
-PostgreSQL implementation instead indexes its internal raw-scalar wrapper there.
+source anchors. JSONB casts and assignments normalize to canonical UTF-8. Arrow and
+path access preserve the selected canonical spelling. JSON keeps the input text.
+SQL format 42 stores JSONB comparison keys in structural order. Scalar JSONB roots
+return NULL for array indexes 0 and -1. PostgreSQL can index its scalar wrapper there.
 
-Canonical rendering writes arrows and an explicit predicate kind. The persisted-format
-audit compared 12,951 accepted baseline statements at 311cdf224 with zero canonical
-changes and fixed points in both assemblies. Existing interpretation and stored syntax
-are unchanged; no format bump or compatibility reader is needed. Views, defaults and
-CHECK constraints containing the new forms round-trip across restart. JSON assignment
-admission now refuses malformed input; it does not rewrite existing row bytes.
+Canonical rendering writes arrows and an explicit predicate kind. The binder carries
+the uniqueness flag into evaluation and the planner includes it in grouping,
+persisted-expression equivalence and partial-index proofs. The predicate still has
+one child, so statement walks visit only the operand. With UNIQUE KEYS, a streaming
+reader retains a set of decoded names for each open object, discarding the set when
+that object ends. On JSONB the first byte determines the root kind and normalization
+already establishes uniqueness. Views and CHECK constraints persist the explicit
+modifier and restore the same predicate on reopen.
 
 | Code | Condition |
 | --- | --- |
