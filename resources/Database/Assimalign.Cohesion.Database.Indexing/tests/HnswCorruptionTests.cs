@@ -147,6 +147,50 @@ public sealed class HnswCorruptionTests
         index.Pages.ReadLatest(3).ShouldBe(0);
     }
 
+    [Fact(DisplayName = "Cohesion Test [Database.Indexing] - HNSW: a damaged occupied count cannot reclaim a page holding another element")]
+    public async Task PruneAsync_UndercountedElementPage_ShouldRefuseWholePageReuse()
+    {
+        await using var harness = new IndexTestHarness();
+        var (_, graph) = await HnswTestModel.CreateAsync(harness);
+        var vector = HnswTestModel.Point(1);
+        using (var seed = harness.Storage.BeginTransaction())
+        {
+            await graph.InsertAsync(seed, PostingTestModel.View(10), 1, vector);
+            await graph.InsertAsync(seed, PostingTestModel.View(10), 2, vector);
+            seed.Commit();
+        }
+        using (var delete = harness.Storage.BeginTransaction())
+        {
+            await graph.DeleteAsync(delete, PostingTestModel.View(20), 1);
+            delete.Commit();
+        }
+        // Both narrow elements fit on the same HE page. Claim only one is
+        // occupied while preserving the other slot's live record marker.
+        long damaged = 0;
+        using (var damage = harness.Storage.BeginTransaction())
+        {
+            foreach (var page in harness.Storage.GetOwnerIndexPages(HnswTestModel.Owner))
+            {
+                using var pin = harness.Storage.OpenPageForWrite(damage, page);
+                var body = pin.Page.AsBodySpan();
+                if (!body[..2].SequenceEqual("HE"u8)) { continue; }
+                body[^7].ShouldBe((byte)2);
+                body[^7] = 1;
+                damaged = (long)page;
+                pin.MarkDirty();
+                break;
+            }
+            damage.Commit();
+        }
+        damaged.ShouldBeGreaterThan(0);
+
+        var failure = await Should.ThrowAsync<IndexCorruptionException>(async () =>
+            await harness.IndexManager.PruneAsync(new(21)));
+
+        failure.PageId.ShouldBe(damaged);
+        graph.Search(PostingTestModel.View(), vector, 10).ToArray().ShouldBe(new[] { (2UL, 0d) });
+    }
+
     [Fact(DisplayName = "Cohesion Test [Database.Indexing] - HNSW: recovery refuses a backward edge without its forward counterpart")]
     public async Task PurgeWritersAsync_SkippedChainMember_ShouldReportCorruption()
     {

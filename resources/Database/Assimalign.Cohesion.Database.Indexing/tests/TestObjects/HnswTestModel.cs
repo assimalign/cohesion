@@ -1,9 +1,12 @@
 using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 
 using Shouldly;
 
 using Assimalign.Cohesion.Database.Indexing.Internal;
+using Assimalign.Cohesion.Database.Transactions;
 using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Indexing.Tests.TestObjects;
@@ -24,6 +27,69 @@ internal static class HnswTestModel
     }
 
     internal static DatabaseVector Point(float coordinate) => DatabaseVector.Create([coordinate]);
+
+    internal static long FinishPrune(HnswIndex index, TransactionSequence bound, CancellationToken token = default)
+    {
+        long removed = 0;
+        for (int grant = 0; grant < 16_384; grant++)
+        {
+            var step = index.Prune(bound, token);
+            removed += step.Removed;
+            if (step.Completed) { return removed; }
+        }
+        throw new ShouldAssertException("Prune did not complete within the small fixture's grant limit.");
+    }
+
+    // The expected references come from the fixture's committed operations. Resolve them
+    // independently of graph traversal, then check the chain, all navigational layers,
+    // degree caps and every target's identity against those same live addresses.
+    internal static void AssertRepaired(HnswIndex index, IEnumerable<ulong> expected)
+    {
+        var pages = index.Pages;
+        var addresses = expected.ToDictionary(reference => pages.ReadLatest(reference), reference => reference);
+        var (entry, top) = pages.ReadHead();
+        if (addresses.Count == 0)
+        {
+            entry.ShouldBe(0L);
+            top.ShouldBe(0);
+            pages.ReadTail().ShouldBe(0L);
+            return;
+        }
+
+        var found = new HashSet<long>();
+        var links = new long[2 * pages.M + 2];
+        long newer = 0;
+        for (long element = pages.ReadTail(); element != 0;)
+        {
+            found.Add(element).ShouldBeTrue();
+            addresses.ContainsKey(element).ShouldBeTrue();
+            var state = pages.WalkBack(element, newer);
+            state.Reference.ShouldBe(addresses[element]);
+            state.Tombstone.ShouldBeFalse();
+            state.Deleter.ShouldBe(0UL);
+            int level = HnswGraph.AssignLevel(state.Reference, pages.M);
+            pages.ReadLevel(element).ShouldBe(level);
+            for (int layer = 0; layer <= level; layer++)
+            {
+                int degree = pages.ReadNeighbors(element, layer, links, includeChain: false);
+                degree.ShouldBeLessThanOrEqualTo(layer == 0 ? 2 * pages.M : pages.M);
+                var neighbors = new HashSet<long>();
+                for (int i = 0; i < degree; i++)
+                {
+                    neighbors.Add(links[i]).ShouldBeTrue();
+                    addresses.ContainsKey(links[i]).ShouldBeTrue($"node {element}, level {layer}, neighbor {links[i]}");
+                    HnswGraph.AssignLevel(addresses[links[i]], pages.M).ShouldBeGreaterThanOrEqualTo(layer);
+                }
+            }
+            newer = element;
+            element = state.Older;
+        }
+        found.Count.ShouldBe(addresses.Count);
+        addresses.ContainsKey(entry).ShouldBeTrue();
+        top.ShouldBe(addresses.Values.Max(reference => HnswGraph.AssignLevel(reference, pages.M)));
+        HnswGraph.AssignLevel(addresses[entry], pages.M).ShouldBe(top);
+        Walk(index).ShouldBe(addresses.Values.Order());
+    }
 
     // This exhaustive physical walk belongs only to the test oracle. Check the ids of every
     // committed vertex and open every neighbor, including edges excluded from ANN results.

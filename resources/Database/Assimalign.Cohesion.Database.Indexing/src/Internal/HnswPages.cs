@@ -14,7 +14,7 @@ namespace Assimalign.Cohesion.Database.Indexing.Internal;
 [DebuggerTypeProxy(typeof(DebugView))]
 internal sealed partial class HnswPages
 {
-    internal const int Version = 1;
+    internal const int Version = 2;
     internal const int MaximumLevel = 31;
     private const int bodyBytes = Page.Size - Page.HeaderSize;
     private const int elementHeaderSize = 4;
@@ -40,10 +40,10 @@ internal sealed partial class HnswPages
         _dictionary = new BTreeIndex(_storage, options.TransactionSource, null, registration.OwnerId,
             new IndexDefinition(registration.Name), definition.Dictionary, structureLatch: Latch);
         int baseBytes = 2 * M * sizeof(uint);
-        _externalBase = elementHeaderSize + inlineBaseOffset + baseBytes + sizeof(float) * Dimension > bodyBytes;
+        _externalBase = elementHeaderSize + elementFooterSize + inlineBaseOffset + baseBytes + sizeof(float) * Dimension + mapNodeBytes > bodyBytes;
         _coordinatesOffset = inlineBaseOffset + (_externalBase ? 0 : baseBytes);
-        _recordBytes = _coordinatesOffset + sizeof(float) * Dimension;
-        _slots = (bodyBytes - elementHeaderSize) / _recordBytes;
+        _recordBytes = _coordinatesOffset + sizeof(float) * Dimension + mapNodeBytes;
+        _slots = (bodyBytes - elementHeaderSize - elementFooterSize) / _recordBytes;
     }
 
     internal HnswIndexRegistration Registration { get; }
@@ -52,6 +52,7 @@ internal sealed partial class HnswPages
     internal VectorMetric Metric { get; }
     internal int M { get; }
     internal int EfConstruction { get; }
+    internal long MaximumElementCount => (long)_storage.GetOwnerIndexPageCount(Registration.OwnerId) * _slots;
 
     internal static HnswPages Create(BTreeIndexManagerOptions options, StorageTransaction bracket,
         ulong owner, string name, int dimension, VectorMetric metric, int m, int efConstruction)
@@ -182,29 +183,6 @@ internal sealed partial class HnswPages
         WriteAddress(body, 24, page);
         body[7] = checked((byte)top);
         pin.MarkDirty();
-    }
-
-    internal long ReadLatest(ulong reference)
-    {
-        var value = _dictionary.ReadDictionaryValue(IndexKey.FromUInt64(reference));
-        if (value.Data is null) { return 0; }
-        if (value.Data.Length != sizeof(uint)) { throw ReportCorruption(value.PageId); }
-        long id = ReadUInt32(value.Data, 0);
-        if (id != 0)
-        {
-            using var pin = Read(GetPageId(id));
-            if (ReadUInt64(GetRecord(pin, id), 0) != reference) { throw ReportCorruption(value.PageId); }
-        }
-        return id;
-    }
-
-    internal void SetLatest(StorageTransaction bracket, ulong reference, long id)
-    {
-        var key = IndexKey.FromUInt64(reference);
-        var previous = _dictionary.ReadDictionaryValue(key, bracket);
-        var value = new byte[sizeof(uint)];
-        WriteAddress(value, 0, id);
-        _dictionary.WriteDictionaryValue(bracket, key, previous, value);
     }
 
     private static bool IsAllocated(Storage.Storage storage, long page)
