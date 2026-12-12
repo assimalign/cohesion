@@ -55,7 +55,8 @@ public sealed class SqlOrderedIndexReviewTests
         if (order.Contains("LIMIT", StringComparison.Ordinal))
         {
             var explanation = await Rows(session, "EXPLAIN SELECT id FROM t ORDER BY " + order);
-            explanation.ShouldContain(row => Equals(row[2], "OrderedIndexScan") &&
+            string expectedScan = column == "id" ? "IndexOnlyScan" : "OrderedIndexScan";
+            explanation.ShouldContain(row => Equals(row[2], expectedScan) &&
                 (row[5] as string ?? "").Contains(reverse ? "direction=backward; sort_removed=true" : "direction=forward; sort_removed=true", StringComparison.Ordinal));
         }
     }

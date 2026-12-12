@@ -172,6 +172,8 @@ public sealed class SqlDatabaseTransaction : DatabaseTransaction
     internal DatabaseException CreateStatementRefusal()
         => _database.IsClosed ? CreateAbortedException(null, commit: false) : CreateRefusal();
 
+    internal bool CanPublishRead => IsUsable;
+
     internal bool HasStorageFailure => _storageFailure is not null;
 
     internal Exception RecordStorageFailure(Exception cause)

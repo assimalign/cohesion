@@ -729,7 +729,7 @@ internal static class Program
             bool describedBytes = false;
             await foreach (var row in description.GetRowsAsync(CancellationToken.None))
             {
-                describedBytes |= row.GetString(2) == "IndexSeek" && row.GetString(5) == "key_bytes = X'00ABFF'; estimate_kind=exact_probe; probe_entries=0; probe_pages=1";
+                describedBytes |= row.GetString(2) == "IndexOnlyScan" && row.GetString(5) == "key_bytes = X'00ABFF'";
             }
             Check("in process: EXPLAIN binary bounds", describedBytes, true);
         }

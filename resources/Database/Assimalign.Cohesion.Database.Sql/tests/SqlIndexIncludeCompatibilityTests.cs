@@ -29,7 +29,7 @@ public sealed class SqlIndexIncludeCompatibilityTests
         var plan = await SqlPartialIndexTests.Rows(session, "EXPLAIN SELECT v FROM t WHERE k=100");
         plan.Length.ShouldBe(2);
         plan[0][2].ShouldBe("Select");
-        plan[1][2].ShouldBe("IndexSeek");
+        plan[1][2].ShouldBe(include ? "IndexOnlyScan" : "IndexSeek");
         plan[1][4].ShouldBe("ix");
 
         if (!include)

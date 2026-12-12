@@ -138,6 +138,9 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
     /// </summary>
     internal SqlStatementMetrics? LastStatementMetrics => _lastStatementMetrics;
 
+    /// <summary>Reads covered candidates through their heap references for differential tests.</summary>
+    internal bool ForceHeapForCoveredReads { get; set; }
+
     /// <summary>
     /// Gets or sets this session's statement execution timeout override. Null inherits the engine
     /// option; zero disables it. Changes apply to subsequent statements. A started commit always
@@ -676,7 +679,14 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
                     var scope = new SqlStatementContext(transaction.Context, _coordinator, _provisioningSchema,
                         _database.Name.ToString(), transaction.CatalogSnapshot, transactionStart: transaction.TransactionStart, resultPreparation: ResultPreparation);
                     _lastStatementMetrics = scope.Metrics;
-                    return await ExecuteDataOrExplainAsync(request, scope, cancellationToken).ConfigureAwait(false);
+                    var result = await ExecuteDataOrExplainAsync(request, scope, cancellationToken).ConfigureAwait(false);
+                    // A host can end this transaction directly while a leaf batch is being read.
+                    // Publish the materialized result only while its owner's stamps still apply.
+                    if (_lastStatementMetrics!.UsedCoveredAccess && !transaction.CanPublishRead)
+                    {
+                        return await RefuseEndedReadAsync(result, transaction.CreateStatementRefusal()).ConfigureAwait(false);
+                    }
+                    return result;
                 }
                 catch (Exception exception) when (exception is TransactionDeadlockException || SqlDatabase.IsStorageFailure(exception))
                 {
@@ -805,6 +815,12 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
         catch (Exception exception) { result.DisposeAfterFailure(exception); throw; }
     }
 
+    private static async Task<DatabaseResult> RefuseEndedReadAsync(DatabaseResult result, DatabaseException refusal)
+    {
+        if (result is DatabaseResultSet rows) { await rows.DisposeAsync().ConfigureAwait(false); }
+        throw refusal;
+    }
+
     private Task<DatabaseResult> ExecuteDataOrExplainAsync(SqlQueryRequest request, SqlStatementContext scope, CancellationToken cancellationToken)
     {
         if (request.Statement.SqlExpression is not SqlExplainExpression explain)
@@ -838,7 +854,7 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
             var sequenceUsage = plan.SequenceUsage;
             if (plan is SqlSequenceScopePlan sequenceScope) { plan = sequenceScope.Input; }
             var executor = new SqlPlanExecutor(_database.DataStorage, _database.Catalog, _database.IndexManager, _database.Definitions, valueSpillMode);
-            plan = executor.Cost(plan, scope, cancellationToken);
+            plan = executor.Cost(plan, scope, cancellationToken, ForceHeapForCoveredReads);
             scope.Metrics.IsPlanned = true;
             if (explain.Analyze)
             {

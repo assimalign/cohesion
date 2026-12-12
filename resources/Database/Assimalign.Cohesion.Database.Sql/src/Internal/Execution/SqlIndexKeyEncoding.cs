@@ -1,6 +1,7 @@
 using System;
 using System.Buffers;
 using System.Buffers.Binary;
+using System.Collections.Generic;
 
 using Assimalign.Cohesion.Database.Indexing;
 using Assimalign.Cohesion.Database.Sql.Catalog;
@@ -11,6 +12,66 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 /// <summary>SQL's component order transform over the shared ascending, self-delimiting codec.</summary>
 internal static class SqlIndexKeyEncoding
 {
+    internal static bool CanReconstruct(DatabaseType type, Collation collation) => type switch
+    {
+        DatabaseType.String or DatabaseType.Json => collation == Collation.Binary,
+        DatabaseType.Boolean or DatabaseType.Int8 or DatabaseType.Int16 or DatabaseType.Int32 or DatabaseType.Int64
+            or DatabaseType.Decimal or DatabaseType.Binary or DatabaseType.JsonBinary or DatabaseType.Guid
+            or DatabaseType.Date or DatabaseType.Time or DatabaseType.TimeSpan => true,
+        _ => false,
+    };
+
+    internal static void DecodeCoveredKey(ReadOnlySpan<byte> key, SqlCatalogTable table, int[] keyOrdinals,
+        IReadOnlyList<SqlCatalogIndexKeyOrder> orders, Collation defaultCollation, object?[] values)
+    {
+        if (key.Length > BTreeIndex.MaxKeyLength) { throw new DatabaseTypeException(ErrorMessages.CoveredIndexTupleInvalid); }
+        // Keep both directions available, so a composite with alternating directions
+        // needs at most one complement pass. The cursor retains ownership of its key.
+        Span<byte> reversed = stackalloc byte[key.Length];
+        bool reversedReady = false;
+        int offset = 0;
+        for (int i = 0; i < keyOrdinals.Length; i++)
+        {
+            int ordinal = keyOrdinals[i];
+            var column = table.Columns[ordinal];
+            int order = (int)orders[i];
+            if (offset == key.Length) { throw new DatabaseTypeException(ErrorMessages.CoveredIndexTupleInvalid); }
+            if (key[offset] == ((order & 1) == 0 ? (byte)0 : (byte)255))
+            {
+                values[ordinal] = null;
+                offset++;
+                continue;
+            }
+
+            bool descending = (order & 2) != 0;
+            if (descending && !reversedReady)
+            {
+                for (int j = offset; j < key.Length; j++) { reversed[j] = (byte)~key[j]; }
+                reversedReady = true;
+            }
+            ReadOnlySpan<byte> component = descending ? reversed[offset..] : key[offset..];
+            DatabaseType type = column.Type.Type;
+            var collation = column.Collation ?? defaultCollation;
+            DatabaseType expected = type switch
+            {
+                DatabaseType.Character or DatabaseType.Json => DatabaseType.String,
+                DatabaseType.JsonBinary => DatabaseType.Binary,
+                _ => type,
+            };
+            if (component[0] != (byte)expected || expected == DatabaseType.String &&
+                (component.Length < 2 || component[1] != collation.Id))
+            { throw new DatabaseTypeException(ErrorMessages.CoveredIndexTupleInvalid); }
+
+            int length = i == keyOrdinals.Length - 1 ? component.Length : SqlRowCodec.ComponentLength(component);
+            var reader = new DatabaseKeyReader(component[..length]);
+            if (CanReconstruct(type, collation)) { values[ordinal] = SqlRowCodec.ReadValue(ref reader, type); }
+            else { reader.Skip(); }
+            if (!reader.IsAtEnd) { throw new DatabaseTypeException(ErrorMessages.CoveredIndexTupleInvalid); }
+            offset += length;
+        }
+        if (offset != key.Length) { throw new DatabaseTypeException(ErrorMessages.CoveredIndexTupleInvalid); }
+    }
+
     internal static void Transform(Span<byte> component, SqlCatalogIndexKeyOrder order)
     {
         // SQL orders NaN below every other numeric and equates signed zeros.

@@ -219,6 +219,14 @@ public sealed class SqlIndexIncludeMigrationTests
         db.IndexManager.TryGetIndex(Index(db).TableObjectId, "ix", out var tree).ShouldBeTrue();
         await using var session = await db.CreateSessionAsync(token);
         await using var transaction = await session.BeginTransactionAsync(IsolationLevel.Snapshot, token);
+        string query = "SELECT " + string.Join(",", Index(db).IncludedColumns) + " FROM items WHERE k=1";
+        var values = (await SqlPartialIndexTests.Rows(session, query)).ShouldHaveSingleItem();
+        values.ShouldBe(included);
+        session.LastStatementMetrics!.IndexEntriesRead.ShouldBe(1);
+        session.LastStatementMetrics.BaseRowsFetched.ShouldBe(0);
+        session.ForceHeapForCoveredReads = true;
+        try { (await SqlPartialIndexTests.Rows(session, query)).ShouldHaveSingleItem().ShouldBe(values); }
+        finally { session.ForceHeapForCoveredReads = false; }
         await using var cursor = tree.OpenCursor(transaction.Context, IndexKeyRange.All);
         (await cursor.MoveNextAsync(token)).ShouldBeTrue();
         var reader = new DatabaseKeyReader(cursor.CurrentPayload.Span);

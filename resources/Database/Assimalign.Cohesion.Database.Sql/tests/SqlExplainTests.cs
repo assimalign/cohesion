@@ -232,10 +232,10 @@ public sealed class SqlExplainTests
         var bounds = new List<string?>();
         await foreach (var row in result.GetRowsAsync(CancellationToken.None))
         {
-            if (row.GetString(2) == "IndexSeek") { bounds.Add(row.GetString(5)); }
+            if (row.GetString(2) == "IndexOnlyScan") { bounds.Add(row.GetString(5)); }
         }
         // Assert
-        bounds.ShouldBe(["key_bytes = X'00ABFF'; estimate_kind=exact_probe; probe_entries=0; probe_pages=1"]);
+        bounds.ShouldBe(["key_bytes = X'00ABFF'"]);
     }
 
     private static async Task<List<object?[]>> RowsAsync(SqlDatabaseSession session, string source)

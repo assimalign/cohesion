@@ -36,6 +36,32 @@ public sealed class SqlIndexReadIntegrityTests
 {
     private const string seek = "SELECT id FROM t WHERE val = 20";
 
+    [Fact(DisplayName = "Cohesion Test [Sql] - A covered SELECT succeeds with an unreadable heap page and the forced fetch reaches that page")]
+    public async Task Select_CoveredPayload_ShouldNeverReadTheHeapPage()
+    {
+        var strategy = new FaultInjectingJournalSqlStorageStrategy(durable: true);
+        await using var engine = CreateEngine(strategy);
+        var db = await engine.CreateDatabaseAsync("covered-page");
+        await using var session = await db.CreateSessionAsync();
+        await session.ExecuteAsync("CREATE TABLE t(id INT, val INT)");
+        await session.ExecuteAsync("INSERT INTO t VALUES (2,20)");
+        await session.ExecuteAsync("CREATE INDEX ix ON t(val) INCLUDE(id)");
+        var page = db.DataStorage.GetOwnerPages(Table(db, "t").ObjectId).Single();
+        Evict(db, page);
+        var faults = strategy.Faults("covered-page");
+        faults.RottenPage = page;
+        try
+        {
+            (await Ids(session, seek)).ShouldBe([2]);
+            session.LastStatementMetrics!.BaseRowsFetched.ShouldBe(0);
+            faults.RottenPageReads.ShouldBe(0);
+            session.ForceHeapForCoveredReads = true;
+            await Should.ThrowAsync<DatabaseCorruptionException>(() => Ids(session, seek));
+            faults.RottenPageReads.ShouldBeGreaterThan(0);
+        }
+        finally { faults.RottenPage = null; }
+    }
+
     [Theory(DisplayName = "Cohesion Test [SqlEngine] - Conformance: storage read failures abort transactions and keep the wire session (#1364)")]
     [InlineData(0, false, false)]
     [InlineData(1, false, false)]

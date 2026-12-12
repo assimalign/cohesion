@@ -174,8 +174,9 @@ public sealed class JournalAdmissionPauseTests
         var database = await engine.CreateDatabaseAsync("paused", guard.Token);
         await using var writer = await database.CreateSessionAsync(guard.Token);
         await using var reader = await database.CreateSessionAsync(guard.Token);
-        await writer.ExecuteAsync("CREATE TABLE t(id INT PRIMARY KEY)", cancellationToken: guard.Token);
-        await writer.ExecuteAsync("INSERT INTO t VALUES (1)", cancellationToken: guard.Token);
+        // SELECT * must reach the heap through both the table scan and the keyed lookup.
+        await writer.ExecuteAsync("CREATE TABLE t(id INT PRIMARY KEY, payload INT)", cancellationToken: guard.Token);
+        await writer.ExecuteAsync("INSERT INTO t VALUES (1, 7)", cancellationToken: guard.Token);
         await writer.ExecuteAsync("CREATE TABLE identities(id INT IDENTITY(1,1), value INT)", cancellationToken: guard.Token);
         var worker = engine.Workers.OfType<Internal.SqlCheckpointWorker>().Single();
         worker.BeforeCheckpoint = _ => throw new System.IO.IOException("checkpoint deliberately pending");

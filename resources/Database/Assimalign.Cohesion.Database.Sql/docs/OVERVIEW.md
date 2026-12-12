@@ -20,7 +20,9 @@ Typed declarations of deferrable foreign keys are not available yet.
 
 Default nullable indexes can remove sorts in both directions. SQL format 40 and compiled-schema
 v12 introduced the current NULL placement meanings. SQL format 41 also persists the ordered
-columns of an INCLUDE index. Queries using these indexes still fetch the base rows.
+columns of an INCLUDE index. A single-table SELECT whose filter, projection and ordering are
+covered can read the versioned index alone. EXPLAIN ANALYZE reports the entries read and base
+rows fetched on IndexOnlyScan.
 
 Partial indexes use proven local predicates for seeks, ranges, subset scans, joins and joined DML.
 Conservative implication also supports ON CONFLICT target-WHERE inference; EXPLAIN reports the
