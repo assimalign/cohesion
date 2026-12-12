@@ -8579,7 +8579,8 @@ Planner rejections carry stable codes and AST offsets where available; codes are
 the in-process message. SQL and Graph compose `CODE: message` for ExecutionFailure;
 [negotiated diagnostics](../../Assimalign.Cohesion.Database.Protocol/docs/DESIGN.md#negotiated-statement-diagnostics-1105) add structured delivery.
 
-`QueryLanguageProfile.Functions` is the executable built-in set. Recognized non-executing
+`QueryLanguageProfile.Functions` lists executable function tokens. SQL also resolves the
+five scalar regular-expression names through its catalog as ordinary identifier calls. Recognized non-executing
 functions live in each language's unsupported vocabulary and report CK00001 at parse time.
 The single function guard in each engine's execution-conformance suite requires live evidence
 for every declared name and rejects evidence for undeclared names. OQL's
@@ -9873,6 +9874,44 @@ subject UTF-16 length, plus boundary copies. Cancellation is checked before and
 after a match. This work limit is independent of elapsed time and of the
 statement memory grant. Insufficient grant raises CS05067. Existing EXPLAIN
 operators describe scans and filters that consume these Boolean expressions.
+
+The five scalar regex functions register 21 ordinary, strict, immutable catalog
+overloads. The bound call keeps the function's source location. Binding admits
+fixed patterns and flags before opening a scan, and evaluates fully fixed calls
+to check their work and output bounds. Classifying a pattern as fixed may use
+the value produced by ordinary immutable folding. The classifier evaluates
+only built-in immutable operations and standard conversions. At execution, a row-dependent call uses
+the active statement's regex cache, including in a persisted expression. The
+standard argument rules coerce CHAR to TEXT and resolve the call's collation.
+The catalog stores the same call identities and canonical SQL as for other
+immutable built-ins. The names remain ordinary identifiers in the lexer, which
+preserves the spelling of pre-existing column, table and alias names in
+persisted definitions and migrations.
+
+For a positional matcher the emitter preserves capturing parentheses, branch
+order and greedy or lazy quantifiers. `REGEXP_LIKE` uses the Boolean path.
+The positional path encodes the original subject once. Each encoded scalar
+has a fixed stride of two symbols plus the boundary-marker count. Dividing a
+match or group's endpoints by that stride yields zero-based scalar offsets.
+A scalar-to-UTF-16 offset table maps them back to the original subject for
+substring extraction and replacement. Zero-length matches advance the next
+search by one scalar. The engine checks cancellation between searches and
+enforces the existing 1,048,576 UTF-16-unit string limit before appending
+replacement text.
+
+The 32-entry cache key for a scalar call includes the effective compilation
+options and whether the caller needs positions. Global replacement and the Nth
+occurrence use the same compiled expression. The positional call reserves the
+encoded string and scalar offset table under the statement grant. Its initial
+work charge uses the same formula as a Boolean match. Before another search it
+charges pattern work size times the number of potentially revisited scalars.
+The upper bound on that revisit is the admitted pattern's maximum scalar width,
+clipped to the remaining subject, less the distance advanced from the selected
+match start. An unbounded repetition can revisit the entire remaining suffix.
+Each processed nonterminal replacement escape costs one additional unit. These
+charges prevent repeated searches or empty substitutions from bypassing
+CS05099. The choice of alternation, submatch and quantifier preferences and the
+PostgreSQL examples appear in the [SQL dialect](../../Assimalign.Cohesion.Database.Sql.Language/docs/DIALECT.md#scalar-regular-expression-functions).
 
 The parser lowers left-associative exponentiation to a two-argument POWER call.
 The engine therefore uses the same overload, result type, strictness, arithmetic

@@ -227,7 +227,9 @@ structured-carrier messages remain unprefixed.
 | New | CS02085 | An ARE or SIMILAR TO pattern has invalid syntax or uses an unsupported construct |
 | New | CS02086 | A pattern exceeds a syntax or automaton admission limit |
 | New | CS02087 | A regex operand, SIMILAR TO pattern or escape has a non-text type |
-| New | CS02088 | The effective collation of a regular-expression predicate is nondeterministic |
+| New | CS02088 | The effective collation of a regular-expression operator or scalar function is nondeterministic |
+| New | CS02089 | A scalar regex flag is unknown, requests an unsupported syntax mode or requests global matching outside REGEXP_REPLACE |
+| New | CS02090 | A scalar regex start, N, endoption or subexpr value is outside its allowed range (PostgreSQL 22023) |
 | COHSQLE024 | CS03024 | Schema/constraints |
 | COHSQLE025 | CS03025 | Schema/constraints |
 | COHSQLE027 | CS03027 | Schema/constraints |

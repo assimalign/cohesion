@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
+using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Types;
 using Shouldly;
@@ -254,6 +255,148 @@ public sealed class SqlRegexPatternTests
         cachedFailure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS02086");
         cache.Count.ShouldBe(0);
         metrics.HashMemoryBytes.ShouldBe(0);
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Sql] - Every scalar regex function admits patterns before reading, or on the first dependent row")]
+    [InlineData("regexp_like(s, {0})")]
+    [InlineData("regexp_count(s, {0})")]
+    [InlineData("regexp_instr(s, {0})")]
+    [InlineData("regexp_substr(s, {0})")]
+    [InlineData("regexp_replace(s, {0}, '')")]
+    public async Task Execute_ScalarRefusalCorpus_ShouldValidateConstantAndRowPatterns(string call)
+    {
+        // Arrange
+        await using var engine = SqlPredicateExecutionTests.CreateEngine();
+        var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
+        await using var session = await database.CreateSessionAsync(CancellationToken.None);
+        await SqlPredicateExecutionTests.ExecuteAsync(session, "CREATE TABLE t (s TEXT, p TEXT)");
+        await SqlPredicateExecutionTests.ExecuteAsync(session, "INSERT INTO t VALUES ('a', '')");
+        var cases = UnsupportedPatterns().Select(row => ((string)row[0], "CS02085"))
+            .Concat(AdmissionBoundaries().Select(row => ((string)row[1], "CS02086")))
+            .Append(("^(abcdefg){200}$", "CS02086"));
+
+        // Act / Assert
+        foreach (var (pattern, code) in cases)
+        {
+            string literal = "'" + pattern.Replace("'", "''", StringComparison.Ordinal) + "'";
+            await SqlPredicateExecutionTests.ExecuteAsync(session, "UPDATE t SET p = " + literal);
+            foreach (bool dynamic in new[] { false, true })
+            {
+                string sql = "SELECT " + call.Replace("{0}", dynamic ? "p" : literal, StringComparison.Ordinal) + " FROM t";
+                var error = await Should.ThrowAsync<DatabaseException>(() => SqlPredicateExecutionTests.RowsAsync(session, sql));
+                error.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe(code, sql);
+                (session.LastStatementMetrics!.RecordsExamined > 0).ShouldBe(dynamic, sql);
+                session.LastStatementMetrics.HashMemoryBytes.ShouldBe(0);
+            }
+        }
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Sql] - Scalar regex adversarial inputs consume deterministic statement work")]
+    [InlineData("^(a+)+b$", 4000)]
+    [InlineData("(a|aa|aaa|aaaa)+b", 2000)]
+    [InlineData("(a?){255}", 8)]
+    [InlineData(@"(?:\m|a)*b", 2000)]
+    [InlineData("b", 500001)]
+    public async Task Execute_ScalarAdversarialPattern_ShouldRecordDeterministicWork(string pattern, int length)
+    {
+        // Arrange
+        await using var engine = SqlPredicateExecutionTests.CreateEngine();
+        var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
+        await using var session = await database.CreateSessionAsync(CancellationToken.None);
+        await SqlPredicateExecutionTests.ExecuteAsync(session, "CREATE TABLE t (p TEXT)");
+        var parameters = new Dictionary<string, object?> { ["s"] = new string('a', length) };
+        await session.ExecuteAsync("INSERT INTO t VALUES (@p)", new Dictionary<string, object?> { ["p"] = pattern }, cancellationToken: CancellationToken.None);
+        long required = (length + 1L) * SqlRegexPattern.Compile(pattern, false, null).WorkSize;
+
+        // Act / Assert
+        foreach (string call in new[] { "regexp_like(@s,p)", "regexp_count(@s,p)", "regexp_instr(@s,p)", "regexp_substr(@s,p)", "regexp_replace(@s,p,'','g')" })
+        {
+            bool refusedShape = pattern == @"(?:\m|a)*b" && call != "regexp_like(@s,p)";
+            long? previous = null;
+            for (int run = 0; run < 2; run++)
+            {
+                try
+                {
+                    await using var result = (DatabaseResultSet)await session.ExecuteAsync("SELECT " + call + " FROM t", parameters, cancellationToken: CancellationToken.None);
+                    await foreach (var row in result.GetRowsAsync(CancellationToken.None)) { _ = row.GetValue(0); }
+                    refusedShape.ShouldBeFalse();
+                    required.ShouldBeLessThanOrEqualTo(SqlRegexCache.WorkLimit);
+                }
+                catch (DatabaseException failure)
+                {
+                    if (refusedShape)
+                    {
+                        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS02085");
+                        SqlJsonPathExecution.RegexCacheFor(session.LastStatementMetrics!)!.LastWork.ShouldBe(0);
+                        session.LastStatementMetrics!.HashMemoryBytes.ShouldBe(0);
+                        continue;
+                    }
+                    failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS05099");
+                    SqlJsonPathExecution.RegexCacheFor(session.LastStatementMetrics!)!.LastWork.ShouldBeGreaterThan(SqlRegexCache.WorkLimit);
+                }
+                var cache = SqlJsonPathExecution.RegexCacheFor(session.LastStatementMetrics!)!;
+                cache.LastWork.ShouldBeGreaterThanOrEqualTo(required);
+                if (previous.HasValue) { cache.LastWork.ShouldBe(previous.Value); }
+                previous = cache.LastWork;
+                session.LastStatementMetrics!.HashMemoryBytes.ShouldBe(0);
+            }
+        }
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Sql] - REGEXP_COUNT observes cancellation before searching for the next match")]
+    public void Evaluate_RegexFunctionCancellation_ShouldInterruptMatchEnumeration()
+    {
+        // Arrange
+        using var source = new CancellationTokenSource();
+        var compiled = SqlRegexPattern.Compile("ab|a", false, null, scalarOptions: default(SqlRegexOptions), positions: true);
+        int charges = 0;
+
+        // Act
+        var failure = Should.Throw<OperationCanceledException>(() =>
+            compiled.Evaluate("REGEXP_COUNT", "aaaaa", null, 1, 1, 0, 0, source.Token, work =>
+            {
+                work.ShouldBeGreaterThan(0);
+                charges++;
+                source.Cancel();
+            }));
+
+        // Assert
+        charges.ShouldBe(1);
+        failure.CancellationToken.ShouldBe(source.Token);
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Sql] - Repeated lookahead and replacement work share the scalar regex budget")]
+    [InlineData("regexp_count(s, 'a.*z|a')", 2000)]
+    [InlineData("regexp_replace(s, '.', @template, 'g')", 2000)]
+    public async Task Execute_RegexFunctionAdditionalWork_ShouldRefuseDeterministically(string expression, int length)
+    {
+        // Arrange
+        await using var engine = SqlPredicateExecutionTests.CreateEngine();
+        var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
+        await using var session = await database.CreateSessionAsync(CancellationToken.None);
+        await SqlPredicateExecutionTests.ExecuteAsync(session, "CREATE TABLE t (s TEXT)");
+        await SqlPredicateExecutionTests.ExecuteAsync(session, "INSERT INTO t VALUES ('" + new string('a', length) + "')");
+        // Every absent group expands to the empty string. The produced text itself fits.
+        var parameters = new Dictionary<string, object?>();
+        if (expression.Contains("@template", StringComparison.Ordinal))
+        { parameters.Add("template", string.Concat(Enumerable.Repeat(@"\9", 1000))); }
+        long? previous = null;
+
+        // Act / Assert
+        for (int run = 0; run < 2; run++)
+        {
+            var error = await Should.ThrowAsync<DatabaseException>(async () =>
+            {
+                await using var result = (DatabaseResultSet)await session.ExecuteAsync("SELECT " + expression + " FROM t", parameters, cancellationToken: CancellationToken.None);
+                await foreach (var row in result.GetRowsAsync(CancellationToken.None)) { _ = row.GetValue(0); }
+            });
+            error.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS05099");
+            var cache = SqlJsonPathExecution.RegexCacheFor(session.LastStatementMetrics!)!;
+            cache.LastWork.ShouldBeGreaterThan(SqlRegexCache.WorkLimit);
+            if (previous.HasValue) { cache.LastWork.ShouldBe(previous.Value); }
+            previous = cache.LastWork;
+            session.LastStatementMetrics!.HashMemoryBytes.ShouldBe(0);
+        }
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql] - Adversarial AREs admit deterministic work before matching")]

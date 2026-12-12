@@ -20,7 +20,7 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 /// </remarks>
 [global::System.Diagnostics.DebuggerDisplay("SqlBoundCall")]
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Sql.Internal.SqlBoundCall.DebugView))]
-internal sealed class SqlBoundCall : SqlBoundExpression
+internal class SqlBoundCall : SqlBoundExpression
 {
     /// <summary>Initializes a bound call.</summary>
     /// <param name="function">The overload the call resolved to.</param>

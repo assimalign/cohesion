@@ -1037,6 +1037,11 @@ public sealed class SqlLanguageConformanceTests
             ["UPPER"] = new("UPPER('Ada')", "ADA"),
             ["LOWER"] = new("LOWER('Ada')", "ada"),
             ["LENGTH"] = new("LENGTH('Ada')", 3L),
+            ["REGEXP_LIKE"] = new("regexp_like('Ada', '^a', 'i')", true),
+            ["REGEXP_COUNT"] = new("regexp_count('Ada', 'a', 1, 'i')", 2),
+            ["REGEXP_INSTR"] = new("regexp_instr('Ada', 'd')", 2),
+            ["REGEXP_REPLACE"] = new("regexp_replace('Ada', 'a', '!', 'ig')", "!d!"),
+            ["REGEXP_SUBSTR"] = new("regexp_substr('Ada', '(d)a', 1, 1, '', 1)", "d"),
             ["ABS"] = new("ABS(-2)", 2L),
         };
         foreach (var item in SqlT1ScalarTests.Cases())
@@ -1050,7 +1055,7 @@ public sealed class SqlLanguageConformanceTests
     public async Task Profile_DeclaredFunctions_ShouldExecuteEveryCase()
     {
         // Arrange
-        RequireFunctionCoverage(SqlLanguageProfile.Instance.Functions.ToArray(), _functionCases.Keys);
+        RequireFunctionCoverage(DeclaredFunctionNames(), _functionCases.Keys);
         await using var engine = SqlDatabaseEngine.Create("sql-functions", new() { TimeProvider = new ScalarClock(SqlT1ScalarTests.Instant) });
         var database = await engine.CreateDatabaseAsync("functions", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
@@ -1061,7 +1066,7 @@ public sealed class SqlLanguageConformanceTests
         await ExecuteAsync(session, "INSERT INTO scalar_rows VALUES ('A😀b', -2, 2.5, DATE '2024-03-04');");
 
         // Act / Assert
-        foreach (string name in SqlLanguageProfile.Instance.Functions.ToArray())
+        foreach (string name in DeclaredFunctionNames())
         {
             var execution = _functionCases[name];
             await using var result = (await ExecuteAsync(session, $"SELECT {execution.Expression} FROM {execution.Source}")).ShouldBeAssignableTo<DatabaseResultSet>();
@@ -1078,13 +1083,17 @@ public sealed class SqlLanguageConformanceTests
     public void Profile_FunctionCoverageMismatch_ShouldFail(bool addedDeclaration)
     {
         // Arrange
-        var declarations = SqlLanguageProfile.Instance.Functions.ToArray();
+        var declarations = DeclaredFunctionNames();
         var cases = _functionCases.Keys;
         // Act / Assert
         Should.Throw<ShouldAssertException>(() => RequireFunctionCoverage(
             addedDeclaration ? declarations.Append("FUTURE") : declarations,
             addedDeclaration ? cases : cases.Append("RETIRED")));
     }
+
+    // Ordinary identifier calls can be executable without belonging to the lexer's function vocabulary.
+    private static string[] DeclaredFunctionNames() => SqlLanguageProfile.Instance.Functions.ToArray()
+        .Union(SqlFunctionCatalog.Standard.Select(function => function.Name), StringComparer.OrdinalIgnoreCase).ToArray();
 
     private static void RequireFunctionCoverage(IEnumerable<string> declarations, IEnumerable<string> cases)
     {

@@ -88,6 +88,10 @@
   <data name="RegexCollationUnsupported" xml:space="preserve"><value>Regular-expression matching requires a deterministic collation.</value></data>
   <data name="RegexWorkLimit" xml:space="preserve"><value>Regular-expression matching exceeds the work limit for this input and pattern.</value></data>
   <data name="LikeWorkLimit" xml:space="preserve"><value>LIKE with invariant collation exceeded its work limit for the input and pattern. Simplify the pattern or use an index-backed collation.</value></data>
+  <data name="RegexFlag" xml:space="preserve"><value>Invalid regular expression option '{0}'.</value></data>
+  <data name="RegexGlobalFlag" xml:space="preserve"><value>{0} does not support the global option.</value></data>
+  <data name="RegexUnsupportedFlag" xml:space="preserve"><value>Regular expression syntax mode '{0}' is unsupported.</value></data>
+  <data name="RegexArgument" xml:space="preserve"><value>Invalid value for regular expression parameter '{0}' ({1}).</value></data>
   <data name="RegexInvalid" xml:space="preserve"><value>The SQL regular expression is malformed or uses an unsupported construct.</value></data>
   <data name="RegexTooComplex" xml:space="preserve"><value>The SQL regular expression exceeds a pattern complexity limit.</value></data>
   <data name="SimilarEscapeInvalid" xml:space="preserve"><value>SIMILAR TO ESCAPE must be empty or one Unicode scalar.</value></data>

@@ -793,9 +793,9 @@ Parse the declared dialect into a stable, fully-typed AST that planners, catalog
 tooling, and the SDK schema compiler can rely on. "Declared" is the operative word:
 [DIALECT.md](DIALECT.md) is a contract, not aspiration — the parser, the matrix,
 and the conformance corpus change together, and anything outside the matrix fails
-loudly instead of half-parsing. `SqlLanguageProfile.Instance` is the executable
-contract: it owns the SQL keyword/function tables and opts into only the clauses
-the parser implements today. Recognized clauses outside that set produce the shared
+loudly instead of half-parsing. `SqlLanguageProfile.Instance` owns the lexical keyword
+and function tables and the implemented clauses. The engine catalog also binds
+scalar functions that use ordinary identifier-call syntax. Recognized clauses outside that set produce the shared
 `CK00001` model-specific diagnostic; `CS00002` remains the unknown-command diagnostic.
 
 ## Why-this-not-that decisions
@@ -1491,6 +1491,15 @@ builds a POWER function call for each left-associated `^`, so binding, evaluatio
 type inference, expression depth and persisted canonical SQL use the existing
 function path. See [regular expressions](DIALECT.md#regular-expressions) for the
 engine's admitted ARE and SQL patterns and scalar matching semantics.
+
+The scalar regular-expression names use the ordinary identifier-call grammar.
+The function catalog supplies their 21 overloads. Keeping the names out of the
+lexical function table lets columns, aliases and migration identifiers with
+these spellings retain their canonical SQL. There are 81 measured executable
+function names, 76 lexical function tokens, 115 keywords and 97 declared clauses.
+The existing function-call node and renderer handle views, CHECK constraints,
+defaults and partial-index predicates. SQL record-space format 40 and
+compiled-schema v12 continue to read these representations.
 
 ## Integer bitwise operators (#1721, SQ-O2)
 
