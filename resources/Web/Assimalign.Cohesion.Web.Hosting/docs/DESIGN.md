@@ -542,16 +542,21 @@ currently captures only the design decisions that are settled.
 `WebApplication.CreateBuilder(args)` composes the application configuration in
 increasing precedence order:
 
-1. optional `appsettings.json`;
-2. optional `appsettings.{Environment}.json`;
+1. optional `appconfig.json`;
+2. optional `appconfig.{Environment}.json`;
 3. process environment variables prefixed with `COHESION_CONFIG__` (the prefix is
    removed and double underscores become configuration path separators);
 4. command-line arguments.
 
-The environment file name remains generic: `Local` selects `appsettings.Local.json`,
-and `Development` selects `appsettings.Development.json`. `Local` denotes a developer
+The environment file name remains generic: `Local` selects `appconfig.Local.json`,
+and `Development` selects `appconfig.Development.json`. `Local` denotes a developer
 machine; `Development` denotes a deployable environment. Neither file is an alias for
 the other, and the unset environment default remains `Production`.
+
+The files are named `appconfig*.json`, not `appsettings*.json` (owner decision, 2026-12-11),
+so a Cohesion application does not share its configuration file name with ASP.NET Core, whose
+SDK, editors and tooling treat `appsettings*.json` as their own. The host reads no
+`appsettings*.json` file: one left in a project is not loaded.
 
 The JSON files resolve from the content root: `WebApplicationOptions.ContentRootPath` when
 set, otherwise `AppContext.BaseDirectory`. The same content root is published on
@@ -562,7 +567,7 @@ root: `WebApplicationOptions.WebRootPath` when set (a relative path is combined 
 root, and the value is kept even before the directory exists), otherwise `wwwroot` under the
 content root when that directory exists, otherwise none. It is published on
 `IWebApplicationContext.WebRootPath`. The content root itself is never a web root, because it
-holds `appsettings*.json` and the application's binaries. A gateway supplies settings as
+holds `appconfig*.json` and the application's binaries. A gateway supplies settings as
 `COHESION_CONFIG__` variables: out of process in the process environment, and in process
 through the `AppEnvironmentScope` (Core) the in-process gateway enters for each program, which the
 environment-variable source reads instead of mutating process-wide variables. Those settings sit
@@ -756,7 +761,7 @@ The binding is deliberately **not** reflection-based:
   endpoint and the path. A PEM key is re-imported through PKCS#12 because Windows Schannel
   rejects an ephemeral key for server authentication. The host owns and disposes the loaded
   certificates. A `Password` in a checked-in
-  `appsettings.json` is plaintext; supply it through `COHESION_CONFIG__…` or the command line.
+  `appconfig.json` is plaintext; supply it through `COHESION_CONFIG__…` or the command line.
 - **Client certificates.** A TLS endpoint's `ClientCertificateMode` is `NoCertificate` (the
   default), `AllowCertificate`, or `RequireCertificate` — Kestrel's names — and maps to
   `TlsServerOptions.AllowClientCertificate()` / `RequireClientCertificate()` (see "Client
@@ -779,7 +784,7 @@ validation callback. The minimum request-body and response data rates are bound
 A **plain entry-point application** — `WebApplication.CreateBuilder(args)` — that configured no listener of its own gets one when it is built:
 
 - the endpoints under `Http:Endpoints`, bound exactly as `UseConfiguration` binds them, from every
-  configuration source the entry point composes (appsettings, `COHESION_CONFIG__*`, command line);
+  configuration source the entry point composes (`appconfig*.json`, `COHESION_CONFIG__*`, command line);
 - otherwise HTTP/1.1 on the **platform's endpoint**: the runtime contract's `http` endpoint
   (`COHESION_ENDPOINT_HTTP_HOST`, `_PORT`, and `_SCHEME` `http`), when the application's platform
   assigned one. Core's `AppEnvironment` reads the values from the program's scope. The application

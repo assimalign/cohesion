@@ -47,7 +47,48 @@ internal sealed class SqlRegexNode
         return (size, markers, product);
     }
 
-    internal void Write(StringBuilder output, Dictionary<int, char> alphabet, bool markers)
+    // Width bounds how far a previous positional search could have examined beyond
+    // its match. Nullability is measured in input scalars, before boundary encoding.
+    internal (int Width, bool Nullable, bool HasAssertion) InspectPositions(bool markers)
+    {
+        switch (Shape)
+        {
+            case Form.Set: return (1, false, false);
+            case Form.Constraint: return (0, true, true);
+            case Form.Group: return Children[0].InspectPositions(markers);
+            case Form.Repeat:
+                var body = Children[0].InspectPositions(markers);
+                // A real zero-width assertion cannot advance a repeated empty path.
+                // Its encoded copy consumes a symbol and could select another iteration.
+                if (markers && (Maximum < 0 || Maximum > 1) && body.Nullable && body.HasAssertion)
+                { throw SqlRegexPattern.Invalid(); }
+                int width = body.Width == 0 ? 0 : Maximum < 0 ? int.MaxValue :
+                    (int)Math.Min(int.MaxValue, (long)body.Width * Maximum);
+                return (width, Minimum == 0 || body.Nullable, body.HasAssertion);
+            default:
+                int result = 0;
+                bool nullable = Shape == Form.Sequence;
+                bool assertion = false;
+                foreach (var child in Children)
+                {
+                    var part = child.InspectPositions(markers);
+                    assertion |= part.HasAssertion;
+                    if (Shape == Form.Choice)
+                    {
+                        result = Math.Max(result, part.Width);
+                        nullable |= part.Nullable;
+                    }
+                    else
+                    {
+                        result = (int)Math.Min(int.MaxValue, (long)result + part.Width);
+                        nullable &= part.Nullable;
+                    }
+                }
+                return (result, nullable, assertion);
+        }
+    }
+
+    internal void Write(StringBuilder output, Dictionary<int, char> alphabet, bool markers, bool positions = false)
     {
         switch (Shape)
         {
@@ -67,11 +108,11 @@ internal sealed class SqlRegexNode
             case Form.Sequence:
             case Form.Choice:
             case Form.Repeat:
-                output.Append("(?:");
+                output.Append(positions && Captures ? "(" : "(?:");
                 for (int i = 0; i < Children.Count; i++)
                 {
                     if (i > 0 && Shape is Form.Choice) { output.Append('|'); }
-                    Children[i].Write(output, alphabet, markers);
+                    Children[i].Write(output, alphabet, markers, positions);
                 }
                 output.Append(')');
                 if (Shape is Form.Repeat)
@@ -83,6 +124,7 @@ internal sealed class SqlRegexNode
                         if (Maximum >= 0) { output.Append(Maximum.ToString(CultureInfo.InvariantCulture)); }
                     }
                     output.Append('}');
+                    if (positions && Lazy) { output.Append('?'); }
                 }
                 break;
         }

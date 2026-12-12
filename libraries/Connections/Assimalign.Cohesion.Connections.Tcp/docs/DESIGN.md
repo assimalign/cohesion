@@ -82,6 +82,13 @@ listening. The listener therefore:
 Platform note: Windows removes its AF_UNIX socket file on close, so stale files are primarily a
 Linux/macOS concern; the delete-before-bind step is a harmless no-op when no file is present.
 
+Platform note: on Windows a Unix domain socket can lose an end of stream. About once in 3,000 closes on
+the Windows CI runner, the peer's pending receive never completed at end of stream, although `select`
+reported the socket readable with no bytes available. Raw sockets reproduced it without any of this
+driver's code (2026-12-11), so the defect is in Windows AF_UNIX, not here. The driver's receive loop uses
+the same kind of pending receive, so on Windows a peer's close over a Unix domain socket may go unnoticed
+until the application writes or disposes. The driver does not work around it, and TCP is not affected.
+
 ### Socket activation / file-descriptor hand-off
 
 `FileHandleEndPoint` models systemd `.socket` activation, launchd, or a supervising parent that has
@@ -135,6 +142,13 @@ stateDiagram-v2
   timeout, because the peer stopped reading, disposal aborts the connection, which ends `Aborted`.
   The timeout is five seconds (`TcpConnectionSettings.DefaultCloseTimeout`). It is not a public option;
   only the tests shorten it.
+- **`Closed` means the operating system has the bytes, not that the peer read them.** The send loop
+  hands everything the pipe holds to one send. Windows completes a send whole while the socket is under
+  its `SO_SNDBUF` quota, and the next one too while only one earlier send is still buffered (Microsoft
+  KB 214397). So on Windows, a graceful close to a peer that has stopped reading can still drain
+  megabytes and end `Closed`: the kernel delivers them after the socket closes, and the close timeout
+  applies only once a later send pends. On the Windows CI runner (2026-12-11), one 8 MiB send with a
+  4 KiB send buffer, to a peer that never read, completed in 3 ms. Linux and macOS block that send.
 - **`Abort(reason)`** is an immediate tear-down (`Aborted`): the socket closes at once, and whatever the
   send loop has not handed to it is discarded.
 - `ConnectionClosed` is signaled on abort and observed peer closure, and before disposal returns.
@@ -151,7 +165,11 @@ stateDiagram-v2
 - Until #1086, `DisposeAsync` aborted first, so bytes flushed just before it could be lost: a Database
   server's terminal error frame, an AMQP server's SASL outcome. `TcpConnectionDisposeTests` disposes
   right after a flush 500 times for each of three payload sizes, over TCP and over a Unix domain
-  socket, and requires every byte followed by end of stream each time. The HTTP stack's own drain
+  socket, and requires every byte followed by end of stream each time. Its peer reads by readiness (a
+  poll, then a synchronous receive) instead of a pending receive, because of the Windows Unix domain
+  socket defect noted above. The tests for a peer that never reads write 64 KiB chunks under a 64 KiB
+  write threshold until a flush stays pending, which proves the send loop is stuck on every platform;
+  one large write does not stall it on Windows. The HTTP stack's own drain
   wait (#686: complete `Output`, then wait up to 200 ms for the state to leave `Open`) is kept: it is
   now redundant over TCP but harmless, since the drain moves the state to `Closing` as soon as it ends,
   and removing it is a change to the HTTP stack, not to this driver.

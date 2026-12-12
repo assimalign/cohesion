@@ -82,7 +82,7 @@ public sealed class StronglyTypedSettingsSdkIntegrationTests
         source.ShouldNotContain("Activator");
 
         // Arrange
-        string settingsPath = Path.Combine(projectDirectory, "appsettings.json");
+        string settingsPath = Path.Combine(projectDirectory, "appconfig.json");
         string settings = File.ReadAllText(settingsPath).Replace(
             "  \"Ratio\": 1.5,",
             "  \"Ratio\": 1.5," + Environment.NewLine + "  \"AddedAfterBuild\": \"yes\",",

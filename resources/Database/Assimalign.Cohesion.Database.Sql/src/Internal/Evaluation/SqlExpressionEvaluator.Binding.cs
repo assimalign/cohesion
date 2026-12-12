@@ -887,6 +887,10 @@ internal sealed partial class SqlExpressionEvaluator
         bool fixedArguments = AreFixed(arguments, out bool parameterDependent);
         var callCollation = SqlBoundCollation.Of(collation, default, _defaultCollation);
         BindParameterCoercions(scalar, arguments, callCollation);
+        if (scalar is SqlRegexpFunction regexp)
+        {
+            return BindRegexpFunction(call, regexp, arguments, callCollation, fixedArguments, parameterDependent);
+        }
         var bound = new SqlBoundCall(scalar, arguments, SqlFunctionResolver.CoercionTargets(scalar, arguments.Length),
             callCollation, _functions.Database, _cancellationToken, _functions.TransactionStart)
         { ReturnsJsonbElement = ReturnsApplicationJsonbElement(scalar, call) };

@@ -9,7 +9,7 @@ using Assimalign.Cohesion.Hosting;
 DatabaseApplicationBuilder builder = DatabaseApplication.CreateBuilder(args);
 
 // The SQL engine, named once. Its callback runs while the application is built, so configuration
-// (appsettings.json, environment variables, --Database:DataPath=... or --Database:Endpoint=...
+// (appconfig.json, environment variables, --Database:DataPath=... or --Database:Endpoint=...
 // arguments) has its final values here. Acme.Api reads the same endpoint from its own configuration.
 builder.AddSql("acme-sql", sql =>
 {

@@ -144,7 +144,7 @@ internal static class SqlFunctionResolver
                 continue;
             }
 
-            int cost = Cost(overload, types);
+            int cost = Cost(overload, types, arguments);
             if (cost < 0)
             {
                 continue;
@@ -388,13 +388,16 @@ internal static class SqlFunctionResolver
     /// A candidate's cost for the argument types, or -1 when it does not accept them. A variadic
     /// candidate costs one more, so an overload of exactly the call's count is preferred to it.
     /// </summary>
-    private static int Cost(SqlFunction overload, ReadOnlySpan<DatabaseType> types)
+    private static int Cost(SqlFunction overload, ReadOnlySpan<DatabaseType> types, IReadOnlyList<SqlExpression> arguments)
     {
         // PostgreSQL has separate exact and floating statistical overloads. Exact
         // integers stay numeric; an untyped NULL chooses the preferred double overload.
         if (overload is SqlStatisticsFunction statistics && types.Length == 1 && !statistics.AcceptsInput(types[0])) { return -1; }
         if (overload is SqlBuiltinScalarFunction builtin && !builtin.AcceptsTypes(types)) { return -1; }
         if (overload is SqlAbsFunction && types.Length > 0 && types[0] != DatabaseType.Null && !IsNumeric(types[0])) { return -1; }
+        // PostgreSQL selects the flags overload for an unknown fourth argument.
+        if (overload is SqlRegexpFunction { Name: "REGEXP_REPLACE", FlagsIndex: -1 } &&
+            types.Length == 4 && types[3] == DatabaseType.Null) { return -1; }
         int cost = overload.VariadicParameter is null ? 0 : 1;
         var element = DatabaseType.Null;
         for (int index = 0; index < types.Length && HasParameterAt(overload, index); index++)
@@ -424,6 +427,11 @@ internal static class SqlFunctionResolver
             {
                 continue;
             }
+
+            // Regex position arguments are int4. The SQL parser represents their signed
+            // integer literals as unary negation (normally typed BIGINT by this dialect).
+            if (overload is SqlRegexpFunction && parameter == SqlType.Integer && argument == DatabaseType.Int64 &&
+                SqlExpressionEvaluator.TrySignedIntegerLiteral(arguments[index], out _)) { continue; }
 
             int distance = Distance(argument, parameter.Storage.Type);
             if (distance < 0)

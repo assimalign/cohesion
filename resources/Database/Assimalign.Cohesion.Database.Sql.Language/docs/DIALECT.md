@@ -1640,6 +1640,7 @@ All declared clauses have execution coverage. The boundaries below describe each
 | `IS [NOT] JSON` | Supported predicate (+0 clauses) | VALUE, ARRAY, OBJECT and SCALAR accept WITH or WITHOUT UNIQUE KEYS. JSONB input already has unique keys. |
 | `JSON_VALUE` / `JSON_QUERY` / `JSON_EXISTS` | Supported accessor subset, measured (+3 clauses) | Lax/strict paths, RETURNING, wrappers, quotes, empty/error behavior and statement budgets; see SQL/JSON path functions below. |
 | `CAST` | Supported subset, measured | Built-in conversions across all 19 shared types according to the [conversion matrix](#explicit-conversion-cast-1022-e3), plus application-registered casts (E3's cast registry), in projections, predicates, ordering, and DML expressions, including the SQL server/client. See the exact pair and error contract below. CAST executes in DEFAULT; CHECK still rejects CAST. |
+| Scalar regular-expression calls | Supported subset, measured | Five ordinary function names use the admitted ARE grammar. See [scalar regular-expression functions](#scalar-regular-expression-functions). |
 | `[NOT] SIMILAR TO` | Supported subset, measured | Whole-string match with an optional scalar ESCAPE expression. See [regular expressions](#regular-expressions). |
 | `COLLATE` | Supported subset, measured | Column and expression overrides: `binary`, `case_insensitive`, `case_accent_insensitive`, plus compatibility `invariant` with scan execution only. Effective collation governs comparisons, `LIKE`, ordering, grouping, `DISTINCT`, and unique keys. See the collation contract below. |
 | `JOIN` / `USING` / `LATERAL` | Supported subset, measured | N-way INNER (or bare JOIN), LEFT [OUTER], RIGHT [OUTER], FULL [OUTER], CROSS and comma joins over stored/system/derived sources, with parenthesized join groups. INNER/LEFT/RIGHT/FULL require ON or USING; CROSS accepts neither. FULL requires hash-compatible conditions (CS05070 otherwise). NATURAL and qualified SELECT wildcards execute. A LATERAL subquery can read preceding FROM items through comma, INNER, LEFT and CROSS joins. See the precise contract below. |
@@ -4482,7 +4483,7 @@ equivalence classes, numeric character escapes and unknown alphanumeric escapes.
 They report CS02085, as do malformed AREs. PostgreSQL prefers the leftmost-longest
 matching alternative and .NET prefers the first alternative at that position.
 The existence of a match is identical, including when one alternative is a prefix
-of another. No substring or capture is returned.
+of another. The match operators return only that Boolean result.
 
 Character classification targets PostgreSQL 16.15 under C.UTF-8. Digits and hex
 digits use ASCII. Case-insensitive literals use the pattern scalar's simple case
@@ -4540,6 +4541,128 @@ limit of 1,000,000 units (CS05099). Work size covers the original pattern length
 the expanded syntax estimate and the boundary symbols needed for assertions.
 Cancellation is checked between evaluations. SQL format and wire layout retain
 their current versions. The word `similar` retains its ordinary identifier spelling.
+
+### Scalar regular-expression functions
+
+All five functions use the ARE subset and admission limits above. They accept
+positional arguments. The following signatures use `text` for TEXT (including
+CHAR coerced to TEXT) and `int` for INTEGER. Brackets enclose optional trailing
+arguments. All five are immutable and strict. A NULL in any argument yields a
+typed NULL.
+
+| Call | Result | Default behavior |
+| --- | --- | --- |
+| `regexp_like(text, pattern [, flags])` | BOOLEAN | Whether any substring matches. |
+| `regexp_replace(text, pattern, replacement [, flags])` | TEXT | Replace the first match. The fourth text argument holds flags. |
+| `regexp_replace(text, pattern, replacement, start [, N [, flags]])` | TEXT | Begin searching at the integer fourth argument. A positive N replaces just that occurrence. Zero replaces all. An explicit N takes precedence over `g`. |
+| `regexp_count(text, pattern [, start [, flags]])` | INTEGER | Number of non-overlapping matches, including empty matches. |
+| `regexp_instr(text, pattern [, start [, N [, endoption [, flags [, subexpr]]]]])` | INTEGER | Start of the selected match or group. Returns zero when absent. |
+| `regexp_substr(text, pattern [, start [, N [, flags [, subexpr]]]])` | TEXT | Selected match or group. Returns NULL when absent. |
+
+The pattern, replacement and flags are text. Start, N, endoption and subexpr
+are INTEGER arguments. TINYINT and SMALLINT widen to INTEGER. Signed integer
+literals in the 32-bit range are accepted. A BIGINT expression requires an
+explicit cast to INTEGER. Start and N default to 1. Endoption and subexpr default to 0.
+The default flags are empty. Start always refers to the original string, so
+starting later preserves anchor and word-boundary context. One position counts
+one Unicode scalar. A surrogate pair occupies one position and a combining
+mark occupies its own. For example, `regexp_instr('😀a', 'a')` returns 2.
+Endoption 1 reports the first position after the selected text. An empty
+match has equal start and end positions. After a nonempty match, scanning
+continues at its end. After an empty match, scanning advances one scalar and
+stops if the empty match was at the end. Thus `regexp_count('😀', '')` is 2.
+A start one past the last scalar can find an empty match. A larger start finds
+nothing. Missing occurrences leave the replacement subject intact.
+
+Start below 1, N below 1 (below 0 for replacement), an endoption other than 0
+or 1, and a negative subexpr report CS02090. A signature mismatch reports
+CS01006. A quoted fourth argument to `regexp_replace` selects text flags,
+even when it contains digits. Named notation and the array and set forms
+`regexp_match`, `regexp_matches`, `regexp_split_to_array` and
+`regexp_split_to_table` are outside the supported surface.
+
+| Flags | Effect |
+| --- | --- |
+| `c`, `i` | Case-sensitive (default) or case-insensitive matching. |
+| `s` | Default. Dot and negated classes can consume LF. Anchors match only at the string ends. |
+| `n`, `m` | Dot and negated classes exclude LF. Anchors also match before or after LF. |
+| `p` | Dot and negated classes exclude LF. Anchors match only at the string ends. |
+| `w` | Dot and negated classes can consume LF. Anchors also match at line boundaries. |
+| `t`, `x` | Tight (default) or expanded ARE syntax. Expanded syntax skips unescaped whitespace and line comments outside bracket expressions. |
+| `q` | Literal pattern, including any leading director or inline options. Case sensitivity still applies. Combining the final literal mode with expanded syntax or a newline mode other than `s` reports CS02085. |
+| `b`, `e` | Select PostgreSQL basic or extended syntax. A final selection of either mode reports CS02089 because the engine parses ARE and quoted patterns. |
+| `g` | All occurrences for the flags-only replacement form. Accepted with explicit N, which determines the occurrences. Other functions report CS02089. |
+
+Flags are case-sensitive and processed from left to right. The last choice in
+each of the case, newline, spacing and grammar families applies. An unknown
+letter reports CS02089. Inline ARE options can change the initial options
+selected by a flags argument. In ordinary mode, `$` matches the true string
+end even after a terminal LF. In line-anchor mode it can also match before LF.
+For a subject consisting of `a` and LF, `regexp_instr` with the pattern `$`
+returns 3 by default and 2 with `n`, as in PostgreSQL 16.
+
+**Choosing among matches.** The earliest possible starting scalar wins in all
+five functions. At that start, alternatives are tried in written order and
+each quantifier applies its own greedy or lazy preference. PostgreSQL instead
+applies the longest or shortest preference of the *whole* expression, then of
+its subexpressions in priority order. This can change every result that uses
+the selected span, including the number of non-overlapping matches.
+For example, over `'aa'` the pattern `'a|aa'` selects `'a'` twice here and
+`'aa'` once in PostgreSQL. With mixed quantifiers, `'a+?a+'` over `'aaaa'`
+selects four characters here and two in PostgreSQL. The Boolean result of
+`regexp_like` only observes existence.
+
+Positional functions refuse a further shape with CS02085 when the pattern uses
+word-boundary or newline-sensitive line assertions. If a repeated body contains
+an assertion, can match zero scalars, and can repeat at least twice, the internal
+boundary markers could affect which iteration wins. For example, PostgreSQL
+selects `a` for `regexp_substr('a', '(?:\m|a)*')`. The engine refuses that call.
+`regexp_like` still admits it. Optional groups and bodies that must consume a
+scalar, such as `(?:\ma)+`, retain their ordinary matching behavior.
+
+**Captures.** Unescaped capturing parentheses are numbered from 1 by their
+opening parentheses. `(?:...)` groups without capturing. Subexpr 0 selects
+the whole match. PostgreSQL 16 also selects the whole match for subexpr 1
+when the pattern has no capturing groups. A missing or nonparticipating group
+returns zero from `regexp_instr` and NULL from `regexp_substr`. A participating
+empty group produces a real position and an empty string. When a group can
+participate on multiple iterations, the engine exposes its last successful
+capture. For example, group 2 of `(a(b)?)+` on `aba` is `b` here. PostgreSQL
+reports NULL because the group is absent on the last iteration.
+
+In replacement text, `\&` inserts the whole match, `\1` through `\9` insert
+numbered captures, and `\\` inserts one backslash. A missing capture inserts
+empty text. Any other backslash sequence, including a trailing backslash, is
+copied literally. The result of replacement is bounded at 1,048,576 UTF-16
+code units. Exceeding the bound reports CS02002 before the append.
+
+A fixed pattern and fixed flags are admitted when the function binds, including
+on an empty table. When flags vary by row, only the raw pattern-length limit can
+be checked up front because the flags can make the entire pattern literal. A
+row-valued pattern is admitted on the first row that evaluates the strict call.
+A known NULL argument suppresses the match. For row-valued arguments, a bad
+fixed pattern can therefore surface before a row with a NULL subject is reached.
+If all inputs are fixed, binding also checks work and result size. PostgreSQL
+can skip evaluation entirely when a scan has no rows.
+
+Collation comes from the ordinary call's arguments, including subject, pattern,
+replacement and flags. Explicit COLLATE wins over column collation, with the
+leftmost candidate breaking ties at equal precedence. With no candidate the
+database default applies. PostgreSQL reports a collation mismatch when two explicit
+collations conflict. Cohesion uses its leftmost-equal-precedence rule. A
+nondeterministic effective collation reports CS02088.
+Like the other TEXT scalar functions, these calls trim CHAR padding during
+coercion. To pass a text literal as a numeric control, cast it to INTEGER.
+PostgreSQL may infer INTEGER for an untyped string literal in that position.
+
+The 1,000,000-unit work limit applies to each invocation. Positional functions
+start with the same input-length charge as the operators. Before searching again,
+they also charge for input a previous match could have inspected beyond the next
+start. For each processed nonterminal replacement escape they charge one extra
+unit. Cancellation is checked between matches. The executable surface comprises
+81 measured function names. The lexical profile lists 76 function tokens, 115
+keywords and 97 clauses. These five functions parse as ordinary identifiers
+followed by parentheses, preserving the canonical spelling of existing identifiers.
 
 ## Distinct predicates, Boolean tests and LIKE ESCAPE (#1111)
 
@@ -5594,8 +5717,7 @@ storage coercion; nested arithmetic therefore sees the converted numeric value.
 
 ## Builtin functions
 
-The executable profile contains the 42 T1 scalar names below, the seven aggregate names
-COUNT/SUM/AVG/MIN/MAX/STRING_AGG/LISTAGG and CAST. COALESCE, NULLIF, CASE, CAST and EXTRACT remain
+The tables below include the 42 original scalar names and the five scalar regular-expression functions. The full executable surface also includes aggregates and window functions. COALESCE, NULLIF, CASE, CAST and EXTRACT remain
 evaluator special forms, outside the catalog calling convention (owner decision 66).
 SUBSTRING, TRIM and POSITION grammar normalizes to calls; directional TRIM becomes
 LTRIM or RTRIM. Applications and built-ins use the same reflection-free catalog.
@@ -5624,6 +5746,11 @@ use ordinal Unicode scalar matching.
 | LTRIM(text [, chars]) | TEXT | Strict | I | PG; default ASCII space |
 | RTRIM(text [, chars]) | TEXT | Strict | I | PG; default ASCII space |
 | SUBSTRING(text FROM integer [FOR integer]); SUBSTRING(text, integer [, integer]) | TEXT | Strict | I | ISO / PG; one-based, negative length fails; regex form excluded |
+| REGEXP_LIKE(text, pattern [, flags]) | BOOLEAN | Strict | I | Substring match |
+| REGEXP_REPLACE(text, pattern, replacement [, flags]) or REGEXP_REPLACE(text, pattern, replacement, start [, N [, flags]]) | TEXT | Strict | I | First, Nth or all occurrences |
+| REGEXP_COUNT(text, pattern [, start [, flags]]) | INTEGER | Strict | I | Non-overlapping matches |
+| REGEXP_INSTR(text, pattern [, start [, N [, endoption [, flags [, subexpr]]]]]) | INTEGER | Strict | I | One-based scalar position, zero when absent |
+| REGEXP_SUBSTR(text, pattern [, start [, N [, flags [, subexpr]]]]) | TEXT | Strict | I | Whole match or group, NULL when absent |
 | REPLACE(text, from_text, to_text) | TEXT | Strict | I | PG; empty search leaves input unchanged |
 | CONCAT(value [, value ...]) | TEXT | Skip NULLs; all NULLs gives empty text | I | PG; uses the existing CAST-to-TEXT formatter, including BOOLEAN TRUE/FALSE |
 | CONCAT_WS(separator, value [, value ...]) | TEXT | NULL separator gives NULL; skip other NULLs | I | PG; uses the existing CAST-to-TEXT formatter, including BOOLEAN TRUE/FALSE |
@@ -5725,7 +5852,7 @@ COUNT/SUM/AVG/MIN/MAX keep their existing signatures: COUNT(*)/COUNT(value),
 SUM(numeric), AVG(numeric), MIN(value), MAX(value). Only COUNT accepts `*`.
 ROWS, RANGE offsets, GROUPS, EXCLUDE, aggregate windows and value-window functions execute as described under Window stage.
 Ranking and LAG/LEAD require OVER and execute as described under Window stage. LOG(base, x), trig,
-regex functions, TO_CHAR and other unknown names remain CS01016.
+the array and set regular-expression functions, TO_CHAR and other unknown names remain CS01016.
 
 PostgreSQL implementation references (local reference clone):
 `src/backend/parser/gram.y:16249-16371,17203` (special grammar),
@@ -5862,6 +5989,8 @@ pin in the same change.
 | `CS02086` | Error | A pattern exceeds a syntax, repetition, class or automaton limit. |
 | `CS02087` | Error | A regular-expression operand or SIMILAR TO escape has a non-text type. |
 | `CS02088` | Error | The effective collation of the match is nondeterministic. |
+| `CS02089` | Error | Unknown function flag, unsupported final regex syntax mode, or global matching requested outside REGEXP_REPLACE. |
+| `CS02090` | Error | A regex function's start, occurrence, endoption or subexpression number is outside its allowed range. |
 | `CS05099` | Error | One match exceeds 1,000,000 work units. |
 | `CS03035` | Error | ON CONFLICT has no matching unique arbiter, a named target is not a unique index, or DO UPDATE omitted its target (PostgreSQL 42P10) |
 | `CS05036` | Error | ON CONFLICT DO UPDATE or MERGE cannot affect a row a second time (PostgreSQL 21000) |

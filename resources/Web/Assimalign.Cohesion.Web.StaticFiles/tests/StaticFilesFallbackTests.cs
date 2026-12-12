@@ -110,7 +110,7 @@ public sealed class StaticFilesFallbackTests : IDisposable
     }
 
     [Theory(DisplayName = "Cohesion Test [Web.StaticFiles] - Fallback: A fallback file outside the web root is rejected")]
-    [InlineData("../appsettings.json")]
+    [InlineData("../appconfig.json")]
     [InlineData("assets/../../secret.txt")]
     public async Task MapFallbackToFile_TraversalPath_ShouldThrow(string filePath)
     {

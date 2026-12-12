@@ -47,7 +47,7 @@ public sealed class DatabaseApplication : Host<DatabaseApplicationContext>, IDat
 
     /// <summary>
     /// Creates a builder whose configuration loads the default sources now: optional
-    /// <c>appsettings.json</c> and <c>appsettings.{Environment}.json</c> under the content root,
+    /// <c>appconfig.json</c> and <c>appconfig.{Environment}.json</c> under the content root,
     /// environment variables prefixed <c>COHESION_CONFIG__</c> and <paramref name="args"/>, later
     /// sources winning.
     /// </summary>

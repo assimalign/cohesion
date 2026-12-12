@@ -9,21 +9,64 @@ internal sealed class TrackingTimeProvider : TimeProvider
 {
     private readonly List<TrackingTimer> _timers = new();
 
-    public int CreatedTimerCount => _timers.Count;
+    public int CreatedTimerCount
+    {
+        get
+        {
+            lock (_timers)
+            {
+                return _timers.Count;
+            }
+        }
+    }
 
-    public int OutstandingTimerCount => _timers.FindAll(static timer => timer.IsArmed).Count;
+    public int OutstandingTimerCount
+    {
+        get
+        {
+            lock (_timers)
+            {
+                int count = 0;
+                foreach (TrackingTimer timer in _timers)
+                {
+                    if (timer.IsArmed)
+                    {
+                        count++;
+                    }
+                }
+
+                return count;
+            }
+        }
+    }
+
+    // WaitAsync can resume the awaiter before disposing its timer on the completing thread.
+    public bool WaitForOutstandingTimers(int expected, TimeSpan timeout)
+    {
+        return SpinWait.SpinUntil(() => OutstandingTimerCount == expected, timeout);
+    }
 
     public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
     {
         TrackingTimer timer = new(callback, state);
         timer.Change(dueTime, period);
-        _timers.Add(timer);
+        lock (_timers)
+        {
+            _timers.Add(timer);
+        }
+
         return timer;
     }
 
     public void FireTimers()
     {
-        foreach (TrackingTimer timer in _timers.ToArray())
+        TrackingTimer[] timers;
+        lock (_timers)
+        {
+            timers = _timers.ToArray();
+        }
+
+        foreach (TrackingTimer timer in timers)
         {
             timer.Fire();
         }

@@ -332,6 +332,7 @@ internal sealed partial class SqlExpressionEvaluator
             case SqlBoundExpressionKind.Call:
                 // Native functions can retain their result; SQL bodies can return cached constants.
                 // Arguments and bodies compute without delivery copies; only the returned value emits.
+                if (expression is SqlBoundRegexpCall regexp) { return EvaluateRegexpCall(regexp, row); }
                 var call = (SqlBoundCall)expression;
                 var result = EvaluateCall(call, row);
                 return Deliver(call.ReturnsJsonbElement ? call.Function.JsonbElementResult(result) : result, copySharedBinary);
@@ -1368,15 +1369,20 @@ internal sealed partial class SqlExpressionEvaluator
         }
 
         var collation = call.Collation.Resolve(_subqueryValues);
+        // Ordinary execution can share a tokenless evaluator. The regex matcher
+        // cancels through the statement grant; its function ABI must see that token
+        // too, so it propagates cancellation from the matching loop to the caller.
+        var token = function is SqlRegexpFunction && SqlJsonPathExecution.ActiveRegexCache is { } cache
+            ? cache.CancellationToken : _cancellationToken;
         if (values.Length > SqlValueBuffer.Length)
         {
-            return InvokeScalarPooled(call, values, collation, _cancellationToken, _functions.TransactionStart ?? call.TransactionStart);
+            return InvokeScalarPooled(call, values, collation, token, _functions.TransactionStart ?? call.TransactionStart);
         }
 
         SqlValueBuffer buffer = default;
         Span<SqlValue> arguments = buffer[..values.Length];
         ConvertArguments(call, values, arguments);
-        return function.InvokeResolved(new SqlArguments(arguments, call.Database, collation, _cancellationToken, _functions.TransactionStart ?? call.TransactionStart));
+        return function.InvokeResolved(new SqlArguments(arguments, call.Database, collation, token, _functions.TransactionStart ?? call.TransactionStart));
     }
 
     private static object? InvokeScalarPooled(SqlBoundCall call, ReadOnlySpan<object?> values, Collation collation,

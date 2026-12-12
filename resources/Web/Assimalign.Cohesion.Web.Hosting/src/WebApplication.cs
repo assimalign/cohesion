@@ -209,7 +209,7 @@ public sealed class WebApplication : Host<WebApplicationContext>, IWebApplicatio
 
     /// <summary>
     /// Creates the builder of an entry-point Web application: it reads the default configuration
-    /// (appsettings, <c>COHESION_CONFIG__</c> environment variables, the command line) and, when
+    /// (<c>appconfig.json</c>, <c>COHESION_CONFIG__</c> environment variables, the command line) and, when
     /// nothing else is configured, listens on the default endpoints.
     /// </summary>
     /// <param name="args">The application command-line arguments.</param>

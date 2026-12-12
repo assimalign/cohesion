@@ -8,6 +8,7 @@ using System.Threading;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Execution;
+using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Types;
 
 using Shouldly;
@@ -124,6 +125,85 @@ public sealed class SqlRegexOracleTests
         // Assert
         infix.Diagnostics[0].Code.ShouldBe("CS02002");
         call.Diagnostics[0].Code.ShouldBe(infix.Diagnostics[0].Code);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Sql] - Recorded PostgreSQL scalar regex results and documented departures")]
+    public async Task ExecuteAsync_RecordedRegexFunctions_ShouldMatchValuesAndResultTypes()
+    {
+        // Arrange
+        string fixture = Path.Combine(Path.GetDirectoryName(FixturePath())!, "RegexFunctionsPostgres16_15.tsv");
+        var lines = File.ReadAllLines(fixture);
+        lines[0].ShouldStartWith("# PostgreSQL 16.15 ");
+        lines[0].ShouldEndWith(" | UTF8 | C.UTF-8 | C.UTF-8");
+        await using var firstEngine = SqlPredicateExecutionTests.CreateEngine();
+        await using var secondEngine = SqlPredicateExecutionTests.CreateEngine();
+        var first = await firstEngine.CreateDatabaseAsync("regex", CancellationToken.None);
+        var second = await secondEngine.CreateDatabaseAsync("regex", CancellationToken.None);
+        await using var firstSession = await first.CreateSessionAsync(CancellationToken.None);
+        await using var secondSession = await second.CreateSessionAsync(CancellationToken.None);
+        var differences = new List<string>();
+        int cases = 0;
+
+        // Act
+        foreach (string line in lines)
+        {
+            if (line.StartsWith('#')) { continue; }
+            cases++;
+            string[] fields = line.Split('\t');
+            using var query = JsonDocument.Parse(fields[0]);
+            using var expected = JsonDocument.Parse(fields[^1]);
+            string sql = query.RootElement.GetString()!;
+            try
+            {
+                long firstWork = await CheckRecordedCall(firstSession, sql, expected.RootElement);
+                long secondWork = await CheckRecordedCall(secondSession, sql, expected.RootElement);
+                secondWork.ShouldBe(firstWork);
+            }
+            catch (Exception error) { differences.Add(sql + " => " + error.Message); }
+        }
+
+        // Assert
+        differences.ShouldBeEmpty(string.Join("\n", differences));
+        cases.ShouldBe(2594);
+    }
+
+    private static async Task<long> CheckRecordedCall(SqlDatabaseSession session, string sql, JsonElement expected)
+    {
+        if (expected.ValueKind == JsonValueKind.Object)
+        {
+            var error = await Should.ThrowAsync<DatabaseException>(() => SqlPredicateExecutionTests.RowsAsync(session, sql));
+            error.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe(expected.GetProperty("code").GetString());
+        }
+        else
+        {
+            var type = sql.StartsWith("SELECT regexp_like", StringComparison.Ordinal) ? DatabaseType.Boolean
+                : sql.StartsWith("SELECT regexp_count", StringComparison.Ordinal) || sql.StartsWith("SELECT regexp_instr", StringComparison.Ordinal)
+                    ? DatabaseType.Int32 : DatabaseType.String;
+            await using var result = (await SqlPredicateExecutionTests.ExecuteAsync(session, sql)).ShouldBeAssignableTo<DatabaseResultSet>();
+            result.Columns.ShouldHaveSingleItem().Type.ShouldBe(type);
+            int rows = 0;
+            await foreach (var row in result.GetRowsAsync(CancellationToken.None))
+            {
+                rows++;
+                object? value = expected.ValueKind switch
+                {
+                    JsonValueKind.True => true,
+                    JsonValueKind.False => false,
+                    JsonValueKind.Number => expected.GetInt32(),
+                    JsonValueKind.String => expected.GetString(),
+                    JsonValueKind.Null => null,
+                    _ => throw new InvalidDataException(sql)
+                };
+                row.GetValue(0).ShouldBe(value);
+            }
+            rows.ShouldBe(1);
+        }
+        var metrics = session.LastStatementMetrics!;
+        long work = SqlJsonPathExecution.RegexCacheFor(metrics)?.LastWork ?? 0;
+        if (expected.ValueKind is not (JsonValueKind.Null or JsonValueKind.Object)) { work.ShouldBeGreaterThan(0); }
+        work.ShouldBeLessThanOrEqualTo(SqlRegexCache.WorkLimit);
+        metrics.HashMemoryBytes.ShouldBe(0);
+        return work;
     }
 
     private static string FixturePath([CallerFilePath] string source = "")

@@ -62,6 +62,7 @@ internal static class SqlJsonUsage
     {
         RuntimeHelpers.EnsureSufficientExecutionStack();
         if (function is null) { return false; }
+        if (function is SqlRegexpFunction) { return true; }
         if (function is SqlExpressionFunction body && (body.PreparedBody(collation) is not { } prepared || Contains(prepared, collation, token)) ||
             FunctionContains(function.ReturnType.Check, collation, token)) { return true; }
         for (int index = 0; index < function.Parameters.Count; index++)
@@ -82,6 +83,7 @@ internal static class SqlJsonUsage
         {
             foreach (var function in overloads)
             {
+                if (function is SqlRegexpFunction && !SqlFunctionResolver.AcceptsShape(function, call.Arguments)) { continue; }
                 if (function is SqlScalarFunction scalar && FunctionContains(scalar, collation, token)) { return true; }
                 foreach (var parameter in function.Parameters)
                 { if (FunctionContains(parameter.Check, collation, token)) { return true; } }

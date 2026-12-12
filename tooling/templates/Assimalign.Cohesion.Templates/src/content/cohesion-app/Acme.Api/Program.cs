@@ -5,7 +5,7 @@ using Assimalign.Cohesion.Web.Hosting;
 
 WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
 
-// Settings come from configuration: appsettings.json or environment variables.
+// Settings come from configuration: appconfig.json or environment variables.
 string database = builder.Configuration["Database:Endpoint"] ?? "cohesion-db://localhost:5740";
 string pageSize = builder.Configuration["Customers:PageSize"] ?? "25";
 

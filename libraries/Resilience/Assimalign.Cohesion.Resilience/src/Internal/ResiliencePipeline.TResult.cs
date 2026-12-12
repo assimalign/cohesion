@@ -1,4 +1,5 @@
-﻿using System.Threading.Tasks;
+﻿using System;
+using System.Threading.Tasks;
 
 namespace Assimalign.Cohesion.Resilience.Internal;
 
@@ -24,7 +25,12 @@ internal sealed class ResiliencePipeline<TResult> : IResiliencePipeline<TResult>
 
         outcome.ThrowIfException();
 
-        return (TResult)outcome;
+        if (outcome.IsSuccess(out TResult? result))
+        {
+            return result;
+        }
+
+        throw new InvalidOperationException(ErrorMessages.OutcomeEmpty);
     }
 
     private sealed class DebugView

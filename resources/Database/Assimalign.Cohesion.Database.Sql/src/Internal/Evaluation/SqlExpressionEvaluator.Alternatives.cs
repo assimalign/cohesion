@@ -212,7 +212,7 @@ internal sealed partial class SqlExpressionEvaluator
 
     // The general evaluator widens unary minus to BIGINT. PostgreSQL folds a signed
     // integer literal first, including selectors and CASE/COALESCE alternatives.
-    private static bool TrySignedIntegerLiteral(SqlExpression expression, out int index)
+    internal static bool TrySignedIntegerLiteral(SqlExpression expression, out int index)
     {
         index = 0;
         return expression is SqlUnaryExpression { Operator: SqlUnaryOperator.Negate,

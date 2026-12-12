@@ -45,7 +45,12 @@ class name. `CohesionAppSettingsNamespace` overrides the default
 `RootNamespace`. Without the class property, the target collects no inputs and
 adds no generated source.
 
-The generator merges `appsettings*.json` in ordinal-ignore-case path order.
+The inputs are the project directory's `appconfig*.json`, the files the Web and Database hosts
+read (owner decision, 2026-12-11: not `appsettings*.json`, which ASP.NET Core tooling treats as its
+own). The MSBuild properties keep their `AppSettings` names, because they name the generated
+settings class, not a file.
+
+The generator merges `appconfig*.json` in ordinal-ignore-case path order.
 Null values do not erase known types, integer/floating-point overlays widen to
 `double`, and incompatible shapes fail the build. Generated binding uses
 explicit `IConfiguration.GetEntry` calls; it does not use reflection, dynamic
