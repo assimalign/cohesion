@@ -68,7 +68,7 @@ public static partial class SqlExpressionRenderer
             (change.UsingExpression is { } conversion ? " USING " + Render(conversion) : "");
     }
 
-    /// <summary>Renders CREATE INDEX, including its optional predicate, as canonical SQL.</summary>
+    /// <summary>Renders CREATE INDEX with its key order, included columns and optional predicate as canonical SQL.</summary>
     /// <param name="query">The parsed index declaration.</param>
     /// <returns>The canonical statement without a terminator.</returns>
     /// <exception cref="ArgumentNullException">The query is null.</exception>
@@ -86,6 +86,7 @@ public static partial class SqlExpressionRenderer
                 SqlIndexKeyOrder.DescendingNullsFirst => " DESC NULLS FIRST",
                 _ => "",
             }))) + ")" +
+            (query.IncludedColumns.Count == 0 ? "" : " INCLUDE (" + string.Join(", ", query.IncludedColumns.Select(Identifier)) + ")") +
             (query.Predicate is null ? "" : " WHERE " + Render(query.Predicate));
     }
 

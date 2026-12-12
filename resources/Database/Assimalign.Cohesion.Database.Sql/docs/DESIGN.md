@@ -1134,8 +1134,8 @@ storage type. Non-NULL ascending values keep their previous bytes, except floati
 zero and NaN: SQL canonicalizes signed zeros and moves NaN below negative infinity to match
 SqlValueComparer. The shared Indexing/Types encodings and page layouts are unchanged, so their
 format versions do not change. Row storage retains the original values. SQL catalog/record-space
-format 36 introduced the default key order (#1787); current format 40 and mandatory index
-extension 3 fence these SQL-specific keys and metadata. Compiled
+format 36 introduced the default key order (#1787); current format 41 retains index
+extension 3 for plain key indexes and adds extension 4 for indexes with included columns. Compiled
 schema v12 carries the same effective orders. All three enums use AscendingNullsFirst = 0,
 AscendingNullsLast = 1, DescendingNullsFirst = 2 and DescendingNullsLast = 3; bit 0 means NULLS
 LAST and bit 1 means DESC. Null and zero-filled key vectors, PRIMARY KEY and UNIQUE-constraint
@@ -1261,7 +1261,7 @@ and fresh READ COMMITTED transactions, with deterministic monitor-entry counters
 
 CREATE [UNIQUE] INDEX accepts WHERE with an immutable Boolean row predicate. The engine
 stores canonical text, column dependencies and exact function-call identities in index
-extension 3. Current catalog/record-space format 40 refuses all earlier files before writable data recovery;
+extension 3 or, for an index with included columns, extension 4. Current catalog/record-space format 41 refuses all earlier files before writable data recovery;
 compiled-schema v12 retains CompiledSchemaIndex.Predicate (introduced in v10) and refuses earlier artifacts.
 No upgrade reader or wire change is introduced. Defaults remain unconditional indexes and
 no predicate. FALSE and UNKNOWN rows have no entry. A partial UNIQUE index permits repeated
@@ -2549,7 +2549,7 @@ canonical body. FROM-less correlated projections also retain provenance when the
 display name differs from the referenced column, or that column was already synthesized.
 An authored view name identical to a synthesized name is also expressed
 as a derived column list in that body; different catalog names already prove an explicit
-list supplied them. Star expansion avoids inventing aliases for synthesized names. That change retained SQL format 37; format 38 added applied-schema history and never shipped on its own; current format 40 records physical index owners.
+list supplied them. Star expansion avoids inventing aliases for synthesized names. That change retained SQL format 37; format 38 added applied-schema history and never shipped on its own; current format 41 records physical index owners.
 An older frozen star's same-name AS alias is indistinguishable from an authored re-alias;
 stored-body binding conservatively retains synthesized provenance for that shape (CS01015).
 New fully named same-name re-alias views persist an explicit output list. A mixed view can
@@ -2559,7 +2559,7 @@ An older explicit view column list matching a generated name is ambiguous too: t
 legacy(column1) AS SELECT CAST(1 AS BIGINT) as that body alone plus the name column1.
 It conservatively retains synthesized provenance and refuses NATURAL with CS01015; wrapping
 the view in a derived query with an explicit column list or recreating it resolves this. A reopen fixture writes the base's
-exact body and column contract through the unchanged kind-17 catalog writer in current format 40,
+exact body and column contract through the unchanged kind-17 catalog writer in current format 41,
 alongside a new view whose stored wrapper retains the explicit list. No format changes.
 Each BindItem join checks cancellation; NATURAL skips merged-column scans until a binding
 actually has UsingColumns. A synchronous parameter-read witness tests cancellation after
@@ -5400,8 +5400,9 @@ flowchart LR
 ### Deliberate extension: index metadata
 
 ISO `INFORMATION_SCHEMA` has no general index relation. Cohesion exposes
-`COHESION_SCHEMA.INDEXES`, with one row per ordered index key column. Repeating
-the table/index identity on each key row supports ordinary column projection,
+`COHESION_SCHEMA.INDEXES` and its `INFORMATION_SCHEMA.INDEXES` alias with one row per column.
+Key rows precede included rows in `ORDINAL_POSITION` order. Each included row has
+`DIRECTION = 'INCLUDE'` and NULL for `NULL_PLACEMENT`. Repeating the table/index identity on each row supports ordinary column projection,
 filtering, and ordering without parsing a vendor-specific DDL string or encoded
 column list. `IS_UNIQUE` and `IS_PRIMARY_KEY` are `YES`/`NO`; the latter
 distinguishes the catalog's primary-key enforcement index from other unique
@@ -6109,7 +6110,7 @@ project reference or InternalsVisibleTo change is required.
   format, no upgrade path.** The catalog stores the format version of the whole
   data file set, rows and the index trees that ride it (a kind-4 record for
   versions 1–3, a kind-8 record from version 4). The engine reads and writes
-  format 40 only: format 6's stamped rows in per-object page chains whose index keys use the
+  format 41 only: format 6's stamped rows in per-object page chains whose index keys use the
   temporal identity encoding (#1099, below), in index trees of B-tree page format
   2, which order entries by key, entry reference and writer (#1194,
   `Database.Indexing` DESIGN), decoded through each table's physical column
@@ -6782,6 +6783,54 @@ PagesReclaimed (30) reports nonempty committed owner-page batches of at most 32 
 every physical index-owner build, including schema provisioning, CREATE INDEX, TRUNCATE and table rewrites, with engineName, database, physical index objectId and succeeded on end. These Informational events use no Start/Stop activity semantics; end fires once at publication (true) or failure/abandonment (false). An unconfirmed joint attempt ends with false without abandoning any tree or changing recovery state. Payloads never
 contain indexed values. No new diagnostic identity or wire format is introduced.
 
+## Included index columns (#1739)
+
+SQL data-storage format 41 stores the ordered names of included columns in catalog index
+extension 4. After the key order vector, the record carries a positive count and that many
+binary-collation names. An index with keys alone keeps its extension 3 record and empty leaf
+payload. The engine stamps every new database with 41. The catalog marker gates open before
+writable data recovery, including when the previous engine encounters an unknown index
+extension. B-tree page format 3 already stores optional leaf payloads.
+
+SQL forms each payload by applying the row value codec to the named columns, in INCLUDE order.
+Every value carries its stored type tag, including a distinct tag for NULL. Strings, CHAR and
+binary data retain their original row representations. The catalog binds each component to its
+column. The SQL format marker versions this tuple, so it needs neither a separate header nor a
+copy of the key, reference or transaction stamps. The 1,024-byte limit applies to the complete
+encoded tuple. A matching row over that limit fails its statement with CS05042, including a
+row encountered while building an index on a populated table.
+
+Writes insert the payload on the same leaf version as the base row's reference and writer.
+Updates tombstone the old entry and insert a new reference with the replacement payload, even
+when only an included value changed. Deletes stamp the old entry's deleter. The same partial
+predicate decides membership on both paths. Unique-key locks, equality and comparisons use the
+key alone. Inserting 32 integer keys with 960-character ASCII values used one page in the
+plain index and six in the index that included the text. Each build chunk encodes the included
+values from the version it scans, including historical versions and their original stamps. The table's exclusive lock covers build and
+publication. Writers that acquire their lock afterwards maintain the published tree. Joint
+replacement builds extract the included values from the converted replacement row.
+
+Rollback erases an inserted entry or clears the original entry's deleter. WAL page recovery
+includes the leaf bytes. Recovery removes aborted writers, and horizon pruning unlinks eligible
+entries after older snapshots release them. B-tree pruning retains empty pages and separator
+fences. Insert-time compaction reuses their space. The existing index scans continue fetching
+base rows. The B-tree cursor also copies nonempty payloads into its batch, even for a seek
+that reads only the key and reference. A future covered reader can decode the included
+columns of the exact row version selected by the entry reference and stamps.
+
+A SQL column rename rewrites the included names atomically. A type conversion that rewrites
+rows rebuilds each affected tree from the converted values. A SQL column drop retires indexes
+that include the column. An incoming foreign key using a retiring unique index prevents the
+drop with CS03056. A table drop retires all of its indexes. The compiled-schema
+document stays at v12. Typed snapshot reconstruction and comparison only describe typed-owned
+objects. Ad-hoc and script-defined indexes remain in the SQL catalog. The offline migration
+planner and serializer consume only typed documents. Joint migration preserves separately
+owned indexes on kept heaps and builds them on replacement heaps. Removing an included column
+from a retained index during joint preparation fails the dependency check. A typed declaration
+that tries to adopt an INCLUDE index by name fails with CS03105 before publication. Exporting
+the typed schema preserves its hash. The live INCLUDE definition is available through the SQL
+index metadata relations.
+
 ## Secondary indexes
 
 The CREATE INDEX memory regression reads storage's existing encoded pre-image accounting at
@@ -6811,8 +6860,8 @@ description + exported registrations), the engine binds them.
   Crash windows leave durable abandonment intents, never a half-attached index. DROP INDEX inverts the order (catalog first — the
   authoritative drop — then the in-memory directory) under the same lock; DROP
   TABLE drops its indexes' metadata/registrations atomically with the table
-  record and DROP COLUMN on an indexed column is rejected (drop the index
-  first — entries key on the column's values).
+  record. DROP COLUMN refuses an unconditional key dependency, and retires indexes
+  that depend on a dropped included column or a partial index key or predicate.
 - **Bounded build validation (#1444).** Inline CREATE INDEX, constraint backing trees and
   deferred builds all validate uniqueness before catalog publication by walking the completed
   tree through the incremental cursor. Adjacent live encoded keys must differ; deleted history
@@ -9980,7 +10029,7 @@ two questions for the planner: *what objects exist* (with stable identities) and
 #### Catalog: Standalone sequences and shared allocation (#1717, SQ-S1)
 
 SQL format **28** introduced kind **18** sequence definitions and kind **19** reservations;
-format **29** introduced kind 18 ownership; current format **40** retains it and refuses earlier files. Kind 18 stores object id, SQL namespace, relation name, integer type, START,
+format **29** introduced kind 18 ownership; current format **41** retains it and refuses earlier files. Kind 18 stores object id, SQL namespace, relation name, integer type, START,
 INCREMENT, MINVALUE, MAXVALUE, CACHE and CYCLE as a typed tuple. Kind 19 stores object id,
 durable endpoint and a called flag; a false flag persists an explicit restart before first use.
 Earlier database formats are refused by the existing format gate; compiled-schema v12 is current.
@@ -10308,7 +10357,7 @@ Typed-schema worker handoff and joint crash/wire convergence are described in SQ
 CS02064 identifies a missing assignment cast for an old value, USING result or default (42804).
 Existing constraint, conversion, view, locking and storage codes retain their conditions.
 SQL format 27 introduced table extension 7's RecastDefault Boolean beside each missing-value literal
-(format 28 added sequence records; the current format is 40); earlier SQL files are refused without an upgrade reader. Compiled-schema v11, dense row encoding,
+(format 28 added sequence records; the current format is 41); earlier SQL files are refused without an upgrade reader. Compiled-schema v11, dense row encoding,
 replacement markers and reclamation intents are unchanged. The language assembly
 adds the public sealed SqlAlterColumnTypeAction leaf and SqlExpressionRenderer.Render(SqlAlterTableExpression)
 overload; canonical rendering quotes the AST's decoded domain name, including names whose actual
@@ -10638,7 +10687,7 @@ domain conversions require opt-in because application casts are unknown to the s
 existing metadata-only gating stays unchanged.
 
 Kind 9 identifies joint jobs with Joint/ step kinds; kind 6 and kind 14 keep their encodings.
-SQL catalog/record-space format 34 introduced this kind-9 meaning (#1152). Current format 40
+SQL catalog/record-space format 34 introduced this kind-9 meaning (#1152). Current format 41
 also fences the separate tree owners and classification steps described below; every earlier
 format is refused by the existing read-only gate, with no upgrade reader.
 Compiled-schema v12 stays current. There is no new public interface, reference or wire message.
@@ -11167,7 +11216,7 @@ would tell every caller the value is changeable and then guard that promise at
 runtime.
 
 Table metadata extension version 2 introduced one collation identifier per column
-after the existing constraints. Current format 40 requires the complete table extension 9 record,
+after the existing constraints. Current format 41 requires the complete table extension 9 record,
 including resolved-call vectors, identity facets and frozen missing-value literals described below. Column additions,
 drops, and restart preserve explicit overrides. An index inherits its key
 columns' effective collations; the SQL engine verifies index eligibility and
@@ -11245,7 +11294,7 @@ codec, the key encoding and every comparison read, so they do not consult the do
   column (the primary key's implicit NOT NULL).
 - **Persistence: table extension version 4** (data-storage format 7). After the dropped
   ordinals, one optional string per live column, NULL for a column of a built-in type,
-  which this catalog always writes. Current format 40 also requires extension 9's foreign-key timing byte and extension 8's OnUpdate byte, alongside call vectors, identity facets and the missing-value literals and TYPE default-assignment flags introduced in extension 7;
+  which this catalog always writes. Current format 41 also requires extension 9's foreign-key timing byte and extension 8's OnUpdate byte, alongside call vectors, identity facets and the missing-value literals and TYPE default-assignment flags introduced in extension 7;
   the format gate refuses earlier databases rather than loading their definitions. A persisted blank
   name fails the load with `SqlCatalogException`, as does a blank `domainName` at the
   column's constructor (`ArgumentException`).
@@ -11311,8 +11360,8 @@ explicitly create non-dbo namespaces and import. Table extension version 6 is un
   change only through index DDL. Checkpoint and shutdown persist the already
   committed catalog; they never export or save another registration snapshot.
 - **Index descriptions are schema metadata, one record per index (kind 5)** —
-  `SqlCatalogIndex`: name (unique per table, case-insensitive), owning table
-  object id, ordered key columns, uniqueness. The description is deliberately
+  `SqlCatalogIndex` records the table owner, index name, ordered key columns, key orders,
+  uniqueness, predicate and included column names. The description is deliberately
   separate from the physical registration: the description is schema, the
   registration physical identity, and the planner needs columns/uniqueness the
   registration doesn't carry. **Description and registration writes are atomic** —
@@ -11320,9 +11369,9 @@ explicitly create non-dbo namespaces and import. Table extension version 6 is un
   records in one self-committing transaction, because a crash must never leave a
   description promising an index no tree backs (an unenforced UNIQUE) or a
   registration re-attaching a tree no statement can reach. `DropTableAsync`
-  removes the table's descriptions and registrations the same way. Guards:
-  dropping an indexed column is rejected (entries key on its values); index
-  columns must exist at creation.
+  removes the table's descriptions and registrations the same way. Every column the index
+  uses must exist at creation. Dropping an unconditional key column requires dropping its index
+  first. Dropping an included column retires its index subject to foreign-key dependencies.
 
 - **The record-space format version lives here** (kind-4 record, kind 8 from
   version 4 as below; `RecordSpaceFormatVersion`): data rows are not self-describing across layout
@@ -11533,10 +11582,10 @@ retains existing index descriptions while adding the supplied new descriptions.
 `SqlCatalog.DropConstraintAsync` owns removal of persisted foreign-key/check
 metadata, alongside the catalog's table, column, and index mutations.
 
-Index records have their own version-`1` trailing extension carrying `IsPrimaryKey`.
-This identifies the physical index enforcing primary-key metadata, allowing schema
-reconciliation to distinguish it from a separately declared unique index on the
-same columns. Older index records have no marker and load as ordinary indexes.
+Index extensions 3 and 4 carry `IsPrimaryKey`. This identifies the physical index enforcing
+primary-key metadata, allowing schema reconciliation to distinguish it from a separately
+declared unique index on the same columns. Extension 4 appends the included column count and
+names. The marker gates SQL format 41 before opening the data files.
 
 #### Catalog: Persisted SQL expressions are canonical text
 

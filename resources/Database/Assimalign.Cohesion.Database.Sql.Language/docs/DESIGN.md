@@ -84,9 +84,18 @@ covers default ORDER BY against default indexes on primary keys and filtered nul
 persisted contract; earlier artifacts are refused, with no upgrade reader.
 
 
-The current record-space format is 40; index predicates are persisted by Sql, independently
+The current record-space format is 41; index predicates are persisted by Sql, independently
 of this parser assembly. Earlier catalog formats are refused without conversion.
 
+
+## Included index columns
+
+`SqlCreateIndexExpression.IncludedColumns` retains the ordered names after the key list
+and before the optional predicate. INCLUDE is contextual. The parser shares the strict
+parenthesized column-name grammar used by INSERT. The renderer quotes each identifier
+and writes the clause in the same position. The key and key-order lists continue to
+describe only comparison keys. SQL format 41 records the included names in the catalog.
+Compiled-schema v12 has no INCLUDE field. The profile measures CREATE INDEX INCLUDE separately.
 
 ## Partial index grammar (#1630, SQ-P1/SQ-P2)
 
@@ -211,7 +220,7 @@ CREATE/ALTER/DROP SEQUENCE use sealed statement leaves and a closed option list 
 
 ## Sequence catalog review (#1717)
 
-DIALECT.md distinguishes format 27's TYPE default-assignment flag from current format 40's
+DIALECT.md distinguishes format 27's TYPE default-assignment flag from current format 41's
 sequence records. Existing-sequence relation collisions use CS03070 (42P07) and identify the
 existing kind; table-on-table collisions retain their existing identity. The engine conformance
 regressions exercise CREATE TABLE, CTAS, RENAME and CREATE VIEW at this boundary. Sequence SQL

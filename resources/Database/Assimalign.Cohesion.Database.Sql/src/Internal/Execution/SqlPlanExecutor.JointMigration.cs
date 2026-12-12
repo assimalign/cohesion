@@ -82,7 +82,7 @@ internal sealed partial class SqlPlanExecutor
                         string.Equals(operation.ParentName, old.Name, StringComparison.OrdinalIgnoreCase) &&
                         operation.ObjectName.Equals(index.Name, StringComparison.OrdinalIgnoreCase))))
                 {
-                    foreach (var column in index.ColumnNames.Concat(index.PredicateColumns))
+                    foreach (var column in index.Dependencies)
                     {
                         if (table.FindColumn(column) is null)
                         { throw new SqlCatalogException("CS03056", string.Format(CultureInfo.CurrentCulture,
@@ -349,8 +349,7 @@ internal sealed partial class SqlPlanExecutor
             }
             stage("OwnersDurable");
             var descriptions = prepared.Concat(keeping.Select(item => item.Shape)).SelectMany(table => plan.Tables.Single(item => item.Shape.Name.Equals(table.Name, StringComparison.OrdinalIgnoreCase)).Indexes
-                .Select(index => new SqlCatalogIndex(table.ObjectId, index.Name, index.ColumnNames, index.IsUnique, index.Owner, index.OwningSchema,
-                    index.IsPrimaryKey, index.Predicate, index.PredicateColumns, index.PredicateFunctionCalls, index.KeyOrders))).ToArray();
+                .Select(index => index.WithTableObjectId(table.ObjectId))).ToArray();
             var roots = descriptions.Where(index => prepared.Any(table => table.ObjectId == index.TableObjectId)).ToArray();
             created.EnsureCapacity(roots.Length);
             var rootOwners = new Dictionary<SqlCatalogIndex, ulong>();
@@ -575,5 +574,6 @@ internal sealed partial class SqlPlanExecutor
     private static bool SameJointIndex(SqlCatalogIndex index, SqlCatalogIndex old)
         => old.Name.Equals(index.Name, StringComparison.OrdinalIgnoreCase) && old.IsUnique == index.IsUnique &&
             old.IsPrimaryKey == index.IsPrimaryKey && old.Predicate == index.Predicate && old.KeyOrders.SequenceEqual(index.KeyOrders) &&
-            old.ColumnNames.SequenceEqual(index.ColumnNames, StringComparer.OrdinalIgnoreCase);
+            old.ColumnNames.SequenceEqual(index.ColumnNames, StringComparer.OrdinalIgnoreCase) &&
+            old.IncludedColumns.SequenceEqual(index.IncludedColumns, StringComparer.OrdinalIgnoreCase);
 }

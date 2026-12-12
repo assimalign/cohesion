@@ -61,10 +61,9 @@ internal sealed partial class SqlPlanExecutor
         var replacements = _catalog.ReserveStorageReplacement(previous, named, describe, cancellationToken);
         var mapping = previous.Select((table, index) => (table.ObjectId, Replacement: replacements[index]))
             .ToDictionary(pair => pair.ObjectId, pair => pair.Replacement);
-        var indexes = oldIndexes.Select(index => new SqlCatalogIndex(mapping[index.TableObjectId].ObjectId,
-            index.Name, index.ColumnNames, index.IsUnique, index.Owner, index.OwningSchema, index.IsPrimaryKey, index.Predicate, index.PredicateColumns, index.PredicateFunctionCalls, index.KeyOrders)).ToArray();
+        var indexes = oldIndexes.Select(index => index.WithTableObjectId(mapping[index.TableObjectId].ObjectId)).ToArray();
         if (additionalIndexes is { Count: > 0 })
-        { indexes = indexes.Concat(additionalIndexes.Select(index => new SqlCatalogIndex(replacements[0].ObjectId, index.Name, index.ColumnNames, index.IsUnique, index.Owner, index.OwningSchema, index.IsPrimaryKey, index.Predicate, index.PredicateColumns, index.PredicateFunctionCalls, index.KeyOrders))).ToArray(); }
+        { indexes = indexes.Concat(additionalIndexes.Select(index => index.WithTableObjectId(replacements[0].ObjectId))).ToArray(); }
         var created = new List<SqlCatalogIndex>();
         var treeOwners = new Dictionary<SqlCatalogIndex, ulong>();
         bool published = false;
@@ -188,7 +187,7 @@ internal sealed partial class SqlPlanExecutor
         var copyRoots = statement.CheckpointCopy ? _indexManager.ExportRegistrations()
             .Where(registration => registration.ObjectId == replacement.ObjectId)
             .ToDictionary(registration => registration.Definition.Name, registration => registration, StringComparer.OrdinalIgnoreCase) : null;
-        var maximumKeys = statement.CheckpointCopy ? new int[indexes.Length] : null;
+        var maximumEntries = statement.CheckpointCopy ? new int[indexes.Length] : null;
         var snapshot = ConstraintCurrentSnapshot(statement);
         long processed = 0;
         statement.ProvisioningProgress?.Invoke(0, null);
@@ -250,12 +249,12 @@ internal sealed partial class SqlPlanExecutor
                     {
                         if (MatchesIndex(replacement, index.Metadata, converted[row], prepared: true))
                         {
-                            maximumKeys![tree] = Math.Max(maximumKeys[tree],
-                                BuildIndexKey(replacement, index.Ordinals, converted[row], index.Metadata.KeyOrders).Length);
+                            maximumEntries![tree] = Math.Max(maximumEntries[tree],
+                                BuildEntryWidth(replacement, index.Metadata, index.Ordinals, converted[row]));
                         }
                     }
                     int height = SqlSchemaProvisioner.JointTreeHeight(_storage, copyRoots![index.Metadata.Name].RootPageId, _indexManager.PageOwner(copyRoots[index.Metadata.Name]), out int free);
-                    int entryBytes = maximumKeys![tree] + 28; // key, slot, length, both ties, child
+                    int entryBytes = Math.Max(28, maximumEntries![tree]);
                     int growth = free >= batch.Count * entryBytes ? 0 : SqlSchemaProvisioner.JointTreeGrowth(batch.Count, entryBytes);
                     height += growth;
                     touches += batch.Count * (4L * height + 3);
@@ -287,7 +286,7 @@ internal sealed partial class SqlPlanExecutor
                             if (!MatchesIndex(replacement, index.Metadata, values, prepared: true)) { continue; }
                             await index.Index.InsertVersionAsync(bracket, BuildIndexKey(replacement, index.Ordinals, values, index.Metadata.KeyOrders),
                                 SqlRecordLocation.Pack(location.PageId, location.SlotIndex), version.Writer,
-                                TransactionSequence.None, cancellationToken).ConfigureAwait(false);
+                                TransactionSequence.None, BuildIndexPayload(replacement, index.Metadata, values), cancellationToken).ConfigureAwait(false);
                         }
                     }
                     finally { if (records is null) { memory.Release(recordBytes); } }

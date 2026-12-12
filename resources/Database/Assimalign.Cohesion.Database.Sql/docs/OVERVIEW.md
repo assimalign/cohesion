@@ -19,7 +19,8 @@ Index DDL defaults to ASC NULLS FIRST and DESC NULLS LAST, matching ORDER BY (#1
 Typed declarations of deferrable foreign keys are not available yet.
 
 Default nullable indexes can remove sorts in both directions. SQL format 40 and compiled-schema
-v12 fence the new enum meanings; earlier databases and artifacts must be recreated or rebuilt.
+v12 introduced the current NULL placement meanings. SQL format 41 also persists the ordered
+columns of an INCLUDE index. Queries using these indexes still fetch the base rows.
 
 Partial indexes use proven local predicates for seeks, ranges, subset scans, joins and joined DML.
 Conservative implication also supports ON CONFLICT target-WHERE inference; EXPLAIN reports the

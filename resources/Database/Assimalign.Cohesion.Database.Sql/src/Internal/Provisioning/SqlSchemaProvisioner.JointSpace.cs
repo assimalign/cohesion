@@ -129,7 +129,8 @@ internal sealed partial class SqlSchemaProvisioner
                     int height = 1;
                     var old = item.Previous is null || item.KeepsOwner ? null : _catalog.GetIndexes(item.Previous.ObjectId)
                         .FirstOrDefault(value => value.Name.Equals(index.Name, StringComparison.OrdinalIgnoreCase) &&
-                            value.ColumnNames.SequenceEqual(index.ColumnNames, StringComparer.OrdinalIgnoreCase));
+                            value.ColumnNames.SequenceEqual(index.ColumnNames, StringComparer.OrdinalIgnoreCase) &&
+                            value.IncludedColumns.SequenceEqual(index.IncludedColumns, StringComparer.OrdinalIgnoreCase));
                     if (old is not null && trees.TryGetValue(old.Name, out var size))
                     {
                         long newBytes = size.Bytes + index.ColumnNames.Sum(name =>
@@ -138,6 +139,12 @@ internal sealed partial class SqlSchemaProvisioner
                             int oldOrdinal = item.Previous!.Columns.ToList().FindIndex(column => column.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
                             return JointColumnBytes(item, ordinal, keyColumnBytes, nonNullRows, rows, key: true) - keyColumnBytes[oldOrdinal];
                         });
+                        foreach (string name in index.IncludedColumns)
+                        {
+                            int ordinal = SqlPlanExecutor.FindColumnOrdinal(item.Shape, name);
+                            int oldOrdinal = SqlPlanExecutor.FindColumnOrdinal(item.Previous!, name);
+                            newBytes += JointColumnBytes(item, ordinal, columnBytes, nonNullRows, rows) - columnBytes[oldOrdinal];
+                        }
                         pages = size.Bytes == 0 ? size.Pages : DivideUp(size.Pages * Math.Max(size.Bytes, newBytes), size.Bytes);
                         height = size.Height;
                     }
@@ -147,6 +154,15 @@ internal sealed partial class SqlSchemaProvisioner
                         // then internal levels at minimum fanout three (1024-byte keys).
                         long keyBytes = 28 * rows + index.ColumnNames.Sum(name => JointColumnBytes(item,
                             item.Shape.Columns.ToList().FindIndex(column => column.Name.Equals(name, StringComparison.OrdinalIgnoreCase)), keyColumnBytes, nonNullRows, rows, key: true));
+                        if (index.IncludedColumns.Count != 0)
+                        {
+                            keyBytes += 2 * rows;
+                            foreach (string name in index.IncludedColumns)
+                            {
+                                keyBytes += JointColumnBytes(item, SqlPlanExecutor.FindColumnOrdinal(item.Shape, name),
+                                    columnBytes, nonNullRows, rows);
+                            }
+                        }
                         long level = Math.Max(1, DivideUp(keyBytes, (SlottedPage.BodySize - 32) / 2));
                         pages = level;
                         while (level > 1) { level = DivideUp(level, 3); pages += level; height++; }

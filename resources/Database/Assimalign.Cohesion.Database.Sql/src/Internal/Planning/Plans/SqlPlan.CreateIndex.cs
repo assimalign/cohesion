@@ -13,6 +13,7 @@ internal sealed record SqlCreateIndexPlan(
     bool IsUnique,
     bool IfNotExists,
     IReadOnlyList<SqlCatalogIndexKeyOrder> KeyOrders,
+    IReadOnlyList<string> IncludedColumns,
     SqlCatalogIndex? PartialIndex = null) : SqlPlan{
     private sealed class DebugView
     {

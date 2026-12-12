@@ -104,6 +104,7 @@ public static class SqlLanguageProfile
         SqlClauses.CreateIndex,
         SqlClauses.PartialIndex,
         SqlClauses.IndexKeyOrder,
+        SqlClauses.IndexInclude,
         SqlClauses.AlterTable,
         SqlClauses.DropTable,
         SqlClauses.Truncate,
