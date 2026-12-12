@@ -711,3 +711,67 @@ internal static class CheckpointLoad
         }
     }
 }
+
+// Parks the engine-owned pump after its trigger wait, before it enters the pass gate.
+internal sealed class PausedPump : IAsyncDisposable
+{
+    private readonly DatabaseEngineWorker _worker;
+    private readonly Action<TimeSpan>? _previous;
+    private readonly TaskCompletionSource _parked = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly TaskCompletionSource _resume = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly TaskCompletionSource _exited = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    private PausedPump(DatabaseEngineWorker worker)
+    {
+        _worker = worker;
+        _previous = Volatile.Read(ref TriggerObserver(worker));
+        Volatile.Write(ref TriggerObserver(worker), HoldAfterTrigger);
+    }
+
+    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "TriggerWaitCompleted")]
+    private static extern ref Action<TimeSpan>? TriggerObserver(DatabaseEngineWorker worker);
+
+    internal static async Task<PausedPump> CreateAsync<TResult>(DatabaseLaneWorker<TResult> worker, ManualResetEventSlim signal)
+    {
+        var pause = new PausedPump(worker);
+        var previous = worker.PassCompleted;
+        worker.PassCompleted = pass =>
+        {
+            previous?.Invoke(pass);
+            signal.Set();
+        };
+        try
+        {
+            // Prime the pump before creating a database. If its wait captured the old
+            // trigger observer, that pass re-arms the signal for the next wait.
+            worker.RunIteration(CancellationToken.None);
+            await pause._parked.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            return pause;
+        }
+        catch
+        {
+            await pause.DisposeAsync();
+            throw;
+        }
+        finally { worker.PassCompleted = previous; }
+    }
+
+    private void HoldAfterTrigger(TimeSpan elapsed)
+    {
+        _parked.TrySetResult();
+        try
+        {
+            _resume.Task.GetAwaiter().GetResult();
+            _previous?.Invoke(elapsed);
+        }
+        finally { _exited.TrySetResult(); }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        Volatile.Write(ref TriggerObserver(_worker), _previous);
+        _resume.TrySetResult();
+        if (_parked.Task.IsCompleted)
+        { await _exited.Task.WaitAsync(TimeSpan.FromSeconds(30)); }
+    }
+}
