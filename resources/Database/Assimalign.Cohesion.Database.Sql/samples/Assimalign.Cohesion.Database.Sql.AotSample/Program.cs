@@ -84,7 +84,7 @@ internal static class Program
         "CAST(CAST('{\"雪\":1}' AS JSONB) AS JSON), TRUE || '', " +
         "CAST(CAST('1.0000000596046448' AS REAL) AS TEXT) FROM customers WHERE Id = 1";
     private static readonly object?[][] _allCasts =
-        [[0.8455124082255701m, new DateTime(2024, 1, 1), new TimeOnly(23, 0), new TimeSpan(1, 2, 3), "\\x00ff", "{\"雪\":1}", "TRUE", "1.0000001"]];
+        [[0.8455124082255701m, new DateTime(2024, 1, 1), new TimeOnly(23, 0), new TimeSpan(1, 2, 3), "\\x00ff", "{\"雪\": 1}", "TRUE", "1.0000001"]];
 
     private const string jsonAccess = "SELECT '{\"a\":[\"café\",null,3]}'::JSON->'a'->>0, " +
         "'{\"a\":[\"café\",null,3]}'::JSONB->'a'->-1, 'null'::JSON->>0, " +
