@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Diagnostics;
 
 namespace Assimalign.Cohesion.Database.Indexing.Internal;
@@ -10,6 +11,8 @@ internal sealed class PostingQueryBudget
 {
     private int _remainingVisits;
     private long _availableBytes;
+    private List<PostingQueryTerm>? _cachedTerms;
+    private bool _cacheDisabled;
 
     internal PostingQueryBudget(int visits, long bytes)
     {
@@ -32,6 +35,11 @@ internal sealed class PostingQueryBudget
 
     internal bool Reserve(long bytes)
     {
+        // Plan nodes, result batches and ranking workspace take priority over decoder hints.
+        if (bytes > _availableBytes && _cachedTerms is not null)
+        {
+            ReleaseLeafContinuations();
+        }
         if (StoppedAtBound || bytes > _availableBytes)
         {
             StoppedAtBound = true;
@@ -39,6 +47,23 @@ internal sealed class PostingQueryBudget
         }
         _availableBytes -= bytes;
         return true;
+    }
+
+    internal void TryCacheLeaf(PostingQueryTerm term)
+    {
+        if (StoppedAtBound || _cacheDisabled || _availableBytes < PostingTree.LeafContinuation.WorkspaceBytes) { return; }
+        _availableBytes -= PostingTree.LeafContinuation.WorkspaceBytes;
+        term.Continuation = new PostingTree.LeafContinuation();
+        (_cachedTerms ??= []).Add(term);
+    }
+
+    internal void ReleaseLeafContinuations()
+    {
+        if (_cachedTerms is null) { return; }
+        foreach (var term in _cachedTerms) { term.Continuation = null; }
+        _availableBytes += (long)_cachedTerms.Count * PostingTree.LeafContinuation.WorkspaceBytes;
+        _cachedTerms = null;
+        _cacheDisabled = true;
     }
 
     internal void Release(long bytes) => _availableBytes += bytes;

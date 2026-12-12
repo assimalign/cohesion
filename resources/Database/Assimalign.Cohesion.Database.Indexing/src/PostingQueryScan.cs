@@ -136,6 +136,7 @@ public sealed class PostingQueryScan : IAsyncDisposable
     internal void Release()
     {
         ReleaseVector();
+        Budget.ReleaseLeafContinuations();
         _plan = null;
         _index = null;
         _query = null;

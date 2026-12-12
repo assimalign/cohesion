@@ -60,12 +60,13 @@ public sealed partial class PostingIndex
     }
 
     internal int ReadBatch(IndexKey term, TransactionSnapshot snapshot, ref PostingPosition next,
-        PostingRecord[] buffer, byte[] payloads, out bool done, CancellationToken token, PostingQueryBudget? budget = null)
+        PostingRecord[] buffer, byte[] payloads, out bool done, CancellationToken token, PostingQueryBudget? budget = null,
+        PostingTree.LeafContinuation? continuation = null)
     {
         if (!TryBeginRead(budget, token, out long started)) { done = false; return 0; }
         try
         {
-            return _tree.CopyBatch(_dictionary.ReadDictionaryValue(term), snapshot, ref next, buffer, payloads, out done);
+            return _tree.CopyBatch(_dictionary.ReadDictionaryValue(term), snapshot, ref next, buffer, payloads, out done, continuation);
         }
         finally { EndRead(started); }
     }

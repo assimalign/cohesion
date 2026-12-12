@@ -77,6 +77,8 @@ error and has no production diagnostic code.
 | New (#1626) | CK06104 | Full-text negation has no positive posting operand to supply candidates |
 | New (#1626) | CK06105 | Rank normalization unavailable from a posting index (unique-word divisors; cover density with a document-length divisor) |
 | New (#1626) | CK06107 | Full-text key is empty, not valid UTF-8, contains a null character or exceeds 1,024 bytes |
+| New (#1626) | CK06108 | Sorted posting build input has an invalid length, key, payload, document reference or ordering |
+| New (#1626) | CK06109 | Sorted posting build requires a newly created, empty index reserved for this build |
 | COHDBP001 | CK07001 | Diagnostic truncation notice |
 | COHDBP002 | CK07002 | Transaction status refusal |
 | COHDBTCP001 | CK07101 | TCP listener host/address refusal |
