@@ -19,11 +19,15 @@ internal sealed class SqlRegexParser
     private bool _expanded;
     private bool _quoted;
 
-    internal SqlRegexParser(string source, bool ignoreCase, bool skipAdmission)
+    internal SqlRegexParser(string source, bool ignoreCase, bool skipAdmission, SqlRegexOptions options = default)
     {
         _source = source;
         _ignoreCase = ignoreCase;
         _skipAdmission = skipAdmission;
+        _expanded = options.Expanded;
+        _quoted = options.Quoted;
+        _lineAnchors = options.LineAnchors;
+        _excludeNewline = options.ExcludeNewline;
     }
 
     internal bool RequiresMarkers { get; private set; }
@@ -32,7 +36,7 @@ internal sealed class SqlRegexParser
 
     internal SqlRegexNode Parse()
     {
-        if (!Consume("***:")) { _quoted = Consume("***="); }
+        if (!_quoted && !Consume("***:")) { _quoted = Consume("***="); }
         if (!_quoted && _source.AsSpan(_at).StartsWith("(?", StringComparison.Ordinal) &&
             _at + 2 < _source.Length && char.IsAsciiLetter(_source[_at + 2]))
         {

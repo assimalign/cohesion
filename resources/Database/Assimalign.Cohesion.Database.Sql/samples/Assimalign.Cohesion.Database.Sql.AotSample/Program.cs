@@ -549,6 +549,10 @@ internal static class Program
         Check("in process: integer bitwise types and precedence", await RowsAsync(session, bitwise), _bitwise);
         Check("in process: regex built from each row", await RowsAsync(session,
             "SELECT Name ~ ('^' || SUBSTRING(Name, 1, 1) || '.*$') FROM customers ORDER BY Id"), [[true], [true]]);
+        Check("in process: scalar regex functions and captures", await RowsAsync(session,
+            "SELECT REGEXP_LIKE(Name, 'a', 'i'), REGEXP_COUNT(Name, '.'), REGEXP_INSTR('😀' || Name, '(.+)', 2, 1, 0, '', 1), " +
+            "REGEXP_SUBSTR(Name, '(.)', 1, 1, '', 1), REGEXP_REPLACE('😀' || Name, '^(.).+', '<\\1>') " +
+            "FROM customers WHERE Id = 1"), [[true, 12, 2, "A", "<😀>"]]);
         Check("in process: ordinary invariant LIKE anchors", await RowsAsync(session,
             "SELECT RPAD('a', 200000, 'a') COLLATE invariant LIKE '%a', " +
             "(RPAD('z', 199997, 'z') || 'abc') COLLATE invariant LIKE '%abc%', " +

@@ -30,19 +30,37 @@ internal sealed class SqlRegexCache : IDisposable
     }
 
     internal SqlStatementMetrics? Metrics => _metrics;
+    internal CancellationToken CancellationToken => _token;
     internal int Count { get; private set; }
     internal long Compilations { get; private set; }
     internal long Hits { get; private set; }
     internal long Evictions { get; private set; }
     internal long LastWork { get; private set; }
 
+    internal static void ValidateCollation(Collation collation)
+    {
+        if (!ReferenceEquals(collation, Collation.Binary))
+        { throw new SqlPlanningException("CS02088", ErrorMessages.RegexCollationUnsupported); }
+    }
+
     internal SqlRegexPattern Get(string pattern, bool ignoreCase, string? escape, Collation collation)
+        => Get(pattern, ignoreCase, escape, collation, null, positions: false);
+
+    internal SqlRegexPattern GetScalar(string pattern, SqlRegexOptions options, bool positions)
+        => Get(pattern, options.IgnoreCase, null, Collation.Binary, options with { Global = false }, positions);
+
+    private SqlRegexPattern Get(string pattern, bool ignoreCase, string? escape, Collation collation,
+        SqlRegexOptions? scalarOptions, bool positions)
     {
         _token.ThrowIfCancellationRequested();
+        // Negative keys retain the two operator modes. Bit 6 selects a positional
+        // scalar matcher, independently of the five compile-option bits.
+        int mode = ignoreCase ? -2 : -1;
+        if (scalarOptions is { } options) { mode = options.CompilationKey | (positions ? 64 : 0); }
         for (int index = 0; index < Count; index++)
         {
             var item = _entries![index]!;
-            if (ignoreCase == item.IgnoreCase && ReferenceEquals(collation, item.Collation) &&
+            if (mode == item.Mode && ReferenceEquals(collation, item.Collation) &&
                 escape == item.Escape && pattern == item.Pattern)
             {
                 if (index > 0)
@@ -54,10 +72,11 @@ internal sealed class SqlRegexCache : IDisposable
                 return item.Compiled;
             }
         }
-        return Compile(pattern, ignoreCase, escape, collation);
+        return Compile(pattern, ignoreCase, escape, collation, scalarOptions, positions, mode);
     }
 
-    private SqlRegexPattern Compile(string pattern, bool ignoreCase, string? escape, Collation collation)
+    private SqlRegexPattern Compile(string pattern, bool ignoreCase, string? escape, Collation collation,
+        SqlRegexOptions? scalarOptions, bool positions, int mode)
     {
         long entryBytes = 96L + 2L * pattern.Length + (escape is null ? 0L : 32L + 2L * escape.Length);
         long reserved = 0;
@@ -75,9 +94,9 @@ internal sealed class SqlRegexCache : IDisposable
                 }
                 long charge = entryBytes + (_entries is null ? tableBytes : 0L);
                 if (!_skipCacheChargeForTest) { Reserve(charge); reserved = charge; }
-            });
+            }, scalarOptions: scalarOptions, positions: positions);
             _token.ThrowIfCancellationRequested();
-            var entry = new Entry(pattern, ignoreCase, escape, collation, compiled, _skipCacheChargeForTest ? 0 : entryBytes);
+            var entry = new Entry(pattern, mode, escape, collation, compiled, _skipCacheChargeForTest ? 0 : entryBytes);
             _entries ??= new Entry?[Capacity];
             Array.Copy(_entries, 0, _entries, 1, Count);
             _entries[0] = entry;
@@ -92,8 +111,7 @@ internal sealed class SqlRegexCache : IDisposable
     internal bool Match(SqlRegexPattern compiled, string subject)
     {
         _token.ThrowIfCancellationRequested();
-        LastWork = (subject.Length + 1L) * compiled.WorkSize;
-        if (LastWork > WorkLimit) { throw new SqlPlanningException("CS05099", ErrorMessages.RegexWorkLimit); }
+        BeginWork(subject, compiled);
         long chars = compiled.MatchBufferLength(subject.Length);
         long bytes = chars == 0 ? 0 : 24L + 2L * chars;
         if (bytes != 0) { Reserve(bytes); }
@@ -104,6 +122,33 @@ internal sealed class SqlRegexCache : IDisposable
             return result;
         }
         finally { if (bytes != 0) { Release(bytes); } }
+    }
+
+    internal object? Evaluate(SqlRegexPattern compiled, string function, string subject, string? replacement,
+        int start, int occurrence, int endOption, int subexpression)
+    {
+        _token.ThrowIfCancellationRequested();
+        BeginWork(subject, compiled);
+        long bytes = compiled.PositionBufferBytes(subject.Length);
+        Reserve(bytes);
+        try
+        {
+            return compiled.Evaluate(function, subject, replacement, start, occurrence, endOption, subexpression,
+                _token, ChargeWork);
+        }
+        finally { Release(bytes); }
+    }
+
+    private void BeginWork(string subject, SqlRegexPattern compiled)
+    {
+        LastWork = 0;
+        ChargeWork((subject.Length + 1L) * compiled.WorkSize);
+    }
+
+    private void ChargeWork(long units)
+    {
+        LastWork += units;
+        if (LastWork > WorkLimit) { throw new SqlPlanningException("CS05099", ErrorMessages.RegexWorkLimit); }
     }
 
     private void Reserve(long bytes)
@@ -130,10 +175,10 @@ internal sealed class SqlRegexCache : IDisposable
     [System.Diagnostics.DebuggerTypeProxy(typeof(DebugView))]
     private sealed class Entry
     {
-        internal Entry(string pattern, bool ignoreCase, string? escape, Collation collation, SqlRegexPattern compiled, long bytes)
-        { Pattern = pattern; IgnoreCase = ignoreCase; Escape = escape; Collation = collation; Compiled = compiled; Bytes = bytes; }
+        internal Entry(string pattern, int mode, string? escape, Collation collation, SqlRegexPattern compiled, long bytes)
+        { Pattern = pattern; Mode = mode; Escape = escape; Collation = collation; Compiled = compiled; Bytes = bytes; }
         internal string Pattern { get; }
-        internal bool IgnoreCase { get; }
+        internal int Mode { get; }
         internal string? Escape { get; }
         internal Collation Collation { get; }
         internal SqlRegexPattern Compiled { get; }

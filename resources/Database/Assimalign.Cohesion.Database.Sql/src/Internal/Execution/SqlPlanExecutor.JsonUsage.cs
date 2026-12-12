@@ -192,7 +192,9 @@ internal sealed partial class SqlPlanExecutor
         foreach (var function in _definitions.Functions.Catalog)
         {
             if (function is not SqlScalarFunction scalar || !SqlJsonUsage.FunctionContains(scalar, _catalog.DefaultCollation, token)) { continue; }
-            string key = SqlDefinitionBinder.Key(function);
+            // Regex overloads share these stable keys across engines. Scanning them
+            // for an unrelated stored default or view must not allocate signatures.
+            string key = function is SqlRegexpFunction regex ? regex.DefinitionKey : SqlDefinitionBinder.Key(function);
             for (int index = 0; index < keys.Count; index++)
             { if (string.Equals(keys[index], key, StringComparison.OrdinalIgnoreCase)) { return true; } }
         }
