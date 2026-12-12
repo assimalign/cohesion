@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Linq;
 using System.Net;
 using System.Threading;
@@ -740,6 +739,8 @@ public sealed class SqlTruncateTests
     public async Task ExecuteAsync_ConcurrentReplacementAndMaintenance_ShouldKeepPublishedOwnersAlive(int corruption)
     {
         // Arrange
+        const int truncationBudget = 100;
+        const int operationsPerTruncate = 4;
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(90));
         await using var engine = SqlDatabaseEngine.Create("truncate-stress", new() { MaintenanceInterval = TimeSpan.FromMilliseconds(2) });
         var database = await engine.CreateDatabaseAsync("db", timeout.Token);
@@ -750,6 +751,11 @@ public sealed class SqlTruncateTests
         int inserts = 0;
         int written = 0;
         int snapshots = 0;
+        int snapshotsAcrossTruncate = 0;
+        var firstOwnerPinned = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var secondTruncateCompleted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var writerWork = new SemaphoreSlim(0);
+        using var readerWork = new SemaphoreSlim(0);
         // Commit/BEGIN history is independent of observed rows. Take the history gate
         // after INSERT's table intent or TRUNCATE's X locks, never before a table wait.
         // This orders publication, commit and snapshot capture without serializing reads
@@ -777,15 +783,15 @@ public sealed class SqlTruncateTests
             database.TableReclamation.RunBatch(timeout.Token);
             Interlocked.Increment(ref preparedPasses);
         };
-        var elapsed = Stopwatch.StartNew();
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
         var writer = DedicatedTestTask.Run(async () =>
         {
             await using var concurrent = await database.CreateSessionAsync(timeout.Token);
-            while (!stop.IsCancellationRequested)
+            while (!stop.IsCancellationRequested && written < truncationBudget * operationsPerTruncate)
             {
                 try
                 {
+                    await writerWork.WaitAsync(stop.Token);
                     await using var transaction = await concurrent.BeginTransactionAsync(IsolationLevel.ReadCommitted, stop.Token);
                     int id = Interlocked.Increment(ref inserts);
                     await ExecAsync(concurrent, $"INSERT INTO t VALUES ({id})", stop.Token);
@@ -794,34 +800,49 @@ public sealed class SqlTruncateTests
                     {
                         await transaction.CommitAsync(stop.Token);
                         writes.Add((++commitSequence, id));
-                        Interlocked.Increment(ref written);
+                        // The first snapshot must have a committed row on the owner about to retire.
+                        if (Interlocked.Increment(ref written) == 1) { readerWork.Release(operationsPerTruncate); }
                     }
                     finally { historyGate.Release(); }
                 }
                 catch (OperationCanceledException) when (stop.IsCancellationRequested) { break; }
-                catch (DatabaseException error) when (error.Diagnostics.Any(diagnostic => diagnostic.Code is "CS04064" or "CS04006")) { }
+                catch (DatabaseException error) when (error.Diagnostics.Any(diagnostic => diagnostic.Code is "CS04064" or "CS04006"))
+                {
+                    writerWork.Release();
+                }
             }
         }, timeout.Token);
         var reader = DedicatedTestTask.Run(async () =>
         {
             await using var concurrent = await database.CreateSessionAsync(timeout.Token);
-            while (!stop.IsCancellationRequested)
+            while (!stop.IsCancellationRequested && snapshots < truncationBudget * operationsPerTruncate)
             {
                 try
                 {
+                    await readerWork.WaitAsync(stop.Token);
                     SqlDatabaseTransaction snapshot;
                     long captured;
+                    int truncatesAtBegin;
                     await historyGate.WaitAsync(stop.Token);
                     try
                     {
                         snapshot = await concurrent.BeginTransactionAsync(stop.Token);
                         captured = commitSequence;
+                        truncatesAtBegin = truncates.Count;
                     }
                     finally { historyGate.Release(); }
                     await using var pinned = snapshot;
                     var before = (await RowsAsync(concurrent, "SELECT id FROM t ORDER BY id", stop.Token)).Select(row => (int)row[0]!).ToArray();
                     reads.Add((captured, before));
+                    // Pin a committed owner's rows across its retirement and the next prepared-owner pass.
+                    // All subsequent snapshots race freely with publication and reclamation.
+                    if (truncatesAtBegin == 0)
+                    {
+                        firstOwnerPinned.SetResult();
+                        await secondTruncateCompleted.Task.WaitAsync(stop.Token);
+                    }
                     await Task.Yield();
+                    if (Volatile.Read(ref truncations) > truncatesAtBegin) { snapshotsAcrossTruncate++; }
                     var after = (await RowsAsync(concurrent, "SELECT id FROM t ORDER BY id", stop.Token)).Select(row => (int)row[0]!).ToArray();
                     reads.Add((captured, after));
                     after.ShouldBe(before);
@@ -832,13 +853,17 @@ public sealed class SqlTruncateTests
         }, timeout.Token);
         try
         {
-            // Act: a minimum duration plus observed counters determines completion.
-            do
+            // Act: spread a fixed budget over at least one second. After the first owner is pinned,
+            // each replacement races outstanding writes and reads. A stale INSERT returns its permit.
+            while (truncations < truncationBudget)
             {
+                await Task.Delay(10, timeout.Token);
+                writerWork.Release(operationsPerTruncate);
+                if (truncations == 0) { await firstOwnerPinned.Task.WaitAsync(timeout.Token); }
+                else { readerWork.Release(operationsPerTruncate); }
                 await ExecAsync(session, "TRUNCATE t", timeout.Token);
-                truncations++;
-            } while (elapsed.Elapsed < TimeSpan.FromSeconds(1) || truncations < 100 || Volatile.Read(ref written) < 100 ||
-                Volatile.Read(ref snapshots) < 100 || Volatile.Read(ref preparedPasses) < 100);
+                if (Interlocked.Increment(ref truncations) == 2) { secondTruncateCompleted.SetResult(); }
+            }
         }
         finally
         {
@@ -846,7 +871,7 @@ public sealed class SqlTruncateTests
             SqlPlanExecutor.TruncateReserved = null;
             SqlPlanExecutor.TruncatePublished = null;
             if (truncateOwnsHistory) { historyGate.Release(); }
-            stop.Cancel();
+            if (truncations < truncationBudget) { stop.Cancel(); }
             await Task.WhenAll(writer, reader);
         }
 
@@ -855,6 +880,7 @@ public sealed class SqlTruncateTests
         inserts.ShouldBeGreaterThanOrEqualTo(100);
         written.ShouldBeGreaterThanOrEqualTo(100);
         snapshots.ShouldBeGreaterThanOrEqualTo(100);
+        snapshotsAcrossTruncate.ShouldBeGreaterThan(0);
         truncations.ShouldBeGreaterThanOrEqualTo(100);
         writes.Count.ShouldBe(written);
         truncates.Count.ShouldBe(truncations);
@@ -889,13 +915,29 @@ public sealed class SqlTruncateTests
         await ExecAsync(session, "TRUNCATE t", timeout.Token);
         await ExecAsync(session, "INSERT INTO t VALUES (-1)", timeout.Token);
         (await RowsAsync(session, "SELECT * FROM t WHERE id=-1", timeout.Token)).ShouldHaveSingleItem()[0].ShouldBe(-1);
-        _output.WriteLine($"truncations={truncations}; writer attempts={inserts}; committed writes={written}; stable snapshots={snapshots}; prepared-owner maintenance passes={preparedPasses}");
+        _output.WriteLine($"truncations={truncations}; writer attempts={inserts}; committed writes={written}; stable snapshots={snapshots}; prepared-owner maintenance passes={preparedPasses}; snapshots across TRUNCATE={snapshotsAcrossTruncate}");
 
         int[] ExpectedRows(long snapshot)
         {
-            long lastTruncate = truncates.LastOrDefault(sequence => sequence <= snapshot);
-            return writes.Where(write => write.Commit > lastTruncate && write.Commit <= snapshot)
-                .Select(write => write.Id).Order().ToArray();
+            int pastTruncate = UpperBound(truncates, snapshot, static sequence => sequence);
+            long lastTruncate = pastTruncate == 0 ? 0 : truncates[pastTruncate - 1];
+            int first = UpperBound(writes, lastTruncate, static write => write.Commit);
+            int end = UpperBound(writes, snapshot, static write => write.Commit);
+            return writes.GetRange(first, end - first).Select(write => write.Id).Order().ToArray();
+        }
+
+        // First history entry strictly after the given sequence.
+        static int UpperBound<T>(List<T> history, long sequence, Func<T, long> getSequence)
+        {
+            int low = 0;
+            int high = history.Count;
+            while (low < high)
+            {
+                int middle = low + (high - low) / 2;
+                if (getSequence(history[middle]) <= sequence) { low = middle + 1; }
+                else { high = middle; }
+            }
+            return low;
         }
     }
 
