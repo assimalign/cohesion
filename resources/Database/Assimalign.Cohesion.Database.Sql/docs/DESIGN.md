@@ -649,8 +649,9 @@ Hash-key validation checks only the equality families and row codec. It never co
 sort key or requires an index-backed collation; invariant linguistic keys, including UTF-16
 that their in-memory comparer accepts, retain their original representative. Each group
 invocation owns its spill in a local variable; nested invocations cannot append to or dispose
-another group's spill. The partition-hash fault hook is isolated to the test's async context
-and captured once by a spill, never read from process-global mutable state per append.
+another group's spill. The optional spill observer, replay observer and partition-hash
+fault hook each belong to the installing async context. A spill captures the partition-hash
+function once when it starts.
 
 A non-pipelined GROUP BY starts with the original input materializer, retaining its exact
 row representation and charges. Only its failed reservation hands the evaluated prefix and
@@ -677,7 +678,12 @@ batch entry, populated replay batches and ordered output at 12,000 and 24,000 ro
 include the executor wrapper, accumulator, retained scalar box and group-array slot; MIN/MAX
 also retain the executor's mirrored value. SqlFunctionContext is a ref struct and is not retained.
 Marginal forced-GC tests at two populations bound every spillable native kind and value family,
-key rows and identity maps, replay entries, DISTINCT representatives and ordinal source readers. They compare marginal bytes per entry, rounded down, with the unchanged per-entry charge; a constant heap artefact smaller than one byte per entry cannot fail the contract. An additional 8 B per replay entry must fail in every measurement round.
+key rows and identity maps, replay dictionaries, DISTINCT representatives and ordinal source readers.
+They compare marginal live bytes per entry, rounded down, with the per-entry charge.
+The replay entry object itself has a 32 B charge. Its synchronous construction loop keeps
+all 3,072 new entries in preallocated slots, so the allocating thread's byte count measures
+their retained size exactly. Each round must fit 98,304 B. A padded entry with one additional
+8 B field must exceed that bound in every round.
 The seeded corpus replays and samples phase changes at 1 and 2 MiB in CI, each in two statement-range shards ([0,128) and [128,256)); at 4 MiB every statement fits under the original charges, so that unsharded case pins fitting equivalence and the absence of a handoff and has nothing to sample. The extended run uses 2,000 statements at 1, 2, 4 and 16 MiB. Near-budget aggregates complete wherever the original charges complete at the same grant and quota. Only replay charges the measured state; an input handoff occurs
 only at the original refusal boundary. Decoded hash records validate their ordinal, key families,
 acceptance flags and state types before use; mismatched tags retain located CK05004.
