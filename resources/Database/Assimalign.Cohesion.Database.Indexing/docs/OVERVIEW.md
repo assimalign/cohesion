@@ -1,6 +1,6 @@
 # Assimalign.Cohesion.Database.Indexing — Overview
 
-Shared index infrastructure for every Cohesion database engine: order-preserving byte-comparable keys, index and cursor contracts, and per-database index management. B+Tree and compressed posting indexes share storage, recovery and maintenance.
+Shared index infrastructure for every Cohesion database engine: order-preserving byte-comparable keys, index and cursor contracts, and per-database index management. B+Trees, compressed posting indexes and HNSW graphs share storage, recovery and maintenance.
 
 ## Scope
 
@@ -11,8 +11,9 @@ Shared index infrastructure for every Cohesion database engine: order-preserving
   registrations a catalog persists (sealed; `BTreeIndexManager.Create`)
 - `PostingIndexManager` — full-text structure registration in the shared maintenance directory
 - `PostingIndex` / `PostingCursor` — whole-document updates, physical ranking counters, term ranges and snapshot reads of one term in reference order
-- `IndexKind` — BTree (default), Hash (reserved) and Posting
+- `IndexKind` — BTree (default), Hash (reserved), Posting and Hnsw
 - `VectorDistance.Measure` computes L2, cosine, negative inner product and L1 on `DatabaseVector` values. Four fixed binary64 lanes give scalar and hardware-accelerated scans the same reduction order.
+- `HnswIndexManager` and `HnswIndex` create and search stamped page-backed graphs. A graph fixes its dimension (up to 2,000), metric, degree and build breadth at creation. The default search breadth of 200 gave recall@10 of 0.9840 for L2 and 0.9755 for cosine on 50,000 clustered 128-dimensional vectors. An adopting model gates the graph through its catalog format marker. [Layout, transactions and memory bounds](DESIGN.md#hnsw-on-versioned-pages-1627)
 - `ExactVectorSearch.FindNearestAsync` ranks visible entries supplied by a caller, breaking distance ties by unsigned entry reference. It retains up to k reference/distance pairs. The exact scan serves as a fallback and a recall oracle for #1627.
 
 ## Dependencies

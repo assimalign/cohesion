@@ -9,7 +9,7 @@ Every model needs ordered lookups: SQL secondary indexes, document indexes, grap
 Indexing owns the metrics and the exact scan so index maintenance and model scans can
 use the same ranking function. Types supplies the immutable float32 coordinates and
 their component encoding. The exact scan serves as the fallback and the recall oracle
-for the approximate index in #1627.
+for the page-backed approximate index in #1627.
 
 Let `a` and `b` have the same dimension. Widen each coordinate to binary64 before
 subtracting or multiplying. Every intermediate and the returned distance is binary64.
@@ -65,7 +65,7 @@ validation, writer purge, bounded pruning and retirement; public structures rema
 IndexStructureDirectory contains identities and base instances, with no B-tree casts or
 kind-specific maintenance loops. BTreeIndexManager supplies the B-tree adapter and preserves
 its public lookup/registration surface. PostingIndexManager registers PostingStructure in the
-same directory. An HNSW implementation can supply its own adapter. Format validation visits every adapter before
+same directory as HnswIndexManager and HnswStructure. Format validation visits every adapter before
 attaching any tree. One call grants 64 leaf pages across the directory, preserving the
 B-tree round-robin position and empty-leaf behavior. Retirement removes an adapter with
 constant directory work and leaves detached handles valid under the model's reader horizon.
@@ -352,6 +352,382 @@ delete and seek opened 10, 9 and 2 posting pages including document markers.
 With 4,800 references the same operations opened 16, 14 and 3 pages.
 Query evaluation, ranking, model adoption and sorted bulk builds belong to
 #1626.
+
+## HNSW on versioned pages (#1627)
+
+`HnswIndexManager` creates and attaches a hierarchical navigable small-world graph in the
+same structure directory as a B+Tree or posting index. The model persists the owner, name
+and fixed root page. It supplies a pinned statement snapshot for each operation. Dimension
+(1–2,000), metric (the four numbered values above), upper-layer degree m (4–16, default 16)
+and construction breadth (m–1,024, default 64) are immutable. Argument range guards reject
+an invalid definition before allocating pages. Unsupported graph roots raise CK06101. A damaged page or missing edge target raises CK06102 during traversal. The graph can
+start empty and requires no training data. The shared core has no model or query-language dependency. Model integration
+is separate work, including #1638 and #1639. Neighbor repair and filtered iterative scans
+belong to #1627.
+
+### Model format gate and graph format 1
+
+Before publishing a graph, an adopting model must bump the catalog or data-storage
+format marker that its older engines check on open. Those engines then refuse the store
+before attaching an index. No model currently publishes graph registrations.
+On open, the adopting model checks its marker, then calls `HnswIndexManager.EnsureFormat`
+on the recovered read-only view before attaching any graphs. An unknown root kind or version
+raises CK06101. The check also validates each graph's reference dictionary root.
+Storage continues to use its existing file and journal formats. Ownership is reconstructed
+from standard Index page headers. The structure directory maintains its adapters in memory.
+
+`IndexKind.Hnsw` is 3. Each graph page has storage type Index and the graph's exclusive
+owner. Offsets in the tables start after the 96-byte Storage header. All fields are
+little-endian except the order-preserving dictionary key. A zero address is null.
+
+| Root body offset | Contents |
+| --- | --- |
+| 0–3, 4 | ASCII HNSW, format byte 1 |
+| 5, 6, 7 | Metric byte (1 L2, 2 cosine, 3 negative inner product, 4 L1), m, top level |
+| 8–9, 10–11 | Unsigned 16-bit dimension and construction breadth |
+| 12–15 | Reserved zero |
+| 16–23 | Signed 64-bit page id of the private format-3 B+Tree dictionary |
+| 24–27, 28–31 | Unsigned 32-bit entry point and last allocated element |
+| 32–39 | Signed 64-bit last side page for allocation, zero before the first side allocation |
+| 40 onward | Reserved zero |
+
+| Element page or slot offset | Contents |
+| --- | --- |
+| Page 0–1, 2, 3 | ASCII HE, format byte 1, occupied slot count |
+| Page 4 onward | Fixed-size element slots |
+| Slot 0–7, 8–15, 16–23 | Unsigned 64-bit model reference, writer and deleter |
+| Slot 24–31 | Permanent tombstone in bit 63, direct side-record address in the low 63 bits |
+| Slot 32–35, 36–39 | Previous and next element in insertion order |
+| Slot 40 onward | Where the complete element fits, 2m four-byte navigational addresses followed by d binary32 coordinates. Otherwise the coordinates start at 40 and the base links occupy the side record. |
+
+| Side page or record offset | Contents |
+| --- | --- |
+| Page 0–1, 2, 3 | ASCII HA, format byte 1, reserved zero |
+| Page 4–5, 6–7 | Unsigned 16-bit end of used record bytes and slot count |
+| Page 8 onward | Eight-byte-aligned, append-only records. Two-byte slot offsets grow backwards from the end of the page. |
+| Record 0–3, 4, 5–7 | Owning element address, highest level (0–31), reserved zero |
+| Record 8–11, 12–15, 16–23 | Previous incarnation's element address, reserved zero, unsigned 64-bit delete ordinal |
+| Record 24 onward | External base list when present (2m addresses), followed by m addresses for each level from 1 through the highest level |
+
+With 8,192-byte storage pages, the body holds 8,096 bytes. The element slot costs
+`40 + 4d + 8m` bytes when the base links fit, or `40 + 4d` otherwise. At m=16
+and d=128 the 680-byte slot fits eleven times after the four-byte HE header. At d=2,000
+the page uses `96 + 4 + 40 + 2000 × 4 = 8,140` bytes. The 32 base links occupy 128
+bytes in a shared HA page. Each HA record costs `24 + 4m × highestLevel` bytes plus any
+external base list, rounded up to a multiple of eight, and two bytes for its slot offset.
+The largest record at m=16 and level 31 uses 2,136 bytes before the slot offset.
+
+The definition fixes the HE slots per page S. The element address is
+`1 + (pageId − 1) × S + slot` with a zero-based slot. Division and remainder locate its
+vector and links. A side address is `(pageId << 10) | slotIndex`. Its page, offset table,
+record size and element backpointer are checked on read. A layer-zero edge reaches an HE
+slot directly. Reading an external neighbor list takes one additional side-page pin.
+The allocator appends a side record to the root's current HA page, allocating a fresh
+page when the record and its offset no longer fit. Exhausting the unsigned 32-bit
+element address or the 53-bit side page id raises `IndexException`.
+
+A private format-3 B+Tree maps the eight-byte big-endian model reference to the
+four-byte address of its latest incarnation. Zero denotes absence. Search follows
+physical addresses. Mutation and undo consult the dictionary. An inline base-only
+element needs a side record only for a repeated reference or to retain the ordinal
+of an undone first delete. Without a record a nonzero deleter implies ordinal 1.
+Undo preserves that floor so a reissued delete uses ordinal 2. A promoted element
+or an element with external base links holds its incarnation fields in its existing
+side record. All elements, side records and dictionary keys retain their addresses
+until owner reclamation.
+
+Physical footprint on 2026-12-11, with m=16, 50,000 distinct references inserted in
+descending order and no deletes or replacements. The dedicated-page figures come from full
+builds of an unshipped prototype. Graph format 1 specifies the packed layout above. The packing measurement runs the production element, side-page and dictionary
+allocators in 64-element brackets. Link scoring and updates to allocated slots do not
+allocate pages and were omitted from that measurement. Owner totals include the partially filled
+tail pages, the graph metadata page and all 523 dictionary pages. Bytes per element are
+`ownerPages × 8192 / 50000` and exclude the journal.
+
+| Layout | Dimensions | Element pages | Side pages | Owner pages | Bytes/element |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Dedicated page for side data | 128 | 3,847 | 3,132 | 7,503 | 1,229.29 |
+| Packed side records | 128 | 4,546 | 37 | 5,107 | 836.73 |
+| Dedicated page for side data | 2,000 | 50,000 | 3,132 | 53,656 | 8,791.00 |
+| Packed side records | 2,000 | 50,000 | 988 | 51,512 | 8,439.73 |
+
+### Insertion and search
+
+The format fixes the SplitMix64 increment and finalizer. Apply the permutation to the
+unsigned reference, count its trailing zero base-m digits and cap the result at 31.
+This gives promotion probability approximately 1/m at each level and deterministic
+levels across replay, including for a replacement with the same reference. Journal recovery
+restores the actual links. Repeating inserts in the same order reproduces the level choices
+without storing a random generator state.
+
+The first element becomes the entry point. A new highest level replaces it after
+linking. Insertion descends greedily above its assigned level, then searches each shared
+level at construction breadth. For each new outgoing list it considers candidates in
+distance order, breaking ties by unsigned reference and then physical address. It selects
+neighbors in different directions before filling unused slots with the closest rejected
+candidates. When a reciprocal list overflows, it scores and diversifies the existing
+neighbors plus the proposed neighbor with the same rule. The base allows 2m navigational
+neighbors and each upper layer allows m. Two additional links record insertion order.
+A chain neighbor can also qualify by distance. The visited table scores it only once
+per layer. Evicting a navigational link preserves a path to every element.
+
+Forward selection copies each candidate vector once when it needs a diversity comparison.
+It keeps the accepted coordinates for the rest of that selection. Reciprocal lists are
+already sorted by distance, reference and address. The proposed edge has the distance just
+measured in the forward direction. In a full list of C neighbors plus this proposal,
+filling free slots with the closest rejected candidates discards exactly the farthest
+rejected candidate, or the farthest candidate when all are diverse. Insertion checks
+candidates from the far end. A candidate is rejected if an earlier accepted neighbor is
+strictly closer than its distance to the source. Earlier candidates' decisions are
+resolved on demand and recorded in two bit masks. Within a reciprocal list each requested
+row is read and each requested source distance evaluated once. If the proposal itself is
+discarded the operation needs no write pin. Every changed list still enlists the root
+latch and writes through the same physical bracket.
+
+Cosine search computes the query's squared norm once. Insert reuses it and the squared
+norms of coordinates held in the insertion workspace. The internal prepared-distance path
+in `VectorDistance` retains the exact kernel's four binary64 lane sums and final addition
+order. AVX evaluates four coordinates together when the dimension is a multiple of four.
+Other dimensions and instruction sets use the existing distance kernel.
+
+Search uses a sorted array of pending and expanded candidates. An upper layer takes
+at most m greedy expansions. The base takes at most ef_search expansions, with up to
+2m + 2 edges examined per expansion. Distance comes from `VectorDistance`, including for
+neighbor selection. The result heap considers every newly measured visible element in the
+base layer. It orders pairs exactly as `ExactVectorSearch` does, by ascending binary64
+distance and then ascending unsigned reference. Empty graphs and k=0 return empty.
+Dimension mismatch raises CK02005 even on an empty graph or with k=0. Negative k or
+ef_search outside 1–4,096 raises `ArgumentOutOfRangeException`. The default ef_search
+is 200. At most min(k, ef_search) results are returned. With fewer visible elements,
+the caller receives the visible ones encountered. A breadth covering the entire physical
+graph visits every element via the level-zero chain.
+
+The reference uses separate element and neighbor tuples addressed by block and offset,
+a metapage entry point, exponentially distributed levels, upper-layer descent and an
+ef-bounded candidate list at the target layer. Its base degree is twice m. The referenced version caps
+float32 dimensions at 2,000, m at 100 and both breadth settings at 1,000, with a default
+query breadth of 40. Its scan skips candidates whose heap TID list is empty. Vacuum repairs
+links before marking tuples reusable. Cohesion uses the same base and upper navigational
+degrees, two additional insertion-order links and a bounded visited table. Visibility
+comes from Cohesion writer and deleter stamps.
+[pgvector tuples and limits](https://github.com/pgvector/pgvector/blob/778dacf20c07caf904557a88705142631818d8cb/src/hnsw.h)
+[Insertion and layer search](https://github.com/pgvector/pgvector/blob/778dacf20c07caf904557a88705142631818d8cb/src/hnswutils.c)
+[Scan](https://github.com/pgvector/pgvector/blob/778dacf20c07caf904557a88705142631818d8cb/src/hnswscan.c)
+[Deletion](https://github.com/pgvector/pgvector/blob/778dacf20c07caf904557a88705142631818d8cb/src/hnswvacuum.c)
+
+### Visibility, logical undo and crash recovery
+
+The model acquires logical writer ownership before calling the index. Each operation
+takes the physical root's shared latch for search or exclusive latch for mutation, then
+pins pages. A writer claims the metadata page first. Storage's fail-fast page write
+ownership lasts until physical bracket resolution. Insertion initializes the new slot
+before publishing pointers, links the chain and graph, updates the entry point, then writes
+the latest-version mapping. All writes and subsequent allocations enlist the same latch.
+A reader arriving during linking waits. After the latch is released it can traverse a
+complete uncommitted element, but returns it only if its writer is visible and its
+deleter is absent or invisible. A permanent tombstone can route a search and never enters
+the results. Storage takes the enlisted latch before restoring page pre-images on rollback,
+so readers see restored links and slot boundaries together. Storage can retain a newly
+allocated page as an empty, owner-tagged page after rollback. No published link reaches
+that page, and retirement reclaims it with the rest of the owner.
+
+As with postings, insert needs an absent latest version or a deletion visible to its
+writer. Delete needs a live latest version whose creator is visible. A stale snapshot,
+duplicate live reference or competing logical writer raises `IndexException`. A competing
+physical bracket can instead fail with `StorageTransactionException` on the metadata claim.
+Update performs delete and insert in the same bracket. An older pinned snapshot can see
+the old vector while the writer sees its replacement. The caller rolls back the whole
+physical bracket on failure.
+
+For each successful statement, enlist the receipt with `HnswUndo.Record` inside the
+coordinator apply callback, or retain it in the model's ledger. Roll back committed
+statements in reverse order in a fresh bracket under writer ownership. Undo-insert marks
+the precise element permanently dead and restores its predecessor as the latest incarnation.
+Undo-delete clears the matching writer's deletion on the original element only when the
+delete ordinal matches. Repeating the same receipt is harmless, even after a later delete
+by the same writer. A receipt belongs to its physical root latch. Equivalence after
+logical undo means the same visible references, vectors and distances for each entitled
+snapshot. Physical navigation may include an extra tombstone. Approximate answers can
+consequently differ at limited breadth.
+
+Storage redoes committed statement deltas against their page images. Loss before the
+physical commit marker restores the old graph. A committed insert has a complete connected
+slot, dictionary entry and reachable chain. After physical recovery, the model attaches
+the live registrations and calls the directory's `PurgeWritersAsync` for unproven logical
+writers before admitting readers. Recovery walks all physical elements under a write latch,
+using constant traversal state and the caller’s recovery bracket. A newest-to-oldest walk discards each aborted insert,
+restores the preceding mapping and clears aborted deletions. Repeating recovery is
+idempotent. An aborted physical statement leaves no partial link. A physically committed,
+logically aborted insert may remain reachable as a permanently invisible routing element.
+
+### Maintenance, work and caller memory
+
+Under the coordinator's apply gate, a directory prune grant examines one graph element.
+It marks a nonzero deleter permanently dead only when strictly below the pinned horizon.
+The continuation advances after physical commit. Pruning leaves all edges, vectors and page
+addresses in place. Routing through dead elements consumes expansions and can reduce recall
+or the visible result count under a fixed budget. The entry point itself can remain a tombstone. Maintenance serializes with catalog changes
+and physical statement rollback. At DROP the model unpublishes the graph, durably records
+retirement and waits for the reader horizon, then commits bounded `FreeOwnerPages` batches
+until the owner directory reports zero. This includes metadata, dictionary splits, packed
+elements and shared side pages. Model DDL owns failed publication and detachment just as for
+postings.
+
+A layer search retains a sorted beam of at most w candidates and expands at most e
+of them. At the base, D = 2m + 2 physical neighbors can appear at each expansion,
+including the two insertion-order links. At an upper layer D = m. One seed and e
+expansions visit at most `V = 1 + D × e` distinct element addresses in a layer.
+The caller pays for a 32w-byte candidate array and an 8T-byte visited hash table,
+where T is the next power of two at least 2V. The bound test pins the candidate size.
+Addresses are deduplicated within each layer. The reported query visits count each
+evaluation across layers, including a repeated address first seen on another layer.
+
+Upper greedy descent uses w=1, e=m. At the base w=e=ef_search. Search at m=16,
+ef_search=200 therefore allows 6,801 base addresses and allocates 137,472 bytes of
+array payload there (6,400 for the beam and 131,072 for 16,384 visited slots).
+At ef_search=100 the corresponding limits are 3,401 addresses and 68,736 bytes.
+Each upper layer adds at most 8,224 bytes. The result heap
+retains at most q=min(k, ef_search) pairs, including the returned array of at most
+16q bytes. During a resize, the old and new arrays together occupy at most 32q bytes.
+Their cumulative allocation over all resizes is less than 48q bytes for q>0.
+There are at most 32 layers. Their expected number grows logarithmically with
+random-looking references, and a chosen sequence of references still obeys the cap.
+
+Insertion searches linked layers at w=e=ef_construction. With the default m and
+construction breadth the beam and visited arrays cost 67,584 bytes at the base and
+34,816 bytes at each connected upper layer. For navigational capacity C (2m at the
+base, m above), forward diversity selection makes at most wC inter-element comparisons.
+Each of at most C reciprocal updates considers the old list plus one new candidate.
+Scoring the candidates and comparing them for diversity costs at most
+`(C + 1) × (1 + C)` distances per full list. Each membership decision depends only on
+earlier candidates, giving at most C + 1 recursive frames. One insertion workspace is
+sized for the largest layer, C = 2m. It retains `4(C + 2)d` bytes of coordinates,
+`8(C + 1)` bytes of cosine norms, 8C bytes of addresses and 32C bytes of candidates.
+At m=16 this totals 18,952 bytes at 128 dimensions and 273,544 bytes at 2,000 dimensions,
+plus headers and fixed fields. Forward selection uses C integers and C addresses on the
+stack. The workspace is released with the insert. Latest-version lookup and publication add
+B+Tree descent and at most a split path proportional to dictionary height.
+
+Array and object headers, handles and stack frames are additional. Little-endian
+distance evaluation uses spans, and big-endian evaluation decodes at most two vectors
+at a time. The caller accounts separately for inputs, dictionary splits, Storage’s
+buffer pool, pre-images and journal admission. Search releases every pin before
+returning.
+
+Bulk build uses repeated bounded inserts with `IndexBuildLoop`. The model records an abandonment intent for the
+unpublished owner first, commits at most 64 source elements per physical bracket and
+publishes only after all chunks succeed. The abandonment intent covers rollback of the
+unpublished structure, so the builder can discard each insert receipt. The build workspace
+grant covers the chunk and one insertion’s scratch. Ordinary transactional edits enlist
+receipts and charge the transaction ledger for every retained receipt. Cancellation before and between elements
+abandons the unpublished owner for horizon-safe retirement. Searches and builds check
+cancellation between expansions, and searches also check during latch acquisition.
+
+### Clustered recall and physical recovery measurements, 2026-12-11
+
+Linux x86-64, .NET 11.0 Release, seed 1627. The first points from eight synthetic clusters
+formed the index, with 128 float32 coordinates each. The remaining draws from the same
+clusters supplied held-out queries. Each query used the identical query vector for graph
+search and an independent `ExactVectorSearch` scan over every visible input. Recall@10 is
+the fraction of the ten exact reference/distance pairs returned, averaged across queries.
+Build time includes the bounded physical commits and periodic checkpoints of the simulated
+durable storage. Query time covers graph search only. The large fixture gives the buffer
+pool room for its working set.
+
+At 50,000 indexed points with m=16 and ef_construction=64, each breadth searches
+the same graph, using the same 200 queries. The visit count includes all levels. The two
+timings show the cost before and after optimizing insertion and distance evaluation. For each metric the
+SHA-256 digest of all 5,107 owner page addresses and bodies matched the earlier build.
+
+| Metric | ef_search | Recall@10 in both builds | Visits/query in both | Build s, before → after | Search ms/query, before → after |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| L2 | 40 | 0.7280 | 1,194.16 | 177.973 → 55.537 | 0.764 → 0.486 |
+| L2 | 64 | 0.8600 | 1,724.51 | 177.973 → 55.537 | 0.930 → 0.694 |
+| L2 | 100 | 0.9195 | 2,385.28 | 177.973 → 55.537 | 1.370 → 0.954 |
+| L2 | 200 | 0.9840 | 3,712.76 | 177.973 → 55.537 | 2.550 → 1.474 |
+| L2 | 400 | 0.9985 | 5,292.78 | 177.973 → 55.537 | 3.515 → 2.500 |
+| Cosine | 40 | 0.7190 | 1,193.06 | 299.193 → 56.724 | 0.802 → 0.509 |
+| Cosine | 64 | 0.8425 | 1,719.35 | 299.193 → 56.724 | 1.098 → 0.713 |
+| Cosine | 100 | 0.9165 | 2,378.39 | 299.193 → 56.724 | 1.552 → 1.146 |
+| Cosine | 200 | 0.9755 | 3,702.86 | 299.193 → 56.724 | 2.605 → 1.514 |
+| Cosine | 400 | 0.9945 | 5,282.93 | 299.193 → 56.724 | 3.886 → 2.531 |
+
+The default breadth of 200 was chosen from this measured curve. It is the first tested
+breadth where both metrics exceed 0.95. The same default applies across metrics, dimensions
+and callers. The explicit long-running tests assert recall of at least 0.95 by calling the
+public search with its default. Set `COHESION_HNSW_LONG_RECALL=1` to run them.
+
+An exhaustive count of base navigational links on this L2 graph found an average of
+64.22 incoming links for exact neighbors
+found at breadth 100 and 24.88 for those missed. Every missed neighbor had at least
+one incoming navigational link. Starting the same base search from the 16 closest
+upper-layer seeds raised L2 recall from 0.9195 to 0.9255. Retaining rejected candidates
+solely by distance after the diversity pass gave 0.9195, while discarding all of them
+gave 0.9135. These measurements describe the graph and held-out queries for this seed.
+
+A separate PostgreSQL control used the same 50,000 float32 vectors, 200 queries and
+exact reference IDs. Stock pgvector 0.8.7 built one serial HNSW index per metric with
+`CREATE INDEX` in PostgreSQL 19.0 through PGlite 0.6.3 (WebAssembly). EXPLAIN showed
+an HNSW index scan for both metrics. Its builds took 33.351 s for L2 and 31.533 s for cosine.
+With m=16, ef_construction=64 and ef_search=100 it returned 1,837/2,000 L2 matches
+(0.9185) and 1,848/2,000 cosine matches (0.9240). The seed fixes the corpus. The
+reference assigns its own random levels at build time.
+
+The ordinary suite uses the same five search widths on 512 indexed points and 32 held-out
+queries at m=16 and ef_construction=64. The table shows ef_search=64. In the half-deletion
+test, purge marks every even reference as a permanent tombstone. At ef_search=200 the
+same 32 queries also reached recall 1.0000 and expanded 3,329 tombstones.
+
+| Metric | Visible | Recall@10 | Visits/query | Tombstone expansions over 32 queries | Build (s) | Search (ms/query) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| L2 | 512 | 1.0000 | 220.50 | 0 | 0.091 | 0.057 |
+| Cosine | 512 | 1.0000 | 222.81 | 0 | 0.125 | 0.060 |
+| InnerProduct | 512 | 1.0000 | 222.72 | 0 | 0.263 | 0.057 |
+| L1 | 512 | 1.0000 | 219.16 | 0 | 0.275 | 0.106 |
+| L2 | 256 | 1.0000 | 220.50 | 1,105 | 0.102 | 0.057 |
+
+At m=4, ef_construction=12 and ef_search=8 the bound test recorded the following counts.
+
+| Indexed | Operation | Layers | Expansions | Peak visited in one layer | Distances before → after |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 256 | insert | 7 | 32 | 16 | 265 → 121 |
+| 256 | search | 7 | 18 | 16 | 39 → 39 |
+| 4096 | insert | 7 | 24 | 47 | 249 → 131 |
+| 4096 | search | 7 | 18 | 16 | 48 → 48 |
+
+Before optimization, an EventPipe CPU trace of cosine inserts 8,193–10,240 attributed
+5,412 of 6,848 insert samples (79.0%) to reciprocal pruning, 17.1% to layer search
+and 2.8% to forward selection. A separate instrumented build measured inserts
+3,585–4,096 on the same seeded data. The times below include instrumentation and
+are independent of the 50,000-vector build timings above.
+
+| Metric | Layer search ms, before → after | Forward selection ms | Reciprocal updates ms | Forward vector read pins | Reciprocal distance evaluations |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| L2 | 379.76 → 167.02 | 129.80 → 28.07 | 1,922.16 → 398.80 | 292,564 → 35,079 | 4,435,884 → 1,975,949 |
+| Cosine | 343.93 → 181.20 | 114.30 → 31.05 | 1,793.87 → 441.38 | 292,636 → 35,098 | 4,434,767 → 1,988,802 |
+
+Each old forward pair evaluation took two page pins under the insertion's root latch.
+Forward comparisons now read each candidate row once. In the cosine sample, copied
+reciprocal rows fell from 567,712 to 440,146 and operand norm accumulations from
+9,793,522 to 791,432. The 12,250 adjacency writes each required one write pin and
+rollback latch enlistment in both builds. They produced 2,738 first-touch pre-images,
+with 5,789 side-page read pins and 571 side-page write pins across all insert stages.
+The elapsed time inside adjacency writes fell from 46.49 to 20.74 ms. The L2 sample
+had 12,294 adjacency writes and 2,737 such pre-images. Both samples appended 37 side
+records to existing pages. The root latch was acquired once per insertion in each build.
+
+Across the complete builds, L2 distance evaluations fell from 733,264,716 to 465,224,321
+with 68,003,501 visits and 3,710,972 expansions in both. Cosine distance evaluations
+fell from 731,031,657 to 463,477,529 with 67,861,664 visits and 3,706,206 expansions.
+
+Four concurrent logical writers added 64 vertices under a pinned reader. A physical walk
+reached the seed and every committed vertex. With a four-frame pool and one durable
+sector of the torn write, recovery matched a clean visible-set rebuild after 21 insert
+and 10 delete cuts. The inserting transaction updated a packed external base list,
+reciprocal lists, the insertion chain, the entry point and the reference dictionary.
+The delete test forced the side-record ordinal to data before stamping the element.
+A physically committed update with a lost logical ledger recovered its original vector
+after scrubbing the aborted writer twice.
 
 ## Undo binding identity (#1726)
 
@@ -1346,7 +1722,7 @@ and a duplicate identity are the caller's and write none.
 
 The index raises its own events through one internal event source, named for the assembly:
 `Assimalign.Cohesion.Database.Indexing` (`src/Internal/EventSource/IndexEventSource.cs`). Model secondary indexes use BTreeIndex. PostingIndex uses the same source for its
-physical structure and dictionary. The `database` payload is the name of the storage whose pages hold the tree: the manager
+physical structure and dictionary. HnswIndex uses the same lifecycle, format and damage events. The `database` payload is the name of the storage whose pages hold the tree: the manager
 reads it from `BTreeIndexManagerOptions.Storage`, and a tree from the storage it was attached
 over, inside the enabled check. Payloads name an index by its owning object's id and its name and
 a page by its id; no key, entry reference or other indexed value is ever written (event-source.md
@@ -1358,13 +1734,13 @@ Keyword: `Splits = 0x1`; the other events check `EventKeywords.None`.
 
 | Id | Event | Level | Keyword | Payload | Written by |
 | --- | --- | --- | --- | --- | --- |
-| 1 | `IndexCreated` | Verbose | — | `database`, `objectId`, `index`, `kind` | `BTreeIndexManager.CreateIndexAsync` and `PostingIndexManager.CreateIndexAsync` after registration |
-| 2 | `IndexDropped` | Verbose | — | `database`, `objectId`, `index` | BTreeIndexManager.DropIndexAsync and PostingIndexManager.DropIndexAsync |
-| 3 | `IndexFormatRefused` | Error | — | `database`, `objectId`, `index`, `rootPageId`, `foundFormat` | either manager’s attach-time format check, before `IndexFormatException` (`CK06101`) |
-| 4 | `IndexCorruptionDetected` | Error | — | `database`, `index`, `pageId`, `formatVersion` (what the page claims) | any operation that reaches a page of an attached tree that is not a current-format node, before `IndexCorruptionException` (`CK06102`); once per failing operation |
+| 1 | `IndexCreated` | Verbose | — | `database`, `objectId`, `index`, `kind` | `BTreeIndexManager.CreateIndexAsync`, posting and HNSW creation after registration |
+| 2 | `IndexDropped` | Verbose | — | `database`, `objectId`, `index` | B+Tree, posting and HNSW detachment |
+| 3 | `IndexFormatRefused` | Error | — | `database`, `objectId`, `index`, `rootPageId`, `foundFormat` | each structure’s attach-time format check, before `IndexFormatException` (`CK06101`) |
+| 4 | `IndexCorruptionDetected` | Error | — | `database`, `index`, `pageId`, `formatVersion` (what the page claims) | any operation that encounters a damaged attached tree or graph page, before `IndexCorruptionException` (`CK06102`); once per failing operation |
 | 5 | `IndexInvariantViolated` | Error | — | `database`, `index`, `pageId`, `detail` (the `IndexException` message, which names pages and positions, never keys) | B-tree split checks: a leaf or internal node too small to split, a leaf out of order, a separator position out of range, a separator that would misorder its parent |
 | 6 | `PageSplit` | Verbose | Splits | `database`, `index`, `pageId`, `leaf`, `entries` (before the split) | `SplitLeaf` and `SplitInternal`, and posting leaf and branch splits |
-| 7 | `RootGrown` | Verbose | Splits | `database`, `index`, `rootPageId` | In-place root growth in a B-tree dictionary, a standalone B-tree or a term posting tree |
+| 7 | `RootGrown` | Verbose | Splits | `database`, `index`, `rootPageId` | In-place root growth in an HNSW or posting dictionary, a standalone B-tree or a term posting tree |
 | 8 | `WritersPurged` | Informational | — | `database`, `writers`, `entriesRemoved`, `durationMilliseconds` | `BTreeIndexManager.PurgeWritersAsync` with at least one writer: open-time recovery's scrub of unproven writers. Informational, as Graph's and Documents' `IndexRecoveryStart`/`Stop` are: it is Sql's and KeyValuePair's only record of index recovery on open, written once per open, never per operation |
 
 A split is written as it happens, inside the statement's storage bracket: a split whose parent
@@ -1384,7 +1760,7 @@ writes two or three pages; no event is written on a lookup, a cursor or an inser
 
 ## Non-goals
 
-- Full-text query evaluation, ranking and sorted posting builds belong to #1626. Spatial and HNSW implementations can share the maintenance directory.
+- Full-text query evaluation, ranking and sorted posting builds belong to #1626. Spatial implementations can share the maintenance directory.
 - No online index rebuild in the contract yet — DDL-blocking builds first.
 - Planners own cost estimation and catalog statistics. PostingIndex exposes physical counts for #1626.
 - No in-place upgrade of index pages from an older page format (#1152).
