@@ -856,7 +856,7 @@ public sealed partial class SqlQueryParser
             // subquery is a node, which ParseSubquery counts as a level of the tree.
             if (!IsAtEnd(ref lexer) && StartsQuery(lexer))
             {
-                var subSelect = ParseSubquery(ref lexer);
+                var subSelect = ParseSubquery(ref lexer, scalar: true);
                 Expect(ref lexer, TokenType.RightParen, _errorSubqueryClosingParenthesisExpected);
 
                 return new SqlSubqueryExpression(subSelect, Location.Create(1, 1, pos, pos));

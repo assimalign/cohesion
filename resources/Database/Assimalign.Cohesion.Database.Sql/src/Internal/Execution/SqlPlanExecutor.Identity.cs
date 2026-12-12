@@ -27,7 +27,13 @@ internal sealed partial class SqlPlanExecutor
             for (int i = 0; i < row.Length; i++)
             {
                 if (expressions[i].Kind != SqlBoundExpressionKind.DefaultItem)
-                { row[i] = evaluator.Evaluate(expressions[i], Array.Empty<object?>(), copySharedBinary: true); }
+                {
+                    if (_subqueryValues?.PrepareDmlValues == true)
+                    {
+                        await PrepareDmlValueAsync(expressions[i], row, statement, cancellationToken).ConfigureAwait(false);
+                    }
+                    row[i] = evaluator.Evaluate(expressions[i], Array.Empty<object?>(), copySharedBinary: true);
+                }
             }
             var captured = SqlSequenceExecution.Current?.CaptureRow();
             if (captured is not null && values is not SqlSequenceInsertValues)

@@ -83,10 +83,21 @@ public sealed class SqlExpressionDefaultParserTests
     [InlineData("CREATE TABLE c (v INT REFERENCES p(id) ON DELETE SET DEFAULT (v));")]
     [InlineData("CREATE TABLE c (v TIMESTAMP DEFAULT CURRENT_TIMESTAMP(3));")]
     [InlineData("CREATE TABLE c (v TIMESTAMP DEFAULT LOCALTIMESTAMP(3));")]
-    [InlineData("CREATE TABLE c (v INT DEFAULT (SELECT id FROM p));")]
     public void Parse_ExcludedForm_ShouldReportCapability(string sql)
     {
         // Act / Assert
         new SqlQueryParser().Parse(sql).Diagnostics.ShouldContain(diagnostic => diagnostic.Code == "CK00001");
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Sql.Language] - CHECK and DEFAULT give the subquery its declaration diagnostic")]
+    [InlineData("CREATE TABLE c (v INT DEFAULT (SELECT id FROM p));", "CS01076")]
+    [InlineData("CREATE TABLE c (v INT CHECK (EXISTS (SELECT id FROM p)));", "CS01075")]
+    public void Parse_DeclarationSubquery_ShouldIdentifyItsQuery(string sql, string code)
+    {
+        var parser = new SqlQueryParser();
+        var diagnostic = parser.Parse(sql).Diagnostics.ShouldHaveSingleItem();
+        diagnostic.Code.ShouldBe(code);
+        sql[diagnostic.Start!.Value..diagnostic.End!.Value].ShouldBe("SELECT id FROM p");
+        parser.Parse("SELECT (SELECT 1);").Diagnostics.ShouldBeEmpty();
     }
 }

@@ -369,7 +369,7 @@ public sealed partial class SqlQueryParser
             else if (IsKeyword(ref lexer, "DEFAULT"))
             {
                 Advance(ref lexer);
-                defaultValue = ParseColumnDefault(ref lexer);
+                defaultValue = ParseDeclarationExpression(ref lexer, DeclarationExpressionKind.ColumnDefault);
             }
             else
             {
@@ -595,7 +595,25 @@ public sealed partial class SqlQueryParser
             Location.Create(1, 1, pos, _lastTokenEnd));
     }
 
+    private enum DeclarationExpressionKind : byte { None, Check, ColumnDefault, DomainDefault }
+
+    private DeclarationExpressionKind _declarationExpression;
     private bool _columnDefault;
+
+    private SqlExpression ParseDeclarationExpression(ref TokenLexer lexer, DeclarationExpressionKind kind)
+    {
+        _declarationExpression = kind;
+        try
+        {
+            return kind switch
+            {
+                DeclarationExpressionKind.Check => ParseExpression(ref lexer),
+                DeclarationExpressionKind.DomainDefault => ParseUnary(ref lexer),
+                _ => ParseColumnDefault(ref lexer),
+            };
+        }
+        finally { _declarationExpression = DeclarationExpressionKind.None; }
+    }
 
     private SqlExpression ParseColumnDefault(ref TokenLexer lexer)
     {
@@ -650,7 +668,7 @@ public sealed partial class SqlQueryParser
             if (IsWord(ref lexer, "DEFAULT"))
             {
                 Advance(ref lexer);
-                return set ? new SqlAlterSetDefaultAction(column, ParseColumnDefault(ref lexer)) : new SqlAlterDropDefaultAction(column);
+                return set ? new SqlAlterSetDefaultAction(column, ParseDeclarationExpression(ref lexer, DeclarationExpressionKind.ColumnDefault)) : new SqlAlterDropDefaultAction(column);
             }
             if (IsWord(ref lexer, "NOT"))
             {

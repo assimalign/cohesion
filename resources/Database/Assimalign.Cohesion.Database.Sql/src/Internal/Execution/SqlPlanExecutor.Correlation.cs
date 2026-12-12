@@ -32,6 +32,23 @@ internal sealed partial class SqlPlanExecutor
         return expression is null ? ValueTask.CompletedTask : PrepareExpressionAsync(expression, row, statement, cancellationToken);
     }
 
+    private ValueTask PrepareDmlValueAsync(SqlBoundExpression expression, object?[] row,
+        SqlStatementContext statement, CancellationToken cancellationToken)
+    {
+        _subqueryValues!.BeginRow(row, RecursiveState?.Memory);
+        return PrepareValueInOrderAsync(expression, row, statement, cancellationToken);
+    }
+
+    private async ValueTask PrepareValueInOrderAsync(SqlBoundExpression expression, object?[] row,
+        SqlStatementContext statement, CancellationToken cancellationToken)
+    {
+        if (!HasRetentionSubquery(expression)) { return; }
+        var frame = _subqueryValues!;
+        frame.PreparingOperandsInOrder = true;
+        try { await PrepareExpressionAsync(expression, row, statement, cancellationToken).ConfigureAwait(false); }
+        finally { frame.PreparingOperandsInOrder = false; }
+    }
+
     /// <summary>Awaits child operators before synchronous scalar evaluation, preserving lazy branches.</summary>
     private async ValueTask PrepareExpressionAsync(SqlBoundExpression expression, object?[] row,
         SqlStatementContext statement, CancellationToken cancellationToken)
@@ -50,11 +67,11 @@ internal sealed partial class SqlPlanExecutor
         }
         if (slot is int id && frame.Queries.TryGetValue(id, out var binding) && !frame.TryGet(id, out _))
         {
-            if (binding.IsCorrelated || !frame.StatementValues.TryGetValue(id, out var values))
+            if (binding.IsCorrelated || binding.IsRowCount || !frame.StatementValues.TryGetValue(id, out var values))
             {
                 values = await MaterializeSubqueryAsync(binding, statement, cancellationToken).ConfigureAwait(false);
                 values = AdmitSubqueryValues(frame, binding, values, statement, cancellationToken);
-                if (!binding.IsCorrelated) { frame.StatementValues[id] = values; }
+                if (!binding.IsCorrelated && !binding.IsRowCount) { frame.StatementValues[id] = values; }
             }
             frame.Set(id, values);
         }
@@ -114,9 +131,58 @@ internal sealed partial class SqlPlanExecutor
             }
             return;
         }
+        if (frame.PreparingOperandsInOrder)
+        {
+            await PrepareOrderedChildrenAsync(expression, evaluator, row, statement, cancellationToken).ConfigureAwait(false);
+            return;
+        }
         foreach (var child in BoundChildren(expression))
         {
             await PrepareExpressionAsync(child, row, statement, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    private async ValueTask PrepareOrderedChildrenAsync(SqlBoundExpression expression, SqlExpressionEvaluator evaluator,
+        object?[] row, SqlStatementContext statement, CancellationToken cancellationToken)
+    {
+        if (expression is SqlBoundIn memberList)
+        {
+            await PrepareOrderedMembershipAsync(memberList, evaluator, row, statement, cancellationToken).ConfigureAwait(false);
+            return;
+        }
+        // Finish each eager operand before the next child's plan can run a volatile function.
+        // EvaluatePrepared keys by bound occurrence. Two written nextval calls remain distinct.
+        foreach (var child in BoundChildren(expression))
+        {
+            await PrepareOrderedOperandAsync(child, evaluator, row, statement, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    private async ValueTask<object?> PrepareOrderedOperandAsync(SqlBoundExpression operand, SqlExpressionEvaluator evaluator,
+        object?[] row, SqlStatementContext statement, CancellationToken cancellationToken)
+    {
+        if (HasRetentionSubquery(operand))
+        {
+            await PrepareExpressionAsync(operand, row, statement, cancellationToken).ConfigureAwait(false);
+        }
+        return EvaluatePrepared(operand, evaluator, row);
+    }
+
+    private async ValueTask PrepareOrderedMembershipAsync(SqlBoundIn member, SqlExpressionEvaluator evaluator,
+        object?[] row, SqlStatementContext statement, CancellationToken cancellationToken)
+    {
+        if (member.Candidates.Length == 0) { return; }
+        var operand = SqlCharacter.Input(
+            await PrepareOrderedOperandAsync(member.Operand, evaluator, row, statement, cancellationToken).ConfigureAwait(false),
+            member.ComparisonType);
+        if (operand is null) { return; }
+        for (int index = 0; index < member.Candidates.Length; index++)
+        {
+            var candidate = SqlCharacter.Input(
+                await PrepareOrderedOperandAsync(member.Candidates[index], evaluator, row, statement, cancellationToken).ConfigureAwait(false),
+                member.ComparisonType);
+            if (candidate is not null && SqlExpressionEvaluator.Compare(operand, candidate, member.Collations[index].Resolve(_subqueryValues)) == 0)
+            { break; }
         }
     }
 

@@ -1157,4 +1157,5 @@
   <data name="DistinctOnOrderingMismatch" xml:space="preserve">
     <value>SELECT DISTINCT ON expressions must match the initial ORDER BY expressions.</value>
   </data>
+  <data name="CheckSubquery" xml:space="preserve"><value>cannot use subquery in check constraint</value></data>
 </root>

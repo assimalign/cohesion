@@ -288,7 +288,7 @@ public sealed partial class SqlQueryParser
         if (IsKeyword(ref lexer, "DEFAULT"))
         {
             Advance(ref lexer);
-            defaultValue = ParseUnary(ref lexer);
+            defaultValue = ParseDeclarationExpression(ref lexer, DeclarationExpressionKind.DomainDefault);
         }
         if (IsKeyword(ref lexer, "NOT"))
         {
@@ -306,7 +306,7 @@ public sealed partial class SqlQueryParser
             ExpectKeyword(ref lexer, "CHECK", "CHECK after a domain constraint name");
             if (Expect(ref lexer, TokenType.LeftParen, _errorDomainCheckOpeningExpected))
             {
-                check = ParseExpression(ref lexer);
+                check = ParseDeclarationExpression(ref lexer, DeclarationExpressionKind.Check);
                 ExpectDdlToken(ref lexer, TokenType.RightParen, "')' after the domain CHECK");
             }
         }

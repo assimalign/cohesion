@@ -52,9 +52,11 @@ public sealed partial class SqlSequenceThirdPassTests
         try
         {
             // Act
-            SqlPlanner.ValidateDeclaredCalls(predicate, SqlFunctionEnvironment.Standard.Catalog);
+            var failure = Should.Throw<DatabaseException>(() =>
+                SqlPlanner.ValidateDeclaredCalls(predicate, SqlFunctionEnvironment.Standard.Catalog));
 
             // Assert
+            failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS01075");
             visits.ShouldBe(expected);
             _output.WriteLine($"width={width}; persisted nodes={expected}; visits={visits}");
         }

@@ -152,7 +152,7 @@ structured-carrier messages remain unprefixed.
 | New (#1526, SQ-W1) | CS00011 | Window function argument count or call modifier (42601) |
 | New (#1012, SQ-I1) | CS00012 | Malformed or incomplete transaction isolation mode (42601) |
 | New (#1792) | CS00013 | LATERAL introduces a source other than a parenthesized query, including a table function |
-| COHSQLE005 | CS01005 | Binding/names |
+| COHSQLE005 | CS01005 | Column reference in a scopeless VALUES expression or row count, including a count subquery referencing its owner or an ancestor |
 | COHSQLE006 | CS01006 | Binding/names |
 | COHSQLE008 | CS01008 | Binding/names |
 | COHSQLE009 | CS01009 | Binding/names |
@@ -188,13 +188,15 @@ structured-carrier messages remain unprefixed.
 | New (#1792) | CS01072 | A LATERAL body references a relation across the left-to-right boundary of a RIGHT or FULL join (42P10) |
 | New (#1792) | CS01073 | A derived body references a preceding FROM item without LATERAL. The hint to add the keyword appears when the intervening joins permit that reference (42P01 for a table, 42703 for an unqualified column) |
 | New (#1793) | CS01074 | An ORDER BY expression precedes a still-unmatched DISTINCT ON key (42P10) |
+| New | CS01075 | Subquery in a CHECK constraint, including domain CHECK (permanent refusal, 0A000) |
+| New | CS01076 | Subquery in a DEFAULT expression, including a domain DEFAULT (permanent refusal, 0A000) |
 | COHSQLE001 | CS02001 | Values/types |
 | COHSQLE002 | CS02002 | Values/types — identity or standalone sequence range exhaustion (#1717) |
 | COHSQLE003 | CS02003 | Values/types |
 | COHSQLE010 | CS02010 | Values/types |
 | COHSQLE011 | CS02011 | Values/types |
 | COHSQLE012 | CS02012 | Values/types |
-| COHSQLE018 | CS02018 | Values/types |
+| COHSQLE018 | CS02018 | Invalid ordering ordinal, CAST declaration or row count. A NULL, negative or noninteger count names LIMIT, OFFSET, FETCH or TOP |
 | COHSQLE022 | CS02022 | Values/types |
 | COHSQLE034 | CS02034 | A LIKE, ILIKE or SIMILAR TO escape is neither empty nor one Unicode scalar, or a LIKE or ILIKE pattern ends with its escape character |
 | COHSQLE046 | CS02046 | Values/types |

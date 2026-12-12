@@ -81,7 +81,7 @@ internal sealed partial class SqlPlanner
                     {
                         foreach (var value in row)
                         {
-                            ValidateFunctionCalls(value);
+                            ValidateFunctionCalls(value, dmlValue: true);
                         }
                     }
                 }
@@ -109,7 +109,7 @@ internal sealed partial class SqlPlanner
                 }
                 foreach (var assignment in update.Assignments)
                 {
-                    ValidateFunctionCalls(assignment.Value);
+                    ValidateFunctionCalls(assignment.Value, dmlValue: true);
                 }
                 ValidateFunctionCalls(update.Where, allowNextValue: false);
                 break;
@@ -220,7 +220,7 @@ internal sealed partial class SqlPlanner
         names.DynamicNames = true;
     }
 
-    private void ValidateFunctionCalls(SqlExpression? expression, bool allowNextValue = true, bool allowWindows = false)
+    private void ValidateFunctionCalls(SqlExpression? expression, bool allowNextValue = true, bool allowWindows = false, bool dmlValue = false)
     {
         if (!allowNextValue && expression is SqlNextValueExpression)
         { throw new SqlPlanningException("CS03076", ErrorMessages.SequencePositionUnsupported, expression.Location); }
@@ -247,6 +247,7 @@ internal sealed partial class SqlPlanner
                 return;
             // Children treats a query body as opaque; its own clauses are checked here.
             case SqlSubqueryExpression scalar:
+                if (dmlValue) { (_queryScopes ??= new()).HasDmlValueSubquery = true; }
                 ValidateFunctionCalls(scalar.Select, allowNextValue: false);
                 break;
             case SqlExistsExpression exists:
@@ -266,7 +267,7 @@ internal sealed partial class SqlPlanner
                 !(expression is SqlFunctionCallExpression parent && (ReferenceEquals(parent.Filter, child) ||
                 _functions.Catalog.IsAggregate(parent.FunctionName) || parent.FunctionName.Equals("COALESCE", StringComparison.OrdinalIgnoreCase) ||
                 parent.FunctionName.Equals("NULLIF", StringComparison.OrdinalIgnoreCase))),
-                allowWindows && expression is not SqlWindowExpression && !(expression is SqlFunctionCallExpression aggregate && IsAggregate(aggregate)));
+                allowWindows && expression is not SqlWindowExpression && !(expression is SqlFunctionCallExpression aggregate && IsAggregate(aggregate)), dmlValue);
         }
 
         if (expression is SqlFunctionCallExpression call && _functions.ViewCalls?.ContainsKey(call) != true)
@@ -295,6 +296,10 @@ internal sealed partial class SqlPlanner
 
     private static void ValidateDeclaredCallsCore(SqlExpression expression, SqlFunctionCatalog catalog)
     {
+        if (expression is SqlSubqueryExpression or SqlExistsExpression or SqlQuantifiedComparisonExpression or SqlInExpression { Subquery: not null })
+        {
+            throw new SqlPlanningException("CS01075", ErrorMessages.CheckSubquery, expression.Location);
+        }
         if (expression is SqlWindowExpression)
         { throw new SqlPlanningException("CS05076", ErrorMessages.WindowPlacement, expression.Location); }
         RuntimeHelpers.EnsureSufficientExecutionStack();
