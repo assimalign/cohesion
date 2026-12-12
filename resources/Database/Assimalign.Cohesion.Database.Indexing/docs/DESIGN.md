@@ -306,8 +306,9 @@ commit from logical commit. The model owns durable definition publication,
 retirement receipts and snapshot pins. A detached cursor keeps its handle until
 that horizon. Reclamation commits bounded FreeOwnerPages calls until the owner
 directory is empty, covering dictionary pages, posting trees, free pages and
-metadata. The ordinary build loop commits each 64-document chunk before final
-catalog publication.
+metadata. For document-ordered input, the model can still use `IndexBuildLoop`
+to commit ordinary inserts in chunks of at most 64 documents. For term-ordered
+input it can use the sorted posting build described below.
 
 A failed B-tree dictionary split can temporarily misroute a term lookup until
 the caller rolls back (#1835). A posting split claims the existing ancestor
@@ -328,6 +329,52 @@ The shared rollback latch protects the restore itself. The crash tests exercise
 insert, delete, promotion, split, prune and owner reclamation at each write with
 0, 1 and 16 durable torn sectors. They reopen both streams and compare visible
 payloads and physical counts.
+
+### Sorted posting build
+
+`PostingIndex.BulkBuild` takes two caller-ordered streams. The first supplies
+each document reference once, in ascending unsigned order, with its nonnegative
+length. It includes documents whose analyzer produced no terms. The second
+supplies (term bytes, reference, payload) in strict unsigned lexicographic
+order by term and then unsigned order by reference. The caller supplies at most
+`PostingIndex.MaxTerms` distinct terms per document. Indexing
+checks order across batch boundaries, key and payload sizes, and membership in
+the document stream. For consecutive document references the endpoints prove
+membership. Sparse references use the staged marker tree. Invalid input raises
+CK06108. A populated dictionary, a reattached handle or a second build attempt
+raises CK06109.
+
+Calling `BulkBuild` validates the arguments. Its first `MoveNext` checks the
+target and reserves the handle for this build. A sequence left unenumerated
+leaves the handle available. Each successful move consumes at most 64 input records and commits one
+storage bracket. The caller can checkpoint or cancel between moves. The writer
+copies borrowed input before advancing the source. One unfinished posting slab
+and the rightmost directory nodes at each level can stay in memory across a
+checkpoint. A retry starts with a new owner and the beginning of both streams.
+The writer encodes document lengths under the empty key first, then writes
+each term's dictionary entry once. The snapshot owner stamps all records.
+Their initial version ordinal, deletion stamp and undo floor are zero.
+
+Completed slabs are written left to right with at most 7,257 bytes of
+reference-delta records (90% of the 8,064 available bytes). Each posting branch
+holds up to 302 inclusive-maximum child edges. A term whose entire PLST state
+fits in 192 bytes stays inline. The format-3 B+tree dictionary also targets 90%
+of usable node bytes including slots, links adjacent leaves in both directions,
+and uses the shortest distinguishing key prefix for each separator. End nodes
+at each level can be underfilled. Every finished page uses the existing codecs,
+owner and structure latch. Subsequent inserts can use the reserved space or
+split, and delete, undo and purge use their usual page paths.
+
+The model durably reserves the owner and records its abandonment intent before
+creating the index. It keeps exclusive DDL ownership until publication. All
+input brackets write detached pages under that owner. The final move, which
+returns false, installs the dictionary at its original root and writes both
+document counters in one bracket. Only after that commit may the model publish
+the registration and clear the abandonment intent in its catalog transaction.
+A crash before catalog publication leaves the intent, even if all pages were
+installed. Recovery reclaims the entire owner in bounded grants, including
+pages that no root reaches. A crash after publication reopens the complete tree.
+Stopping early or receiving an input error follows the same abandonment path.
 
 ### Owner-page measurement, 2026-12-10
 
@@ -431,6 +478,23 @@ up to 32 results. An invisible-only pass releases the latch before retrying.
 Candidate alignment, matching, scoring and caller-visible waits run after the
 latch is released. Cancellation is checked during planning, prefix walks,
 cursor advances and between candidates.
+
+A term stream that grows its initial one-result buffer for sequential reading
+can retain its decoder's byte offset, previous reference and ordinal, and the
+encoded bytes consumed from one external leaf. On every refill
+it still seeks by logical position and binary-searches the branch maxima. Under
+the read latch it compares the saved prefix with the current leaf before using
+that offset. An insert, prune or rollback can move a record within the same
+page even when its count, maximum and used length match. A changed prefix or
+a seek into a different leaf starts decoding at the beginning of that leaf.
+Each cold seek decodes at most one slab, with 7,257 record bytes on a freshly
+bulk-built page or 8,064 after ordinary edits. Sequential refills of an
+unchanged leaf resume with the next delta.
+
+The query budget charges 8,256 bytes per optional continuation, including its
+prefix buffer. A scan with less space uses the logical seek alone. A required
+reservation for batches, matching or ranking can release all cached prefixes
+and use their space for the rest of the scan.
 
 On Windows ARM64 a 200,000-document index with four Zipf(1) positions per
 document, 128 terms and seed 1626 occupied 1,344 owner pages (11,010,048 bytes).
@@ -857,7 +921,7 @@ at a time. The caller accounts separately for inputs, dictionary splits, Storage
 buffer pool, pre-images and journal admission. Search releases every pin before
 returning.
 
-Bulk build uses repeated bounded inserts with `IndexBuildLoop`. The model records an abandonment intent for the
+HNSW bulk build uses repeated bounded inserts with `IndexBuildLoop`. The model records an abandonment intent for the
 unpublished owner first, commits at most 64 source elements per physical bracket and
 publishes only after all chunks succeed. The abandonment intent covers rollback of the
 unpublished structure, so the builder can discard each insert receipt. The build workspace
@@ -2175,7 +2239,7 @@ writes two or three pages; no event is written on a lookup, a cursor or an inser
 
 ## Non-goals
 
-- Sorted posting builds and full-text adoption in SQL, Documents and Graph remain future work. Model integration owns analyzer selection, logical writer coordination and catalog publication. Spatial implementations can share the maintenance directory.
+- Full-text adoption in SQL, Documents and Graph remains future work. Model integration owns analyzer selection, input sorting, logical writer coordination and catalog publication. Spatial implementations can share the maintenance directory.
 - No online index rebuild in the contract yet — DDL-blocking builds first.
 - Planners own cost estimation and catalog statistics. PostingIndex exposes physical counts for #1626.
 - No in-place upgrade of index pages from an older page format (#1152).

@@ -14,7 +14,8 @@ namespace Assimalign.Cohesion.Database.Indexing;
 
 /// <summary>
 /// A physical term dictionary over compressed, independently versioned postings.
-/// The model supplies one complete sorted set of terms per document operation.
+/// The model supplies one complete sorted set of terms per document update.
+/// An initial bulk build accepts document lengths and a term-ordered posting stream.
 /// </summary>
 [DebuggerDisplay("{Name,nq}")]
 [DebuggerTypeProxy(typeof(DebugView))]
@@ -50,6 +51,14 @@ public sealed partial class PostingIndex
     {
         get => _tree.PageVisited;
         set => _tree.PageVisited = value;
+    }
+    internal Action<int>? BranchSearchedForTest
+    {
+        set => _tree.BranchSearchedForTest = value;
+    }
+    internal Action<long, int, int, int>? BatchDecodedForTest
+    {
+        set => _tree.BatchDecodedForTest = value;
     }
     internal bool SkipPostingPageLatchForTest
     {
@@ -93,7 +102,10 @@ public sealed partial class PostingIndex
             body[4] = (byte)FormatVersion;
             BinaryPrimitives.WriteInt64LittleEndian(body[8..], (long)dictionary.Id);
             metadata.MarkDirty();
-            return new PostingIndex(options, new PostingIndexRegistration(owner, name, root), (long)dictionary.Id);
+            return new PostingIndex(options, new PostingIndexRegistration(owner, name, root), (long)dictionary.Id)
+            {
+                _bulkBuildAvailable = true
+            };
         }
         finally { latch.ExitWrite(); }
     }

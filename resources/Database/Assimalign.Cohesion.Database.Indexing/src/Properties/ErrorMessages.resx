@@ -31,6 +31,8 @@
   <data name="PostingOwnerInUse" xml:space="preserve"><value>The posting index requires a distinct physical page owner.</value></data>
   <data name="PostingTermInvalid" xml:space="preserve"><value>A posting term must contain between 1 and 1,024 bytes.</value></data>
   <data name="PostingTermOrder" xml:space="preserve"><value>Document terms must be distinct and sorted by unsigned byte order.</value></data>
+  <data name="PostingBuildInput" xml:space="preserve"><value>CK06108: Sorted posting build input contains an invalid length, key, payload, document reference or ordering.</value></data>
+  <data name="PostingBuildTarget" xml:space="preserve"><value>CK06109: A sorted posting build requires a new, empty index reserved for this build.</value></data>
   <data name="PostingTermLimit" xml:space="preserve"><value>A document exceeds the posting term limit.</value></data>
   <data name="PostingConflict" xml:space="preserve"><value>The current document version conflicts with this posting operation.</value></data>
   <data name="PostingUndoMismatch" xml:space="preserve"><value>The undo receipt belongs to a different posting structure.</value></data>

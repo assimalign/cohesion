@@ -27,6 +27,7 @@ internal sealed class PostingQueryTerm
     internal long PhysicalCount { get; }
     internal bool NeedsPositions { get; set; }
     internal string? Text { get; set; }
+    internal PostingTree.LeafContinuation? Continuation { get; set; }
     internal PostingRecord Current => _records[_slot];
     internal bool IsAt(ulong reference) => _slot < _count && Current.Reference == reference;
 
@@ -54,11 +55,17 @@ internal sealed class PostingQueryTerm
             if (NeedsPositions) { _payloads = new byte[capacity * PostingIndex.MaxPayloadLength]; }
         }
 
+        // Direct probes keep their one-result buffer. Start retaining a prefix only when
+        // the term has grown a batch for sequential reading.
+        if (_records.Length == batchSize && PhysicalCount > batchSize && Continuation is null)
+        {
+            budget.TryCacheLeaf(this);
+        }
         while (!_done)
         {
             token.ThrowIfCancellationRequested();
             if (!budget.Visit()) { return false; }
-            _count = index.ReadBatch(Key, snapshot, ref _next, _records, _payloads, out _done, token, budget);
+            _count = index.ReadBatch(Key, snapshot, ref _next, _records, _payloads, out _done, token, budget, Continuation);
             _slot = 0;
             if (_count != 0) { return true; }
         }

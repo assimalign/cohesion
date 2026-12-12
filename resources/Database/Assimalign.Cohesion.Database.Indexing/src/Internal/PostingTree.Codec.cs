@@ -220,14 +220,18 @@ internal sealed partial class PostingTree
         private bool _started;
         private int _offset;
 
-        internal Decoder(PostingTree tree, long page, ReadOnlySpan<byte> bytes)
+        internal Decoder(PostingTree tree, long page, ReadOnlySpan<byte> bytes, int offset = 0, PostingPosition previous = default)
         {
             _tree = tree;
             _page = page;
             _bytes = bytes;
+            _offset = offset;
+            _previous = previous;
+            _started = offset != 0;
         }
 
         internal readonly int Offset => _offset;
+        internal readonly PostingPosition Previous => _previous;
 
         internal PostingRecord Read(out int payloadStart, out int length)
         {

@@ -11,6 +11,7 @@ Shared index infrastructure for every Cohesion database engine: order-preserving
   registrations a catalog persists (sealed; `BTreeIndexManager.Create`)
 - `PostingIndexManager` — full-text structure registration in the shared maintenance directory
 - `PostingIndex` / `PostingCursor` — whole-document updates, physical ranking counters, term ranges and snapshot reads of one term in reference order
+- `PostingIndex.BulkBuild` fills a new, unpublished index from sorted document lengths and term/reference postings. Work begins on the first move of the single-use sequence. Each yielded batch has committed at most 64 inputs. Exhausting the sequence installs the complete dictionary and counters. The model can then publish the registration. Early disposal leaves the owner covered by its abandonment intent. [Sorted posting build](DESIGN.md#sorted-posting-build)
 - `PostingIndex.OpenScan` streams visible matches in entry-reference order. `FindTopK` returns the best matches by frequency/proximity or cover-density rank, breaking ties by unsigned reference. Both accept visit and memory limits. Positional matching and ranking require an index populated with `PostingTerm.Encode`. [Text query evaluation](DESIGN.md#text-query-evaluation)
 - `IndexKind` — BTree (default), Hash (reserved), Posting and Hnsw
 - `VectorDistance.Measure` computes L2, cosine, negative inner product and L1 on `DatabaseVector` values. Four fixed binary64 lanes give scalar and hardware-accelerated scans the same reduction order.

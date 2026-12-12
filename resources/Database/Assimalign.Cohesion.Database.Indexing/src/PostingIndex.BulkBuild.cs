@@ -1,0 +1,187 @@
+using System;
+using System.Buffers.Binary;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+
+using Assimalign.Cohesion.Database.Indexing.Internal;
+using Assimalign.Cohesion.Database.Storage;
+using Assimalign.Cohesion.Database.Transactions;
+
+namespace Assimalign.Cohesion.Database.Indexing;
+
+public sealed partial class PostingIndex
+{
+    internal const int BulkFillPercent = 90;
+
+    // Only a freshly created handle can start a build. Attach opens a catalog registration.
+    private bool _bulkBuildAvailable;
+
+    /// <summary>
+    /// Loads sorted document lengths and postings into a newly created, unpublished index.
+    /// Advancing the returned enumerator processes at most 64 input records in one storage transaction.
+    /// </summary>
+    /// <param name="snapshot">The pinned build snapshot. Its nonzero owner stamps every document and posting.</param>
+    /// <param name="documents">Every indexed reference, including documents without terms, in strictly increasing
+    /// unsigned order. Each length is nonnegative and uses the same units as ordinary document insertion.</param>
+    /// <param name="postings">The postings of those documents, in ascending unsigned term-byte order and then
+    /// strictly increasing unsigned reference order within each term. The caller supplies at most
+    /// <see cref="MaxTerms"/> distinct terms per document. Payload bytes use the caller's encoding.</param>
+    /// <param name="cancellationToken">Cancels enumeration, batch processing or final installation.</param>
+    /// <returns>A sequence of committed batch sizes that can be enumerated once. The caller can checkpoint
+    /// after each yielded batch. Advance until the enumerator returns false to install the completed index.</returns>
+    /// <remarks>
+    /// Calling this method validates its arguments. Build work starts on the first
+    /// <c>MoveNext</c>, which checks that the index is empty and the handle has never started a build,
+    /// then reserves the handle.
+    /// Until then, both input streams and the index are untouched, and the handle remains available
+    /// for another build.
+    /// The caller must first durably reserve the owner with its abandonment intent, commit index creation, and
+    /// retain exclusive DDL ownership throughout enumeration. If enumeration stops early, is cancelled or
+    /// fails, dispose the enumerator and retain the abandonment intent so retirement reclaims the owner's
+    /// staged pages and roots. Publish the catalog registration and clear the intent only after successful exhaustion.
+    /// </remarks>
+    /// <exception cref="ArgumentNullException">The snapshot or either input sequence is null.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">The snapshot has no writer.</exception>
+    /// <exception cref="IndexException">A reference, length, key, payload or input order is invalid (CK06108),
+    /// or the index is populated, reattached or already used for a bulk build (CK06109).</exception>
+    /// <exception cref="OperationCanceledException">Cancellation was requested.</exception>
+    public IEnumerable<int> BulkBuild(TransactionSnapshot snapshot,
+        IEnumerable<(ulong EntryReference, int DocumentLength)> documents,
+        IEnumerable<(IndexKey Term, ulong EntryReference, ReadOnlyMemory<byte> Payload)> postings,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        ArgumentNullException.ThrowIfNull(documents);
+        ArgumentNullException.ThrowIfNull(postings);
+        ArgumentOutOfRangeException.ThrowIfZero(snapshot.Owner.Value);
+        return BuildBatches(snapshot.Owner.Value, ReadBulkInput(documents, postings, cancellationToken), cancellationToken);
+    }
+
+    private static IEnumerable<BulkEntry> ReadBulkInput(IEnumerable<(ulong EntryReference, int DocumentLength)> documents,
+        IEnumerable<(IndexKey Term, ulong EntryReference, ReadOnlyMemory<byte> Payload)> postings, CancellationToken token)
+    {
+        ulong previous = 0;
+        bool first = true;
+        foreach (var (reference, length) in documents)
+        {
+            token.ThrowIfCancellationRequested();
+            if (length < 0 || (!first && reference <= previous)) { throw new IndexException(ErrorMessages.PostingBuildInput); }
+            yield return new(default, reference, default, length);
+            previous = reference;
+            first = false;
+        }
+
+        IndexKey lastTerm = default;
+        foreach (var (term, reference, payload) in postings)
+        {
+            token.ThrowIfCancellationRequested();
+            if (term.Length is 0 or > MaxTermLength || payload.Length > MaxPayloadLength)
+            { throw new IndexException(ErrorMessages.PostingBuildInput); }
+            int order = term.CompareTo(lastTerm);
+            if (order < 0 || (order == 0 && reference <= previous))
+            { throw new IndexException(ErrorMessages.PostingBuildInput); }
+            // The source may reuse its key and payload buffers on the next MoveNext.
+            if (order != 0) { lastTerm = new IndexKey(term.Encoded.ToArray()); }
+            previous = reference;
+            yield return new(lastTerm, reference, payload.ToArray(), 0);
+        }
+    }
+
+    private IEnumerable<int> BuildBatches(ulong writer, IEnumerable<BulkEntry> source, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        Latch.EnterWrite();
+        try
+        {
+            if (!_bulkBuildAvailable) { throw new IndexException(ErrorMessages.PostingBuildTarget); }
+            RequireEmptyDictionary();
+            _bulkBuildAvailable = false;
+        }
+        finally { Latch.ExitWrite(); }
+
+        var terms = new PostingTree.BulkWriter(_tree);
+        var dictionary = new PostingDictionaryBulkWriter(Storage, Latch, Registration.OwnerId);
+        var lengthBytes = new byte[sizeof(int)];
+        PostingValue markers = default;
+        IndexKey activeTerm = default;
+        long documents = 0, totalLength = 0;
+        ulong firstReference = 0, lastReference = 0;
+
+        void FinishTerm(StorageTransaction bracket)
+        {
+            if (documents == 0) { return; }
+            byte[] state = terms.Finish(bracket);
+            dictionary.Append(bracket, activeTerm, state);
+            if (activeTerm.Length == 0) { markers = new PostingValue(Registration.RootPageId, state); }
+        }
+
+        // Read, validate and copy caller-owned memory outside the bracket and the latch.
+        foreach (var batch in source.Chunk(64))
+        {
+            using (var bracket = Storage.BeginTransaction())
+            {
+                Latch.EnterWrite();
+                try
+                {
+                    foreach (var entry in batch)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        var payload = entry.Payload;
+                        if (entry.Term.Length == 0)
+                        {
+                            if (documents == 0) { firstReference = entry.Reference; }
+                            lastReference = entry.Reference;
+                            documents++;
+                            totalLength = checked(totalLength + entry.Length);
+                            BinaryPrimitives.WriteInt32LittleEndian(lengthBytes, entry.Length);
+                            payload = lengthBytes;
+                        }
+                        else
+                        {
+                            if (!entry.Term.Equals(activeTerm))
+                            {
+                                FinishTerm(bracket);
+                                activeTerm = entry.Term;
+                            }
+                            // A consecutive marker range proves membership directly. Sparse ranges use the same
+                            // bounded on-page seek as a subsequent mutation, even before the dictionary is installed.
+                            if (documents == 0 || entry.Reference < firstReference || entry.Reference > lastReference ||
+                                (lastReference - firstReference != (ulong)(documents - 1) &&
+                                 !_tree.TryGetLatest(markers, entry.Reference, out _)))
+                            { throw new IndexException(ErrorMessages.PostingBuildInput); }
+                        }
+                        terms.Append(bracket, new PostingRecord(entry.Reference, 0, writer, 0, payload));
+                    }
+                }
+                finally { Latch.ExitWrite(); }
+                bracket.Commit();
+            }
+            yield return batch.Length;
+            token.ThrowIfCancellationRequested();
+        }
+
+        using var final = Storage.BeginTransaction();
+        Latch.EnterWrite();
+        try
+        {
+            token.ThrowIfCancellationRequested();
+            ClaimMetadata(final);
+            RequireEmptyDictionary();
+            FinishTerm(final);
+            dictionary.Finish(final, _dictionary.RootPageId);
+            AdjustCounters(final, documents, totalLength);
+        }
+        finally { Latch.ExitWrite(); }
+        final.Commit();
+    }
+
+    private void RequireEmptyDictionary()
+    {
+        // Includes the private document key and retained physical entries whose live count is zero.
+        if (_dictionary.TryGetDictionaryKey(default, true, out _))
+        { throw new IndexException(ErrorMessages.PostingBuildTarget); }
+    }
+
+    private readonly record struct BulkEntry(IndexKey Term, ulong Reference, ReadOnlyMemory<byte> Payload, int Length);
+}
