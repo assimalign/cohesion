@@ -11,6 +11,7 @@ Shared index infrastructure for every Cohesion database engine: order-preserving
   registrations a catalog persists (sealed; `BTreeIndexManager.Create`)
 - `PostingIndexManager` — full-text structure registration in the shared maintenance directory
 - `PostingIndex` / `PostingCursor` — whole-document updates, physical ranking counters, term ranges and snapshot reads of one term in reference order
+- `PostingIndex.OpenScan` streams visible matches in entry-reference order. `FindTopK` returns the best matches by frequency/proximity or cover-density rank, breaking ties by unsigned reference. Both accept visit and memory limits. Positional matching and ranking require an index populated with `PostingTerm.Encode`. [Text query evaluation](DESIGN.md#text-query-evaluation)
 - `IndexKind` — BTree (default), Hash (reserved), Posting and Hnsw
 - `VectorDistance.Measure` computes L2, cosine, negative inner product and L1 on `DatabaseVector` values. Four fixed binary64 lanes give scalar and hardware-accelerated scans the same reduction order.
 - `HnswIndexManager` and `HnswIndex` create and search stamped page-backed graphs. A graph fixes its dimension (up to 2,000), metric, degree and construction breadth at creation. The default search breadth of 200 gave recall@10 of 0.9840 for L2 and 0.9755 for cosine on 50,000 clustered 128-dimensional vectors. Purge repairs links and recycles dead slots, side records and empty pages within the graph. DROP releases the owner's pages. An adopting model gates graph format 2 through its catalog format marker. [Layout and maintenance](DESIGN.md#hnsw-on-versioned-pages-1627)
@@ -20,6 +21,7 @@ Shared index infrastructure for every Cohesion database engine: order-preserving
 ## Dependencies
 
 - `Assimalign.Cohesion.Database.Types` (byte-comparable keys and dense vectors)
+- `Assimalign.Cohesion.Database.Types.Text` (query trees, positional matching and document-local scoring)
 - `Assimalign.Cohesion.Database.Storage` (pages the structures are built on)
 - `Assimalign.Cohesion.Database.Transactions` (mutations ride the owning transaction)
 

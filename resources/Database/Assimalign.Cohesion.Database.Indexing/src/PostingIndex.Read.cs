@@ -1,6 +1,7 @@
 using System;
 using System.Buffers.Binary;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Threading;
 
 using Assimalign.Cohesion.Database.Indexing.Internal;
@@ -11,6 +12,38 @@ namespace Assimalign.Cohesion.Database.Indexing;
 
 public sealed partial class PostingIndex
 {
+    internal Action<long>? QueryReadTimedForTest { get; set; }
+
+    internal IndexCorruptionException QueryCorruption()
+    {
+        IndexEventSource.Log.IndexCorruptionDetected(Storage, Name, Registration.RootPageId, FormatVersion);
+        return new IndexCorruptionException(Name, Registration.RootPageId, FormatVersion, FormatVersion,
+            ErrorMessages.PostingQueryPayload);
+    }
+
+    private bool TryBeginRead(PostingQueryBudget? budget, CancellationToken token, out long started)
+    {
+        SpinWait backoff = default;
+        while (true)
+        {
+            Latch.EnterRead(token);
+            started = QueryReadTimedForTest is null ? 0 : Stopwatch.GetTimestamp();
+            if (budget is null || !_queryGuard.RequiresRollback) { return true; }
+            // Rollback needs this latch. Yield, then back off to scheduler sleeps between
+            // attempts. Charge each retry and let cancellation interrupt the next acquisition.
+            EndRead(started);
+            if (!budget.Visit()) { return false; }
+            backoff.SpinOnce();
+        }
+    }
+
+    private void EndRead(long started)
+    {
+        long elapsed = started == 0 ? 0 : Stopwatch.GetTimestamp() - started;
+        Latch.ExitRead();
+        if (started != 0) { QueryReadTimedForTest?.Invoke(elapsed); }
+    }
+
     /// <summary>
     /// Opens an inclusive reference seek for one term at a pinned snapshot. Opening visits no pages.
     /// </summary>
@@ -27,14 +60,40 @@ public sealed partial class PostingIndex
     }
 
     internal int ReadBatch(IndexKey term, TransactionSnapshot snapshot, ref PostingPosition next,
-        PostingRecord[] buffer, byte[] payloads, out bool done, CancellationToken token)
+        PostingRecord[] buffer, byte[] payloads, out bool done, CancellationToken token, PostingQueryBudget? budget = null)
     {
-        Latch.EnterRead(token);
+        if (!TryBeginRead(budget, token, out long started)) { done = false; return 0; }
         try
         {
             return _tree.CopyBatch(_dictionary.ReadDictionaryValue(term), snapshot, ref next, buffer, payloads, out done);
         }
-        finally { Latch.ExitRead(); }
+        finally { EndRead(started); }
+    }
+
+    internal bool TryGetQueryDocumentLength(TransactionSnapshot snapshot, ulong reference,
+        PostingQueryBudget budget, CancellationToken token, out int length)
+    {
+        length = 0;
+        var next = new PostingPosition(reference, 0);
+        while (budget.Visit())
+        {
+            if (!TryBeginRead(budget, token, out long started)) { return false; }
+            try
+            {
+                int? hit = _tree.ReadDocumentLength(_dictionary.ReadDictionaryValue(default), snapshot, ref next, out bool done);
+                if (hit.HasValue) { length = hit.Value; return true; }
+                if (done) { throw QueryCorruption(); }
+            }
+            finally { EndRead(started); }
+        }
+        return false;
+    }
+
+    internal long GetQueryPostingCount(IndexKey term, PostingQueryBudget budget, CancellationToken token)
+    {
+        if (!TryBeginRead(budget, token, out long started)) { return 0; }
+        try { return _tree.GetCount(_dictionary.ReadDictionaryValue(term)); }
+        finally { EndRead(started); }
     }
 
     /// <summary>
@@ -98,19 +157,27 @@ public sealed partial class PostingIndex
     {
         while (true)
         {
-            bool populated;
-            Latch.EnterRead(token);
-            try
-            {
-                if (!_dictionary.TryGetDictionaryKey(start, inclusive, out start)) { yield break; }
-                int comparison = end.HasValue ? start.CompareTo(end.Value) : -1;
-                if (comparison > 0 || (comparison == 0 && !includeEnd)) { yield break; }
-                populated = start.Length > 0 && _tree.GetCount(_dictionary.ReadDictionaryValue(start)) > 0;
-            }
-            finally { Latch.ExitRead(); }
+            if (!TryGetNextDictionaryTerm(start, inclusive, end, includeEnd, out start, out long count, token)) { yield break; }
             inclusive = false;
             // The caller can access the underlying memory of an IndexKey. Keep the continuation private.
-            if (populated) { yield return new IndexKey(start.Encoded.ToArray()); }
+            if (count > 0) { yield return new IndexKey(start.Encoded.ToArray()); }
         }
+    }
+
+    // Includes physically empty terms. A prefix scan charges each seek, even when no posting survives.
+    internal bool TryGetNextDictionaryTerm(IndexKey start, bool inclusive, IndexKey? end, bool includeEnd,
+        out IndexKey term, out long count, CancellationToken token, PostingQueryBudget? budget = null)
+    {
+        if (!TryBeginRead(budget, token, out long started)) { term = default; count = 0; return false; }
+        try
+        {
+            count = 0;
+            if (!_dictionary.TryGetDictionaryKey(start, inclusive, out term)) { return false; }
+            int comparison = end.HasValue ? term.CompareTo(end.Value) : -1;
+            if (comparison > 0 || (comparison == 0 && !includeEnd)) { return false; }
+            if (term.Length != 0) { count = _tree.GetCount(_dictionary.ReadDictionaryValue(term)); }
+            return true;
+        }
+        finally { EndRead(started); }
     }
 }
