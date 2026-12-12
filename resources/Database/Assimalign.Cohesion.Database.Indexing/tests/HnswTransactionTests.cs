@@ -106,7 +106,7 @@ public sealed class HnswTransactionTests
         await harness.Manager.CommitAsync(reader);
         (await harness.IndexManager.PruneAsync(new(deleting.Sequence.Value + 1))).ShouldBe(1L);
         index.Search(PostingTestModel.View(), query, 1).IsEmpty.ShouldBeTrue();
-        HnswTestModel.Walk(index).ShouldBe([8UL]);
+        HnswTestModel.Walk(index).ShouldBeEmpty();
     }
 
     [Fact(DisplayName = "Cohesion Test [Database.Indexing] - HNSW: an uncommitted delete blocks reference reuse after its physical bracket commits")]

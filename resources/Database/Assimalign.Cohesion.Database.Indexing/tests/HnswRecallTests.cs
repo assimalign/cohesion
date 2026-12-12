@@ -3,7 +3,6 @@ using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Linq;
 using System.Security.Cryptography;
-using System.Threading;
 using System.Threading.Tasks;
 
 using Shouldly;
@@ -16,7 +15,7 @@ using Assimalign.Cohesion.Database.Indexing.Tests.TestObjects;
 namespace Assimalign.Cohesion.Database.Indexing.Tests;
 
 [Collection(TimingCollection.Name)]
-public sealed class HnswRecallTests
+public sealed partial class HnswRecallTests
 {
     private const int seed = 1627;
     private readonly ITestOutputHelper _output;
@@ -24,25 +23,31 @@ public sealed class HnswRecallTests
     public HnswRecallTests(ITestOutputHelper output) { _output = output; }
 
     [Theory(DisplayName = "Cohesion Test [Database.Indexing] - HNSW: held-out clustered queries agree with exact nearest neighbors")]
-    [InlineData(VectorMetric.L2, "279E41428BA011D6183D8905EC257B05DE666381AE1D7079EADC573E8B1F514E")]
-    [InlineData(VectorMetric.Cosine, "6C794CF42B3215F03DC1DA316C6537DB9D495947D9D462C8D0105431FF5ACB1F")]
-    [InlineData(VectorMetric.InnerProduct, "4A28BD38F77B0EDA1A9D5BCB0B15A17255B022929B9B7472C6AD6A09E22603C0")]
-    [InlineData(VectorMetric.L1, "7DC37B48F5B9964970873EF7A30C1D7F0FEA10B4B3FAE9FFFC5C3A1DF33CD4B9")]
+    [InlineData(VectorMetric.L2, "9584B7695179EFCEAB9F92F0BAA19DE71FC81D52BE7D34052FBA83695281C56A")]
+    [InlineData(VectorMetric.Cosine, "3D52F8A4ADC25452CDD1504E45B2BDC186860D6202D06799B4D506A9EF0ADBA9")]
+    [InlineData(VectorMetric.InnerProduct, "036EBC8CAAA73A2DCE04883E9DB86A35C62577EA1D5DA6DA93D9C50D646F4503")]
+    [InlineData(VectorMetric.L1, "BFB858D51DAE87AC5D57AAD38312D331394A3DE7B92613815F1D289C02B6AB63")]
     public Task Search_ClusteredPoints_ShouldRecoverExactNeighbors(VectorMetric metric, string expectedPageHash)
         => MeasureAsync(metric, count: 512, queries: 32, deleteHalf: false, expectedPageHash);
 
     [HnswLongRecallTheory(DisplayName = "Cohesion Test [Database.Indexing] - HNSW: recall at ten on 50,000 clustered 128D points")]
-    [InlineData(VectorMetric.L2, "7591003306F0FCC6682AE5DF0C49256EEEB41725643A211628BE84895C70E23B")]
-    [InlineData(VectorMetric.Cosine, "05687070935073BF453A9DE3F82E2BA07D96E77E3740C2FEEEFCE8134C67F75A")]
+    [InlineData(VectorMetric.L2, "3D85845A58E808C0E79CA0E0C5A1F8232F21E329C7632F64267C5EFB2DDB25C1")]
+    [InlineData(VectorMetric.Cosine, "7AC34A6CA87680092E60A083FCD75FE1A677189062AE9A6842A0E207F50991AE")]
     [Trait("Category", "LongRunning")]
     public Task Search_LargeClusteredGraph_ShouldReachTargetRecall(VectorMetric metric, string expectedPageHash)
         => MeasureAsync(metric, count: 50_000, queries: 200, deleteHalf: false, expectedPageHash);
 
-    [Fact(DisplayName = "Cohesion Test [Database.Indexing] - HNSW: traversal crosses tombstones after half the points are purged")]
+    [Fact(DisplayName = "Cohesion Test [Database.Indexing] - HNSW: purging half the points removes all tombstone expansions")]
     public Task Search_HalfDeletedGraph_ShouldFindOnlySurvivingNeighbors()
         => MeasureAsync(VectorMetric.L2, count: 512, queries: 32, deleteHalf: true);
 
-    private async Task MeasureAsync(VectorMetric metric, int count, int queries, bool deleteHalf, string? expectedPageHash = null)
+    [HnswLongRecallTheory(DisplayName = "Cohesion Test [Database.Indexing] - HNSW: filtered and half-deleted recall at ten on a 50,000-point graph")]
+    [InlineData(50_000, 200)]
+    [Trait("Category", "LongRunning")]
+    public Task Search_FilteredAndHalfDeletedLargeGraph_ShouldMeasureRecallAgainstPassingSubset(int count, int queries)
+        => MeasureAsync(VectorMetric.L2, count, queries, deleteHalf: true, measureFilters: true);
+
+    private async Task MeasureAsync(VectorMetric metric, int count, int queries, bool deleteHalf, string? expectedPageHash = null, bool measureFilters = false)
     {
         // The tail is held out before building the graph. Each query is a fresh draw from the
         // same eight clusters, independent of the points scored by either search.
@@ -60,16 +65,7 @@ public sealed class HnswRecallTests
             insertDistances += work.DistanceEvaluations;
         };
         var build = Stopwatch.StartNew();
-        await IndexBuildLoop.RunAsync(candidates, async (chunk, token) =>
-        {
-            using var bracket = harness.Storage.BeginTransaction();
-            foreach (var candidate in chunk)
-            {
-                await index.InsertAsync(bracket, snapshot, candidate.EntryReference, candidate.Vector, token);
-            }
-            bracket.Commit();
-            if (harness.Storage.JournalBytesSinceCheckpoint > 64L * 1024 * 1024) { harness.Storage.Checkpoint(); }
-        }, _ => default, CancellationToken.None);
+        await InsertPointsAsync(harness, index, snapshot, candidates);
         build.Stop();
         if (expectedPageHash is not null)
         {
@@ -90,21 +86,15 @@ public sealed class HnswRecallTests
                 $"insertExpansions={insertExpansions} insertDistances={insertDistances}");
             hash.ShouldBe(expectedPageHash);
         }
+        if (measureFilters)
+        {
+            await MeasureFiltersAsync(index, snapshot, candidates, samples[count..]);
+        }
         if (deleteHalf)
         {
-            using var deletion = harness.Storage.BeginTransaction();
             snapshot = PostingTestModel.View(20);
-            foreach (var candidate in candidates.Where(item => item.EntryReference % 2 == 0))
-            {
-                await index.DeleteAsync(deletion, snapshot, candidate.EntryReference);
-            }
-            deletion.Commit();
-            long removed = 0;
-            for (int covered = 0; covered < count; covered += BTreeIndexManager.PrunePageBudget)
-            {
-                removed += await harness.IndexManager.PruneAsync(new(21));
-            }
-            removed.ShouldBe(count / 2L);
+            var dead = candidates.Where(item => item.EntryReference % 2 == 0).ToArray();
+            await DeleteAndPruneAsync(harness, index, snapshot, dead, count);
             candidates = candidates.Where(item => item.EntryReference % 2 != 0).ToArray();
         }
 
@@ -148,7 +138,7 @@ public sealed class HnswRecallTests
                 $"searchMs/query={searchTicks * 1000.0 / Stopwatch.Frequency / queries:F3} tombstonesTraversed={tombstones}");
             if (breadth == HnswIndex.DefaultEfSearch) { defaultRecall = recall; }
             if (count == 512 && breadth == 64) { recall.ShouldBeGreaterThanOrEqualTo(0.95); }
-            if (deleteHalf) { tombstones.ShouldBeGreaterThan(0); }
+            if (deleteHalf) { tombstones.ShouldBe(0); }
         }
         HnswIndex.DefaultEfSearch.ShouldBe(200);
         defaultRecall.ShouldBeGreaterThanOrEqualTo(0.95);

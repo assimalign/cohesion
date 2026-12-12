@@ -7,12 +7,12 @@ namespace Assimalign.Cohesion.Database.Indexing.Internal;
 
 internal sealed partial class HnswPages
 {
-    private const int sidePageHeader = 8;
+    private const int sidePageHeader = 16;
     private const int sideRecordHeader = 24;
 
     // Side records never grow or move. The definition fixes the base capacity,
     // insertion fixes the level, and every record reserves its incarnation fields.
-    // A side page holds at most 311 records of the smallest size including their
+    // A side page holds at most 310 records of the smallest size including their
     // directory entries. A ten-bit slot and page id address any record directly.
     private static long GetSidePageId(long address) => address >> 10;
     private static int GetSideSlotIndex(long address) => (int)(address & 1023);
@@ -28,6 +28,24 @@ internal sealed partial class HnswPages
     {
         using var metadata = Write(bracket, Registration.RootPageId);
         var header = GetMetadataBody(metadata);
+        int list = sideListsOffset + sizeof(ulong) * level;
+        long reusable = (long)ReadUInt64(header, list);
+        if (reusable != 0)
+        {
+            using var freed = Write(bracket, GetSidePageId(reusable));
+            var (extent, entries) = ReadSideHeader(freed);
+            var item = GetSideSlot(freed, GetSideSlotIndex(reusable), extent, entries);
+            if (ReadUInt32(item, 0) != 0 || item[4] != level) { throw ReportCorruption((long)freed.Id); }
+            RemoveFreeSide(bracket, header, reusable, item);
+            item.Clear();
+            WriteAddress(item, 0, node);
+            item[4] = (byte)level;
+            WriteAddress(item, 8, previousVersion);
+            ChangeSideCount(freed.Page.AsBodySpan(), 1);
+            freed.MarkDirty();
+            metadata.MarkDirty();
+            return reusable;
+        }
         long last = BinaryPrimitives.ReadInt64LittleEndian(header[32..]);
         int size = GetSideRecordSize(level);
         int used = sidePageHeader;
@@ -43,7 +61,7 @@ internal sealed partial class HnswPages
         }
 
         bool allocate = last == 0 || size > bodyBytes - used - sizeof(ushort) * (slots + 1);
-        using var writable = allocate ? AllocatePage(bracket) : Write(bracket, last);
+        using var writable = allocate ? TakePage(bracket, header) : Write(bracket, last);
         long page = (long)writable.Id;
         if (page > long.MaxValue >> 10) { throw new IndexException(ErrorMessages.HnswAddressLimit); }
         var body = writable.Page.AsBodySpan();
@@ -62,6 +80,7 @@ internal sealed partial class HnswPages
         BinaryPrimitives.WriteUInt16LittleEndian(body[4..], (ushort)(used + size));
         BinaryPrimitives.WriteUInt16LittleEndian(body[6..], (ushort)(slots + 1));
         BinaryPrimitives.WriteUInt16LittleEndian(body[(bodyBytes - sizeof(ushort) * (slots + 1))..], (ushort)used);
+        ChangeSideCount(body, 1);
         writable.MarkDirty();
         if (allocate)
         {
@@ -78,7 +97,7 @@ internal sealed partial class HnswPages
         { throw ReportCorruption((long)pin.Id); }
         int used = BinaryPrimitives.ReadUInt16LittleEndian(body[4..]);
         int slots = BinaryPrimitives.ReadUInt16LittleEndian(body[6..]);
-        if (body[2] != Version || slots == 0 || (used & 7) != 0 ||
+        if (body[2] != Version || slots == 0 || BinaryPrimitives.ReadUInt16LittleEndian(body[8..]) > slots || (used & 7) != 0 ||
             used < sidePageHeader + sideRecordHeader * slots || used > bodyBytes - sizeof(ushort) * slots)
         { throw ReportCorruption((long)pin.Id, body[2]); }
         return (used, slots);
@@ -102,7 +121,7 @@ internal sealed partial class HnswPages
         if (start < sidePageHeader || (start & 7) != 0 || end > used || start > end - sideRecordHeader)
         { throw ReportCorruption((long)pin.Id); }
         var record = body[start..end];
-        if (ReadUInt32(record, 0) == 0 || record[4] > MaximumLevel || GetSideRecordSize(record[4]) != record.Length)
+        if (record[4] > MaximumLevel || GetSideRecordSize(record[4]) != record.Length)
         { throw ReportCorruption((long)pin.Id); }
         return record;
     }
