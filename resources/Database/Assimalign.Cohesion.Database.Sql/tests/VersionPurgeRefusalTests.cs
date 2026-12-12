@@ -1,6 +1,5 @@
 using System;
 using System.Linq;
-using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -462,135 +461,94 @@ public sealed class VersionPurgeRefusalTests
     [InlineData(true)]
     public async Task RunIteration_FullPassBecomesDueWhileLaneRuns_ShouldCollectThenRunTheOwedPass(bool failFirst)
     {
-        // Arrange: run through the pending-epoch, detached failure and recovery races repeatedly.
-        var duration = System.Diagnostics.Stopwatch.StartNew();
-        int rounds = 0;
+        // Arrange: drive both hourly deadlines in each round, leaving the real pump to collect.
+        const int rounds = 6;
+        using var guard = new CancellationTokenSource(TimeSpan.FromMinutes(2));
         int detached = 0;
         int failuresCollected = 0;
         int fullPasses = 0;
-        do
+        for (int round = 1; round <= rounds; round++)
         {
             var clock = new ManualTimeProvider();
-            await using var engine = CreateEngine(clock);
-            var database = await engine.CreateDatabaseAsync("test", CancellationToken.None);
-            var worker = engine.Workers.OfType<SqlVersionPurgeWorker>().Single();
             using var entered = new ManualResetEventSlim();
             using var release = new ManualResetEventSlim();
-            int calls = 0;
-            int active = 0;
-            int overlap = 0;
-            worker.BeforeFullPass = _ =>
-            {
-                if (Interlocked.Increment(ref active) > 1) { Interlocked.Increment(ref overlap); }
-                try
-                {
-                    if (Interlocked.Increment(ref calls) == 1)
-                    {
-                        entered.Set();
-                        release.Wait();
-                        if (failFirst) { throw new System.IO.IOException("detached purge failed"); }
-                    }
-                }
-                finally { Interlocked.Decrement(ref active); }
-            };
+            await using var engine = CreateEngine(clock);
+            string waitingFor = "database creation";
             try
             {
+                var database = await engine.CreateDatabaseAsync("test", guard.Token);
+                var worker = engine.Workers.OfType<SqlVersionPurgeWorker>().Single();
+                var collected = new TaskCompletionSource<DatabaseWorkerPass.Visit>(TaskCreationOptions.RunContinuationsAsynchronously);
+                var owed = new TaskCompletionSource<DatabaseWorkerPass.Visit>(TaskCreationOptions.RunContinuationsAsynchronously);
+                int calls = 0;
+                int active = 0;
+                int overlap = 0;
+                worker.PassCompleted = pass =>
+                {
+                    // Opening the database can also wake the pump for reclamation.
+                    if (!release.IsSet) { return; }
+                    foreach (var visit in pass.Visits.Where(visit => visit.Database == database.Name.ToString()))
+                    {
+                        if (visit.Collected && collected.TrySetResult(visit)) { continue; }
+                        if (collected.Task.IsCompleted && visit.WorkUnits == 1) { owed.TrySetResult(visit); }
+                    }
+                };
+                worker.BeforeFullPass = _ =>
+                {
+                    if (Interlocked.Increment(ref active) > 1) { Interlocked.Increment(ref overlap); }
+                    try
+                    {
+                        if (Interlocked.Increment(ref calls) == 1)
+                        {
+                            entered.Set();
+                            release.Wait(guard.Token);
+                            if (failFirst) { throw new System.IO.IOException("detached purge failed"); }
+                        }
+                    }
+                    finally { Interlocked.Decrement(ref active); }
+                };
+                waitingFor = "the first full pass to enter its lane";
                 // Act: the second interval becomes due before the first lane can finish.
                 clock.Advance(TimeSpan.FromHours(1));
-                worker.RunIteration(CancellationToken.None);
-                entered.Wait(TimeSpan.FromSeconds(30)).ShouldBeTrue();
+                worker.RunIteration(guard.Token);
+                entered.Wait(guard.Token);
                 worker.WaitForLanes(TimeSpan.Zero).ShouldBeFalse();
                 detached++;
                 clock.Advance(TimeSpan.FromHours(1));
-                worker.RunIteration(CancellationToken.None);
+                worker.RunIteration(guard.Token);
                 calls.ShouldBe(1);
                 worker.FailureCount.ShouldBe(0, "a lane cannot report outside its collecting pass");
+                release.Set();
+
+                // Assert: the pump collects the detached outcome, then settles the owed full pass
+                // without another manual iteration or clock advance. The owed lane can also detach.
+                waitingFor = "the pump to collect the detached full pass";
+                var first = await collected.Task.WaitAsync(guard.Token);
+                first.Reason.ShouldBe(failFirst ? DatabaseWorkerPass.VisitReason.Failed : DatabaseWorkerPass.VisitReason.Completed);
+                first.WorkUnits.ShouldBe(failFirst ? 0 : 1);
+                if (first.Reason == DatabaseWorkerPass.VisitReason.Failed) { failuresCollected++; }
+                waitingFor = "the pump to finish the owed full pass";
+                var second = await owed.Task.WaitAsync(guard.Token);
+                second.Reason.ShouldBe(DatabaseWorkerPass.VisitReason.Completed);
+                worker.WaitForLanes(TimeSpan.Zero).ShouldBeTrue();
+                // PassCompleted publishes the visit just before the root worker clears its fault.
+                waitingFor = "the worker to publish recovery after the owed full pass";
+                while (worker.Fault is not null) { await Task.Delay(1, guard.Token); }
+                calls.ShouldBe(2);
+                overlap.ShouldBe(0);
+                worker.FailureCount.ShouldBe(failFirst ? 1 : 0);
+                worker.Fault.ShouldBeNull();
+                fullPasses += calls;
+            }
+            catch (OperationCanceledException exception) when (guard.IsCancellationRequested)
+            {
+                throw new TimeoutException($"Round {round}/{rounds} (failFirst={failFirst}) was waiting for {waitingFor}.", exception);
             }
             finally { release.Set(); }
-            var settled = System.Diagnostics.Stopwatch.StartNew();
-            while ((Volatile.Read(ref calls) < 2 || worker.Fault is not null)
-                && settled.Elapsed < TimeSpan.FromSeconds(30)) { await Task.Delay(5); }
-            worker.WaitForLanes(TimeSpan.FromSeconds(30)).ShouldBeTrue();
-
-            // Assert: the real pump collected and ran the owed purge, without another explicit
-            // iteration or clock advance. A missing wake would leave it asleep for an hour.
-            calls.ShouldBe(2);
-            overlap.ShouldBe(0);
-            worker.FailureCount.ShouldBe(failFirst ? 1 : 0);
-            worker.Fault.ShouldBeNull();
-            if (failFirst) { failuresCollected++; }
-            fullPasses += calls;
-            rounds++;
         }
-        while ((duration.Elapsed < TimeSpan.FromMilliseconds(250) || rounds < 6)
-            && duration.Elapsed < TimeSpan.FromSeconds(30));
-        rounds.ShouldBeGreaterThanOrEqualTo(6);
         detached.ShouldBe(rounds);
         fullPasses.ShouldBe(rounds * 2);
         failuresCollected.ShouldBe(failFirst ? rounds : 0);
-    }
-
-    // A fixed-pass fixture retains the engine-owned worker, but parks its pump between its
-    // trigger wait and RunPass. Lane execution and owner failure reporting remain real. The
-    // thirty-second limits below are hang guards, not timing or scheduling assertions.
-    private sealed class PausedPump : IAsyncDisposable
-    {
-        private readonly DatabaseEngineWorker _worker;
-        private readonly Action<TimeSpan>? _previous;
-        private readonly TaskCompletionSource _parked = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        private readonly TaskCompletionSource _resume = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        private readonly TaskCompletionSource _exited = new(TaskCreationOptions.RunContinuationsAsynchronously);
-
-        private PausedPump(DatabaseEngineWorker worker)
-        {
-            _worker = worker;
-            _previous = Volatile.Read(ref TriggerObserver(worker));
-            Volatile.Write(ref TriggerObserver(worker), HoldAfterTrigger);
-        }
-
-        [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "TriggerWaitCompleted")]
-        private static extern ref Action<TimeSpan>? TriggerObserver(DatabaseEngineWorker worker);
-
-        internal static async Task<PausedPump> CreateAsync(DatabaseEngineWorker worker, ManualResetEventSlim signal)
-        {
-            var pause = new PausedPump(worker);
-            using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-            try
-            {
-                while (!pause._parked.Task.IsCompleted)
-                {
-                    // An existing wait may have captured the old observer. Wake again after
-                    // it loops, until the new observer acknowledges that it owns the pump.
-                    signal.Set();
-                    await Task.Delay(5, guard.Token);
-                }
-                return pause;
-            }
-            catch
-            {
-                await pause.DisposeAsync();
-                throw;
-            }
-        }
-
-        private void HoldAfterTrigger(TimeSpan elapsed)
-        {
-            _parked.TrySetResult();
-            try
-            {
-                _resume.Task.GetAwaiter().GetResult();
-                _previous?.Invoke(elapsed);
-            }
-            finally { _exited.TrySetResult(); }
-        }
-
-        public async ValueTask DisposeAsync()
-        {
-            Volatile.Write(ref TriggerObserver(_worker), _previous);
-            _resume.TrySetResult();
-            if (_parked.Task.IsCompleted)
-            { await _exited.Task.WaitAsync(TimeSpan.FromSeconds(30)); }
-        }
     }
 
     private static SqlDatabaseEngine CreateEngine(ManualTimeProvider clock, bool checkpoint = false)
