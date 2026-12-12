@@ -247,7 +247,7 @@ public sealed partial class SqlQueryParser
             return new SqlUnaryExpression(operand, SqlUnaryOperator.Negate,
                 Location.Create(1, 1, position, _lastTokenEnd));
         }
-        return ParsePaginationExpression(ref lexer, "FETCH", primaryOnly: true);
+        return ParsePaginationExpression(ref lexer, SubqueryContext.Fetch, primaryOnly: true);
     }
 
     private SqlExpression ParseTopCount(ref TokenLexer lexer)
@@ -255,7 +255,7 @@ public sealed partial class SqlQueryParser
         // Exactly one token without parentheses: TOP 5 * must leave the projection's star.
         if (lexer.Current.Type is TokenType.LeftParen or TokenType.Integer or TokenType.Parameter)
         {
-            return ParsePaginationExpression(ref lexer, "TOP", primaryOnly: true);
+            return ParsePaginationExpression(ref lexer, SubqueryContext.Top, primaryOnly: true);
         }
         AddSyntaxDiagnostic(ref lexer, ErrorMessages.SqlQueryParserParseTopCountVoid);
         return new SqlLiteralExpression("NULL", SqlLiteralType.Null,

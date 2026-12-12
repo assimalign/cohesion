@@ -201,12 +201,12 @@ public sealed partial class SqlQueryParser
     {
         var rows = new List<IReadOnlyList<SqlExpression>>();
 
-        rows.Add(ParseSingleValueRow(ref lexer));
+        rows.Add(ParseSingleValueRow(ref lexer, SubqueryContext.InsertValue));
 
         while (!IsAtEnd(ref lexer) && lexer.Current.Type == TokenType.Comma)
         {
             Advance(ref lexer);
-            rows.Add(ParseSingleValueRow(ref lexer));
+            rows.Add(ParseSingleValueRow(ref lexer, SubqueryContext.InsertValue));
         }
 
         return rows;
@@ -216,7 +216,7 @@ public sealed partial class SqlQueryParser
     /// Parses <c>(value [, value]*)</c>. The parentheses and at least one value are
     /// required; an empty row <c>()</c> is a syntax error here rather than a binder error.
     /// </summary>
-    private List<SqlExpression> ParseSingleValueRow(ref TokenLexer lexer)
+    private List<SqlExpression> ParseSingleValueRow(ref TokenLexer lexer, SubqueryContext context = SubqueryContext.Any)
     {
         var values = new List<SqlExpression>();
 
@@ -231,11 +231,11 @@ public sealed partial class SqlQueryParser
         }
         else
         {
-            values.Add(ParseDefaultableValue(ref lexer));
+            values.Add(ParseDefaultableValue(ref lexer, context));
             while (!IsAtEnd(ref lexer) && lexer.Current.Type == TokenType.Comma)
             {
                 Advance(ref lexer);
-                values.Add(ParseDefaultableValue(ref lexer));
+                values.Add(ParseDefaultableValue(ref lexer, context));
             }
         }
 
@@ -247,7 +247,7 @@ public sealed partial class SqlQueryParser
     /// DEFAULT is a whole assignment value, never an operand. Scalar parsing rejects the bare
     /// keyword, while qualified column names retain their normal identifier parsing.
     /// </summary>
-    private SqlExpression ParseDefaultableValue(ref TokenLexer lexer)
+    private SqlExpression ParseDefaultableValue(ref TokenLexer lexer, SubqueryContext context = SubqueryContext.Any)
     {
         if (IsKeyword(ref lexer, "DEFAULT"))
         {
@@ -258,6 +258,9 @@ public sealed partial class SqlQueryParser
             return new SqlDefaultExpression(Location.Create(1, 1, start, end));
         }
 
-        return ParseExpression(ref lexer);
+        var previous = _subqueryContext;
+        _subqueryContext = context;
+        try { return ParseExpression(ref lexer); }
+        finally { _subqueryContext = previous; }
     }
 }

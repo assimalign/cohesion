@@ -14,4 +14,10 @@ internal sealed record SqlSubqueryBinding(
     bool IsNegated,
     int ScopeId,
     bool IsCorrelated,
-    bool IsDeferred = false);
+    bool IsDeferred = false)
+{
+    internal SqlCountPosition CountPosition { get; init; }
+    internal bool IsRowCount => CountPosition != SqlCountPosition.None;
+}
+
+internal enum SqlCountPosition : byte { None, Limit, Offset, Fetch, Top }

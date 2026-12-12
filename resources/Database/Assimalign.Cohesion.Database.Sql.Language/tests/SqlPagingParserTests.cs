@@ -28,6 +28,11 @@ public sealed class SqlPagingParserTests
             ("SELECT id FROM t FETCH FIRST +2 ROWS ONLY", SqlLimitSyntaxKind.Fetch),
             ("SELECT id FROM t FETCH FIRST -1 ROWS ONLY", SqlLimitSyntaxKind.Fetch),
             ("SELECT id FROM t FETCH FIRST -1.5 ROWS ONLY", SqlLimitSyntaxKind.Fetch),
+            ("SELECT id FROM t LIMIT (SELECT id FROM u)", SqlLimitSyntaxKind.Limit),
+            ("SELECT id FROM t OFFSET (SELECT id FROM u)", null),
+            ("SELECT * FROM t FETCH FIRST (SELECT id FROM t) ROWS ONLY", SqlLimitSyntaxKind.Fetch),
+            ("SELECT * FROM t FETCH FIRST (1 + (SELECT id FROM t)) ROWS ONLY", SqlLimitSyntaxKind.Fetch),
+            ("SELECT TOP (SELECT id FROM t) * FROM t", SqlLimitSyntaxKind.Top),
             ("SELECT TOP (2) id FROM t ORDER BY id", SqlLimitSyntaxKind.Top),
             ("SELECT TOP 2 * FROM t", SqlLimitSyntaxKind.Top),
             ("SELECT DISTINCT TOP (@n) name FROM t", SqlLimitSyntaxKind.Top),
@@ -134,9 +139,7 @@ public sealed class SqlPagingParserTests
     [InlineData("UPDATE TOP (1) t SET id = 2", "DML TOP")]
     [InlineData("INSERT TOP (1) INTO u SELECT id FROM t", "DML TOP")]
     [InlineData("INSERT TOP (1) u SELECT id FROM t", "DML TOP")]
-    [InlineData("SELECT * FROM t FETCH FIRST (SELECT id FROM t) ROWS ONLY", "FETCH")]
-    [InlineData("SELECT * FROM t FETCH FIRST (1 + (SELECT id FROM t)) ROWS ONLY", "FETCH")]
-    [InlineData("SELECT TOP (SELECT id FROM t) * FROM t", "TOP")]
+    [InlineData("SELECT id FROM t LIMIT CASE WHEN EXISTS (SELECT id FROM u) THEN 1 ELSE 2 END", "LIMIT")]
     [InlineData("SELECT TOP 1 NTH_VALUE(id,1) FROM LAST OVER() FROM t", "FROM LAST")]
     [InlineData("SELECT * FROM t WINDOW w AS (ORDER BY id GROUPS CURRENT ROW) FETCH FIRST ROW ONLY FOR UPDATE", "FOR UPDATE/SHARE")]
     [InlineData("SELECT NTH_VALUE(id,1) FROM LAST OVER (ORDER BY id RANGE 1 PRECEDING) FROM t", "FROM LAST")]
@@ -150,6 +153,26 @@ public sealed class SqlPagingParserTests
         var diagnostic = statement.Diagnostics.Where(item => item.Code == "CK00001").ShouldHaveSingleItem();
         diagnostic.Message!.ShouldContain(construct, Case.Sensitive);
         diagnostic.Message!.ShouldNotContain("CTE");
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Sql.Language] - Paging: a refused predicate subquery retains every nested diagnostic")]
+    [InlineData("SELECT 1 LIMIT CASE WHEN EXISTS (SELECT 1 WHERE EXISTS (SELECT 2)) THEN 1 ELSE 0 END;", "LIMIT", 33, 56)]
+    [InlineData("SELECT 1 OFFSET CASE WHEN EXISTS (SELECT (SELECT 2)) THEN 1 ELSE 0 END;", "OFFSET", 34, 42)]
+    public void Parse_RefusedCountSubquery_ShouldPreserveNestedDiagnostics(string sql, string clause, int first, int second)
+    {
+        // Arrange / Act
+        var diagnostics = new SqlQueryParser().Parse(sql).Diagnostics.ToArray();
+
+        // Assert
+        diagnostics.Length.ShouldBe(2);
+        int[] starts = [first, second];
+        for (int i = 0; i < diagnostics.Length; i++)
+        {
+            diagnostics[i].Code.ShouldBe("CK00001");
+            diagnostics[i].Message.ShouldBe($"SQL subqueries in {clause} expressions are not supported.");
+            diagnostics[i].Start.ShouldBe(starts[i]);
+            diagnostics[i].End.ShouldBe(starts[i] + 6);
+        }
     }
 
     private static SqlQueryStatement Parse(string sql)

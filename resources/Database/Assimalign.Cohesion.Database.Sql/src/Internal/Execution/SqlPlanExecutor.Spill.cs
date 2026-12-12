@@ -191,6 +191,7 @@ internal sealed partial class SqlPlanExecutor
         {
             foreach (var query in queries)
             {
+                if (query.IsRowCount) { continue; }
                 if (!frame.StatementValues.TryGetValue(query.Slot, out var values))
                 {
                     values = await MaterializeSubqueryAsync(query,
@@ -199,9 +200,10 @@ internal sealed partial class SqlPlanExecutor
                 }
                 frame.Set(query.Slot, values);
             }
-            return await ExecuteRootAsync(input, statement, token, owner, location).ConfigureAwait(false);
+            return await (frame.HasRowCounts ? ExecuteCountedAsync(input, statement, token, owner, location)
+                : ExecuteRootAsync(input, statement, token, owner, location)).ConfigureAwait(false);
         }
-        finally { frame.ClearCorrelated(RecursiveState?.Memory); frame.ReleaseMemory(); _subqueryValues = parent; }
+        finally { frame.ClearCorrelated(RecursiveState?.Memory); frame.ReleaseMemory(RecursiveState?.Memory ?? SqlWindowMemory.For(statement.Metrics)); _subqueryValues = parent; }
     }
 
     private DatabaseResult FinishCollected(SqlRowCollector collector, IReadOnlyList<SqlProjection> projections,

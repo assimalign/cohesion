@@ -44,6 +44,10 @@ internal sealed partial class SqlPlanExecutor
 
             foreach (var (ordinal, expression) in plan.Assignments)
             {
+                if (_subqueryValues?.PrepareDmlValues == true)
+                {
+                    await PrepareDmlValueAsync(expression, input, statement, cancellationToken).ConfigureAwait(false);
+                }
                 // Assignments evaluate against the ORIGINAL row (SQL semantics).
                 updated[ordinal] = expression.Kind == SqlBoundExpressionKind.DefaultItem
                     ? ResolveColumnDefault(plan.Table, ordinal, bound.DefaultValues[ordinal], statement, cancellationToken)

@@ -29,6 +29,9 @@ public sealed class SqlPagingWireTests
             "SELECT id, name FROM t ORDER BY id LIMIT 2 OFFSET 1",
             "SELECT TOP (2) id, name FROM t WHERE id > 10 ORDER BY id",
             "SELECT TOP 2 id, name FROM t WHERE id > 10 ORDER BY id",
+            "SELECT TOP (SELECT 2) id, name FROM t WHERE id > 10 ORDER BY id",
+            "SELECT id, name FROM t ORDER BY id LIMIT (SELECT 2) OFFSET (SELECT 1)",
+            "SELECT id, name FROM t ORDER BY id OFFSET (SELECT 1) ROWS FETCH FIRST (SELECT 2) ROWS ONLY",
         ];
 
         // Act / Assert
@@ -59,8 +62,8 @@ public sealed class SqlPagingWireTests
     [InlineData("UPDATE TOP (1) users SET id = 5", "CK00001")]
     [InlineData("INSERT TOP (1) INTO users SELECT id FROM users", "CK00001")]
     [InlineData("INSERT TOP (1) users SELECT id FROM users", "CK00001")]
-    [InlineData("SELECT id FROM users FETCH FIRST (SELECT id FROM users) ROWS ONLY", "CK00001")]
-    [InlineData("SELECT TOP (SELECT id FROM users) id FROM users", "CK00001")]
+    [InlineData("SELECT id FROM users FETCH FIRST (SELECT id FROM users) ROWS ONLY", "CS02046")]
+    [InlineData("SELECT TOP (SELECT id FROM users) id FROM users", "CS02046")]
     [InlineData("SELECT TOP 1 NTH_VALUE(id,1) FROM FIRST OVER() FROM users", "CK00001")]
     [InlineData("SELECT TOP (-1) id FROM users", "CS02018")]
     [InlineData("SELECT id FROM users FETCH FIRST -1 ROWS ONLY", "CS02018")]
@@ -76,7 +79,7 @@ public sealed class SqlPagingWireTests
             await connection.QueryAsync(sql, cancellationToken: SqlClientTestHarness.Timeout()));
 
         // Assert
-        error.Code.ShouldBe(code == "CS02018" ? ProtocolErrorCode.ExecutionFailure : ProtocolErrorCode.ParseFailure);
+        error.Code.ShouldBe(code is "CS02018" or "CS02046" ? ProtocolErrorCode.ExecutionFailure : ProtocolErrorCode.ParseFailure);
         error.Message.ShouldContain(code, Case.Sensitive);
         if (sql.StartsWith("DELETE TOP") || sql.StartsWith("UPDATE TOP") || sql.StartsWith("INSERT TOP"))
         {

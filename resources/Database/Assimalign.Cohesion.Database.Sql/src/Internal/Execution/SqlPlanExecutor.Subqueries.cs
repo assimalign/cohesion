@@ -17,12 +17,13 @@ internal sealed partial class SqlPlanExecutor
         bool deferred = false;
         for (int index = 0; index < queries.Count; index++) { deferred |= queries[index].IsDeferred; }
         var frame = CreateSubqueryFrame(queries, deferred);
+        frame.PrepareDmlValues = deferred && input is (SqlInsertPlan or SqlUpdatePlan);
         _subqueryValues = frame;
         try
         {
             foreach (var query in queries)
             {
-                if (query.IsCorrelated || query.IsDeferred) { continue; }
+                if (query.IsCorrelated || query.IsDeferred || query.IsRowCount) { continue; }
                 if (!frame.StatementValues.TryGetValue(query.Slot, out var values))
                 {
                     values = await MaterializeSubqueryAsync(query, statement, cancellationToken).ConfigureAwait(false);
@@ -31,9 +32,10 @@ internal sealed partial class SqlPlanExecutor
                 }
                 frame.Set(query.Slot, values);
             }
-            return await ExecuteAsync(input, statement, cancellationToken).ConfigureAwait(false);
+            return await (frame.HasRowCounts ? ExecuteCountedAsync(input, statement, cancellationToken)
+                : ExecuteAsync(input, statement, cancellationToken)).ConfigureAwait(false);
         }
-        finally { frame.ClearCorrelated(RecursiveState?.Memory); frame.ReleaseMemory(); _subqueryValues = parent; }
+        finally { frame.ClearCorrelated(RecursiveState?.Memory); frame.ReleaseMemory(RecursiveState?.Memory ?? SqlWindowMemory.For(statement.Metrics)); _subqueryValues = parent; }
     }
 
     private SqlSubqueryValues CreateSubqueryFrame(IReadOnlyList<SqlSubqueryBinding> queries, bool deferred)

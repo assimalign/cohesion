@@ -106,16 +106,51 @@ public sealed class SqlSubqueryParserTests
     }
 
     [Theory(DisplayName = "Cohesion Test [Database.Sql.Language] - Subquery: Excludes unsupported forms")]
-    [InlineData("INSERT INTO t VALUES ((SELECT id FROM u));", "SUBQUERY in INSERT VALUES")]
-    [InlineData("SELECT id FROM t LIMIT (SELECT id FROM u);", "LIMIT")]
-    [InlineData("SELECT id FROM t OFFSET (SELECT id FROM u);", "OFFSET")]
-    [InlineData("CREATE TABLE t (id INT CHECK (EXISTS (SELECT id FROM u)));", "SUBQUERY in CREATE")]
+    [InlineData("INSERT INTO t VALUES (1 IN (SELECT id FROM u));", "SUBQUERY in INSERT VALUES")]
     public void Parse_UnsupportedForm_ReportsModelDiagnostic(string sql, string form)
     {
         var statement = new SqlQueryParser().Parse(sql);
 
         statement.Diagnostics.ShouldContain(item => item.Code == "CK00001" &&
             item.Message != null && item.Message.Contains(form));
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Sql.Language] - DML reports the first unsupported SELECT at its original span")]
+    [InlineData("UPDATE t SET (a,b)=(SELECT id,x FROM q);", "SELECT id", "CS00003,CK00001")]
+    [InlineData("UPDATE t SET a = EXISTS ((SELECT id FROM q)) OR EXISTS (SELECT id FROM u);", "SELECT id", "CK00001")]
+    [InlineData("UPDATE t SET a = EXISTS (SELECT id FROM q) RETURNING (SELECT a FROM q);", "SELECT id", "CK00001")]
+    [InlineData("INSERT INTO t VALUES ((SELECT 1)), (1 IN ((SELECT v FROM q)));", "SELECT v", "CK00001")]
+    public void Parse_UnsupportedDmlQuery_ShouldKeepFirstDiagnostic(string sql, string rejectedSelect, string codes)
+    {
+        // Arrange / Act
+        var diagnostics = new SqlQueryParser().Parse(sql).Diagnostics;
+
+        // Assert
+        string.Join(',', diagnostics.Select(item => item.Code)).ShouldBe(codes);
+        var unsupported = diagnostics.Single(item => item.Code == "CK00001");
+        int start = sql.IndexOf(rejectedSelect, System.StringComparison.Ordinal);
+        unsupported.Start.ShouldBe(start);
+        unsupported.End.ShouldBe(start + "SELECT".Length);
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Sql.Language] - Scalar writes and counts share the query and expression depth limits")]
+    [InlineData("UPDATE t SET x = ", "")]
+    [InlineData("INSERT INTO t VALUES (", ")")]
+    [InlineData("SELECT id FROM t LIMIT ", "")]
+    public void Parse_ScalarChildren_ShouldEnforceBothLimits(string prefix, string suffix)
+    {
+        // Arrange
+        string Nested(int levels) => prefix + string.Concat(Enumerable.Repeat("(SELECT ", levels)) +
+            "1" + new string(')', levels) + suffix + ";";
+        var parser = new SqlQueryParser();
+        var limited = new SqlQueryParser(new SqlQueryParserOptions { ExpressionNestingLimit = 32 });
+
+        // Act / Assert
+        parser.Parse(Nested(32)).Diagnostics.ShouldBeEmpty();
+        parser.Parse(Nested(33)).Diagnostics.ShouldContain(diagnostic => diagnostic.Code == "CK00001");
+        string deep = prefix + "(SELECT " + string.Concat(Enumerable.Repeat("ABS(", 32)) + "1" +
+            new string(')', 33) + suffix + ";";
+        limited.Parse(deep).Diagnostics.ShouldContain(diagnostic => diagnostic.Code == "CS00006");
     }
 
     [Theory(DisplayName = "Cohesion Test [Database.Sql.Language] - Subquery: Enforces a bounded nesting depth")]

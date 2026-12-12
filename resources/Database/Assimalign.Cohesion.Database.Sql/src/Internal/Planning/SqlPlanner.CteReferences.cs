@@ -49,6 +49,8 @@ internal sealed partial class SqlPlanner
             switch (item.Query)
             {
                 case SqlSetOperationExpression set:
+                    Expressions(set.Limit, scope, visible);
+                    Expressions(set.Offset, scope, visible);
                     pending.Push((set.Left, scope, visible));
                     pending.Push((set.Right, scope, visible));
                     break;
@@ -62,6 +64,13 @@ internal sealed partial class SqlPlanner
                     break;
                 case SqlInsertExpression insert:
                     if (insert.SelectSource is { } source) { pending.Push((source, scope, visible)); }
+                    if (insert.Values is { } rows)
+                    {
+                        foreach (var row in rows)
+                        {
+                            foreach (var value in row) { Expressions(value, scope, visible); }
+                        }
+                    }
                     break;
                 case SqlMergeExpression merge:
                     Sources([merge.Source], scope, visible);
