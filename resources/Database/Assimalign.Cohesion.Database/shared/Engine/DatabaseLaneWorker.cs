@@ -125,7 +125,10 @@ internal abstract class DatabaseLaneWorker<TResult> : DatabaseEngineWorker
     {
         var observation = PassCompleted is null ? null : _pumpWait!.Value;
         if (observation is not null) { observation.Requests++; observation.Requested += timeout; }
-        return signal.Wait(timeout, cancellationToken);
+        // The stop handle stays signaled even if cancellation arrives before the pump parks.
+        int index = WaitHandle.WaitAny([cancellationToken.WaitHandle, signal.WaitHandle], timeout);
+        cancellationToken.ThrowIfCancellationRequested();
+        return index == 1;
     }
 
     /// <inheritdoc />

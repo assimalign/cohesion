@@ -364,7 +364,10 @@ carried: `DatabaseEngine` and `DatabaseInstance` are `IAsyncDisposable` and `IDi
   stopped and joined, then the workers (last attached first, each through its release hook: the
   lane workers join the work they left running), then the leaf closes its databases
   (`DisposeAsyncCore`). Every step runs whatever an earlier one threw, and the failures are
-  reported together in one `AggregateException`.
+  reported together in one `AggregateException`. Built-in lane workers wait for either their
+  work signal or the engine stop token's wait handle, with the usual per-pass timeout.
+  The stop handle stays signaled through all pump joins, so cancellation wakes a worker
+  even when it arrives just before the worker enters its trigger wait.
 - **A worker belongs to one engine and is released once, by its owner.** `DatabaseEngineWorker` has a `protected virtual DisposeAsyncCore`
   release hook with an empty default, the second lifecycle hook beside `WaitForTrigger`, and no
   public disposal: it is neither `IAsyncDisposable` nor `IDisposable`. `AttachWorker` claims the

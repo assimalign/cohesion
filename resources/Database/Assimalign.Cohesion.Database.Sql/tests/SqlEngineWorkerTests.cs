@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 
 using Shouldly;
@@ -9,6 +10,8 @@ using Xunit;
 namespace Assimalign.Cohesion.Database.Sql.Tests;
 
 using Assimalign.Cohesion.Database.Execution;
+using Assimalign.Cohesion.Database.Sql.Internal;
+using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Storage;
 
 /// <summary>
@@ -105,6 +108,59 @@ public sealed class SqlEngineWorkerTests : IDisposable
             worker.Name.ShouldStartWith("inventory/");
             worker.Interval.ShouldBeGreaterThan(TimeSpan.Zero);
         }
+    }
+
+    [Theory(DisplayName = "Cohesion Test [SqlEngine] - Run exits both provisioning waits while stop callbacks are running")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Run_ParkedProvisioningWorker_ShouldStopDuringCancellation(bool buildComplete)
+    {
+        await using var engine = SqlDatabaseEngine.Create("provisioning-stop", new SqlDatabaseEngineOptions());
+        var worker = new SqlProvisioningWorker(engine);
+        if (buildComplete) { worker.CompleteBuild(); }
+        try
+        {
+            await AssertStopsDuringCancellationAsync(worker);
+        }
+        finally
+        {
+            await SqlDatabaseEngine.ReleaseRefusedWorkerAsync(worker);
+        }
+    }
+
+    [Fact(DisplayName = "Cohesion Test [SqlEngine] - Run exits a checkpoint wait while stop callbacks are running")]
+    public async Task Run_ParkedCheckpointWorker_ShouldStopDuringCancellation()
+    {
+        // The normal one-second poll would end the wait inside the five-second callback.
+        using var worker = new ObservedCheckpointWorker { PollTimeout = TimeSpan.FromMinutes(1) };
+        await AssertStopsDuringCancellationAsync(worker);
+    }
+
+    private static async Task AssertStopsDuringCancellationAsync(DatabaseEngineWorker worker)
+    {
+        using var stop = new CancellationTokenSource();
+        var caller = new SqlBindingCaller(() =>
+        {
+            worker.Run(stop.Token);
+            return Task.CompletedTask;
+        });
+        bool stoppedDuringCallback = false;
+        try
+        {
+            // The caller's synchronization context observes entry into the blocking wait.
+            // Register last so this callback runs before any wake callback the wait installed.
+            (await caller.WaitUntilBlockedAsync()).ShouldBeTrue();
+            using var registration = stop.Token.Register(() =>
+                stoppedDuringCallback = caller.Completion.Wait(TimeSpan.FromSeconds(5)));
+            stop.Cancel();
+        }
+        finally
+        {
+            // The bounded callback also lets a pulse-dependent implementation finish and join.
+            stop.Cancel();
+            (await caller.JoinAsync()).ShouldBeNull();
+        }
+        stoppedDuringCallback.ShouldBeTrue();
     }
 
     [Fact(DisplayName = "Cohesion Test [SqlEngine] - Checkpoint worker: The engine-owned checkpointer truncates both journals and keeps data recoverable")]
