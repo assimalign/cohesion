@@ -8,6 +8,7 @@ using Xunit;
 
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Sql.Internal;
+using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Testing;
 
 using static Assimalign.Cohesion.Database.Sql.Tests.TestObjects.SqlHeapPool;
@@ -21,6 +22,12 @@ public sealed partial class SqlSortSpillConformanceTests
     [InlineData(0)] [InlineData(1)] [InlineData(2)]
     public async Task ExecuteAsync_SetOrdinalLiveHeap_ShouldBoundAppendPeak(int shape)
     {
+        if (!SqlHeapProcess.IsChild)
+        {
+            await SqlHeapProcess.RunAsync(_output, ExecuteAsync_SetOrdinalLiveHeap_ShouldBoundAppendPeak, shape);
+            return;
+        }
+
         // Arrange: StorageTempSorter owns byte[grant - 32,768] until Complete.
         const long grant = 262144;
         await using var engine = await Create("set-ordinal-live-" + shape, grant, quota: 134217728);

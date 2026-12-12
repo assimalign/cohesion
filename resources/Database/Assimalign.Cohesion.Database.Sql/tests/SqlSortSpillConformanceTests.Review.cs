@@ -10,6 +10,7 @@ using Xunit;
 
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Sql.Internal;
+using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Testing;
 
@@ -243,6 +244,12 @@ public sealed partial class SqlSortSpillConformanceTests
     [InlineData(3)]
     public async Task ExecuteAsync_AdditionalLiveStages_ShouldFitGrant(int shape)
     {
+        if (!SqlHeapProcess.IsChild)
+        {
+            await SqlHeapProcess.RunAsync(_output, ExecuteAsync_AdditionalLiveStages_ShouldFitGrant, shape);
+            return;
+        }
+
         // Arrange
         const long grant = 1048576, constant = 524288;
         await using var engine = await Create("live-stage", grant);

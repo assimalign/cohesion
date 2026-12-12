@@ -8,6 +8,7 @@ using Shouldly;
 using Xunit;
 
 using Assimalign.Cohesion.Database.Sql.Internal;
+using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Testing;
 
 using static Assimalign.Cohesion.Database.Sql.Tests.TestObjects.SqlHeapPool;
@@ -22,6 +23,12 @@ public sealed partial class SqlSelectWideMemoryTests
     [InlineData(true)]
     public async Task ExecuteAsync_BinaryCloneHeap_ShouldReportMeasuredGrowth(bool forceBase)
     {
+        if (!SqlHeapProcess.IsChild)
+        {
+            await SqlHeapProcess.RunAsync(_output, ExecuteAsync_BinaryCloneHeap_ShouldReportMeasuredGrowth, forceBase);
+            return;
+        }
+
         // Arrange: each row owns a 1 KiB clone; its output and key share that clone.
         const long expected = 10223616, legacy = 18284544;
         var builder = SqlDatabaseEngine.CreateBuilder("binary-clone-heap");
