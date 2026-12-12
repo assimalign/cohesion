@@ -8,6 +8,7 @@ using Shouldly;
 using Xunit;
 
 using Assimalign.Cohesion.Database.Sql.Internal;
+using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Types;
 using Assimalign.Cohesion.Testing;
 
@@ -39,6 +40,13 @@ public sealed partial class SqlSortSpillConformanceTests
     [MemberData(nameof(SpillStateFamilies))]
     public async Task HashGroupStateBytes_ReplayNativeFamilies_ShouldBoundRetainedStates(string function, string type)
     {
+        if (!SqlHeapProcess.IsChild)
+        {
+            await SqlHeapProcess.RunAsync(_output, HashGroupStateBytes_ReplayNativeFamilies_ShouldBoundRetainedStates,
+                function, type);
+            return;
+        }
+
         // Arrange: use the actual executor wrappers and accumulator, without plan/table costs.
         await using var engine = await Create("state-charge", 67108864);
         var database = await engine.CreateDatabaseAsync("db");

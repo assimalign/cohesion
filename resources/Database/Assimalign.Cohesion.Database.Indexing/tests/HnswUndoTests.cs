@@ -42,6 +42,9 @@ public sealed class HnswUndoTests
         Check(initial);
         await UndoAsync(first, commit: true);
         Check(initial);
+        // The logical writer still owns its receipts. Maintenance must preserve
+        // its identity even when a savepoint has already undone the first insert.
+        (await harness.IndexManager.PruneAsync(new(20))).ShouldBe(0);
         var second = await ChangeAsync(2);
         await UndoAsync(first, commit: true);
 

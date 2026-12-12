@@ -28,7 +28,7 @@ internal sealed class HnswGraph
 
     internal static int AssignLevel(ulong reference, int m)
     {
-        // The SplitMix64 finalizer and increment are constants of format 1.
+        // Both graph formats use the same SplitMix64 finalizer and increment.
         // Each trailing zero base-m digit promotes one layer.
         ulong hash = unchecked(reference + 0x9e3779b97f4a7c15UL);
         hash = unchecked((hash ^ (hash >> 30)) * 0xbf58476d1ce4e5b9UL);
@@ -61,13 +61,14 @@ internal sealed class HnswGraph
         for (int layer = top; layer > 0; layer--)
         {
             entry = Explore(query, queryNorm, entry, layer, 1, _pages.M, 0, snapshot, null, cancellationToken, ref work)[0].Page;
+            _pages.BetweenSearchLayersForTest?.Invoke();
         }
         var results = new NearestNeighborHeap(Math.Min(k, ef));
         Explore(query, queryNorm, entry, 0, ef, ef, 0, snapshot, results, cancellationToken, ref work);
         return results.Finish();
     }
 
-    // Allocation has appended the new node to the permanent level-zero chain.
+    // Allocation has appended the new node to the level-zero insertion chain.
     // Exclude that node until all its navigational links have been chosen.
     internal HnswWork Link(StorageTransaction bracket, long page, ulong reference, DatabaseVector vector, int level, CancellationToken cancellationToken)
     {
@@ -113,12 +114,60 @@ internal sealed class HnswGraph
         return work;
     }
 
+    // Rebuild each contaminated navigation list from a bounded construction
+    // search seeded at its own vertex and at the highest surviving vertex.
+    // The insertion-order chain is repaired separately by the detach step.
+    internal void Repair(StorageTransaction bracket, long source, HnswPages.ElementState state,
+        ulong bound, long best, CancellationToken token)
+    {
+        bool dead = HnswPages.ExcludeFromRepair(state.Tombstone, state.Deleter, bound);
+        if (state.PreviousVersion != 0 && (dead || _pages.ExcludeFromRepair(state.PreviousVersion, bound)))
+        { _pages.ClearPrevious(bracket, source); }
+
+        Span<long> links = stackalloc long[2 * _pages.M + 2];
+        Span<int> selected = stackalloc int[2 * _pages.M];
+        DatabaseVector? query = null;
+        InsertWorkspace? workspace = null;
+        double norm = -1;
+        for (int layer = _pages.ReadLevel(source); layer >= 0; layer--)
+        {
+            token.ThrowIfCancellationRequested();
+            int count = _pages.ReadNeighbors(source, layer, links, includeChain: !dead);
+            if (dead)
+            {
+                if (count != 0) { _pages.SetNeighbors(bracket, source, layer, []); }
+                continue;
+            }
+            bool affected = false;
+            foreach (long neighbor in links[..count])
+            {
+                if (_pages.ExcludeFromRepair(neighbor, bound)) { affected = true; break; }
+            }
+            if (!affected) { continue; }
+            if (query is null)
+            {
+                var row = new float[_pages.Dimension];
+                _pages.CopyVector(source, row, out norm);
+                query = DatabaseVector.Create(row);
+                workspace = new InsertWorkspace(_pages, source, state.Reference, query, norm);
+            }
+            HnswWork work = default;
+            int ef = _pages.EfConstruction;
+            var nearest = Explore(query, norm, source, layer, ef, ef, source, null, null, token,
+                ref work, repairBound: bound, additionalSeed: best);
+            int capacity = layer == 0 ? 2 * _pages.M : _pages.M;
+            int chosen = workspace!.ChooseForward(nearest, selected[..capacity]);
+            for (int i = 0; i < chosen; i++) { links[i] = nearest[selected[i]].Page; }
+            _pages.SetNeighbors(bracket, source, layer, links[..chosen]);
+        }
+    }
+
     // One ordered beam contains both expanded and pending candidates. Displacing its
     // last member never leaves a stale entry in a separate frontier. The cursor may
     // move backwards only when an insertion puts a new pending candidate before it.
     private ReadOnlySpan<Candidate> Explore(DatabaseVector query, double queryNorm, long entry, int layer, int width, int expansionLimit,
         long exclude, TransactionSnapshot? snapshot, NearestNeighborHeap? results, CancellationToken cancellationToken,
-        ref HnswWork work)
+        ref HnswWork work, ulong? repairBound = null, long additionalSeed = 0)
     {
         var beam = new Candidate[width];
         int count = 0, cursor = 0;
@@ -126,12 +175,13 @@ internal sealed class HnswGraph
         // Positive page addresses leave zero available as the empty slot. At most
         // one seed plus degree times the expansion limit enter this table, at load <= 1/2.
         int degreeLimit = layer == 0 ? 2 * _pages.M + 2 : _pages.M;
-        int visitedLimit = 1 + degreeLimit * expansionLimit;
+        int visitedLimit = (additionalSeed == 0 ? 1 : 2) + degreeLimit * expansionLimit;
         var visited = new long[BitOperations.RoundUpToPowerOf2((uint)(2 * visitedLimit))];
         int mask = visited.Length - 1;
         int shift = 32 - BitOperations.Log2((uint)visited.Length);
         Span<long> links = stackalloc long[degreeLimit];
         Visit(entry);
+        if (additionalSeed != 0 && additionalSeed != entry) { Visit(additionalSeed); }
         while (cursor < count && expanded < expansionLimit)
         {
             ref Candidate next = ref beam[cursor++];
@@ -157,6 +207,15 @@ internal sealed class HnswGraph
         }
         work = new(work.Layers + 1, work.Expanded + expanded, Math.Max(work.MaxLayerVisited, visitedCount),
             work.DistanceEvaluations + visitedCount, work.TombstonesTraversed + tombstones, work.Visited + visitedCount);
+        if (repairBound.HasValue)
+        {
+            for (int i = 0; i < count; i++)
+            {
+                if (beam[i].Page != exclude) { continue; }
+                Array.Copy(beam, i + 1, beam, i, --count - i);
+                break;
+            }
+        }
         return beam.AsSpan(0, count);
 
         void Visit(long page)
@@ -173,6 +232,7 @@ internal sealed class HnswGraph
             visited[slot] = page;
             visitedCount++;
             double distance = _pages.Measure(page, query, queryNorm, out ulong reference, out ulong writer, out ulong deleter, out bool tombstone);
+            if (repairBound.HasValue && HnswPages.ExcludeFromRepair(tombstone, deleter, repairBound.Value)) { return; }
             bool deleted = tombstone || (deleter != 0 && snapshot is not null && snapshot.IsVisible(new(deleter)));
             if (results is not null && !deleted && snapshot!.IsVisible(new(writer)))
             {

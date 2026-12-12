@@ -12,7 +12,9 @@ internal sealed class ObservedCheckpointWorker : DatabaseCheckpointWorker<Observ
     internal Database[] Databases { get; set; } = [new Database()];
     internal Func<bool> Work { get; set; } = static () => true;
     internal bool FailSnapshot { get; set; }
+    internal TimeSpan? PollTimeout { get; init; }
 
+    protected override TimeSpan TriggerTimeout => PollTimeout ?? base.TriggerTimeout;
     protected override ManualResetEventSlim CheckpointNeededSignal => _signal;
     protected override Database[] GetDatabases() => FailSnapshot ? throw new InvalidOperationException("snapshot failed") : Databases;
     protected override string GetName(Database database) => database.Name;

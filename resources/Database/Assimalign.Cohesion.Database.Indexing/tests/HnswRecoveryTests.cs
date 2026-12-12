@@ -169,6 +169,8 @@ public sealed class HnswRecoveryTests
             repair.Commit();
         }
         graph.Search(PostingTestModel.View(), zero, 10).ToArray().ShouldBe(new[] { (1UL, 0d) });
+        (await recovered.IndexManager.PruneAsync(new(21))).ShouldBe(3);
+        HnswTestModel.Walk(graph).ShouldBe(new ulong[] { 1 });
         using var replacement = recovered.Storage.BeginTransaction();
         await graph.InsertAsync(replacement, PostingTestModel.View(30), 2, zero);
         replacement.Commit();

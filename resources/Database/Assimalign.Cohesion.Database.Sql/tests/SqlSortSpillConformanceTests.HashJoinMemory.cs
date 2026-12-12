@@ -9,6 +9,7 @@ using Shouldly;
 using Xunit;
 
 using Assimalign.Cohesion.Database.Sql.Internal;
+using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Types;
 using Assimalign.Cohesion.Testing;
 
@@ -37,6 +38,11 @@ public sealed partial class SqlSortSpillConformanceTests
     [InlineData("CHAR")]
     public Task HashJoinEntries_TwoPopulations_ShouldBoundLiveHeap(string family)
     {
+        if (!SqlHeapProcess.IsChild)
+        {
+            return SqlHeapProcess.RunAsync(_output, HashJoinEntries_TwoPopulations_ShouldBoundLiveHeap, family);
+        }
+
         // Arrange / Act
         MeasureJoinEntries(family);
         using var pool = new HashPoolEvents();
@@ -101,6 +107,12 @@ public sealed partial class SqlSortSpillConformanceTests
     [InlineData(true)]
     public async Task HashJoinReplay_TwoPopulations_ShouldRejectRetainingMutant(bool full)
     {
+        if (!SqlHeapProcess.IsChild)
+        {
+            await SqlHeapProcess.RunAsync(_output, HashJoinReplay_TwoPopulations_ShouldRejectRetainingMutant, full);
+            return;
+        }
+
         // Arrange / Act
         await using var engine = await Create("join-live", 1048576);
         await using var session = await (await engine.CreateDatabaseAsync("db")).CreateSessionAsync();

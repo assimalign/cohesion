@@ -10,6 +10,7 @@ using Xunit;
 
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Sql.Internal;
+using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Types;
 using Assimalign.Cohesion.Testing;
 
@@ -23,6 +24,12 @@ public sealed partial class SqlSortSpillConformanceTests
     [Fact(DisplayName = "Cohesion Test [Sql] - Spill deferred keys: drained LINQ tuples are collectible before the arena exists (#1789)")]
     public async Task ExecuteAsync_DeferredKeyHandoff_ShouldReleaseLiveKeys()
     {
+        if (!SqlHeapProcess.IsChild)
+        {
+            await SqlHeapProcess.RunAsync(_output, ExecuteAsync_DeferredKeyHandoff_ShouldReleaseLiveKeys);
+            return;
+        }
+
         // Arrange
         const long grant = 1048576, constant = 524288;
         var weak = new List<WeakReference>(); var samples = new Dictionary<string, long>();

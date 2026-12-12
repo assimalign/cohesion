@@ -117,7 +117,7 @@ public sealed partial class HnswIndex
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
-            Pages.Claim(bracket);
+            Pages.ClaimMutation(bracket);
             long previous = Pages.ReadLatest(entryReference);
             if (previous != 0)
             {
@@ -177,7 +177,7 @@ public sealed partial class HnswIndex
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
-            Pages.Claim(bracket);
+            Pages.ClaimMutation(bracket);
             long element = Pages.ReadLatest(entryReference);
             if (element == 0) { throw new IndexException(ErrorMessages.HnswConflict); }
             var state = Pages.ReadState(element);
@@ -186,6 +186,7 @@ public sealed partial class HnswIndex
 
             ulong ordinal = checked(state.DeleteOrdinal + 1);
             Pages.SetStamps(bracket, element, state.Writer, snapshot.Owner.Value, false, ordinal);
+            Pages.MarkPrunePending(bracket);
             return new(new HnswUndo(this, entryReference, snapshot.Owner.Value, false, element, ordinal));
         }
         finally { Latch.ExitWrite(); }
@@ -211,12 +212,11 @@ public sealed partial class HnswIndex
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
-            Pages.Claim(bracket);
-            var state = Pages.ReadState(undo.Element);
-            if (state.Tombstone || state.Reference != undo.Reference) { return default; }
+            Pages.ClaimMutation(bracket);
+            if (!Pages.TryReadReceiptState(undo.Element, undo.Reference, out var state) || state.Tombstone) { return default; }
             if (undo.Inserted && state.Writer == undo.Sequence)
             {
-                Discard(bracket, undo.Element, state.Reference, state.PreviousVersion);
+                Discard(bracket, undo.Element, state.Reference, state.PreviousVersion, state.Writer);
             }
             else if (!undo.Inserted && state.Deleter == undo.Sequence && state.DeleteOrdinal == undo.DeleteOrdinal)
             {
@@ -227,9 +227,10 @@ public sealed partial class HnswIndex
         finally { Latch.ExitWrite(); }
     }
 
-    private void Discard(StorageTransaction bracket, long element, ulong reference, long previous)
+    private void Discard(StorageTransaction bracket, long element, ulong reference, long previous, ulong writer = 0)
     {
-        Pages.SetStamps(bracket, element, 0, 0, true, 0);
+        Pages.SetStamps(bracket, element, writer, 0, true, 0);
+        Pages.MarkPrunePending(bracket);
         if (Pages.ReadLatest(reference) == element) { Pages.SetLatest(bracket, reference, previous); }
     }
 

@@ -8,6 +8,7 @@ using Xunit;
 
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Sql.Internal;
+using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Testing;
 
 using static Assimalign.Cohesion.Database.Sql.Tests.TestObjects.SqlHeapPool;
@@ -64,6 +65,12 @@ public sealed partial class SqlSortSpillConformanceTests
     [InlineData(2, 0)] [InlineData(2, 1)] [InlineData(3, 0)] [InlineData(3, 1)]
     public async Task ExecuteAsync_SetInnerLiveHeap_ShouldRejectRetentionMutant(int shape, int mutant)
     {
+        if (!SqlHeapProcess.IsChild)
+        {
+            await SqlHeapProcess.RunAsync(_output, ExecuteAsync_SetInnerLiveHeap_ShouldRejectRetentionMutant, shape, mutant);
+            return;
+        }
+
         // Arrange: a separate baseline for every execution, with reusable pool images
         // rooted before sampling. The allowance beyond G is fixed at 64 KiB. Each mutant
         // is its own case: its verdict reads only its own two populations, and both

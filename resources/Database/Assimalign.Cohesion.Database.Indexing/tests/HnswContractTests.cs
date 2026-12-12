@@ -122,6 +122,7 @@ public sealed class HnswContractTests
     [Theory(DisplayName = "Cohesion Test [Database.Indexing] - HNSW: an unknown root kind or version refuses attachment without writing")]
     [InlineData(0, 0)]
     [InlineData(4, 97)]
+    [InlineData(4, 1)]
     public async Task EnsureFormat_UnknownRootKindOrVersion_ShouldRefuseBeforeAttachment(int offset, int expectedVersion)
     {
         await using var harness = new IndexTestHarness();
@@ -131,7 +132,7 @@ public sealed class HnswContractTests
         {
             using (var handle = harness.Storage.OpenPageForWrite(change, registrations.Single().RootPageId))
             {
-                handle.Page.AsBodySpan()[offset] = 97;
+                handle.Page.AsBodySpan()[offset] = (byte)(offset == 0 ? 97 : expectedVersion);
                 handle.MarkDirty();
             }
             change.Commit();
@@ -139,7 +140,7 @@ public sealed class HnswContractTests
         long before = harness.Storage.Journal.Length;
         var format = Should.Throw<IndexFormatException>(() => HnswIndexManager.EnsureFormat(harness.Storage, registrations));
         format.Message.ShouldStartWith("CK06101");
-        format.SupportedVersion.ShouldBe(1);
+        format.SupportedVersion.ShouldBe(2);
         format.FoundVersion.ShouldBe(expectedVersion);
         var attach = Should.Throw<IndexFormatException>(() => HnswIndexManager.Create(harness.IndexManager, registrations));
         attach.FoundVersion.ShouldBe(expectedVersion);
