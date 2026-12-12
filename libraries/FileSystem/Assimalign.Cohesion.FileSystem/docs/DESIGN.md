@@ -200,7 +200,7 @@ relative file name onto the root for its watch glob (unchanged).
 
 `PhysicalFileSystem` path members: `Web.StaticFiles` (gates its own request paths and passes
 mount-relative paths; it also catches `FileSystemException`, so a refusal is a 404),
-`Web.Hosting` and `Database.Hosting` (read-only content roots for `appsettings*.json`),
+`Web.Hosting` and `Database.Hosting` (read-only content roots for `appconfig*.json`),
 `Database.Storage` (roots a provider at a file's own directory and passes the bare file name), and
 `Configuration.FileSystem`. None passes a path that leaves its root, so none changes behavior.
 

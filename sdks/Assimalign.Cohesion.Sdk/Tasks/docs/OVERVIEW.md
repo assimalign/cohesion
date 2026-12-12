@@ -34,7 +34,7 @@ Connections because every area hosting module depends on it.
 
 The package owns these behaviors:
 
-- strongly typed settings generation from `appsettings*.json`, enabled by
+- strongly typed settings generation from `appconfig*.json`, enabled by
   `CohesionAppSettingsClass`;
 - name-only `CohesionProjectReference` resolution;
 - agreement validation for Cohesion SDK pins in the nearest `global.json`;

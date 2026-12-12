@@ -245,7 +245,7 @@ public sealed class ProgramProjectGeneratorTests
     public void Generate_WithOrdinaryAdditionalFile_ShouldEmitNothing()
     {
         // Arrange
-        var file = new Project("/src/AppHost/appsettings.json", "appsettings", "appsettings.json", AssemblyName: null, ResourceType: null);
+        var file = new Project("/src/AppHost/appconfig.json", "appconfig", "appconfig.json", AssemblyName: null, ResourceType: null);
 
         // Act
         var result = Run([file]);

@@ -26,14 +26,14 @@ Assimalign.Cohesion.Configuration.Xml/
 
 ```csharp
 var configuration = new ConfigurationBuilder()
-    .AddXmlFile("appsettings.xml")
+    .AddXmlFile("appconfig.xml")
     .Build();
 ```
 
 ## Example 2: Register a stream-based provider
 
 ```csharp
-using var stream = File.OpenRead("appsettings.xml");
+using var stream = File.OpenRead("appconfig.xml");
 
 var configuration = new ConfigurationBuilder()
     .AddXmlStream(stream)
