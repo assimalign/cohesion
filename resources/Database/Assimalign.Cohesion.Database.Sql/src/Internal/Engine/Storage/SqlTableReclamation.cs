@@ -45,6 +45,7 @@ internal sealed class SqlTableReclamation
     }
     internal bool HasWork => Volatile.Read(ref _running) != 0 || Volatile.Read(ref _discover) != 0 || Volatile.Read(ref _pendingCount) != 0;
     internal Action<ulong, CancellationToken>? BeforeBatch { get; set; }
+    internal Action<ulong, CancellationToken>? AfterAdmission { get; set; }
     internal Action<ulong, CancellationToken>? BeforeBatchCommit { get; set; }
     internal Action<ulong, int>? AfterBatch { get; set; }
 
@@ -152,6 +153,7 @@ internal sealed class SqlTableReclamation
                     {
                         // Admission may have waited behind a writer that crossed the trigger.
                         // Disposal services a size-due checkpoint before the next admission.
+                        AfterAdmission?.Invoke(pending.ObjectId, token);
                         if (_database.DataStorage.IsCheckpointDue(TimeSpan.MaxValue))
                         {
                             SqlDatabaseEventSource.Log.TableReclamationYielded(_database, pending.ObjectId);

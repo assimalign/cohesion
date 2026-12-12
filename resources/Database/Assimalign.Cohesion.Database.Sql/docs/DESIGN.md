@@ -4907,6 +4907,9 @@ Reclamation yields before every owner's bracket when the data journal is due for
 (size or interval) or the engine has a checkpoint wake pending (#1447). This changes every SQL
 DROP, TRUNCATE and rewrite cleanup: retired pages wait while the checkpointer gets an idle
 storage bracket boundary. No live object, reader fence or durable retirement intent changes.
+After acquiring the data interlock, reclamation checks the size trigger again. If it is now
+due, the pass returns before opening a storage transaction. Disposing its admission lease
+services the checkpoint while the retired owner's pages and intent are still intact.
 The run lock serializes reclamation, so only the single bracket already open can cross the
 size threshold; subsequent owners in that pass and all later polls yield. Once that bracket
 finishes, reclamation causes zero refusals and the next due checkpointer poll can truncate.
