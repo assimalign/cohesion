@@ -30,6 +30,8 @@ internal sealed partial class PostingTree
 
     internal bool SkipPostingPageLatchForTest { get; set; }
     internal Action? PageVisited { get; set; }
+    internal Action<int>? BranchSearchedForTest { get; set; }
+    internal Action<long, int, int, int>? BatchDecodedForTest { get; set; }
 
     private IndexCorruptionException Corrupt(long page, int found = Version)
     {
@@ -119,12 +121,15 @@ internal sealed partial class PostingTree
                 if (body[5] != Branch) { throw Corrupt(page); }
                 int count = U16(body, 6);
                 int low = 0, high = count - 1;
+                int comparisons = 0;
                 while (low < high)
                 {
+                    comparisons++;
                     int mid = (low + high) / 2;
                     if (GetEdge(body, mid).Maximum.CompareTo(position) < 0) { low = mid + 1; }
                     else { high = mid; }
                 }
+                BranchSearchedForTest?.Invoke(comparisons);
                 if (!path.IsEmpty) { path[depth] = new(page, low); }
                 if (low > 0) { previous = GetEdge(body, low - 1).Page; }
                 if (low + 1 < count) { hasRight = true; }
@@ -238,28 +243,36 @@ internal sealed partial class PostingTree
         snapshot.IsVisible(new(record.Writer)) && (record.Deleter == 0 || !snapshot.IsVisible(new(record.Deleter)));
 
     internal int CopyBatch(PostingValue value, TransactionSnapshot snapshot, ref PostingPosition position,
-        PostingRecord[] buffer, byte[] payloadSlab, out bool done)
+        PostingRecord[] buffer, byte[] payloadSlab, out bool done, LeafContinuation? continuation)
     {
         var state = OpenState(value);
         var bytes = value.Bytes;
         if (state.Count == 0) { done = true; return 0; }
         if (state.Root == 0)
         {
-            return CopyStream(InlineData(bytes).Span, (int)state.Count, value.PageId, snapshot, ref position, buffer, payloadSlab, false, out done);
+            return CopyStream(InlineData(bytes).Span, (int)state.Count, value.PageId, snapshot, ref position, buffer, payloadSlab, false, out done, null);
         }
         using var pin = Seek(state.Root, position, default, out _, out _, out bool hasRight);
         var body = Body(pin);
-        return CopyStream(body[PageHeader..], U16(body, 6), (long)pin.Id, snapshot, ref position, buffer, payloadSlab, hasRight, out done);
+        return CopyStream(body[PageHeader..], U16(body, 6), (long)pin.Id, snapshot, ref position, buffer, payloadSlab, hasRight, out done, continuation);
     }
 
     private int CopyStream(ReadOnlySpan<byte> bytes, int count, long page, TransactionSnapshot snapshot,
-        ref PostingPosition position, PostingRecord[] buffer, byte[] payloadSlab, bool hasRight, out bool done)
+        ref PostingPosition position, PostingRecord[] buffer, byte[] payloadSlab, bool hasRight, out bool done,
+        LeafContinuation? continuation)
     {
         int copied = 0, examined = 0, used = 0;
-        var decoder = new Decoder(this, page, bytes);
-        for (int i = 0; i < count; i++)
+        bool resume = continuation is not null && continuation.Matches(page, bytes, count, position);
+        int start = resume ? continuation!.Records : 0;
+        int slot = start;
+        done = !hasRight;
+        var decoder = resume
+            ? new Decoder(this, page, bytes, continuation!.Offset, continuation.Previous)
+            : new Decoder(this, page, bytes);
+        while (slot < count)
         {
             var record = decoder.Read(out int offset, out int length);
+            slot++;
             if (record.Position.CompareTo(position) < 0) { continue; }
             examined++;
             if (IsVisible(record, snapshot))
@@ -273,14 +286,18 @@ internal sealed partial class PostingTree
                 }
                 buffer[copied++] = record;
             }
-            if (!record.Position.TryNext(out position)) { done = true; return copied; }
+            if (!record.Position.TryNext(out position)) { done = true; break; }
             if (copied == buffer.Length || examined == BTreeCursor.ExaminationLimit)
             {
-                done = i + 1 == count && !hasRight;
-                return copied;
+                done = slot == count && !hasRight;
+                break;
             }
         }
-        done = !hasRight;
+        if (!done && slot < count)
+        {
+            continuation?.Remember(page, bytes, slot, decoder.Offset, decoder.Previous, resume);
+        }
+        BatchDecodedForTest?.Invoke(page, count, slot - start, slot - start - examined);
         return copied;
     }
 
