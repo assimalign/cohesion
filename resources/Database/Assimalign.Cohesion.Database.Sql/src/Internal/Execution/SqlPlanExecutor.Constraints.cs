@@ -1598,11 +1598,11 @@ internal sealed partial class SqlPlanExecutor
             throw new SqlFunctionResultMismatchException(call, SqlType.NameOf(type), $"a value that compares with {SqlType.NameOf(other)}");
 
             // The value order's own rule (SqlValueComparer): the same type, two numbers or two character
-            // types. JSON is read as text and JSONB as bytes.
+            // types. JSON is read as text and JSONB has its own structural order.
             static bool Comparable(DatabaseType first, DatabaseType second)
             {
-                first = first switch { DatabaseType.Character or DatabaseType.Json => DatabaseType.String, DatabaseType.JsonBinary => DatabaseType.Binary, _ => first };
-                second = second switch { DatabaseType.Character or DatabaseType.Json => DatabaseType.String, DatabaseType.JsonBinary => DatabaseType.Binary, _ => second };
+                first = first switch { DatabaseType.Character or DatabaseType.Json => DatabaseType.String, _ => first };
+                second = second switch { DatabaseType.Character or DatabaseType.Json => DatabaseType.String, _ => second };
                 return first == second || IsNumber(first) && IsNumber(second) || SqlTemporalArithmetic.IsCalendar(first) && SqlTemporalArithmetic.IsCalendar(second);
             }
         }

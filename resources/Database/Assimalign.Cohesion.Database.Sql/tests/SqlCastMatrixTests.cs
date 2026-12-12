@@ -111,6 +111,14 @@ public sealed class SqlCastMatrixTests
     };
     private static object Expected(int source, int target, object value)
     {
+        // The matrix's object input has one member. Numeric and Boolean inputs
+        // exercise conversion to scalar targets below.
+        if (target == 17) { return Encoding.UTF8.GetBytes("{\"v\": \"雪\"}"); }
+        if (source == 17 && target is 8 or 16 or 18)
+        {
+            const string canonical = "{\"v\": \"雪\"}";
+            return target == 18 ? canonical.PadRight(100) : canonical;
+        }
         if (source == target) { return source == 18 ? ((string)value).PadRight(100) : value; }
         if (target is 8 or 18)
         {
@@ -120,12 +128,11 @@ public sealed class SqlCastMatrixTests
                 9 => "\\x00ff", 10 => "2024-01-01", 11 or 14 => "01:02:03",
                 12 => "2024-01-01 01:02:03", 13 => "2024-01-01 01:02:03+02:00",
                 15 => "00112233-4455-6677-8899-aabbccddeeff", 16 => (string)value,
-                17 => Encoding.UTF8.GetString((byte[])value), _ => throw new ArgumentOutOfRangeException(nameof(source)),
+                _ => throw new ArgumentOutOfRangeException(nameof(source)),
             };
             return target == 18 ? text.PadRight(100) : text;
         }
         if (source == 18 && target == 16) { return ((string)value).TrimEnd(' '); }
-        if (source == 18 && target == 17) { return Encoding.UTF8.GetBytes(((string)value).TrimEnd(' ')); }
         if (source is 16 or 17 && target <= 7) { return Value(target); }
         if (source is 8 or 18) { return Value(target); }
         if (source >= 1 && source <= 7) { return Value(target); }
@@ -151,7 +158,7 @@ public sealed class SqlCastMatrixTests
         ["SELECT CAST('12' AS INTERVAL) FROM t WHERE id = 1;", TimeSpan.FromSeconds(12), DatabaseType.TimeSpan],
         ["SELECT CAST(CAST('00112233-4455-6677-8899-aabbccddeeff' AS UNIQUEIDENTIFIER) AS TEXT) FROM t WHERE id = 1;", "00112233-4455-6677-8899-aabbccddeeff", DatabaseType.String],
         ["SELECT CAST('\\x00ff' AS BYTEA) FROM t WHERE id = 1;", new byte[] { 0, 255 }, DatabaseType.Binary],
-        ["SELECT CAST(CAST('{\"雪\":1}' AS JSONB) AS JSON) FROM t WHERE id = 1;", "{\"雪\":1}", DatabaseType.Json],
+        ["SELECT CAST(CAST('{\"雪\":1}' AS JSONB) AS JSON) FROM t WHERE id = 1;", "{\"雪\": 1}", DatabaseType.Json],
     ];
 
     public static IEnumerable<object[]> RoundTrips()
@@ -198,7 +205,7 @@ public sealed class SqlCastMatrixTests
         var row = (await RowsAsync(result)).ShouldHaveSingleItem();
 
         // Assert
-        row[1].ShouldBe(value);
+        row[1].ShouldBe(type == "JSONB" ? Encoding.UTF8.GetBytes("{\"雪\": [1, true, null]}") : value);
         row[2].ShouldBe(row[0]);
         if (value is float single && !float.IsNaN(single)) { BitConverter.SingleToInt32Bits((float)row[1]!).ShouldBe(BitConverter.SingleToInt32Bits(single)); }
         if (value is double number && !double.IsNaN(number)) { BitConverter.DoubleToInt64Bits((double)row[1]!).ShouldBe(BitConverter.DoubleToInt64Bits(number)); }
@@ -392,13 +399,13 @@ public sealed class SqlCastMatrixTests
 
         // Assert
         result.Columns[0].Type.ShouldBe(_types[target]);
-        (await ReadAsync(result)).ShouldHaveSingleItem().ShouldBe(target is 8 ? "value" : target is 18 ? "v" : Value(target));
+        (await ReadAsync(result)).ShouldHaveSingleItem().ShouldBe(target is 8 ? "value" : target is 18 ? "v" : target == 17 ? Encoding.UTF8.GetBytes("{\"v\": \"雪\"}") : Value(target));
     }
 
-    [Theory(DisplayName = "Cohesion Test [SqlEngine] - CAST: JSON validation preserves text and enforces depth 128")]
+    [Theory(DisplayName = "Cohesion Test [SqlEngine] - CAST: JSON and JSONB enforce depth 128 and their respective text representations")]
     [InlineData("JSON")]
     [InlineData("JSONB")]
-    public async Task Cast_JsonText_ShouldValidateWithoutNormalization(string type)
+    public async Task Cast_JsonText_ShouldValidateAndPreserveTypeSpelling(string type)
     {
         // Arrange
         await using var engine = SqlDatabaseEngine.Create("cast-json-validation", new SqlDatabaseEngineOptions());
@@ -407,15 +414,20 @@ public sealed class SqlCastMatrixTests
         await session.ExecuteAsync("CREATE TABLE t (id INT);", cancellationToken: CancellationToken.None);
         await session.ExecuteAsync("INSERT INTO t VALUES (1);", cancellationToken: CancellationToken.None);
         string deep = new string('[', 128) + "1" + new string(']', 128);
-        string[] valid = [" 1 ", "true", "null", "\"雪\"", " {\"b\": 2, \"a\":1, \"a\":3} ", deep];
+        (string Text, string Canonical)[] valid =
+        [
+            (" 1 ", "1"), ("true", "true"), ("null", "null"), ("\"雪\"", "\"雪\""),
+            (" {\"b\": 2, \"a\":1, \"a\":3} ", "{\"a\": 3, \"b\": 2}"), (deep, deep),
+        ];
         string[] invalid = ["", "{bad", "[1,]", "/*comment*/1", "true false", "[" + deep + "]", "\"\ud800\""];
 
         // Act / Assert
-        foreach (string text in valid)
+        foreach (var (text, canonical) in valid)
         {
             await using var result = (await session.ExecuteAsync($"SELECT CAST(CAST(@v AS {type}) AS TEXT) FROM t;",
                 new Dictionary<string, object?> { ["v"] = text }, cancellationToken: CancellationToken.None)).ShouldBeAssignableTo<DatabaseResultSet>();
-            (await ReadAsync(result)).ShouldHaveSingleItem().ShouldBe(text);
+            string expected = type == "JSON" ? text : canonical;
+            (await ReadAsync(result)).ShouldHaveSingleItem().ShouldBe(expected);
         }
         foreach (string text in invalid)
         {

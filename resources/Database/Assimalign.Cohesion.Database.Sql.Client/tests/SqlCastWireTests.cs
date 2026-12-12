@@ -637,8 +637,8 @@ public sealed class SqlCastWireTests
         row[6].ShouldBe(new byte[] { 0, 255 });
         row[7].ShouldBe(System.Text.Encoding.UTF8.GetBytes("雪"));
         row[8].ShouldBe(json);
-        row[9].ShouldBe(System.Text.Encoding.UTF8.GetBytes(json));
-        row[10].ShouldBe(json);
+        row[9].ShouldBe(System.Text.Encoding.UTF8.GetBytes(json.Trim()));
+        row[10].ShouldBe(json.Trim());
         row[11].ShouldBe("TRUE");
         row[12].ShouldBe("2024-01-01");
     }

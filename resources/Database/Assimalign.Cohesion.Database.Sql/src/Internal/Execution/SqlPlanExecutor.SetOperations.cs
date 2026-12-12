@@ -144,7 +144,7 @@ internal sealed partial class SqlPlanExecutor
                     var values = new object?[row.FieldCount];
                     for (int i = 0; i < values.Length; i++)
                     {
-                        values[i] = SqlBinaryValue.CopyShared(SqlCharacter.Input(row.GetValue(i), result.Columns[i].Type));
+                        values[i] = SqlBinaryValue.CopyShared(SqlMaterializedRow.ReadValue(row, i, result.Columns[i].Type));
                     }
                     var converted = new object?[values.Length];
                     for (int i = 0; i < values.Length; i++)

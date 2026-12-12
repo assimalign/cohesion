@@ -433,8 +433,7 @@ TIMESTAMP assignment returns Kind Unspecified; TIMESTAMPTZ preserves its offset,
 
 The expanded built-in CAST matrix uses the existing scalar type tags and result metadata.
 Wire tests cover float, temporal, interval, UUID, BYTEA, JSON and JSONB values, canonical text,
-conversion refusals and connection reuse after a floating arithmetic overflow. JSONB remains
-validated UTF-8 bytes with byte equality; there is no new wire encoding.
+conversion refusals and connection reuse after a floating arithmetic overflow. A JSONB result carries its canonical UTF-8 text in the existing binary cell with JSONB column metadata. The SQL cast or destination column supplies the JSONB type for an input parameter.
 
 ## RETURNING and affected counts (#1117)
 

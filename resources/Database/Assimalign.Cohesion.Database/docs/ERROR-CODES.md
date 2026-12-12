@@ -223,7 +223,7 @@ structured-carrier messages remain unprefixed.
 | New (#1722, SQ-N2) | CS02081 | Invalid or unsupported SQL/JSON path, refused before rows (42601/0A000) |
 | New (#1722, SQ-N2) | CS02082 | Strict SQL/JSON accessor structural error (2203A) |
 | New (#1722, SQ-N2) | CS02083 | Empty SQL/JSON sequence with ERROR ON EMPTY (2203F) |
-| New (#1722, SQ-N2) | CS02084 | SQL/JSON context number exceeds jsonb exponent, precision or scale bounds (22003) |
+| New (#1722) | CS02084 | JSONB input or SQL/JSON context number exceeds the exponent, precision or scale bounds (22003) |
 | New | CS02085 | An ARE or SIMILAR TO pattern has invalid syntax or uses an unsupported construct |
 | New | CS02086 | A pattern exceeds a syntax or automaton admission limit |
 | New | CS02087 | A regex operand, SIMILAR TO pattern or escape has a non-text type |
@@ -346,13 +346,13 @@ structured-carrier messages remain unprefixed.
 | New (#1630, SQ-P1) | CS05091 | Prohibited expression or non-immutable function in a partial-index predicate (42P17) |
 | New (#1630, SQ-P2) | CS05092 | Non-row-local ON CONFLICT inference predicate |
 | New (#1722, SQ-N2) | CS05093 | SQL/JSON result cardinality or scalar-kind violation (22034/2203B) |
-| New (#1722, SQ-N2) | CS05094 | SQL/JSON path parse size, statement work or transient result memory budget exceeded (54000) |
+| New (#1722) | CS05094 | SQL/JSON path size, statement work, transient result memory or per-value JSONB normalization budget exceeded (54000) |
 | New (#1724, SQ-C1) | CS05095 | A streaming COPY consumer was given another statement kind |
 | New (#1724, SQ-C1) | CS05096 | COPY TO requires its SQL outbound-stream capability and consumer API |
 | New (#1792, SQ-J3 fix) | CS05097 | Syntactic or expanded target list exceeds 1,664 entries (54011); reports limit and attempted count |
 | New | CS05098 | Deferred foreign-key checks and their rollback records exceed the transaction memory budget |
 | New | CS05099 | The deterministic work charge for one regular-expression evaluation exceeds its limit |
-| COHSQLE041 | CS06041 | A SQL storage or durability operation fails, including when the database record-space marker differs from the supported format 41. The marker check precedes any file write |
+| COHSQLE041 | CS06041 | A SQL storage or durability operation fails, including when the database record-space marker differs from the supported format 42. The marker check precedes any file write |
 | COHSQLE058 | CS06058 | Storage/durability |
 
 SQLSTATE meanings remain those in [the SQL dialect](../../Assimalign.Cohesion.Database.Sql.Language/docs/DIALECT.md); the Cohesion identities changed, not ISO/PostgreSQL SQLSTATE values.

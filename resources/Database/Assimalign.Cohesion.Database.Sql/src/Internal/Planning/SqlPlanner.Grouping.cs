@@ -158,7 +158,8 @@ internal sealed partial class SqlPlanner
             boundAggregates[i] = new SqlGroupAggregate(call, function, arguments,
                 SqlFunctionResolver.CoercionTargets(function, arguments.Length), collation, _functions.Database, BindOrdering(call.OrderBy, sourceScope),
                 call.Quantifier == SqlSetQuantifier.Distinct ? call.Arguments.Select(sourceScope.BindCollation).ToArray() : [],
-                call.Filter is null ? null : sourceScope.BindPredicate(call.Filter));
+                call.Filter is null ? null : sourceScope.BindPredicate(call.Filter))
+            { ReturnsJsonbElement = evaluator.ReturnsApplicationJsonbElement(function, call) };
         }
 
         var windows = HasWindows(select) ? BindWindows(select, groupScope, slots, keys.Length + boundAggregates.Length) : null;
@@ -442,7 +443,7 @@ internal sealed partial class SqlPlanner
             (SqlDistinctExpression a, SqlDistinctExpression b) => a.IsNegated == b.IsNegated,
             (SqlBooleanTestExpression a, SqlBooleanTestExpression b) => a.IsNegated == b.IsNegated && a.TruthValue == b.TruthValue,
             (SqlJsonFunctionExpression a, SqlJsonFunctionExpression b) => SqlPersistedExpression.SameJsonFunction(a, b),
-            (SqlIsJsonExpression a, SqlIsJsonExpression b) => a.IsNegated == b.IsNegated && a.Kind == b.Kind,
+            (SqlIsJsonExpression a, SqlIsJsonExpression b) => a.IsNegated == b.IsNegated && a.Kind == b.Kind && a.WithUniqueKeys == b.WithUniqueKeys,
             (SqlIsNullExpression a, SqlIsNullExpression b) => a.IsNegated == b.IsNegated,
             (SqlBetweenExpression a, SqlBetweenExpression b) => a.IsNegated == b.IsNegated,
             (SqlInExpression a, SqlInExpression b) => a.IsNegated == b.IsNegated &&

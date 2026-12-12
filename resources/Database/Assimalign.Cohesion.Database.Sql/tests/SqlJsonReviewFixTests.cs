@@ -48,7 +48,7 @@ public sealed class SqlJsonReviewFixTests
         await foreach (var row in result.GetRowsAsync(CancellationToken.None)) { row.GetValue(0).ShouldBe(expected); }
     }
 
-    [Fact(DisplayName = "Cohesion Test [Sql] - JSON binding: common source alternatives retain metadata and raw JSONB (#1722)")]
+    [Fact(DisplayName = "Cohesion Test [Sql] - JSON binding: common source alternatives retain metadata and source-specific spelling (#1722)")]
     public async Task Execute_CommonSources_ShouldRetainSourceIdentityAsync()
     {
         // Arrange
@@ -69,7 +69,7 @@ public sealed class SqlJsonReviewFixTests
                 {
                     object? actual = row.GetValue(0);
                     if (type == "JSONB") { actual = Encoding.UTF8.GetString(actual.ShouldBeOfType<byte[]>()); }
-                    actual.ShouldBe(raw);
+                    actual.ShouldBe(type == "JSONB" ? "{\"a\": 2}" : raw);
                 }
             }
         }
@@ -125,6 +125,7 @@ public sealed class SqlJsonReviewFixTests
     [Theory(DisplayName = "Cohesion Test [Sql] - JSON implication: identical partial predicates seek across restart (#1722)")]
     [InlineData("doc->>'k'='x'", "->>")]
     [InlineData("doc IS JSON OBJECT", "IS JSON OBJECT")]
+    [InlineData("doc IS JSON OBJECT WITH UNIQUE KEYS", "IS JSON OBJECT WITH UNIQUE KEYS")]
     public async Task Execute_IdenticalPredicate_ShouldSeekBeforeAndAfterRestartAsync(string predicate, string proof)
     {
         // Arrange
@@ -169,6 +170,7 @@ public sealed class SqlJsonReviewFixTests
     [InlineData("doc->'k'='1'::JSON", "doc->>'k'='1'")]
     [InlineData("doc->>'1'='x'", "doc->>1='x'")]
     [InlineData("doc IS JSON OBJECT", "doc IS JSON ARRAY")]
+    [InlineData("doc IS JSON OBJECT WITH UNIQUE KEYS", "doc IS JSON OBJECT")]
     [InlineData("doc IS JSON OBJECT", "doc IS NOT JSON OBJECT")]
     public void Prove_NearMisses_ShouldRequireStructuralIdentity(string predicate, string nearMiss)
     {

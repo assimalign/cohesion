@@ -61,6 +61,6 @@ public sealed class SqlT1StorageFormatTests
         var refusal = await Should.ThrowAsync<SqlDataStorageFormatException>(async () =>
             await reopening.OpenDatabaseAsync("app", CancellationToken.None));
         refusal.Message.ShouldContain($"uses data-storage format {version}", Case.Sensitive);
-        refusal.Message.ShouldContain("supports only format 41", Case.Sensitive);
+        refusal.Message.ShouldContain("supports only format 42", Case.Sensitive);
     }
 }

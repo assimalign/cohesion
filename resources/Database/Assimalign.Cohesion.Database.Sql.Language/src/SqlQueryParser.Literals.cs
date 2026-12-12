@@ -9,7 +9,7 @@ namespace Assimalign.Cohesion.Database.Sql.Language;
 
 public sealed partial class SqlQueryParser
 {
-    private bool TryParseTypedLiteral(ref TokenLexer lexer, out SqlLiteralExpression? literal)
+    private bool TryParseTypedLiteral(ref TokenLexer lexer, out SqlExpression? literal)
     {
         literal = null;
         if (lexer.Current.Type is not (TokenType.Identifier or TokenType.Keyword or TokenType.Function)) { return false; }
@@ -60,11 +60,19 @@ public sealed partial class SqlQueryParser
             if (!MoveTypeLookahead(ref lookahead)) { return false; }
         }
         int before = _parseDiagnostics.Count;
+        if (prefix == "JSONB") { RequireSchemaClause(ref lexer, SqlClauses.Cast); }
         string type = ParseDefinitionType(ref lexer, "Typed literal", out var resolved);
         if (lexer.Current.Type != TokenType.String) { return false; }
+        int valueStart = lexer.Current.Position;
         string value = UnquoteStringLiteral(CurrentText(ref lexer));
         int literalEnd = lexer.Current.Position + lexer.Current.Value.Length;
         Advance(ref lexer);
+        if (resolved?.Type == DatabaseType.JsonBinary && _parseDiagnostics.Count == before)
+        {
+            var operand = new SqlLiteralExpression(value, SqlLiteralType.String, Location.Create(1, 1, valueStart, literalEnd));
+            literal = Nest(ref lexer, new SqlCastExpression(operand, type, resolved, Location.Create(1, 1, start, literalEnd)));
+            return true;
+        }
         string? qualifier = null;
         if (prefix == "INTERVAL" && SqlTypeModifiers.IsIntervalField(CurrentText(ref lexer)))
         {

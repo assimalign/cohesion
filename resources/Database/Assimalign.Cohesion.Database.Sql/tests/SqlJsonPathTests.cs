@@ -226,7 +226,7 @@ public sealed class SqlJsonPathTests
         var evaluator = new SqlExpressionEvaluator([], new Dictionary<string, object?> { ["doc"] = "{\"a\":42}", ["p"] = "$.a" });
         evaluator.Evaluate(Expression("JSON_VALUE(CASE WHEN TRUE THEN @doc ELSE NULL END,@p RETURNING INT)"), []).ShouldBe(42);
         evaluator.Evaluate(Expression("JSON_VALUE(COALESCE(NULL,@doc),@p)"), []).ShouldBe("42");
-        evaluator.Evaluate(Expression("JSON_QUERY('{\"b\":1,\"a\":2,\"b\":3}', '$')"), []).ShouldBeOfType<byte[]>().ShouldBe(Encoding.UTF8.GetBytes("{\"a\": 2, \"b\": 3}"));
+        evaluator.Evaluate(Expression("JSON_QUERY('{\"b\":1,\"a\":2,\"b\":3}', '$')"), []).ShouldBeOfType<SqlJsonbValue>().Text.ShouldBe(Encoding.UTF8.GetBytes("{\"a\": 2, \"b\": 3}"));
         await SqlPredicateExecutionTests.ExecuteAsync(session, "CREATE SEQUENCE s");
         await SqlPredicateExecutionTests.ExecuteAsync(session, "INSERT INTO j VALUES('{\"a\":1}', '$.a')");
         (await SqlPredicateExecutionTests.RowsAsync(session, "SELECT JSON_VALUE(doc,'$.a' RETURNING BIGINT DEFAULT (CASE WHEN nextval('s')>0 THEN 9 END) ON EMPTY), (SELECT j.p) FROM j")).ShouldHaveSingleItem()[0].ShouldBe(1L);
@@ -333,16 +333,16 @@ public sealed class SqlJsonPathTests
         var evaluator = new SqlExpressionEvaluator([], null);
         var bound = evaluator.Bind(Expression("JSON_QUERY('{}', '$.missing' DEFAULT '[1]' ON EMPTY)"));
         // Act
-        var first = evaluator.Evaluate(bound, []).ShouldBeOfType<byte[]>();
+        var first = new SqlMaterializedRow([evaluator.Evaluate(bound, [])]).GetValue(0).ShouldBeOfType<byte[]>();
         first[0] = (byte)'x';
-        var second = evaluator.Evaluate(bound, []).ShouldBeOfType<byte[]>();
+        var second = new SqlMaterializedRow([evaluator.Evaluate(bound, [])]).GetValue(0).ShouldBeOfType<byte[]>();
         // Assert
         second.ShouldBe(Encoding.UTF8.GetBytes("[1]"));
         second.ShouldNotBeSameAs(first);
         evaluator.Evaluate(Expression("JSON_QUERY('{}', '$.missing' DEFAULT '\"abc\"'::JSONB ON EMPTY)"), [])
-            .ShouldBeOfType<byte[]>().ShouldBe(Encoding.UTF8.GetBytes("\"abc\""));
+            .ShouldBeOfType<SqlJsonbValue>().Text.ShouldBe(Encoding.UTF8.GetBytes("\"abc\""));
         evaluator.Evaluate(Expression("JSON_QUERY('{}', '$.missing' DEFAULT '{\"b\":1,\"a\":2}'::TEXT ON EMPTY)"), [])
-            .ShouldBeOfType<byte[]>().ShouldBe(Encoding.UTF8.GetBytes("{\"a\": 2, \"b\": 1}"));
+            .ShouldBeOfType<SqlJsonbValue>().Text.ShouldBe(Encoding.UTF8.GetBytes("{\"a\": 2, \"b\": 1}"));
     }
 
     [Fact(DisplayName = "Cohesion Test [Sql] - SQL/JSON: nested statements retain independent ledgers (#1722)")]
@@ -437,7 +437,7 @@ public sealed class SqlJsonPathTests
         await using var reopened = SqlDatabaseEngine.Create("json-format", new() { StorageStrategy = storage.CaptureDurableImages() });
         // Act / Assert
         var refusal = await Should.ThrowAsync<SqlDataStorageFormatException>(async () => await reopened.OpenDatabaseAsync("db", CancellationToken.None));
-        refusal.Message.ShouldContain("supports only format 41", Case.Sensitive);
+        refusal.Message.ShouldContain("supports only format 42", Case.Sensitive);
     }
 
     private static SqlExpression Expression(string source)

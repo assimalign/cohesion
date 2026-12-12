@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.CompilerServices;
 
 using Shouldly;
 using Xunit;
@@ -78,6 +79,32 @@ public sealed partial class SqlIndexKeyEncodingTests
         }
     }
 
+    [Fact(DisplayName = "Cohesion Test [Sql] - Migration admission counts structural JSONB key and heap bytes independently")]
+    public void CountJointColumnBytes_JsonbIndex_ShouldMeasureTheActualKey()
+    {
+        var type = new DatabaseTypeInfo(DatabaseType.JsonBinary);
+        var stored = new SqlCatalogTable(1, "dbo", "t", [new SqlCatalogColumn("v", type)]);
+        var current = new SqlCatalogTable(1, "dbo", "t", [new SqlCatalogColumn("v", type), new SqlCatalogColumn("added", type)]);
+        var value = SqlJsonbValue.Normalize("[1.00, [2]]");
+        byte[] row = SqlRowCodec.Encode(stored, [value], default);
+        var writer = new DatabaseKeyWriter();
+        SqlRowCodec.AppendValue(writer, DatabaseType.JsonBinary, value);
+        int heapLength = writer.Length;
+        int keyLength = Encode(DatabaseType.JsonBinary, value, Collation.Binary, default).Length;
+        long[] heapBytes = [0, 0], keyBytes = [0, 0], nonNull = [0, 0];
+
+        CountJointColumnBytes(null!, row, current, heapBytes, keyBytes, [1, heapLength], nonNull, [1, keyLength]);
+
+        heapLength.ShouldNotBe(keyLength);
+        heapBytes.ShouldBe(new long[] { heapLength, heapLength });
+        keyBytes.ShouldBe(new long[] { keyLength, keyLength });
+        nonNull.ShouldBe(new long[] { 1, 1 });
+    }
+
+    [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "CountJointColumnBytes")]
+    private static extern void CountJointColumnBytes(SqlSchemaProvisioner owner, ReadOnlySpan<byte> record, SqlCatalogTable table,
+        long[] totals, long[] keyTotals, int[] missingWidths, long[] nonNullRows, int[]? jsonbKeyWidths);
+
     private static byte[] Encode(DatabaseType type, object? value, Collation collation, SqlCatalogIndexKeyOrder order)
     {
         var writer = new DatabaseKeyWriter();
@@ -120,7 +147,8 @@ public sealed partial class SqlIndexKeyEncodingTests
                     DatabaseType.Decimal => random.NextInt64() / 1000m,
                     DatabaseType.String or DatabaseType.Json => text,
                     DatabaseType.Character => new SqlCharacter(text + "  "),
-                    DatabaseType.Binary or DatabaseType.JsonBinary => bytes[..random.Next(17)],
+                    DatabaseType.Binary => bytes[..random.Next(17)],
+                    DatabaseType.JsonBinary => SqlJsonbValue.Normalize($"[{random.Next(17)}, {bytes[0]}]"),
                     DatabaseType.Date => DateOnly.FromDayNumber(random.Next(DateOnly.MaxValue.DayNumber)),
                     DatabaseType.Time => new TimeOnly(random.NextInt64(TimeSpan.TicksPerDay)),
                     DatabaseType.DateTime => new DateTime(random.NextInt64(DateTime.MaxValue.Ticks), (DateTimeKind)random.Next(3)),
@@ -152,7 +180,8 @@ public sealed partial class SqlIndexKeyEncodingTests
         yield return (DatabaseType.Character, strings.Select(value => value is string text ? new SqlCharacter(text + "  ") : null).Cast<object?>().ToArray());
         object?[] bytes = [null, Array.Empty<byte>(), new byte[] { 0 }, new byte[] { 0, 255 }, new byte[] { 1 }, new byte[] { 255 }];
         yield return (DatabaseType.Binary, bytes);
-        yield return (DatabaseType.JsonBinary, bytes);
+        yield return (DatabaseType.JsonBinary, [null, SqlJsonbValue.Normalize("null"), SqlJsonbValue.Normalize("[]"),
+            SqlJsonbValue.Normalize("{}"), SqlJsonbValue.Normalize("1.0"), SqlJsonbValue.Normalize("1.00")]);
         yield return (DatabaseType.Date, [null, DateOnly.MinValue, new DateOnly(2000, 1, 1), DateOnly.MaxValue]);
         yield return (DatabaseType.Time, [null, TimeOnly.MinValue, new TimeOnly(12, 30), TimeOnly.MaxValue]);
         yield return (DatabaseType.DateTime, [null, DateTime.MinValue, new DateTime(2000, 1, 1, 0, 0, 0, DateTimeKind.Utc), new DateTime(2000, 1, 1), DateTime.MaxValue]);

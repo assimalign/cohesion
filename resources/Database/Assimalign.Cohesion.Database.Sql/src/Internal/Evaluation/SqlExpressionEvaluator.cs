@@ -332,7 +332,9 @@ internal sealed partial class SqlExpressionEvaluator
             case SqlBoundExpressionKind.Call:
                 // Native functions can retain their result; SQL bodies can return cached constants.
                 // Arguments and bodies compute without delivery copies; only the returned value emits.
-                return Deliver(EvaluateCall((SqlBoundCall)expression, row), copySharedBinary);
+                var call = (SqlBoundCall)expression;
+                var result = EvaluateCall(call, row);
+                return Deliver(call.ReturnsJsonbElement ? call.Function.JsonbElementResult(result) : result, copySharedBinary);
             case SqlBoundExpressionKind.Slot:
                 return Deliver(row[((SqlBoundSlot)expression).Ordinal], copySharedBinary);
             case SqlBoundExpressionKind.Parameter:

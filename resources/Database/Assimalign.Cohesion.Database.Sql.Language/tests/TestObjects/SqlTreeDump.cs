@@ -88,7 +88,7 @@ internal static class SqlTreeDump
                 builder.Append(')');
                 break;
             case SqlIsJsonExpression json:
-                builder.Append("IsJson(").Append(json.Kind).Append(", ").Append(json.IsNegated).Append(", ");
+                builder.Append("IsJson(").Append(json.Kind).Append(", ").Append(json.IsNegated).Append(", ").Append(json.WithUniqueKeys).Append(", ");
                 Append(builder, json.Operand);
                 builder.Append(')');
                 break;

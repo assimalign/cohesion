@@ -364,7 +364,8 @@ internal sealed partial class SqlPlanner
         else { arguments = scope.BindArguments(call.Arguments, out collation, statisticsInput: function is SqlStatisticsFunction); }
         scope.BindParameterCoercions(function, arguments, collation);
         return new(call, function, arguments, SqlFunctionResolver.CoercionTargets(function, arguments.Length), collation,
-            _functions.Database, BindOrdering(call.OrderBy, scope), [], call.Filter is null ? null : scope.BindPredicate(call.Filter));
+            _functions.Database, BindOrdering(call.OrderBy, scope), [], call.Filter is null ? null : scope.BindPredicate(call.Filter))
+        { ReturnsJsonbElement = scope.ReturnsApplicationJsonbElement(function, call) };
     }
 
     private SqlPlan PlanWindowSelect(SqlSelectExpression select, SqlCatalogTable? table, SqlSystemViewDefinition? view,

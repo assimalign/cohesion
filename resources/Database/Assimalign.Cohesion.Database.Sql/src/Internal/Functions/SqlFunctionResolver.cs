@@ -269,10 +269,16 @@ internal static class SqlFunctionResolver
             return SqlValue.FromObject(SqlCastConverter.ApplyModifiers(value.AsString(), function.ParameterAt(index).Storage));
         }
 
-        // A JSON column's values are read as text, and a JSONB column's as bytes.
+        if (target == DatabaseType.JsonBinary && value.Type == DatabaseType.Binary)
+        {
+            return SqlValue.FromObject(SqlJsonbValue.Normalize(value.ToObject()!));
+        }
+        if (target == DatabaseType.Binary && value.Type == DatabaseType.JsonBinary)
+        {
+            return SqlValue.FromBinary((byte[])((SqlJsonbValue)value.ToObject()!).Text.Clone());
+        }
         if (value.IsNull || value.Type == target
-            || target == DatabaseType.Json && value.Type == DatabaseType.String
-            || target == DatabaseType.JsonBinary && value.Type == DatabaseType.Binary)
+            || target == DatabaseType.Json && value.Type == DatabaseType.String)
         {
             return value;
         }

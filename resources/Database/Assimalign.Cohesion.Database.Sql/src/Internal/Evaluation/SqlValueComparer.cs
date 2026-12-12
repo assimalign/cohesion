@@ -28,6 +28,7 @@ internal static class SqlValueComparer
         string or SqlCharacter => 2,
         DateOnly or DateTime or DateTimeOffset => 3,
         byte[] => 4,
+        SqlJsonbValue => 14,
         bool => 5,
         TimeOnly => 6,
         TimeSpan => 7,
@@ -97,6 +98,10 @@ internal static class SqlValueComparer
             return Convert.ToDecimal(left, CultureInfo.InvariantCulture)
                 .CompareTo(Convert.ToDecimal(right, CultureInfo.InvariantCulture));
         }
+        if (left is SqlJsonbValue firstJson && right is SqlJsonbValue secondJson)
+        {
+            return firstJson.Key.AsSpan().SequenceCompareTo(secondJson.Key);
+        }
         if (left is byte[] firstBytes && right is byte[] secondBytes)
         {
             return firstBytes.AsSpan().SequenceCompareTo(secondBytes);
@@ -144,6 +149,7 @@ internal static class SqlValueComparer
             BigInteger divisor = BigInteger.GreatestCommonDivisor(BigInteger.Abs(fraction.Numerator), fraction.Denominator);
             return HashCode.Combine(fraction.Numerator / divisor, fraction.Denominator / divisor);
         }
+        if (value is SqlJsonbValue jsonb) { value = jsonb.Key; }
         if (value is byte[] bytes)
         {
             var hash = new HashCode();

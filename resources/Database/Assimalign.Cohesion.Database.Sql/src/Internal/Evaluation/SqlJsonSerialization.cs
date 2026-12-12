@@ -7,7 +7,7 @@ using System.Text.Json;
 
 namespace Assimalign.Cohesion.Database.Sql.Internal;
 
-/// <summary>Transient jsonb result spelling; never used for JSONB storage.</summary>
+/// <summary>PostgreSQL JSONB spelling shared by storage normalization and SQL/JSON path results.</summary>
 internal static class SqlJsonSerialization
 {
     internal static void ValidateInput(object input, JsonElement root, SqlJsonPathExecution work)

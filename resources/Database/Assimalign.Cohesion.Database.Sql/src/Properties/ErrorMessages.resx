@@ -117,6 +117,9 @@
   <data name="CastUtf8Text" xml:space="preserve">
     <value>CAST text must be valid UTF-8.</value>
   </data>
+  <data name="JsonbValueBudget" xml:space="preserve">
+    <value>JSONB normalization exceeds the work or memory limit for one value.</value>
+  </data>
   <data name="JsonPathBudget" xml:space="preserve">
     <value>SQL/JSON path work or result exceeds the statement budget.</value>
   </data>

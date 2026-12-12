@@ -249,8 +249,8 @@ retain seven tick digits instead of PostgreSQL's six microsecond digits; TIMESTA
 the stored offset with `hh:mm` spelling rather than the session timezone and PostgreSQL's
 abbreviated hour-only offset; INTERVAL has the engine's day/time-only, tick-precision range.
 REAL/DOUBLE use invariant .NET shortest round-trip spelling, which can differ in exponent case,
-notation threshold or selected shortest digits. JSONB preserves validated JSON text spelling
-instead of PostgreSQL's normalized key order and whitespace. BYTEA uses PostgreSQL's default
+notation threshold or selected shortest digits. COPY TO emits the stored canonical spelling of JSONB
+and the original spelling of JSON before applying text or CSV field escaping. BYTEA uses PostgreSQL's default
 lowercase `\x` hex spelling, without its configurable escape output. Integers, declared NUMERIC
 scale, TEXT/VARCHAR, DATE and UUID have the same ordinary spelling within engine type ranges.
 Custom casts own their representation; malformed UTF-16 output refuses with existing CS05045. No PostgreSQL binary compatibility is implied.
@@ -338,10 +338,10 @@ Canonical SQL omits ASC, ASC's NULLS FIRST and DESC's NULLS LAST. PRIMARY KEY an
 constraint column lists reject these options with CS00003. Index expressions remain excluded. The profile adds CREATE INDEX KEY ORDER (+1 declared clause).
 
 Format 36 introduced ASC NULLS FIRST as the default key order (#1787). Current
-catalog/record-space format 41 stores each key’s effective order in index extension 3 or 4;
+catalog/record-space format 42 stores each key’s effective order in index extension 3 or 4;
 compiled-schema v12 carries KeyOrders. The language, catalog and compiled enums use zero for
 ASC NULLS FIRST; an omitted or zero-filled KeyOrders vector has that default. PRIMARY KEY and
-UNIQUE-constraint indexes also take it. Format 36 and earlier databases and v11 and earlier
+UNIQUE-constraint indexes also take it. Format 41 and earlier databases and v11 and earlier
 artifacts are refused before any write, including unclean journals, without conversion.
 INFORMATION_SCHEMA.INDEXES and COHESION_SCHEMA.INDEXES add nullable DIRECTION and
 NULL_PLACEMENT: DESC is reported when descending, LAST only for ascending NULLS LAST,
@@ -373,7 +373,8 @@ ordered scan can lose to heap-scan-plus-sort. Both directions retain the stateme
 and full WHERE check. A plain LIMIT/OFFSET stops after enough qualifying entries. Full-row DISTINCT consumes
 all candidates before duplicate elimination. DISTINCT ON over a matching ordered scan stops
 after enough distinct groups to satisfy OFFSET and LIMIT. Subqueries, volatile projections, recursive
-queries, joins, grouping, windows and JSON ordering retain their existing sort path. EXPLAIN
+queries, joins, grouping, windows and ordering by the raw-text JSON type retain their existing
+sort path. A matching JSONB index supplies structural ordering. EXPLAIN
 reports `OrderedIndexScan` for a heap-fetching ordered read and `IndexOnlyScan` for a covered
 ordered read. Both report direction=forward/backward and sort_removed=true, with implication proof
 for partial indexes. LIKE-prefix bounds
@@ -386,7 +387,7 @@ remain future work. Existing InMemory and TCP result/EXPLAIN exchanges carry thi
 stores the values of `a` and `b` in declaration order on each qualifying leaf entry.
 Key comparison, ordering and uniqueness use only the declared keys. Partial predicates
 determine which rows have entries.
-SQL record-space format 41 persists included names. Compiled-schema v12 represents key columns only.
+SQL record-space format 41 introduced persisted names for included columns. Compiled-schema v12 represents key columns only.
 
 | Condition | Result |
 |---|---|
@@ -424,9 +425,11 @@ A top-level SELECT can read one index without fetching the table when all these 
   inputs must be independent of a non-NULL missing-value literal for historical rows.
 
 Reversible keys include BOOLEAN, signed integers of all four widths, DECIMAL/NUMERIC,
-binary strings, JSONB, DATE, TIME, INTERVAL and UUID. TEXT/VARCHAR and JSON also qualify with
+binary strings, DATE, TIME, INTERVAL and UUID. TEXT/VARCHAR and JSON also qualify with
 binary collation. Folded text, CHAR, floating-point values and both timestamp types need an
-included value to return their full representation. INCLUDE cannot repeat a key of the same
+included value to return their full representation. A JSONB comparison key also discards numeric
+display scale. Returning a JSONB key column requires its heap value. An index on a different
+column can carry the full JSONB value in INCLUDE. INCLUDE cannot repeat a key of the same
 index. All supported stored types can be supplied by an included column.
 
 For example, `CREATE INDEX ix ON orders (order_id) INCLUDE (status)` can supply
@@ -521,7 +524,7 @@ NULL-containing partial keys neither conflict nor take uniqueness locks, includi
 COHESION_SCHEMA.INDEXES and its nonstandard INFORMATION_SCHEMA.INDEXES alias expose nullable
 canonical PREDICATE text per key column. Views over these relations retain that text. Partial
 unique indexes are excluded from TABLE_CONSTRAINTS because their uniqueness is conditional.
-Current SQL record-space format is 41 and compiled-schema format is v12; earlier files and
+Current SQL record-space format is 42 and compiled-schema format is v12; earlier files and
 artifacts are refused with the existing coded format gates and no upgrade reader.
 
 
@@ -592,7 +595,7 @@ ON DELETE and ON UPDATE can appear in either order, once each; omitted actions i
 mean NO ACTION. Canonical constraint SQL renders ON DELETE before ON UPDATE. Duplicate actions
 and incomplete actions report CS00003. Action column lists remain CK00001.
 
-Catalog format 41 and compiled-schema v12 retain OnUpdate; INFORMATION_SCHEMA.REFERENTIAL_CONSTRAINTS
+Catalog format 42 and compiled-schema v12 retain OnUpdate; INFORMATION_SCHEMA.REFERENTIAL_CONSTRAINTS
 and views over it report the stored UPDATE_RULE. CompiledSchemaConstraint exposes the action;
 the typed References builder keeps its existing declaration and defaults update metadata to NO ACTION.
 Declared provisioning scripts may carry the SQL clause and persistent views over its metadata.
@@ -1587,6 +1590,7 @@ src/backend/commands/tablecmds.c:2033-2090 and src/backend/catalog/heap.c:3701-3
 ## Statement matrix
 
 With INSERT ... ON CONFLICT (#1118), DML RETURNING (#1117), persisted CREATE/DROP VIEW (#1124), CREATE/DROP SCHEMA (#1030), set operations (#1114), quantified comparisons (#1718), UPDATE ... FROM / DELETE ... USING (#1714), TRUNCATE and CREATE TABLE AS (#1716), table COPY TO STDOUT (#1724, +1 clause), SQL/JSON path functions JSON_VALUE, JSON_QUERY and JSON_EXISTS (#1722, +3 clauses), MERGE (#1715), aggregate FILTER (#1720), grouping sets (#1720), and sequence DDL, NEXT VALUE FOR and DISCARD ALL (#1717), window functions, frame modes, exclusion and NULL treatment (#1526) and identity, SERIAL and OVERRIDING forms (#1717), and foreign-key ON UPDATE declarations (#1723, SQ-F1), plus isolation options and SET TRANSACTION (#1012) and named savepoints (+3 clauses, #1726), and partial index predicates (#1630, SQ-P1), plus per-column index ordering (#1631, SQ-K1), NATURAL joins and LATERAL subqueries (#1792, one clause each), and two clauses for foreign-key timing and SET CONSTRAINTS (#1794), explicit SELECT ALL, SIMILAR TO and CREATE INDEX INCLUDE bring the profile to **98 of 98 declared clauses** measured against the live SQL engine, including MERGE actions and RETURNING. WITH RECURSIVE (#1719, SQ-R1/SQ-R2) includes one measured clause with demand-driven recursive fixpoints.
+The UNIQUE KEYS modifier of IS JSON uses existing expression syntax (+0 declared clauses).
 Phase 22 measured 33 of 49.
 The earlier 32/48 figure included `JOIN`, `GROUP BY`, `HAVING`, and `SUBQUERY`,
 removed in Phase 12e (#1019–#1021), plus a no-op `CAST` removed in Phase 13.
@@ -1633,6 +1637,7 @@ All declared clauses have execution coverage. The boundaries below describe each
 | `DROP INDEX` | Supported | `DROP INDEX [IF EXISTS] <name> ON <table>` — the `ON <table>` qualifier is required: index names are scoped per table |
 | `CASE` | Supported, measured | Simple and searched forms, multiple branches, `ELSE`, implicit null result, and row expressions; alternatives resolve one common type, with ELSE considered first. Incompatible declared alternatives refuse with CS02080 (42804/42846), including skipped branches; see the common-type contract below (#1788). |
 | `ORDER BY` | Supported subset, measured | Multiple source-column/scalar-expression keys, projection aliases (bare or nested in expressions), and one-based select-list ordinals execute with ASC/DESC. Unqualified aliases take precedence over same-named source columns; qualified references bind to the source. Composes with DISTINCT, LIMIT/OFFSET, supported joins, grouped/aggregate queries, and system relations. Zero, negative, out-of-range, and non-integer numeric ordinals error; `1 + 1` remains a constant expression. Explicit NULLS FIRST/LAST and derived-table output ordering execute; GROUP BY ordinals report `CK00001`. See the ordering contract below (#1024). |
+| `IS [NOT] JSON` | Supported predicate (+0 clauses) | VALUE, ARRAY, OBJECT and SCALAR accept WITH or WITHOUT UNIQUE KEYS. JSONB input already has unique keys. |
 | `JSON_VALUE` / `JSON_QUERY` / `JSON_EXISTS` | Supported accessor subset, measured (+3 clauses) | Lax/strict paths, RETURNING, wrappers, quotes, empty/error behavior and statement budgets; see SQL/JSON path functions below. |
 | `CAST` | Supported subset, measured | Built-in conversions across all 19 shared types according to the [conversion matrix](#explicit-conversion-cast-1022-e3), plus application-registered casts (E3's cast registry), in projections, predicates, ordering, and DML expressions, including the SQL server/client. See the exact pair and error contract below. CAST executes in DEFAULT; CHECK still rejects CAST. |
 | `[NOT] SIMILAR TO` | Supported subset, measured | Whole-string match with an optional scalar ESCAPE expression. See [regular expressions](#regular-expressions). |
@@ -2446,8 +2451,8 @@ conformance corpus covers owner retention, constraint failures, mixed publicatio
 SQL format 35 introduced separate tree ownership and durable per-table classification; format 34
 introduced the Joint/ kind-9 meaning. Format 37 introduced mandatory joint publication for every deferred
 job and fenced all per-step 49a intents. Format 38 introduced chunked hash-only applied-schema history
-(kind 20), atomically with every kind-6 publication, and never shipped on its own. Format 39 added physical per-index owners (registration kind 21). Format 40 added constraint timing in table extension 9. Current format 41 also records included index columns.
-Opening any earlier format, including 37, 38 and 39, reports CS06041 before any write. Compiled-schema v12 and wire messages are unchanged.
+(kind 20), atomically with every kind-6 publication, and never shipped on its own. Format 39 added physical per-index owners (registration kind 21). Format 40 added constraint timing in table extension 9. Format 41 added included index columns. Current format 42 stores canonical JSONB values and structural index keys.
+Opening any earlier format, including 41, reports CS06041 before any write. Compiled-schema v12 and wire messages are unchanged.
 SQL format 27 introduced the per-column TYPE default-assignment flag in table extension 7; older files
 refuse without an upgrade reader. Compiled-schema v8 was unchanged by SQ-A.
 Compiled-schema v11 was unchanged by SQ-A3.
@@ -2740,7 +2745,7 @@ column1 is an authored identifier and remains valid. Existing wire-visible colum
 are unchanged. Stored, derived, persisted-view and system inputs all participate.
 In stored views, a same-name AS alias over a synthesized source can also have come from
 older frozen star expansion. That ambiguous stored shape conservatively requires a fresh alias;
-current format 41 has no record of which spelling was authored.
+current format 42 has no record of which spelling was authored.
 The same ambiguity affects an older explicit view column list whose name matches
 an unnamed expression's generated name: CREATE VIEW legacy(column1) AS SELECT CAST(1 AS BIGINT)
 stored only SELECT CAST(1 AS BIGINT) and the catalog name column1. NATURAL conservatively
@@ -3162,7 +3167,7 @@ database is refused too. Format 6 (#1241) keeps format 5's rows and index trees
 but records each table's dropped-column positions in the catalog and decodes
 rows through them, so a format-5 database is refused too. The engine has no
 upgrade path (#1152). It refuses to
-open a database on any format except 41 with an error that names
+open a database on any format except 42 with an error that names
 the database, the format it found and the format it supports. The check reads
 only the database's catalog and runs before the engine opens the data files, so
 a refused open never touches them. If either journal needs replay, catalog and data format checks use Storage's
@@ -3174,7 +3179,7 @@ its data with the engine that wrote it (which can still open it), drop the
 database (`DropDatabaseAsync`), create it again and reload the data. A database
 whose creation was interrupted before its format was recorded reads as format 1
 and needs only the drop and create. Upgrading databases across format versions
-is tracked by #1152. Format 29 added owned-sequence metadata to format 28's shared sequence records and retained TYPE default assignment coercion. Format 30 added foreign-key ON UPDATE metadata; new databases use format 41, recording foreign-key timing and per-index owners and retaining partial predicates and directed keys and fencing SQL/JSON function spelling; earlier files are refused. Recoverable table rewrite and dropped-ordinal compaction (#1265) reuse its existing records and TRUNCATE publication contract. SqlDatabase.RewriteTableAsync is a C# maintenance operation on the provisioning worker; it adds no SQL statement. Read-only snapshots retain the original layout until they end. Writers bound to a retired table, including old snapshot transactions reading it inside DML, abort retryably with CS04006; retry the entire transaction. FK probes against a replacement their probe snapshot cannot see also abort with CS04006, including after a parent rename. Empty DML input, MATCH SIMPLE null keys and self-keys satisfied by the same input do not probe a parent and do not trigger this refusal. Read-committed ON CONFLICT checks its refreshed probe snapshot after arbitration. Format 26 fenced changed temporal DEFAULT and frozen missing-value text (#1422). Format 25 admits distinct predicates, Boolean tests and LIKE ESCAPE in persisted expressions and views; format 24 admits explicit NULL placement in
+is tracked by #1152. Format 29 added owned-sequence metadata to format 28's shared sequence records and retained TYPE default assignment coercion. Format 30 added foreign-key ON UPDATE metadata; new databases use format 42, storing canonical JSONB values, structural index keys, foreign-key timing and per-index owners and retaining partial predicates and directed keys and fencing SQL/JSON function spelling; earlier files are refused. Recoverable table rewrite and dropped-ordinal compaction (#1265) reuse its existing records and TRUNCATE publication contract. SqlDatabase.RewriteTableAsync is a C# maintenance operation on the provisioning worker; it adds no SQL statement. Read-only snapshots retain the original layout until they end. Writers bound to a retired table, including old snapshot transactions reading it inside DML, abort retryably with CS04006; retry the entire transaction. FK probes against a replacement their probe snapshot cannot see also abort with CS04006, including after a parent rename. Empty DML input, MATCH SIMPLE null keys and self-keys satisfied by the same input do not probe a parent and do not trigger this refusal. Read-committed ON CONFLICT checks its refreshed probe snapshot after arbitration. Format 26 fenced changed temporal DEFAULT and frozen missing-value text (#1422). Format 25 admits distinct predicates, Boolean tests and LIKE ESCAPE in persisted expressions and views; format 24 admits explicit NULL placement in
 stored view bodies; earlier formats are refused at open, with no upgrade reader.
 
 From format 4 on, the catalog stores the format marker in a record that engines
@@ -4618,7 +4623,7 @@ and `parse_expr.c:2541-2560,3085-3105`.
 
 These forms are storable in CHECK, parenthesized DEFAULT, domain definitions,
 SQL function bodies and views. Canonical CHECK text is exposed by
-INFORMATION_SCHEMA.CHECK_CONSTRAINTS. SQL record-space format 41 refuses older files;
+INFORMATION_SCHEMA.CHECK_CONSTRAINTS. SQL record-space format 42 refuses older files;
 there is no upgrade reader. No named clause is added; the profile count does not change.
 ESCAPE and UNKNOWN stay contextual. ISNULL and NOTNULL are recognized in
 postfix position and refused with one CK00001; explicit AS aliases and ordinary
@@ -4778,20 +4783,95 @@ serialize only the final value; CAST or another intervening expression ends that
 Duplicate keys select the last occurrence, including escaped-equivalent names.
 Member lookup is ordinal. Text extraction inherits a text selector's collation;
 without one its output uses the database default (parse_collate.c:577-750).
-JSON/JSONB extraction preserves raw selected JSON spelling, member order and duplicate
-keys; JSONB normalization remains outside T2, including its text serialization.
+JSON extraction preserves the selected raw spelling, including member order and duplicate keys.
+JSONB extraction returns the selected value in its stored canonical spelling.
 Malformed stored/access input fails with CS02078, independently of a missing result.
 An invalid Unicode member selector also fails with CS02078 when looking up an object member.
 Extraction decodes Unicode escapes throughout the document and refuses unmatched
 surrogates and \u0000, as PostgreSQL's get_worker does.
 
-`expression IS [NOT] JSON [VALUE | ARRAY | OBJECT | SCALAR]` accepts character,
-JSON and JSONB input. VALUE is the default and includes JSON null. SCALAR includes
-strings, numbers, Booleans and JSON null, excluding arrays/objects. Malformed text
-returns FALSE (TRUE under NOT); SQL NULL stays SQL NULL under both forms.
-The predicate checks JSON syntax rather than Unicode escape conversion, matching
-PostgreSQL's text predicate. WITH/WITHOUT UNIQUE KEYS remains CK00001.
-Kind words stay contextual; canonical rendering always writes the kind, including VALUE.
+### JSONB spelling and structural comparisons
+
+The typed literal `JSONB '{"a":1}'` is equivalent to `CAST('{"a":1}' AS JSONB)`.
+A JSONB cast or assignment accepts one complete JSON value at a maximum nesting depth of
+128. The engine decodes string escapes, including a high/low surrogate pair, and rejects
+unpaired surrogates and `\u0000` anywhere in the document. Each object keeps the last value
+for each decoded key, including nested objects. It orders the surviving keys first by UTF-8
+byte length and then by unsigned UTF-8 bytes. Output uses a space after every comma and
+colon, with no other whitespace outside strings. For example, `{"long":0,"b":1,"b":2}`
+becomes `{"b": 2, "long": 0}`. Quotes, backslashes, backspace, form feed, newline, carriage
+return and tab use their short escapes. Other characters below U+0020 use lowercase
+four-digit escapes. Other Unicode characters and forward slashes appear literally.
+
+Numeric input retains every significant digit as decimal text. Moving the decimal point
+by the signed exponent removes exponent notation. The resulting scale is the greater of
+zero and the input fractional digit count minus the exponent. For example, `1e+0002`
+becomes `100`, `1.50` stays `1.50`, `-0` becomes `0`, and `-0.0` becomes `0.0`.
+These rules also apply outside the SQL DECIMAL range. The maximum absolute exponent is
+1,073,741,823 before expansion. At most 131,072 integral digits are allowed in a nonzero
+result and its fractional scale is at most 16,383, including zero. Exceeding a numeric
+bound raises CS02084. Normalization also has a 64 MiB per-value work-memory budget (CS05094).
+
+Compare two JSONB values by applying the following rules in order.
+
+1. At the document root, an empty array precedes every other JSONB value, including JSON
+   null and an empty object. Two empty arrays compare equal.
+2. For different kinds, ascending order is JSON null, string, number, Boolean, array,
+   object. Inside another container this rule also applies to empty arrays. Thus `[[]]`
+   follows `[null]`. SQL NULL has the separate NULL placement of the SQL expression.
+3. Two JSON nulls compare equal. False precedes true. Compare decoded strings by unsigned
+   UTF-8 bytes, with a shorter prefix first. Use this same string rule for comparing keys
+   from two objects. PostgreSQL uses the database default collation for these string
+   comparisons. Cohesion always uses binary UTF-8 order, matching PostgreSQL with C
+   collation, even when the database text collation is case-insensitive.
+4. Compare numbers by exact mathematical value, including numbers outside DECIMAL range.
+   Compare signs first. For two positive numbers compare the position of the first nonzero
+   digit relative to the decimal point, then the significant digits left to right, treating
+   missing trailing digits as zeros. Reverse the magnitude comparison for two negative
+   numbers. Ignore fractional trailing zeros and zero's sign for comparison. Therefore `1.0` and
+   `1.00` compare equal while their stored text retains its individual scale.
+5. Compare arrays by element count first. For equal counts, compare corresponding elements
+   from left to right, applying the same rules recursively.
+6. Compare objects by surviving pair count first. For equal counts, visit pairs in their
+   stored key order. Compare the current keys, then their corresponding values before
+   proceeding to the next pair. Equal counts and equal components give equality.
+
+Equality, hashing, ordering, grouping, DISTINCT, joins, set operations, uniqueness checks and index
+seeks use this structural order. GROUP BY and DISTINCT can return a stored spelling from
+their input equivalence class. They keep the first representative encountered by the
+execution plan. PostgreSQL also permits an input representative, with its choice depending
+on its plan. WHERE equality and range bounds can use a JSONB index regardless of the scale
+in the search value. The structural key cannot reconstruct display scale. SQL format 42
+stores the normalized text and the new index key bytes. Older files, including format 41,
+are refused with CS06041. InMemory and TCP deliver JSONB as canonical UTF-8 in the existing
+binary cell. JSON keeps its raw text and its engine-defined text comparison with the
+effective collation. PostgreSQL has no ordinary JSON equality operator.
+
+These rules follow PostgreSQL 16.15. [Container and scalar comparison and object ordering](https://github.com/postgres/postgres/blob/7d3e000c5961a544302072058a1184e9a588837b/src/backend/utils/adt/jsonb_util.c#L193-L306) · [Numeric input and JSONB output](https://github.com/postgres/postgres/blob/7d3e000c5961a544302072058a1184e9a588837b/src/backend/utils/adt/jsonb.c#L390-L620) · [String escaping](https://github.com/postgres/postgres/blob/7d3e000c5961a544302072058a1184e9a588837b/src/backend/utils/adt/json.c#L1635-L1694).
+
+### IS JSON
+
+`expression IS [NOT] JSON [VALUE | ARRAY | OBJECT | SCALAR] [WITH UNIQUE [KEYS] | WITHOUT UNIQUE [KEYS]]`
+accepts character, JSON and JSONB input. VALUE is the default and includes JSON null.
+SCALAR includes strings, numbers, Booleans and JSON null. An operand must match the
+specified kind. SQL NULL yields SQL NULL even under NOT. A SQL BOOLEAN operand raises the
+existing signature error CS01067. The text values `'true'` and `'false'` each satisfy SCALAR.
+
+Without a uniqueness requirement, text and JSON need only be syntactically valid. WITH
+UNIQUE KEYS also decodes all string escapes and requires distinct member names in each
+object, including objects inside arrays. Different objects can reuse a name. Keys match
+by their decoded spelling, so `"A"` and `"\u0041"` in one object are duplicates. Invalid
+text, a kind mismatch, an invalid decoded escape under WITH UNIQUE KEYS, or a duplicate
+under that option yields FALSE. NOT reverses the Boolean result. For example,
+`'{"x":1,"x":2}'::JSON IS JSON WITH UNIQUE KEYS` is false. Casting the same text to
+JSONB first makes the predicate true. Canonical rendering writes the kind, including
+VALUE, and writes WITH UNIQUE KEYS when required. It omits the equivalent default
+WITHOUT UNIQUE KEYS. Both forms also accept the optional noise word KEYS. The uniqueness
+scan is bounded by the input length and the 128-level depth limit, keeping a set of names
+for each open object. A normalized JSONB operand needs only a root-kind check.
+[PostgreSQL predicate evaluation](https://github.com/postgres/postgres/blob/7d3e000c5961a544302072058a1184e9a588837b/src/backend/executor/execExprInterp.c#L4099-L4177) · [Unique-name validation](https://github.com/postgres/postgres/blob/7d3e000c5961a544302072058a1184e9a588837b/src/backend/utils/adt/json.c#L1686-L1787).
+
+### JSON casts and assignments
 
 Explicit casts from JSON/JSONB to BOOLEAN require a JSON Boolean. Numeric targets
 (TINYINT, SMALLINT, INTEGER, BIGINT, REAL, DOUBLE PRECISION, NUMERIC) require a JSON
@@ -4808,11 +4888,10 @@ Every JSON/JSONB column assignment now validates one complete JSON value, includ
 DEFAULT, UPDATE and INSERT SELECT; malformed assignment input fails with CS02078
 and rolls back the statement. The existing strict UTF-8/depth-128 policy is shared by
 access and assignment; IS JSON returns FALSE when that limit or encoding is invalid.
-JSON text and JSONB UTF-8 storage remain unchanged. Existing text/bytes/scalar wire cells
-carry results over InMemory and TCP. Invalid operand signatures are CS01067 (42883),
+These checks apply to embedded writes and writes through a client session. Invalid operand signatures are CS01067 (42883),
 checked before rows, including all CASE/COALESCE result alternatives.
-Identical JSON conjuncts can prove partial-index eligibility, including IS JSON kind and
-negation. Different source/selector types, keys and arrow forms do not provide that proof.
+Identical JSON conjuncts can prove partial-index eligibility, including IS JSON kind,
+negation and key uniqueness. Different source/selector types, keys and arrow forms do not provide that proof.
 
 PostgreSQL references (local clone): src/backend/utils/adt/jsonfuncs.c:886-1005,
 1105-1116,1160-1296; src/backend/utils/adt/jsonb.c:1819-2006;
@@ -4882,8 +4961,7 @@ incompatible containers and out-of-range indexes disappear in lax mode; ranges c
 to valid indexes. Strict mode raises structural errors and checks the entire path
 even for EXISTS after a prior match. Arrays are never implicitly flattened at the
 final result. Duplicates resolve to the last member; transient query results use
-jsonb key ordering and numeric spelling. JSONB storage, equality and arrow
-serialization retain their existing bytes. Context conversion validates numeric values even
+JSONB key ordering and numeric spelling. JSONB arrows and paths read the canonical value. Context conversion validates numeric values even
 in overwritten duplicate members (jsonb.c:391-401, jsonb_util.c:2070-2125); exponent
 magnitudes are limited to INT32_MAX / 2 before normalization (numeric.c:6889-6945).
 
@@ -4915,7 +4993,7 @@ utils/adt/jsonpath_exec.c:270-273,740-741 (lax), 885-1005,1056-1100 (accessors),
 3344-3400 (RETURNING); utils/adt/bool.c:158-165 (Boolean text).
 
 
-JSON_TABLE, question-mark operators and JSONB normalization remain T3.
+JSON_TABLE, containment and question-mark operators, path predicates, constructors and JSON aggregates remain unsupported.
 
 ## Integer bitwise operators (#1721, SQ-O2)
 
@@ -5458,15 +5536,11 @@ supply a floating operand, cast text to REAL or DOUBLE first.
   Hex input retains its separate rules: surrounding whitespace is trimmed, its digits
   must be contiguous, and `\x` alone produces empty bytes. Invalid hex, an unpaired Unicode surrogate, any
   other backslash form and a binary length overflow fail; bytes never truncate.
-- **JSON and JSONB:** casts into either validate one JSON value using
-  System.Text.Json JsonDocument with MaxDepth 128; comments, trailing commas,
-  extra values and malformed JSON fail. JSON retains its original text; JSONB
-  stores its validated UTF-8 bytes without normalization. JSON ↔ JSONB validates
-  and preserves the original spelling, property order, duplicates and whitespace.
-  JSONB equality is byte equality, unlike PostgreSQL's normalized JSONB equality;
-  another binary encoding would require a data migration. JSONB-to-text validates
-  the stored UTF-8 JSON before decoding. Assignments now validate JSON/JSONB too;
-  scalar JSON casts are specified in the JSON access section (#1722).
+- **JSON and JSONB** accept one complete JSON value at maximum depth 128. Comments,
+  trailing commas, extra values and malformed JSON fail. JSON retains its original text.
+  Casting JSON or text to JSONB applies canonical key ordering, escaping, whitespace and
+  numeric spelling. Casting JSONB to JSON or text returns its canonical spelling. See
+  [JSONB spelling and structural comparisons](#jsonb-spelling-and-structural-comparisons).
 - **NULL:** returns NULL for every supported target, with the target's result
   type metadata even when every row is null or the result has no rows. Invalid
   target names/modifiers are still errors with a NULL operand.
@@ -5989,7 +6063,7 @@ wrappers and domain CHECKs, including domains in casts and function parameter/re
 Reopening with the original compatible registration restores use.
 New declarations still reject incompatible volatility. CHECK rechecks Immutable-only admission
 on every bind. Domain defaults remain literal-only
-and carry an empty call list. Call vectors were introduced in format 10; the current record-space format is 41, with no compatibility reader.
+and carry an empty call list. Call vectors were introduced in format 10; the current record-space format is 42, with no compatibility reader.
 Format 28 adds the internal sequence definition and reservation records (#1717). Relation-name
 collisions involving an existing sequence use CS03070 (42P07), as sequence creation does for any
 occupied relation name; the diagnostic names the existing kind. Table-on-table collisions retain
@@ -6155,7 +6229,7 @@ SQL does not infer it from a CLR exception type. This follows PostgreSQL datetim
 REAL and DOUBLE text retain CS02022 / 22P02 for malformed input and CS02002 / 22003
 for overflow/underflow. Floating assignment rejects 1,000 and overflowing 1e400, as CAST does.
 
-Catalog format 41 and compiled-schema v12 refuse earlier definitions rather than reinterpret
+Catalog format 42 and compiled-schema v12 refuse earlier definitions rather than reinterpret
 retained default text. Format-25 INTERVAL defaults such as '12' (formerly days) and
 '2.03:04:05.1234567' are never rebound by this engine. A catalog refusal carries CS06041;
 a schema refusal uses InvalidDocument at schema.format. Export with the writing engine,

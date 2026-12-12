@@ -79,7 +79,7 @@ internal sealed class SqlJsonPathExecution : IDisposable
     internal void ReserveConversion(SqlType target, object? value)
     {
         if (value is null) { return; }
-        long length = value switch { string text => text.Length, SqlCharacter text => text.Text.Length, byte[] bytes => bytes.LongLength, _ => 64 };
+        long length = value switch { string text => text.Length, SqlCharacter text => text.Text.Length, byte[] bytes => bytes.LongLength, SqlJsonbValue jsonb => jsonb.Text.LongLength, _ => 64 };
         if (target.Storage.Type == DatabaseType.Character && target.Storage.MaxLength is int padded)
         { length = Math.Max(length, padded); }
         long multiplier = target.Storage.Type is DatabaseType.Json or DatabaseType.JsonBinary ? 8

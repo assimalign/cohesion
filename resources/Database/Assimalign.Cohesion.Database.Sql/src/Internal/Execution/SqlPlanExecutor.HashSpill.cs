@@ -445,7 +445,7 @@ internal sealed partial class SqlPlanExecutor
         private void Emit(object?[] key, GroupAggregateState[] states, long ordinal, CancellationToken token)
         {
             var row = new object?[1 + key.Length + states.Length]; row[0] = ordinal; key.CopyTo(row, 1);
-            for (int i = 0; i < states.Length; i++) { row[1 + key.Length + i] = states[i].Accumulator.Finish(token).ToObject(); }
+            for (int i = 0; i < states.Length; i++) { row[1 + key.Length + i] = _plan!.Aggregates[i].Finish(states[i].Accumulator, token); }
             RememberTypes(row.AsSpan(1 + key.Length), _outputTypes);
             MaximumDecodedBytes = Math.Max(MaximumDecodedBytes, SqlTempRowCodec.DecodedBytes(row));
             _outputs.Append(Encode(row), token);

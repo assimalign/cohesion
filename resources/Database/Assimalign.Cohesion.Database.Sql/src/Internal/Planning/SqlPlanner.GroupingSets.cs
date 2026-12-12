@@ -152,7 +152,8 @@ internal sealed partial class SqlPlanner
             boundAggregates[i] = new SqlGroupAggregate(call, function, arguments,
                 SqlFunctionResolver.CoercionTargets(function, arguments.Length), collation, _functions.Database, BindOrdering(call.OrderBy, sourceScope),
                 call.Quantifier == SqlSetQuantifier.Distinct ? call.Arguments.Select(sourceScope.BindCollation).ToArray() : [],
-                call.Filter is null ? null : sourceScope.BindPredicate(call.Filter));
+                call.Filter is null ? null : sourceScope.BindPredicate(call.Filter))
+            { ReturnsJsonbElement = evaluator.ReturnsApplicationJsonbElement(function, call) };
         }
 
         var windows = HasWindows(select) ? BindWindows(select, groupScope, slots, keys.Length + boundAggregates.Length + (groupingCalls?.Count ?? 0)) : null;

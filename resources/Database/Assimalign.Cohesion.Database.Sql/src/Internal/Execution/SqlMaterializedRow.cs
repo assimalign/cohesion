@@ -2,6 +2,7 @@ using System;
 using System.Globalization;
 
 using Assimalign.Cohesion.Database.Execution;
+using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql.Internal;
 
@@ -19,6 +20,18 @@ internal sealed class SqlMaterializedRow : DatabaseRow
         _values = values;
     }
 
+    // An internal relational consumer keeps the typed JSONB value and its cached key.
+    // The public row accessor gives each caller an independently mutable byte array.
+    internal static object? ReadValue(DatabaseRow row, int ordinal, DatabaseType type)
+    {
+        if (type == DatabaseType.JsonBinary)
+        {
+            object? value = row is SqlMaterializedRow materialized ? materialized._values[ordinal] : row.GetValue(ordinal);
+            return value is null ? null : SqlJsonbValue.Normalize(value);
+        }
+        return SqlCharacter.Input(row.GetValue(ordinal), type);
+    }
+
     /// <inheritdoc />
     public override int FieldCount => _values.Length;
 
@@ -30,6 +43,7 @@ internal sealed class SqlMaterializedRow : DatabaseRow
     {
         null => ReadOnlyMemory<byte>.Empty,
         byte[] bytes => bytes,
+        SqlJsonbValue jsonb => (byte[])jsonb.Text.Clone(),
         _ => throw new DatabaseException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SqlMaterializedRowGetBytesDatabase, ordinal)),
     };
 
@@ -55,7 +69,8 @@ internal sealed class SqlMaterializedRow : DatabaseRow
     protected override double GetDoubleCore(int ordinal) => Convert.ToDouble(RequireValue(ordinal), CultureInfo.InvariantCulture);
 
     /// <inheritdoc />
-    protected override object? GetValueCore(int ordinal) => SqlCharacter.Output(_values[ordinal]);
+    protected override object? GetValueCore(int ordinal)
+        => _values[ordinal] is SqlJsonbValue jsonb ? (byte[])jsonb.Text.Clone() : SqlCharacter.Output(_values[ordinal]);
 
     private object RequireValue(int ordinal)
         => SqlCharacter.Output(_values[ordinal]) ?? throw new DatabaseException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.MaterializedRowRequireValueDatabase, ordinal));

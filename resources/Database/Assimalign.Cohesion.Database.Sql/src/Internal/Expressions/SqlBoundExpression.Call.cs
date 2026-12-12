@@ -46,6 +46,9 @@ internal sealed class SqlBoundCall : SqlBoundExpression
         }
     }
 
+    // ANYELEMENT resolved to JSONB at bind time, including a call on a typed NULL.
+    internal bool ReturnsJsonbElement { get; init; }
+
     /// <summary>Gets the overload the call resolved to.</summary>
     internal SqlScalarFunction Function { get; }
 

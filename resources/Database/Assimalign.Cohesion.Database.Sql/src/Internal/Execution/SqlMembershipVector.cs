@@ -141,7 +141,8 @@ internal sealed class SqlMembershipVector : IDisposable
             {
                 // Only the first candidate's comparison family is needed at probe.
                 // A wide string or byte array must not remain pinned by the raw spool.
-                _representative = value switch { string or SqlCharacter => string.Empty, byte[] => Array.Empty<byte>(), _ => value };
+                _representative = value switch { string or SqlCharacter => string.Empty, byte[] => Array.Empty<byte>(),
+                    SqlJsonbValue => SqlJsonbValue.FromCanonical("null"u8.ToArray()), _ => value };
             }
             else if (SqlValueComparer.ComparisonFamily(_representative) != SqlValueComparer.ComparisonFamily(value))
             { Refuse(SqlExecutionException.StatementMemoryBudget(_budget)); }

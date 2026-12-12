@@ -300,6 +300,7 @@ public sealed class SqlIndexIncludePayloadTests
             switch (row[ordinal])
             {
                 case SqlCharacter fixedText: actual.ShouldBe(fixedText.Value); break;
+                case SqlJsonbValue jsonb: ((byte[])actual!).ShouldBe(jsonb.Text); break;
                 case byte[] bytes: ((byte[])actual!).ShouldBe(bytes); break;
                 case DateTimeOffset timestamp: ((DateTimeOffset)actual!).EqualsExact(timestamp).ShouldBeTrue(); break;
                 case DateTime date: ((DateTime)actual!).ToBinary().ShouldBe(date.ToBinary()); break;
