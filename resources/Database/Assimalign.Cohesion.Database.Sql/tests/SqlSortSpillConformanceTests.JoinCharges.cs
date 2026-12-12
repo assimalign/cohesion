@@ -2,9 +2,11 @@ using System;
 using System.Linq;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.IO;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Xml.Linq;
 
 using Shouldly;
 using Xunit;
@@ -23,6 +25,8 @@ namespace Assimalign.Cohesion.Database.Sql.Tests;
 
 public sealed partial class SqlSortSpillConformanceTests
 {
+    private const string JoinChargeChildComponent = "COHESION_SQL_JOIN_CHARGE_COMPONENT";
+
     [L3bColdFact(DisplayName = "Cohesion Test [Sql] - A fresh process samples one cold combined spill shape (#1789)")]
     public async Task ExecuteAsync_JoinFix2ColdProcess_ShouldUseOneAllowance()
     {
@@ -46,6 +50,16 @@ public sealed partial class SqlSortSpillConformanceTests
     [InlineData("collector-operator")]
     public async Task JoinFixCharges_TwoPopulations_ShouldBoundComponent(string component)
     {
+        // Other work in the suite host can change its live heap between any two reads.
+        // Run the entire warmup and both populations together in a host for just this row.
+        string? childComponent = Environment.GetEnvironmentVariable(JoinChargeChildComponent);
+        if (childComponent is null)
+        {
+            await VerifyJoinChargeInChildAsync(component);
+            return;
+        }
+        component.ShouldBe(childComponent);
+
         // Arrange
         await using var engine = await Create("join-components", 67108864);
         await using var session = await (await engine.CreateDatabaseAsync("db")).CreateSessionAsync();
@@ -77,6 +91,49 @@ public sealed partial class SqlSortSpillConformanceTests
         });
         await batch.CompleteAsync();
         Statements(engine.TempSpace!).ShouldBeEmpty();
+    }
+
+    private async Task VerifyJoinChargeInChildAsync(string component)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(5));
+        var start = new ProcessStartInfo(Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet")
+        {
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+        start.ArgumentList.Add("vstest");
+        start.ArgumentList.Add(Path.Combine(AppContext.BaseDirectory, "Assimalign.Cohesion.Database.Sql.Tests.dll"));
+        // Match the quoted argument so e.g. "reader" selects only its own theory row.
+        start.ArgumentList.Add("--TestCaseFilter:FullyQualifiedName=" + typeof(SqlSortSpillConformanceTests).FullName
+            + "." + nameof(JoinFixCharges_TwoPopulations_ShouldBoundComponent) + "&DisplayName~\"" + component + "\"");
+        start.ArgumentList.Add("--Logger:trx;LogFileName=join-charge.trx");
+        start.ArgumentList.Add("--ResultsDirectory:" + _root);
+        start.Environment[JoinChargeChildComponent] = component;
+
+        using var process = Process.Start(start)!;
+        try
+        {
+            var stdout = process.StandardOutput.ReadToEndAsync(timeout.Token);
+            var stderr = process.StandardError.ReadToEndAsync(timeout.Token);
+            await process.WaitForExitAsync(timeout.Token);
+            process.ExitCode.ShouldBe(0, await stdout + await stderr);
+        }
+        finally
+        {
+            if (!process.HasExited)
+            {
+                process.Kill(entireProcessTree: true);
+                await process.WaitForExitAsync(CancellationToken.None);
+            }
+        }
+
+        // VSTest can exit successfully with zero matches or a skipped case.
+        var results = XDocument.Load(Path.Combine(_root, "join-charge.trx"));
+        XNamespace ns = results.Root!.Name.Namespace;
+        var row = results.Descendants(ns + "UnitTestResult").ShouldHaveSingleItem();
+        ((string?)row.Attribute("outcome")).ShouldBe("Passed");
+        _output.WriteLine((string?)row.Element(ns + "Output")?.Element(ns + "StdOut") ?? string.Empty);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
