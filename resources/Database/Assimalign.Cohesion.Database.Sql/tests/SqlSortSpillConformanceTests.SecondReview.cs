@@ -15,6 +15,7 @@ using Assimalign.Cohesion.Connections.Tcp;
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Sql.Client;
 using Assimalign.Cohesion.Database.Sql.Internal;
+using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Types;
 using Assimalign.Cohesion.Testing;
@@ -127,6 +128,12 @@ public sealed partial class SqlSortSpillConformanceTests
     [Fact(DisplayName = "Cohesion Test [Sql] - Default-grant readers charge decoded 3.9M-character rows before allocating a third workspace (#1789)")]
     public async Task GetRowsAsync_DefaultGrantWideReaders_ShouldStayWithinLiveAllowance()
     {
+        if (!SqlHeapProcess.IsChild)
+        {
+            await SqlHeapProcess.RunAsync(_output, GetRowsAsync_DefaultGrantWideReaders_ShouldStayWithinLiveAllowance);
+            return;
+        }
+
         // Arrange: a returned helper frame leaves no fixture string rooted at the GC baseline.
         const long grant = 67108864, allowance = 74344038;
         await using var engine = SqlDatabaseEngine.Create("decoded-reader", new() { RootPath = Path.Combine(_root,"decoded-reader"), StatementMemoryBudget = grant });

@@ -69,6 +69,12 @@ public sealed partial class SqlSortSpillConformanceTests
     [InlineData(524288)]
     public async Task ExecuteAsync_TableAsOversizedRecord_ShouldKeepPageRefusal(int width)
     {
+        if (!SqlHeapProcess.IsChild)
+        {
+            await SqlHeapProcess.RunAsync(_output, ExecuteAsync_TableAsOversizedRecord_ShouldKeepPageRefusal, width);
+            return;
+        }
+
         // Arrange: the review's seven RPAD columns, 60 rows and default grant/quota.
         string query = "SELECT id," + string.Join(',', Enumerable.Range(0, 7).Select(i =>
             $"RPAD(CAST(id AS TEXT),{width},'{"xyzpqrs"[i]}') AS c{i + 1}")) + " FROM t ORDER BY id";

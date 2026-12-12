@@ -34,7 +34,7 @@ public sealed partial class SqlSortSpillConformanceTests
         string shape = Environment.GetEnvironmentVariable("L3B_COLD_SHAPE")!;
         shape.ShouldBeOneOf("group", "deferred", "ownership");
         // Act / Assert
-        await ExecuteAsync_JoinFixCombinedHeap_ShouldUseOneAllowance(shape, cold: true);
+        await MeasureCombinedJoinHeapAsync(shape, cold: true);
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql] - Indexed join component charges bound two marginal live populations (#1789)")]
@@ -271,7 +271,16 @@ public sealed partial class SqlSortSpillConformanceTests
     [InlineData("ownership", true)]
     [InlineData("ownership", false)]
     [InlineData("yield", true)]
-    public async Task ExecuteAsync_JoinFixCombinedHeap_ShouldUseOneAllowance(string shape, bool cold)
+    public Task ExecuteAsync_JoinFixCombinedHeap_ShouldUseOneAllowance(string shape, bool cold)
+    {
+        if (!SqlHeapProcess.IsChild)
+        {
+            return SqlHeapProcess.RunAsync(_output, ExecuteAsync_JoinFixCombinedHeap_ShouldUseOneAllowance, shape, cold);
+        }
+        return MeasureCombinedJoinHeapAsync(shape, cold);
+    }
+
+    private async Task MeasureCombinedJoinHeapAsync(string shape, bool cold)
     {
         // Arrange
         long budget = shape == "yield" ? 262144 : 1048576;

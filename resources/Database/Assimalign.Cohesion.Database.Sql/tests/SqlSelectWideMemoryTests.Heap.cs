@@ -9,6 +9,7 @@ using Xunit;
 
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Sql.Internal;
+using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Testing;
 
 using static Assimalign.Cohesion.Database.Sql.Tests.TestObjects.SqlHeapPool;
@@ -59,6 +60,13 @@ public sealed partial class SqlSelectWideMemoryTests
     [MemberData(nameof(HeapBuffers))]
     public async Task ExecuteAsync_BufferHeap_ShouldReportMeasuredGrowth(int shape, string sql, bool forceBase, long expectedPeak, long expectedObserved)
     {
+        if (!SqlHeapProcess.IsChild)
+        {
+            await SqlHeapProcess.RunAsync(_output, ExecuteAsync_BufferHeap_ShouldReportMeasuredGrowth,
+                shape, sql, forceBase, expectedPeak, expectedObserved);
+            return;
+        }
+
         // Arrange: warm the shape, then measure three fresh payloads. The largest growth
         // exposes undercharge; planning, fixed headers and CTAS storage are not SELECT rows.
         const int count = 8192;

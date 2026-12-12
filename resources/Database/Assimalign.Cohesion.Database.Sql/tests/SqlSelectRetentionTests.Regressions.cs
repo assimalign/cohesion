@@ -8,6 +8,7 @@ using Shouldly;
 using Xunit;
 
 using Assimalign.Cohesion.Database.Execution;
+using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Types;
 using Assimalign.Cohesion.Testing;
 
@@ -175,6 +176,12 @@ public sealed partial class SqlSelectRetentionTests
     [Fact(DisplayName = "Cohesion Test [Sql] - SELECT retention: 262144-row inputs retain constant intermediate rows and do the same work (#1776)")]
     public async Task ExecuteAsync_LargeInput_ShouldBoundIntermediateRetention()
     {
+        if (!SqlHeapProcess.IsChild)
+        {
+            await SqlHeapProcess.RunAsync(_output, ExecuteAsync_LargeInput_ShouldBoundIntermediateRetention);
+            return;
+        }
+
         // Arrange: doubling uses the statement snapshot and avoids a giant VALUES parse.
         const int count = 262144;
         int calls = 0;
