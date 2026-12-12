@@ -295,7 +295,9 @@ public sealed class SqlUniqueViolationRollbackRaceTests
                 int high = random.Next(2) == 0 ? low : Math.Min(low + random.Next(1, 16), recentKeyBase + committed - 1);
                 try
                 {
-                    var values = await ValuesAsync(session, $"SELECT val FROM t WHERE val >= {low} AND val <= {high}");
+                    // The unindexed id lives on the same heap page the failed inserts restore.
+                    var values = await ValuesAsync(session, $"SELECT id FROM t WHERE val >= {low} AND val <= {high}");
+                    session.LastStatementMetrics.ShouldNotBeNull().BaseRowsFetched.ShouldBeGreaterThan(0);
                     values.Sort();
                     var expected = Enumerable.Range(low, high - low + 1).ToList();
 

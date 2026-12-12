@@ -30,8 +30,9 @@ public sealed class SqlTableReclamationContextTests
         { CheckpointJournalSize = 0, CheckpointInterval = TimeSpan.FromHours(1), MaintenanceInterval = TimeSpan.FromHours(1) });
         var database = await engine.CreateDatabaseAsync("db", ceiling.Token);
         await using var reader = await database.CreateSessionAsync(ceiling.Token);
-        await reader.ExecuteAsync("CREATE TABLE t(id INT PRIMARY KEY)", cancellationToken: ceiling.Token);
-        await reader.ExecuteAsync("INSERT INTO t VALUES (1)", cancellationToken: ceiling.Token);
+        // Exercise both heap access paths while the catalog monitor is available.
+        await reader.ExecuteAsync("CREATE TABLE t(id INT PRIMARY KEY, payload INT)", cancellationToken: ceiling.Token);
+        await reader.ExecuteAsync("INSERT INTO t VALUES (1, 7)", cancellationToken: ceiling.Token);
         var gate = TransactionCheckpointInterlock.ForStorage(database.CatalogStorage);
         var holder = DedicatedTestTask.Run(() =>
         {

@@ -92,7 +92,7 @@ internal sealed partial class SqlQueryExecutor
         var sequenceUsage = plan.SequenceUsage;
         if (plan is SqlSequenceScopePlan sequenceScope) { plan = sequenceScope.Input; }
         using (SqlJsonPathExecution.BeginPlanning(statement.Metrics, _definitions.StatementMemoryBudget, cancellationToken))
-        { plan = executor.Cost(plan, statement, cancellationToken); }
+        { plan = executor.Cost(plan, statement, cancellationToken, session?.ForceHeapForCoveredReads == true); }
         return sequenceUsage is not null ? ExecuteSequencesAsync(executor, plan, statement, session, cancellationToken, sequenceUsage, request.Statement.SqlExpression.CommandType is not (SqlQueryCommandType.Create or SqlQueryCommandType.Alter or SqlQueryCommandType.Drop or SqlQueryCommandType.Truncate), request.Statement.SqlExpression.Location)
             : executor.ExecuteRootAsync(plan, statement, cancellationToken, session, request.Statement.SqlExpression.Location);
     }

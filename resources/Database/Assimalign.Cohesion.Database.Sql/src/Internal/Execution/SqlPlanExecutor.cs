@@ -279,7 +279,7 @@ internal sealed partial class SqlPlanExecutor
     private DatabaseResult ExecuteSelect(SqlSelectPlan plan, SqlStatementContext statement, CancellationToken cancellationToken,
         int? retainRows, SqlPlan? retentionPlan = null, SqlDatabaseSession? spillOwner = null, SqlGroupPlan? hashInput = null)
     {
-        if (plan.Access is SqlOrderedIndexPath ordered) { return ExecuteOrderedSelect(plan, ordered, statement, cancellationToken, retentionPlan, spillOwner, hashInput); }
+        if ((plan.Access is SqlCoveredIndexPath covered ? covered.Seek : plan.Access) is SqlOrderedIndexPath ordered) { return ExecuteOrderedSelect(plan, ordered, statement, cancellationToken, retentionPlan, spillOwner, hashInput); }
         var evaluator = ExecutionEvaluator(_subqueryValues, cancellationToken);
         // The access path narrows the candidate set; the full WHERE stays the
         // residual predicate for both paths, so seek results are equivalent to
@@ -303,7 +303,9 @@ internal sealed partial class SqlPlanExecutor
         // Resolve once before omitting the sort. A detached/replaced tree falls back to
         // a heap scan with the original ordering. The statement's reclamation horizon
         // retains a successfully resolved handle's pages even if DROP detaches it later.
-        if (!TryResolveSeekTree(plan.Table, path.Index, out var tree))
+        BTreeIndex tree;
+        if (plan.Access is SqlCoveredIndexPath covered) { tree = covered.Tree; }
+        else if (!TryResolveSeekTree(plan.Table, path.Index, out tree))
         { return ExecuteSelect(plan with { Access = SqlScanPath.Instance }, statement, cancellationToken, retainRows: null, retentionPlan: retentionPlan ?? plan, spillOwner: spillOwner, hashInput: hashInput); }
         var evaluator = ExecutionEvaluator(_subqueryValues, cancellationToken);
         statement.Metrics.AccessPath = "ordered:" + path.Index.Name + (path.Reverse ? ":backward" : ":forward");
@@ -313,7 +315,9 @@ internal sealed partial class SqlPlanExecutor
 
         IEnumerable<object?[]> Matches()
         {
-            foreach (var (_, values) in SeekRows(plan.Table, path, tree, statement, cancellationToken))
+            foreach (var (_, values) in plan.Access is SqlCoveredIndexPath leaf
+                ? ReadCoveredAccess(plan.Table, leaf, statement, cancellationToken)
+                : SeekRows(plan.Table, path, tree, statement, cancellationToken))
             { if (evaluator.Matches(plan.Where, values)) { yield return values; } }
         }
     }
@@ -2072,6 +2076,11 @@ internal sealed partial class SqlPlanExecutor
         SqlStatementContext statement,
         CancellationToken cancellationToken)
     {
+        if (access is SqlCoveredIndexPath covered)
+        {
+            statement.Metrics.AccessPath = $"seek:{covered.Seek.Index.Name}";
+            return ReadCoveredAccess(table, covered, statement, cancellationToken);
+        }
         if (access is SqlIndexSeekPath seek && TryResolveSeekTree(table, seek.Index, out var index))
         {
             // DML's IX object lock stabilizes these lookups against DDL's X lock.
@@ -2125,12 +2134,14 @@ internal sealed partial class SqlPlanExecutor
             while (cursor.MoveNextAsync(cancellationToken).GetAwaiter().GetResult())
             {
                 statement.Metrics.RecordsExamined++;
+                statement.Metrics.RecordIndexEntry();
 
                 var (pageId, slotIndex) = SqlRecordLocation.Unpack(cursor.CurrentEntryReference);
 
                 // Only a row reclaimed beneath the entry is skipped; a page that fails its
                 // checksum or cannot be read (#1342), or a row that does not decode (#1362),
                 // fails the statement.
+                statement.Metrics.RecordBaseFetch();
                 if (!_storage.TryReadRecord(pageId, slotIndex, table.ObjectId, out var record))
                 {
                     continue;
@@ -2223,6 +2234,7 @@ internal sealed partial class SqlPlanExecutor
             cancellationToken.ThrowIfCancellationRequested();
 
             var unit = iterator.Current;
+            metrics?.RecordBaseFetch();
             var values = DecodeRow(unit.Data, unit.PageId, unit.SlotIndex, table, defaults, out var writer, out var deleter);
 
             if (metrics is not null)

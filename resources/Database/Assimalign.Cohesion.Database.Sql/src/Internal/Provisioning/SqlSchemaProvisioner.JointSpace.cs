@@ -372,7 +372,7 @@ internal sealed partial class SqlSchemaProvisioner
                 else { SqlRowCodec.AppendValue(writer, column.Type.Type, constant.Value); }
                 return rows * writer.ToArray().Length;
             }
-            int width = column.Type.Type == DatabaseType.Decimal ? 33 : FixedColumnWidth(column.Type.Type);
+            int width = column.Type.Type == DatabaseType.Decimal ? 33 : SqlRowCodec.FixedColumnWidth(column.Type.Type);
             return checked(rows * (item.Values[ordinal] is null ? 1 : Math.Max(1, width)));
         }
         int oldOrdinal = item.Previous!.Columns.ToList().IndexOf(old);
@@ -411,7 +411,7 @@ internal sealed partial class SqlSchemaProvisioner
             if (old.Type.Type == DatabaseType.Binary) { return checked(nulls + 2 * (actual - nulls) + 4 * nonNull); }
             return rendered == 0 ? actual : checked(nulls + nonNull * (rendered + 4));
         }
-        int fixedWidth = column.Type.Type == DatabaseType.Decimal ? 33 : FixedColumnWidth(column.Type.Type);
+        int fixedWidth = column.Type.Type == DatabaseType.Decimal ? 33 : SqlRowCodec.FixedColumnWidth(column.Type.Type);
         return fixedWidth == 0 ? actual : checked(nulls + nonNull * fixedWidth);
     }
 
@@ -422,16 +422,6 @@ internal sealed partial class SqlSchemaProvisioner
         DatabaseType.Float32 => 16, DatabaseType.Float64 => 25, DatabaseType.Date => 10,
         DatabaseType.Time => 16, DatabaseType.DateTime => 27, DatabaseType.DateTimeOffset => 33,
         DatabaseType.TimeSpan => 32, DatabaseType.Guid => 36, _ => 0,
-    };
-
-    private static int FixedColumnWidth(DatabaseType type) => type switch
-    {
-        DatabaseType.Null => 1,
-        DatabaseType.Boolean or DatabaseType.Int8 => 2, DatabaseType.Int16 => 3,
-        DatabaseType.Int32 or DatabaseType.Float32 or DatabaseType.Date => 5,
-        DatabaseType.Int64 or DatabaseType.Float64 or DatabaseType.Time or DatabaseType.TimeSpan => 9,
-        DatabaseType.DateTime => 10, DatabaseType.DateTimeOffset => 11, DatabaseType.Guid => 17,
-        _ => 0,
     };
 
     // Walk self-delimiting component lengths, without materializing values. The
@@ -445,7 +435,7 @@ internal sealed partial class SqlSchemaProvisioner
         {
             int target = table.GetPhysicalOrdinal(column);
             while (physical < target && offset < record.Length)
-            { offset += JointComponentLength(record[offset..]); physical++; }
+            { offset += SqlRowCodec.ComponentLength(record[offset..]); physical++; }
             if (offset == record.Length)
             {
                 totals[column] += missingWidths[column];
@@ -453,7 +443,7 @@ internal sealed partial class SqlSchemaProvisioner
                 if (missingWidths[column] > 1) { nonNullRows[column]++; }
                 continue;
             }
-            int length = JointComponentLength(record[offset..]);
+            int length = SqlRowCodec.ComponentLength(record[offset..]);
             totals[column] += length;
             if (record[offset] != (byte)DatabaseType.Null) { nonNullRows[column]++; }
             int keyLength = length;
@@ -466,29 +456,6 @@ internal sealed partial class SqlSchemaProvisioner
             offset += length;
             physical++;
         }
-    }
-
-    private static int JointComponentLength(ReadOnlySpan<byte> source)
-    {
-        var reader = new DatabaseKeyReader(source);
-        var type = reader.PeekType();
-        reader.Skip(); // Validate geometry/terminators before the length-only walk.
-        int fixedWidth = FixedColumnWidth(type);
-        if (fixedWidth != 0) { return fixedWidth; }
-        if (type == DatabaseType.Decimal)
-        {
-            if (source[1] == 1) { return 2; }
-            return 4 + source[3..].IndexOf(source[1] == 0 ? (byte)255 : (byte)0);
-        }
-        int position = type == DatabaseType.String ? 2 : 1;
-        while (true)
-        {
-            position += source[position..].IndexOf((byte)0) + 1;
-            if (source[position++] == 0) { break; }
-        }
-        if (type == DatabaseType.String && !Collation.FromId(source[1]).IsIndexBacked)
-        { position += 4 + BinaryPrimitives.ReadInt32BigEndian(source[position..]); }
-        return position;
     }
 
     // Storage's public owner snapshots contain only heap pages. Walk registered trees

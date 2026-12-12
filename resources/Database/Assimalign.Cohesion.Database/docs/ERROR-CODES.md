@@ -267,7 +267,7 @@ structured-carrier messages remain unprefixed.
 | New (#1630, SQ-P1) | CS03083 | Type change of a column read by a partial-index predicate (0A000) |
 | New (#1630, SQ-P1) | CS03084 | Inconsistent index predicate text/dependency metadata (42P17) |
 | New (#1631, SQ-K1) | CS03085 | Invalid per-column index key orders or directed primary-key metadata (42P17) |
-| New | CS03086 | An INCLUDE list repeats a key or included column, or the index exceeds 32 key and included columns together |
+| New | CS03086 | An INCLUDE list repeats a key or included column, or the index exceeds 32 key and included columns together. The repetition rule also applies to a key whose collation or encoding loses its original representation. |
 | COHSQLP001 | CS03101 | Schema/constraints |
 | COHSQLP002 | CS03102 | Schema/constraints |
 | COHSQLP003 | CS03103 | Schema/constraints |

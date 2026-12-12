@@ -355,7 +355,7 @@ are unchanged by direction. SQL keys now canonicalize signed zeros together and 
 NaN in one class below negative infinity, matching SQL comparison. Row values keep their IEEE
 representation. Floating predicate access remains conservatively restricted as before.
 
-A matching single-table ORDER BY may use an OrderedIndexScan without sorting (#1631, SQ-K3).
+A matching single-table ORDER BY can read the index in order and omit sorting (#1631, SQ-K3).
 Keys must be a contiguous prefix of the suffix after equality-bound index keys (including IS NULL), with identical
 resolved collations, directions and NULL placement. Reversing every direction and every NULL
 placement together permits a backward scan; partial reversal, computed keys, missing equality
@@ -374,9 +374,10 @@ and full WHERE check. A plain LIMIT/OFFSET stops after enough qualifying entries
 all candidates before duplicate elimination. DISTINCT ON over a matching ordered scan stops
 after enough distinct groups to satisfy OFFSET and LIMIT. Subqueries, volatile projections, recursive
 queries, joins, grouping, windows and JSON ordering retain their existing sort path. EXPLAIN
-reports OrderedIndexScan, direction=forward/backward and sort_removed=true, with implication proof
-for partial indexes. Index-only reads remain deferred (#1739); LIKE-prefix bounds remain
-future work. Existing InMemory and TCP result/EXPLAIN exchanges carry this behavior unchanged.
+reports `OrderedIndexScan` for a heap-fetching ordered read and `IndexOnlyScan` for a covered
+ordered read. Both report direction=forward/backward and sort_removed=true, with implication proof
+for partial indexes. LIKE-prefix bounds
+remain future work. Existing InMemory and TCP result/EXPLAIN exchanges carry this behavior unchanged.
 
 
 ## Included columns
@@ -384,7 +385,7 @@ future work. Existing InMemory and TCP result/EXPLAIN exchanges carry this behav
 `CREATE [UNIQUE] INDEX [IF NOT EXISTS] ix ON t (k) INCLUDE (a, b) [WHERE predicate]`
 stores the values of `a` and `b` in declaration order on each qualifying leaf entry.
 Key comparison, ordering and uniqueness use only the declared keys. Partial predicates
-determine which rows have entries. Queries continue to fetch the base rows.
+determine which rows have entries.
 SQL record-space format 41 persists included names. Compiled-schema v12 represents key columns only.
 
 | Condition | Result |
@@ -405,6 +406,41 @@ NULL `NULL_PLACEMENT`. Constraint key listings expose only enforcement keys.
 PostgreSQL also counts the combined list, stores non-key values on leaves and restricts
 the list to column names. [PostgreSQL 18 CREATE INDEX](https://www.postgresql.org/docs/18/sql-createindex.html)
 and [indexcmds.c, lines 639–664](https://github.com/postgres/postgres/blob/3d6a828938a5fa0444275d3d2f67b64ec3199eb7/src/backend/commands/indexcmds.c#L639-L664).
+
+### Reading a covered index
+
+A top-level SELECT can read one index without fetching the table when all these conditions hold.
+
+- The FROM source is one current stored table. The SELECT uses ordinary projection, optionally
+  with WHERE, ORDER BY, plain DISTINCT, LIMIT or OFFSET. This access does not apply to joins,
+  aggregates (including COUNT), windows, subqueries, wrappers such as WITH, or DML.
+- Every needed column is included or has an exactly reversible key. This includes columns in
+  filters and ordering, even if the result does not project them. Expressions can use constants,
+  parameters, unary and binary operators, logical terms, IN lists, BETWEEN, LIKE, IS NULL,
+  Boolean tests and distinctness comparisons. Calls and casts keep their ordinary access.
+- The index covers every candidate row. A partial index requires the planner's existing proof
+  that the query filter implies its predicate. The entire query filter is still evaluated.
+- The physical tree matches the bound table and index. Its key, included-column and predicate
+  inputs must be independent of a non-NULL missing-value literal for historical rows.
+
+Reversible keys include BOOLEAN, signed integers of all four widths, DECIMAL/NUMERIC,
+binary strings, JSONB, DATE, TIME, INTERVAL and UUID. TEXT/VARCHAR and JSON also qualify with
+binary collation. Folded text, CHAR, floating-point values and both timestamp types need an
+included value to return their full representation. INCLUDE cannot repeat a key of the same
+index. All supported stored types can be supplied by an included column.
+
+For example, `CREATE INDEX ix ON orders (order_id) INCLUDE (status)` can supply
+`SELECT status FROM orders WHERE order_id = 17` when `order_id` is INTEGER.
+An index with key columns alone can also cover a projection. ORDER BY uses an index's order
+under the usual matching rules and retains a sort otherwise. An ordering with ties has the
+ordinary SQL tie-order semantics. The supported transaction isolation levels select the same
+versions as a heap read. SERIALIZABLE and SELECT row-locking strengths retain their existing
+refusals.
+
+EXPLAIN reports `IndexOnlyScan` only for a proven heap-free access. Its EXPLAIN ANALYZE
+detail includes `index_entries_read` before residual filtering and `base_rows_fetched=0`.
+A covered candidate executed with a heap fetch reports `IndexScanWithHeapFetch` and both
+counters. Ordinary heap-fetching lookups keep their existing operators, even when they find no rows.
 
 ## Partial indexes (#1630, SQ-P1/SQ-P2)
 

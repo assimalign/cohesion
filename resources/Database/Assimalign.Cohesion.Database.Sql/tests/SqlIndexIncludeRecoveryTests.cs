@@ -52,14 +52,20 @@ public sealed class SqlIndexIncludeRecoveryTests
             var table = database.Catalog.Tables.Single();
             bool published = database.Catalog.TryGetIndex(table.ObjectId, "ix", out _);
             database.IndexManager.TryGetIndex(table.ObjectId, "ix", out var index).ShouldBe(published);
-            var value = (await SqlPartialIndexTests.Rows(session, "SELECT v FROM t")).ShouldHaveSingleItem()[0];
+            await using var transaction = await session.BeginTransactionAsync(IsolationLevel.Snapshot, token);
+            session.ForceHeapForCoveredReads = true;
+            object? value;
+            try { value = (await SqlPartialIndexTests.Rows(session, "SELECT v FROM t WHERE k=7")).ShouldHaveSingleItem()[0]; }
+            finally { session.ForceHeapForCoveredReads = false; }
             if (build) { value.ShouldBe("old"); }
             else { published.ShouldBeTrue(); }
 
             if (published)
             {
                 SqlIndexIncludePayloadTests.CheckPhysical(database, "ix", ["v"]).ShouldBeGreaterThan(0);
-                await using var transaction = await session.BeginTransactionAsync(IsolationLevel.Snapshot, token);
+                (await SqlPartialIndexTests.Rows(session, "SELECT v FROM t WHERE k=7")).ShouldHaveSingleItem()[0].ShouldBe(value);
+                session.LastStatementMetrics!.IndexEntriesRead.ShouldBe(1);
+                session.LastStatementMetrics.BaseRowsFetched.ShouldBe(0);
                 await using var cursor = index!.OpenCursor(transaction.Context, IndexKeyRange.All);
                 (await cursor.MoveNextAsync(token)).ShouldBeTrue();
                 var payload = new DatabaseKeyReader(cursor.CurrentPayload.Span);

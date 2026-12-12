@@ -1197,7 +1197,7 @@ still consumes all candidates before duplicate elimination and pagination.
 
 ORDER BY keeps its existing defaults, ASC NULLS FIRST and DESC NULLS LAST. Index DDL now
 uses these same defaults (#1787). A default nullable index serves both default scan directions;
-LIMIT 10 visits ten heap rows with no retained sort. NULL placement is irrelevant for a key
+an unfiltered LIMIT 10 visits at most ten qualifying entries with no retained sort. NULL placement is irrelevant for a key
 that cannot be NULL in returned rows: declared NOT NULL (including primary keys), an equality-bound
 prefix, a mandatory local NULL-rejecting conjunct, or a proven partial-index predicate supplies
 the proof. Ordering reuses SQ-P2's shared NULL-rejection rule: strict comparisons against any
@@ -1208,9 +1208,9 @@ SQL's unspecified tie order; a final unique key is needed for deterministic LIMI
 
 Execution resolves the planned tree identity once before removing the sort. Missing or replaced
 trees use the heap scan and original sort. A resolved handle remains valid under the statement's
-reclamation horizon after detachment. Both directions use the existing incremental BTreeCursor,
-checking index and base-row visibility against the same statement snapshot and retaining the full
-WHERE residual. No index-only execution is claimed. The latch order remains transaction/key locks,
+reclamation horizon after detachment. Both directions use the incremental BTreeCursor and retain the full WHERE residual.
+Ordinary ordered scans check both the entry and base-row version against the statement snapshot.
+A covered ordered scan uses the versioned entry as described under Included index columns. The latch order remains transaction/key locks,
 tree read latch, then page pin/pool monitor; each batch releases all latches before predicates or
 projection run. Non-DISTINCT LIMIT/OFFSET stops after enough qualifying rows, disposing the cursor
 even on cancellation, failure or early termination. No row/index write-maintenance path changes.
@@ -1229,8 +1229,9 @@ scan-versus-sort comparison even when its probe is a lower bound; selective path
 an exact base count before abandoning index access. These are planning heuristics, never persisted
 statistics. A selective ordered path wins while a broad heap-fetch path can lose to scan-plus-sort.
 
-EXPLAIN emits OrderedIndexScan with direction=forward/backward and sort_removed=true; the SELECT
-retains its bound order_keys and reports order_source=index. The generated oracle covers four key
+EXPLAIN names a heap-fetching ordered access `OrderedIndexScan` and a covered one `IndexOnlyScan`.
+Both report direction=forward/backward and sort_removed=true. The SELECT retains its bound
+order_keys and reports order_source=index. The generated oracle covers four key
 order vectors, explicit NULL placements, equality prefixes, collation ties and pagination against
 an unindexed forced-sort table. Work counters demonstrate 1,024 -> 10 heap visits and 10 -> 0
 retained sort rows for LIMIT 7 OFFSET 3. Counter-driven nonparallel readers overlap committing key
@@ -3392,7 +3393,10 @@ SQL's combined operators, not a shared or independently executable algebra:
 | Operators | Meaning |
 | --- | --- |
 | `ConflictArbiter` | An inferred partial unique arbiter, its catalog predicate and the conjuncts proving inference |
-| `Select`, `TableScan`, `IndexSeek` | Bound projection/filter/order/distinct/window above the chosen table access; seeks name the catalog index and equality-prefix/range bounds |
+| `Select` | Bound projection, filter, ordering and result modifiers above the chosen access. |
+| `TableScan`, `IndexSeek`, `OrderedIndexScan` | Heap scan or heap-fetching index access. Indexed accesses name the catalog index and applicable bounds. |
+| `IndexOnlyScan` | Single-table access that supplies every required value from one resolved index. ANALYZE includes visible index entries read and base rows fetched. |
+| `IndexScanWithHeapFetch` | A covering candidate executed with base-row fetches. ANALYZE includes both read counters. |
 | `NestedLoopJoin`, `HashJoin`, `JoinStep` | N-way written-order join; each JoinStep describes its kind and has its own scan or correlated index seek child |
 | `Group` | Group keys, aggregates, HAVING and result modifiers above the actual input plan |
 | `With` | Reachable CTE materializations in declaration order, followed by the enclosing input |
@@ -3436,8 +3440,8 @@ another cell, later row, function call, DEFAULT assignment or stored value.
 | Stored Binary/JsonBinary component, by scan or seek | SqlRowCodec reads a fresh nonempty array and transfers it. Only the decoder's shared empty array is replaced at this source. |
 | System/catalog views | Enumerators emit strings and immutable scalars, including rendered DEFAULT text; none exposes a catalog byte array. Binary expressions over these views use the same evaluator delivery. |
 
-The scan and index-seek paths both call DecodeRow/SqlRowCodec.Decode. Even an index-covered
-projection fetches the stored row; this engine has no heap-free index-only materialization.
+Heap scans and heap-fetching seeks decode the stored row. A covered scan reads available key
+components and the version's INCLUDE tuple with the same binary cell ownership rules.
 DatabaseKeyReader.ReadBinary delegates to KeyComponentEncoding.ReadEscaped, whose nonempty
 List.ToArray result is new on each read. Its empty result is Array.Empty<byte>(); SQL replaces
 only that shared empty value. No storage/index value cache retains decoded binary payloads.
@@ -6047,12 +6051,10 @@ project reference or InternalsVisibleTo change is required.
 - **Seek execution is snapshot-anchored.** The executor drives the B+Tree
   cursor incrementally through bounded batches (#1542), passing cancellation at open and on every move. DML still drains all targets before apply for Halloween safety. The cursor reads through the **statement snapshot** (the `BTreeIndex.OpenCursor(snapshot,
   …)` overload — the same snapshot the equivalent scan filters through, which
-  is the equivalence anchor under ReadCommitted's per-statement re-capture),
-  unpacks each visible entry's packed row location, fetches the row, and
-  re-checks the row's stamps against the same snapshot (defense in depth:
-  entries mirror row stamps by the maintenance discipline, so a divergence is
-  a bug this filter contains rather than surfaces; a dangling entry under an
-  invisible stamp is skipped, never fetched wrongly). **A dangling entry is
+  is the equivalence anchor under ReadCommitted's per-statement re-capture).
+  A covered SELECT decodes the visible entry's key and payload. A heap-fetching seek
+  unpacks the visible entry's row location, fetches the row and rechecks the row's stamps
+  against the same snapshot. An invisible entry never reaches either decoder. **A dangling entry is
   told from an unreadable row by a positive check (#1342):** the fetch is
   `Storage.TryReadRecord` with the table's object id as owner, which skips an
   entry whose row was reclaimed beneath it (its slot deleted or reverted, its
@@ -6813,10 +6815,8 @@ replacement builds extract the included values from the converted replacement ro
 Rollback erases an inserted entry or clears the original entry's deleter. WAL page recovery
 includes the leaf bytes. Recovery removes aborted writers, and horizon pruning unlinks eligible
 entries after older snapshots release them. B-tree pruning retains empty pages and separator
-fences. Insert-time compaction reuses their space. The existing index scans continue fetching
-base rows. The B-tree cursor also copies nonempty payloads into its batch, even for a seek
-that reads only the key and reference. A future covered reader can decode the included
-columns of the exact row version selected by the entry reference and stamps.
+fences. Insert-time compaction reuses their space. The B-tree cursor copies each nonempty
+visible payload into its batch, including when a heap-fetching seek needs only the reference.
 
 A SQL column rename rewrites the included names atomically. A type conversion that rewrites
 rows rebuilds each affected tree from the converted values. A SQL column drop retires indexes
@@ -6830,6 +6830,101 @@ from a retained index during joint preparation fails the dependency check. A typ
 that tries to adopt an INCLUDE index by name fails with CS03105 before publication. Exporting
 the typed schema preserves its hash. The live INCLUDE definition is available through the SQL
 index metadata relations.
+
+### Covered SELECT access
+
+A top-level SELECT on one current stored table can use one B-tree for its entire access.
+The executor considers the binder's selected seek or ordered path first, then its other bound
+candidates, then complete unconditional indexes in catalog order. A partial candidate requires
+the existing proof that the query implies the index predicate. The converse would omit rows.
+The planner checks every projected source column, WHERE operand and ORDER BY operand. Matching
+an ORDER BY to the index still requires the ordinary direction, collation, equality-prefix and
+NULL-placement checks. Other supported orders retain the sort. Plain DISTINCT, LIMIT and OFFSET
+use the same projection, duplicate elimination and pagination operators. Without a complete
+unique ordering SQL leaves ties, and consequently page membership within a tie, unspecified.
+
+Coverage requires an included value or an exactly reconstructible key for every referenced
+column. The bound expression check admits column references, literals, parameters, unary and
+binary operators, AND/OR, IN lists, BETWEEN, LIKE, IS NULL, Boolean tests and distinctness
+comparisons with supplied operands. Row expressions that still contain calls or casts after
+binding use their ordinary access. LIMIT and OFFSET evaluate their row-independent counts
+at executor startup. Subqueries, grouped or windowed input,
+joins, DISTINCT ON, other enclosing query plans, and all mutations retain their ordinary access.
+A column with a non-NULL stored missing-value literal disqualifies an index that uses it as a
+key, payload or predicate dependency. A pre-ADD row can obtain its value from the current column
+definition, and a subsequent type-width change can give that literal a different interpretation.
+A snapshot bound to a retired table definition also uses its existing access.
+
+The winning candidate must resolve to the same physical tree as the catalog definition before
+EXPLAIN or execution selects it. The statement retains that handle and its reclamation horizon.
+An unresolved candidate is declined. Coverage takes precedence over the heap-fetch cost probes.
+An uncovered query continues through the existing choice and costs. The cursor visits only its
+bound range, in the chosen direction, and applies the complete residual to reconstructed values.
+Each accepted entry uses its own key and payload. A malformed tuple fails through the existing
+storage-corruption channel.
+
+| Stored key type | Value available for residuals, ordering and projection |
+| --- | --- |
+| BOOLEAN, signed 8/16/32/64-bit integers, DECIMAL, BINARY, JSONB, DATE, TIME, INTERVAL, UUID | Yes. Reversing the component direction and decoding the typed bytes recovers the heap codec's result. |
+| TEXT/VARCHAR and JSON | Yes under binary collation. Case- or accent-insensitive keys lose spelling. Invariant collation cannot back a SQL index. |
+| REAL and DOUBLE PRECISION | No. SQL canonicalizes signed zeros and NaNs for comparison. |
+| TIMESTAMP and TIMESTAMP WITH TIME ZONE | No. Instant ordering cannot recover the original kind or offset for all stored inputs. |
+| CHAR | No. Key encoding trims trailing ASCII spaces. |
+
+The decoder consumes every component boundary, including an unavailable component preceding an
+available one. Direction and NULL placement affect the bytes, with a distinct marker for NULL in
+all four orders. The INCLUDE tuple uses the ordinary row codec for every supported stored type.
+CS03086 prohibits repeating a key in INCLUDE, so a lossy key cannot carry its original spelling
+or representation in its own payload. An index on a different key can include that column.
+
+### Why the leaf proves visibility
+
+For statement snapshot S, a version qualifies exactly when S sees its writer and its deleter
+is zero or invisible to S. BTreeIndex applies that test before handing the cursor a key,
+reference and payload to the SQL value decoder. The existing heap-fetching seek decodes the
+fetched record and rechecks its stamps against the same snapshot. Each insert
+writes both copies of the writer, and each update or delete stamps both copies of the deleter
+in the same physical statement bracket. Changing only an included value creates a new version.
+The physical reference distinguishes versions even when successive keys and payloads compare equal.
+
+| Case | Why the visible entries match the visible rows |
+| --- | --- |
+| Other writers, rollback and deferred undo | A snapshot suppresses a writer that was active at capture or began afterwards, and ignores that writer's deleter. TransactionManager keeps an aborting writer in the active set until physical undo succeeds, including across a deferred-undo retry. Undo removes its inserts and clears its deleters on both sides before the sequence can become visible to new snapshots. |
+| Reader's own statements | The snapshot sees its owner's sequence. An own insert or replacement is visible, and an own tombstone hides the prior version. SQL serializes operations on a session and consumes the B-tree cursor while executing the statement. An open result retains the values produced then, so a later statement on the session cannot rewrite its contents. If a host ends the explicit transaction independently during execution, the covered read checks the owner's usability before returning its result. |
+| Savepoints | Rolling back to a marker unwinds the paired row and index receipts in reverse order. Earlier writes retain the owner's sequence. Successful rollback restores the pre-marker set of references and values. An incomplete partial undo blocks further statements in that transaction. |
+| CREATE INDEX and migration | An exclusive table lock drains earlier writers. The build walks every physically stored version, including deleted versions, applies the predicate to that version and copies its original stamps and payload. Publication follows completion. A kept heap retains the corresponding index. A replacement heap and its new indexes are populated from the same converted versions and published together. Older snapshots retain their original owners. |
+| Recovery | WAL replays the row and index page changes in their physical brackets, including payload bytes. Recovery cleans losing writers and deleters before queries can use the reopened database. A catalog registration can expose only a completed build. A crash before publication leaves an unattached owner for reclamation. |
+| Purge in either order | A snapshot transaction holds the prune bound at its floor. A read-committed statement acquires a snapshot pin before capturing its view. A committed deletion cannot be pruned while such a reader can still need that version. After the bound passes it, removing the row first leaves an invisible entry, and removing the entry first leaves an invisible row. Rolled-back inserts remain suppressed until undo completes. |
+
+READ COMMITTED and its READ UNCOMMITTED alias use the statement snapshot and pin. Snapshot
+isolation and its REPEATABLE READ alias use the transaction snapshot. The ordinary SELECT fetch
+at these levels takes no row or range lock, registers no serializable read set and invokes no
+row-security policy or SELECT trigger. Statement admission, protection of retained owners,
+cancellation, the full WHERE check and existing result accounting still apply. SERIALIZABLE
+is refused at transaction admission. SELECT row-locking strengths retain CK00001. DML, including
+its target locks and write-conflict checks, never enters covered execution.
+
+PostgreSQL consults the visibility map to avoid a heap visibility check. Where a page lacks the
+proof it fetches the heap tuple, and on a successful skip it preserves predicate locking. SQL
+uses the proof on each versioned leaf entry. It needs no visibility map or mixed runtime
+fallback. [PostgreSQL heap visibility](https://github.com/postgres/postgres/blob/85f55534e80b633bdb7bfc91eaa5793021d6bf66/src/backend/access/heap/heapam.c#L653-L669),
+[visibility map](https://github.com/postgres/postgres/blob/85f55534e80b633bdb7bfc91eaa5793021d6bf66/src/backend/access/heap/visibilitymap.c),
+[index-only executor](https://github.com/postgres/postgres/blob/85f55534e80b633bdb7bfc91eaa5793021d6bf66/src/backend/executor/nodeIndexonlyscan.c#L86-L124),
+[heap AM index fetch](https://github.com/postgres/postgres/blob/85f55534e80b633bdb7bfc91eaa5793021d6bf66/src/backend/access/heap/heapam_indexscan.c#L350-L399).
+
+EXPLAIN names the resolved access **IndexOnlyScan**. EXPLAIN ANALYZE adds
+`index_entries_read` and `base_rows_fetched` in its detail. The first counts entries delivered
+by the cursor before the residual. The second counts actual base-row access attempts. A covered
+access always reports zero base rows fetched, including when LIMIT stops the scan early. The internal heap-oracle switch traverses
+the same cursor and fetches each referenced row. Its operator is IndexScanWithHeapFetch, with
+the same counters. ANALYZE also uses that label if a selected covering node records a base
+fetch. An ordinary heap-fetching seek keeps IndexSeek or OrderedIndexScan, including when it
+finds no candidates.
+The statement metrics expose IndexEntriesRead and BaseRowsFetched for a top-level single-table
+SELECT. Access selection is transient. Views store query text, and compiled-schema v12 has no
+physical scan field. SQL format 41, catalog index extensions 3/4, B-tree page format 3,
+protocol 2.1 and SQL result-header format 2 retain their encodings. The eight EXPLAIN columns
+carry the new operator and counters in the existing Operator and Detail cells.
 
 ## Secondary indexes
 
@@ -8859,8 +8954,8 @@ collation that is not the declared one, `CS03103` a `Verify` declaration that dr
 exist, `CS03402` failed unpublished joint preparation, `CS03403` unconfirmed publication,
 `CS03105` an apply refused before any step runs (a destructive step not allowed, or a table or index the schema did not create).
 
-A row page the statement cannot read fails the statement with the storage
-library's own error, on every access path: a page that fails its checksum or
+A statement that tries to fetch an unreadable row page fails with the storage
+library's own error. A covered scan reads only index pages. A row page that fails its checksum or
 whose slot geometry is malformed throws `StorageCorruptionException` (carrying
 the page id), a page cut short or a pool with every frame pinned throws
 `StorageIOException`, and a device read error its `IOException`. As for any other
@@ -8884,9 +8979,9 @@ slot", an out-of-range slot index or "Page N is not allocated". The storage scan
 now skips what was reclaimed beneath it and still fails on a page it cannot read
 (Storage DESIGN, "Reading a record through a reference").
 
-A row record that the page's checksum, type and owner checks pass and that still does not
-decode fails the statement the same way, on every access path (#1362):
-`StorageCorruptionException` carrying the page id, with the slot, the table and the defect in its
+If a fetched row passes the page checksum, type and owner checks and still fails to decode,
+both a heap scan and a heap-fetching seek raise `StorageCorruptionException` (#1362).
+The exception carries the page id, with the slot, the table and the defect in its
 message. Both reads of a row, the seek's `TryReadRecord` with the table's object id and the scan's
 owner-scoped iterator, find the record in a live slot of the table's own page chain, so it is not
 another object's and was not reclaimed: a record too short for its stamps, an object-id prefix
@@ -9064,8 +9159,7 @@ Compiled typed schemas cannot declare identity metadata; SQL scripts can create
 identity tables through the ordinary SQL executor.
 
 LATERAL table functions, direct LATERAL sources of joined DML, UPDATE SET subqueries, `Serializable`
-isolation (rejected at begin), persisted statistics, standalone ANALYZE,
-and index-only result production (a seek always fetches the row).
+isolation (rejected at begin), persisted statistics and standalone ANALYZE.
 (Row-level MVCC visibility and secondary indexes — DDL, write-path maintenance, and planner seek
 adoption — were non-goals of earlier cuts and are now delivered; see "The MVCC
 integration", "Secondary indexes", and the access-path bullets above.)

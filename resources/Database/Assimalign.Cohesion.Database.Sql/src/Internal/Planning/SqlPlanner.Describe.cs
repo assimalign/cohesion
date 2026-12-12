@@ -177,7 +177,7 @@ internal sealed partial class SqlPlanner
                     (metrics is null ? "" : "; iterations=" + (metrics.Analysis(p)?.RecursiveIterations ?? 0) +
                         "; rows=" + (metrics.Analysis(p)?.RecursiveRows ?? 0) + "; candidates=" + (metrics.ActualCandidates(p) ?? 0)),
                 SqlSelectPlan p => QueryDetail(p.Where is not null, p.OrderBy, p.IsDistinct, p.Limit, p.Offset) +
-                    (p.Access is SqlOrderedIndexPath ? "; sort_removed=true; order_source=index" : ""),
+                    (p.Access is SqlOrderedIndexPath or SqlCoveredIndexPath { Seek: SqlOrderedIndexPath } ? "; sort_removed=true; order_source=index" : ""),
                 SqlSystemViewPlan p => QueryDetail(p.Where is not null, p.OrderBy, p.IsDistinct, p.Limit, p.Offset),
                 SqlJoinPlan p => string.Join("; ", p.Steps.Select(step => $"{step.Kind}: {(step is SqlLateralLoopStep ? "LateralLoop" : recursiveDemand ? "demand-driven inputs" : step.Hash is not null ? metrics?.SpilledHash(step) == true ? "bounded hash" : "bounded in-memory hash" : step.Access is null ? "buffered inputs" : "correlated equality-prefix seek")}")) + "; " +
                     QueryDetail(p.Where is not null, p.OrderBy, p.IsDistinct, p.Limit, p.Offset) + JoinSearchDetail(p),
@@ -427,6 +427,8 @@ internal sealed partial class SqlPlanner
 
         void Access(SqlCatalogTable table, SqlAccessPath access, int parent, BTreeRangeCount? estimate = null, long? actual = null)
         {
+            var leaf = access as SqlCoveredIndexPath;
+            if (leaf is not null) { access = leaf.Seek; }
             estimate ??= access switch { SqlIndexSeekPath seekPath => seekPath.Cost?.Estimate, SqlScanPath scanPath => scanPath.Cost?.Estimate, _ => null };
             string? probe = estimate is { } count ?
                 $"estimate_kind={(count.IsComplete ? "exact_probe" : "lower_bound")}; probe_entries={count.EntriesExamined}; probe_pages={count.PagesVisited}" : null;
@@ -439,9 +441,15 @@ internal sealed partial class SqlPlanner
             if (seek.Lower is { } lower) { bounds.Add($"{seek.Index.ColumnNames[next]} {(lower.Inclusive ? ">=" : ">")} {Value(lower.Value)}"); }
             if (seek.Upper is { } upper) { bounds.Add($"{seek.Index.ColumnNames[next]} {(upper.Inclusive ? "<=" : "<")} {Value(upper.Value)}"); }
             string? proof = seek switch { SqlPartialIndexSeekPath partial => partial.Proof, SqlOrderedIndexPath ordered => ordered.Proof, _ => null };
-            Add(seek is SqlOrderedIndexPath ? "OrderedIndexScan" : "IndexSeek", parent, Target(table), seek.Index.Name,
+            string name = seek is SqlOrderedIndexPath ? "OrderedIndexScan" : "IndexSeek";
+            if (leaf is not null)
+            {
+                name = leaf.FetchHeap || metrics?.BaseRowsFetched > 0 ? "IndexScanWithHeapFetch" : "IndexOnlyScan";
+            }
+            Add(name, parent, Target(table), seek.Index.Name,
                 string.Join(" AND ", bounds) + (seek is SqlOrderedIndexPath order ? "; direction=" + (order.Reverse ? "backward" : "forward") + "; sort_removed=true" : "") +
-                (proof is not null ? "; partial_predicate=" + seek.Index.Predicate + "; implied_by=" + proof : "") + (probe is null ? string.Empty : "; " + probe),
+                (proof is not null ? "; partial_predicate=" + seek.Index.Predicate + "; implied_by=" + proof : "") + (probe is null ? string.Empty : "; " + probe) +
+                (leaf is not null && metrics is not null ? $"; index_entries_read={metrics.IndexEntriesRead}; base_rows_fetched={metrics.BaseRowsFetched}" : ""),
                 estimated: estimate?.Count ?? (seek.Index.IsUnique && seek.EqualityValues.Count == seek.Index.ColumnNames.Count ? 1 : null), actual: actual);
         }
 

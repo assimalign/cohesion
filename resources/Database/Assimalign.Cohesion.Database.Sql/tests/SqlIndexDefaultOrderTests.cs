@@ -98,7 +98,7 @@ public sealed class SqlIndexDefaultOrderTests
         foreach (var (order, reverse) in new[] { (forward, false), (backward, true) })
         {
             var explanation = await Rows(session, "EXPLAIN SELECT a FROM t ORDER BY a" + order + " LIMIT 10");
-            explanation.ShouldContain(row => Equals(row[2], "OrderedIndexScan") &&
+            explanation.ShouldContain(row => Equals(row[2], "IndexOnlyScan") &&
                 (row[5] as string ?? "").Contains("sort_removed=true", StringComparison.Ordinal));
             await Rows(session, "SELECT a FROM t ORDER BY a" + order + " LIMIT 10");
             session.LastStatementMetrics!.AccessPath.ShouldBe("ordered:ix:" + (reverse ? "backward" : "forward"));

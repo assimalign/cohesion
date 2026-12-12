@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Net;
 using System.Threading;
 using System.Threading.Tasks;
@@ -16,10 +17,10 @@ namespace Assimalign.Cohesion.Database.Sql.Tests;
 
 public sealed class SqlIndexIncludeWireTests
 {
-    [Theory(DisplayName = "Cohesion Test [Database.Sql] - INCLUDE creation and metadata travel over both SQL transports")]
+    [Theory(DisplayName = "Cohesion Test [Database.Sql] - Both transports return INCLUDE metadata, covered values and measured heap fetches")]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task QueryAsync_IndexColumns_ShouldDistinguishIncludedColumns(bool tcp)
+    public async Task QueryAsync_CoveredIndex_ShouldReturnMetadataValuesAndCounters(bool tcp)
     {
         using var ceiling = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var token = ceiling.Token;
@@ -50,5 +51,17 @@ public sealed class SqlIndexIncludeWireTests
             rows[1][1].ShouldBe("INCLUDE");
             rows[1][2].ShouldBeNull();
         }
+
+        const string query = "SELECT k, v FROM t WHERE k=1";
+        var result = await connection.QueryAsync(query, cancellationToken: token);
+        result.Count.ShouldBe(1);
+        result[0][0].ShouldBe(1);
+        result[0][1].ShouldBe("one");
+        var plan = await connection.QueryAsync("EXPLAIN ANALYZE " + query, cancellationToken: token);
+        var scan = plan.Single(row => Equals(row[2], "IndexOnlyScan"));
+        scan[4].ShouldBe("ix");
+        string detail = scan[5].ShouldBeOfType<string>();
+        detail.ShouldContain("index_entries_read=1");
+        detail.ShouldContain("base_rows_fetched=0");
     }
 }

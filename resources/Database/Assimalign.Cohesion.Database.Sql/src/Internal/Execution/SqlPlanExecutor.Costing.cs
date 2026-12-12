@@ -17,11 +17,22 @@ internal sealed partial class SqlPlanExecutor
 
     // Costing follows binding, so ordinary unique lookups allocate neither a cost context nor
     // a probe. All counts are statement-local observations, never catalog statistics.
-    internal SqlPlan Cost(SqlPlan plan, SqlStatementContext statement, CancellationToken cancellationToken)
-        => plan.ContainsRecursion || plan is SqlSelectPlan { Access: SqlScanPath } ||
+    internal SqlPlan Cost(SqlPlan plan, SqlStatementContext statement, CancellationToken cancellationToken,
+        bool forceHeapForCoveredReads = false)
+    {
+        if (StatementInput(plan) is SqlRelationPlan) { statement.Metrics.MeasureSelectReads(); }
+        if (plan is SqlSelectPlan select)
+        {
+            if (FindCoveredAccess(select, cancellationToken) is { } covered)
+            {
+                return select with { Access = forceHeapForCoveredReads ? covered with { FetchHeap = true } : covered };
+            }
+        }
+        return plan.ContainsRecursion || plan is SqlSelectPlan { Access: SqlScanPath } ||
            plan is SqlSelectPlan { Access: SqlIndexSeekPath { Cost: null, Index.IsUnique: true } unique } &&
                unique.EqualityValues.Count == unique.Index.ColumnNames.Count
             ? plan : CostCore(plan, statement, cancellationToken, new(ReferenceEqualityComparer.Instance), JoinedDml(plan));
+    }
 
     private SqlPlan CostCore(SqlPlan plan, SqlStatementContext statement, CancellationToken cancellationToken,
         Dictionary<SqlDerivedRelation, SqlDerivedRelation> relations, bool retainedFrames)

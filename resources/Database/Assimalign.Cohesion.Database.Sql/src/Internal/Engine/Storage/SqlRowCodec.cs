@@ -1,4 +1,5 @@
 using System;
+using System.Buffers.Binary;
 
 using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Storage.Units;
@@ -385,6 +386,39 @@ internal static class SqlRowCodec
         }
     }
 
+    internal static int FixedColumnWidth(DatabaseType type) => type switch
+    {
+        DatabaseType.Null => 1,
+        DatabaseType.Boolean or DatabaseType.Int8 => 2, DatabaseType.Int16 => 3,
+        DatabaseType.Int32 or DatabaseType.Float32 or DatabaseType.Date => 5,
+        DatabaseType.Int64 or DatabaseType.Float64 or DatabaseType.Time or DatabaseType.TimeSpan => 9,
+        DatabaseType.DateTime => 10, DatabaseType.DateTimeOffset => 11, DatabaseType.Guid => 17,
+        _ => 0,
+    };
+
+    internal static int ComponentLength(ReadOnlySpan<byte> source)
+    {
+        var reader = new DatabaseKeyReader(source);
+        var type = reader.PeekType();
+        reader.Skip(); // Validate geometry/terminators before the length-only walk.
+        int fixedWidth = FixedColumnWidth(type);
+        if (fixedWidth != 0) { return fixedWidth; }
+        if (type == DatabaseType.Decimal)
+        {
+            if (source[1] == 1) { return 2; }
+            return 4 + source[3..].IndexOf(source[1] == 0 ? (byte)255 : (byte)0);
+        }
+        int position = type == DatabaseType.String ? 2 : 1;
+        while (true)
+        {
+            position += source[position..].IndexOf((byte)0) + 1;
+            if (source[position++] == 0) { break; }
+        }
+        if (type == DatabaseType.String && !Collation.FromId(source[1]).IsIndexBacked)
+        { position += 4 + BinaryPrimitives.ReadInt32BigEndian(source[position..]); }
+        return position;
+    }
+
     private static byte[] ReadBinary(ref DatabaseKeyReader reader)
     {
         byte[] value = reader.ReadBinary();
@@ -401,7 +435,7 @@ internal static class SqlRowCodec
     /// <param name="type">The column's type.</param>
     /// <returns>The value.</returns>
     /// <exception cref="DatabaseTypeException">The component is malformed, truncated, or of another type.</exception>
-    private static object? ReadValue(ref DatabaseKeyReader reader, DatabaseType type)
+    internal static object? ReadValue(ref DatabaseKeyReader reader, DatabaseType type)
     {
         if (reader.PeekType() == DatabaseType.Null)
         {
