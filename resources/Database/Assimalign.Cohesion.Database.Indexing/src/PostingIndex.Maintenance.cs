@@ -49,6 +49,7 @@ public sealed partial class PostingIndex
     private long Maintain(Func<StorageTransaction> getBracket, ref IndexKey term, ref PostingPosition position,
         ulong bound, IReadOnlySet<TransactionSequence>? aborted, CancellationToken token, out bool completed)
     {
+        StorageTransaction? bracket = null;
         Latch.EnterWrite();
         try
         {
@@ -62,13 +63,12 @@ public sealed partial class PostingIndex
             }
             var key = term;
             var state = _dictionary.ReadDictionaryValue(key);
-            StorageTransaction? bracket = null;
             StorageTransaction ClaimWrite()
             {
-                bracket = getBracket();
-                ClaimMetadata(bracket);
-                _dictionary.ClaimDictionaryLeaf(bracket, key);
-                return bracket;
+                var owner = getBracket();
+                ClaimMetadata(owner);
+                _dictionary.ClaimDictionaryLeaf(owner, key);
+                return bracket = owner;
             }
             var value = _tree.MaintainPage(ClaimWrite, state, ref position, bound, aborted, term.Length == 0,
                 out long removed, out long restored, out long removedLength, out bool endOfTerm, token);
@@ -84,6 +84,11 @@ public sealed partial class PostingIndex
                 completed = !_dictionary.TryGetDictionaryKey(term, false, out term);
             }
             return removed + restored;
+        }
+        catch
+        {
+            if (bracket is not null) { _queryGuard.MarkFailed(bracket); }
+            throw;
         }
         finally { Latch.ExitWrite(); }
     }

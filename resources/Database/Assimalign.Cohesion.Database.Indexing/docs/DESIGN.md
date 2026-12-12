@@ -182,8 +182,8 @@ The 520-byte payload holds 256 two-byte positions
 frequency, normalization inputs or flags there. The empty dictionary key holds
 one version per document, including documents with zero terms. Its four-byte
 signed payload is the nonnegative document length. GetDocumentLength selects the
-version at the supplied snapshot. This contract keeps Indexing independent of
-Database.Types.Text.
+version at the supplied snapshot. The storage API returns each term's payload to
+its caller byte for byte.
 
 ### Mutation, visibility and logical undo
 
@@ -320,9 +320,10 @@ route the same position to that leaf. Each cursor pass releases the read latch
 and checks cancellation on re-entry. GetDocumentLength has no cancellation
 token and can retry for as long as the failed bracket’s owner delays rollback.
 StoragePageLatch uses a nonrecursive ReaderWriterLockSlim, which gives a queued
-writer precedence over new readers. Rollback can therefore restore the path between passes. In
-this window a reader can miss postings visible at its snapshot. Every posting
-it returns still passes that snapshot’s writer and deleter checks.
+writer precedence over new readers. Rollback can therefore restore the path between passes.
+In this window a physical `PostingCursor` can miss postings visible at its
+snapshot. Every posting it returns still passes that snapshot’s writer and
+deleter checks. Text query reads observe the failed writer's rollback guard.
 The shared rollback latch protects the restore itself. The crash tests exercise
 insert, delete, promotion, split, prune and owner reclamation at each write with
 0, 1 and 16 durable torn sectors. They reopen both streams and compare visible
@@ -350,8 +351,127 @@ and 38,160 bytes for the 584-posting list. The allocation test allows 40 KiB
 and a difference of at most 1 KiB. With 320 references, a middle insert,
 delete and seek opened 10, 9 and 2 posting pages including document markers.
 With 4,800 references the same operations opened 16, 14 and 3 pages.
-Query evaluation, ranking, model adoption and sorted bulk builds belong to
-#1626.
+
+### Text query evaluation
+
+`PostingIndex.OpenScan` and `FindTopK` take an explicit pinned snapshot and
+a `TextQuery`. Opening a positional or ranked scan asserts that the caller
+populated the index with the text writer helper. **Format 1 carries no payload
+encoding marker.** A model that needs to persist the encoding identity records
+it in its own catalog. Byte patterns can be valid
+under several caller conventions. The store continues to round-trip opaque bytes.
+Unweighted Boolean membership, including prefix expansion, only reads term
+keys and posting visibility, so it also works with opaque payloads.
+
+`PostingTerm.Encode` writes the complete lexeme spelling as raw UTF-8 in
+unsigned byte order. `EncodeKey` supplies the same encoding for queries and
+deletions. The helper refuses invalid Unicode, embedded NUL, empty keys and
+spellings exceeding 1,024 bytes with CK06107. A longer query operand has an
+empty posting stream because the dictionary cannot contain a matching key.
+Writers pass every encoded term of
+the vector and the result of `PostingTerm.GetDocumentLength` to the existing
+document insertion API. For each retained position the codec writes one
+little-endian 16-bit word, with the position in bits 0–13 and weight D, C, B or
+A in bits 14–15. A stripped lexeme has zero bytes. Positions must increase
+strictly from 1 through 16,383. All four weight bit patterns are defined.
+Explicit vectors retain the earliest 256 distinct positions per lexeme and
+analyzed text retains up to 255. The longest encoded vector lexeme uses 512 bytes.
+Later occurrences already discarded by the text library cannot satisfy a phrase
+in either evaluator. A malformed required list raises index corruption (CK06102).
+
+| Expression | Candidate references and final test |
+| --- | --- |
+| Empty | The scan ends immediately. |
+| Term, including weight mask | One exact dictionary seek supplies the posting stream. A weight filter uses the text matcher's rules for weighted and stripped terms. |
+| Prefix | Seek the inclusive UTF-8 prefix and enumerate until the first key outside the byte prefix. Merge the expanded streams by unsigned reference. The positional matcher groups all matching lexemes at the current reference. |
+| AND | Seek the cheapest known mandatory operand first, then align the positive children at the largest next reference. Each seek past an exhausted batch uses the target reference directly. |
+| OR | Select the smallest next positive reference. Overlapping children share the same candidate. |
+| NOT | Test absence against a candidate supplied by an enclosing positive expression. A root NOT or an unanchored OR alternative raises CK06104. Enumerating its complement would require visiting the document universe, including empty documents. |
+| Phrase and fixed distance | Use positive children to find candidates. Pass their visible lexemes and retained positions to the text matcher, which applies weights, positional complements, repeated terms, distances and nested phrase endpoints. Gaps retain their original positions. |
+| Optional | The left child supplies eligibility. Ranked scans also collect the right child's terms for scoring. |
+
+Each returned match is exact for the visible vector and has `RequiresRecheck`
+set to false. A scan shares one stream per distinct key across repeated operands
+and intersecting prefixes. It starts at the inclusive `startReference`. After
+each candidate it advances strictly, treating the maximum unsigned reference
+as the final possible result. A positional candidate materializes only the
+query-relevant lexemes at that reference. Neither query mode fetches a document.
+
+The caller keeps its snapshot pinned throughout enumeration and uses the
+coordinator's safe horizon for prune. Each term read admits a visible writer and
+requires an absent or invisible deleter. This applies separately to old and new
+versions across statements, including the document-length marker. A copied
+posting remains valid for that snapshot between calls. Subsequent reads descend
+by logical reference and version ordinal, so prune may rewrite or recycle a page
+without invalidating the continuation. A failed split can temporarily leave a
+parent pointing at a narrowed child. Before releasing the write latch after a
+failed mutation, the metadata-page owner records its physical transaction in
+a guard shared by attached handles. Query reads check the guard under that
+latch. While rollback is pending they release the latch, charge a visit and
+back off. Once Storage has restored the pages and resolved the bracket, they
+retry from the same logical position. Cancellation or a budget stop can end
+the wait. A competing writer refused at the metadata claim cannot replace the
+guard. This is transient state in memory.
+
+Each distinct prefix defaults to a maximum of 128 populated terms and 1,024
+dictionary seeks, including empty terms and the terminating probe. Exceeding
+either cap raises CK06103 before returning a partial expansion. The scan-wide
+visit budget charges dictionary probes, posting read batches and document marker
+reads, including passes that find no visible record. The memory budget accounts
+for query nodes, expanded keys, batch arrays, projected positions, matcher and
+rank workspace and the result heap. It is a conservative workspace charge.
+Runtime and storage caches and caller-owned input objects have separate lifetimes.
+Either scan-wide limit ends the operation with `StoppedAtBound`. Streaming then
+supplies a prefix of the ordered answer and ranked output covers only candidates
+scored before stopping.
+
+Each physical step takes the structure read latch for one dictionary probe or
+one bounded posting or document-marker pass. Continuing posting batches own
+up to 32 results. An invisible-only pass releases the latch before retrying.
+Candidate alignment, matching, scoring and caller-visible waits run after the
+latch is released. Cancellation is checked during planning, prefix walks,
+cursor advances and between candidates.
+
+On Windows ARM64 a 200,000-document index with four Zipf(1) positions per
+document, 128 terms and seed 1626 occupied 1,344 owner pages (11,010,048 bytes).
+The following timings include a complete scan or top-k call after one warmup.
+Median and maximum use seven samples. Latch maxima come from a separate pass
+with timing enabled between read-latch acquisition and release.
+
+| Query | Returned | Median ms | Maximum ms | Longest read hold ms |
+| --- | ---: | ---: | ---: | ---: |
+| `q000` | 111,475 | 23.825 | 48.129 | 0.1856 |
+| `q000 & q001 & q002` | 4,107 | 26.233 | 28.310 | 0.0595 |
+| `q000 <-> q001` | 10,193 | 34.072 | 34.906 | 0.0612 |
+| `q01:*` (10 expansions) | 81,858 | 24.811 | 24.963 | 0.0118 |
+| `q007`, ranked top 10 | 10 | 7.752 | 8.348 | 0.0089 |
+
+A separate pinned-reader case with concurrent replacements, abort and prune
+recorded 220 read holds. Its longest hold was 0.0055 ms.
+
+`FindTopK` visits all candidates within the supplied limits. A bounded heap
+keeps the best k, ordered by descending score and then ascending unsigned entry
+reference. Physical posting counts include active writes and retained versions.
+They are approximate statistics for choosing the leading operand at a snapshot.
+Neither text rank uses corpus frequency, total document count or average length.
+The visible positions and default weight scales supply the frequency/proximity
+and cover-density scores. The document-length marker counts retained positions
+and contributes one for each stripped lexeme.
+
+Frequency rank supports log length, document length and rank-plus-one. Its
+harmonic-extent flag is a no-op just as in the text library. Cover density
+supports harmonic extent distance and rank-plus-one. Unique-word divisors
+require a whole-document distinct count absent from the marker. Cover density
+applies document length to a double-precision accumulator before rounding to
+float, which its public rank function returns. Applying the divisor afterward
+could change tie ordering. CK06105 refuses these unsupported normalizations.
+The exhaustive heap needs no score upper bound.
+
+PostgreSQL's GIN entry/key scans use ternary consistency to distinguish
+candidates from exact hits. This evaluator carries the query-relevant weighted
+positions and can resolve every admitted candidate. PostgreSQL's rank functions
+identify the per-document inputs and normalization order.
+[GIN scan](https://github.com/postgres/postgres/blob/083ac033419f690758508e08c1736089384bbee8/src/backend/access/gin/ginget.c) · [Text ranks](https://github.com/postgres/postgres/blob/083ac033419f690758508e08c1736089384bbee8/src/backend/utils/adt/tsrank.c)
 
 ## HNSW on versioned pages (#1627)
 
@@ -2055,7 +2175,7 @@ writes two or three pages; no event is written on a lookup, a cursor or an inser
 
 ## Non-goals
 
-- Full-text query evaluation, ranking and sorted posting builds belong to #1626. Spatial implementations can share the maintenance directory.
+- Sorted posting builds and full-text adoption in SQL, Documents and Graph remain future work. Model integration owns analyzer selection, logical writer coordination and catalog publication. Spatial implementations can share the maintenance directory.
 - No online index rebuild in the contract yet — DDL-blocking builds first.
 - Planners own cost estimation and catalog statistics. PostingIndex exposes physical counts for #1626.
 - No in-place upgrade of index pages from an older page format (#1152).

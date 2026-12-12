@@ -218,7 +218,10 @@ internal sealed partial class PostingTree
             if (record.Reference != reference) { return null; }
             if (IsVisible(record, snapshot))
             {
-                return BinaryPrimitives.ReadInt32LittleEndian(bytes.Slice(offset, length));
+                if (length != sizeof(int)) { throw Corrupt(page); }
+                int documentLength = BinaryPrimitives.ReadInt32LittleEndian(bytes[offset..]);
+                if (documentLength < 0) { throw Corrupt(page); }
+                return documentLength;
             }
             if (!record.Position.TryNext(out position) || position.Reference != reference) { return null; }
             if (++examined == BTreeCursor.ExaminationLimit)
@@ -261,9 +264,14 @@ internal sealed partial class PostingTree
             examined++;
             if (IsVisible(record, snapshot))
             {
-                bytes.Slice(offset, length).CopyTo(payloadSlab.AsSpan(used));
-                buffer[copied++] = record with { Payload = payloadSlab.AsMemory(used, length) };
-                used += length;
+                // A presence-only query owns no payload slab. It needs the identity and stamps alone.
+                if (payloadSlab.Length != 0)
+                {
+                    bytes.Slice(offset, length).CopyTo(payloadSlab.AsSpan(used));
+                    record = record with { Payload = payloadSlab.AsMemory(used, length) };
+                    used += length;
+                }
+                buffer[copied++] = record;
             }
             if (!record.Position.TryNext(out position)) { done = true; return copied; }
             if (copied == buffer.Length || examined == BTreeCursor.ExaminationLimit)
