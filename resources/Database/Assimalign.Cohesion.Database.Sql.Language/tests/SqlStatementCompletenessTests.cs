@@ -121,6 +121,7 @@ public sealed class SqlStatementCompletenessTests
         [SqlClauses.NextValue] = ["SELECT NEXT VALUE FOR dbo.ids"],
         [SqlClauses.Identity] = ["CREATE TABLE t (id BIGINT GENERATED ALWAYS AS IDENTITY)", "ALTER TABLE t ADD id INT IDENTITY(100, 5)"],
         [SqlClauses.IndexKeyOrder] = ["CREATE INDEX ix ON t(a ASC NULLS FIRST,b DESC NULLS LAST)", "CREATE UNIQUE INDEX ix ON t(a DESC,b) WHERE b IS NOT NULL"],
+        [SqlClauses.IndexInclude] = ["CREATE INDEX ix ON t(a) INCLUDE (b)", "CREATE UNIQUE INDEX ix ON t(a DESC) INCLUDE (b,c) WHERE b IS NOT NULL"],
         [SqlClauses.PartialIndex] = ["CREATE INDEX ix ON t (a) WHERE b > 0", "CREATE UNIQUE INDEX ix ON t (a) WHERE b IS NOT NULL"],
         [SqlClauses.CreateIndex] = ["CREATE INDEX ix ON t (a)", "CREATE UNIQUE INDEX IF NOT EXISTS ix ON dbo.t (a, b)"],
         [SqlClauses.AlterTable] =

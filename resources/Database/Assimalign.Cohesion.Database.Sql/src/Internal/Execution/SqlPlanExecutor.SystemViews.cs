@@ -218,6 +218,15 @@ internal sealed partial class SqlPlanExecutor
                                     index.KeyOrders[ordinal] == SqlCatalogIndexKeyOrder.DescendingNullsFirst ? "FIRST" : null,
                             ];
                         }
+                        for (int ordinal = 0; ordinal < index.IncludedColumns.Count; ordinal++)
+                        {
+                            yield return
+                            [
+                                database, table.Schema, table.Name, index.Name, index.IncludedColumns[ordinal],
+                                (long)index.ColumnNames.Count + ordinal + 1, index.IsUnique ? "YES" : "NO", "NO",
+                                index.Predicate, "INCLUDE", null,
+                            ];
+                        }
                     }
                     break;
 

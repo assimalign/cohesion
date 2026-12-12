@@ -81,6 +81,9 @@ public static class SqlClauses
     /// <summary>Per-column index directions and NULL placement.</summary>
     public const string IndexKeyOrder = "CREATE INDEX KEY ORDER";
 
+    /// <summary>Non-key columns stored in index leaf entries.</summary>
+    public const string IndexInclude = "CREATE INDEX INCLUDE";
+
     /// <summary>A partial index with an immutable row predicate.</summary>
     public const string PartialIndex = "CREATE INDEX WHERE";
 

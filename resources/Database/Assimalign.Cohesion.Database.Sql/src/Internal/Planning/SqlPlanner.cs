@@ -1300,8 +1300,19 @@ internal sealed partial class SqlPlanner
             }
         }
 
+        string[] included = Array.Empty<string>();
+        if (create.IncludedColumns.Count != 0)
+        {
+            SqlCatalogIndex.ValidateIncludedColumns(create.Columns, create.IncludedColumns, isPrimaryKey: false);
+            included = new string[create.IncludedColumns.Count];
+            for (int i = 0; i < included.Length; i++)
+            {
+                included[i] = table.Columns[FindColumnOrdinal(table, create.IncludedColumns[i])].Name;
+            }
+        }
+
         var partial = create.Predicate is null ? null : SqlPartialIndexPredicate.Declare(table, create, _catalog.DefaultCollation, _functions);
-        return new SqlCreateIndexPlan(table, create.IndexName, create.Columns, create.IsUnique, create.IfNotExists, create.KeyOrders.Select(order => (SqlCatalogIndexKeyOrder)order).ToArray(), partial);
+        return new SqlCreateIndexPlan(table, create.IndexName, create.Columns, create.IsUnique, create.IfNotExists, create.KeyOrders.Select(order => (SqlCatalogIndexKeyOrder)order).ToArray(), included, partial);
     }
 
     private SqlDropIndexPlan PlanDropIndex(SqlDropIndexExpression drop)

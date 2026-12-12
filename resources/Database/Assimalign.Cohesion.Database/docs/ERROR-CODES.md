@@ -243,7 +243,7 @@ structured-carrier messages remain unprefixed.
 | COHSQLE050 | CS03050 | Schema/constraints |
 | COHSQLE053 | CS03053 | Schema/constraints |
 | COHSQLE054 | CS03054 | Schema/constraints |
-| COHSQLE056 | CS03056 | Schema/constraints |
+| COHSQLE056 | CS03056 | A dependent schema object prevents the requested column change. This includes a joint migration removing a column from a retained INCLUDE index and a SQL column drop retiring a unique index required by a foreign key. |
 | COHSQLE059 | CS03059 | Schema/constraints |
 | COHSQLE061 | CS03061 | Schema/constraints |
 | COHSQLE065 | CS03065 | Schema/constraints |
@@ -267,11 +267,12 @@ structured-carrier messages remain unprefixed.
 | New (#1630, SQ-P1) | CS03083 | Type change of a column read by a partial-index predicate (0A000) |
 | New (#1630, SQ-P1) | CS03084 | Inconsistent index predicate text/dependency metadata (42P17) |
 | New (#1631, SQ-K1) | CS03085 | Invalid per-column index key orders or directed primary-key metadata (42P17) |
+| New | CS03086 | An INCLUDE list repeats a key or included column, or the index exceeds 32 key and included columns together |
 | COHSQLP001 | CS03101 | Schema/constraints |
 | COHSQLP002 | CS03102 | Schema/constraints |
 | COHSQLP003 | CS03103 | Schema/constraints |
 | COHSQLP004 | CS03104 | Retired (#1778): every schema apply uses joint publication and CS03402/CS03403 |
-| COHSQLP005 | CS03105 | Compiled-schema policy refusal, including explicit apply of an earlier first-applied declaration with non-Safe steps, dropped-table/column re-creation or existing-data validation; rollback ignores destructive opt-in; non-literal compiled DEFAULT (imperative apply and script generation; Build phase 3 leads its message with CS03101) (#1779, #1788) |
+| COHSQLP005 | CS03105 | The typed schema would adopt an index with SQL INCLUDE columns, or another compiled-schema policy refuses the change, including explicit apply of an earlier first-applied declaration with non-Safe steps, dropped-table/column re-creation or existing-data validation; rollback ignores destructive opt-in; non-literal compiled DEFAULT (imperative apply and script generation; Build phase 3 leads its message with CS03101) (#1779, #1788) |
 | New (#1447, SQ-A3) | CS03402 | Joint preparation/space admission failed or unpublished target/route discarded; old schema retained, unsafe-storage latches still apply |
 | New (#1447, SQ-A3 fix) | CS03403 | Joint publication commit unconfirmed; recovery determines old/new schema |
 | New (#1447, SQ-A3 fix) | CS03404 | Session relation creation or table rename names an unpublished table reserved by a pending joint plan |
@@ -314,7 +315,7 @@ structured-carrier messages remain unprefixed.
 | COHSQLE032 | CS05032 | Execution/budgets |
 | COHSQLE036 | CS05036 | Repeated target modification by ON CONFLICT or MERGE |
 | COHSQLE040 | CS05040 | Execution/budgets |
-| COHSQLE042 | CS05042 | Execution/budgets |
+| COHSQLE042 | CS05042 | An execution limit is exceeded, including when one row version’s encoded index payload exceeds 1,024 bytes (54000) |
 | COHSQLE043 | CS05043 | Execution/budgets |
 | COHSQLE045 | CS05045 | Execution/budgets |
 | COHSQLE057 | CS05057 | Execution/budgets |
@@ -351,7 +352,7 @@ structured-carrier messages remain unprefixed.
 | New (#1792, SQ-J3 fix) | CS05097 | Syntactic or expanded target list exceeds 1,664 entries (54011); reports limit and attempted count |
 | New | CS05098 | Deferred foreign-key checks and their rollback records exceed the transaction memory budget |
 | New | CS05099 | The deterministic work charge for one regular-expression evaluation exceeds its limit |
-| COHSQLE041 | CS06041 | SQL storage/durability failure, including refusal of earlier record-space formats before any file write; current format 40 retains applied-schema history and per-index owners (#1779, #1808) |
+| COHSQLE041 | CS06041 | A SQL storage or durability operation fails, including when the database record-space marker differs from the supported format 41. The marker check precedes any file write |
 | COHSQLE058 | CS06058 | Storage/durability |
 
 SQLSTATE meanings remain those in [the SQL dialect](../../Assimalign.Cohesion.Database.Sql.Language/docs/DIALECT.md); the Cohesion identities changed, not ISO/PostgreSQL SQLSTATE values.

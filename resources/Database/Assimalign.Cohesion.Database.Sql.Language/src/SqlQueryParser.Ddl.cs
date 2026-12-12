@@ -132,6 +132,21 @@ public sealed partial class SqlQueryParser
             SkipToClosingParenthesis(ref lexer);
         }
 
+        IReadOnlyList<string> includedColumns = Array.Empty<string>();
+        if (IsWord(ref lexer, "INCLUDE"))
+        {
+            RequireSchemaClause(ref lexer, SqlClauses.IndexInclude);
+            Advance(ref lexer);
+            if (lexer.Current.Type == TokenType.LeftParen)
+            {
+                includedColumns = ParseInsertColumnList(ref lexer).AsReadOnly();
+            }
+            else
+            {
+                AddExpectedDiagnostic(ref lexer, "'('");
+            }
+        }
+
         SqlExpression? predicate = null;
         if (IsKeyword(ref lexer, "WHERE"))
         {
@@ -140,7 +155,7 @@ public sealed partial class SqlQueryParser
             predicate = ParseExpression(ref lexer);
         }
 
-        return new SqlCreateIndexExpression(indexName, table, columns, keyOrders, isUnique, ifNotExists, predicate, null,
+        return new SqlCreateIndexExpression(indexName, table, columns, keyOrders, includedColumns, isUnique, ifNotExists, predicate, null,
             Location.Create(1, 1, pos, _lastTokenEnd));
     }
 

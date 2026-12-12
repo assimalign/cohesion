@@ -527,7 +527,7 @@ public sealed class SqlLanguageConformanceTests
         // Named savepoint controls (#1726, XT-4) add exactly three measured clauses.
         // SQL/JSON query functions (#1722, SQ-N2) add three measured expression clauses.
         // Table COPY TO STDOUT (#1724, SQ-C1) adds one measured streaming clause.
-        SqlLanguageProfile.Instance.Clauses.Count().ShouldBe(97);
+        SqlLanguageProfile.Instance.Clauses.Count().ShouldBe(98);
         RequireExecutionCases(SqlLanguageProfile.Instance.Clauses, cases);
         cases.Keys.Except(SqlLanguageProfile.Instance.Clauses).ShouldBeEmpty("Cases must describe the current profile.");
 
@@ -1501,6 +1501,14 @@ public sealed class SqlLanguageConformanceTests
                 session.LastStatementMetrics!.AccessPath.ShouldBe("scan");
                 await SqlConstraintAssertions.ThrowAsync(() => ExecuteAsync(session, "UPDATE t SET age=1 WHERE id=4;"));
             }),
+        [SqlClauses.IndexInclude] = new("CREATE INDEX IF NOT EXISTS ix_payload ON t(age) INCLUDE (name);", _seed,
+            expression => expression is SqlCreateIndexExpression { IncludedColumns: ["name"] },
+            async (session, _) =>
+            {
+                await ExecuteAsync(session, "CREATE INDEX IF NOT EXISTS ix_payload ON t(age) INCLUDE (id);");
+                await ExpectRowsAsync(session, "SELECT column_name, direction FROM information_schema.indexes WHERE index_name='ix_payload' ORDER BY ordinal_position;",
+                    [["age", null], ["name", "INCLUDE"]]);
+            }),
         [SqlClauses.IndexKeyOrder] = new("CREATE INDEX ix_order ON t(age DESC,name);", _seed,
             expression => expression is SqlCreateIndexExpression create && create.KeyOrders[0] == SqlIndexKeyOrder.DescendingNullsLast &&
                 create.KeyOrders[1] == SqlIndexKeyOrder.AscendingNullsFirst,
@@ -1806,6 +1814,50 @@ public sealed class SqlLanguageConformanceTests
         await ExpectRowsAsync(session, "SELECT COUNT(*) FROM t;", [[4L]]);
         await ExecuteAsync(session, "ROLLBACK;");
         await ExpectRowsAsync(observer, "SELECT COUNT(*) FROM t;", [[3L]]);
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Sql] - Index INCLUDE binds live, distinct non-key columns")]
+    [InlineData("k", "CS03086")]
+    [InlineData("v,V", "CS03086")]
+    [InlineData("absent", "CS01015")]
+    public async Task ExecuteAsync_InvalidIncludedColumn_ShouldRefuseBeforeBuilding(string columns, string code)
+    {
+        // Arrange
+        await using var engine = SqlDatabaseEngine.Create("include-admission", new());
+        var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
+        await using var session = await database.CreateSessionAsync(CancellationToken.None);
+        await ExecuteAsync(session, "CREATE TABLE t(k INT, v TEXT)");
+        await ExecuteAsync(session, "CREATE INDEX existing ON t(k)");
+
+        // Act
+        var failure = await Should.ThrowAsync<DatabaseException>(() => ExecuteAsync(session, "CREATE INDEX ix ON t(k) INCLUDE (" + columns + ")"));
+        var guarded = await Should.ThrowAsync<DatabaseException>(() => ExecuteAsync(session, "CREATE INDEX IF NOT EXISTS existing ON t(k) INCLUDE (" + columns + ")"));
+
+        // Assert
+        failure.Diagnostics.ShouldContain(diagnostic => diagnostic.Code == code);
+        guarded.Diagnostics.ShouldContain(diagnostic => diagnostic.Code == code);
+        await ExpectRowsAsync(session, "SELECT column_name FROM information_schema.indexes WHERE index_name='ix'", []);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Sql] - Index INCLUDE admits up to 32 key and payload columns together")]
+    public async Task ExecuteAsync_IncludeColumnLimit_ShouldCountKeysAndIncludedColumns()
+    {
+        // Arrange
+        await using var engine = SqlDatabaseEngine.Create("include-width", new());
+        var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
+        await using var session = await database.CreateSessionAsync(CancellationToken.None);
+        string[] names = Enumerable.Range(1, 33).Select(i => "c" + i).ToArray();
+        await ExecuteAsync(session, "CREATE TABLE t(" + string.Join(", ", names.Select(column => column + " INT")) + ")");
+
+        // Act
+        await ExecuteAsync(session, "CREATE INDEX ix ON t(c1) INCLUDE (" + string.Join(", ", names.Skip(1).Take(31)) + ")");
+        await ExecuteAsync(session, "CREATE INDEX keys_only ON t(" + string.Join(", ", names) + ")");
+        var failure = await Should.ThrowAsync<DatabaseException>(() => ExecuteAsync(session,
+            "CREATE INDEX too_wide ON t(c1, c2) INCLUDE (" + string.Join(", ", names.Skip(2)) + ")"));
+
+        // Assert
+        failure.Diagnostics.ShouldContain(diagnostic => diagnostic.Code == "CS03086");
+        await ExpectRowsAsync(session, "SELECT COUNT(*) FROM cohesion_schema.indexes WHERE index_name='ix'", [[32L]]);
     }
 
     private static Task<DatabaseResult> ExecuteAsync(SqlDatabaseSession session, string statement)

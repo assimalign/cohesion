@@ -71,7 +71,7 @@ internal sealed partial class SqlPlanExecutor
             long root = registration.RootPageId;
             ulong owner = _indexManager.PageOwner(registration);
             long processed = 0;
-            int maximumKey = 0;
+            int maximumEntry = 28;
 
             // Each bracket is bounded; no table-sized storage gate prevents another table
             // from committing. The table lock and snapshot pin outlive every bracket.
@@ -83,10 +83,9 @@ internal sealed partial class SqlPlanExecutor
                 if (statement.CheckpointCopy)
                 {
                     foreach (var version in included)
-                    { maximumKey = Math.Max(maximumKey, BuildIndexKey(table, ordinals, version.Values, metadata?.KeyOrders).Length); }
+                    { maximumEntry = Math.Max(maximumEntry, BuildEntryWidth(table, metadata, ordinals, version.Values)); }
                     int height = SqlSchemaProvisioner.JointTreeHeight(_storage, root, owner, out int free);
-                    int entryBytes = maximumKey + 28;
-                    if (free < included.Length * entryBytes) { height += SqlSchemaProvisioner.JointTreeGrowth(included.Length, entryBytes); }
+                    if (free < included.Length * maximumEntry) { height += SqlSchemaProvisioner.JointTreeGrowth(included.Length, maximumEntry); }
                     touches = included.Length * (4L * height + 3);
                     allocations = included.Length * 2L * height;
                     statement.ObserveCopyJournalStart(_storage.JournalLength);
@@ -105,7 +104,7 @@ internal sealed partial class SqlPlanExecutor
                         cancellationToken.ThrowIfCancellationRequested();
                         var key = BuildIndexKey(table, ordinals, version.Values, metadata?.KeyOrders);
                         await index.InsertVersionAsync(bracket, key, SqlRecordLocation.Pack(version.Location.PageId, version.Location.SlotIndex),
-                            version.Writer, version.Deleter, cancellationToken).ConfigureAwait(false);
+                            version.Writer, version.Deleter, BuildIndexPayload(table, metadata, version.Values), cancellationToken).ConfigureAwait(false);
                     }
                     statement.AddCopyAllocations(allocationStart);
                     IndexBuildBoundary?.Invoke("chunk-before-commit", included.Length, _storage.JournalLength);

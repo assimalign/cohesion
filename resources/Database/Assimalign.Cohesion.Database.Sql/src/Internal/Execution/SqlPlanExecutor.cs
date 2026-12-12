@@ -1353,6 +1353,35 @@ internal sealed partial class SqlPlanExecutor
         return key;
     }
 
+    // The ordered column vector and its types live in the SQL catalog. Each component
+    // uses the row representation, including original CHAR padding, collation-sensitive
+    // spelling and temporal offset. MVCC stamps and row reference live in the leaf.
+    private static ReadOnlyMemory<byte> BuildIndexPayload(SqlCatalogTable table, SqlCatalogIndex? index, object?[] values)
+    {
+        if (index is null || index.IncludedColumns.Count == 0) { return ReadOnlyMemory<byte>.Empty; }
+        var writer = new DatabaseKeyWriter();
+        for (int i = 0; i < index.IncludedColumns.Count; i++)
+        {
+            int ordinal = FindColumnOrdinal(table, index.IncludedColumns[i]);
+            SqlRowCodec.AppendValue(writer, table.Columns[ordinal].Type.Type, values[ordinal]);
+        }
+        if (writer.Length > BTreeIndex.MaxPayloadLength)
+        {
+            throw SqlEvaluationException.IndexPayloadTooLarge($"{table.Schema}.{table.Name}", index.Name,
+                writer.Length, BTreeIndex.MaxPayloadLength);
+        }
+        return writer.ToArray();
+    }
+
+    // The two-byte payload length only exists on nonempty entries. Treating leaf
+    // widths as a separator bound is conservative: internal nodes carry no payload.
+    private int BuildEntryWidth(SqlCatalogTable table, SqlCatalogIndex? index, int[] keyOrdinals, object?[] values)
+    {
+        int size = BuildIndexKey(table, keyOrdinals, values, index?.KeyOrders).Length + 28;
+        if (index is null || index.IncludedColumns.Count == 0) { return size; }
+        return size + 2 + BuildIndexPayload(table, index, values).Length;
+    }
+
     /// <summary>
     /// Collects lock hashes for existing values without validating or building nonunique keys.
     /// </summary>
@@ -1442,9 +1471,13 @@ internal sealed partial class SqlPlanExecutor
                 if (PartialNullKey(liveIndex.Metadata, liveIndex.KeyOrdinals, values))
                 {
                     await liveIndex.Index.InsertVersionAsync(bracket, key, entryReference, statement.Transaction.Sequence,
-                        TransactionSequence.None, cancellationToken).ConfigureAwait(false);
+                        TransactionSequence.None, BuildIndexPayload(table, liveIndex.Metadata, values), cancellationToken).ConfigureAwait(false);
                 }
-                else { await liveIndex.Index.InsertAsync(statement.Transaction, key, entryReference, cancellationToken).ConfigureAwait(false); }
+                else
+                {
+                    await liveIndex.Index.InsertAsync(statement.Transaction, key, entryReference,
+                        BuildIndexPayload(table, liveIndex.Metadata, values), cancellationToken).ConfigureAwait(false);
+                }
             }
             catch (IndexUniqueViolationException)
             {
@@ -1722,9 +1755,7 @@ internal sealed partial class SqlPlanExecutor
             _definitions.Get(prepared, cancellationToken);
         }
 
-        var droppedIndexes = _catalog.GetIndexes(current.ObjectId).Where(index => index.Predicate is not null &&
-            (index.PredicateColumns.Contains(plan.ColumnName, StringComparer.OrdinalIgnoreCase) ||
-             index.ColumnNames.Contains(plan.ColumnName, StringComparer.OrdinalIgnoreCase))).ToArray();
+        var droppedIndexes = _catalog.GetIndexes(current.ObjectId).Where(index => index.RetiresOnColumnDrop(plan.ColumnName)).ToArray();
         foreach (var index in droppedIndexes) { EnsureCanChange(index.Owner, index.Name, index.OwningSchema, "ALTER TABLE DROP COLUMN dependency", statement); }
 
         // The authoritative step: the catalog checks the drop again under its own lock
@@ -1883,7 +1914,10 @@ internal sealed partial class SqlPlanExecutor
         var metadata = new SqlCatalogIndex(plan.Table.ObjectId, plan.IndexName, plan.ColumnNames, plan.IsUnique,
             statement.ProvisioningSchema is null ? DatabaseObjectOwner.Adhoc : DatabaseObjectOwner.Schema,
             statement.ProvisioningSchema, predicate: plan.PartialIndex?.Predicate,
-            predicateColumns: plan.PartialIndex?.PredicateColumns, predicateFunctionCalls: plan.PartialIndex?.PredicateFunctionCalls, keyOrders: plan.KeyOrders);
+            predicateColumns: plan.PartialIndex?.PredicateColumns, predicateFunctionCalls: plan.PartialIndex?.PredicateFunctionCalls, keyOrders: plan.KeyOrders)
+        {
+            IncludedColumns = plan.IncludedColumns,
+        };
         if (metadata.Predicate is not null) { _definitions.GetIndexPredicate(plan.Table, metadata, cancellationToken); }
         var definition = new IndexDefinition(plan.IndexName, IndexKind.BTree, plan.IsUnique);
         bool registered = false;

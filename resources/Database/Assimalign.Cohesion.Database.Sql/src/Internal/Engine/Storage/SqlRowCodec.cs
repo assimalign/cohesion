@@ -55,7 +55,8 @@ internal static class SqlRowCodec
     /// <summary>
     /// The format version of the database's data storage (rows and the index
     /// trees that share its file set) this engine reads and writes, persisted in
-    /// the catalog. Format 40 stores foreign-key timing in table extension 9.
+    /// the catalog. Format 41 records ordered INCLUDE columns and their leaf payload tuple.
+    /// Format 40 stores foreign-key timing in table extension 9.
     /// Format 39 added physical index owners. Format 38 added hash-only applied-schema history (kind 20, #1779);
     /// 37 requires joint publication for every deferred migration (#1778);
     /// 36 makes zero key order ASC NULLS FIRST, matching ORDER BY (#1787);
@@ -96,7 +97,7 @@ internal static class SqlRowCodec
     /// There is no upgrade path (owner decisions of 2026-10-01 and 2026-10-02;
     /// upgrades are #1152).
     /// </summary>
-    internal const int RecordSpaceFormatVersion = 40;
+    internal const int RecordSpaceFormatVersion = 41;
 
     /// <summary>
     /// The size of the fixed version-stamp header preceding the tuple payload.
