@@ -101,8 +101,9 @@ public sealed class VersionPurgeRefusalTests
         // Arrange
         var clock = new ManualTimeProvider();
         await using var engine = CreateEngine(clock);
-        var database = await engine.CreateDatabaseAsync("test", CancellationToken.None);
         var worker = engine.Workers.OfType<KeyValueVersionPurgeWorker>().Single();
+        await using var pump = await PausedPump.CreateAsync(worker, engine.UndoDeferredSignal);
+        var database = await engine.CreateDatabaseAsync("test", CancellationToken.None);
         int owner = 0;
         worker.BeforeFullPass = _ =>
         {
