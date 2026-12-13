@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <RootNamespace>Assimalign.Cohesion.Ide.Tests</RootNamespace>
+        <IsPackable>false</IsPackable>
+    </PropertyGroup>
+    <ItemGroup>
+        <!-- Deviates from the repo CohesionProjectReference rule per design decision: the name resolver indexes libraries/ and resources/ only (build/Targets/Build.References.Projects.targets:42); tooling/ is outside its roots. -->
+        <ProjectReference Include="../src/Assimalign.Cohesion.Ide.csproj" />
+    </ItemGroup>
+</Project>

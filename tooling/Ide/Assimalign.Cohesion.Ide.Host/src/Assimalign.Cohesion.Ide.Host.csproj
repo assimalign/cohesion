@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <RootNamespace>Assimalign.Cohesion.Ide.Host</RootNamespace>
+        <OutputType>Exe</OutputType>
+        <PublishAot>true</PublishAot>
+        <IsPackable>false</IsPackable>
+    </PropertyGroup>
+    <ItemGroup>
+        <!-- Deviates from the repo CohesionProjectReference rule per design decision: the name resolver indexes libraries/ and resources/ only (build/Targets/Build.References.Projects.targets:42); tooling/ is outside its roots. -->
+        <ProjectReference Include="../../Assimalign.Cohesion.Ide/src/Assimalign.Cohesion.Ide.csproj" />
+        <ProjectReference Include="../../Assimalign.Cohesion.Ide.Database/src/Assimalign.Cohesion.Ide.Database.csproj" />
+    </ItemGroup>
+</Project>

@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
+  <data name="InvalidRequest" xml:space="preserve"><value>Expected a JSON-RPC 2.0 request with a method and a string or numeric request id.</value></data>
+  <data name="RequestIdInUse" xml:space="preserve"><value>A request with this id is already in progress.</value></data>
+  <data name="SessionNotInitialized" xml:space="preserve"><value>Call cohesion/initialize before making requests.</value></data>
+  <data name="SessionAlreadyInitialized" xml:space="preserve"><value>This session has already been initialized.</value></data>
+  <data name="SessionClosed" xml:space="preserve"><value>The session has shut down.</value></data>
+  <data name="VersionMismatch" xml:space="preserve"><value>The host requires contract version {0}.</value></data>
+  <data name="UnknownMethod" xml:space="preserve"><value>Unknown request method '{0}'.</value></data>
+  <data name="UnknownTool" xml:space="preserve"><value>Unknown tool '{0}'.</value></data>
+  <data name="UnknownLanguage" xml:space="preserve"><value>No tool handles language '{0}'.</value></data>
+  <data name="InvalidParameters" xml:space="preserve"><value>Invalid or missing parameters for '{0}'.</value></data>
+  <data name="InvalidSelection" xml:space="preserve"><value>Supply both selection offsets in document order within the text.</value></data>
+  <data name="InvalidPage" xml:space="preserve"><value>Supply a nonnegative offset and a positive row count.</value></data>
+  <data name="UnknownTable" xml:space="preserve"><value>The panel has closed or the table is unknown.</value></data>
+  <data name="RequestCancelled" xml:space="preserve"><value>Request cancelled.</value></data>
+</root>

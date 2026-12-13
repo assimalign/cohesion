@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
+  <data name="SettingsInvalid" xml:space="preserve"><value>Database settings must be an object with an optional connections array.</value></data>
+  <data name="ArgumentsInvalid" xml:space="preserve"><value>Supply a JSON object with the command fields.</value></data>
+  <data name="FieldInvalid" xml:space="preserve"><value>Enter a valid value for {0}.</value></data>
+  <data name="EndpointInvalid" xml:space="preserve"><value>Use cohesion-db://host:port or host[:port] with a port from 1 to 65535.</value></data>
+  <data name="ConnectionExists" xml:space="preserve"><value>A connection with this name already exists.</value></data>
+  <data name="NodeUnknown" xml:space="preserve"><value>This Database node is unavailable. Refresh the tree and select a current node.</value></data>
+  <data name="ActionInvalid" xml:space="preserve"><value>The action is unavailable on this Database node.</value></data>
+  <data name="SelectionInvalid" xml:space="preserve"><value>Provide both selection offsets in ascending order within the document.</value></data>
+  <data name="QueryTargetInvalid" xml:space="preserve"><value>Select a database with the model matching the query language.</value></data>
+  <data name="ModelInvalid" xml:space="preserve"><value>Choose Sql, Documents, Graph, KeyValue or Blob.</value></data>
+</root>

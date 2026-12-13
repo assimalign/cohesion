@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <RootNamespace>Assimalign.Cohesion.Ide</RootNamespace>
+        <IsPackable>false</IsPackable>
+    </PropertyGroup>
+    <!-- The version 1 wire contract compares opaque identifiers by exact spelling. -->
+    <ItemGroup>
+        <CohesionValueType Include="ValueObjects\ToolNodeId.cs" ObjectRuntimeType="String"
+            ObjectNamespace="$(RootNamespace)" ObjectComparison="Ordinal"
+            ObjectHasIsValidMethod="true" ObjectHasImplicitOperators="true" />
+        <CohesionValueType Include="ValueObjects\ToolActionId.cs" ObjectRuntimeType="String"
+            ObjectNamespace="$(RootNamespace)" ObjectComparison="Ordinal"
+            ObjectHasIsValidMethod="true" ObjectHasImplicitOperators="true" />
+    </ItemGroup>
+</Project>
