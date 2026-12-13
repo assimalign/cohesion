@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics.Tracing;
+using System.Net;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -49,6 +50,7 @@ public abstract class DatabaseServer : IAsyncDisposable
 
     private readonly DatabaseEngine _engine;
     private readonly SemaphoreSlim _lifecycleGate = new(1, 1);
+    private EndPoint? _endPoint;
     private int _lifecycle = created;
 
     /// <summary>
@@ -66,6 +68,15 @@ public abstract class DatabaseServer : IAsyncDisposable
     /// Gets the engine this server fronts.
     /// </summary>
     public DatabaseEngine Engine => _engine;
+
+    /// <summary>
+    /// Gets the local address bound by the server's listener, or <see langword="null"/> until it binds.
+    /// </summary>
+    /// <remarks>
+    /// The server records the address before it starts accepting connections. This includes the
+    /// assigned port when the listener requested port zero. The address remains available after stop.
+    /// </remarks>
+    public EndPoint? EndPoint => Volatile.Read(ref _endPoint);
 
     /// <summary>
     /// Gets a point-in-time snapshot of the sessions currently active on this server. Never null;
@@ -168,6 +179,25 @@ public abstract class DatabaseServer : IAsyncDisposable
     /// </summary>
     /// <returns>A task that completes once the server is stopped.</returns>
     public ValueTask DisposeAsync() => new(StopAsync());
+
+    /// <summary>
+    /// Records the local address bound by the listener.
+    /// </summary>
+    /// <param name="endPoint">The listener's actual bound address.</param>
+    /// <remarks>
+    /// Call once in <see cref="StartCoreAsync"/> immediately after the listener binds successfully
+    /// and before starting the accept loop.
+    /// </remarks>
+    /// <exception cref="ArgumentNullException"><paramref name="endPoint"/> is null.</exception>
+    /// <exception cref="InvalidOperationException">The bound address was already recorded.</exception>
+    protected void SetEndPoint(EndPoint endPoint)
+    {
+        ArgumentNullException.ThrowIfNull(endPoint);
+        if (Interlocked.CompareExchange(ref _endPoint, endPoint, null) is not null)
+        {
+            throw new InvalidOperationException(ErrorMessages.ServerEndPointAlreadySet);
+        }
+    }
 
     /// <summary>
     /// Binds the leaf's listener and starts accepting. Called once, under the lifecycle gate, on an

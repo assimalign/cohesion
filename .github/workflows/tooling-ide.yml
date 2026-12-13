@@ -5,6 +5,7 @@ on:
       - 'tooling/Ide/**'
       - 'libraries/Connections/Assimalign.Cohesion.Connections.Tcp/**'
       - 'resources/Database/**'
+      - 'assets/schemas/cohesion.run.json'
       - 'build/**'
       - '.github/workflows/tooling-ide.yml'
       # Shared build infrastructure that every project in this workflow compiles with.
@@ -19,6 +20,7 @@ on:
       - 'tooling/Ide/**'
       - 'libraries/Connections/Assimalign.Cohesion.Connections.Tcp/**'
       - 'resources/Database/**'
+      - 'assets/schemas/cohesion.run.json'
       - 'build/**'
       - '.github/workflows/tooling-ide.yml'
       # Shared build infrastructure that every project in this workflow compiles with.

@@ -8,6 +8,7 @@ on:
       # Includes the five model Protocol src/tests/shared trees and the client-only AOT canary.
       # Includes Storage/fixtures/Assimalign.Cohesion.Database.Storage.TempFixture, the killed-process spill fixture.
       - 'resources/Database/**'
+      - 'assets/schemas/cohesion.run.json'
       - '!resources/Database/**/*.slnx'
       - '!resources/Database/**/*.md'
       # The E2E job packs the SDK chain the SampleHost builds on (base and Database SDKs) through
@@ -38,6 +39,7 @@ on:
       # Includes the five model Protocol src/tests/shared trees and the client-only AOT canary.
       # Includes Storage/fixtures/Assimalign.Cohesion.Database.Storage.TempFixture, the killed-process spill fixture.
       - 'resources/Database/**'
+      - 'assets/schemas/cohesion.run.json'
       - '!resources/Database/**/*.slnx'
       - '!resources/Database/**/*.md'
       # The E2E job packs the SDK chain the SampleHost builds on (base and Database SDKs) through

@@ -38,7 +38,54 @@ indexes `tooling/` too. No run-time type discovery is necessary. The tool reads 
 documents with `Utf8JsonWriter` and leaves protocol serialization to the contract's generated
 metadata.
 
-## Connections and lifetime
+## Running locally
+
+The Database tree starts with **Running locally** (`local`), followed by **Connections**.
+The first root request runs a scan and starts a two-second timer. Disposal stops the timer
+and closes the local workspaces. Construction, configuration and change subscriptions
+start no scans. **Refresh** (`database.local.refresh`) scans immediately and returns
+`local` in `changedNodes`.
+
+Each [Local Database program](../../../../resources/Database/Assimalign.Cohesion.Database.Hosting/docs/DESIGN.md#local-connection-file)
+publishes a [version 1 connection file](../../../../assets/schemas/cohesion.run.json)
+in `~/.cohesion/run/`. The tool links the internal `ConnectionFiles` module from
+Database.Hosting, so both sides use the same format and process checks without loading
+the hosting assembly. The snapshot lists databases open when the program started.
+
+Each scan reads `*.json` files up to 64 KiB. It skips symbolic links and, on Unix,
+files writable by the group or others. All resource kinds count toward the limit of 64.
+The parser skips other kinds and ignores unknown properties. Each `database` resource
+can have up to 16 endpoints and 256 databases. Strings are limited to 512 characters.
+Application, engine and database names must contain a non-whitespace character.
+Malformed files and other schema versions stay on disk.
+Only a parsed file whose process is gone or whose UTC start time differs by more than
+two seconds is deleted, on a best-effort basis. If access to the start time is denied,
+the program counts as live. A missing directory yields an empty list.
+
+Only files with at least one `database` resource appear in the tree. Each program appears
+by application name with its PID. Expand it to see engines by name
+and model, then their open databases. The first usable `cohesion-db://` endpoint must have
+an IP literal or `localhost` and an explicit port. An engine without one is skipped.
+Local sessions use the `anonymous` principal. The tool maps `Document` to `Documents`
+and `KeyValueStore` to `KeyValue`. `Sql`, `Graph` and `Blob` keep their names.
+New models can appear in version 1 files. The tool keeps each nonempty model name and
+shows unsupported engines as **Custom engine (not supported)** or, for example,
+**TimeSeries engine (not supported)**. An engine with an empty database list shows
+**No open databases**.
+
+The program id is `local:<URI-escaped file stem>:<UTC start ticks>`. The stem omits
+the final `.json` and keeps any sequence suffix, so two applications sharing a process
+have distinct ids. The engine and database each append a colon and a URI-escaped name.
+Manual ids start with `connection:`, even if a connection
+is named after a local node. A rescan preserves a running database's id and reuses its
+workspace while the model and endpoint match. Restarting the program changes its id,
+so an old query document cannot run against the replacement. Scans and refreshes run
+one at a time. The tool skips a database whose workspace cannot be created and adds
+each program's nodes to the snapshot together. A change in program membership or
+content replaces the snapshot, sends one `local` change and disposes workspaces that
+dropped out. Polling continues on the next tick after a failed scan.
+
+## Manual connections and workspace lifetime
 
 The following object belongs under `settings["cohesion.database"]` in `cohesion/initialize`.
 
@@ -62,7 +109,7 @@ window and compared ordinally after trimming. The model is one of `Sql`, `Docume
 `KeyValue` or `Blob`. An endpoint can also be a host with an optional port. The default port is
 5740. A missing principal means `anonymous`. The host never persists connections.
 
-Node identifiers are opaque to the shell. Database ids incorporate the connection name, model,
+Node identifiers are opaque to the shell. Manual database ids incorporate the connection name, model,
 endpoint, database and principal. Removing a connection and reusing its name for a different
 target cannot redirect a previously opened query document. Catalog node ids include escaped
 identifier components, so a slash in a name cannot change its position in the tree.
@@ -79,16 +126,23 @@ the rental and client. Shutdown completes the change stream and disposes every r
 workspace. Adding or removing a connection returns the Connections node in `changedNodes`.
 Opening a container returns its database node there. These commands send no separate tree
 notification. Successful catalog DDL in a query reports the database node through
-`WatchChangesAsync`. Phase 2 will use that stream for connection file changes as well.
+`WatchChangesAsync`, the same stream that reports changes to **Running locally**.
 
 ## Tree and execution
 
-The database node is supplied by the connection settings. SQL's `INFORMATION_SCHEMA.TABLES`
-reports both `BASE TABLE` and `VIEW` through `SqlConnection`. One ordered query can populate
-either folder and retain schema information. `COHESION_SCHEMA.OBJECT_OWNERSHIP` also includes
-other object kinds, so it is unnecessary for this tree. Documents uses `GetCollectionsAsync`.
-Preview queries quote each server-provided identifier separately, double embedded quotes and
-use `LIMIT 100`. An incoming node id can select a known preview but cannot supply statement text.
+Local and manual databases share the same workspace actions and catalog queries. SQL reads
+`INFORMATION_SCHEMA.SCHEMATA` in name order so even an empty schema appears. It hides the
+reserved `INFORMATION_SCHEMA` and `COHESION_SCHEMA` namespaces. Each schema has **Tables**
+and **Views** folders. Expanding one queries `INFORMATION_SCHEMA.TABLES` with the schema
+name and relation type bound as parameters. The results show only the relation names.
+An unavailable catalog produces **Catalog unavailable** under the requested node.
+
+The schema id is `{database}/schema/{escaped schema}`. A folder adds `/tables` or `/views`
+and a relation adds `/{escaped name}`. Escaping each segment keeps slashes in names
+distinct from path separators. **Select first 100 rows** runs a schema-qualified query.
+Preview queries quote each server-provided identifier separately, double embedded quotes
+and use `LIMIT 100`. An incoming node id can select a known preview but cannot supply
+statement text. Documents uses `GetCollectionsAsync`.
 
 `database.query.new` opens a document with the database id and `sql`, `oql` or `gql`. File names
 and extensions play no role. Selection offsets form a half-open UTF-16 range. The shared
@@ -151,7 +205,6 @@ A new model needs its client and DTO references, connection factory branch, data
 wire integration tests. A query model also registers its language, parser and result conversion.
 The shared view vocabulary lets a shell render these actions without model-specific controls.
 
-Phase 1 has only manual connections. Phase 2 adds connection files and **Running locally**.
 Current clients send a principal without credential evidence. Credentials come with the Visual
 Studio and VS Code secret stores in phases 3 and 4 respectively. Phase 5 brings the language
 server and additional wire listing verbs, including the support needed to discover databases

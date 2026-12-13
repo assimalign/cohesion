@@ -1,0 +1,402 @@
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+
+using Shouldly;
+using Xunit;
+
+using Assimalign.Cohesion.Database.Hosting.Internal;
+using Assimalign.Cohesion.Database.Sql;
+using Assimalign.Cohesion.Ide.Database.Internal;
+
+namespace Assimalign.Cohesion.Ide.Database.Tests;
+
+/// <summary>
+/// Exercises local discovery with isolated connection directories and real process identities.
+/// </summary>
+public sealed class LocalDatabaseTests
+{
+    /// <summary>
+    /// A running query target keeps its session across updates and expires with its program.
+    /// </summary>
+    /// <returns>The polling and query check.</returns>
+    [Fact(DisplayName = "Cohesion Test [Tooling.Ide.Database] - Watch: Should discover a live program, retain its SQL session and retire it on removal")]
+    public async Task WatchChanges_LiveProgram_ShouldKeepQueryTargetUntilRemovalAsync()
+    {
+        // Arrange
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        var token = timeout.Token;
+        using var program = new DatabaseProgram();
+        var builder = SqlDatabaseEngine.CreateBuilder("orders");
+        builder.Options.RootPath = program.RootPath;
+        await using var engine = await builder.AddDatabase("smoke").AddServer(program.Configure).BuildAsync(token);
+        string endpoint = await program.StartAsync(engine, token);
+        var resource = new ConnectionResource("database", "orders", "Sql",
+            ["cohesion-db://invalid.example:5740", $"cohesion-db://{endpoint}", "cohesion-db://localhost:1"], ["smoke"]);
+        var file = LocalFile(resource);
+        string directory = Path.Combine(program.RootPath, "run");
+        await using var tool = new DatabaseTool(directory, TimeSpan.FromMilliseconds(50));
+        await using var changes = tool.WatchChangesAsync(token).GetAsyncEnumerator();
+        var local = (await tool.GetChildrenAsync(null, token))[0];
+        (await tool.GetChildrenAsync(local.Id, token)).ShouldBeEmpty();
+
+        // Act
+        Directory.CreateDirectory(directory);
+        string path = Publish(directory, file);
+        (await changes.MoveNextAsync()).ShouldBeTrue();
+        changes.Current.ShouldBe(local.Id);
+        var application = (await tool.GetChildrenAsync(local.Id, token)).ShouldHaveSingleItem();
+        var server = (await tool.GetChildrenAsync(application.Id, token)).ShouldHaveSingleItem();
+        var database = (await tool.GetChildrenAsync(server.Id, token)).ShouldHaveSingleItem();
+        var opened = await tool.InvokeAsync(Command(database), cancellationToken: token);
+        var query = new QueryRequest("sql", "SELECT 42;", opened.OpenDocument.ShouldNotBeNull().TargetNodeId);
+        var first = await tool.ExecuteAsync(query, token);
+        var session = engine.Servers.Single().Sessions.Single();
+        Publish(directory, file with { Resources = [resource with { Databases = ["smoke", "sibling"] }] });
+        (await changes.MoveNextAsync()).ShouldBeTrue();
+        changes.Current.ShouldBe(local.Id);
+        var updated = await tool.GetChildrenAsync(server.Id, token);
+        var second = await tool.ExecuteAsync(query, token);
+
+        // Assert
+        application.Label.ShouldBe(file.Application);
+        application.Description.ShouldBe($"PID {Environment.ProcessId}");
+        server.Label.ShouldBe("orders");
+        server.Description.ShouldBe("Sql");
+        database.Label.ShouldBe("smoke");
+        query.TargetNodeId.ShouldBe(database.Id);
+        first.Views.OfType<TableView>().Single().Rows.Single().Single().ShouldBe("42");
+        updated.Select(node => node.Label).ShouldBe(["smoke", "sibling"]);
+        updated[0].Id.ShouldBe(database.Id);
+        second.Views.OfType<TableView>().Single().Rows.Single().Single().ShouldBe("42");
+        engine.Servers.Single().Sessions.Single().ShouldBeSameAs(session);
+
+        File.Delete(path);
+        (await changes.MoveNextAsync()).ShouldBeTrue();
+        changes.Current.ShouldBe(local.Id);
+        (await tool.GetChildrenAsync(local.Id, token)).ShouldBeEmpty();
+        var failure = await Should.ThrowAsync<ToolException>(() => tool.ExecuteAsync(query, token).AsTask());
+        failure.Code.ShouldBe(ToolErrorCode.UnknownNode);
+    }
+
+    /// <summary>
+    /// Identical inventories published by one process must have independent query targets.
+    /// </summary>
+    /// <returns>The file identity check.</returns>
+    [Fact(DisplayName = "Cohesion Test [Tooling.Ide.Database] - Scan: Should distinguish two programs hosted in one process across refreshes")]
+    public async Task GetChildren_SharedProcess_ShouldKeepDistinctProgramAndDatabaseIdsAsync()
+    {
+        // Arrange
+        using var program = new DatabaseProgram();
+        var token = CancellationToken.None;
+        var file = LocalFile(new ConnectionResource("database", "orders", "Sql", ["cohesion-db://localhost:5740"], ["smoke"]));
+        string first = Publish(program.RootPath, file);
+        string second = Publish(program.RootPath, file, sequence: 1);
+        await using var tool = new DatabaseTool(program.RootPath, TimeSpan.FromMinutes(1));
+        var local = (await tool.GetChildrenAsync(null, token))[0];
+
+        // Act
+        var programs = await tool.GetChildrenAsync(local.Id, token);
+        await tool.InvokeAsync(Command(local), cancellationToken: token);
+        var refreshed = await tool.GetChildrenAsync(local.Id, token);
+
+        // Assert
+        programs.Count.ShouldBe(2);
+        refreshed.Select(node => node.Id).ShouldBe(programs.Select(node => node.Id));
+        foreach (string path in new[] { first, second })
+        {
+            string stem = Uri.EscapeDataString(Path.GetFileNameWithoutExtension(path));
+            string id = FormattableString.Invariant($"local:{stem}:{file.ProcessStartTime.Ticks}");
+            var application = refreshed.Single(node => node.Id.Value == id);
+            var engine = (await tool.GetChildrenAsync(application.Id, token)).ShouldHaveSingleItem();
+            var database = (await tool.GetChildrenAsync(engine.Id, token)).ShouldHaveSingleItem();
+            database.Id.Value.ShouldBe($"{id}:orders:smoke");
+        }
+    }
+
+    /// <summary>
+    /// A throwing change callback must leave the timer running and allow a clean shutdown.
+    /// </summary>
+    /// <returns>The polling recovery check.</returns>
+    [Fact(DisplayName = "Cohesion Test [Tooling.Ide.Database] - Poll: Should discover another program and dispose after a failed scan")]
+    public async Task Poll_ThrowingChangeCallback_ShouldContinueDiscoveryAndDisposeAsync()
+    {
+        // Arrange
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var token = timeout.Token;
+        using var program = new DatabaseProgram();
+        var file = LocalFile(new ConnectionResource("database", "orders", "Sql", ["cohesion-db://localhost:5740"], ["smoke"]));
+        var failed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var recovered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var tree = new LocalDatabaseTree(program.RootPath, TimeSpan.FromMilliseconds(20),
+            [new("sql", "SQL", "Sql")], _ =>
+            {
+                if (failed.TrySetResult())
+                {
+                    throw new InvalidOperationException();
+                }
+                recovered.TrySetResult();
+            });
+        await tree.ScanAsync(startPolling: true, token);
+
+        // Act
+        Publish(program.RootPath, file);
+        await failed.Task.WaitAsync(token);
+        Publish(program.RootPath, file with { Application = "New program" });
+        await recovered.Task.WaitAsync(token);
+
+        // Assert
+        tree.Children(LocalDatabaseTree.Root.Id).ShouldNotBeNull().ShouldContain(node => node.Label == "New program");
+    }
+
+    /// <summary>
+    /// Only a well-formed version 1 document for a dead or reused PID can be swept.
+    /// </summary>
+    /// <returns>The stale and malformed file check.</returns>
+    [Fact(DisplayName = "Cohesion Test [Tooling.Ide.Database] - Scan: Should delete stale files but leave unreadable and future files alone")]
+    public async Task GetChildren_InvalidAndStaleFiles_ShouldRemoveOnlyVerifiedStaleFilesAsync()
+    {
+        // Arrange
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var token = timeout.Token;
+        using var program = new DatabaseProgram();
+        var file = LocalFile(new ConnectionResource("database", "orders", "Sql", ["cohesion-db://localhost:5740"], ["smoke"]));
+        using var child = Process.Start(OperatingSystem.IsWindows()
+            ? new ProcessStartInfo("cmd.exe", "/d /c exit 0")
+            : new ProcessStartInfo("/bin/sh", "-c \"exit 0\"")).ShouldNotBeNull();
+        await child.WaitForExitAsync(token);
+        string dead = Publish(program.RootPath, file with { ProcessId = child.Id });
+        string mismatch = Publish(program.RootPath, file with { ProcessStartTime = file.ProcessStartTime.AddMinutes(-1) });
+        string malformed = Path.Combine(program.RootPath, "broken.json");
+        string future = Path.Combine(program.RootPath, "future.json");
+        string large = Path.Combine(program.RootPath, "large.json");
+        File.WriteAllText(malformed, "{");
+        string json = JsonElement.Parse(file.Serialize()).GetRawText();
+        File.WriteAllText(future, json.Replace("\"schema\":1", "\"schema\":2", StringComparison.Ordinal));
+        File.WriteAllText(large, json.PadRight(65537));
+        await using var tool = new DatabaseTool(program.RootPath, TimeSpan.FromMilliseconds(50));
+
+        // Act
+        var local = (await tool.GetChildrenAsync(null, token))[0];
+        var applications = await tool.GetChildrenAsync(local.Id, token);
+
+        // Assert
+        applications.ShouldBeEmpty();
+        File.Exists(dead).ShouldBeFalse();
+        File.Exists(mismatch).ShouldBeFalse();
+        File.Exists(malformed).ShouldBeTrue();
+        File.Exists(future).ShouldBeTrue();
+        File.Exists(large).ShouldBeTrue();
+    }
+
+    /// <summary>
+    /// Unix discovery must ignore connection files that other users can change.
+    /// </summary>
+    /// <param name="access">A write permission outside the owner.</param>
+    /// <returns>The file mode check.</returns>
+    [Theory(DisplayName = "Cohesion Test [Tooling.Ide.Database] - Scan: Should ignore files writable by the group or others on Unix")]
+    [InlineData(UnixFileMode.GroupWrite)]
+    [InlineData(UnixFileMode.OtherWrite)]
+    public async Task GetChildren_WritableByOthers_ShouldSkipFileAsync(UnixFileMode access)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        // Arrange
+        using var program = new DatabaseProgram();
+        var file = LocalFile(new ConnectionResource("database", "orders", "Sql", ["cohesion-db://127.0.0.1:5740"], ["smoke"]));
+        string path = Publish(program.RootPath, file);
+        File.SetUnixFileMode(path, File.GetUnixFileMode(path) | access);
+        await using var tool = new DatabaseTool(program.RootPath, TimeSpan.FromMilliseconds(50));
+
+        // Act
+        var local = (await tool.GetChildrenAsync(null, CancellationToken.None))[0];
+        var applications = await tool.GetChildrenAsync(local.Id, CancellationToken.None);
+
+        // Assert
+        applications.ShouldBeEmpty();
+        File.Exists(path).ShouldBeTrue();
+    }
+
+    /// <summary>
+    /// Cleanup must leave the target of a redirected run directory untouched.
+    /// </summary>
+    /// <returns>The symbolic link check.</returns>
+    [Fact(DisplayName = "Cohesion Test [Tooling.Ide.Database] - Scan: Should not sweep a symbolic link to another directory")]
+    public async Task GetChildren_LinkedDirectory_ShouldNotReadOrDeleteFilesAsync()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        // Arrange
+        using var program = new DatabaseProgram();
+        string directory = Directory.CreateDirectory(Path.Combine(program.RootPath, "target")).FullName;
+        var link = Directory.CreateSymbolicLink(Path.Combine(program.RootPath, "run"), directory);
+        var file = LocalFile(new ConnectionResource("database", "orders", "Sql", ["cohesion-db://localhost:5740"], ["smoke"]));
+        Publish(directory, file);
+        string stale = Publish(directory, file with { Application = "stale", ProcessStartTime = file.ProcessStartTime.AddMinutes(-1) });
+        await using var tool = new DatabaseTool(link.FullName, TimeSpan.FromMilliseconds(50));
+
+        // Act
+        var local = (await tool.GetChildrenAsync(null, CancellationToken.None))[0];
+        var applications = await tool.GetChildrenAsync(local.Id, CancellationToken.None);
+
+        // Assert
+        applications.ShouldBeEmpty();
+        File.Exists(stale).ShouldBeTrue();
+    }
+
+    /// <summary>
+    /// Repeated root requests and a refresh of unchanged content should not queue duplicate notifications.
+    /// </summary>
+    /// <returns>The scanner lifetime check.</returns>
+    [Fact(DisplayName = "Cohesion Test [Tooling.Ide.Database] - Dispose: Should finish polling and complete the stream with one change")]
+    public async Task Dispose_UnchangedProgram_ShouldCompleteAfterOneChangeAsync()
+    {
+        // Arrange
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var token = timeout.Token;
+        using var program = new DatabaseProgram();
+        Publish(program.RootPath, LocalFile(new ConnectionResource("database", "orders", "Sql", ["cohesion-db://localhost:5740"], ["smoke"])));
+        var tool = new DatabaseTool(program.RootPath, TimeSpan.FromMilliseconds(10));
+        await using var changes = tool.WatchChangesAsync(token).GetAsyncEnumerator();
+
+        // Act
+        await using (tool)
+        {
+            (await tool.GetChildrenAsync("local", token)).ShouldBeEmpty();
+            var local = (await tool.GetChildrenAsync(null, token))[0];
+            await tool.GetChildrenAsync(null, token);
+            await tool.InvokeAsync(Command(local), cancellationToken: token);
+        }
+
+        // Assert
+        (await changes.MoveNextAsync()).ShouldBeTrue();
+        changes.Current.ShouldBe(new ToolNodeId("local"));
+        (await changes.MoveNextAsync()).ShouldBeFalse();
+    }
+
+    /// <summary>
+    /// The advertised model controls the workspace actions. An untrusted endpoint cannot redirect to a DNS name.
+    /// </summary>
+    /// <returns>The local resource tree check.</returns>
+    [Fact(DisplayName = "Cohesion Test [Tooling.Ide.Database] - Scan: Should map engine models, explain empty nodes and skip invalid endpoints")]
+    public async Task GetChildren_EngineModels_ShouldExposeWorkspaceActionsAndSkipInvalidEndpointsAsync()
+    {
+        // Arrange
+        using var program = new DatabaseProgram();
+        const string endpoint = "cohesion-db://[::1]:5740";
+        var foreign = new ConnectionResource("other", "foreign", "Sql", [endpoint], ["external"]);
+        string other = Publish(program.RootPath, LocalFile(foreign) with { Application = "Other program" });
+        var file = LocalFile(
+            foreign,
+            new("database", "docs", "Document", [endpoint], ["a"]),
+            new("database", "graph", "Graph", [endpoint], ["b"]),
+            new("database", "keys", "KeyValueStore", [endpoint], ["c"]),
+            new("database", "blobs", "Blob", [endpoint], ["d"]),
+            new("database", "custom", "Custom", [endpoint], ["e"]),
+            new("database", "empty", "Sql", ["cohesion-db://localhost:5740"], []),
+            new("database", "metrics", "TimeSeries", [endpoint], ["samples"]),
+            new("database", "invalid", "Sql",
+                ["cohesion-db://example.org:5740", "cohesion-db://localhost", "cohesion-db://127.0.0.1:0",
+                 "cohesion-db://user@localhost:5740", "https://localhost:5740", "localhost:5740",
+                 "cohesion-db://localhost:5740/path", "cohesion-db://localhost:5740?query"], ["x"]));
+        Publish(program.RootPath, file);
+        await using var tool = new DatabaseTool(program.RootPath, TimeSpan.FromMilliseconds(50));
+        var token = CancellationToken.None;
+        var local = (await tool.GetChildrenAsync(null, token))[0];
+        var application = (await tool.GetChildrenAsync(local.Id, token)).ShouldHaveSingleItem();
+
+        // Act
+        var engines = await tool.GetChildrenAsync(application.Id, token);
+        ToolNode[] nodes = await Task.WhenAll(engines.Select(async engine =>
+            (await tool.GetChildrenAsync(engine.Id, token)).ShouldHaveSingleItem()));
+
+        // Assert
+        File.Exists(other).ShouldBeTrue();
+        application.Label.ShouldBe(file.Application);
+        engines.Select(node => node.Label).ShouldBe(["docs", "graph", "keys", "blobs", "custom", "empty", "metrics"]);
+        nodes.Take(4).Select(node => node.Actions.Single().Title).ShouldBe(
+            ["New OQL query", "New GQL query", "Browse keys", "Open a container by name"]);
+        nodes[4].Label.ShouldBe("Custom engine (not supported)");
+        nodes[5].Label.ShouldBe("No open databases");
+        nodes[6].Label.ShouldBe("TimeSeries engine (not supported)");
+        nodes.Skip(4).ShouldAllBe(node => !node.HasChildren && node.Actions.Count == 0);
+    }
+
+    /// <summary>
+    /// Manual targets and successive runs occupy distinct id spaces even when labels repeat.
+    /// </summary>
+    /// <returns>The refresh and identity check.</returns>
+    [Fact(DisplayName = "Cohesion Test [Tooling.Ide.Database] - Refresh: Should rescan immediately and keep manual targets separate")]
+    public async Task Invoke_Refresh_ShouldDistinguishRunsAndManualConnectionsAsync()
+    {
+        // Arrange
+        using var program = new DatabaseProgram();
+        var token = CancellationToken.None;
+        var file = LocalFile(new ConnectionResource("database", "a:b", "Sql", ["cohesion-db://localhost:5740"], ["c/d"]));
+        await using var tool = new DatabaseTool(program.RootPath, TimeSpan.FromMinutes(1));
+        var roots = await tool.GetChildrenAsync(null, token);
+        var local = roots[0];
+        local.Id.Value.ShouldBe("local");
+        local.Icon.ShouldBe("local");
+        local.Context.ShouldBe("local");
+        var refresh = local.Actions.ShouldHaveSingleItem();
+        refresh.Id.Value.ShouldBe("database.local.refresh");
+        refresh.Title.ShouldBe("Refresh");
+        refresh.InvokesCommand.ShouldBeTrue();
+
+        // Act
+        Publish(program.RootPath, file);
+        var result = await tool.InvokeAsync(Command(local), cancellationToken: token);
+        var application = (await tool.GetChildrenAsync(local.Id, token)).ShouldHaveSingleItem();
+        var engine = (await tool.GetChildrenAsync(application.Id, token)).ShouldHaveSingleItem();
+        var database = (await tool.GetChildrenAsync(engine.Id, token)).ShouldHaveSingleItem();
+        tool.Configure(JsonElement.Parse($$"""
+            {"connections":[{"name":"{{database.Id}}","endpoint":"localhost:5740","model":"Sql","database":"manual"}]}
+            """));
+        var manual = (await tool.GetChildrenAsync(roots[1].Id, token)).ShouldHaveSingleItem();
+        var target = (await tool.GetChildrenAsync(manual.Id, token)).ShouldHaveSingleItem();
+        Publish(program.RootPath, file with { ProcessStartTime = file.ProcessStartTime.AddSeconds(1) });
+        await tool.InvokeAsync(Command(local), cancellationToken: token);
+        var replacement = (await tool.GetChildrenAsync(local.Id, token)).ShouldHaveSingleItem();
+
+        // Assert
+        result.ChangedNodes.ShouldNotBeNull().ShouldHaveSingleItem().ShouldBe(local.Id);
+        manual.Label.ShouldBe(database.Id.Value);
+        manual.Id.ShouldNotBe(database.Id);
+        target.Label.ShouldBe("manual");
+        replacement.Id.ShouldNotBe(application.Id);
+        (await tool.GetChildrenAsync(manual.Id, token)).ShouldHaveSingleItem().Id.ShouldBe(target.Id);
+    }
+
+    private static ToolCommand Command(ToolNode node)
+        => new("cohesion.database", node.Actions.Single().Id, JsonElement.Parse("{}"), node.Id);
+
+    private static ConnectionFile LocalFile(params ConnectionResource[] resources)
+    {
+        using var current = Process.GetCurrentProcess();
+        return new ConnectionFile(current.Id, current.StartTime.ToUniversalTime(), "Local program", resources);
+    }
+
+    private static string Publish(string directory, ConnectionFile file, long sequence = 0)
+    {
+        string path = Path.Combine(directory, ConnectionFile.GetFileName(file.ProcessId, file.Application, sequence));
+        string temporary = path + ".tmp";
+        File.WriteAllBytes(temporary, file.Serialize());
+        if (!OperatingSystem.IsWindows())
+        {
+            File.SetUnixFileMode(temporary, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        }
+        File.Move(temporary, path, overwrite: true);
+        return path;
+    }
+}

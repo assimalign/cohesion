@@ -5,14 +5,20 @@ for the [IDE host](../../Assimalign.Cohesion.Ide.Host/docs/OVERVIEW.md). It uses
 to work with a running program. The tool supplies tree nodes, forms, result panels and document
 instructions. An IDE shell renders them and owns any saved settings.
 
-Start with **Connections → Add connection**. Give the connection a name, the program's endpoint,
+Expand **Running locally** to find a Database program running in `Local` on your machine.
+The IDE checks for running programs every two seconds. **Refresh** checks immediately.
+Choose an engine and one of its databases. The list of databases is what the program had
+open when it started, so a database created later shows after a restart.
+
+To add a connection manually, choose **Connections → Add connection**.
+Give the connection a name, the program's endpoint,
 the model and the database name. The port defaults to 5740 and the principal defaults to
 `anonymous`. Expanding a connection reveals the selected database. The first operation that needs
 the server opens the network session.
 
 | Model | Available operations |
 | --- | --- |
-| Sql | Open a SQL document, expand Tables and Views, or select the first 100 rows. |
+| Sql | Open a SQL document, browse Tables and Views under each schema, or select the first 100 rows. |
 | Documents | Open an OQL document, list collections or select the first 100 documents. |
 | Graph | Open a GQL document and inspect values or paths. |
 | KeyValue | Scan by prefix, inspect a full value, put or delete a key, and check ETags. |

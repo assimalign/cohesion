@@ -113,6 +113,7 @@ public sealed class GraphDatabaseServer : DatabaseServer
         try
         {
             await _listener.BindAsync(cancellationToken).ConfigureAwait(false);
+            SetEndPoint(_listener.EndPoint);
         }
         catch (Exception)
         {

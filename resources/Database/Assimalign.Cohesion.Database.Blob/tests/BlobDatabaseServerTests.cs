@@ -11,17 +11,33 @@ using Xunit;
 
 using Assimalign.Cohesion.Connections;
 using Assimalign.Cohesion.Connections.InMemory;
+using Assimalign.Cohesion.Connections.Tcp;
+using Assimalign.Cohesion.Database.Blob.Protocol;
 using Assimalign.Cohesion.Database.Protocol;
 using Assimalign.Cohesion.Database.Security;
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Transactions;
 
-using Assimalign.Cohesion.Database.Blob.Protocol;
-
 namespace Assimalign.Cohesion.Database.Blob.Tests;
 
 public sealed class BlobDatabaseServerTests
 {
+    [Fact(DisplayName = "Cohesion Test [Database] - Blob server exposes the TCP address assigned at bind")]
+    public async Task StartAsync_EphemeralPort_ShouldExposeBoundEndPoint()
+    {
+        // Arrange
+        await using var engine = BlobDatabaseEngine.Create("server-endpoint", new());
+        var listener = TcpConnectionListener.Create(options => options.EndPoint = new IPEndPoint(IPAddress.Loopback, 0));
+        await using var server = BlobDatabaseServer.Create(engine, new() { Listener = listener });
+
+        // Act
+        await server.StartAsync(TestTimeout.Token());
+
+        // Assert
+        server.EndPoint.ShouldBe(listener.EndPoint);
+        server.EndPoint.ShouldBeOfType<IPEndPoint>().Port.ShouldBeGreaterThan(0);
+    }
+
     [Fact(DisplayName = "Cohesion Test [Database] - Blob server: Every operation stays in its handshake database and server")]
     public async Task Operations_HandshakeScope_ShouldNeverReachOtherDatabasesOrServers()
     {

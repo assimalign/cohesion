@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Net;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -8,15 +9,31 @@ using Xunit;
 
 using Assimalign.Cohesion.Connections;
 using Assimalign.Cohesion.Connections.InMemory;
+using Assimalign.Cohesion.Connections.Tcp;
+using Assimalign.Cohesion.Database.Graph.Protocol;
 using Assimalign.Cohesion.Database.Protocol;
 using Assimalign.Cohesion.Database.Transactions;
-
-using Assimalign.Cohesion.Database.Graph.Protocol;
 
 namespace Assimalign.Cohesion.Database.Graph.Tests;
 
 public sealed class GraphServerProtocolTests
 {
+    [Fact(DisplayName = "Cohesion Test [Database.Graph] - Graph server exposes the TCP address assigned at bind")]
+    public async Task StartAsync_EphemeralPort_ShouldExposeBoundEndPoint()
+    {
+        // Arrange
+        await using var engine = GraphDatabaseEngine.Create("server-endpoint", new());
+        var listener = TcpConnectionListener.Create(options => options.EndPoint = new IPEndPoint(IPAddress.Loopback, 0));
+        await using var server = GraphDatabaseServer.Create(engine, new() { Listener = listener });
+
+        // Act
+        await server.StartAsync(TestTimeout.Token());
+
+        // Assert
+        server.EndPoint.ShouldBe(listener.EndPoint);
+        server.EndPoint.ShouldBeOfType<IPEndPoint>().Port.ShouldBeGreaterThan(0);
+    }
+
     [Theory(DisplayName = "Cohesion Test [Database.Graph] - Peer termination rolls back a text-started wire transaction (#1540, #1725)")]
     [InlineData("START TRANSACTION")]
     [InlineData("BEGIN")]

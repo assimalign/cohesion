@@ -91,7 +91,7 @@ Reusing an id replaces that panel's contents.
   `invokesCommand` calls the command method with an arguments object, empty when
   appropriate. Other actions request a panel. The shell maps the semantic icons
   `database`, `table`, `view`, `folder`, `collection`, `graph`, `key`, `container`,
-  `blob`, `connection`, `running` and `lock` to local artwork. Icon ids are open
+  `blob`, `connection`, `local`, `running`, `refresh`, `info` and `lock` to local artwork. Icon ids are open
   strings so the shell can choose a fallback for an unfamiliar icon.
 - `table` uses display strings and ordered columns with `left`, `center` or `right`
   alignment. A tool can stop formatting after 10,000 rows and report the original
@@ -136,6 +136,7 @@ Observe the supplied cancellation tokens and dispose session resources in
 `DisposeAsync`. The [host design](../../Assimalign.Cohesion.Ide.Host/docs/DESIGN.md)
 describes request ordering and shutdown.
 
-Phase 2 adds connection files and the Running locally tree. Credentials arrive with
-the IDE secret stores in phases 3 and 4. Phase 5 adds the language server and
-wire listing verbs. The phase 1 contract covers manual connections and execution.
+The Database tool uses the same contract for **Running locally** and manual **Connections**.
+Changes to [local connection files](../../Assimalign.Cohesion.Ide.Database/docs/DESIGN.md#running-locally)
+refresh the `local` node. Credentials arrive with the IDE secret stores in phases 3 and 4.
+Phase 5 adds the language server and wire listing verbs.
