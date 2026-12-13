@@ -153,6 +153,14 @@
 	<Folder Name="/cohesion/extensions/VisualStudio/Assimalign.Cohesion.VisualStudio/tests/">
 		<Project Path="extensions/VisualStudio/Assimalign.Cohesion.VisualStudio/tests/Assimalign.Cohesion.VisualStudio.Tests.csproj" />
 	</Folder>
+	<Folder Name="/cohesion/extensions/VSCode/">
+		<File Path="extensions/VSCode/package.json" />
+		<File Path="extensions/VSCode/README.md" />
+	</Folder>
+	<Folder Name="/cohesion/extensions/VSCode/docs/">
+		<File Path="extensions/VSCode/docs/OVERVIEW.md" />
+		<File Path="extensions/VSCode/docs/DESIGN.md" />
+	</Folder>
 	<Folder Name="/cohesion/fabric/">
 		<File Path="fabric/Directory.Build.props" />
 		<File Path="fabric/Directory.Build.targets" />

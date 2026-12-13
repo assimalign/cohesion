@@ -1,0 +1,55 @@
+# Cohesion for VS Code
+
+The extension bundles the [native IDE host](../../../tooling/Ide/Assimalign.Cohesion.Ide.Host/docs/OVERVIEW.md)
+and renders its tools in VS Code. Each window has its own session. Under Remote SSH,
+WSL and Dev Containers, the host, file paths and local discovery belong to the workspace
+machine. See [Build and debug](../README.md) for prerequisites.
+
+## Browse and query
+
+1. Open **Cohesion** in the Activity Bar. The first tool is **Database**. If the
+   host offers several tools, **Switch Tool** appears in the tree title.
+2. Expand **Running locally**, the program, its engine and a database. Under a SQL
+   schema, expand **Tables** or **Views**. Selecting any node updates **Details**.
+   The inline play button runs the default action. Right-click and choose
+   **Run Action...** for the full list, default first.
+3. Open a query from a database. The first line shows **Run** and the bound target.
+   SQL, OQL and GQL use `.csql`, `.coql` and `.cgql`. **Run Query** works from the
+   editor title, context menu and **Ctrl+K Ctrl+Alt+Q** (**Cmd+K Cmd+Alt+Q** on macOS).
+   An empty selection executes the whole file.
+4. **Cohesion Results** opens beside Problems. Choose **Load more** to fetch the next
+   page, or **JSON** to inspect the loaded rows. Use the arrow keys in a grid or on
+   the tab strip. **Delete** on a tab releases the result. Click a message's line
+   and column to select the range in the open source. The next run clears that
+   document's Problems entries.
+5. Use the default action on **Connections** to add a connection. The form opens
+   in an editor. Correct any highlighted field and submit again. File transfers use
+   VS Code file pickers and cancellable progress notifications.
+
+A new query is untitled. **Save** uses the first workspace folder or the home directory
+in an empty window. Use **Save As** for another location. A saved file contains only
+the query text. Normal Save keeps the live binding. If a new path cannot be associated
+with the original editor, or the document has closed, open a fresh query from the
+tree and copy in the text. Selecting another node never redirects an open query.
+
+## Settings and recovery
+
+Connections added interactively last until the host stops. For a connection available
+at startup, supply the [Database tool's settings](../../../tooling/Ide/Assimalign.Cohesion.Ide.Database/docs/DESIGN.md#manual-connections-and-workspace-lifetime)
+in VS Code settings. Keep credentials out of settings.
+
+```json
+{
+  "cohesion.toolSettings": {
+    "cohesion.database": {
+      "connections": [
+        { "name": "Local orders", "endpoint": "localhost:5740", "model": "Sql", "database": "orders" }
+      ]
+    }
+  }
+}
+```
+
+Run **Cohesion: Restart Host** after changing settings. **Output → Cohesion** shows
+host diagnostics. Restart clears results, interactive connections and query bindings.
+The [design](DESIGN.md) describes session and data ownership.

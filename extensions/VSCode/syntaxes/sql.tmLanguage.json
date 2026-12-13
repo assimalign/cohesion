@@ -1,0 +1,15 @@
+{
+    "scopeName": "source.cohesion.sql",
+    "patterns": [
+        {"name": "comment.line.double-dash.cohesion.sql", "match": "--.*$"},
+        {"include": "#block"},
+        {"name": "string.quoted.single.cohesion.sql", "begin": "'", "end": "'", "patterns": [{"name": "constant.character.escape.cohesion.sql", "match": "''"}]},
+        {"name": "string.quoted.double.cohesion.sql", "begin": "\"", "end": "\"", "patterns": [{"name": "constant.character.escape.cohesion.sql", "match": "\"\""}]},
+        {"name": "constant.numeric.cohesion.sql", "match": "(?<![\\w.])(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?\\b"},
+        {"name": "constant.language.cohesion.sql", "match": "(?i)\\b(?:true|false|null)\\b"},
+        {"name": "keyword.control.cohesion.sql", "match": "(?i)\\b(?:select|from|where|join|on|left|right|inner|outer|cross|distinct|all|having|group|by|order|asc|desc|union|limit|offset|as|and|or|not|between|in|like|is|case|when|then|else|end|insert|into|values|update|set|delete|returning|create|alter|drop|schema|table|view|index|primary|key|explain|begin|commit|rollback)\\b"}
+    ],
+    "repository": {
+        "block": {"name": "comment.block.cohesion.sql", "begin": "/\\*", "end": "\\*/", "patterns": [{"include": "#block"}]}
+    }
+}
