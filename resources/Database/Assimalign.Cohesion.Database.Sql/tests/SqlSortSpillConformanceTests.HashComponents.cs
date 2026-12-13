@@ -134,6 +134,7 @@ public sealed partial class SqlSortSpillConformanceTests
         images.Drain(pool);
         var batch = new Batch(pool, _output, nameof(HashEntries_TwoPopulations_ShouldBoundMarginalHeap));
         var rounds = new List<Sample<(long Entry, long Replay, long Fitting)>>();
+        var exact = new Term(0, []);
         for (int index = 1; index <= 3; index++)
         {
             int round = index;
@@ -142,10 +143,12 @@ public sealed partial class SqlSortSpillConformanceTests
                 images.Drain(pool);
                 var measured = MeasureEntries(readHeap: readHeap);
                 _output.WriteLine($"ENTRY_ROUND|round={round}|entry={measured.Entry}|replay={measured.Replay}|fitting={measured.Fitting}");
+                // A pool trim can retry the live-heap measurements in this round.
+                measured.Entry.ShouldBeLessThanOrEqualTo(32L * 3072);
                 return measured;
             });
             rounds.Add(sample);
-            batch.Check(() => [Floor("entry > 0", sample.Value.Entry, 0, sample.Term, true),
+            batch.Check(() => [Floor("entry > 0", sample.Value.Entry, 0, exact, true),
                 Floor("replay > 0", sample.Value.Replay, 0, sample.Term, true),
                 Floor("fitting > 0", sample.Value.Fitting, 0, sample.Term, true)], () =>
             {
@@ -165,7 +168,7 @@ public sealed partial class SqlSortSpillConformanceTests
             {
                 var mutant = padded.Value;
                 double violation = Math.Max(Math.Max(mutant.Entry / 3072 - 32, (mutant.Replay - mutant.Entry) / 3072 - 64), Math.Max(mutant.Replay / 3072 - 96, mutant.Fitting / 3072 - 64));
-                return[Floor("padded entry > 32", mutant.Entry / 3072, 32, padded.Term / 3072, true), Floor("padded charge violation", violation, 0, (padded.Term + padded.Term) / 3072, true)];
+                return[Floor("padded entry > 32", mutant.Entry / 3072, 32, exact, true), Floor("padded charge violation", violation, 0, padded.Term / 3072, true)];
             }, () =>
             {
                 var mutant = padded.Value;
@@ -173,17 +176,15 @@ public sealed partial class SqlSortSpillConformanceTests
                 Should.Throw<ShouldAssertException>(() => CheckEntryCharges(mutant.Entry, mutant.Replay, mutant.Replay - mutant.Entry, mutant.Fitting));
             });
         }
-        long Entry() => rounds.Min(x => x.Value.Entry);
+        long Entry() => rounds.Max(x => x.Value.Entry);
         long Replay() => rounds.Min(x => x.Value.Replay);
         long Overhead() => rounds.Min(x => x.Value.Replay - x.Value.Entry);
         long Fitting() => rounds.Min(x => x.Value.Fitting);
-        // Assert: each charge is its minimum over the three rounds. The replay overhead is each round's own
-        // difference: a difference of minima could pair one round's entry with another round's replay, so a
-        // single low entry reading (ambient heap activity in the test host) inflated it past the bound.
+        // Assert the exact entry charge in every round. Each replay overhead uses that round's own entry charge.
         batch.Check(() =>
         {
             Term term = Term.Maximum(rounds);
-            return[Ceiling("entry <= 32", Entry() / 3072, 32, term / 3072), Ceiling("replay overhead <= 64", Overhead() / 3072, 64, (term + term) / 3072), Ceiling("replay <= 96", Replay() / 3072, 96, term / 3072), Ceiling("fitting <= 64", Fitting() / 3072, 64, term / 3072)];
+            return[Ceiling("entry bytes", Entry(), 32L * 3072, exact), Ceiling("replay overhead <= 64", Overhead() / 3072, 64, term / 3072), Ceiling("replay <= 96", Replay() / 3072, 96, term / 3072), Ceiling("fitting <= 64", Fitting() / 3072, 64, term / 3072)];
         }, () =>
         {
             long entry = Entry(), replay = Replay(), overhead = Overhead(), fitting = Fitting();
@@ -196,9 +197,8 @@ public sealed partial class SqlSortSpillConformanceTests
 
     private static void CheckEntryCharges(long entry, long replay, long overhead, long fitting)
     {
-        // The contract is bytes per entry. Floor division excludes a constant sub-entry
-        // heap artefact while an extra field on every entry still exceeds the same bound.
-        (entry / 3072).ShouldBeLessThanOrEqualTo(32);
+        entry.ShouldBeLessThanOrEqualTo(32L * 3072);
+        // Dictionary and set growth use marginal live bytes per entry.
         (overhead / 3072).ShouldBeLessThanOrEqualTo(64);
         (replay / 3072).ShouldBeLessThanOrEqualTo(96);
         (fitting / 3072).ShouldBeLessThanOrEqualTo(64);
@@ -207,27 +207,18 @@ public sealed partial class SqlSortSpillConformanceTests
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static (long Entry, long Replay, long Fitting) MeasureEntries(bool padded = false, Func<long>? readHeap = null)
     {
-        bool diagnose = Environment.GetEnvironmentVariable("T3_ENTRY_HEAP_DIAGNOSTICS") == "1";
         var keys = new object?[4096][]; var entries = new object?[4096];
         for (int i = 0; i < keys.Length; i++) { keys[i] = [i]; }
         for (int i = 0; i < 1024; i++) { entries[i] = Entry(padded, i); }
-        long small = (readHeap ?? LiveHeap.Read)();
-        var generationsBefore = diagnose ? EntryGenerations() : default;
+        // This synchronous loop allocates one entry per preallocated slot and retains every entry.
+        // Its thread's allocated bytes therefore equal the additional live entry bytes.
         long allocatedBefore = GC.GetAllocatedBytesForCurrentThread();
-        long processBefore = GC.GetTotalAllocatedBytes(precise: true);
         for (int i = 1024; i < 4096; i++) { entries[i] = Entry(padded, i); }
-        long allocated = GC.GetAllocatedBytesForCurrentThread() - allocatedBefore;
-        long processAllocated = GC.GetTotalAllocatedBytes(precise: true) - processBefore;
-        long readBefore = GC.GetTotalAllocatedBytes(precise: true);
-        long entry = (readHeap ?? LiveHeap.Read)() - small;
-        long readAllocated = GC.GetTotalAllocatedBytes(precise: true) - readBefore;
-        var generationsAfter = diagnose ? EntryGenerations() : default;
-        if (padded) { allocated.ShouldBe(40L * 3072); }
-        string generations = diagnose ? $"|gen0={generationsAfter.Gen0 - generationsBefore.Gen0}|gen1={generationsAfter.Gen1 - generationsBefore.Gen1}|gen2={generationsAfter.Gen2 - generationsBefore.Gen2}|loh={generationsAfter.Loh - generationsBefore.Loh}|poh={generationsAfter.Poh - generationsBefore.Poh}" : string.Empty;
-        Console.WriteLine($"ENTRY_ALLOCATION|padded={padded}|allocated={allocated}|process_allocated={processAllocated}|read_allocated={readAllocated}|heap={entry}|extra={entry - allocated}{generations}");
+        long entry = GC.GetAllocatedBytesForCurrentThread() - allocatedBefore;
+        if (padded) { entry.ShouldBe(40L * 3072); }
         var replay = new Dictionary<object?[], object>();
         for (int i = 0; i < 1024; i++) { replay.Add(keys[i], NewHashEntry(null!, i)); }
-        small = (readHeap ?? LiveHeap.Read)();
+        long small = (readHeap ?? LiveHeap.Read)();
         for (int i = 1024; i < 4096; i++) { replay.Add(keys[i], NewHashEntry(null!, i)); }
         long replayBytes = (readHeap ?? LiveHeap.Read)() - small;
         var seen = new HashSet<object?[]>(); var representatives = new List<object?[]>();
@@ -249,16 +240,6 @@ public sealed partial class SqlSortSpillConformanceTests
         internal object? States { get; }
         internal long Ordinal { get; }
         internal long Padding { get; }
-    }
-
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    private static (long Gen0, long Gen1, long Gen2, long Loh, long Poh) EntryGenerations()
-    {
-        // Copy scalars only: the GCMemoryInfo backing object must not span a heap sample.
-        var generations = GC.GetGCMemoryInfo(GCKind.FullBlocking).GenerationInfo;
-        return (Live(generations[0]), Live(generations[1]), Live(generations[2]), Live(generations[3]), Live(generations[4]));
-
-        static long Live(GCGenerationInfo generation) => generation.SizeAfterBytes - generation.FragmentationAfterBytes;
     }
 
     [Fact(DisplayName = "Cohesion Test [Sql] - Hash group header: dictionary growth and state-array headers fit the fixed group charge (#1789)")]
