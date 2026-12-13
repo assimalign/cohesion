@@ -9,7 +9,7 @@ public sealed class LoggerFactoryBuilderProviderTests
     public void HasProviders_WithANewBuilder_ShouldBeFalse()
     {
         // Arrange
-        ILoggerFactoryBuilder builder = new LoggerFactoryBuilder();
+        LoggerFactoryBuilder builder = new();
 
         // Act
         bool hasProviders = builder.HasProviders;
@@ -22,7 +22,7 @@ public sealed class LoggerFactoryBuilderProviderTests
     public void HasProviders_WithAProvider_ShouldBeTrue()
     {
         // Arrange
-        ILoggerFactoryBuilder builder = new LoggerFactoryBuilder();
+        LoggerFactoryBuilder builder = new();
         using RecordingProvider provider = new();
 
         // Act
@@ -36,7 +36,7 @@ public sealed class LoggerFactoryBuilderProviderTests
     public void HasProviders_WithOnlyForwardersRulesAndEnrichers_ShouldBeFalse()
     {
         // Arrange
-        ILoggerFactoryBuilder builder = new LoggerFactoryBuilder();
+        LoggerFactoryBuilder builder = new();
 
         // Act
         builder.AddForwarder(factory => new RecordingForwarder("application", factory));
