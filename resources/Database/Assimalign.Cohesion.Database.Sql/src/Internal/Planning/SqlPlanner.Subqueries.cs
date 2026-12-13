@@ -60,7 +60,7 @@ internal sealed partial class SqlPlanner
     }
 
     private IReadOnlyList<SqlSubqueryBinding> BindSubqueries(IEnumerable<SqlExpression> sources,
-        SqlSelectExpression? owner = null, SqlTableReference? dml = null, SqlCorrelationScope? scope = null)
+        SqlSelectExpression? owner = null, SqlTableReference? dml = null, SqlCorrelationScope? scope = null, bool deferValues = false)
     {
         RuntimeHelpers.EnsureSufficientExecutionStack();
         var queries = new List<SqlSubqueryBinding>();
@@ -75,7 +75,7 @@ internal sealed partial class SqlPlanner
             }
             if (expression is SqlWindowExpression { Function.Filter: not null } window)
             { (filteredCalls ??= new()).Add(window.Function); }
-            bool deferred = IsFilteredSource(filteredCalls, expression);
+            bool deferred = deferValues || IsFilteredSource(filteredCalls, expression);
             switch (expression)
             {
                 case SqlSubqueryExpression scalar:
@@ -99,7 +99,7 @@ internal sealed partial class SqlPlanner
     // Keep child binding out of a closure: a stored-only query allocates no scope state.
     private void BindSubquery(SqlExpression source, SqlQueryBodyExpression query, SqlSubqueryKind kind, bool negated,
         List<SqlSubqueryBinding> queries, SqlSelectExpression? owner, SqlTableReference? dml,
-        ref SqlCorrelationScope? scope, bool deferred)
+        ref SqlCorrelationScope? scope, bool deferred, string? countClause = null)
     {
         if (_subqueryDepth >= 32)
         {
@@ -109,7 +109,14 @@ internal sealed partial class SqlPlanner
         var parent = OuterScope;
         var parentDependencies = OuterDependencies;
         var dependencies = new HashSet<int>();
-        OuterScope = SubqueryScope(scope, owner, source);
+        if (owner is not null)
+        {
+            if (IsCountSource(owner.Offset, source)) { countClause = "OFFSET"; }
+            else if (IsCountSource(owner.Limit, source)) { countClause = LimitClause(owner); }
+        }
+        // A count can open its own relations. No row of its owner (or an ancestor)
+        // is in scope when that owner's row window is initialized.
+        OuterScope = countClause is null ? SubqueryScope(scope, owner, source) : null;
         OuterDependencies = dependencies;
         SqlPlan child;
         DatabaseTypeInfo? typeInfo = null;
@@ -125,6 +132,18 @@ internal sealed partial class SqlPlanner
                 typeInfo = column.Type;
                 domainName = column.DomainName;
             }
+        }
+        catch (SqlPlanningException failure) when (countClause is not null && !failure.HasLocalQualifier &&
+            failure.UnresolvedColumn is not null)
+        {
+            var column = failure.UnresolvedColumn;
+            throw SqlEvaluationException.ColumnReferenceNotAllowed(SqlExpressionEvaluator.ColumnName(column), countClause).At(column.Location);
+        }
+        catch (SqlPlanningException failure) when (countClause is not null && failure.UnresolvedStar is { } star &&
+            ReferencesCountOwner(star, scope))
+        {
+            string name = star.SchemaName is null ? star.TableName : star.SchemaName + "." + star.TableName;
+            throw SqlEvaluationException.ColumnReferenceNotAllowed(name + ".*", countClause).At(star.Location);
         }
         finally
         {
@@ -151,8 +170,29 @@ internal sealed partial class SqlPlanner
         // The slot keeps the membership element type; the predicate itself produces BOOLEAN.
         _subqueryTypes[source] = kind == SqlSubqueryKind.Scalar ? type : DatabaseType.Boolean;
         _subquerySlots[source] = slot;
-        queries.Add(new SqlSubqueryBinding(child, slot.Id, type, slot, kind, negated,
-            scope.Id, dependencies.Count > 0, deferred));
+        var binding = new SqlSubqueryBinding(child, slot.Id, type, slot, kind, negated,
+            scope.Id, dependencies.Count > 0, deferred)
+        {
+            CountPosition = countClause switch
+            {
+                "LIMIT" => SqlCountPosition.Limit, "OFFSET" => SqlCountPosition.Offset,
+                "FETCH" => SqlCountPosition.Fetch, "TOP" => SqlCountPosition.Top, _ => SqlCountPosition.None,
+            },
+        };
+        queries.Add(binding);
+    }
+
+    private static bool IsCountSource(SqlExpression? count, SqlExpression source)
+        => count is not (null or SqlLiteralExpression or SqlParameterExpression or SqlColumnReferenceExpression) &&
+            ContainsNode(count, source);
+
+    private static bool ReferencesCountOwner(SqlQualifiedStarExpression star, SqlCorrelationScope? scope)
+    {
+        for (; scope is not null; scope = scope.Parent)
+        {
+            if (scope.Local.QualifiedStarOrdinals(star, allowMissing: true).Count > 0) { return true; }
+        }
+        return false;
     }
 
     private static bool IsFilteredSource(List<SqlFunctionCallExpression>? calls, SqlExpression source)

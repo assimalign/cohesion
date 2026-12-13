@@ -1306,7 +1306,8 @@ then remaining left and right columns), omitting hidden duplicate keys rather th
 physical association slot. Duplicate result names are allowed; client name lookup selects the
 first match and ordinal access distinguishes them. Plain UPDATE/DELETE without sources are unchanged.
 Explicit source columns execute. A real visible source named/aliased OLD or NEW
-masks that pseudo-relation refusal. SET and RETURNING subqueries retain CK00001.
+masks that pseudo-relation refusal. A scalar child of SET can read both the target and the source.
+Subqueries in RETURNING retain CK00001.
 Delimited OLD/NEW qualifiers remain ordinary identifiers through canonical rendering.
 Keyword-spelled CTE names, including `over`, `partition`, `window` and `natural`, are
 accepted in definitions, qualifiers and DELETE/MERGE USING sources; WITH RECURSIVE
@@ -1342,7 +1343,7 @@ The row-source and target-list model follows PostgreSQL
 `src/backend/executor/nodeModifyTable.c:308-330` and
 `src/backend/parser/analyze.c:2796-2811`; target-only INSERT scope follows
 `analyze.c:1035-1044`. OLD/NEW masking follows `analyze.c:2773-2786`.
-Subqueries are a deliberate Cohesion subset exclusion.
+Subqueries in the RETURNING projection report CK00001.
 
 Duplicate whole-column SET targets in DO UPDATE fail at binding before any write.
 In RETURNING, a real visible target table or alias named excluded remains referenceable;
@@ -1477,7 +1478,9 @@ measure this contract, including FK parent-row back-off and the plain INSERT aud
 The supported shape follows [PostgreSQL INSERT](https://www.postgresql.org/docs/18/sql-insert.html).
 Expression, COLLATE, ordering (ASC/DESC/NULLS FIRST/LAST), operator-class
 inference, DO SELECT, and subqueries in DO UPDATE SET/WHERE report named CK00001.
-Subqueries there are named ON CONFLICT DO UPDATE after VALUES, SELECT and WITH sources.
+The conflict action binds against the target row selected during arbitration and the EXCLUDED proposal.
+The parser reports CK00001 naming ON CONFLICT DO UPDATE when it finds a subquery in the
+action, including after a VALUES row with a scalar subquery.
 EXCLUDED is absent from RETURNING scope; EXCLUDED.column there reports CK00001, unless
 a real target table or alias is named excluded, which stays referenceable (PostgreSQL).
 MySQL ON DUPLICATE KEY UPDATE and SQLite INSERT OR IGNORE/REPLACE report one CK00001
@@ -1590,6 +1593,7 @@ src/backend/commands/tablecmds.c:2033-2090 and src/backend/catalog/heap.c:3701-3
 ## Statement matrix
 
 With INSERT ... ON CONFLICT (#1118), DML RETURNING (#1117), persisted CREATE/DROP VIEW (#1124), CREATE/DROP SCHEMA (#1030), set operations (#1114), quantified comparisons (#1718), UPDATE ... FROM / DELETE ... USING (#1714), TRUNCATE and CREATE TABLE AS (#1716), table COPY TO STDOUT (#1724, +1 clause), SQL/JSON path functions JSON_VALUE, JSON_QUERY and JSON_EXISTS (#1722, +3 clauses), MERGE (#1715), aggregate FILTER (#1720), grouping sets (#1720), and sequence DDL, NEXT VALUE FOR and DISCARD ALL (#1717), window functions, frame modes, exclusion and NULL treatment (#1526) and identity, SERIAL and OVERRIDING forms (#1717), and foreign-key ON UPDATE declarations (#1723, SQ-F1), plus isolation options and SET TRANSACTION (#1012) and named savepoints (+3 clauses, #1726), and partial index predicates (#1630, SQ-P1), plus per-column index ordering (#1631, SQ-K1), NATURAL joins and LATERAL subqueries (#1792, one clause each), and two clauses for foreign-key timing and SET CONSTRAINTS (#1794), explicit SELECT ALL, SIMILAR TO and CREATE INDEX INCLUDE bring the profile to **98 of 98 declared clauses** measured against the live SQL engine, including MERGE actions and RETURNING. WITH RECURSIVE (#1719, SQ-R1/SQ-R2) includes one measured clause with demand-driven recursive fixpoints.
+Scalar subqueries in assignments, VALUES rows and row counts reuse the measured SUBQUERY clause. The profile remains **98/98**.
 The UNIQUE KEYS modifier of IS JSON uses existing expression syntax (+0 declared clauses).
 Phase 22 measured 33 of 49.
 The earlier 32/48 figure included `JOIN`, `GROUP BY`, `HAVING`, and `SUBQUERY`,
@@ -1620,10 +1624,10 @@ All declared clauses have execution coverage. The boundaries below describe each
 | CREATE / ALTER / DROP SEQUENCE | Supported, measured | Standalone integer sequences, guarded DDL, all documented options, restart and list drops; see the sequence contract above. |
 | NEXT VALUE FOR | Supported, measured | Per-row sequence value sharing in SELECT, VALUES and SET; refused in RETURNING with CS03076, following Microsoft's OUTPUT exclusion. nextval/currval/setval/lastval remain volatile BIGINT functions. |
 | `EXPLAIN` | Supported extension, measured | SELECT, INSERT (including query sources), UPDATE, DELETE or MERGE returns the chosen plan as ordinary rows without executing it. Plain EXPLAIN remains nonexecuting. SELECT-only `EXPLAIN ANALYZE` executes the query and reports actual candidate work (#1522); data changes, including WITH data changes, normally fail `CS05057` (0A000), retaining the earlier `CS04021` read-only catalog refusal where applicable. Sequence DDL is also describable (#1717); other DDL, transaction control and nested EXPLAIN report `CK00001`. Standalone ANALYZE remains unsupported. |
-| `INSERT` / `VALUES` | Supported subset, measured | Optional column list, multi-row literal/scalar `VALUES` including whole-item `DEFAULT`, `INSERT ... DEFAULT VALUES` (one row of defaults, with an optional column list), and transactional `INSERT ... SELECT` with the same destination coercion, defaults, and constraints. `VALUES` expressions have no columns in scope: a column reference reports `CS01005` before anything executes (see [VALUES and counts have no column scope](#values-and-counts-have-no-column-scope-1165)). Subqueries inside `VALUES` are excluded; use `INSERT ... SELECT`. |
+| `INSERT` / `VALUES` | Supported subset, measured | Optional column list, multi-row literal/scalar `VALUES` including whole-item `DEFAULT`, `INSERT ... DEFAULT VALUES` (one row of defaults, with an optional column list), and transactional `INSERT ... SELECT` with the same destination coercion, defaults, and constraints. `VALUES` expressions have no columns in scope: a column reference reports `CS01005` before anything executes (see [VALUES and counts have no column scope](#values-and-counts-have-no-column-scope-1165)). A scalar subquery has its own query scope and sees the table before insertion. |
 | `INSERT ... ON CONFLICT` | Supported subset, measured | Column-set inference, ON CONSTRAINT unique-index names, untargeted DO NOTHING, and targeted DO UPDATE SET/WHERE with target and EXCLUDED scope; inserted/updated RETURNING rows and counts. See the upsert contract above. |
-| `UPDATE` | Supported | multi-column `SET`, including `c = DEFAULT`, and `WHERE` (including correlated and uncorrelated subqueries); qualified references in both use the target name or its alias, which hides the base name (PostgreSQL `parse_relation.c:3759`); hidden/unknown qualifiers fail with located `CS01015` before any write and leave an explicit transaction active; aggregates in SET and outside child queries in WHERE are rejected; aggregates inside WHERE subqueries execute (see [Grouping and aggregate functions](#grouping-and-aggregate-functions-1020)) |
-| `UPDATE ... FROM` / `DELETE ... USING` | Supported | Collected source associations feed SET, WHERE and RETURNING; UPDATE rejects multiple matches with CS05068 before writes, DELETE deduplicates physical targets. EXPLAIN shows sources. |
+| `UPDATE` | Supported | multi-column `SET`, including `c = DEFAULT` and scalar query results, and `WHERE` (including correlated and uncorrelated subqueries); qualified references in both use the target name or its alias, which hides the base name (PostgreSQL `parse_relation.c:3759`); hidden/unknown qualifiers fail with located `CS01015` before any write and leave an explicit transaction active; aggregates execute inside SET or WHERE child queries and are rejected directly in either clause (see [Grouping and aggregate functions](#grouping-and-aggregate-functions-1020)) |
+| `UPDATE ... FROM` / `DELETE ... USING` | Supported | Collected source associations feed SET, its scalar subqueries, WHERE and RETURNING; UPDATE rejects multiple matches with CS05068 before writes, DELETE deduplicates physical targets. EXPLAIN shows sources. |
 | `DELETE` | Supported | optional `WHERE`, including correlated and uncorrelated subqueries; aggregates outside a child query are rejected; qualified references use the target name or its alias, which hides the base name (PostgreSQL `parse_relation.c:3759`); hidden/unknown qualifiers fail with located `CS01015` before any write and leave an explicit transaction active |
 | `CREATE TABLE` | Supported | Identity columns use GENERATED ALWAYS/BY DEFAULT AS IDENTITY or the SQL Server IDENTITY alias (see identity contract above). `IF NOT EXISTS`, column definitions with parameterized types, `COLLATE <name>`, `NOT NULL`/`NULL`, `DEFAULT <expression>`, column and table `PRIMARY KEY`, `REFERENCES`/`FOREIGN KEY`, `CHECK`, and `UNIQUE`; optional `CONSTRAINT <name>` |
 | `CREATE TABLE AS` | Supported | Optional complete output names and WITH [NO] DATA; unpublished durable build and atomic publication. See the CTAS contract above. |
@@ -1645,8 +1649,8 @@ All declared clauses have execution coverage. The boundaries below describe each
 | `COLLATE` | Supported subset, measured | Column and expression overrides: `binary`, `case_insensitive`, `case_accent_insensitive`, plus compatibility `invariant` with scan execution only. Effective collation governs comparisons, `LIKE`, ordering, grouping, `DISTINCT`, and unique keys. See the collation contract below. |
 | `JOIN` / `USING` / `LATERAL` | Supported subset, measured | N-way INNER (or bare JOIN), LEFT [OUTER], RIGHT [OUTER], FULL [OUTER], CROSS and comma joins over stored/system/derived sources, with parenthesized join groups. INNER/LEFT/RIGHT/FULL require ON or USING; CROSS accepts neither. FULL requires hash-compatible conditions (CS05070 otherwise). NATURAL and qualified SELECT wildcards execute. A LATERAL subquery can read preceding FROM items through comma, INNER, LEFT and CROSS joins. See the precise contract below. |
 | `GROUP BY` / `HAVING` | Supported subset, measured | One or more grouping expressions; `WHERE` filters input rows and `HAVING` filters groups after aggregation. Composes with supported N-way joins, `ORDER BY`, `LIMIT`, and `OFFSET`, including server/client execution. Ungrouped, unaggregated projected columns are errors. `DISTINCT`/`ALL` and aggregate input `ORDER BY` execute; STRING_AGG and LISTAGG concatenate text. GROUPING SETS, ROLLUP, CUBE, empty sets and GROUPING masks execute; aggregate windows execute; other ordered-set aggregates report `CK00001`. |
-| Subqueries / `INSERT ... SELECT` | Supported subset, measured | Correlated and uncorrelated scalar, `IN`/`NOT IN`, `EXISTS`/`NOT EXISTS`, and scalar `op ANY`, `op SOME` or `op ALL` queries in supported SELECT expressions and UPDATE/DELETE WHERE predicates, plus aliased derived tables and transactional insert-source queries. Each body may be a set operation (#1114). All use the outer statement snapshot; nesting is limited to 32 subquery levels, within the statement's expression nesting limit (256 levels by default, `CS00006`). Subqueries in UPDATE SET, VALUES, CHECK/DEFAULT, and LIMIT/OFFSET/FETCH/TOP expressions report `CK00001`. See the subquery contract below. |
-| `TOP` / `FETCH` | Supported subset, measured | Row counts normalize to LIMIT/Offset plan fields; see [Pagination](#pagination-1107). PERCENT, WITH TIES and DML TOP retain CK00001. |
+| Subqueries / `INSERT ... SELECT` | Supported subset, measured | Correlated and uncorrelated scalar, `IN`/`NOT IN`, `EXISTS`/`NOT EXISTS`, and scalar `op ANY`, `op SOME` or `op ALL` queries in supported SELECT expressions and UPDATE/DELETE WHERE predicates, plus aliased derived tables and transactional insert-source queries. Each body may be a set operation (#1114). All use the outer statement snapshot; nesting is limited to 32 subquery levels, within the statement's expression nesting limit (256 levels by default, `CS00006`). Scalar subqueries execute in UPDATE SET, INSERT VALUES and LIMIT/OFFSET/FETCH/TOP counts. CHECK and DEFAULT permanently refuse subqueries with `CS01075` and `CS01076` respectively. See the subquery contract below. |
+| `TOP` / `FETCH` | Supported subset, measured | Row counts, including uncorrelated scalar queries, normalize to LIMIT/Offset plan fields; see [Pagination](#pagination-1107). PERCENT, WITH TIES and DML TOP retain CK00001. |
 | `SELECT ALL` | Supported, measured | The explicit default preserves all rows and canonical SQL omits the quantifier. |
 | `SELECT DISTINCT ON` | Supported, measured | The first row of each ordered key group survives. See [DISTINCT ON](#distinct-on). |
 | DML `RETURNING` | Supported subset, measured | Written-row SELECT list and affected count; see the RETURNING contract below |
@@ -1834,6 +1838,10 @@ The result's eight columns, types, nullability and order are the shared
 [Execution contract](../../Assimalign.Cohesion.Database.Execution/docs/DESIGN.md#plan-descriptions-1104).
 Operator names and seek-bound details belong to the
 [SQL engine](../../Assimalign.Cohesion.Database.Sql/docs/DESIGN.md#explain-operator-vocabulary-1104).
+SET and VALUES show each scalar child under Subqueries or CorrelatedSubqueries, followed by
+the mutation and its normal inputs. MERGE keeps action subqueries under MergeAction. Each
+count child carries its LIMIT, OFFSET, FETCH or TOP clause in its plan detail. Plain EXPLAIN
+does not execute volatile functions in these children.
 Rows travel unchanged in existing SQL header/row/complete frames.
 
 ## Admission during deferred provisioning (49a)
@@ -2542,7 +2550,7 @@ is allowed, and future inserts must supply a value. The emptiness check consider
 current committed rows; historical row versions visible only to an older row
 snapshot retain a missing NULL field when such an addition has no default.
 
-Column defaults admit variable-free scalar expressions: arithmetic, unary signs, parentheses, function calls, niladic datetime forms and CAST. The top-level restricted grammar admits comparisons and IS [NOT] DISTINCT FROM (`DEFAULT 1 = 1` and `DEFAULT 1 IS DISTINCT FROM 2 NOT NULL` retain their expression and following constraint), and leaves NOT/AND/OR, truth tests, LIKE/IN and following column constraints unconsumed. Columns, parameters, aggregates and subqueries are excluded. Immutable expressions are evaluated at DDL time, including division-by-zero and conversion errors. Catalog open and table rebinds resolve DEFAULT trees without evaluating them; a changed function implementation fails only a write assigning its default. Stable and volatile defaults evaluate per assigned row, using the transaction-start clock. A call to a name outside the engine's catalog, executable profile and recognized-unsupported vocabulary fails
+Column defaults admit variable-free scalar expressions: arithmetic, unary signs, parentheses, function calls, niladic datetime forms and CAST. The top-level restricted grammar admits comparisons and IS [NOT] DISTINCT FROM (`DEFAULT 1 = 1` and `DEFAULT 1 IS DISTINCT FROM 2 NOT NULL` retain their expression and following constraint), and leaves NOT/AND/OR, truth tests, LIKE/IN and following column constraints unconsumed. Columns, parameters and aggregates are excluded. Subqueries receive the permanent DEFAULT refusal CS01076. Immutable expressions are evaluated at DDL time, including division-by-zero and conversion errors. Catalog open and table rebinds resolve DEFAULT trees without evaluating them; a changed function implementation fails only a write assigning its default. Stable and volatile defaults evaluate per assigned row, using the transaction-start clock. A call to a name outside the engine's catalog, executable profile and recognized-unsupported vocabulary fails
 first, with `CS01016` and `Unknown function '<name>'.`,
 and so does a call whose arguments its function does not accept, with `CS01006`
 (`DEFAULT ABS(1, 2)`; see [Statement completeness](#statement-completeness-1068)),
@@ -3246,7 +3254,7 @@ the value order cannot compare (`Cannot compare values of types ...`).
   planning. A constant
   comparand that faults during index-seek planning is not used for the seek, and
   the scan faults on the first row that evaluates it. `LIMIT` and `OFFSET`
-  expressions are evaluated during planning and fault there.
+  expressions are evaluated when the relation starts and fault there.
 - **Short-circuit:** `AND` and `OR` evaluate their left operand first and skip the
   right one when the left decides the result (`FALSE AND x`, `TRUE OR x`). A guard
   such as `d <> 0 AND x / d > 1` therefore never divides by zero; a guard written
@@ -3295,10 +3303,14 @@ and INSERT/UPDATE/DELETE TOP receive CK00001 naming the form. TOP cannot mask a 
 
 These spellings execute at every accepted SELECT position: scalar, IN and EXISTS
 children, derived/CTE bodies and INSERT SELECT sources, retaining the existing
-ordinary derived-output ordering rules. Subqueries used as counts remain
-CK00001 naming LIMIT, OFFSET, FETCH or TOP. Counts use the existing single
-EvaluateCount validator and Limit/Offset plan fields; negative or noninteger values
-receive CS02018 naming the written clause. SqlSelectExpression.LimitSyntaxKind
+ordinary derived-output ordering rules. A scalar count query can read tables in its own FROM
+clause. References to the paginated query or its ancestors report CS01005 during binding.
+Each execution of the paginated relation initializes its count once, including each execution
+for a new outer row. The validator accepts nonnegative TINYINT, SMALLINT, INT and BIGINT
+values. NULL, negative values and every other result type report CS02018 naming the written
+clause. In an unused CTE, binding rejects a noninteger count type without executing the
+count expression. PostgreSQL 16 treats NULL as no limit or zero offset and admits references above the
+paginated level. See `parse_clause.c:1875-1929` and `nodeLimit.c:354-402`. SqlSelectExpression.LimitSyntaxKind
 records Limit, Fetch or Top (null without a limit). Canonical rendering preserves that
 family: LIMIT before OFFSET, FETCH FIRST n ROWS ONLY, and TOP (n).
 PERCENT and TIES remain ordinary identifiers outside paging suffixes; canonical
@@ -3363,14 +3375,10 @@ first may change.
 
 ## VALUES and counts have no column scope (#1165)
 
-A row of `INSERT ... VALUES` is evaluated once, against no table row: ISO SQL
-forbids a column reference in an INSERT's table value constructor. `LIMIT`, `OFFSET`,
-`FETCH` and parenthesized `TOP` counts are evaluated once too, while planning. Their expressions are
-literals, parameters, and operators, signs, `CAST`, `COLLATE`, `CASE`, predicates
-and scalar functions over them. A column reference anywhere in one of them,
-qualified or not and however deeply nested, reports `CS01005` (ISO SQLSTATE
-class 42, syntax error or access rule violation) while planning, so nothing
-executes:
+Each VALUES expression runs once for its row. Each count runs once per execution of its
+relation. Both positions accept literals, parameters, scalar functions and scalar subqueries.
+The containing expression has no input columns. A child query can bind its own FROM items.
+A reference that would need the INSERT target or the paginated input fails while binding.
 
 ```text
 CS01005: Column reference 'id' is not allowed in INSERT ... VALUES, which has no columns in scope. Use literals, parameters and expressions over them, or INSERT ... SELECT to read values from a table.
@@ -3386,12 +3394,9 @@ and fail during evaluation with a runtime error that ended a wire session with
 `Internal`. A count with a column reference reported `Unknown column` without a
 code, or, inside a subquery, came back as an error result carrying `CK00001`'s
 correlated-subquery diagnosis instead of throwing (`ExecutionFailure` on the wire
-either way). A subquery's count follows the same rule as the top level's at every
-nesting level, whether the reference names the subquery's own columns or the outer
-query's: ISO SQL's fetch-first count is a simple value specification, so no column
-of any scope is visible to it. An explicit outer qualifier there, as in
+either way). A count also refuses a reference to any enclosing query's columns. An explicit outer qualifier there, as in
 `(SELECT id FROM w LIMIT v.a)`, parses and fails while planning with `CS01005`,
-just like local and unqualified columns. To insert table values, use `INSERT ... SELECT`.
+just like a reference to a column of the paginated input. A scalar query in VALUES reads its own tables.
 
 The same clauses reject an aggregate (`Aggregate functions are not allowed in
 INSERT ... VALUES.`, and likewise for `LIMIT` and `OFFSET`) and a bare `*` (`'*' is
@@ -3565,7 +3570,7 @@ the #1189 review it succeeded over an empty table and failed per row over a
 populated one, with an uncoded `... is not supported by the executor yet.` message.
 A wrong argument count is checked first, so `UPDATE t SET a = SUM()` reports
 `CS01006`. Aggregates inside UPDATE/DELETE WHERE subqueries execute in the child's
-scope (#1113); subqueries in UPDATE SET retain `CK00001`.
+scope, as do aggregates in scalar children of UPDATE SET.
 
 | Aggregate | NULL and empty-input behavior | Result type |
 |---|---|---|
@@ -3841,15 +3846,15 @@ evaluation is not guaranteed to stop at a deciding comparison. Lazy CASE, COALES
 and Boolean branches skip unvisited correlated children.
 
 The existing 32-level subquery and whole-expression depth limits apply. Row values,
-array operands and subqueries in UPDATE SET, INSERT VALUES, RETURNING, CHECK/DEFAULT
-and LIMIT/OFFSET remain excluded. Row-value syntax retains CS00003; array operands
+array operands and quantified subqueries in UPDATE SET, INSERT VALUES, RETURNING and
+LIMIT/OFFSET remain excluded. CHECK and DEFAULT refuse every subquery form. Row-value syntax retains CS00003; array operands
 retain named CK00001. ANY/SOME remain contextual identifier spellings and keep their
 existing canonical quoting. No disk or wire format changes.
 
 ## Subqueries and query-source inserts (#1021)
 
-Subqueries are separate planned queries. An uncorrelated child materializes once
-under the statement snapshot; a child referencing an enclosing scope executes for
+Subqueries are separate planned queries. An uncorrelated assignment or projection child materializes once
+per occurrence under the statement snapshot; a child referencing an enclosing scope executes for
 each outer row. Supported forms are correlated and uncorrelated
 `IN (SELECT ...)`, `NOT IN (SELECT ...)`, `EXISTS (SELECT ...)`,
 `NOT EXISTS (SELECT ...)`, and scalar `(SELECT ...)` expressions. They compose
@@ -3891,7 +3896,7 @@ query scopes, including references two or more levels out. Local names and alias
 shadow outer ones; a matching local qualifier with a missing column does not fall
 back outward. Ambiguity within any one scope reports located `CS01015`.
 Correlated children execute in SELECT lists, WHERE, HAVING, JOIN ON, ordering,
-grouping expressions and UPDATE/DELETE WHERE. Each outer row independently follows
+grouping expressions, UPDATE/DELETE WHERE and scalar UPDATE assignments. Each outer row independently follows
 the NULL, empty-set and scalar cardinality rules above, including repeated and NULL
 correlation values. CASE, COALESCE and Boolean short-circuiting retain lazy evaluation.
 Value slots belong to each evaluation frame; nested executions cannot overwrite
@@ -3905,8 +3910,8 @@ aggregate dependency, descending into nested query bodies and adjusting levels.
 An aggregate belonging to an outer level reports `CK00001` before grouped-column
 validation, with explicit, implicit or absent outer grouping. Relocating it to an
 enclosing query is outside this subset. A mixed aggregate with a local dependency
-executes at its own level. A count expression still has no column scope: local and
-outer columns in LIMIT/OFFSET report `CS01005` (#1165).
+executes at its own level. A scalar count query can read its own relations. A reference
+to a column of the paginated query or an ancestor reports `CS01005`.
 PostgreSQL's reference implementation searches parent namespaces in
 `src/backend/parser/parse_relation.c:151-179`, and rejects ungrouped outer columns in
 `parse_agg.c:1545-1564`; its aggregate level analysis is at `parse_agg.c:646-690,762,850`.
@@ -3914,17 +3919,41 @@ Grouped outer references compare bound grouping values and types, including USIN
 merges and coercions (`parse_clause.c:1722`); aggregate arguments at the grouped level
 may read its ungrouped source columns (`parse_agg.c:1385-1405`).
 Query nesting permits at
-most **32 subquery levels**, including derived bodies, below the top-level SELECT (or INSERT's
-source SELECT); level 33 reports `CK00001` before recursive parsing continues.
+most **32 subquery levels**, including derived bodies. The first subquery in an assignment,
+VALUES row or count consumes one level. Level 33 reports `CK00001` before recursive parsing continues.
 Each subquery is also one level of the statement's expression tree, and its
 clauses nest below it, so the [expression nesting limit](#expression-nesting-limit-1151)
 (256 levels by default) bounds the statement as a whole, subqueries included. The
 32-level subquery limit is fixed; it does not follow the configured expression limit.
 
-Nested WITH and subqueries in UPDATE SET, INSERT VALUES, CHECK/DEFAULT,
-or LIMIT/OFFSET/FETCH/TOP expressions remain excluded with `CK00001`. Ordinary numeric
-LIMIT/OFFSET/FETCH/TOP clauses on queries containing subqueries do execute. CHECK remains
-a deterministic row-local expression and still rejects every subquery form.
+An UPDATE SET scalar child may reference the current target row and any UPDATE FROM sources.
+An independent child runs once at its first use, including a child that calls a volatile function.
+A correlated child runs for each selected row. Both read the statement snapshot, including earlier
+statements in the same transaction. An index on the assigned column does not change the rows
+visited or the values seen by a child. MERGE action conditions and values retain their own lazy
+subquery evaluation. ON CONFLICT DO UPDATE SET and WHERE and every RETURNING list retain CK00001.
+Row-valued assignments report CS00003 at the target list. For `SET (a,b) = (SELECT ...)`,
+the parser also reports CK00001 at the SELECT.
+
+Each scalar child written in INSERT VALUES occupies a separate expression slot. Multi-row VALUES
+evaluates each occurrence against the same pre-insert snapshot, including reads of its destination.
+Assignments follow ordinary type coercion, constraint timing and written-row RETURNING rules.
+
+Subqueries in CHECK and DEFAULT declarations are permanently excluded. CHECK describes one row.
+A later change to a table read by a subquery would never revalidate that CHECK. A column or table
+CHECK in CREATE TABLE, ADD CONSTRAINT, a column definition in ALTER TABLE, and a domain CHECK
+report `CS01075` (`cannot use subquery in check constraint`). Column and domain DEFAULTs,
+including ADD COLUMN and ALTER COLUMN SET DEFAULT, report `CS01076`
+(`cannot use subquery in DEFAULT expression`). These diagnostics match the expression kinds
+in PostgreSQL 16.15. [PostgreSQL parser source](https://github.com/postgres/postgres/blob/7d3e000c5961a544302072058a1184e9a588837b/src/backend/parser/parse_expr.c#L1710-L1772)
+
+CREATE INDEX WHERE requires an immutable row predicate and refuses subqueries with CS05091.
+ON CONFLICT index inference predicates retain CS05092. Index keys accept column names only.
+Generated expression columns report CK00001. CREATE DOMAIN accepts a literal DEFAULT and a
+CHECK over VALUE. ALTER DOMAIN has no executable grammar. The code-first Default and
+DefaultSql entry points accept literal values only. A code-first CHECK uses a SQL predicate.
+Its existing persisted sequence dependency check (CS03074) precedes expression validation.
+Nested WITH remains excluded with CK00001.
 Quantified comparisons add one measured named clause beside SUBQUERY.
 
 ## Common table expressions (#1116)
@@ -5952,7 +5981,7 @@ pin in the same change.
 | `CS02002` | Error | Numeric value out of range during evaluation, store assignment, DEFAULT conversion or built-in NUMERIC CAST, including an inexact Decimal representation after any declared-scale rounding (ISO SQLSTATE 22003) |
 | `CS02003` | Error | Datatype mismatch, including non-numeric signs, non-Boolean search conditions (WHERE, JOIN ON, HAVING, ON CONFLICT DO UPDATE WHERE, searched CASE WHEN and AND/OR/NOT operands), non-Boolean IS TRUE/FALSE/UNKNOWN operands, and incompatible set-operation column types; set errors name both types and the one-based position (ISO SQLSTATE 42804) |
 | `CS05004` | Error | Statement too complex: parsing it or a walk over it needs more stack than the executing thread has left, which a statement within a high configured nesting limit or a thread created with a small stack can reach (ISO SQLSTATE 54001, #1151) |
-| `CS01005` | Error | Column reference in a clause with no columns in scope: an `INSERT ... VALUES` row or a `LIMIT`/`OFFSET` count, raised while planning (ISO SQLSTATE class 42, #1165) |
+| `CS01005` | Error | Column reference in a clause with no columns in scope: an `INSERT ... VALUES` row or a LIMIT/OFFSET/FETCH/TOP count, including a count child referring to its owner or an ancestor, raised while planning (ISO SQLSTATE class 42, #1165) |
 | `CS01006` | Error | Function call whose arguments no overload of its function accepts: a count outside every overload's (`ABS(1, 2)`, `UPPER()`, `COALESCE()`, `COUNT(a, b)`, `SUM()`), `*` for a function other than a parameterless aggregate such as `COUNT`, or argument types no overload takes (`SUM(name)` over text). Raised while planning, in every expression position, `CHECK` and `DEFAULT` included; by the evaluator for a call that reaches it unplanned; and by opening a database whose catalog stores a CHECK holding `COALESCE` with no operand (ISO SQLSTATE class 42; PostgreSQL's 42883, undefined function, #1189) |
 | `CS05007` | Error | A function threw while the statement ran: anything but a `DatabaseException`, cancellation of the statement itself or an exhausted stack or memory, which is the inner exception; or a `CAST`'s registered cast threw anything but those and a value's fault (`FormatException`, `OverflowException`, `InvalidCastException`), a cancellation the statement did not ask for included (`Cast TEXT AS cents failed: ...`, E3); or a function returned a value of another type than it declares (one that widens to the declared type is converted), or NULL when it declares it never returns NULL. The message names the function (ISO SQLSTATE 38000, external routine exception; E2) |
 | `CS01008` | Error | A function call that more than one overload accepts equally well, such as an overloaded function over a NULL literal. Raised while planning; a `CAST` on an argument chooses (ISO SQLSTATE 42725, ambiguous function; E2) |
@@ -5965,6 +5994,8 @@ pin in the same change.
 | `CS01015` | Error | Unknown or ambiguous column |
 | `CS01016` | Error | Unknown function, absent from executable and recognized-unsupported vocabulary (SQLSTATE 42883, undefined_function) |
 | `CS05017` | Error | Invalid aggregate placement or grouping expression |
+| `CS01075` | Error | Subquery in a CHECK constraint (permanent refusal, SQLSTATE 0A000) |
+| `CS01076` | Error | Subquery in a DEFAULT expression (permanent refusal, SQLSTATE 0A000) |
 | `CS02018` | Error | Invalid ordering ordinal, row count or CAST target declaration |
 | `CS01019` | Error | Duplicate target column, key constraint column, PRIMARY KEY declaration, table binding or ambiguous output alias |
 | `CS01020` | Error | No value supplied for a parameter; rejected before rows are read or written |
@@ -6101,10 +6132,9 @@ retains its existing `SQL parse error CODE: message` spelling.
 While planning, the engine raises `CS02003` for a sign over an operand it knows
 is not a number, `CS01005` for a column reference where no columns are in
 scope, `CS01006` for a function call whose arguments no overload of its function
-accepts, and `CS01008` for one several accept equally well; a `LIMIT`/`OFFSET` count
-is evaluated while planning, so its arithmetic
-faults (`CS02001`, `CS02002`) surface there too, and `CS05004` can come
-from any planner walk. Comparison-literal coercion for an access path falls back
+accepts, and `CS01008` for one several accept equally well. The executor evaluates row
+counts at relation startup, where their arithmetic faults (`CS02001`, `CS02002`) surface.
+Any planner walk can report `CS05004`. Comparison-literal coercion for an access path falls back
 to residual evaluation if the value fails the destination's declared bounds.
 
 The `COHSQLE` codes are engine diagnostics, not parser diagnostics. They are structured
@@ -6305,7 +6335,7 @@ the diagnostic fixes introduce no persisted-format change beyond #1422's format-
 | `CS03054` | Invalid FOREIGN KEY column lists or referenced key is not unique | 42830 (`invalid_foreign_key`) |
 | `CS02055` | Incompatible store value, DEFAULT, FOREIGN KEY column type, CHECK function result or compared values | 42804 (`datatype_mismatch`) |
 | `CS03056` | DDL refused because constraints or indexes depend on the object; namespace RESTRICT retains CS03030 | 2BP01 (`dependent_objects_still_exist`) |
-| `CS05057` | Unsupported execution/DDL operation, including a subquery encountered by CHECK admission | 0A000 (`feature_not_supported`) |
+| `CS05057` | Unsupported execution/DDL operation | 0A000 (`feature_not_supported`) |
 | `CS06058` | Damaged or incompatible loaded persisted expression or missing-value literal | XX001 (`data_corrupted`) |
 | `CS06059` | Malformed persisted SQL catalog metadata, including truncated typed records; retains page/slot and original cause | XX001 (`data_corrupted`) |
 | `CS06060` | Unsupported SQL catalog metadata format or version; earlier/future metadata is refused without an upgrade reader | 0A000 (`feature_not_supported`) |

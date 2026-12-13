@@ -3310,7 +3310,10 @@ merges and coercions (`parse_clause.c:1722`), rather than physical lookup ordina
 Access-path selection uses the bound scope,
 so an outer-only predicate cannot narrow an inner index. No correlation-value memoization, child
 execution metric, per-row child seek or semi/anti-join rewrite is introduced.
-EXPLAIN maps CorrelatedSubqueries and retains each complete child subtree.
+EXPLAIN lists independent SET and VALUES children under Subqueries. When a binding is
+correlated, CorrelatedSubqueries displays the child plans in binding order, followed by the
+ordinary Update or Insert plan. Joined UPDATE also displays the association input. MERGE
+lists its existing action children under MergeAction.
 A derived body can read preceding sibling inputs when marked LATERAL. Enclosing query scopes remain visible.
 Relation sources bind once per lexical SELECT scope: namespace construction and
 relational planning reuse the same source plans and metadata, so derived nesting
@@ -3325,9 +3328,8 @@ retained values on every use. The ordinary stored-only SELECT keeps its original
 evaluator layout and synchronous execution path, preserving its allocation budget.
 PostgreSQL's source references and SQL-visible errors are recorded in DIALECT.md.
 Parsing and planning enforce at most 32
-subquery levels, counting derived bodies too. UPDATE SET, VALUES, CHECK/DEFAULT and LIMIT/OFFSET expression
-subqueries and nested CTEs remain
-outside the profile. Every FROM-less SELECT uses one implicit row, with ordinary filters, aggregation and row windows. Subquery resolution binds
+subquery levels, counting derived bodies too. UPDATE SET, VALUES and counts admit scalar child plans.
+CHECK and DEFAULT permanently exclude subqueries (CS01075 and CS01076). Nested CTEs remain outside the profile. Every FROM-less SELECT uses one implicit row, with ordinary filters, aggregation and row windows. Subquery resolution binds
 each use site to its slot number when the statement is planned; it needs no
 language-assembly friend access or public AST constructors. See [DIALECT.md](../../Assimalign.Cohesion.Database.Sql.Language/docs/DIALECT.md#subqueries-and-query-source-inserts-1021)
 for the exact supported forms and semantics.
@@ -5323,8 +5325,14 @@ SELECT expressions do. An alias hides the base name; an unknown or hidden qualif
 planning with located CS01015 before any row changes, leaving an explicit transaction
 active. This follows PostgreSQL `src/backend/parser/parse_relation.c:3759`. Correlated and uncorrelated
 UPDATE/DELETE WHERE subqueries execute, including aggregates inside child queries;
-aggregates outside children remain rejected. UPDATE SET subqueries
-retain CK00001.
+aggregates outside children remain rejected. Scalar SET children in plain or joined UPDATE bind
+against the target or joined association. The executor gathers assignment results under the statement
+snapshot before applying replacements, so a self-read includes the transaction’s earlier work and
+never observes this UPDATE’s writes. The ordinary statement context supplies cancellation and
+the memory grant for child results. A failure while collecting assignments unwinds those
+owners before publishing any replacement. Independent child values are cached by occurrence at first
+use. A correlated child takes the selected row’s expression frame. Constraint validation, index
+maintenance and RETURNING consume the coerced replacement values.
 
 ## Virtual system relations (C1)
 
@@ -5530,9 +5538,14 @@ closed body once, with SqlBindingEntry's cancellable compilation and no applicat
 under the cache lock. Persisted calls bind to their recorded signatures. CREATE records resolver
 choices in the actual input, grouping and output-alias ordering scopes. Cached plans use scans
 for both stored-table access and joins, so index replacement cannot reuse a stale key path.
-LIMIT/OFFSET/FETCH retain bound expressions evaluated once at each relation execution's startup,
+LIMIT/OFFSET/FETCH/TOP retain bound expressions evaluated once at each relation execution's startup,
 following PostgreSQL `src/backend/executor/nodeLimit.c:348`. Count descriptors are optional references,
-so absent windows do not enlarge the ordinary stored-query plan or its allocation budget. Runtime evaluation supplies the
+so absent windows do not enlarge the ordinary stored-query plan or its allocation budget.
+A scalar query count has its own FROM scope and a new evaluation for each execution of the
+paginated relation. Its body cannot bind the owning query’s FROM items or ancestors. The count
+validator accepts only nonnegative signed integer values and reports CS02018 naming the written
+clause for NULL or any invalid value. EXPLAIN places each child under the subquery wrapper
+and labels its detail with the count clause. Runtime evaluation supplies the
 current statement's transaction instant and cancellation. Binding never folds application calls.
 Execution checks for a bound row window before creating its evaluator. Cancellable INSERT,
 index-seek SELECT and aggregate statements with application functions registered therefore add
@@ -6498,41 +6511,17 @@ project reference or InternalsVisibleTo change is required.
   `||`, `UPPER`/`LOWER`, a CAST, a bound scalar subquery — `SqlPlanner.ValidateExpression`
   raises it before execution (`StaticOperandType`), so the result does not depend on
   whether the table has rows; it and `CS01005` (below) are the planner's own
-  coded rejections, and count evaluation and stack checks can also raise
-  `CS02001`/`002`/`004` while planning. A parameter, CASE or other operand only
+  coded rejections. Count arithmetic can raise `CS02001` or `CS02002` at relation startup.
+  Planner stack checks can raise `CS05004`. A parameter, CASE or other operand only
   its value types fails when evaluated, with the same code and message.
-- **VALUES rows and LIMIT/OFFSET counts have no column scope (#1165).** Both are
-  evaluated once, against an empty row: a VALUES row before the INSERT writes
-  anything, a count while planning. ISO SQL forbids a column reference in an
-  INSERT's table value constructor. The planner used to bind no VALUES expression,
-  and the executor evaluated each one with the target table's columns in scope, so
-  `INSERT INTO u (id, a) VALUES (id, 1)` resolved `id` to ordinal 0 and indexed the
-  empty row; the `IndexOutOfRangeException` was not a `DatabaseException`, so over the
-  wire it reached the `Internal` catch-all and closed the session. Now
-  `SqlPlanner.ValidateScopelessExpression` checks every expression of every VALUES row,
-  and each count, before anything executes. It rejects a column reference anywhere
-  (under a sign, CAST, CASE, aggregate or function call, qualified or not) with
-  `SqlEvaluationException` `CS01005`, which names the reference and the clause
-  (ISO SQLSTATE class 42, syntax error or access rule violation). It then rejects an
-  aggregate and `*` with uncoded messages naming the clause, and runs
-  `ValidateExpression` against an empty column scope, which raises `CS02003` for a
-  sign over a non-numeric literal or parameter and `CK00001` for a subquery. The
-  column check runs first, so `-a` and `SUM(a)` report the column, not the
-  operand type or the aggregate. Every row is checked before planning returns, so a
-  fault in a later row leaves the earlier rows unwritten. As defense in depth,
-  `ExecuteInsertAsync` evaluates VALUES with an empty column scope too, so its
-  evaluator can never resolve an ordinal the empty row does not have.
-  Parameters and expressions over literals and parameters are unchanged. A count
-  with a column reference already failed while planning, as `Unknown column`, or,
-  inside a subquery, as an error result: `PlanSubqueries` turned the child's
-  `Unknown column` into `SqlUnsupportedQueryException`, which `SqlQueryExecutor`
-  returns as a `DatabaseResultStatus.Error` result carrying `CK00001`'s
-  correlated-subquery diagnosis. It now throws `CS01005` at every nesting level,
-  for a reference to the subquery's own columns or the outer query's: ISO SQL's
-  fetch-first count is a simple value specification, which no column of any scope
-  reaches. (Explicit outer qualifiers also parse and fail planning with `CS01005`.) A `*` in
-  a count now reports `'*' is not allowed in LIMIT.` (or `OFFSET`) instead of the
-  evaluator's `Expression 'SqlStarExpression' is not supported by the executor yet.`
+- **VALUES rows and row counts have no input columns.** Binding rejects a direct column
+  reference with CS01005 before execution. A scalar child has its own query scope.
+  INSERT assigns a slot to each occurrence and evaluates its row once, before staging
+  any insert. Reading the destination from two VALUES rows therefore sees the same
+  pre-insert image. Aggregates and stars outside a child keep their clause-specific
+  refusals. Invalid count values report CS02018 when the paginated relation starts.
+  For an unused CTE, BindCount checks the declared result type during binding and reports
+  CS02018 for a noninteger type without evaluating the count.
   A whole `DEFAULT` item instead maps to the target column's omitted-value path (#1193);
   it is not a column reference or scalar operand. The niladic datetime functions
   `CURRENT_DATE`, `CURRENT_TIME` and `CURRENT_TIMESTAMP` also parse as names, because
@@ -6590,8 +6579,8 @@ project reference or InternalsVisibleTo change is required.
   counts to actual rows and removes excluded ranges in place, avoiding a copy.
   The heap bound saturates OFFSET + LIMIT at Int64.MaxValue, without narrowing or
   preallocating from either count. A large limit keeps all remaining rows and a
-  large offset keeps none. Count evaluation and invalid-count diagnostics stay
-  in the planner. The live conformance corpus and Sql.Client wire tests cover
+  large offset keeps none. The executor initializes and validates the count once for each
+  execution of the relation. The live conformance corpus and Sql.Client wire tests cover
   every plan shape, zero and small windows, the Int32 and UInt32 boundaries, and
   `Int64.MaxValue`, including combined limit/offset counts.
 - **Transactions (MVCC session binding, §3.8).** Every statement — explicit
@@ -8898,8 +8887,8 @@ Planning uses the executor's existing token in every expression scope (#1419 rev
 | Shared SQL function/domain bodies, collation variants, table CHECKs and function-call DEFAULTs | The declaring/opening/first-use operation's token while folding; the current statement's token during later evaluation |
 | Literal parsing, parameter binding, static typing and literal DEFAULT storage coercion | No application callback; domain checks and registered CAST conversions run through the evaluating scope |
 
-Counts and seek bounds remain plan-time evaluations: threading the token preserves the existing
-plan shape and evaluation order. Shared definitions also retain constant folding and their cached
+Row counts execute at relation startup. Seek bounds can be computed during planning. Both
+evaluations use the current statement’s cancellation token. Shared definitions also retain constant folding and their cached
 bound trees; the token is passed into each binding request, not captured by the reusable binder.
 The change adds no public signature, stored token in a shared definition or per-row allocation.
 
@@ -9160,7 +9149,7 @@ Identity columns, standalone sequences, identity ALTER/RESTART, OVERRIDING, SERI
 Compiled typed schemas cannot declare identity metadata; SQL scripts can create
 identity tables through the ordinary SQL executor.
 
-LATERAL table functions, direct LATERAL sources of joined DML, UPDATE SET subqueries, `Serializable`
+LATERAL table functions, direct LATERAL sources of joined DML, row-valued assignments, `Serializable`
 isolation (rejected at begin), persisted statistics and standalone ANALYZE.
 (Row-level MVCC visibility and secondary indexes — DDL, write-path maintenance, and planner seek
 adoption — were non-goals of earlier cuts and are now delivered; see "The MVCC

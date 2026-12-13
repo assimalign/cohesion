@@ -104,10 +104,10 @@ public sealed partial class SqlSelectRetentionTests
         await Execute(session, "INSERT INTO t VALUES(1,0),(2,0),(3,0)");
         await Execute(session, "INSERT INTO u VALUES(1)");
 
-        // Act / Assert: SET subqueries retain their parse refusal; the SELECT analog shares its derived body.
-        var refusal = await Should.ThrowAsync<DatabaseParseException>(() => Execute(session,
-            "UPDATE t SET x=(SELECT MAX(d.n) FROM (SELECT nextval('s') AS n FROM u) d WHERE t.k>0)"));
-        refusal.Diagnostics.ShouldContain(item => item.Code == "CK00001");
+        // Act / Assert: each statement materializes the independent derived body once.
+        await Execute(session, "UPDATE t SET x=(SELECT MAX(d.n) FROM (SELECT nextval('s') AS n FROM u) d WHERE t.k>0)");
+        (await Rows(session, "SELECT x FROM t ORDER BY k")).ShouldBe([[1L], [1L], [1L]]);
+        await Execute(session, "ALTER SEQUENCE s RESTART WITH 1");
         (await Rows(session, "SELECT (SELECT MAX(d.n) FROM (SELECT nextval('s') AS n FROM u) d WHERE t.k>0) FROM t ORDER BY k"))
             .ShouldBe([[1L], [1L], [1L]]);
         (await Rows(session, "SELECT nextval('s')")).ShouldBe([[2L]]);

@@ -40,7 +40,7 @@ internal sealed partial class SqlPlanExecutor
             {
                 foreach (var query in queries)
                 {
-                    if (query.IsCorrelated || query.IsDeferred) { continue; }
+                    if (query.IsCorrelated || query.IsDeferred || query.IsRowCount) { continue; }
                     if (!child.StatementValues.TryGetValue(query.Slot, out var values))
                     {
                         values = await MaterializeSubqueryAsync(query, statement, cancellationToken).ConfigureAwait(false);
@@ -49,13 +49,21 @@ internal sealed partial class SqlPlanExecutor
                     child.Set(query.Slot, values);
                 }
             }
+            catch
+            {
+                child.ClearCorrelated(RecursiveState!.Memory);
+                child.ReleaseMemory(RecursiveState!.Memory);
+                throw;
+            }
             finally { _subqueryValues = parent; }
             var input = plan is SqlSubqueryPlan subquery ? subquery.Input : ((SqlCorrelatedSubqueryPlan)plan).Input;
             try
             {
-                await foreach (var row in ReadRecursiveQueryAsync(input, child, statement, cancellationToken).ConfigureAwait(false)) { yield return row; }
+                await foreach (var row in (child.HasRowCounts
+                    ? ReadRecursiveCountedAsync(input, child, statement, cancellationToken)
+                    : ReadRecursiveQueryAsync(input, child, statement, cancellationToken)).ConfigureAwait(false)) { yield return row; }
             }
-            finally { child.ClearCorrelated(RecursiveState!.Memory); child.ReleaseMemory(); }
+            finally { child.ClearCorrelated(RecursiveState!.Memory); child.ReleaseMemory(RecursiveState!.Memory); }
             yield break;
         }
         if (plan is SqlSetOperationPlan { Operator: SqlSetOperator.Union } union)
@@ -105,6 +113,17 @@ internal sealed partial class SqlPlanExecutor
         await foreach (var row in ReadRecursiveSelectAsync(plan, ReadRecursiveSourcesAsync(plan, frame, statement, cancellationToken),
             parts.Projections, parts.Where, parts.OrderBy, parts.Limit, parts.Offset, parts.IsDistinct, parts.OrderByProjections,
             frame, statement, cancellationToken).ConfigureAwait(false)) { yield return row; }
+    }
+
+    private async IAsyncEnumerable<object?[]> ReadRecursiveCountedAsync(SqlPlan plan, SqlSubqueryValues frame,
+        SqlStatementContext statement, [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        var parent = _subqueryValues;
+        _subqueryValues = frame;
+        try { await PrepareSubqueryCountsAsync(plan, statement, cancellationToken).ConfigureAwait(false); }
+        finally { _subqueryValues = parent; }
+        await foreach (var row in ReadRecursiveQueryAsync(plan, frame, statement, cancellationToken).ConfigureAwait(false))
+        { yield return row; }
     }
 
     private IEnumerable<object?[]> RecursiveResultRows(DatabaseResult result, SqlStatementMetrics metrics, CancellationToken token, bool rawValues)

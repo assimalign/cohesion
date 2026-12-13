@@ -489,20 +489,32 @@ public sealed partial class SqlSubqueryExecutionTests
         (await RowsAsync(session, "SELECT id FROM target_rows;")).ShouldBeEmpty();
     }
 
-    /// <summary>CHECK remains row-local; restoring general subqueries never publishes a subquery CHECK constraint.</summary>
-    [Fact(DisplayName = "Cohesion Test [SqlEngine] - Subquery: CHECK constraints continue to reject subqueries")]
-    public async Task Check_Subquery_ShouldRejectBeforeTablePublication()
+    [Theory(DisplayName = "Cohesion Test [SqlEngine] - Schema expressions refuse subqueries before binding their relations")]
+    [InlineData("CREATE TABLE invalid_check (v INT CHECK (v IN (SELECT v FROM unseen)))", true)]
+    [InlineData("CREATE TABLE invalid_check (v INT, CONSTRAINT ck CHECK (EXISTS (SELECT v FROM unseen)))", true)]
+    [InlineData("ALTER TABLE t ADD CONSTRAINT ck CHECK ((SELECT v FROM unseen) > 0)", true)]
+    [InlineData("ALTER TABLE t ADD COLUMN v INT CHECK (v = ANY (SELECT v FROM unseen))", true)]
+    [InlineData("ALTER TABLE t ALTER COLUMN id INT CHECK (id IN (SELECT v FROM unseen))", true)]
+    [InlineData("CREATE DOMAIN invalid_domain AS INT CONSTRAINT ck CHECK (VALUE = (SELECT v FROM unseen))", true)]
+    [InlineData("CREATE TABLE invalid_check (v INT DEFAULT ((SELECT v FROM unseen) + 1))", false)]
+    [InlineData("ALTER TABLE t ADD COLUMN v INT DEFAULT (SELECT v FROM unseen)", false)]
+    [InlineData("ALTER TABLE t ALTER COLUMN id SET DEFAULT COALESCE((SELECT v FROM unseen), 0)", false)]
+    [InlineData("ALTER TABLE t ALTER COLUMN id INT DEFAULT (SELECT v FROM unseen)", false)]
+    [InlineData("CREATE DOMAIN invalid_domain AS INT DEFAULT (SELECT v FROM unseen)", false)]
+    public async Task Definition_Subquery_ShouldReportPermanentRefusal(string sql, bool check)
     {
-        // Arrange
         await using var engine = CreateEngine();
         var database = await engine.CreateDatabaseAsync("subquery");
         await using var session = await database.CreateSessionAsync(cancellationToken: CancellationToken.None);
+        await ExecuteAsync(session, "CREATE TABLE t(id INT)");
+        await ExecuteAsync(session, "INSERT INTO t VALUES (1)");
 
-        // Act / Assert
-        var error = await Should.ThrowAsync<DatabaseException>(
-            () => ExecuteAsync(session, "CREATE TABLE invalid_check (id INT CHECK (id IN (SELECT 1)));"));
-        error.Message.ShouldContain("subquer");
+        var failure = await Should.ThrowAsync<DatabaseParseException>(() => ExecuteAsync(session, sql + ";"));
+        var diagnostic = failure.Diagnostics.ShouldHaveSingleItem();
+        diagnostic.Code.ShouldBe(check ? "CS01075" : "CS01076");
+        diagnostic.Message.ShouldBe(check ? "cannot use subquery in check constraint" : "cannot use subquery in DEFAULT expression");
         database.Catalog.TryGetTable("dbo", "invalid_check", out _).ShouldBeFalse();
+        (await RowsAsync(session, "SELECT id FROM t")).ShouldHaveSingleItem()[0].ShouldBe(1);
     }
 
     private static SqlDatabaseEngine CreateEngine()

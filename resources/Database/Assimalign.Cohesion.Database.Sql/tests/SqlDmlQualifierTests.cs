@@ -112,11 +112,11 @@ public sealed class SqlDmlQualifierTests
         (await ReadAsync(session)).ShouldBe(new[] { 3 });
     }
 
-    [Theory(DisplayName = "Cohesion Test [Sql] - DML qualifiers: SET retains its refusal and predicates validate names during binding")]
-    [InlineData("UPDATE t AS x SET a = (SELECT t.a FROM t AS x)", true)]
-    [InlineData("UPDATE t AS x SET a = 2 WHERE a IN (SELECT bogus.a FROM t)", false)]
-    [InlineData("DELETE FROM t AS x WHERE EXISTS (SELECT t.a FROM t AS x)", false)]
-    public async Task Execute_DmlSubquery_ShouldValidatePositionAndQualifierAsync(string statement, bool assignment)
+    [Theory(DisplayName = "Cohesion Test [Sql] - DML qualifiers: SET and predicate children validate names during binding")]
+    [InlineData("UPDATE t AS x SET a = (SELECT t.a FROM t AS x)")]
+    [InlineData("UPDATE t AS x SET a = 2 WHERE a IN (SELECT bogus.a FROM t)")]
+    [InlineData("DELETE FROM t AS x WHERE EXISTS (SELECT t.a FROM t AS x)")]
+    public async Task Execute_DmlSubquery_ShouldValidateQualifierAsync(string statement)
     {
         // Arrange
         await using var engine = SqlDatabaseEngine.Create("dml-subquery", new());
@@ -127,12 +127,10 @@ public sealed class SqlDmlQualifierTests
         await using var transaction = await session.BeginTransactionAsync(CancellationToken.None);
 
         // Act
-        DatabaseException failure = assignment
-            ? await Should.ThrowAsync<DatabaseParseException>(() => session.ExecuteAsync(statement, cancellationToken: CancellationToken.None).AsTask())
-            : await Should.ThrowAsync<SqlPlanningException>(() => session.ExecuteAsync(statement, cancellationToken: CancellationToken.None).AsTask());
+        var failure = await Should.ThrowAsync<SqlPlanningException>(() => session.ExecuteAsync(statement, cancellationToken: CancellationToken.None).AsTask());
 
         // Assert
-        failure.Diagnostics.ShouldNotBeNull().ShouldContain(diagnostic => diagnostic.Code == (assignment ? "CK00001" : "CS01015") && diagnostic.Start.HasValue);
+        failure.Diagnostics.ShouldNotBeNull().ShouldContain(diagnostic => diagnostic.Code == "CS01015" && diagnostic.Start.HasValue);
         transaction.State.ShouldBe(TransactionState.Active);
         (await ReadAsync(session)).ShouldBe(new[] { 1 });
     }

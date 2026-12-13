@@ -868,6 +868,10 @@ internal sealed partial class SqlPlanExecutor
             {
                 if (valueRow[i].Kind != SqlBoundExpressionKind.DefaultItem)
                 {
+                    if (_subqueryValues?.PrepareDmlValues == true)
+                    {
+                        await PrepareDmlValueAsync(valueRow[i], row, statement, cancellationToken).ConfigureAwait(false);
+                    }
                     row[i] = evaluator.Evaluate(valueRow[i], Array.Empty<object?>(), copySharedBinary: true);
                 }
             }
@@ -920,6 +924,12 @@ internal sealed partial class SqlPlanExecutor
 
             foreach (var (ordinal, expression) in plan.Assignments)
             {
+                // The complete write set is staged before apply. Child scans still see the
+                // original rows and index entries, including versions from earlier statements.
+                if (_subqueryValues?.PrepareDmlValues == true)
+                {
+                    await PrepareDmlValueAsync(expression, values, statement, cancellationToken).ConfigureAwait(false);
+                }
                 // Assignments evaluate against the ORIGINAL row (SQL semantics).
                 updated[ordinal] = expression.Kind == SqlBoundExpressionKind.DefaultItem
                     ? ResolveColumnDefault(plan.Table, ordinal, bound.DefaultValues[ordinal], statement, cancellationToken)

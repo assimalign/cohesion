@@ -11,8 +11,11 @@ internal sealed record SqlRowCount(SqlBoundExpression? Expression, string Clause
     internal SqlRowCount Initialize(SqlExpressionEvaluator evaluator)
     {
         if (Expression is null) { return this; }
-        object? value = evaluator.Evaluate(Expression, []);
-        long count = value switch
+        return this with { Expression = null, Count = Validate(evaluator.Evaluate(Expression, [])) };
+    }
+
+    internal long Validate(object? value)
+        => value switch
         {
             sbyte number when number >= 0 => number,
             short number when number >= 0 => number,
@@ -21,8 +24,6 @@ internal sealed record SqlRowCount(SqlBoundExpression? Expression, string Clause
             _ => throw new SqlPlanningException("CS02018", string.Format(CultureInfo.CurrentCulture,
                 ErrorMessages.CountNonNegative, Clause), Location),
         };
-        return this with { Expression = null, Count = count };
-    }
 
     public override string ToString() => Expression is null ? Count.ToString(CultureInfo.InvariantCulture)
         : Expression is SqlBoundConstant constant ? Convert.ToString(constant.Value, CultureInfo.InvariantCulture) ?? "NULL" : "expression";

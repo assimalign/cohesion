@@ -296,6 +296,10 @@ internal sealed partial class SqlPlanExecutor
                             var values = (object?[])target.Values.Clone();
                             foreach (var (ordinal, expression) in plan.Assignments)
                             {
+                                if (_subqueryValues?.PrepareDmlValues == true)
+                                {
+                                    await PrepareDmlValueAsync(expression, input, statement, cancellationToken).ConfigureAwait(false);
+                                }
                                 values[ordinal] = expression.Kind == SqlBoundExpressionKind.DefaultItem
                                     ? ResolveColumnDefault(plan.Table, ordinal, bound.DefaultValues[ordinal], statement, cancellationToken)
                                     : CoerceForColumn(evaluator.Evaluate(expression, input, copySharedBinary: true), plan.Table.Columns[ordinal]);

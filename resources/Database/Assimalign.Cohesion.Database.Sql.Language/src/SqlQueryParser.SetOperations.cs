@@ -150,12 +150,12 @@ public sealed partial class SqlQueryParser
             Advance(ref lexer);
             if (clause == "OFFSET")
             {
-                offset = ParsePaginationExpression(ref lexer, "OFFSET");
+                offset = ParsePaginationExpression(ref lexer, SubqueryContext.Offset);
                 if (IsKeyword(ref lexer, "ROW") || IsKeyword(ref lexer, "ROWS")) { Advance(ref lexer); }
             }
             else if (clause == "LIMIT")
             {
-                limit = ParsePaginationExpression(ref lexer, "LIMIT");
+                limit = ParsePaginationExpression(ref lexer, SubqueryContext.Limit);
                 limitSyntaxKind = SqlLimitSyntaxKind.Limit;
             }
             else

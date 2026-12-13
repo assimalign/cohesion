@@ -41,7 +41,7 @@ public sealed partial class SqlQueryParser
                 AddSyntaxDiagnostic(ref lexer, ErrorMessages.SqlQueryParserParseConstraintVoid);
             }
             int start = lexer.Current.Position;
-            var expression = ParseExpression(ref lexer);
+            var expression = ParseDeclarationExpression(ref lexer, DeclarationExpressionKind.Check);
             int end = lexer.Current.Position;
             string text = start >= 0 && end >= start && end <= _sourceText.Length
                 ? _sourceText[start..end].Trim()

@@ -870,6 +870,10 @@ internal sealed partial class SqlPlanner
             }
         }
 
+        var valueQueries = _queryScopes?.HasDmlValueSubquery == true
+            ? BindActionQueries(insert.Values!.SelectMany(row => row), null, ScopelessEvaluator, scalarValues: true)
+            : null;
+
         // A VALUES row is evaluated once, against no row, before anything is written; every
         // row is checked here so a bad expression in a later row fails before the first one
         // is inserted (#1165).
@@ -908,21 +912,17 @@ internal sealed partial class SqlPlanner
             rows[index] = bound;
         }
 
-        return InsertPlan(table, targetOrdinals, rows, insert.Overriding, returning, onConflict);
+        var input = InsertPlan(table, targetOrdinals, rows, insert.Overriding, returning, onConflict);
+        return valueQueries is null ? input : WrapSubqueries(input, valueQueries);
     }
 
     /// <summary>
-    /// Validates an expression of a clause that has no columns in scope: a row of
-    /// <c>INSERT ... VALUES</c> (ISO SQL's table value constructor of an INSERT, whose
-    /// expressions may not reference a column), and a <c>LIMIT</c> or <c>OFFSET</c> count. Such
-    /// an expression is evaluated against an empty row, so a column reference has nothing to
-    /// bind to: before #1165 a VALUES reference to a target column resolved against the table and
-    /// then indexed the empty row, and the <see cref="IndexOutOfRangeException"/> ended the wire
-    /// session with <c>Internal</c>.
+    /// Validates a VALUES item or pagination count against an empty outer row. Its scalar
+    /// subqueries have already bound their own FROM items and supply typed slots here.
     /// </summary>
     /// <remarks>
-    /// The column check runs first, so a reference anywhere in the expression, including under an
-    /// aggregate, a sign or a CAST, reports this rule rather than another error.
+    /// A direct column reference, including one under an aggregate, sign or CAST, reports
+    /// the missing column scope before operator validation.
     /// </remarks>
     /// <param name="expression">The expression to validate.</param>
     /// <param name="clause">The clause, as diagnostics name it.</param>
@@ -932,7 +932,7 @@ internal sealed partial class SqlPlanner
     /// already knows is not a number (<c>CS02003</c>).
     /// </exception>
     /// <exception cref="DatabaseException">
-    /// The expression contains an aggregate, <c>*</c> or a subquery.
+    /// The expression contains an aggregate, <c>*</c> or a subquery without a bound slot.
     /// </exception>
     private void ValidateScopelessExpression(SqlExpression expression, string clause, string? alternative = null)
     {
@@ -946,7 +946,7 @@ internal sealed partial class SqlPlanner
             throw new SqlPlanningException("CS05013", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ScopelessExpressionSqlPlanning2, clause), expression.Location);
         }
 
-        ValidateExpression(expression, ScopelessEvaluator);
+        ValidateExpression(expression, ScopelessEvaluator, _subqueryTypes);
     }
 
     /// <summary>
@@ -954,7 +954,7 @@ internal sealed partial class SqlPlanner
     /// created on first use and shared by the statement.
     /// </summary>
     private SqlExpressionEvaluator ScopelessEvaluator => CachedScopelessEvaluator ??=
-        new SqlExpressionEvaluator(Array.Empty<SqlCatalogColumn>(), _parameters, defaultCollation: _catalog.DefaultCollation, functions: _functions, cancellationToken: _cancellationToken, foldConstants: FoldQueryConstants);
+        new SqlExpressionEvaluator(Array.Empty<SqlCatalogColumn>(), _parameters, defaultCollation: _catalog.DefaultCollation, subquerySlots: _subquerySlots, functions: _functions, cancellationToken: _cancellationToken, foldConstants: FoldQueryConstants);
 
     /// <summary>Whether <c>*</c> appears anywhere in an expression, outside a subquery.</summary>
     /// <param name="expression">The expression to search.</param>
@@ -975,9 +975,7 @@ internal sealed partial class SqlPlanner
         RuntimeHelpers.EnsureSufficientExecutionStack();
         if (expression is SqlColumnReferenceExpression column)
         {
-            string name = string.Join('.', new[] { column.SchemaName, column.TableAlias, column.ColumnName }
-                .Where(part => part is not null));
-            throw SqlEvaluationException.ColumnReferenceNotAllowed(name, clause, alternative).At(column.Location);
+            throw SqlEvaluationException.ColumnReferenceNotAllowed(SqlExpressionEvaluator.ColumnName(column), clause, alternative).At(column.Location);
         }
 
         foreach (var child in Children(expression))
@@ -994,14 +992,20 @@ internal sealed partial class SqlPlanner
     /// (<c>check_agglevels_and_constraints</c>, <c>src/backend/parser/parse_agg.c</c>, SQLSTATE
     /// 42803). Without the check the statement succeeded over an empty table and failed per row
     /// over a populated one. The search treats a subquery as opaque, since an aggregate there
-    /// summarizes the subquery's own rows. WHERE children bind to typed slots before the DML
-    /// filter is validated; subqueries in SET retain their capability refusal.
+    /// summarizes the subquery's own rows. WHERE and SET children bind to typed slots over
+    /// the original target row, or the target/source association of an UPDATE FROM.
     /// </remarks>
     /// <exception cref="DatabaseException">An assignment or the filter contains an aggregate.</exception>
     private SqlPlan PlanUpdate(SqlUpdateExpression update)
     {
         var (table, evaluator, source, queries) = BindDmlSources(update.Table, update.From, update.Where, update);
         RecordReferentialSequenceUsage(table, deleting: false);
+        if (_queryScopes?.HasDmlValueSubquery == true)
+        {
+            var values = BindActionQueries(update.Assignments.Select(assignment => assignment.Value),
+                update.Table, evaluator, scalarValues: true, scopeId: queries.Count == 0 ? null : queries[0].ScopeId);
+            queries = queries.Count == 0 ? values : queries.Concat(values).ToArray();
+        }
 
         var assignments = new List<(int Ordinal, SqlBoundExpression Value)>(update.Assignments.Count);
         var assigned = new HashSet<int>();
@@ -1028,7 +1032,7 @@ internal sealed partial class SqlPlanner
             {
                 throw new SqlPlanningException("CS05017", ErrorMessages.SqlPlannerPlanUpdateSqlPlanning, assignment.Value.Location ?? update.Location);
             }
-            ValidateExpression(assignment.Value, evaluator);
+            ValidateExpression(assignment.Value, evaluator, _subqueryTypes);
             assignments.Add((ordinal, evaluator.Bind(assignment.Value)));
         }
 
@@ -1568,9 +1572,7 @@ internal sealed partial class SqlPlanner
     /// <param name="evaluator">The evaluator resolving column references.</param>
     /// <param name="boundSubqueries">
     /// Subquery nodes this statement has already bound to child plans. A subquery outside
-    /// that set sits in a position that does not run <see cref="PlanSubqueries"/> — an
-    /// UPDATE SET, VALUES, CHECK, DEFAULT or LIMIT/OFFSET expression — and is rejected. Null
-    /// rejects every subquery, which is what the constraint validators want.
+    /// that set has no child plan to execute. A null dictionary rejects every subquery.
     /// </param>
     /// <param name="boundValues">ORDER BY nodes already bound to output values.</param>
     /// <exception cref="DatabaseException">The expression cannot be planned.</exception>

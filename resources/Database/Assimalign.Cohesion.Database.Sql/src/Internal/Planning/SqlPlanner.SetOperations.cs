@@ -18,7 +18,7 @@ internal sealed partial class SqlPlanner
         return query is SqlSetOperationExpression set ? PlanSetOperation(set) : PlanSubqueries((SqlSelectExpression)query);
     }
 
-    private SqlSetOperationPlan PlanSetOperation(SqlSetOperationExpression set)
+    private SqlPlan PlanSetOperation(SqlSetOperationExpression set)
     {
         var pending = new Stack<(SqlQueryBodyExpression Query, bool Visited)>();
         var plans = new Stack<SqlPlan>();
@@ -47,12 +47,12 @@ internal sealed partial class SqlPlanner
                     plans.Push(CombineSetPlans(operation, left, right));
                 }
             }
-            return (SqlSetOperationPlan)plans.Pop();
+            return plans.Pop();
         }
         finally { _queryScopes.SetOperandDepth--; }
     }
 
-    private SqlSetOperationPlan CombineSetPlans(SqlSetOperationExpression set, SqlPlan left, SqlPlan right)
+    private SqlPlan CombineSetPlans(SqlSetOperationExpression set, SqlPlan left, SqlPlan right)
     {
         var first = QueryOutput(left);
         var second = QueryOutput(right);
@@ -136,8 +136,27 @@ internal sealed partial class SqlPlanner
             : new List<SqlSetOperand> { new(left, leftValues) };
         if (CanFlatten(right, rightValues)) { operands.AddRange(((SqlSetOperationPlan)right).Operands); }
         else { operands.Add(new SqlSetOperand(right, rightValues)); }
-        return new SqlSetOperationPlan(operands, set.Operator, set.IsAll, projections, columns,
+        List<SqlSubqueryBinding>? countQueries = null;
+        SqlCorrelationScope? countScope = null;
+        BindSetCountSubqueries(set.Offset, "OFFSET", ref countQueries, ref countScope);
+        BindSetCountSubqueries(set.Limit, LimitClause(set), ref countQueries, ref countScope);
+        var plan = new SqlSetOperationPlan(operands, set.Operator, set.IsAll, projections, columns,
             ordering, BindCount(set.Limit, LimitClause(set)), BindCount(set.Offset, "OFFSET"));
+        return countQueries is null ? plan : WrapSubqueries(plan, countQueries);
+    }
+
+    private void BindSetCountSubqueries(SqlExpression? count, string clause, ref List<SqlSubqueryBinding>? queries,
+        ref SqlCorrelationScope? scope)
+    {
+        if (count is null or SqlLiteralExpression or SqlParameterExpression or SqlColumnReferenceExpression) { return; }
+        foreach (var node in WalkSubqueries(count))
+        {
+            if (node is SqlSubqueryExpression scalar)
+            {
+                BindSubquery(scalar, scalar.Select, SqlSubqueryKind.Scalar, false, queries ??= [], null, null,
+                    ref scope, false, clause);
+            }
+        }
     }
 
     private (DatabaseTypeInfo Type, string? Domain, bool Unknown) SetColumn(SqlProjection projection, IReadOnlyList<SqlCatalogColumn> columns)

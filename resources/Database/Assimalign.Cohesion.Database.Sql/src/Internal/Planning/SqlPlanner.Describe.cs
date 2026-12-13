@@ -200,6 +200,11 @@ internal sealed partial class SqlPlanner
                 },
                 _ => null,
             };
+            if (subqueryBinding is { IsRowCount: true })
+            {
+                detail = (string.IsNullOrEmpty(detail) ? "" : detail + "; ") +
+                    "count=" + subqueryBinding.CountPosition.ToString().ToUpperInvariant();
+            }
             if (metrics is not null && (subqueryBinding is not null || current is SqlRecursiveUnionPlan))
             {
                 string spillDetail = SqlIndexedSpillMetrics.Detail(metrics, (object?)subqueryBinding ?? current);

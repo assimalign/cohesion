@@ -764,7 +764,7 @@ internal sealed partial class SqlExpressionEvaluator
             && (schema is null || string.Equals(named.SchemaName ?? SqlPlanner.DefaultSchema, schema, StringComparison.OrdinalIgnoreCase));
     }
 
-    private static string ColumnName(SqlColumnReferenceExpression column)
+    internal static string ColumnName(SqlColumnReferenceExpression column)
         => string.Join('.', new[] { column.SchemaName, column.TableAlias, column.ColumnName }.Where(part => part is not null));
 
     /// <summary>The magnitude of the BIGINT minimum, which only a negated literal can spell.</summary>

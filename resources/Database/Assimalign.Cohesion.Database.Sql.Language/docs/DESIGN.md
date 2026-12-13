@@ -411,7 +411,7 @@ bodies. This is an engine binding rule; syntax and persisted representations are
 SqlUpdateExpression.From and SqlDeleteExpression.Using retain comma items and existing relation/join
 variants without adding a public construction bridge. Shared parsing and canonical source rendering
 preserve SELECT behavior and DML round trips, including WITH, derived bodies and RETURNING. The
-capability scan admits read-source queries while keeping SET/RETURNING subquery exclusions.
+capability scan admits read-source queries and scalar SET assignments. RETURNING retains its subquery exclusion.
 Visible source OLD/NEW names mask pseudo-relations. The profile now advertises UPDATE FROM and
 DELETE USING; DIALECT.md records pre-write CS05068 and physical-target DELETE deduplication.
 Joined execution uses target-outer predicate pushdown/costing, one materialization per CTE, and
@@ -659,8 +659,7 @@ is the issue's approved public-profile option; no visibility grant or public int
 
 The UPDATE and DELETE dialect rows specify the same target qualifier rule as SELECT:
 an alias hides the base relation name, and unknown qualifiers fail with located CS01015
-before any mutation. The engine supplies relation bindings; parser shapes are unchanged. #1113 adds correlated and uncorrelated WHERE subqueries; the existing
-CK00001 refusal is retained for UPDATE SET. PostgreSQL `parse_relation.c:3759`
+before any mutation. The engine supplies relation bindings for WHERE subqueries and scalar SET children. PostgreSQL `parse_relation.c:3759`
 is the reference for the hidden-name rule.
 
 ## NATURAL joins and qualified SELECT wildcards (#1792, SQ-J3)
@@ -699,8 +698,7 @@ and the live JOIN conformance case cover system-to-system joins.
 `SqlExplainExpression` wraps a SELECT, INSERT, UPDATE or DELETE tree, retains the source text,
 and reports `SqlQueryCommandType.Explain`. The parser handles the prefix once, then uses the
 ordinary statement parser and terminator check. Capability scanning classifies the wrapped
-statement, so supported subqueries remain supported and excluded UPDATE SET subqueries stay
-excluded. DDL, transactions, nested EXPLAIN and ANALYZE receive `CK00001`. The wrapped
+statement, including subqueries in assignments, VALUES rows and counts. DDL, transactions, nested EXPLAIN and ANALYZE receive `CK00001`. The wrapped
 statement's nesting measure remains subject to the engine's existing limit. SqlClauses.Explain,
 the statement corpus and the live conformance case change together; DIALECT.md is the contract.
 The engine's deferred-provisioning admission walks the wrapped statement before binding, just
@@ -718,7 +716,7 @@ Rendering and tree dumps retain the whole body, including set operations.
 SqlClauses.QuantifiedComparison adds one measured profile clause beside Subquery.
 ANY/SOME remain contextual words in the recognized vocabulary for array refusals;
 their existing canonical identifier quoting stays stable. Row values retain the
-existing syntax refusal and excluded subquery positions keep CK00001. DIALECT.md
+existing syntax refusal. Quantified operands in scalar-only assignment, VALUES and count positions retain CK00001. DIALECT.md
 specifies truth tables, comparison rules and materialization. No format changes.
 
 ## Derived relation AST (#1113, part b)
@@ -731,8 +729,8 @@ checks full output-name width and rejects blank names with CS05013 before execut
 Rendering and query depth visit every body. Derived-name classification waits for
 catalog binding: only actual sibling references require LATERAL, enclosing-query
 references resolve through the lexical scope chain, and unknown/hidden names retain CS01015.
-Correlated and uncorrelated UPDATE/DELETE WHERE children use ordinary subquery grammar;
-UPDATE SET subqueries and direct LATERAL sources in joined mutations retain CK00001.
+Correlated and uncorrelated UPDATE/DELETE WHERE and scalar UPDATE SET children use the ordinary
+subquery grammar. Direct LATERAL sources in joined mutations retain CK00001.
 
 `SqlDerivedTableReference.IsLateral` records sibling visibility on the existing sealed
 derived node. The parser recognizes the keyword in the relation grammar and parses its
@@ -839,7 +837,7 @@ Pagination (#1107) normalizes LIMIT, FETCH and the D1 TOP lexical alias into the
 Limit/Offset fields and count validator, with a nullable SqlLimitSyntaxKind on SELECT
 so tools and conformance distinguish the syntax family. No extra plan or executor is needed.
 FIRST stays contextual. Unparenthesized TOP consumes one integer or parameter, while
-TOP (expression) uses the ordinary pagination subquery ban. Canonical output uses
+TOP (expression) accepts an uncorrelated scalar subquery, as do LIMIT, OFFSET and FETCH. Canonical output uses
 LIMIT before OFFSET, FETCH FIRST n ROWS ONLY and TOP (n), preserving the syntax kind
 rather than source trivia. FETCH consumes a primary expression or signed numeric constant,
 following PostgreSQL src/backend/parser/gram.y:13674-13696; compound counts require
@@ -998,6 +996,17 @@ Types live in `Assimalign.Cohesion.Database.Sql.Language`, matching the assembly
 name (the repo rule). Earlier scaffolding used `...Database.Language.Sql`; the
 rename happened before external consumers existed.
 
+## Scalar subqueries in assignments, VALUES and counts
+
+The scalar query grammar supplies the existing expression node in each position. Its depth
+contributes to both the 32-level subquery bound and the statement expression limit. The live
+profile remains 98/98. The language adds no public syntax node or vocabulary entry.
+
+CHECK and DEFAULT grammar productions identify the declaration while their expression parses.
+Encountering a query there reports CS01075 or CS01076 at the child before relation binding.
+Domain DEFAULT keeps its unary/literal syntax. Column DEFAULT keeps its restricted expression
+grammar so the parser still recognizes a following column constraint.
+
 ## Written-row projections (#1117)
 
 The three DML nodes expose optional Returning lists. Parsing shares the SELECT list
@@ -1012,7 +1021,7 @@ its ordinary bare output alias before SET.
 
 CORRESPONDING, nested or data-modifying CTEs,
 FROM FIRST/LAST, LATERAL table functions and direct joined mutation sources,
-UPDATE SET subqueries,
+row-valued SET assignments, ON CONFLICT DO UPDATE subqueries,
 RETURNING subqueries/OLD/NEW/INTO and cost-hint syntax.
 Each is an additive dialect extension when its engine feature
 lands.

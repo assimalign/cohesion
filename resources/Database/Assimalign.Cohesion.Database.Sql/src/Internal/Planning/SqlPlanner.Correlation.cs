@@ -29,15 +29,15 @@ internal sealed partial class SqlPlanner
                 bindings = BindJoin(select, source, out columns, out _, out _, out _, metadataOnly: true);
             }
         }
-        else if (select is not null)
+        else if (dml is null)
         {
             reference = null;
             columns = [];
         }
         else
         {
-            reference = dml!;
-            columns = ResolveTable(dml!).Columns;
+            reference = dml;
+            columns = ResolveTable(dml).Columns;
         }
         var local = new SqlExpressionEvaluator(columns, _parameters, bindings, defaultCollation: _catalog.DefaultCollation,
             subquerySlots: _subquerySlots, functions: _functions, cancellationToken: _cancellationToken, foldConstants: FoldQueryConstants, relation: reference);

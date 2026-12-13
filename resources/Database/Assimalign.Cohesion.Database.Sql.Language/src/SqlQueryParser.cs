@@ -49,7 +49,7 @@ public sealed partial class SqlQueryParser : QueryParser
         _sawUnrecognizedCharacter = false;
         _lastTokenEnd = 0;
         _subqueryDepth = 0;
-        _paginationDepth = 0;
+        _dmlScalarQueries = null;
         _expressionDepth = 0;
         _parenthesisDepth = 0;
         _deepestNesting = 0;
@@ -228,6 +228,13 @@ public sealed partial class SqlQueryParser : QueryParser
             for (int index = 0; index < syntaxCount; index++)
             {
                 var diagnostic = syntaxDiagnostics[index];
+                // The declaration grammar owns the entire refused child. A lexical capability
+                // hit inside it would report the same subquery a second time as CK00001.
+                if (hasUnsupportedClause && diagnostic.Code is "CS01075" or "CS01076" &&
+                    diagnostic.Start <= preflightClauseStart && preflightClauseStart < diagnostic.End)
+                {
+                    hasUnsupportedClause = false;
+                }
                 bool window = _windowFunctionDiagnostics is not null && windowDiagnostic < _windowFunctionDiagnostics.Count &&
                     _windowFunctionDiagnostics[windowDiagnostic] == index;
                 if (window) { windowDiagnostic++; }
@@ -640,11 +647,11 @@ public sealed partial class SqlQueryParser : QueryParser
         return depth == 0;
     }
 
-    private void AddSyntaxDiagnostic(int start, int end, string message)
+    private void AddSyntaxDiagnostic(int start, int end, string message, string code = "CS00003")
     {
         _parseDiagnostics.Add(new Diagnostic
         {
-            Code = "CS00003",
+            Code = code,
             Message = message,
             Start = start,
             End = end,
@@ -1081,6 +1088,7 @@ public sealed partial class SqlQueryParser : QueryParser
         string? previousToken = null;
         string? firstToken = null;
         bool insertValues = false;
+        int dmlScalarIndex = 0;
         bool dmlWhere = false;
         bool createIndex = false;
         bool dmlStatement = false;
@@ -1220,7 +1228,9 @@ public sealed partial class SqlQueryParser : QueryParser
             }
 
             if (TryFindUnsupportedSubqueryForm(lexer, firstToken.Equals("WITH", StringComparison.OrdinalIgnoreCase) ? "SELECT" : firstToken, previousToken,
-                insertValues, dmlWhere, returning, onConflictUpdate, out clause))
+                insertValues, dmlWhere, returning, onConflictUpdate, out clause) &&
+                !(clause is (updateValueSubqueryClause or insertValueSubqueryClause) &&
+                    WithinDmlScalarQuery(lexer.Current.Position, ref dmlScalarIndex)))
             {
                 location = tokenLocation;
                 return true;
@@ -1230,7 +1240,7 @@ public sealed partial class SqlQueryParser : QueryParser
                 firstToken.Equals("INSERT", StringComparison.OrdinalIgnoreCase) &&
                 token.Equals("VALUES", StringComparison.OrdinalIgnoreCase);
 
-            // FROM/USING and WHERE admit read subqueries; SET still refuses them.
+            // FROM/USING and WHERE admit read subqueries. SET and VALUES admit their parsed scalar bodies.
             dmlWhere |= fromScopes.Count == 0 &&
                 (IsKeyword(ref lexer, "FROM") && firstToken.Equals("UPDATE", StringComparison.OrdinalIgnoreCase) ||
                  IsKeyword(ref lexer, "USING") && (firstToken.Equals("DELETE", StringComparison.OrdinalIgnoreCase) || firstToken.Equals("MERGE", StringComparison.OrdinalIgnoreCase)));

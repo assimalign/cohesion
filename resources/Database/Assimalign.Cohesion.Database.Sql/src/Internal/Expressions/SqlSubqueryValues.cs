@@ -35,13 +35,20 @@ internal class SqlSubqueryValues
         Queries = queries?.ToDictionary(query => query.Slot) ?? [];
         StatementValues = ownStatementValues || parent is null ? [] : parent.StatementValues;
         HasCorrelatedQueries = lazy || Queries.Values.Any(query => query.IsCorrelated);
-        Evaluated = HasCorrelatedQueries ? new() : null;
+        for (int i = 0; queries is not null && i < queries.Count; i++)
+        {
+            if (queries[i].IsRowCount) { HasRowCounts = true; break; }
+        }
+        Evaluated = HasCorrelatedQueries || HasRowCounts ? new() : null;
     }
 
     internal Dictionary<int, SqlSubqueryBinding> Queries { get; }
     internal SqlSubqueryValues? Parent => _parent;
     internal Dictionary<int, object?[]> StatementValues { get; }
     internal bool HasCorrelatedQueries { get; }
+    internal bool HasRowCounts { get; }
+    internal bool PrepareDmlValues { get; set; }
+    internal bool PreparingOperandsInOrder { get; set; }
     internal object?[]? Row { get; private set; }
     internal Dictionary<SqlBoundExpression, object?>? Evaluated { get; }
 
@@ -61,13 +68,13 @@ internal class SqlSubqueryValues
         }
     }
 
-    internal void Admit(object?[] values, bool correlated)
+    internal void Admit(object?[] values, bool correlated, bool perExecution = false)
     {
         if (this is not BudgetedValues budgeted) { return; }
         bool windowOwned = SqlWindowMemory.For(budgeted.Metrics) is not null;
-        if (windowOwned && correlated) { return; }
+        if (windowOwned && (correlated || perExecution)) { return; }
         long bytes = SqlSelectMemory.VectorBytes(values);
-        if (!correlated)
+        if (!correlated && !perExecution)
         {
             for (var frame = _parent; frame is not null; frame = frame._parent)
             { if (frame is BudgetedValues parentBudget) { budgeted = parentBudget; } }
@@ -121,8 +128,15 @@ internal class SqlSubqueryValues
         return true;
     }
 
-    internal void ReleaseMemory()
+    internal void ReleaseMemory(SqlWindowMemory? countMemory = null)
     {
+        if (countMemory is not null)
+        {
+            foreach (var query in Queries.Values)
+            {
+                if (query.IsRowCount && TryGet(query.Slot, out var values)) { countMemory.ReleaseRow(values); }
+            }
+        }
         if (_parent is null || !ReferenceEquals(_parent.StatementValues, StatementValues))
         { foreach (var pair in StatementValues) { SqlMembershipVector.For(pair.Value)?.Dispose(); } }
         if (this is not BudgetedValues budgeted) { return; }

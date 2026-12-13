@@ -203,14 +203,7 @@ internal sealed partial class SqlPlanExecutor
 
     private bool JsonCounts(SqlPlan plan, CancellationToken token)
     {
-        (SqlRowCount? Limit, SqlRowCount? Offset) counts = plan switch
-        {
-            SqlConstantPlan p => (p.Limit, p.Offset), SqlSelectPlan p => (p.Limit, p.Offset),
-            SqlSystemViewPlan p => (p.Limit, p.Offset), SqlJoinPlan p => (p.Limit, p.Offset),
-            SqlDistinctOnPlan p => (p.Limit, p.Offset),
-            SqlGroupPlan p => (p.Limit, p.Offset), SqlWindowAggregatePlan p => (p.Limit, p.Offset),
-            SqlSetOperationPlan p => (p.Limit, p.Offset), _ => (null, null),
-        };
+        var counts = RowCounts(plan);
         return JsonExpression(counts.Limit?.Expression, token) || JsonExpression(counts.Offset?.Expression, token);
     }
 
