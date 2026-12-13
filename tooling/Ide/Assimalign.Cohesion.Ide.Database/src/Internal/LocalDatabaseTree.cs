@@ -203,10 +203,6 @@ internal sealed class LocalDatabaseTree : IAsyncDisposable
                 continue;
             }
 
-            var engine = new ToolNode(engineId, resource.Engine, "connection", true, "engine", [], resource.Model);
-            engines.Add(engine);
-            List<ToolNode> databases = [];
-            children[engineId] = databases;
             DatabaseModel? model = resource.Model switch
             {
                 "Sql" => DatabaseModel.Sql,
@@ -216,6 +212,10 @@ internal sealed class LocalDatabaseTree : IAsyncDisposable
                 "Blob" => DatabaseModel.Blob,
                 _ => null,
             };
+            var engine = new ToolNode(engineId, resource.Engine, DatabaseModelIcons.GetIcon(model), true, "engine", [], resource.Model);
+            engines.Add(engine);
+            List<ToolNode> databases = [];
+            children[engineId] = databases;
             if (model is null || resource.Databases.Length == 0)
             {
                 string label = model is null ? $"{resource.Model} engine (not supported)" : "No open databases";

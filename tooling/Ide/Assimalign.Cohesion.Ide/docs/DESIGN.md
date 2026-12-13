@@ -96,8 +96,9 @@ Reusing an id replaces that panel's contents.
   `invokesCommand` calls the command method with an arguments object, empty when
   appropriate. Other actions request a panel. The shell maps the semantic icons
   `database`, `table`, `view`, `folder`, `collection`, `graph`, `key`, `container`,
-  `blob`, `connection`, `local`, `running`, `refresh`, `info` and `lock` to local artwork. Icon ids are open
-  strings so the shell can choose a fallback for an unfamiliar icon.
+  `blob`, `connection`, `local`, `running`, `refresh`, `info`, `lock`, `model.sql`,
+  `model.documents`, `model.graph`, `model.keyvalue` and `model.blob` to local artwork.
+  Icon ids are open strings so the shell can choose a fallback for an unfamiliar icon.
 - `table` uses display strings and ordered columns with `left`, `center` or `right`
   alignment. A tool can stop formatting after 10,000 rows and report the original
   count. The host sends the first 200 rows and pages the retained remainder by

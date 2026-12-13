@@ -27,6 +27,19 @@ test("Item_UnknownIconAndNoActions_ShouldFallBackToPassiveNode", () => {
     assert.equal(leaf.expandable, false);
 });
 
+test("Item_DatabaseModelIcon_ShouldUseItsCodicon", () => {
+    const modelIcons = {
+        "model.sql": "server",
+        "model.documents": "file-code",
+        "model.graph": "git-merge",
+        "model.keyvalue": "key",
+        "model.blob": "archive"
+    };
+    for (const [id, codicon] of Object.entries(modelIcons)) {
+        assert.equal(item({ ...root, icon: id }).icon, codicon, id);
+    }
+});
+
 test("Refresh_ChangedParent_ShouldDropOnlyCachedDescendants", async () => {
     const child = { ...root, id: "unrelated" };
     const calls: (string | undefined)[] = [];
