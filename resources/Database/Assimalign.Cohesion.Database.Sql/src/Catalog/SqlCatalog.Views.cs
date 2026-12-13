@@ -92,7 +92,7 @@ public sealed partial class SqlCatalog
             { if (FindTableByObjectId(id) is null) { throw new SqlCatalogException("CS03033", ErrorMessages.ViewDependencyChanged); } }
             foreach (var dependency in view.Dependencies)
             {
-                if (dependency.Equals(key, StringComparison.OrdinalIgnoreCase) || dependency.StartsWith("V:", StringComparison.Ordinal) && Reaches(dependency, key, new(StringComparer.OrdinalIgnoreCase)))
+                if (IsDefinitionEdge(dependency) && Reaches(dependency, key, new(StringComparer.OrdinalIgnoreCase)))
                 { throw new SqlCatalogException("CS03033", ErrorMessages.ViewCycle); }
                 if (dependency.StartsWith("V:", StringComparison.Ordinal) && !_views.ContainsKey(dependency)) { throw new SqlCatalogException("CS03033", ErrorMessages.ViewDependencyChanged); }
                 if (dependency.StartsWith("C:", StringComparison.Ordinal) && !_tables.Values.Any(slot => slot.Table.Columns.Any(column => SqlObjectIdentity.Column(slot.Table.ObjectId, column.Name).Equals(dependency, StringComparison.OrdinalIgnoreCase))))
@@ -109,6 +109,10 @@ public sealed partial class SqlCatalog
         }
     }
 
+    // Replacing a view can complete a cycle through one or more SQL function calls.
+    private bool IsDefinitionEdge(string key) => key.StartsWith("V:", StringComparison.Ordinal) ||
+        _functions.Count != 0 && key.StartsWith("F:", StringComparison.Ordinal);
+
     private bool Reaches(string current, string target, HashSet<string> visited)
     {
         var pending = new Stack<string>();
@@ -116,9 +120,14 @@ public sealed partial class SqlCatalog
         while (pending.TryPop(out var key))
         {
             if (key.Equals(target, StringComparison.OrdinalIgnoreCase)) { return true; }
-            if (!visited.Add(key) || !_views.TryGetValue(key, out var slot)) { continue; }
-            foreach (var dependency in slot.Value.Dependencies)
-            { if (dependency.StartsWith("V:", StringComparison.Ordinal)) { pending.Push(dependency); } }
+            if (!visited.Add(key)) { continue; }
+            IReadOnlyList<string> dependencies;
+            if (_views.TryGetValue(key, out var view)) { dependencies = view.Value.Dependencies; }
+            else if (key.StartsWith("F:", StringComparison.Ordinal) && _functions.TryGetValue(key[2..], out var function))
+            { dependencies = function.Value.Dependencies; }
+            else { continue; }
+            foreach (var dependency in dependencies)
+            { if (IsDefinitionEdge(dependency)) { pending.Push(dependency); } }
         }
         return false;
     }
@@ -134,7 +143,7 @@ public sealed partial class SqlCatalog
     /// <param name="cascade">Whether dependent views are removed.</param>
     /// <param name="cancellationToken">Cancels before publication.</param>
     /// <returns>The completed durable removal.</returns>
-    /// <exception cref="SqlCatalogException">The target is absent, a table, or has dependent views under RESTRICT.</exception>
+    /// <exception cref="SqlCatalogException">The target is absent, is a table, has dependent views under RESTRICT, or a function depends on a view being removed.</exception>
     /// <exception cref="OperationCanceledException">Cancellation was requested.</exception>
     /// <exception cref="StorageException">Storage cannot persist the change.</exception>
     public ValueTask DropViewAsync(string schema, string name, bool cascade = false, CancellationToken cancellationToken = default)
@@ -167,8 +176,13 @@ public sealed partial class SqlCatalog
                 if (publication is not null) { CommitScriptAbsence(publication, key, cancellationToken); return default; }
                 throw new SqlCatalogException("CS03033", string.Format(CultureInfo.CurrentCulture, ErrorMessages.ViewMissing, schema, name));
             }
+            EnsureNoFunctionReads(slot.Value);
             var dropped = _views.Where(pair => pair.Key.Equals(key, StringComparison.OrdinalIgnoreCase) || Reaches(pair.Key, key, new(StringComparer.OrdinalIgnoreCase))).ToArray();
             if (!cascade && dropped.Length > 1) { RefuseViewDependency(dropped.First(pair => !pair.Key.Equals(key, StringComparison.OrdinalIgnoreCase)).Value.Value, slot.Value.Schema + "." + slot.Value.Name); }
+            foreach (var pair in dropped)
+            {
+                if (pair.Value != slot) { EnsureNoFunctionReads(pair.Value.Value); }
+            }
             using var checkpointAdmission2 = TransactionCheckpointInterlock.ForStorage(_storage).Enter("SqlCatalog", cancellationToken: cancellationToken, waitForAdmission: false);
             using var transaction = _storage.BeginTransaction("SqlCatalog");
             foreach (var pair in dropped) { _storage.DeleteRow(transaction, pair.Value.Location.PageId, pair.Value.Location.SlotIndex); }
@@ -184,6 +198,41 @@ public sealed partial class SqlCatalog
             ? view.TableDependencies.Contains(table.ObjectId)
             : view.Dependencies.Contains(SqlObjectIdentity.Column(table.ObjectId, column), StringComparer.OrdinalIgnoreCase));
         if (dependent is not null) { RefuseViewDependency(dependent, table.Schema + "." + table.Name + (column is null ? "" : "." + column), rename); }
+        EnsureNoFunctionReads(table, column, rename);
+    }
+
+    // Admission and publication use the same direct dependency check. A DROP CASCADE
+    // may remove dependent views, but it never removes a SQL function implicitly.
+    internal void EnsureNoFunctionReads(SqlCatalogTable table, string? column = null, bool rename = false)
+    {
+        lock (_sync)
+        {
+            ThrowIfOffline();
+            if (_functions.Count == 0) { return; }
+            string key = column is null ? SqlObjectIdentity.Table(table.Schema, table.Name)
+                : SqlObjectIdentity.FunctionColumn(table.Schema, table.Name, column);
+            EnsureNoFunctionReads(key, table.Schema + "." + table.Name + (column is null ? "" : "." + column), rename);
+        }
+    }
+
+    internal void EnsureNoFunctionReads(SqlCatalogView view)
+    {
+        lock (_sync)
+        {
+            ThrowIfOffline();
+            if (_functions.Count == 0) { return; }
+            EnsureNoFunctionReads(SqlObjectIdentity.View(view.Schema, view.Name), view.Schema + "." + view.Name, rename: false);
+        }
+    }
+
+    private void EnsureNoFunctionReads(string key, string target, bool rename)
+    {
+        foreach (var slot in _functions.Values)
+        {
+            if (!slot.Value.Dependencies.Contains(key, StringComparer.OrdinalIgnoreCase)) { continue; }
+            throw new SqlCatalogException("CS03302", string.Format(CultureInfo.CurrentCulture,
+                rename ? ErrorMessages.FunctionChangeDependent : ErrorMessages.FunctionDropDependent, target, slot.Value.Name));
+        }
     }
 
     private static void RefuseViewDependency(SqlCatalogView view, string target = "the object", bool rename = false)
@@ -197,7 +246,8 @@ public sealed partial class SqlCatalog
         {
             var view = pair.Value.Value;
             if (_tables.ContainsKey((view.Schema, view.Name)) || !_namespaces.ContainsKey(view.Schema) || view.TableDependencies.Any(id => !tables.ContainsKey(id)) ||
-                view.Dependencies.Where(key => key.StartsWith("V:", StringComparison.Ordinal)).Any(key => !_views.ContainsKey(key) || Reaches(key, pair.Key, new(StringComparer.OrdinalIgnoreCase))) ||
+                view.Dependencies.Any(key => key.StartsWith("V:", StringComparison.Ordinal) && !_views.ContainsKey(key) ||
+                    IsDefinitionEdge(key) && Reaches(key, pair.Key, new(StringComparer.OrdinalIgnoreCase))) ||
                 view.Dependencies.Where(key => key.StartsWith("C:", StringComparison.Ordinal)).Any(key => !tables.Values.Any(table => table.Columns.Any(column => SqlObjectIdentity.Column(table.ObjectId, column.Name).Equals(key, StringComparison.OrdinalIgnoreCase)))))
             { throw new SqlCatalogException("CS03033", ErrorMessages.ViewMetadataInvalid); }
         }

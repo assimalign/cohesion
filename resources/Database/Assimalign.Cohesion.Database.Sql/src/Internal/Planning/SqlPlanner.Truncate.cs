@@ -8,7 +8,7 @@ internal sealed partial class SqlPlanner
     {
         if (ViewImageState is not null || snapshot is null ||
             _catalog.CaptureTruncateReadSnapshot(snapshot) is not { } retained) { return; }
-        var directory = _viewImages.GetValue(_catalog, _ => new());
+        var directory = GetViewImageDirectory();
         lock (directory.Sync)
         {
             ViewImageState = FindViewImage(directory, retained,

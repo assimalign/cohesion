@@ -251,8 +251,14 @@ internal sealed partial class SqlPlanExecutor
     internal static SqlFunctionVolatility DefaultVolatility(SqlExpression expression, SqlExpressionEvaluator scope)
     {
         RuntimeHelpers.EnsureSufficientExecutionStack();
-        var volatility = expression is SqlFunctionCallExpression call && !SqlStandardLibrary.IsEvaluatorForm(call.FunctionName)
-            ? scope.ResolveFunction(call)!.Volatility : SqlFunctionVolatility.Immutable;
+        var volatility = SqlFunctionVolatility.Immutable;
+        if (expression is SqlFunctionCallExpression call && !SqlStandardLibrary.IsEvaluatorForm(call.FunctionName))
+        {
+            var function = scope.ResolveFunction(call)!;
+            if (function is SqlExpressionFunction { ReadsRelation: true })
+            { throw new SqlPlanningException("CS01076", string.Format(CultureInfo.CurrentCulture, ErrorMessages.FunctionDefaultRead, call.FunctionName), call.Location); }
+            volatility = function.Volatility;
+        }
         foreach (var child in SqlPlanner.Children(expression))
         {
             var nested = DefaultVolatility(child, scope);

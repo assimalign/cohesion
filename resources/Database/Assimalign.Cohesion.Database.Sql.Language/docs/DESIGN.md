@@ -540,8 +540,8 @@ DIALECT specifies execution and errors.
 ## CREATE modifier dispatch (#1124 review)
 
 CREATE examines the object word after modifiers before choosing the view parser.
-Excluded TEMP/TEMPORARY TABLE and OR REPLACE FUNCTION constructs keep their own
-CK00001 names. View input references are serialized from their engine bindings;
+OR REPLACE FUNCTION dispatches to the function parser. TEMP and TEMPORARY TABLE
+keep their own CK00001 names. View input references are serialized from their engine bindings;
 ORDER BY output aliases remain output references. DIALECT.md specifies frozen view
 metadata and isolated bind failures.
 
@@ -672,7 +672,7 @@ standalone SELECT targets; generic expression parsing and RETURNING retain CK000
 The renderer round-trips both forms for binding, while CREATE VIEW stores only their
 expanded forms. The natural/lateral identifier corpus confirms unchanged canonical quoting.
 NATURAL and LATERAL each have a measured clause. Foreign-key timing and SET CONSTRAINTS (#1794) add two more. The profile covers
-all 97 declared clauses, including SELECT ALL and SIMILAR TO. Zero-name LEFT/RIGHT retain ON TRUE; FULL retains its executable-subset refusal.
+all 98 declared clauses, including SELECT ALL, SIMILAR TO and CREATE INDEX INCLUDE. Zero-name LEFT/RIGHT retain ON TRUE; FULL retains its executable-subset refusal.
 Star aliases are discarded as in PostgreSQL parse_target.c:148-152. A star followed by
 a row-expression operator keeps the QualifiedStarContext CK00001 refusal. NATURAL never
 consumes ON, allowing INSERT SELECT ON CONFLICT and retaining syntax errors elsewhere.
@@ -1324,10 +1324,20 @@ reflection, no grammar codegen.
 
 ## E4 grammar
 
-SqlQueryParser.Definitions parses single-expression CREATE FUNCTION, DROP FUNCTION with its
-parameter-type signature, and CREATE/DROP DOMAIN. Immutable AST nodes carry bodies, domain
-checks/defaults and declaration attributes. Syntax belongs here; namespace, volatility, recursion,
-ownership and binding belong to the engine. DIALECT.md defines the supported clauses and errors.
+SqlQueryParser.Definitions parses CREATE [OR REPLACE] FUNCTION, DROP FUNCTION with its
+parameter-type signature, and CREATE/DROP DOMAIN. SqlCreateFunctionExpression.OrReplace
+distinguishes a replacement request from an ordinary CREATE. Both RETURN and the single
+RETURN inside BEGIN ATOMIC produce the same Body expression. The block consumes its own
+semicolon, leaving END and any statement terminator distinct for completeness checks.
+The capability scan treats a scalar query body as a query only after the parser has recognized
+that shape. A CHECK or DEFAULT still rejects a subquery at its original SELECT token.
+
+LANGUAGE, SQL and ATOMIC remain contextual to preserve identifier spelling. SQL is the only
+language, so an explicit LANGUAGE SQL clause needs no stored flag. The two body spellings
+reuse scalar expression parsing, depth measurement and canonical rendering. The profile
+remains at 98/98 clauses. The engine binds dependencies, checks ownership and enforces
+volatility and recursion rules. [DIALECT.md](DIALECT.md#sql-definitions-and-declared-scripts-e4)
+specifies the accepted forms and diagnostics.
 Function parameter and return type text retains identifier delimiters until the engine resolves
 it, so a quoted type name's punctuation cannot be mistaken for type arguments.
 
@@ -1521,7 +1531,7 @@ The scalar regular-expression names use the ordinary identifier-call grammar.
 The function catalog supplies their 21 overloads. Keeping the names out of the
 lexical function table lets columns, aliases and migration identifiers with
 these spellings retain their canonical SQL. There are 81 measured executable
-function names, 76 lexical function tokens, 115 keywords and 97 declared clauses.
+function names, 76 lexical function tokens, 115 keywords and 98 declared clauses.
 The existing function-call node and renderer handle views, CHECK constraints,
 defaults and partial-index predicates. SQL record-space format 40 and
 compiled-schema v12 continue to read these representations.

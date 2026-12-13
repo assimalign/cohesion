@@ -11,7 +11,6 @@ public sealed class SqlViewParserTests
     [Theory(DisplayName = "Cohesion Test [Sql.Language] - CREATE modifiers: excluded constructs retain their own names")]
     [InlineData("CREATE TEMP TABLE t (id INT)", "CREATE TEMP TABLE")]
     [InlineData("CREATE TEMPORARY TABLE t (id INT)", "CREATE TEMPORARY TABLE")]
-    [InlineData("CREATE OR REPLACE FUNCTION f(x INT) RETURNS INT RETURN x", "CREATE OR REPLACE FUNCTION")]
     public void Parse_ExcludedCreateConstruct_ShouldNameActualObject(string sql, string construct)
     {
         // Arrange

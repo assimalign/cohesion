@@ -184,7 +184,7 @@ public sealed partial class SqlQueryParser
         return type;
     }
 
-    private SqlCreateFunctionExpression ParseCreateFunction(ref TokenLexer lexer, int pos)
+    private SqlCreateFunctionExpression ParseCreateFunction(ref TokenLexer lexer, int pos, bool orReplace)
     {
         Advance(ref lexer);
         string name = ParseDefinitionName(ref lexer, "a function name");
@@ -199,7 +199,11 @@ public sealed partial class SqlQueryParser
                     {
                         Advance(ref lexer);
                     }
+                    // Replacement compares the stored input name, including case for
+                    // delimited names. Normalize an unquoted spelling before storage.
+                    bool delimited = CurrentText(ref lexer).StartsWith('"');
                     string parameter = ParseDefinitionName(ref lexer, "a parameter name");
+                    if (!delimited) { parameter = parameter.ToLowerInvariant(); }
                     parameters.Add(new SqlFunctionParameter(parameter, ParseDefinitionType(ref lexer, string.Format(System.Globalization.CultureInfo.CurrentCulture, _errorFunctionParameterSubject, name, parameter))));
                 } while (lexer.Current.Type == TokenType.Comma);
             }
@@ -208,7 +212,7 @@ public sealed partial class SqlQueryParser
         ExpectKeyword(ref lexer, "RETURNS", "RETURNS and a result type");
         string returnType = ParseDefinitionType(ref lexer, string.Format(System.Globalization.CultureInfo.CurrentCulture, _errorFunctionReturnTypeSubject, name));
         string volatility = "VOLATILE";
-        bool strict = false, sawVolatility = false, sawNullBehavior = false;
+        bool strict = false, sawVolatility = false, sawNullBehavior = false, sawLanguage = false;
         while (!IsAtEnd(ref lexer) && !IsKeyword(ref lexer, "RETURN"))
         {
             if (IsKeyword(ref lexer, "IMMUTABLE") || IsKeyword(ref lexer, "STABLE") || IsKeyword(ref lexer, "VOLATILE"))
@@ -220,6 +224,15 @@ public sealed partial class SqlQueryParser
                 sawVolatility = true;
                 volatility = CurrentText(ref lexer).ToUpperInvariant();
                 Advance(ref lexer);
+            }
+            else if (IsWord(ref lexer, "LANGUAGE"))
+            {
+                if (sawLanguage)
+                {
+                    AddSyntaxDiagnostic(ref lexer, ErrorMessages.FunctionLanguageRepeated);
+                }
+                sawLanguage = true;
+                ParseFunctionLanguage(ref lexer);
             }
             else if (IsKeyword(ref lexer, "STRICT") || IsKeyword(ref lexer, "CALLED"))
             {
@@ -242,10 +255,41 @@ public sealed partial class SqlQueryParser
                 break;
             }
         }
+        bool atomic = IsKeyword(ref lexer, "BEGIN");
+        if (atomic)
+        {
+            Advance(ref lexer);
+            ExpectWord(ref lexer, "ATOMIC");
+        }
         ExpectKeyword(ref lexer, "RETURN", "RETURN and one expression (SQL expression bodies only)");
         var body = ParseExpression(ref lexer);
+        if (atomic)
+        {
+            Expect(ref lexer, TokenType.Semicolon, ErrorMessages.FunctionReturnTerminatorExpected);
+            // The semicolon terminates RETURN. Only a semicolon after END terminates CREATE.
+            _sawSemicolon = false;
+            ExpectKeyword(ref lexer, "END", "END");
+        }
         return new SqlCreateFunctionExpression(name, parameters, returnType, volatility, strict, body,
-            Location.Create(1, 1, pos, _lastTokenEnd));
+            Location.Create(1, 1, pos, _lastTokenEnd)) { OrReplace = orReplace };
+    }
+
+    private void ParseFunctionLanguage(ref TokenLexer lexer)
+    {
+        int start = lexer.Current.Position;
+        Advance(ref lexer);
+        if (!IsNameToken(ref lexer) && lexer.Current.Type != TokenType.String ||
+            IsKeyword(ref lexer, "RETURN") || IsKeyword(ref lexer, "BEGIN"))
+        {
+            AddExpectedDiagnostic(ref lexer, "SQL");
+            return;
+        }
+        // PostgreSQL folds unquoted language names. Quoted names and literals are exact.
+        if (!IsWord(ref lexer, "SQL") && CurrentText(ref lexer) is not ("\"sql\"" or "'sql'"))
+        {
+            RequireSkippedConstruct(start, _lastTokenEnd, "LANGUAGE " + CurrentText(ref lexer));
+        }
+        Advance(ref lexer);
     }
 
     private SqlDropFunctionExpression ParseDropFunction(ref TokenLexer lexer, int pos)

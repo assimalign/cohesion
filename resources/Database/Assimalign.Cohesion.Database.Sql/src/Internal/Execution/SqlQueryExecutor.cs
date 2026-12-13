@@ -71,14 +71,17 @@ internal sealed partial class SqlQueryExecutor
         _definitions.EnsureDefinitions(cancellationToken);
         if (request.Statement.SqlExpression is SqlCopyToExpression copy)
         { return ExecuteCopyAsync(copy, statement, session?.CopyDestination(request), cancellationToken); }
+        var definitions = session?.CurrentTransaction?.ReplacementDefinitions ?? _definitions;
+        if (request.Statement.SqlExpression is SqlQueryBodyExpression or SqlInsertExpression or SqlUpdateExpression or SqlDeleteExpression or SqlMergeExpression)
+        { definitions = definitions.ForStatement(); }
+        var functions = definitions.CaptureFunctions(out var valueSpillMode);
         BeforePlan?.Invoke(request);
-        var functions = _definitions.CaptureFunctions(out var valueSpillMode);
         var planner = new SqlPlanner(_catalog, parameters, functions, cancellationToken, statement);
         SqlPlan plan;
         try
         {
             using var jsonPlanning = SqlJsonPathExecution.BeginPlanning(statement.Metrics, _definitions.StatementMemoryBudget, cancellationToken);
-            plan = planner.Plan(request.Statement.SqlExpression, statement.Snapshot);
+            plan = planner.Plan(request.Statement.SqlExpression, statement.Snapshot, expressionNestingLimit: definitions.ExpressionNestingLimit);
         }
         catch (SqlUnsupportedQueryException exception)
         {
@@ -88,7 +91,7 @@ internal sealed partial class SqlQueryExecutor
 
         AfterPlan?.Invoke(request, plan);
         statement.Metrics.IsPlanned = true;
-        var executor = new SqlPlanExecutor(_storage, _catalog, _indexManager, _definitions, valueSpillMode);
+        var executor = new SqlPlanExecutor(_storage, _catalog, _indexManager, definitions, valueSpillMode, planner.UsesSqlFunctions && definitions.HasQueryFunctions);
         var sequenceUsage = plan.SequenceUsage;
         if (plan is SqlSequenceScopePlan sequenceScope) { plan = sequenceScope.Input; }
         using (SqlJsonPathExecution.BeginPlanning(statement.Metrics, _definitions.StatementMemoryBudget, cancellationToken))

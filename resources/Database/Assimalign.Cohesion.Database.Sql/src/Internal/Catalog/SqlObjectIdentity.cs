@@ -22,6 +22,11 @@ internal static class SqlObjectIdentity
 
     internal static string Column(ulong table, string column) => "C:" + table.ToString(System.Globalization.CultureInfo.InvariantCulture) + ":" + Quote(column);
 
+    // A function blocks renames. Its column key survives physical owner changes
+    // on TRUNCATE or a rewrite of an unrelated column without changing the definition.
+    internal static string FunctionColumn(string schema, string table, string column)
+        => "C:" + Quote(schema) + "." + Quote(table) + "." + Quote(column);
+
     internal static string Schema(string name) => "S:" + Quote(name);
 
     internal static string Signature(string name, IEnumerable<string> parameterTypes)

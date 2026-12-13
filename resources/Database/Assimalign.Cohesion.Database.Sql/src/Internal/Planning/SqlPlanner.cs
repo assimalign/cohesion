@@ -45,6 +45,7 @@ internal sealed partial class SqlPlanner
     private object? _scopelessState;
     private bool _containsLike;
     private bool _containsJsonPath;
+    internal bool UsesSqlFunctions { get; set; }
 
     private SqlExpressionEvaluator? CachedScopelessEvaluator
     {
@@ -89,7 +90,8 @@ internal sealed partial class SqlPlanner
         _statementMetrics = previous._statementMetrics;
     }
 
-    internal SqlPlan Plan(SqlQueryExpression expression, TransactionSnapshot? snapshot = null)
+    internal SqlPlan Plan(SqlQueryExpression expression, TransactionSnapshot? snapshot = null,
+        int expressionNestingLimit = SqlQueryParserOptions.DefaultExpressionNestingLimit)
     {
         var planner = this;
         while (true)
@@ -106,8 +108,13 @@ internal sealed partial class SqlPlanner
                 {
                     planner.UseTruncateSnapshot(snapshot);
                 }
+                using var nesting = new SqlFunctionNesting.PlanningScope(expressionNestingLimit);
                 var plan = planner.PlanOnce(expression);
-                if (_catalog.BindingGeneration == generation) { return plan; }
+                if (_catalog.BindingGeneration == generation)
+                {
+                    UsesSqlFunctions = planner.UsesSqlFunctions;
+                    return plan;
+                }
             }
             catch (DatabaseException) when (_catalog.BindingGeneration != generation)
             {

@@ -56,6 +56,7 @@ internal sealed partial class SqlPlanExecutor
     private SqlSubqueryValues? _subqueryValues;
     // Preserve the fitting executor's byte slot. Eligibility is fixed for all
     // bound expressions of this statement, even if another session refreshes DDL.
+    private const byte functionStatement = 32;
     private byte _expressionFlags;
     private bool ContainsLike { get => (_expressionFlags & 1) != 0; set { if (value) { _expressionFlags |= 1; } } }
     private SqlValueSpillMode ValueSpillMode => (SqlValueSpillMode)((_expressionFlags >> 1) & 3);
@@ -82,13 +83,13 @@ internal sealed partial class SqlPlanExecutor
     }
 
     internal SqlPlanExecutor(SqlStorage storage, SqlCatalog catalog, SqlIndexManager indexManager, SqlBoundTableCache definitions,
-        SqlValueSpillMode valueSpillMode)
+        SqlValueSpillMode valueSpillMode, bool usesSqlFunctions = false)
     {
         _storage = storage;
         _catalog = catalog;
         _indexManager = indexManager;
         _definitions = definitions;
-        _expressionFlags = (byte)((byte)valueSpillMode << 1);
+        _expressionFlags = (byte)(((byte)valueSpillMode << 1) | (usesSqlFunctions ? functionStatement : 0));
     }
 
     /// <summary>
@@ -1252,6 +1253,7 @@ internal sealed partial class SqlPlanExecutor
     /// </summary>
     private List<SqlLiveIndex> GetLiveIndexes(SqlCatalogTable table, SqlStatementContext statement)
     {
+        if (!_definitions.CurrentGenerationMatches) { CheckStaleIndexPredicates(table); }
         var cached = statement.References.LiveIndexes;
         if (cached.TryGetValue(table, out var found)) { return found; }
         statement.Metrics.LiveIndexBuilds++;

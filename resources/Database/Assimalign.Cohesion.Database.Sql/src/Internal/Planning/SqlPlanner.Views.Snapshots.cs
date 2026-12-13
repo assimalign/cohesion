@@ -10,6 +10,18 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 internal sealed partial class SqlPlanner
 {
     private static readonly ConditionalWeakTable<SqlCatalog, ViewImageDirectory> _viewImages = new();
+    private static readonly ConditionalWeakTable<SqlFunctionCatalog, ConditionalWeakTable<SqlCatalog, ViewImageDirectory>> _functionViewImages = new();
+
+    // An old statement and an uncommitted replacement can each bind the same
+    // immutable view against a distinct set of functions. Neither may populate
+    // the other's entries, even when both see the same catalog generation.
+    private ViewImageDirectory GetViewImageDirectory()
+    {
+        var images = _functions.Catalog.HasApplicationFunctions
+            ? _functionViewImages.GetValue(_functions.Catalog, static _ => new())
+            : _viewImages;
+        return images.GetValue(_catalog, static _ => new());
+    }
 
     private ViewImage? ViewImageState
     {
@@ -22,7 +34,7 @@ internal sealed partial class SqlPlanner
     private ViewImage CurrentViewImage()
     {
         if (ViewImageState is { } retained) { return retained; }
-        var directory = _viewImages.GetValue(_catalog, _ => new());
+        var directory = GetViewImageDirectory();
         lock (directory.Sync)
         {
             var generation = _catalog.BindingGeneration;
