@@ -14,10 +14,10 @@ The rules in `.claude/rules/` are the canonical coding standard for this repo. T
 - `build/` — custom MSBuild logic, centralized targets, package-version management. `build/Targets/Build.Version.props` is the single source of truth for `$(CohesionVersion)`
 - `sdks/` — Cohesion SDK projects; `Sdk` is the base and `Sdk.<Domain>` chain to it
 - `analyzers/` — Roslyn analyzers/codefixes/generators; target `netstandard2.0` with `IsAotCompatible=false` — the one sanctioned exception to the repo-wide TFM/AOT defaults; placement and naming follow [analyzers.md](rules/analyzers.md)
-- `assets/` — shared repo assets: the `cohesion.config` JSON schemas and `branding/` (NuGet package icon, imported from the branding repo)
+- `assets/` — shared repo assets: `schemas/` (the JSON schemas `.github/workflows/schemas.yml` checks and publishes; see `assets/schemas/README.md`) and `branding/` (NuGet package icon, imported from the branding repo)
 - `scripts/` — all repository PowerShell entry points. Area scripts mirror their owner (`resources/Database/`, `resources/Web/`, `build/`, `sdks/`); cross-repository commands stay at the scripts root. Reusable modules live in `modules/`, Pester tests in `tests/`. `modules/CohesionPackaging.psm1` is the authoritative release inventory. See `scripts/README.md`
 - `extensions/` and `tooling/` — developer tooling and integration surfaces
-- `fixtures/` — repository-wide IntegrationCheck, ResourceGenerationCheck, and the isolated SDK-consumer smoke tree. Project-owned acceptance hosts stay in their project's `fixtures/`; AOT guards stay in their library's `samples/`. See `fixtures/README.md`
+- `fixtures/` — repository-wide IntegrationCheck, ResourceGenerationCheck, SchemaCheck, and the isolated SDK-consumer smoke tree. Project-owned acceptance hosts stay in their project's `fixtures/`; AOT guards stay in their library's `samples/`. See `fixtures/README.md`
 - `docs/` — all repository-, program-, and **area**-level documentation. `docs/programs/` holds dated plans and roadmaps; `docs/resources/<Area>/` and `docs/libraries/<Area>/` mirror the repo root and hold each area's architecture record; `docs/DEPENDENCIES.md` is the generated reference graph. Area `README.md` files stay in the area; per-project `docs/` stay beside `src/`. Layout and rationale: `.claude/rules/documentation.md`
 - Public API reference pages belong in the `cohesion-docs` companion repository. Keep XML documentation in source and project `OVERVIEW.md` / `DESIGN.md` here.
 

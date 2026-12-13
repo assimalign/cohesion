@@ -948,14 +948,19 @@ internal static class HttpServerConfiguration
             return true;
         }
 
-        if (TimeSpan.TryParse(raw, CultureInfo.InvariantCulture, out value))
-        {
-            return true;
-        }
-
+        // A bare integer means seconds, not the days TimeSpan.TryParse would otherwise infer, so it is
+        // read before the TimeSpan forms (the endpoint handshake timeout reads it the same way).
         if (long.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out long seconds))
         {
-            value = TimeSpan.FromSeconds(seconds);
+            if (seconds >= TimeSpan.MinValue.Ticks / TimeSpan.TicksPerSecond
+                && seconds <= TimeSpan.MaxValue.Ticks / TimeSpan.TicksPerSecond)
+            {
+                value = TimeSpan.FromTicks(seconds * TimeSpan.TicksPerSecond);
+                return true;
+            }
+        }
+        else if (TimeSpan.TryParse(raw, CultureInfo.InvariantCulture, out value))
+        {
             return true;
         }
 

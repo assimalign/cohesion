@@ -179,7 +179,8 @@ Describe 'CohesionPackaging workflow classification' {
                 'sdk-smoke.yml',
                 'credential-guard.yml',
                 'ci-packages.yml',
-                'ci-packages-prune.yml'
+                'ci-packages-prune.yml',
+                'schemas.yml'
             )
         }
     }

@@ -72,7 +72,7 @@ Cohesion is a mono repository that contains all the source code, extensions, and
 | Folder          | Usage                                                                                                     |
 | --------------- | --------------------------------------------------------------------------------------------------------- |
 | `./analyzers`   | Roslyn analyzers, code fixes, and source generators.                                                        |
-| `./assets`      | Shared assets such as the `cohesion.config` JSON schemas.                                                   |
+| `./assets`      | Shared assets: the published `appconfig` JSON schemas (see [assets/schemas](assets/schemas/README.md)) and branding. |
 | `./build`       | Custom MSBuild infrastructure: centralized targets, package versions, and build tasks shared by every project. |
 | `./docs`        | Repository-level documentation (delivery roadmap, service design, build system, versioning).               |
 | `./extensions`  | IDE and platform integrations (Visual Studio extension); `dotnet new` templates moved to `./tooling/templates`. |

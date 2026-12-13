@@ -76,6 +76,10 @@ public sealed class CreateStronglyTypedSettingsTask : CodeGenerationTask
                 Parse(schema, document.RootElement);
             }
 
+            // "$schema" points an editor at the file's JSON schema (assets/schemas). It is not a
+            // setting, and as a property name it would not compile.
+            schema.Remove("$schema");
+
             var source = new StringBuilder();
             source.AppendLine("#nullable enable");
             source.AppendLine();
