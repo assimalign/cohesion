@@ -102,11 +102,11 @@ public sealed class IdentityResourceTests
         var model = builder.Build();
 
         // Assert
-        model.Definitions.Single(entry => entry.Resource == app).DependsOn.ShouldBe([identity.Id]);
-        model.Definitions.Single(entry => entry.Resource == identity).DependsOn.ShouldBeEmpty();
-        model.Definitions.Single(entry => entry.Resource == role).DependsOn.ShouldBeEmpty();
+        model.Definitions.Single(entry => entry.Resource == app).Resource.DependsOn.ShouldBe([identity.Id]);
+        model.Definitions.Single(entry => entry.Resource == identity).Resource.DependsOn.ShouldBeEmpty();
+        model.Definitions.Single(entry => entry.Resource == role).Resource.DependsOn.ShouldBeEmpty();
         var assignment = model.Definitions.Single(entry => entry.Resource is IdentityRoleAssignmentResource);
-        assignment.DependsOn.ShouldBe([identity.Id, role.Id], ignoreOrder: true);
+        assignment.Resource.DependsOn.ShouldBe([identity.Id, role.Id], ignoreOrder: true);
     }
 
     [Fact(DisplayName = "Cohesion Test [Fabric.Identity] - Build: Should record the properties of a role assignment's grant")]
@@ -129,7 +129,7 @@ public sealed class IdentityResourceTests
         assignment.Properties.IdentityId.ShouldBe(identity.Properties.IdentityId);
         assignment.Properties.RoleId.ShouldBe(role.Id);
         assignment.Properties.ScopeId.ShouldBe(scope.Id);
-        model.Definitions.Single(entry => entry.Resource == assignment).DependsOn.ShouldNotContain(scope.Id);
+        model.Definitions.Single(entry => entry.Resource == assignment).Resource.DependsOn.ShouldNotContain(scope.Id);
     }
 
     [Fact(DisplayName = "Cohesion Test [Fabric.Identity] - Build: Should refuse a model that grants an undeclared role")]
@@ -233,7 +233,7 @@ public sealed class IdentityResourceTests
         second.Definitions.Select(entry => entry.Resource).ShouldBe(first.Definitions.Select(entry => entry.Resource));
         for (var index = 0; index < first.Definitions.Count; index++)
         {
-            second.Definitions[index].DependsOn.ShouldBe(first.Definitions[index].DependsOn);
+            second.Definitions[index].Resource.DependsOn.ShouldBe(first.Definitions[index].Resource.DependsOn);
         }
         app.Bindings.Count.ShouldBe(1);
         var identity = second.GetResourceOfType<IdentityResource>().Single();
@@ -267,10 +267,10 @@ public sealed class IdentityResourceTests
         required.ShouldBeSameAs(role);
         reader.Id.ShouldBe(role.Id);
         role.Properties.Permissions.Count.ShouldBe(1);
-        model.Definitions.Single(entry => entry.Resource == role).DependsOn.ShouldBeEmpty();
-        model.Definitions.Single(entry => entry.Resource == identity).DependsOn.ShouldBeEmpty();
-        model.Definitions.Single(entry => entry.Resource == app).DependsOn.ShouldBe([role.Id, identity.Id], ignoreOrder: true);
-        model.Definitions.Single(entry => entry.Resource == assignment).DependsOn.ShouldBe([identity.Id, role.Id], ignoreOrder: true);
+        model.Definitions.Single(entry => entry.Resource == role).Resource.DependsOn.ShouldBeEmpty();
+        model.Definitions.Single(entry => entry.Resource == identity).Resource.DependsOn.ShouldBeEmpty();
+        model.Definitions.Single(entry => entry.Resource == app).Resource.DependsOn.ShouldBe([role.Id, identity.Id], ignoreOrder: true);
+        model.Definitions.Single(entry => entry.Resource == assignment).Resource.DependsOn.ShouldBe([identity.Id, role.Id], ignoreOrder: true);
         assignment.Name.Value.ShouldBe("storefront-operations-storefront-reader");
         assignment.Properties.IdentityId.ShouldBe(identity.Properties.IdentityId);
         assignment.Properties.RoleId.ShouldBe(role.Id);
@@ -431,5 +431,5 @@ public sealed class IdentityResourceTests
         => new(new ApplicationId(tenantId, "storefront"));
 
     private static string[] Describe(ResourceModel model)
-        => [.. model.Definitions.Select(entry => $"{entry.Resource.Id}<-{string.Join(',', entry.DependsOn.Select(id => id.Value).Order())}")];
+        => [.. model.Definitions.Select(entry => $"{entry.Resource.Id}<-{string.Join(',', entry.Resource.DependsOn.Select(id => id.Value).Order())}")];
 }

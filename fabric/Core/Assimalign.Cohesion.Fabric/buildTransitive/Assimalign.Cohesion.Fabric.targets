@@ -1,0 +1,13 @@
+<Project>
+  <!-- A host may reference a provider package transitively and only use the base manifest API. -->
+  <Target Name="_IncludeFabricConverterGenerator" BeforeTargets="CoreCompile">
+    <PropertyGroup>
+      <_FabricConverterGenerator>$([MSBuild]::NormalizePath('$(MSBuildThisFileDirectory)', '..', 'analyzers', 'dotnet', 'cs', 'Assimalign.Cohesion.SourceGeneration.Fabric.dll'))</_FabricConverterGenerator>
+    </PropertyGroup>
+    <ItemGroup Condition="Exists('$(_FabricConverterGenerator)')">
+      <!-- Older provider packages can carry additional copies of this generator. -->
+      <Analyzer Remove="@(Analyzer->WithMetadataValue('Filename', 'Assimalign.Cohesion.SourceGeneration.Fabric'))" />
+      <Analyzer Include="$(_FabricConverterGenerator)" />
+    </ItemGroup>
+  </Target>
+</Project>

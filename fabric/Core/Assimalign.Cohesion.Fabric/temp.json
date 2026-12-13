@@ -39,15 +39,18 @@
                         "assemblyName": "Storefront"
                     }
                 },
+                "metadata": {
+                    "description": "Storefront web application"
+                },
                 "bindings": [
                     {
                         "resource": "cohesion.identity/identity/storefront-operations"
                     }
+                ],
+                "dependsOn": [
+                    "cohesion.identity/identity/storefront-operations"
                 ]
-            },
-            "dependsOn": [
-                "cohesion.identity/identity/storefront-operations"
-            ]
+            }
         },
         {
             "category": "cohesion.identity/identity",

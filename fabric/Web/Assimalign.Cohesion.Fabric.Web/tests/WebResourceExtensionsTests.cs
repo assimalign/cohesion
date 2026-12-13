@@ -47,6 +47,7 @@ public sealed class WebResourceExtensionsTests
     {
         // Arrange
         var builder = new ResourceModelBuilder(_application);
+
         ProgramInfo? seen = null;
         builder.Web.AddProject<TestProjects.Storefront>("storefront", (_, web) =>
         {
@@ -65,6 +66,13 @@ public sealed class WebResourceExtensionsTests
         web.Properties.Program.AssemblyName.ShouldBe(TestProjects.Storefront.AssemblyName);
         web.Properties.Cors.AllowedOrigins.ShouldBe(["https://www.contoso.com"]);
         seen.ShouldBeSameAs(web.Properties.Program);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Fabric.Web] - AddProject: Should reject an empty resource name")]
+    public void AddProject_WithEmptyName_ShouldThrow()
+    {
+        var builder = new ResourceModelBuilder(_application);
+        Should.Throw<ArgumentException>(() => builder.Web.AddProject<TestProjects.Orders>("", (_, _) => { }));
     }
 
     [Fact(DisplayName = "Cohesion Test [Fabric.Web] - AddProject: Should leave the assembly name unset for a project that names none")]

@@ -2,10 +2,11 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Fabric.Serialization;
-
 using Shouldly;
 using Xunit;
 using Xunit.Abstractions;
@@ -99,12 +100,12 @@ public sealed class ResourceModelSerializerTests
     public async Task Default_WithInvalidMetadata_ShouldThrowNamingField(string metadata, string field)
     {
         // Arrange
-        var json = $$$"""
-            {"application":"{{{application}}}","resources":[{"id":"cohesion.web/app/storefront","metadata":{{{metadata}}},"properties":{}}]}
+        var json = $$$$"""
+            {"application":"{{{{application}}}}","definitions":[{"category":"cohesion.web/app","resource":{"id":"cohesion.web/app/storefront","metadata":{{{{metadata}}}},"properties":{}}}]}
             """;
 
         // Act
-        var exception = await Should.ThrowAsync<InvalidDataException>(() => ReadAsync(json));
+        var exception = await Should.ThrowAsync<JsonException>(() => ReadAsync(json));
 
         // Assert
         exception.Message.ShouldContain(field, Case.Sensitive);
@@ -114,23 +115,23 @@ public sealed class ResourceModelSerializerTests
     public async Task Default_WithDuplicateMetadataKey_ShouldThrow()
     {
         // Arrange
-        var json = $$$"""
-            {"application":"{{{application}}}","resources":[{"id":"cohesion.web/app/storefront","metadata":{"owner":"payments","owner":"billing"},"properties":{}}]}
+        var json = $$$$"""
+            {"application":"{{{{application}}}}","definitions":[{"category":"cohesion.web/app","resource":{"id":"cohesion.web/app/storefront","metadata":{"owner":"payments","owner":"billing"},"properties":{}}}]}
             """;
 
         // Act & Assert
-        await Should.ThrowAsync<InvalidDataException>(() => ReadAsync(json));
+        await Should.ThrowAsync<JsonException>(() => ReadAsync(json));
     }
 
-    private static void AssertPlaygroundRoundTrip(IResourceModel original, IResourceModel read)
+    private static void AssertPlaygroundRoundTrip(ResourceModel original, ResourceModel read)
     {
-        read.Application.ShouldBe(original.Application);
+        read.Scope.GetPath().ShouldBe(original.Scope.GetPath());
         read.Definitions.Select(static entry => entry.Resource.Id).ShouldBe(original.Definitions.Select(static entry => entry.Resource.Id));
         for (var index = 0; index < original.Definitions.Count; index++)
         {
             var expected = original.Definitions[index];
             var actual = read.Definitions[index];
-            actual.DependsOn.ShouldBe(expected.DependsOn);
+            actual.Resource.DependsOn.ShouldBe(expected.Resource.DependsOn);
             Bindings(actual.Resource).ShouldBe(Bindings(expected.Resource));
             actual.GetType().ShouldBe(expected.GetType());
         }
@@ -152,8 +153,11 @@ public sealed class ResourceModelSerializerTests
         assignment.RoleId.ShouldBe(originalAssignment.RoleId);
         assignment.ScopeId.ShouldBe(originalAssignment.ScopeId);
 
+        web.Bindings.ShouldHaveSingleItem().Reference.ShouldBe(identity.Id);
         web.TryGetIdentity(out var attached).ShouldBeTrue();
         attached.ShouldBeSameAs(identity);
+        identity.Bindings.ShouldHaveSingleItem().Target.ShouldBeSameAs(Single<IdentityRoleAssignmentResource>(read));
+        web.Bindings[0].GetType().ShouldBe(originalWeb.Bindings[0].GetType());
     }
 
     [Fact(DisplayName = "Cohesion Test [Fabric.Web] - ResourceModelSerializer: Should fill get-only lists on read")]
@@ -195,16 +199,16 @@ public sealed class ResourceModelSerializerTests
     }
 
     [Theory(DisplayName = "Cohesion Test [Fabric.Web] - ResourceModelSerializer: Should refuse a document it cannot read and name the cause")]
-    [InlineData("{\"application\":\"" + application + "\",\"resources\":[{\"id\":\"cohesion.web/app/storefront\",\"properties\":{\"bogus\":1}}]}", "bogus")]
-    [InlineData("{\"application\":\"" + application + "\",\"resources\":[],\"extra\":1}", "extra")]
-    [InlineData("{\"application\":\"" + application + "\",\"resources\":[{\"id\":\"cohesion.web/app/storefront\",\"extra\":1,\"properties\":{}}]}", "extra")]
-    [InlineData("{\"application\":\"" + application + "\",\"resources\":[{\"id\":\"cohesion.unknown/thing/storefront\",\"properties\":{}}]}", "cohesion.unknown/thing")]
-    [InlineData("{\"application\":\"" + application + "\",\"resources\":[{\"id\":\"cohesion.web/app/storefront\",\"bindings\":[{\"resource\":\"cohesion.identity/identity/ghost\"}],\"properties\":{}}]}", "cohesion.identity/identity/ghost")]
-    [InlineData("{\"application\":\"" + application + "\",\"resources\":[{\"id\":\"cohesion.identity/identity/worker\",\"properties\":{\"identityId\":\"3f1c2a5e-0000-0000-0000-000000000000\"}}]}", "identityId")]
+    [InlineData("{\"application\":\"" + application + "\",\"definitions\":[{\"category\":\"cohesion.web/app\",\"resource\":{\"id\":\"cohesion.web/app/storefront\",\"properties\":{\"bogus\":1}}}]}", "bogus")]
+    [InlineData("{\"application\":\"" + application + "\",\"definitions\":[],\"extra\":1}", "extra")]
+    [InlineData("{\"application\":\"" + application + "\",\"definitions\":[{\"category\":\"cohesion.web/app\",\"resource\":{\"id\":\"cohesion.web/app/storefront\",\"extra\":1,\"properties\":{}}}]}", "extra")]
+    [InlineData("{\"application\":\"" + application + "\",\"definitions\":[{\"category\":\"cohesion.unknown/thing\",\"resource\":{\"id\":\"cohesion.unknown/thing/storefront\",\"properties\":{}}}]}", "cohesion.unknown/thing")]
+    [InlineData("{\"application\":\"" + application + "\",\"definitions\":[{\"category\":\"cohesion.web/app\",\"resource\":{\"id\":\"cohesion.web/app/storefront\",\"bindings\":[{\"resource\":\"cohesion.identity/identity/ghost\"}],\"properties\":{}}}]}", "cohesion.identity/identity/ghost")]
+    [InlineData("{\"application\":\"" + application + "\",\"definitions\":[{\"category\":\"cohesion.identity/identity\",\"resource\":{\"id\":\"cohesion.identity/identity/worker\",\"properties\":{\"identityId\":\"3f1c2a5e-0000-0000-0000-000000000000\"}}}]}", "identityId")]
     public async Task Default_WithUnreadableDocument_ShouldThrow(string json, string cause)
     {
         // Act
-        var exception = await Should.ThrowAsync<InvalidDataException>(() => ReadAsync(json));
+        var exception = await Should.ThrowAsync<JsonException>(() => ReadAsync(json));
 
         // Assert
         _output.WriteLine(exception.Message);
@@ -215,29 +219,28 @@ public sealed class ResourceModelSerializerTests
     public async Task Default_WithUnreadNestedProperty_ShouldThrow()
     {
         // Arrange
-        var json = "{\"application\":\"" + application + "\",\"resources\":[{\"id\":\"cohesion.web/app/storefront\",\"properties\":{\"program\":{\"projectPath\":\"src/Storefront/Storefront.csproj\",\"entryPoint\":\"Main\"}}}]}";
+        var json = "{\"application\":\"" + application + "\",\"definitions\":[{\"category\":\"cohesion.web/app\",\"resource\":{\"id\":\"cohesion.web/app/storefront\",\"properties\":{\"program\":{\"projectPath\":\"src/Storefront/Storefront.csproj\",\"entryPoint\":\"Main\"}}}}]}";
 
         // Act
-        var exception = await Should.ThrowAsync<InvalidDataException>(() => ReadAsync(json));
+        var exception = await Should.ThrowAsync<JsonException>(() => ReadAsync(json));
 
         // Assert
         _output.WriteLine(exception.Message);
-        exception.Message.ShouldContain("'entryPoint' at '$.resources[0].properties.program'");
-        exception.Message.ShouldContain("cohesion.web/app/storefront");
+        exception.Message.ShouldContain("entryPoint");
     }
 
     [Fact(DisplayName = "Cohesion Test [Fabric.Web] - ResourceModelSerializer: Should refuse a string read from an object")]
     public async Task Default_WithObjectForString_ShouldThrow()
     {
         // Arrange
-        var json = "{\"application\":\"" + application + "\",\"resources\":[{\"id\":\"cohesion.identity/identity/worker\",\"properties\":{\"description\":{\"text\":\"Runs the worker.\"}}}]}";
+        var json = "{\"application\":\"" + application + "\",\"definitions\":[{\"category\":\"cohesion.identity/identity\",\"resource\":{\"id\":\"cohesion.identity/identity/worker\",\"properties\":{\"description\":{\"text\":\"Runs the worker.\"}}}}]}";
 
         // Act
-        var exception = await Should.ThrowAsync<InvalidDataException>(() => ReadAsync(json));
+        var exception = await Should.ThrowAsync<JsonException>(() => ReadAsync(json));
 
         // Assert
         _output.WriteLine(exception.Message);
-        exception.Message.ShouldContain("'$.resources[0].properties.description' is not a string");
+        exception.Message.ShouldContain("description");
     }
 
     [Fact(DisplayName = "Cohesion Test [Fabric.Web] - ResourceModelSerializer: Should round trip null and absent optional values")]
@@ -254,7 +257,7 @@ public sealed class ResourceModelSerializerTests
             return web;
         });
         var original = builder.Build();
-        var explicitNulls = "{\"application\":\"" + application + "\",\"resources\":[{\"id\":\"cohesion.web/app/bare\",\"properties\":{\"program\":{\"projectPath\":null,\"assemblyName\":null},\"cors\":{\"allowedOrigins\":null},\"upstreamUrl\":null}}]}";
+        var explicitNulls = "{\"application\":\"" + application + "\",\"definitions\":[{\"category\":\"cohesion.web/app\",\"resource\":{\"id\":\"cohesion.web/app/bare\",\"properties\":{\"program\":{\"projectPath\":null,\"assemblyName\":null},\"cors\":{\"allowedOrigins\":null},\"upstreamUrl\":null}}}]}";
 
         // Act
         var json = await WriteAsync(original);
@@ -302,7 +305,85 @@ public sealed class ResourceModelSerializerTests
         Single<IdentityRoleDefinitionResource>(read).Properties.Permissions.ShouldBeEmpty();
     }
 
-    private static IResourceModel BuildPlaygroundModel()
+    [Fact(DisplayName = "Cohesion Test [Fabric.Web] - Storefront manifest: Should serialize the authored application as JSON")]
+    public async Task Storefront_ShouldSerializeExpectedManifest()
+    {
+        var expected = await ReadStorefrontFixtureAsync();
+        expected["scope"] = expected["application"]!.DeepClone();
+        expected.Remove("application");
+        var definitions = expected["definitions"]!.AsArray();
+        definitions[2]!["resource"]!["name"] = "storefront-operations";
+        var assignment = definitions[3]!.AsObject();
+        assignment["resource"]!["name"] = "storefront-operations-storefront-reader";
+        assignment["resource"]!["dependsOn"] = assignment["dependsOn"]!.DeepClone();
+        assignment.Remove("dependsOn");
+
+        var json = await WriteAsync(BuildPlaygroundModel());
+        var actual = JsonNode.Parse(json)!;
+        using var pretty = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(pretty, new JsonWriterOptions { Indented = true }))
+        {
+            actual.WriteTo(writer);
+        }
+        _output.WriteLine(Encoding.UTF8.GetString(pretty.ToArray()));
+        JsonNode.DeepEquals(expected, actual).ShouldBeTrue();
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Fabric.Web] - Storefront manifest: Should read four typed resources and infer binding prerequisites")]
+    public async Task Storefront_ShouldReadPostedManifestAndInferBindingEdges()
+    {
+        var fixture = await ReadStorefrontFixtureAsync();
+        var model = await ReadAsync(fixture.ToJsonString());
+        AssertPlaygroundRoundTrip(BuildPlaygroundModel(), model);
+
+        var entries = fixture["definitions"]!.AsArray();
+        entries[1]!["resource"]!.AsObject().Remove("dependsOn");
+        entries[3]!["dependsOn"]!.AsArray().RemoveAt(1);
+        var inferred = await ReadAsync(fixture.ToJsonString());
+        Single<WebResource>(inferred).DependsOn.ShouldBe([Single<IdentityResource>(inferred).Id]);
+        Single<IdentityRoleAssignmentResource>(inferred).DependsOn.ShouldBe(
+            [Single<IdentityRoleDefinitionResource>(inferred).Id, Single<IdentityResource>(inferred).Id]);
+        JsonNode.DeepEquals(JsonNode.Parse(await WriteAsync(model)), JsonNode.Parse(await WriteAsync(inferred))).ShouldBeTrue();
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Fabric.Web] - ResourceModelSerializer: Should round trip a standalone resource through the default serializer")]
+    public async Task Standalone_ShouldUseGeneratedConverter()
+    {
+        using var stream = new MemoryStream();
+        var web = new WebResource("standalone");
+        web.Properties!.Program.AssemblyName = "Standalone";
+        await ResourceModelSerializer.Default.SerializeResourceAsync(stream, web);
+        stream.Position = 0;
+        var restored = await ResourceModelSerializer.Default.DeserializeResourceAsync<WebResource>(stream);
+        restored.Id.ShouldBe(web.Id);
+        restored.Properties!.Program.AssemblyName.ShouldBe("Standalone");
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Fabric.Web] - ResourceModelSerializer: Should read nested properties before the resource ID")]
+    public async Task Standalone_WithPropertiesBeforeId_ShouldReadPropertiesAndMetadata()
+    {
+        const string json = """
+            {
+              "properties": { "program": { "assemblyName": "Standalone" } },
+              "metadata": { "owner": "storefront" },
+              "id": "cohesion.web/app/standalone"
+            }
+            """;
+        using var stream = new MemoryStream(Encoding.UTF8.GetBytes(json));
+        var resource = await ResourceModelSerializer.Default.DeserializeResourceAsync<WebResource>(stream);
+
+        resource.Name.Value.ShouldBe("standalone");
+        resource.Properties!.Program.AssemblyName.ShouldBe("Standalone");
+        resource.Metadata["owner"].ShouldBe("storefront");
+    }
+
+    private static async Task<JsonObject> ReadStorefrontFixtureAsync()
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "storefront.json");
+        return JsonNode.Parse(await File.ReadAllTextAsync(path))!.AsObject();
+    }
+
+    private static ResourceModel BuildPlaygroundModel()
     {
         var builder = new ResourceModelBuilder(_storefront);
         var reader = builder.Identity.AddRoleDefinition("storefront-reader", (_, role) =>
@@ -314,6 +395,7 @@ public sealed class ResourceModelSerializerTests
         builder.AddResource(_ =>
         {
             var web = new WebResource("storefront");
+            web.Metadata["description"] = "Storefront web application";
             web.Properties.Program = new ProgramInfo { ProjectPath = "src/Storefront/Storefront.csproj", AssemblyName = "Storefront" };
             web.Properties.Cors.AllowedOrigins.Add("https://example.test");
             web.Properties.Cors.AllowedOrigins.Add("https://admin.example.test");
@@ -326,36 +408,22 @@ public sealed class ResourceModelSerializerTests
         return builder.Build();
     }
 
-    private static async Task<string> WriteAsync(IResourceModel model)
+    private static async Task<string> WriteAsync(ResourceModel model)
     {
         using var stream = new MemoryStream();
-        await ResourceModelSerializer.Default.SerializeResourceModelAsync(model, stream);
+        await ResourceModelSerializer.Default.SerializeResourceModelAsync(stream, model);
         return Encoding.UTF8.GetString(stream.ToArray());
     }
 
-    private static ResourceModelSerializerContext CreateContext()
-        => new ResourceModelSerializerContext()
-            .Add<WebResource>()
-            .Add<IdentityResource>()
-            .Add<IdentityRoleDefinitionResource>()
-            .Add<IdentityRoleAssignmentResource>();
-
-    private static async Task<IResourceModel> ReadAsync(string json)
+    private static async Task<ResourceModel> ReadAsync(string json)
     {
-        var context = new ResourceModelSerializerContext()
-            .Add<WebResource>()
-            .Add<IdentityResource>()
-            .Add<IdentityRoleDefinitionResource>()
-            .Add<IdentityRoleAssignmentResource>();
         using var stream = new MemoryStream(Encoding.UTF8.GetBytes(json));
-        return await ResourceModelSerializer.Default.DeserializeResourceModelAsync(stream, context);
+        return await ResourceModelSerializer.Default.DeserializeResourceModelAsync(stream);
     }
 
-    private static TResource Single<TResource>(IResourceModel model) where TResource : IResource
+    private static TResource Single<TResource>(ResourceModel model) where TResource : Resource
         => model.Definitions.Select(static entry => entry.Resource).OfType<TResource>().Single();
 
-    private static (ResourceId Reference, ResourceBindingOrder Order)[] Bindings(IResource resource)
-        => resource is IBindableResource bindable
-            ? [.. bindable.Bindings.Select(static binding => (binding.Reference.Id, binding.Order))]
-            : [];
+    private static (ResourceId Reference, ResourceBindingOrder Order)[] Bindings(Resource resource)
+        => [.. resource.Bindings.Select(static binding => (binding.Reference, binding.Order))];
 }

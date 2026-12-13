@@ -1,0 +1,32 @@
+<Project>
+	<Target Name="CohesionCollectResourceModelProviders" BeforeTargets="CoreCompile" DependsOnTargets="PrepareProjectReferences">
+		<ItemGroup>
+			<_CohesionInProcessReference Include="@(_MSBuildProjectReferenceExistent)" Condition="'%(_MSBuildProjectReferenceExistent.CohesionInProcess)' == 'true'" />
+		</ItemGroup>
+		<Error Condition="'%(_CohesionInProcessReference.ReferenceOutputAssembly)' == 'false'"
+			Text="An in-process Fabric provider needs its assembly referenced. Remove ReferenceOutputAssembly=false from '%(_CohesionInProcessReference.Identity)'." />
+		<MSBuild Projects="@(_CohesionInProcessReference)" Targets="GetCohesionResourceModelProvider" BuildInParallel="$(BuildInParallel)"
+			Properties="%(_CohesionInProcessReference.SetConfiguration);%(_CohesionInProcessReference.SetPlatform);%(_CohesionInProcessReference.SetTargetFramework)"
+			RemoveProperties="%(_CohesionInProcessReference.GlobalPropertiesToRemove)$(_GlobalPropertiesToRemoveFromProjectReferences)">
+			<Output TaskParameter="TargetOutputs" ItemName="_CohesionProvider" />
+		</MSBuild>
+		<PropertyGroup>
+			<_CohesionProviderCatalog>$(IntermediateOutputPath)InProcessResources.g.cs</_CohesionProviderCatalog>
+			<_CohesionFactories>@(_CohesionProvider-&gt;'global::%(Identity).Create()', ', ')</_CohesionFactories>
+			<_CohesionCatalogCode>// &lt;auto-generated/&gt;
+namespace $(RootNamespace)%3B
+internal static class InProcessResources
+{
+    internal static global::System.Collections.Generic.IReadOnlyList&lt;global::Assimalign.Cohesion.Fabric.ResourceManager.Provider.ResourceModelProvider&gt; Providers { get%3B } =
+    [
+        $(_CohesionFactories)
+    ]%3B
+}</_CohesionCatalogCode>
+		</PropertyGroup>
+		<WriteLinesToFile File="$(_CohesionProviderCatalog)" Lines="$(_CohesionCatalogCode)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+		<ItemGroup>
+			<Compile Include="$(_CohesionProviderCatalog)" />
+			<FileWrites Include="$(_CohesionProviderCatalog)" />
+		</ItemGroup>
+	</Target>
+</Project>

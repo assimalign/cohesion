@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+  <data name="ManifestResourceMissing" xml:space="preserve"><value>The application manifest contains a missing resource.</value></data>
+  <data name="ManifestResourceDuplicate" xml:space="preserve"><value>The application manifest declares resource ID '{0}' more than once.</value></data>
+  <data name="ManifestDependencyEndpointMissing" xml:space="preserve"><value>The dependency from resource '{0}' to prerequisite '{1}' must name two resources in the manifest.</value></data>
+  <data name="ManifestDependencyCycle" xml:space="preserve"><value>The application manifest contains a dependency cycle involving resource '{0}'.</value></data>
+  <data name="ResourceChangeEmpty" xml:space="preserve"><value>A change must name at least one property.</value></data>
+  <data name="ResourcePropertyNotWritable" xml:space="preserve"><value>The property '{0}' of the resource '{1}' is not writable.</value></data>
+  <data name="ResourcePropertyChangeRepeated" xml:space="preserve"><value>The property '{0}' of the resource '{1}' is named more than once.</value></data>
+  <data name="ResourcePropertyChangeValueInvalid" xml:space="preserve"><value>The value for the property '{0}' must be a '{1}'.</value></data>
+  <data name="ResourcePatchSelectorInvalid" xml:space="preserve"><value>Select a single property with a public getter and setter directly on the declared properties type.</value></data>
+  <data name="ResourcePatchContractMismatch" xml:space="preserve"><value>The patch declares properties '{0}', but resource '{1}' declares properties '{2}'.</value></data>
+  <data name="ResourcePatchPropertiesIncompatible" xml:space="preserve"><value>The properties of resource '{0}' are incompatible with the declared patch contract '{1}'.</value></data>
+  <data name="ResourcePatchDuplicateCategory" xml:space="preserve"><value>A patch contract is already registered for the resource category '{0}'.</value></data>
+  <data name="ResourcePatchCodecTypeMismatch" xml:space="preserve"><value>The patch contract does not declare a writable property named '{0}' of type '{1}'.</value></data>
+  <data name="ResourcePatchCodecMissing" xml:space="preserve"><value>The patch property '{0}' has no wire value codec.</value></data>
+  <data name="ResourcePatchEnumInvalid" xml:space="preserve"><value>The patch property '{0}' does not allow the enumeration value '{1}'.</value></data>
+  <data name="ResourcePatchContractSealed" xml:space="preserve"><value>The patch contract cannot be changed after registration.</value></data>
+</root>

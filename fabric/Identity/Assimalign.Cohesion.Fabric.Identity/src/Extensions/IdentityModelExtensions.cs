@@ -11,6 +11,10 @@ namespace Assimalign.Cohesion.Fabric;
 /// </summary>
 public static partial class IdentityModelExtensions
 {
+    /// <summary>
+    /// 
+    /// </summary>
+    /// <param name=""></param>
     extension(ResourceId)
     {
         /// <summary>
@@ -47,7 +51,10 @@ public static partial class IdentityModelExtensions
         }
     }
 
-
+    /// <summary>
+    /// Static type extensions for <see cref="ResourceCategory" />
+    /// </summary>
+    /// <param name=""></param>
     extension(ResourceCategory)
     {
         /// <summary>
@@ -66,7 +73,8 @@ public static partial class IdentityModelExtensions
         public static ResourceCategory IdentityRoleDefinition => new("cohesion.identity", "roleDefinition");
     }
 
-    extension(IResourceModelBuilder builder)
+
+    extension(ResourceModelBuilder builder)
     {
         /// <summary>
         /// Gets the section that declares identities, role definitions and role assignments on the model.
@@ -80,7 +88,7 @@ public static partial class IdentityModelExtensions
         }
     }
 
-    extension(IBindableResource resource)
+    extension(Resource resource)
     {
         /// <summary>
         /// Attaches an identity, named after the resource, that the resource runs as.
@@ -122,7 +130,7 @@ public static partial class IdentityModelExtensions
             }
 
             var identity = new IdentityResource(name);
-            resource.Bind(new IdentityResourceBinding(identity));
+            resource.Bind(identity, static (context, binding) => ((IdentityResource)binding.Target!).AssignPrincipal(context));
             return identity;
         }
 
@@ -134,18 +142,7 @@ public static partial class IdentityModelExtensions
         /// <exception cref="ArgumentNullException">The resource is <see langword="null"/>.</exception>
         public bool TryGetIdentity([NotNullWhen(true)] out IdentityResource? identity)
         {
-            ArgumentNullException.ThrowIfNull(resource);
-            foreach (var binding in resource.Bindings)
-            {
-                if (binding.Reference is IdentityResource attached)
-                {
-                    identity = attached;
-                    return true;
-                }
-            }
-
-            identity = null;
-            return false;
+            return resource.TryGetBoundResource(out identity);
         }
     }
 }

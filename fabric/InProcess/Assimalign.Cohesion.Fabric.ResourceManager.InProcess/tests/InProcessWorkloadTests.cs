@@ -373,7 +373,7 @@ public sealed class InProcessWorkloadTests
         => new(Programs(entry), AppContext.BaseDirectory, shutdownTimeout);
 
     private static Task<ResourceReconcileResult> WaitForAsync(
-        IResourceManagerProvider provider, ResourceOperationContext context, ResourceReconcileState state)
+        IResourceProvider provider, ResourceOperationContext context, ResourceReconcileState state)
         => TestResources.ObserveAsync(() => provider.ReconcileAsync(context), result =>
         {
             if (state != ResourceReconcileState.Failed)

@@ -10,12 +10,12 @@ namespace Assimalign.Cohesion.Fabric.ResourceManager.Storage;
 /// <summary>
 /// Adapts a platform's volume implementation to the Fabric ResourceManager contract.
 /// </summary>
-public abstract class VolumeResourceProvider : IResourceManagerProvider
+public abstract class VolumeResourceProvider : IResourceProvider
 {
     /// <inheritdoc />
     public ResourceCategory Category => ResourceCategory.StorageVolume;
 
-    Task<ResourcePlan> IResourceManagerProvider.PlanAsync(IResource resource, CancellationToken cancellationToken)
+    Task<ResourcePlan> IResourceProvider.PlanAsync(Resource resource, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(resource);
         if (resource is not VolumeResource volume)

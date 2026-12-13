@@ -1,0 +1,98 @@
+<Project>
+	<PropertyGroup>
+		<CohesionResourceModelFactory Condition="'$(CohesionResourceModelFactory)' == ''">$(RootNamespace).Resources.Build</CohesionResourceModelFactory>
+		<_CohesionProviderType>$(RootNamespace).Generated.FabricResources</_CohesionProviderType>
+		<_CohesionManifestWriterSource>$(MSBuildThisFileDirectory)ManifestWriter.cs</_CohesionManifestWriterSource>
+		<_CohesionManifestWriterAssembly>$(TargetDir)$(AssemblyName).ManifestWriter.dll</_CohesionManifestWriterAssembly>
+		<_CohesionManifestFileName>$(AssemblyName).fabric.json</_CohesionManifestFileName>
+		<_CohesionDotNet>$(DotNetHostPath)</_CohesionDotNet>
+		<_CohesionDotNet Condition="'$(_CohesionDotNet)' == ''">dotnet</_CohesionDotNet>
+		<TargetsForTfmSpecificContentInPackage>$(TargetsForTfmSpecificContentInPackage);CohesionPackResourceManifest</TargetsForTfmSpecificContentInPackage>
+	</PropertyGroup>
+
+	<!-- The manager SDK asks only its marked references for this public factory. -->
+	<Target Name="GetCohesionResourceModelProvider" Returns="@(_CohesionProviderFactory)">
+		<ItemGroup>
+			<_CohesionProviderFactory Include="$(_CohesionProviderType)" />
+		</ItemGroup>
+	</Target>
+
+	<Target Name="CohesionGenerateResourceModelProvider" BeforeTargets="CoreCompile" DependsOnTargets="CohesionCollectProgramProjects">
+		<PropertyGroup>
+			<_CohesionProgramArgument Condition="'@(_CohesionProgramProject)' != ''">, global::Projects.Programs</_CohesionProgramArgument>
+			<_CohesionProviderSource>$(IntermediateOutputPath)FabricResources.g.cs</_CohesionProviderSource>
+			<_CohesionProviderCode>// &lt;auto-generated/&gt;
+namespace $(RootNamespace).Generated%3B
+/// &lt;summary&gt;
+/// Exposes the resource model declared by this domain.
+/// &lt;/summary&gt;
+public static class FabricResources
+{
+    /// &lt;summary&gt;
+    /// Creates a provider with this domain's model factory and local programs.
+    /// &lt;/summary&gt;
+    public static global::Assimalign.Cohesion.Fabric.ResourceManager.Provider.ResourceModelProvider Create()
+        =&gt; new(global::$(CohesionResourceModelFactory)$(_CohesionProgramArgument))%3B
+}</_CohesionProviderCode>
+		</PropertyGroup>
+		<WriteLinesToFile File="$(_CohesionProviderSource)" Lines="$(_CohesionProviderCode)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+		<ItemGroup>
+			<Compile Include="$(_CohesionProviderSource)" />
+			<FileWrites Include="$(_CohesionProviderSource)" />
+		</ItemGroup>
+	</Target>
+
+	<!-- A separate build-time tool calls the same factory as an in-process manager.
+	     The domain assembly is a class library and can be packaged on its own. -->
+	<Target Name="_CohesionCompileManifestWriter" DependsOnTargets="ResolveReferences"
+		Inputs="$(TargetPath);$(MSBuildProjectFullPath);$(_CohesionManifestWriterSource);$(MSBuildThisFileFullPath)"
+		Outputs="$(_CohesionManifestWriterAssembly)">
+		<PropertyGroup>
+			<_CohesionProviderAlias>$(IntermediateOutputPath)ManifestProviderAlias.g.cs</_CohesionProviderAlias>
+		</PropertyGroup>
+		<WriteLinesToFile File="$(_CohesionProviderAlias)" Lines="global using DomainProvider = global::$(_CohesionProviderType)%3B"
+			Overwrite="true" WriteOnlyWhenDifferent="true" />
+		<Csc Sources="$(_CohesionManifestWriterSource);$(_CohesionProviderAlias)"
+			References="@(ReferencePath);$(TargetPath)" OutputAssembly="$(_CohesionManifestWriterAssembly)"
+			TargetType="Exe" NoConfig="true" NoStandardLib="true" Nullable="enable" LangVersion="$(LangVersion)" Deterministic="true" />
+		<ItemGroup>
+			<FileWrites Include="$(_CohesionProviderAlias);$(_CohesionManifestWriterAssembly)" />
+		</ItemGroup>
+	</Target>
+
+	<Target Name="CohesionBuildResourceManifest" AfterTargets="Build" DependsOnTargets="_CohesionCompileManifestWriter"
+		Condition="'$(DesignTimeBuild)' != 'true' and '$(IsCrossTargetingBuild)' != 'true'">
+		<Exec Command="&quot;$(_CohesionDotNet)&quot; exec --depsfile &quot;$(ProjectDepsFilePath)&quot; --runtimeconfig &quot;$(ProjectRuntimeConfigFilePath)&quot; &quot;$(_CohesionManifestWriterAssembly)&quot; &quot;$(TargetDir)$(_CohesionManifestFileName)&quot;" />
+		<ItemGroup>
+			<FileWrites Include="$(TargetDir)$(_CohesionManifestFileName)" />
+		</ItemGroup>
+	</Target>
+
+	<Target Name="CohesionPackResourceManifest">
+		<ItemGroup>
+			<TfmSpecificPackageFile Include="$(TargetDir)$(_CohesionManifestFileName)" PackagePath="fabric/$(_CohesionManifestFileName)" />
+		</ItemGroup>
+	</Target>
+
+	<Target Name="CohesionPublishResourceManifest" BeforeTargets="ComputeFilesToPublish" DependsOnTargets="_CohesionCompileManifestWriter">
+		<PropertyGroup>
+			<_CohesionPublishManifest>$(IntermediateOutputPath)publish/$(_CohesionManifestFileName)</_CohesionPublishManifest>
+		</PropertyGroup>
+		<MakeDir Directories="$(IntermediateOutputPath)publish" />
+		<Exec Command="&quot;$(_CohesionDotNet)&quot; exec --depsfile &quot;$(ProjectDepsFilePath)&quot; --runtimeconfig &quot;$(ProjectRuntimeConfigFilePath)&quot; &quot;$(_CohesionManifestWriterAssembly)&quot; &quot;$(_CohesionPublishManifest)&quot; &quot;$(MSBuildProjectFullPath)&quot; &quot;$(Configuration)&quot; &quot;$(CohesionProgramImagesFile)&quot; &quot;$(CohesionProgramImageRegistry)&quot; &quot;$(CohesionProgramImageArchive)&quot;" />
+		<ItemGroup>
+			<ResolvedFileToPublish Include="$(_CohesionPublishManifest)" RelativePath="$(_CohesionManifestFileName)" CopyToPublishDirectory="Always" />
+			<FileWrites Include="$(_CohesionPublishManifest)" />
+		</ItemGroup>
+	</Target>
+
+	<!-- A deployment profile supplies the complete submission URI for its manager. -->
+	<Target Name="CohesionSubmitResourceManifest" AfterTargets="Publish"
+		Condition="'$(CohesionResourceManagerDeploymentUri)' != '' and '$(IsCrossTargetingBuild)' != 'true'">
+		<PropertyGroup>
+			<_CohesionPublishedManifest>$([System.IO.Path]::Combine('$(PublishDir)', '$(_CohesionManifestFileName)'))</_CohesionPublishedManifest>
+		</PropertyGroup>
+		<Exec EnvironmentVariables="COHESION_MANIFEST_DEPLOYMENT_URI=$(CohesionResourceManagerDeploymentUri)"
+			Command="&quot;$(_CohesionDotNet)&quot; exec --depsfile &quot;$(ProjectDepsFilePath)&quot; --runtimeconfig &quot;$(ProjectRuntimeConfigFilePath)&quot; &quot;$(_CohesionManifestWriterAssembly)&quot; --submit &quot;$(_CohesionPublishedManifest)&quot;" />
+	</Target>
+</Project>

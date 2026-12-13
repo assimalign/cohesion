@@ -74,8 +74,8 @@ an empty `RoleId`.
 
 ## The document
 
-Each resource writes its own properties to the resource model document and reads them back, and an
-unknown field is refused, as for every resource.
+The Fabric source generator registers the three Identity JSON converters by category.
+Each converter reads and writes the resource's desired properties. Unknown fields are refused.
 
 | Resource | Properties in the document |
 | --- | --- |
@@ -83,9 +83,10 @@ unknown field is refused, as for every resource.
 | Role definition | `roleValue`, `description`, `permissions` (each with `name`, `description`, `value`) |
 | Role assignment | `identityResourceId`, `roleId`, `scopeId`, all three required |
 
-The principal ID and the `RoleId` are not written. Reading a document derives both again from the
-address of the resource, so a document cannot carry a principal that disagrees with its address.
-An assignment's `roleId` is the resource ID of the role definition, not the role's GUID.
+Identity resources derive the principal ID and a role definition's `RoleId` from resource addresses.
+An assignment's `roleId` identifies the role definition resource. A Resource Manager patch can replace
+the declared properties with setters. A full document can also populate the get-only `permissions` collection.
+Changing `identityResourceId` recomputes the assignment's principal in its application.
 
 ## Error model
 
@@ -104,9 +105,8 @@ definition type. An identity and a role assignment use the base definition, whic
 
 ## AOT posture
 
-The package uses no reflection. The permission pattern is a source-generated regular expression,
-and the three resources write and read their documents through the root's reader and writer, with
-no serializer.
+The permission pattern is a source-generated regular expression. The typed converters use the
+Fabric reader and writer to handle the wire format.
 
 ## Known gaps
 

@@ -5,10 +5,6 @@
 		<Description>Shared contracts and desired state for project-backed Fabric resources.</Description>
 	</PropertyGroup>
 	<ItemGroup>
-	  <Compile Remove="Abstractions\IProgramDeclaration.cs" />
-	  <Compile Remove="ProgramResourceIdentity.cs" />
-	</ItemGroup>
-	<ItemGroup>
 		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric" />
 	</ItemGroup>
 	<ItemGroup>

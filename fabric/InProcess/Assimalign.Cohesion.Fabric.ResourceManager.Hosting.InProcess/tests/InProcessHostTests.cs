@@ -9,6 +9,7 @@ using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Fabric.InProcess.AppHostFixture;
 using Assimalign.Cohesion.Fabric.ResourceManager.Client;
+using Assimalign.Cohesion.Fabric.Serialization;
 using Assimalign.Cohesion.Hosting;
 
 using AppHostApplication = Assimalign.Cohesion.Fabric.Application.Hosting.Application;

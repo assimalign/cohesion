@@ -13,17 +13,27 @@ namespace Assimalign.Cohesion.Fabric;
 public abstract class ProgramResource<TProperties> : Resource<TProperties>, IProgramResource
     where TProperties : ProgramResourceProperties
 {
+
+    protected ProgramResource(ResourceName name, ResourceCategory category)
+        : base(name, category)
+    {
+    }   
+
     /// <summary>
     /// Creates a project-backed resource.
     /// </summary>
-    protected ProgramResource()
+    protected ProgramResource(ResourceName name, ResourceCategory category, TProperties properties)
+        : base(name, category, properties)
     {
     }
 
-    ResourceDefinition IProgramResource.WithImage(string image, IReadOnlyList<ResourceId> dependsOn)
+    Resource IProgramResource.WithImage(string image, IReadOnlyList<ResourceId> dependsOn)
     {
         var copy = (ProgramResource<TProperties>)Detach();
-        copy.Properties.Program = Properties.Program with { Image = image };
-        return copy.CreateDefinition(dependsOn);
+        copy.Properties!.Program = Properties!.Program with 
+        { 
+            Image = image 
+        };
+        return copy;
     }
 }

@@ -31,15 +31,15 @@ public static partial class WorkloadsResourceExtensions
     }
 
     /// <summary>
-    /// Workloads extensions for <see cref="IResourceModelBuilder"/>.
+    /// Workloads extensions for <see cref="ResourceModelBuilder"/>.
     /// </summary>
     /// <param name="builder">The model builder.</param>
-    extension(IResourceModelBuilder builder)
+    extension(ResourceModelBuilder builder)
     {
         /// <summary>
         /// Gets the Workloads section for the application.
         /// </summary>
-        public WorkloadsModelSection Workloads
+        public WorkloadResourceModelBuilder Workloads
         {
             get
             {

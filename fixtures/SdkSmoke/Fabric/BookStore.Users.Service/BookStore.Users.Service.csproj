@@ -1,0 +1,10 @@
+<Project Sdk="Assimalign.Cohesion.Sdk">
+  <PropertyGroup>
+    <RootNamespace>BookStore.Users.Service</RootNamespace>
+    <OutputType>Exe</OutputType>
+    <CohesionProgramResourceType>Assimalign.Cohesion.Fabric.Web.WebResource</CohesionProgramResourceType>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Assimalign.Cohesion.Core" Version="$(CohesionVersion)" />
+  </ItemGroup>
+</Project>

@@ -11,9 +11,9 @@ namespace Assimalign.Cohesion.Fabric;
 public class IdentityRoleAssignmentResourceProperties : ResourceProperties
 {
     /// <summary>
-    /// Gets or sets the principal receiving the grant.
+    /// Gets the derived ID of the principal receiving the grant.
     /// </summary>
-    public IdentityId IdentityId { get; set; }
+    public IdentityId IdentityId { get; internal set; }
 
     /// <summary>
     /// Gets or sets the ID of the identity resource receiving the grant.

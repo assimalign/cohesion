@@ -12,8 +12,8 @@ public static partial class IdentityResourceManagerBuilderExtensions
     extension(IResourceManagerBuilder builder)
     {
         /// <summary>
-        /// Adds the providers for the identity, role definition and role assignment categories, each operated by <paramref name="provider"/>,
-        /// and sets <paramref name="provider"/> as the resource manager's access provider.
+        /// Registers providers and patch contracts for identities, role definitions, and role assignments.
+        /// Sets <paramref name="provider"/> as the resource manager's access provider.
         /// </summary>
         /// <param name="provider">The identity provider.</param>
         /// <returns>The builder.</returns>
@@ -27,9 +27,9 @@ public static partial class IdentityResourceManagerBuilderExtensions
                 .AddProvider(new IdentityResourceAdapter(provider))
                 .AddProvider(new IdentityRoleDefinitionAdapter(provider))
                 .AddProvider(new IdentityRoleAssignmentAdapter(provider))
-                .AddResourceType<IdentityResource>()
-                .AddResourceType<IdentityRoleDefinitionResource>()
-                .AddResourceType<IdentityRoleAssignmentResource>()
+                .AddPatchContract<IdentityResourceProperties>(ResourceCategory.Identity)
+                .AddPatchContract<IdentityRoleDefinitionResourceProperties>(ResourceCategory.IdentityRoleDefinition)
+                .AddPatchContract<IdentityRoleAssignmentResourceProperties>(ResourceCategory.IdentityRoleAssignment)
                 .AddAccessProvider(provider);
         }
     }

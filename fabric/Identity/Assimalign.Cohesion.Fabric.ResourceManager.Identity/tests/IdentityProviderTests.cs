@@ -26,8 +26,8 @@ public sealed class IdentityProviderTests
             .ShouldBe([ResourceCategory.Identity, ResourceCategory.IdentityRoleDefinition, ResourceCategory.IdentityRoleAssignment]);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Fabric.ResourceManager.Identity] - AddIdentityProvider: Should add the three identity resource types")]
-    public void AddIdentityProvider_ShouldAddThreeResourceTypes()
+    [Fact(DisplayName = "Cohesion Test [Fabric.ResourceManager.Identity] - AddIdentityProvider: Should register patch contracts for all three identity categories")]
+    public void AddIdentityProvider_ShouldRegisterPatchContracts()
     {
         // Arrange
         var builder = new CapturingBuilder();
@@ -36,8 +36,9 @@ public sealed class IdentityProviderTests
         builder.AddIdentityProvider(new RecordingIdentityProvider());
 
         // Assert
-        builder.ResourceTypes
-            .ShouldBe([ResourceCategory.Identity, ResourceCategory.IdentityRoleDefinition, ResourceCategory.IdentityRoleAssignment]);
+        builder.PatchOptions.TryGetContract(ResourceCategory.Identity, out _).ShouldBeTrue();
+        builder.PatchOptions.TryGetContract(ResourceCategory.IdentityRoleDefinition, out _).ShouldBeTrue();
+        builder.PatchOptions.TryGetContract(ResourceCategory.IdentityRoleAssignment, out _).ShouldBeTrue();
     }
 
     [Fact(DisplayName = "Cohesion Test [Fabric.ResourceManager.Identity] - AddIdentityProvider: Should set the identity provider as the access provider")]
@@ -130,10 +131,10 @@ public sealed class IdentityProviderTests
         return (identity, builder);
     }
 
-    private static IResourceManagerProvider Find(CapturingBuilder builder, ResourceCategory category)
+    private static IResourceProvider Find(CapturingBuilder builder, ResourceCategory category)
         => builder.Providers.Single(provider => provider.Category == category);
 
-    private static ResourceOperationContext Context(IResource resource) => new()
+    private static ResourceOperationContext Context(Resource resource) => new()
     {
         Address = new ResourceAddress(_application, resource.Id),
         Resource = resource,

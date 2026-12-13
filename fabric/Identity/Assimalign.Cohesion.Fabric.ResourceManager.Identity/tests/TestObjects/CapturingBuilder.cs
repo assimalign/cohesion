@@ -1,26 +1,29 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 
 namespace Assimalign.Cohesion.Fabric.ResourceManager.Identity.Tests.TestObjects;
 
 internal sealed class CapturingBuilder : IResourceManagerBuilder
 {
-    internal List<IResourceManagerProvider> Providers { get; } = [];
+    internal List<IResourceProvider> Providers { get; } = [];
 
     public IResourceManagerBuilder UseTenant(TenantName tenant) => throw new NotSupportedException();
 
-    public IResourceManagerBuilder AddProvider(IResourceManagerProvider provider)
+    public IResourceManagerBuilder UseActions(Action<IResourceManagerPipeline> configure) => throw new NotSupportedException();
+
+    public IResourceManagerBuilder AddProvider(IResourceProvider provider)
     {
         Providers.Add(provider);
         return this;
     }
 
-    public IResourceManagerBuilder AddProvider(Func<IResourceManagerContext, IResourceManagerProvider> configure)
+    public IResourceManagerBuilder AddProvider(Func<IResourceManagerContext, IResourceProvider> configure)
         => throw new NotSupportedException();
 
     internal IResourceAccessProvider? AccessProvider { get; private set; }
 
-    public IResourceManagerBuilder AddPlatform(IResourceManagerPlatform platform) => throw new NotSupportedException();
+    public IResourceManagerBuilder AddPlatform(IResourcePlatform platform) => throw new NotSupportedException();
 
     public IResourceManagerBuilder AddAccessProvider(IResourceAccessProvider provider)
     {
@@ -28,11 +31,13 @@ internal sealed class CapturingBuilder : IResourceManagerBuilder
         return this;
     }
 
-    internal List<ResourceCategory> ResourceTypes { get; } = [];
+    internal ResourcePatchOptions PatchOptions { get; } = new();
 
-    public IResourceManagerBuilder AddResourceType<TResource>() where TResource : Resource, Serialization.IResourceReadable<TResource>
+    public IResourceManagerBuilder AddPatchContract<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.All)] TProperties>(
+        ResourceCategory category, Action<ResourcePatchContract<TProperties>>? configure = null)
+        where TProperties : ResourceProperties
     {
-        ResourceTypes.Add(TResource.Category);
+        PatchOptions.Add(category, configure);
         return this;
     }
 

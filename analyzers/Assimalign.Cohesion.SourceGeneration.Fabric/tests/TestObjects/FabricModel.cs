@@ -41,11 +41,11 @@ internal static class FabricModel
     internal const string Source = """
         namespace Assimalign.Cohesion.Fabric
         {
-            public interface IResource
+            public abstract class Resource
             {
             }
 
-            public interface IProgramProject<TResource> where TResource : IResource
+            public interface IProgramProject<TResource> where TResource : Resource
             {
                 static abstract string Path { get; }
 
@@ -56,14 +56,14 @@ internal static class FabricModel
             {
             }
 
-            public sealed class GenericResource<T> : IResource
+            public sealed class GenericResource<T> : Resource
             {
             }
         }
 
         namespace Assimalign.Cohesion.Fabric.Web
         {
-            public sealed class WebResource : Assimalign.Cohesion.Fabric.IResource
+            public sealed class WebResource : Assimalign.Cohesion.Fabric.Resource
             {
             }
         }
@@ -72,7 +72,7 @@ internal static class FabricModel
         {
             using Assimalign.Cohesion.Fabric;
 
-            internal sealed class LocalResource : IResource
+            internal sealed class LocalResource : Resource
             {
             }
 
@@ -80,12 +80,12 @@ internal static class FabricModel
             {
                 internal static string Path<TProject, TResource>()
                     where TProject : IProgramProject<TResource>
-                    where TResource : IResource
+                    where TResource : Resource
                     => TProject.Path;
 
                 internal static string? AssemblyName<TProject, TResource>()
                     where TProject : IProgramProject<TResource>
-                    where TResource : IResource
+                    where TResource : Resource
                     => TProject.AssemblyName;
             }
         }

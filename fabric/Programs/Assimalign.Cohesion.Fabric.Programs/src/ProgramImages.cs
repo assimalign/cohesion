@@ -101,14 +101,14 @@ public sealed record ProgramImages
                         ErrorMessages.ImageReferenceMissing, resource.Id, project));
                 }
 
-                definition = programResource.WithImage(image, definition.DependsOn);
+                definition = new ResourceDefinition(programResource.WithImage(image, resource.DependsOn), definition.Category);
             }
             definitions[index] = definition;
         }
-        return new ResourceModel(model.Application, definitions);
+        return new ResourceModel(model.Scope, definitions);
     }
 
-    private static bool NeedsImage(IResource resource)
+    private static bool NeedsImage(Resource resource)
         => resource is IProgramResource && resource.Properties is ProgramResourceProperties properties
             && string.IsNullOrWhiteSpace(properties.Program?.Image);
 

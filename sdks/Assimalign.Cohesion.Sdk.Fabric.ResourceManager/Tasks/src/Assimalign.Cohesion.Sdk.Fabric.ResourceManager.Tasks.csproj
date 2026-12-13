@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+	<PropertyGroup>
+		<RootNamespace>Assimalign.Cohesion.Sdk.Fabric.ResourceManager.Tasks</RootNamespace>
+		<PackageId>Assimalign.Cohesion.Sdk.Fabric.ResourceManager</PackageId>
+		<Description>Makes explicitly referenced domain providers available to a running Resource Manager.</Description>
+		<CohesionSdkPackTasks>false</CohesionSdkPackTasks>
+	</PropertyGroup>
+</Project>

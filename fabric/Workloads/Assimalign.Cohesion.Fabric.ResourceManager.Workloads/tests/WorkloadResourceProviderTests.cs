@@ -15,7 +15,7 @@ public sealed class WorkloadResourceProviderTests
     public async Task PlanAsync_Workload_ShouldDispatchToPlatform()
     {
         var adapter = new TestProvider();
-        IResourceManagerProvider provider = adapter;
+        IResourceProvider provider = adapter;
         var image = new WorkloadResource("jobs") { Properties = { Image = "example.com/jobs:1" } };
         var project = new WorkloadResource("worker") { Properties = { Program = new ProgramInfo { ProjectPath = "Worker/Worker.csproj" } } };
         using var cancellation = new CancellationTokenSource();
@@ -32,7 +32,7 @@ public sealed class WorkloadResourceProviderTests
     [Fact(DisplayName = "Cohesion Test [Workloads] - Plan: Should refuse a resource outside the workload contract")]
     public void PlanAsync_OtherResource_ShouldRefuse()
     {
-        IResourceManagerProvider provider = new TestProvider();
+        IResourceProvider provider = new TestProvider();
         var other = new OtherResource();
 
         Should.Throw<ArgumentException>(() => { _ = provider.PlanAsync(other); });
@@ -57,10 +57,5 @@ public sealed class WorkloadResourceProviderTests
             CancellationToken cancellationToken = default) => throw new NotSupportedException();
     }
 
-    private sealed class OtherResource : Resource
-    {
-        public override ResourceName Name { get; } = "other";
-
-        public override ResourceCategory Category { get; } = new("Test.Workloads", "other");
-    }
+    private sealed class OtherResource() : Resource("other", new("Test.Workloads", "other"));
 }

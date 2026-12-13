@@ -107,10 +107,10 @@ resource manager hosting project may reference Fabric.Application.Hosting.
   `ResourceDefinition`. Its identity is a `ResourceId` (category and name) inside its application,
   and a `ResourceAddress` (application and resource ID) across applications.
 - **Every resource type has one shape** (decided 2026-12-08). A constructor that takes only the
-  name, a properties class that holds all of its state (`Resource<TProperties>`), `WriteProperties`
-  and `IResourceReadable<TSelf>.Read` so the type can travel in a document, and its own
-  `ResourceDefinition<TResource>`, returned from `CreateDefinition`, where the type has a rule or a
-  property that may change through the API. A rule is a diagnostic from `ValidateAsync` with a
+  name, a properties class that holds all of its state (`Resource<TProperties>`), and a shared
+  `ResourceModelConverter` registered in serializer options so the type can travel in a document. A mapped property with
+  a getter and a setter can be changed through the API. A resource that has rules returns its own
+  `ResourceDefinition<TResource>` from `CreateDefinition`. A rule is a diagnostic from `ValidateAsync` with a
   code and a property path, never an exception from a constructor or a model section. A model
   section keeps only the checks that need the whole model. `WebResource` in Fabric.Web is the
   reference, and `fabric/README.md` describes the shape.
@@ -119,10 +119,10 @@ resource manager hosting project may reference Fabric.Application.Hosting.
   stage interpolates.
 - **Reading is strict.** `ResourceModelReader` records which properties were read, and the model
   serializer refuses a document with a property nobody read. A value of the wrong kind throws
-  `InvalidDataException`. Each resource type is added to a `ResourceModelSerializerContext` once
+  `InvalidDataException`. Each converter is added to `ResourceModelSerializerOptions` once
   per category.
-- **JSON is the default format and it is hidden** (decided 2026-12-07). A resource type writes
-  itself through `ResourceModelWriter` and reads itself through `ResourceModelReader`, and
+- **JSON is the default format and it is hidden** (decided 2026-12-07). A resource converter writes
+  through `ResourceModelWriter` and reads through `ResourceModelReader`, and
   `ResourceModelSerializer.Default` reads and writes the document. Apart from the item below,
   no public signature names a `System.Text.Json` type. One thing predates the decision and is not
   precedent: the generated value types still carry a public converter. Add no new public JSON type.
@@ -228,9 +228,8 @@ its own.
   and two types of one name are told apart by an arity suffix (`Resource.TProperties.cs`,
   `ResourceBinding.TReference.cs`).
 - **Feature namespaces in the root project.** `Assimalign.Cohesion.Fabric.Diagnostics` and
-  `Assimalign.Cohesion.Fabric.Serialization` stay. `IResourceReadable<TSelf>` lives in `Serialization/`
-  with that namespace, not under `Abstractions/`. Folding them into the root namespace is a breaking
-  rename for every platform package.
+  `Assimalign.Cohesion.Fabric.Serialization` stay. Serializer options and converters live in
+  `Serialization/`.
 - **Types that declare the root namespace from another project.** Fabric.Identity and Fabric.Programs pin
   `RootNamespace` to `Assimalign.Cohesion.Fabric`, and Networking's two public interfaces,
   `INetworkingResource` and `INetworkingResourceExtension`, declare it as well. Internal types follow

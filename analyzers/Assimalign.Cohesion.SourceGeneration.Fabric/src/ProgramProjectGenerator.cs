@@ -31,7 +31,7 @@ public sealed class ProgramProjectGenerator : IIncrementalGenerator
     private const string ApplicationRunnerMetadataName = "Assimalign.Cohesion.Fabric.IApplicationRunner";
     private const string ProgramImagesMetadataName = "Assimalign.Cohesion.Fabric.ProgramImages";
     private const string ContractMetadataName = "Assimalign.Cohesion.Fabric.IProgramProject`1";
-    private const string ResourceMetadataName = "Assimalign.Cohesion.Fabric.IResource";
+    private const string ResourceMetadataName = "Assimalign.Cohesion.Fabric.Resource";
     private const string MetadataPrefix = "build_metadata.AdditionalFiles.";
 
     private static readonly DiagnosticDescriptor _unknownResourceType = new(
@@ -91,6 +91,18 @@ public sealed class ProgramProjectGenerator : IIncrementalGenerator
                 context.AddSource("Projects.Images.g.cs", SourceText.From(source, Encoding.UTF8));
             }
         });
+    }
+
+    private static bool IsResource(INamedTypeSymbol type, INamedTypeSymbol resource)
+    {
+        for (var parent = type; parent is not null; parent = parent.BaseType)
+        {
+            if (SymbolEqualityComparer.Default.Equals(parent, resource))
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static bool IsVisible(Compilation compilation, string metadataName)
@@ -164,7 +176,7 @@ public sealed class ProgramProjectGenerator : IIncrementalGenerator
     private static INamedTypeSymbol? ResolveResource(Compilation compilation, INamedTypeSymbol resource, string metadataName)
         => compilation.GetTypeByMetadataName(metadataName) is { IsGenericType: false, TypeKind: TypeKind.Class or TypeKind.Struct or TypeKind.Interface } type
             && compilation.IsSymbolAccessibleWithin(type, compilation.Assembly)
-            && (SymbolEqualityComparer.Default.Equals(type, resource) || type.AllInterfaces.Contains(resource, SymbolEqualityComparer.Default))
+            && IsResource(type, resource)
                 ? type
                 : null;
 

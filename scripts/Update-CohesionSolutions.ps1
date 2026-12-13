@@ -25,12 +25,14 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $RepositoryRoot = (Resolve-Path -LiteralPath $RepositoryRoot).Path
 $repositoryPrefix = $RepositoryRoot.TrimEnd('/', '\') + [IO.Path]::DirectorySeparatorChar
+$fabricArchive = [IO.Path]::Combine($RepositoryRoot, 'fabric', '_old')
 
 function Get-SolutionInput {
     param([string] $Directory)
     foreach ($entry in Get-ChildItem -LiteralPath $Directory) {
         if ($entry.PSIsContainer) {
-            if ($entry.Name -in @('bin', 'obj', '_out', 'node_modules', 'SdkSmoke', 'content',
+            if ($entry.FullName -eq $fabricArchive -or
+                $entry.Name -in @('bin', 'obj', '_out', 'node_modules', 'SdkSmoke', 'content',
                     'Assimalign.Cohesion.Database.Studio') -or $entry.Name.StartsWith('.') -or
                 ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint)) { continue }
             Get-SolutionInput -Directory $entry.FullName

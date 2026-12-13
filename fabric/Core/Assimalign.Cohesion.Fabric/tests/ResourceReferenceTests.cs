@@ -51,8 +51,8 @@ public sealed class ResourceReferenceTests
 
         // Assert
         required.ShouldBeSameAs(storage);
-        model.Definitions[0].DependsOn.ShouldBeEmpty();
-        model.Definitions[1].DependsOn.ShouldBe([storage.Id]);
+        model.Definitions[0].Resource.DependsOn.ShouldBeEmpty();
+        model.Definitions[1].Resource.DependsOn.ShouldBe([storage.Id]);
     }
 
     [Fact(DisplayName = "Cohesion Test [Fabric] - Require: Should refuse a reference to a resource declared later")]

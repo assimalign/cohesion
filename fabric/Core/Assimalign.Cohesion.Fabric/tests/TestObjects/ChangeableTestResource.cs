@@ -1,15 +1,10 @@
 namespace Assimalign.Cohesion.Fabric.Tests.TestObjects;
 
-internal sealed class ChangeableTestResource : Resource<ChangeableTestProperties>
+internal sealed class ChangeableTestResource(ResourceName name) : Resource<ChangeableTestProperties>(name, ChangeableCategory, new())
 {
     internal static ResourceCategory ChangeableCategory { get; } = new("Tests", "changeables");
 
-    internal ChangeableTestResource(ResourceName name)
-    {
-        Name = name;
-        Properties = new ChangeableTestProperties();
-    }
+    internal ResourceAddress RefreshedAddress { get; private set; }
 
-    public override ResourceName Name { get; }
-    public override ResourceCategory Category => ChangeableCategory;
+    protected override void OnPropertiesUpdated(ResourceAddress address) => RefreshedAddress = address;
 }

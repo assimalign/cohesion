@@ -58,7 +58,8 @@
         assembly boundary.
     -->
     <ItemGroup>
-        <_CohesionSharedSourceProject Include="$(CohesionRepositoryDirectory)libraries\**\*.csproj;$(CohesionRepositoryDirectory)fabric\**\*.csproj;$(CohesionRepositoryDirectory)resources\**\*.csproj" />
+        <_CohesionSharedSourceProject Include="$(CohesionRepositoryDirectory)libraries\**\*.csproj;$(CohesionRepositoryDirectory)fabric\**\*.csproj;$(CohesionRepositoryDirectory)resources\**\*.csproj"
+            Exclude="$(CohesionRepositoryDirectory)fabric\_old\**\*.csproj" />
         <_CohesionSharedSourceProject Update="@(_CohesionSharedSourceProject)"
                                       ProjectId="%(_CohesionSharedSourceProject.Filename)"
                                       SharedDirectory="$([MSBuild]::NormalizeDirectory('%(_CohesionSharedSourceProject.RelativeDir)', '..', 'shared'))" />

@@ -1,82 +1,64 @@
+using Assimalign.Cohesion.Fabric.Diagnostics;
+using Assimalign.Cohesion.Fabric.Internal;
 using System;
 using System.Collections.Generic;
-
-using Assimalign.Cohesion.Fabric.Internal;
-using Assimalign.Cohesion.Fabric.Serialization;
+using System.Globalization;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace Assimalign.Cohesion.Fabric;
 
 /// <summary>
 /// Represents an application role that role assignments can grant.
 /// </summary>
-public sealed class IdentityRoleDefinitionResource : Resource<IdentityRoleDefinitionResourceProperties>, IResourceReadable<IdentityRoleDefinitionResource>
+public sealed partial class IdentityRoleDefinitionResource : Resource<IdentityRoleDefinitionResourceProperties>
 {
     /// <summary>
     /// Creates a role definition resource.
     /// </summary>
     /// <param name="name">The role name.</param>
     /// <exception cref="ArgumentException"><paramref name="name"/> is empty or whitespace.</exception>
-    public IdentityRoleDefinitionResource(ResourceName name)
+    public IdentityRoleDefinitionResource(ResourceName name) : base(name, ResourceCategory.IdentityRoleDefinition)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name.Value, nameof(name));
-        Name = name;
-        Category = ResourceCategory.IdentityRoleDefinition;
         Properties = new IdentityRoleDefinitionResourceProperties(this);
     }
 
-    /// <inheritdoc />
-    public override ResourceName Name { get; }
 
-    /// <inheritdoc />
-    public override ResourceCategory Category { get; }
 
-    /// <inheritdoc />
-    static ResourceCategory IResourceReadable<IdentityRoleDefinitionResource>.Category => ResourceCategory.IdentityRoleDefinition;
-
-    /// <inheritdoc />
-    /// <remarks>The role ID is not read: it is computed again from <paramref name="address"/>.</remarks>
-    static IdentityRoleDefinitionResource IResourceReadable<IdentityRoleDefinitionResource>.Read(ResourceAddress address, ResourceModelReader reader)
+    /// <summary>
+    /// Reports an error for each permission whose value is not "{namespace}/{type}/{operation}", where the
+    /// operation is "read", "write", "deploy" or "actions/{verb}".
+    /// </summary>
+    /// <param name="context">The validation context.</param>
+    /// <param name="cancellationToken">A token that cancels validation.</param>
+    /// <returns>A task that completes when validation finishes.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="context"/> is <see langword="null"/>.</exception>
+    public override ValueTask ValidateAsync(ResourceValidationContext context, CancellationToken cancellationToken = default)
     {
-        var role = new IdentityRoleDefinitionResource(address.Resource.Name);
-        var properties = role.Properties;
-        if (reader.ReadString("roleValue") is { } roleValue)
+        ArgumentNullException.ThrowIfNull(context);
+        var permissions = Properties!.Permissions;
+        for (var index = 0; index < permissions.Count; index++)
         {
-            properties.RoleValue = roleValue;
-        }
-        properties.Description = reader.ReadString("description");
-        if (reader.TryReadProperty("permissions", out var permissions) && !permissions.IsNull)
-        {
-            foreach (var permission in permissions.ReadItems())
+            var value = permissions[index]?.Value;
+            if (value is null || !PermissionPattern().IsMatch(value))
             {
-                properties.Permissions.Add(new RoleDefinitionPermission
-                {
-                    Name = permission.ReadString("name"),
-                    Description = permission.ReadString("description"),
-                    Value = permission.ReadString("value"),
-                });
+                context.AddDiagnostic(new ResourceDiagnostic(ResourceDiagnosticSeverity.Error, "IdentityPermissionInvalid",
+                    string.Format(CultureInfo.CurrentCulture, IdentityErrorMessages.IdentityPermissionInvalid, value), $"permissions[{index}].value"));
             }
         }
-        properties.AssignRoleId(address);
-        return role;
+        return ValueTask.CompletedTask;
     }
 
-    /// <inheritdoc />
-    protected override void WriteProperties(ResourceModelWriter writer)
-    {
-        writer.WriteString("roleValue", Properties.RoleValue.Value);
-        writer.WriteString("description", Properties.Description);
-        writer.WriteStartArray("permissions");
-        foreach (var permission in Properties.Permissions)
-        {
-            writer.WriteStartObject();
-            writer.WriteString("name", permission.Name);
-            writer.WriteString("description", permission.Description);
-            writer.WriteString("value", permission.Value);
-            writer.WriteEndObject();
-        }
-        writer.WriteEndArray();
-    }
 
     /// <inheritdoc />
-    protected override ResourceDefinition CreateDefinition(IReadOnlyList<ResourceId> dependsOn) => new IdentityRoleDefinitionResourceDefinition(this, dependsOn);
+    protected override bool RequiresApplicationForDerivedState => true;
+
+    /// <inheritdoc />
+    protected override void OnPropertiesUpdated(ResourceAddress address)
+        => Properties!.AssignRoleId(address);
+
+    [GeneratedRegex(@"^[^/\s]+/[^/\s]+/(read|write|deploy|actions/[^/\s]+)$", RegexOptions.CultureInvariant)]
+    private static partial Regex PermissionPattern();
 }

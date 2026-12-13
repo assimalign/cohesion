@@ -1,4 +1,5 @@
 using System.Linq;
+using System.Text;
 using System.Threading.Tasks;
 
 using Shouldly;
@@ -8,6 +9,29 @@ namespace Assimalign.Cohesion.Fabric.ResourceManager.Identity.Tests;
 
 public sealed class IdentityModelTests
 {
+    [Fact(DisplayName = "Cohesion Test [Fabric.ResourceManager.Identity] - Change: Should derive the principal from the changed identity reference")]
+    public void Change_WithNewIdentityReference_ShouldDeriveTheNewPrincipal()
+    {
+        var builder = new ResourceModelBuilder(_storefront);
+        var role = builder.Identity.AddRoleDefinition("reader");
+        ResourceId scope = "test.app/app/catalog";
+        var current = builder.Identity.AddIdentity("worker",
+            (_, identity) => identity.AddRoleAssignment("worker-reader", role.Id, scope));
+        var replacement = builder.Identity.AddIdentity("replacement");
+        var model = builder.Build();
+        var definition = model.Definitions.Single(entry => entry.Resource is IdentityRoleAssignmentResource);
+        var options = new ResourcePatchOptions().Add<IdentityRoleAssignmentResourceProperties>(ResourceCategory.IdentityRoleAssignment);
+        var value = Encoding.UTF8.GetBytes($"\"{replacement.Id.Value}\"");
+
+        var changed = ResourcePatchDocument.ApplySerialized(definition, options, model.Application, [new("identityResourceId", value)])
+            .Resource.ShouldBeOfType<IdentityRoleAssignmentResource>();
+        changed.Properties!.IdentityResourceId.ShouldBe(replacement.Id);
+        changed.Properties.IdentityId.ShouldBe(IdentityId.FromResource(new ResourceAddress(model.Application, replacement.Id)));
+        var original = definition.Resource.ShouldBeOfType<IdentityRoleAssignmentResource>();
+        original.Properties!.IdentityResourceId.ShouldBe(current.Id);
+        original.Properties.IdentityId.ShouldBe(IdentityId.FromResource(new ResourceAddress(model.Application, current.Id)));
+    }
+
     private static readonly ApplicationId _storefront = new(new TenantId("playground"), "storefront");
     private static readonly ApplicationId _catalog = new(new TenantId("playground"), "catalog");
 
@@ -28,7 +52,7 @@ public sealed class IdentityModelTests
         var context = new ResourceValidationContext();
 
         // Act
-        await definition.ValidateAsync(context);
+        await definition.Resource.ValidateAsync(context);
 
         // Assert
         context.HasError.ShouldBeTrue();

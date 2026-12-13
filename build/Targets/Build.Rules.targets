@@ -517,7 +517,7 @@
 	        AfterTargets="ResolveAssemblyReferences"
 	        Condition="'$(_CohesionFabricLayerRequirement)' != ''">
 		<ItemGroup>
-			<_CohesionFabricLayerProjectIndex Include="$(CohesionRepositoryDirectory)fabric\**\*.csproj" />
+			<_CohesionFabricLayerProjectIndex Include="$(CohesionRepositoryDirectory)fabric\**\*.csproj" Exclude="$(CohesionRepositoryDirectory)fabric\_old\**\*.csproj" />
 		</ItemGroup>
 		<ItemGroup>
 			<_CohesionFabricLayerForbiddenName Include="@(_CohesionFabricLayerProjectIndex->'%(Filename)')"
@@ -612,7 +612,7 @@
 	        Condition="'$(_CohesionFabricResourceRuleApplies)' == 'true' OR '$(_CohesionResourceProviderRuleApplies)' == 'true'">
 
 		<ItemGroup>
-			<_CohesionResourceFabricProjectIndex Include="$(CohesionRepositoryDirectory)fabric\**\*.csproj" />
+			<_CohesionResourceFabricProjectIndex Include="$(CohesionRepositoryDirectory)fabric\**\*.csproj" Exclude="$(CohesionRepositoryDirectory)fabric\_old\**\*.csproj" />
 		</ItemGroup>
 
 		<PropertyGroup>

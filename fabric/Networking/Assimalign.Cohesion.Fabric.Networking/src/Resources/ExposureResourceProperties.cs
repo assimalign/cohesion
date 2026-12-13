@@ -7,7 +7,7 @@ namespace Assimalign.Cohesion.Fabric.Networking;
 /// directly or through a gateway.
 /// </summary>
 /// <remarks>
-/// The values are checked when the model is admitted, by <see cref="ExposureResourceDefinition"/>, and not when they are set.
+/// The values are checked when the model is admitted, by <see cref="ExposureResource.ValidateAsync"/>, and not when they are set.
 /// </remarks>
 public sealed class ExposureResourceProperties : ResourceProperties
 {

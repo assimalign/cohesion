@@ -170,7 +170,7 @@ public sealed class NetworkingResourceTests
         var definition = new ResourceModelBuilder(new ApplicationId(new TenantId("tenant"), "web"))
             .AddResource(resource).Build().Definitions.ShouldHaveSingleItem();
         var context = new ResourceValidationContext();
-        await ((ResourceDefinition)definition).ValidateAsync(context);
+        await definition.Resource.ValidateAsync(context);
         return context.Diagnostics;
     }
 }

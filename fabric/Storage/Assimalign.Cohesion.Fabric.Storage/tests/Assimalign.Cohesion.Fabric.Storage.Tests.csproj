@@ -13,5 +13,6 @@
 	</ItemGroup>
 	<ItemGroup>
 		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Storage" />
+		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.ResourceManager" />
 	</ItemGroup>
 </Project>

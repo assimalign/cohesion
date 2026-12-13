@@ -1,78 +1,53 @@
-﻿using System;
+﻿
+using System;
 using System.Collections.Generic;
-
-using Assimalign.Cohesion.Fabric.Serialization;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace Assimalign.Cohesion.Fabric.Web;
+
+using Assimalign.Cohesion.Fabric.Diagnostics;
+using Assimalign.Cohesion.Fabric.Serialization.Json;
+using Assimalign.Cohesion.Fabric.Web.Internal;
 
 /// <summary>
 /// Represents a Web application and its desired settings.
 /// </summary>
-public sealed class WebResource : ProgramResource<WebResourceProperties>, IResourceReadable<WebResource> //, IResourceWithActions
+[ResourceJsonConverter<WebResourceJsonConverter, WebResource>]
+public sealed class WebResource : ProgramResource<WebResourceProperties>
 {
     /// <summary>
     /// Creates a Web resource with default properties.
     /// </summary>
     /// <param name="name">The resource name.</param>
     /// <exception cref="ArgumentException"><paramref name="name"/> is empty or whitespace.</exception>
-    public WebResource(ResourceName name)
+    public WebResource(ResourceName name) : base(name, ResourceCategory.WebApp)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(name.Value, nameof(name));
-        Name = name;
-        Category = ResourceCategory.WebApp;
         Properties = new WebResourceProperties();
     }
 
-    /// <inheritdoc />
-    public override ResourceName Name { get; }
 
-    /// <inheritdoc />
-    public override ResourceCategory Category { get; }
-
-    /// <inheritdoc />
-    static ResourceCategory IResourceReadable<WebResource>.Category => ResourceCategory.WebApp;
-
-    /// <inheritdoc />
-    static WebResource IResourceReadable<WebResource>.Read(ResourceAddress address, ResourceModelReader reader)
+    public override ValueTask ValidateAsync(ResourceValidationContext context, CancellationToken cancellationToken = default)
     {
-        var web = new WebResource(address.Resource.Name);
-        var properties = web.Properties;
-        if (reader.TryReadProperty("program", out var program) && !program.IsNull)
+        ArgumentNullException.ThrowIfNull(context);
+        var program = Properties!.Program;
+        if (string.IsNullOrWhiteSpace(program?.ProjectPath) && string.IsNullOrWhiteSpace(program?.Image))
         {
-            properties.Program = new ProgramInfo
+            context.AddDiagnostic(new ResourceDiagnostic(ResourceDiagnosticSeverity.Error, "WebProjectPathMissing",
+                WebErrorMessages.ProjectPathMissing, "program.projectPath"));
+        }
+        var origins = Properties.Cors.AllowedOrigins;
+        for (var index = 0; index < origins.Count; index++)
+        {
+            if (origins[index] is not { } origin || !IsConcreteOrigin(origin))
             {
-                ProjectPath = program.ReadString("projectPath"),
-                AssemblyName = program.ReadString("assemblyName"),
-                Image = program.ReadString("image"),
-            };
+                context.AddDiagnostic(new ResourceDiagnostic(ResourceDiagnosticSeverity.Error, "WebCorsOriginInvalid",
+                    WebErrorMessages.InvalidCorsOrigin, $"cors.allowedOrigins[{index}]"));
+            }
         }
-        if (reader.TryReadProperty("cors", out var cors) && !cors.IsNull)
-        {
-            properties.Cors = WebCorsProperties.Read(cors);
-        }
-        properties.UpstreamUrl = reader.ReadValue("upstreamUrl", static value => new Uri(value.ReadString(), UriKind.RelativeOrAbsolute));
-        return web;
+        return ValueTask.CompletedTask;
     }
-
-    /// <inheritdoc />
-    protected override void WriteProperties(ResourceModelWriter writer)
-    {
-        writer.WriteStartObject("program");
-        writer.WriteString("projectPath", Properties.Program.ProjectPath);
-        writer.WriteString("assemblyName", Properties.Program.AssemblyName);
-        if (!string.IsNullOrWhiteSpace(Properties.Program.Image))
-        {
-            writer.WriteString("image", Properties.Program.Image);
-        }
-        writer.WriteEndObject();
-        writer.WritePropertyName("cors");
-        Properties.Cors.Write(writer);
-        writer.WriteValue("upstreamUrl", Properties.UpstreamUrl, static (target, url) => target.WriteString(url.OriginalString));
-    }
-
-    /// <inheritdoc />
-    protected override ResourceDefinition CreateDefinition(IReadOnlyList<ResourceId> dependsOn)
-        => new WebResourceDefinition(this, dependsOn);
 
     /// <summary>
     /// Creates a reference to this resource's base URL in the given application.
@@ -102,5 +77,20 @@ public sealed class WebResource : ProgramResource<WebResourceProperties>, IResou
         ArgumentException.ThrowIfNullOrWhiteSpace(tenant);
         ArgumentException.ThrowIfNullOrWhiteSpace(application);
         return new ResourceValue<Uri>.Output(new ResourceOutputReference(tenant, application, id, "url"));
+    }
+
+    private static bool IsConcreteOrigin(string origin)
+    {
+        if (origin.Any(character => char.IsWhiteSpace(character) || char.IsControl(character)) ||
+            !Uri.TryCreate(origin, UriKind.Absolute, out var uri) ||
+            uri.Scheme is not ("http" or "https") ||
+            uri.HostNameType is not (UriHostNameType.Dns or UriHostNameType.IPv4 or UriHostNameType.IPv6))
+        {
+            return false;
+        }
+
+        var schemeEnd = origin.IndexOf("://", StringComparison.Ordinal);
+        return schemeEnd == uri.Scheme.Length && origin[^1] != ':' &&
+            origin.AsSpan(schemeEnd + 3).IndexOfAny("/\\?#@*%") < 0;
     }
 }

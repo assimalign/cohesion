@@ -1,0 +1,9 @@
+<Project>
+	<PropertyGroup>
+		<OutputType Condition="'$(OutputType)' == ''">Exe</OutputType>
+	</PropertyGroup>
+	<Import Sdk="Assimalign.Cohesion.Sdk" Project="Sdk.props" />
+	<ItemGroup>
+		<PackageReference Include="Assimalign.Cohesion.Fabric.ResourceManager.Provider" Version="$(CohesionVersion)" />
+	</ItemGroup>
+</Project>

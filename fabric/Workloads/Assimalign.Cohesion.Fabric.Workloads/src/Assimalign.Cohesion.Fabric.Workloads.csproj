@@ -7,5 +7,6 @@
 	<ItemGroup>
 		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric" />
 		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Programs" />
+		<CohesionAnalyzerReference Include="Assimalign.Cohesion.SourceGeneration.Fabric" />
 	</ItemGroup>
 </Project>

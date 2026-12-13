@@ -12,7 +12,7 @@ namespace Assimalign.Cohesion.Fabric.ResourceManager.Web;
 /// <summary>
 /// Runs a Web resource as a child program workload, which runs as the Web resource's attached identity, and publishes the workload's URL as its own.
 /// </summary>
-public sealed class WebResourceProvider : IResourceManagerProvider
+public sealed class WebResourceProvider : IResourceProvider
 {
     private const string urlOutput = "url";
 
@@ -27,7 +27,7 @@ public sealed class WebResourceProvider : IResourceManagerProvider
     /// <c>WebProjectPathMissing</c> of the resource's definition, so this reaches only a caller that plans a
     /// resource it has not validated.
     /// </exception>
-    public Task<ResourcePlan> PlanAsync(IResource resource, CancellationToken cancellationToken = default)
+    public Task<ResourcePlan> PlanAsync(Resource resource, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(resource);
         if (resource is not WebResource web)

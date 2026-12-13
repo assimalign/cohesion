@@ -11,7 +11,7 @@ namespace Assimalign.Cohesion.Fabric.ResourceManager.Workloads;
 /// <summary>
 /// Lets a platform implement Resource Manager operations for the workload category.
 /// </summary>
-public abstract class WorkloadResourceProvider : IResourceManagerProvider
+public abstract class WorkloadResourceProvider : IResourceProvider
 {
     /// <inheritdoc />
     public ResourceCategory Category => ResourceCategory.Workload;
@@ -19,7 +19,7 @@ public abstract class WorkloadResourceProvider : IResourceManagerProvider
     /// <inheritdoc />
     /// <exception cref="ArgumentNullException"><paramref name="resource"/> is <see langword="null"/>.</exception>
     /// <exception cref="ArgumentException"><paramref name="resource"/> is not a workload.</exception>
-    public Task<ResourcePlan> PlanAsync(IResource resource, CancellationToken cancellationToken = default)
+    public Task<ResourcePlan> PlanAsync(Resource resource, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(resource);
         if (resource is not WorkloadResource workload)

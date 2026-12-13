@@ -8,6 +8,7 @@
 	</PropertyGroup>
 	<ItemGroup>
 		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric" />
+		<CohesionAnalyzerReference Include="Assimalign.Cohesion.SourceGeneration.Fabric" />
 	</ItemGroup>
 	<ItemGroup>
 		<CohesionValueType Include="ValueObjects\IdentityId.cs" ObjectRuntimeType="Guid" ObjectNamespace="Assimalign.Cohesion.Fabric" ObjectAccessModifier="public" ObjectHasImplicitOperators="true" ObjectHasIsValidMethod="false" />

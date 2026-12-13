@@ -4,7 +4,6 @@ using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Fabric.Networking;
 using Assimalign.Cohesion.Fabric.Serialization;
-
 using Shouldly;
 using Xunit;
 using Xunit.Abstractions;
@@ -34,7 +33,7 @@ public sealed class NetworkingSerializerTests
         gateway.Properties.Listeners["http"] = new() { Port = 80 };
 
         // Act
-        var (json, copy) = await RoundTripAsync<GatewayResource, GatewayResourceDefinition>(gateway);
+        var (json, copy) = await RoundTripAsync<GatewayResource>(gateway);
 
         // Assert
         json.ShouldContain("\"properties\":{\"listeners\":{\"https\":{\"port\":443,\"host\":\"*.example.com\"},\"http\":{\"port\":80}}}", Case.Sensitive);
@@ -75,7 +74,7 @@ public sealed class NetworkingSerializerTests
         });
 
         // Act
-        var (json, copy) = await RoundTripAsync<ExposureResource, ExposureResourceDefinition>(exposure);
+        var (json, copy) = await RoundTripAsync<ExposureResource>(exposure);
 
         // Assert
         json.ShouldContain("\"gateway\":{\"resource\":\"cohesion.networking/gateway/shared\",\"application\":\"tenants/tenant/applications/edge\"}", Case.Sensitive);
@@ -96,7 +95,7 @@ public sealed class NetworkingSerializerTests
         var exposure = NetworkingResourceTests.Exposure(properties => properties.Visibility = ExposureVisibility.Public);
 
         // Act
-        var (json, copy) = await RoundTripAsync<ExposureResource, ExposureResourceDefinition>(exposure);
+        var (json, copy) = await RoundTripAsync<ExposureResource>(exposure);
 
         // Assert
         json.ShouldContain("\"properties\":{\"target\":\"test/services/api\",\"ports\":[\"http\"],\"visibility\":\"Public\",\"stripPrefix\":false}", Case.Sensitive);
@@ -114,7 +113,7 @@ public sealed class NetworkingSerializerTests
         var rule = NetworkingResourceTests.EgressRule(properties => properties.Host = host);
 
         // Act
-        var (json, copy) = await RoundTripAsync<EgressRuleResource, EgressRuleResourceDefinition>(rule);
+        var (json, copy) = await RoundTripAsync<EgressRuleResource>(rule);
 
         // Assert
         json.ShouldContain("\"from\":\"test/services/api\",\"through\":{\"resource\":\"cohesion.networking/egressGateway/internet\"}", Case.Sensitive);
@@ -142,44 +141,40 @@ public sealed class NetworkingSerializerTests
     public async Task Serializer_WithUnreadableResource_ShouldThrow(string resource, string properties, string cause)
     {
         // Act
-        var exception = await Should.ThrowAsync<InvalidDataException>(() => ReadAsync(Document(resource, properties)));
+        var exception = await Should.ThrowAsync<System.Text.Json.JsonException>(() => ReadAsync(Document(resource, properties)));
 
         // Assert
         _output.WriteLine(exception.ToString());
         exception.ToString().ShouldContain(cause, Case.Sensitive);
     }
 
-    private async Task<(string Json, TResource Copy)> RoundTripAsync<TResource, TDefinition>(TResource resource)
+    private async Task<(string Json, TResource Copy)> RoundTripAsync<TResource>(TResource resource)
         where TResource : Resource
     {
         var original = new ResourceModelBuilder(_application).AddResource(resource).Build();
         var json = await WriteAsync(original);
         _output.WriteLine(json);
         var entry = (await ReadAsync(json)).Definitions.ShouldHaveSingleItem();
-        entry.ShouldBeOfType<TDefinition>();
+        entry.Category.ShouldBe(resource.Id.Category);
         var copy = entry.Resource.ShouldBeOfType<TResource>();
         copy.Id.ShouldBe(resource.Id);
         return (json, copy);
     }
 
     private static string Document(string resource, string properties)
-        => "{\"application\":\"" + application + "\",\"resources\":[{\"id\":\"cohesion.networking/" + resource + "\",\"properties\":" + properties + "}]}";
+        => "{\"application\":\"" + application + "\",\"definitions\":[{\"category\":\"cohesion.networking/" + resource.Split('/')[0] +
+            "\",\"resource\":{\"id\":\"cohesion.networking/" + resource + "\",\"properties\":" + properties + "}}]}";
 
-    private static async Task<string> WriteAsync(IResourceModel model)
+    private static async Task<string> WriteAsync(ResourceModel model)
     {
         using var stream = new MemoryStream();
-        await ResourceModelSerializer.Default.SerializeResourceModelAsync(model, stream);
+        await ResourceModelSerializer.Default.SerializeResourceModelAsync(stream, model);
         return Encoding.UTF8.GetString(stream.ToArray());
     }
 
-    private static async Task<IResourceModel> ReadAsync(string json)
+    private static async Task<ResourceModel> ReadAsync(string json)
     {
-        var context = new ResourceModelSerializerContext()
-            .Add<GatewayResource>()
-            .Add<EgressGatewayResource>()
-            .Add<ExposureResource>()
-            .Add<EgressRuleResource>();
         using var stream = new MemoryStream(Encoding.UTF8.GetBytes(json));
-        return await ResourceModelSerializer.Default.DeserializeResourceModelAsync(stream, context);
+        return await ResourceModelSerializer.Default.DeserializeResourceModelAsync(stream);
     }
 }

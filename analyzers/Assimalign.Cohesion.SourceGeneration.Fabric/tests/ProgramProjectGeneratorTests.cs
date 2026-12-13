@@ -27,6 +27,8 @@ public sealed class ProgramProjectGeneratorTests
 
     private static readonly MetadataReference[] _references =
         ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)
+            // These compilations declare their own Fabric contracts in FabricModel.Source.
+            .Where(path => Path.GetFileName(path) != "Assimalign.Cohesion.Fabric.dll")
             .Select(path => (MetadataReference)MetadataReference.CreateFromFile(path))
             .ToArray();
 

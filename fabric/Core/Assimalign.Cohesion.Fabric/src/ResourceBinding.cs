@@ -3,43 +3,65 @@ using System;
 namespace Assimalign.Cohesion.Fabric;
 
 /// <summary>
-/// Contributes a resource and specifies its deployment order relative to the owner.
+/// Links two resources and specifies their relative deployment order.
 /// </summary>
-public abstract class ResourceBinding
+public sealed class ResourceBinding
 {
+    private readonly Resource? _authoredTarget;
+    private readonly Action<ResourceModelContext, ResourceBinding>? _configure;
+
     /// <summary>
-    /// Creates a binding that contributes the given resource.
+    /// References a resource by ID. A complete model resolves the target after its resources are available.
     /// </summary>
-    /// <param name="reference">The resource the binding contributes.</param>
-    /// <exception cref="ArgumentNullException"><paramref name="reference"/> is <see langword="null"/>.</exception>
-    protected ResourceBinding(Resource reference)
+    public ResourceBinding(ResourceId reference, ResourceBindingOrder order = ResourceBindingOrder.ReferenceFirst)
     {
-        ArgumentNullException.ThrowIfNull(reference);
+        ArgumentException.ThrowIfNullOrWhiteSpace(reference.Value, nameof(reference));
         Reference = reference;
+        Order = ArgumentException.ThrowIfEnumNotDefined(order);
     }
 
     /// <summary>
-    /// Gets the resource contributed by the binding.
+    /// Contributes an authored target and an optional callback that runs during each model build.
     /// </summary>
-    public Resource Reference { get; }
+    public ResourceBinding(Resource target, ResourceBindingOrder order = ResourceBindingOrder.ReferenceFirst,
+        Action<ResourceModelContext, ResourceBinding>? configure = null)
+        : this((target ?? throw new ArgumentNullException(nameof(target))).Id, order)
+    {
+        _authoredTarget = target;
+        Target = target;
+        _configure = configure;
+    }
 
     /// <summary>
-    /// Gets the deployment order of the owner and the referenced resource.
+    /// Gets the target ID carried in the manifest.
     /// </summary>
-    public virtual ResourceBindingOrder Order => ResourceBindingOrder.ReferenceFirst;
+    public ResourceId Reference { get; }
 
     /// <summary>
-    /// Configures the referenced resource and records any prerequisites it requires.
+    /// Gets the target instance in the local model once it has been supplied or resolved.
     /// </summary>
-    /// <param name="context">The context of the model build that runs the binding.</param>
-    public virtual void Configure(ResourceModelContext context) { }
-
+    public Resource? Target { get; private set; }
 
     /// <summary>
-    /// Creates a binding to a resource that needs no additional configuration.
+    /// Gets the deployment order of the owner and target.
     /// </summary>
-    /// <param name="reference">The resource the binding contributes.</param>
-    /// <returns>A binding that deploys the resource before its owner.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="reference"/> is <see langword="null"/>.</exception>
-    public static ResourceBinding Create(Resource reference) => new Internal.DefaultResourceBinding(reference);
+    public ResourceBindingOrder Order { get; }
+
+    internal void Configure(ResourceModelContext context)
+    {
+        if (_authoredTarget is { } target)
+        {
+            context.AddResource(target);
+        }
+        _configure?.Invoke(context, this);
+    }
+
+    internal void Resolve(Resource target)
+    {
+        if (target.Id != Reference)
+        {
+            throw new ArgumentException(nameof(target));
+        }
+        Target = target;
+    }
 }

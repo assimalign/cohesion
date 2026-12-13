@@ -7,14 +7,14 @@ namespace Assimalign.Cohesion.Fabric.ResourceManager.Web.Tests.TestObjects;
 /// <summary>
 /// A platform that supplies the providers a test hands it.
 /// </summary>
-internal sealed class TestPlatform : IResourceManagerPlatform
+internal sealed class TestPlatform : IResourcePlatform
 {
-    internal TestPlatform(params IResourceManagerProvider[] providers)
+    internal TestPlatform(params IResourceProvider[] providers)
     {
         Providers = providers;
     }
 
     public PlatformName Name => "test";
 
-    public IReadOnlyList<IResourceManagerProvider> Providers { get; }
+    public IReadOnlyList<IResourceProvider> Providers { get; }
 }

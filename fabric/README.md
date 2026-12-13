@@ -1,10 +1,9 @@
 # fabric/
 
-The application model. An application is declared as a model of typed resources; the application
-side reads that model at startup, and a resource manager plans and applies it to a platform.
-`fabric/` holds the shared model, the application and resource manager contracts and their hosts,
-and one folder per resource area. The rules are in
-[`.claude/rules/fabric.md`](../.claude/rules/fabric.md).
+A domain declares a scoped model of typed resources in a library. Its SDK builds a JSON manifest.
+A Resource Manager host can load that domain and its program entry points through a marked project
+reference. A deployment profile can publish the same model with its program images.
+[Domain provider and host setup](Core/Assimalign.Cohesion.Fabric.ResourceManager.Provider/README.md)
 
 ## Project map
 
@@ -13,12 +12,10 @@ Names drop the `Assimalign.Cohesion.` prefix.
 | Project | Role | State |
 | --- | --- | --- |
 | `Core/Fabric` | Shared resource model: resources, definitions, bindings, identity, serialization | Shipped |
-| `Core/Fabric.Application` | Application, builder, context and runner contracts | Shipped |
-| `Core/Fabric.Application.Hosting` | Builds and runs an application on the shared host | Shipped |
+| `Core/Fabric.ResourceManager.Provider` | A domain's manifest factory and in-process program entry points | Active |
 | `Core/Fabric.Platforms` | Platform resource contracts and platform names | Shipped |
-| `Core/Fabric.ResourceManager` | Resource manager, provider, platform and plan contracts | Shipped |
-| `Core/Fabric.ResourceManager.Client` | HTTP client and AppHost runner | Shipped |
-| `Core/Fabric.ResourceManager.Hosting` | Runs the resource manager and its optional HTTP listener | Shipped |
+| `Core/Fabric.ResourceManager.New` | Replacement Resource Manager contracts | In development |
+| `_old/` | Previous Application, Application.Hosting, ResourceManager, Client and Hosting projects | Archived |
 | `Identity/Fabric.Identity` | Identity, role definition and role assignment resources | Shipped |
 | `Identity/Fabric.ResourceManager.Identity` | Identity provider for the resource manager | Shipped |
 | `InProcess/Fabric.ResourceManager.Hosting.InProcess` | Composes an in-process AppHost with its resource manager and programs | Shipped |
@@ -33,9 +30,10 @@ Names drop the `Assimalign.Cohesion.` prefix.
 | `Workloads/Fabric.Workloads` | Workloads resource contract | Shipped |
 | `Workloads/Fabric.ResourceManager.Workloads` | Resource manager contracts for workloads | Shipped |
 
-## Dependencies
+## Previous host and provider dependencies
 
-An arrow means "references". Each box is a project family; the table above lists its members.
+The following graph records the previous host design. Area providers that reference the archived
+manager contracts need migration before the full Fabric solution can build.
 
 ```mermaid
 flowchart LR
@@ -105,10 +103,10 @@ In words:
 ## Resource shape
 
 The Web, Storage, Networking and Workloads resources share one shape (decided 2026-12-08). Each takes its
-name in its constructor and holds a `Properties` object with settable members. Each writes and reads
-itself through the resource model document, where unknown fields are refused. Each returns its own
-definition, which reports a broken rule as an error diagnostic with a code and a property path
-instead of throwing when the resource is built.
+name in its constructor and holds a `Properties` object. The resource's converter maps getters and
+setters for both model documents and change requests. A full document can also carry get-only
+collections, and the reader rejects unknown fields. A resource definition reports broken rules as
+error diagnostics with codes and property paths.
 
 A `ResourceDiagnostic` names its resource in `Resource` and the property inside that resource in `Path`
 (decided 2026-12-08). A definition leaves `Resource` unset; whoever runs the validation sets it. Every

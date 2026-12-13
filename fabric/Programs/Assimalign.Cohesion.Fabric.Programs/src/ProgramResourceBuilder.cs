@@ -12,8 +12,8 @@ public sealed class ProgramResourceBuilder<TResource, TProperties>
     where TProperties : ProgramResourceProperties
     where TResource : ProgramResource<TProperties>
 {
-    private readonly IResourceModelBuilder _builder;
-    private readonly Func<ResourceName, IResourceModelContext, TResource> _factory = default!;
+    private readonly ResourceModelBuilder _builder;
+    private readonly Func<ResourceName, ResourceModelContext, TResource> _factory = default!;
 
     /// <summary>
     /// Creates a builder that adds its resources to the given model builder.
@@ -22,8 +22,8 @@ public sealed class ProgramResourceBuilder<TResource, TProperties>
     /// <param name="factory">Creates the resource from its name on each build, before the program is set.</param>
     /// <exception cref="ArgumentNullException"><paramref name="builder"/> or <paramref name="factory"/> is <see langword="null"/>.</exception>
     public ProgramResourceBuilder(
-        IResourceModelBuilder builder, 
-        Func<ResourceName, IResourceModelContext, TResource> factory)
+        ResourceModelBuilder builder, 
+        Func<ResourceName, ResourceModelContext, TResource> factory)
     {
         ArgumentNullException.ThrowIfNull(builder);
         ArgumentNullException.ThrowIfNull(factory);
@@ -44,9 +44,9 @@ public sealed class ProgramResourceBuilder<TResource, TProperties>
     /// The project's path and assembly name are set on the resource's properties before
     /// <paramref name="configure"/> runs.
     /// </remarks>
-    public IResourceModelBuilder AddProject<TProject>(
+    public ResourceModelBuilder AddProject<TProject>(
         ResourceName name,
-        Action<IResourceModelContext, TResource> configure) where TProject : IProgramProject<TResource>
+        Action<ResourceModelContext, TResource> configure) where TProject : IProgramProject<TResource>
     {
         ArgumentNullException.ThrowIfNull(configure);
 
@@ -56,7 +56,7 @@ public sealed class ProgramResourceBuilder<TResource, TProperties>
                 name,
                 context);
 
-            resource.Properties.Program = new ProgramInfo
+            resource.Properties!.Program = new ProgramInfo
             {
                 ProjectPath = TProject.Path,
                 AssemblyName = TProject.AssemblyName

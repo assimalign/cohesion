@@ -7,7 +7,6 @@ using System.Threading.Tasks;
 using Assimalign.Cohesion.Fabric.Application.Hosting;
 using Assimalign.Cohesion.Fabric.ResourceManager.Hosting.InProcess;
 using Assimalign.Cohesion.Fabric.ResourceManager.Web;
-using Assimalign.Cohesion.Fabric.Web;
 
 using AppHostApplication = Assimalign.Cohesion.Fabric.Application.Hosting.Application;
 
@@ -30,7 +29,7 @@ internal static class Program
                 ? Projects.Programs
                 : Projects.Programs.ToDictionary(static entry => entry.Key, entry => decorate(entry.Value), StringComparer.Ordinal);
             await using var local = InProcessHost.Create(_tenant, programs,
-                manager => manager.AddProvider(new WebResourceProvider()).AddResourceType<WebResource>());
+                manager => manager.AddProvider(new WebResourceProvider()));
             await using var app = BuildApplication(local.Runner);
             applicationBuilt?.Invoke(local, app);
             await app.RunAsync(cancellationToken);
@@ -52,7 +51,7 @@ internal static class Program
     {
         var programs = Projects.Programs.ToDictionary(static entry => entry.Key, entry => Observe(entry.Value), StringComparer.Ordinal);
         return InProcessHost.Create(_tenant, programs, manager => manager
-            .AddProvider(new WebResourceProvider()).AddResourceType<WebResource>()
+            .AddProvider(new WebResourceProvider())
             .UseHttp(new IPEndPoint(IPAddress.Loopback, 0)));
 
         Func<string?, string[], Task<int>> Observe(Func<string?, string[], Task<int>> entry) => (tier, args) =>

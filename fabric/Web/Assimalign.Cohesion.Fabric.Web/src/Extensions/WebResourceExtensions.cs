@@ -9,6 +9,7 @@ namespace Assimalign.Cohesion.Fabric;
 /// </summary>
 public static partial class WebResourceExtensions
 {
+
     extension(ResourceId)
     {
         /// <summary>
@@ -31,10 +32,10 @@ public static partial class WebResourceExtensions
     }
 
     /// <summary>
-    /// Web extensions for <see cref="IResourceModelBuilder"/>.
+    /// Web extensions for <see cref="ResourceModelBuilder"/>.
     /// </summary>
     /// <param name="builder">The model builder.</param>
-    extension(IResourceModelBuilder builder)
+    extension(ResourceModelBuilder builder)
     {
         /// <summary>
         /// Gets the Web section for the application.

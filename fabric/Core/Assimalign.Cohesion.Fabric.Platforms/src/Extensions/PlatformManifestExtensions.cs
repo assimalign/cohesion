@@ -28,12 +28,11 @@ public static partial class PlatformManifestExtensions
 
             var entries = new List<ResourceDefinition>(manifest.Definitions.Count);
             var resourceIds = new HashSet<ResourceId>();
-            foreach (var entry in manifest.Definitions)
+            foreach (var definition in manifest.Definitions)
             {
-                if (entry?.Resource is not IResource resource)
-                {
-                    throw new ArgumentException(ErrorMessages.ManifestResourceMissing, nameof(manifest));
-                }
+                Resource resource = definition?.Resource
+                    ?? throw new ArgumentException(ErrorMessages.ManifestResourceMissing, nameof(manifest));
+
                 if (!resourceIds.Add(resource.Id))
                 {
                     throw new ArgumentException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.ManifestResourceDuplicate,
@@ -49,10 +48,10 @@ public static partial class PlatformManifestExtensions
                     }
                 }
 
-                entries.Add(entry);
+                entries.Add(definition);
             }
 
-            return new ResourceModel(manifest.Application, entries);
+            return new ResourceModel(manifest.Scope, entries);
         }
     }
 }

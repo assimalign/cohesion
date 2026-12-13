@@ -88,6 +88,12 @@
 		<Project Path="Assimalign.Cohesion.Sdk.VpnGateway/Tasks/src/Assimalign.Cohesion.Sdk.VpnGateway.Tasks.csproj" />
 	</Folder>
 	<Folder Name="/sdks/Assimalign.Cohesion.Sdk.Web/" />
+	<Folder Name="/sdks/Assimalign.Cohesion.Sdk.Fabric.ResourceManager/Tasks/">
+		<Project Path="Assimalign.Cohesion.Sdk.Fabric.ResourceManager/Tasks/src/Assimalign.Cohesion.Sdk.Fabric.ResourceManager.Tasks.csproj" />
+	</Folder>
+	<Folder Name="/sdks/Assimalign.Cohesion.Sdk.Fabric.Resources/Tasks/">
+		<Project Path="Assimalign.Cohesion.Sdk.Fabric.Resources/Tasks/src/Assimalign.Cohesion.Sdk.Fabric.Resources.Tasks.csproj" />
+	</Folder>
 	<Folder Name="/sdks/Assimalign.Cohesion.Sdk.Web/Tasks/">
 		<Project Path="Assimalign.Cohesion.Sdk.Web/Tasks/src/Assimalign.Cohesion.Sdk.Web.Tasks.csproj" />
 	</Folder>

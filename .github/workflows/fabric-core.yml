@@ -69,12 +69,8 @@ jobs:
         # that .github/actions/build receives whole. The release inventory guard reads this list.
         projects: [[
             "Assimalign.Cohesion.Fabric",
-            "Assimalign.Cohesion.Fabric.Application",
-            "Assimalign.Cohesion.Fabric.Application.Hosting",
             "Assimalign.Cohesion.Fabric.Platforms",
-            "Assimalign.Cohesion.Fabric.ResourceManager",
-            "Assimalign.Cohesion.Fabric.ResourceManager.Client",
-            "Assimalign.Cohesion.Fabric.ResourceManager.Hosting"
+            "Assimalign.Cohesion.Fabric.ResourceManager.Provider"
           ]]
     steps:
       - uses: actions/checkout@v7

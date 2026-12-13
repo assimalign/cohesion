@@ -7,12 +7,7 @@ internal sealed class TestResource : Resource
 {
     internal static ResourceCategory Observers { get; } = new("tests", "observer");
 
-    internal TestResource(ResourceName name)
+    internal TestResource(ResourceName name) : base(name, Observers)
     {
-        Name = name;
     }
-
-    public override ResourceName Name { get; }
-
-    public override ResourceCategory Category => Observers;
 }

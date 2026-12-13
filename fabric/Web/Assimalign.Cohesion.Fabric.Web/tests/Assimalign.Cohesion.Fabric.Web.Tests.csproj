@@ -3,6 +3,7 @@
 		<RootNamespace>Assimalign.Cohesion.Fabric.Web.Tests</RootNamespace>
 		<Nullable>enable</Nullable>
 		<IsPackable>false</IsPackable>
+		<JsonSerializerIsReflectionEnabledByDefault>false</JsonSerializerIsReflectionEnabledByDefault>
 	</PropertyGroup>
 	<ItemGroup>
 		<CohesionPackageReference Include="Microsoft.NET.Test.Sdk" />
@@ -12,6 +13,7 @@
 		<CohesionPackageReference Include="coverlet.collector" />
 	</ItemGroup>
 	<ItemGroup>
+		<None Update="Fixtures\storefront.json" CopyToOutputDirectory="PreserveNewest" />
 		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Web" />
 		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Identity" />
 		<!-- A program project as an application host references one: the build generates its project type. -->

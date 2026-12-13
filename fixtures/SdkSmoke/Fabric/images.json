@@ -1,0 +1,3 @@
+{
+  "../BookStore.Users.Service/BookStore.Users.Service.csproj": "registry.example.test/bookstore/users:1"
+}

@@ -17,7 +17,8 @@ and exercises `Projects.WithImages` in the hosting tests.
 
 ```csharp
 await using var local = InProcessHost.Create(tenant, Projects.Programs,
-    manager => manager.AddProvider(new WebResourceProvider()).AddResourceType<WebResource>());
+    manager => manager.AddProvider(new WebResourceProvider())
+        .AddResourceConverters(new ResourceModelSerializerOptions().AddWebConverters()));
 var builder = ApplicationBuilder.Create(tenant, "storefront", local.Runner);
 builder.Web.AddProject<Projects.Assimalign_Cohesion_Fabric_InProcess_WebFixture>("storefront", static (_, _) => { });
 await using var app = builder.Build();

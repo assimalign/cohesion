@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
-
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace Assimalign.Cohesion.Fabric;
 
@@ -9,8 +11,9 @@ namespace Assimalign.Cohesion.Fabric;
 /// </summary>
 public abstract class Resource
 {
-    private readonly List<ResourceBinding> _bindings;
-    private Dictionary<string, string> _metadata;
+    private List<ResourceBinding> _bindings;
+    private List<ResourceId> _declaredDependencies = [];
+    private IReadOnlyList<ResourceId> _dependsOn;
 
     /// <summary>
     /// Initializes a resource.
@@ -18,10 +21,11 @@ public abstract class Resource
     protected Resource(ResourceName name, ResourceCategory category)
     {
         _bindings = [];
-        _metadata = new(StringComparer.Ordinal);
+        _dependsOn = _declaredDependencies.AsReadOnly();
 
         Id = new(name, category);
         Name = name;
+        Metadata = new();
     }
 
     protected Resource(ResourceName name, ResourceCategory category, ResourceProperties properties)
@@ -48,12 +52,28 @@ public abstract class Resource
     /// <summary>
     /// Gets the resource's case-sensitive metadata.
     /// </summary>
-    public Dictionary<string, string> Metadata => _metadata;
+    public virtual ResourceMetadata Metadata { get; private set; }
 
     /// <summary>
     /// Gets the bindings of the resource.
     /// </summary>
     public IReadOnlyList<ResourceBinding> Bindings => _bindings.AsReadOnly();
+
+    /// <summary>
+    /// Gets the IDs of resources in this manifest that must be applied first.
+    /// </summary>
+    public virtual IReadOnlyList<ResourceId> DependsOn => _dependsOn;
+
+    /// <summary>
+    /// Validates this resource and adds diagnostics to the supplied context.
+    /// </summary>
+    /// <param name="context">The validation context.</param>
+    /// <param name="cancellationToken">A token that cancels validation.</param>
+    /// <returns>A task that completes when validation finishes.</returns>
+    public virtual ValueTask ValidateAsync(ResourceValidationContext context, CancellationToken cancellationToken = default)
+    {
+        return ValueTask.CompletedTask;
+    }
 
     /// <summary>
     /// Copies the resource for a desired-state transformation, keeping its identity and bindings.
@@ -69,7 +89,10 @@ public abstract class Resource
     internal virtual Resource DetachCore()
     {
         var copy = (Resource)MemberwiseClone();
-        copy._metadata = new Dictionary<string, string>(_metadata, StringComparer.Ordinal);
+        copy.Metadata = new ResourceMetadata(Metadata);
+        copy._bindings = [.. _bindings];
+        copy._declaredDependencies = [.. _declaredDependencies];
+        copy._dependsOn = Array.AsReadOnly<ResourceId>([.. DependsOn]);
         return copy;
     }
 
@@ -78,10 +101,34 @@ public abstract class Resource
     {
         ArgumentNullException.ThrowIfNull(binding);
         OnBind(binding);
-        _bindings.Add(binding);
+        BindDeserialized(binding);
     }
 
-    internal void BindDeserialized(ResourceBinding binding) => _bindings.Add(binding);
+    internal void BindDeserialized(ResourceBinding binding)
+    {
+        _bindings.Add(binding);
+        if (binding.Order == ResourceBindingOrder.ReferenceFirst)
+        {
+            AddDependency(binding.Reference);
+        }
+    }
+
+    internal void AddDependency(ResourceId prerequisite)
+    {
+        if (!_declaredDependencies.Contains(prerequisite))
+        {
+            _declaredDependencies.Add(prerequisite);
+        }
+        if (!_dependsOn.Contains(prerequisite))
+        {
+            _dependsOn = Array.AsReadOnly<ResourceId>([.. _dependsOn, prerequisite]);
+        }
+    }
+
+    internal void SetBuildDependencies(IEnumerable<ResourceId> prerequisites)
+    {
+        _dependsOn = Array.AsReadOnly<ResourceId>([.. prerequisites.Concat(_declaredDependencies).Distinct()]);
+    }
 
     /// <summary>
     /// Runs before a binding is added to this resource.
@@ -99,7 +146,7 @@ public abstract class Resource
     /// </summary>
     public void RefreshProperties(ResourceAddress address)
     {
-        if (RequiresApplicationForDerivedState && address.Application.Value is null)
+        if (RequiresApplicationForDerivedState && !address.Scope.IsApplication(out _))
         {
             throw new ArgumentException(ErrorMessages.ModelPropertiesApplicationRequired, nameof(address));
         }
@@ -111,20 +158,4 @@ public abstract class Resource
     /// </summary>
     /// <param name="address">The resource's address.</param>
     protected virtual void OnPropertiesUpdated(ResourceAddress address) { }
-
-    /// <summary>
-    /// Creates the resource's definition with the supplied prerequisites.
-    /// </summary>
-    public ResourceDefinition Define(IReadOnlyList<ResourceId> dependsOn) => CreateDefinition(dependsOn);
-
-    /// <summary>
-    /// Creates the definition that registers this resource in a built model.
-    /// </summary>
-    /// <param name="dependsOn">The IDs of resources in the same model that must be applied first.</param>
-    /// <returns>A definition that wraps this resource.</returns>
-    /// <remarks>
-    /// The model build calls this once per build, after the resource's prerequisites are final. A package
-    /// overrides it to return its own definition type. The returned definition must wrap this resource.
-    /// </remarks>
-    protected internal virtual ResourceDefinition CreateDefinition(IReadOnlyList<ResourceId> dependsOn) => new(this, dependsOn);
 }

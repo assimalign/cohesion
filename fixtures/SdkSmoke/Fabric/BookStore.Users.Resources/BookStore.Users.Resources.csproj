@@ -1,0 +1,9 @@
+<Project Sdk="Assimalign.Cohesion.Sdk.Fabric.Resources">
+  <PropertyGroup>
+    <RootNamespace>BookStore.Users</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Assimalign.Cohesion.Fabric.Web" Version="$(CohesionVersion)" />
+    <ProjectReference Include="../BookStore.Users.Service/BookStore.Users.Service.csproj" />
+  </ItemGroup>
+</Project>

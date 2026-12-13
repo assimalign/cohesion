@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
 
+using Assimalign.Cohesion.Fabric.Diagnostics;
 using Assimalign.Cohesion.Fabric.Networking.Internal;
-using Assimalign.Cohesion.Fabric.Serialization;
 
 namespace Assimalign.Cohesion.Fabric.Networking;
 
@@ -10,80 +12,55 @@ namespace Assimalign.Cohesion.Fabric.Networking;
 /// Represents an ingress gateway that routes traffic to exposures.
 /// </summary>
 /// <remarks>
-/// The gateway writes itself to a resource model document as <c>listeners</c>, an object keyed by listener name whose
+/// A resource model document describes the gateway with <c>listeners</c>, an object keyed by listener name whose
 /// values are <c>{ "port": 443, "host": "*.example.com" }</c>. <c>port</c> is required and <c>host</c> is a literal or an
 /// output reference.
 /// </remarks>
-public sealed class GatewayResource : Resource<GatewayResourceProperties>, IResourceReadable<GatewayResource>
+public sealed class GatewayResource : Resource<GatewayResourceProperties>
 {
-    private const string listenersField = "listeners";
-    private const string portField = "port";
-    private const string hostField = "host";
-
     /// <summary>
     /// Creates a gateway with no listeners.
     /// </summary>
     /// <param name="name">The gateway name.</param>
     /// <exception cref="ArgumentException"><paramref name="name"/> is empty.</exception>
     public GatewayResource(ResourceName name)
+        : base(name, ResourceCategory.NetworkingGateway, new GatewayResourceProperties())
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name.Value, nameof(name));
-        Name = name;
-        Category = ResourceCategory.NetworkingGateway;
-        Properties = new GatewayResourceProperties();
     }
 
     /// <inheritdoc />
-    public override ResourceName Name { get; }
-
-    /// <inheritdoc />
-    public override ResourceCategory Category { get; }
-
-    static ResourceCategory IResourceReadable<GatewayResource>.Category => ResourceCategory.NetworkingGateway;
-
-    static GatewayResource IResourceReadable<GatewayResource>.Read(ResourceAddress address, ResourceModelReader reader)
+    /// <exception cref="ArgumentNullException"><paramref name="context"/> is <see langword="null"/>.</exception>
+    public override ValueTask ValidateAsync(ResourceValidationContext context, CancellationToken cancellationToken = default)
     {
-        var gateway = new GatewayResource(address.Resource.Name);
-        if (!reader.TryReadProperty(listenersField, out var listeners) || listeners.IsNull)
+        ArgumentNullException.ThrowIfNull(context);
+        var listeners = Properties!.Listeners;
+        if (listeners.Count == 0)
         {
-            return gateway;
+            context.AddDiagnostic(Error("NetworkingGatewayListenerRequired", NetworkingErrorMessages.GatewayListenerRequired, "listeners"));
+            return ValueTask.CompletedTask;
         }
-        foreach (var (name, listener) in listeners.ReadProperties())
+        var endpoints = new HashSet<(int Port, ResourceValue<string>? Host)>();
+        foreach (var (name, listener) in listeners)
         {
-            var path = $"{listenersField}.{name}";
-            if (listener.IsNull || !listener.TryReadProperty(portField, out var port) || port.IsNull)
+            if (string.IsNullOrWhiteSpace(name))
             {
-                throw NetworkingDocument.Required($"{path}.{portField}", address);
+                context.AddDiagnostic(Error("NetworkingGatewayListenerNameInvalid", NetworkingErrorMessages.GatewayListenerNameInvalid, "listeners"));
+                continue;
             }
-            var number = port.ReadInt64();
-            var host = NetworkingDocument.ReadHost(listener, hostField);
-            try
+            if (listener is null)
             {
-                gateway.Properties.Listeners[name] = new GatewayListener { Port = checked((int)number), Host = host };
+                context.AddDiagnostic(Error("NetworkingGatewayListenerMissing", NetworkingErrorMessages.GatewayListenerMissing, $"listeners.{name}"));
+                continue;
             }
-            catch (Exception exception) when (exception is ArgumentException or OverflowException)
+            if (!endpoints.Add((listener.Port, NetworkingHost.Normalize(listener.Host))))
             {
-                throw NetworkingDocument.Invalid(path, address, exception.Message, exception);
+                context.AddDiagnostic(Error("NetworkingGatewayListenerDuplicate", NetworkingErrorMessages.GatewayListenerDuplicate, $"listeners.{name}"));
             }
         }
-        return gateway;
+        return ValueTask.CompletedTask;
     }
 
-    /// <inheritdoc />
-    protected override void WriteProperties(ResourceModelWriter writer)
-    {
-        writer.WriteStartObject(listenersField);
-        foreach (var (name, listener) in Properties.Listeners)
-        {
-            writer.WriteStartObject(name);
-            writer.WriteNumber(portField, listener.Port);
-            NetworkingDocument.WriteHost(writer, hostField, listener.Host);
-            writer.WriteEndObject();
-        }
-        writer.WriteEndObject();
-    }
-
-    /// <inheritdoc />
-    protected override ResourceDefinition CreateDefinition(IReadOnlyList<ResourceId> dependsOn)
-        => new GatewayResourceDefinition(this, dependsOn);
+    private static ResourceDiagnostic Error(string code, string message, string path)
+        => new(ResourceDiagnosticSeverity.Error, code, message, path);
 }

@@ -1,17 +1,15 @@
-using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace Assimalign.Cohesion.Fabric.Tests.TestObjects;
 
-internal sealed class DefinedTestResource : Resource
+internal sealed class DefinedTestResource(ResourceName name) : Resource(name, TestResource.TestCategory)
 {
-    internal DefinedTestResource(ResourceName name)
+    internal int ValidateCalls { get; private set; }
+
+    public override ValueTask ValidateAsync(ResourceValidationContext context, CancellationToken cancellationToken = default)
     {
-        Name = name;
+        ValidateCalls++;
+        return ValueTask.CompletedTask;
     }
-
-    public override ResourceName Name { get; }
-    public override ResourceCategory Category => TestResource.TestCategory;
-
-    protected override ResourceDefinition CreateDefinition(IReadOnlyList<ResourceId> dependsOn)
-        => new TestResourceDefinition(this, dependsOn);
 }

@@ -31,15 +31,15 @@ public static partial class StorageResourceExtensions
     }
 
     /// <summary>
-    /// Storage extensions for <see cref="IResourceModelBuilder"/>.
+    /// Storage extensions for <see cref="ResourceModelBuilder"/>.
     /// </summary>
     /// <param name="builder">The model builder.</param>
-    extension(IResourceModelBuilder builder)
+    extension(ResourceModelBuilder builder)
     {
         /// <summary>
         /// Gets the Storage section for the application.
         /// </summary>
-        public StorageSection Storage
+        public StorageResourceBuilder Storage
         {
             get
             {

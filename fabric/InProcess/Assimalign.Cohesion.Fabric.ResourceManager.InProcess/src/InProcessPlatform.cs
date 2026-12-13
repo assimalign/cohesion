@@ -11,7 +11,7 @@ namespace Assimalign.Cohesion.Fabric.ResourceManager.InProcess;
 /// <summary>
 /// Runs Fabric workloads as programs in this process and applies volumes as local directories.
 /// </summary>
-public sealed class InProcessPlatform : IResourceManagerPlatform, IAsyncDisposable
+public sealed class InProcessPlatform : IResourcePlatform, IAsyncDisposable
 {
     private readonly InProcessWorkloadResourceProvider _workloads;
 
@@ -40,7 +40,7 @@ public sealed class InProcessPlatform : IResourceManagerPlatform, IAsyncDisposab
         }
 
         _workloads = new InProcessWorkloadResourceProvider(programs, root, timeout);
-        Providers = Array.AsReadOnly<IResourceManagerProvider>(
+        Providers = Array.AsReadOnly<IResourceProvider>(
             [_workloads, new InProcessVolumeResourceProvider(root, () => _workloads.IsDisposed)]);
     }
 
@@ -48,7 +48,7 @@ public sealed class InProcessPlatform : IResourceManagerPlatform, IAsyncDisposab
     public PlatformName Name => PlatformName;
 
     /// <inheritdoc />
-    public IReadOnlyList<IResourceManagerProvider> Providers { get; }
+    public IReadOnlyList<IResourceProvider> Providers { get; }
 
     /// <summary>
     /// Requests shutdown in reverse start order and waits up to the configured timeout for each program.

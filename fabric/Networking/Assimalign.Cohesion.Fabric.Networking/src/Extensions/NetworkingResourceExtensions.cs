@@ -82,10 +82,10 @@ public static partial class NetworkingResourceExtensions
     }
 
     /// <summary>
-    /// Networking extensions for <see cref="IResourceModelBuilder"/>.
+    /// Networking extensions for <see cref="ResourceModelBuilder"/>.
     /// </summary>
     /// <param name="builder">The model builder.</param>
-    extension(IResourceModelBuilder builder)
+    extension(ResourceModelBuilder builder)
     {
         /// <summary>
         /// Gets the Networking section for the application.
@@ -100,10 +100,10 @@ public static partial class NetworkingResourceExtensions
     }
 
     /// <summary>
-    /// Networking extensions for <see cref="IResourceModel"/>.
+    /// Networking extensions for <see cref="ResourceModel"/>.
     /// </summary>
     /// <param name="model">The model the gateways are read from.</param>
-    extension(IResourceModel model)
+    extension(ResourceModel model)
     {
         /// <summary>
         /// Gets a gateway by its ID in this model.
@@ -128,7 +128,7 @@ public static partial class NetworkingResourceExtensions
         /// <returns>A reference that names the gateway and the application that declares it.</returns>
         /// <exception cref="InvalidOperationException">The model does not declare the ID, or it names another type.</exception>
         public NetworkingGatewayReference<GatewayResource> GetGatewayReference(ResourceId id) =>
-            new(GetResource<GatewayResource>(model, id).Id, model.Application);
+            new(GetResource<GatewayResource>(model, id).Id, GetGatewayApplication(model));
 
         /// <summary>
         /// References an imported egress gateway with its tenant and application.
@@ -137,10 +137,14 @@ public static partial class NetworkingResourceExtensions
         /// <returns>A reference that names the egress gateway and the application that declares it.</returns>
         /// <exception cref="InvalidOperationException">The model does not declare the ID, or it names another type.</exception>
         public NetworkingGatewayReference<EgressGatewayResource> GetEgressGatewayReference(ResourceId id) =>
-            new(GetResource<EgressGatewayResource>(model, id).Id, model.Application);
+            new(GetResource<EgressGatewayResource>(model, id).Id, GetGatewayApplication(model));
     }
 
-    private static TResource GetResource<TResource>(IResourceModel model, ResourceId id) where TResource : IResource
+    private static ApplicationId GetGatewayApplication(ResourceModel model)
+        => model.Scope.IsApplication(out var application) ? application :
+            throw new InvalidOperationException(NetworkingErrorMessages.RemoteGatewayApplicationRequired);
+
+    private static TResource GetResource<TResource>(ResourceModel model, ResourceId id) where TResource : Resource
     {
         ArgumentNullException.ThrowIfNull(model);
         var entry = model.Definitions.FirstOrDefault(entry => entry.Resource.Id == id);
@@ -148,7 +152,7 @@ public static partial class NetworkingResourceExtensions
         {
             TResource resource => resource,
             null => throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture,
-                NetworkingErrorMessages.ResourceNotDeclared, model.Application.Name, id)),
+                NetworkingErrorMessages.ResourceNotDeclared, model.Scope.GetPath(), id)),
             _ => throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture,
                 NetworkingErrorMessages.ResourceTypeMismatch, id, typeof(TResource).Name))
         };

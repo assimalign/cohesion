@@ -11,6 +11,7 @@
 		<CohesionPackageReference Include="Microsoft.CodeAnalysis.CSharp" />
 	</ItemGroup>
 	<ItemGroup>
+		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric" />
 		<CohesionAnalyzerAsProjectReference Include="Assimalign.Cohesion.SourceGeneration.Fabric" />
 	</ItemGroup>
 </Project>

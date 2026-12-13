@@ -42,6 +42,10 @@ on:
       - "resources/SecretStore/Assimalign.Cohesion.SecretStore.Hosting/**"
       - "resources/Web/**"
       - "fixtures/SdkSmoke/**"
+      - "fabric/Core/Assimalign.Cohesion.Fabric/**"
+      - "fabric/Core/Assimalign.Cohesion.Fabric.ResourceManager.Provider/**"
+      - "fabric/Programs/Assimalign.Cohesion.Fabric.Programs/**"
+      - "fabric/Web/Assimalign.Cohesion.Fabric.Web/src/**"
       - "sdks/**"
       - "Directory.Build.props"
       - "Directory.Build.targets"
@@ -87,6 +91,10 @@ on:
       - "resources/SecretStore/Assimalign.Cohesion.SecretStore.Hosting/**"
       - "resources/Web/**"
       - "fixtures/SdkSmoke/**"
+      - "fabric/Core/Assimalign.Cohesion.Fabric/**"
+      - "fabric/Core/Assimalign.Cohesion.Fabric.ResourceManager.Provider/**"
+      - "fabric/Programs/Assimalign.Cohesion.Fabric.Programs/**"
+      - "fabric/Web/Assimalign.Cohesion.Fabric.Web/src/**"
       - "sdks/**"
       - "Directory.Build.props"
       - "Directory.Build.targets"
@@ -186,6 +194,14 @@ jobs:
               "-p:PackageOutputPath=$packageDirectory"
           if ($LASTEXITCODE -ne 0) {
             throw "Packing Assimalign.Cohesion.ObjectMapping failed with exit code $LASTEXITCODE."
+          }
+
+          foreach ($domainProject in @('Core/Assimalign.Cohesion.Fabric',
+              'Core/Assimalign.Cohesion.Fabric.ResourceManager.Provider',
+              'Programs/Assimalign.Cohesion.Fabric.Programs', 'Web/Assimalign.Cohesion.Fabric.Web')) {
+            $name = ($domainProject -split '/')[-1]
+            dotnet pack "fabric/$domainProject/src/$name.csproj" --configuration Release --nologo "-p:PackageOutputPath=$packageDirectory"
+            if ($LASTEXITCODE -ne 0) { throw "Packing $name failed with exit code $LASTEXITCODE." }
           }
 
       - name: Run framework manifest tests

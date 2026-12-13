@@ -11,5 +11,7 @@ namespace Assimalign.Cohesion.Fabric;
 public abstract class ResourceProperties : Dictionary<string, object>
 {
 
+
+
     internal ResourceProperties Detach() => (ResourceProperties)MemberwiseClone();
 }

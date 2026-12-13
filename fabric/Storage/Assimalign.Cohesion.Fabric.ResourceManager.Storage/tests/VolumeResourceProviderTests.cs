@@ -19,7 +19,7 @@ public sealed class VolumeResourceProviderTests
     {
         // Arrange
         var adapter = new TestProvider();
-        IResourceManagerProvider provider = adapter;
+        IResourceProvider provider = adapter;
         var volume = new VolumeResource("data") { Properties = { CapacityBytes = 10L << 30 } };
         using var cancellation = new CancellationTokenSource();
 
@@ -36,7 +36,7 @@ public sealed class VolumeResourceProviderTests
     public void PlanAsync_OtherResource_ShouldRefuse()
     {
         // Arrange
-        IResourceManagerProvider provider = new TestProvider();
+        IResourceProvider provider = new TestProvider();
         var other = new OtherResource();
 
         // Act
@@ -66,10 +66,5 @@ public sealed class VolumeResourceProviderTests
             CancellationToken cancellationToken = default) => throw new NotSupportedException();
     }
 
-    private sealed class OtherResource : Resource
-    {
-        public override ResourceName Name { get; } = "other";
-
-        public override ResourceCategory Category { get; } = new("test", "other");
-    }
+    private sealed class OtherResource() : Resource("other", new("test", "other"));
 }

@@ -13,6 +13,23 @@ namespace Assimalign.Cohesion.Fabric.Tests;
 
 public sealed class ResourceModelBuilderTests
 {
+    [Fact(DisplayName = "Cohesion Test [Fabric] - Build: Should resolve an ID binding against each new build")]
+    public void Build_IdOnlyBinding_ShouldResolveTheCurrentTarget()
+    {
+        var owner = new TestResource("owner");
+        var targetId = new TestResource("target").Id;
+        var binding = new ResourceBinding(targetId);
+        owner.Bind(binding);
+        var builder = new ResourceModelBuilder(new ApplicationId(new TenantId("tenant"), "app"))
+            .AddResource(owner).AddResource(_ => new TestResource("target"));
+
+        var first = builder.Build().Definitions.Single(entry => entry.Resource.Id == targetId).Resource;
+        var second = builder.Build().Definitions.Single(entry => entry.Resource.Id == targetId).Resource;
+
+        second.ShouldNotBeSameAs(first);
+        binding.Target.ShouldBeSameAs(second);
+    }
+
     [Fact(DisplayName = "Cohesion Test [Fabric] - Build: Should run deferred steps on build and keep their position")]
     public void Build_WithDeferredSteps_ShouldProcessDeclarationsInPlace()
     {
@@ -100,7 +117,7 @@ public sealed class ResourceModelBuilderTests
     {
         // Arrange
         var remote = new ResourceModel(new ApplicationId(new TenantId("tenant"), "remote"), []);
-        IResourceModel[]? seen = null;
+        ResourceModel[]? seen = null;
         var builder = CreateBuilder()
             .AddResource(context =>
             {
@@ -115,6 +132,37 @@ public sealed class ResourceModelBuilderTests
         // Assert
         seen.ShouldNotBeNull();
         seen.ShouldBe([remote]);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Fabric] - Build: Should resolve identical local resource IDs by tenant or application scope")]
+    public void Build_WithTenantAndApplicationResources_ShouldResolveByScope()
+    {
+        var tenant = new TenantId("playground");
+        var application = new ApplicationId(tenant, "storefront");
+        var foundation = new TestResource("settings");
+        var tenantModel = new ResourceModelBuilder(tenant).Configure(step => step.AddResource(foundation)).Build();
+        var local = new TestResource("settings");
+        var service = new TestResource("service");
+        var builder = new ResourceModelBuilder(application)
+            .AddRemoteModel(tenantModel)
+            .AddResource(local)
+            .AddResource(context =>
+            {
+                context.Require<TestResource>(tenant, local.Id).ShouldBeSameAs(foundation);
+                return new TestResource("remote-consumer");
+            })
+            .Configure(step => step.AddResource(context =>
+            {
+                context.Require<TestResource>(context.Scope, local.Id).ShouldBeSameAs(local);
+                return service;
+            }));
+
+        var model = builder.Build();
+
+        tenantModel.Scope.GetPath().ShouldBe(tenant.Value);
+        model.Scope.GetPath().ShouldBe(application.Value);
+        model.Definitions[1].Resource.DependsOn.ShouldBeEmpty();
+        service.DependsOn.ShouldBe([local.Id]);
     }
 
     [Fact(DisplayName = "Cohesion Test [Fabric] - Build: Should record Require as a dependency")]
@@ -137,8 +185,8 @@ public sealed class ResourceModelBuilderTests
         var model = builder.Build();
 
         // Assert
-        model.Definitions[0].DependsOn.ShouldBeEmpty();
-        model.Definitions[1].DependsOn.ShouldBe([storage.Id]);
+        model.Definitions[0].Resource.DependsOn.ShouldBeEmpty();
+        model.Definitions[1].Resource.DependsOn.ShouldBe([storage.Id]);
     }
 
     [Fact(DisplayName = "Cohesion Test [Fabric] - Build: Should apply the reference before its owner")]
@@ -147,15 +195,15 @@ public sealed class ResourceModelBuilderTests
         // Arrange
         var owner = new TestResource("owner");
         var reference = new TestResource("reference");
-        owner.Bind(ResourceBinding.Create(reference));
+        owner.Bind(new ResourceBinding(reference));
 
         // Act
         var model = CreateBuilder().AddResource(owner).Build();
 
         // Assert
         model.Definitions.Select(entry => entry.Resource).ShouldBe([owner, reference]);
-        model.Definitions[0].DependsOn.ShouldBe([reference.Id]);
-        model.Definitions[1].DependsOn.ShouldBeEmpty();
+        model.Definitions[0].Resource.DependsOn.ShouldBe([reference.Id]);
+        model.Definitions[1].Resource.DependsOn.ShouldBeEmpty();
     }
 
     [Fact(DisplayName = "Cohesion Test [Fabric] - Build: Should apply the owner before its reference")]
@@ -165,15 +213,15 @@ public sealed class ResourceModelBuilderTests
         var owner = new TestResource("owner");
         var reference = new TestResource("reference");
         var prerequisite = new TestResource("prerequisite");
-        owner.Bind(new TestBinding(reference, ResourceBindingOrder.OwnerFirst, context => context.Require(prerequisite.Id)));
+        owner.Bind(new ResourceBinding(reference, ResourceBindingOrder.OwnerFirst, (context, _) => context.Require(prerequisite.Id)));
 
         // Act
         var model = CreateBuilder().AddResource(reference).AddResource(owner).AddResource(prerequisite).Build();
 
         // Assert
-        model.Definitions[0].DependsOn.ShouldBe([prerequisite.Id, owner.Id]);
-        model.Definitions[1].DependsOn.ShouldBeEmpty();
-        model.Definitions[2].DependsOn.ShouldBeEmpty();
+        model.Definitions[0].Resource.DependsOn.ShouldBe([prerequisite.Id, owner.Id]);
+        model.Definitions[1].Resource.DependsOn.ShouldBeEmpty();
+        model.Definitions[2].Resource.DependsOn.ShouldBeEmpty();
     }
 
     [Fact(DisplayName = "Cohesion Test [Fabric] - Build: Should expand nested bindings")]
@@ -183,17 +231,17 @@ public sealed class ResourceModelBuilderTests
         var owner = new TestResource("owner");
         var reference = new TestResource("reference");
         var nested = new TestResource("nested");
-        owner.Bind(ResourceBinding.Create(reference));
-        reference.Bind(ResourceBinding.Create(nested));
+        owner.Bind(new ResourceBinding(reference));
+        reference.Bind(new ResourceBinding(nested));
 
         // Act
         var model = CreateBuilder().AddResource(owner).Build();
 
         // Assert
         model.Definitions.Select(entry => entry.Resource).ShouldBe([owner, reference, nested]);
-        model.Definitions[0].DependsOn.ShouldBe([reference.Id]);
-        model.Definitions[1].DependsOn.ShouldBe([nested.Id]);
-        model.Definitions[2].DependsOn.ShouldBeEmpty();
+        model.Definitions[0].Resource.DependsOn.ShouldBe([reference.Id]);
+        model.Definitions[1].Resource.DependsOn.ShouldBe([nested.Id]);
+        model.Definitions[2].Resource.DependsOn.ShouldBeEmpty();
     }
 
     [Fact(DisplayName = "Cohesion Test [Fabric] - Build: Should repeat IDs, dependencies, and order")]
@@ -202,7 +250,7 @@ public sealed class ResourceModelBuilderTests
         // Arrange
         var owner = new TestResource("owner");
         var reference = new TestResource("reference");
-        owner.Bind(ResourceBinding.Create(reference));
+        owner.Bind(new ResourceBinding(reference));
         var builder = CreateBuilder().AddResource(owner).Configure(step =>
         {
             step.AddResource(context =>
@@ -220,7 +268,7 @@ public sealed class ResourceModelBuilderTests
         second.Definitions.Select(entry => entry.Resource.Id).ShouldBe(first.Definitions.Select(entry => entry.Resource.Id));
         for (var index = 0; index < first.Definitions.Count; index++)
         {
-            second.Definitions[index].DependsOn.ShouldBe(first.Definitions[index].DependsOn);
+            second.Definitions[index].Resource.DependsOn.ShouldBe(first.Definitions[index].Resource.DependsOn);
         }
         second.Definitions[0].Resource.ShouldBeSameAs(owner);
         second.Definitions[2].Resource.ShouldBeSameAs(reference);
@@ -234,7 +282,7 @@ public sealed class ResourceModelBuilderTests
         var owner = new TestResource("owner");
         var reference = new TestResource("reference");
         var fail = true;
-        owner.Bind(ResourceBinding.Create(reference));
+        owner.Bind(new ResourceBinding(reference));
         var builder = CreateBuilder().AddResource(owner);
         builder.Configure(step =>
         {
@@ -243,7 +291,7 @@ public sealed class ResourceModelBuilderTests
             {
                 if (fail)
                 {
-                    context.Require(new ResourceId("missing", owner.Category));
+                    context.Require(new ResourceId("missing", owner.Id.Category));
                 }
                 return new TestResource("last");
             });
@@ -256,7 +304,7 @@ public sealed class ResourceModelBuilderTests
 
         // Assert
         model.Definitions.Select(entry => entry.Resource.Name.Value).ShouldBe(["owner", "successful-step", "last", "reference"]);
-        model.Definitions[0].DependsOn.ShouldBe([reference.Id]);
+        model.Definitions[0].Resource.DependsOn.ShouldBe([reference.Id]);
         owner.Bindings.Count.ShouldBe(1);
     }
 
@@ -266,8 +314,8 @@ public sealed class ResourceModelBuilderTests
         // Arrange
         var owner = new TestResource("owner");
         var reference = new TestResource("reference");
-        var binding = ResourceBinding.Create(reference);
-        var nestedBinding = ResourceBinding.Create(new TestResource("nested"));
+        var binding = new ResourceBinding(reference);
+        var nestedBinding = new ResourceBinding(new TestResource("nested"));
         owner.Bind(binding);
         reference.Bind(nestedBinding);
 
@@ -287,7 +335,7 @@ public sealed class ResourceModelBuilderTests
         var remote = new TestResource("remote");
         var builder = CreateBuilder()
             .AddRemoteModel(new ResourceModel(new ApplicationId(new TenantId("tenant"), "remote"),
-                [new ResourceDefinition(remote, [])]))
+                [new ResourceDefinition(remote, remote.Id.Category)]))
             .AddResource(context =>
             {
                 context.Require(remote.Id);
@@ -323,8 +371,8 @@ public sealed class ResourceModelBuilderTests
         var owner = new TestResource("owner");
         var reference = new TestResource("reference");
         var late = new TestResource("late");
-        owner.Bind(new TestBinding(reference, ResourceBindingOrder.ReferenceFirst,
-            _ => owner.Bind(ResourceBinding.Create(late))));
+        owner.Bind(new ResourceBinding(reference, ResourceBindingOrder.ReferenceFirst,
+            (_, _) => owner.Bind(new ResourceBinding(late))));
         var builder = CreateBuilder().AddResource(owner);
 
         // Act
@@ -341,7 +389,7 @@ public sealed class ResourceModelBuilderTests
         var registered = new TestResource("reference");
         var distinct = new TestResource("reference");
         var owner = new TestResource("owner");
-        owner.Bind(ResourceBinding.Create(distinct));
+        owner.Bind(new ResourceBinding(distinct));
         var builder = CreateBuilder()
             .AddResource(registered)
             .AddResource(owner);
@@ -368,14 +416,14 @@ public sealed class ResourceModelBuilderTests
         model.Definitions.Single().Resource.ShouldBeSameAs(plain);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Fabric] - Build: Should define a resource with the definition type it creates")]
+    [Fact(DisplayName = "Cohesion Test [Fabric] - Build: Should retain the category and prerequisites of a resource")]
     public void Build_WithDefinitionOverride_ShouldUseCreatedDefinition()
     {
         // Arrange
         var storage = new TestResource("storage");
         var reference = new TestResource("reference");
         var service = new DefinedTestResource("service");
-        service.Bind(ResourceBinding.Create(reference));
+        service.Bind(new ResourceBinding(reference));
         var builder = CreateBuilder()
             .AddResource(storage)
             .AddResource(context =>
@@ -389,18 +437,18 @@ public sealed class ResourceModelBuilderTests
 
         // Assert
         var entry = model.Definitions.Single(entry => entry.Resource == service);
-        entry.ShouldBeOfType<TestResourceDefinition>();
-        entry.DependsOn.ShouldBe([storage.Id, reference.Id]);
+        entry.Category.ShouldBe(entry.Resource.Id.Category);
+        entry.Resource.DependsOn.ShouldBe([storage.Id, reference.Id]);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Fabric] - Build: Should define a bound resource with the definition type it creates")]
+    [Fact(DisplayName = "Cohesion Test [Fabric] - Build: Should retain the category and prerequisites of a bound resource")]
     public void Build_WithDefinitionOverrideReachedThroughBinding_ShouldUseCreatedDefinition()
     {
         // Arrange
         var owner = new TestResource("owner");
         var prerequisite = new TestResource("prerequisite");
         var bound = new DefinedTestResource("bound");
-        owner.Bind(new TestBinding(bound, ResourceBindingOrder.OwnerFirst, context => context.Require(prerequisite.Id)));
+        owner.Bind(new ResourceBinding(bound, ResourceBindingOrder.OwnerFirst, (context, _) => context.Require(prerequisite.Id)));
         var builder = CreateBuilder().AddResource(owner).AddResource(prerequisite);
 
         // Act
@@ -408,17 +456,17 @@ public sealed class ResourceModelBuilderTests
 
         // Assert
         var entry = model.Definitions.Single(entry => entry.Resource == bound);
-        entry.ShouldBeOfType<TestResourceDefinition>();
-        entry.DependsOn.ShouldBe([prerequisite.Id, owner.Id]);
+        entry.Category.ShouldBe(entry.Resource.Id.Category);
+        entry.Resource.DependsOn.ShouldBe([prerequisite.Id, owner.Id]);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Fabric] - Build: Should reach the created definition's validation")]
+    [Fact(DisplayName = "Cohesion Test [Fabric] - Build: Should reach the resource's validation")]
     public async Task Build_WithDefinitionOverride_ShouldReachDefinitionValidation()
     {
         // Arrange
         var service = new DefinedTestResource("service");
         var model = CreateBuilder().AddResource(service).Build();
-        var entry = model.Definitions.Single().ShouldBeOfType<TestResourceDefinition>();
+        var entry = model.Definitions.Single().Resource.ShouldBeOfType<DefinedTestResource>();
 
         // Act
         await entry.ValidateAsync(new ResourceValidationContext(), CancellationToken.None);
@@ -433,7 +481,7 @@ public sealed class ResourceModelBuilderTests
         // Arrange
         var reference = new TestResource("reference");
         var service = new DefinedTestResource("service");
-        service.Bind(ResourceBinding.Create(reference));
+        service.Bind(new ResourceBinding(reference));
         var builder = CreateBuilder().AddResource(service);
 
         // Act
@@ -444,39 +492,20 @@ public sealed class ResourceModelBuilderTests
         var firstEntry = first.Definitions.Single(entry => entry.Resource == service);
         var secondEntry = second.Definitions.Single(entry => entry.Resource == service);
         secondEntry.ShouldNotBeSameAs(firstEntry);
-        secondEntry.DependsOn.ShouldBe(firstEntry.DependsOn);
+        secondEntry.Resource.DependsOn.ShouldBe(firstEntry.Resource.DependsOn);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Fabric] - Build: Should refuse a definition that wraps another resource")]
-    public void Build_WithDefinitionForAnotherResource_ShouldThrow()
+    [Fact(DisplayName = "Cohesion Test [Fabric] - Bind: Should validate the order and expose the reference-first dependency immediately")]
+    public void Bind_ShouldValidateOrderAndAddDependency()
     {
-        // Arrange
-        var other = new TestResource("other");
-        var misdefined = new MisdefinedTestResource("misdefined", other);
-        var builder = CreateBuilder().AddResource(other).AddResource(misdefined);
-
-        // Act
-        var exception = Should.Throw<InvalidOperationException>(() => builder.Build());
-
-        // Assert
-        exception.Message.ShouldContain(misdefined.Id.Value);
+        var owner = new TestResource("owner");
+        var target = new TestResource("target");
+        Should.Throw<ArgumentException>(() => new ResourceBinding(target, (ResourceBindingOrder)99));
+        owner.Bind(new ResourceBinding(target));
+        owner.DependsOn.ShouldBe([target.Id]);
+        owner.Bindings.Single().Target.ShouldBeSameAs(target);
     }
 
     private static ResourceModelBuilder CreateBuilder() => new(new ApplicationId(new TenantId("tenant"), "application"));
 
-    private sealed class TestBinding : ResourceBinding
-    {
-        private readonly Action<IResourceModelContext> _configure;
-
-        internal TestBinding(IResource reference, ResourceBindingOrder order, Action<IResourceModelContext> configure)
-            : base(reference)
-        {
-            Order = order;
-            _configure = configure;
-        }
-
-        public override ResourceBindingOrder Order { get; }
-
-        protected override void Configure(IResourceModelContext context) => _configure(context);
-    }
 }

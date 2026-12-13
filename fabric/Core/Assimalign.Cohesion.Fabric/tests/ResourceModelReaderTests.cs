@@ -1,11 +1,9 @@
-using System;
-using System.Collections.Generic;
 using System.IO;
-using System.Linq;
 using System.Text;
-
+using System.Text.Json;
+using System.Threading.Tasks;
 using Assimalign.Cohesion.Fabric.Serialization;
-
+using Assimalign.Cohesion.Fabric.Tests.TestObjects;
 using Shouldly;
 using Xunit;
 
@@ -13,187 +11,170 @@ namespace Assimalign.Cohesion.Fabric.Tests;
 
 public sealed class ResourceModelReaderTests
 {
-    private const string map = "$.map";
-
-    [Fact(DisplayName = "Cohesion Test [Fabric] - ResourceModelReader: Should advance from a property name to its value")]
-    public void Read_WithObjectTokens_ShouldAdvanceInDocumentOrder()
+    [Theory(DisplayName = "Cohesion Test [Fabric] - Manifest: Should round trip a scoped resource and refresh its full address")]
+    [InlineData(false, "tenants/playground")]
+    [InlineData(true, "tenants/playground/applications/storefront")]
+    public async Task Serialize_WithScopedModel_ShouldRoundTrip(bool applicationScope, string path)
     {
-        Read("{\"name\":\"one\",\"array\":[1,null]}", reader =>
-        {
-            reader.TokenType.ShouldBe(ResourceModelTokenType.StartObject);
-            reader.Read().ShouldBeTrue();
-            reader.TokenType.ShouldBe(ResourceModelTokenType.PropertyName);
-            reader.ReadPropertyName().ShouldBe("name");
-            reader.Read().ShouldBeTrue();
-            reader.ReadString().ShouldBe("one");
-            reader.Read().ShouldBeTrue();
-            reader.ReadPropertyName().ShouldBe("array");
-            reader.Read().ShouldBeTrue();
-            reader.TokenType.ShouldBe(ResourceModelTokenType.StartArray);
-            reader.Read().ShouldBeTrue();
-            reader.ReadInt64().ShouldBe(1);
-            reader.Read().ShouldBeTrue();
-            reader.IsNull.ShouldBeTrue();
-            reader.Read().ShouldBeTrue();
-            reader.TokenType.ShouldBe(ResourceModelTokenType.EndArray);
-            reader.Read().ShouldBeTrue();
-            reader.TokenType.ShouldBe(ResourceModelTokenType.EndObject);
-            reader.Read().ShouldBeFalse();
-        });
+        var tenant = new TenantId("playground");
+        ResourceScope scope = applicationScope ? new ApplicationId(tenant, "storefront") : (ResourceScope)tenant;
+        var settings = new ChangeableTestResource("settings");
+        settings.Properties!.Label = "Storefront";
+        var model = new ResourceModelBuilder(scope).AddResource(settings).Build();
+
+        using var stream = new MemoryStream();
+        await ResourceModelSerializer.Default.SerializeResourceModelAsync(stream, model);
+        using var document = JsonDocument.Parse(stream.ToArray());
+        stream.Position = 0;
+        var restored = await ResourceModelSerializer.Default.DeserializeResourceModelAsync(stream);
+
+        document.RootElement.GetProperty("scope").GetString().ShouldBe(path);
+        document.RootElement.TryGetProperty("application", out _).ShouldBeFalse();
+        restored.Scope.GetPath().ShouldBe(path);
+        restored.Scope.IsTenant(out var tenantId).ShouldBe(!applicationScope);
+        tenantId.ShouldBe(applicationScope ? default : tenant);
+        restored.Scope.IsApplication(out var applicationId).ShouldBe(applicationScope);
+        applicationId.ShouldBe(applicationScope ? new ApplicationId(tenant, "storefront") : default);
+        var resource = restored.Definitions.ShouldHaveSingleItem().Resource.ShouldBeOfType<ChangeableTestResource>();
+        resource.Properties!.Label.ShouldBe("Storefront");
+        resource.RefreshedAddress.Value.ShouldBe($"{path}/providers/Tests/changeables/resources/settings");
     }
 
-    [Fact(DisplayName = "Cohesion Test [Fabric] - ResourceModelReader: Should advance past a captured subtree and a skipped value")]
-    public void Read_WithCapturedAndSkippedValues_ShouldContinueAtNextProperty()
+    [Theory(DisplayName = "Cohesion Test [Fabric] - Manifest: Should rewrite a legacy application as the canonical scope")]
+    [InlineData("""{"definitions":[],"application":"tenants/a/applications/demo"}""")]
+    [InlineData("""{"application":"tenants/a/applications/demo","scope":"tenants/a/applications/demo","definitions":[]}""")]
+    [InlineData("""{"definitions":[],"scope":"tenants/a/applications/demo","application":"tenants/a/applications/demo"}""")]
+    public async Task Read_WithLegacyApplication_ShouldWriteOnlyScope(string json)
     {
-        Read("{\"child\":{\"count\":2},\"ignored\":[{\"x\":1}],\"last\":true}", reader =>
-        {
-            reader.Read().ShouldBeTrue();
-            reader.ReadPropertyName().ShouldBe("child");
-            reader.Read().ShouldBeTrue();
-            var child = reader.ReadSubtree();
-            reader.TokenType.ShouldBe(ResourceModelTokenType.EndObject);
-            child.Read().ShouldBeTrue();
-            child.ReadPropertyName().ShouldBe("count");
-            child.Read().ShouldBeTrue();
-            child.ReadInt64().ShouldBe(2);
-            child.Read().ShouldBeTrue();
-            child.TokenType.ShouldBe(ResourceModelTokenType.EndObject);
+        using var input = new MemoryStream(Encoding.UTF8.GetBytes(json));
+        var model = await ResourceModelSerializer.Default.DeserializeResourceModelAsync(input);
+        using var output = new MemoryStream();
+        await ResourceModelSerializer.Default.SerializeResourceModelAsync(output, model);
 
-            reader.Read().ShouldBeTrue();
-            reader.ReadPropertyName().ShouldBe("ignored");
-            reader.Skip();
-            reader.TokenType.ShouldBe(ResourceModelTokenType.EndArray);
-            reader.Read().ShouldBeTrue();
-            reader.ReadPropertyName().ShouldBe("last");
-            reader.Read().ShouldBeTrue();
-            reader.ReadBoolean().ShouldBeTrue();
-        });
+        model.Scope.IsApplication(out var application).ShouldBeTrue();
+        application.ShouldBe(new ApplicationId(new TenantId("a"), "demo"));
+        Encoding.UTF8.GetString(output.ToArray()).ShouldBe("""{"scope":"tenants/a/applications/demo","definitions":[]}""");
     }
 
-    [Fact(DisplayName = "Cohesion Test [Fabric] - ReadProperties: Should return the keys in document order")]
-    public void ReadProperties_WithKeyedObject_ShouldKeepDocumentOrder()
+    [Fact(DisplayName = "Cohesion Test [Fabric] - Read: Should accept resource fields and definition fields in any order")]
+    public async Task Read_ShouldResolveCategoryAndIdInAnyOrder()
     {
-        // Arrange
-        var keys = new List<string>();
-        var values = new List<long>();
+        const string json = """
+            {"definitions":[{"resource":{"properties":{"owner":"team","label":"hello"},"id":"Tests/changeables/one"},
+            "category":"Tests/changeables"}],"application":"tenants/a/applications/demo"}
+            """;
+        using var stream = new MemoryStream(Encoding.UTF8.GetBytes(json));
+        var model = await ResourceModelSerializer.Default.DeserializeResourceModelAsync(stream);
+        model.Definitions.ShouldHaveSingleItem().Resource.ShouldBeOfType<ChangeableTestResource>().Properties!.Label.ShouldBe("hello");
+    }
 
-        // Act
-        Read("{\"map\":{\"b\":1,\"a\":2,\"c\":3}}", reader =>
-        {
-            reader.TryReadProperty("map", out var value).ShouldBeTrue();
-            foreach (var (key, item) in value!.ReadProperties())
+    [Fact(DisplayName = "Cohesion Test [Fabric] - Read: Should resolve a forward binding in a legacy resources array")]
+    public async Task Read_WithLegacyResources_ShouldResolveForwardBinding()
+    {
+        const string json = """
             {
-                keys.Add(key);
-                values.Add(item.ReadInt64());
+                "resources": [
+                    {
+                        "metadata": { "id": "nested" },
+                        "bindings": [{ "resource": "Tests/changeables/two" }],
+                        "properties": { "label": "first" },
+                        "id": "Tests/changeables/one"
+                    },
+                    { "id": "Tests/changeables/two" }
+                ],
+                "application": "tenants/a/applications/demo"
             }
-        });
+            """;
+        using var stream = new MemoryStream(Encoding.UTF8.GetBytes(json));
 
-        // Assert
-        keys.ShouldBe(["b", "a", "c"]);
-        values.ShouldBe([1L, 2L, 3L]);
+        var model = await ResourceModelSerializer.Default.DeserializeResourceModelAsync(stream);
+
+        var first = model.Definitions[0].Resource.ShouldBeOfType<ChangeableTestResource>();
+        var second = model.Definitions[1].Resource;
+        first.Properties!.Label.ShouldBe("first");
+        first.Bindings.ShouldHaveSingleItem().Target.ShouldBeSameAs(second);
+        first.DependsOn.ShouldBe([second.Id]);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Fabric] - ReadProperties: Should count a property that was only enumerated as read")]
-    public void ReadProperties_WithOnlyEnumeratedProperties_ShouldPassUnknownFieldCheck()
+    [Fact(DisplayName = "Cohesion Test [Fabric] - Read: Should compare explicit prerequisites before adding binding dependencies")]
+    public async Task Read_WithMatchingExplicitDependencies_ShouldKeepBindingDependency()
     {
-        // Arrange
-        var keys = new List<string>();
+        var model = await ReadWithOuterDependenciesAsync("[]");
 
-        // Act
-        Read("{\"map\":{\"x\":\"one\",\"y\":2}}", reader =>
-        {
-            reader.TryReadProperty("map", out var value).ShouldBeTrue();
-            keys.AddRange(value!.ReadProperties().Select(static property => property.Key));
-        });
-
-        // Assert
-        keys.ShouldBe(["x", "y"]);
+        var first = model.Definitions[0].Resource;
+        var second = model.Definitions[1].Resource;
+        first.Bindings.ShouldHaveSingleItem().Target.ShouldBeSameAs(second);
+        first.DependsOn.ShouldBe([second.Id]);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Fabric] - ReadProperties: Should refuse a property inside an enumerated value that nobody read and name its path")]
-    public void ReadProperties_WithUnreadNestedProperty_ShouldThrowNamingPath()
+    [Fact(DisplayName = "Cohesion Test [Fabric] - Read: Should reject conflicting prerequisites even when the binding implies the outer dependency")]
+    public async Task Read_WithContradictoryExplicitDependencies_ShouldNameDependsOn()
     {
-        // Act
-        var exception = Should.Throw<InvalidDataException>(() => Read("{\"map\":{\"x\":{\"port\":1,\"extra\":true}}}", reader =>
-        {
-            reader.TryReadProperty("map", out var value).ShouldBeTrue();
-            foreach (var (_, item) in value!.ReadProperties())
+        var exception = await Should.ThrowAsync<JsonException>(() =>
+            ReadWithOuterDependenciesAsync("""["Tests/changeables/two"]"""));
+
+        exception.Message.ShouldContain("dependsOn", Case.Sensitive);
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Fabric] - Read: Should name the missing or invalid manifest field")]
+    [InlineData("""{"definitions":[]}""", "scope")]
+    [InlineData("""{"scope":null,"definitions":[]}""", "scope")]
+    [InlineData("""{"scope":{"tenant":"a"},"definitions":[]}""", "scope")]
+    [InlineData("""{"scope":"tenants/A","definitions":[]}""", "scope")]
+    [InlineData("""{"scope":"tenants/a/applications/","definitions":[]}""", "scope")]
+    [InlineData("""{"scope":"tenants/a/providers/Tests/changeables/resources/one","definitions":[]}""", "scope")]
+    [InlineData("""{"scope":"tenants/a","scope":"tenants/b","definitions":[]}""", "scope")]
+    [InlineData("""{"application":"tenants/a","definitions":[]}""", "application")]
+    [InlineData("""{"scope":"tenants/a","application":"tenants/a/applications/demo","definitions":[]}""", "scope")]
+    [InlineData("""{"application":"tenants/a/applications/demo","scope":"tenants/b/applications/demo","definitions":[]}""", "scope")]
+    [InlineData("""{"application":"tenants/a/applications/demo"}""", "definitions")]
+    [InlineData("""{"application":"tenants/a/applications/demo","definitions":{}}""", "definitions")]
+    [InlineData("""{"application":"tenants/a/applications/demo","resources":[],"definitions":[]}""", "definitions")]
+    [InlineData("""{"application":"tenants/a/applications/demo","definitions":[{"resource":{}}]}""", "category")]
+    [InlineData("""{"application":"tenants/a/applications/demo","definitions":[{"category":"Tests/changeables"}]}""", "resource")]
+    public async Task Read_WithInvalidEnvelope_ShouldNameField(string json, string field)
+    {
+        using var stream = new MemoryStream(Encoding.UTF8.GetBytes(json));
+
+        var exception = await Should.ThrowAsync<JsonException>(() => ResourceModelSerializer.Default.DeserializeResourceModelAsync(stream));
+
+        exception.Message.ShouldContain(field, Case.Sensitive);
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Fabric] - Read: Should refuse invalid fields and conflicting prerequisites")]
+    [InlineData("""{"category":"Tests/other","resource":{"id":"Tests/changeables/one"}}""")]
+    [InlineData("""{"category":"Tests/changeables","resource":{"id":"Tests/changeables/one","name":"two"}}""")]
+    [InlineData("""{"category":"Tests/changeables","resource":{"id":"Tests/changeables/one","properties":{"unread":1}}}""")]
+    [InlineData("""{"category":"Tests/changeables","resource":{"id":"Tests/changeables/one","properties":[]}}""")]
+    [InlineData("""{"category":"Tests/changeables","resource":{"id":"Tests/changeables/one","dependsOn":[]},"dependsOn":["Tests/changeables/two"]}""")]
+    [InlineData("""{"category":"Tests/changeables","resource":{"id":"invalid"}}""")]
+    public async Task Read_WithInvalidDefinition_ShouldThrowJsonException(string entry)
+    {
+        var json = "{\"application\":\"tenants/a/applications/demo\",\"definitions\":[" + entry + "]}";
+        using var stream = new MemoryStream(Encoding.UTF8.GetBytes(json));
+        await Should.ThrowAsync<JsonException>(() => ResourceModelSerializer.Default.DeserializeResourceModelAsync(stream));
+    }
+
+    private static async Task<ResourceModel> ReadWithOuterDependenciesAsync(string dependencies)
+    {
+        var json = $$"""
             {
-                item.ReadInt64("port", 0).ShouldBe(1);
+                "definitions": [
+                    {
+                        "dependsOn": {{dependencies}},
+                        "resource": {
+                            "bindings": [{ "resource": "Tests/changeables/two" }],
+                            "id": "Tests/changeables/one",
+                            "dependsOn": []
+                        },
+                        "category": "Tests/changeables"
+                    },
+                    { "category": "Tests/changeables", "resource": { "id": "Tests/changeables/two" } }
+                ],
+                "application": "tenants/a/applications/demo"
             }
-        }));
-
-        // Assert
-        exception.Message.ShouldContain("'extra'");
-        exception.Message.ShouldContain(map + ".x");
-    }
-
-    [Fact(DisplayName = "Cohesion Test [Fabric] - ReadProperties: Should give one reader to a property read by name and by enumeration")]
-    public void ReadProperties_ThenTryReadProperty_ShouldShareReader()
-    {
-        // Arrange
-        ResourceModelReader? enumerated = null;
-        ResourceModelReader? named = null;
-        ResourceValue<string>? read = null;
-
-        // Act
-        Read("{\"map\":{\"x\":{\"$ref\":\"tenants/t/applications/other/providers/tests/keyed/resources/two\",\"output\":\"url\"}}}", reader =>
-        {
-            reader.TryReadProperty("map", out var value).ShouldBeTrue();
-            enumerated = value!.ReadProperties().Single().Value;
-            value.TryReadProperty("x", out named).ShouldBeTrue();
-            read = value.ReadValue("x", static item => item.ReadString());
-        });
-
-        // Assert
-        named.ShouldBeSameAs(enumerated);
-        var output = read.ShouldBeOfType<ResourceValue<string>.Output>();
-        output.Reference.ShouldBe(new ResourceOutputReference("t", "other", new ResourceId("two", new ResourceCategory("tests", "keyed")), "url"));
-    }
-
-    [Fact(DisplayName = "Cohesion Test [Fabric] - ReadProperties: Should give one reader to a property read by name before enumeration")]
-    public void TryReadProperty_ThenReadProperties_ShouldShareReader()
-    {
-        // Arrange
-        ResourceModelReader? named = null;
-        ResourceModelReader? enumerated = null;
-
-        // Act
-        Read("{\"map\":{\"x\":{\"port\":1}}}", reader =>
-        {
-            reader.TryReadProperty("map", out var value).ShouldBeTrue();
-            value!.TryReadProperty("x", out named).ShouldBeTrue();
-            named!.ReadInt64("port", 0).ShouldBe(1);
-            enumerated = value.ReadProperties().Single().Value;
-        });
-
-        // Assert
-        enumerated.ShouldBeSameAs(named);
-    }
-
-    [Theory(DisplayName = "Cohesion Test [Fabric] - ReadProperties: Should refuse a value that is not an object and name the field")]
-    [InlineData("[1,2]")]
-    [InlineData("\"text\"")]
-    [InlineData("3")]
-    public void ReadProperties_WithValueNotObject_ShouldThrowNamingField(string value)
-    {
-        // Act
-        var exception = Should.Throw<InvalidDataException>(() => Read("{\"map\":" + value + "}", reader =>
-        {
-            reader.TryReadProperty("map", out var item).ShouldBeTrue();
-            _ = item!.ReadProperties();
-        }));
-
-        // Assert
-        exception.Message.ShouldContain(map);
-    }
-
-    private static void Read(string properties, Action<ResourceModelReader> read)
-    {
-        ResourceModelSerializer.Default.DeserializeValue(Encoding.UTF8.GetBytes(properties), reader =>
-        {
-            read(reader);
-            return true;
-        });
+            """;
+        using var stream = new MemoryStream(Encoding.UTF8.GetBytes(json));
+        return await ResourceModelSerializer.Default.DeserializeResourceModelAsync(stream);
     }
 }

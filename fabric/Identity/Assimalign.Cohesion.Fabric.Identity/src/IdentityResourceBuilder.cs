@@ -10,9 +10,9 @@ namespace Assimalign.Cohesion.Fabric;
 /// </summary>
 public sealed class IdentityResourceBuilder
 {
-    private readonly IResourceModelBuilder _builder;
+    private readonly ResourceModelBuilder _builder;
 
-    internal IdentityResourceBuilder(IResourceModelBuilder builder)
+    internal IdentityResourceBuilder(ResourceModelBuilder builder)
     {
         _builder = builder;
     }
@@ -30,7 +30,7 @@ public sealed class IdentityResourceBuilder
     /// <remarks>
     /// The identity is created on each build, so the reference carries only the identity's ID.
     /// </remarks>
-    public ResourceReference<IdentityResource> AddIdentity(ResourceName name, Action<IResourceModelContext, IdentityResource>? configure = null)
+    public ResourceReference<IdentityResource> AddIdentity(ResourceName name, Action<ResourceModelContext, IdentityResource>? configure = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name.Value, nameof(name));
 
@@ -59,14 +59,14 @@ public sealed class IdentityResourceBuilder
     /// <remarks>
     /// The role is created on each build, so the reference carries only the role's ID.
     /// </remarks>
-    public ResourceReference<IdentityRoleDefinitionResource> AddRoleDefinition(ResourceName name, Action<IResourceModelContext, IdentityRoleDefinitionResource>? configure = null)
+    public ResourceReference<IdentityRoleDefinitionResource> AddRoleDefinition(ResourceName name, Action<ResourceModelContext, IdentityRoleDefinitionResource>? configure = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name.Value, nameof(name));
 
         _builder.AddResource(context =>
         {
             var role = new IdentityRoleDefinitionResource(name);
-            role.Properties.AssignRoleId(context);
+            role.Properties!.AssignRoleId(context);
             configure?.Invoke(context, role);
             return role;
         });
@@ -87,7 +87,7 @@ public sealed class IdentityResourceBuilder
     /// The assignment is applied after the identity and the role definition. The scope is recorded by ID
     /// and adds no apply prerequisite.
     /// </remarks>
-    public IResourceModelBuilder AddRoleAssignment(ResourceName name, ResourceId identityId, ResourceId roleId, ResourceId scopeId)
+    public ResourceModelBuilder AddRoleAssignment(ResourceName name, ResourceId identityId, ResourceId roleId, ResourceId scopeId)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name.Value, nameof(name));
         ArgumentException.ThrowIfNullOrWhiteSpace(identityId.Value, nameof(identityId));
@@ -97,10 +97,10 @@ public sealed class IdentityResourceBuilder
         return _builder.AddResource(context =>
         {
             var identity = context.Require<IdentityResource>(identityId);
-            context.Require<IdentityRoleDefinitionResource>(roleId).Properties.AssignRoleId(context);
+            context.Require<IdentityRoleDefinitionResource>(roleId).Properties!.AssignRoleId(context);
             identity.AssignPrincipal(context);
             var assignment = new IdentityRoleAssignmentResource(name);
-            assignment.Properties.IdentityId = identity.Properties.IdentityId;
+            assignment.Properties!.IdentityId = identity.Properties!.IdentityId;
             assignment.Properties.IdentityResourceId = identity.Id;
             assignment.Properties.RoleId = roleId;
             assignment.Properties.ScopeId = scopeId;

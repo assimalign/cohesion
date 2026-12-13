@@ -1,40 +1,37 @@
 using System;
 using System.Collections.Generic;
+using System.Text.Json.Serialization;
 
 namespace Assimalign.Cohesion.Fabric;
 
+using Assimalign.Cohesion.Fabric.Internal;
+
 /// <summary>
-/// The typed desired resources and their apply prerequisites for one application.
+/// The typed desired resources and their apply prerequisites for one tenant or application.
 /// </summary>
+[JsonConverter(typeof(ResourceModelJsonConverter))]
 public sealed class ResourceModel
 {
     /// <summary>
-    /// Creates the model of an application from its resource definitions.
+    /// Creates a model from the resource definitions owned by a tenant or application.
     /// </summary>
-    /// <param name="application">The application the model describes.</param>
+    /// <param name="scope">The owner of the definitions.</param>
     /// <param name="entries">The resource definitions. The model keeps a copy of the list.</param>
-    /// <exception cref="ArgumentException"><paramref name="application"/> has no value.</exception>
-    /// <exception cref="ArgumentNullException"><paramref name="entries"/> is <see langword="null"/>.</exception>
-    public ResourceModel(ApplicationId application, IReadOnlyList<ResourceDefinition> entries)
+    public ResourceModel(ResourceScope scope, IReadOnlyList<ResourceDefinition> entries)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(application.Value, nameof(application));
+        ArgumentException.ThrowIfNullOrWhiteSpace(scope.GetPath(), nameof(scope));
         ArgumentNullException.ThrowIfNull(entries);
-        Application = application;
+        Scope = scope;
         Definitions = Array.AsReadOnly<ResourceDefinition>([.. entries]);
     }
 
     /// <summary>
-    /// The tenant that the application belongs to.
+    /// Gets the owner of this manifest.
     /// </summary>
-    public TenantId Tenant => Application.Tenant;
+    public ResourceScope Scope { get; }
 
     /// <summary>
-    /// The application that the resource model represents.
-    /// </summary>
-    public ApplicationId Application { get; }
-
-    /// <summary>
-    /// Gets the resource definitions of the application.
+    /// Gets the resource definitions in this scope.
     /// </summary>
     public IReadOnlyList<ResourceDefinition> Definitions { get; }
 }

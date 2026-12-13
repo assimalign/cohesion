@@ -31,7 +31,7 @@ public sealed class SelectPlatformTests
         var selected = model.SelectPlatform("kubernetes");
 
         // Assert
-        selected.Application.ShouldBe(_application);
+        selected.Scope.GetPath().ShouldBe(_application.Value);
         selected.Definitions.Select(definition => definition.Resource.Name.Value).ShouldBe(["api", "ingress", "worker", "policy"]);
     }
 
@@ -95,7 +95,7 @@ public sealed class SelectPlatformTests
         var selected = model.SelectPlatform("docker");
 
         // Assert
-        selected.Application.ShouldBe(_application);
+        selected.Scope.GetPath().ShouldBe(_application.Value);
         selected.Definitions.ShouldBeEmpty();
     }
 
@@ -136,7 +136,7 @@ public sealed class SelectPlatformTests
         // Assert
         var definition = selected.Definitions.ShouldHaveSingleItem();
         definition.ShouldBeSameAs(model.Definitions[1]);
-        definition.DependsOn.ShouldBe([network.Id]);
+        definition.Resource.DependsOn.ShouldBe([network.Id]);
     }
 
     [Fact(DisplayName = "Cohesion Test [Fabric.Platforms] - SelectPlatform: Should refuse a null model")]
@@ -172,7 +172,8 @@ public sealed class SelectPlatformTests
     public void SelectPlatform_WithMissingDefinition_ShouldThrow()
     {
         // Arrange
-        var model = new ResourceModel(_application, [new ResourceDefinition(new TestResource("api"), []), null!]);
+        var resource = new TestResource("api");
+        var model = new ResourceModel(_application, [new ResourceDefinition(resource, resource.Id.Category), null!]);
 
         // Act
         var exception = Should.Throw<ArgumentException>(() => model.SelectPlatform());
@@ -188,7 +189,7 @@ public sealed class SelectPlatformTests
         // Arrange
         var first = new TestResource("api");
         var second = new TestResource("api");
-        var model = new ResourceModel(_application, [new ResourceDefinition(first, []), new ResourceDefinition(second, [])]);
+        var model = new ResourceModel(_application, [new ResourceDefinition(first, first.Id.Category), new ResourceDefinition(second, second.Id.Category)]);
 
         // Act
         var exception = Should.Throw<ArgumentException>(() => model.SelectPlatform());

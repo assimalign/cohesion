@@ -7,7 +7,7 @@ namespace Assimalign.Cohesion.Fabric.Networking;
 /// The desired state of a <c>cohesion.networking/gateway</c> resource.
 /// </summary>
 /// <remarks>
-/// The values are checked when the model is admitted, by <see cref="GatewayResourceDefinition"/>, and not when they are set.
+/// The values are checked when the model is admitted, by <see cref="GatewayResource.ValidateAsync"/>, and not when they are set.
 /// </remarks>
 public sealed class GatewayResourceProperties : ResourceProperties
 {

@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+	<PropertyGroup>
+		<RootNamespace>Assimalign.Cohesion.Sdk.Fabric.Resources.Tasks</RootNamespace>
+		<PackageId>Assimalign.Cohesion.Sdk.Fabric.Resources</PackageId>
+		<Description>Builds and publishes a domain's scoped Fabric manifest from a library.</Description>
+		<CohesionSdkPackTasks>false</CohesionSdkPackTasks>
+	</PropertyGroup>
+</Project>

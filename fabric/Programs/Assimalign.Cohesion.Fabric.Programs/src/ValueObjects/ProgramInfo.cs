@@ -1,8 +1,4 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Text;
-
-namespace Assimalign.Cohesion.Fabric;
+﻿namespace Assimalign.Cohesion.Fabric;
 
 /// <summary>
 /// Names the program a project-backed resource runs.

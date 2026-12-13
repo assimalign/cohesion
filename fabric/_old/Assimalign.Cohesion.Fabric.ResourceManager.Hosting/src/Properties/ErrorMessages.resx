@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+  <data name="TenantMissing" xml:space="preserve"><value>A resource manager needs a tenant. Call UseTenant before Build.</value></data>
+  <data name="TenantDuplicate" xml:space="preserve"><value>A resource manager serves one tenant. UseTenant was called more than once.</value></data>
+  <data name="TenantMismatch" xml:space="preserve"><value>This resource manager cannot deploy a model for tenant '{0}'.</value></data>
+  <data name="PlatformMissing" xml:space="preserve"><value>A resource manager needs a platform. Call AddPlatform before Build.</value></data>
+  <data name="PlatformDuplicate" xml:space="preserve"><value>A resource manager deploys to one platform. AddPlatform was called more than once.</value></data>
+  <data name="ProviderDuplicate" xml:space="preserve"><value>More than one provider operates category '{0}'.</value></data>
+  <data name="ResourceConverterDuplicate" xml:space="preserve"><value>A resource converter is already registered for category '{0}'.</value></data>
+  <data name="BuilderAlreadyBuilt" xml:space="preserve"><value>The resource manager builder has already built its resource manager.</value></data>
+  <data name="DeploymentMissing" xml:space="preserve"><value>Application '{0}' has no deployment in this resource manager.</value></data>
+  <data name="RevisionChanged" xml:space="preserve"><value>The request's deployment revision is no longer current.</value></data>
+  <data name="ResourceMissing" xml:space="preserve"><value>Resource '{0}' is not present in the current deployment.</value></data>
+  <data name="ProviderMissing" xml:space="preserve"><value>No provider operates category '{1}' of resource '{0}'.</value></data>
+  <data name="ChildNested" xml:space="preserve"><value>Child resource '{0}' planned children of its own. One level of children is supported.</value></data>
+  <data name="ReconcileFailed" xml:space="preserve"><value>Resource '{0}' failed to reconcile.</value></data>
+  <data name="ReconcileTimedOut" xml:space="preserve"><value>Resource '{0}' did not reach readiness within {1}.</value></data>
+  <data name="DeploymentFailed" xml:space="preserve"><value>The deployment reported an error.</value></data>
+  <data name="NonLoopbackAccessProviderRequired" xml:space="preserve"><value>A non-loopback HTTP endpoint requires an access provider.</value></data>
+  <data name="HttpApplicationMismatch" xml:space="preserve"><value>The model's application must match the request.</value></data>
+  <data name="HttpPathSegmentMissing" xml:space="preserve"><value>A required path segment is missing.</value></data>
+  <data name="HostStopped" xml:space="preserve"><value>The resource manager host has stopped.</value></data>
+  <data name="ReleaseIncomplete" xml:space="preserve"><value>Resource '{0}' was not released.</value></data>
+  <data name="ActionNotExposed" xml:space="preserve"><value>Action '{0}' is not declared for resource '{1}'.</value></data>
+  <data name="ActionDuplicate" xml:space="preserve"><value>Action '{0}' was registered more than once for category '{1}'.</value></data>
+  <data name="ActionRegistrationClosed" xml:space="preserve"><value>Action registration has completed.</value></data>
+  <data name="ActionResultMissing" xml:space="preserve"><value>The resource action did not return a result.</value></data>
+  <data name="ActionInputMismatch" xml:space="preserve"><value>Action '{0}' expects input of type '{1}'.</value></data>
+  <data name="AccessProviderDuplicate" xml:space="preserve"><value>A resource manager has one access provider. AddAccessProvider was called more than once.</value></data>
+  <data name="AccessProviderMissing" xml:space="preserve"><value>A caller-checked client needs an access provider. Call AddAccessProvider before Build.</value></data>
+  <data name="AccessDenied" xml:space="preserve"><value>The caller does not have permission '{0}' on '{1}'.</value></data>
+  <data name="HttpPathInvalid" xml:space="preserve"><value>A path segment cannot be exactly '.' or '..'.</value></data>
+  <data name="HttpDocumentEmpty" xml:space="preserve"><value>A request or response document was empty.</value></data>
+  <data name="HttpDocumentMalformed" xml:space="preserve"><value>A request or response document is malformed.</value></data>
+  <data name="HttpValueWriterMissing" xml:space="preserve"><value>The value needs a resource model writer.</value></data>
+  <data name="HttpValueMissing" xml:space="preserve"><value>The value is missing.</value></data>
+  <data name="HttpWrongTenant" xml:space="preserve"><value>Tenant '{0}' is not served by this resource manager.</value></data>
+  <data name="HttpCredentialRequired" xml:space="preserve"><value>A bearer credential is required.</value></data>
+  <data name="HttpServerError" xml:space="preserve"><value>The resource manager could not complete the request.</value></data>
+  <data name="HttpActionReaderMissing" xml:space="preserve"><value>Action '{0}' requires a resource model reader for its input.</value></data>
+  <data name="HttpValueMalformed" xml:space="preserve"><value>The value does not match the declared contract.</value></data>
+  <data name="ChangePropertyMissing" xml:space="preserve"><value>Every change needs a property name.</value></data>
+  <data name="HttpPathCharactersInvalid" xml:space="preserve"><value>A path segment cannot contain NUL, '#' or '?', and an action verb cannot contain '/'.</value></data>
+</root>

@@ -201,12 +201,8 @@ $script:CohesionReleaseLibrary = @(
 
     # fabric/ (the application model's root, .claude/rules/fabric.md)
     'fabric/Core/Assimalign.Cohesion.Fabric'
-    'fabric/Core/Assimalign.Cohesion.Fabric.Application'
-    'fabric/Core/Assimalign.Cohesion.Fabric.Application.Hosting'
     'fabric/Core/Assimalign.Cohesion.Fabric.Platforms'
-    'fabric/Core/Assimalign.Cohesion.Fabric.ResourceManager'
-    'fabric/Core/Assimalign.Cohesion.Fabric.ResourceManager.Client'
-    'fabric/Core/Assimalign.Cohesion.Fabric.ResourceManager.Hosting'
+    'fabric/Core/Assimalign.Cohesion.Fabric.ResourceManager.Provider'
     'fabric/Identity/Assimalign.Cohesion.Fabric.Identity'
     'fabric/Identity/Assimalign.Cohesion.Fabric.ResourceManager.Identity'
     'fabric/InProcess/Assimalign.Cohesion.Fabric.ResourceManager.Hosting.InProcess'
@@ -374,6 +370,8 @@ $script:CohesionReleaseLibrary = @(
 # sdks/<name>/Tasks/src/<name>.Tasks.csproj and packs as the NuGet id <name>.
 $script:CohesionReleaseSdk = @(
     'Assimalign.Cohesion.Sdk'
+    'Assimalign.Cohesion.Sdk.Fabric.Resources'
+    'Assimalign.Cohesion.Sdk.Fabric.ResourceManager'
     'Assimalign.Cohesion.Sdk.Web'
     'Assimalign.Cohesion.Sdk.Database'
     'Assimalign.Cohesion.Sdk.ApiManager'
@@ -1187,7 +1185,7 @@ function Get-CohesionPackableSourceProject {
         }
 
         foreach ($projectFile in @(Get-ChildItem -LiteralPath $rootDirectory -Recurse -Filter '*.csproj' -File)) {
-            if ($projectFile.FullName -match '[\\/](bin|obj)[\\/]') {
+            if ($projectFile.FullName -match '[\\/](bin|obj)[\\/]|[\\/]fabric[\\/]_old[\\/]') {
                 continue
             }
 
@@ -1250,7 +1248,7 @@ function Get-CohesionSourceProjectPath {
         $match = @(
             Get-ChildItem -LiteralPath $areaDirectory -Recurse -Filter "$ProjectName.csproj" -File -ErrorAction SilentlyContinue |
                 Where-Object {
-                    $_.Directory.Name -eq 'src' -and $_.FullName -notmatch '[\\/](bin|obj)[\\/]'
+                    $_.Directory.Name -eq 'src' -and $_.FullName -notmatch '[\\/](bin|obj)[\\/]|[\\/]fabric[\\/]_old[\\/]'
                 }
         )
         if ($match.Count -gt 0) {
@@ -1478,7 +1476,7 @@ function Assert-CohesionReleaseInventory {
 
         foreach ($projectFile in @(
                 Get-ChildItem -LiteralPath $rootDirectory -Recurse -Filter '*.csproj' -File |
-                    Where-Object { $_.FullName -notmatch '[\\/](bin|obj)[\\/]' })) {
+                    Where-Object { $_.FullName -notmatch '[\\/](bin|obj)[\\/]|[\\/]fabric[\\/]_old[\\/]' })) {
             try {
                 $projectXml = [xml] (Get-Content -LiteralPath $projectFile.FullName -Raw)
             }
@@ -1620,7 +1618,7 @@ function Assert-CohesionReleaseInventory {
 
         foreach ($projectFile in @(
                 Get-ChildItem -LiteralPath $rootDirectory -Recurse -Filter '*.csproj' -File |
-                    Where-Object { $_.FullName -notmatch '[\\/](bin|obj)[\\/]' })) {
+                    Where-Object { $_.FullName -notmatch '[\\/](bin|obj)[\\/]|[\\/]fabric[\\/]_old[\\/]' })) {
             if ($projectNameCount.ContainsKey($projectFile.BaseName)) {
                 $projectNameCount[$projectFile.BaseName]++
             }

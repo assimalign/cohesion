@@ -9,8 +9,6 @@ namespace Assimalign.Cohesion.Fabric;
 /// </summary>
 public abstract class ProgramResourceProperties : ResourceProperties
 {
-    /// <summary>
-    /// Gets or sets the program the resource runs.
-    /// </summary>
+    /// <inheritdoc />
     public ProgramInfo Program { get; set; } = new();
 }

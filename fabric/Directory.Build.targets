@@ -1,3 +1,7 @@
 <Project>
 	<Import Project="..\Directory.Build.targets" />
+	<!-- Provider projects run the Fabric generator locally. The base package distributes it to consumers. -->
+	<ItemGroup Condition="'$(MSBuildProjectName)' != 'Assimalign.Cohesion.Fabric'">
+		<_CohesionAnalyzerResolved Remove="@(_CohesionAnalyzerResolved->WithMetadataValue('Filename', 'Assimalign.Cohesion.SourceGeneration.Fabric'))" />
+	</ItemGroup>
 </Project>

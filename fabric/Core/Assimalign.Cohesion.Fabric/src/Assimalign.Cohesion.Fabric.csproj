@@ -8,6 +8,16 @@
 		<CohesionProjectReference Include="Assimalign.Cohesion.Core" />
 	</ItemGroup>
 	<ItemGroup>
+		<CohesionAnalyzerReference Include="Assimalign.Cohesion.SourceGeneration.Fabric" />
+	</ItemGroup>
+	<ItemGroup>
+		<None
+			Include="..\buildTransitive\Assimalign.Cohesion.Fabric.targets"
+			Pack="true"
+			PackagePath="buildTransitive/"
+		/>
+	</ItemGroup>
+	<ItemGroup>
 		<CohesionValueType Include="ValueObjects\ResourceId.cs" ObjectRuntimeType="String" ObjectNamespace="Assimalign.Cohesion.Fabric" ObjectAccessModifier="public" ObjectHasImplicitOperators="true" ObjectHasIsValidMethod="false" />
 		<CohesionValueType Include="ValueObjects\ResourceName.cs" ObjectRuntimeType="String" ObjectNamespace="Assimalign.Cohesion.Fabric" ObjectAccessModifier="public" ObjectHasImplicitOperators="true" ObjectHasIsValidMethod="false" />
 		<CohesionValueType Include="ValueObjects\ResourceCategory.cs" ObjectKind="Class" ObjectRuntimeType="String" ObjectNamespace="Assimalign.Cohesion.Fabric" ObjectAccessModifier="public" ObjectHasImplicitOperators="true" ObjectHasIsValidMethod="false" />

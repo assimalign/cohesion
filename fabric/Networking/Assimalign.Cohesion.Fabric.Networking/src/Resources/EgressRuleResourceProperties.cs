@@ -5,7 +5,7 @@ namespace Assimalign.Cohesion.Fabric.Networking;
 /// an egress gateway.
 /// </summary>
 /// <remarks>
-/// The values are checked when the model is admitted, by <see cref="EgressRuleResourceDefinition"/>, and not when they are set.
+/// The values are checked when the model is admitted, by <see cref="EgressRuleResource.ValidateAsync"/>, and not when they are set.
 /// </remarks>
 public sealed class EgressRuleResourceProperties : ResourceProperties
 {

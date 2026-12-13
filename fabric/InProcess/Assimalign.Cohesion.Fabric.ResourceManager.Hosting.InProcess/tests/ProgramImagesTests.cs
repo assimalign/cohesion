@@ -30,7 +30,6 @@ public sealed class ProgramImagesTests
         {
             File.WriteAllText(path, $$"""{"web/Storefront.csproj":"{{image}}","web/Existing.csproj":"unused"}""");
             var web = Web("storefront", "web/Storefront.csproj");
-            web.AllowStateChange = false;
             web.Metadata["owner"] = "sales";
             var existing = Web("existing", "web/Existing.csproj", "registry.example/existing:1");
             var original = Model(web, existing);
@@ -41,7 +40,6 @@ public sealed class ProgramImagesTests
             var updated = (WebResource)copy.Definitions[0].Resource;
             updated.Properties.Program.Image.ShouldBe(image);
             updated.Properties.Program.ProjectPath.ShouldBe(web.Properties.Program.ProjectPath);
-            updated.AllowStateChange.ShouldBeFalse();
             updated.Metadata["owner"].ShouldBe("sales");
             web.Properties.Program.Image.ShouldBeNull();
             copy.Definitions[1].Resource.ShouldBeSameAs(existing);

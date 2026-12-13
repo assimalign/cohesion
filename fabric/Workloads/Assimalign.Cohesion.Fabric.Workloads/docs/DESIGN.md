@@ -18,9 +18,9 @@ flowchart LR
 
 ## The resource
 
-`WorkloadResource` derives from `Resource<WorkloadResourceProperties>`, the same shape as the web
-resource. Its category is `cohesion.workloads/workload`. One type covers image and program
-workloads (decided 2026-12-08). The desired state uses `Image` for a standalone image or `Program` for a program backed by a
+`WorkloadResource` derives from `Resource<WorkloadResourceProperties>` and has category `cohesion.workloads/workload`.
+The generated catalog registers the Workload JSON converter for both manifest and standalone resource documents.
+One type covers image and program workloads (decided 2026-12-08). The desired state uses `Image` for a standalone image or `Program` for a program backed by a
 project or a published image. `Source` includes the program name and tier when available and exposes the
 published image to the platform.
 
@@ -34,11 +34,12 @@ whose port names no declared port is not reported.
 ## Decisions
 
 - **Rules run at admission, not at construction** (decided 2026-12-08).
-  `WorkloadResourceDefinition.ValidateAsync` reports each broken rule as an error diagnostic.
+  `WorkloadResource.ValidateAsync` reports each broken rule as an error diagnostic.
   `WorkloadsModelSection` only records prerequisites: each mounted volume and each local resource
   whose output a setting reads.
-- **A change may replace `replicas`.** It is the one entry in `Writable`. The value must be an
-  `int`; a value of another type is refused by `WithChanges`.
+- **Resource Manager patches can replace declared properties with getters and setters.** Values use the same
+  fields and formats as the resource document. A patch can clear a nullable property with an explicit `null`.
+  The resource document carries the get-only `Ports`, `Settings`, and `Mounts` collections.
 
 | Code | Path | Rule |
 | --- | --- | --- |
@@ -74,4 +75,4 @@ a plain string when it is a literal and a reference object when it is an output.
 both or neither of `image` and `program` and leaves that to the definition. An unknown property, a
 missing required field (a port's `name` or `number`, a mount's `volume` or `path`, the probe's
 `port` or `path`) or a malformed value makes the serializer refuse the document with an
-`InvalidDataException` that names the field.
+`JsonException` that names the field.

@@ -8,17 +8,17 @@ namespace Assimalign.Cohesion.Fabric.Workloads;
 /// </summary>
 /// <remarks>
 /// A workload names a standalone <see cref="Image"/> or a <see cref="Program"/> that may carry its published
-/// image. The <see cref="WorkloadResourceDefinition"/> validates these properties.
+/// image. The <see cref="WorkloadResource"/> validates these properties.
 /// </remarks>
 public sealed class WorkloadResourceProperties : ResourceProperties
 {
     /// <summary>
-    /// Gets or sets the container image the workload runs, or <see langword="null"/> when it runs a program.
+    /// Gets or sets the standalone container image, or <see langword="null"/> when the workload runs a program.
     /// </summary>
     public string? Image { get; set; }
 
     /// <summary>
-    /// Gets or sets the program the workload runs, or <see langword="null"/> when it runs an image.
+    /// Gets or sets the program to run, or <see langword="null"/> when the workload runs a standalone image.
     /// </summary>
     public ProgramInfo? Program { get; set; }
 

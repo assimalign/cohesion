@@ -14,15 +14,14 @@ ID. A routed exposure and an egress rule name their gateway through
 
 ## Resources
 
-Each resource derives from `Resource<TProperties>`, the same shape as the web resource, and reads
-and writes itself through `ResourceModelReader` and `ResourceModelWriter`.
+Each resource derives from `Resource<TProperties>` and owns its validation. The generator registers one JSON converter per category.
 
-| Resource | Category | Properties | Definition |
-| --- | --- | --- | --- |
-| `GatewayResource` | `cohesion.networking/gateway` | `Listeners`, keyed by name, ordinal | `GatewayResourceDefinition` |
-| `EgressGatewayResource` | `cohesion.networking/egressGateway` | none | the plain definition |
-| `ExposureResource` | `cohesion.networking/exposure` | `Target`, `Ports`, `Visibility`, `Gateway`, `Host`, `Path`, `StripPrefix` | `ExposureResourceDefinition` |
-| `EgressRuleResource` | `cohesion.networking/egressRule` | `From`, `Through`, `Host`, `Port` | `EgressRuleResourceDefinition` |
+| Resource | Category | Properties |
+| --- | --- | --- |
+| `GatewayResource` | `cohesion.networking/gateway` | `Listeners`, keyed by name, ordinal |
+| `EgressGatewayResource` | `cohesion.networking/egressGateway` | none |
+| `ExposureResource` | `cohesion.networking/exposure` | `Target`, `Ports`, `Visibility`, `Gateway`, `Host`, `Path`, `StripPrefix` |
+| `EgressRuleResource` | `cohesion.networking/egressRule` | `From`, `Through`, `Host`, `Port` |
 
 A null `Visibility` on an exposure without a gateway means `Internal`. A gateway reference holds
 IDs only: the gateway's `Id` and an optional `Application`, null for the local application. Its
@@ -34,7 +33,7 @@ IDs only: the gateway's `Id` and an optional `Application`, null for the local a
   2026-12-08). Each definition's `ValidateAsync` reports a broken rule as an error diagnostic with
   a code and the path of the property. `GatewayListener` is the exception: its `init` accessors
   check the port and the host and throw, so an invalid listener cannot be created, and the reader
-  turns their failure into an `InvalidDataException` naming the listener.
+  turns their failure into an `JsonException` naming the listener.
 - **Checks that need the model stay in `NetworkingSection`.** It requires the target, the source
   and a local gateway to be declared, checks that a local gateway has the expected type, checks
   that a remote gateway is declared by an imported model of that application, and refuses a
@@ -43,7 +42,8 @@ IDs only: the gateway's `Id` and an optional `Application`, null for the local a
   it as the same gateway as a reference with no application.
 - Hosts can be literals or references to resource outputs. Only a literal host is checked. A
   deployment adapter resolves output values.
-- No property is writable through a change; the definitions list nothing in `Writable`.
+- A change can replace the exposure and egress rule properties with setters. The get-only
+  `Listeners` and `Ports` collections are populated by full resource documents.
 
 | Code | Path | Rule |
 | --- | --- | --- |
@@ -79,5 +79,5 @@ An egress gateway writes an empty object. Enumerations travel by name. A host is
 when it is a literal and a reference object when it is an output. `target` and `from` are
 required on read, and a listener requires its `port`. An unknown property, a missing required
 property or a malformed value makes the serializer refuse the document with an
-`InvalidDataException` that names the field. Rules the definition checks, such as an empty port
+`JsonException` that names the field. Rules the definition checks, such as an empty port
 list, are read as written and reported at admission.

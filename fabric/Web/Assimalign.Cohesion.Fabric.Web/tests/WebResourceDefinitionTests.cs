@@ -69,10 +69,8 @@ public sealed class WebResourceDefinitionTests
 
     private static async Task<ResourceValidationContext> ValidateAsync(WebResource web)
     {
-        var definition = new ResourceModelBuilder(_application).AddResource(web).Build().Definitions.ShouldHaveSingleItem()
-            .ShouldBeOfType<WebResourceDefinition>();
         var context = new ResourceValidationContext();
-        await definition.ValidateAsync(context);
+        await web.ValidateAsync(context);
         return context;
     }
 }

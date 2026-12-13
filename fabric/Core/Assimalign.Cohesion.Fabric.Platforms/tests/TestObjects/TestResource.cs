@@ -5,12 +5,7 @@ namespace Assimalign.Cohesion.Fabric.Platforms.Tests.TestObjects;
 /// </summary>
 internal sealed class TestResource : Resource
 {
-    internal TestResource(ResourceName name)
+    internal TestResource(ResourceName name) : base(name, new("tests", "portable"))
     {
-        Name = name;
     }
-
-    public override ResourceName Name { get; }
-
-    public override ResourceCategory Category { get; } = new("tests", "portable");
 }

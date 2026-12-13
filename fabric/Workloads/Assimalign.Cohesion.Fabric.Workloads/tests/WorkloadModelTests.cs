@@ -52,7 +52,7 @@ public sealed class WorkloadModelTests
             workload.Properties.Stateful = true;
             workload.Properties.Mounts.Add(new WorkloadMount(data.Id, "/data"));
             workload.Properties.Settings["Upstream"] = new ResourceValue<string>.Output(new ResourceOutputReference(
-                context.Tenant.Name, context.Application.Name, upstream.Id, "url"));
+                "test", "reports", upstream.Id, "url"));
             workload.Properties.Settings["Catalog"] = new ResourceValue<string>.Output(remote);
             workload.Properties.Settings["Label"] = new ResourceValue<string>.Literal("jobs");
         });
@@ -63,7 +63,7 @@ public sealed class WorkloadModelTests
         var resource = entry.Resource.ShouldBeOfType<WorkloadResource>();
         resource.Source.Image.ShouldBe("example.com/jobs:1");
         resource.Properties.Settings["Catalog"].ShouldBe(new ResourceValue<string>.Output(remote));
-        entry.DependsOn.ShouldBe([data.Id, upstream.Id]);
+        entry.Resource.DependsOn.ShouldBe([data.Id, upstream.Id]);
     }
 
     [Fact(DisplayName = "Cohesion Test [Workloads] - Build: Should report a scaled stateful workload when the definition is validated")]
@@ -75,9 +75,9 @@ public sealed class WorkloadModelTests
             Properties = { Image = "example.com/jobs:1", Stateful = true, Replicas = 3 },
         });
 
-        var definition = builder.Build().Definitions.ShouldHaveSingleItem().ShouldBeOfType<WorkloadResourceDefinition>();
+        var definition = builder.Build().Definitions.ShouldHaveSingleItem();
         var context = new ResourceValidationContext();
-        await definition.ValidateAsync(context);
+        await definition.Resource.ValidateAsync(context);
 
         var diagnostic = context.Diagnostics.ShouldHaveSingleItem();
         diagnostic.Code.ShouldBe("WorkloadStatefulReplicasInvalid");
@@ -103,7 +103,7 @@ public sealed class WorkloadModelTests
         Should.Throw<ArgumentException>(() => new WorkloadMount(volume, "data"));
     }
 
-    private static IResourceModelBuilder CreateBuilder()
+    private static ResourceModelBuilder CreateBuilder()
         => new ResourceModelBuilder(new ApplicationId(new TenantId("test"), "reports"));
 
     private sealed class TestProject : IProgramProject<WorkloadResource>
@@ -114,14 +114,8 @@ public sealed class WorkloadModelTests
 
     private sealed class TestResource : Resource
     {
-        public TestResource(ResourceName name, ResourceCategory category)
+        public TestResource(ResourceName name, ResourceCategory category) : base(name, category)
         {
-            Name = name;
-            Category = category;
         }
-
-        public override ResourceName Name { get; }
-
-        public override ResourceCategory Category { get; }
     }
 }

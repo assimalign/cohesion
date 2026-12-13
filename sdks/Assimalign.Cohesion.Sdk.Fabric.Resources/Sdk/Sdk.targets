@@ -1,0 +1,4 @@
+<Project>
+	<Import Sdk="Assimalign.Cohesion.Sdk" Project="Sdk.targets" />
+	<Import Project="../Targets/Fabric.Resources.targets" />
+</Project>

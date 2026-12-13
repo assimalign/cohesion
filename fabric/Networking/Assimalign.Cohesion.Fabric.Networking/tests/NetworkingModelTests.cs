@@ -37,8 +37,8 @@ public sealed class NetworkingModelTests
 
         var model = builder.Build();
 
-        model.Definitions.Single(entry => entry.Resource is ExposureResource).DependsOn.ShouldBe([api.Id, gatewayId]);
-        model.Definitions.Single(entry => entry.Resource is EgressRuleResource).DependsOn.ShouldBe([api.Id, egressId]);
+        model.Definitions.Single(entry => entry.Resource is ExposureResource).Resource.DependsOn.ShouldBe([api.Id, gatewayId]);
+        model.Definitions.Single(entry => entry.Resource is EgressRuleResource).Resource.DependsOn.ShouldBe([api.Id, egressId]);
     }
 
     [Fact(DisplayName = "Cohesion Test [Fabric.Networking] - NetworkingSection: Should use an imported gateway without adding it to the local graph")]
@@ -66,12 +66,13 @@ public sealed class NetworkingModelTests
 
         model.Definitions.Count.ShouldBe(2);
         var entry = model.Definitions.Single(item => item.Resource is ExposureResource);
-        entry.DependsOn.ShouldBe([api.Id]);
+        entry.Resource.DependsOn.ShouldBe([api.Id]);
         var gateway = ((ExposureResource)entry.Resource).Properties.Gateway;
         gateway.ShouldNotBeNull();
         gateway.Id.ShouldBe(gatewayId);
-        gateway.Tenant.ShouldBe(edge.Build().Tenant);
-        gateway.Application.ShouldBe(edge.Build().Application);
+        edge.Build().Scope.IsApplication(out var application).ShouldBeTrue();
+        gateway.Tenant.ShouldBe(application.Tenant);
+        gateway.Application.ShouldBe(application);
     }
 
     [Fact(DisplayName = "Cohesion Test [Fabric.Networking] - NetworkingSection: Should reject repeated routes to the same gateway")]
@@ -155,9 +156,9 @@ public sealed class NetworkingModelTests
         {
             Properties = { Target = api.Id, Ports = { "http" }, Gateway = new(gateway.Id), Host = new ResourceValue<string>.Literal("shop.example.com"), Path = "/shop" },
         });
-        builder.Networking.AddExposure(context => new("second")
+        builder.Networking.AddExposure(_ => new("second")
         {
-            Properties = { Target = api.Id, Ports = { "http" }, Gateway = new(gateway.Id, context.Application), Host = new ResourceValue<string>.Literal("SHOP.example.com."), Path = "/shop" },
+            Properties = { Target = api.Id, Ports = { "http" }, Gateway = new(gateway.Id, new ApplicationId(new TenantId("tenant"), "web")), Host = new ResourceValue<string>.Literal("SHOP.example.com."), Path = "/shop" },
         });
 
         var message = Should.Throw<InvalidOperationException>(() => builder.Build()).Message;
@@ -175,14 +176,14 @@ public sealed class NetworkingModelTests
         var builder = CreateBuilder("web");
         builder.AddResource(api);
         builder.AddResource(gateway);
-        builder.Networking.AddExposure(context => new("route")
+        builder.Networking.AddExposure(_ => new("route")
         {
-            Properties = { Target = api.Id, Ports = { "http" }, Gateway = new(gateway.Id, context.Application), Path = "/shop" },
+            Properties = { Target = api.Id, Ports = { "http" }, Gateway = new(gateway.Id, new ApplicationId(new TenantId("tenant"), "web")), Path = "/shop" },
         });
 
         var model = builder.Build();
 
-        model.Definitions.Single(entry => entry.Resource is ExposureResource).DependsOn.ShouldBe([api.Id, gateway.Id]);
+        model.Definitions.Single(entry => entry.Resource is ExposureResource).Resource.DependsOn.ShouldBe([api.Id, gateway.Id]);
     }
 
     [Fact(DisplayName = "Cohesion Test [Fabric.Networking] - NetworkingSection: Should look up a reference to another application among the imported models only")]
@@ -233,16 +234,11 @@ public sealed class NetworkingModelTests
         return gateway;
     }
 
-    private static IResourceModelBuilder CreateBuilder(ApplicationName applicationName) =>
+    private static ResourceModelBuilder CreateBuilder(ApplicationName applicationName) =>
         new ResourceModelBuilder(new ApplicationId(new TenantId("tenant"), applicationName));
 
     private static IReadOnlyDictionary<string, GatewayListener> Listeners() =>
         new Dictionary<string, GatewayListener> { ["https"] = new() { Port = 443 } };
 
-    private sealed class TestResource : Resource
-    {
-        public override ResourceName Name { get; } = "api";
-
-        public override ResourceCategory Category { get; } = new("test", "services");
-    }
+    private sealed class TestResource() : Resource("api", new("test", "services"));
 }

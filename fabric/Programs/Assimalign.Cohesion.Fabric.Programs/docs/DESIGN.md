@@ -38,9 +38,8 @@ the compiler, and the generator this package carries writes `Projects.<Name>`. T
 AppHost SDK exists to hold them. The generator's design is in
 [its own document](../../../../analyzers/Assimalign.Cohesion.SourceGeneration.Fabric/docs/DESIGN.md).
 
-**The program is on the base properties.** `ProgramResourceProperties.Program` is a `ProgramInfo`, never `null` by
-default, with settable `ProjectPath`, `AssemblyName` and `Image`. Every program resource therefore keeps its program in
-the same place, where a provider can read it without knowing the resource's type.
+**The program is on the base properties.** `ProgramResourceProperties` declares the settable `Program`
+property and supplies a default `ProgramInfo` instance with settable `ProjectPath`, `AssemblyName` and `Image`.
 
 **The section is one generic class** (decided 2026-12-08). An area exposes
 `ProgramResourceBuilder<TResource, TProperties>` as an extension property of `IResourceModelBuilder` and supplies
@@ -120,8 +119,9 @@ JSON context.
 
 ## Extending
 
-A new program resource needs, in its own area model: properties that derive from `ProgramResourceProperties`, a
-resource that derives from `ProgramResource<TProperties>`, a definition that derives from
+A new program resource declares a properties class derived from `ProgramResourceProperties`.
+It supplies a resource derived from
+`ProgramResource<TProperties>`, a definition derived from
 `ProgramResourceDefinition<TResource, TProperties>` with the area's rules, and the section as an extension property
 in the area's `src/Extensions/<Area>ResourceExtensions.cs`.
 

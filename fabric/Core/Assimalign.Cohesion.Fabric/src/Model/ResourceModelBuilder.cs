@@ -9,11 +9,20 @@ namespace Assimalign.Cohesion.Fabric;
 /// <summary>
 /// Builds a resource model from ordered declarations and bindings.
 /// </summary>
-public sealed class ResourceModelBuilder
+public class ResourceModelBuilder
 {
     private readonly Lock _gate = new();
-    private readonly List<Registration> _registrations = [];
-    private readonly ApplicationId _application;
+    private readonly List<Action<Declarations>> _registrations = [];
+    private readonly ResourceScope _scope;
+
+    /// <summary>
+    /// Creates a builder for a tenant or application.
+    /// </summary>
+    public ResourceModelBuilder(ResourceScope scope)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(scope.GetPath(), nameof(scope));
+        _scope = scope;
+    }
 
     /// <summary>
     /// Creates a builder for the owning application.
@@ -21,11 +30,9 @@ public sealed class ResourceModelBuilder
     /// <param name="application">The owning application, which names its tenant.</param>
     /// <exception cref="ArgumentException">The application ID has no value.</exception>
     public ResourceModelBuilder(ApplicationId application)
+        : this((ResourceScope)application)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(application.Value, nameof(application));
-        _application = application;
     }
-
 
 
     /// <summary>
@@ -42,105 +49,83 @@ public sealed class ResourceModelBuilder
     public ResourceModelBuilder Configure(Action<ResourceModelBuilder> configure)
     {
         ArgumentNullException.ThrowIfNull(configure);
-        return Register(Registration.ForStep(configure));
+        return Register(declarations =>
+        {
+            var step = new ResourceModelBuilder(_scope);
+            configure(step);
+            step.Collect(declarations);
+        });
     }
 
-    /// <inheritdoc cref="ResourceModelBuilder.AddResource(Resource)" />
     public ResourceModelBuilder AddResource(Resource resource)
     {
         ArgumentNullException.ThrowIfNull(resource);
         return AddResource(_ => resource);
     }
 
-    /// <inheritdoc cref="ResourceModelBuilder.AddResource(Func{ResourceModelContext, Resource})" />
     public ResourceModelBuilder AddResource(Func<ResourceModelContext, Resource> configure)
     {
         ArgumentNullException.ThrowIfNull(configure);
-        return Register(Registration.ForResource(configure));
+        return Register(declarations => declarations.Resources.Add(configure));
     }
 
-    /// <inheritdoc cref="ResourceModelBuilder.AddRemoteModel(ResourceModel)" />
     public ResourceModelBuilder AddRemoteModel(ResourceModel model)
     {
         ArgumentNullException.ThrowIfNull(model);
         return AddRemoteModel(_ => model);
     }
 
-    /// <inheritdoc cref="IResourceModelBuilder.AddRemoteModel(Func{ResourceModelContext, ResourceModel})" />
     public ResourceModelBuilder AddRemoteModel(Func<ResourceModelContext, ResourceModel> configure)
     {
         ArgumentNullException.ThrowIfNull(configure);
-        return Register(Registration.ForExternalModel(configure));
+        return Register(declarations => declarations.RemoteModels.Add(configure));
     }
 
-    /// <inheritdoc cref="ResourceModelBuilder.Build" />
+    /// <summary>
+    /// Resolves remote models, creates the local resources and connects their bindings in declaration order.
+    /// </summary>
     public ResourceModel Build()
     {
-        var registrations = new List<Registration>();
-        Expand(Snapshot(), registrations);
-
-        var build = new BuildState(new ResourceModelContext(_application));
-        foreach (var registration in registrations)
+        var declarations = new Declarations();
+        Collect(declarations);
+        var build = new BuildState(new ResourceModelContext(_scope));
+        foreach (var remote in declarations.RemoteModels)
         {
-            if (registration.ExternalModel is { } externalModel)
-            {
-                build.Context.AddExternalModel(externalModel(build.Context));
-            }
+            build.Context.AddExternalModel(remote(build.Context));
         }
-
-        foreach (var registration in registrations)
+        foreach (var resource in declarations.Resources)
         {
-            if (registration.Resource is { } resource)
-            {
-                build.AddResource(resource);
-            }
+            build.AddResource(resource);
         }
-
         return build.Complete();
     }
 
-    private ResourceModelBuilder Register(Registration registration)
+    private ResourceModelBuilder Register(Action<Declarations> register)
     {
         lock (_gate)
         {
-            _registrations.Add(registration);
+            _registrations.Add(register);
         }
         return this;
     }
 
-    private Registration[] Snapshot()
+    private void Collect(Declarations declarations)
     {
+        Action<Declarations>[] snapshot;
         lock (_gate)
         {
-            return [.. _registrations];
+            snapshot = [.. _registrations];
         }
-    }
-
-    private void Expand(Registration[] registrations, List<Registration> flattened)
-    {
-        foreach (var registration in registrations)
+        foreach (var register in snapshot)
         {
-            if (registration.Step is { } step)
-            {
-                var builder = new ResourceModelBuilder(_application);
-                step(builder);
-                Expand(builder.Snapshot(), flattened);
-            }
-            else
-            {
-                flattened.Add(registration);
-            }
+            register(declarations);
         }
     }
 
-    private readonly record struct Registration(
-        Func<ResourceModelContext, Resource>? Resource,
-        Func<ResourceModelContext, ResourceModel>? ExternalModel,
-        Action<ResourceModelBuilder>? Step)
+    private sealed class Declarations
     {
-        internal static Registration ForResource(Func<ResourceModelContext, Resource> configure) => new(configure, null, null);
-        internal static Registration ForExternalModel(Func<ResourceModelContext, ResourceModel> configure) => new(null, configure, null);
-        internal static Registration ForStep(Action<ResourceModelBuilder> configure) => new(null, null, configure);
+        internal List<Func<ResourceModelContext, ResourceModel>> RemoteModels { get; } = [];
+        internal List<Func<ResourceModelContext, Resource>> Resources { get; } = [];
     }
 
     private sealed class BuildState
@@ -157,8 +142,12 @@ public sealed class ResourceModelBuilder
         internal void AddResource(Func<ResourceModelContext, Resource> configure)
         {
             var required = new List<ResourceId>();
-            var resource = Context.Configure(() => configure(Context), required);
-            Add(resource).AddRange(required);
+            Context.Configure(() =>
+            {
+                var resource = configure(Context);
+                Context.AddResource(resource);
+                Dependencies(resource.Id).AddRange(required);
+            }, required);
         }
 
         internal ResourceModel Complete()
@@ -172,7 +161,7 @@ public sealed class ResourceModelBuilder
                 expanded.Add((resource, bindings.Length));
                 foreach (var binding in bindings)
                 {
-                    ExpandBinding(resource, binding);
+                    Context.Configure(() => binding.Configure(Context), Dependencies(binding.Reference));
                 }
             }
 
@@ -185,53 +174,32 @@ public sealed class ResourceModelBuilder
                 }
             }
 
-            return new ResourceModel(Context.Application,
-                [.. Context.Resources.Select(resource => Define(resource, [.. _dependencies[resource.Id].Distinct()]))]);
+            foreach (var resource in Context.Resources)
+            {
+                foreach (var binding in resource.Bindings)
+                {
+                    binding.Resolve(Context.Require(binding.Reference));
+                    if (binding.Order == ResourceBindingOrder.OwnerFirst)
+                    {
+                        Dependencies(binding.Reference).Add(resource.Id);
+                    }
+                }
+            }
+            foreach (var resource in Context.Resources)
+            {
+                resource.SetBuildDependencies(Dependencies(resource.Id));
+            }
+            return new ResourceModel(Context.Scope,
+                [.. Context.Resources.Select(resource => new ResourceDefinition(resource, resource.Id.Category))]);
         }
 
-        private void ExpandBinding(Resource resource, ResourceBinding binding)
+        private List<ResourceId> Dependencies(ResourceId id)
         {
-            var required = new List<ResourceId>();
-            var reference = Context.Configure(() =>
+            if (!_dependencies.TryGetValue(id, out var dependencies))
             {
-                binding.Configure(Context);
-                return binding.Reference;
-            }, required);
-            var referenceDependencies = Add(reference);
-            referenceDependencies.AddRange(required);
-            switch (binding.Order)
-            {
-                case ResourceBindingOrder.ReferenceFirst:
-                    _dependencies[resource.Id].Add(reference.Id);
-                    break;
-                case ResourceBindingOrder.OwnerFirst:
-                    referenceDependencies.Add(resource.Id);
-                    break;
-                default:
-                    throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture,
-                        ErrorMessages.BindingDeploymentOrderInvalid, binding.GetType().Name, resource.Id));
+                _dependencies.Add(id, dependencies = []);
             }
-        }
-
-        private List<ResourceId> Add(Resource resource)
-        {
-            if (Context.AddResource(resource))
-            {
-                _dependencies.Add(resource.Id, []);
-            }
-            return _dependencies[resource.Id];
-        }
-
-        private static ResourceDefinition Define(Resource resource, IReadOnlyList<ResourceId> dependsOn)
-        {
-            var definition = resource.CreateDefinition(dependsOn);
-            if (definition is null || !ReferenceEquals(definition.Resource, resource))
-            {
-                throw new InvalidOperationException(
-                    string.Format(CultureInfo.CurrentCulture,
-                    ErrorMessages.ResourceDefinitionInvalid, resource.Id));
-            }
-            return definition;
+            return dependencies;
         }
     }
 }

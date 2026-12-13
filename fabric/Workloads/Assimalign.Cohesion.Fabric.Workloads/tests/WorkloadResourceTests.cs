@@ -4,8 +4,8 @@ using System.Text;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Fabric.Diagnostics;
+using Assimalign.Cohesion.Fabric.ResourceManager;
 using Assimalign.Cohesion.Fabric.Serialization;
-
 using Shouldly;
 using Xunit;
 using Xunit.Abstractions;
@@ -16,6 +16,8 @@ public sealed class WorkloadResourceTests
 {
     private static readonly ApplicationId _application = new(new TenantId("test"), "reports");
     private static readonly ResourceId _volume = new("data", new ResourceCategory("cohesion.storage", "volume"));
+    private static readonly ResourcePatchOptions _patchOptions = new ResourcePatchOptions()
+        .Add<WorkloadResourceProperties>(ResourceCategory.Workload);
     private const string application = "tenants/test/applications/reports";
 
     private readonly ITestOutputHelper _output;
@@ -80,7 +82,7 @@ public sealed class WorkloadResourceTests
         copy.Properties.Mounts.ShouldBe(workload.Properties.Mounts);
         copy.Properties.Readiness.ShouldBe(workload.Properties.Readiness);
         copy.Properties.Identity.ShouldBe(workload.Properties.Identity);
-        copy.Source.ShouldBe(WorkloadSource.FromProgram("Test.Jobs", "batch"));
+        copy.Source.ShouldBe(WorkloadResourceBuilder.FromProgram("Test.Jobs", "batch"));
     }
 
     [Fact(DisplayName = "Cohesion Test [Workloads] - WorkloadResource: Should round trip an image workload through the serializer")]
@@ -100,7 +102,7 @@ public sealed class WorkloadResourceTests
         copy.Properties.OneShot.ShouldBeTrue();
         copy.Properties.Readiness.ShouldBeNull();
         copy.Properties.Identity.ShouldBeNull();
-        copy.Source.ShouldBe(WorkloadSource.FromImage("example.com/jobs:1"));
+        copy.Source.ShouldBe(WorkloadResourceBuilder.FromImage("example.com/jobs:1"));
     }
 
     [Fact(DisplayName = "Cohesion Test [Workloads] - WorkloadResource: Should read a minimal document with its defaults")]
@@ -124,9 +126,9 @@ public sealed class WorkloadResourceTests
     public async Task Serializer_WithBadSource_ShouldReadAndReport(string properties, string code)
     {
         // Act
-        var definition = (await ReadAsync(Document(properties))).Definitions.ShouldHaveSingleItem().ShouldBeOfType<WorkloadResourceDefinition>();
+        var definition = (await ReadAsync(Document(properties))).Definitions.ShouldHaveSingleItem();
         var context = new ResourceValidationContext();
-        await definition.ValidateAsync(context);
+        await definition.Resource.ValidateAsync(context);
 
         // Assert
         context.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe(code);
@@ -152,14 +154,14 @@ public sealed class WorkloadResourceTests
     public async Task Serializer_WithUnreadableWorkload_ShouldThrow(string properties, string cause)
     {
         // Act
-        var exception = await Should.ThrowAsync<InvalidDataException>(() => ReadAsync(Document(properties)));
+        var exception = await Should.ThrowAsync<System.Text.Json.JsonException>(() => ReadAsync(Document(properties)));
 
         // Assert
         _output.WriteLine(exception.ToString());
         exception.ToString().ShouldContain(cause, Case.Sensitive);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Workloads] - WorkloadResourceDefinition: Should report nothing for a valid workload")]
+    [Fact(DisplayName = "Cohesion Test [Workloads] - WorkloadResource: Should report nothing for a valid workload")]
     public async Task ValidateAsync_WithValidWorkload_ShouldReportNothing()
     {
         (await ValidateAsync(Image())).Diagnostics.ShouldBeEmpty();
@@ -167,7 +169,7 @@ public sealed class WorkloadResourceTests
             .Diagnostics.ShouldBeEmpty();
     }
 
-    [Fact(DisplayName = "Cohesion Test [Workloads] - WorkloadResourceDefinition: Should report a workload without a source")]
+    [Fact(DisplayName = "Cohesion Test [Workloads] - WorkloadResource: Should report a workload without a source")]
     public async Task ValidateAsync_WithoutSource_ShouldReportSourceRequired()
     {
         var workload = new WorkloadResource("jobs");
@@ -177,7 +179,7 @@ public sealed class WorkloadResourceTests
         Should.Throw<InvalidOperationException>(() => workload.Source);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Workloads] - WorkloadResourceDefinition: Should report a workload with an image and a program")]
+    [Fact(DisplayName = "Cohesion Test [Workloads] - WorkloadResource: Should report a workload with an image and a program")]
     public async Task ValidateAsync_WithImageAndProgram_ShouldReportSourceAmbiguous()
     {
         var workload = Image(properties => properties.Program = new ProgramInfo { AssemblyName = "Test.Jobs" });
@@ -186,16 +188,16 @@ public sealed class WorkloadResourceTests
         Should.Throw<InvalidOperationException>(() => workload.Source);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Workloads] - WorkloadResourceDefinition: Should accept a standalone image with an empty program")]
+    [Fact(DisplayName = "Cohesion Test [Workloads] - WorkloadResource: Should accept a standalone image with an empty program")]
     public async Task ValidateAsync_WithImageAndEmptyProgram_ShouldUseTheStandaloneImage()
     {
         var workload = Image(properties => properties.Program = new ProgramInfo());
 
         (await ValidateAsync(workload)).Diagnostics.ShouldBeEmpty();
-        workload.Source.ShouldBe(WorkloadSource.FromImage(workload.Properties.Image!));
+        workload.Source.ShouldBe(WorkloadResourceBuilder.FromImage(workload.Properties.Image!));
     }
 
-    [Fact(DisplayName = "Cohesion Test [Workloads] - WorkloadResourceDefinition: Should report ambiguity for standalone and program images")]
+    [Fact(DisplayName = "Cohesion Test [Workloads] - WorkloadResource: Should report ambiguity for standalone and program images")]
     public async Task ValidateAsync_WithStandaloneAndProgramImages_ShouldReportSourceAmbiguous()
     {
         var workload = Image(properties => properties.Program = new ProgramInfo { Image = "example.com/program:1" });
@@ -204,7 +206,7 @@ public sealed class WorkloadResourceTests
         Should.Throw<InvalidOperationException>(() => workload.Source);
     }
 
-    [Theory(DisplayName = "Cohesion Test [Workloads] - WorkloadResourceDefinition: Should report a tier on an image or a blank tier")]
+    [Theory(DisplayName = "Cohesion Test [Workloads] - WorkloadResource: Should report a tier on an image or a blank tier")]
     [InlineData(true, "batch")]
     [InlineData(false, " ")]
     public async Task ValidateAsync_WithInvalidTier_ShouldReportTierRequiresProgram(bool image, string tier)
@@ -214,21 +216,21 @@ public sealed class WorkloadResourceTests
         AssertSingle(await ValidateAsync(workload), "WorkloadTierRequiresProgram", "tier");
     }
 
-    [Fact(DisplayName = "Cohesion Test [Workloads] - WorkloadResourceDefinition: Should report a negative replica count")]
+    [Fact(DisplayName = "Cohesion Test [Workloads] - WorkloadResource: Should report a negative replica count")]
     public async Task ValidateAsync_WithNegativeReplicas_ShouldReportReplicasInvalid()
         => AssertSingle(await ValidateAsync(Image(properties => properties.Replicas = -1)), "WorkloadReplicasInvalid", "replicas");
 
-    [Fact(DisplayName = "Cohesion Test [Workloads] - WorkloadResourceDefinition: Should report a stateful workload with more than one replica")]
+    [Fact(DisplayName = "Cohesion Test [Workloads] - WorkloadResource: Should report a stateful workload with more than one replica")]
     public async Task ValidateAsync_WithScaledStatefulWorkload_ShouldReportStatefulReplicasInvalid()
         => AssertSingle(await ValidateAsync(Image(properties => { properties.Stateful = true; properties.Replicas = 2; })),
             "WorkloadStatefulReplicasInvalid", "replicas");
 
-    [Fact(DisplayName = "Cohesion Test [Workloads] - WorkloadResourceDefinition: Should report a mount on a workload that is not stateful")]
+    [Fact(DisplayName = "Cohesion Test [Workloads] - WorkloadResource: Should report a mount on a workload that is not stateful")]
     public async Task ValidateAsync_WithMountWithoutState_ShouldReportMountRequiresStateful()
         => AssertSingle(await ValidateAsync(Image(properties => properties.Mounts.Add(new WorkloadMount(_volume, "/data")))),
             "WorkloadMountRequiresStateful", "mounts");
 
-    [Fact(DisplayName = "Cohesion Test [Workloads] - WorkloadResourceDefinition: Should report two volumes at one path")]
+    [Fact(DisplayName = "Cohesion Test [Workloads] - WorkloadResource: Should report two volumes at one path")]
     public async Task ValidateAsync_WithDuplicateMountPath_ShouldReportMountPathDuplicate()
     {
         var other = new ResourceId("logs", _volume.Category);
@@ -242,40 +244,66 @@ public sealed class WorkloadResourceTests
         AssertSingle(await ValidateAsync(workload), "WorkloadMountPathDuplicate", "mounts[1].path");
     }
 
-    [Fact(DisplayName = "Cohesion Test [Workloads] - WorkloadResourceDefinition: Should replace the replica count through a change")]
-    public async Task WithChanges_Replicas_ShouldReplaceReplicas()
+    [Fact(DisplayName = "Cohesion Test [Workloads] - WorkloadResource: Should replace the replica count through a change")]
+    public async Task Patch_Replicas_ShouldReplaceReplicas()
     {
         var definition = Define(Image());
 
-        var changed = definition.WithChanges([new ResourcePropertyChange("replicas", 4)]);
+        var changed = new ResourcePatchDocument<WorkloadResourceProperties>()
+            .Replace(static properties => properties.Replicas, 4)
+            .Apply(definition, _patchOptions, _application);
 
-        changed.ShouldBeOfType<WorkloadResourceDefinition>().Resource.Properties.Replicas.ShouldBe(4);
+        changed.Resource.ShouldBeOfType<WorkloadResource>().Properties.Replicas.ShouldBe(4);
         definition.Resource.Properties.Replicas.ShouldBe(1);
         var context = new ResourceValidationContext();
-        await changed.ValidateAsync(context);
+        await changed.Resource.ValidateAsync(context);
         context.Diagnostics.ShouldBeEmpty();
     }
 
-    [Fact(DisplayName = "Cohesion Test [Workloads] - WorkloadResourceDefinition: Should report a stateful workload changed to two replicas")]
-    public async Task WithChanges_StatefulToTwoReplicas_ShouldReport()
+    [Fact(DisplayName = "Cohesion Test [Workloads] - WorkloadResource: Should report a stateful workload changed to two replicas")]
+    public async Task Patch_StatefulToTwoReplicas_ShouldReport()
     {
         var definition = Define(Image(properties => properties.Stateful = true));
 
-        var changed = definition.WithChanges([new ResourcePropertyChange("replicas", 2)]);
+        var changed = new ResourcePatchDocument<WorkloadResourceProperties>()
+            .Replace(static properties => properties.Replicas, 2)
+            .Apply(definition, _patchOptions, _application);
         var context = new ResourceValidationContext();
-        await changed.ValidateAsync(context);
+        await changed.Resource.ValidateAsync(context);
 
         AssertSingle(context, "WorkloadStatefulReplicasInvalid", "replicas");
     }
 
-    [Theory(DisplayName = "Cohesion Test [Workloads] - WorkloadResourceDefinition: Should refuse a change of another property or of another type")]
-    [InlineData("image", "example.com/jobs:2", typeof(InvalidOperationException))]
-    [InlineData("replicas", 4L, typeof(ArgumentException))]
-    public void WithChanges_NotWritable_ShouldThrow(string property, object value, Type exception)
+    [Fact(DisplayName = "Cohesion Test [Workloads] - WorkloadResource: Should switch from an image to a program through a change")]
+    public async Task Patch_Source_ShouldSwitchToProgram()
     {
         var definition = Define(Image());
+        var program = new ProgramInfo { AssemblyName = "Test.Jobs" };
 
-        Should.Throw(() => definition.WithChanges([new ResourcePropertyChange(property, value)]), exception);
+        var changed = new ResourcePatchDocument<WorkloadResourceProperties>()
+            .Replace<string?>(static properties => properties.Image, null)
+            .Replace<ProgramInfo?>(static properties => properties.Program, program)
+            .Replace<string?>(static properties => properties.Tier, "batch")
+            .Apply(definition, _patchOptions, _application);
+
+        changed.Resource.ShouldBeOfType<WorkloadResource>().Source.ShouldBe(WorkloadResourceBuilder.FromProgram("Test.Jobs", "batch"));
+        definition.Resource.Source.ShouldBe(WorkloadResourceBuilder.FromImage("example.com/jobs:1"));
+        var context = new ResourceValidationContext();
+        await changed.Resource.ValidateAsync(context);
+        context.Diagnostics.ShouldBeEmpty();
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Workloads] - WorkloadResource: Should refuse a change to get-only state or a value of another type")]
+    [InlineData("ports", null, typeof(InvalidOperationException))]
+    [InlineData("settings", null, typeof(InvalidOperationException))]
+    [InlineData("mounts", null, typeof(InvalidOperationException))]
+    [InlineData("replicas", 4L, typeof(ArgumentException))]
+    public void Patch_InvalidPropertyOrValue_ShouldThrow(string property, object? value, Type exception)
+    {
+        var definition = Define(Image());
+        var patch = new ResourcePatchDocument([new(property, value)]);
+
+        Should.Throw(() => patch.Apply(definition, _patchOptions, _application), exception);
     }
 
     private static WorkloadResource Image(Action<WorkloadResourceProperties>? configure = null)
@@ -303,14 +331,13 @@ public sealed class WorkloadResourceTests
         diagnostic.Message.ShouldNotBeNullOrWhiteSpace();
     }
 
-    private static WorkloadResourceDefinition Define(WorkloadResource workload)
-        => new ResourceModelBuilder(_application).AddResource(workload).Build().Definitions.ShouldHaveSingleItem()
-            .ShouldBeOfType<WorkloadResourceDefinition>();
+    private static ResourceDefinition<WorkloadResource> Define(WorkloadResource workload)
+        => new(workload, workload.Id.Category);
 
     private static async Task<ResourceValidationContext> ValidateAsync(WorkloadResource workload)
     {
         var context = new ResourceValidationContext();
-        await Define(workload).ValidateAsync(context);
+        await workload.ValidateAsync(context);
         return context;
     }
 
@@ -319,26 +346,25 @@ public sealed class WorkloadResourceTests
         var json = await WriteAsync(new ResourceModelBuilder(_application).AddResource(workload).Build());
         _output.WriteLine(json);
         var entry = (await ReadAsync(json)).Definitions.ShouldHaveSingleItem();
-        entry.ShouldBeOfType<WorkloadResourceDefinition>();
+        entry.Category.ShouldBe(entry.Resource.Id.Category);
         var copy = entry.Resource.ShouldBeOfType<WorkloadResource>();
         copy.Id.ShouldBe(workload.Id);
         return (json, copy);
     }
 
     private static string Document(string properties)
-        => "{\"application\":\"" + application + "\",\"resources\":[{\"id\":\"cohesion.workloads/workload/jobs\",\"properties\":" + properties + "}]}";
+        => "{\"application\":\"" + application + "\",\"definitions\":[{\"category\":\"cohesion.workloads/workload\",\"resource\":{\"id\":\"cohesion.workloads/workload/jobs\",\"properties\":" + properties + "}}]}";
 
-    private static async Task<string> WriteAsync(IResourceModel model)
+    private static async Task<string> WriteAsync(ResourceModel model)
     {
         using var stream = new MemoryStream();
-        await ResourceModelSerializer.Default.SerializeResourceModelAsync(model, stream);
+        await ResourceModelSerializer.Default.SerializeResourceModelAsync(stream, model);
         return Encoding.UTF8.GetString(stream.ToArray());
     }
 
-    private static async Task<IResourceModel> ReadAsync(string json)
+    private static async Task<ResourceModel> ReadAsync(string json)
     {
-        var context = new ResourceModelSerializerContext().Add<WorkloadResource>();
         using var stream = new MemoryStream(Encoding.UTF8.GetBytes(json));
-        return await ResourceModelSerializer.Default.DeserializeResourceModelAsync(stream, context);
+        return await ResourceModelSerializer.Default.DeserializeResourceModelAsync(stream);
     }
 }

@@ -4,22 +4,20 @@ using System.Threading.Tasks;
 
 namespace Assimalign.Cohesion.Fabric.ResourceManager.InProcess.Tests.TestObjects;
 
-internal sealed class DeploymentProbe : Resource, IResourceManagerProvider
+internal sealed class DeploymentProbe : Resource, IResourceProvider
 {
     private readonly ResourceOutputReference _output;
 
-    internal DeploymentProbe(ApplicationId application, ResourceId web)
+    internal DeploymentProbe(ApplicationId application, ResourceId web) : base("deployment-probe", new("tests", "deploymentProbe"))
     {
         _output = new ResourceOutputReference(application.Tenant.Name, application.Name, web, "url");
     }
 
-    public override ResourceName Name => "deployment-probe";
-
-    public override ResourceCategory Category => new("tests", "deploymentProbe");
+    public ResourceCategory Category => Id.Category;
 
     internal string? Url { get; private set; }
 
-    public Task<ResourcePlan> PlanAsync(IResource resource, CancellationToken cancellationToken = default)
+    public Task<ResourcePlan> PlanAsync(Resource resource, CancellationToken cancellationToken = default)
         => Task.FromResult(new ResourcePlan());
 
     public ValueTask<ResourceReconcileResult> ReconcileAsync(ResourceOperationContext context, CancellationToken cancellationToken = default)

@@ -28,7 +28,7 @@ public sealed class ResourceExtensionsTests
 
         // Assert
         required.ShouldBeSameAs(shared);
-        model.Definitions.ShouldHaveSingleItem().DependsOn.ShouldBeEmpty();
+        model.Definitions.ShouldHaveSingleItem().Resource.DependsOn.ShouldBeEmpty();
     }
 
     [Fact(DisplayName = "Cohesion Test [Fabric] - Require: Should treat the application being built as local")]
@@ -49,7 +49,7 @@ public sealed class ResourceExtensionsTests
 
         // Assert
         required.ShouldBeSameAs(storage);
-        model.Definitions[1].DependsOn.ShouldBe([storage.Id]);
+        model.Definitions[1].Resource.DependsOn.ShouldBe([storage.Id]);
     }
 
     [Fact(DisplayName = "Cohesion Test [Fabric] - Require: Should name the application whose model was not added")]
@@ -67,7 +67,7 @@ public sealed class ResourceExtensionsTests
         var exception = Should.Throw<InvalidOperationException>(() => builder.Build());
 
         // Assert
-        exception.Message.ShouldBe("No model of application 'unknown' in tenant 'tenant' was added to this build.");
+        exception.Message.ShouldBe("No model for scope 'tenants/tenant/applications/unknown' was added to this build.");
     }
 
     [Fact(DisplayName = "Cohesion Test [Fabric] - Require: Should name the resource a remote model does not contain")]
@@ -110,6 +110,6 @@ public sealed class ResourceExtensionsTests
 
     private static ResourceModel CreateRemoteModel(TestResource resource)
     {
-        return new ResourceModel(new ApplicationId(new TenantId("tenant"), "remote"), [new ResourceDefinition(resource, [])]);
+        return new ResourceModel(new ApplicationId(new TenantId("tenant"), "remote"), [new ResourceDefinition(resource, resource.Id.Category)]);
     }
 }

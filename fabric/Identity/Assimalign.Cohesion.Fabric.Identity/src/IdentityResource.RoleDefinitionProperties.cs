@@ -15,8 +15,8 @@ public sealed class IdentityRoleDefinitionResourceProperties : ResourcePropertie
         _resource = resource;
     }
 
-    internal void AssignRoleId(IResourceModelContext context)
-        => AssignRoleId(new ResourceAddress(context.Application, _resource.Id));
+    internal void AssignRoleId(ResourceModelContext context)
+        => AssignRoleId(new ResourceAddress(context.Scope, _resource.Id));
 
     internal void AssignRoleId(ResourceAddress address)
         => RoleId = Guid.AsDeterministicGuid(address.Value);

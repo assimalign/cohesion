@@ -15,7 +15,7 @@ internal static class TestResources
 
     internal static ApplicationId Application { get; } = new(new TenantId("test-tenant"), "test-app");
 
-    internal static ResourceOperationContext Context(IResource resource, IReadOnlyDictionary<ResourceOutputReference, string>? outputs = null)
+    internal static ResourceOperationContext Context(Resource resource, IReadOnlyDictionary<ResourceOutputReference, string>? outputs = null)
         => new()
         {
             Address = new ResourceAddress(Application, resource.Id),
@@ -31,7 +31,7 @@ internal static class TestResources
         return workload;
     }
 
-    internal static IResourceManagerProvider Workloads(InProcessPlatform platform)
+    internal static IResourceProvider Workloads(InProcessPlatform platform)
         => platform.Providers.Single(provider => provider.Category == ResourceCategory.Workload);
 
     internal static async Task<T> ObserveAsync<T>(Func<ValueTask<T>> observe, Func<T, bool> complete)

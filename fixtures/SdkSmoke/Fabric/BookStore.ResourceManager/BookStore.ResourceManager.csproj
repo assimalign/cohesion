@@ -1,0 +1,9 @@
+<Project Sdk="Assimalign.Cohesion.Sdk.Fabric.ResourceManager">
+  <PropertyGroup>
+    <RootNamespace>BookStore.ResourceManager</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../BookStore.Users.Resources/BookStore.Users.Resources.csproj" CohesionInProcess="true" />
+    <ProjectReference Include="../BookStore.Foundation.Resources/BookStore.Foundation.Resources.csproj" />
+  </ItemGroup>
+</Project>

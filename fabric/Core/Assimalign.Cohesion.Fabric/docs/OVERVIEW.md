@@ -1,6 +1,6 @@
 # Assimalign.Cohesion.Fabric
 
-The shared resource model of the application model. An application is declared as a set of typed resources. This
+Each resource model declares the typed resources owned by one tenant or application. This
 project holds the types every other fabric project builds on: the resource and its properties, its definition,
 bindings, the model and its builder, the identifiers, and the serializer for the model document. It references
 `Assimalign.Cohesion.Core` and no other fabric project.
@@ -9,11 +9,11 @@ bindings, the model and its builder, the identifiers, and the serializer for the
 
 | Piece | Types | Role |
 | --- | --- | --- |
-| Identifiers | `TenantId`, `ApplicationId`, `ResourceCategory`, `ResourceId`, `ResourceAddress` and the three name types | Name a tenant, an application and a resource as paths of names |
+| Identifiers | `TenantId`, `ApplicationId`, `ResourceScope`, `ResourceCategory`, `ResourceId`, `ResourceAddress` and the three name types | Identify a model's owner and the resources within that scope |
 | Resource | `IResource`, `Resource`, `Resource<TProperties>`, `ResourceProperties` | A resource's desired state and metadata |
 | Definition | `ResourceDefinition`, `ResourceDefinition<TResource>`, `ResourceWritableProperty`, `ResourcePropertyChange` | A resource with its prerequisites, its rules and the properties a change may replace |
 | Binding | `ResourceBinding`, `ResourceBinding<TReference>`, `ResourceBindingOrder` | A resource that travels with another and is applied before or after it |
-| Model | `ResourceModelBuilder`, `ResourceModelContext`, `ResourceModel` | Collects declarations and builds the model of one application |
+| Model | `ResourceModelBuilder`, `ResourceModelContext`, `ResourceModel` | Collects declarations and builds the model of one tenant or application |
 | Values | `ResourceValue<T>`, `ResourceOutputReference`, `ResourceReference<TResource>` | A literal or another resource's output, and a reference to a declared resource |
 | Diagnostics | `ResourceDiagnostic`, `ResourceDiagnosticSeverity`, `ResourceValidationContext` | What validation reports |
 | Serialization | `ResourceModelSerializer`, `ResourceModelSerializerContext`, `ResourceModelReader`, `ResourceModelWriter`, `IResourceReadable<TSelf>` | Writes and reads model and resource documents |
@@ -35,10 +35,10 @@ ResourceModel model = new ResourceModelBuilder(application)
 foreach (var definition in model.Definitions)
 {
     var validation = new ResourceValidationContext();
-    await definition.ValidateAsync(validation);
+    await definition.Resource.ValidateAsync(validation);
 }
 
-await ResourceModelSerializer.Default.SerializeAsync(model, stream);
+await ResourceModelSerializer.Default.SerializeResourceModelAsync(stream, model);
 ```
 
 An AppHost does not use `ResourceModelBuilder` directly. `ApplicationBuilder` in

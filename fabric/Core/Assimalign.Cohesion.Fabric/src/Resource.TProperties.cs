@@ -9,9 +9,6 @@ namespace Assimalign.Cohesion.Fabric;
 public abstract class Resource<TProperties> : Resource
     where TProperties : ResourceProperties
 {
-    private TProperties? _properties;
-
-
     protected Resource(ResourceName name, ResourceCategory category)
         : base(name, category)
     {
@@ -36,7 +33,7 @@ public abstract class Resource<TProperties> : Resource
     internal override Resource DetachCore()
     {
         var copy = (Resource<TProperties>)base.DetachCore();
-        copy._properties = (TProperties?)_properties?.Detach();
+        copy.Properties = (TProperties?)Properties?.Detach();
         return copy;
     }
 
@@ -47,6 +44,7 @@ public abstract class Resource<TProperties> : Resource
     /// <exception cref="InvalidOperationException">The properties have yet to be assigned.</exception>
     public virtual void Configure(Action<TProperties> configure)
     {
-        configure.Invoke(Properties);
+        ArgumentNullException.ThrowIfNull(configure);
+        configure(Properties ?? throw new InvalidOperationException(ErrorMessages.ResourcePropertiesMissing));
     }
 }

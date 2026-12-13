@@ -10,7 +10,7 @@ using Assimalign.Cohesion.Fabric.ResourceManager.InProcess;
 
 namespace Assimalign.Cohesion.Fabric.ResourceManager.Hosting.InProcess.Internal;
 
-internal sealed class UrlTrackingInProcessPlatform : IResourceManagerPlatform
+internal sealed class UrlTrackingInProcessPlatform : IResourcePlatform
 {
     private readonly ConcurrentDictionary<ResourceAddress, string> _urls = new();
 
@@ -24,19 +24,19 @@ internal sealed class UrlTrackingInProcessPlatform : IResourceManagerPlatform
 
     public PlatformName Name { get; }
 
-    public IReadOnlyList<IResourceManagerProvider> Providers { get; }
+    public IReadOnlyList<IResourceProvider> Providers { get; }
 
     internal IEnumerable<(ResourceAddress Address, string Url)> GetUrls(ApplicationId application)
         => _urls.Where(entry => entry.Key.Application == application)
             .OrderBy(static entry => entry.Key.Value, StringComparer.Ordinal)
             .Select(static entry => (entry.Key, entry.Value));
 
-    private sealed class Workload : IResourceManagerProvider
+    private sealed class Workload : IResourceProvider
     {
-        private readonly IResourceManagerProvider _inner;
+        private readonly IResourceProvider _inner;
         private readonly ConcurrentDictionary<ResourceAddress, string> _urls;
 
-        internal Workload(IResourceManagerProvider inner, ConcurrentDictionary<ResourceAddress, string> urls)
+        internal Workload(IResourceProvider inner, ConcurrentDictionary<ResourceAddress, string> urls)
         {
             _inner = inner;
             _urls = urls;
@@ -44,7 +44,7 @@ internal sealed class UrlTrackingInProcessPlatform : IResourceManagerPlatform
 
         public ResourceCategory Category => _inner.Category;
 
-        public Task<ResourcePlan> PlanAsync(IResource resource, CancellationToken cancellationToken = default)
+        public Task<ResourcePlan> PlanAsync(Resource resource, CancellationToken cancellationToken = default)
             => _inner.PlanAsync(resource, cancellationToken);
 
         public async ValueTask<bool> ReleaseAsync(ResourceOperationContext context, CancellationToken cancellationToken = default)

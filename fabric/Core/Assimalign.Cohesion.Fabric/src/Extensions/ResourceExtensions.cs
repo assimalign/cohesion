@@ -14,113 +14,27 @@ public static partial class ResourceExtensions
 {
     extension(Resource resource)
     {
+
+
         /// <summary>
-        /// Gets the first binding of the resource that has the requested type.
+        /// Binds an authored resource and configures its target during the model build.
         /// </summary>
-        /// <typeparam name="TBinding">The type of binding to look for.</typeparam>
-        /// <param name="binding">The binding, when the resource has one of that type.</param>
-        /// <returns><see langword="true"/> when the resource has a binding of that type.</returns>
-        /// <exception cref="ArgumentNullException">The resource is <see langword="null"/>.</exception>
-        public bool TryGetBinding<TBinding>([NotNullWhen(true)] out TBinding? binding) where TBinding : class, ResourceBinding
+        public void Bind(Resource target, Action<ResourceModelContext, ResourceBinding> configure,
+            ResourceBindingOrder order = ResourceBindingOrder.ReferenceFirst)
         {
             ArgumentNullException.ThrowIfNull(resource);
-            binding = resource.Bindings.OfType<TBinding>().FirstOrDefault();
-            return binding is not null;
-        }
-    }
-
-    extension(ResourceModelContext context)
-    {
-        /// <summary>
-        /// Gets a configured local resource as the requested type and records it as a prerequisite of the
-        /// declaration being configured.
-        /// </summary>
-        /// <typeparam name="TResource">The type the resource must have.</typeparam>
-        /// <param name="resourceId">The ID of the resource.</param>
-        /// <returns>The resource configured earlier in this build.</returns>
-        /// <exception cref="KeyNotFoundException">The resource has not been configured in this model.</exception>
-        /// <exception cref="InvalidOperationException">The resource is not a <typeparamref name="TResource"/>.</exception>
-        public TResource Require<TResource>(ResourceId resourceId) where TResource : Resource
-        {
-            Resource resource = context.Require(resourceId);
-
-            return resource is TResource typed ? typed
-                : throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture,
-                    ErrorMessages.ResourceTypeMismatch, resourceId, typeof(TResource).Name));
+            ArgumentNullException.ThrowIfNull(configure);
+            resource.Bind(new ResourceBinding(target, order, configure));
         }
 
         /// <summary>
-        /// Gets a resource of the named application as the requested type.
+        /// Gets the first binding target of the requested resource type.
         /// </summary>
-        /// <remarks>
-        /// When <paramref name="tenant"/> and <paramref name="application"/> name the application being built, the
-        /// resource is a local one and is recorded as a prerequisite of the declaration being configured. Otherwise
-        /// it is read from the remote model of that application, and no prerequisite is recorded.
-        /// </remarks>
-        /// <typeparam name="TResource">The type the resource must have.</typeparam>
-        /// <param name="tenant">The tenant that owns the application.</param>
-        /// <param name="application">The application that declares the resource.</param>
-        /// <param name="resourceId">The ID of the resource.</param>
-        /// <returns>The resource of the named application.</returns>
-        /// <exception cref="ArgumentNullException">The context is <see langword="null"/>.</exception>
-        /// <exception cref="KeyNotFoundException">The application's model does not contain the resource.</exception>
-        /// <exception cref="InvalidOperationException">
-        /// No model of the application was added to this build, or the resource is not a
-        /// <typeparamref name="TResource"/>.
-        /// </exception>
-        public TResource Require<TResource>(
-            TenantName tenant,
-            ApplicationName application,
-            ResourceId resourceId) where TResource : Resource
+        public bool TryGetBoundResource<TResource>([NotNullWhen(true)] out TResource? target) where TResource : Resource
         {
-            ArgumentNullException.ThrowIfNull(context);
-
-            if (context.Tenant.Name == tenant && context.Application.Name == application)
-            {
-                return context.Require<TResource>(resourceId);
-            }
-
-            ResourceModel? model = context.RemoteModels.FirstOrDefault(model =>
-            {
-                return model.Tenant.Name.Equals(tenant) && model.Application.Name.Equals(application);
-            });
-
-            if (model is null)
-            {
-                throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture,
-                    ErrorMessages.RemoteModelMissing, application, tenant));
-            }
-
-            ResourceDefinition? definition = model.Definitions.FirstOrDefault(p => p.Resource.Id == resourceId);
-
-            if (definition is null)
-            {
-                throw new KeyNotFoundException(string.Format(CultureInfo.CurrentCulture,
-                    ErrorMessages.RemoteResourceMissing, resourceId, model.Application));
-            }
-
-            if (definition.Resource is not TResource resource)
-            {
-                throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture,
-                    ErrorMessages.ResourceTypeMismatch, resourceId, typeof(TResource).Name));
-            }
-
-            return resource;
-        }
-
-        /// <summary>
-        /// Gets the configured resource a typed reference names and records it as a prerequisite of the
-        /// declaration being configured.
-        /// </summary>
-        /// <typeparam name="TResource">The type of the referenced resource.</typeparam>
-        /// <param name="reference">The reference to resolve.</param>
-        /// <returns>The resource configured earlier in this build.</returns>
-        /// <exception cref="ArgumentException">The reference carries no ID.</exception>
-        /// <exception cref="KeyNotFoundException">The resource has not been configured in this model.</exception>
-        /// <exception cref="InvalidOperationException">The resource is not a <typeparamref name="TResource"/>.</exception>
-        public TResource Require<TResource>(ResourceReference<TResource> reference) where TResource : Resource
-        {
-            return context.Require<TResource>(reference.Id);
+            ArgumentNullException.ThrowIfNull(resource);
+            target = resource.Bindings.Select(binding => binding.Target).OfType<TResource>().FirstOrDefault();
+            return target is not null;
         }
     }
 

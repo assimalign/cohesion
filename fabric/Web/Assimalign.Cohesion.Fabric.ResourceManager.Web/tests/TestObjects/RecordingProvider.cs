@@ -8,7 +8,7 @@ namespace Assimalign.Cohesion.Fabric.ResourceManager.Web.Tests.TestObjects;
 /// <summary>
 /// A provider for one category that records each call and the context it reconciled.
 /// </summary>
-internal sealed class RecordingProvider : IResourceManagerProvider
+internal sealed class RecordingProvider : IResourceProvider
 {
     private readonly List<string> _log;
 
@@ -25,7 +25,7 @@ internal sealed class RecordingProvider : IResourceManagerProvider
 
     internal List<ResourceOperationContext> Reconciled { get; } = [];
 
-    public Task<ResourcePlan> PlanAsync(IResource resource, CancellationToken cancellationToken = default)
+    public Task<ResourcePlan> PlanAsync(Resource resource, CancellationToken cancellationToken = default)
     {
         _log.Add($"plan {resource.Id}");
         return Task.FromResult(new ResourcePlan());

@@ -2,14 +2,13 @@ using System;
 using System.Globalization;
 
 using Assimalign.Cohesion.Fabric.Internal;
-using Assimalign.Cohesion.Fabric.Serialization;
 
 namespace Assimalign.Cohesion.Fabric;
 
 /// <summary>
 /// Represents an application identity with a principal ID scoped to its tenant and application.
 /// </summary>
-public sealed class IdentityResource : Resource<IdentityResourceProperties>, IResourceReadable<IdentityResource>
+public sealed class IdentityResource : Resource<IdentityResourceProperties>
 {
     /// <summary>
     /// Creates an identity resource.
@@ -21,36 +20,18 @@ public sealed class IdentityResource : Resource<IdentityResourceProperties>, IRe
     /// </remarks>
     /// <param name="name">The identity name.</param>
     /// <exception cref="ArgumentException"><paramref name="name"/> is empty or whitespace.</exception>
-    public IdentityResource(ResourceName name)
+    public IdentityResource(ResourceName name) : base(name, ResourceCategory.Identity)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(name.Value, nameof(name));
-        Name = name;
-        Category = ResourceCategory.Identity;
         Properties = new IdentityResourceProperties(this);
     }
 
-    /// <inheritdoc />
-    public override ResourceName Name { get; }
 
     /// <inheritdoc />
-    public override ResourceCategory Category { get; }
+    protected override bool RequiresApplicationForDerivedState => true;
 
     /// <inheritdoc />
-    static ResourceCategory IResourceReadable<IdentityResource>.Category => ResourceCategory.Identity;
-
-    /// <inheritdoc />
-    /// <remarks>The principal ID is not read: it is computed again from <paramref name="address"/>.</remarks>
-    static IdentityResource IResourceReadable<IdentityResource>.Read(ResourceAddress address, ResourceModelReader reader)
-    {
-        var identity = new IdentityResource(address.Resource.Name);
-        identity.Properties.Description = reader.ReadString("description");
-        identity.Properties.IdentityId = IdentityId.FromResource(address);
-        return identity;
-    }
-
-    /// <inheritdoc />
-    protected override void WriteProperties(ResourceModelWriter writer)
-        => writer.WriteString("description", Properties.Description);
+    protected override void OnPropertiesUpdated(ResourceAddress address)
+        => Properties!.IdentityId = IdentityId.FromResource(address);
 
     /// <summary>
     /// Grants a declared role to this identity on a scope.
@@ -76,15 +57,26 @@ public sealed class IdentityResource : Resource<IdentityResourceProperties>, IRe
         ArgumentException.ThrowIfNullOrWhiteSpace(scopeId.Value, nameof(scopeId));
         foreach (var binding in Bindings)
         {
-            if (binding is IdentityRoleAssignmentResourceBinding existing && existing.AssignmentName == assignmentName)
+            if (binding.Target is IdentityRoleAssignmentResource existing && existing.Name == assignmentName)
             {
-                return existing.Grants(roleId, scopeId) ? this
+                return existing.Properties!.RoleId == roleId && existing.Properties.ScopeId == scopeId ? this
                     : throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture,
                         IdentityErrorMessages.IdentityRoleAssignmentConflict, Id, assignmentName));
             }
         }
 
-        Bind(new IdentityRoleAssignmentResourceBinding(this, new IdentityRoleAssignmentResource(assignmentName), roleId, scopeId));
+        var assignment = new IdentityRoleAssignmentResource(assignmentName);
+        assignment.Properties!.IdentityResourceId = Id;
+        assignment.Properties.RoleId = roleId;
+        assignment.Properties.ScopeId = scopeId;
+        Bind(new ResourceBinding(assignment, ResourceBindingOrder.OwnerFirst, static (context, binding) =>
+        {
+            var grant = (IdentityRoleAssignmentResource)binding.Target!;
+            var properties = grant.Properties!;
+            context.Require<IdentityRoleDefinitionResource>(properties.RoleId).Properties!.AssignRoleId(context);
+            context.Require<IdentityResource>(properties.IdentityResourceId).AssignPrincipal(context);
+            grant.RefreshProperties(new ResourceAddress(context.Scope, grant.Id));
+        }));
         return this;
     }
 
@@ -121,11 +113,11 @@ public sealed class IdentityResource : Resource<IdentityResourceProperties>, IRe
         return AddRoleAssignment(assignmentName ?? DeriveAssignmentName(role.Id), role.Id, scopeId);
     }
 
-    internal static IdentityId GetPrincipalId(IResourceModelContext context, ResourceId identityId)
-        => IdentityId.FromResource(new ResourceAddress(context.Application, identityId));
+    internal static IdentityId GetPrincipalId(ResourceModelContext context, ResourceId identityId)
+        => IdentityId.FromResource(new ResourceAddress(context.Scope, identityId));
 
-    internal void AssignPrincipal(IResourceModelContext context)
-        => Properties.IdentityId = GetPrincipalId(context, Id);
+    internal void AssignPrincipal(ResourceModelContext context)
+        => Properties!.IdentityId = GetPrincipalId(context, Id);
 
     private ResourceName DeriveAssignmentName(ResourceId roleId)
     {

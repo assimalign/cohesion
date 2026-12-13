@@ -29,7 +29,7 @@ public sealed class WebResourceProviderTests
         };
         var validation = new ResourceValidationContext();
         var model = new ResourceModelBuilder(new ApplicationId(new TenantId("local"), "storefront")).AddResource(web).Build();
-        await model.Definitions[0].ValidateAsync(validation);
+        await model.Definitions[0].Resource.ValidateAsync(validation);
         validation.Diagnostics.ShouldBeEmpty();
 
         var plan = await new WebResourceProvider().PlanAsync(web);

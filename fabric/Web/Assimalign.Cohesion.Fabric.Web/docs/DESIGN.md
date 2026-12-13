@@ -27,15 +27,14 @@ Web resource through `WithIdentity`, which `Fabric.Identity` adds to every resou
 
 ## The resource follows the shared shape
 
-`WebResource` has the shape every fabric resource has (decided 2026-12-08): it takes its name in its constructor,
-holds a `Properties` object with settable members, writes and reads itself through the resource model document,
-and returns its own definition.
+`WebResource` takes its name in its constructor, holds a `Properties` object, and returns its own definition.
+The internal JSON converter reads and writes the Web properties. The Fabric source generator registers it by category.
 
 | Piece | Type | Holds |
 | --- | --- | --- |
 | Resource | `WebResource : ProgramResource<WebResourceProperties>` | The name, the category `cohesion.web/app`, the bindings |
 | Properties | `WebResourceProperties : ProgramResourceProperties` | `Program`, `Cors`, `UpstreamUrl` |
-| Definition | `WebResourceDefinition` | The validation rules and the writable list |
+| Definition | `WebResourceDefinition` | The validation rules |
 
 **Why `Program` is on the base properties.** `Fabric.Programs` declares `ProgramInfo` for program project paths,
 assembly names and published images. `builder.Web.AddProject<TProject>` sets the project path and assembly name
@@ -85,10 +84,10 @@ neither rule is checked twice in two forms.
 
 ## What a change may replace
 
-The definition's writable list holds one property, `cors`. A change through the resource manager's API may replace
-the cross-origin settings of a deployed Web application and nothing else (the writable list was decided
-2026-12-07). The program and the upstream URL change only through a deploy. The same CORS value reader
-and writer serve the resource document and structured HTTP property changes.
+The resource manager can replace `program`, `cors`, and `upstreamUrl`. Each property has a getter and setter
+on `WebResourceProperties` or its base class, `ProgramResourceProperties`. The converter reuses the same
+value readers and writers for the full resource document and structured HTTP property changes. A change can
+clear `upstreamUrl` by supplying an explicit null.
 
 ## Error model
 

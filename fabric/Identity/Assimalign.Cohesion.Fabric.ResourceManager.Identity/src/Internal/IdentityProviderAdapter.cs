@@ -9,8 +9,8 @@ namespace Assimalign.Cohesion.Fabric.ResourceManager.Identity.Internal;
 /// Operates one identity category through an identity provider: an empty plan, a typed apply, and a removal.
 /// </summary>
 /// <typeparam name="TResource">The resource type of the category.</typeparam>
-internal abstract class IdentityProviderAdapter<TResource> : IResourceManagerProvider
-    where TResource : class, IResource
+internal abstract class IdentityProviderAdapter<TResource> : IResourceProvider
+    where TResource : Resource
 {
     protected IdentityProviderAdapter(IdentityProvider provider, ResourceCategory category)
     {
@@ -22,7 +22,7 @@ internal abstract class IdentityProviderAdapter<TResource> : IResourceManagerPro
 
     protected IdentityProvider Provider { get; }
 
-    public Task<ResourcePlan> PlanAsync(IResource resource, CancellationToken cancellationToken = default)
+    public Task<ResourcePlan> PlanAsync(Resource resource, CancellationToken cancellationToken = default)
     {
         Require(resource);
         cancellationToken.ThrowIfCancellationRequested();
@@ -44,7 +44,7 @@ internal abstract class IdentityProviderAdapter<TResource> : IResourceManagerPro
     protected abstract ValueTask<ResourceReconcileResult> ApplyAsync(TResource resource, ResourceOperationContext context,
         CancellationToken cancellationToken);
 
-    private static TResource Require(IResource resource)
+    private static TResource Require(Resource resource)
     {
         ArgumentNullException.ThrowIfNull(resource);
         return resource as TResource ?? throw new ArgumentException(string.Format(CultureInfo.CurrentCulture,

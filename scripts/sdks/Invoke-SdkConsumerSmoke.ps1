@@ -73,10 +73,16 @@ $workingDirectory = [System.IO.Path]::GetFullPath($WorkingDirectory)
 $workspace = Join-Path $workingDirectory ([Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $workspace -Force | Out-Null
 
-$requiredPackageId = @(
+$sdkPackageId = @(
     'Assimalign.Cohesion.Sdk'
     'Assimalign.Cohesion.Sdk.Web'
     'Assimalign.Cohesion.Sdk.Database'
+)
+$hasFabricSample = Test-Path -LiteralPath (Join-Path $SampleDirectory 'Fabric/BookStore.ResourceManager/BookStore.ResourceManager.csproj') -PathType Leaf
+if ($hasFabricSample) {
+    $sdkPackageId += 'Assimalign.Cohesion.Sdk.Fabric.Resources', 'Assimalign.Cohesion.Sdk.Fabric.ResourceManager'
+}
+$requiredPackageId = $sdkPackageId + @(
     'Assimalign.Cohesion.Core'
     'Assimalign.Cohesion.ObjectMapping'
     'Assimalign.Cohesion.App.Ref'
@@ -86,6 +92,10 @@ $requiredPackageId = @(
     'Assimalign.Cohesion.App.Database.Ref'
     "Assimalign.Cohesion.App.Database.Runtime.$RuntimeIdentifier"
 )
+if ($hasFabricSample) {
+    $requiredPackageId += 'Assimalign.Cohesion.Fabric', 'Assimalign.Cohesion.Fabric.Programs',
+        'Assimalign.Cohesion.Fabric.ResourceManager.Provider', 'Assimalign.Cohesion.Fabric.Web'
+}
 $missingPackage = @(
     $requiredPackageId |
         Where-Object {
@@ -123,11 +133,7 @@ $nuget.Save($nugetPath)
     -PackageDirectory $packageDirectory `
     -Version $Version `
     -OutputDirectory $workspace `
-    -SdkPackageId @(
-        'Assimalign.Cohesion.Sdk'
-        'Assimalign.Cohesion.Sdk.Web'
-        'Assimalign.Cohesion.Sdk.Database'
-    )
+    -SdkPackageId $sdkPackageId
 
 $profiles = @(
     [pscustomobject]@{
@@ -220,4 +226,13 @@ foreach ($profile in $profiles) {
     Write-Host "$($profile.Name) output asserted: $output"
 }
 
+if ($hasFabricSample) {
+    Push-Location -LiteralPath (Join-Path $workspace 'Fabric')
+    try {
+        & (Join-Path $repositoryDirectory 'fixtures/SdkSmoke/Fabric/Verify.ps1') -SampleDirectory (Get-Location).Path
+    }
+    finally {
+        Pop-Location
+    }
+}
 Write-Host "SDK consumer smoke passed for $RuntimeIdentifier at version $Version."

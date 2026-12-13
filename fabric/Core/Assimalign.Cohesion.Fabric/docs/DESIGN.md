@@ -17,12 +17,13 @@ application and resource names.
 | --- | --- |
 | `TenantId` | `tenants/{tenant}` |
 | `ApplicationId` | `tenants/{tenant}/applications/{application}` |
+| `ResourceScope` | The path of the owning `TenantId` or `ApplicationId` |
 | `ResourceCategory` | `{namespace}/{type}` |
 | `ResourceId` | `{namespace}/{type}/{name}` |
-| `ResourceAddress` | `tenants/{tenant}/applications/{application}/providers/{namespace}/{type}/resources/{name}` |
+| `ResourceAddress` | `{scope}/providers/{namespace}/{type}/resources/{name}` |
 
 A `ResourceId` carries no tenant or application, so a model can move between applications without rewriting its
-resources. A `ResourceAddress` pairs it with an application when the full location is needed. The namespace `tenants`
+resources. A `ResourceAddress` pairs it with its owning scope when the full location is needed. The namespace `tenants`
 is reserved, so a resource ID can never be read as a tenant or application ID.
 
 **An area adds its category and ID helper as static extension members** (decided 2026-12-08):
@@ -35,20 +36,15 @@ category, so adding an area changes no root file.
 object. The rejected alternative was an immutable record per resource: a declaration callback reads other resources
 and sets properties step by step, and a builder type per resource would have doubled every area's surface.
 
-**The build creates the definition** (decided 2026-12-06). After every declaration has run, the model builder calls
-`Resource.CreateDefinition(dependsOn)` once per resource. A package overrides it to return its own
-`ResourceDefinition<TResource>` for its prerequisites and validation:
-
-- `DependsOn`, the IDs of the resources in the same model that must be applied first.
-- `ValidateAsync`, the rules on the resource's properties. A broken rule is a `ResourceDiagnostic` with a code and the
-  path of the property, added to the `ResourceValidationContext`. Construction checks arguments only, so a model with
-  several mistakes reports all of them.
+The builder wraps each resource in a `ResourceDefinition` with its category. The resource holds its local
+prerequisites in `DependsOn` and implements `ValidateAsync`. Validation reports a diagnostic code and property path
+for each broken rule. Resource Manager can run the same checks after reading a manifest or applying a patch.
 
 Call `Resource.Copy()` or use `Detach()` within a resource to prepare a copy for a desired-state transformation. The typed
 resource copies the properties object so the transformation can replace a property on the copy. Bindings
 and the values of properties the transformation leaves alone are shared.
 
-**Metadata belongs to the resource.** `IResource.Metadata` starts as an empty, ordinal dictionary on `Resource`.
+**Metadata belongs to the resource.** `Resource.Metadata` starts as an empty, ordinal dictionary on `Resource`.
 An AppHost fills it during declaration for people and tools that read resources. Each detached resource gets its
 own dictionary.
 
@@ -66,15 +62,19 @@ flowchart TD
 
 1. Each deferred step (`Configure`) runs, and its registrations take the step's place in the order.
 2. Every remote model resolves. A resolver sees no local resource yet.
-3. Every local declaration runs. `IResourceModelContext.Require(id)` returns a resource declared earlier and records
+3. Every local declaration runs. `ResourceModelContext.Require(id)` returns a resource declared earlier and records
    it as a prerequisite of the one being declared. It throws `KeyNotFoundException` when the resource has not been
    configured.
 4. Bindings expand. The builder snapshots a resource's bindings when it reaches that resource, runs each binding's
    `Configure`, and registers the bound resource, which is expanded in turn. A resource that gains or loses a binding
    during this pass fails the build.
-5. Each resource creates its definition from its final prerequisites.
+5. The builder resolves binding targets by ID, records the final prerequisites, and wraps each resource with its category.
 
 A second `Build()` runs every callback again, so a declaration creates its resource inside the callback.
+
+The builder binds the complete model to one scope. A declaration can inspect `context.Scope` or call
+`context.Require<TResource>(scope, id)` to select a resource declared locally or in an imported model.
+Only a local lookup adds a prerequisite to the declaration.
 
 **A binding orders two resources.** `ResourceBindingOrder.ReferenceFirst`, the default, makes the owner depend on the
 bound resource. `OwnerFirst` makes the bound resource depend on the owner. Identity is built on this: an identity
@@ -89,46 +89,41 @@ so a resource manager resolves it at deployment and no string is interpolated.
 
 ## The document
 
-`ResourceModelSerializer.Default` writes a model as JSON and reads it back. The envelope belongs to this project and
-each resource's converter maps its properties:
+The default serializer writes the owner's canonical path in `scope` and an ordered array of definitions. A tenant
+foundation can use `"scope": "tenants/contoso"`. An application in that tenant uses its full application path.
+Each definition pairs its
+category with a resource. The JSON converter for that category reads and writes the resource's desired properties.
 
 ```json
 {
-  "application": "tenants/contoso/applications/storefront",
-  "resources": [
+  "scope": "tenants/contoso/applications/storefront",
+  "definitions": [
     {
-      "id": "cohesion.web/app/api",
-      "dependsOn": ["cohesion.identity/identity/api"],
-      "bindings": [{ "resource": "cohesion.identity/identity/api" }],
-      "metadata": { "owner": "payments" },
-      "properties": { }
+      "category": "cohesion.web/app",
+      "resource": {
+        "id": "cohesion.web/app/api",
+        "name": "api",
+        "properties": { "program": { "projectPath": "src/Api.csproj" } }
+      }
     }
   ]
 }
 ```
 
-`dependsOn`, `bindings`, and `metadata` are written only when they have entries. A binding writes `"order": "ownerFirst"`
-only for that order. The legacy `allowStateChange` field is accepted on read and omitted on write.
-The `metadata` object accepts unique, nonempty, case-sensitive keys and string values. An invalid entry fails with
-`InvalidDataException` naming the field.
+The reader accepts the legacy `application` field as an application scope. If a document contains both
+`application` and `scope`, their paths must match. In code, `model.Scope.IsTenant(out var tenant)` and
+`model.Scope.IsApplication(out var application)` expose the typed owner.
 
-**Options register converters by category.** `ResourceModelSerializerOptions.Converters` selects the
-`ResourceModelConverter` that reads and writes each `IResource`. Packages expose registration extensions for
-their internal converters. A reader starts on a value token and advances explicitly. A writer emits property names,
-values, and container boundaries in order. The default implementation keeps JSON types inside the serializer.
+A resource carries its own `bindings`, `dependsOn` and string-valued `metadata` when populated. A binding carries
+the target resource ID and writes `"order": "ownerFirst"` for reverse deployment order. The reader accepts
+definition-level `dependsOn` from the Storefront example and requires agreement when both locations are present.
 
-**Unknown fields are fatal.** The reader records each property it hands out. After a resource has read its
-properties, and again after the envelope is read, `EnsureAllRead` throws `InvalidDataException` naming the property
-that nobody read. The JSON parser refuses a duplicated field.
-A category that the serializer options do not list, a duplicated ID, a prerequisite
-or binding that names a missing resource, and a resource whose converter throws all refuse the document with
-`InvalidDataException`.
+After reading all definitions, the model reader reconnects each binding to the typed resource instance with that ID.
+It restores prerequisites implied by bindings and refreshes derived properties using the resource's scoped address. A standalone
+resource document carries the target IDs. Resolving those targets requires the containing model.
 
-**A read model is not built again.** A read resource carries the bindings that were written, so prerequisites and
-order survive, and no binding callback runs a second time.
-
-A standalone resource document uses the same entry reader and writer, with binding target IDs
-and order. A complete model read also resolves the targets.
+The JSON reader rejects malformed envelopes, duplicate IDs, unrecognized categories and missing local references.
+Provider converters validate their own properties. The built-in converters also reject unknown property names.
 
 ## Error model
 
@@ -137,22 +132,23 @@ and order. A complete model read also resolves the targets.
 | A malformed name or ID | `FormatException`; `ArgumentException` for a value that is empty |
 | A resource required before it is configured | `KeyNotFoundException` |
 | A build that breaks a rule of the builder (bindings changed during expansion) | `InvalidOperationException` |
-| A document that cannot be read | `InvalidDataException` |
+| A JSON manifest that cannot be read | `JsonException` |
 | A broken rule on a resource's properties | No exception: a `ResourceDiagnostic` |
 
 Messages come from `src/Properties/ErrorMessages.resx`.
 
 ## AOT posture
 
-Converters access the desired properties through normal typed members. The JSON implementation uses
-`Utf8JsonWriter` and `JsonDocument` directly.
+The Fabric package ships a source generator. It discovers concrete, accessible
+`ResourceJsonConverter<TResource>` implementations with a parameterless constructor and emits category registration
+at compile time. Registration works on the first manifest read, before the application constructs any provider types.
+Provider converters use source-generated JSON metadata or read and write tokens directly.
 
 ## Extending
 
-A new resource type lives in an area package and follows the area design rules in
-[`.claude/rules/fabric.md`](../../../../.claude/rules/fabric.md): derive from `Resource<TProperties>`, add the
-category and the ID helper as static extension members, and override `CreateDefinition` when the type has rules.
-Supply a separate converter for a serialized category and register it in the serializer options.
+Define a resource and its desired properties in the provider package. Implement validation on the resource and add
+an internal JSON converter for its category. A consuming application can then use `ResourceModelSerializer.Default`
+for both reading and writing. Another format can implement the four stream methods on `ResourceModelSerializer`.
 
 ## Non-goals
 
