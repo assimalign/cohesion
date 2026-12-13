@@ -1,0 +1,16 @@
+{
+    // Deviates from the repo MSBuild and CohesionVersion rules per design decision.
+    // VS Code loads a JavaScript bundle and vsce needs its own numeric package version.
+    // Deviates from the repo xUnit and Shouldly rules for these Node and Electron tests.
+    "compilerOptions": {
+        "target": "ES2022",
+        "module": "Node16",
+        "strict": true,
+        "noUnusedLocals": true,
+        "noUnusedParameters": true,
+        "outDir": "out",
+        "rootDir": ".",
+        "types": ["node", "vscode"]
+    },
+    "include": ["src/**/*.ts", "tests/**/*.ts"]
+}

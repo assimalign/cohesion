@@ -63,7 +63,7 @@ Developer tooling lives under `tooling/` — the `cohesion` CLI, repository dev 
 
 ## Extensions
 
-The [Visual Studio extension](extensions/VisualStudio/README.md) browses Cohesion tools and runs queries in Visual Studio 2026. The `dotnet new` project templates live under [`tooling/templates/`](tooling/templates/).
+The [Visual Studio 2026](extensions/VisualStudio/README.md) and [VS Code](extensions/VSCode/README.md) extensions browse Cohesion tools and run queries through the same native host. The `dotnet new` project templates live under [`tooling/templates/`](tooling/templates/).
 
 # Repository Structure
 
@@ -75,7 +75,7 @@ Cohesion is a mono repository that contains all the source code, extensions, and
 | `./assets`      | Shared assets: the published `appconfig` JSON schemas (see [assets/schemas](assets/schemas/README.md)) and branding. |
 | `./build`       | Custom MSBuild infrastructure: centralized targets, package versions, and build tasks shared by every project. |
 | `./docs`        | Repository-level documentation (delivery roadmap, service design, build system, versioning).               |
-| `./extensions`  | IDE and platform integrations (Visual Studio extension); `dotnet new` templates moved to `./tooling/templates`. |
+| `./extensions`  | Visual Studio and VS Code integrations. |
 | `./fabric`      | Application model rebuild. See [fabric/README.md](fabric/README.md). |
 | `./fixtures`    | Repository-wide integration, resource-generation, and isolated SDK consumer checks.                       |
 | `./libraries`   | Foundation libraries (L1) — every Cohesion building block. `libraries/App` produces the `App` hosting-kernel framework and holds the pack logic every framework shares. |
