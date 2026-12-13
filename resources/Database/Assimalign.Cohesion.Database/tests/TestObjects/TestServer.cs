@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Net;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -38,6 +39,8 @@ internal sealed class TestServer : DatabaseServer
     public bool Running => IsRunning;
 
     public override IReadOnlyCollection<DatabaseServerSession> Sessions => _sessions.AsReadOnly();
+
+    internal void Bind(EndPoint endPoint) => SetEndPoint(endPoint);
 
     protected override Task StartCoreAsync(CancellationToken cancellationToken)
     {

@@ -1165,6 +1165,16 @@
     <value>SELECT DISTINCT ON expressions must match the initial ORDER BY expressions.</value>
   </data>
   <data name="CheckSubquery" xml:space="preserve"><value>cannot use subquery in check constraint</value></data>
+  <data name="LockRowsAggregate" xml:space="preserve"><value>A locking SELECT cannot use aggregate functions.</value></data>
+  <data name="LockRowsWindow" xml:space="preserve"><value>A locking SELECT cannot use window functions.</value></data>
+  <data name="LockRowsSetFunction" xml:space="preserve"><value>A locking SELECT cannot project a set-returning function.</value></data>
+  <data name="LockRowsSystem" xml:space="preserve"><value>A system relation cannot be a row lock target.</value></data>
+  <data name="LockRowsView" xml:space="preserve"><value>A view cannot be a row lock target.</value></data>
+  <data name="LockRowsDerived" xml:space="preserve"><value>A derived table or common table expression cannot be a row lock target.</value></data>
+  <data name="LockRowsOuter" xml:space="preserve"><value>The nullable side of an outer join cannot be a row lock target.</value></data>
+  <data name="LockRowsTarget" xml:space="preserve"><value>Each row lock target must identify a single relation in FROM. Use its alias when present.</value></data>
+  <data name="LockRowsUnavailable" xml:space="preserve"><value>Could not obtain a lock on relation '{0}.{1}' or one of its rows (NOWAIT, SQLSTATE 55P03).</value></data>
+  <data name="LockRowsLimit" xml:space="preserve"><value>A locking SELECT can lock at most {0} distinct rows. Use a smaller LIMIT.</value></data>
   <data name="FunctionOutputNames" xml:space="preserve"><value>Function output columns must have unique, nonempty names.</value></data>
   <data name="FunctionOutputWidth" xml:space="preserve"><value>Function '{0}' requires {1} output columns. Its SELECT returns {2}.</value></data>
   <data name="FunctionOutputType" xml:space="preserve"><value>Function '{0}' returns {2} at column {1}, which cannot be assigned to {3}.</value></data>

@@ -109,6 +109,7 @@ public sealed partial class SqlQueryParser : QueryParser
             (IsAtEnd(ref lexer) || lexer.Current.Type == TokenType.Semicolon);
         int firstTokenPosition = lexer.Current.Position;
         string firstToken = CurrentText(ref lexer);
+        bool cursorLock = IsWord(ref lexer, "DECLARE") && RejectLockingCursor(lexer);
         SqlQueryExpression expression;
 
         if (IsWord(ref lexer, "COPY")) { expression = ParseCopy(ref lexer); }
@@ -135,7 +136,7 @@ public sealed partial class SqlQueryParser : QueryParser
 
             if (keyword.Equals("WITH", StringComparison.OrdinalIgnoreCase))
             {
-                expression = ParseWith(ref lexer);
+                expression = ParseWith(ref lexer, topLevel: true);
             }
             else if (keyword.Equals("EXPLAIN", StringComparison.OrdinalIgnoreCase))
             {
@@ -143,7 +144,7 @@ public sealed partial class SqlQueryParser : QueryParser
             }
             else if (keyword.Equals("SELECT", StringComparison.OrdinalIgnoreCase))
             {
-                expression = ParseQueryExpression(ref lexer);
+                expression = ParseQueryExpression(ref lexer, topLevel: true);
             }
             else if (keyword.Equals("INSERT", StringComparison.OrdinalIgnoreCase))
             {
@@ -194,7 +195,7 @@ public sealed partial class SqlQueryParser : QueryParser
         }
         else if (lexer.Current.Type == TokenType.LeftParen)
         {
-            expression = ParseQueryExpression(ref lexer);
+            expression = ParseQueryExpression(ref lexer, topLevel: true);
         }
         else if (IsWord(ref lexer, "START"))
         {
@@ -221,7 +222,7 @@ public sealed partial class SqlQueryParser : QueryParser
             RejectLexicalErrors(preflightLexer);
             int lexicalCount = _parseDiagnostics.Count;
             bool copyQuery = expression is SqlCopyToExpression && PositionCopyQueryScan(ref preflightLexer);
-            hasUnsupportedClause = TryFindUnsupportedClause(preflightLexer,
+            hasUnsupportedClause = !cursorLock && TryFindUnsupportedClause(preflightLexer,
                 expression is SqlCreateFunctionExpression { Body: SqlSubqueryExpression }, copyQuery,
                 out unsupportedClause, out unsupportedLocation);
             int preflightClauseStart = hasUnsupportedClause ? unsupportedLocation.Start : -1;
@@ -321,7 +322,7 @@ public sealed partial class SqlQueryParser : QueryParser
         }
 
         // Check for unknown command. Text made only of stray characters has none to name.
-        if (expression.CommandType == SqlQueryCommandType.Unknown && !onlyStrayCharacters &&
+        if (expression.CommandType == SqlQueryCommandType.Unknown && !onlyStrayCharacters && !cursorLock &&
             (!hasUnsupportedClause || !IsUnsupportedClauseStart(firstToken)))
         {
             statement.AddDiagnostic(new Diagnostic
@@ -951,8 +952,8 @@ public sealed partial class SqlQueryParser : QueryParser
         bool analyze = IsWord(ref lexer, "ANALYZE");
         if (analyze) { Advance(ref lexer); }
         SqlQueryExpression statement;
-        if (IsWord(ref lexer, "WITH")) { statement = ParseWith(ref lexer); }
-        else if (StartsQuery(lexer, queryExpected: true)) { statement = ParseQueryExpression(ref lexer); }
+        if (IsWord(ref lexer, "WITH")) { statement = ParseWith(ref lexer, topLevel: true); }
+        else if (StartsQuery(lexer, queryExpected: true)) { statement = ParseQueryExpression(ref lexer, topLevel: true); }
         else if (IsWord(ref lexer, "INSERT")) { statement = ParseInsert(ref lexer); }
         else if (IsWord(ref lexer, "MERGE")) { statement = ParseMerge(ref lexer); }
         else if (IsWord(ref lexer, "UPDATE")) { statement = ParseUpdate(ref lexer); }

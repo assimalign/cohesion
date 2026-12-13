@@ -541,7 +541,8 @@ public sealed partial class SqlQueryParser
             finally { _parenthesisDepth--; }
             if (lexer.Current.Type == TokenType.RightParen) { Advance(ref lexer); }
             else { AddSyntaxDiagnostic(ref lexer, ErrorMessages.QueryParserParseRelationReferenceVoid2); }
-            if (!IsKeyword(ref lexer, "AS") && (!IsIdentifierOrKeyword(ref lexer) || IsStatementBoundaryKeyword(ref lexer)))
+            if (!IsKeyword(ref lexer, "AS") && (!IsIdentifierOrKeyword(ref lexer) ||
+                IsStatementBoundaryKeyword(ref lexer) || TryReadSelectLockingStrength(lexer, out _)))
             {
                 return new SqlJoinedTableReference(item);
             }
@@ -615,7 +616,7 @@ public sealed partial class SqlQueryParser
         // Bare and schema-qualified table names and explicit aliases are unambiguous.
         // In "LATERAL name", the second name begins the operand.
         if (lexer.Current.Type is TokenType.Eof or TokenType.Dot or TokenType.Semicolon or TokenType.RightParen or TokenType.Comma ||
-            IsKeyword(ref lexer, "AS")) { return false; }
+            IsKeyword(ref lexer, "AS") || TryReadSelectLockingStrength(lexer, out _)) { return false; }
         return !IsStatementBoundaryKeyword(ref lexer) || IsKeyword(ref lexer, "SELECT") ||
             IsKeyword(ref lexer, "WITH") || IsKeyword(ref lexer, "VALUES");
     }

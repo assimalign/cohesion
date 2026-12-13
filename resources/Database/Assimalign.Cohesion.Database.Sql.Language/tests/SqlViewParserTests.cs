@@ -51,7 +51,7 @@ public sealed class SqlViewParserTests
     [InlineData("CREATE VIEW v AS SELECT a FROM t WITH CHECK OPTION", "CHECK OPTION")]
     [InlineData("CREATE VIEW v AS SELECT a FROM t WITH LOCAL CHECK OPTION", "CHECK OPTION")]
     [InlineData("CREATE VIEW v AS SELECT a FROM t WITH CASCADED CHECK OPTION", "CHECK OPTION")]
-    [InlineData("CREATE VIEW v AS SELECT a FROM t WINDOW w AS (ORDER BY a GROUPS CURRENT ROW) FOR UPDATE", "FOR UPDATE/SHARE")]
+    [InlineData("CREATE VIEW v AS SELECT a FROM t WINDOW w AS (ORDER BY a GROUPS CURRENT ROW) FOR NO KEY UPDATE", "FOR NO KEY UPDATE")]
     public void Parse_ExcludedViewForm_ShouldRejectAtDeclaration(string sql, string form)
     {
         // Arrange

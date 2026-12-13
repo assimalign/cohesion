@@ -12,6 +12,23 @@ records the constructor, options and analyzer decisions. Grammar, diagnostics an
 corpora retain their existing behavior.
 
 
+## SELECT locking clauses
+
+Only the statement root and the query described by EXPLAIN can carry a lock.
+The parser passes this context through grouping parentheses and the main query
+after WITH. Subqueries, CTE definitions and query consumers such as INSERT start
+in a nested context. A parenthesized query can become a set operand after its
+tail has parsed, so constructing a set operation also checks both operands.
+
+`SqlSelectExpression.Locking` shares the optional payload used by named
+windows and DISTINCT ON. Ordinary SELECT nodes keep their allocation size.
+The renderer emits the strength after pagination, the OF names in source order
+and any explicit wait policy. These are contextual SELECT forms. They reserve
+no new keywords and leave the declared-clause count unchanged. The parser rejects
+set operations, DISTINCT, GROUP BY and HAVING. The SQL engine resolves targets,
+functions and physical row identities before acquiring row locks.
+See [SELECT locking clauses](DIALECT.md#select-locking-clauses) for the codes.
+
 ## Root sort spill conformance (#1789)
 
 Set-operation and nested-loop conformance covers input-order stages, partition-local bag
@@ -253,7 +270,8 @@ independent subquery aggregates remain allowed. Outer-only subquery aggregates
 owned by the recursive level also report CS01061, including projection, HAVING and
 ORDER BY subqueries over grouped recursive inputs (PostgreSQL
 `src/backend/parser/parse_agg.c:646-690,1327-1334`). Top-level recursive UNION ORDER BY,
-LIMIT/FETCH, OFFSET and FOR UPDATE/SHARE use CK00001. SEARCH/CYCLE, CREATE RECURSIVE
+LIMIT/FETCH and OFFSET use CK00001. A locking clause in the CTE body reports
+CS01079. SEARCH/CYCLE, CREATE RECURSIVE
 VIEW, nested WITH and modifying CTE bodies remain CK00001.
 
 SQ-R2 executes the anchor once, then evaluates the recursive term over only the
@@ -301,12 +319,10 @@ IsRecursiveScope records the list modifier on each AST definition, independently
 of whether it self-references. Binding retains the existing case-insensitive name
 rules, requires complete output-name lists and conservatively makes recursive
 columns nullable. Independent ready definitions retain declaration-order priority.
-Complete FOR UPDATE, FOR NO KEY UPDATE, FOR SHARE and FOR KEY SHARE strengths
-are recognized only in the SELECT tail and refused with CK00001, including in
-subqueries and CTE bodies (PostgreSQL `src/backend/parser/gram.y:13119-13176,13803-13840`).
-Qualified identifiers and implicit aliases retain their ordinary parsing; incomplete
-strengths remain syntax errors. FOR is in the recognized-unsupported vocabulary and
-keyword-disposition corpus, without becoming a reserved identifier.
+Of the locking strengths, only FOR NO KEY UPDATE and FOR KEY SHARE remain in
+the recognized-unsupported vocabulary. The SELECT tail recognizes complete
+strengths. Qualified identifiers and implicit aliases retain their ordinary
+parsing and incomplete strengths remain syntax errors.
 
 Plain WITH before MERGE shares SELECT CTE binding and materialization. WITH RECURSIVE
 before MERGE refuses at the RECURSIVE token with CK00001, even for acyclic lists,

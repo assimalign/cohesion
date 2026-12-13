@@ -34,7 +34,7 @@ internal sealed partial class SqlPlanner
             allColumns.AddRange(first.Columns);
             output.AddRange(Enumerable.Range(0, first.Columns.Count));
         }
-        bool treeNeeded = forceTree || from.Any(NeedsJoinTree);
+        bool treeNeeded = forceTree || queryOwner?.Locking is not null || from.Any(NeedsJoinTree);
         SqlJoinTree? whole = treeNeeded && target is not null ? new(0) : null;
         foreach (var item in from)
         {

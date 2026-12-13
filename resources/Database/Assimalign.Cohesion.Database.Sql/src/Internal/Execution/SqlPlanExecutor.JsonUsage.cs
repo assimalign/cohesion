@@ -19,6 +19,8 @@ internal sealed partial class SqlPlanExecutor
         if (plan is SqlRelationPlan relation && (JsonProjections(relation.OutputProjections, token) || JsonCounts(plan, token))) { return true; }
         switch (plan)
         {
+            case SqlLockRowsPlan locking:
+                return PlanUsesJson(locking.Input, token);
             case SqlRowScanPlan scan:
                 foreach (var row in scan.Rows) { if (JsonExpressions(row, token)) { return true; } }
                 foreach (var query in scan.Queries) { if (PlanUsesJson(query.Query, token)) { return true; } }

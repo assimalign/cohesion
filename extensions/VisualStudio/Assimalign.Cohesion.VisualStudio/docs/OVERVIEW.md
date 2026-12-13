@@ -1,0 +1,62 @@
+# Cohesion for Visual Studio
+
+The extension opens the [IDE tools](../../../../tooling/Ide/Assimalign.Cohesion.Ide/docs/OVERVIEW.md)
+in Visual Studio 2026. The VSIX includes the native host, so there is no separate tool server to
+configure. See [Build and test](../README.md) for installation prerequisites.
+
+## Run a query
+
+1. Open **View → Other Windows → Cohesion**. The new tab initially docks beside Solution Explorer.
+2. Choose **Database** and expand **Running locally**. A program running in the Local environment
+   publishes its engines and open databases. Expand a SQL database and its schema to inspect
+   **Tables** and **Views**. Select a node to see its name, type and description.
+3. Double-click the database for its default action or choose **New SQL query** from its context
+   menu. The editor opens a scratch file such as `sample 1.csql`. OQL and GQL use `.coql` and
+   `.cgql` on their respective nodes.
+4. Type `SELECT 42 AS answer, 'x' AS label` in the SQL document. Choose **Run Query**, the only
+   button on the Cohesion window toolbar. **View → Toolbars → Cohesion** shows the same toolbar.
+   You can also use the editor context menu or press **Ctrl+K, Ctrl+Alt+Q**. A nonempty primary
+   selection runs by itself. An empty selection runs the whole document.
+5. **Cohesion Results** initially docks with Output. Check the **answer** and **label** headers.
+   Repeated runs get numbered tabs. **Load more** fetches the next page. A diagnostic shows
+   its line and column. Double-click an error or warning with a location to select the range
+   in the open document. Closing a tab releases its rows. **Cancel** stops active requests.
+
+A scratch file is under `%TEMP%\Cohesion\Queries`. Its target follows a rename while the document
+stays open. Closing it or restarting the host clears that association. Reopen a query from the
+tree to target a resource again. Editing a file extension or selecting a different node cannot
+retarget a query. Run Query is available only on the three Cohesion extensions.
+Empty scratch files are deleted at shutdown. Startup removes inactive session folders older
+than seven days, including their contents. Use **Save As** outside this folder to keep a query.
+
+## Connections and settings
+
+Choose **Connections → Add connection** to open a dialog. **Connections added from the form last
+only for this host session.** To supply settings at startup, create
+`%LOCALAPPDATA%\Cohesion\ide-settings.json` with a JSON object keyed by tool id. For example,
+replace the endpoint and database below with those of your program.
+
+```json
+{
+  "cohesion.database": {
+    "connections": [
+      {
+        "name": "Local orders",
+        "endpoint": "cohesion-db://localhost:5740",
+        "model": "Sql",
+        "database": "orders",
+        "principal": "anonymous"
+      }
+    ]
+  }
+}
+```
+
+The extension reads this file once per host start. It never writes it. Keep credentials out of
+this file. If initialization fails, fix the file and choose **Restart** in the Cohesion window.
+After a host crash, the Cohesion window shows up to 50 lines of host diagnostics.
+**Restart** starts a fresh session with empty results.
+
+The [Database tool](../../../../tooling/Ide/Assimalign.Cohesion.Ide.Database/docs/OVERVIEW.md)
+defines the available actions. Upload and download use native file pickers. Cancelling the
+picker skips the transfer. See [Design](DESIGN.md) for the ownership boundary and limitations.

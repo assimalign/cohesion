@@ -7,8 +7,8 @@
         <CohesionProjectReference Include="Assimalign.Cohesion.Ide" />
         <CohesionProjectReference Include="Assimalign.Cohesion.Connections.Tcp" />
         <!-- Deviates from the repo L1/L2/L3 layering rule per design decision (owner, 2026-12-12):
-             the IDE Database tool consumes the L3 wire clients, their DTOs and parsers to work
-             against running programs. The host never loads a database engine or server. -->
+             the IDE Database tool consumes L3 wire clients, DTOs and parsers and links the
+             connection-file module. The host never loads a database engine or server. -->
         <CohesionProjectReference Include="Assimalign.Cohesion.Database.Client" />
         <CohesionProjectReference Include="Assimalign.Cohesion.Database.Language" />
         <CohesionProjectReference Include="Assimalign.Cohesion.Database.Protocol" />
@@ -23,5 +23,8 @@
         <CohesionProjectReference Include="Assimalign.Cohesion.Database.KeyValuePair.Client" />
         <CohesionProjectReference Include="Assimalign.Cohesion.Database.Sql.Client" />
         <CohesionProjectReference Include="Assimalign.Cohesion.Database.Sql.Language" />
+    </ItemGroup>
+    <ItemGroup>
+        <CohesionSharedSource Include="Assimalign.Cohesion.Database.Hosting" Module="ConnectionFiles" />
     </ItemGroup>
 </Project>

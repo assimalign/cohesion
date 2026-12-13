@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Net;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -18,20 +19,19 @@ internal sealed class DatabaseWorkspace : IAsyncDisposable
     private readonly Action<ToolNodeId> _catalogChanged;
     private readonly QueryLanguage? _language;
     private readonly ToolNode _database;
-    private readonly ToolNode _tables;
-    private readonly ToolNode _views;
+    private readonly Dictionary<ToolNodeId, ToolNode[]> _schemas = [];
+    private readonly Dictionary<ToolNodeId, (string Schema, string Type)> _folders = [];
     private readonly Dictionary<ToolNodeId, string> _previews = [];
     private readonly Dictionary<ToolNodeId, ToolNode> _containers = [];
     private bool _disposed;
 
-    public DatabaseWorkspace(CommandArguments fields, IReadOnlyList<QueryLanguage> languages, Action<ToolNodeId> catalogChanged)
+    public DatabaseWorkspace(ToolNode parent, ToolNodeId id, WireSession session,
+        IReadOnlyList<QueryLanguage> languages, Action<ToolNodeId> catalogChanged)
     {
-        string name = fields.Required("name").Trim();
-        _session = new WireSession(fields);
+        Parent = parent;
+        _session = session;
         _catalogChanged = catalogChanged;
         _language = languages.SingleOrDefault(item => item.Model == _session.Model.ToString());
-        Connection = new ToolNode($"connection:{Uri.EscapeDataString(name)}", name, "connection", true, "connection",
-            [new("database.connection.remove", "Remove connection", "connection", InvokesCommand: true)], _session.Model.ToString());
 
         ToolAction action = _session.Model switch
         {
@@ -40,14 +40,15 @@ internal sealed class DatabaseWorkspace : IAsyncDisposable
             _ => new("database.query.new", $"New {_language!.Title} query", "database", true, InvokesCommand: true),
         };
         bool expandable = _session.Model is DatabaseModel.Sql or DatabaseModel.Documents or DatabaseModel.Blob;
-        // Reusing a connection name with another endpoint or principal must not rebind old documents.
-        _database = new ToolNode($"{Connection.Id}/{_session.TargetId}",
-            _session.Database, "database", expandable, "database", [action]);
-        _tables = new ToolNode($"{_database.Id}/tables", "Tables", "folder", true, "tables", []);
-        _views = new ToolNode($"{_database.Id}/views", "Views", "folder", true, "views", []);
+        _database = new ToolNode(id, _session.Database, "database", expandable, "database", [action]);
     }
 
-    public ToolNode Connection { get; }
+    public ToolNode Parent { get; }
+
+    public ToolNode Database => _database;
+
+    public bool Matches(DatabaseModel model, DnsEndPoint endpoint)
+        => _session.Model == model && _session.EndPoint.Equals(endpoint);
 
     public async ValueTask<T> RunAsync<T>(Func<ValueTask<T>> operation, CancellationToken cancellationToken = default)
     {
@@ -71,7 +72,7 @@ internal sealed class DatabaseWorkspace : IAsyncDisposable
     {
         try
         {
-            if (node == Connection.Id)
+            if (node == Parent.Id)
             {
                 return [_database];
             }
@@ -80,16 +81,21 @@ internal sealed class DatabaseWorkspace : IAsyncDisposable
             {
                 return _session.Model switch
                 {
-                    DatabaseModel.Sql => [_tables, _views],
+                    DatabaseModel.Sql => await GetSchemasAsync(cancellationToken).ConfigureAwait(false),
                     DatabaseModel.Documents => await GetCollectionsAsync(cancellationToken).ConfigureAwait(false),
                     DatabaseModel.Blob => [.. _containers.Values],
                     _ => [],
                 };
             }
 
-            if (_session.Model == DatabaseModel.Sql && (node == _tables.Id || node == _views.Id))
+            if (_schemas.TryGetValue(node, out ToolNode[]? folders))
             {
-                return await GetRelationsAsync(node, cancellationToken).ConfigureAwait(false);
+                return folders;
+            }
+
+            if (_folders.TryGetValue(node, out var folder))
+            {
+                return await GetRelationsAsync(node, folder.Schema, folder.Type, cancellationToken).ConfigureAwait(false);
             }
 
             if (_previews.ContainsKey(node) || _containers.ContainsKey(node))
@@ -206,34 +212,68 @@ internal sealed class DatabaseWorkspace : IAsyncDisposable
 
     private void ValidateNode(ToolNodeId node)
     {
-        if (node != Connection.Id && node != _database.Id && !_previews.ContainsKey(node)
-            && !_containers.ContainsKey(node) && (_session.Model != DatabaseModel.Sql || node != _tables.Id && node != _views.Id))
+        if (node != Parent.Id && node != _database.Id && !_previews.ContainsKey(node)
+            && !_containers.ContainsKey(node) && !_schemas.ContainsKey(node) && !_folders.ContainsKey(node))
         {
             throw ToolException.Create(ToolErrorCode.UnknownNode, ErrorMessages.NodeUnknown);
         }
     }
 
-    private async ValueTask<IReadOnlyList<ToolNode>> GetRelationsAsync(ToolNodeId folder, CancellationToken cancellationToken = default)
+    private async ValueTask<IReadOnlyList<ToolNode>> GetSchemasAsync(CancellationToken cancellationToken = default)
     {
-        const string catalog = "SELECT TABLE_SCHEMA, TABLE_NAME, TABLE_TYPE FROM INFORMATION_SCHEMA.TABLES ORDER BY TABLE_SCHEMA, TABLE_NAME;";
+        const string catalog = "SELECT SCHEMA_NAME FROM INFORMATION_SCHEMA.SCHEMATA ORDER BY SCHEMA_NAME;";
         SqlConnection connection = await _session.ConnectAsync<SqlConnection>(cancellationToken).ConfigureAwait(false);
-        SqlResultSet relations = await connection.QueryAsync(catalog, cancellationToken: cancellationToken).ConfigureAwait(false);
+        SqlResultSet schemas = await connection.QueryAsync(catalog, cancellationToken: cancellationToken).ConfigureAwait(false);
+        _schemas.Clear();
+        _folders.Clear();
         _previews.Clear();
+        var children = new List<ToolNode>();
+        foreach (SqlRow row in schemas)
+        {
+            string schema = row.GetString(0);
+            if (schema.Equals("INFORMATION_SCHEMA", StringComparison.OrdinalIgnoreCase)
+                || schema.Equals("COHESION_SCHEMA", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            ToolNodeId id = $"{_database.Id}/schema/{Uri.EscapeDataString(schema)}";
+            var tables = new ToolNode($"{id}/tables", "Tables", "folder", true, "tables", []);
+            var views = new ToolNode($"{id}/views", "Views", "folder", true, "views", []);
+            _schemas[id] = [tables, views];
+            _folders[tables.Id] = (schema, "BASE TABLE");
+            _folders[views.Id] = (schema, "VIEW");
+            children.Add(new ToolNode(id, schema, "folder", true, "schema", []));
+        }
+
+        return children;
+    }
+
+    private async ValueTask<IReadOnlyList<ToolNode>> GetRelationsAsync(ToolNodeId folder, string schema, string type,
+        CancellationToken cancellationToken = default)
+    {
+        const string catalog = "SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES "
+            + "WHERE TABLE_SCHEMA = @schema AND TABLE_TYPE = @type ORDER BY TABLE_NAME;";
+        var parameters = new Dictionary<string, object?> { ["schema"] = schema, ["type"] = type };
+        SqlConnection connection = await _session.ConnectAsync<SqlConnection>(cancellationToken).ConfigureAwait(false);
+        SqlResultSet relations = await connection.QueryAsync(catalog, parameters, cancellationToken).ConfigureAwait(false);
+
+        // Refresh only this folder. Objects in other expanded folders keep their preview actions.
+        string prefix = $"{folder}/";
+        foreach (ToolNodeId previous in _previews.Keys.Where(key => key.Value.StartsWith(prefix, StringComparison.Ordinal)))
+        {
+            _previews.Remove(previous);
+        }
+
+        string kind = type == "VIEW" ? "view" : "table";
         var children = new List<ToolNode>();
         foreach (SqlRow row in relations)
         {
-            string schema = row.GetString(0);
-            string name = row.GetString(1);
-            bool view = row.GetString(2) == "VIEW";
-            ToolNodeId parent = view ? _views.Id : _tables.Id;
-            ToolNodeId id = $"{parent}/{Uri.EscapeDataString(schema)}/{Uri.EscapeDataString(name)}";
+            string name = row.GetString(0);
+            ToolNodeId id = prefix + Uri.EscapeDataString(name);
             _previews[id] = $"SELECT * FROM {Quote(schema)}.{Quote(name)} LIMIT 100;";
-            if (parent == folder)
-            {
-                string kind = view ? "view" : "table";
-                children.Add(new ToolNode(id, name, kind, false, kind,
-                    [new("database.query.select", "Select first 100 rows", kind, true)], schema));
-            }
+            children.Add(new ToolNode(id, name, kind, false, kind,
+                [new("database.query.select", "Select first 100 rows", kind, true)]));
         }
 
         return children;

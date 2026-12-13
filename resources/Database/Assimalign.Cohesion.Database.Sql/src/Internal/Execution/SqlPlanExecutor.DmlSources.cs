@@ -248,7 +248,7 @@ internal sealed partial class SqlPlanExecutor
             statement.Metrics.AccessPath = $"seek:{seek.Index.Name}";
             var bound = _definitions.Get(table, cancellationToken);
             var range = BuildSeekRange(table, seek, bound.GetKey(seek.Index.ColumnNames).Ordinals);
-            var cursor = index.OpenCursor(snapshot, range, cancellationToken: cancellationToken);
+            var cursor = index.OpenCursor(snapshot, range, reverse: seek is SqlOrderedIndexPath { Reverse: true }, cancellationToken: cancellationToken);
             try
             {
                 while (cursor.MoveNextAsync(cancellationToken).GetAwaiter().GetResult())

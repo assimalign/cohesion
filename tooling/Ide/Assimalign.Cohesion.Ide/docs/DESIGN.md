@@ -7,13 +7,15 @@ in Visual Studio and VS Code. A tool can add a tree, forms, results and query la
 using a fixed vocabulary. Both shells can render a new tool without a tool-specific
 implementation. A new view kind requires coordination with both shells.
 
-The host references the contract and its tools, and each tool references the contract.
+The host references the contract and its tools. The Visual Studio shell and each tool
+reference the contract independently.
 
 ```mermaid
 flowchart LR
     Host["Assimalign.Cohesion.Ide.Host"] --> Contract["Assimalign.Cohesion.Ide"]
     Host --> Db["Assimalign.Cohesion.Ide.Database"]
     Db --> Contract
+    VS["Assimalign.Cohesion.VisualStudio"] --> Contract
 ```
 
 | Project | Role |
@@ -21,8 +23,11 @@ flowchart LR
 | `Assimalign.Cohesion.Ide` | Owns tool interfaces, views, JSON payloads and framing. |
 | `Assimalign.Cohesion.Ide.Host` | Owns one window's session, cancellation, request routing and retained rows. |
 | `Assimalign.Cohesion.Ide.Database` | Owns Database settings, wire sessions and presentation of results. |
+| [`Assimalign.Cohesion.VisualStudio`](../../../../extensions/VisualStudio/Assimalign.Cohesion.VisualStudio/docs/DESIGN.md) | Renders host views and binds editor documents to opaque targets. |
 
-All three projects are non-packable. The host composes tools explicitly so that the
+All four projects are non-packable. The contract also targets .NET 10 for the Visual
+Studio extension host. Both builds use the same generated wire metadata and framing.
+The host composes tools explicitly so that the
 native compiler can see every implementation. No tool registration or view uses
 runtime assembly discovery.
 
@@ -91,7 +96,7 @@ Reusing an id replaces that panel's contents.
   `invokesCommand` calls the command method with an arguments object, empty when
   appropriate. Other actions request a panel. The shell maps the semantic icons
   `database`, `table`, `view`, `folder`, `collection`, `graph`, `key`, `container`,
-  `blob`, `connection`, `running` and `lock` to local artwork. Icon ids are open
+  `blob`, `connection`, `local`, `running`, `refresh`, `info` and `lock` to local artwork. Icon ids are open
   strings so the shell can choose a fallback for an unfamiliar icon.
 - `table` uses display strings and ordered columns with `left`, `center` or `right`
   alignment. A tool can stop formatting after 10,000 rows and report the original
@@ -136,6 +141,8 @@ Observe the supplied cancellation tokens and dispose session resources in
 `DisposeAsync`. The [host design](../../Assimalign.Cohesion.Ide.Host/docs/DESIGN.md)
 describes request ordering and shutdown.
 
-Phase 2 adds connection files and the Running locally tree. Credentials arrive with
-the IDE secret stores in phases 3 and 4. Phase 5 adds the language server and
-wire listing verbs. The phase 1 contract covers manual connections and execution.
+The Database tool uses the same contract for **Running locally** and manual **Connections**.
+Changes to [local connection files](../../Assimalign.Cohesion.Ide.Database/docs/DESIGN.md#running-locally)
+refresh the `local` node. The Visual Studio shell reads tool settings at initialization.
+Interactive connections last until shutdown. Credential storage remains outside this contract.
+Phase 5 adds the language server and wire listing verbs.

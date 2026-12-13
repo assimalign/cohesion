@@ -60,6 +60,7 @@ public sealed class ConnectionTests
         var late = (await ide.ChildrenAsync(connections.Single(node => node.Label == "offline"), token)).Single();
         var missing = await ide.ExecuteAsync(new("sql", "SELECT 1;", absent.Id), token);
         var refused = await ide.ExecuteAsync(new("sql", "SELECT 1;", late.Id), token);
+        var catalog = (await ide.ChildrenAsync(late, token)).ShouldHaveSingleItem();
 
         // Retry the very same target now that the program is listening at its configured URI.
         offline.Dispose();
@@ -78,6 +79,8 @@ public sealed class ConnectionTests
         failure.Severity.ShouldBe(ToolMessageSeverity.Error);
         failure.Text.ShouldContain("ConnectionFailure:", Case.Sensitive);
         failure.Text.ShouldNotContain("ConnectionFailure/ConnectionFailure", Case.Sensitive);
+        catalog.Label.ShouldBe("Catalog unavailable");
+        catalog.HasChildren.ShouldBeFalse();
         recovered.Views.OfType<TableView>().Single().Rows.Single().Single().ShouldBe("1");
         mismatch.Views.OfType<MessagesView>().Single().Items.ShouldContain(item => item.Severity == ToolMessageSeverity.Error);
         working.Views.OfType<TableView>().Single().Rows.Single().Single().ShouldBe("42");

@@ -2,15 +2,31 @@ using System;
 using System.Net;
 using System.Threading.Tasks;
 
-using Assimalign.Cohesion.Connections.Tcp;
-
 using Shouldly;
 using Xunit;
+
+using Assimalign.Cohesion.Connections.Tcp;
 
 namespace Assimalign.Cohesion.Database.KeyValuePair.Tests;
 
 public class KeyValueDatabaseServerLifecycleTests
 {
+    [Fact(DisplayName = "Cohesion Test [Database.KeyValuePair] - Key-value server exposes the TCP address assigned at bind")]
+    public async Task StartAsync_EphemeralPort_ShouldExposeBoundEndPoint()
+    {
+        // Arrange
+        await using var engine = KeyValueDatabaseEngine.Create("server-endpoint", new());
+        var listener = TcpConnectionListener.Create(options => options.EndPoint = new IPEndPoint(IPAddress.Loopback, 0));
+        await using var server = KeyValueDatabaseServer.Create(engine, new() { Listener = listener });
+
+        // Act
+        await server.StartAsync(TestTimeout.Token());
+
+        // Assert
+        server.EndPoint.ShouldBe(listener.EndPoint);
+        server.EndPoint.ShouldBeOfType<IPEndPoint>().Port.ShouldBeGreaterThan(0);
+    }
+
     [Fact(DisplayName = "Cohesion Test [Database.KeyValuePair] - StartAsync: Should wait for listener bind")]
     public async Task StartAsync_WhileListenerBindIsPending_ShouldWaitForBind()
     {

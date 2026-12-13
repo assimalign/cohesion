@@ -36,7 +36,8 @@ public sealed partial class SqlQueryParser
                 if (!AdvancePastComments(ref next)) { return true; }
                 bool continuation = next.Current.Type is TokenType.RightParen or TokenType.Semicolon ||
                     IsKeyword(ref next, "UNION") || IsKeyword(ref next, "INTERSECT") || IsKeyword(ref next, "EXCEPT") ||
-                    IsKeyword(ref next, "ORDER") || IsKeyword(ref next, "LIMIT") || IsKeyword(ref next, "OFFSET") || IsKeyword(ref next, "FETCH");
+                    IsKeyword(ref next, "ORDER") || IsKeyword(ref next, "LIMIT") || IsKeyword(ref next, "OFFSET") || IsKeyword(ref next, "FETCH") ||
+                    TryReadSelectLockingStrength(next, out _);
                 if (!continuation) { return false; }
                 if (remaining == 0) { return true; }
             }
@@ -44,23 +45,25 @@ public sealed partial class SqlQueryParser
         return true;
     }
 
-    private SqlQueryBodyExpression ParseQueryExpression(ref TokenLexer lexer, bool copySource = false)
+    private SqlQueryBodyExpression ParseQueryExpression(ref TokenLexer lexer, bool topLevel = false, bool copySource = false)
     {
-        var query = ParseSetLevel(ref lexer, intersect: false, copySource);
-        ParseQueryTail(ref lexer, query);
+        var query = ParseSetLevel(ref lexer, intersect: false, topLevel, copySource);
+        ParseQueryTail(ref lexer, query, topLevel);
         return query;
     }
 
     // PostgreSQL src/backend/parser/gram.y:845-846: INTERSECT binds tighter;
     // UNION and EXCEPT share a left-associative rung.
-    private SqlQueryBodyExpression ParseSetLevel(ref TokenLexer lexer, bool intersect, bool copySource)
+    private SqlQueryBodyExpression ParseSetLevel(ref TokenLexer lexer, bool intersect, bool topLevel, bool copySource)
     {
-        var left = intersect ? ParseQueryOperand(ref lexer, copySource) : ParseSetLevel(ref lexer, intersect: true, copySource);
+        var left = intersect ? ParseQueryOperand(ref lexer, topLevel, copySource) : ParseSetLevel(ref lexer, intersect: true, topLevel, copySource);
         while (intersect ? IsKeyword(ref lexer, "INTERSECT") : IsKeyword(ref lexer, "UNION") || IsKeyword(ref lexer, "EXCEPT"))
         {
             var operation = IsKeyword(ref lexer, "UNION") ? SqlSetOperator.Union
                 : IsKeyword(ref lexer, "EXCEPT") ? SqlSetOperator.Except : SqlSetOperator.Intersect;
             int start = left.Location?.Start ?? lexer.Current.Position;
+            int operatorStart = lexer.Current.Position;
+            int operatorEnd = CurrentTokenEnd(ref lexer);
             Advance(ref lexer);
             bool isAll = IsKeyword(ref lexer, "ALL");
             if (isAll || IsKeyword(ref lexer, "DISTINCT")) { Advance(ref lexer); }
@@ -72,8 +75,14 @@ public sealed partial class SqlQueryParser
             }
             if (!TryOpenChain(ref lexer, left.ExpressionDepth) || !TryEnterOperand(ref lexer)) { return left; }
             SqlQueryBodyExpression right;
-            try { right = intersect ? ParseQueryOperand(ref lexer, copySource) : ParseSetLevel(ref lexer, intersect: true, copySource); }
+            try { right = intersect ? ParseQueryOperand(ref lexer, topLevel, copySource) : ParseSetLevel(ref lexer, intersect: true, topLevel, copySource); }
             finally { _expressionDepth--; }
+            // Parentheses can enclose the top-level query or a set operand. The
+            // operation becomes known only after the left operand's tail.
+            if (left is SqlSelectExpression { Locking: not null } || right is SqlSelectExpression { Locking: not null })
+            {
+                AddSyntaxDiagnostic(operatorStart, operatorEnd, ErrorMessages.SetOperationLock, "CS01081");
+            }
             left = new SqlSetOperationExpression(left, right, operation, isAll, Location.Create(1, 1, start, _lastTokenEnd));
             if (_expressionDepth + left.ExpressionDepth > _nestingLimit)
             {
@@ -85,7 +94,7 @@ public sealed partial class SqlQueryParser
         return left;
     }
 
-    private SqlQueryBodyExpression ParseQueryOperand(ref TokenLexer lexer, bool copySource)
+    private SqlQueryBodyExpression ParseQueryOperand(ref TokenLexer lexer, bool topLevel, bool copySource)
     {
         if (IsKeyword(ref lexer, "SELECT")) { return ParseSelect(ref lexer, copySource); }
         if (IsKeyword(ref lexer, "WITH"))
@@ -101,7 +110,7 @@ public sealed partial class SqlQueryParser
             if (!TryEnterParenthesis(ref lexer, start)) { return EmptyWithQuery(); }
             try
             {
-                var query = ParseQueryExpression(ref lexer);
+                var query = ParseQueryExpression(ref lexer, topLevel);
                 Expect(ref lexer, TokenType.RightParen, _errorQueryOperandClosingExpected);
                 return query;
             }
@@ -111,7 +120,7 @@ public sealed partial class SqlQueryParser
         return EmptyWithQuery();
     }
 
-    private void ParseQueryTail(ref TokenLexer lexer, SqlQueryBodyExpression query)
+    private void ParseQueryTail(ref TokenLexer lexer, SqlQueryBodyExpression query, bool topLevel)
     {
         SqlExpression? limit = query.Limit;
         SqlLimitSyntaxKind? limitSyntaxKind = query.LimitSyntaxKind;
@@ -186,8 +195,7 @@ public sealed partial class SqlQueryParser
         // tail, not a token pair anywhere in an expression or qualified name.
         if (TryReadSelectLockingStrength(lexer, out int lockingEnd))
         {
-            RequireSkippedConstruct(lexer.Current.Position, lockingEnd, "FOR UPDATE/SHARE");
-            SkipQueryRemainder(ref lexer);
+            ParseLockingClause(ref lexer, query, topLevel, lockingEnd);
         }
     }
 

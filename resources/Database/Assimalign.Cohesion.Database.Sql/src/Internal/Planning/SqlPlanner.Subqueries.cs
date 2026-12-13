@@ -55,6 +55,7 @@ internal sealed partial class SqlPlanner
         if (OuterScope is not null && _queryScopes!.HasGroupingCalls) { BindOuterGroupingCalls(select); }
         var queries = BindSubqueries(SubquerySources(select), select);
         var input = PlanSelectCore(select);
+        if (select.Locking is { } clause) { input = PlanLockRows(select, clause, (SqlRelationPlan)input); }
         if (select.DistinctOn.Count > 0) { input = PlanDistinctOn((SqlRelationPlan)input); }
         return WrapSubqueries(input, queries);
     }

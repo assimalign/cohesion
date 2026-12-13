@@ -96,6 +96,7 @@ public sealed class DocumentDatabaseServer : DatabaseServer
         try
         {
             await _listener.BindAsync(cancellationToken).ConfigureAwait(false);
+            SetEndPoint(_listener.EndPoint);
         }
         catch (Exception)
         {

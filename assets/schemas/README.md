@@ -7,6 +7,7 @@ The JSON schemas in this folder describe files that Cohesion applications and to
 | Schema | Describes | Published at |
 | --- | --- | --- |
 | `appconfig.web.schema.json` | `appconfig.json` and `appconfig.{Environment}.json` of an `Assimalign.Cohesion.Sdk.Web` application: every key the Web host reads (the `Http` section) | `https://raw.githubusercontent.com/assimalign/cohesion/schemas/appconfig.web.schema.json` |
+| `cohesion.run.json` | The connection file a Database program writes to `~/.cohesion/run/` while it runs in the `Local` environment, so the IDE Database tool lists it under **Running locally** ([design](../../resources/Database/Assimalign.Cohesion.Database.Hosting/docs/DESIGN.md#local-connection-file)) | `https://raw.githubusercontent.com/assimalign/cohesion/schemas/cohesion.run.json` |
 
 ## Using a schema
 

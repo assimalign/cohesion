@@ -204,6 +204,20 @@ structured-carrier messages remain unprefixed.
 | New | CS01076 | Subquery in a DEFAULT expression, including a domain DEFAULT or an indirect read through a SQL function (permanent refusal, 0A000) |
 | New | CS01077 | SELECT INTO in a COPY query (permanent refusal, 0A000) |
 | New | CS01078 | Utility command in a COPY query (permanent refusal, 0A000) |
+| New | CS01079 | Row lock outside a top-level SELECT (permanent refusal, 0A000) |
+| New | CS01080 | Multiple locking clauses on one SELECT (0A000) |
+| New | CS01081 | Row locking with a set operation (0A000) |
+| New | CS01082 | Row locking with DISTINCT or DISTINCT ON (0A000) |
+| New | CS01083 | Row locking with GROUP BY (0A000) |
+| New | CS01084 | Row locking with HAVING (0A000) |
+| New | CS01085 | Row locking with an aggregate (0A000) |
+| New | CS01086 | Row locking with a window function (0A000) |
+| New | CS01087 | Set-returning function in a locking SELECT list (0A000) |
+| New | CS01088 | System relation as a row lock target (0A000) |
+| New | CS01089 | View as a row lock target (0A000) |
+| New | CS01090 | Derived table or CTE as a row lock target (0A000) |
+| New | CS01091 | Row lock target on the nullable side of an outer join (0A000) |
+| New | CS01092 | Missing or ambiguous row lock target in FROM |
 | New | CS01093 | Missing, misplaced, redundant or incompatible column-definition list on a table function |
 | New | CS01094 | A set-returning function appears in a scalar expression, including a SELECT target or WHERE predicate |
 | New | CS01095 | No unique supported generate_series signature matches the supplied arguments (42883 or 42725) |
@@ -323,7 +337,7 @@ structured-carrier messages remain unprefixed.
 | COHSQLT006 | CS04006 | Transactions/locking |
 | COHSQLE021 | CS04021 | Transactions/locking |
 | COHSQLE044 | CS04044 | Transactions/locking — lock timeout, including sequence DDL waiting for a definition lease |
-| COHSQLE064 | CS04064 | Transactions/locking — serialization failure, including a concurrently changed MERGE target under Snapshot (#1715) |
+| COHSQLE064 | CS04064 | Transactions/locking — serialization failure, including a concurrently changed MERGE target under Snapshot (#1715) or a changed locking SELECT target at either supported isolation level (40001) |
 | New (w11 review) | CS04065 | Transactions/locking — hard deadlock (`40P01`) |
 | New (#1716) | CS04066 | Transactions/locking — TRUNCATE inside an explicit transaction (25001) |
 | New (#1717) | CS04067 | Transactions/locking — dropped or replaced sequence incarnation, or live referential default requires an unplanned sequence grant (40001) |
@@ -336,6 +350,8 @@ structured-carrier messages remain unprefixed.
 | New (#1726, XT-4) | CS04074 | SET TRANSACTION inside an active named savepoint (25001) |
 | New (#1724, SQ-C1) | CS04075 | COPY inside an explicit transaction (25001, Cohesion policy) |
 | New | CS04076 | SET CONSTRAINTS runs outside a transaction block and returns a warning (25P01) |
+| New | CS04077 | NOWAIT could not acquire a requested table intent or row lock (55P03) |
+| New | CS04078 | A locking SELECT would exceed 10,000 distinct physical row keys (54000) |
 | COHSQLE004 | CS05004 | Statement parsing, planning or execution needs more execution stack than the executing thread has left; the statement fails and the session stays open (SQLSTATE 54001) |
 | COHSQLE007 | CS05007 | Execution/budgets |
 | COHSQLE013 | CS05013 | Execution/budgets, including excess column names in a table function or VALUES alias list |

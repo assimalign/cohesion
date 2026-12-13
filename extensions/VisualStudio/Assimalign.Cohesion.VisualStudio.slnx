@@ -1,0 +1,19 @@
+<Solution>
+  <Folder Name="/VisualStudio/">
+    <File Path="Directory.Build.props" />
+    <File Path="README.md" />
+  </Folder>
+  <Folder Name="/VisualStudio/Assimalign.Cohesion.VisualStudio/docs/">
+    <File Path="Assimalign.Cohesion.VisualStudio/docs/OVERVIEW.md" />
+    <File Path="Assimalign.Cohesion.VisualStudio/docs/DESIGN.md" />
+  </Folder>
+  <Folder Name="/VisualStudio/Assimalign.Cohesion.VisualStudio/src/">
+    <Project Path="Assimalign.Cohesion.VisualStudio/src/Assimalign.Cohesion.VisualStudio.csproj" />
+  </Folder>
+  <Folder Name="/VisualStudio/Assimalign.Cohesion.VisualStudio/tests/">
+    <Project Path="Assimalign.Cohesion.VisualStudio/tests/Assimalign.Cohesion.VisualStudio.Tests.csproj" />
+  </Folder>
+  <Folder Name="/VisualStudio/_Dependencies/">
+    <Project Path="../../tooling/Ide/Assimalign.Cohesion.Ide/src/Assimalign.Cohesion.Ide.csproj" />
+  </Folder>
+</Solution>

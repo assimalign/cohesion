@@ -132,6 +132,9 @@ public sealed class DatabaseApplicationBuilder : IDatabaseApplicationBuilder
     /// </remarks>
     public ConfigurationManager Configuration { get; }
 
+    // Tests isolate each application's files from the user's profile.
+    internal string? ConnectionFileDirectory { get; set; }
+
     /// <summary>
     /// Gets the application's logging composition: providers, filter rules, enrichers and
     /// forwarders for the logger factory Build creates.
@@ -370,7 +373,13 @@ public sealed class DatabaseApplicationBuilder : IDatabaseApplicationBuilder
 
             context.FreezeRegistries(engines, servers);
             IReadOnlyList<IHostService> hostServices = ResolveLifecycleServices(services, composer.Products, servers);
-            return new DatabaseApplicationComposition(options, context, ownership, hostServices);
+            ConnectionFilePublisher? publisher = null;
+            if (Environment.IsLocal() && (!bool.TryParse(Configuration["Cohesion:ConnectionFile"], out bool on) || on)
+                && (ConnectionFileDirectory ?? ConnectionFile.DefaultDirectory) is { } directory)
+            {
+                publisher = new ConnectionFilePublisher(directory);
+            }
+            return new DatabaseApplicationComposition(options, context, ownership, hostServices, publisher);
         }
         catch (Exception exception)
         {

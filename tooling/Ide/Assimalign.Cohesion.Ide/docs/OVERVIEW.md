@@ -2,8 +2,9 @@
 
 An IDE window talks to a separate [tool host](../../Assimalign.Cohesion.Ide.Host/docs/OVERVIEW.md).
 This library defines the contract both sides use to describe a resource tree, display
-panels, run commands and execute queries. It targets the tooling runtime and depends
-only on the BCL. The IDE can implement the JSON contract without loading this assembly.
+panels, run commands and execute queries. It depends only on the BCL. The host uses
+the .NET 11 build. The [Visual Studio shell](../../../../extensions/VisualStudio/README.md)
+uses the same sources targeting .NET 10. Other clients can implement the JSON protocol directly.
 
 A tool implements `ITool` and optionally `IQueryTool`. Its descriptor identifies it in
 the sidebar. It returns data for the shell to render, including form fields and the

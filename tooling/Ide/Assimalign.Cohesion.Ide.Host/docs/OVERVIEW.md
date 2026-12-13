@@ -3,7 +3,8 @@
 Each IDE window starts one NativeAOT process for its Cohesion sidebar. The host runs the
 [Database tool](../../Assimalign.Cohesion.Ide.Database/docs/OVERVIEW.md), routes requests and
 retains rows for up to 32 panels. It owns all tool instances for that window.
-The host ships inside future extensions and has no NuGet package.
+The [Visual Studio VSIX](../../../../extensions/VisualStudio/README.md) carries the Windows
+x64 and Arm64 executables. The host has no NuGet package.
 
 The shell writes UTF-8 JSON-RPC 2.0 requests on stdin and reads responses, tree changes
 and progress notifications on stdout. Each message uses the LSP base protocol's
