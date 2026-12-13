@@ -17,12 +17,16 @@ public enum SqlProtocolMessageType : byte
     Transaction = 9,
     /// <summary>Requests a table export using an Execute payload with no parameters.</summary>
     CopyTo = 80,
-    /// <summary>Opens a UTF-8 export; the payload is empty.</summary>
+    /// <summary>
+    /// Opens a UTF-8 export with the server's delivery window in frames.
+    /// </summary>
     CopyStart = 81,
     /// <summary>Carries up to 16 KiB of uninterpreted export bytes.</summary>
     CopyData = 82,
     /// <summary>Certifies the exported data-row and byte counts.</summary>
     CopyComplete = 83,
-    /// <summary>Acknowledges delivery of one CopyData frame; the payload is empty.</summary>
+    /// <summary>
+    /// Reports the cumulative number of CopyData frames written to the destination.
+    /// </summary>
     CopyAcknowledged = 84,
 }

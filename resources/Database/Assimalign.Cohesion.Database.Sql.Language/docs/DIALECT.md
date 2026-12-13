@@ -269,7 +269,7 @@ Custom casts own their representation; malformed UTF-16 output refuses with exis
 Files, PROGRAM, binary, direct table-form exports of views and COPY FROM use CK00001. PostgreSQL's file
 privilege alternative is `src/backend/commands/copy.c:74-110`; Cohesion deliberately refuses it.
 COPY inside BEGIN uses CS04075. Embedded consumers use SqlDatabaseSession.CopyToAsync;
-remote consumers use SqlConnection.CopyToAsync with separately negotiated sql.outbound-stream.
+remote consumers use SqlConnection.CopyToAsync with separately negotiated `sql.outbound-window`.
 Ordinary Execute/Query has no export sink and refuses COPY with CS05096.
 
 SELECT INTO fails with CS01077, `COPY (SELECT INTO) is not supported`. A utility command
@@ -285,9 +285,11 @@ One statement snapshot covers binding, row reads and delivery. Query export mate
 the result against the SELECT statement memory budget before sending CopyStart. A spillable
 result that exceeds its grant uses statement temporary space. When memory and spill headroom
 cannot admit the result, COPY returns CS05067 before the first output frame.
-Each data frame has an empty delivery acknowledgment; the one-frame window bounds queued bytes
-even on transports without backpressure. The 16 KiB byte buffer fills across rows before sending,
-so delivery round trips scale with encoded bytes. The table producer retains one row, one nonlocking
+Remote delivery allows eight outstanding frames of up to 16 KiB each. After every eight
+destination writes the client acknowledges the cumulative frame count. Completion does
+not wait for final credit. A full window waiting 30 seconds without progress ends the
+session with CS07001. Invalid acknowledgments end it with CS07002.
+The byte buffer fills across rows. The table producer retains one row, one nonlocking
 page pin, a reusable row encoder and the table-scoped iterator's 8-byte entry per table page.
 It takes no writer, row or object locks. Its physical iterator visits only the target's data
 pages, excluding unrelated tables and indexes. COPY waits for deferred migration admission before
