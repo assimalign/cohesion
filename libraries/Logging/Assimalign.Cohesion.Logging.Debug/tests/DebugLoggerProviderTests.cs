@@ -1,73 +1,65 @@
 using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
+
+using Shouldly;
+using Xunit;
 
 namespace Assimalign.Cohesion.Logging.Tests;
 
 public class DebugLoggerProviderTests
 {
-    [Fact(DisplayName = "Cohesion Test [Logging.Debug] - Provider: emits to custom writer")]
-    public void EmitsToWriter()
+    [Theory(DisplayName = "Cohesion Test [Logging.Debug] - Writer: Should receive the original entry regardless of text options")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Log_WithACustomWriter_ShouldPassTheOriginalEntry(bool includeDetails)
     {
-        var captured = new List<string>();
-        var options = new DebugLoggerOptions
+        // Arrange
+        List<ILoggerEntry> captured = new();
+        using DebugLoggerProvider provider = new(new DebugLoggerOptions
         {
             Writer = captured.Add,
-        };
-        using var provider = new DebugLoggerProvider(options);
-
-        provider.Create("App").LogInformation("App", "hello",
+            IncludeAttributes = includeDetails,
+            IncludeException = includeDetails,
+        });
+        LoggerEntry entry = new(LogLevel.Error, "App", "uh oh", new InvalidOperationException("boom"),
             attributes: new Dictionary<string, object?> { ["k"] = 1 });
 
-        var line = Assert.Single(captured);
-        Assert.Contains("INFO", line);
-        Assert.Contains("hello", line);
-        Assert.Contains("k=1", line);
+        // Act
+        provider.Create("App").Log(entry);
+
+        // Assert
+        captured.ShouldHaveSingleItem().ShouldBeSameAs(entry);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Logging.Debug] - Provider: emits exception when present")]
-    public void EmitsException()
+    [Fact(DisplayName = "Cohesion Test [Logging.Debug] - Writer: Should skip entries at a disabled level")]
+    public void Log_WithADisabledLevel_ShouldSkipTheWriter()
     {
-        var captured = new List<string>();
-        using var provider = new DebugLoggerProvider(new DebugLoggerOptions { Writer = captured.Add });
+        // Arrange
+        List<ILoggerEntry> captured = new();
+        using DebugLoggerProvider provider = new(new DebugLoggerOptions { Writer = captured.Add });
+        Logger logger = provider.Create("App");
 
-        provider.Create("App").LogError("App", "uh oh", new InvalidOperationException("boom"));
+        // Act
+        logger.Log(new LoggerEntry(LogLevel.None, "App", "disabled"));
 
-        Assert.Equal(2, captured.Count);
-        Assert.Contains("uh oh", captured[0]);
-        Assert.Contains("boom", captured[1]);
+        // Assert
+        captured.ShouldBeEmpty();
     }
 
-    [Fact(DisplayName = "Cohesion Test [Logging.Debug] - Provider: IncludeException=false suppresses exception line")]
-    public void SuppressesException()
+    [Fact(DisplayName = "Cohesion Test [Logging.Debug] - Writer: Should skip entries after provider disposal")]
+    public void Log_WithADisposedProvider_ShouldSkipTheWriter()
     {
-        var captured = new List<string>();
-        using var provider = new DebugLoggerProvider(new DebugLoggerOptions
-        {
-            Writer = captured.Add,
-            IncludeException = false,
-        });
+        // Arrange
+        List<ILoggerEntry> captured = new();
+        using DebugLoggerProvider provider = new(new DebugLoggerOptions { Writer = captured.Add });
+        Logger logger = provider.Create("App");
+        provider.Dispose();
 
-        provider.Create("App").LogError("App", "uh oh", new InvalidOperationException("boom"));
+        // Act
+        logger.LogInformation("App", "disposed");
 
-        Assert.Single(captured);
-        Assert.DoesNotContain("boom", captured[0]);
-    }
-
-    [Fact(DisplayName = "Cohesion Test [Logging.Debug] - Provider: IncludeAttributes=false suppresses attributes")]
-    public void SuppressesAttributes()
-    {
-        var captured = new List<string>();
-        using var provider = new DebugLoggerProvider(new DebugLoggerOptions
-        {
-            Writer = captured.Add,
-            IncludeAttributes = false,
-        });
-
-        provider.Create("App").LogInformation("App", "hello",
-            attributes: new Dictionary<string, object?> { ["k"] = 1 });
-
-        Assert.DoesNotContain("k=1", captured[0]);
+        // Assert
+        captured.ShouldBeEmpty();
     }
 
     [Fact(DisplayName = "Cohesion Test [Logging.Debug] - Provider: no writer + no debugger means disabled")]
@@ -84,15 +76,27 @@ public class DebugLoggerProviderTests
         // debugger attached. But if it isn't, the provider must return false.
         if (!System.Diagnostics.Debugger.IsAttached)
         {
-            Assert.False(logger.IsEnabled(LogLevel.Information));
+            logger.IsEnabled(LogLevel.Information).ShouldBeFalse();
         }
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Logging.Debug] - Provider: Should accept a default-path write with the attachment gate off")]
+    public void Log_WithTheDefaultWriterAndTheAttachmentGateOff_ShouldComplete()
+    {
+        // Arrange
+        using DebugLoggerProvider provider = new(new DebugLoggerOptions { EmitOnlyWhenDebuggerAttached = false });
+        Logger logger = provider.Create("App");
+        LoggerEntry entry = new(LogLevel.Information, "App", "hello");
+
+        // Act / Assert
+        Should.NotThrow(() => logger.Log(entry));
     }
 
     [Fact(DisplayName = "Cohesion Test [Logging.Debug] - Provider: name is Debug")]
     public void Name_IsDebug()
     {
         using var provider = new DebugLoggerProvider();
-        Assert.Equal("Debug", provider.Name);
+        provider.Name.ShouldBe("Debug");
     }
 
     [Fact(DisplayName = "Cohesion Test [Logging.Debug] - Provider: throws after dispose")]
@@ -101,31 +105,31 @@ public class DebugLoggerProviderTests
         var provider = new DebugLoggerProvider();
         provider.Dispose();
 
-        Assert.Throws<ObjectDisposedException>(() => provider.Create("App"));
+        Should.Throw<ObjectDisposedException>(() => provider.Create("App")).ShouldBeOfType<ObjectDisposedException>();
     }
 
     [Fact(DisplayName = "Cohesion Test [Logging.Debug] - Provider: scope writes through scoped logger")]
     public void Scope_WritesThroughScope()
     {
-        var captured = new List<string>();
+        var captured = new List<ILoggerEntry>();
         using var provider = new DebugLoggerProvider(new DebugLoggerOptions { Writer = captured.Add });
 
         var logger = provider.Create("App");
         using var scope = logger.BeginScope(new LoggerEntry(LogLevel.Information, "App", "open"));
         scope.LogInformation("App", "inside scope");
 
-        Assert.Equal(2, captured.Count);
-        Assert.Contains("open", captured[0]);
-        Assert.Contains("inside scope", captured[1]);
+        captured.Count.ShouldBe(2);
+        captured[0].Message.ShouldBe("open");
+        captured[1].Message.ShouldBe("inside scope");
     }
 
     [Fact(DisplayName = "Cohesion Test [Logging.Debug] - Provider: rejects null options + empty category")]
     public void RejectsBadArguments()
     {
-        Assert.Throws<ArgumentNullException>(() => new DebugLoggerProvider(null!));
+        Should.Throw<ArgumentNullException>(() => new DebugLoggerProvider(null!)).ShouldBeOfType<ArgumentNullException>();
         using var provider = new DebugLoggerProvider();
-        Assert.Throws<ArgumentException>(() => provider.Create(""));
-        Assert.Throws<ArgumentNullException>(() => provider.Create(null!));
+        Should.Throw<ArgumentException>(() => provider.Create("")).ShouldBeOfType<ArgumentException>();
+        Should.Throw<ArgumentNullException>(() => provider.Create(null!)).ShouldBeOfType<ArgumentNullException>();
     }
 
     [Fact(DisplayName = "Cohesion Test [Logging.Debug] - Provider: throwing writer is isolated")]

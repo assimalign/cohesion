@@ -31,7 +31,7 @@ reference graph is in [docs/DEPENDENCIES.md](../../docs/DEPENDENCIES.md).
 |---|---|
 | `Assimalign.Cohesion.Logging` | Contracts and composition: `ILoggerEntry`, `ILogger`, `ILoggerProvider`, `ILoggerFactory` and its builder, filter rules, scopes, and enrichers. |
 | `Assimalign.Cohesion.Logging.Console` | Sink: writes entries to console text writers. |
-| `Assimalign.Cohesion.Logging.Debug` | Sink: writes entries to `System.Diagnostics.Debug`. |
+| `Assimalign.Cohesion.Logging.Debug` | Sink for `System.Diagnostics.Debugger.Log` with a structured writer option. |
 | `Assimalign.Cohesion.Logging.EventSource` | Bridge: forwards `System.Diagnostics.Tracing` events — every Cohesion library's internal event source by default — into an `ILoggerFactory`. |
 
 ## Layering

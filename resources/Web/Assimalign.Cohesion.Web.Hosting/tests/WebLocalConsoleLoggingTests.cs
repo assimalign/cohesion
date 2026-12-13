@@ -58,10 +58,10 @@ public sealed class WebLocalConsoleLoggingTests : IDisposable
             endPoint.Address.ShouldBe(IPAddress.Loopback);
             endPoint.Port.ShouldBeGreaterThan(0);
             string console = output.ToString();
-            console.ShouldContain("] [INFO] Assimalign.Cohesion.Http.Connections: Listener ", Case.Sensitive);
+            console.ShouldContain("INFO  Http.Connections: Listener ", Case.Sensitive);
             console.ShouldContain($"listening on http://127.0.0.1:{endPoint.Port} (HTTP/1.1)", Case.Sensitive);
-            console.ShouldContain("] [DEBUG] Assimalign.Cohesion.Web.Routing: Route GET /local-console/books", Case.Sensitive);
-            console.ShouldContain("] [DEBUG] Assimalign.Cohesion.Web.Routing: Route GET /local-console/items/{id:int}", Case.Sensitive);
+            console.ShouldContain("DEBUG Web.Routing: Route GET /local-console/books", Case.Sensitive);
+            console.ShouldContain("DEBUG Web.Routing: Route GET /local-console/items/{id:int}", Case.Sensitive);
 
             ILoggerFactory factory = application.Context.ServiceProvider.GetRequiredService<ILoggerFactory>();
             factory.Providers.ShouldHaveSingleItem().ShouldBeOfType<ConsoleLoggerProvider>();

@@ -1,20 +1,18 @@
 using System;
-using System.Globalization;
-using System.Text;
-
-namespace Assimalign.Cohesion.Logging;
+using System.Diagnostics;
+using System.IO;
 
 using Assimalign.Cohesion.Logging.Internal;
 
+namespace Assimalign.Cohesion.Logging;
+
 /// <summary>
-/// <see cref="ILoggerProvider"/> that writes structured log entries through
-/// <see cref="System.Diagnostics.Debug.WriteLine(string)"/> (or a caller-supplied writer).
+/// <see cref="ILoggerProvider"/> that writes compact text through <see cref="Debugger.Log"/>
+/// or delivers structured entries to a caller-supplied writer.
 /// </summary>
 /// <remarks>
-/// The provider only emits while a debugger is attached unless
-/// <see cref="DebugLoggerOptions.EmitOnlyWhenDebuggerAttached"/> is set to <see langword="false"/>.
-/// Output is line-oriented so it surfaces nicely in Visual Studio's Output window or any other
-/// <c>Debug</c> listener.
+/// The built-in path writes when <see cref="Debugger.IsLogging"/> is true in either build
+/// configuration. A configured writer receives enabled entries regardless of debugger attachment.
 /// </remarks>
 [global::System.Diagnostics.DebuggerDisplay("DebugLoggerProvider {Name,nq}")]
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(DebugView))]
@@ -53,7 +51,7 @@ public sealed class DebugLoggerProvider : LoggerProvider
             return false;
         }
 
-        if (_options.EmitOnlyWhenDebuggerAttached && _options.Writer is null && !System.Diagnostics.Debugger.IsAttached)
+        if (_options.EmitOnlyWhenDebuggerAttached && _options.Writer is null && !Debugger.IsAttached)
         {
             return false;
         }
@@ -68,70 +66,27 @@ public sealed class DebugLoggerProvider : LoggerProvider
             return;
         }
 
-        var builder = new StringBuilder(capacity: 256);
-        builder.Append('[');
-        builder.Append(entry.Timestamp.UtcDateTime.ToString("O", CultureInfo.InvariantCulture));
-        builder.Append("] [");
-        builder.Append(LevelToString(entry.Level));
-        builder.Append("] ");
-        builder.Append(entry.Category);
-        builder.Append(": ");
-        builder.Append(entry.Message);
-
-        if (_options.IncludeAttributes && entry.Attributes.Count > 0)
-        {
-            builder.Append(" {");
-            bool first = true;
-            foreach (var pair in entry.Attributes)
-            {
-                if (!first)
-                {
-                    builder.Append(", ");
-                }
-                builder.Append(pair.Key);
-                builder.Append('=');
-                builder.Append(pair.Value is null ? "null" : pair.Value.ToString());
-                first = false;
-            }
-            builder.Append('}');
-        }
-
-        var line = builder.ToString();
-
         if (_options.Writer is { } writer)
         {
-            try { writer(line); } catch { }
-        }
-        else
-        {
-            System.Diagnostics.Debug.WriteLine(line);
+            try
+            {
+                writer(entry);
+            }
+            catch
+            {
+                // Isolate callback failures from the logging pipeline.
+            }
+
+            return;
         }
 
-        if (_options.IncludeException && entry.Exception is { } exception)
+        if (Debugger.IsLogging())
         {
-            if (_options.Writer is { } writer2)
-            {
-                try { writer2(exception.ToString()); } catch { }
-            }
-            else
-            {
-                System.Diagnostics.Debug.WriteLine(exception);
-            }
+            using StringWriter output = new();
+            LogEntryTextFormatter.Write(entry, output, _options.IncludeAttributes, _options.IncludeException);
+            Debugger.Log(0, entry.Category, output.ToString());
         }
     }
-
-    private static string LevelToString(LogLevel level) => level switch
-    {
-        LogLevel.Trace => "TRACE",
-        LogLevel.Debug => "DEBUG",
-        LogLevel.Information => "INFO",
-        LogLevel.Warning => "WARN",
-        LogLevel.Error => "ERROR",
-        LogLevel.Critical => "CRIT",
-        LogLevel.Event => "EVENT",
-        LogLevel.None => "NONE",
-        _ => level.ToString().ToUpperInvariant(),
-    };
 
     private sealed class DebugView
     {

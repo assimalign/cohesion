@@ -34,7 +34,7 @@ not an edge.
 | Library areas | 21 |
 | Resource areas | 18 |
 | Declared project references | 596 |
-| Declared shared-source links | 83 |
+| Declared shared-source links | 85 |
 
 ## Ambiguous project names
 
@@ -624,8 +624,8 @@ flowchart LR
 | Project | References | Private references | Shared source | Packages |
 | --- | --- | --- | --- | --- |
 | `Assimalign.Cohesion.Logging` | `Assimalign.Cohesion.Core` | — | — | — |
-| `Assimalign.Cohesion.Logging.Console` | `Assimalign.Cohesion.Logging` | — | — | — |
-| `Assimalign.Cohesion.Logging.Debug` | `Assimalign.Cohesion.Logging` | — | — | — |
+| `Assimalign.Cohesion.Logging.Console` | `Assimalign.Cohesion.Logging` | — | `Assimalign.Cohesion.Logging/Formatting` | — |
+| `Assimalign.Cohesion.Logging.Debug` | `Assimalign.Cohesion.Logging` | — | `Assimalign.Cohesion.Logging/Formatting` | — |
 | `Assimalign.Cohesion.Logging.EventSource` | `Assimalign.Cohesion.Logging` | — | — | — |
 
 ### `libraries/ObjectMapping`

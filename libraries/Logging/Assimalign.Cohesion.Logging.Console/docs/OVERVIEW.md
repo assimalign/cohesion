@@ -11,19 +11,19 @@ no entry would be emitted.
 
 - Status: Stable.
 - Production source files: 3 (`ConsoleLoggerProvider`, `ConsoleLoggerOptions`, internal
-  `ConsoleLogger`) plus the internal `ConsoleLogFormatter` renderer.
+  `ConsoleLogger`) plus the linked `LogEntryTextFormatter`.
 - Project references: `Assimalign.Cohesion.Logging`.
 - Package references: None.
 - `NotImplementedException` markers: 0.
-- Tests: 12, covering output routing, attribute rendering, exception rendering, custom
+- Tests: 26, covering output routing, compact layout, attribute and exception rendering, custom
   formatter override, scope behavior, lifecycle, and argument validation.
 
 ## Primary Responsibilities
 
 - Implement `ILoggerProvider` so the console sink can be registered with
   `LoggerFactoryBuilder.AddProvider`.
-- Render `ILoggerEntry` to a textual line, including timestamp, level, category, message,
-  attributes, and exception (each controlled by an option flag).
+- Render a compact line with the entry's local time, padded level, display category, and
+  message. Optional details and exceptions use indented continuation lines.
 - Route entries at `LogLevel.Error` or above to the error writer; everything else goes to
   the standard writer.
 
@@ -35,15 +35,15 @@ no entry would be emitted.
 | --- | --- | --- |
 | `Output` | `null` -> `System.Console.Out` at write time | Standard writer. |
 | `ErrorOutput` | `null` -> `System.Console.Error` at write time | Error writer. |
-| `IncludeAttributes` | `true` | Render structured attributes inline. |
-| `IncludeException` | `true` | Render `ToString()` of the entry's exception on a follow-up line. |
-| `IncludeParentId` | `false` | Render `parentId=...` for scoped entries. |
-| `Formatter` | `null` | Override the built-in renderer. |
+| `IncludeAttributes` | `false` | Render structured attributes on an indented line. |
+| `IncludeException` | `true` | Render every line of `exception.ToString()` with indentation. |
+| `IncludeParentId` | `false` | Render `parentId=…` on the indented details line. |
+| `Formatter` | `null` | Overrides the built-in renderer and receives the entry and writer. |
 
 ## Source Layout
 
 - `src/ConsoleLoggerProvider.cs` - public registration entry point.
 - `src/ConsoleLoggerOptions.cs` - configuration shape.
 - `src/Internal/ConsoleLogger.cs` - per-category logger handed to callers.
-- `src/Internal/ConsoleLogFormatter.cs` - built-in renderer.
 - `src/Properties/AssemblyInfo.cs` - `InternalsVisibleTo` for tests.
+- Built-in renderer linked from the Logging package. [LogEntryTextFormatter.cs](../../Assimalign.Cohesion.Logging/shared/Formatting/LogEntryTextFormatter.cs)

@@ -1357,6 +1357,12 @@ Debug rule for the `Assimalign.Cohesion.Web.Routing` category prefix so those ro
 sink. Categories outside that prefix follow the factory's existing rules and its Information
 default.
 
+The default console provider displays local time and shortens the category in the output.
+
+```text
+16:43:16.120 DEBUG Web.Routing: Route GET /books
+```
+
 ## Exception messages (#1467, #1471)
 
 Resource names are short PascalCase noun phrases naming the failure, at most 40 characters.

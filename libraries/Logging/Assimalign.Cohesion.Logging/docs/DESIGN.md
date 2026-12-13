@@ -7,6 +7,11 @@ log event looks like, how loggers are created and cached, how scopes nest, how e
 contribute attributes, and how an optional per-entry filter gates fan-out. Transports
 (console, debug, file, structured collectors) live in sibling packages.
 
+The console and debugger providers compile the stateless `Formatting` module from
+`shared/Formatting/` for their default text output. The renderer shortens Cohesion category
+names for display. Filtering and structured entry consumers use the full category. Attribute
+output is opt-in because forwarded attributes often repeat information in the message.
+
 ## Architecture
 
 ```text
