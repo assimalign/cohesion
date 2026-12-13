@@ -268,8 +268,7 @@ public sealed partial class SqlDatabaseEventSourceTests
     [InlineData("SELECT id, id FROM items WHERE id = 1")]
     public async Task ExecuteAsync_NoListener_ShouldRetainStatementAllocationBaseline(string statement)
     {
-        // Arrange: parsing, binding, planning and materialization all run through the public
-        // session path. One snapshot transaction holds the database state steady across rounds.
+        // Arrange: one snapshot transaction holds the database state steady across rounds.
         SqlDatabaseEventSource.Log.IsEnabled().ShouldBeFalse("A listener left the SQL event source enabled.");
         await using var engine = SqlDatabaseEngine.Create(UniqueEngineName(), new SqlDatabaseEngineOptions());
         var database = await engine.CreateDatabaseAsync("allocations", CancellationToken.None);
@@ -278,6 +277,11 @@ public sealed partial class SqlDatabaseEventSourceTests
         await session.ExecuteAsync("INSERT INTO items VALUES (1)", cancellationToken: CancellationToken.None);
         await using var transaction = await session.BeginTransactionAsync(CancellationToken.None);
         var baseline = new SqlStatementAllocationBaseline(session);
+
+        // Each parse creates a diagnostics bag whose ThreadLocal tables can grow on either
+        // arm, depending on earlier parses and finalization. Share one parsed request so the
+        // public typed overload still runs ExecuteRequestAsync and its tracing finally on every call.
+        var request = baseline.Parse(statement);
         const int iterations = 1_000;
         Measure(100, reference: true);
         Measure(100, reference: false);
@@ -294,8 +298,8 @@ public sealed partial class SqlDatabaseEventSourceTests
         }
 
         // Assert
-        // The reference omits tracing, but uses the same current parser and executor. The
-        // two projections deliberately allocate different totals; neither pins a byte count.
+        // Both arms bind, plan and materialize the same request. The two projections
+        // deliberately allocate different totals, so compare only the cost of tracing.
         (allocated - baselineAllocated).ShouldBe(0);
         session.LastStatementMetrics.ShouldNotBeNull().AccessPath.ShouldStartWith("seek:");
         session.LastStatementMetrics.RecordsExamined.ShouldBe(1);
@@ -307,8 +311,8 @@ public sealed partial class SqlDatabaseEventSourceTests
             for (int index = 0; index < count; index++)
             {
                 var pending = reference
-                    ? baseline.ExecuteAsync(statement, CancellationToken.None)
-                    : session.ExecuteAsync(statement, cancellationToken: CancellationToken.None);
+                    ? baseline.ExecuteRequestAsync(request, CancellationToken.None)
+                    : session.ExecuteAsync(request, CancellationToken.None);
                 if (!pending.IsCompletedSuccessfully)
                 {
                     throw new InvalidOperationException("The measured statement did not complete synchronously.");
