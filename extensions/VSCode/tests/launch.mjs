@@ -93,8 +93,12 @@ try {
         extensionDevelopmentPath: process.cwd(),
         extensionTestsPath: resolve("out/tests/electron.js"),
         extensionTestsEnv: { ...env, SAMPLE_PID: String(sample.pid) },
-        launchArgs: [workspace, "--disable-extensions", "--disable-gpu", "--disable-telemetry",
-            "--user-data-dir=" + profile, "--extensions-dir=" + join(home, "extensions")]
+        launchArgs: [
+            workspace, "--disable-extensions", "--disable-gpu", "--disable-telemetry",
+            "--user-data-dir=" + profile, "--extensions-dir=" + join(home, "extensions"),
+            // Avoid blocking on Keychain prompts in CI. https://releases.electronjs.org/pr/53790
+            ...(process.platform === "darwin" ? ["--use-mock-keychain"] : [])
+        ]
     });
 } finally {
     lines.close();

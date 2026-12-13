@@ -141,6 +141,8 @@ the update server. Requests have a 60-second idle timeout. `test-electron` handl
 archive retries. The launcher retries network errors and timeouts it receives
 from `test-electron` after one second, then two seconds, and reports the final
 error if the third attempt fails.
+On macOS, the launcher passes `--use-mock-keychain` to avoid blocking on
+Keychain prompts during unattended tests.
 
 RID-specific .NET outputs under `_out/ide/vscode/` keep restores separate from the solution.
 The package script republishes the selected RID before copying its executable into
