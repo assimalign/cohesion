@@ -51,7 +51,9 @@ public sealed class QueryTests
         var rollback = await ide.ExecuteAsync(new("sql",
             "ROLLBACK; SELECT id, name FROM users WHERE id <-- ;\r 3 ORDER BY id; SELECT COUNT(*) FROM users;",
             database.Id), token);
-        var folders = await ide.ChildrenAsync(database, token);
+        var schema = (await ide.ChildrenAsync(database, token)).ShouldHaveSingleItem();
+        schema.Label.ShouldBe("dbo");
+        var folders = await ide.ChildrenAsync(schema, token);
         var tables = await ide.ChildrenAsync(folders.Single(node => node.Label == "Tables"), token);
         var views = await ide.ChildrenAsync(folders.Single(node => node.Label == "Views"), token);
         var table = await ide.OpenAsync(tables.Single(node => node.Label == "users"), "Select first 100 rows", token);
@@ -74,6 +76,105 @@ public sealed class QueryTests
         restored[1].Rows.Single().Single().ShouldBe("101");
         table.Views.OfType<TableView>().Single().TotalRowCount.ShouldBe(100);
         view.Views.OfType<TableView>().Single().TotalRowCount.ShouldBe(2);
+    }
+
+    /// <summary>
+    /// Checks schema ordering, empty schemas and qualified previews for identically named objects.
+    /// </summary>
+    /// <returns>The SQL catalog check over the RPC loop.</returns>
+    [Fact(DisplayName = "Cohesion Test [Tooling.Ide.Database] - Catalog: Should group tables and views by user schema and include empty schemas")]
+    public async Task GetChildren_MultipleSchemas_ShouldIsolateObjectsAndHideSystemSchemasAsync()
+    {
+        // Arrange
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        var token = timeout.Token;
+        using var program = new DatabaseProgram();
+        var builder = SqlDatabaseEngine.CreateBuilder("ide-schemas");
+        builder.Options.RootPath = program.RootPath;
+        await using var engine = await builder.AddDatabase("smoke").AddServer(program.Configure).BuildAsync(token);
+        await using var ide = new DatabaseIde(token);
+        var database = await ide.ConnectAsync("Sql", await program.StartAsync(engine, token), token);
+        const string script = """
+            CREATE SCHEMA sales;
+            CREATE SCHEMA empty_space;
+            CREATE TABLE dbo.orders (id INT);
+            CREATE TABLE sales.orders (id INT);
+            INSERT INTO dbo.orders VALUES (1);
+            INSERT INTO sales.orders VALUES (2);
+            CREATE VIEW dbo.active_orders AS SELECT id FROM dbo.orders;
+            CREATE VIEW sales.active_orders AS SELECT id FROM sales.orders;
+            """;
+        var results = await ide.ExecuteAsync(new("sql", script, database.Id), token);
+        results.Views.OfType<MessagesView>().Single().Items.ShouldNotContain(item => item.Severity == ToolMessageSeverity.Error);
+
+        // Act
+        var schemas = await ide.ChildrenAsync(database, token);
+
+        // Assert
+        schemas.Select(node => node.Label).ShouldBe(["dbo", "empty_space", "sales"]);
+        foreach (var schema in schemas)
+        {
+            schema.Id.Value.ShouldBe($"{database.Id}/schema/{schema.Label}");
+            var folders = await ide.ChildrenAsync(schema, token);
+            folders.Select(node => node.Label).ShouldBe(["Tables", "Views"]);
+            var tables = await ide.ChildrenAsync(folders[0], token);
+            var views = await ide.ChildrenAsync(folders[1], token);
+            if (schema.Label == "empty_space")
+            {
+                tables.ShouldBeEmpty();
+                views.ShouldBeEmpty();
+                continue;
+            }
+
+            var table = tables.ShouldHaveSingleItem();
+            var view = views.ShouldHaveSingleItem();
+            table.Id.Value.ShouldBe($"{schema.Id}/tables/orders");
+            view.Id.Value.ShouldBe($"{schema.Id}/views/active_orders");
+            table.Description.ShouldBeNull();
+            view.Description.ShouldBeNull();
+            foreach (var item in new[] { table, view })
+            {
+                var preview = await ide.OpenAsync(item, "Select first 100 rows", token);
+                preview.Views.OfType<TableView>().Single().Rows.Single().Single().ShouldBe(schema.Label == "dbo" ? "1" : "2");
+            }
+        }
+    }
+
+    /// <summary>
+    /// Slashes delimit node segments, apostrophes delimit SQL strings and quotes delimit identifiers.
+    /// </summary>
+    /// <returns>The escaped catalog check.</returns>
+    [Fact(DisplayName = "Cohesion Test [Tooling.Ide.Database] - Catalog: Should escape schema and table names in ids and previews")]
+    public async Task GetChildren_QuotedSchemaAndTable_ShouldKeepDistinctSegmentsAndPreviewRowsAsync()
+    {
+        // Arrange
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        var token = timeout.Token;
+        using var program = new DatabaseProgram();
+        var builder = SqlDatabaseEngine.CreateBuilder("ide-escaped");
+        builder.Options.RootPath = program.RootPath;
+        await using var engine = await builder.AddDatabase("smoke").AddServer(program.Configure).BuildAsync(token);
+        await using var ide = new DatabaseIde(token);
+        var database = await ide.ConnectAsync("Sql", await program.StartAsync(engine, token), token);
+        const string script = """
+            CREATE SCHEMA "team's/sales";
+            CREATE TABLE "team's/sales"."orders/""2026" (id INT);
+            INSERT INTO "team's/sales"."orders/""2026" VALUES (42);
+            """;
+        var results = await ide.ExecuteAsync(new("sql", script, database.Id), token);
+        results.Views.OfType<MessagesView>().Single().Items.ShouldNotContain(item => item.Severity == ToolMessageSeverity.Error);
+
+        // Act
+        var schema = (await ide.ChildrenAsync(database, token)).Single(node => node.Label == "team's/sales");
+        var tables = (await ide.ChildrenAsync(schema, token)).Single(node => node.Label == "Tables");
+        var table = (await ide.ChildrenAsync(tables, token)).ShouldHaveSingleItem();
+        var preview = await ide.OpenAsync(table, "Select first 100 rows", token);
+
+        // Assert
+        schema.Id.Value.ShouldBe($"{database.Id}/schema/team%27s%2Fsales");
+        table.Label.ShouldBe("orders/\"2026");
+        table.Id.Value.ShouldBe($"{schema.Id}/tables/orders%2F%222026");
+        preview.Views.OfType<TableView>().Single().Rows.Single().Single().ShouldBe("42");
     }
 
     /// <summary>

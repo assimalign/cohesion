@@ -1,25 +1,42 @@
 using System;
+using System.Net;
 using System.Text;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 
-using Assimalign.Cohesion.Connections;
-using Assimalign.Cohesion.Connections.InMemory;
-using Assimalign.Cohesion.Database.Documents.Internal;
-using Assimalign.Cohesion.Database.Execution;
-using Assimalign.Cohesion.Database.Protocol;
-using Assimalign.Cohesion.Database.Transactions;
-
 using Shouldly;
 using Xunit;
 
+using Assimalign.Cohesion.Connections;
+using Assimalign.Cohesion.Connections.InMemory;
+using Assimalign.Cohesion.Connections.Tcp;
+using Assimalign.Cohesion.Database.Documents.Internal;
 using Assimalign.Cohesion.Database.Documents.Protocol;
+using Assimalign.Cohesion.Database.Execution;
+using Assimalign.Cohesion.Database.Protocol;
+using Assimalign.Cohesion.Database.Transactions;
 
 namespace Assimalign.Cohesion.Database.Documents.Tests;
 
 public sealed class DocumentProtocolTests
 {
+    [Fact(DisplayName = "Cohesion Test [Documents] - Document server exposes the TCP address assigned at bind")]
+    public async Task StartAsync_EphemeralPort_ShouldExposeBoundEndPoint()
+    {
+        // Arrange
+        await using var engine = DocumentDatabaseEngine.Create("server-endpoint", new());
+        var listener = TcpConnectionListener.Create(options => options.EndPoint = new IPEndPoint(IPAddress.Loopback, 0));
+        await using var server = DocumentDatabaseServer.Create(engine, new() { Listener = listener });
+
+        // Act
+        await server.StartAsync(CancellationToken.None);
+
+        // Assert
+        server.EndPoint.ShouldBe(listener.EndPoint);
+        server.EndPoint.ShouldBeOfType<IPEndPoint>().Port.ShouldBeGreaterThan(0);
+    }
+
     [Fact(DisplayName = "Cohesion Test [Documents] - INSERT: completion counts writes and emits no Document frames")]
     public async Task Execute_Insert_ShouldCompleteWithAffectedCountAndNoDocumentFramesAsync()
     {

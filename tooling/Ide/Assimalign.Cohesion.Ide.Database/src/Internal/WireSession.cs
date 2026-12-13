@@ -23,43 +23,69 @@ internal sealed class WireSession : IAsyncDisposable
     private IAsyncDisposable? _connection;
 
     public WireSession(CommandArguments fields)
+        : this(ParseEndPoint(fields), ParseModel(fields), fields.Required("database").Trim(), fields.Text("principal"))
     {
-        string endpoint = fields.Required("endpoint").Trim();
-        string address = endpoint.Contains("://", StringComparison.Ordinal) ? endpoint : "cohesion-db://" + endpoint;
-        if (!Uri.TryCreate(address, UriKind.Absolute, out Uri? uri) || uri.Scheme != "cohesion-db"
-            || uri.Host.Length == 0 || uri.Port == 0 || uri.UserInfo.Length != 0
-            || uri.AbsolutePath is not ("" or "/") || uri.Query.Length != 0 || uri.Fragment.Length != 0)
-        {
-            throw ToolException.Create(ToolErrorCode.InvalidParams, ErrorMessages.EndpointInvalid);
-        }
+    }
 
-        Model = fields.Required("model") switch
-        {
-            "Sql" => DatabaseModel.Sql,
-            "Documents" => DatabaseModel.Documents,
-            "Graph" => DatabaseModel.Graph,
-            "KeyValue" => DatabaseModel.KeyValue,
-            "Blob" => DatabaseModel.Blob,
-            _ => throw ToolException.Create(ToolErrorCode.InvalidParams, ErrorMessages.ModelInvalid),
-        };
-
-        string? principal = fields.Text("principal");
-        var server = new DnsEndPoint(uri.IdnHost, uri.Port < 0 ? DatabaseConnectionSettings.DefaultPort : uri.Port);
+    public WireSession(DnsEndPoint server, DatabaseModel model, string database, string? principal = null)
+    {
+        Model = model;
         _settings = new DatabaseConnectionSettings
         {
-            Database = fields.Required("database").Trim(),
+            Database = database,
             Principal = string.IsNullOrWhiteSpace(principal) ? "anonymous" : principal.Trim(),
             EndPoint = server,
             MaxPoolSize = 1,
         };
-        TargetId = $"{Model}/{Uri.EscapeDataString(server.Host)}:{server.Port}/{Uri.EscapeDataString(Database)}/{Uri.EscapeDataString(_settings.Principal)}";
     }
 
     public DatabaseModel Model { get; }
 
-    public string TargetId { get; }
+    public DnsEndPoint EndPoint => (DnsEndPoint)_settings.EndPoint!;
+
+    public string TargetId => $"{Model}/{Uri.EscapeDataString(EndPoint.Host)}:{EndPoint.Port}/{Uri.EscapeDataString(Database)}/{Uri.EscapeDataString(_settings.Principal)}";
 
     public string Database => _settings.Database!;
+
+    private static DnsEndPoint ParseEndPoint(CommandArguments fields)
+    {
+        string endpoint = fields.Required("endpoint").Trim();
+        string address = endpoint.Contains("://", StringComparison.Ordinal) ? endpoint : "cohesion-db://" + endpoint;
+        return ParseEndPoint(address, local: false)
+            ?? throw ToolException.Create(ToolErrorCode.InvalidParams, ErrorMessages.EndpointInvalid);
+    }
+
+    internal static DnsEndPoint? ParseLocalEndPoint(string address) => ParseEndPoint(address, local: true);
+
+    private static DnsEndPoint? ParseEndPoint(string address, bool local)
+    {
+        if (!Uri.TryCreate(address, UriKind.Absolute, out Uri? uri) || uri.Scheme != "cohesion-db"
+            || uri.Host.Length == 0 || uri.Port == 0 || uri.UserInfo.Length != 0
+            || uri.AbsolutePath is not ("" or "/") || uri.Query.Length != 0 || uri.Fragment.Length != 0)
+        {
+            return null;
+        }
+
+        // Only manual entries may use arbitrary DNS names or the default port.
+        if (local && (uri.Port < 0 || !uri.IsWellFormedOriginalString() || address.Contains('@')
+            || uri.HostNameType is not (UriHostNameType.IPv4 or UriHostNameType.IPv6)
+                && !uri.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase)))
+        {
+            return null;
+        }
+
+        return new DnsEndPoint(uri.IdnHost, uri.Port < 0 ? DatabaseConnectionSettings.DefaultPort : uri.Port);
+    }
+
+    private static DatabaseModel ParseModel(CommandArguments fields) => fields.Required("model") switch
+    {
+        "Sql" => DatabaseModel.Sql,
+        "Documents" => DatabaseModel.Documents,
+        "Graph" => DatabaseModel.Graph,
+        "KeyValue" => DatabaseModel.KeyValue,
+        "Blob" => DatabaseModel.Blob,
+        _ => throw ToolException.Create(ToolErrorCode.InvalidParams, ErrorMessages.ModelInvalid),
+    };
 
     public async ValueTask<T> ConnectAsync<T>(CancellationToken cancellationToken = default) where T : class, IAsyncDisposable
     {

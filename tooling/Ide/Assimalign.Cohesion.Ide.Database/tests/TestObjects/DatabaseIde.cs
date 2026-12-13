@@ -24,6 +24,7 @@ internal sealed class DatabaseIde : IAsyncDisposable
     private static readonly IdeJsonContext _json = IdeJsonContext.Default;
     private readonly Pipe _requests = new();
     private readonly Pipe _responses = new();
+    private readonly DirectoryInfo _directory = Directory.CreateTempSubdirectory("cohesion-ide-run-");
     private readonly Stream _input;
     private readonly Stream _output;
     private readonly Task _loop;
@@ -35,7 +36,7 @@ internal sealed class DatabaseIde : IAsyncDisposable
         _input = _responses.Reader.AsStream();
         _output = _requests.Writer.AsStream();
         _loop = ToolServer.RunAsync(_requests.Reader.AsStream(), _responses.Writer.AsStream(),
-            [new DatabaseTool()], cancellationToken);
+            [new DatabaseTool(_directory.FullName, TimeSpan.FromMilliseconds(50))], cancellationToken);
     }
 
     internal IReadOnlyList<TreeChanged> Changes => _changes;
@@ -55,9 +56,10 @@ internal sealed class DatabaseIde : IAsyncDisposable
             [new QueryLanguage("sql", "SQL", "Sql"), new QueryLanguage("oql", "OQL", "Documents"),
                 new QueryLanguage("gql", "GQL", "Graph")]);
 
-        var root = (await ChildrenAsync(null, cancellationToken)).ShouldHaveSingleItem();
-        root.Label.ShouldBe("Connections");
-        return root;
+        var roots = await ChildrenAsync(null, cancellationToken);
+        roots.Select(node => node.Label).ShouldBe(["Running locally", "Connections"]);
+        roots.Select(node => node.Id.Value).ShouldBe(["local", "connections"]);
+        return roots[1];
     }
 
     internal async Task<ToolNode> ConnectAsync(string model, string endpoint, CancellationToken cancellationToken = default)
@@ -169,6 +171,7 @@ internal sealed class DatabaseIde : IAsyncDisposable
         }
         finally
         {
+            _directory.Delete(recursive: true);
             await _input.DisposeAsync();
             await _requests.Reader.CompleteAsync();
             await _responses.Writer.CompleteAsync();
