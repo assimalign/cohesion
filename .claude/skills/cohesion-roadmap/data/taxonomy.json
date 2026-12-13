@@ -29,7 +29,7 @@
       "diagnostics": "Query-language rejections (parse/plan diagnostics) are C07; runtime failure codes and EventSource are C14; health and readiness endpoints are Hosting (C13).",
       "delivery": "Repo-wide CI, release engineering and packaging machinery files under [L01.02.02] Delivery - Docs, Samples, and Release Engineering (#96), outside this initiative. The Database area's own test and benchmark gates are C18; App.Database framework membership (Database.Runtime/Refs producers) is C13.",
       "docs": "A project's own docs (DIALECT.md, OVERVIEW.md, DESIGN.md beside src/) are that project's code for R2. Area-level docs (docs/programs/DATABASE_*, docs/resources/Database/*) are L03.02.09.C01.",
-      "tooling": "Studio (tooling/Assimalign.Cohesion.Database.Studio) and the database templates are L03.02.06.C01.",
+      "tooling": "Studio (tooling/Studio/Assimalign.Cohesion.Database.Studio) and the database templates are L03.02.06.C01.",
       "closedNotDelivered": "Items closed as duplicate (#176) or not planned (#906, #1232) are not delivered work: they get a Category (so a category filter shows them) but no re-parent, delivered=false, and every Done count reads state CLOSED with stateReason COMPLETED only."
     },
     "numbering": "WBS codes are not rewritten. The prefix names the epic an item was FILED in, not its current home: 70 items carry a prefix from another epic than their Category (55 than their tree epic after the run). Category and Area are the only membership truth; grep by prefix finds filing history, not membership.",
@@ -886,7 +886,7 @@
       "epic": "L03.02.06",
       "name": "Tooling - SDK, Project System, Templates and Studio",
       "kind": "tooling",
-      "owningCode": "Sdk.Database (except migration tasks and targets), per-model build targets, CompiledSchema compilation, tooling/templates database content, tooling/Assimalign.Cohesion.Database.Studio",
+      "owningCode": "Sdk.Database (except migration tasks and targets), per-model build targets, CompiledSchema compilation, tooling/templates database content, tooling/Studio/Assimalign.Cohesion.Database.Studio",
       "definition": "Sdk.Database and the database project system, per-model build targets, compiled-schema generation, the database templates and Database Studio.",
       "boundaries": [],
       "lineage": "v1 C01 plus Studio and templates",

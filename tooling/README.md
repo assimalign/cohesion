@@ -10,7 +10,7 @@ Repository maintenance scripts live in [root scripts](../scripts/README.md).
 | [IDE host](Ide/Assimalign.Cohesion.Ide.Host/docs/OVERVIEW.md) | NativeAOT executable that owns a window's tools and serves requests over standard streams. |
 | [IDE Database tool](Ide/Assimalign.Cohesion.Ide.Database/docs/OVERVIEW.md) | SQL, OQL and GQL query documents, key scans and blob transfers over TCP. |
 | [Templates](templates/README.md) | `Assimalign.Cohesion.Templates`: `dotnet new` applications and standalone resources. |
-| [Database Studio](Assimalign.Cohesion.Database.Studio/README.md) | Throw-away, Windows-only MAUI editor for exercising the Database engines as a consumer. Not shipped: `IsPackable=false`, in no solution or CI matrix. |
+| [Database Studio](Studio/Assimalign.Cohesion.Database.Studio/README.md) | Throw-away, Windows-only MAUI editor for exercising the Database engines as a consumer. Not shipped: `IsPackable=false`, in no solution or CI matrix. |
 
 ## IDE tools
 

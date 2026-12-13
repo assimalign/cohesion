@@ -22,7 +22,15 @@
         <CohesionPackageReference Include="Microsoft.VSSDK.BuildTools" PrivateAssets="all" Condition="'$(OS)' == 'Windows_NT'" />
     </ItemGroup>
     <ItemGroup>
-        <EmbeddedResource Include="Internal\*.xaml" />
+        <!-- The SDK emits tool windows in compilation order. Keep CohesionWindow before ResultsWindow. -->
+        <Compile Remove="Internal\Tree\CohesionWindow.cs;Internal\Results\ResultsWindow.cs" />
+        <Compile Include="Internal\Tree\CohesionWindow.cs;Internal\Results\ResultsWindow.cs" />
+    </ItemGroup>
+    <ItemGroup>
+        <!-- RemoteUserControl resolves XAML by the control's full type name. -->
+        <EmbeddedResource Include="Internal\**\*.xaml">
+            <LogicalName>$(RootNamespace).Internal.%(Filename)%(Extension)</LogicalName>
+        </EmbeddedResource>
     </ItemGroup>
     <ItemGroup Condition="'$(OS)' == 'Windows_NT'">
         <_HostRid Include="$(CohesionIdeHostRids)" Link="host\%(Identity)\Assimalign.Cohesion.Ide.Host.exe" />

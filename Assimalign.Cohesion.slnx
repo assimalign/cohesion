@@ -19,7 +19,6 @@
 	</Folder>
 	<Folder Name="/cohesion/.github/workflows/">
 		<File Path=".github/workflows/library-amqp.yml" />
-		<File Path=".github/workflows/library-application-model.yml" />
 		<File Path=".github/workflows/library-cache.yml" />
 		<File Path=".github/workflows/library-configuration.yml" />
 		<File Path=".github/workflows/library-connections.yml" />
@@ -153,13 +152,13 @@
 	<Folder Name="/cohesion/extensions/VisualStudio/Assimalign.Cohesion.VisualStudio/tests/">
 		<Project Path="extensions/VisualStudio/Assimalign.Cohesion.VisualStudio/tests/Assimalign.Cohesion.VisualStudio.Tests.csproj" />
 	</Folder>
-	<Folder Name="/cohesion/extensions/VSCode/">
-		<File Path="extensions/VSCode/package.json" />
-		<File Path="extensions/VSCode/README.md" />
+	<Folder Name="/cohesion/extensions/VisualStudioCode/">
+		<File Path="extensions/VisualStudioCode/package.json" />
+		<File Path="extensions/VisualStudioCode/README.md" />
 	</Folder>
-	<Folder Name="/cohesion/extensions/VSCode/docs/">
-		<File Path="extensions/VSCode/docs/OVERVIEW.md" />
-		<File Path="extensions/VSCode/docs/DESIGN.md" />
+	<Folder Name="/cohesion/extensions/VisualStudioCode/docs/">
+		<File Path="extensions/VisualStudioCode/docs/OVERVIEW.md" />
+		<File Path="extensions/VisualStudioCode/docs/DESIGN.md" />
 	</Folder>
 	<Folder Name="/cohesion/fabric/">
 		<File Path="fabric/Directory.Build.props" />
