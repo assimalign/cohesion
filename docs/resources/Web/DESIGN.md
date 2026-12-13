@@ -37,14 +37,16 @@ exists. Each owner reports its own events rather than forwarding another package
 | What happened during a dispatched HTTP request? | `ActivitySource` named `Assimalign.Cohesion.Web.Server` | Web.Server | One server span, caller trace context, method, route, final status, duration and cancellation/fault outcome. |
 | How much dispatched work is active, and how long does it take? | `Meter` named `Assimalign.Cohesion.Web.Server` | Web.Server | `http.server.active_requests` and `http.server.request.duration`, including Web middleware's rejection statuses. |
 | Did HTTP reject a request or fail a protocol operation? | `Meter` and `EventSource` named `Assimalign.Cohesion.Http.Connections` (#1300) | HTTP transport | Pre-dispatch rejection statuses, HTTP/2 and HTTP/3 protocol errors, request-rate enforcement and slow-reader response aborts. These are not Web application faults. |
+| Which addresses did the HTTP transports bind? | `EventSource` named `Assimalign.Cohesion.Http.Connections` | HTTP transport | One Informational `EndPointBound` per bound transport, with scheme, local address and served HTTP versions. |
 | Did a listener bind, drain or stop, and did server machinery fail? | `EventSource` named `Assimalign.Cohesion.Web.Server` | Web.Server | Lifecycle, bind/accept/connection failures, completion-callback failures, refused response heads, capacity waits and drain timeouts, correlated by process-unique `serverId`. Peer-ended connections are Verbose and do not increment `connection-faults`. |
+| Which routes did the application map? | `EventSource` named `Assimalign.Cohesion.Web.Routing` | Web.Routing | One Verbose `RouteMapped` per route when the router is built, with the declared methods and normalized template. |
 | Which application fault reached the exception boundary? | `EventSource` named `Assimalign.Cohesion.Web.ErrorHandling` | Web exception boundary | Pipeline and handler failures, expected faults and abandoned responses; client-caused and cancelled exchanges do not become application-fault counts. |
 | Which middleware rejected or degraded an exchange, and why? | The owning Web assembly's `EventSource` | Web feature package | Bounded rejection reasons and exact attribution counters for authentication, authorization, antiforgery, edge policies, timeouts, rate limits, compression, forms, content handling and forward-proxy destinations. There are no duplicate request start/stop events or general request counters. |
 | Did health work fail? | `EventSource` named `Assimalign.Cohesion.Web.Health` | Web.Health | Health transitions and failed checks. |
 | Did the underlying connection or TLS handshake fail? | Connections driver event sources; runtime `System.Net.Security` | Connection transport and TLS runtime | Listener, connection and stream lifecycle, driver counters and TLS handshake diagnostics. These sources are outside default Web forwarding. |
 | What should the application's HTTP access log contain? | `ILogger` entries, default category `Assimalign.Cohesion.Web.Diagnostics.HttpLogging` | Web.Diagnostics middleware | Explicitly composed access logging at Information with its own redaction options. The `Web.Diagnostics` EventSource reports failures of logging itself, rather than duplicating access entries. |
 
-The [event-source catalog](../../EVENT_SOURCES.md#cohesion-event-sources) lists all 22 instrumented Web
+The [event-source catalog](../../EVENT_SOURCES.md#cohesion-event-sources) lists all 23 instrumented Web
 assemblies and links their event schemas, counters and payload policies. The
 [deliberately uninstrumented list](../../EVENT_SOURCES.md#web-assemblies-deliberately-left-uninstrumented)
 records where visible status codes, thrown failures or contract-only packages need no extra source.
@@ -62,9 +64,9 @@ subject to each package's documented payload policy.
 Entry-point `CreateBuilder(args)` applications forward the `Assimalign.Cohesion.Web.` prefix and
 the exact `Assimalign.Cohesion.Http.Connections` name into configured logging sinks. Nested builders
 register no default listener, and an application-selected forwarder or
-`EnableEventSourceForwarding = false` takes precedence. Forwarding changes neither providers nor
-filter rules, so the HTTP access log's Information level is preserved. Event listeners observe the
-whole process: `serverId` and request identifiers provide attribution when several servers
-coexist.
+`EnableEventSourceForwarding = false` takes precedence. Unscoped Local entry points without an
+application provider get the default console sink and a Debug rule for the routing category.
+Event listeners observe the whole process. The `serverId` and request identifiers provide
+attribution when several servers coexist.
 EventSource counters are inspected separately from forwarded events, and Web feature Meter
 instruments remain the distinct #317 workstream.

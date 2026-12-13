@@ -1721,24 +1721,33 @@ subscription, or the .NET diagnostic tools. NativeAOT applications need
 
 ### Events and attribution
 
-All five events are Warning, without keywords. Each event id is emitted at most once per second
-across the process; its next emission carries the number suppressed since the preceding emission.
-`suppressedCount` saturates at `Int32.MaxValue`; independent occurrence counters remain exact.
+The events have no keywords. Each Warning event is emitted at most once per second across the
+process. Its next emission carries the number suppressed since the preceding emission.
+`suppressedCount` saturates at `Int32.MaxValue`, and independent occurrence counters remain exact.
 Disabled events do not advance the throttle. A quiet interval does not emit a synthetic summary.
 
-| Id | Event | Payload (in order) |
-| --- | --- | --- |
-| 1 | `RequestRejected` | `connectionId:string, protocol:string, streamId:long, statusCode:int, suppressedCount:int` |
-| 2 | `ConnectionError` | `connectionId:string, protocol:string, errorCode:long, suppressedCount:int` |
-| 3 | `StreamReset` | `connectionId:string, protocol:string, streamId:long, errorCode:long, suppressedCount:int` |
-| 4 | `ResponseRateAborted` | `connectionId:string, protocol:string, streamId:long, suppressedCount:int` |
-| 5 | `ResponseAbortedByClient` | `connectionId:string, protocol:string, streamId:long, suppressedCount:int` |
+| Id | Event | Level | Payload (in order) |
+| --- | --- | --- | --- |
+| 1 | `RequestRejected` | Warning | `connectionId:string, protocol:string, streamId:long, statusCode:int, suppressedCount:int` |
+| 2 | `ConnectionError` | Warning | `connectionId:string, protocol:string, errorCode:long, suppressedCount:int` |
+| 3 | `StreamReset` | Warning | `connectionId:string, protocol:string, streamId:long, errorCode:long, suppressedCount:int` |
+| 4 | `ResponseRateAborted` | Warning | `connectionId:string, protocol:string, streamId:long, suppressedCount:int` |
+| 5 | `ResponseAbortedByClient` | Warning | `connectionId:string, protocol:string, streamId:long, suppressedCount:int` |
+| 6 | `EndPointBound` | Informational | `listenerId:string, scheme:string, endPoint:string, protocol:string` |
 
-`protocol` is `1.1`, `2` or `3`; `streamId=-1` means that no request stream applies
-(HTTP/1.1 or an HTTP/2 connection-output stall). IDs identify the driver's connection and the
-multiplexed request stream. These transport events can precede an HTTP exchange and never depend
-on Web.Server's request-id feature or `Activity.Current`. They report no target, path, query,
-header name or value, body, exception message, peer text, route, or peer address.
+After the aggregate HTTP listener binds successfully, `EndPointBound` reports the actual local
+address of each transport, including the assigned port for a port-zero bind. It reports stream
+listeners first, then multiplexed listeners, in registration order within each group. The scheme
+is `https` for a TLS stream or QUIC listener and `http` for a cleartext stream. The protocol is
+`1.1`, `2`, `1.1, 2` for a combined ALPN listener, or `3`. A failed bind or a repeated bind on
+the same listener emits no event. This event has no counter.
+
+In the Warning events, `protocol` is `1.1`, `2` or `3`, and `streamId=-1` means that no request
+stream applies (HTTP/1.1 or an HTTP/2 connection-output stall). IDs identify the driver's
+connection and the multiplexed request stream. These transport events can precede an HTTP
+exchange and never depend on Web.Server's request-id feature or `Activity.Current`. They report
+no target, path, query, header name or value, body, exception message, peer text, route, or peer
+address.
 
 The raising sites describe decisions, not successful wire delivery:
 

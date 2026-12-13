@@ -25,6 +25,9 @@ public sealed class LoggerFactoryBuilder : ILoggerFactoryBuilder
     public bool HasForwarders => _options.Forwarders.Count != 0;
 
     /// <inheritdoc />
+    public bool HasProviders => _options.Providers.Count != 0;
+
+    /// <inheritdoc />
     public ILoggerFactoryBuilder AddProvider(ILoggerProvider provider)
     {
         ArgumentNullException.ThrowIfNull(provider);
@@ -118,5 +121,6 @@ public sealed class LoggerFactoryBuilder : ILoggerFactoryBuilder
         }
 
         public bool HasForwarders => _target.HasForwarders;
+        public bool HasProviders => _target.HasProviders;
     }
 }

@@ -18,6 +18,7 @@
 		<CohesionProjectReference Include="Assimalign.Cohesion.Web.Server" />
 		<CohesionProjectReference Include="Assimalign.Cohesion.Hosting" />
 		<CohesionProjectReference Include="Assimalign.Cohesion.Logging" />
+		<CohesionProjectReference Include="Assimalign.Cohesion.Logging.Console" />
 		<CohesionProjectReference Include="Assimalign.Cohesion.Logging.EventSource" />
 		<CohesionProjectReference Include="Assimalign.Cohesion.DependencyInjection" />
 		<CohesionProjectReference Include="Assimalign.Cohesion.Configuration" />

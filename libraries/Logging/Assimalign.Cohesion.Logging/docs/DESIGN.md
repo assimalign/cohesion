@@ -211,6 +211,11 @@ The interface supplies a default `false` implementation so existing custom build
 compatible; a custom builder that supports forwarders should override the probe. This additive
 surface follows owner decision 49 (#1399), rather than exposing the builder's mutable registrations.
 
+`ILoggerFactoryBuilder.HasProviders` gives hosting the corresponding probe for sinks.
+`LoggerFactoryBuilder` reads its provider count, and the interface defaults to `false` for
+compatibility with existing builders. A custom builder that registers providers should override
+the property.
+
 An asynchronous `StartAsync`/`StopAsync` contract was considered and rejected (#1036), for four reasons:
 
 - Enabling a listener is synchronous and nothing is queued, so the tasks would always complete at once.
