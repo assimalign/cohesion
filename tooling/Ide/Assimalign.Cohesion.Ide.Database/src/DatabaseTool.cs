@@ -241,7 +241,7 @@ public sealed class DatabaseTool : IQueryTool
     {
         string name = fields.Required("name").Trim();
         var session = new WireSession(fields);
-        var connection = new ToolNode($"connection:{Uri.EscapeDataString(name)}", name, "connection", true, "connection",
+        var connection = new ToolNode($"connection:{Uri.EscapeDataString(name)}", name, DatabaseModelIcons.GetIcon(session.Model), true, "connection",
             [new("database.connection.remove", "Remove connection", "connection", InvokesCommand: true)], session.Model.ToString());
         // Reusing a connection name with another endpoint or principal must not rebind old documents.
         var workspace = new DatabaseWorkspace(connection, $"{connection.Id}/{session.TargetId}", session,

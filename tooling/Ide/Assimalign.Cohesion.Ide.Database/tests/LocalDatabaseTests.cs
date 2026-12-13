@@ -326,10 +326,48 @@ public sealed class LocalDatabaseTests
         engines.Select(node => node.Label).ShouldBe(["docs", "graph", "keys", "blobs", "custom", "empty", "metrics"]);
         nodes.Take(4).Select(node => node.Actions.Single().Title).ShouldBe(
             ["New OQL query", "New GQL query", "Browse keys", "Open a container by name"]);
+        engines[4].Icon.ShouldBe("connection");
         nodes[4].Label.ShouldBe("Custom engine (not supported)");
         nodes[5].Label.ShouldBe("No open databases");
+        engines[6].Icon.ShouldBe("connection");
         nodes[6].Label.ShouldBe("TimeSeries engine (not supported)");
         nodes.Skip(4).ShouldAllBe(node => !node.HasChildren && node.Actions.Count == 0);
+    }
+
+    /// <summary>
+    /// Local engines and saved connections use the same icon for each supported model.
+    /// </summary>
+    /// <param name="engineModel">The model advertised by the local engine.</param>
+    /// <param name="connectionModel">The model specified in the saved connection.</param>
+    /// <param name="icon">The semantic icon expected on both nodes.</param>
+    /// <returns>The tree icon check.</returns>
+    [Theory(DisplayName = "Cohesion Test [Tooling.Ide.Database] - Tree: Should use model icons for engines and saved connections")]
+    [InlineData("Sql", "Sql", "model.sql")]
+    [InlineData("Document", "Documents", "model.documents")]
+    [InlineData("Graph", "Graph", "model.graph")]
+    [InlineData("KeyValueStore", "KeyValue", "model.keyvalue")]
+    [InlineData("Blob", "Blob", "model.blob")]
+    public async Task GetChildren_SupportedModel_ShouldUseModelIconAsync(string engineModel, string connectionModel, string icon)
+    {
+        // Arrange
+        using var program = new DatabaseProgram();
+        var resource = new ConnectionResource("database", "engine", engineModel, ["cohesion-db://localhost:5740"], ["sample"]);
+        Publish(program.RootPath, LocalFile(resource));
+        await using var tool = new DatabaseTool(program.RootPath, TimeSpan.FromMinutes(1));
+        tool.Configure(JsonElement.Parse($$"""
+            {"connections":[{"name":"Saved","endpoint":"localhost:5740","model":"{{connectionModel}}","database":"sample"}]}
+            """));
+        var token = CancellationToken.None;
+
+        // Act
+        var roots = await tool.GetChildrenAsync(null, token);
+        var application = (await tool.GetChildrenAsync(roots[0].Id, token)).ShouldHaveSingleItem();
+        var engine = (await tool.GetChildrenAsync(application.Id, token)).ShouldHaveSingleItem();
+        var connection = (await tool.GetChildrenAsync(roots[1].Id, token)).ShouldHaveSingleItem();
+
+        // Assert
+        engine.Icon.ShouldBe(icon);
+        connection.Icon.ShouldBe(icon);
     }
 
     /// <summary>
