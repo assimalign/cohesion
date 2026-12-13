@@ -34,6 +34,105 @@ public sealed class SqlTableReclamationTests
 
     public SqlTableReclamationTests(ITestOutputHelper output) { _output = output; }
 
+    [Fact(DisplayName = "Cohesion Test [Database.Sql] - RunBatch: Should complete a checkpoint deferred after admission before reclaiming the owner")]
+    public async Task RunBatch_CheckpointDueAfterAdmission_ShouldCheckpointBeforeReclaimingOwner()
+    {
+        // Arrange
+        var guard = TimeSpan.FromSeconds(30);
+        using var admitted = new ManualResetEventSlim();
+        using var allowYield = new ManualResetEventSlim();
+        using var deferred = new ManualResetEventSlim();
+        using var retryOrCommit = new ManualResetEventSlim();
+        using var resume = new ManualResetEventSlim();
+        await using var engine = SqlDatabaseEngine.Create("reclamation-yield", new()
+        {
+            CheckpointJournalSize = 0, CheckpointInterval = TimeSpan.FromHours(1),
+            MaintenanceInterval = TimeSpan.FromHours(1), PageWriteBackInterval = TimeSpan.FromHours(1),
+        });
+        var control = await engine.CreateDatabaseAsync("control");
+        var held = await engine.CreateDatabaseAsync("held");
+        var reclamation = held.TableReclamation;
+        var checkpoint = engine.Workers.OfType<SqlCheckpointWorker>().Single();
+
+        static async Task<ulong> DropPopulatedTableAsync(SqlDatabase database)
+        {
+            await using var session = await database.CreateSessionAsync();
+            await session.ExecuteAsync("CREATE TABLE retired (id INT)");
+            await session.ExecuteAsync("INSERT INTO retired VALUES (1)");
+            ulong owner = TableId(database, "retired");
+            database.DataStorage.GetOwnerPages(owner).ShouldHaveSingleItem();
+            (await session.ExecuteAsync("DROP TABLE retired")).Status.ShouldBe(DatabaseResultStatus.Success);
+            return owner;
+        }
+
+        void WaitForReclamation(SqlDatabase database)
+        {
+            SpinWait.SpinUntil(() => !database.TableReclamation.HasWork
+                && database.Catalog.GetPendingTableReclamations().Count == 0, guard)
+                .ShouldBeTrue($"Waiting for {database.Name} to reclaim its retired owner");
+        }
+
+        await DropPopulatedTableAsync(control);
+        WaitForReclamation(control);
+        control.TableReclamation.ReclaimedPages.ShouldBe(1);
+        Thread? admittedThread = null, checkpointThread = null;
+        reclamation.AfterAdmission = (_, token) =>
+        {
+            admittedThread = Thread.CurrentThread;
+            admitted.Set();
+            allowYield.Wait(token);
+        };
+        checkpoint.PassCompleted = pass =>
+        {
+            if (pass.Visits.Any(visit => visit.Database == held.Name.ToString()
+                && visit.Reason == DatabaseWorkerPass.VisitReason.Deferred)) { deferred.Set(); }
+        };
+        try
+        {
+            // Act: make the already-written journal size-due only after the first check and admission.
+            ulong owner = await DropPopulatedTableAsync(held);
+            admitted.Wait(guard).ShouldBeTrue("Waiting for reclamation to acquire data admission");
+            held.DataStorage.CheckpointJournalSize = 1;
+            held.DataStorage.IsCheckpointDue(TimeSpan.MaxValue).ShouldBeTrue();
+            engine.CheckpointNeededSignal.Set();
+            deferred.Wait(guard).ShouldBeTrue("Waiting for the checkpoint lane to defer to the admitted pass");
+            CheckpointLoad.SetBeforeCheckpoint(held.Coordinator, _ =>
+                Interlocked.CompareExchange(ref checkpointThread, Thread.CurrentThread, null));
+
+            // Park the retry before it can free anything. A commit by the first pass wakes the
+            // same observer so a missing yield fails on the page count without waiting for a retry.
+            reclamation.BeforeBatch = (_, token) => { retryOrCommit.Set(); resume.Wait(token); };
+            reclamation.AfterBatch = (_, _) => retryOrCommit.Set();
+            allowYield.Set();
+            retryOrCommit.Wait(guard).ShouldBeTrue("Waiting for reclamation to retry or commit its first batch");
+
+            // Assert: lease disposal finished the pending checkpoint before any owner pages were freed.
+            reclamation.ReclaimedPages.ShouldBe(0);
+            checkpointThread.ShouldBeSameAs(admittedThread);
+            held.DataStorage.JournalBytesSinceCheckpoint.ShouldBe(0);
+            held.DataStorage.GetOwnerPages(owner).ShouldHaveSingleItem();
+            held.Catalog.GetPendingTableReclamations().ShouldBe([owner]);
+
+            resume.Set();
+            WaitForReclamation(held);
+            reclamation.ReclaimedPages.ShouldBe(control.TableReclamation.ReclaimedPages);
+            held.DataStorage.GetOwnerPages(owner).ShouldBeEmpty();
+            held.CatalogStorage.GetOwnerPages(owner).ShouldBeEmpty();
+            held.DataStorage.FreeSpaceMap.FreePageCount.ShouldBe(control.DataStorage.FreeSpaceMap.FreePageCount);
+            held.CatalogStorage.FreeSpaceMap.FreePageCount.ShouldBe(control.CatalogStorage.FreeSpaceMap.FreePageCount);
+        }
+        finally
+        {
+            allowYield.Set();
+            resume.Set();
+            reclamation.AfterAdmission = null;
+            reclamation.BeforeBatch = null;
+            reclamation.AfterBatch = null;
+            checkpoint.PassCompleted = null;
+            CheckpointLoad.SetBeforeCheckpoint(held.Coordinator, null);
+        }
+    }
+
     [Theory(DisplayName = "Cohesion Test [Database.Sql] - Concurrent large catalog CREATE/DROP never fails maintenance and reclaims every retired identity")]
     [InlineData(false, 0)]
     [InlineData(true, 0)]
