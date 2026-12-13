@@ -155,8 +155,11 @@ internal sealed partial class SqlPlanExecutor
             }
             foreach (var table in plan.Bindings.Select(binding => binding.Source.Table).OfType<SqlCatalogTable>().DistinctBy(table => table.ObjectId).OrderBy(table => table.ObjectId))
             {
-                await statement.Coordinator.LockManager.AcquireAsync(statement.Transaction.Sequence,
-                    LockResource.Object(table.ObjectId), LockMode.IntentShared, cancellationToken).ConfigureAwait(false);
+                var resource = LockResource.Object(table.ObjectId);
+                await (plan is SqlLockJoinPlan
+                    ? AcquireReadLockAsync(statement, resource, LockMode.IntentShared, cancellationToken)
+                    : statement.Coordinator.LockManager.AcquireAsync(statement.Transaction.Sequence,
+                        resource, LockMode.IntentShared, cancellationToken)).ConfigureAwait(false);
                 // Only read-only statements may use an immutable retired TRUNCATE owner.
                 // INSERT sources and DML subqueries inherit the enclosing statement's check.
                 if (_isDml || !_catalog.IsTruncatedTable(table)) { EnsureCurrentDefinition(table); }
@@ -366,6 +369,10 @@ internal sealed partial class SqlPlanExecutor
             // Joined DML already applied this binding's pushed filter before retaining identities.
             if (dmlTarget?.Binding == binding) { return dmlTarget.Value.Rows; }
             var source = plan.Bindings[binding].Source;
+            if (plan is SqlLockJoinPlan locking && locking.Slots[binding] >= 0)
+            {
+                return ReadMarkedRows(source.Table!, plan.Inputs[binding].Access, statement, cancellationToken);
+            }
             var rows = inputIndexes[binding] is { } tree && plan.Inputs[binding].Access is SqlIndexSeekPath seek
                 ? SeekRows(source.Table!, seek, tree, statement, cancellationToken).Select(row => row.Values)
                 : ReadRelation(source, statement, cancellationToken, derivedRows);

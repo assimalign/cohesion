@@ -202,4 +202,12 @@
   <data name="DistinctOnClosingParenthesis" xml:space="preserve"><value>')' after the DISTINCT ON keys</value></data>
   <data name="CheckSubquery" xml:space="preserve"><value>cannot use subquery in check constraint</value></data>
   <data name="DefaultSubquery" xml:space="preserve"><value>cannot use subquery in DEFAULT expression</value></data>
+  <data name="NestedSelectLock" xml:space="preserve"><value>FOR UPDATE and FOR SHARE require a top-level SELECT.</value></data>
+  <data name="MultipleSelectLocks" xml:space="preserve"><value>A SELECT accepts only one row locking clause.</value></data>
+  <data name="SetOperationLock" xml:space="preserve"><value>FOR UPDATE and FOR SHARE cannot lock a UNION, INTERSECT or EXCEPT query.</value></data>
+  <data name="DistinctSelectLock" xml:space="preserve"><value>FOR UPDATE and FOR SHARE cannot lock a DISTINCT query.</value></data>
+  <data name="GroupedSelectLock" xml:space="preserve"><value>FOR UPDATE and FOR SHARE cannot lock a SELECT with GROUP BY.</value></data>
+  <data name="HavingSelectLock" xml:space="preserve"><value>FOR UPDATE and FOR SHARE cannot lock a SELECT with HAVING.</value></data>
+  <data name="LockTargetExpected" xml:space="preserve"><value>an unqualified table name or alias in the OF list</value></data>
+  <data name="LockedExpected" xml:space="preserve"><value>LOCKED after SKIP</value></data>
 </root>

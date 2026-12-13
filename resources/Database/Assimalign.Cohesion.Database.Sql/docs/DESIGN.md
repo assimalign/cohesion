@@ -2333,7 +2333,7 @@ write is never reported as an ordinary statement failure. The pre-commit write o
 PostgreSQL's output-before-commit ordering (src/backend/tcop/postgres.c:1297-1360 and
 src/backend/access/common/printtup.c:360).
 
-Read-only SELECT, EXPLAIN, system views and SHOW encode one frame at a time during delivery,
+Ordinary SELECT, plain EXPLAIN, system views and SHOW encode one frame at a time during delivery,
 after materialization and statement admission have ended. A late encoding, enumeration or
 disposal failure ends the exchange with ExecutionFailure, even after partial result frames.
 The client discards partial columns and rows; the connection and any explicit transaction stay
@@ -2346,9 +2346,9 @@ Execution clears that reference on success or failure before delivery, keeping r
 from retaining encoded payloads.
 
 There is no aggregate encoded-result cap on either path. Results are already fully materialized;
-a 64 MiB cap adds a functional limit without bounding their existing memory. Writes additionally
-retain encoded payloads until delivery, accepting that memory cost to preserve statement atomicity;
-reads retain only the current encoded frame. Every header/row is bounded by
+a 64 MiB cap adds a functional limit without bounding their existing memory. Writes and locking
+reads retain encoded payloads until delivery to preserve statement atomicity.
+Ordinary reads retain only the current encoded frame. Every header/row is bounded by
 ProtocolFrameHeader.MaxPayloadLength (currently 16 MiB). Size refusals use CS05045 / SQLSTATE
 54000 and report the encoded size and frame limit. Variable-width sizes include UTF-8 and zero
 escapes and are measured before allocating encoded columns. The row scratch buffer is at most one
@@ -3112,7 +3112,8 @@ owned by the recursive level also report CS01061. Grouped correlation scopes ret
 their relation bindings so projection, HAVING and ORDER BY subqueries preserve that
 ownership (PostgreSQL `src/backend/parser/parse_agg.c:646-690,1327-1334`).
 Top-level recursive UNION ORDER BY,
-LIMIT/FETCH, OFFSET and FOR UPDATE/SHARE use CK00001. SEARCH/CYCLE, CREATE RECURSIVE
+LIMIT/FETCH and OFFSET use CK00001. FOR UPDATE or FOR SHARE in a CTE body
+reports CS01079. SEARCH/CYCLE, CREATE RECURSIVE
 VIEW, nested WITH and modifying CTE bodies remain CK00001.
 
 SQ-R2 executes the anchor once, then evaluates the recursive term over only the
@@ -3190,9 +3191,9 @@ IsRecursiveScope records the list modifier on each AST definition, independently
 of whether it self-references. Binding retains the existing case-insensitive name
 rules, requires complete output-name lists and conservatively makes recursive
 columns nullable. Independent ready definitions retain declaration-order priority.
-Complete FOR UPDATE, FOR NO KEY UPDATE, FOR SHARE and FOR KEY SHARE strengths
-are refused with CK00001 only in the SELECT tail; qualified identifiers and
-implicit aliases remain valid. WITH RECURSIVE before MERGE refuses with CK00001
+FOR UPDATE and FOR SHARE are top-level SELECT tails. FOR NO KEY UPDATE and
+FOR KEY SHARE retain CK00001. Qualified identifiers and implicit aliases
+remain valid. WITH RECURSIVE before MERGE refuses with CK00001
 at the modifier even for acyclic lists, following PostgreSQL
 `src/backend/parser/parse_merge.c:124-129`. Plain WITH before MERGE remains supported.
 
@@ -3420,6 +3421,7 @@ SQL's combined operators, not a shared or independently executable algebra:
 | Operators | Meaning |
 | --- | --- |
 | `ConflictArbiter` | An inferred partial unique arbiter, its catalog predicate and the conjuncts proving inference |
+| `LockRows` | Strength, targeted FROM names and wait policy above the identity-bearing SELECT or join. |
 | `Select` | Bound projection, filter, ordering and result modifiers above the chosen access. |
 | `TableScan`, `IndexSeek`, `OrderedIndexScan` | Heap scan or heap-fetching index access. Indexed accesses name the catalog index and applicable bounds. |
 | `IndexOnlyScan` | Single-table access that supplies every required value from one resolved index. ANALYZE includes visible index entries read and base rows fetched. |
@@ -6375,8 +6377,8 @@ project reference or InternalsVisibleTo change is required.
     3f379cca). The drop now writes only the catalog's commit (four crash points
     in the same run, the first before it and the rest after it), and every crash
     point reads back exactly the model.
-  - *Concurrent readers.* A single-table SELECT still takes no table lock (see
-    "SELECT statements take no locks" under the execution model), so it can
+  - *Concurrent readers.* An ordinary single-table SELECT takes no table lock
+    (see [SELECT row locking](#select-row-locking)), so it can
     overlap a DROP COLUMN, bound to either definition, and both decode every
     version onto the right columns: one bound after the drop skips the dropped
     component of a version written before it, and one bound before the drop
@@ -6692,13 +6694,82 @@ project reference or InternalsVisibleTo change is required.
   tables*, but writer statements still share the current write page within a
   table, the free-space map, and journal append ordering — the gate stays,
   and a per-object relaxation remains a measured-need follow-up, not a
-  default. SELECT statements take no locks and no bracket: readers never block
+  default. Ordinary single-table SELECT statements take no row locks and no bracket. Snapshot readers never block
   writers, and physical read/write interleaving is unchanged from the
   page-grain engine (a known storage-layer constraint, not widened by this
   design).
 - **Two file sets per database:** the data set and the catalog set — both via
   the engine's storage strategy, so file-backed and in-memory composition stays
   symmetric.
+
+### SELECT row locking
+
+The [locking dialect](../../Assimalign.Cohesion.Database.Sql.Language/docs/DIALECT.md)
+lists the refusals. Binding checks the complete query and each target before execution.
+Each OF name uses the exposed relation name. Without OF, all FROM inputs must be
+lockable. A view, CTE or derived table has no physical identity at this level.
+System relations and null-extended inputs are also invalid targets. A normalized
+RIGHT join has its preserved input on the left, so LEFT and RIGHT both exclude
+the entire right subtree. FULL excludes both. A single final clause gives every
+target one strength and wait policy.
+
+The executor takes IntentExclusive for UPDATE or IntentShared for SHARE in
+table object order, then checks the bound table definitions. A single-table
+scan or index seek reads the snapshot-visible heap version through the joined
+DML reader. Even a covering index needs that fetch. A normalized join carries
+one hidden mark per targeted binding through its physical frames. Each mark
+contains the packed page and slot and the decoded writer. Independent aliases
+keep independent marks even when all projected columns compare equal. The
+locking path keeps the bound join tree and materializes its inputs so an inner
+seek cannot bypass the reader that records the marks.
+
+`LockRows` consumes filtered, ordered candidates after OFFSET. With WAIT or
+NOWAIT the collector can stop at LIMIT or keep its bounded top rows. SKIP LOCKED
+retains the ordered suffix and counts only successful candidates toward LIMIT.
+An unavailable joined input unwinds the other grants for that candidate,
+including upgrades, before trying the next one. Scans, index cursors and join
+enumerators have all closed before any row wait. The candidate and result
+buffers use the statement memory grant. Locking reads do not spill row marks.
+
+The key is DML's `LockResource.Entry(table.ObjectId, SqlRecordLocation.Pack(page, slot))`.
+UPDATE requests Exclusive and SHARE requests Shared. Waits use AcquireAsync
+with the ambient lock timeout, caller and statement cancellation and deadlock
+detection. NOWAIT uses TryAcquire for table intent and rows (CS04077, 55P03).
+SKIP LOCKED waits normally for table intent and probes only rows. The manager
+excludes the requester's own modes from the conflict check. A sole sharer
+can upgrade immediately. Another sharer makes it wait. Two competing upgrades
+form a hard cycle and the closing request receives CS04065.
+
+DML has no separate per-transaction or per-statement row lock count.
+The locking SELECT limit is 10,000 distinct physical keys per statement
+(CS04078). The statement tracks repeated keys once, including self-joins.
+There is no escalation. A long transaction can accumulate grants across
+successful statements. Its application controls transaction length.
+
+After acquiring the requested rows, the executor enters the storage apply
+gate for a synchronous check of the latest writer and deleter stamps. The
+snapshot pin protects the original slots. A concurrent committed move or
+deletion fails with retryable CS04064, even at READ COMMITTED. No successor
+is substituted. The gate closes before projection or wire preparation. The
+read opens no storage write bracket and creates no durable transaction record.
+
+The session encloses execution and final wire preparation in a kernel
+savepoint. Rolling back this scope on failure, cancellation or timeout
+restores prior modes as well as releasing new grants. Release merges a
+successful statement into its parent. Named ROLLBACK TO uses the same
+journal. COMMIT and ROLLBACK release the whole set, including an automatic
+transaction at statement end. All locks and stamp checks precede the first
+result frame. A conflict on row 500 returns an error without a 499-row prefix.
+A terminal transport failure ends the server session and rolls back an open
+transaction. Plain EXPLAIN only describes the plan. EXPLAIN ANALYZE runs it
+and prepares the description in the same scope.
+
+PostgreSQL's [parser](https://github.com/postgres/postgres/blob/85f55534e80b633bdb7bfc91eaa5793021d6bf66/src/backend/parser/analyze.c)
+merges multiple clauses using ordered [strengths and wait policies](https://github.com/postgres/postgres/blob/85f55534e80b633bdb7bfc91eaa5793021d6bf66/src/include/nodes/lockoptions.h).
+Its [row executor](https://github.com/postgres/postgres/blob/85f55534e80b633bdb7bfc91eaa5793021d6bf66/src/backend/executor/nodeLockRows.c)
+can follow and recheck a newer version. This engine uses the DML retry rule,
+supports two strengths at the top level and locks only returned rows.
+READ ONLY transaction declarations already fail at admission with CK00001.
 
 ### Names and files (#1392)
 
@@ -6919,7 +6990,8 @@ isolation and its REPEATABLE READ alias use the transaction snapshot. The ordina
 at these levels takes no row or range lock, registers no serializable read set and invokes no
 row-security policy or SELECT trigger. Statement admission, protection of retained owners,
 cancellation, the full WHERE check and existing result accounting still apply. SERIALIZABLE
-is refused at transaction admission. SELECT row-locking strengths retain CK00001. DML, including
+is refused at transaction admission. Locking SELECTs fetch the heap identity and writer stamp.
+DML, including
 its target locks and write-conflict checks, never enters covered execution.
 
 PostgreSQL consults the visibility map to avoid a heap visibility check. Where a page lacks the

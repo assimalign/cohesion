@@ -141,7 +141,7 @@ public sealed class SqlPagingParserTests
     [InlineData("INSERT TOP (1) u SELECT id FROM t", "DML TOP")]
     [InlineData("SELECT id FROM t LIMIT CASE WHEN EXISTS (SELECT id FROM u) THEN 1 ELSE 2 END", "LIMIT")]
     [InlineData("SELECT TOP 1 NTH_VALUE(id,1) FROM LAST OVER() FROM t", "FROM LAST")]
-    [InlineData("SELECT * FROM t WINDOW w AS (ORDER BY id GROUPS CURRENT ROW) FETCH FIRST ROW ONLY FOR UPDATE", "FOR UPDATE/SHARE")]
+    [InlineData("SELECT * FROM t WINDOW w AS (ORDER BY id GROUPS CURRENT ROW) FETCH FIRST ROW ONLY FOR KEY SHARE", "FOR KEY SHARE")]
     [InlineData("SELECT NTH_VALUE(id,1) FROM LAST OVER (ORDER BY id RANGE 1 PRECEDING) FROM t", "FROM LAST")]
     [InlineData("SELECT NTH_VALUE(id,1) FROM FIRST OVER (ORDER BY id GROUPS UNBOUNDED PRECEDING) FROM t", "FROM FIRST")]
     public void Parse_ExcludedPaging_ShouldNameTheConstruct(string sql, string construct)

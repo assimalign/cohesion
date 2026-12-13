@@ -98,7 +98,7 @@ public sealed class SqlCoveredAccessTests
         }
     }
 
-    [Fact(DisplayName = "Cohesion Test [Sql] - Plain key-only scans, DML and unsupported isolation or lock strengths retain their contracts")]
+    [Fact(DisplayName = "Cohesion Test [Sql] - Plain key-only scans can use the index alone while DML and locking reads need heap identities")]
     public async Task ExecuteAsync_KeyOnlyAndMutationTargets_ShouldKeepReadContracts()
     {
         await using var engine = SqlDatabaseEngine.Create("key-access", new());
@@ -112,7 +112,15 @@ public sealed class SqlCoveredAccessTests
         session.LastStatementMetrics.BaseRowsFetched.ShouldBe(0);
         foreach (var sql in new[] { "UPDATE t SET v=5 WHERE k=1", "DELETE FROM t WHERE k=1" })
         { (await Rows(session, "EXPLAIN " + sql)).Any(row => Equals(row[2], "IndexOnlyScan")).ShouldBeFalse(); }
-        foreach (var strength in new[] { "UPDATE", "NO KEY UPDATE", "SHARE", "KEY SHARE" })
+        foreach (var strength in new[] { "UPDATE", "SHARE" })
+        {
+            var locked = await Rows(session, "EXPLAIN ANALYZE SELECT k FROM t WHERE k=1 FOR " + strength);
+            locked.Any(row => Equals(row[2], "LockRows")).ShouldBeTrue();
+            locked.Any(row => Equals(row[2], "IndexSeek")).ShouldBeTrue();
+            locked.Any(row => Equals(row[2], "IndexOnlyScan")).ShouldBeFalse();
+            (await Rows(session, "SELECT k FROM t FOR " + strength)).Single()[0].ShouldBe(1);
+        }
+        foreach (var strength in new[] { "NO KEY UPDATE", "KEY SHARE" })
         {
             var refusal = await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync("SELECT k FROM t FOR " + strength));
             refusal.Diagnostics.ShouldContain(d => d.Code == "CK00001");

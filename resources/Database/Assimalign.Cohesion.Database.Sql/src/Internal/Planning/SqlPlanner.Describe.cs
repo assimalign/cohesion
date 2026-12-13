@@ -55,6 +55,7 @@ internal sealed partial class SqlPlanner
 
     internal static string DescribeOperator(SqlPlan plan) => plan switch
     {
+        SqlLockRowsPlan => "LockRows",
         SqlDistinctOnPlan => "DistinctOn",
         SqlWindowAggregatePlan => "Window",
         SqlSequenceScopePlan => "Sequences",
@@ -167,6 +168,7 @@ internal sealed partial class SqlPlanner
             };
             string? detail = current switch
             {
+                SqlLockRowsPlan p => p.Detail,
                 SqlDistinctOnPlan p => $"keys={p.KeySlots.Count}; limit={p.Limit}; offset={p.Offset}"
                     + (metrics is null ? "" : $"; rows_in={metrics.ActualCandidates(p) ?? 0}; groups_out={metrics.Analysis(p)?.DistinctOnGroups ?? 0}"),
                 SqlWindowAggregatePlan p => QueryDetail(false, p.OrderBy, p.IsDistinct, p.Limit, p.Offset),
@@ -240,6 +242,9 @@ internal sealed partial class SqlPlanner
             }
             switch (current)
             {
+                case SqlLockRowsPlan locking:
+                    Visit(locking.Input, id);
+                    break;
                 case SqlDistinctOnPlan distinct:
                     Visit(distinct.Input, id);
                     break;

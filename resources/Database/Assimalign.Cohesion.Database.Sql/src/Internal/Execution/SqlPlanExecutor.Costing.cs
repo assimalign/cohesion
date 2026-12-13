@@ -21,6 +21,9 @@ internal sealed partial class SqlPlanExecutor
         bool forceHeapForCoveredReads = false)
     {
         if (StatementInput(plan) is SqlRelationPlan) { statement.Metrics.MeasureSelectReads(); }
+        // LockRows requires heap identities and normalized join leaves. Preserve the
+        // same relation objects in WITH and its readers across this boundary.
+        if (StatementInput(plan) is SqlLockRowsPlan) { return plan; }
         if (plan is SqlSelectPlan select)
         {
             if (FindCoveredAccess(select, cancellationToken) is { } covered)

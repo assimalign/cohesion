@@ -68,7 +68,7 @@ internal sealed partial class SqlPlanExecutor
             && SqlWindowMemory.For(_metrics) is null
             && _subqueryValues is not { HasCorrelatedQueries: true }
             && plan is SqlDistinctOnPlan or SqlSelectPlan or SqlJoinPlan or SqlGroupPlan or SqlSystemViewPlan or SqlConstantPlan or SqlWithPlan or SqlSubqueryPlan or SqlWindowAggregatePlan or SqlSetOperationPlan
-            && StatementInput(plan) is SqlRelationPlan
+            && StatementInput(plan) is SqlRelationPlan and not SqlLockRowsPlan
             && plan is not SqlGroupingSetsPlan && !plan.ContainsRecursion && !PlanUsesJson(plan, cancellationToken)
             && (plan is not SqlSubqueryPlan subquery || !subquery.Queries.Any(query => query.IsCorrelated || query.IsDeferred))
             && (plan is not SqlWindowAggregatePlan window || !_definitions.ForceSelectRetentionBasePath && CanSpillWindow(window))

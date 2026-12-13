@@ -164,6 +164,7 @@ internal sealed partial class SqlPlanner
     {
         SqlSystemViews.EnsureReadOnly(expression);
         EnsureViewTargetReadOnly(expression);
+        if (expression is SqlSelectExpression { Locking: not null } locking) { CheckSelectLocking(locking); }
         ValidateFunctionCalls(expression);
         return expression switch
         {

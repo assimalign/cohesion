@@ -67,7 +67,7 @@ public sealed class SqlRecursiveCteParserTests
     [InlineData("WITH RECURSIVE r AS (MERGE INTO t USING s ON TRUE WHEN MATCHED THEN DO NOTHING) SELECT * FROM r;")]
     [InlineData("WITH RECURSIVE r(n) AS (SELECT 1 UNION ALL SELECT n FROM r) SEARCH DEPTH FIRST BY n SET ord SELECT * FROM r;")]
     [InlineData("WITH RECURSIVE r(n) AS (SELECT 1 UNION ALL SELECT n FROM r) CYCLE n SET cycle USING path SELECT * FROM r;")]
-    [InlineData("WITH RECURSIVE r(n) AS (SELECT 1 UNION ALL SELECT n FROM r FOR UPDATE) SELECT * FROM r;")]
+    [InlineData("WITH RECURSIVE r(n) AS (SELECT 1 UNION ALL SELECT n FROM r FOR NO KEY UPDATE) SELECT * FROM r;")]
     public void Parse_ExcludedRecursiveExtension_ShouldReportCapability(string sql)
     {
         // Arrange / Act

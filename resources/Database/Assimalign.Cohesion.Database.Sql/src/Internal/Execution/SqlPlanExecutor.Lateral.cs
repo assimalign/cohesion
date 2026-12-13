@@ -64,8 +64,9 @@ internal sealed partial class SqlPlanExecutor
                 void AddInput(object?[] input)
                 {
                     token.ThrowIfCancellationRequested();
-                    var joined = prefix is null ? new object?[plan.Columns.Count] : (object?[])prefix.Clone();
-                    input.CopyTo(joined, binding.Offset);
+                    var joined = prefix is null ? new object?[(plan as SqlLockJoinPlan)?.Width ?? plan.Columns.Count] : (object?[])prefix.Clone();
+                    if (plan is SqlLockJoinPlan locking) { locking.CopyInput(input, node.Binding, joined); }
+                    else { input.CopyTo(joined, binding.Offset); }
                     destination.Add(joined);
                 }
             }
@@ -133,6 +134,7 @@ internal sealed partial class SqlPlanExecutor
                     {
                         joined = (object?[])outer.Clone();
                         Array.Copy(right, rightStart, joined, rightStart, rightEnd - rightStart);
+                        (plan as SqlLockJoinPlan)?.MergeMarks(joined, right);
                     }
                     await PrepareSubqueriesAsync(step.Condition, joined, statement, token).ConfigureAwait(false);
                     if (!evaluator.Matches(step.Condition, joined)) { return false; }
