@@ -120,6 +120,7 @@ jobs:
           key: vscode-test-${{ runner.os }}-${{ runner.arch }}-${{ env.VSCODE_TEST_VERSION }}
 
       - name: VS Code end-to-end tests
+        timeout-minutes: 15
         run: |
           if ($IsLinux) {
             xvfb-run -a npm run test:e2e

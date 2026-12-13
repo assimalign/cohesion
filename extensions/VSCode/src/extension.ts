@@ -7,6 +7,8 @@ import { Session } from "./session";
 import { Branches, item } from "./tree";
 import { Views } from "./views";
 
+type HostState = "idle" | "starting" | "active" | "failed";
+
 let shell: Shell | undefined;
 
 export function activate(context: vscode.ExtensionContext) {
@@ -34,6 +36,7 @@ class Shell implements vscode.TreeDataProvider<ToolNode> {
     private branches?: Branches;
     private tools: ToolDescriptor[] = [];
     private starting?: Promise<void>;
+    private hostState: HostState = "idle";
     private hasFailed = false;
     private stopped = false;
 
@@ -72,6 +75,10 @@ class Shell implements vscode.TreeDataProvider<ToolNode> {
                 }
             })
         );
+    }
+
+    get hostDiagnostics() {
+        return { state: this.hostState, stderr: this.client?.stderrTail ?? [] } as const;
     }
 
     getTreeItem(node: ToolNode): vscode.TreeItem {
@@ -136,7 +143,8 @@ class Shell implements vscode.TreeDataProvider<ToolNode> {
         this.changed.fire(undefined);
     }
 
-    private state(value: string): void {
+    private state(value: HostState): void {
+        this.hostState = value;
         void vscode.commands.executeCommand("setContext", "cohesion.state", value);
         void vscode.commands.executeCommand("setContext", "cohesion.multipleTools", this.tools.length > 1);
     }
