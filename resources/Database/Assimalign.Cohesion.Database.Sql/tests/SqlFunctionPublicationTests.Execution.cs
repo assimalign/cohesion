@@ -55,9 +55,11 @@ public sealed partial class SqlFunctionPublicationTests
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql] - A running statement retains one function body and snapshot across concurrent publication")]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task ExecuteAsync_ConcurrentCommit_ShouldNotMixBodyVersionsOrRows(bool replace)
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    public async Task ExecuteAsync_ConcurrentCommit_ShouldNotMixBodyVersionsOrRows(bool replace, bool setReturning)
     {
         // Arrange
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
@@ -77,10 +79,15 @@ public sealed partial class SqlFunctionPublicationTests
         await ExecuteAsync(writer, "CREATE TABLE readings(k INT, v INT)");
         await ExecuteAsync(writer, "INSERT INTO requests VALUES(1),(2),(3)");
         await ExecuteAsync(writer, "INSERT INTO readings VALUES(1,10),(2,20),(3,30)");
-        await ExecuteAsync(writer, "CREATE FUNCTION fetch_reading(p INT) RETURNS INT STABLE " +
-            "RETURN (SELECT v FROM readings WHERE k = p)");
+        await ExecuteAsync(writer, "CREATE FUNCTION fetch_reading(p INT) " + Body("v"));
         await using var tx = await reader.BeginTransactionAsync(IsolationLevel.ReadCommitted, timeout.Token);
-        const string query = "SELECT pause_once(fetch_reading(id)), fetch_reading(id) FROM requests ORDER BY id";
+        string query = setReturning
+            ? "SELECT pause_once(x.n),x.n FROM requests,fetch_reading(id) x(n) ORDER BY id"
+            : "SELECT pause_once(fetch_reading(id)), fetch_reading(id) FROM requests ORDER BY id";
+
+        string Body(string expression) => setReturning
+            ? $"RETURNS SETOF INT LANGUAGE SQL STABLE BEGIN ATOMIC SELECT {expression} FROM readings WHERE k = p; END"
+            : $"RETURNS INT STABLE RETURN (SELECT {expression} FROM readings WHERE k = p)";
 
         // Act
         var started = DedicatedTestTask.Run(() => RowsAsync(reader, query, timeout.Token), timeout.Token);
@@ -91,7 +98,7 @@ public sealed partial class SqlFunctionPublicationTests
             if (started.IsCompleted) { await started; }
             entered.Task.IsCompleted.ShouldBeTrue();
             await ExecuteAsync(writer, replace
-                ? "CREATE OR REPLACE FUNCTION fetch_reading(p INT) RETURNS INT STABLE RETURN (SELECT v + 1 FROM readings WHERE k = p)"
+                ? "CREATE OR REPLACE FUNCTION fetch_reading(p INT) " + Body("v + 1")
                 : "UPDATE readings SET v = v + 1", timeout.Token);
         }
         finally { release.Set(); await started.WaitAsync(timeout.Token); }

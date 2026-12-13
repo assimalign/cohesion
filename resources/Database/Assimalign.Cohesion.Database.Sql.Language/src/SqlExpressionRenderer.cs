@@ -882,6 +882,25 @@ public static partial class SqlExpressionRenderer
             AppendSources(builder, [group.Item], string.Empty);
             return builder.Append(')').ToString();
         }
+        if (relation is SqlTableFunctionReference function)
+        {
+            string call = SourceIdentifier(function.Call.FunctionName) + "(" + Arguments(function.Call.Arguments) + ")";
+            if (function.Definitions.Count > 0)
+            {
+                // The inner list can coexist with an outer alias list and WITH ORDINALITY.
+                string definitions = string.Join(", ", function.Definitions.Select(column =>
+                    SourceIdentifier(column.Name) + " " + column.DataType));
+                call = "ROWS FROM (" + call + " AS (" + definitions + "))";
+            }
+            return call + (function.WithOrdinality ? " WITH ORDINALITY" : "") +
+                SourceAlias(function.Alias, function.Columns);
+        }
+        if (relation is SqlValuesReference values)
+        {
+            string rows = string.Join(", ", values.Rows.Select(row => "(" + List(row) + ")"));
+            return (values.IsLateral ? "LATERAL " : "") + "(VALUES " + rows + ")" +
+                SourceAlias(values.Alias, values.Columns);
+        }
         if (relation is SqlDerivedTableReference derived)
         {
             string alias = ") AS " + Identifier(derived.Alias!) + (derived.Columns.Count == 0
@@ -901,6 +920,14 @@ public static partial class SqlExpressionRenderer
             : Identifier(table.SchemaName) + "." + Identifier(table.TableName);
         return table.Alias is null ? name : name + " AS " + Identifier(table.Alias);
     }
+
+    private static string SourceAlias(string? alias, IReadOnlyList<string> columns) =>
+        alias is null ? "" : " AS " + SourceIdentifier(alias) +
+            (columns.Count == 0 ? "" : " (" + string.Join(", ", columns.Select(SourceIdentifier)) + ")");
+
+    // These source declarations fold unquoted names. Keep mixed-case identifiers delimited.
+    private static string SourceIdentifier(string name) => name == name.ToLowerInvariant()
+        ? Identifier(name) : "\"" + name.Replace("\"", "\"\"", StringComparison.Ordinal) + "\"";
 
     /// <summary>
     /// Spells a name bare when the lexer reads it back as one plain identifier, and delimited

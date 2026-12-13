@@ -26,11 +26,7 @@ public sealed class DatabaseHealthEndpointTests
         // Arrange: keep the assigned port occupied so an implicit bind would fail.
         using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         using var assigned = new TcpListener(IPAddress.Loopback, 0);
-        using var explicitBind = new TcpListener(IPAddress.Loopback, 0);
         assigned.Start();
-        explicitBind.Start();
-        int port = ((IPEndPoint)explicitBind.LocalEndpoint).Port;
-        var endpoint = new Uri($"http://127.0.0.1:{port}");
         var variables = new Dictionary<string, string>
         {
             [AppEnvironment.Variables.Platform] = "test",
@@ -44,31 +40,37 @@ public sealed class DatabaseHealthEndpointTests
             variables[AppEnvironment.Variables.Resource] = "test/Cohesion.Database/databases/sample";
         }
         using var environment = AppEnvironment.Enter(AppEnvironmentScope.Create(variables, guard.Token));
-        DatabaseApplicationBuilder builder = DatabaseApplication.CreateBuilder();
-        builder.AddHealthEndpoint(new Uri($"http://127.0.0.1:{((IPEndPoint)assigned.LocalEndpoint).Port}"))
-            .ShouldBeSameAs(builder);
-        builder.AddHealthEndpoint(endpoint);
-        await using DatabaseApplication application = builder.Build();
-        application.Context.HostedServices.OfType<DatabaseAdminEndpointService>().ShouldHaveSingleItem();
-        explicitBind.Stop();
-        using var client = new HttpClient { BaseAddress = endpoint };
 
-        // Act
-        await ((IHost)application).StartAsync(guard.Token);
-
-        // Assert: Start awaited the bind, so no retry or delay is needed.
-        foreach (string path in new[] { "/healthz", "/readyz", "/livez", "/cohesion/v1/healthz", "/cohesion/v1/readyz", "/cohesion/v1/livez" })
+        for (int attempt = 1; ; attempt++)
         {
-            using HttpResponseMessage response = await client.GetAsync(path, guard.Token);
-            response.StatusCode.ShouldBe(HttpStatusCode.OK);
+            Uri endpoint = TestHealthEndpoint.Create();
+            DatabaseApplicationBuilder builder = DatabaseApplication.CreateBuilder();
+            builder.AddHealthEndpoint(new Uri($"http://127.0.0.1:{((IPEndPoint)assigned.LocalEndpoint).Port}"))
+                .ShouldBeSameAs(builder);
+            builder.AddHealthEndpoint(endpoint);
+            await using DatabaseApplication application = builder.Build();
+            application.Context.HostedServices.OfType<DatabaseAdminEndpointService>().ShouldHaveSingleItem();
+            using var client = new HttpClient { BaseAddress = endpoint };
+
+            // Act
+            Task start = ((IHost)application).StartAsync(guard.Token);
+            if (!await TestHealthEndpoint.TryBindAsync(start, endpoint, attempt)) { continue; }
+
+            // Assert: Start awaited the bind, so no retry or delay is needed.
+            foreach (string path in new[] { "/healthz", "/readyz", "/livez", "/cohesion/v1/healthz", "/cohesion/v1/readyz", "/cohesion/v1/livez" })
+            {
+                using HttpResponseMessage response = await client.GetAsync(path, guard.Token);
+                response.StatusCode.ShouldBe(HttpStatusCode.OK);
+            }
+            await ((IHost)application).StopAsync(guard.Token);
+            // A fresh connection observes listener shutdown without depending on the OS's
+            // reuse policy for accepted connections that are still in TIME_WAIT.
+            using var peer = new TcpClient();
+            SocketException refusal = await Should.ThrowAsync<SocketException>(async () =>
+                await peer.ConnectAsync(IPAddress.Loopback, endpoint.Port, guard.Token));
+            refusal.SocketErrorCode.ShouldBe(SocketError.ConnectionRefused);
+            return;
         }
-        await ((IHost)application).StopAsync(guard.Token);
-        // A fresh connection observes listener shutdown without depending on the OS's
-        // reuse policy for accepted connections that are still in TIME_WAIT.
-        using var peer = new TcpClient();
-        SocketException refusal = await Should.ThrowAsync<SocketException>(async () =>
-            await peer.ConnectAsync(IPAddress.Loopback, port, guard.Token));
-        refusal.SocketErrorCode.ShouldBe(SocketError.ConnectionRefused);
     }
 
     [Fact(DisplayName = "Cohesion Test [Database.Hosting] - Health: a managed HTTP assignment alone creates no listener")]
@@ -103,9 +105,6 @@ public sealed class DatabaseHealthEndpointTests
     {
         // Arrange
         using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-        using var reservation = new TcpListener(IPAddress.Loopback, 0);
-        reservation.Start();
-        var endpoint = new Uri($"http://127.0.0.1:{((IPEndPoint)reservation.LocalEndpoint).Port}");
         using var environment = AppEnvironment.Enter(AppEnvironmentScope.Create(new Dictionary<string, string>
         {
             [AppEnvironment.Variables.Platform] = "test",
@@ -115,28 +114,34 @@ public sealed class DatabaseHealthEndpointTests
             [AppEnvironment.Variables.Endpoint("http", "PORT")] = "5740",
             [AppEnvironment.Variables.Endpoint("http", "SCHEME")] = scheme,
         }, guard.Token));
-        int constructions = 0;
-        DatabaseApplicationBuilder builder = DatabaseApplication.CreateBuilder();
-        builder.AddEngine("recording-engine", _ => { constructions++; return new RecordingEngine(); });
-        if (explicitHealth) { builder.AddHealthEndpoint(endpoint); }
 
-        // Act
-        await using DatabaseApplication application = builder.Build();
-        reservation.Stop();
-        await ((IHost)application).StartAsync(guard.Token);
-
-        // Assert
-        constructions.ShouldBe(1);
-        application.Context.State.ShouldBe(HostState.Started);
-        application.Context.HostedServices.OfType<DatabaseAdminEndpointService>().Count().ShouldBe(explicitHealth ? 1 : 0);
-        if (explicitHealth)
+        for (int attempt = 1; ; attempt++)
         {
-            using var client = new HttpClient { BaseAddress = endpoint };
-            using HttpResponseMessage response = await client.GetAsync("/readyz", guard.Token);
-            response.StatusCode.ShouldBe(HttpStatusCode.OK);
+            Uri? endpoint = explicitHealth ? TestHealthEndpoint.Create() : null;
+            int constructions = 0;
+            DatabaseApplicationBuilder builder = DatabaseApplication.CreateBuilder();
+            builder.AddEngine("recording-engine", _ => { constructions++; return new RecordingEngine(); });
+            if (endpoint is not null) { builder.AddHealthEndpoint(endpoint); }
+
+            // Act
+            await using DatabaseApplication application = builder.Build();
+            Task start = ((IHost)application).StartAsync(guard.Token);
+            if (!await TestHealthEndpoint.TryBindAsync(start, endpoint, attempt)) { continue; }
+
+            // Assert
+            constructions.ShouldBe(1);
+            application.Context.State.ShouldBe(HostState.Started);
+            application.Context.HostedServices.OfType<DatabaseAdminEndpointService>().Count().ShouldBe(explicitHealth ? 1 : 0);
+            if (explicitHealth)
+            {
+                using var client = new HttpClient { BaseAddress = endpoint };
+                using HttpResponseMessage response = await client.GetAsync("/readyz", guard.Token);
+                response.StatusCode.ShouldBe(HttpStatusCode.OK);
+            }
+            await ((IHost)application).StopAsync(guard.Token);
+            Should.Throw<InvalidOperationException>(() => builder.Services.AddSingleton(new object()));
+            return;
         }
-        await ((IHost)application).StopAsync(guard.Token);
-        Should.Throw<InvalidOperationException>(() => builder.Services.AddSingleton(new object()));
     }
 
     [Theory(DisplayName = "Cohesion Test [Database.Hosting] - Health: unsupported listener configuration is refused at registration (#1790)")]

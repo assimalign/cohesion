@@ -21,8 +21,22 @@ public sealed class LoggerFactoryBuilder : ILoggerFactoryBuilder
     private readonly HashSet<string> _enricherNames = new(StringComparer.OrdinalIgnoreCase);
     private bool _built;
 
-    /// <inheritdoc />
+    /// <summary>
+    /// Gets whether this builder has at least one forwarder registration.
+    /// </summary>
+    /// <remarks>
+    /// Hosting can read this property before the factory creates its forwarders to preserve
+    /// application-selected forwarding.
+    /// </remarks>
     public bool HasForwarders => _options.Forwarders.Count != 0;
+
+    /// <summary>
+    /// Gets whether this builder has at least one registered provider.
+    /// </summary>
+    /// <remarks>
+    /// Hosting uses this property to preserve application-selected providers when choosing defaults.
+    /// </remarks>
+    public bool HasProviders => _options.Providers.Count != 0;
 
     /// <inheritdoc />
     public ILoggerFactoryBuilder AddProvider(ILoggerProvider provider)
@@ -118,5 +132,6 @@ public sealed class LoggerFactoryBuilder : ILoggerFactoryBuilder
         }
 
         public bool HasForwarders => _target.HasForwarders;
+        public bool HasProviders => _target.HasProviders;
     }
 }

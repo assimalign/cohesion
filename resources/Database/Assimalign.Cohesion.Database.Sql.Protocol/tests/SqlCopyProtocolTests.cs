@@ -26,6 +26,43 @@ public sealed class SqlCopyProtocolTests
         Should.Throw<ProtocolException>(() => ProtocolCopyToMessage.Decode(payload));
     }
 
+    [Fact(DisplayName = "Cohesion Test [Sql.Protocol] - COPY start requires exactly one positive big-endian Int32")]
+    public void Decode_Start_ShouldRequirePositiveWindow()
+    {
+        // Arrange / Act
+        var start = new ProtocolCopyStartMessage(0x01020304);
+        byte[] payload = start.Encode();
+
+        // Assert
+        payload.ShouldBe(new byte[] { 1, 2, 3, 4 });
+        ProtocolCopyStartMessage.Decode(payload).ShouldBe(start);
+        Should.Throw<ProtocolException>(() => ProtocolCopyStartMessage.Decode([])).Message.ShouldStartWith("CK07005:");
+        Should.Throw<ProtocolException>(() => ProtocolCopyStartMessage.Decode(payload.AsSpan(0, 3)));
+        Should.Throw<ProtocolException>(() => ProtocolCopyStartMessage.Decode([.. payload, 0]));
+        Should.Throw<ProtocolException>(() => ProtocolCopyStartMessage.Decode(new byte[4]));
+        Should.Throw<ProtocolException>(() => ProtocolCopyStartMessage.Decode([128, 0, 0, 0]));
+        Should.Throw<ProtocolException>(() => new ProtocolCopyStartMessage(0).Encode());
+        Should.Throw<ProtocolException>(() => new ProtocolCopyStartMessage(-1).Encode());
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Sql.Protocol] - COPY acknowledgment requires exactly one nonnegative big-endian Int64")]
+    public void Decode_Acknowledged_ShouldRequireCumulativeCount()
+    {
+        // Arrange / Act
+        var acknowledged = new ProtocolCopyAcknowledgedMessage(0x0102030405060708);
+        byte[] payload = acknowledged.Encode();
+
+        // Assert
+        payload.ShouldBe(new byte[] { 1, 2, 3, 4, 5, 6, 7, 8 });
+        ProtocolCopyAcknowledgedMessage.Decode(payload).ShouldBe(acknowledged);
+        ProtocolCopyAcknowledgedMessage.Decode(new byte[8]).FrameCount.ShouldBe(0);
+        Should.Throw<ProtocolException>(() => ProtocolCopyAcknowledgedMessage.Decode([])).Message.ShouldStartWith("CK07005:");
+        Should.Throw<ProtocolException>(() => ProtocolCopyAcknowledgedMessage.Decode(payload.AsSpan(0, 7)));
+        Should.Throw<ProtocolException>(() => ProtocolCopyAcknowledgedMessage.Decode([.. payload, 0]));
+        Should.Throw<ProtocolException>(() => ProtocolCopyAcknowledgedMessage.Decode([128, 0, 0, 0, 0, 0, 0, 0]));
+        Should.Throw<ProtocolException>(() => new ProtocolCopyAcknowledgedMessage(-1).Encode());
+    }
+
     [Fact(DisplayName = "Cohesion Test [Sql.Protocol] - COPY: completion is exact and rejects invalid counters or trailing bytes")]
     public void Decode_Completion_ShouldRequireExactPayload()
     {
@@ -64,12 +101,12 @@ public sealed class SqlCopyProtocolTests
         using var bytes = new MemoryStream();
         await using var channel = new ProtocolChannel(bytes, SqlProtocol.Family, leaveOpen: true);
         // Act
-        var agreement = channel.Negotiate(new ProtocolVersion(2, 0), [SqlProtocol.OutboundStream.Name]);
+        var agreement = channel.Negotiate(new ProtocolVersion(2, 0), [SqlProtocol.OutboundWindow.Name]);
         await channel.Writer.WriteFrameAsync(new ProtocolFrame((ProtocolMessageType)5, ProtocolExecuteMessage.Create("SELECT 1").Encode()));
         // Assert
         agreement.Capabilities.ShouldBeEmpty();
         bytes.Length.ShouldBeGreaterThan(0);
-        SqlProtocol.OutboundStream.Name.ShouldBe("sql.outbound-stream");
-        SqlProtocol.OutboundStream.MessageTypes.ShouldBe(new byte[] {80,81,82,83,84});
+        SqlProtocol.OutboundWindow.Name.ShouldBe("sql.outbound-window");
+        SqlProtocol.OutboundWindow.MessageTypes.ShouldBe(new byte[] {80,81,82,83,84});
     }
 }

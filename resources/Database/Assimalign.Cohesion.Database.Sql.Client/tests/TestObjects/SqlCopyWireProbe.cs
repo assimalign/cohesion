@@ -16,6 +16,11 @@ internal sealed class SqlCopyWireProbe : IAsyncDisposable
 {
     private readonly IDuplexConnection _transport;
     private readonly ProtocolChannel _channel;
+
+    // Two seeded users yield sixteen full frames plus two bytes. This keeps the server
+    // waiting for credit until the test acknowledges, disconnects or sends a bad frame.
+    internal static string WindowQuery => $"COPY (SELECT '{new string('x', 8 * 16 * 1024)}' AS v FROM users) TO STDOUT";
+
     private SqlCopyWireProbe(IDuplexConnection transport)
     {
         _transport = transport;
@@ -29,7 +34,7 @@ internal sealed class SqlCopyWireProbe : IAsyncDisposable
         try
         {
             await probe.SendAsync(ProtocolMessageType.Startup, new ProtocolStartupMessage(ProtocolVersion.Current, "app", "probe")
-                { Capabilities = [SqlProtocol.OutboundStream.Name, ProtocolCapability.Diagnostics.Name] }.Encode(), cancellationToken);
+                { Capabilities = [SqlProtocol.OutboundWindow.Name, ProtocolCapability.Diagnostics.Name] }.Encode(), cancellationToken);
             (await probe.ReadAsync(cancellationToken)).Type.ShouldBe(ProtocolMessageType.Authenticate);
             await probe.SendAsync(ProtocolMessageType.AuthenticateResponse, ReadOnlyMemory<byte>.Empty, cancellationToken);
             var ready = await probe.ReadAsync(cancellationToken);

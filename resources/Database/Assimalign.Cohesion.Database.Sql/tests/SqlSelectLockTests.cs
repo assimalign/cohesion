@@ -23,11 +23,25 @@ public sealed class SqlSelectLockTests
     [InlineData("SELECT 1 FROM t ORDER BY SUM(id) FOR SHARE", "CS01085")]
     [InlineData("SELECT ROW_NUMBER() OVER (ORDER BY id) FROM t FOR UPDATE", "CS01086")]
     [InlineData("SELECT generate_series(1, id) FROM t FOR SHARE", "CS01087")]
+    [InlineData("SELECT generate_series(1,2) FROM t FOR UPDATE", "CS01087")]
     [InlineData("SELECT unnest(id) FROM t FOR UPDATE", "CS01087")]
     [InlineData("SELECT * FROM INFORMATION_SCHEMA.TABLES FOR UPDATE", "CS01088")]
     [InlineData("SELECT * FROM v FOR SHARE", "CS01089")]
     [InlineData("SELECT * FROM (SELECT * FROM t) d FOR UPDATE OF d", "CS01090")]
     [InlineData("WITH c AS (SELECT id FROM t) SELECT * FROM c FOR SHARE", "CS01090")]
+    [InlineData("SELECT g FROM generate_series(1,3) AS g FOR UPDATE", "CS01090")]
+    [InlineData("SELECT t.id, g FROM t, generate_series(1,2) AS g ORDER BY 1,2 FOR UPDATE", "CS01090")]
+    [InlineData("SELECT t.id, g FROM t, generate_series(1,2) AS g ORDER BY 1,2 FOR UPDATE OF g", "CS01090")]
+    [InlineData("SELECT t.id, g FROM t, generate_series(1,2) AS g FOR UPDATE", "CS01090")]
+    [InlineData("SELECT t.id, g FROM t, generate_series(1,2) AS g FOR UPDATE OF g", "CS01090")]
+    [InlineData("SELECT t.id FROM t, generate_series(1,2) AS g FOR UPDATE", "CS01090")]
+    [InlineData("SELECT t.id FROM t, generate_series(1,2) AS g FOR UPDATE OF g", "CS01090")]
+    [InlineData("SELECT t.id FROM t, LATERAL generate_series(1, t.id) AS g FOR UPDATE", "CS01090")]
+    [InlineData("SELECT t.id FROM t, LATERAL generate_series(1, t.id) AS g FOR UPDATE OF g", "CS01090")]
+    [InlineData("SELECT t.id, x FROM t, (VALUES (1),(2)) AS v(x) FOR UPDATE", "CS01090")]
+    [InlineData("SELECT t.id, x FROM t, (VALUES (1),(2)) AS v(x) FOR UPDATE OF v", "CS01090")]
+    [InlineData("SELECT t.id FROM t JOIN f() AS q ON q.id = t.id FOR UPDATE", "CS01090")]
+    [InlineData("SELECT t.id FROM t JOIN f() AS q ON q.id = t.id FOR UPDATE OF q", "CS01090")]
     [InlineData("SELECT * FROM t LEFT JOIN u ON t.id=u.id FOR UPDATE", "CS01091")]
     [InlineData("SELECT * FROM t RIGHT JOIN u ON t.id=u.id FOR SHARE OF t", "CS01091")]
     [InlineData("SELECT * FROM t FULL JOIN u ON t.id=u.id FOR UPDATE OF u", "CS01091")]
@@ -48,6 +62,8 @@ public sealed class SqlSelectLockTests
         await using var session = await database.CreateSessionAsync(token);
         await SetupAsync(session, token);
         await session.ExecuteAsync("CREATE VIEW v AS SELECT id FROM t", cancellationToken: token);
+        await session.ExecuteAsync("CREATE FUNCTION f() RETURNS TABLE (id INT) BEGIN ATOMIC SELECT id FROM t; END",
+            cancellationToken: token);
         await using var transaction = await session.BeginTransactionAsync(token);
         var manager = database.Coordinator.LockManager;
         var probe = new TransactionSequence(ulong.MaxValue - 2);
@@ -168,8 +184,14 @@ public sealed class SqlSelectLockTests
         Probe(database, LockResource.Object(table.ObjectId), LockMode.Exclusive).ShouldBeTrue();
     }
 
-    [Fact(DisplayName = "Cohesion Test [Sql] - The row lock ceiling is per statement and never escalates")]
-    public async Task ExecuteAsync_ExcessKeys_ShouldUndoOnlyTheFailingStatement()
+    [Theory(DisplayName = "Cohesion Test [Sql] - The row lock ceiling counts distinct keys per statement and never escalates")]
+    [InlineData("", null, 1)]
+    [InlineData(", generate_series(1,2) AS s", null, 2)]
+    [InlineData(", (VALUES (1),(2)) AS s(n)", null, 2)]
+    [InlineData(", f() AS s", "RETURNS TABLE (n INT)", 2)]
+    [InlineData(", f() AS s(n)", "RETURNS SETOF INT", 2)]
+    [InlineData(", f() AS s(n INT)", "RETURNS SETOF RECORD", 2)]
+    public async Task ExecuteAsync_ExcessKeys_ShouldUndoOnlyTheFailingStatement(string join, string? declaration, int rowsPerKey)
     {
         var token = CancellationToken.None;
         await using var engine = SqlDatabaseEngine.Create("lock-limit", new());
@@ -182,10 +204,16 @@ public sealed class SqlSelectLockTests
             await session.ExecuteAsync("INSERT INTO t VALUES " + values, cancellationToken: token);
         }
         await session.ExecuteAsync("INSERT INTO t VALUES (10001)", cancellationToken: token);
+        if (declaration is not null)
+        {
+            await session.ExecuteAsync($"CREATE FUNCTION f() {declaration} " +
+                "BEGIN ATOMIC SELECT n FROM (VALUES (1),(2)) AS v(n); END", cancellationToken: token);
+        }
+        string select = "SELECT id FROM t" + join;
         await using var transaction = await session.BeginTransactionAsync(token);
         await using var first = (DatabaseResultSet)await session.ExecuteAsync("SELECT id FROM t WHERE id=1 FOR SHARE", cancellationToken: token);
         var failure = await Should.ThrowAsync<DatabaseException>(async () =>
-            await session.ExecuteAsync("SELECT id FROM t FOR UPDATE", cancellationToken: token));
+            await session.ExecuteAsync(select + " FOR UPDATE OF t", cancellationToken: token));
         failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS04078");
         session.LastStatementMetrics!.PlainSelectMemoryBytes.ShouldBe(0);
         AssertRows(database, "t", 1);
@@ -195,10 +223,10 @@ public sealed class SqlSelectLockTests
         await using var sharing = await other.BeginTransactionAsync(token);
         await using var held = (DatabaseResultSet)await other.ExecuteAsync("SELECT id FROM t WHERE id=1 FOR SHARE", cancellationToken: token);
         await using var last = (DatabaseResultSet)await session.ExecuteAsync(
-            "SELECT id FROM t ORDER BY id DESC FOR UPDATE SKIP LOCKED", cancellationToken: token);
+            select + " ORDER BY 1 DESC FOR UPDATE OF t SKIP LOCKED", cancellationToken: token);
         int count = 0;
-        await foreach (var row in last.GetRowsAsync(token)) { row.GetValue(0).ShouldBe(10001 - count++); }
-        count.ShouldBe(10000);
+        await foreach (var row in last.GetRowsAsync(token)) { row.GetValue(0).ShouldBe(10001 - count++ / rowsPerKey); }
+        count.ShouldBe(10000 * rowsPerKey);
         database.Catalog.TryGetTable("dbo", "t", out var table).ShouldBeTrue();
         Probe(database, LockResource.Object(table.ObjectId), LockMode.IntentExclusive).ShouldBeTrue();
     }

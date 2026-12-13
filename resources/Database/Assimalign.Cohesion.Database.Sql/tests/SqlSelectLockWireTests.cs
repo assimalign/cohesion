@@ -28,6 +28,39 @@ namespace Assimalign.Cohesion.Database.Sql.Tests;
 [Collection(SqlLockWaitCollection.Name)]
 public sealed class SqlSelectLockWireTests
 {
+    [Fact(DisplayName = "Cohesion Test [Sql] - Wire delivery returns the sorted series projection and holds only its base row")]
+    public async Task QueryAsync_JoinedSeries_ShouldReturnProjectedValuesAndHoldTheSelectedLock()
+    {
+        using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var token = guard.Token;
+        await using var harness = await ServerTestHarness.StartAsync();
+        harness.Engine.TryGetDatabase(ServerTestHarness.DatabaseName, out var database).ShouldBeTrue();
+        await using var client = SqlClient.Create(new()
+        {
+            Settings = new() { Database = ServerTestHarness.DatabaseName, Principal = "workers", EndPoint = harness.Listener.EndPoint, MaxPoolSize = 2 },
+            ConnectionFactory = harness.Listener.CreateFactory(),
+        });
+        await using var worker = await client.ConnectAsync(token);
+        await using var other = await client.ConnectAsync(token);
+        await worker.ExecuteAsync("BEGIN", cancellationToken: token);
+
+        var rows = await worker.QueryAsync("SELECT users.id, g.n, g.pos FROM users CROSS JOIN " +
+            "generate_series(1,2) WITH ORDINALITY AS g(n,pos) ORDER BY 1 DESC,2 LIMIT 1 FOR UPDATE OF users",
+            cancellationToken: token);
+        var row = rows.ShouldHaveSingleItem();
+        row.FieldCount.ShouldBe(3);
+        row[0].ShouldBe(2);
+        row[1].ShouldBe(1);
+        row[2].ShouldBe(1L);
+        var failure = await Should.ThrowAsync<SqlClientException>(() => other.QueryAsync(
+            "SELECT id FROM users WHERE id=2 FOR UPDATE NOWAIT", cancellationToken: token).AsTask());
+        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS04077");
+        (await other.QueryAsync("SELECT id FROM users WHERE id=1 FOR UPDATE NOWAIT", cancellationToken: token))
+            .ShouldHaveSingleItem()[0].ShouldBe(1);
+        await worker.ExecuteAsync("COMMIT", cancellationToken: token);
+        AssertGrants(database!, Targets(database!), held: false);
+    }
+
     [Theory(DisplayName = "Cohesion Test [Sql] - Wire SELECT locks preserve wait policy and transaction state on both transports")]
     [InlineData(false, "READ COMMITTED")]
     [InlineData(true, "READ COMMITTED")]

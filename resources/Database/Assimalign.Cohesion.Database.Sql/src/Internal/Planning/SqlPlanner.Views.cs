@@ -264,7 +264,8 @@ internal sealed partial class SqlPlanner
         if (table is null && bindings is null && relation is SqlTableReference named)
         { TryReadTable(named.SchemaName ?? DefaultSchema, named.TableName, out table!); }
         if (table is not null) { RecordViewColumn(new SqlRelationSource(table), ordinal - (source?.Offset ?? 0)); }
-        string qualifier = relation.Alias ?? ((SqlTableReference)relation).TableName;
+        if (relation is SqlValuesReference { Alias: null }) { return SqlObjectIdentity.Quote(columns[ordinal].Name); }
+        string qualifier = relation.Alias ?? source?.Source.Name ?? ((SqlTableReference)relation).TableName;
         string result = SqlObjectIdentity.Quote(qualifier) + "." + SqlObjectIdentity.Quote(columns[ordinal].Name);
         return relation is SqlTableReference { Alias: null, SchemaName: { } schema }
             ? SqlObjectIdentity.Quote(schema) + "." + result : result;

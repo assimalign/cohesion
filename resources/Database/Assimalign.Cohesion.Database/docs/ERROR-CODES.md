@@ -163,8 +163,8 @@ structured-carrier messages remain unprefixed.
 | New (#1720, SQ-H2 fixes) | CS00010 | Language/syntax — GROUPING SETS inside ROLLUP or CUBE (42601) |
 | New (#1526, SQ-W1) | CS00011 | Window function argument count or call modifier (42601) |
 | New (#1012, SQ-I1) | CS00012 | Malformed or incomplete transaction isolation mode (42601) |
-| New (#1792) | CS00013 | LATERAL introduces a source other than a parenthesized query, including a table function |
-| COHSQLE005 | CS01005 | Column reference in a scopeless VALUES expression or row count, including a count subquery referencing its owner or an ancestor |
+| New (#1792) | CS00013 | LATERAL introduces an invalid source, such as a bare table name or a parenthesized join |
+| COHSQLE005 | CS01005 | Column reference in INSERT VALUES or a row count, including a count subquery referencing its owner or an ancestor |
 | COHSQLE006 | CS01006 | Binding/names |
 | COHSQLE008 | CS01008 | Binding/names |
 | COHSQLE009 | CS01009 | Binding/names |
@@ -197,8 +197,8 @@ structured-carrier messages remain unprefixed.
 | New (#1722, SQ-N2) | CS01069 | Invalid SQL/JSON context, path, DEFAULT or RETURNING signature (42804) |
 | New (#1724, SQ-C1) | CS01070 | Invalid, duplicate or incompatible COPY option |
 | New (#1724, SQ-C1) | CS01071 | Duplicate COPY output column or FORCE_QUOTE column outside the export |
-| New (#1792) | CS01072 | A LATERAL body references a relation across the left-to-right boundary of a RIGHT or FULL join (42P10) |
-| New (#1792) | CS01073 | A derived body references a preceding FROM item without LATERAL. The hint to add the keyword appears when the intervening joins permit that reference (42P01 for a table, 42703 for an unqualified column) |
+| New (#1792) | CS01072 | A LATERAL body or table function argument references the left input from the right side of a RIGHT or FULL join (42P10) |
+| New (#1792) | CS01073 | A derived query or VALUES source references a preceding FROM item without LATERAL. The hint to add the keyword appears when the intervening joins permit that reference (42P01 for a table, 42703 for an unqualified column) |
 | New (#1793) | CS01074 | An ORDER BY expression precedes a still-unmatched DISTINCT ON key (42P10) |
 | New | CS01075 | Subquery in a CHECK constraint, including domain CHECK (permanent refusal, 0A000) |
 | New | CS01076 | Subquery in a DEFAULT expression, including a domain DEFAULT or an indirect read through a SQL function (permanent refusal, 0A000) |
@@ -215,9 +215,12 @@ structured-carrier messages remain unprefixed.
 | New | CS01087 | Set-returning function in a locking SELECT list (0A000) |
 | New | CS01088 | System relation as a row lock target (0A000) |
 | New | CS01089 | View as a row lock target (0A000) |
-| New | CS01090 | Derived table or CTE as a row lock target (0A000) |
+| New | CS01090 | Derived table, CTE, table function or VALUES source as a row lock target (0A000) |
 | New | CS01091 | Row lock target on the nullable side of an outer join (0A000) |
 | New | CS01092 | Missing or ambiguous row lock target in FROM |
+| New | CS01093 | Missing, misplaced, redundant or incompatible column-definition list on a table function |
+| New | CS01094 | A set-returning function appears in a scalar expression, including a SELECT target or WHERE predicate |
+| New | CS01095 | No unique supported generate_series signature matches the supplied arguments (42883 or 42725) |
 | COHSQLE001 | CS02001 | Values/types |
 | COHSQLE002 | CS02002 | Values/types — identity or standalone sequence range exhaustion (#1717) |
 | COHSQLE003 | CS02003 | Values/types |
@@ -249,7 +252,7 @@ structured-carrier messages remain unprefixed.
 | New (#1721, SQ-O2) | CS02077 | Invalid bitwise operand or non-INTEGER shift count (42804) |
 | New (#1722, SQ-N1) | CS02078 | Malformed JSON access or assignment input, invalid Unicode/UTF-8 or depth over 128 (22032) |
 | New (#1722, SQ-N1) | CS02079 | JSON kind cannot convert to the requested numeric or Boolean scalar (22023) |
-| New (#1722, SQ-N1; #1788, SQ-CT1) | CS02080 | Incompatible declared CASE/COALESCE alternatives or an unresolved polymorphic/unsupported parameter alternative (42804/42846) |
+| New (#1722, #1788) | CS02080 | Incompatible declared CASE/COALESCE alternatives, incompatible types in a VALUES source column or an unresolved polymorphic/unsupported parameter alternative (42804/42846) |
 | New (#1722, SQ-N2) | CS02081 | Invalid or unsupported SQL/JSON path, refused before rows (42601/0A000) |
 | New (#1722, SQ-N2) | CS02082 | Strict SQL/JSON accessor structural error (2203A) |
 | New (#1722, SQ-N2) | CS02083 | Empty SQL/JSON sequence with ERROR ON EMPTY (2203F) |
@@ -260,6 +263,8 @@ structured-carrier messages remain unprefixed.
 | New | CS02088 | The effective collation of a regular-expression operator or scalar function is nondeterministic |
 | New | CS02089 | A scalar regex flag is unknown, requests an unsupported syntax mode or requests global matching outside REGEXP_REPLACE |
 | New | CS02090 | A scalar regex start, N, endoption or subexpr value is outside its allowed range (PostgreSQL 22023) |
+| New | CS02091 | A generate_series step is zero (22023) |
+| New | CS02092 | A requested series value cannot be represented exactly or a series count or ordinal exceeds BIGINT |
 | COHSQLE024 | CS03024 | Schema/constraints |
 | COHSQLE025 | CS03025 | Schema/constraints |
 | COHSQLE027 | CS03027 | Schema/constraints |
@@ -315,13 +320,13 @@ structured-carrier messages remain unprefixed.
 | COHSQLS003 | CS03203 | Schema/constraints |
 | COHSQLS004 | CS03204 | Schema/constraints |
 | COHSQLS005 | CS03205 | Schema/constraints |
-| COHSQLD001 | CS03301 | Invalid SQL definition, including recursive calls or incompatible volatility |
+| COHSQLD001 | CS03301 | Invalid SQL definition, including recursive calls, incompatible volatility or a SELECT result incompatible with a declared set result |
 | COHSQLD002 | CS03302 | A dependent object blocks DROP or ALTER, including a query in a SQL function (2BP01) |
 | COHSQLD003 | CS03303 | Schema/constraints |
-| New | CS03304 | CREATE OR REPLACE FUNCTION changes the existing return type (42P13) |
+| New | CS03304 | CREATE OR REPLACE FUNCTION changes the existing return type or declared output shape (42P13) |
 | New | CS03305 | Replacement renames an existing input parameter (42P13) |
 | New | CS03306 | Replacement changes an input type within the same storage signature |
-| New | CS03307 | An IMMUTABLE function has a scalar query body |
+| New | CS03307 | An IMMUTABLE function has a scalar query body or reads a table, view or system relation in a set-returning body |
 | New | CS03308 | Replacing a function would change partial-index membership for a live row |
 | COHSQLC001 | CS03401 | Schema/constraints |
 | COHSQLT001 | CS04001 | Transactions/locking |
@@ -349,7 +354,7 @@ structured-carrier messages remain unprefixed.
 | New | CS04078 | A locking SELECT would exceed 10,000 distinct physical row keys (54000) |
 | COHSQLE004 | CS05004 | Statement parsing, planning or execution needs more execution stack than the executing thread has left; the statement fails and the session stays open (SQLSTATE 54001) |
 | COHSQLE007 | CS05007 | Execution/budgets |
-| COHSQLE013 | CS05013 | Execution/budgets |
+| COHSQLE013 | CS05013 | Execution/budgets, including excess column names in a table function or VALUES alias list |
 | COHSQLE017 | CS05017 | Execution/budgets |
 | COHSQLE032 | CS05032 | Execution/budgets |
 | COHSQLE036 | CS05036 | Repeated target modification by ON CONFLICT or MERGE |
@@ -387,7 +392,7 @@ structured-carrier messages remain unprefixed.
 | New (#1722, SQ-N2) | CS05093 | SQL/JSON result cardinality or scalar-kind violation (22034/2203B) |
 | New (#1722) | CS05094 | SQL/JSON path size, statement work, transient result memory or per-value JSONB normalization budget exceeded (54000) |
 | New (#1724, SQ-C1) | CS05095 | A streaming COPY consumer was given another statement kind |
-| New (#1724, SQ-C1) | CS05096 | COPY TO requires its SQL outbound-stream capability and consumer API |
+| New (#1724) | CS05096 | COPY TO requires the `sql.outbound-window` capability and consumer API |
 | New (#1792, SQ-J3 fix) | CS05097 | Syntactic or expanded target list exceeds 1,664 entries (54011); reports limit and attempted count |
 | New | CS05098 | Deferred foreign-key checks and their rollback records exceed the transaction memory budget |
 | New | CS05099 | The deterministic work charge for one regular-expression evaluation exceeds its limit |
@@ -679,10 +684,12 @@ and invariant exceptions and lower child-root typed failures retain their docume
 | CK06006 | Write admission paused for a pending journal checkpoint; persistent failures retain the offline window (#1283) | — |
 | CK07003 | Session operations overlap | — |
 | CK07004 | Session is closed | — |
-| CK07005 | SQL outbound stream has invalid request parameters, ordering, payload size or terminal counters | — |
+| CK07005 | SQL export has invalid request parameters, response ordering, payload size or terminal counters | — |
 | CS06059 | Persisted SQL catalog metadata is malformed | XX001 |
 | CS06060 | SQL catalog metadata format/version is unsupported | 0A000 |
 | CS06061 | Sequence catalog definition, reservation or ownership is malformed | XX001 |
+| CS07001 | A full COPY window waited 30 seconds without delivery progress | — |
+| CS07002 | A COPY acknowledgment is malformed, decreases, exceeds the frames sent or arrives out of order | — |
 | CD04102 | Catalog snapshot conflict | — |
 | CD04103 | Expected document version differs | — |
 | CD04104 | No explicit document transaction is open for COMMIT or ROLLBACK (#1725) | — |

@@ -1,0 +1,39 @@
+using System.Collections.Generic;
+using System.Diagnostics;
+
+using Assimalign.Cohesion.Database.Sql.Catalog;
+
+namespace Assimalign.Cohesion.Database.Sql.Internal;
+
+// The derived relation supplies the caller's column namespace and correlation.
+// SQL bodies keep a real child plan, with one positional parameter frame per call.
+[DebuggerDisplay("{Name,nq} ({Columns.Length} columns)")]
+[DebuggerTypeProxy(typeof(DebugView))]
+internal sealed record SqlRowScanPlan : SqlPlan
+{
+    internal SqlRowScanPlan(string? name, SqlCatalogColumn[] columns, SqlBoundExpression[][] rows,
+        IReadOnlyList<SqlSubqueryBinding> queries, bool ordinality)
+    {
+        Name = name;
+        Columns = columns;
+        Rows = rows;
+        Queries = queries;
+        Ordinality = ordinality;
+    }
+
+    internal string? Name { get; }
+    internal SqlCatalogColumn[] Columns { get; }
+    internal SqlBoundExpression[][] Rows { get; }
+    internal IReadOnlyList<SqlSubqueryBinding> Queries { get; }
+    internal bool Ordinality { get; }
+    internal SqlTableFunction? Builtin { get; init; }
+    internal SqlSubqueryBinding? Body { get; init; }
+    internal SqlBoundCast[]? Conversions { get; init; }
+    internal bool Strict { get; init; }
+    internal long Estimate => Name is null ? Rows.Length : 1000;
+
+    private sealed class DebugView
+    {
+        public DebugView(SqlRowScanPlan value) { _ = value; }
+    }
+}

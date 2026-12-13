@@ -74,6 +74,9 @@ internal sealed partial class SqlPlanExecutor
                         }
                         else { Visit(relation.Query, repeats); }
                     }
+                case SqlRowScanPlan scan:
+                    foreach (var child in scan.Queries) { Visit(child.Query, rescan || child.IsCorrelated); }
+                    break;
                 case SqlGroupPlan group: Visit(group.Input, rescan); break;
                 case SqlWindowAggregatePlan window: Visit(window.Input, rescan); break;
                 case SqlSetOperationPlan set:

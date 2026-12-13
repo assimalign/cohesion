@@ -1099,6 +1099,21 @@ row in `RoutePatternParserTests`:
 Route groups re-parse the composed template (see "Route groups"), so a conflict between a prefix
 and a child, such as a repeated parameter name, reports through the same messages.
 
+## Diagnostics
+
+The internal `EventSource` is named `Assimalign.Cohesion.Web.Routing`.
+
+| Id | Event | Level | Payload (in order) |
+| --- | --- | --- | --- |
+| 1 | `RouteMapped` | Verbose | `methods:string, routeTemplate:string` |
+
+The successful `RouterBuilder.Build()` call publishes the router and releases the builder lock
+before writing one event per mapped route in registration order. The event lists the declared HTTP
+methods in their original order, joined by `, `, or `*` for a route that accepts any method.
+It uses the normalized `TelemetryTemplate` also used for `http.route`, with a leading `/` and
+without the `~` prefix. A patternless route reports an empty template. The source writes only
+configured route data and publishes no counters.
+
 ## AOT posture
 
 - No reflection, no runtime code generation, no dynamic activation anywhere in the match path or the

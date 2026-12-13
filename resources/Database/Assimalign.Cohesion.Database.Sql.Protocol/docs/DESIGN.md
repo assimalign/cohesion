@@ -11,29 +11,61 @@ flowchart LR
     Wire --> Shared["Database.Protocol"]
 ```
 
-Wire bytes, limits, malformed-payload behavior and exception text are preserved. Span-based codecs and explicit value handling remain trimming and NativeAOT compatible; no reflection serializer or dynamic discovery is introduced. The ProtocolMessageFamily is defined exactly once in this assembly. Existing codec tests live in this project's tests; engine/server/client integration tests retain their existing owners.
+Span-based codecs and explicit value handling keep the library compatible with trimming
+and NativeAOT. This assembly defines the ProtocolMessageFamily once. Its tests check the
+encoded bytes and rejection of malformed payloads. The engine and client own the integration
+tests for the exchange.
 
-## SQL outbound stream (#1724)
+## SQL outbound window
 
-sql.outbound-stream is independent of bulk and adds CopyTo 80, CopyStart 81, CopyData 82 and
-CopyComplete 83 and empty CopyAcknowledged 84. All five identifiers are defined in the SQL family and gated by negotiation.
-CopyTo carries the existing Execute payload with zero parameters; CopyStart is empty. CopyData
-contains 1..16,384 uninterpreted UTF-8 export bytes. The server awaits one empty CopyAcknowledged
-after each CopyData; the consumer sends it only after delivering the bytes. This one-frame window
-bounds even an unbounded transport queue and makes disconnect/cancellation release the snapshot.
+The SQL family gates CopyTo (80), CopyStart (81), CopyData (82), CopyComplete (83) and
+CopyAcknowledged (84) on `sql.outbound-window`, independent of bulk. Protocol 2.1 negotiates
+the exact capability name in Startup and Ready. A peer offering only the retired name or no
+export capability can still execute ordinary SQL. The client refuses COPY locally with
+CS05096. The server returns the same code for COPY through Execute or an unnegotiated
+CopyTo request, before sending any export frame. CopyTo carries the Execute payload with
+zero parameters.
+
+The offsets below include the shared five-byte header. All numbers are big-endian. The
+hexadecimal bytes show an eight-frame window and its first acknowledgment.
+
+| Frame | Byte offsets | Field | Example bytes |
+|---|---|---|---|
+| CopyStart, server to client | 0–3 | UInt32 payload length, 4 | `00 00 00 04` |
+| | 4 | Type 81 | `51` |
+| | 5–8 | Positive Int32 window size W in frames | `00 00 00 08` |
+| CopyAcknowledged, client to server | 0–3 | UInt32 payload length, 8 | `00 00 00 08` |
+| | 4 | Type 84 | `54` |
+| | 5–12 | Nonnegative Int64 cumulative count of fully delivered CopyData frames for this COPY | `00 00 00 00 00 00 00 08` |
+
+CopyData carries 1–16,384 uninterpreted UTF-8 export bytes. The client acknowledges every W
+completed destination writes and omits the final partial window. The server needs credit only
+before sending another CopyData at a full window. With W = 8, at most 131,072 unacknowledged
+payload bytes can be in flight. Thirty seconds waiting at a full window without progress
+ends the session with CS07001. Repeating the current count grants no credit and leaves the
+deadline in place.
+
+CopyComplete never waits for acknowledgment. When an export ends and the session stays open,
+if the number of CopyData frames sent is a positive multiple of W and exceeds the acknowledged
+count, the server accepts one acknowledgment for that exact total as the next inbound frame.
+This lets an acknowledgment already in transit cross CopyComplete or the Error for a failed
+export. Any intervening request closes the allowance. An invalid acknowledgment payload, a count
+that decreases or exceeds frames sent, or any other acknowledgment outside COPY ends the session
+with CS07002.
+
 CopyComplete is exactly two big-endian Int64
 nonnegative counters: data rows (excluding header), then total CopyData bytes. Each row needs
 at least its LF, so rows cannot exceed bytes. CK07005 refuses
-invalid parameters, frame/acknowledgment order, chunk limits, truncated streams and malformed/mismatched counters.
+invalid parameters, malformed payloads, unexpected response order, invalid chunk lengths,
+truncated streams and malformed or mismatched counters.
 Structured Diagnostics may immediately precede a terminal Error or completion. An incomplete or
-malformed response never certifies a reusable connection. A statement Error before CopyStart does:
-its snapshot is already released, and the client throws while preserving the transaction. Late
-Errors discard the transfer because delivery acknowledgments may still be outstanding. If
-transaction-status was negotiated, existing Ready follows completion/Error, as with Execute.
+malformed response never certifies a reusable connection. On a statement Error before CopyStart,
+the snapshot is already released and the client throws while preserving the transaction. The SQL
+client discards its connection on a statement Error after CopyStart. If transaction-status was
+negotiated, existing Ready follows completion/Error, as with Execute.
 The SQL exchange requests this status explicitly through DatabaseProtocolExchange's constructor;
 it does not extend the shared client's 5/64/69 automatic recognition. No shared protocol/client
 edits or version bump are needed. The exchange changes neither transaction nor retained state.
-Peers without the capability keep existing Execute bytes; ordinary COPY returns CS05096.
 
 ## Execute transaction status (#1540, D5)
 

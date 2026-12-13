@@ -21,7 +21,7 @@ internal sealed partial class SqlPlanner
 {
     internal static (string Body, IReadOnlyList<string> Calls, HashSet<string> Dependencies) DeclareFunctionQuery(
         SqlCatalog catalog, SqlFunctionEnvironment environment, string name, SqlCatalogColumn[] columns,
-        SqlSubqueryExpression body, SqlFunctionVolatility volatility, CancellationToken token)
+        SqlSubqueryExpression body, SqlFunctionVolatility volatility, CancellationToken token, bool returnsSet)
     {
         // Parse the canonical query first so source offsets address the rendered text.
         string text = SqlExpressionRenderer.Render(body.Select);
@@ -33,17 +33,18 @@ internal sealed partial class SqlPlanner
         var parameters = ParameterRelation(name);
         var binding = new ViewBinding();
         var planner = new SqlPlanner(catalog, null, environment.WithViewCalls(binding.Calls), token);
-        planner.BindQueryBody(body, query, parameters, columns, binding);
+        planner.BindQueryBody(body, query, parameters, columns, binding, returnsSet);
         var expanded = new StringBuilder(text);
         foreach (var edit in binding.Edits.OrderByDescending(pair => pair.Key))
         { expanded.Remove(edit.Key, edit.Value.Length).Insert(edit.Key, edit.Value.Text); }
         var frozen = SqlPersistedExpression.LoadQuery(expanded.ToString(), name, declaring: true);
         var final = new ViewBinding();
         planner = new SqlPlanner(catalog, null, environment.WithViewCalls(final.Calls), token);
-        planner.BindQueryBody(body, frozen, parameters, columns, final);
+        planner.BindQueryBody(body, frozen, parameters, columns, final, returnsSet);
         var calls = FunctionNodes(frozen).Select(call => final.Calls.TryGetValue(call, out var key) ? key :
             throw SqlDefinitionBinder.Refuse(string.Format(CultureInfo.CurrentCulture, ErrorMessages.FunctionQueryContract, name), call.Location)).ToArray();
-        ValidateQueryVolatility(name, environment, volatility, calls, final.Dependencies, catalog.Views);
+        ValidateQueryVolatility(name, environment, volatility, calls, final.Dependencies, catalog.Views,
+            readsRelation: !returnsSet || ReadsCatalogRelation(final));
         var dependencies = final.Dependencies.Where(key => !key.StartsWith("C:", StringComparison.Ordinal))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
         dependencies.UnionWith(calls);
@@ -67,6 +68,10 @@ internal sealed partial class SqlPlanner
         => SqlViewQuery.Nodes(query).OfType<SqlFunctionCallExpression>()
             .Where(call => !SqlStandardLibrary.IsEvaluatorForm(call.FunctionName) && !IsGrouping(call));
 
+    private static bool ReadsCatalogRelation(ViewBinding binding)
+        => binding.Tables.Count != 0 || binding.SystemRelations.Count != 0 ||
+            binding.Dependencies.Any(key => key.StartsWith("V:", StringComparison.Ordinal));
+
     // Use a qualified parameter scope so later ADD COLUMN cannot capture a parameter.
     // The synthetic relation only supplies a qualifier. It is never a catalog lookup.
     private static SqlTableReference ParameterRelation(string name)
@@ -74,7 +79,8 @@ internal sealed partial class SqlPlanner
             "SELECT * FROM " + SqlObjectIdentity.Quote(name), name)).From[0].Table;
 
     internal static SqlFunctionQuery BindFunctionQuery(SqlCatalog catalog, SqlFunctionEnvironment environment,
-        SqlCatalogFunction function, SqlType[] types, SqlSubqueryExpression body, CancellationToken token)
+        SqlCatalogFunction function, SqlType[] types, SqlSubqueryExpression body, CancellationToken token,
+        SqlFunctionResultSet? resultSet)
     {
         var nodes = FunctionNodes(body.Select).ToArray();
         if (nodes.Length != function.BodyFunctionCalls.Count)
@@ -84,9 +90,15 @@ internal sealed partial class SqlPlanner
         var binding = new ViewBinding();
         var image = new ViewImage(catalog.CaptureSnapshot(), new SqlBindingEntry<SqlFunctionEnvironment>(environment));
         using var nesting = new SqlFunctionNesting.PlanningScope(SqlQueryParserOptions.MaximumExpressionNestingLimit);
-        PlanFunctionQuery(catalog, image, query, catalog.DefaultCollation, binding, token);
+        var plan = PlanFunctionQuery(catalog, image, query, catalog.DefaultCollation, binding, token, resultSet is not null);
+        if (resultSet is { IsRecord: false })
+        {
+            resultSet.BindOutputs(function.Name, QueryOutput(plan.Query).Projections, environment, catalog.DefaultCollation,
+                body.Location, recordList: false);
+        }
         ValidateQueryVolatility(function.Name, environment, SqlDefinitionBinder.Volatility(function.Volatility),
-            function.BodyFunctionCalls, binding.Dependencies, image.Snapshot.Views);
+            function.BodyFunctionCalls, binding.Dependencies, image.Snapshot.Views,
+            readsRelation: resultSet is null || ReadsCatalogRelation(binding));
         return query with { ViewNesting = nesting.Measured };
     }
 
@@ -105,9 +117,9 @@ internal sealed partial class SqlPlanner
 
     private static void ValidateQueryVolatility(string name, SqlFunctionEnvironment environment,
         SqlFunctionVolatility volatility, IReadOnlyList<string> calls, IEnumerable<string> dependencies,
-        IReadOnlyList<SqlCatalogView> views, string? changedView = null)
+        IReadOnlyList<SqlCatalogView> views, string? changedView = null, bool readsRelation = true)
     {
-        if (volatility == SqlFunctionVolatility.Immutable)
+        if (readsRelation && volatility == SqlFunctionVolatility.Immutable)
         { throw new SqlPlanningException("CS03307", string.Format(CultureInfo.CurrentCulture, ErrorMessages.FunctionReadsRelation, name)); }
         if (UnavailableQueryCall(environment, volatility, calls, dependencies, views, changedView) is { } identity)
         { throw SqlDefinitionBinder.Refuse(string.Format(CultureInfo.CurrentCulture, ErrorMessages.BinderDependenciesSqlPlanning, identity, volatility)); }
@@ -148,18 +160,18 @@ internal sealed partial class SqlPlanner
     }
 
     internal static SqlSubqueryBinding PlanFunctionQuery(SqlCatalog catalog, ViewImage image, SqlFunctionQuery query,
-        Collation collation, ViewBinding binding, CancellationToken token)
+        Collation collation, ViewBinding binding, CancellationToken token, bool returnsSet = false)
     {
         var columns = query.Names.Select((name, i) => new SqlCatalogColumn(name, query.Types[i].Storage,
             collation: query.Types[i].Storage.Type is DatabaseType.String or DatabaseType.Character ? collation : null,
             domainName: query.Types[i].IsDomain ? query.Types[i].Name : null)).ToArray();
         var planner = new SqlPlanner(catalog, null, image.Functions.Get(token).WithViewCalls(query.Pins), token);
         planner.ViewImageState = image;
-        return planner.BindQueryBody(query.Body, query.Body.Select, query.Parameters, columns, binding);
+        return planner.BindQueryBody(query.Body, query.Body.Select, query.Parameters, columns, binding, returnsSet);
     }
 
     private SqlSubqueryBinding BindQueryBody(SqlSubqueryExpression body, SqlQueryBodyExpression query,
-        SqlTableReference parameters, SqlCatalogColumn[] columns, ViewBinding binding)
+        SqlTableReference parameters, SqlCatalogColumn[] columns, ViewBinding binding, bool returnsSet)
     {
         ViewImageState ??= new ViewImage(_catalog.CaptureSnapshot(), new SqlBindingEntry<SqlFunctionEnvironment>(_functions));
         binding.Parameters = parameters;
@@ -169,7 +181,8 @@ internal sealed partial class SqlPlanner
         var scope = new SqlCorrelationScope(NextCorrelationScope(), local, null);
         var queries = new List<SqlSubqueryBinding>();
         ValidateFunctionCalls(query, allowNextValue: false);
-        BindSubquery(body, query, SqlSubqueryKind.Scalar, false, queries, null, null, ref scope, false);
+        BindSubquery(body, query, returnsSet ? SqlSubqueryKind.Table : SqlSubqueryKind.Scalar, false,
+            queries, null, null, ref scope, false);
         return queries[0];
     }
 

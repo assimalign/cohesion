@@ -84,6 +84,11 @@ internal static class SqlMigrationDefaultLiteral
         return true;
     }
 
+    // The migration assembly has no SQL engine reference. Supply the registry
+    // predicate locally to the shared walk. DEFAULT still rejects subqueries.
+    private static Func<string, bool> IsBuiltinTableFunction =>
+        static name => string.Equals(name, "generate_series", StringComparison.OrdinalIgnoreCase);
+
     // One deterministic traversal for persisted calls, including CTEs, set operands,
     // derived bodies and scalar/set/EXISTS subqueries.
     private static IEnumerable<SqlExpression> Nodes(SqlQueryBodyExpression query)
@@ -102,6 +107,21 @@ internal static class SqlMigrationDefaultLiteral
             {
                 if (relation is SqlDerivedTableReference derived)
                 { foreach (var node in Nodes(derived.Query)) { yield return node; } }
+                else if (relation is SqlTableFunctionReference function)
+                {
+                    // Only catalog calls own persisted overload slots. A scalar
+                    // overload of the same name in an argument still needs its slot.
+                    foreach (var node in Nodes(function.Call))
+                    {
+                        if (!ReferenceEquals(node, function.Call) || !IsBuiltinTableFunction(function.Call.FunctionName))
+                        { yield return node; }
+                    }
+                }
+                else if (relation is SqlValuesReference values)
+                {
+                    foreach (var row in values.Rows)
+                    { foreach (var cell in row) { foreach (var node in Nodes(cell)) { yield return node; } } }
+                }
             }
         }
         foreach (var root in Expressions(query))

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics.Metrics;
 using System.Diagnostics.Tracing;
 using System.Globalization;
+using System.Net;
 using System.Threading;
 
 using Assimalign.Cohesion.Connections;
@@ -117,6 +118,24 @@ internal sealed class HttpTransportEventSource : EventSource
     }
 
     [NonEvent]
+    public void EndPointBound(ListenerId listenerId, ConnectionSecurity security, EndPoint endPoint, HttpProtocol protocol)
+    {
+        if (IsEnabled(EventLevel.Informational, EventKeywords.None))
+        {
+            string scheme = security == ConnectionSecurity.Tls ? "https" : "http";
+            string version = protocol switch
+            {
+                HttpProtocol.Http11 => "1.1",
+                HttpProtocol.Http20 => "2",
+                HttpProtocol.Http11 | HttpProtocol.Http20 => "1.1, 2",
+                HttpProtocol.Http30 => "3",
+                _ => protocol.ToString()
+            };
+            EndPointBound(listenerId.ToString(), scheme, endPoint.ToString() ?? string.Empty, version);
+        }
+    }
+
+    [NonEvent]
     private void RecordProtocolError(string protocol, long errorCode, string scope)
     {
         if (_protocolErrorsMetric.Enabled)
@@ -147,6 +166,10 @@ internal sealed class HttpTransportEventSource : EventSource
     [Event(5, Level = EventLevel.Warning, Message = "Connection {0}, HTTP/{1} stream {2}: response ended on the client's account; {3} suppressed")]
     private void ResponseAbortedByClient(string connectionId, string protocol, long streamId, int suppressedCount)
         => WriteEvent(5, connectionId, protocol, streamId, suppressedCount);
+
+    [Event(6, Level = EventLevel.Informational, Message = "Listener {0} listening on {1}://{2} (HTTP/{3})")]
+    private void EndPointBound(string listenerId, string scheme, string endPoint, string protocol)
+        => WriteEvent(6, listenerId, scheme, endPoint, protocol);
 
     protected override void OnEventCommand(EventCommandEventArgs command)
     {

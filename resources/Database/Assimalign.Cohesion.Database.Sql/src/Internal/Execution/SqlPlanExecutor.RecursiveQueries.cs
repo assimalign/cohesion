@@ -14,7 +14,9 @@ internal sealed partial class SqlPlanExecutor
 {
     private IAsyncEnumerable<object?[]> ReadRecursiveQueryAsync(SqlPlan plan, SqlSubqueryValues? frame,
         SqlStatementContext statement, CancellationToken cancellationToken)
-        => plan is SqlDistinctOnPlan distinctOn
+        => plan is SqlRowScanPlan scan
+            ? ReadRecursiveScanAsync(scan, frame, statement, cancellationToken)
+            : plan is SqlDistinctOnPlan distinctOn
             ? ReadRecursiveDistinctOnAsync(distinctOn, frame, statement, cancellationToken)
             : ReadRecursiveInputQueryAsync(plan, frame, statement, cancellationToken);
 

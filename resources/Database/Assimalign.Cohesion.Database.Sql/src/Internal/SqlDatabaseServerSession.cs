@@ -150,6 +150,12 @@ internal sealed partial class SqlDatabaseServerSession : DatabaseServerSession
 
             if (await HandshakeAsync(softStop).ConfigureAwait(false))
             {
+                // The family reader rejects unnegotiated tags before dispatch. For
+                // peers without a window, let the ready loop's strict request list
+                // handle tag 80 as a reusable CS05096 refusal and 84 as CS07002.
+                await using var requestReader = _channel.Capabilities.Contains(SqlProtocol.OutboundWindow.Name)
+                    ? null : ProtocolFrameReader.Create(stream, leaveOpen: true);
+                if (requestReader is not null) { _reader = requestReader; }
                 await ReadyLoopAsync(softStop).ConfigureAwait(false);
             }
         }
@@ -378,6 +384,13 @@ internal sealed partial class SqlDatabaseServerSession : DatabaseServerSession
                 _closeReason = SqlDatabaseEventSource.CloseReason.PeerClosed;
                 return; // The peer closed cleanly between frames.
             }
+
+            if (frame.Value.Type == (ProtocolMessageType)SqlProtocolMessageType.CopyAcknowledged)
+            {
+                AcceptLateCopyAcknowledgment(frame.Value);
+                continue;
+            }
+            _lateCopyAcknowledgment = 0;
 
             switch (frame.Value.Type)
             {

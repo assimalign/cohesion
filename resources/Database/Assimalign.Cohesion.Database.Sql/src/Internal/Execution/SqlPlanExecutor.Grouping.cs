@@ -23,6 +23,8 @@ internal sealed partial class SqlPlanExecutor
     {
         if (spillOwner is not null && plan.Aggregates.Any(aggregate => aggregate.OrderBy.Count > 0))
         { spillOwner = null; statement = statement.WithoutSession(); }
+        if (plan is not SqlGroupingSetsPlan && CanCountFunction(plan))
+        { return CountFunctionAsync(plan, statement, cancellationToken); }
         return plan is SqlGroupingSetsPlan grouped ? ExecuteGroupingSetsAsync(grouped, statement, cancellationToken)
             : ExecutePlainGroupAsync(plan, statement, cancellationToken, retentionPlan, spillOwner);
     }

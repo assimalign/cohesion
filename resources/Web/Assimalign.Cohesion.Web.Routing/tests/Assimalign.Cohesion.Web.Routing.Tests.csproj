@@ -5,6 +5,9 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Compile Include="$(CohesionRepositoryDirectory)build\TestSupport\EventSourceRecorder.cs" Link="Shared\EventSourceRecorder.cs" />
+  </ItemGroup>
+  <ItemGroup>
     <CohesionProjectReference Include="Assimalign.Cohesion.Web.Routing" />
     <!-- Test-only: the real forwarded-headers middleware runs ahead of UseRouting to simulate a
          trusted proxy that rewrites Host (#1077). -->

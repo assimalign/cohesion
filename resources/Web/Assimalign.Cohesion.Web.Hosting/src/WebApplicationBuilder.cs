@@ -245,6 +245,12 @@ public sealed class WebApplicationBuilder : IWebApplicationBuilder, IHostBuilder
             Logging.AddEventSourceForwarding(forwarding);
         }
 
+        if (_isEntryPoint && Environment.IsLocal() && AppEnvironment.Current is null && !Logging.HasProviders)
+        {
+            Logging.AddProvider(new ConsoleLoggerProvider());
+            Logging.AddRule("Assimalign.Cohesion.Web.Routing", LogLevel.Debug);
+        }
+
         ILoggerFactory loggerFactory = Logging.Build();
         _context.RegisterForDisposal(loggerFactory);
         try

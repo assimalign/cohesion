@@ -120,6 +120,31 @@ internal static class SqlFunctionResolver
         return elements > 1;
     }
 
+    // A FROM call retains unknown literals until its known argument types have
+    // eliminated incompatible and more expensive alternatives. Only then can
+    // a surviving string-category candidate win an unknown position.
+    internal static void PreferStringInputs(SqlFunction[] overloads, IReadOnlyList<SqlExpression> arguments,
+        DatabaseType[] types)
+    {
+        int best = int.MaxValue;
+        var preferred = new bool[types.Length];
+        foreach (var overload in overloads)
+        {
+            if (!AcceptsShape(overload, arguments)) { continue; }
+            int cost = Cost(overload, types, arguments);
+            if (cost < 0 || cost > best) { continue; }
+            if (cost < best) { Array.Clear(preferred); best = cost; }
+            for (int i = 0; i < types.Length; i++)
+            {
+                if (types[i] == DatabaseType.Null && HasParameterAt(overload, i) &&
+                    overload.ParameterAt(i).Storage.Type is DatabaseType.String or DatabaseType.Character)
+                { preferred[i] = true; }
+            }
+        }
+        for (int i = 0; i < types.Length; i++)
+        { if (preferred[i]) { types[i] = DatabaseType.String; } }
+    }
+
     /// <summary>Chooses the overload a call executes; <see cref="CheckArity"/> passed.</summary>
     /// <param name="name">The function name as written.</param>
     /// <param name="overloads">The name's overloads.</param>

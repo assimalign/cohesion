@@ -172,6 +172,18 @@ internal sealed partial class SqlPlanner
     private void ValidateRelationFunctionCalls(SqlRelationReference relation, SqlFunctionNesting outer)
     {
         if (relation is SqlDerivedTableReference derived) { ValidateFunctionCalls(derived.Query, allowNextValue: false, outer: outer.Subquery()); }
+        else if (relation is SqlTableFunctionReference function)
+        {
+            ValidateCallModifiers(function.Call, _functions.Catalog);
+            foreach (var argument in function.Call.Arguments)
+            { ValidateFunctionCalls(argument, allowNextValue: false, outer: outer.Descend()); }
+            if (!SqlTableFunctions.IsRegistered(function.Call.FunctionName)) { outer.Descend().Record(function.Call, this); }
+        }
+        else if (relation is SqlValuesReference values)
+        {
+            foreach (var row in values.Rows)
+            { foreach (var value in row) { ValidateFunctionCalls(value, allowNextValue: false, outer: outer.Descend()); } }
+        }
         else if (relation is SqlJoinedTableReference group)
         {
             RuntimeHelpers.EnsureSufficientExecutionStack();
@@ -373,6 +385,10 @@ internal sealed partial class SqlPlanner
 
     private static void CheckCallCore(SqlFunctionCallExpression call, SqlFunctionCatalog catalog)
     {
+        // An application or stored scalar overload keeps its expression spelling.
+        // Only the FROM namespace belongs to the built-in table registry.
+        if (SqlTableFunctions.IsRegistered(call.FunctionName) && !catalog.TryGetOverloads(call.FunctionName, out _))
+        { throw new SqlPlanningException("CS01094", ErrorMessages.TableFunctionScalar, call.Location); }
         if (IsGrouping(call))
         {
             if (call.Arguments.Count is < 1 or > 31 || System.Linq.Enumerable.Any(call.Arguments, argument => argument is SqlStarExpression))

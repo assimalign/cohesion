@@ -609,11 +609,18 @@ observers override the hooks as `protected internal`, which the project's test-o
 SqlConnection.CopyToAsync copies a negotiated table or query export to a caller-owned Stream and returns
 the verified data-row count. The API accepts a destination, so DatabaseProtocolExchange owns
 one admitted transfer and hands it bounded frames directly, without an independent download
-queue. Each frame is acknowledged only after destination delivery, bounding the server's
-one-frame window even on transports without backpressure. The producer fills its 16 KiB buffer
-across rows, so frame and acknowledgment counts grow with bytes. It checks opening metadata, chunk
-lengths/order, diagnostics placement and terminal byte
-counts, then the existing core drains Ready. A statement Error marks the response complete for Ready
+queue. The client requires `sql.outbound-window` and reads the positive frame window W from
+CopyStart. After every W successful destination writes it flushes one CopyAcknowledged with
+the cumulative frame count for this export. A blocked write returns no credit. The server
+advertises eight frames of at most 16 KiB each. If it waits at a full window for 30 seconds
+without progress, it ends the session with CS07001. The client skips acknowledgment for a
+final partial window. An acknowledgment
+for an exact final window can cross CopyComplete on the wire, so the server accepts that count
+once before the next request. The [protocol design](../../Assimalign.Cohesion.Database.Sql.Protocol/docs/DESIGN.md#sql-outbound-window)
+defines the payloads and error codes.
+
+The client checks opening metadata, chunk lengths and order, diagnostics placement and
+terminal byte counts, then the existing core drains Ready. A statement Error marks the response complete for Ready
 draining. Before CopyStart it preserves connection and transaction; a late Error keeps its
 diagnostic and partial output but discards the incomplete transfer, avoiding a pending delivery
 acknowledgment after a server timeout. Cancellation,

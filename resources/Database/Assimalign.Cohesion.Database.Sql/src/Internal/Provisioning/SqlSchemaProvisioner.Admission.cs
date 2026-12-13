@@ -312,6 +312,13 @@ internal sealed partial class SqlSchemaProvisioner
         {
             foreach (var nested in References(derived.Query)) { yield return nested; }
         }
+        else if (relation is SqlTableFunctionReference function)
+        { foreach (var nested in References(function.Call)) { yield return nested; } }
+        else if (relation is SqlValuesReference values)
+        {
+            foreach (var row in values.Rows)
+            { foreach (var cell in row) { foreach (var nested in References(cell)) { yield return nested; } } }
+        }
     }
 
     private static IEnumerable<SqlTableReference> References(SqlExpression? expression)

@@ -12,6 +12,7 @@ using Xunit.Abstractions;
 using Assimalign.Cohesion.Database.Protocol;
 using Assimalign.Cohesion.Database.Sql.Client;
 using Assimalign.Cohesion.Database.Sql.Client.Tests;
+using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Sql.Protocol;
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Types;
@@ -53,7 +54,6 @@ public sealed class SqlCopyQueryDeliveryTests : IDisposable
         var data = await probe.ReadAsync(token);
         data.Type.ShouldBe((ProtocolMessageType)SqlProtocolMessageType.CopyData);
         data.Payload.ToArray().ShouldBe("42\n"u8.ToArray());
-        await probe.SendAsync((ProtocolMessageType)SqlProtocolMessageType.CopyAcknowledged, ReadOnlyMemory<byte>.Empty, token);
         (await probe.ReadAsync(token)).Type.ShouldBe((ProtocolMessageType)SqlProtocolMessageType.CopyComplete);
     }
 
@@ -128,6 +128,160 @@ public sealed class SqlCopyQueryDeliveryTests : IDisposable
         await probe.CloseOutputAsync();
 
         while (harness.Server.Sessions.Count != 0) { await Task.Delay(1, timeout.Token); }
+        AssertReleased(session);
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Sql] - Windowed table and query exports preserve text and CSV bytes")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CopyToAsync_FastClient_ShouldMatchEmbeddedBytes(bool tcp)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var token = timeout.Token;
+        await using var harness = await StartAsync(tcp, 4194304, token);
+        await using var connection = await harness.Client.ConnectAsync(token);
+        harness.Engine.TryGetDatabase("app", out var database).ShouldBeTrue();
+        await using var embedded = await database!.CreateSessionAsync(cancellationToken: token);
+        foreach (string source in new[] { "payload(id, note)", "(SELECT id, note FROM payload)" })
+        {
+            foreach (string format in new[] { "", " (FORMAT csv)", " (FORMAT text, HEADER, DELIMITER '|')",
+                " (FORMAT csv, HEADER, DELIMITER '|', QUOTE '~', ESCAPE '!', FORCE_QUOTE *)" })
+            {
+                string sql = $"COPY {source} TO STDOUT{format}";
+                using var expected = new MemoryStream();
+                using var actual = new MemoryStream();
+                (await embedded.CopyToAsync(sql, expected, token)).ShouldBe(RowCount);
+                (await connection.CopyToAsync(sql, actual, token)).ShouldBe(RowCount);
+                actual.Length.ShouldBeGreaterThan(16L * 16384);
+                actual.GetBuffer().AsSpan(0, (int)actual.Length)
+                    .SequenceEqual(expected.GetBuffer().AsSpan(0, (int)expected.Length)).ShouldBeTrue(sql);
+            }
+        }
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Sql] - A full COPY window expires with its spool and session released")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CopyToAsync_StalledWindow_ShouldExpireAndReleaseOwners(bool tcp)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var token = timeout.Token;
+        await using var harness = await StartAsync(tcp, 4194304, token);
+        await using var probe = await SqlCopyWireProbe.OpenAsync(harness, tcp, token);
+        var pump = (SqlDatabaseServerSession)harness.Server.Sessions.ShouldHaveSingleItem();
+        var session = pump.DatabaseSession!;
+        var clock = new SqlCopyClock();
+        pump.CopyTimeProvider = clock;
+
+        var writer = new SqlCopyTestWriter(pump);
+        // Stop reading as well as withholding credit. The transport can buffer a window.
+        await probe.SendAsync((ProtocolMessageType)SqlProtocolMessageType.CopyTo, new ProtocolCopyToMessage(Copy).Encode(), token);
+        await clock.WaitForWindowAsync(token);
+        AssertHeld(session);
+        writer.FramesWritten.ShouldBe(8);
+        writer.BytesWritten.ShouldBe(8L * 16384);
+        clock.Advance(TimeSpan.FromSeconds(30));
+
+        (await probe.ReadAsync(token)).Type.ShouldBe((ProtocolMessageType)SqlProtocolMessageType.CopyStart);
+        for (int i = 0; i < 8; i++)
+        {
+            var data = await probe.ReadAsync(token);
+            data.Type.ShouldBe((ProtocolMessageType)SqlProtocolMessageType.CopyData);
+            data.Payload.Length.ShouldBe(16384);
+        }
+        var terminal = await probe.ReadAsync(token);
+        terminal.Type.ShouldBe(ProtocolMessageType.Error);
+        var error = ProtocolErrorMessage.Decode(terminal.Payload.Span);
+        error.Code.ShouldBe(ProtocolErrorCode.ProtocolViolation);
+        error.Message.ShouldStartWith("CS07001:");
+        AssertReleased(session);
+        await probe.CloseOutputAsync();
+        await pump.Completion.WaitAsync(token);
+        harness.Server.Sessions.ShouldBeEmpty();
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Sql] - COPY credit just before each deadline keeps the export alive")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CopyToAsync_ProgressBeforeDeadline_ShouldRestartOnlyTheNextWait(bool tcp)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var token = timeout.Token;
+        await using var harness = await StartAsync(tcp, 4194304, token);
+        await using var probe = await SqlCopyWireProbe.OpenAsync(harness, tcp, token);
+        var pump = (SqlDatabaseServerSession)harness.Server.Sessions.ShouldHaveSingleItem();
+        var session = pump.DatabaseSession!;
+        var clock = new SqlCopyClock();
+        pump.CopyTimeProvider = clock;
+
+        await probe.SendAsync((ProtocolMessageType)SqlProtocolMessageType.CopyTo, new ProtocolCopyToMessage(Copy).Encode(), token);
+        (await probe.ReadAsync(token)).Type.ShouldBe((ProtocolMessageType)SqlProtocolMessageType.CopyStart);
+        long frames = 0, bytes = 0;
+        while (true)
+        {
+            var frame = await probe.ReadAsync(token);
+            if (frame.Type == (ProtocolMessageType)SqlProtocolMessageType.CopyComplete)
+            {
+                ProtocolCopyCompleteMessage.Decode(frame.Payload.Span).ShouldBe(new ProtocolCopyCompleteMessage(RowCount, bytes));
+                break;
+            }
+            frame.Type.ShouldBe((ProtocolMessageType)SqlProtocolMessageType.CopyData);
+            bytes += frame.Payload.Length;
+            if (++frames % 8 != 0) { continue; }
+            await clock.WaitForWindowAsync(token);
+            clock.Advance(TimeSpan.FromMilliseconds(29999));
+            // The spool reader can release its workspace at EOF before the encoder
+            // flushes its final partial buffer. Admission still spans that last wait.
+            if (frames == 8) { AssertHeld(session); }
+            Operating(session).ShouldBeTrue();
+            await probe.SendAsync((ProtocolMessageType)SqlProtocolMessageType.CopyAcknowledged,
+                new ProtocolCopyAcknowledgedMessage(frames).Encode(), token);
+        }
+
+        frames.ShouldBe(33);
+        AssertReleased(session);
+        await probe.SendAsync(ProtocolMessageType.Ping, ReadOnlyMemory<byte>.Empty, token);
+        (await probe.ReadAsync(token)).Type.ShouldBe(ProtocolMessageType.Pong);
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Sql] - Cancel and disconnect release COPY owners at every window boundary")]
+    [InlineData(false, false, 0)] [InlineData(true, false, 0)]
+    [InlineData(false, true, 0)] [InlineData(true, true, 0)]
+    [InlineData(false, false, 3)] [InlineData(true, false, 3)]
+    [InlineData(false, true, 3)] [InlineData(true, true, 3)]
+    [InlineData(false, false, 8)] [InlineData(true, false, 8)]
+    [InlineData(false, true, 8)] [InlineData(true, true, 8)]
+    [InlineData(false, false, -1)] [InlineData(true, false, -1)]
+    [InlineData(false, true, -1)] [InlineData(true, true, -1)]
+    public async Task CopyToAsync_InterruptedWindow_ShouldReleaseOwners(bool tcp, bool disconnect, int pauseAfter)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
+        var token = timeout.Token;
+        await using var harness = await StartAsync(tcp, 4194304, token);
+        await using var connection = await harness.Client.ConnectAsync(token);
+        var pump = (SqlDatabaseServerSession)harness.Server.Sessions.ShouldHaveSingleItem();
+        var session = pump.DatabaseSession!;
+        var clock = new SqlCopyClock();
+        pump.CopyTimeProvider = clock;
+        // Pause on the opening flush, a partial window, or the last flush of a
+        // full window. With no flush paused (-1), let COPY start its credit read.
+        Task paused = pauseAfter < 0 ? clock.WaitForWindowAsync(token) : new SqlCopyTestWriter(pump, pauseAfter).Paused;
+        using var destination = new SqlCopyWireGate();
+        var copying = connection.CopyToAsync(Copy, destination, cancellation.Token).AsTask();
+        try
+        {
+            await paused.WaitAsync(token);
+            AssertHeld(session);
+            if (disconnect) { await connection.AbortAsync(); }
+            else { cancellation.Cancel(); }
+        }
+        finally { destination.Release.TrySetResult(); }
+
+        if (disconnect) { await Should.ThrowAsync<Exception>(async () => await copying); }
+        else { await Should.ThrowAsync<OperationCanceledException>(async () => await copying); }
+        await pump.Completion.WaitAsync(token);
+        harness.Server.Sessions.ShouldBeEmpty();
         AssertReleased(session);
     }
 

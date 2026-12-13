@@ -168,10 +168,9 @@ that list removes HTTP policy defaults but cannot remove the engine's required f
 
 ## Diagnostics
 
-The assembly owns no `EventSource`. The server's
-`EventSource`, Meter and ActivitySource are named `Assimalign.Cohesion.Web.Server` and belong to
-Web.Server; the default `Assimalign.Cohesion.Web.` forwarding prefix covers them. No spans or HTTP
-request metrics originate here.
+Web.Hosting composes diagnostic delivery and owns no `EventSource`. Web.Server owns the server
+events, spans and request metrics. Http.Connections owns the bound listener addresses, and
+Web.Routing owns the list of mapped routes. The entry-point forwarder covers these event sources.
 
 ## AOT posture
 
@@ -829,6 +828,8 @@ Before 2026-09 the default server was silently inactive in that case, so `dotnet
 server are left exactly as composed. An application whose platform assigned an endpoint binds
 that endpoint (above), and never the development endpoint.
 
+For a plain entry-point application in the Local environment, see [Local console logging](#local-console-logging).
+
 ### AOT posture
 
 No reflection, no codegen, no dynamic activation. The binder is straight-line
@@ -1321,8 +1322,8 @@ platform's own endpoint is bound only when it is plain `http` (see "Entry-point 
 ## Default EventSource forwarding
 
 `WebApplication.CreateBuilder(args)` forwards `Assimalign.Cohesion.Web.` sources and
-`Assimalign.Cohesion.Http.Connections` into the application's configured log providers. It adds no
-provider or filter rule. Set `builder.EnableEventSourceForwarding = false` to opt out, or register
+`Assimalign.Cohesion.Http.Connections` into the application's log providers. Set
+`builder.EnableEventSourceForwarding = false` to opt out of forwarding, or register
 `builder.Logging.AddEventSourceForwarding(options)` before Build to choose your own sources. Any
 application forwarder registration takes precedence. Explicit/options-based builders used for nested
 Web hosts register no automatic forwarder.
@@ -1340,6 +1341,27 @@ Sdk.Web enables EventSource support for NativeAOT when unset. An explicit
 Compared with 10.0.0-preview.1, entry-point applications now forward these framework events into
 their existing sinks. The built application owns its logger factory and disposes its providers and
 forwarders at final teardown; a factory obtained from its service provider cannot outlive the app.
+
+## Local console logging
+
+Web.Hosting adds the standard console provider when all four conditions hold. The application
+uses `CreateBuilder(args)`, `IHostEnvironment.IsLocal()` is true, `AppEnvironment.Current` is null,
+and the application has registered no logging provider. The entry-point check limits the default
+to executable composition. The scope check avoids duplicate console output when several programs
+share a process and its EventSource events. Register any provider or select another environment
+to opt out of the console default.
+
+At startup, Http.Connections reports each listening address at Information and Web.Routing
+reports each mapped route at Debug through the entry-point forwarder. The console default adds a
+Debug rule for the `Assimalign.Cohesion.Web.Routing` category prefix so those route events reach the
+sink. Categories outside that prefix follow the factory's existing rules and its Information
+default.
+
+The default console provider displays local time and shortens the category in the output.
+
+```text
+16:43:16.120 DEBUG Web.Routing: Route GET /books
+```
 
 ## Exception messages (#1467, #1471)
 

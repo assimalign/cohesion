@@ -96,6 +96,13 @@ public sealed class SqlSelectExpression : SqlQueryBodyExpression
     private static int GroupDepth(SqlRelationReference reference)
     {
         if (reference is SqlDerivedTableReference derived) { return 1 + derived.Query.ExpressionDepth; }
+        if (reference is SqlTableFunctionReference function) { return function.Call.Depth; }
+        if (reference is SqlValuesReference values)
+        {
+            int rowDepth = 0;
+            foreach (var row in values.Rows) { rowDepth = System.Math.Max(rowDepth, SqlExpression.DepthOf(row)); }
+            return rowDepth;
+        }
         if (reference is not SqlJoinedTableReference group) { return 0; }
         System.Runtime.CompilerServices.RuntimeHelpers.EnsureSufficientExecutionStack();
         int depth = GroupDepth(group.Item.Table);

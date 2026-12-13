@@ -1,0 +1,189 @@
+using System.Collections.Generic;
+using System.Globalization;
+
+using Assimalign.Cohesion.Database.Language;
+
+namespace Assimalign.Cohesion.Database.Sql.Language;
+
+public sealed partial class SqlQueryParser
+{
+    private static bool FollowsWithOrdinality(TokenLexer lexer) =>
+        AdvancePastComments(ref lexer) && IsWord(ref lexer, "ORDINALITY");
+
+    // Peek on a copy. A table name with no following '(' keeps the ordinary table path.
+    private static bool StartsTableFunction(TokenLexer lexer, out bool rowsFrom)
+    {
+        rowsFrom = false;
+        if (!IsIdentifierOrKeyword(ref lexer)) { return false; }
+        var name = lexer;
+        if (!AdvancePastComments(ref lexer)) { return false; }
+        if (lexer.Current.Type == TokenType.LeftParen) { return IsNameToken(ref name); }
+        rowsFrom = IsKeyword(ref name, "ROWS") && IsKeyword(ref lexer, "FROM");
+        return rowsFrom;
+    }
+
+    private SqlRelationReference ParseTableFunction(ref TokenLexer lexer, bool rowsFrom)
+    {
+        if (rowsFrom)
+        {
+            Advance(ref lexer); // ROWS
+            Advance(ref lexer); // FROM
+            if (!Expect(ref lexer, TokenType.LeftParen, _errorRowsFromOpeningExpected) ||
+                !StartsTableFunction(lexer, out bool nested) || nested)
+            {
+                AddSyntaxDiagnostic(ref lexer, ErrorMessages.TableFunctionExpected);
+                return new SqlTableReference("?", null, null);
+            }
+        }
+
+        int start = lexer.Current.Position;
+        int end = CurrentTokenEnd(ref lexer);
+        bool quoted = lexer.Current.Type == TokenType.QuotedIdentifier;
+        string name = ParseSourceName(ref lexer);
+        EnterLeaf();
+        int previousErrors = _parseDiagnostics.Count;
+        if (ParseFunctionCallArgs(ref lexer, name, start, quoted) is not SqlFunctionCallExpression
+            { Quantifier: SqlSetQuantifier.Default, Filter: null, OrderBy.Count: 0 } call ||
+            call.Arguments is [SqlStarExpression])
+        {
+            if (_parseDiagnostics.Count == previousErrors)
+            {
+                AddUnsupportedSurfaceDiagnostic(start, end, ErrorMessages.TableFunctionExpected);
+            }
+            return new SqlTableReference("?", null, null);
+        }
+
+        IReadOnlyList<SqlFunctionParameter> definitions = [];
+        if (rowsFrom)
+        {
+            if (IsKeyword(ref lexer, "AS"))
+            {
+                Advance(ref lexer);
+                definitions = ParseResultColumns(ref lexer);
+            }
+            if (lexer.Current.Type == TokenType.Comma)
+            {
+                AddUnsupportedSurfaceDiagnostic(lexer.Current.Position, CurrentTokenEnd(ref lexer), ErrorMessages.MultipleTableFunctions);
+                SkipQueryRemainder(ref lexer);
+            }
+            SkipToClosingParenthesis(ref lexer);
+        }
+
+        bool ordinality = IsKeyword(ref lexer, "WITH");
+        if (ordinality)
+        {
+            Advance(ref lexer);
+            ExpectWord(ref lexer, "ORDINALITY");
+        }
+
+        string? alias = ParseSourceAlias(ref lexer, allowAnonymousList: true, out bool anonymousList);
+        IReadOnlyList<string> columns = [];
+        if ((alias is not null || anonymousList) && lexer.Current.Type == TokenType.LeftParen)
+        {
+            if (anonymousList || StartsResultColumns(lexer))
+            {
+                // PostgreSQL transformRangeFunction requires definitions *inside* ROWS FROM
+                // when numbering the rows, and allows only one definition per function.
+                if (ordinality || definitions.Count > 0)
+                {
+                    AddSyntaxDiagnostic(lexer.Current.Position, CurrentTokenEnd(ref lexer),
+                        ordinality ? ErrorMessages.OrdinalityDefinitionList : ErrorMessages.DuplicateDefinitionList, "CS01093");
+                }
+                definitions = ParseResultColumns(ref lexer);
+            }
+            else { columns = ParseSourceColumns(ref lexer); }
+        }
+        return new SqlTableFunctionReference(call, ordinality, alias, columns, definitions);
+    }
+
+    private SqlValuesReference ParseValuesReference(ref TokenLexer lexer, bool lateral)
+    {
+        var rows = new List<IReadOnlyList<SqlExpression>>();
+        do
+        {
+            Advance(ref lexer); // VALUES or comma
+            int start = lexer.Current.Position;
+            var row = ParseSingleValueRow(ref lexer);
+            if (rows.Count > 0 && row.Count != rows[0].Count)
+            {
+                AddSyntaxDiagnostic(start, lexer.Current.Position, ErrorMessages.ValuesWidthMismatch);
+            }
+            foreach (var expression in row)
+            {
+                if (expression is SqlDefaultExpression { Location: { } position })
+                {
+                    AddSyntaxDiagnostic(position.Start, position.End, ErrorMessages.SqlQueryParserParsePrimaryVoid);
+                }
+            }
+            rows.Add(row.AsReadOnly());
+        } while (lexer.Current.Type == TokenType.Comma);
+        SkipToClosingParenthesis(ref lexer);
+        string? alias = ParseSourceAlias(ref lexer, allowAnonymousList: false, out _);
+        return new SqlValuesReference(rows.AsReadOnly(), lateral, alias,
+            alias is not null && lexer.Current.Type == TokenType.LeftParen ? ParseSourceColumns(ref lexer) : []);
+    }
+
+    private string? ParseSourceAlias(ref TokenLexer lexer, bool allowAnonymousList, out bool anonymousList)
+    {
+        bool hasAs = IsKeyword(ref lexer, "AS");
+        if (hasAs) { Advance(ref lexer); }
+        anonymousList = hasAs && allowAnonymousList && lexer.Current.Type == TokenType.LeftParen;
+        if (anonymousList) { return null; }
+        if (IsNameToken(ref lexer) && (hasAs || !TryReadSelectLockingStrength(lexer, out _)))
+        {
+            return ParseSourceName(ref lexer);
+        }
+        if (hasAs) { AddExpectedDiagnostic(ref lexer, ErrorMessages.SourceAliasExpected); }
+        return null;
+    }
+
+    private string ParseSourceName(ref TokenLexer lexer)
+    {
+        bool quoted = lexer.Current.Type == TokenType.QuotedIdentifier;
+        string name = CurrentIdentifierText(ref lexer);
+        Advance(ref lexer);
+        return quoted ? name : name.ToLowerInvariant();
+    }
+
+    private IReadOnlyList<string> ParseSourceColumns(ref TokenLexer lexer)
+    {
+        var names = new List<string>();
+        do
+        {
+            Advance(ref lexer);
+            if (!IsNameToken(ref lexer))
+            {
+                AddSyntaxDiagnostic(ref lexer, ErrorMessages.QueryParserParseRelationReferenceVoid4);
+                break;
+            }
+            names.Add(ParseSourceName(ref lexer));
+        } while (lexer.Current.Type == TokenType.Comma);
+        SkipToClosingParenthesis(ref lexer);
+        return names.AsReadOnly();
+    }
+
+    private static bool StartsResultColumns(TokenLexer lexer) =>
+        AdvancePastComments(ref lexer) && IsNameToken(ref lexer) &&
+        AdvancePastComments(ref lexer) && IsIdentifierOrKeyword(ref lexer);
+
+    private IReadOnlyList<SqlFunctionParameter> ParseResultColumns(ref TokenLexer lexer)
+    {
+        if (!Expect(ref lexer, TokenType.LeftParen, _errorResultColumnsOpeningExpected)) { return []; }
+        var columns = new List<SqlFunctionParameter>();
+        while (true)
+        {
+            if (!IsNameToken(ref lexer))
+            {
+                AddSyntaxDiagnostic(ref lexer, ErrorMessages.QueryParserParseRelationReferenceVoid4);
+                break;
+            }
+            string name = ParseSourceName(ref lexer);
+            string type = ParseDefinitionType(ref lexer, string.Format(CultureInfo.CurrentCulture, _errorColumnSubject, name));
+            columns.Add(new SqlFunctionParameter(name, type));
+            if (lexer.Current.Type != TokenType.Comma) { break; }
+            Advance(ref lexer);
+        }
+        SkipToClosingParenthesis(ref lexer);
+        return columns.AsReadOnly();
+    }
+}

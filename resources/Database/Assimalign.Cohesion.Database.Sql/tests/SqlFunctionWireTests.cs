@@ -11,6 +11,8 @@ using Assimalign.Cohesion.Connections.InMemory;
 using Assimalign.Cohesion.Connections.Tcp;
 using Assimalign.Cohesion.Database.Client;
 using Assimalign.Cohesion.Database.Sql.Client;
+using Assimalign.Cohesion.Database.Sql.Client.Tests;
+using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql.Tests;
 
@@ -70,5 +72,38 @@ public sealed class SqlFunctionWireTests
         prices.Count.ShouldBe(2);
         prices[0][0].ShouldBe(21);
         prices[1][0].ShouldBe(31);
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Sql] - Table functions and VALUES preserve types and diagnostics over both transports")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task QueryAsync_TableFunctionSource_ShouldPreserveColumnsAndRecoverFromErrors(bool tcp)
+    {
+        // Arrange
+        await using var harness = await SqlClientTestHarness.StartAsync(tcp: tcp);
+        var token = SqlClientTestHarness.Timeout(30);
+        await using var connection = await harness.Client.ConnectAsync(token);
+        await connection.ExecuteAsync("CREATE FUNCTION ids(p INT) RETURNS SETOF INT LANGUAGE SQL STABLE " +
+            "BEGIN ATOMIC SELECT id FROM users WHERE id<=p ORDER BY id; END", cancellationToken: token);
+
+        // Act
+        var error = await Should.ThrowAsync<SqlClientException>(async () =>
+            await connection.QueryAsync("SELECT * FROM generate_series(1,5,0)", cancellationToken: token));
+        var rows = await connection.QueryAsync("SELECT v.n,r.id,r.pos FROM (VALUES (0),(2)) v(n) " +
+            "LEFT JOIN ids(v.n) WITH ORDINALITY r(id,pos) ON TRUE ORDER BY v.n,r.pos", cancellationToken: token);
+
+        // Assert
+        error.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS02091");
+        error.ConnectionUsable.ShouldBeTrue();
+        rows.Columns[1].Type.ShouldBe(DatabaseType.Int32);
+        rows.Columns[2].Name.ShouldBe("pos");
+        rows.Columns[2].Type.ShouldBe(DatabaseType.Int64);
+        rows.Count.ShouldBe(3);
+        rows[0][1].ShouldBeNull();
+        rows[0][2].ShouldBeNull();
+        rows[1][1].ShouldBe(1);
+        rows[1][2].ShouldBe(1L);
+        rows[2][1].ShouldBe(2);
+        rows[2][2].ShouldBe(2L);
     }
 }

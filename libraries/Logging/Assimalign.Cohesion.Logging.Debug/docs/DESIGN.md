@@ -2,28 +2,35 @@
 
 ## Design Intent
 
-The debug sink mirrors the console provider's responsibility narrowly: render an
-`ILoggerEntry` to text and emit through `System.Diagnostics.Debug.WriteLine`. It exists so a
-developer running under a debugger sees Cohesion log events in the IDE output window without
-setting up any additional sinks.
+The debug sink renders enabled `ILoggerEntry` instances to the debugger with
+`System.Diagnostics.Debugger.Log`. An attached debugger with logging enabled can receive
+entries from Debug and Release builds. Calls to `Debug.WriteLine` are conditional on
+`DEBUG` and were compiled out of the Release provider.
 
 ## Render Format
 
-One line per entry:
+The debugger and console providers compile the same stateless renderer from Logging's
+`Formatting` shared-source module. The first line uses invariant `HH:mm:ss.fff` local time,
+a level padded on the right to five characters, the display category, and the message.
+A leading `Assimalign.Cohesion.` is removed when text remains. The debugger and filter
+rules receive the full category.
 
 ```text
-[<timestamp ISO 8601>] [<LEVEL>] <category>: <message>{ <k>=<v>, ... }
+16:43:16.120 DEBUG Web.Routing: Route GET /books
 ```
 
-When the entry carries an exception and `IncludeException` is `true`, the renderer writes
-`exception.ToString()` on the following line.
+`IncludeAttributes` defaults to `false`. When enabled, it adds a line of comma-separated
+`key=value` pairs with `null` for null values. `IncludeException` defaults to `true` and
+adds each line of `exception.ToString()` when present. Continuation lines start with 19
+spaces. The provider passes the rendered text, including its final newline, in one
+`Debugger.Log` call.
 
 ## Debugger Gate
 
-`EmitOnlyWhenDebuggerAttached` (default `true`) short-circuits the provider when no debugger
-is attached, so the provider can be left in the factory in production builds without
-incurring rendering cost. Setting `DebugLoggerOptions.Writer` automatically bypasses the gate
-because the caller has explicitly opted to capture lines.
+`EmitOnlyWhenDebuggerAttached` (default `true`) checks `Debugger.IsAttached` when deciding
+whether an entry is enabled. The default path also checks `Debugger.IsLogging()` before
+rendering. A configured `DebugLoggerOptions.Writer` receives enabled entries regardless of
+debugger attachment.
 
 ## Scope Behavior
 
@@ -33,14 +40,15 @@ job.
 
 ## Writer Override
 
-`DebugLoggerOptions.Writer` accepts an `Action<string>` that receives each rendered line.
-Use this for tests (capture into a list) or for routing to a custom debug pipeline. Writer
-exceptions are swallowed so a misbehaving consumer cannot break the provider.
+`DebugLoggerOptions.Writer` accepts an `Action<ILoggerEntry>` that receives the original
+entry once after the provider's enabled check. The callback chooses its own rendering.
+`IncludeAttributes` and `IncludeException` apply only to the default debugger text.
+The provider isolates callback exceptions from the logging pipeline.
 
 ## AOT and Trimming
 
 - No reflection.
-- `System.Diagnostics.Debug` is part of the core BCL surface and trim-safe.
+- `System.Diagnostics.Debugger.Log` is part of the core BCL surface and trim-safe.
 - The provider is suitable for NativeAOT publish without additional roots.
 
 ## Layout
@@ -74,8 +82,8 @@ ILogger logger = factory.Create("App");
 logger.LogInformation("App", "startup",
     attributes: new Dictionary<string, object?> { ["version"] = "1.0" });
 
-// For tests: capture output without touching System.Diagnostics.Debug listeners.
-var captured = new List<string>();
+// Capture structured entries in a test.
+var captured = new List<ILoggerEntry>();
 using var debugProvider = new DebugLoggerProvider(new DebugLoggerOptions
 {
     Writer = captured.Add,
