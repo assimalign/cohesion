@@ -4,10 +4,7 @@
         <IsPackable>false</IsPackable>
     </PropertyGroup>
     <ItemGroup>
-        <!-- Deviates from the repo CohesionProjectReference rule per design decision: the name resolver indexes libraries/ and resources/ only (build/Targets/Build.References.Projects.targets:42); tooling/ is outside its roots. -->
-        <ProjectReference Include="../../Assimalign.Cohesion.Ide/src/Assimalign.Cohesion.Ide.csproj" />
-    </ItemGroup>
-    <ItemGroup>
+        <CohesionProjectReference Include="Assimalign.Cohesion.Ide" />
         <CohesionProjectReference Include="Assimalign.Cohesion.Connections.Tcp" />
         <!-- Deviates from the repo L1/L2/L3 layering rule per design decision (owner, 2026-12-12):
              the IDE Database tool consumes the L3 wire clients, their DTOs and parsers to work

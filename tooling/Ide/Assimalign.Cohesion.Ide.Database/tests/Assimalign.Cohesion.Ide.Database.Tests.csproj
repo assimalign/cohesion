@@ -4,12 +4,9 @@
         <IsPackable>false</IsPackable>
     </PropertyGroup>
     <ItemGroup>
-        <!-- Deviates from the repo CohesionProjectReference rule per design decision: the name resolver indexes libraries/ and resources/ only (build/Targets/Build.References.Projects.targets:42); tooling/ is outside its roots. -->
-        <ProjectReference Include="../src/Assimalign.Cohesion.Ide.Database.csproj" />
-        <ProjectReference Include="../../Assimalign.Cohesion.Ide/src/Assimalign.Cohesion.Ide.csproj" />
-        <ProjectReference Include="../../Assimalign.Cohesion.Ide.Host/src/Assimalign.Cohesion.Ide.Host.csproj" />
-    </ItemGroup>
-    <ItemGroup>
+        <CohesionProjectReference Include="Assimalign.Cohesion.Ide.Database" />
+        <CohesionProjectReference Include="Assimalign.Cohesion.Ide" />
+        <CohesionProjectReference Include="Assimalign.Cohesion.Ide.Host" />
         <CohesionProjectReference Include="Assimalign.Cohesion.Connections.Tcp" />
         <!-- Deviates from the repo L1/L2/L3 layering rule per design decision: integration tests run the five Database engines on loopback (owner, 2026-12-12). -->
         <CohesionProjectReference Include="Assimalign.Cohesion.Database" />

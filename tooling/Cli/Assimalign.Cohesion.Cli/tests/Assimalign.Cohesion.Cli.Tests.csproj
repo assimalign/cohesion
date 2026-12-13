@@ -11,7 +11,6 @@
         <CohesionPackageReference Include="Shouldly" />
     </ItemGroup>
     <ItemGroup>
-        <!-- Deviates from the repo CohesionProjectReference rule per design decision: the name resolver indexes libraries/ and resources/ only (build/Targets/Build.References.Projects.targets:42); tooling/ is outside its roots. -->
-        <ProjectReference Include="../src/Assimalign.Cohesion.Cli.csproj" />
+        <CohesionProjectReference Include="Assimalign.Cohesion.Cli" />
     </ItemGroup>
 </Project>

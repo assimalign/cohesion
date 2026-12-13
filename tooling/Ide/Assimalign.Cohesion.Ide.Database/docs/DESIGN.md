@@ -33,8 +33,8 @@ flowchart LR
 
 The owner approved this L1 tooling dependency on L3 Database packages on 2026-12-12. The
 production project has no engine or server dependency. Only tests start servers. The project
-references the tooling contract by path because the name resolver indexes libraries and resources.
-No run-time type discovery is necessary. The tool reads fields from `JsonElement`, formats whole
+references the tooling contract by name, like any other project, because the name resolver
+indexes `tooling/` too. No run-time type discovery is necessary. The tool reads fields from `JsonElement`, formats whole
 documents with `Utf8JsonWriter` and leaves protocol serialization to the contract's generated
 metadata.
 
