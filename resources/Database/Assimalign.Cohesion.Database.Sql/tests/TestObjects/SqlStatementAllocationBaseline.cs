@@ -25,14 +25,17 @@ internal sealed class SqlStatementAllocationBaseline
         _session = session;
     }
 
+    internal SqlQueryRequest Parse(string statement)
+        => SqlQueryRequest.FromSql(statement, null, ParserOptions(_session), _session.Database.Name);
+
     public ValueTask<DatabaseResult> ExecuteAsync(string statement, CancellationToken cancellationToken = default)
-        => ExecuteRequestAsync(SqlQueryRequest.FromSql(statement, null, ParserOptions(_session), _session.Database.Name), cancellationToken);
+        => ExecuteRequestAsync(Parse(statement), cancellationToken);
 
     // Invoke every binding outside an exception filter. The CLR ignores a filter's
     // exception, so a renamed SelfCommitted member can otherwise silently stop translating.
     public async ValueTask<bool> InvokeBindingsAsync(string statement, CancellationToken cancellationToken = default)
     {
-        var request = SqlQueryRequest.FromSql(statement, null, ParserOptions(_session), _session.Database.Name);
+        var request = Parse(statement);
         var previousMetrics = _session.LastStatementMetrics;
         _ = ProvisioningSchema(_session);
         _ = IsSelfCommitting(null, request);
@@ -42,7 +45,7 @@ internal sealed class SqlStatementAllocationBaseline
 
     // Mirrors SqlDatabaseSession.ExecuteRequestAsync without its tracing: the same checks and the
     // same receipt parameter and async locals, so Debug's hoisted state machine is the same size.
-    private async ValueTask<DatabaseResult> ExecuteRequestAsync(SqlQueryRequest request, CancellationToken cancellationToken, SqlCatalogScriptPublication? scriptReceipt = null)
+    internal async ValueTask<DatabaseResult> ExecuteRequestAsync(SqlQueryRequest request, CancellationToken cancellationToken, SqlCatalogScriptPublication? scriptReceipt = null)
     {
         _session.Database.ThrowIfOffline();
         var previousMetrics = _session.LastStatementMetrics;
