@@ -195,6 +195,15 @@
   <data name="TargetListLimit" xml:space="preserve">
     <value>A target list can have at most {0} entries; this expansion reaches {1} entries.</value>
   </data>
+  <data name="RowsFromOpeningExpected" xml:space="preserve"><value>'(' after ROWS FROM</value></data>
+  <data name="TableFunctionExpected" xml:space="preserve"><value>Expected a function call with ordinary arguments in FROM.</value></data>
+  <data name="MultipleTableFunctions" xml:space="preserve"><value>ROWS FROM supports one table function.</value></data>
+  <data name="OrdinalityDefinitionList" xml:space="preserve"><value>Put the column definition list inside ROWS FROM when using WITH ORDINALITY.</value></data>
+  <data name="DuplicateDefinitionList" xml:space="preserve"><value>A function can have only one column definition list.</value></data>
+  <data name="ValuesWidthMismatch" xml:space="preserve"><value>All VALUES rows must have the same number of columns.</value></data>
+  <data name="SourceAliasExpected" xml:space="preserve"><value>an alias after AS</value></data>
+  <data name="ResultColumnsOpeningExpected" xml:space="preserve"><value>'(' before the result columns</value></data>
+  <data name="SetBodyExpected" xml:space="preserve"><value>A set-returning function requires BEGIN ATOMIC SELECT ...; END.</value></data>
   <data name="LateralQueryRequired" xml:space="preserve"><value>LATERAL requires a parenthesized query.</value></data>
   <data name="InitiallyDeferredRequiresDeferrable" xml:space="preserve"><value>A constraint declared INITIALLY DEFERRED must be DEFERRABLE.</value></data>
   <data name="ConstraintTimingUnsupported" xml:space="preserve"><value>{0} constraints do not support constraint timing clauses.</value></data>

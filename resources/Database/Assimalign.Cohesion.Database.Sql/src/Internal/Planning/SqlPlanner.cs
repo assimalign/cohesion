@@ -319,6 +319,12 @@ internal sealed partial class SqlPlanner
             }
             return BindDerivedTable(derived, owner);
         }
+        if (reference is SqlTableFunctionReference or SqlValuesReference)
+        {
+            if (IsLateralInput(reference) && OuterDependencies is SqlLateralGroupPrefix prefix && ReferenceEquals(owner, prefix.Owner))
+            { return ResolveLateralRelation(reference, prefix.Owner, [], [], null); }
+            return BindRowScan(reference, owner, null);
+        }
         var named = (SqlTableReference)reference;
         if (named.SchemaName is null && _commonTableState is { } state)
         {

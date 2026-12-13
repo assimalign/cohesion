@@ -32,7 +32,7 @@ internal sealed partial class SqlPlanExecutor
             foreach (var binding in plan.Bindings)
             {
                 if (binding.Source.Derived is not { } derived || derived is SqlLateralRelation) { continue; }
-                var materialized = await MaterializeRelationAsync(derived, statement, cancellationToken).ConfigureAwait(false);
+                var materialized = await PrepareJoinRelationAsync(derived, statement, cancellationToken).ConfigureAwait(false);
                 if (derived.IsCorrelated && materialized.Count != 0 && statement.Metrics.DmlMemory(_definitions.StatementMemoryBudget) is null)
                 { derivedBytes += AdmitSelectRows(materialized, cancellationToken, includeWindow: true); }
                 (derivedRows ??= new(ReferenceEqualityComparer.Instance))[derived] = materialized;
@@ -55,6 +55,7 @@ internal sealed partial class SqlPlanExecutor
             var evaluator = ExecutionEvaluator(_subqueryValues, cancellationToken, sharedColumns);
             var sourceOwner = spillOwner is not null && plan.OrderBy is not SqlDistinctOnOrdering && plan.OrderBy.Count > 0 && HasSequenceProjection(plan.Projections) && !OrderingUsesSequence(plan.Projections, plan.OrderByProjections?.Values)
                 ? null : spillOwner;
+            if (plan.Limit?.Count == 0 && HasStreamingFunction(plan)) { return MaterializeProjected(plan.Projections, []); }
             matches = new List<object?[]>();
             await foreach (var row in EnumerateJoinRowsAsync(plan, statement, sharedColumns, cancellationToken, derivedRows, spillOwner: spillOwner).ConfigureAwait(false))
             {
@@ -70,6 +71,8 @@ internal sealed partial class SqlPlanExecutor
                     }
                     else if (RetainStagedSortSource(matches, row, ref matchBytes, plan.OrderBy,
                         sourceOwner, cancellationToken, hashInput: hashInput)) { matches.Add(row); }
+                    if (plan.OrderBy.Count == 0 && !plan.IsDistinct && plan.Limit is { } limit &&
+                        matches.Count - (plan.Offset?.Count ?? 0) >= limit.Count && HasStreamingFunction(plan)) { break; }
                 }
             }
 
@@ -149,7 +152,7 @@ internal sealed partial class SqlPlanExecutor
             foreach (var binding in plan.Bindings)
             {
                 if (binding.Source.Derived is not { } derived || derived is SqlLateralRelation) { continue; }
-                var materialized = await MaterializeRelationAsync(derived, statement, cancellationToken).ConfigureAwait(false);
+                var materialized = await PrepareJoinRelationAsync(derived, statement, cancellationToken).ConfigureAwait(false);
                 if (derived.IsCorrelated) { derivedBytes += AdmitSelectRows(materialized, cancellationToken, includeWindow: true); }
                 (derivedRows ??= new(ReferenceEqualityComparer.Instance))[derived] = materialized;
             }
@@ -294,6 +297,8 @@ internal sealed partial class SqlPlanExecutor
                             }
                             candidates = hashes[level]!.Probe(outer, cancellationToken);
                         }
+                        else if (inner.Source.Derived?.Query is SqlRowScanPlan { Builtin: not null })
+                        { candidates = ReadInput(innerBinding); }
                         else if (accesses[level] is not { } access)
                         {
                             if (buffered[level].Rows is null)
@@ -400,6 +405,8 @@ internal sealed partial class SqlPlanExecutor
         {
             { Table: { } table } => Scan(table, statement, cancellationToken).Select(row => row.Values),
             { View: { } view } => ReadSystemRelation(view, statement, cancellationToken),
+            { Derived: { Query: SqlRowScanPlan { Builtin: not null } scan } function }
+                => ScanFunction(scan, derivedRows![function][0], cancellationToken),
             { Derived: { } derived } => SqlSpilledResultSet.ReadRelation(derivedRows![derived], statement.Metrics, _definitions.StatementMemoryBudget, cancellationToken),
             _ => throw new SqlExecutionException(SqlExecutionException.InternalErrorCode, ErrorMessages.RelationSourceUnknown),
         };

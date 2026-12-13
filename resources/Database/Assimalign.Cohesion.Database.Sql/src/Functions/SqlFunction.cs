@@ -17,8 +17,8 @@ namespace Assimalign.Cohesion.Database.Sql;
 /// <remarks>
 /// <para>
 /// <b>The variant set</b> is {<see cref="SqlScalarFunction"/>, <see cref="SqlAggregateFunction"/>};
-/// window and table functions are later leaves. The constructor is <c>private protected</c>: every
-/// direct leaf lives in this assembly, and an application derives from one of the two leaves.
+/// SQL table functions use the internal relation planner. The <c>private protected</c>
+/// constructor keeps direct leaves in this assembly, and applications derive from one of the two leaves.
 /// </para>
 /// <para>
 /// <b>Everything here is fixed at construction</b> and field-backed: a function's metadata never

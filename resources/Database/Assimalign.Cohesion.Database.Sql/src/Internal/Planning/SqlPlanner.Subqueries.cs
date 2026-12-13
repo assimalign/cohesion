@@ -159,7 +159,7 @@ internal sealed partial class SqlPlanner
             if (dependency != scope.Id) { parentDependencies?.Add(dependency); }
         }
         var projections = SubqueryProjections(child);
-        if (kind != SqlSubqueryKind.Exists && projections.Count != 1)
+        if (kind is SqlSubqueryKind.Scalar or SqlSubqueryKind.Set && projections.Count != 1)
         {
             throw new SqlPlanningException("CS05013", string.Format(CultureInfo.CurrentCulture,
                 ErrorMessages.SubqueryColumnCount, kind == SqlSubqueryKind.Scalar ? "Scalar" : source is SqlQuantifiedComparisonExpression quantified ? quantified.Quantifier.ToString().ToUpperInvariant() : "IN", projections.Count), source.Location);

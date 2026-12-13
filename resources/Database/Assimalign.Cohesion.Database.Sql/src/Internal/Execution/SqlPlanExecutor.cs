@@ -105,6 +105,7 @@ internal sealed partial class SqlPlanExecutor
 
     internal Task<DatabaseResult> ExecuteAsync(SqlPlan plan, SqlStatementContext statement, CancellationToken cancellationToken)
     {
+        if (plan is SqlRowScanPlan scan) { return ExecuteRowScanAsync(scan, _subqueryValues, statement, cancellationToken); }
         if (statement.Session is { } owner)
         {
             if (CanExecuteSpillSelect(plan, owner, cancellationToken))

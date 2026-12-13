@@ -26,6 +26,8 @@ public sealed partial class SqlQueryParser
     private static readonly string _errorInListClosingParenthesisExpected = ErrorMessages.InListClosingParenthesisExpected;
     private static readonly string _errorInSubqueryClosingParenthesisExpected = ErrorMessages.InSubqueryClosingParenthesisExpected;
     private static readonly string _errorQueryOperandClosingExpected = ErrorMessages.QueryOperandClosingExpected;
+    private static readonly string _errorResultColumnsOpeningExpected = ErrorMessages.ResultColumnsOpeningExpected;
+    private static readonly string _errorRowsFromOpeningExpected = ErrorMessages.RowsFromOpeningExpected;
     private static readonly string _errorStringLiteralTokenDescription = ErrorMessages.StringLiteralTokenDescription;
     private static readonly string _errorSubqueryClosingParenthesisExpected = ErrorMessages.SubqueryClosingParenthesisExpected;
     private static readonly string _errorValuesRowClosingExpected = ErrorMessages.ValuesRowClosingExpected;

@@ -150,6 +150,8 @@ internal sealed partial class SqlPlanExecutor
     {
         try
         {
+            if (!plan.IsDistinct && plan.OrderBy.Count == 0 && HasStreamingFunction(plan) &&
+                (_subqueryValues is null || !HasRetentionSubquery(plan))) { return true; }
             return (_subqueryValues is null || !HasRetentionSubquery(plan)) && CanStreamRetentionTree(plan)
                 // Finish input before volatile outputs/keys, even when a later input row fails.
                 && !RetentionOutputIsVolatile(plan)
@@ -512,7 +514,7 @@ internal sealed partial class SqlPlanExecutor
             if (whereFailure is not null) { continue; }
             bool matches;
             try { matches = evaluator.Matches(plan.Where, source); }
-            catch (Exception failure) when (CanDeferRetentionFailure(failure))
+            catch (Exception failure) when (CanDeferRetentionFailure(failure) && !HasStreamingFunction(plan))
             { whereFailure = ExceptionDispatchInfo.Capture(failure); continue; }
             if (matches) { yield return source; }
         }
@@ -542,11 +544,13 @@ internal sealed partial class SqlPlanExecutor
             ExceptionDispatchInfo? distinctFailure = null;
             _definitions.ObserveSelectRetention?.Invoke("join-matches", true, 0);
             if (seen is not null) { _definitions.ObserveSelectRetention?.Invoke("distinct", true, 0); }
+            if (remaining == 0 && HasStreamingFunction(plan)) { return MaterializeProjected(plan.Projections, []); }
             await foreach (var source in EnumerateRetentionJoinRowsAsync(plan, statement, sharedColumns, derived,
                 evaluator, cancellationToken, spillOwner).ConfigureAwait(false))
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                // Drain every candidate and WHERE, even after LIMIT (including LIMIT 0).
+                // Existing joins drain all predicates. A function cursor closes immediately
+                // at the requested row count or on a consumer failure.
                 if (plan.Tree is null && !evaluator.Matches(plan.Where, source)) { continue; }
                 if (projectionFailure is not null) { continue; }
                 try
@@ -568,7 +572,7 @@ internal sealed partial class SqlPlanExecutor
                                         seen.Add(output); rows.Add(output);
                                     }
                                 }
-                                catch (Exception failure) when (CanDeferRetentionFailure(failure))
+                                catch (Exception failure) when (CanDeferRetentionFailure(failure) && !HasStreamingFunction(plan))
                                 { distinctFailure = ExceptionDispatchInfo.Capture(failure); }
                             }
                             continue;
@@ -594,6 +598,7 @@ internal sealed partial class SqlPlanExecutor
                             { rows.Add(output); }
                         }
                         remaining--;
+                        if ((remaining == 0 || rows.Count == retainRows) && HasStreamingFunction(plan)) { break; }
                     }
                     else
                     {
@@ -611,7 +616,7 @@ internal sealed partial class SqlPlanExecutor
                         collector.Add(output, keys, spillOwner);
                     }
                 }
-                catch (Exception failure) when (CanDeferRetentionFailure(failure))
+                catch (Exception failure) when (CanDeferRetentionFailure(failure) && !HasStreamingFunction(plan))
                 {
                     // Base finished all input predicates before the first projection/key error.
                     // Keep draining those predicates, without evaluating further consumer expressions.

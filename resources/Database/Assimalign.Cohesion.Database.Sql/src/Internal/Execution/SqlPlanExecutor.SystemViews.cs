@@ -305,7 +305,7 @@ internal sealed partial class SqlPlanExecutor
 
         foreach (var function in snapshot.Functions)
         {
-            yield return [function.Name, "SCALAR", string.Join(", ", function.ParameterTypes),
+            yield return [function.Name, SqlFunctionResultSet.IsSet(function.ReturnType) ? "TABLE" : "SCALAR", string.Join(", ", function.ParameterTypes),
                 (long)function.ParameterTypes.Count, function.ReturnType, function.Volatility,
                 function.IsStrict ? "RETURNS NULL ON NULL INPUT" : "CALLED ON NULL INPUT", "NO", "YES"];
         }

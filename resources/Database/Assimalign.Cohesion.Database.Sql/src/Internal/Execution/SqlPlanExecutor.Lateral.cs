@@ -26,7 +26,8 @@ internal sealed partial class SqlPlanExecutor
     private IAsyncEnumerable<object?[]> EnumerateJoinTreeRowsAsync(SqlJoinPlan plan,
         SqlStatementContext statement, Func<int, IEnumerable<object?[]>> readInput,
         CancellationToken cancellationToken, int? dmlTarget, SqlJoinRowMode mode)
-        => HasLateralLoop(plan)
+        => HasStreamingFunction(plan) ? ReadFunctionJoinAsync(plan, statement, readInput, cancellationToken)
+            : HasLateralLoop(plan)
             ? ReadLateralJoinAsync(plan, _subqueryValues, statement, readInput, cancellationToken)
             : EnumerateNormalizedJoinRowsAsync(plan, statement, readInput, cancellationToken, dmlTarget, mode);
 

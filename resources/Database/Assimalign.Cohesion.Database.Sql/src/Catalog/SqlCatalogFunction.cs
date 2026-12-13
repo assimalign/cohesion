@@ -14,7 +14,7 @@ public sealed class SqlCatalogFunction
     /// <param name="signature">The normalized overload identity: a double-quoted uppercase name (embedded quotes doubled), followed by parenthesized comma-separated storage type codes.</param>
     /// <param name="parameterNames">The ordered parameter names.</param>
     /// <param name="parameterTypes">The ordered canonical SQL type spellings, with domain names delimited by double quotes.</param>
-    /// <param name="returnType">The canonical SQL result type spelling, with a domain name delimited by double quotes.</param>
+    /// <param name="returnType">The canonical SQL result declaration, including SETOF or named TABLE outputs when present.</param>
     /// <param name="volatility">The volatility keyword.</param>
     /// <param name="isStrict">Whether NULL arguments bypass execution.</param>
     /// <param name="body">The canonical SQL expression body.</param>
@@ -73,7 +73,10 @@ public sealed class SqlCatalogFunction
     /// <summary>Gets the ordered canonical SQL type spellings, with domain names delimited by double quotes.</summary>
     public IReadOnlyList<string> ParameterTypes { get; }
 
-    /// <summary>Gets the canonical SQL result type spelling, with a domain name delimited by double quotes.</summary>
+    /// <summary>
+    /// Gets the canonical SQL result declaration, including SETOF or named TABLE outputs when present.
+    /// Column and domain names are delimited by double quotes.
+    /// </summary>
     public string ReturnType { get; }
 
     /// <summary>Gets the volatility keyword.</summary>

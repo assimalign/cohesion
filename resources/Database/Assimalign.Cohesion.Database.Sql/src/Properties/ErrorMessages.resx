@@ -1165,6 +1165,11 @@
     <value>SELECT DISTINCT ON expressions must match the initial ORDER BY expressions.</value>
   </data>
   <data name="CheckSubquery" xml:space="preserve"><value>cannot use subquery in check constraint</value></data>
+  <data name="FunctionOutputNames" xml:space="preserve"><value>Function output columns must have unique, nonempty names.</value></data>
+  <data name="FunctionOutputWidth" xml:space="preserve"><value>Function '{0}' requires {1} output columns. Its SELECT returns {2}.</value></data>
+  <data name="FunctionOutputType" xml:space="preserve"><value>Function '{0}' returns {2} at column {1}, which cannot be assigned to {3}.</value></data>
+  <data name="TableFunctionNameReserved" xml:space="preserve"><value>'{0}' is the name of a built-in table function. Choose a different name for this set-returning function.</value></data>
+  <data name="TableFunctionRequired" xml:space="preserve"><value>Function '{0}' does not return a set. Use a TABLE or SETOF function in FROM.</value></data>
   <data name="FunctionReturnChanged" xml:space="preserve"><value>Cannot change return type of existing function '{0}'.</value></data>
   <data name="FunctionParameterChanged" xml:space="preserve"><value>Cannot change name of input parameter '{0}'.</value></data>
   <data name="FunctionParameterTypeChanged" xml:space="preserve"><value>Cannot change input types of existing function '{0}' within its storage signature.</value></data>
@@ -1172,4 +1177,11 @@
   <data name="FunctionDefaultRead" xml:space="preserve"><value>Function '{0}' reads a relation. A DEFAULT cannot contain a subquery.</value></data>
   <data name="FunctionQueryContext" xml:space="preserve"><value>A SQL query body requires its calling statement.</value></data>
   <data name="FunctionQueryContract" xml:space="preserve"><value>The stored SQL query body of '{0}' no longer has its declared dependencies.</value></data>
+  <data name="TableFunctionDefinitionList" xml:space="preserve"><value>A column definition list is required only for a function returning record and must match its result.</value></data>
+  <data name="TableFunctionScalar" xml:space="preserve"><value>A set-returning function must appear as a FROM item.</value></data>
+  <data name="SeriesArguments" xml:space="preserve"><value>generate_series requires two or three compatible numeric arguments or two timestamps and an interval.</value></data>
+  <data name="SeriesZeroStep" xml:space="preserve"><value>The step of generate_series cannot be zero.</value></data>
+  <data name="SeriesOverflow" xml:space="preserve"><value>The next series value, row count or ordinality exceeds the supported range.</value></data>
+  <data name="RowSourceAggregate" xml:space="preserve"><value>An aggregate is not allowed in a VALUES row or a FROM function argument.</value></data>
+  <data name="RowSourceStar" xml:space="preserve"><value>A star cannot supply a VALUES cell or table function argument.</value></data>
 </root>

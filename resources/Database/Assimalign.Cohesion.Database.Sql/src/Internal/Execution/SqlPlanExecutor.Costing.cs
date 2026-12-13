@@ -50,6 +50,7 @@ internal sealed partial class SqlPlanExecutor
             SqlDeletePlan p => p with { Access = Choose(p.Table, p.Access), Source = RewriteDmlSource(p.Source) },
             SqlMergePlan p => p with { Source = RewriteDmlSource(p.Source)! },
             SqlJoinPlan p => CostJoin(p),
+            SqlRowScanPlan { Body: { } body } p => p with { Body = body with { Query = Rewrite(body.Query) } },
             SqlWindowAggregatePlan p => p with { Input = Rewrite(p.Input) },
             SqlGroupPlan p => p with { Input = Rewrite(p.Input) },
             SqlSubqueryPlan p => p with { Input = Rewrite(p.Input), Queries = p.Queries.Select(q => q with { Query = Rewrite(q.Query) }).ToArray() },
@@ -357,10 +358,11 @@ internal sealed partial class SqlPlanExecutor
                 var outerCount = i == 0 ? GetEstimate(first) : null;
                 if (step.Access is not null && outerCount is null) { continue; }
                 var innerCount = GetEstimate(inner);
-                double outerRows = i == 0 ? Estimate(outerCount) : 4096;
+                // A row source supplies a work estimate, never a storage probe or byte bound.
+                double outerRows = i == 0 ? InputRows(join, first, outerCount) : 4096;
                 // Search can reuse an unprobed constant unique seek. Zero or one row
                 // both keep this pair on the old loop/probe path, never a new hash build.
-                double innerRows = join.InputEstimates is not null && UniqueInput(inner) ? 1 : Estimate(innerCount);
+                double innerRows = join.InputEstimates is not null && UniqueInput(inner) ? 1 : InputRows(join, inner, innerCount);
                 // A unique per-row seek wins; broad/unindexed equijoins compare build+probe work
                 // with nested candidates. Keep tiny pairs on their allocation-free loop path.
                 double nestedWork = step.Access is null ? outerRows * innerRows
@@ -403,6 +405,9 @@ internal sealed partial class SqlPlanExecutor
                 seek.Index.IsUnique && seek.EqualityValues.Count == seek.Index.ColumnNames.Count;
         }
     }
+
+    private static double InputRows(SqlJoinPlan plan, int index, BTreeRangeCount? count)
+        => plan.Bindings[index].Source.Derived?.Query is SqlRowScanPlan scan ? scan.Estimate : Estimate(count);
 
     private static double Estimate(BTreeRangeCount? count) => count is { } value
         ? value.IsComplete ? value.Count : Math.Max(1024, value.Count * 2) : 4096;

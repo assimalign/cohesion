@@ -471,6 +471,11 @@ internal static class SqlPersistedExpression
             {
                 (SqlTableReference a, SqlTableReference b) => Same(a.TableName, b.TableName) && Same(a.SchemaName, b.SchemaName),
                 (SqlJoinedTableReference a, SqlJoinedTableReference b) => SameJoinItem(a.Item, b.Item),
+                (SqlTableFunctionReference a, SqlTableFunctionReference b) => a.WithOrdinality == b.WithOrdinality &&
+                    AreEquivalent(a.Call, b.Call) && SameList(a.Columns, b.Columns, Same) &&
+                    SameList(a.Definitions, b.Definitions, (x, y) => Same(x.Name, y.Name) && Same(x.DataType, y.DataType)),
+                (SqlValuesReference a, SqlValuesReference b) => a.IsLateral == b.IsLateral && SameList(a.Columns, b.Columns, Same) &&
+                    SameList(a.Rows, b.Rows, (x, y) => SameList(x, y, AreEquivalent)),
                 (SqlDerivedTableReference a, SqlDerivedTableReference b) => a.IsLateral == b.IsLateral && SameQuery(a.Query, b.Query) && SameList(a.Columns, b.Columns, Same),
                 _ => false,
             };

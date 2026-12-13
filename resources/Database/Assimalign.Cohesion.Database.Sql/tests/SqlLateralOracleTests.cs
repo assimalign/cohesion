@@ -124,7 +124,7 @@ public sealed class SqlLateralOracleTests
         foreach (string difference in differences) { _output.WriteLine(difference); }
         _output.WriteLine($"{mode}: {comparisons} statements, {departures} recorded dialect departures, {differences.Count} differences.");
         comparisons.ShouldBe(229);
-        departures.ShouldBe(7);
+        departures.ShouldBe(6);
         if (mode != "written") { selected.ShouldBeGreaterThan(0); }
         differences.ShouldBeEmpty();
     }

@@ -229,7 +229,7 @@
 222	multiset	00000	CK00001	LATERAL	direct-dml		UPDATE lat_groups SET k=1 FROM LATERAL (SELECT 1 AS n) x WHERE FALSE
 223	multiset	00000	CK00001	LATERAL	direct-dml		DELETE FROM lat_groups USING LATERAL (SELECT 1 AS n) x WHERE FALSE
 224	multiset	00000	CK00001	LATERAL	direct-dml		MERGE INTO lat_groups g USING LATERAL (SELECT 1 AS n) x ON g.id=x.n WHEN MATCHED THEN DO NOTHING
-225	multiset	00000	CS00013	LATERAL	function	1;2	SELECT x.n FROM LATERAL generate_series(1,2) x(n)
+225	multiset	00000				1;2	SELECT x.n FROM LATERAL generate_series(1,2) x(n)
 226	multiset	00000	CS00003		alias-required	7	SELECT * FROM LATERAL (SELECT 7 AS n)
 227	multiset	00000	CS05013		alias-width	1,2	SELECT x.a,x.b FROM LATERAL (SELECT 1 AS n,2 AS b) x(a)
 228	multiset	42601			identifier	17	SELECT lateral FROM (SELECT 17 AS "lateral") q

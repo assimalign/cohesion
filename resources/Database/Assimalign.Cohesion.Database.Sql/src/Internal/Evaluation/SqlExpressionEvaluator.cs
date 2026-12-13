@@ -760,6 +760,8 @@ internal sealed partial class SqlExpressionEvaluator
             return schema is null && string.Equals(alias, table, StringComparison.OrdinalIgnoreCase);
         }
 
+        if (reference is SqlTableFunctionReference function)
+        { return schema is null && string.Equals(function.Call.FunctionName, table, StringComparison.OrdinalIgnoreCase); }
         return reference is SqlTableReference named && string.Equals(named.TableName, table, StringComparison.OrdinalIgnoreCase)
             && (schema is null || string.Equals(named.SchemaName ?? SqlPlanner.DefaultSchema, schema, StringComparison.OrdinalIgnoreCase));
     }

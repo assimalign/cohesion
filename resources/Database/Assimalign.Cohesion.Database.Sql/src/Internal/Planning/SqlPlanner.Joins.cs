@@ -340,11 +340,13 @@ internal sealed partial class SqlPlanner
         void Add(SqlRelationReference reference, bool nullable, HashSet<int>? inaccessible)
         {
             var source = bindings.Count == 0 ? first
-                : reference is SqlDerivedTableReference { IsLateral: true } lateral && queryOwner is not null
-                    ? ResolveLateralRelation(lateral, queryOwner, bindings, allColumns, inaccessible)
+                : IsLateralInput(reference) && queryOwner is not null
+                    ? ResolveLateralRelation(reference, queryOwner, bindings, allColumns, inaccessible)
                     : ResolveRelation(reference, queryOwner);
             string name = reference.Alias ?? source.Name;
-            if (bindings.Any(binding => string.Equals(name, binding.Reference.Alias ?? binding.Source.Name, StringComparison.OrdinalIgnoreCase) &&
+            if (reference is not SqlValuesReference { Alias: null } && bindings.Any(binding =>
+                binding.Reference is not SqlValuesReference { Alias: null } &&
+                string.Equals(name, binding.Reference.Alias ?? binding.Source.Name, StringComparison.OrdinalIgnoreCase) &&
                 (reference.Alias is not null || binding.Reference.Alias is not null ||
                     source.Derived is { IsCommonTable: true } || binding.Source.Derived is { IsCommonTable: true } ||
                     string.Equals(source.Schema, binding.Source.Schema, StringComparison.OrdinalIgnoreCase))))

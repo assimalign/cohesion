@@ -66,18 +66,43 @@ internal sealed partial class SqlExpressionEvaluator
         var result = TrySignedIntegerLiteral(expression, out _) ? DatabaseType.Int32 : StaticTypeOf(expression);
         ValidateAlternativeSource(expression, result, jsonPosition, this);
         return result;
+    }
 
-        static DatabaseType Common(DatabaseType first, DatabaseType next, SqlExpression syntax)
+    // VALUES resolves a whole column at once. In particular, an unknown
+    // prefix must not turn into text before a later typed cell is seen.
+    internal DatabaseType CombineRowType(DatabaseType previous, SqlExpression cell)
+    {
+        var type = AlternativeResultType(cell, alternative: true);
+        if (type == DatabaseType.Int64) { type = TableArgumentType(cell); }
+        return Common(previous, type, cell);
+    }
+
+    internal SqlBoundExpression BindRowValue(SqlExpression cell, DatabaseType target, out SqlCollationCandidate collation)
+    {
+        var types = new Dictionary<SqlExpression, DatabaseType>();
+        var value = BindAlternativeOperand(cell, out collation, false, types);
+        // Integer arithmetic uses a wider intermediate in the evaluator. Restore
+        // the PostgreSQL operand width before passing it to the range cursor.
+        if (target == DatabaseType.Int32 && StaticTypeOf(cell) == DatabaseType.Int64 &&
+            !TrySignedIntegerLiteral(cell, out _) && TableArgumentType(cell) == DatabaseType.Int32)
         {
-            if (first == DatabaseType.Null) { return next; }
-            if (next == DatabaseType.Null || first == next) { return first; }
-            if (first is DatabaseType.String or DatabaseType.Character && next is DatabaseType.String or DatabaseType.Character
-                || SqlTemporalArithmetic.IsCalendar(first) && SqlTemporalArithmetic.IsCalendar(next)) { return AlternativeType(first, next); }
-            if (SqlFunctionResolver.IsNumeric(first) && SqlFunctionResolver.IsNumeric(next)) { return ScalarNumericAlternative(first, next); }
-            // JSON and JSONB have no implicit conversion, even though both are user types.
-            throw new SqlPlanningException("CS02080", string.Format(CultureInfo.CurrentCulture,
-                ErrorMessages.AlternativesMismatch, SqlType.NameOf(first), SqlType.NameOf(next)), syntax.Location);
+            var integer = SqlType.ForStorage(new DatabaseTypeInfo(target));
+            return new SqlBoundCast(value, integer.Name, integer, _functions.Types.ResolveCasts(null, integer),
+                _functions.Database, _defaultCollation, cell.Location, DatabaseType.Int64, assignment: true);
         }
+        return CoerceAlternative(cell, value, target, types);
+    }
+
+    private static DatabaseType Common(DatabaseType first, DatabaseType next, SqlExpression syntax)
+    {
+        if (first == DatabaseType.Null) { return next; }
+        if (next == DatabaseType.Null || first == next) { return first; }
+        if (first is DatabaseType.String or DatabaseType.Character && next is DatabaseType.String or DatabaseType.Character
+            || SqlTemporalArithmetic.IsCalendar(first) && SqlTemporalArithmetic.IsCalendar(next)) { return AlternativeType(first, next); }
+        if (SqlFunctionResolver.IsNumeric(first) && SqlFunctionResolver.IsNumeric(next)) { return ScalarNumericAlternative(first, next); }
+        // JSON and JSONB have no implicit conversion, even though both are user types.
+        throw new SqlPlanningException("CS02080", string.Format(CultureInfo.CurrentCulture,
+            ErrorMessages.AlternativesMismatch, SqlType.NameOf(first), SqlType.NameOf(next)), syntax.Location);
     }
 
     // Within an expression, transparent value wrappers and completed slots must not

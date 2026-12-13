@@ -19,6 +19,10 @@ internal sealed partial class SqlPlanExecutor
         if (plan is SqlRelationPlan relation && (JsonProjections(relation.OutputProjections, token) || JsonCounts(plan, token))) { return true; }
         switch (plan)
         {
+            case SqlRowScanPlan scan:
+                foreach (var row in scan.Rows) { if (JsonExpressions(row, token)) { return true; } }
+                foreach (var query in scan.Queries) { if (PlanUsesJson(query.Query, token)) { return true; } }
+                return scan.Body is not null && PlanUsesJson(scan.Body.Query, token);
             case SqlSelectPlan select:
                 return _definitions.PreparedTable(select.Table)?.ReadsJsonPath == true ||
                     (JsonExpression(select.Where, token) || JsonOrder(select.OrderBy, token));

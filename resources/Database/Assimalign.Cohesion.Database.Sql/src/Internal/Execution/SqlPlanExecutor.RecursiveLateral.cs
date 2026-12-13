@@ -147,7 +147,7 @@ internal sealed partial class SqlPlanExecutor
             var source = input.Source;
             var filter = plan.Inputs.Count == 0 ? null : plan.Inputs[binding].Filter;
             await foreach (var row in (source.Derived is SqlLateralRelation lateral
-                ? ReadRecursiveLateralInputAsync(lateral, outer!, bodyParent, statement, cancellationToken)
+                ? ReadFunctionInputAsync(lateral, outer!, bodyParent, statement, cancellationToken)
                 : InputRows()).ConfigureAwait(false))
             {
                 cancellationToken.ThrowIfCancellationRequested();

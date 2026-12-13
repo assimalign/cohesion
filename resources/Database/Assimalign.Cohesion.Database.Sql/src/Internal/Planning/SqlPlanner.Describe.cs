@@ -56,6 +56,7 @@ internal sealed partial class SqlPlanner
     internal static string DescribeOperator(SqlPlan plan) => plan switch
     {
         SqlDistinctOnPlan => "DistinctOn",
+        SqlRowScanPlan source => source.Name is null ? "ValuesScan" : "FunctionScan",
         SqlWindowAggregatePlan => "Window",
         SqlSequenceScopePlan => "Sequences",
         SqlSelectPlan => "Select",
@@ -352,7 +353,7 @@ internal sealed partial class SqlPlanner
                         var source = join.Bindings[binding].Source;
                         if (source.Table is { } table && join.Inputs.Count > 0)
                         { Access(table, join.Inputs[binding].Access, parentId, join.InputEstimates?[binding], metrics?.ActualCandidates(join.Bindings[binding])); }
-                        else { RelationScan(source, parentId); }
+                        else { RelationScan(join.Bindings[binding], parentId); }
                     }
                 case SqlGroupPlan group:
                     Visit(group.Input, id);
@@ -403,8 +404,9 @@ internal sealed partial class SqlPlanner
             => returning is null ? detail :
                 $"{(detail is null ? string.Empty : detail + "; ")}returning={returning.Count}; columns={string.Join(", ", returning.Select(column => column.Name))}";
 
-        void RelationScan(SqlRelationSource source, int parent)
+        void RelationScan(SqlRelationBinding binding, int parent)
         {
+            var source = binding.Source;
             if (source.Derived is { IsCommonTable: true } commonTable)
             {
                 Add(commonTable.IsRecursiveReference ? "WorkTableScan" : "CteScan", parent, commonTable.Name);
@@ -422,6 +424,16 @@ internal sealed partial class SqlPlanner
                         var work = metrics.Analysis(lateral);
                         detail += $"; executions={work?.LateralExecutions ?? 0}; rows={work?.Candidates ?? 0}";
                     }
+                }
+                if (derived.Query is SqlRowScanPlan scan)
+                {
+                    Add(DescribeOperator(scan), parent, scan.Name ?? "VALUES",
+                        detail: Target(source) + (scan.Ordinality ? "; WITH ORDINALITY" : "") + (detail is null ? "" : "; " + detail),
+                        estimated: scan.Estimate, actual: metrics?.ActualCandidates(derived is SqlLateralRelation ? derived : binding));
+                    using var scope = metrics?.EnterRelationAnalysis(derived);
+                    foreach (var query in scan.Queries) { Visit(query.Query, id); }
+                    if (scan.Body is not null) { Visit(scan.Body.Query, id); }
+                    return;
                 }
                 Add(derived.CatalogView is null ? "DerivedTable" : "View", parent, Target(source), detail: detail);
                 using var analysis = metrics?.EnterRelationAnalysis(derived);

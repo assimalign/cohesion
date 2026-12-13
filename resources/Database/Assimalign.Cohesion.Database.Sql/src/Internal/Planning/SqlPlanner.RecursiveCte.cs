@@ -208,6 +208,13 @@ internal sealed partial class SqlPlanner
                 case SqlTableReference table:
                     yield return (table, item.Restriction, item.Select);
                     break;
+                case SqlTableFunctionReference function:
+                    pending.Push((function.Call, item.Restriction, item.Select));
+                    break;
+                case SqlValuesReference values:
+                    foreach (var row in values.Rows)
+                    { foreach (var cell in row) { pending.Push((cell, item.Restriction, item.Select)); } }
+                    break;
                 case SqlDerivedTableReference derived:
                     pending.Push((derived.Query, item.Restriction, null));
                     break;

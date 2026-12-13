@@ -999,6 +999,7 @@ public sealed class SqlLanguageConformanceTests
     {
         var cases = new Dictionary<string, FunctionCase>(StringComparer.OrdinalIgnoreCase)
         {
+            ["GENERATE_SERIES"] = new("g", 1, Source: "generate_series(1,1) g"),
             ["COUNT"] = new("COUNT(*)", 3L),
             ["SUM"] = new("SUM(age)", 122m),
             ["AVG"] = new("AVG(age)", 122m / 3m),
@@ -1093,7 +1094,8 @@ public sealed class SqlLanguageConformanceTests
 
     // Ordinary identifier calls can be executable without belonging to the lexer's function vocabulary.
     private static string[] DeclaredFunctionNames() => SqlLanguageProfile.Instance.Functions.ToArray()
-        .Union(SqlFunctionCatalog.Standard.Select(function => function.Name), StringComparer.OrdinalIgnoreCase).ToArray();
+        .Union(SqlFunctionCatalog.Standard.Select(function => function.Name), StringComparer.OrdinalIgnoreCase)
+        .Union(SqlTableFunctions.Names, StringComparer.OrdinalIgnoreCase).ToArray();
 
     private static void RequireFunctionCoverage(IEnumerable<string> declarations, IEnumerable<string> cases)
     {

@@ -64,21 +64,7 @@ internal sealed partial class SqlPlanner
         catch (SqlPlanningException exception) when (!derived.IsLateral && !exception.HasLocalQualifier &&
             (exception.UnresolvedColumn is not null || exception.UnresolvedStar is not null))
         {
-            var column = exception.UnresolvedColumn;
-            var star = exception.UnresolvedStar;
-            var sibling = owner is null ? null : FindPrecedingSibling(owner, derived, column, star);
-            if (sibling is null && parentDependencies is SqlLateralGroupPrefix prefix && ReferenceEquals(owner, prefix.Owner))
-            { sibling = prefix.Scope.FindSibling(column, star); }
-            if (sibling is { } match)
-            {
-                bool unqualified = column is { TableAlias: null };
-                string message = unqualified
-                    ? string.Format(CultureInfo.CurrentCulture, ErrorMessages.DerivedColumnOuterReference, column!.ColumnName, match.Name)
-                    : string.Format(CultureInfo.CurrentCulture, ErrorMessages.DerivedTableOuterReference, match.Name);
-                if (match.CanSeeWithLateral)
-                { message += " " + (unqualified ? ErrorMessages.DerivedColumnLateralHint : ErrorMessages.DerivedTableLateralHint); }
-                throw new SqlPlanningException("CS01073", message, column?.Location ?? star?.Location);
-            }
+            CheckMissingLateral(exception, owner, derived, parentDependencies);
             throw;
         }
         finally
@@ -165,7 +151,27 @@ internal sealed partial class SqlPlanner
         return BindSubqueries(where is null ? [] : WalkSubqueries(where), dml: table);
     }
 
-    private (string Name, bool CanSeeWithLateral)? FindPrecedingSibling(SqlSelectExpression select, SqlDerivedTableReference derived,
+    private void CheckMissingLateral(SqlPlanningException exception, SqlSelectExpression? owner,
+        SqlRelationReference derived, HashSet<int>? parentDependencies)
+    {
+        var column = exception.UnresolvedColumn;
+        var star = exception.UnresolvedStar;
+        var sibling = owner is null ? null : FindPrecedingSibling(owner, derived, column, star);
+        if (sibling is null && parentDependencies is SqlLateralGroupPrefix prefix && ReferenceEquals(owner, prefix.Owner))
+        { sibling = prefix.Scope.FindSibling(column, star); }
+        if (sibling is { } match)
+        {
+            bool unqualified = column is { TableAlias: null };
+            string message = unqualified
+                ? string.Format(CultureInfo.CurrentCulture, ErrorMessages.DerivedColumnOuterReference, column!.ColumnName, match.Name)
+                : string.Format(CultureInfo.CurrentCulture, ErrorMessages.DerivedTableOuterReference, match.Name);
+            if (match.CanSeeWithLateral)
+            { message += " " + (unqualified ? ErrorMessages.DerivedColumnLateralHint : ErrorMessages.DerivedTableLateralHint); }
+            throw new SqlPlanningException("CS01073", message, column?.Location ?? star?.Location);
+        }
+    }
+
+    private (string Name, bool CanSeeWithLateral)? FindPrecedingSibling(SqlSelectExpression select, SqlRelationReference derived,
         SqlColumnReferenceExpression? column, SqlQualifiedStarExpression? star)
     {
         foreach (var relation in SourceRelations(select.From))
@@ -175,7 +181,7 @@ internal sealed partial class SqlPlanner
                 : SqlExpressionEvaluator.MatchesQualifier(relation, star!.TableName, star.SchemaName) &&
                     (star.SchemaName is null || ResolveRelation(relation, select).Derived is not { IsCommonTable: true }))
             {
-                string name = relation.Alias ?? ((SqlTableReference)relation).TableName;
+                string name = relation.Alias ?? ResolveRelation(relation, select).Name;
                 return (name, !select.From.Any(item => CrossesOuterJoin(item, relation, derived)));
             }
         }
@@ -184,7 +190,7 @@ internal sealed partial class SqlPlanner
 
     // Used only for a located missing-keyword diagnostic. PostgreSQL suppresses
     // its hint where adding LATERAL still leaves a RIGHT/FULL boundary.
-    private static bool CrossesOuterJoin(SqlFromItem item, SqlRelationReference source, SqlDerivedTableReference body)
+    private static bool CrossesOuterJoin(SqlFromItem item, SqlRelationReference source, SqlRelationReference body)
     {
         System.Runtime.CompilerServices.RuntimeHelpers.EnsureSufficientExecutionStack();
         if (item.Table is SqlJoinedTableReference first && CrossesOuterJoin(first.Item, source, body)) { return true; }
