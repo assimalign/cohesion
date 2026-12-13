@@ -50,9 +50,10 @@ cd extensions/VSCode
 xvfb-run -a npm run test:e2e
 ```
 
-With a desktop display, run `npm run test:e2e` directly. The test downloads VS Code
-1.150.0 by default. Set `VSCODE_TEST_VERSION` to exercise another release. It builds
-the fixture, checks discovery and runs queries in an isolated workspace. On Windows,
+With a desktop display, run `npm run test:e2e` directly. The test uses the VS Code
+version in [`tests/vscode-test.env`](tests/vscode-test.env) by default. Set
+`VSCODE_TEST_VERSION` to exercise another release. It builds the fixture, checks
+discovery and runs queries in an isolated workspace. On Windows,
 run this suite on a fresh GitHub Actions runner because .NET uses the Windows account's
 profile for discovery. The plain Node tests need neither a display nor the host.
 

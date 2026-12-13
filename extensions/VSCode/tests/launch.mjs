@@ -7,6 +7,26 @@ import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 import { downloadAndUnzipVSCode, runTests } from "@vscode/test-electron";
+import { TimeoutError } from "@vscode/test-electron/out/request.js";
+
+const networkErrorCodes = new Set([
+    "EAI_AGAIN", "ECONNABORTED", "ECONNREFUSED", "ECONNRESET", "EHOSTUNREACH", "ENETDOWN",
+    "ENETUNREACH", "ENOTFOUND", "ERR_SOCKET_TIMEOUT", "ETIMEDOUT"
+]);
+
+async function downloadVSCode(version) {
+    for (let attempt = 1; ; attempt++) {
+        try {
+            return await downloadAndUnzipVSCode({ version, timeout: 60_000 });
+        } catch (error) {
+            if (attempt === 3 || !(error instanceof TimeoutError || networkErrorCodes.has(error?.code))) {
+                throw error;
+            }
+            console.warn(`VS Code ${version} download attempt ${attempt} failed. Retrying in ${attempt} s.`, error);
+            await delay(attempt * 1000);
+        }
+    }
+}
 
 const windows = process.platform === "win32";
 // Windows resolves the known profile folder independently of HOME. Only run
@@ -19,7 +39,8 @@ const name = "Assimalign.Cohesion.Database.SampleHost";
 const project = resolve("../../resources/Database/Assimalign.Cohesion.Database.Testing/fixtures", name);
 execFileSync("dotnet", ["build", join(project, name + ".csproj"), "-c", "Release"], { stdio: "inherit" });
 const bin = join(project, "bin", "Release", "net11.0");
-const vscodeExecutablePath = await downloadAndUnzipVSCode(process.env.VSCODE_TEST_VERSION ?? "1.150.0");
+process.loadEnvFile(new URL("./vscode-test.env", import.meta.url));
+const vscodeExecutablePath = await downloadVSCode(process.env.VSCODE_TEST_VERSION);
 const home = await mkdtemp(join(tmpdir(), "cohesion-vscode-"));
 const workspace = join(home, "workspace");
 await mkdir(workspace);

@@ -133,7 +133,15 @@ uses the same patched minimatch as ESLint.
 The [workflow](../../../.github/workflows/extension-vscode.yml) runs native Linux
 x64 and Arm64 builds on pull requests. Main and manual all-OS runs add both Windows
 and macOS architectures. Each leg prepares the existing SDK fixture feed, exercises
-the real host in VS Code and uploads one VSIX for seven days. RID-specific .NET
-outputs under `_out/ide/vscode/` keep restores separate from the solution.
+the real host in VS Code and uploads one VSIX for seven days. The workflow and
+test launcher read the default `VSCODE_TEST_VERSION` from
+[`tests/vscode-test.env`](../tests/vscode-test.env). CI caches `.vscode-test` by
+runner OS, architecture and VS Code version. A matching stable install skips
+the update server. Requests have a 60-second idle timeout. `test-electron` handles
+archive retries. The launcher retries network errors and timeouts it receives
+from `test-electron` after one second, then two seconds, and reports the final
+error if the third attempt fails.
+
+RID-specific .NET outputs under `_out/ide/vscode/` keep restores separate from the solution.
 The package script republishes the selected RID before copying its executable into
 `bin/`. The VSIX allowlist excludes tests, dependencies, source maps and debug symbols.
