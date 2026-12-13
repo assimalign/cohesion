@@ -127,17 +127,33 @@ internal sealed partial class SqlPlanner
                 foreach (var root in SubqueryRoots(query)) { Visit(root, depth); }
                 foreach (var relation in QueryRelations(query))
                 {
-                    if (relation is not SqlDerivedTableReference derived) { continue; }
-                    // Count every derived query level. Only a marked body sees this
-                    // level's preceding siblings while classifying aggregate arguments.
-                    scopes[0] = derived.IsLateral ? query : null;
-                    if (derived.IsLateral)
+                    if (relation is not (SqlDerivedTableReference or SqlValuesReference or SqlTableFunctionReference)) { continue; }
+                    // A derived query adds a level. Function arguments and VALUES cells
+                    // belong to this level. In either case a lateral source sees only its
+                    // preceding siblings, excluding its own output names.
+                    bool lateral = IsLateralInput(relation);
+                    scopes[0] = lateral ? query : null;
+                    if (lateral)
                     {
                         (prefixes ??= [])[query] = SourceRelations(query.From)
-                            .TakeWhile(item => !ReferenceEquals(item, derived)).ToHashSet();
+                            .TakeWhile(item => !ReferenceEquals(item, relation)).ToHashSet();
                     }
-                    try { VisitQuery(derived.Query, depth + 1); }
-                    finally { if (derived.IsLateral) { prefixes!.Remove(query); } }
+                    try
+                    {
+                        if (relation is SqlDerivedTableReference derived) { VisitQuery(derived.Query, depth + 1); }
+                        else if (relation is SqlTableFunctionReference function)
+                        {
+                            foreach (var input in function.Call.Arguments) { Visit(input, depth); }
+                        }
+                        else
+                        {
+                            foreach (var row in ((SqlValuesReference)relation).Rows)
+                            {
+                                foreach (var cell in row) { Visit(cell, depth); }
+                            }
+                        }
+                    }
+                    finally { if (lateral) { prefixes!.Remove(query); } }
                 }
             }
             finally { scopes.RemoveAt(0); }
@@ -227,6 +243,15 @@ internal sealed partial class SqlPlanner
             }
             return groupNames;
         }
+        if (reference is SqlValuesReference or SqlTableFunctionReference)
+        {
+            // Resolving a lateral source here would bind its arguments before
+            // its left input exists and cache that incomplete binding for the join.
+            if (_queryScopes is { } state && state.Relations.TryGetValue((owner, reference), out var source))
+            { return source.Columns.Select(column => column.Name); }
+            return reference is SqlValuesReference values
+                ? ValuesColumnNames(values) : TableFunctionColumnNames((SqlTableFunctionReference)reference);
+        }
         if (reference is not SqlDerivedTableReference derived)
         {
             return ResolveRelation(reference, owner).Columns.Select(column => column.Name);
@@ -296,6 +321,45 @@ internal sealed partial class SqlPlanner
                 EnsureTargetCapacity(names, 1, query.Location);
                 names.Add(name);
             }
+        }
+    }
+
+    private static IEnumerable<string> ValuesColumnNames(SqlValuesReference values)
+    {
+        int width = values.Rows[0].Count;
+        CheckTargetList(0, width, values.Rows[0][0].Location);
+        for (int index = 0; index < width; index++)
+        {
+            yield return index < values.Columns.Count ? values.Columns[index]
+                : "column" + (index + 1).ToString(CultureInfo.InvariantCulture);
+        }
+    }
+
+    private IEnumerable<string> TableFunctionColumnNames(SqlTableFunctionReference function)
+    {
+        var call = function.Call;
+        if (function.Definitions.Count > 0)
+        { return Output(function.Definitions.Select(column => column.Name).ToArray()); }
+        if (SqlTableFunctions.IsRegistered(call.FunctionName)) { return Output([]); }
+        if (!_functions.Catalog.TryGetOverloads(call.FunctionName, out var overloads)) { return []; }
+
+        // An overload may depend on the type of a preceding column. Reserve
+        // possible local names until ordinary binding selects the actual result.
+        return overloads.OfType<SqlExpressionFunction>()
+            .Where(candidate => candidate.Parameters.Count == call.Arguments.Count && candidate.ResultSet is not null)
+            .SelectMany(candidate => Output(candidate.ResultSet!.Names)).Distinct(StringComparer.OrdinalIgnoreCase);
+
+        IEnumerable<string> Output(string[] declared)
+        {
+            int width = Math.Max(1, declared.Length);
+            CheckTargetList(0, width + (function.WithOrdinality ? 1 : 0), call.Location);
+            for (int index = 0; index < width; index++)
+            {
+                yield return index < function.Columns.Count ? function.Columns[index]
+                    : declared.Length > 0 ? declared[index] : function.Alias ?? call.FunctionName;
+            }
+            if (function.WithOrdinality)
+            { yield return function.Columns.Count > width ? function.Columns[width] : "ordinality"; }
         }
     }
 

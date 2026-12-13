@@ -117,6 +117,9 @@ internal sealed partial class SqlPlanner
                 Sources([group.Item], scope, visible);
             }
             else if (relation is SqlDerivedTableReference derived) { pending.Push((derived.Query, scope, visible)); }
+            else if (relation is SqlTableFunctionReference function) { Expressions(function.Call, scope, visible); }
+            else if (relation is SqlValuesReference values)
+            { foreach (var row in values.Rows) { foreach (var cell in row) { Expressions(cell, scope, visible); } } }
             else if (relation is SqlTableReference { SchemaName: null } named && scope is not null &&
                 scope.TryResolve(named.TableName, visible, out var owner, out int index))
             {

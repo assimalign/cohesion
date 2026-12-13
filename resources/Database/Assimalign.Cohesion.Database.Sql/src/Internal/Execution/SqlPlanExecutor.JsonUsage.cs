@@ -21,6 +21,10 @@ internal sealed partial class SqlPlanExecutor
         {
             case SqlLockRowsPlan locking:
                 return PlanUsesJson(locking.Input, token);
+            case SqlRowScanPlan scan:
+                foreach (var row in scan.Rows) { if (JsonExpressions(row, token)) { return true; } }
+                foreach (var query in scan.Queries) { if (PlanUsesJson(query.Query, token)) { return true; } }
+                return scan.Body is not null && PlanUsesJson(scan.Body.Query, token);
             case SqlSelectPlan select:
                 return _definitions.PreparedTable(select.Table)?.ReadsJsonPath == true ||
                     (JsonExpression(select.Where, token) || JsonOrder(select.OrderBy, token));

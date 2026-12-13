@@ -1619,7 +1619,10 @@ With INSERT ... ON CONFLICT (#1118), DML RETURNING (#1117), persisted CREATE/DRO
 Scalar subqueries in assignments, VALUES rows, row counts and SQL function bodies reuse the
 measured SUBQUERY clause. CREATE OR REPLACE FUNCTION, LANGUAGE SQL and BEGIN ATOMIC add
 no named clause or reserved word.
-Table and query exports share the COPY TO STDOUT clause. The profile remains **98/98**.
+Table and query exports share the COPY TO STDOUT clause. Table functions and VALUES
+sources use the existing FROM, JOIN, VALUES and LATERAL clauses. The profile remains
+**98/98**. Including `generate_series`, 82 built-in names have execution coverage.
+The lexer keeps 76 function tokens and 115 keywords.
 The UNIQUE KEYS modifier of IS JSON uses existing expression syntax (+0 declared clauses).
 Phase 22 measured 33 of 49.
 The earlier 32/48 figure included `JOIN`, `GROUP BY`, `HAVING`, and `SUBQUERY`,
@@ -1646,11 +1649,15 @@ All declared clauses have execution coverage. The boundaries below describe each
 | Statement | Status | Notes |
 |---|---|---|
 | `DISCARD ALL` | Supported, measured | Clear sequence state and restore the timeout values set before the session's first statement, outside an explicit transaction; pool return uses the existing Execute exchange. |
-| `SELECT` | Supported subset, measured | Stored tables, persisted read-only views, virtual system relations and aliased derived queries, with written-order N-way INNER/LEFT/RIGHT/FULL/CROSS joins and comma items over these source kinds; `DISTINCT`, `DISTINCT ON`, projections and aliases, scalar expressions, `WHERE`, grouping, multi-expression `ORDER BY ASC/DESC` with per-key `NULLS FIRST`/`NULLS LAST`, nonnegative integer `LIMIT`/`OFFSET`, ISO `FETCH FIRST`/`NEXT`, and the SQL Server `TOP` lexical alias. `COUNT(*)`, `COUNT(expr)`, `SUM`, `AVG`, `MIN`, `MAX`, `STRING_AGG`, and `LISTAGG` execute in grouped and ungrouped queries, with DISTINCT/ALL and ordered inputs. See the aggregate contract below. `SELECT` without `FROM` uses one implicit row, including in CTE bodies. |
+| `SELECT` | Supported subset, measured | Stored tables, persisted read-only views, virtual system relations, aliased derived queries, table functions and parenthesized VALUES lists, with written-order N-way INNER/LEFT/RIGHT/FULL/CROSS joins and comma items over these source kinds. SELECT supports `DISTINCT`, `DISTINCT ON`, projections and aliases, scalar expressions, `WHERE`, grouping, multi-expression `ORDER BY ASC/DESC` with per-key `NULLS FIRST`/`NULLS LAST`, nonnegative integer `LIMIT`/`OFFSET`, ISO `FETCH FIRST`/`NEXT`, and the SQL Server `TOP` lexical alias. `COUNT(*)`, `COUNT(expr)`, `SUM`, `AVG`, `MIN`, `MAX`, `STRING_AGG`, and `LISTAGG` execute in grouped and ungrouped queries, with DISTINCT/ALL and ordered inputs. See the aggregate contract below. `SELECT` without `FROM` uses one implicit row, including in CTE bodies. |
 | CREATE / ALTER / DROP SEQUENCE | Supported, measured | Standalone integer sequences, guarded DDL, all documented options, restart and list drops; see the sequence contract above. |
 | NEXT VALUE FOR | Supported, measured | Per-row sequence value sharing in SELECT, VALUES and SET; refused in RETURNING with CS03076, following Microsoft's OUTPUT exclusion. nextval/currval/setval/lastval remain volatile BIGINT functions. |
 | `EXPLAIN` | Supported extension, measured | SELECT, INSERT (including query sources), UPDATE, DELETE or MERGE returns the chosen plan as ordinary rows without executing it. Plain EXPLAIN remains nonexecuting. SELECT-only `EXPLAIN ANALYZE` executes the query and reports actual candidate work (#1522); data changes, including WITH data changes, normally fail `CS05057` (0A000), retaining the earlier `CS04021` read-only catalog refusal where applicable. Sequence DDL is also describable (#1717); other DDL, transaction control and nested EXPLAIN report `CK00001`. Standalone ANALYZE remains unsupported. |
-| `INSERT` / `VALUES` | Supported subset, measured | Optional column list, multi-row literal/scalar `VALUES` including whole-item `DEFAULT`, `INSERT ... DEFAULT VALUES` (one row of defaults, with an optional column list), and transactional `INSERT ... SELECT` with the same destination coercion, defaults, and constraints. `VALUES` expressions have no columns in scope: a column reference reports `CS01005` before anything executes (see [VALUES and counts have no column scope](#values-and-counts-have-no-column-scope-1165)). A scalar subquery has its own query scope and sees the table before insertion. |
+| `FROM function(...)` | Supported subset, measured | `generate_series` and set-returning SQL functions accept optional LATERAL, WITH ORDINALITY and aliases. Only SETOF record calls take typed column lists. See [Table functions and VALUES in FROM](#table-functions-and-values-in-from). |
+| `FROM (VALUES ...)` | Supported, measured | Equal-width expression rows, optional LATERAL, optional alias and optional leading column names. |
+| Multiple functions in `ROWS FROM` | Recognized, unsupported | `CK00001`. A single call may have an inner record definition. |
+| Set-returning calls in scalar positions | Unsupported | `CS01094`, including in a SELECT list and WHERE. |
+| `INSERT` / `VALUES` | Supported subset, measured | Optional column list, multi-row literal/scalar `VALUES` including whole-item `DEFAULT`, `INSERT ... DEFAULT VALUES` (one row of defaults, with an optional column list), and transactional `INSERT ... SELECT` with the same destination coercion, defaults, and constraints. Because INSERT VALUES has no input columns, a column reference reports `CS01005` before anything executes (see [INSERT VALUES and counts have no column scope](#insert-values-and-counts-have-no-column-scope-1165)). A scalar subquery has its own query scope and sees the table before insertion. |
 | `INSERT ... ON CONFLICT` | Supported subset, measured | Column-set inference, ON CONSTRAINT unique-index names, untargeted DO NOTHING, and targeted DO UPDATE SET/WHERE with target and EXCLUDED scope; inserted/updated RETURNING rows and counts. See the upsert contract above. |
 | `UPDATE` | Supported | multi-column `SET`, including `c = DEFAULT` and scalar query results, and `WHERE` (including correlated and uncorrelated subqueries); qualified references in both use the target name or its alias, which hides the base name (PostgreSQL `parse_relation.c:3759`); hidden/unknown qualifiers fail with located `CS01015` before any write and leave an explicit transaction active; aggregates execute inside SET or WHERE child queries and are rejected directly in either clause (see [Grouping and aggregate functions](#grouping-and-aggregate-functions-1020)) |
 | `UPDATE ... FROM` / `DELETE ... USING` | Supported | Collected source associations feed SET, its scalar subqueries, WHERE and RETURNING; UPDATE rejects multiple matches with CS05068 before writes, DELETE deduplicates physical targets. EXPLAIN shows sources. |
@@ -1673,7 +1680,7 @@ All declared clauses have execution coverage. The boundaries below describe each
 | Scalar regular-expression calls | Supported subset, measured | Five ordinary function names use the admitted ARE grammar. See [scalar regular-expression functions](#scalar-regular-expression-functions). |
 | `[NOT] SIMILAR TO` | Supported subset, measured | Whole-string match with an optional scalar ESCAPE expression. See [regular expressions](#regular-expressions). |
 | `COLLATE` | Supported subset, measured | Column and expression overrides: `binary`, `case_insensitive`, `case_accent_insensitive`, plus compatibility `invariant` with scan execution only. Effective collation governs comparisons, `LIKE`, ordering, grouping, `DISTINCT`, and unique keys. See the collation contract below. |
-| `JOIN` / `USING` / `LATERAL` | Supported subset, measured | N-way INNER (or bare JOIN), LEFT [OUTER], RIGHT [OUTER], FULL [OUTER], CROSS and comma joins over stored/system/derived sources, with parenthesized join groups. INNER/LEFT/RIGHT/FULL require ON or USING; CROSS accepts neither. FULL requires hash-compatible conditions (CS05070 otherwise). NATURAL and qualified SELECT wildcards execute. A LATERAL subquery can read preceding FROM items through comma, INNER, LEFT and CROSS joins. See the precise contract below. |
+| `JOIN` / `USING` / `LATERAL` | Supported subset, measured | N-way INNER (or bare JOIN), LEFT [OUTER], RIGHT [OUTER], FULL [OUTER], CROSS and comma joins over all SELECT sources, with parenthesized join groups. INNER/LEFT/RIGHT/FULL require ON or USING. CROSS accepts neither. FULL requires hash-compatible conditions (CS05070 otherwise). NATURAL and qualified SELECT wildcards execute. A LATERAL subquery, a LATERAL VALUES list or a table function can read preceding FROM items through comma, INNER, LEFT and CROSS joins. See the precise contract below. |
 | `GROUP BY` / `HAVING` | Supported subset, measured | One or more grouping expressions; `WHERE` filters input rows and `HAVING` filters groups after aggregation. Composes with supported N-way joins, `ORDER BY`, `LIMIT`, and `OFFSET`, including server/client execution. Ungrouped, unaggregated projected columns are errors. `DISTINCT`/`ALL` and aggregate input `ORDER BY` execute; STRING_AGG and LISTAGG concatenate text. GROUPING SETS, ROLLUP, CUBE, empty sets and GROUPING masks execute; aggregate windows execute; other ordered-set aggregates report `CK00001`. |
 | Subqueries / `INSERT ... SELECT` | Supported subset, measured | Correlated and uncorrelated scalar, `IN`/`NOT IN`, `EXISTS`/`NOT EXISTS`, and scalar `op ANY`, `op SOME` or `op ALL` queries in supported SELECT expressions and UPDATE/DELETE WHERE predicates, plus aliased derived tables and transactional insert-source queries. Each body may be a set operation (#1114). All use the outer statement snapshot; nesting is limited to 32 subquery levels, within the statement's expression nesting limit (256 levels by default, `CS00006`). Scalar subqueries execute in UPDATE SET, INSERT VALUES and LIMIT/OFFSET/FETCH/TOP counts. CHECK and DEFAULT permanently refuse subqueries with `CS01075` and `CS01076` respectively. See the subquery contract below. |
 | `TOP` / `FETCH` | Supported subset, measured | Row counts, including uncorrelated scalar queries, normalize to LIMIT/Offset plan fields; see [Pagination](#pagination-1107). PERCENT, WITH TIES and DML TOP retain CK00001. |
@@ -1689,7 +1696,7 @@ All declared clauses have execution coverage. The boundaries below describe each
 | `FOR NO KEY UPDATE` / `FOR KEY SHARE` | Recognized, unsupported | CK00001. The lock manager has no key-specific strength. |
 | Window functions / `OVER` / `WINDOW` | Ranking, navigation, aggregate and value functions execute | See Window stage; ROWS, RANGE offsets, GROUPS, EXCLUDE and NULL treatment execute, including the peer-based default |
 | `CREATE [OR REPLACE] VIEW` / `DROP VIEW` | Yes | Persisted read-only views; DROP defaults to RESTRICT and supports CASCADE |
-| `CREATE [OR REPLACE] FUNCTION` / `DROP FUNCTION` | Supported subset | Named parameters, a scalar result, optional LANGUAGE SQL and one RETURN, optionally wrapped in BEGIN ATOMIC. A whole-body scalar query can read tables and views. DROP takes a type signature. See [SQL definitions](#sql-definitions-and-declared-scripts-e4). |
+| `CREATE [OR REPLACE] FUNCTION` / `DROP FUNCTION` | Supported subset | Named parameters and optional LANGUAGE SQL. Scalar results take a single RETURN, optionally wrapped in BEGIN ATOMIC. TABLE and SETOF require one SELECT in BEGIN ATOMIC. Both query forms can read tables and views. DROP takes a type signature. See [SQL definitions](#sql-definitions-and-declared-scripts-e4). |
 | `CONSTRAINT` / `FOREIGN KEY` / `REFERENCES` / `CHECK` / `UNIQUE` constraints | Supported subset, measured | Column and table declarations normalize into constraint definitions; UNIQUE lowers to a unique catalog index. NULL is an equal index key: a second NULL violates a single-column UNIQUE constraint. Foreign-key NULL values are allowed; CHECK accepts UNKNOWN and rejects FALSE. CHECK expressions must be deterministic Boolean row expressions with the engine's scalar functions (built-in or registered, `IMMUTABLE` only), each called with arguments its signature accepts (`CS01006` otherwise); parameters and aggregates are excluded. CHECK predicates and DEFAULT expressions are stored as canonical text and parsed once per table version; see [Persisted definitions are canonical](#persisted-definitions-are-canonical). |
 | `ON DELETE CASCADE` / `RESTRICT` / `NO ACTION` / `SET NULL` / `SET DEFAULT` | Supported | omitted deletion action defaults to `NO ACTION`; a cascade deletes its whole transitive closure with no depth limit, so a self-referencing chain deletes however long it is (#1164), and a cycle deletes each row once; `DROP TABLE ... CASCADE` is not supported |
 | `ON UPDATE` | Supported | CASCADE, SET NULL, SET DEFAULT, RESTRICT and NO ACTION; defaults to NO ACTION. Either order beside ON DELETE, once each. UPDATE_RULE reports the stored action. Actions execute on UPDATE, UPDATE FROM, ON CONFLICT DO UPDATE and MERGE, including self-references and mixed delete/update chains. Stored key representation changes fire actions even under an equality collation; NULL keys use MATCH SIMPLE. RESTRICT checks existing children immediately and rejects parent substitution; NO ACTION accepts another final parent and checks at the selected constraint time. SET DEFAULT evaluates per row, including sequence/identity defaults; absent defaults assign NULL. Conflicting cascade assignments fail with CS05085 (27000); the whole statement rolls back. |
@@ -1755,7 +1762,7 @@ The parser and planner reject the following forms before taking table or row loc
 | --- | --- |
 | CK00001 | FOR NO KEY UPDATE or FOR KEY SHARE. READ ONLY transaction mode is itself unsupported. |
 | CS00003 | Malformed clause, qualified OF name, incomplete strength or conflicting wait options |
-| CS01079 | Lock in a subquery, derived query, CTE body, view definition, INSERT source, CREATE TABLE AS query, COPY query or cursor declaration |
+| CS01079 | Lock in a subquery, derived query, CTE body, view definition, INSERT source, CREATE TABLE AS query, COPY query, SQL function body or cursor declaration |
 | CS01080 | More than one locking clause on a SELECT |
 | CS01081 | UNION, INTERSECT or EXCEPT, including a lock on a parenthesized operand |
 | CS01082 | DISTINCT or DISTINCT ON |
@@ -1766,7 +1773,7 @@ The parser and planner reject the following forms before taking table or row loc
 | CS01087 | Set-returning function in the SELECT list |
 | CS01088 | System relation as a target |
 | CS01089 | View as a target |
-| CS01090 | Derived table or CTE as a target |
+| CS01090 | Derived table, CTE, table function or VALUES source as a target |
 | CS01091 | Target on the nullable side of an outer join |
 | CS01092 | Missing, unknown or ambiguous lock target |
 
@@ -1803,7 +1810,9 @@ The existing rule that NULL components compare equal in UNIQUE keys is unchanged
 
 `CREATE [OR REPLACE] VIEW [schema.]name [(column, ...)] AS query` stores a
 canonical SELECT or set-operation body. A body can have its own non-recursive WITH,
-subqueries, joins and grouping. Projection `*` is expanded at every query level,
+subqueries, joins, table functions, VALUES sources and grouping. A view over constant
+VALUES alone has no object dependencies. Function identities and the objects used by
+source expressions are checked again on rebind. Projection `*` is expanded at every query level,
 including derived queries, CTEs and set operands, so later ADD COLUMN does not
 change the view. Every input column reference is stored with its bound qualifier;
 rebind rejects a changed C: identity with CS03033. An explicit column list must match the output count exactly
@@ -2791,10 +2800,98 @@ session overrides, and collation-aware full-text indexes report `CK00001` or
 an explicit execution error. Full linguistic collation is deferred to #1026.
 SQL defaults do not apply to Documents, Graph, Key-Value, or Blob comparisons.
 
+## Table functions and VALUES in FROM
+
+A SELECT can use a function or a parenthesized VALUES list in FROM or JOIN,
+including inside a view, a subquery or an INSERT SELECT. Each source
+accepts an optional table alias with or without AS. An optional untyped column
+list after the alias renames columns from the left. Excess names report
+`CS05013`. Names declared here fold to lower case unless double-quoted.
+
+~~~sql
+SELECT t.n, g.value, g.ordinality
+FROM (VALUES (2), (0)) AS t(n)
+LEFT JOIN generate_series(1, t.n) WITH ORDINALITY AS g(value) ON TRUE;
+~~~
+
+A function's arguments can read preceding items with or without the LATERAL
+keyword. The [join scope rules](#joins-1019-1525) apply. A later item is out
+of scope (`CS01015`), and a RIGHT or FULL join's right input cannot depend on
+its left input (`CS01072`). Here the first outer row yields two pairs, numbered
+1 and 2. The second yields one pair with NULL for both function columns.
+
+**Function results** use the function name as their qualifier unless aliased.
+
+| Result declaration | Default output names |
+|---|---|
+| `generate_series`, `SETOF` a scalar type | The table alias if present, otherwise the function name |
+| `TABLE(...)` | The declared column names, even for one column |
+| `SETOF record` | The names in the call's column definition list |
+
+`WITH ORDINALITY` appends `ordinality`, a BIGINT starting at one for each
+invocation. A column alias list can rename this column too.
+
+A `SETOF record` call requires a typed column list, for example
+`FROM labels() AS t(id INT, label TEXT)` or `FROM labels() AS (id INT, label TEXT)`.
+The names must be distinct and the body's SELECT must supply the same number
+of assignment-compatible columns. For ordinality, place the definition inside
+a single-function ROWS FROM.
+
+~~~sql
+SELECT * FROM ROWS FROM (labels() AS (id INT, label TEXT))
+  WITH ORDINALITY AS t(i, label, position);
+~~~
+
+A missing, duplicate or mismatched record definition, a typed list after
+WITH ORDINALITY or a definition on a function with a known result reports
+`CS01093`. Multiple functions in ROWS FROM report `CK00001`. Set-returning
+calls in scalar expressions report `CS01094`, including in SELECT lists and
+WHERE. The supported functions are `generate_series` and SQL functions
+declared with TABLE or SETOF. The built-in name is reserved for FROM calls.
+Creating a set-returning SQL overload with that name gives `CS03301`.
+Scalar overloads with the same name remain callable in expressions. Arrays, `unnest` and `regexp_split_to_table`
+are outside this subset.
+
+**Series** use `generate_series(start, stop [, step])`. For numbers, INT,
+BIGINT and NUMERIC widen in that order across all supplied arguments. The
+default step is positive one. TIMESTAMP requires an INTERVAL step in the
+engine's fixed-duration range. An unsupported or ambiguous signature,
+including all untyped NULLs, reports `CS01095`. Once resolved, any NULL
+argument yields zero rows. A zero step reports `CS02091`.
+
+The start and stop bounds are inclusive. A descending series requires a
+negative step. A step pointing away from the stop yields zero rows. The
+scan produces values on demand and stops at LIMIT when the consuming plan
+can stop early. A plain count over an integer range can use the exact range
+length. The integer calculation widens past BIGINT to avoid wraparound.
+NUMERIC and TIMESTAMP use the engine's finite decimal and calendar ranges.
+Infinity and NaN have no representation in these types. Reaching the stop
+exactly ends the scan. An unrepresentable or rounded successor, or a count
+outside BIGINT, reports `CS02092`.
+
+**VALUES sources** use `FROM (VALUES (expr, ...), ...) [AS alias (names)]`.
+Both the alias and the list of names are optional. Without renaming, the
+columns are `column1`, `column2` and so on. Every row must have the same
+nonzero width. Unequal widths and DEFAULT report `CS00003`. A reference
+to a preceding FROM item requires explicit LATERAL (`CS01073` if omitted).
+Standalone VALUES statements remain outside this grammar.
+
+~~~sql
+SELECT column1, column2 FROM (VALUES (NULL, 1), (NULL, 2.5));
+~~~
+
+The engine resolves each column across all rows. Untyped NULL and string
+literals take the chosen type. If all expressions in that column are
+unknown, it becomes TEXT. The example therefore returns TEXT and NUMERIC.
+Incompatible categories report `CS02080`. Scalar subqueries retain their own
+query scope. EXPLAIN names each source as a `FunctionScan` with the function
+name or a `ValuesScan` with source `VALUES`.
+
 ## Joins (#1019, #1525)
 
 FROM is a comma-separated list of join trees. Each item starts with a stored table,
-registered INFORMATION_SCHEMA/COHESION_SCHEMA relation or aliased derived query, followed by any number of INNER
+registered INFORMATION_SCHEMA/COHESION_SCHEMA relation, view, aliased derived query,
+table function, VALUES source or parenthesized join group, followed by any number of INNER
 (including bare JOIN), LEFT [OUTER], RIGHT [OUTER], FULL [OUTER], or CROSS joins. INNER, LEFT, RIGHT and FULL require exactly one
 ON predicate or USING (column [, column ...]); CROSS accepts neither. Missing ON/USING
 retains CK00001; malformed joins and CROSS with a condition fail
@@ -2819,7 +2916,7 @@ Both binding diagnostics point to the reference.
 
 Each outer row sets the referenced slots and runs the dependent body under the same
 statement snapshot. A volatile call runs when evaluation reaches it. An independent
-body materializes once per statement. A body that depends only on an enclosing
+derived query materializes once per statement. A function scan streams its rows. A body that depends only on an enclosing
 query re-evaluates per enclosing frame. ON tests each resulting pair. INNER and CROSS
 produce no pair for an empty body. LEFT emits one null-extended row when the body
 is empty or every pair fails ON. Each dependent loop keeps its written position.
@@ -2835,13 +2932,12 @@ SELECT bodies in views, CTEs, subqueries, compound operands, INSERT SELECT and
 CREATE TABLE AS use this syntax. Derived bodies count toward the 32-level nesting
 limit. Direct LATERAL sources in UPDATE FROM, DELETE USING and MERGE USING retain
 `CK00001` at the keyword, including inside direct source join groups. A table name
-or function call used as the operand of LATERAL receives `CS00013` at the keyword.
+used as the operand of LATERAL receives `CS00013` at the keyword.
 
 PostgreSQL 16.15 supplied the recorded answers in `LateralPostgres16_15.tsv`.
-The recorded departures are the three direct mutation sources, a table function,
-an omitted derived alias, a partial column-alias list, and a bare column named
-`lateral`. The direct mutation forms and table functions are outside this dialect's
-execution surface. Derived tables require an alias and any column list must cover
+The six recorded departures are the three direct mutation sources,
+an omitted derived alias, a partial derived column-alias list and a bare column named
+`lateral`. A derived query requires an alias and any column list must cover
 the full output width. PostgreSQL permits an omitted alias and a shorter list.
 Cohesion accepts `lateral` as a column, output alias, relation alias, or unambiguous
 table name with or without double quotes. This includes CTE names, DDL and mutation
@@ -3091,7 +3187,7 @@ refused at the RECURSIVE token with CK00001, including acyclic definitions, foll
 PostgreSQL `src/backend/parser/parse_merge.c:124-129`.
 The UPDATE FROM source forms also bind in MERGE USING and survive canonical rendering,
 including views, aliased derived queries and CROSS JOIN sources. A trailing source CROSS
-JOIN leaves the following ON for MERGE. VALUES relations, table functions, LATERAL,
+JOIN leaves the following ON for MERGE. As direct mutation sources, VALUES relations, table functions, LATERAL,
 NATURAL JOIN and aliasless derived queries retain UPDATE FROM's refusal codes.
 
 ON and RETURNING see both sides. MATCHED predicates/values see both, BY TARGET sees only
@@ -3483,9 +3579,9 @@ retain the same volatile and sequence evaluation; nonvolatile calls may interlea
 contains multiple failures, which failure surfaces
 first may change.
 
-## VALUES and counts have no column scope (#1165)
+## INSERT VALUES and counts have no column scope (#1165)
 
-Each VALUES expression runs once for its row. Each count runs once per execution of its
+Each INSERT VALUES expression runs once for its row. Each count runs once per execution of its
 relation. Both positions accept literals, parameters, scalar functions and scalar subqueries.
 The containing expression has no input columns. A child query can bind its own FROM items.
 A reference that would need the INSERT target or the paginated input fails while binding.
@@ -4455,7 +4551,7 @@ conventions, not the complete ISO view layouts. Columns below are listed in
 | `INFORMATION_SCHEMA.CHECK_CONSTRAINTS` | `CONSTRAINT_CATALOG`, `CONSTRAINT_SCHEMA`, `CONSTRAINT_NAME`, `CHECK_CLAUSE` | Explicit checks; `CHECK_CLAUSE` is the persisted canonical predicate (see [Persisted definitions are canonical](#persisted-definitions-are-canonical)) |
 | `COHESION_SCHEMA.INDEXES` | `TABLE_CATALOG`, `TABLE_SCHEMA`, `TABLE_NAME`, `INDEX_NAME`, `COLUMN_NAME`, `ORDINAL_POSITION`, `IS_UNIQUE`, `IS_PRIMARY_KEY`, `PREDICATE`, `DIRECTION`, `NULL_PLACEMENT` | One row per key followed by one row per included column in declaration order. DIRECTION is INCLUDE for a payload column and DESC or NULL for a key. NULL_PLACEMENT is LAST for ASC NULLS LAST, FIRST for DESC NULLS FIRST and NULL otherwise |
 | `COHESION_SCHEMA.OBJECT_OWNERSHIP` | `TABLE_CATALOG`, `TABLE_SCHEMA`, `TABLE_NAME`, `OBJECT_TYPE`, `OBJECT_NAME`, `OWNER`, `OWNING_SCHEMA` | Cohesion extension: one row per table, view or index; `OWNER` is `Adhoc` or `Schema` |
-| `COHESION_SCHEMA.FUNCTIONS` | `FUNCTION_NAME`, `FUNCTION_KIND`, `PARAMETER_TYPES`, `PARAMETER_COUNT`, `RETURN_TYPE`, `VOLATILITY`, `NULL_BEHAVIOR`, `IS_BUILT_IN`, `IS_SQL_DEFINED` | Cohesion extension (E2): one row per function overload of the engine's catalog, built-ins first in registration order, then one row per special form. `FUNCTION_KIND` is `SCALAR`, `AGGREGATE` or `SPECIAL FORM`; `PARAMETER_TYPES` lists the parameter types (`TEXT ...` for a variadic tail, `*` for an aggregate called as `name(*)`, empty for none); `VOLATILITY` is `IMMUTABLE`, `STABLE` or `VOLATILE` for a scalar and NULL for an aggregate, which is never folded or admitted in a CHECK; `NULL_BEHAVIOR` is `RETURNS NULL ON NULL INPUT` or `CALLED ON NULL INPUT`. A special form's type, count, volatility and NULL-behavior columns are NULL. Native rows are frozen at engine build; SQL-defined rows come from the statement catalog image |
+| `COHESION_SCHEMA.FUNCTIONS` | `FUNCTION_NAME`, `FUNCTION_KIND`, `PARAMETER_TYPES`, `PARAMETER_COUNT`, `RETURN_TYPE`, `VOLATILITY`, `NULL_BEHAVIOR`, `IS_BUILT_IN`, `IS_SQL_DEFINED` | This Cohesion extension lists one row per function overload in the engine's catalog and one per special form. Built-ins come first in registration order. `FUNCTION_KIND` is `SCALAR`, `TABLE`, `AGGREGATE` or `SPECIAL FORM`. A SQL-defined set-returning function has kind TABLE and its canonical TABLE or SETOF declaration in `RETURN_TYPE`. The separate built-in table function registry has no rows here. `PARAMETER_TYPES` lists the parameter types (`TEXT ...` for a variadic tail, `*` for an aggregate called as `name(*)`, empty for none). `VOLATILITY` is `IMMUTABLE`, `STABLE` or `VOLATILE` for a scalar or SQL table function and NULL for an aggregate, which is never folded or admitted in a CHECK. `NULL_BEHAVIOR` is `RETURNS NULL ON NULL INPUT` or `CALLED ON NULL INPUT`. A special form's type, count, volatility and NULL-behavior columns are NULL. Native rows are frozen at engine build. SQL-defined rows come from the statement catalog image. |
 | `COHESION_SCHEMA.TYPES` | `TYPE_NAME`, `BASE_TYPE`, `IS_DOMAIN`, `IS_SQL_DEFINED` | Native types and domains plus SQL domains in the catalog image |
 | `COHESION_SCHEMA.DOMAINS` | `DOMAIN_NAME`, `BASE_TYPE`, `IS_SQL_DEFINED` | Native domains and SQL domains in the catalog image |
 
@@ -4805,8 +4901,8 @@ start with the same input-length charge as the operators. Before searching again
 they also charge for input a previous match could have inspected beyond the next
 start. For each processed nonterminal replacement escape they charge one extra
 unit. Cancellation is checked between matches. The executable surface comprises
-81 measured function names. The lexical profile lists 76 function tokens, 115
-keywords and 98 clauses. These five functions parse as ordinary identifiers
+82 measured function names. The lexical profile lists 76 function tokens, 115
+keywords and 98 clauses. These five functions and `generate_series` parse as ordinary identifiers
 followed by parentheses, preserving the canonical spelling of existing identifiers.
 
 ## Distinct predicates, Boolean tests and LIKE ESCAPE (#1111)
@@ -5605,8 +5701,8 @@ lengths can compare equal under the index's collation.
   is already CHAR, before STRICT skips a NULL row. A native domain check also receives the
   CHAR width its own parameter declares. CHECK accepts CHAR-returning functions in character
   comparisons, BETWEEN and IN. Runtime unary-sign errors report Character, as planning errors do.
-  Domains over CHAR and CHAR function
-  parameters/results retain and enforce their declared
+  Domains over CHAR, CHAR function parameters
+  and scalar CHAR results retain and enforce their declared
   length, including after reopen. This differs from PostgreSQL function signatures, which discard
   typmods when resolving parameter/result type OIDs (functioncmds.c:114, :250, :276).
   Mixed CHAR and TEXT/VARCHAR CASE or COALESCE results use TEXT and strip CHAR branches.
@@ -6062,8 +6158,8 @@ Native, built-in and SQL calls all reload by recorded identity. Special forms su
 [Persisted definitions are canonical](#persisted-definitions-are-canonical), which still
 fails the open.
 
-A call found in neither the engine catalog nor the profile's executable and recognized-
-unsupported lists fails at plan time with `CS01016`, `Unknown function '<name>'.`
+A call absent from the engine catalog, table function registry and profile's executable
+and recognized-unsupported lists fails at plan time with `CS01016`, `Unknown function '<name>'.`
 before any row is read (#1068). Deferred frame and value-modifier forms fail at parse time
 with a named CK00001, even over an empty table. Ranking, navigation and value calls
 require OVER and bind as described in Window stage.
@@ -6074,9 +6170,8 @@ to read a same-named column. Schema rendering quotes both executable function
 names and recognized-unsupported vocabulary. Existing compiled schemas reapply
 without a migration solely because an identifier now needs delimiters.
 `SqlLanguageConformanceTests` is the single function-coverage guard: every declared
-function needs a passing live case, and a case for a retired name fails too. A feature
-that starts executing a function adds its name and live case and flips its `CK00001`
-pin in the same change.
+function needs a passing live case, and a case for a retired name fails too. Adding a function to a registry also requires a live case
+and an update to any existing refusal test for that spelling.
 
 ## Diagnostics
 
@@ -6115,6 +6210,9 @@ pin in the same change.
 | `CS01077` | Error | SELECT INTO in a COPY source (permanent refusal, SQLSTATE 0A000) |
 | `CS01078` | Error | Utility command in a COPY source (permanent refusal, SQLSTATE 0A000) |
 | `CS01079` to `CS01092` | Error | Disallowed [SELECT locking clauses](#select-locking-clauses), query shapes and targets |
+| `CS01093` | Error | A record definition list is required, forbidden, duplicated or incompatible with the function result. |
+| `CS01094` | Error | A set-returning function was called outside a FROM source. |
+| `CS01095` | Error | No unique supported table function signature matches the supplied arguments. |
 | `CS02018` | Error | Invalid ordering ordinal, row count or CAST target declaration |
 | `CS01019` | Error | Duplicate target column, key constraint column, PRIMARY KEY declaration, table binding or ambiguous output alias |
 | `CS01020` | Error | No value supplied for a parameter; rejected before rows are read or written |
@@ -6143,6 +6241,8 @@ pin in the same change.
 | `CS02088` | Error | The effective collation of the match is nondeterministic. |
 | `CS02089` | Error | Unknown function flag, unsupported final regex syntax mode, or global matching requested outside REGEXP_REPLACE. |
 | `CS02090` | Error | A regex function's start, occurrence, endoption or subexpression number is outside its allowed range. |
+| `CS02091` | Error | The step of `generate_series` is zero. |
+| `CS02092` | Error | The series exceeds the supported value range. |
 | `CS05099` | Error | One match exceeds 1,000,000 work units. |
 | `CS03035` | Error | ON CONFLICT has no matching unique arbiter, a named target is not a unique index, or DO UPDATE omitted its target (PostgreSQL 42P10) |
 | `CS05036` | Error | ON CONFLICT DO UPDATE or MERGE cannot affect a row a second time (PostgreSQL 21000) |
@@ -6320,18 +6420,52 @@ CREATE DOMAIN positive AS INT DEFAULT 1 NOT NULL CONSTRAINT positive_value CHECK
 DROP DOMAIN positive;
 ~~~
 
-**CREATE FUNCTION** accepts named parameters, a scalar RETURNS type and one expression.
+**CREATE FUNCTION** accepts named parameters and an optional LANGUAGE SQL clause.
+For a scalar return type, the body supplies one expression.
 Write `RETURN expression` or `BEGIN ATOMIC RETURN expression; END`. The inner semicolon
 is required. Place `LANGUAGE SQL` anywhere among the options after the result type and
 before the body. It can precede, follow or separate the volatility and null options.
 Omitting it selects SQL. Other languages report `CK00001`. Repeating an option, putting
 LANGUAGE after the body or including a second RETURN reports `CS00003`. Procedural and
-string bodies, SETOF, TABLE returns, qualified function names and external parameters
-are outside this grammar.
+string bodies, qualified function names and external parameters are outside this grammar.
+
+**Set results** use `RETURNS TABLE(name type, ...)` or `RETURNS SETOF type`. Only
+`BEGIN ATOMIC SELECT ...; END` supplies a set. A RETURN, missing inner semicolon or
+second statement fails parsing with `CS00003`. A top-level set operation in the
+block reports `CK00001`. A scalar `RETURN (SELECT ...)` retains its one-row rules.
+
+~~~sql
+CREATE FUNCTION steps(p INT) RETURNS TABLE(n INT)
+  LANGUAGE SQL STABLE STRICT BEGIN ATOMIC
+    SELECT i FROM generate_series(1, p) AS g(i);
+  END;
+SELECT * FROM steps(3) WITH ORDINALITY;
+CREATE FUNCTION labels() RETURNS SETOF record
+  LANGUAGE SQL STABLE BEGIN ATOMIC
+    SELECT * FROM (VALUES (1, 'one'), (2, 'two')) AS v;
+  END;
+SELECT * FROM labels() AS t(id INT, label TEXT);
+~~~
+
+CREATE binds the SELECT under the function's parameter scope, checks the result
+width and assignment compatibility of TABLE and scalar SETOF results (`CS03301`
+on mismatch) and records dependencies as for a scalar query. The declared set
+result uses type identities, discarding length, precision and scale except for
+domains. A SETOF record call supplies its own descriptor including type modifiers.
+The SELECT can return zero or more rows. The calling query includes that SELECT
+as a derived query plan. Each invocation evaluates its arguments once. Repeated
+uses of a parameter see the same value. STRICT skips the body and returns no
+rows if any checked argument is NULL. The body uses the caller's
+statement snapshot. A VOLATILE body retains its evaluation order. An IMMUTABLE
+set-returning function may use immutable expressions without reading tables, views
+or system relations. See [Table functions and VALUES in FROM](#table-functions-and-values-in-from)
+for invocation and naming rules.
 
 **Replacement** looks up the normalized name and input storage types. A different storage
 signature creates a distinct overload. For an existing signature, OR REPLACE keeps its
-identity, input names, parameter types and return type. Unquoted input names fold to
+identity, input names, parameter types and return type. Changing between scalar and set
+results, or changing the names, types or order of TABLE columns, fails with `CS03304`.
+This applies even to a single TABLE column. Unquoted input names fold to
 lower case. Delimited input names preserve case. Older records kept the written name
 without recording whether it was delimited. For a stored input named `P`, use `"P"`
 when replacing that function. The body, volatility and null behavior come from the
@@ -6397,6 +6531,8 @@ New declarations still reject incompatible volatility. CHECK rechecks Immutable-
 on every bind. Domain defaults remain literal-only
 and carry an empty call list. Call vectors were introduced in format 10. Table, view
 and column identities use the existing dependency list in the function record.
+Set-returning definitions keep the canonical TABLE or SETOF declaration in the
+function's existing return type field and the SELECT in the body field.
 The current record-space format is 42, with no compatibility reader.
 Format 28 adds the internal sequence definition and reservation records (#1717). Relation-name
 collisions involving an existing sequence use CS03070 (42P07), as sequence creation does for any
@@ -6431,7 +6567,7 @@ Column defaults admit variable-free scalar expressions with Immutable, Stable or
 | CS03308 | Replacing a function would change which live rows a partial index includes. |
 | CS04003 | A transaction tries to combine a function replacement with other changes or to create a new signature. |
 | CS04064 | The catalog changed before a pending replacement could commit. |
-| CK00001 | The declaration specifies a language other than SQL. |
+| CK00001 | The declaration specifies a language other than SQL or uses a set operation as the body of a set-returning function. |
 | CS03201 | A script checksum, identity, completed target or object claim is inconsistent, or publication does not match the actual mutation and exact preceding receipt/generation. |
 | CS03202 | Verify requires a complete receipt with the declared checksum. |
 | CS03203 | Transaction control inside a declared script; the runner owns transactions. |

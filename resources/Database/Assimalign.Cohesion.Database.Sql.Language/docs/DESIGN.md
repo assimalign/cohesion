@@ -542,7 +542,7 @@ scopes, column/type validation and planning belong to Sql. DIALECT records the c
 binding, executable action, target recheck and final-state FK contracts. No persisted format changes.
 USING shares UPDATE FROM's stored/system/view, aliased derived-query and supported join
 sources. At the top level a source CROSS JOIN leaves ON for MERGE; ordinary FROM parsing
-keeps its existing CROSS JOIN ON refusal. VALUES relations, table functions, LATERAL,
+keeps its existing CROSS JOIN ON refusal. In direct mutation sources, VALUES relations, table functions, LATERAL,
 NATURAL JOIN and aliasless derived queries retain the existing source diagnostic codes.
 
 ## INSERT conflict clauses (#1118)
@@ -738,13 +738,14 @@ Rendering and tree dumps retain the whole body, including set operations.
 SqlClauses.QuantifiedComparison adds one measured profile clause beside Subquery.
 ANY/SOME remain contextual words in the recognized vocabulary for array refusals;
 their existing canonical identifier quoting stays stable. Row values retain the
-existing syntax refusal. Quantified operands in scalar-only assignment, VALUES and count positions retain CK00001. DIALECT.md
+existing syntax refusal. Quantified operands in scalar-only assignment, INSERT VALUES and count positions retain CK00001. DIALECT.md
 specifies truth tables, comparison rules and materialization. No format changes.
 
 ## Derived relation AST (#1113, part b)
 
-The public `SqlRelationReference` variant set has sealed named-table and derived
-query leaves; DML/DDL targets keep `SqlTableReference`. FROM and JOIN retain the
+The public `SqlRelationReference` variant set has sealed leaves for tables, derived
+queries, join groups, table functions and VALUES lists. DML and DDL targets keep
+`SqlTableReference`. FROM and JOIN retain the
 variant directly. Derived parsing uses the existing subquery and expression depth
 budgets, requires an alias, and preserves an optional column-name list. The engine
 checks full output-name width and rejects blank names with CS05013 before execution.
@@ -765,6 +766,36 @@ the canonical keyword in SQL text.
 Outer ordering binds derived outputs, including projection aliases and ordinals, with
 the same per-key NULL placement as stored inputs (#1112). Ordering inside derived
 bodies executes, including over nested derived inputs. Set-operation bodies execute through the query-body variant (#1114).
+
+## Table function and VALUES sources
+
+`SqlTableFunctionReference` records a call, optional output aliases, an optional record
+definition and the ordinality flag. The grammar checks a copy of the lexer for a name
+followed by an opening parenthesis. It reuses the scalar argument grammar and its depth
+checks. Every call in a SELECT source has LATERAL visibility, so the explicit keyword
+requires no additional state. An aliased join group propagates this visibility from
+its members. Binding still decides which references actually cross a boundary.
+
+Typed column definitions and output aliases have different jobs. For example,
+`ROWS FROM (f() AS (i INT)) WITH ORDINALITY AS t(x,n)` defines a one-column record
+and renames both output columns. Canonical rendering puts any typed list inside
+the single-function ROWS FROM. A duplicate definition or a typed list attached to
+the outer ordinality clause reports CS01093. The engine checks the definition
+against the result during binding. See PostgreSQL 16.15
+[`transformRangeFunction`](https://github.com/postgres/postgres/blob/7d3e000c5961a544302072058a1184e9a588837b/src/backend/parser/parse_clause.c#L461-L673).
+
+`SqlValuesReference` keeps each row's expressions together with an optional alias,
+leading column names and explicit LATERAL visibility. Sharing the row parser with
+INSERT preserves expression syntax. This relation requires equal widths and rejects
+DEFAULT. It stays a FROM item so it does not admit a standalone VALUES statement or
+change any other query position. Canonical rendering preserves its parentheses.
+Both leaves contribute their expressions to the SELECT depth, including inside join groups.
+The names introduced by these sources fold to lower case unless delimited.
+
+The existing FROM, VALUES and LATERAL clauses cover these sources. The spelling
+`generate_series` stays an ordinary identifier. Adding its name to the lexical function
+table would change canonical quoting of existing columns. The execution conformance
+guard includes names from the engine's table function registry.
 
 ## Identity grammar (#1123)
 
@@ -1018,7 +1049,7 @@ Types live in `Assimalign.Cohesion.Database.Sql.Language`, matching the assembly
 name (the repo rule). Earlier scaffolding used `...Database.Language.Sql`; the
 rename happened before external consumers existed.
 
-## Scalar subqueries in assignments, VALUES and counts
+## Scalar subqueries in assignments, INSERT VALUES and counts
 
 The scalar query grammar supplies the existing expression node in each position. Its depth
 contributes to both the 32-level subquery bound and the statement expression limit. The live
@@ -1042,7 +1073,7 @@ its ordinary bare output alias before SET.
 ## Non-goals (current dialect)
 
 CORRESPONDING, nested or data-modifying CTEs,
-FROM FIRST/LAST, LATERAL table functions and direct joined mutation sources,
+FROM FIRST/LAST, multiple functions in ROWS FROM, direct LATERAL mutation sources,
 row-valued SET assignments, ON CONFLICT DO UPDATE subqueries,
 RETURNING subqueries/OLD/NEW/INTO and cost-hint syntax.
 Each is an additive dialect extension when its engine feature
@@ -1351,11 +1382,16 @@ parameter-type signature, and CREATE/DROP DOMAIN. SqlCreateFunctionExpression.Or
 distinguishes a replacement request from an ordinary CREATE. Both RETURN and the single
 RETURN inside BEGIN ATOMIC produce the same Body expression. The block consumes its own
 semicolon, leaving END and any statement terminator distinct for completeness checks.
-The capability scan treats a scalar query body as a query only after the parser has recognized
-that shape. A CHECK or DEFAULT still rejects a subquery at its original SELECT token.
+For RETURNS SETOF and RETURNS TABLE, the block encloses a single SELECT terminated
+before END. `SqlCreateFunctionExpression.ReturnsSet` distinguishes this query from
+a scalar subquery in RETURN. Both use `SqlSubqueryExpression` for the body, sharing
+depth accounting, source locations and rendering. ReturnType holds the element type for
+SETOF. A TABLE result stores named `SqlFunctionParameter` entries in the same slot,
+exposed through ReturnColumns. The capability scan treats a parsed query body as a query.
+A CHECK or DEFAULT still rejects a subquery at its original SELECT token.
 
-LANGUAGE, SQL and ATOMIC remain contextual to preserve identifier spelling. SQL is the only
-language, so an explicit LANGUAGE SQL clause needs no stored flag. The two body spellings
+LANGUAGE, SQL, SETOF, ORDINALITY and ATOMIC remain contextual to preserve identifier
+spelling. SQL is the only language, so an explicit LANGUAGE SQL clause needs no stored flag. The two scalar body spellings
 reuse scalar expression parsing, depth measurement and canonical rendering. The profile
 remains at 98/98 clauses. The engine binds dependencies, checks ownership and enforces
 volatility and recursion rules. [DIALECT.md](DIALECT.md#sql-definitions-and-declared-scripts-e4)
@@ -1552,8 +1588,9 @@ engine's admitted ARE and SQL patterns and scalar matching semantics.
 The scalar regular-expression names use the ordinary identifier-call grammar.
 The function catalog supplies their 21 overloads. Keeping the names out of the
 lexical function table lets columns, aliases and migration identifiers with
-these spellings retain their canonical SQL. There are 81 measured executable
-function names, 76 lexical function tokens, 115 keywords and 98 declared clauses.
+these spellings retain their canonical SQL. Including `generate_series`, there are
+82 measured executable function names, 76 lexical function tokens, 115 keywords
+and 98 declared clauses.
 The existing function-call node and renderer handle views, CHECK constraints,
 defaults and partial-index predicates. SQL record-space format 40 and
 compiled-schema v12 continue to read these representations.

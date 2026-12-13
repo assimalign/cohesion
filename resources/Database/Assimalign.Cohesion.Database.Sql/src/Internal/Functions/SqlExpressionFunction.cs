@@ -46,6 +46,7 @@ internal sealed class SqlExpressionFunction : SqlScalarFunction
     internal string? Unresolved { get; }
     internal SqlFunctionNesting Nesting { get; init; }
     internal SqlFunctionQuery? Query { get; init; }
+    internal SqlFunctionResultSet? ResultSet { get; init; }
     internal bool ReadsRelation { get; init; }
 
     // Scope discovery must never compile a second collation or wait for a callback.

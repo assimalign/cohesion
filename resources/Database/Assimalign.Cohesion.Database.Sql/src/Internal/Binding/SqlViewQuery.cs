@@ -9,6 +9,8 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 
 internal static class SqlViewQuery
 {
+    private static bool IsBuiltinTableFunction(string name) => SqlTableFunctions.IsRegistered(name);
+
     // One deterministic traversal for persisted calls, including CTEs, set operands,
     // derived bodies and scalar/set/EXISTS subqueries.
     internal static IEnumerable<SqlExpression> Nodes(SqlQueryBodyExpression query)
@@ -27,6 +29,21 @@ internal static class SqlViewQuery
             {
                 if (relation is SqlDerivedTableReference derived)
                 { foreach (var node in Nodes(derived.Query)) { yield return node; } }
+                else if (relation is SqlTableFunctionReference function)
+                {
+                    // Only catalog calls own persisted overload slots. A scalar
+                    // overload of the same name in an argument still needs its slot.
+                    foreach (var node in Nodes(function.Call))
+                    {
+                        if (!ReferenceEquals(node, function.Call) || !IsBuiltinTableFunction(function.Call.FunctionName))
+                        { yield return node; }
+                    }
+                }
+                else if (relation is SqlValuesReference values)
+                {
+                    foreach (var row in values.Rows)
+                    { foreach (var cell in row) { foreach (var node in Nodes(cell)) { yield return node; } } }
+                }
             }
         }
         foreach (var root in Expressions(query))

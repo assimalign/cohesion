@@ -232,8 +232,8 @@ public sealed class SqlFunctionArityTests : IDisposable
     }
 
     /// <summary>
-    /// The engine's function catalog is the one list of executable functions, and the standard
-    /// library its built-in part (phase E2: the built-ins are leaves of the public function family).
+    /// The engine's scalar and aggregate catalog includes the standard library.
+    /// FROM-only built-ins have a separate internal registry.
     /// Every built-in has a declared token or ordinary identifier name, and every scalar computes at the number of
     /// parameters it declares, so a built-in whose body reads arguments another count implies fails
     /// here rather than at a user's first call. <c>COALESCE</c> is a special form, not a catalog

@@ -69,7 +69,7 @@ internal sealed partial class SqlPlanner
         }
     }
 
-    private SqlRelationSource ResolveLateralRelation(SqlDerivedTableReference derived, SqlSelectExpression owner,
+    private SqlRelationSource ResolveLateralRelation(SqlRelationReference derived, SqlSelectExpression owner,
         IReadOnlyList<SqlRelationBinding> bindings, IReadOnlyList<SqlCatalogColumn> columns, HashSet<int>? inaccessible)
     {
         var key = (owner, (SqlRelationReference)derived);
@@ -79,15 +79,19 @@ internal sealed partial class SqlPlanner
             subquerySlots: _subquerySlots, functions: _functions, cancellationToken: _cancellationToken, foldConstants: FoldQueryConstants);
         var groupPrefix = OuterDependencies is SqlLateralGroupPrefix prefix && ReferenceEquals(prefix.Owner, owner) ? prefix.Scope : null;
         var scope = new SqlLateralScope(NextCorrelationScope(), local, groupPrefix ?? OuterScope, bindings, inaccessible, groupPrefix);
-        var source = BindDerivedTable(derived, owner, scope);
+        var source = derived is SqlDerivedTableReference query
+            ? BindDerivedTable(query, owner, scope) : BindRowScan(derived, owner, scope);
         _queryScopes.Relations.Add(key, source);
         return source;
     }
 
+    private static bool IsLateralInput(SqlRelationReference reference)
+        => reference is SqlDerivedTableReference { IsLateral: true } or SqlTableFunctionReference or SqlValuesReference { IsLateral: true };
+
     private static bool ContainsLateralInput(SqlRelationReference reference)
     {
         RuntimeHelpers.EnsureSufficientExecutionStack();
-        if (reference is SqlDerivedTableReference { IsLateral: true }) { return true; }
+        if (IsLateralInput(reference)) { return true; }
         if (reference is not SqlJoinedTableReference group) { return false; }
         if (ContainsLateralInput(group.Item.Table)) { return true; }
         foreach (var join in group.Item.Joins)

@@ -497,8 +497,10 @@ public sealed partial class SqlQueryParser
             int start = lexer.Current.Position;
             int end = CurrentTokenEnd(ref lexer);
             Advance(ref lexer);
+            if (!dmlSource && StartsTableFunction(lexer, out bool rowsFrom)) { return ParseTableFunction(ref lexer, rowsFrom); }
             var body = lexer;
-            if (dmlSource || body.Current.Type != TokenType.LeftParen || !AdvancePastComments(ref body) || !StartsQuery(body))
+            if (dmlSource || body.Current.Type != TokenType.LeftParen || !AdvancePastComments(ref body) ||
+                !IsKeyword(ref body, "VALUES") && !StartsQuery(body))
             {
                 if (dmlSource) { RequireSkippedConstruct(start, end, "LATERAL subquery"); }
                 else
@@ -517,11 +519,13 @@ public sealed partial class SqlQueryParser
 
         if (lexer.Current.Type != TokenType.LeftParen)
         {
+            if (!dmlSource && StartsTableFunction(lexer, out bool rowsFrom)) { return ParseTableFunction(ref lexer, rowsFrom); }
             return ParseRequiredTableReference(ref lexer);
         }
 
         int groupStart = lexer.Current.Position;
         Advance(ref lexer);
+        if (!dmlSource && IsKeyword(ref lexer, "VALUES")) { return ParseValuesReference(ref lexer, lateral); }
         SqlQueryBodyExpression query;
         // A leading parenthesized SELECT can be the first relation of a joined group.
         // Check its closing continuation, including the derived alias (PostgreSQL gram.y:13938-14022).
@@ -610,7 +614,7 @@ public sealed partial class SqlQueryParser
     {
         if (!IsWord(ref lexer, SqlClauses.Lateral) || !AdvancePastComments(ref lexer)) { return false; }
         // Bare and schema-qualified table names and explicit aliases are unambiguous.
-        // In "LATERAL name", the second name starts an unsupported source operand.
+        // In "LATERAL name", the second name begins the operand.
         if (lexer.Current.Type is TokenType.Eof or TokenType.Dot or TokenType.Semicolon or TokenType.RightParen or TokenType.Comma ||
             IsKeyword(ref lexer, "AS") || TryReadSelectLockingStrength(lexer, out _)) { return false; }
         return !IsStatementBoundaryKeyword(ref lexer) || IsKeyword(ref lexer, "SELECT") ||
@@ -628,7 +632,7 @@ public sealed partial class SqlQueryParser
         return false;
 
         static bool IsLateralMember(SqlRelationReference reference) =>
-            reference is SqlDerivedTableReference { IsLateral: true } ||
+            reference is SqlTableFunctionReference or SqlValuesReference { IsLateral: true } or SqlDerivedTableReference { IsLateral: true } ||
             reference is SqlJoinedTableReference group && HasLateralMember(group.Item);
     }
 

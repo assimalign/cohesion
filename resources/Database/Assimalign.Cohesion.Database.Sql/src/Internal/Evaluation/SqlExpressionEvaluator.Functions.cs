@@ -54,8 +54,10 @@ internal sealed partial class SqlExpressionEvaluator
         return resolved;
     }
 
-    private void RecordViewCall(SqlFunctionCallExpression call, SqlFunction function)
+    private void RecordViewCall(SqlFunctionCallExpression call, SqlFunction function, bool from = false)
     {
+        if (!from && function is SqlExpressionFunction { ResultSet: not null })
+        { throw new SqlPlanningException("CS01094", ErrorMessages.TableFunctionScalar, call.Location); }
         if (function is SqlExpressionFunction sql) { sql.Nesting.ValidateCall(call); }
         if (_functions.ViewCalls is SqlViewCallCapture capture) { capture[call] = SqlDefinitionBinder.Key(function); }
     }

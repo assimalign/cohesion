@@ -1079,7 +1079,7 @@ public sealed partial class SqlQueryParser : QueryParser
 
     private bool TryFindUnsupportedClause(
         TokenLexer lexer,
-        bool scalarFunctionBody,
+        bool queryFunctionBody,
         bool copyQuery,
         out string clause,
         out Location location)
@@ -1142,9 +1142,10 @@ public sealed partial class SqlQueryParser : QueryParser
                 continue;
             }
             firstToken ??= token == "(" ? "SELECT" : token;
-            if (scalarFunctionBody && IsKeyword(ref lexer, "RETURN"))
+            if (queryFunctionBody && (IsKeyword(ref lexer, "RETURN") ||
+                IsWord(ref lexer, "ATOMIC") && string.Equals(previousToken, "BEGIN", StringComparison.OrdinalIgnoreCase)))
             {
-                // The parsed RETURN owns the entire scalar query, including its nested SELECTs.
+                // A parsed query body owns its SELECT, including nested SELECTs.
                 firstToken = "SELECT";
             }
             // Namespace words stay contextual. Their dedicated grammar owns the complete
@@ -1201,8 +1202,12 @@ public sealed partial class SqlQueryParser : QueryParser
                 dmlWhere = false;
                 inFrom = false;
             }
-            withStatement |= !returning && IsKeyword(ref lexer, "WITH");
-            if (!returning && IsKeyword(ref lexer, "WITH")) { inWithDefinitions = true; }
+            if (!returning && IsKeyword(ref lexer, "WITH") &&
+                !(previousToken == ")" && inFrom && FollowsWithOrdinality(lexer)))
+            {
+                withStatement = true;
+                inWithDefinitions = true;
+            }
             if (withStatement && !onConflictUpdate && fromScopes.Count == 0 &&
                 (IsKeyword(ref lexer, "SELECT") || IsKeyword(ref lexer, "INSERT") ||
                  IsKeyword(ref lexer, "UPDATE") || IsKeyword(ref lexer, "DELETE") || IsKeyword(ref lexer, "MERGE")))
@@ -1248,7 +1253,8 @@ public sealed partial class SqlQueryParser : QueryParser
                 return true;
             }
 
-            insertValues |= lexer.Current.Type == TokenType.Keyword &&
+            // A VALUES relation inside INSERT ... SELECT has its own expressions and scope.
+            insertValues |= fromScopes.Count == 0 && lexer.Current.Type == TokenType.Keyword &&
                 firstToken.Equals("INSERT", StringComparison.OrdinalIgnoreCase) &&
                 token.Equals("VALUES", StringComparison.OrdinalIgnoreCase);
 

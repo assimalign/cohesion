@@ -52,11 +52,10 @@ public sealed class SqlDerivedTableParserTests
         SqlTreeDump.Dump(reopened.SqlExpression.ShouldBeOfType<SqlSelectExpression>()).ShouldBe(SqlTreeDump.Dump(select));
     }
 
-    [Theory(DisplayName = "Cohesion Test [Sql.Language] - LATERAL requires a parenthesized SELECT body")]
+    [Theory(DisplayName = "Cohesion Test [Sql.Language] - LATERAL rejects table names and unparenthesized queries")]
     [InlineData("SELECT * FROM LATERAL a")]
     [InlineData("SELECT * FROM LATERAL SELECT 1")]
     [InlineData("SELECT * FROM LATERAL 1")]
-    [InlineData("SELECT * FROM a CROSS JOIN LATERAL f(1) d(v)")]
     [InlineData("SELECT * FROM LATERAL (a CROSS JOIN b) d")]
     public void Parse_LateralNonQuery_ShouldLocateKeyword(string sql)
     {

@@ -22,6 +22,140 @@ namespace Assimalign.Cohesion.Database.Sql.Tests;
 [Collection(SqlLockWaitCollection.Name)]
 public sealed class SqlSelectLockConcurrencyTests
 {
+    [Theory(DisplayName = "Cohesion Test [Sql] - Row sources preserve the identities of exactly the returned rows")]
+    [InlineData("UPDATE")]
+    [InlineData("SHARE")]
+    public async Task ExecuteAsync_JoinedRowSources_ShouldLockExactlyTheReturnedRows(string strength)
+    {
+        using var ceiling = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var token = ceiling.Token;
+        await using var engine = SqlDatabaseEngine.Create("select-row-sources", new());
+        var database = await SeedAsync(engine, token);
+        await using var session = await database.CreateSessionAsync(token);
+        await session.ExecuteAsync("CREATE FUNCTION f() RETURNS TABLE (id INT) BEGIN ATOMIC SELECT id FROM t; END",
+            cancellationToken: token);
+        var keys = RowKeys(database);
+        (string Sql, object?[][] Expected, bool Ordered)[] cases =
+        [
+            ("SELECT t.id, g FROM t, generate_series(1,2) AS g ORDER BY 1,2",
+                [[1, 1], [1, 2], [2, 1], [2, 2], [3, 1], [3, 2]], true),
+            ("SELECT t.id, g FROM t, generate_series(1,2) AS g",
+                [[1, 1], [1, 2], [2, 1], [2, 2], [3, 1], [3, 2]], false),
+            ("SELECT t.id FROM t, generate_series(1,2) AS g",
+                [[1], [1], [2], [2], [3], [3]], false),
+            ("SELECT t.id FROM t, LATERAL generate_series(1, t.id) AS g",
+                [[1], [2], [2], [3], [3], [3]], false),
+            ("SELECT t.id, x FROM t, (VALUES (1),(2)) AS v(x)",
+                [[1, 1], [1, 2], [2, 1], [2, 2], [3, 1], [3, 2]], false),
+            ("SELECT t.id FROM t JOIN f() AS q ON q.id = t.id",
+                [[1], [2], [3]], false),
+            ("SELECT t.id, g FROM generate_series(1,2) AS g CROSS JOIN t WHERE t.id=2 LIMIT 2",
+                [[2, 1], [2, 2]], false),
+            ("SELECT t.id, g.n, g.pos FROM t CROSS JOIN LATERAL generate_series(t.id,1,-1) WITH ORDINALITY AS g(n,pos) " +
+                "ORDER BY 1 DESC,3 LIMIT 2", [[3, 3, 1L], [3, 2, 2L]], true),
+            ("SELECT t.id, g, x FROM t CROSS JOIN (generate_series(1,2) AS g FULL JOIN (VALUES (2),(3)) AS v(x) ON g=x) " +
+                "WHERE t.id=2 ORDER BY 2 NULLS LAST", [[2, 1, null], [2, 2, 2], [2, null, 3]], true),
+        ];
+
+        foreach (var (sql, expected, ordered) in cases)
+        {
+            await using var transaction = await session.BeginTransactionAsync(token);
+            await using var result = (DatabaseResultSet)await session.ExecuteAsync($"{sql} FOR {strength} OF t", cancellationToken: token);
+            result.Columns.Count.ShouldBe(expected[0].Length, sql);
+            var actual = new List<object?[]>();
+            await foreach (var row in result.GetRowsAsync(token))
+            {
+                actual.Add(Enumerable.Range(0, row.FieldCount).Select(row.GetValue).ToArray());
+            }
+            var rows = ordered ? actual : actual.OrderBy(row => (int)row[0]!)
+                .ThenBy(row => row.Length > 1 ? (int?)row[1] : null).ToList();
+            rows.ToArray().ShouldBe(expected, customMessage: sql);
+            foreach (var (id, key) in keys)
+            {
+                bool locked = expected.Any(row => (int)row[0]! == id);
+                Probe(database, key, LockMode.Exclusive).ShouldBe(!locked, sql);
+                Probe(database, key, LockMode.Shared).ShouldBe(!locked || strength == "SHARE", sql);
+            }
+            await transaction.RollbackAsync(token);
+            AssertReleased(database, keys);
+        }
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Sql] - Joined row sources preserve lock refusals, wait policies and the version recheck")]
+    [InlineData("generate_series(1,3) AS s(id)", "generate_series(1,t.id) AS s(id)", null)]
+    [InlineData("(VALUES (1),(2),(3)) AS s(id)", "LATERAL (VALUES (t.id)) AS s(id)", null)]
+    [InlineData("ids(3) AS s", "LATERAL ids(t.id) AS s", "RETURNS TABLE (id INT)")]
+    [InlineData("ids(3) AS s(id)", "LATERAL ids(t.id) AS s(id)", "RETURNS SETOF INT")]
+    [InlineData("ids(3) AS s(id INT)", "LATERAL ids(t.id) AS s(id INT)", "RETURNS SETOF RECORD")]
+    public async Task ExecuteAsync_JoinedRowSources_ShouldHonorWaitPoliciesAndRecheck(string source, string lateral, string? declaration)
+    {
+        using var ceiling = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var token = ceiling.Token;
+        await using var engine = SqlDatabaseEngine.Create("select-row-source-waits", new());
+        var database = await SeedAsync(engine, token);
+        await using var writer = await database.CreateSessionAsync(token);
+        await using var reader = await database.CreateSessionAsync(token);
+        if (declaration is not null)
+        {
+            await writer.ExecuteAsync($"CREATE FUNCTION ids(max_id INT) {declaration} " +
+                "BEGIN ATOMIC SELECT id FROM t WHERE id<=max_id; END", cancellationToken: token);
+        }
+        var keys = RowKeys(database);
+
+        await using (var checking = await reader.BeginTransactionAsync(IsolationLevel.ReadCommitted, token))
+        {
+            foreach (var (sql, code) in new[]
+            {
+                ($"SELECT DISTINCT t.id FROM t CROSS JOIN {source} FOR UPDATE OF t", "CS01082"),
+                ($"SELECT t.id FROM {source} FULL JOIN t ON s.id=t.id FOR UPDATE OF t", "CS01091"),
+            })
+            {
+                var refusal = await Should.ThrowAsync<DatabaseException>(() => ReadAsync(reader, sql, token));
+                refusal.Diagnostics.ShouldContain(item => item.Code == code, sql);
+            }
+            foreach (string from in new[] { $"t LEFT JOIN {lateral}", $"{source} RIGHT JOIN t" })
+            {
+                (await ReadAsync(reader, $"SELECT t.id FROM {from} ON s.id=t.id AND s.id<3 " +
+                    "WHERE s.id IS NULL ORDER BY 1 LIMIT 1 FOR SHARE OF t", token)).ShouldBe([3]);
+            }
+            Probe(database, keys[1], LockMode.Exclusive).ShouldBeTrue();
+            Probe(database, keys[2], LockMode.Exclusive).ShouldBeTrue();
+            Probe(database, keys[3], LockMode.Exclusive).ShouldBeFalse();
+            Probe(database, keys[3], LockMode.Shared).ShouldBeTrue();
+            await checking.RollbackAsync(token);
+        }
+
+        await using var holder = await writer.BeginTransactionAsync(IsolationLevel.ReadCommitted, token);
+        (await ReadAsync(writer, "SELECT id FROM t WHERE id=2 FOR UPDATE", token)).ShouldBe([2]);
+        string ordered = $"SELECT t.id FROM {source} JOIN t ON s.id=t.id ORDER BY 1";
+        await using (var taking = await reader.BeginTransactionAsync(IsolationLevel.ReadCommitted, token))
+        {
+            var unavailable = await Should.ThrowAsync<DatabaseException>(() =>
+                ReadAsync(reader, ordered + " FOR UPDATE OF t NOWAIT", token));
+            unavailable.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS04077");
+            Probe(database, keys[1], LockMode.Exclusive).ShouldBeTrue();
+            Probe(database, keys[3], LockMode.Exclusive).ShouldBeTrue();
+
+            (await ReadAsync(reader, ordered + " LIMIT 2 FOR UPDATE OF t SKIP LOCKED", token)).ShouldBe([1, 3]);
+            Probe(database, keys[1], LockMode.Shared).ShouldBeFalse();
+            Probe(database, keys[3], LockMode.Shared).ShouldBeFalse();
+            await taking.RollbackAsync(token);
+        }
+
+        await using var waiter = await reader.BeginTransactionAsync(IsolationLevel.ReadCommitted, token);
+        var changed = await Should.ThrowAsync<DatabaseTransactionAbortedException>(() =>
+            BlockedAsync(database, reader, ordered + " FOR SHARE OF t", LockMode.Shared, async _ =>
+            {
+                Probe(database, keys[1], LockMode.Exclusive).ShouldBeFalse();
+                (await writer.ExecuteAsync("UPDATE t SET v=20 WHERE id=2", cancellationToken: token)).AffectedCount.ShouldBe(1);
+                await holder.CommitAsync(token);
+            }, token));
+        changed.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS04064");
+        waiter.State.ShouldBe(TransactionState.Active);
+        AssertUncharged(reader);
+        AssertReleased(database, keys);
+    }
+
     [Theory(DisplayName = "Cohesion Test [Sql] - SELECT locks cover exactly the output rows through commit")]
     [InlineData(IsolationLevel.Snapshot)]
     [InlineData(IsolationLevel.ReadCommitted)]

@@ -291,6 +291,19 @@ internal static class SqlTreeDump
             return "Group(" + Table(group.Item.Table) + "; " + string.Join("; ", group.Item.Joins.Select(join =>
                 join.JoinType + " " + Table(join.Table) + " USING " + string.Join(",", join.UsingColumns) + " ON " + Dump(join.Condition))) + ")";
         }
+        if (relation is SqlTableFunctionReference function)
+        {
+            return $"Function({Dump(function.Call)}, {function.WithOrdinality}, {Text(function.Alias)}, " +
+                $"[{string.Join(", ", function.Columns.Select(Text))}], " +
+                $"[{string.Join(", ", function.Definitions.Select(column => Text(column.Name) + Text(column.DataType)))}])";
+        }
+        if (relation is SqlValuesReference values)
+        {
+            var builder = new StringBuilder(values.IsLateral ? "LateralValues(" : "Values(");
+            foreach (var row in values.Rows) { AppendList(builder, row); }
+            return builder.Append(", ").Append(Text(values.Alias)).Append(", [")
+                .Append(string.Join(", ", values.Columns.Select(Text))).Append("])").ToString();
+        }
         if (relation is SqlDerivedTableReference derived)
         {
             var builder = new StringBuilder(derived.IsLateral ? "Lateral(" : "Derived(");

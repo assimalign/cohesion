@@ -92,7 +92,7 @@ def corpus():
         "MERGE INTO lat_groups g USING LATERAL (SELECT 1 AS n) x ON g.id=x.n WHEN MATCHED THEN DO NOTHING",
     ]:
         add(query, code="CK00001", span="LATERAL", departure="direct-dml")
-    add("SELECT x.n FROM LATERAL generate_series(1,2) x(n)", code="CS00013", span="LATERAL", departure="function")
+    add("SELECT x.n FROM LATERAL generate_series(1,2) x(n)")
     add("SELECT * FROM LATERAL (SELECT 7 AS n)", code="CS00003", departure="alias-required")
     add("SELECT x.a,x.b FROM LATERAL (SELECT 1 AS n,2 AS b) x(a)", code="CS05013", departure="alias-width")
     add('SELECT lateral FROM (SELECT 17 AS "lateral") q', state="42601", departure="identifier",

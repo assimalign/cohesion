@@ -210,7 +210,12 @@ public sealed partial class SqlQueryParser
             ExpectDdlToken(ref lexer, TokenType.RightParen, "')' after function parameters");
         }
         ExpectKeyword(ref lexer, "RETURNS", "RETURNS and a result type");
-        string returnType = ParseDefinitionType(ref lexer, string.Format(System.Globalization.CultureInfo.CurrentCulture, _errorFunctionReturnTypeSubject, name));
+        IReadOnlyList<SqlFunctionParameter>? columns = null;
+        bool returnsSet = StartsSetResult(lexer, out bool table);
+        if (returnsSet) { Advance(ref lexer); }
+        if (table) { columns = ParseResultColumns(ref lexer); }
+        string returnType = table ? "TABLE" :
+            ParseDefinitionType(ref lexer, string.Format(System.Globalization.CultureInfo.CurrentCulture, _errorFunctionReturnTypeSubject, name));
         string volatility = "VOLATILE";
         bool strict = false, sawVolatility = false, sawNullBehavior = false, sawLanguage = false;
         while (!IsAtEnd(ref lexer) && !IsKeyword(ref lexer, "RETURN"))
@@ -261,17 +266,55 @@ public sealed partial class SqlQueryParser
             Advance(ref lexer);
             ExpectWord(ref lexer, "ATOMIC");
         }
-        ExpectKeyword(ref lexer, "RETURN", "RETURN and one expression (SQL expression bodies only)");
-        var body = ParseExpression(ref lexer);
+        SqlExpression body;
+        if (returnsSet)
+        {
+            int start = lexer.Current.Position;
+            if (!atomic || !IsKeyword(ref lexer, "SELECT"))
+            {
+                AddSyntaxDiagnostic(ref lexer, ErrorMessages.SetBodyExpected);
+                SkipQueryRemainder(ref lexer);
+                body = new SqlSubqueryExpression(EmptyWithQuery(), null);
+            }
+            else
+            {
+                var query = ParseSubquery(ref lexer);
+                if (query is not SqlSelectExpression)
+                {
+                    AddUnsupportedSurfaceDiagnostic(start, lexer.Current.Position, ErrorMessages.SetBodyExpected);
+                }
+                body = new SqlSubqueryExpression(query, Location.Create(1, 1, start, lexer.Current.Position));
+            }
+        }
+        else
+        {
+            ExpectKeyword(ref lexer, "RETURN", "RETURN and one expression (SQL expression bodies only)");
+            body = ParseExpression(ref lexer);
+        }
         if (atomic)
         {
             Expect(ref lexer, TokenType.Semicolon, ErrorMessages.FunctionReturnTerminatorExpected);
-            // The semicolon terminates RETURN. Only a semicolon after END terminates CREATE.
+            // The semicolon terminates RETURN or SELECT. Only one after END terminates CREATE.
             _sawSemicolon = false;
             ExpectKeyword(ref lexer, "END", "END");
         }
         return new SqlCreateFunctionExpression(name, parameters, returnType, volatility, strict, body,
-            Location.Create(1, 1, pos, _lastTokenEnd)) { OrReplace = orReplace };
+            Location.Create(1, 1, pos, _lastTokenEnd), columns) { OrReplace = orReplace, ReturnsSet = returnsSet };
+    }
+
+    private static bool StartsSetResult(TokenLexer lexer, out bool table)
+    {
+        // Preserve scalar domains named table or setof in the existing grammar.
+        table = false;
+        if (IsKeyword(ref lexer, "TABLE"))
+        {
+            table = AdvancePastComments(ref lexer) && lexer.Current.Type == TokenType.LeftParen;
+            return table;
+        }
+        return IsWord(ref lexer, "SETOF") && AdvancePastComments(ref lexer) && IsIdentifierOrKeyword(ref lexer) &&
+            !IsKeyword(ref lexer, "RETURN") && !IsKeyword(ref lexer, "BEGIN") && !IsWord(ref lexer, "LANGUAGE") &&
+            !IsKeyword(ref lexer, "STRICT") && !IsKeyword(ref lexer, "CALLED") && !IsKeyword(ref lexer, "IMMUTABLE") &&
+            !IsKeyword(ref lexer, "STABLE") && !IsKeyword(ref lexer, "VOLATILE");
     }
 
     private void ParseFunctionLanguage(ref TokenLexer lexer)

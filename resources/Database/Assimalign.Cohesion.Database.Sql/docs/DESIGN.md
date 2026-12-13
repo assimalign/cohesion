@@ -2466,6 +2466,66 @@ Its retained buffers refuse CS05067 when the next reservation would exceed the g
 hash, aggregate and window operators inside the body keep their own spill eligibility and
 workspace accounting. INSERT SELECT uses the same loop grant before inserting its source rows.
 
+## Table functions and VALUES in FROM
+
+`BindRowScan` gives each function or VALUES source a `SqlRowScanPlan` inside a
+`SqlDerivedRelation`. The relation supplies the usual column namespace, output
+types and correlation identity. A function's arguments always have access to
+the visible prefix through `SqlLateralScope`. VALUES requires explicit LATERAL
+for this access (CS01073). Only an actual dependency creates a lateral loop.
+A forward reference fails with CS01015 and a RIGHT or FULL join that would
+need its left input to produce its right input fails with CS01072.
+
+VALUES binds each column across all rows with the common-type rules for
+alternatives. Untyped strings and NULLs take the chosen type. An entirely
+unknown column becomes TEXT. Incompatible categories give CS02080. Matching
+domain and type modifiers survive, and text columns combine the input
+collations. Each cell has a bound conversion and can have scalar subqueries.
+The executor evaluates the rows in order under the derived table's grant.
+
+Default names are `column1`, `column2` and so on for VALUES. A single unnamed
+function output takes the table alias or the function name. TABLE and record
+outputs keep their declared names. WITH ORDINALITY appends a non-null BIGINT
+named `ordinality`, counting from one per invocation before the caller's ON
+and WHERE filters. A column alias list renames the leading columns of either
+source, including ordinality if reached. Too many aliases give CS05013.
+
+### Built-in function scans
+
+`SqlTableFunctions` maps a FROM-only name to a binder. Each binder supplies
+typed argument expressions, one output type, a forward cursor factory and
+optionally an exact count. This internal registry has one entry,
+`SqlGenerateSeries.Bind`. A NULL argument gives an empty scan. Invalid or
+ambiguous signatures give CS01095. Integer, BIGINT and NUMERIC arguments
+widen in that order with a default step of one. TIMESTAMP takes a mandatory
+fixed-duration INTERVAL. A zero step gives CS02091 in either direction.
+
+The scan includes both endpoints and produces no rows when the step points
+away from the stop. Integer addition and distance calculations use Int128
+so that stepping past a BIGINT endpoint cannot wrap. For a simple COUNT(*)
+over one unrestricted integer series the executor evaluates the arguments
+once and computes the exact length directly. Filters and grouped counts
+consume rows. NUMERIC and TIMESTAMP use the engine's finite decimal and
+DateTime ranges. Normal literal and cast rules reject infinities. Reaching
+the stop exactly requires no further addition. Overflow or loss of precision
+when computing a successor, or a count or ordinal outside BIGINT, gives CS02092.
+
+An independent series retains just the evaluated arguments across nested-loop
+rescans. Each rescan starts a fresh cursor. A dependent series evaluates the
+arguments in the current left frame. The loop holds one active left row per
+level and releases its reservations when the cursor closes. Cancellation is
+checked on each advance. A streaming projection stops requesting rows when
+its LIMIT is satisfied. Hash builds, sorts and retained result rows still
+use the statement memory budget and the enclosing operator's spill policy.
+
+PostgreSQL 16.15 at `7d3e000c5961a544302072058a1184e9a588837b` supplies
+the namespace and descriptor rules in `src/backend/parser/parse_clause.c`
+(`transformRangeFunction`), the scan contracts in `executor/nodeFunctionscan.c`
+and `executor/nodeValuesscan.c`, and the stepping rules in
+`utils/adt/int8.c`, `numeric.c` and `timestamp.c`. PostgreSQL's FunctionScan
+can rewind a tuplestore. The forward cursor here regenerates each series
+from its inputs to keep scan memory independent of its length.
+
 ## RIGHT normalization and grouped namespaces (#1525, SQ-J1)
 
 RIGHT [OUTER] JOIN executes by swapping physical children and applying LEFT's ON and
@@ -2894,8 +2954,9 @@ keep the full source sort, which is required to evaluate those projections in so
 Derived tables, views and CTE caches retain their existing statement lifetime and materialization.
 An eligibility walk reaching its stack guard also selects the original path.
 
-On success these pipelines never stop evaluation early: joins drain all candidates and WHERE predicates even
-at LIMIT 0 or after the output window fills; bounded subquery bodies run every projection that
+Except for [streaming function scans](#built-in-function-scans), joins in these pipelines drain
+all candidates and WHERE predicates even at LIMIT 0 or after the output window fills.
+Bounded subquery bodies run every projection that
 the original body ran, and scalar cardinality is checked afterwards. Existing stored-scan early
 stops remain unchanged. Every retained plain SELECT buffer now reserves statement memory before adding an entry
 (#1776, SQ-L1b). Newly charged buffers refuse with CS05067 unless their sort, hash or output handoff applies. CTAS sources use the same
@@ -3362,8 +3423,9 @@ for the exact supported forms and semantics.
 
 ## Derived sources and DML WHERE subqueries (#1113, part b)
 
-`SqlRelationReference` is the closed public AST variant base for named and derived
-relations. `SqlFromItem` and `SqlJoinClause` retain that relation directly; DML and
+`SqlRelationReference` is the closed public AST variant base for named relations,
+derived tables, join groups, table functions and VALUES sources.
+`SqlFromItem` and `SqlJoinClause` retain that relation directly. DML and
 DDL targets remain named tables. `SqlDerivedTableReference` carries the body,
 required alias, optional complete output-name list and the IsLateral flag. No interface, assembly
 reference or visibility grant is added. Admission, canonical rendering, expression
@@ -3434,6 +3496,8 @@ SQL's combined operators, not a shared or independently executable algebra:
 | `Constant` | One implicit input row for a FROM-less SELECT; detail includes filter, order_keys, distinct, limit and offset |
 | `SystemView` | A qualified virtual relation; no fabricated stored-table access |
 | `DerivedTable` | Aliased materialized query source with its complete child plan; a single source has a Select parent |
+| `FunctionScan` | Function name, source alias, ordinality and lateral details when present, argument subqueries and any inlined SQL body |
+| `ValuesScan` | VALUES source with its alias, row count and cell subqueries |
 | `Subqueries` | Uncorrelated child plans in execution order, followed by the enclosing input |
 | `CorrelatedSubqueries` | Frame-local child plans evaluated for outer rows, followed by the enclosing input |
 | `Insert`, `InsertSelect`, `Update`, `Delete` | Intended mutation and target; a source query or chosen target scan/seek is a child, never executed by EXPLAIN |
@@ -3441,9 +3505,14 @@ SQL's combined operators, not a shared or independently executable algebra:
 
 Details include each bound ordering key's direction and effective NULLS FIRST/LAST placement,
 plus bound seek values with invariant formatting, quoted character values and
-hexadecimal binary values. Estimates and actual row counts
-are always null in T1. All mappings use closed type switches; the test guard enumerates every
-concrete `SqlPlan` record, and every item adding one supplies a mapping plus an EXPLAIN case.
+hexadecimal binary values. EXPLAIN estimates 1,000 rows per function invocation
+and the exact number of rows in a VALUES source. The join coster uses those
+sizes when comparing hash work with nested-loop candidates. They require no
+index probes or evaluation of function arguments. EXPLAIN ANALYZE counts
+the rows read by each scan across its invocations. The exact COUNT(*) shortcut
+reports the cardinality it computed. All mappings use closed type
+switches. The test guard enumerates every concrete `SqlPlan` record, and every
+item adding one supplies a mapping plus an EXPLAIN case.
 
 ## Typed literals (#1110)
 
@@ -3711,7 +3780,7 @@ Applications can package a set of registrations in a C# extension on
 `SqlDatabaseEngineBuilder`, as Studio does for its scalar and aggregate. The application
 compiles these registrations into its executable, including under NativeAOT.
 
-The engine's functions are one public family, and the built-ins are leaves of it: an
+The engine's scalar and aggregate functions form one public family. An
 application's function and `UPPER` are registered, resolved, called and coded the same
 way (owner decisions 60–67 and 71, 2026-10-09). Build binds a compiled schema's
 `table.Check` to the catalog before opening any files. A missing registration in a stored
@@ -4150,7 +4219,7 @@ flowchart LR
   when a function's implementation is missing (`src/backend/utils/fmgr/fmgr.c`).
 - **The catalog as rows** (part 2, decision 66). `COHESION_SCHEMA.FUNCTIONS` lists the
   engine's catalog, one row per overload in registration order (the standard library
-  first), then the special forms: `FUNCTION_NAME`; `FUNCTION_KIND` (`SCALAR`, `AGGREGATE`,
+  first), then the special forms: `FUNCTION_NAME`; `FUNCTION_KIND` (`SCALAR`, `AGGREGATE`, `TABLE`,
   `SPECIAL FORM`); `PARAMETER_TYPES` (`BIGINT, BIGINT, BIGINT`; `TEXT ...` for a variadic
   tail; `*` for an aggregate called as `name(*)`; empty for none); `PARAMETER_COUNT`;
   `RETURN_TYPE`; `VOLATILITY` (NULL for an aggregate, which is never folded or admitted in
@@ -4159,7 +4228,9 @@ flowchart LR
   `IS_BUILT_IN` and `IS_SQL_DEFINED`. A special form has
   no signature, so its type, volatility and NULL-behavior columns are NULL. Native rows
   come from the frozen engine catalog; SQL-defined rows use the statement's catalog image.
-  It is read-only like every system
+  SQL functions returning TABLE or SETOF have kind `TABLE` and a canonical SQL
+  declaration in `RETURN_TYPE`. The internal [built-in function scans](#built-in-function-scans)
+  have no catalog rows. This relation is read-only like every system
   relation (see [Virtual system relations](#virtual-system-relations-c1)).
 - **Special forms** (decision 66). `COALESCE`, `NULLIF`, `CASE`, `CAST` and `EXTRACT` are
   grammar, not catalog functions, and `Add` refuses their names. `COALESCE` evaluates
@@ -5472,7 +5543,7 @@ is an additional metadata query when a client needs provisioning ownership.
 `COHESION_SCHEMA.FUNCTIONS` (E2 part 2, owner decision 66) has one row per function
 overload of the engine's catalog, the standard library first and the application's
 registrations after it, then one row per special form (`COALESCE`, `NULLIF`, `CASE`,
-`CAST`, `EXTRACT`), so a tool sees the whole call vocabulary in one relation; its columns
+`CAST`, `EXTRACT`). Its columns
 are in [Functions (E2)](#functions-e2). Native registrations are frozen at engine build;
 persisted SQL functions come from the same statement catalog image as every other system
 relation. TYPES and DOMAINS combine frozen native types with the image's SQL domains. ISO's `ROUTINES` and
@@ -5568,6 +5639,11 @@ closed body once, with SqlBindingEntry's cancellable compilation and no applicat
 under the cache lock. Persisted calls bind to their recorded signatures. CREATE records resolver
 choices in the actual input, grouping and output-alias ordering scopes. Cached plans use scans
 for both stored-table access and joins, so index replacement cannot reuse a stale key path.
+For a [function or VALUES source](#table-functions-and-values-in-from) the persisted
+query walk visits the arguments and cells, including nested subqueries. It records
+the resolved signature of each SQL function in FROM. A built-in series has no
+catalog identity to pin. A view over literal VALUES has no dependencies. Reopening
+the database rebinds the canonical source and checks the stored output contract.
 LIMIT/OFFSET/FETCH/TOP retain bound expressions evaluated once at each relation execution's startup,
 following PostgreSQL `src/backend/executor/nodeLimit.c:348`. Count descriptors are optional references,
 so absent windows do not enlarge the ordinary stored-query plan or its allocation budget.
@@ -5722,8 +5798,8 @@ ON/WHEN and SET/INSERT subqueries bind against their action namespace. RETURNING
 retains the existing subquery capability boundary. Sources retain normal read-source binding.
 Regression cases pair MERGE USING with UPDATE FROM for stored tables, system relations,
 views, aliased derived queries and supported INNER/LEFT/CROSS joins, before and after
-canonical rendering. Unsupported source forms retain the existing read-source codes;
-no VALUES relation is added. The parser reserves a trailing source CROSS JOIN's ON for MERGE.
+canonical rendering. Direct VALUES and table function sources remain outside MERGE.
+The parser reserves a trailing source CROSS JOIN's ON for MERGE.
 Plain WITH-prefixed MERGE shares SELECT's CTE namespace and binding: definitions bind
 in declaration order, every definition is validated, and only reachable definitions
 materialize once under the statement snapshot. SqlWithPlan wraps the MERGE input;
@@ -6028,8 +6104,8 @@ project reference or InternalsVisibleTo change is required.
   call is the one reported. A recognized name that does not execute yet (`NULLIF`,
   `TRIM`, ...) is absent from the executable profile and rejects at parse time with
   `CK00001`; it is not also reported as an unknown function (#1103).
-- **One catalog of functions (#1189, E2).** The engine's `SqlFunctionCatalog` holds
-  every executable function, the standard library's and the application's alike
+- **Function catalog (#1189).** The engine's `SqlFunctionCatalog` holds
+  native scalar and aggregate functions and SQL-defined functions
   ([Functions (E2)](#functions-e2)). Its readers are the planner walk above; the
   expression binder, which resolves each call against it once when the expression is
   bound and keeps the overload in the bound call (a tree bound outside planning gets
@@ -8812,8 +8888,9 @@ Planner rejections carry stable codes and AST offsets where available; codes are
 the in-process message. SQL and Graph compose `CODE: message` for ExecutionFailure;
 [negotiated diagnostics](../../Assimalign.Cohesion.Database.Protocol/docs/DESIGN.md#negotiated-statement-diagnostics-1105) add structured delivery.
 
-`QueryLanguageProfile.Functions` lists executable function tokens. SQL also resolves the
-five scalar regular-expression names through its catalog as ordinary identifier calls. Recognized non-executing
+`QueryLanguageProfile.Functions` lists executable function tokens. SQL resolves the
+five scalar regular-expression names through its catalog as ordinary identifier calls
+and `generate_series` through the internal FROM binder. Recognized non-executing
 functions live in each language's unsupported vocabulary and report CK00001 at parse time.
 The single function guard in each engine's execution-conformance suite requires live evidence
 for every declared name and rejects evidence for undeclared names. OQL's
@@ -9248,7 +9325,7 @@ Identity columns, standalone sequences, identity ALTER/RESTART, OVERRIDING, SERI
 Compiled typed schemas cannot declare identity metadata; SQL scripts can create
 identity tables through the ordinary SQL executor.
 
-LATERAL table functions, direct LATERAL sources of joined DML, row-valued assignments, `Serializable`
+Direct table function, VALUES and LATERAL sources of joined DML, row-valued assignments, `Serializable`
 isolation (rejected at begin), persisted statistics and standalone ANALYZE.
 (Row-level MVCC visibility and secondary indexes — DDL, write-path maintenance, and planner seek
 adoption — were non-goals of earlier cuts and are now delivered; see "The MVCC
@@ -9677,7 +9754,7 @@ values in metadata and refuses volatile backfill over live rows, avoiding a phys
 The call's input collation becomes the SQL body's parameter collation, including an explicit
 COLLATE at the call site; a call without an input collation uses the database default. Body
 comparisons, LIKE and nested calls use it, and string results retain it for ordering and grouping.
-Each SQL function caches a bound body per effective collation; a fixed-collation call prepares
+Each scalar expression function caches a bound body per effective collation. A fixed-collation call prepares
 its variant, including domain argument/result checks, during binding. Deferred collations use
 the same cache, compiling each variant once and reusing it across rows and statements. PostgreSQL
 sets parameter collation from the invocation in `src/backend/executor/functions.c:496-505`.
@@ -9729,13 +9806,59 @@ See `src/backend/commands/functioncmds.c` for SQL bodies and attribute defaults,
 recording. PostgreSQL trusts a declared IMMUTABLE table read. This engine rejects it
 to preserve its persisted-expression rules.
 
+### Set-returning SQL functions
+
+`RETURNS TABLE(...)` and `RETURNS SETOF type` require one SELECT inside
+`BEGIN ATOMIC ... END`. String and procedural bodies are outside the grammar.
+CREATE binds the query under the same isolated parameter scope as a scalar query
+and captures its calls and dependencies. IMMUTABLE set results may use immutable
+expressions, including a series over parameters. Reading a stored table, view or
+system relation in such a body fails with CS03307.
+
+`SqlFunctionResultSet` keeps ordered names and types for TABLE, a single type
+for scalar SETOF and an open descriptor for SETOF RECORD. Its canonical
+declaration occupies the existing `SqlCatalogFunction.ReturnType` text field
+and the SELECT uses the existing parenthesized query body. Loading reparses
+the declaration and checks its canonical spelling. The input types alone select
+the overload. A scalar use of a set-returning overload gives CS01094.
+
+For a declared shape, CREATE checks the SELECT width and binds assignment
+conversions for every output even if the query returns no rows (CS03301).
+The declaration keeps type identities, including domains, and discards
+non-domain length, precision and scale modifiers. SETOF RECORD takes its
+typed column list, including modifiers, at the call site. A missing or
+incompatible list, duplicate fields or a list on a known result gives CS01093.
+To add ordinality to a record, the definition list belongs inside the
+single-function ROWS FROM and ordinality follows the closing parenthesis.
+
+`BindTableFunction` inlines the SELECT as a child plan of the function scan
+using the caller's catalog image and the body's pinned signatures. Every
+admitted body uses this path. Each invocation evaluates and converts the
+arguments once before installing the positional parameter frame. STRICT
+skips the child on any NULL and yields zero rows. The child uses the caller's
+statement context, snapshot, memory budget and cancellation token. The
+executor converts each row to the declared output types and appends any
+ordinal before handing it to the derived relation. An independent call retains
+its result for rescans. A dependent call runs once per supplying row. The
+frame and child boundary preserve repeated parameter reads and the evaluation
+order of volatile expressions.
+
+PostgreSQL 16.15 at `7d3e000c5961a544302072058a1184e9a588837b` replaces
+eligible function scans with subqueries in `src/backend/optimizer/prep/prepjointree.c`.
+Its `inline_set_returning_function` in `optimizer/util/clauses.c` restricts
+substitution for STRICT, volatility, subqueries in arguments and ordinality.
+The explicit scan here keeps those checks and argument evaluations outside
+the child even when the planner can see the whole SELECT.
+
 ### Function replacement and publication
 
 The SQL catalog stays at format 42. Record kind 10 already stores canonical body text,
 resolved calls and dependency keys. Its signature combines the normalized name with
 input storage types. A new signature adds an overload. An existing signature retains
 its identity and owner. Changing its return type, a named input or an input type within
-that signature reports CS03304, CS03305 or CS03306. Unquoted parameter names fold to
+that signature reports CS03304, CS03305 or CS03306. The return contract includes
+scalar versus set, the set type and the names, order and types of all TABLE outputs,
+even for a single column. Unquoted parameter names fold to
 lower case. Delimited names preserve case. The new declaration supplies the body,
 volatility and null behavior.
 

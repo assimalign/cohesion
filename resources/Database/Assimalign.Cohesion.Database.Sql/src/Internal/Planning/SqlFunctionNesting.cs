@@ -117,6 +117,19 @@ internal readonly struct SqlFunctionNesting
                 foreach (var relation in SqlViewQuery.Relations(select.From))
                 {
                     if (relation is SqlDerivedTableReference derived) { VisitQuery(derived.Query, path.Subquery()); }
+                    else if (relation is SqlTableFunctionReference function)
+                    {
+                        if (SqlTableFunctions.IsRegistered(function.Call.FunctionName))
+                        {
+                            foreach (var argument in function.Call.Arguments) { Visit(argument, path.Descend()); }
+                        }
+                        else { Visit(function.Call, path); }
+                    }
+                    else if (relation is SqlValuesReference values)
+                    {
+                        foreach (var row in values.Rows)
+                        { foreach (var value in row) { Visit(value, path); } }
+                    }
                 }
             }
             foreach (var root in SqlViewQuery.Expressions(query)) { Visit(root, path); }
