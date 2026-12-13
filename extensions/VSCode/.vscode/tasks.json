@@ -1,0 +1,11 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "Build Cohesion",
+            "type": "shell",
+            "command": "npm run build -- --debug",
+            "problemMatcher": []
+        }
+    ]
+}

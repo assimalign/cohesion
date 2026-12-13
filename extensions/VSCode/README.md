@@ -1,0 +1,83 @@
+# Cohesion for VS Code
+
+Open **Cohesion** in the Activity Bar. Expand **Running locally** to browse a Database
+program started in the Local environment. Click a database for Details, then choose the
+inline play button to open a query. **Run Action...** on the context menu lists every
+action. For manual connections, use the play button on **Connections**.
+
+In a SQL query, enter `SELECT 42 AS answer, 'x' AS label`. Click **Run** above the first
+line, use the editor play button, or press **Ctrl+K Ctrl+Alt+Q** (**Cmd+K Cmd+Alt+Q**
+on macOS). Select text first to run only that portion. Open a query from the tree to
+choose its target. See [Using Cohesion](docs/OVERVIEW.md) for results and settings.
+
+## Build and debug
+
+Use VS Code 1.148 or later, Node.js 22.13+ on the 22.x line, npm, the .NET SDK selected
+by the repository's `global.json` and the NativeAOT build tools for your platform.
+Linux needs Clang and the zlib development package. Windows needs Visual Studio's C++
+desktop tools for the target architecture. macOS needs the Xcode command line tools.
+
+From the repository root, build the shared tasks once. Run the remaining commands in
+`extensions/VSCode`.
+
+```sh
+dotnet build build/Tasks/Assimalign.Cohesion.Build.Tasks.csproj -c Release
+cd extensions/VSCode
+npm ci
+npm run lint
+npm run typecheck
+npm test
+npm run build
+npm run publish-host
+```
+
+Open **extensions/VSCode** as a folder and press **F5**. The launch task bundles
+TypeScript with source maps. In the Extension Development Host, open Cohesion to
+start the executable in `bin/`. To debug against another build, set the absolute
+`cohesion.hostPath` in machine settings and run **Cohesion: Restart Host**. Only
+trusted development windows use the override.
+
+## End-to-end test
+
+The real Database SampleHost consumes the repository SDK packages. Prepare its feed
+from the repository root once per package version, then run the test with the native
+host built above. Install PowerShell 7 and, on headless Linux, Xvfb and the Linux
+desktop libraries required by VS Code.
+
+```sh
+pwsh scripts/Install-Local.ps1 -Configuration Release -SkipLibraries
+cd extensions/VSCode
+xvfb-run -a npm run test:e2e
+```
+
+With a desktop display, run `npm run test:e2e` directly. The test downloads VS Code
+1.150.0 by default. Set `VSCODE_TEST_VERSION` to exercise another release. It builds
+the fixture, checks discovery and runs queries in an isolated workspace. On Windows,
+run this suite on a fresh GitHub Actions runner because .NET uses the Windows account's
+profile for discovery. The plain Node tests need neither a display nor the host.
+
+## Package and install
+
+From `extensions/VSCode`, use the matching build machine. For example, on x64 Linux run
+
+```sh
+npm run publish-host -- linux-x64
+npm run package -- --target linux-x64
+```
+
+The first command is useful for development. Packaging publishes the matching host
+itself and rebuilds the bundles. Install the resulting `.vsix` with **Extensions:
+Install from VSIX...**. Select the platform of the workspace host for remote use.
+
+| VSIX target | .NET runtime identifier |
+| --- | --- |
+| `linux-x64` | `linux-x64` |
+| `linux-arm64` | `linux-arm64` |
+| `win32-x64` | `win-x64` |
+| `win32-arm64` | `win-arm64` |
+| `darwin-x64` | `osx-x64` |
+| `darwin-arm64` | `osx-arm64` |
+
+This preview has its own version, `0.1.0`. The VS Code packager rejects the prerelease
+suffix in the Cohesion version. See [Design](docs/DESIGN.md) for the protocol,
+build exceptions and packaging checks.

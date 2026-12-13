@@ -1,0 +1,15 @@
+{
+    "scopeName": "source.cohesion.oql",
+    "patterns": [
+        {"name": "comment.line.double-dash.cohesion.oql", "match": "--.*$"},
+        {"include": "#block"},
+        {"name": "string.quoted.single.cohesion.oql", "begin": "'", "end": "'", "patterns": [{"name": "constant.character.escape.cohesion.oql", "match": "''"}]},
+        {"name": "string.quoted.double.cohesion.oql", "begin": "\"", "end": "\"", "patterns": [{"name": "constant.character.escape.cohesion.oql", "match": "\"\""}]},
+        {"name": "constant.numeric.cohesion.oql", "match": "(?<![\\w.])(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?\\b"},
+        {"name": "constant.language.cohesion.oql", "match": "(?i)\\b(?:true|false|null)\\b"},
+        {"name": "keyword.control.cohesion.oql", "match": "(?i)\\b(?:select|from|where|collection|create|drop|index|insert|into|values|update|set|delete|as|and|or|not|in|is|like|order|by|asc|desc|group|limit|offset|returning|distinct)\\b"}
+    ],
+    "repository": {
+        "block": {"name": "comment.block.cohesion.oql", "begin": "/\\*", "end": "\\*/", "patterns": [{"include": "#block"}]}
+    }
+}

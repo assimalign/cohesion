@@ -1,0 +1,12 @@
+**/*
+!package.json
+!README.md
+!LICENSE
+!media/*.svg
+!language-configuration.json
+!syntaxes/*.json
+!dist/extension.js
+!dist/web.js
+!dist/web.css
+!bin/Assimalign.Cohesion.Ide.Host
+!bin/Assimalign.Cohesion.Ide.Host.exe
