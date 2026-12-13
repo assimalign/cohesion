@@ -6,7 +6,9 @@ using System.Threading;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Execution;
+using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Sql.Language;
+using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql.Internal;
@@ -14,13 +16,11 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 internal sealed partial class SqlQueryExecutor
 {
     private Task<DatabaseResult> ExecuteCopyAsync(SqlCopyToExpression copy, SqlStatementContext statement,
-        Stream? destination, CancellationToken cancellationToken)
+        Stream destination, CancellationToken cancellationToken)
     {
-        if (destination is null) { throw new SqlExecutionException("CS05096", ErrorMessages.CopyStreamRequired); }
-        static string Name(string name) => "\"" + name.Replace("\"", "\"\"", StringComparison.Ordinal) + "\"";
         var functions = _definitions.Functions.At(statement.TransactionStart);
         var collation = _catalog.DefaultCollation;
-        string table = Name(copy.Table.SchemaName ?? SqlPlanner.DefaultSchema) + "." + Name(copy.Table.TableName);
+        string table = CopyIdentifier(copy.Table!.SchemaName ?? SqlPlanner.DefaultSchema) + "." + CopyIdentifier(copy.Table.TableName);
         SqlPlan Bind(string projection)
         {
             var syntax = SqlQueryRequest.FromSql("SELECT " + projection + " FROM " + table);
@@ -47,18 +47,63 @@ internal sealed partial class SqlQueryExecutor
         {
             if (!unique.Contains(column) || !forced.Add(column)) { throw new SqlExecutionException("CS01071", ErrorMessages.CopyColumnInvalid); }
         }
-        // Bind actual CAST expressions: CHAR trimming, JSONB decoding, domains and application
-        // casts use exactly SELECT CAST(column AS TEXT)'s resolution and cancellation semantics.
-        var syntax = (SqlSelectExpression)SqlQueryRequest.FromSql("SELECT " + string.Join(", ", columns.Select(column =>
-            "CAST(" + Name(column) + " AS TEXT)"))).Statement.SqlExpression;
-        // Bind to the already resolved immutable table. A second catalog lookup could select
-        // a replacement table published between source binding and CAST binding.
-        var binder = new SqlExpressionEvaluator(source.Table.Columns, null, defaultCollation: collation,
-            functions: functions, cancellationToken: cancellationToken);
-        var projections = columns.Select((column, i) => new SqlProjection(column, null, syntax.Columns[i].Expression, DatabaseType.String)
-            { Value = binder.Bind(syntax.Columns[i].Expression) }).ToArray();
+        var projections = BindCopyCasts(source.Table.Columns, columns, columns, collation, functions, cancellationToken);
         var plan = source with { Projections = projections };
         var executor = new SqlPlanExecutor(_storage, _catalog, _indexManager, _definitions);
         return executor.CopyToAsync(plan, copy.Options, destination, statement, cancellationToken);
+    }
+
+    private static string CopyIdentifier(string name) => "\"" + name.Replace("\"", "\"\"", StringComparison.Ordinal) + "\"";
+
+    // Bind actual CAST expressions against the already resolved column metadata: CHAR,
+    // JSONB and application domains use SELECT's conversion and cancellation semantics.
+    internal static SqlProjection[] BindCopyCasts(IReadOnlyList<SqlCatalogColumn> source, IReadOnlyList<string> columns,
+        IReadOnlyList<string> labels, Collation collation, SqlFunctionEnvironment functions, CancellationToken cancellationToken)
+    {
+        var syntax = (SqlSelectExpression)SqlQueryRequest.FromSql("SELECT " + string.Join(", ", columns.Select(column =>
+            "CAST(" + CopyIdentifier(column) + " AS TEXT)"))).Statement.SqlExpression;
+        var binder = new SqlExpressionEvaluator(source, null, defaultCollation: collation,
+            functions: functions, cancellationToken: cancellationToken);
+        return columns.Select((column, i) => new SqlProjection(labels[i], null, syntax.Columns[i].Expression, DatabaseType.String)
+            { Value = binder.Bind(syntax.Columns[i].Expression) }).ToArray();
+    }
+
+    private async Task<DatabaseResult> ExecuteCopyQueryAsync(SqlPlanExecutor executor, SqlPlan plan, SqlCopyToExpression copy,
+        SqlProjection[] casts, Stream destination, SqlStatementContext statement, SqlDatabaseSession session,
+        CancellationToken cancellationToken)
+    {
+        var names = casts.Select(p => p.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (string name in copy.Options.ForceQuote)
+        {
+            if (!names.Remove(name)) { throw new SqlExecutionException("CS01071", ErrorMessages.CopyColumnInvalid); }
+        }
+        statement.Metrics.BeginInternalResult();
+        try
+        {
+            await using var result = (DatabaseResultSet)await ExecutePlanAsync(executor, plan, copy.Query!, statement,
+                session, cancellationToken).ConfigureAwait(false);
+            try
+            {
+                return await executor.CopyQueryResultAsync(result, casts, copy.Options, destination, statement, session,
+                    cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception failure)
+            {
+                // Preserve the destination, encoding or cancellation failure if the
+                // temporary file also fails to close during the ownership unwind.
+                if (result is SqlSpilledResultSet spilled) { spilled.DisposeAfterFailure(failure); }
+                throw;
+            }
+        }
+        catch (SqlExecutionException failure) when (failure.Diagnostics[0].Code is StorageTempException.EngineQuotaCode
+            or StorageTempException.StatementQuotaCode or StorageTempException.FreeSpaceCode)
+        {
+            // The retained result exhausted the grant and the temporary space available
+            // to hold it. Integrity and device failures keep their own diagnostics.
+            var refusal = SqlExecutionException.StatementMemoryBudget(_definitions.StatementMemoryBudget).At(copy.Query!.Location);
+            refusal.Data[nameof(StorageTempException)] = failure;
+            throw refusal;
+        }
+        finally { statement.Metrics.EndInternalResult(); }
     }
 }

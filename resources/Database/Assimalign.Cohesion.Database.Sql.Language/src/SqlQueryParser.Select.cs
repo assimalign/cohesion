@@ -9,7 +9,7 @@ using Assimalign.Cohesion.Database.Types;
 
 public sealed partial class SqlQueryParser
 {
-    private SqlSelectExpression ParseSelect(ref TokenLexer lexer)
+    private SqlSelectExpression ParseSelect(ref TokenLexer lexer, bool copySource)
     {
         var pos = lexer.Current.Position;
         Advance(ref lexer); // consume SELECT
@@ -54,7 +54,9 @@ public sealed partial class SqlQueryParser
         {
             AddExpectedDiagnostic(ref lexer, ErrorMessages.SelectTargetExpected);
         }
-        var columns = missingTarget ? [] : ParseSelectColumns(ref lexer);
+        // A closing COPY parenthesis ends this query where a standalone SELECT sees EOF.
+        // Its empty target list produces one zero-column row before OFFSET/LIMIT.
+        var columns = missingTarget || copySource && lexer.Current.Type == TokenType.RightParen ? [] : ParseSelectColumns(ref lexer);
 
         // FROM
         IReadOnlyList<SqlFromItem> from = [];

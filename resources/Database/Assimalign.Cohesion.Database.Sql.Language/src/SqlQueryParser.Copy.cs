@@ -12,14 +12,25 @@ public sealed partial class SqlQueryParser
     {
         int start = lexer.Current.Position;
         Advance(ref lexer);
+        SqlTableReference? table = null;
+        SqlQueryBodyExpression? query = null;
+        IReadOnlyList<string> columns;
         if (lexer.Current.Type == TokenType.LeftParen)
         {
-            AddUnsupportedSurfaceDiagnostic(start, _lastTokenEnd, "COPY (query) TO STDOUT");
-            ConsumeRemaining(ref lexer);
-            return CopyRecovery(start);
+            query = ParseCopyQuery(ref lexer);
+            if (query is null || lexer.Current.Type == TokenType.LeftParen)
+            {
+                if (query is not null) { AddExpectedDiagnostic(ref lexer, "TO STDOUT"); }
+                ConsumeRemaining(ref lexer);
+                return CopyRecovery(start);
+            }
+            columns = [];
         }
-        var table = ParseUnaliasedTableReference(ref lexer);
-        var columns = lexer.Current.Type == TokenType.LeftParen ? ParseCopyColumns(ref lexer) : new List<string>();
+        else
+        {
+            table = ParseUnaliasedTableReference(ref lexer);
+            columns = lexer.Current.Type == TokenType.LeftParen ? ParseCopyColumns(ref lexer) : new List<string>();
+        }
         if (IsWord(ref lexer, "FROM"))
         {
             AddUnsupportedSurfaceDiagnostic(start, _lastTokenEnd, "COPY FROM");
@@ -121,7 +132,60 @@ public sealed partial class SqlQueryParser
         return new SqlCopyToExpression(table, columns,
             new SqlCopyOptions(csv, delimiter.Length == 0 ? '\t' : delimiter[0], nullString, header,
                 quote.Length == 0 ? '"' : quote[0], escape.Length == 0 ? '"' : escape[0], all, force),
-            Location.Create(1, 1, start, _lastTokenEnd));
+            Location.Create(1, 1, start, _lastTokenEnd), query);
+    }
+
+    private SqlQueryBodyExpression? ParseCopyQuery(ref TokenLexer lexer)
+    {
+        Advance(ref lexer); // opening parenthesis
+        int start = lexer.Current.Position;
+        int end = CurrentTokenEnd(ref lexer);
+        SqlQueryBodyExpression? body;
+        if (IsKeyword(ref lexer, "WITH"))
+        {
+            body = ParseWith(ref lexer, copySource: true) as SqlQueryBodyExpression;
+            if (body is null)
+            {
+                AddUnsupportedSurfaceDiagnostic(start, _lastTokenEnd, "data-modifying COPY query");
+                return null;
+            }
+        }
+        else if (StartsQuery(lexer, queryExpected: true)) { body = ParseQueryExpression(ref lexer, copySource: true); }
+        else
+        {
+            if (IsKeyword(ref lexer, "INSERT") || IsKeyword(ref lexer, "UPDATE") ||
+                IsKeyword(ref lexer, "DELETE") || IsKeyword(ref lexer, "MERGE"))
+            { AddUnsupportedSurfaceDiagnostic(start, end, "data-modifying COPY query"); }
+            else if (IsKeyword(ref lexer, "VALUES"))
+            { AddUnsupportedSurfaceDiagnostic(start, end, "standalone VALUES query"); }
+            else if (lexer.Current.Type is TokenType.Identifier or TokenType.Keyword)
+            { AddSyntaxDiagnostic(start, end, ErrorMessages.CopyUtilityCommand, "CS01078"); }
+            else { AddExpectedDiagnostic(ref lexer, "a SELECT query"); }
+            return null;
+        }
+        if (IsKeyword(ref lexer, "INTO"))
+        {
+            // A grouped SELECT may have expected its closing parenthesis at INTO.
+            // Report the COPY restriction at that token even through grouping.
+            if (_parseDiagnostics.Count > 0 && _parseDiagnostics[^1].Start == lexer.Current.Position &&
+                _parseDiagnostics[^1].Code == "CS00003")
+            { _parseDiagnostics.RemoveAt(_parseDiagnostics.Count - 1); }
+            AddSyntaxDiagnostic(lexer.Current.Position, CurrentTokenEnd(ref lexer), ErrorMessages.CopySelectInto, "CS01077");
+            return null;
+        }
+        if (_parseDiagnostics.Count != 0 || !Expect(ref lexer, TokenType.RightParen, ")")) { return null; }
+        return body;
+    }
+
+    // The COPY wrapper is outside the query's capability scope. Start its scan at the
+    // opening parenthesis so a leading WITH and every nested SELECT have their ordinary scope.
+    private static bool PositionCopyQueryScan(ref TokenLexer lexer)
+    {
+        var scan = lexer;
+        if (!AdvancePastComments(ref scan) || !AdvancePastComments(ref scan) ||
+            scan.Current.Type != TokenType.LeftParen) { return false; }
+        lexer = scan;
+        return true;
     }
 
     private List<string> ParseCopyColumns(ref TokenLexer lexer)
