@@ -7,6 +7,8 @@ on:
       - 'build/TestSupport/**'
       - 'fixtures/ResourceGenerationCheck/**'
       - 'fixtures/Directory.Build.props'
+      # Web.Hosting's tests hold the binder and its published appconfig schema to each other.
+      - 'assets/schemas/appconfig.web.schema.json'
       - '!resources/Web/**/*.slnx'
       - '!resources/Web/**/*.md'
       - '.github/workflows/resource-web.yml'        # When Pipeline File Changes

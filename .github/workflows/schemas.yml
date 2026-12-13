@@ -1,0 +1,195 @@
+name: Schemas
+# Checks the JSON schemas in assets/schemas and, on main, publishes them.
+#
+# Every top-level *.json file in assets/schemas is published, flat, to the `schemas` branch, which
+# this workflow alone writes. GitHub serves the branch at
+#
+#   https://raw.githubusercontent.com/assimalign/cohesion/schemas/<file name>
+#
+# and that URL is each schema's "$id", so an editor or a "$schema" line in appconfig.json can point
+# at it. fixtures/SchemaCheck holds every file to that before anything is published, and
+# assets/schemas/README.md says how to add a schema and why a published one is never renamed or
+# deleted.
+on:
+  push:
+    paths:
+      - 'assets/schemas/**'
+      - 'fixtures/SchemaCheck/**'
+      - 'fixtures/Directory.Build.props'
+      - 'libraries/JsonSchema/Assimalign.Cohesion.JsonSchema/src/**'
+      - '.github/workflows/schemas.yml'                                  # When Pipeline File Changes
+      # Shared build infrastructure the check compiles with.
+      - 'global.json'
+      - 'Directory.Build.props'
+      - 'Directory.Build.targets'
+      - 'libraries/Directory.Build.props'
+      - 'libraries/Directory.Build.targets'
+      - 'build/Build.props'
+      - 'build/Build.targets'
+      - 'build/Targets/**'
+      - 'build/Tasks/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push to the same branch supersedes this run. Every main commit keeps its own run, because
+# the run id makes its group unique; the publish job serializes main's runs on its own group.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
+  cancel-in-progress: true
+
+# Every `uses:` is pinned to a commit SHA with a trailing version comment, which Dependabot rewrites
+# when it bumps the SHA (.github/dependabot.yml): the publish job can write to the repository.
+jobs:
+  check:
+    name: Check schemas
+    runs-on: ${{ fromJSON(vars.CI_RUNNERS || '{}')['ubuntu-latest'] || 'ubuntu-latest' }}
+    # Not yet measured; the check builds build/Tasks and the JsonSchema library, which per-area jobs
+    # do well inside the 30 minutes they are given.
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install .NET
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      - name: Build build tasks
+        run: dotnet build ./build/Tasks/Assimalign.Cohesion.Build.Tasks.csproj --configuration Release
+
+      # One line per problem, as an error annotation on the file, and exit code 1 when any schema
+      # fails: see fixtures/SchemaCheck/docs/DESIGN.md for what is checked.
+      - name: Check the schemas
+        run: dotnet run --project ./fixtures/SchemaCheck/Assimalign.Cohesion.SchemaCheck.csproj --configuration Release
+
+  publish:
+    name: Publish schemas
+    needs: check
+    # Only main publishes, and only in this repository: a fork's main would otherwise publish to the
+    # fork under URLs that name this repository.
+    if: github.ref == 'refs/heads/main' && github.repository == 'assimalign/cohesion'
+    runs-on: ${{ fromJSON(vars.CI_RUNNERS || '{}')['ubuntu-latest'] || 'ubuntu-latest' }}
+    timeout-minutes: 10
+    permissions:
+      # Pushes the `schemas` branch. Nothing else in this job writes.
+      contents: write
+    # One publish at a time. A queued publish is never cancelled midway, and the step below skips a
+    # run whose commit is older than the one last published, so runs that finish out of order cannot
+    # put older schemas back.
+    concurrency:
+      group: schemas-publish
+      cancel-in-progress: false
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Publish to the schemas branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_COMMIT: ${{ github.sha }}
+          GIT_AUTHOR_NAME: github-actions[bot]
+          GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+          GIT_COMMITTER_NAME: github-actions[bot]
+          GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+        run: |
+          set -euo pipefail
+          branch=schemas
+          source=assets/schemas
+
+          parent=""
+          if git ls-remote --exit-code --heads origin "$branch" > /dev/null; then
+            git fetch --no-tags --depth 1 origin "refs/heads/$branch:refs/remotes/origin/$branch"
+            parent="refs/remotes/origin/$branch"
+          fi
+
+          # Skip a run whose commit is older than the one the branch was last published from.
+          if [ -n "$parent" ]; then
+            last=$(git log -1 --format='%(trailers:key=Source-Commit,valueonly)' "$parent" | tr -d '[:space:]')
+            if [ -n "$last" ] && [ "$last" != "$SOURCE_COMMIT" ]; then
+              status=$(gh api "repos/$GITHUB_REPOSITORY/compare/$last...$SOURCE_COMMIT" --jq .status)
+              if [ "$status" = "behind" ]; then
+                echo "::notice::$SOURCE_COMMIT is older than $last, which the schemas were last published from. Nothing to publish."
+                exit 0
+              fi
+            fi
+          fi
+
+          stage="$RUNNER_TEMP/schemas"
+          rm -rf "$stage"
+          mkdir -p "$stage"
+          shopt -s nullglob
+          files=("$source"/*.json)
+          if [ ${#files[@]} -eq 0 ]; then
+            echo "::error::$source holds no schemas. Publishing would empty the branch."
+            exit 1
+          fi
+          cp "${files[@]}" "$stage/"
+
+          # A published URL is a contract: editors and appconfig.json files point at it. Refuse to
+          # take a schema away; deleting one is a decision made by hand on the branch.
+          if [ -n "$parent" ]; then
+            missing=0
+            while IFS= read -r name; do
+              case "$name" in
+                *.json)
+                  if [ ! -f "$stage/$name" ]; then
+                    echo "::error file=$source/$name::$name is published but no longer in $source. A published schema is never renamed or deleted: restore it (see $source/README.md)."
+                    missing=1
+                  fi
+                  ;;
+              esac
+            done < <(git ls-tree --name-only "$parent")
+            if [ "$missing" -ne 0 ]; then
+              exit 1
+            fi
+          fi
+
+          cat > "$stage/README.md" << 'EOF'
+          # Cohesion JSON schemas
+
+          This branch is written by `.github/workflows/schemas.yml` from `assets/schemas` on `main`.
+          Do not edit it: change the schema in `assets/schemas`, and the workflow publishes it here
+          once the change merges. Each schema is served at
+
+          `https://raw.githubusercontent.com/assimalign/cohesion/schemas/<file name>`
+
+          which is its `$id`. Each commit's `Source-Commit` trailer names the `main` commit it was
+          published from.
+          EOF
+
+          # Build the branch's tree from the staging folder alone, in an index of its own, so the
+          # checkout's own index and working tree are left as they are.
+          export GIT_INDEX_FILE="$RUNNER_TEMP/schemas.index"
+          rm -f "$GIT_INDEX_FILE"
+          git -C "$stage" --git-dir="$GITHUB_WORKSPACE/.git" --work-tree=. add --all
+          tree=$(git write-tree)
+
+          if [ -n "$parent" ] && [ "$tree" = "$(git rev-parse "$parent^{tree}")" ]; then
+            echo "The published schemas already match $source. Nothing to publish."
+            exit 0
+          fi
+
+          message="$RUNNER_TEMP/schemas.message"
+          printf 'publish schemas from %s\n\nSource-Commit: %s\n' "${SOURCE_COMMIT:0:12}" "$SOURCE_COMMIT" > "$message"
+          if [ -n "$parent" ]; then
+            commit=$(git commit-tree "$tree" -p "$parent" -F "$message")
+          else
+            commit=$(git commit-tree "$tree" -F "$message")
+          fi
+
+          # Not a force push: if the branch moved since the fetch, the push fails instead of
+          # overwriting it.
+          git push origin "$commit:refs/heads/$branch"
+
+          {
+            echo "### Published schemas"
+            echo
+            for file in "${files[@]}"; do
+              echo "- https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$branch/$(basename "$file")"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"

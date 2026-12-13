@@ -92,8 +92,8 @@
 	</Folder>
 	<Folder Name="/cohesion/assets/" />
 	<Folder Name="/cohesion/assets/schemas/">
-		<File Path="assets/schemas/cohesion.config.IoTHub.json" />
-		<File Path="assets/schemas/cohesion.config.json" />
+		<File Path="assets/schemas/README.md" />
+		<File Path="assets/schemas/appconfig.web.schema.json" />
 	</Folder>
 	<Folder Name="/cohesion/build/" />
 	<Folder Name="/cohesion/fixtures/IntegrationCheck/">
@@ -3172,6 +3172,12 @@
 	</Folder>
 	<Folder Name="/cohesion/fixtures/ResourceGenerationCheck/">
 		<Project Path="fixtures/ResourceGenerationCheck/Assimalign.Cohesion.ResourceGenerationCheck.csproj" />
+	</Folder>
+	<Folder Name="/cohesion/fixtures/SchemaCheck/">
+		<Project Path="fixtures/SchemaCheck/Assimalign.Cohesion.SchemaCheck.csproj" />
+	</Folder>
+	<Folder Name="/cohesion/fixtures/SchemaCheck/docs/">
+		<File Path="fixtures/SchemaCheck/docs/DESIGN.md" />
 	</Folder>
 	<Folder Name="/cohesion/scripts/">
 		<File Path="scripts/Get-CohesionVersion.ps1" />

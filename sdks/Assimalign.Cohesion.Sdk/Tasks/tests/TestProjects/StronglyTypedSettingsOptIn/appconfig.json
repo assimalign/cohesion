@@ -1,4 +1,5 @@
 {
+  "$schema": "https://raw.githubusercontent.com/assimalign/cohesion/schemas/appconfig.web.schema.json",
   "Name": "Catalog",
   "Enabled": true,
   "MaxItems": 42,
