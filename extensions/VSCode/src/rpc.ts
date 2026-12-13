@@ -41,6 +41,7 @@ export function isCancellation(error: unknown): boolean {
 export class RpcClient {
     private nextId = 0;
     private readonly pending = new Map<number, Pending>();
+    private readonly stderrLines: string[] = [];
     private readonly closed: Promise<void>;
     private stopping?: Promise<void>;
     private failure?: Error;
@@ -50,12 +51,11 @@ export class RpcClient {
     }
 
     constructor(private readonly host: HostProcess, private readonly events: HostEvents) {
-        const tail: string[] = [];
         const lines = createInterface({ input: host.stderr, crlfDelay: Infinity });
         lines.on("line", line => {
-            tail.push(line);
-            if (tail.length > 50) {
-                tail.shift();
+            this.stderrLines.push(line);
+            if (this.stderrLines.length > 50) {
+                this.stderrLines.shift();
             }
             events.stderr(line);
         });
@@ -95,7 +95,7 @@ export class RpcClient {
         this.closed = new Promise(resolve => {
             host.once("close", (code, signal) => {
                 const reason = cause ?? `Cohesion host exited (${signal ?? code}).`;
-                this.failure = new Error([reason, ...tail].join("\n"));
+                this.failure = new Error([reason, ...this.stderrLines].join("\n"));
                 for (const call of this.pending.values()) {
                     call.reject(this.failure);
                 }
@@ -106,6 +106,10 @@ export class RpcClient {
                 }
             });
         });
+    }
+
+    get stderrTail(): readonly string[] {
+        return this.stderrLines.slice();
     }
 
     async initialize(clientVersion: string, settings: Record<string, unknown>): Promise<InitializeResult> {
