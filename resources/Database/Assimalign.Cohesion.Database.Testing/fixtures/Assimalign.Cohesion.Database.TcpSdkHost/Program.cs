@@ -1,6 +1,5 @@
 using System;
 using System.Globalization;
-using System.Net;
 using System.Net.Sockets;
 using System.Threading;
 
@@ -12,62 +11,59 @@ using Assimalign.Cohesion.Database.KeyValuePair;
 
 // This is a hang guard, not a timing assertion. The parent uses an explicit READY/STOP handshake.
 using var lifetime = new CancellationTokenSource(TimeSpan.FromSeconds(90));
-using Socket keyValueReservation = ReserveEndpoint();
-using Socket graphReservation = ReserveEndpoint();
-using Socket blobReservation = ReserveEndpoint();
-int keyValuePort = ((IPEndPoint)keyValueReservation.LocalEndPoint!).Port;
-int graphPort = ((IPEndPoint)graphReservation.LocalEndPoint!).Port;
-int blobPort = ((IPEndPoint)blobReservation.LocalEndPoint!).Port;
-Uri keyValueEndpoint = Uri.CreateEndpoint("cohesion-db", "127.0.0.1", keyValuePort);
-Uri graphEndpoint = Uri.CreateEndpoint("cohesion-db", "127.0.0.1", graphPort);
-Uri blobEndpoint = Uri.CreateEndpoint("cohesion-db", "127.0.0.1", blobPort);
-
-DatabaseApplicationBuilder builder = DatabaseApplication.CreateBuilder();
-builder.AddKeyValue("tcp-key-value", engine =>
-    engine.AddDatabase("app").AddServer(server => server.Listen(keyValueEndpoint)));
-builder.AddGraph("tcp-graph", engine =>
-    engine.AddDatabase("app").AddServer(server => server.Listen(graphEndpoint)));
-builder.AddBlob("tcp-blob", engine =>
-    engine.AddDatabase("app").AddServer(server => server.Listen(blobEndpoint)));
-
-await using DatabaseApplication application = builder.Build(lifetime.Token);
-// Resource endpoint URIs need positive ports. Hold their BCL reservations through provisioning,
-// releasing them immediately before the real listeners bind, as the Database.Tcp smoke does.
-keyValueReservation.Dispose();
-graphReservation.Dispose();
-blobReservation.Dispose();
-IDatabaseApplication host = application;
-await host.StartAsync(lifetime.Token);
-try
+const int maxAttempts = 5;
+for (int attempt = 1; ; attempt++)
 {
-    Console.WriteLine(string.Join('|', "READY", keyValuePort.ToString(CultureInfo.InvariantCulture),
-        graphPort.ToString(CultureInfo.InvariantCulture), blobPort.ToString(CultureInfo.InvariantCulture)));
-    await Console.Out.FlushAsync(lifetime.Token);
-    string? command = await Console.In.ReadLineAsync(lifetime.Token);
-    if (!string.Equals(command, "STOP", StringComparison.Ordinal))
-    {
-        throw new InvalidOperationException("The TCP SDK fixture expected its STOP command.");
-    }
-}
-finally
-{
-    // Independent cleanup hang guard: an expired parent/lifetime token must not skip shutdown.
-    using var shutdown = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-    await host.StopAsync(shutdown.Token);
-}
-Console.WriteLine("STOPPED");
+    // Listen(Uri) needs distinct positive ports. Let the actual servers bind them first.
+    int keyValuePort = Random.Shared.Next(20000, 31998);
+    int graphPort = keyValuePort + 1;
+    int blobPort = keyValuePort + 2;
+    Uri keyValueEndpoint = Uri.CreateEndpoint("cohesion-db", "127.0.0.1", keyValuePort);
+    Uri graphEndpoint = Uri.CreateEndpoint("cohesion-db", "127.0.0.1", graphPort);
+    Uri blobEndpoint = Uri.CreateEndpoint("cohesion-db", "127.0.0.1", blobPort);
 
-static Socket ReserveEndpoint()
-{
-    var reservation = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+    DatabaseApplicationBuilder builder = DatabaseApplication.CreateBuilder();
+    builder.AddKeyValue("tcp-key-value", engine =>
+        engine.AddDatabase("app").AddServer(server => server.Listen(keyValueEndpoint)));
+    builder.AddGraph("tcp-graph", engine =>
+        engine.AddDatabase("app").AddServer(server => server.Listen(graphEndpoint)));
+    builder.AddBlob("tcp-blob", engine =>
+        engine.AddDatabase("app").AddServer(server => server.Listen(blobEndpoint)));
+
+    await using DatabaseApplication application = builder.Build(lifetime.Token);
+    IDatabaseApplication host = application;
     try
     {
-        reservation.Bind(new IPEndPoint(IPAddress.Loopback, 0));
-        return reservation;
+        await host.StartAsync(lifetime.Token);
     }
-    catch (SocketException)
+    // A Windows-reserved port reports AccessDenied; treat it as occupied, as the earlier reservation did.
+    catch (SocketException failure) when (failure.SocketErrorCode is SocketError.AddressAlreadyInUse or SocketError.AccessDenied)
     {
-        reservation.Dispose();
-        throw;
+        if (attempt >= maxAttempts)
+        {
+            throw new InvalidOperationException(
+                $"The TCP fixture could not bind after {maxAttempts} attempts. Last ports were {keyValuePort}–{blobPort}.", failure);
+        }
+        continue;
     }
+
+    try
+    {
+        Console.WriteLine(string.Join('|', "READY", keyValuePort.ToString(CultureInfo.InvariantCulture),
+            graphPort.ToString(CultureInfo.InvariantCulture), blobPort.ToString(CultureInfo.InvariantCulture)));
+        await Console.Out.FlushAsync(lifetime.Token);
+        string? command = await Console.In.ReadLineAsync(lifetime.Token);
+        if (!string.Equals(command, "STOP", StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException("The TCP SDK fixture expected its STOP command.");
+        }
+    }
+    finally
+    {
+        // Independent cleanup hang guard: an expired parent/lifetime token must not skip shutdown.
+        using var shutdown = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        await host.StopAsync(shutdown.Token);
+    }
+    Console.WriteLine("STOPPED");
+    break;
 }

@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Net;
-using System.Net.Sockets;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -146,36 +145,40 @@ public sealed class StandaloneAdminControlPlaneTests
     {
         // Arrange
         using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-        Uri endpoint = Uri.CreateEndpoint("http", "127.0.0.1", ReservePort());
-        var bindStarted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var accepting = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var builder = new DatabaseApplicationBuilder(new DatabaseApplicationOptions());
-        await using var engine = new RecordingEngine();
-        engine.AddServer(owner => new ControlledStartServer(owner, bindStarted, accepting));
-        builder.AddEngine(engine);
-        builder.AddHealthEndpoint(endpoint);
-        await using DatabaseApplication application = builder.Build();
-        using var client = new System.Net.Http.HttpClient { BaseAddress = endpoint };
+        for (int attempt = 1; ; attempt++)
+        {
+            Uri endpoint = TestHealthEndpoint.Create();
+            var bindStarted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var accepting = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var builder = new DatabaseApplicationBuilder(new DatabaseApplicationOptions());
+            await using var engine = new RecordingEngine();
+            engine.AddServer(owner => new ControlledStartServer(owner, bindStarted, accepting));
+            builder.AddEngine(engine);
+            builder.AddHealthEndpoint(endpoint);
+            await using DatabaseApplication application = builder.Build();
+            using var client = new System.Net.Http.HttpClient { BaseAddress = endpoint };
 
-        // Act
-        Task start = ((IHost)application).StartAsync(cancellation.Token);
-        await bindStarted.Task.WaitAsync(cancellation.Token);
-        using System.Net.Http.HttpResponseMessage starting = await WaitForResponseAsync(
-            client,
-            "/readyz",
-            cancellation.Token);
-        HostState whileStarting = application.Context.State;
+            // Act
+            Task start = ((IHost)application).StartAsync(cancellation.Token);
+            // Health binds before the model server starts. Observe a failed bind immediately.
+            Task first = await Task.WhenAny(start, bindStarted.Task).WaitAsync(cancellation.Token);
+            if (!await TestHealthEndpoint.TryBindAsync(first, endpoint, attempt)) { continue; }
+            bindStarted.Task.IsCompletedSuccessfully.ShouldBeTrue();
+            using System.Net.Http.HttpResponseMessage starting = await client.GetAsync("/readyz", cancellation.Token);
+            HostState whileStarting = application.Context.State;
 
-        accepting.TrySetResult(true);
-        await start;
-        using System.Net.Http.HttpResponseMessage started = await client.GetAsync("/readyz", cancellation.Token);
+            accepting.TrySetResult(true);
+            await start;
+            using System.Net.Http.HttpResponseMessage started = await client.GetAsync("/readyz", cancellation.Token);
 
-        // Assert
-        starting.StatusCode.ShouldBe(System.Net.HttpStatusCode.ServiceUnavailable);
-        whileStarting.ShouldBe(HostState.Starting);
-        started.StatusCode.ShouldBe(System.Net.HttpStatusCode.OK);
+            // Assert
+            starting.StatusCode.ShouldBe(System.Net.HttpStatusCode.ServiceUnavailable);
+            whileStarting.ShouldBe(HostState.Starting);
+            started.StatusCode.ShouldBe(System.Net.HttpStatusCode.OK);
 
-        await ((IHost)application).StopAsync(cancellation.Token);
+            await ((IHost)application).StopAsync(cancellation.Token);
+            return;
+        }
     }
 
     private static DatabaseAdminEndpointService CreateService(DatabaseApplication application)
@@ -183,38 +186,6 @@ public sealed class StandaloneAdminControlPlaneTests
         return new DatabaseAdminEndpointService(
             new Uri("http://127.0.0.1:8080"),
             application.Context);
-    }
-
-    private static int ReservePort()
-    {
-        var listener = new TcpListener(IPAddress.Loopback, 0);
-        listener.Start();
-        try
-        {
-            return ((IPEndPoint)listener.LocalEndpoint).Port;
-        }
-        finally
-        {
-            listener.Stop();
-        }
-    }
-
-    private static async Task<System.Net.Http.HttpResponseMessage> WaitForResponseAsync(
-        System.Net.Http.HttpClient client,
-        string path,
-        CancellationToken cancellationToken)
-    {
-        while (true)
-        {
-            try
-            {
-                return await client.GetAsync(path, cancellationToken);
-            }
-            catch (System.Net.Http.HttpRequestException) when (!cancellationToken.IsCancellationRequested)
-            {
-                await Task.Delay(TimeSpan.FromMilliseconds(25), cancellationToken);
-            }
-        }
     }
 
     private sealed class ControlledStartServer : DatabaseServer
