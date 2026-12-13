@@ -1773,7 +1773,7 @@ The parser and planner reject the following forms before taking table or row loc
 | CS01087 | Set-returning function in the SELECT list |
 | CS01088 | System relation as a target |
 | CS01089 | View as a target |
-| CS01090 | Derived table or CTE as a target |
+| CS01090 | Derived table, CTE, table function or VALUES source as a target |
 | CS01091 | Target on the nullable side of an outer join |
 | CS01092 | Missing, unknown or ambiguous lock target |
 

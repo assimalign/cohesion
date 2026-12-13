@@ -215,7 +215,7 @@ structured-carrier messages remain unprefixed.
 | New | CS01087 | Set-returning function in a locking SELECT list (0A000) |
 | New | CS01088 | System relation as a row lock target (0A000) |
 | New | CS01089 | View as a row lock target (0A000) |
-| New | CS01090 | Derived table or CTE as a row lock target (0A000) |
+| New | CS01090 | Derived table, CTE, table function or VALUES source as a row lock target (0A000) |
 | New | CS01091 | Row lock target on the nullable side of an outer join (0A000) |
 | New | CS01092 | Missing or ambiguous row lock target in FROM |
 | New | CS01093 | Missing, misplaced, redundant or incompatible column-definition list on a table function |
