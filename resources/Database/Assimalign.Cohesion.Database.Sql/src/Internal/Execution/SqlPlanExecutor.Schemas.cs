@@ -99,6 +99,8 @@ internal sealed partial class SqlPlanExecutor
         {
             EnsureCanChange(index.Owner, index.Name, index.OwningSchema, "DROP SCHEMA", statement);
         }
+        foreach (var table in contents.Tables) { _catalog.EnsureNoFunctionReads(table); }
+        foreach (var view in contents.Views) { _catalog.EnsureNoFunctionReads(view); }
         await SelfCommitAsync(statement, statement.ScriptReceipt is { } publication
             ? _catalog.DropSchemaAsync(schema.Name, plan.Cascade, publication, cancellationToken)
             : _catalog.DropSchemaAsync(schema.Name, plan.Cascade, cancellationToken)).ConfigureAwait(false);

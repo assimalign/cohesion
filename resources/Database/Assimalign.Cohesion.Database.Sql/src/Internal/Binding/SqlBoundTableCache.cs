@@ -47,11 +47,14 @@ internal sealed class SqlBoundTableCache
     internal bool ForceSelectRetentionBasePath { get; set; }
     internal Action<string, bool, int>? ObserveSelectRetention { get; set; }
 
+    internal int ExpressionNestingLimit { get; init; } = SqlQueryParserOptions.DefaultExpressionNestingLimit;
+    internal bool HasQueryFunctions => _state.HasQueryFunctions;
+    internal bool CurrentGenerationMatches => _state.IsCurrent;
     internal long StatementMemoryBudget { get; init; } = 64L * 1024 * 1024;
     private readonly SqlCatalog _catalog;
     private readonly SqlFunctionEnvironment _native;
     private readonly SqlCompiledSchema? _appliedDeclaration;
-    private readonly object _sync = new();
+    private readonly object _sync;
     private CacheState _state;
     private SqlBindingEntry<CacheState>? _pending;
     private long _bindCount;
@@ -69,6 +72,7 @@ internal sealed class SqlBoundTableCache
     /// <param name="cancellationToken">The opening operation's token for definition binding.</param>
     internal SqlBoundTableCache(SqlCatalog catalog, SqlFunctionEnvironment? functions = null, CancellationToken cancellationToken = default)
     {
+        _sync = new();
         _catalog = catalog;
         _native = functions ?? SqlFunctionEnvironment.Standard;
         if (catalog.SchemaState is { } applied)
@@ -121,6 +125,41 @@ internal sealed class SqlBoundTableCache
             }
         }
     }
+
+    private SqlBoundTableCache(SqlBoundTableCache source, CacheState state)
+    {
+        // The statement and the database access the same validation entries.
+        // Keep their lock and the database-wide binding counters shared.
+        _sync = source._sync;
+        _catalog = source._catalog;
+        _appliedDeclaration = source._appliedDeclaration;
+        _native = source._native;
+        _state = state;
+        ExpressionNestingLimit = source.ExpressionNestingLimit;
+        StatementMemoryBudget = source.StatementMemoryBudget;
+        ObserveSelectRetention = source.ObserveSelectRetention;
+        ForceSelectRetentionBasePath = source.ForceSelectRetentionBasePath;
+    }
+
+    // Readers and writers retain the same set of CHECKs, DEFAULTs and predicates
+    // as the immutable overloads used to plan their statement.
+    internal SqlBoundTableCache ForStatement()
+    {
+        var state = Volatile.Read(ref _state);
+        return state.StatementBindings ?? this;
+    }
+
+    internal SqlBoundTableCache PrepareReplacement(SqlCatalogFunction replacement, HashSet<string> changed, CancellationToken token)
+    {
+        var functions = _catalog.Functions.Select(item =>
+            item.Signature.Equals(replacement.Signature, StringComparison.OrdinalIgnoreCase) ? replacement : item).ToArray();
+        var environment = SqlDefinitionBinder.Load(functions, _catalog.Domains, _catalog.DefaultCollation, _native, token, _catalog, changed);
+        var state = new CacheState(this, environment);
+        PrepareDefinitions(state, token);
+        return state.StatementBindings!;
+    }
+
+    internal void Publish(SqlBoundTableCache candidate) => Volatile.Write(ref _state, candidate._state);
 
     internal void RefreshDefinitions(CancellationToken cancellationToken)
     {
@@ -409,7 +448,7 @@ internal sealed class SqlBoundTableCache
                 state.ValidatedGeneration = generation;
                 state.Validation = new SqlBindingEntry<Validation>(token =>
                 {
-                    if (countWalk) { Interlocked.Increment(ref _validationWalkCount); }
+                    if (countWalk) { state.RecordValidationWalk(); }
                     PrepareDefinitions(state, token);
                     return ValidateCatalog(state, token);
                 });
@@ -775,6 +814,10 @@ internal sealed class SqlBoundTableCache
         private readonly SqlBoundTableCache _owner;
         internal readonly ConditionalWeakTable<SqlCatalogTable, SqlBindingEntry<SqlBoundTable>> Bound = new();
         internal readonly ConditionalWeakTable<SqlCatalogTable, ConditionalWeakTable<SqlCatalogIndex, SqlBindingEntry<SqlBoundExpression>>> IndexPredicates = new();
+        internal bool IsCurrent => ReferenceEquals(Volatile.Read(ref _owner._state), this);
+        internal void RecordValidationWalk() => Interlocked.Increment(ref _owner._validationWalkCount);
+        internal readonly SqlBoundTableCache? StatementBindings;
+        internal readonly bool HasQueryFunctions;
         internal readonly SqlFunctionEnvironment Functions;
         internal readonly SqlValueSpillMode ValueSpillMode;
         internal ulong ValidatedGeneration;
@@ -787,6 +830,11 @@ internal sealed class SqlBoundTableCache
             _owner = owner;
             Functions = functions;
             ValueSpillMode = GetValueSpillMode(functions);
+            if (functions.Catalog.HasApplicationFunctions && functions.Catalog.OfType<SqlExpressionFunction>().Any())
+            {
+                HasQueryFunctions = functions.Catalog.OfType<SqlExpressionFunction>().Any(function => function.Query is not null);
+                StatementBindings = new SqlBoundTableCache(owner, this);
+            }
             // A new environment has no validated predicate bindings yet. Keep the DML
             // guard armed until validation proves this generation has no unresolved index.
             HasUnresolvedIndexPredicates = owner._catalog.Tables.Any(table =>

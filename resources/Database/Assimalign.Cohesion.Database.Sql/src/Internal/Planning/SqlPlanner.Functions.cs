@@ -30,11 +30,12 @@ internal sealed partial class SqlPlanner
     /// </remarks>
     /// <param name="statement">The statement about to be planned.</param>
     /// <param name="allowNextValue">Whether this query may supply per-row NEXT VALUE FOR outputs.</param>
+    /// <param name="outer">Enclosing expression and subquery levels leading to this query.</param>
     /// <exception cref="DatabaseException">The statement calls an unknown function.</exception>
     /// <exception cref="SqlEvaluationException">
     /// The statement calls a function with a number of arguments no overload accepts (<c>CS01006</c>).
     /// </exception>
-    private void ValidateFunctionCalls(SqlQueryExpression statement, bool allowNextValue = true)
+    private void ValidateFunctionCalls(SqlQueryExpression statement, bool allowNextValue = true, SqlFunctionNesting outer = default)
     {
         RuntimeHelpers.EnsureSufficientExecutionStack();
         if (statement.CommandType is SqlQueryCommandType.Create or SqlQueryCommandType.Alter && statement is not SqlCreateTableAsExpression)
@@ -43,6 +44,7 @@ internal sealed partial class SqlPlanner
         {
             case SqlSetOperationExpression set:
                 var pending = new System.Collections.Generic.Stack<(SqlQueryBodyExpression Query, bool Visited)>();
+                int setDepth = 0;
                 pending.Push((set, false));
                 while (pending.TryPop(out var item))
                 {
@@ -50,20 +52,22 @@ internal sealed partial class SqlPlanner
                     {
                         if (!item.Visited)
                         {
+                            setDepth++;
                             pending.Push((operation, true));
                             pending.Push((operation.Right, false));
                             pending.Push((operation.Left, false));
                             continue;
                         }
-                        foreach (var order in operation.OrderBy) { ValidateFunctionCalls(order.Expression, allowNextValue: false); }
-                        ValidateFunctionCalls(operation.Limit, allowNextValue: false);
-                        ValidateFunctionCalls(operation.Offset, allowNextValue: false);
+                        var tail = outer.Descend(--setDepth);
+                        foreach (var order in operation.OrderBy) { ValidateFunctionCalls(order.Expression, allowNextValue: false, outer: tail); }
+                        ValidateFunctionCalls(operation.Limit, allowNextValue: false, outer: tail);
+                        ValidateFunctionCalls(operation.Offset, allowNextValue: false, outer: tail);
                     }
-                    else { ValidateFunctionCalls((SqlQueryExpression)item.Query, allowNextValue); }
+                    else { ValidateFunctionCalls((SqlQueryExpression)item.Query, allowNextValue, outer.Descend(setDepth)); }
                 }
                 break;
             case SqlSelectExpression select:
-                ValidateFunctionCalls(select, allowNextValue);
+                ValidateFunctionCalls(select, allowNextValue, outer);
                 break;
             case SqlInsertExpression insert:
                 if (insert.OnConflict is { } conflict)
@@ -152,48 +156,48 @@ internal sealed partial class SqlPlanner
         }
     }
 
-    private void ValidateSourceFunctionCalls(System.Collections.Generic.IReadOnlyList<SqlFromItem> sources)
+    private void ValidateSourceFunctionCalls(System.Collections.Generic.IReadOnlyList<SqlFromItem> sources, SqlFunctionNesting outer = default)
     {
         for (int i = 0; i < sources.Count; i++)
         {
-            ValidateRelationFunctionCalls(sources[i].Table);
+            ValidateRelationFunctionCalls(sources[i].Table, outer);
             foreach (var join in sources[i].Joins)
             {
-                ValidateRelationFunctionCalls(join.Table);
-                ValidateFunctionCalls(join.Condition, allowNextValue: false);
+                ValidateRelationFunctionCalls(join.Table, outer);
+                ValidateFunctionCalls(join.Condition, allowNextValue: false, outer: outer);
             }
         }
     }
 
-    private void ValidateRelationFunctionCalls(SqlRelationReference relation)
+    private void ValidateRelationFunctionCalls(SqlRelationReference relation, SqlFunctionNesting outer)
     {
-        if (relation is SqlDerivedTableReference derived) { ValidateFunctionCalls(derived.Query, allowNextValue: false); }
+        if (relation is SqlDerivedTableReference derived) { ValidateFunctionCalls(derived.Query, allowNextValue: false, outer: outer.Subquery()); }
         else if (relation is SqlJoinedTableReference group)
         {
             RuntimeHelpers.EnsureSufficientExecutionStack();
-            ValidateSourceFunctionCalls([group.Item]);
+            ValidateSourceFunctionCalls([group.Item], outer.Descend());
         }
     }
 
-    private void ValidateFunctionCalls(SqlSelectExpression select, bool allowNextValue = true)
+    private void ValidateFunctionCalls(SqlSelectExpression select, bool allowNextValue, SqlFunctionNesting outer)
     {
-        foreach (var column in select.Columns) { ValidateFunctionCalls(column.Expression, allowNextValue, allowWindows: true); }
+        foreach (var column in select.Columns) { ValidateFunctionCalls(column.Expression, allowNextValue, allowWindows: true, outer: outer); }
         foreach (var window in select.Windows)
         {
             ValidateFrameAggregateScope(window.Specification.Frame);
-            ValidateFunctionCalls(window.Specification.Frame?.Start.Offset, allowNextValue: false);
-            ValidateFunctionCalls(window.Specification.Frame?.End.Offset, allowNextValue: false);
-            foreach (var key in window.Specification.PartitionBy) { ValidateFunctionCalls(key, allowNextValue: false); }
-            foreach (var key in window.Specification.OrderBy) { ValidateFunctionCalls(key.Expression, allowNextValue: false); }
+            ValidateFunctionCalls(window.Specification.Frame?.Start.Offset, allowNextValue: false, outer: outer);
+            ValidateFunctionCalls(window.Specification.Frame?.End.Offset, allowNextValue: false, outer: outer);
+            foreach (var key in window.Specification.PartitionBy) { ValidateFunctionCalls(key, allowNextValue: false, outer: outer); }
+            foreach (var key in window.Specification.OrderBy) { ValidateFunctionCalls(key.Expression, allowNextValue: false, outer: outer); }
         }
-        ValidateSourceFunctionCalls(select.From);
-        ValidateFunctionCalls(select.Where, allowNextValue: false);
-        foreach (var key in select.GroupBy) { ValidateFunctionCalls(key, allowNextValue: false); }
-        ValidateFunctionCalls(select.Having, allowNextValue: false);
-        for (int i = 0; i < select.DistinctOn.Count; i++) { ValidateFunctionCalls(select.DistinctOn[i], allowNextValue: false, allowWindows: true); }
-        foreach (var order in select.OrderBy) { ValidateFunctionCalls(order.Expression, allowNextValue: false, allowWindows: true); }
-        ValidateFunctionCalls(select.Limit, allowNextValue: false);
-        ValidateFunctionCalls(select.Offset, allowNextValue: false);
+        ValidateSourceFunctionCalls(select.From, outer);
+        ValidateFunctionCalls(select.Where, allowNextValue: false, outer: outer);
+        foreach (var key in select.GroupBy) { ValidateFunctionCalls(key, allowNextValue: false, outer: outer); }
+        ValidateFunctionCalls(select.Having, allowNextValue: false, outer: outer);
+        for (int i = 0; i < select.DistinctOn.Count; i++) { ValidateFunctionCalls(select.DistinctOn[i], allowNextValue: false, allowWindows: true, outer: outer); }
+        foreach (var order in select.OrderBy) { ValidateFunctionCalls(order.Expression, allowNextValue: false, allowWindows: true, outer: outer); }
+        ValidateFunctionCalls(select.Limit, allowNextValue: false, outer: outer);
+        ValidateFunctionCalls(select.Offset, allowNextValue: false, outer: outer);
     }
 
     private void RecordSequenceUsage(SqlExpression? expression)
@@ -220,7 +224,8 @@ internal sealed partial class SqlPlanner
         names.DynamicNames = true;
     }
 
-    private void ValidateFunctionCalls(SqlExpression? expression, bool allowNextValue = true, bool allowWindows = false, bool dmlValue = false)
+    private void ValidateFunctionCalls(SqlExpression? expression, bool allowNextValue = true, bool allowWindows = false, bool dmlValue = false,
+        SqlFunctionNesting outer = default)
     {
         if (!allowNextValue && expression is SqlNextValueExpression)
         { throw new SqlPlanningException("CS03076", ErrorMessages.SequencePositionUnsupported, expression.Location); }
@@ -248,32 +253,46 @@ internal sealed partial class SqlPlanner
             // Children treats a query body as opaque; its own clauses are checked here.
             case SqlSubqueryExpression scalar:
                 if (dmlValue) { (_queryScopes ??= new()).HasDmlValueSubquery = true; }
-                ValidateFunctionCalls(scalar.Select, allowNextValue: false);
+                ValidateFunctionCalls(scalar.Select, allowNextValue: false, outer: outer.Subquery());
                 break;
             case SqlExistsExpression exists:
-                ValidateFunctionCalls(exists.Subquery, allowNextValue: false);
+                ValidateFunctionCalls(exists.Subquery, allowNextValue: false, outer: outer.Subquery());
                 break;
             case SqlInExpression { Subquery: not null } membership:
-                ValidateFunctionCalls(membership.Subquery, allowNextValue: false);
+                ValidateFunctionCalls(membership.Subquery, allowNextValue: false, outer: outer.Subquery());
                 break;
             case SqlQuantifiedComparisonExpression quantified:
-                ValidateFunctionCalls(quantified.Subquery, allowNextValue: false);
+                ValidateFunctionCalls(quantified.Subquery, allowNextValue: false, outer: outer.Subquery());
                 break;
         }
 
+        int position = 0;
         foreach (var child in Children(expression))
         {
             ValidateFunctionCalls(child, allowNextValue && expression is not (SqlCaseExpression or SqlWindowExpression) &&
                 !(expression is SqlFunctionCallExpression parent && (ReferenceEquals(parent.Filter, child) ||
                 _functions.Catalog.IsAggregate(parent.FunctionName) || parent.FunctionName.Equals("COALESCE", StringComparison.OrdinalIgnoreCase) ||
                 parent.FunctionName.Equals("NULLIF", StringComparison.OrdinalIgnoreCase))),
-                allowWindows && expression is not SqlWindowExpression && !(expression is SqlFunctionCallExpression aggregate && IsAggregate(aggregate)), dmlValue);
+                allowWindows && expression is not SqlWindowExpression && !(expression is SqlFunctionCallExpression aggregate && IsAggregate(aggregate)),
+                dmlValue, outer.ChildPath(expression, position++));
         }
 
-        if (expression is SqlFunctionCallExpression call && _functions.ViewCalls?.ContainsKey(call) != true)
+        if (expression is SqlFunctionCallExpression call)
         {
-            if (IsGrouping(call)) { (_queryScopes ??= new()).HasGroupingCalls = true; }
-            CheckCall(call, _functions.Catalog);
+            if (_functions.ViewCalls?.ContainsKey(call) != true)
+            {
+                if (IsGrouping(call)) { (_queryScopes ??= new()).HasGroupingCalls = true; }
+                CheckCall(call, _functions.Catalog);
+            }
+            if (_functions.Catalog.HasApplicationFunctions && _functions.Catalog.TryGetOverloads(call.FunctionName, out var overloads))
+            {
+                foreach (var candidate in overloads)
+                {
+                    if (candidate is not SqlExpressionFunction) { continue; }
+                    outer.Descend().Record(call, this);
+                    break;
+                }
+            }
         }
     }
 

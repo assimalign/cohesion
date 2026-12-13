@@ -18,7 +18,9 @@ internal sealed partial class SqlPlanExecutor
     // Unsupported operator owners keep their dispatcher and their existing ledger.
     internal Task<DatabaseResult> ExecuteRootAsync(SqlPlan plan, SqlStatementContext statement,
         CancellationToken cancellationToken, SqlDatabaseSession? spillOwner, Location? location = null)
-        => plan is SqlCreateTableAsPlan tableAs && spillOwner?.Database.Engine.TempSpace is not null
+        => (_expressionFlags & functionStatement) != 0
+            ? ExecuteFunctionStatementAsync(plan, statement, cancellationToken, spillOwner, location)
+            : plan is SqlCreateTableAsPlan tableAs && spillOwner?.Database.Engine.TempSpace is not null
             && !plan.ContainsRecursion && !PlanUsesJson(plan, cancellationToken) && CanSpillTableAs(tableAs, cancellationToken)
             ? ExecuteSpillRootAsync(plan, statement, cancellationToken, spillOwner, location)
             : CanExecuteSpillSelect(plan, spillOwner, cancellationToken)

@@ -64,6 +64,9 @@
   <data name="PartialPrimaryKey" xml:space="preserve"><value>A primary key cannot have an index predicate.</value></data>
   <data name="PartialPredicateInvalid" xml:space="preserve"><value>An index predicate must be immutable and row-local; parameters, sequences, subqueries, aggregates and windows are prohibited.</value></data>
   <data name="PartialPredicateUnprepared" xml:space="preserve"><value>Index predicate membership was not prepared before applying the write.</value></data>
+  <data name="FunctionIndexBusy" xml:space="preserve"><value>Cannot validate partial index '{0}' while its table is busy. Retry the function replacement in a new transaction.</value></data>
+  <data name="FunctionIndexStale" xml:space="preserve"><value>Function definitions changed before the write to partial index '{0}'. Retry the statement in a new transaction.</value></data>
+  <data name="FunctionIndexMembership" xml:space="preserve"><value>Replacing the function would change which rows belong to partial index '{0}' on '{1}.{2}'. Drop the index before replacing the function, then recreate it.</value></data>
   <data name="PartialPredicateUnavailable" xml:space="preserve"><value>whose persisted immutable function contract this engine cannot resolve</value></data>
   <data name="PartialPredicateCastUnavailable" xml:space="preserve"><value>whose reachable cast from {0} to {1} is application-registered and has no immutable contract</value></data>
   <data name="PartialPredicateDomainUnavailable" xml:space="preserve"><value>whose domain {0} no longer has an immutable check</value></data>
@@ -366,6 +369,8 @@
   <data name="ViewReadOnly" xml:space="preserve"><value>View &#x27;{0}.{1}&#x27; is read-only; this statement requires a table.</value></data>
   <data name="ViewMissing" xml:space="preserve"><value>View &#x27;{0}.{1}&#x27; does not exist.</value></data>
   <data name="EngineViewDependent" xml:space="preserve"><value>Cannot change the object because view '{0}.{1}' depends on it.</value></data>
+  <data name="FunctionChangeDependent" xml:space="preserve"><value>Cannot change '{0}' because function '{1}' depends on it.</value></data>
+  <data name="FunctionDropDependent" xml:space="preserve"><value>Cannot drop '{0}' because function '{1}' depends on it.</value></data>
   <data name="ViewLoadInvalid" xml:space="preserve"><value>{0} cannot be loaded as a query. {1}</value></data>
   <data name="EngineViewDropDependent" xml:space="preserve"><value>Cannot drop '{0}' because other objects depend on it: view '{1}.{2}' depends on it.</value></data>
   <data name="ViewBindingFailed" xml:space="preserve"><value>View '{0}.{1}' cannot be bound. {2}</value></data>
@@ -484,6 +489,8 @@
   <data name="ResultDeliveryFailed" xml:space="preserve"><value>The statement result could not be delivered.</value></data>
   <data name="ResultRowTooLarge" xml:space="preserve"><value>The encoded result row is {0} bytes, exceeding the wire payload limit of {1} bytes.</value></data>
   <data name="TransactionFailureCause" xml:space="preserve"><value> Cause: {0}</value></data>
+  <data name="FunctionReplacementTransaction" xml:space="preserve"><value>A transaction can replace one existing SQL function. Run data changes, SET CONSTRAINTS and other definition changes in separate transactions.</value></data>
+  <data name="FunctionReplacementConflict" xml:space="preserve"><value>The catalog changed while the function replacement was pending. Retry the replacement in a new transaction.</value></data>
   <data name="StatementTableChanged" xml:space="preserve"><value>Table '{0}.{1}' changed while the statement was waiting. Retry the statement in a fresh transaction.</value></data>
   <data name="ResultHeaderTooLarge" xml:space="preserve"><value>The encoded result header is {0} bytes, exceeding the wire payload limit of {1} bytes.</value></data>
   <data name="ColumnTextConversionFailed" xml:space="preserve"><value>Column '{0}': cannot store text as {1}. {2}</value></data>
@@ -1158,4 +1165,11 @@
     <value>SELECT DISTINCT ON expressions must match the initial ORDER BY expressions.</value>
   </data>
   <data name="CheckSubquery" xml:space="preserve"><value>cannot use subquery in check constraint</value></data>
+  <data name="FunctionReturnChanged" xml:space="preserve"><value>Cannot change return type of existing function '{0}'.</value></data>
+  <data name="FunctionParameterChanged" xml:space="preserve"><value>Cannot change name of input parameter '{0}'.</value></data>
+  <data name="FunctionParameterTypeChanged" xml:space="preserve"><value>Cannot change input types of existing function '{0}' within its storage signature.</value></data>
+  <data name="FunctionReadsRelation" xml:space="preserve"><value>Function '{0}' reads a relation and cannot be IMMUTABLE.</value></data>
+  <data name="FunctionDefaultRead" xml:space="preserve"><value>Function '{0}' reads a relation. A DEFAULT cannot contain a subquery.</value></data>
+  <data name="FunctionQueryContext" xml:space="preserve"><value>A SQL query body requires its calling statement.</value></data>
+  <data name="FunctionQueryContract" xml:space="preserve"><value>The stored SQL query body of '{0}' no longer has its declared dependencies.</value></data>
 </root>

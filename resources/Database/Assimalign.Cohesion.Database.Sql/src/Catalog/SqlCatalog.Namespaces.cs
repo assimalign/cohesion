@@ -124,6 +124,8 @@ public sealed partial class SqlCatalog
             {
                 throw new SqlCatalogException("CS03030", string.Format(CultureInfo.CurrentCulture, ErrorMessages.EngineNamespaceDependentObjects, schema.Value.Name));
             }
+            foreach (var slot in objects) { EnsureNoFunctionReads(slot.Table); }
+            foreach (var slot in droppedViews.Values) { EnsureNoFunctionReads(slot.Value); }
             var identities = objects.Select(slot => slot.Table.ObjectId).ToHashSet();
             bool ReferencesDropped(SqlCatalogConstraint constraint) => constraint.Kind == SqlCatalogConstraintKind.Reference &&
                 constraint.ReferencedSchema!.Equals(name, StringComparison.OrdinalIgnoreCase) &&

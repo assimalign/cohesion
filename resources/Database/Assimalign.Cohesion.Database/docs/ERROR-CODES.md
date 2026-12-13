@@ -201,7 +201,7 @@ structured-carrier messages remain unprefixed.
 | New (#1792) | CS01073 | A derived body references a preceding FROM item without LATERAL. The hint to add the keyword appears when the intervening joins permit that reference (42P01 for a table, 42703 for an unqualified column) |
 | New (#1793) | CS01074 | An ORDER BY expression precedes a still-unmatched DISTINCT ON key (42P10) |
 | New | CS01075 | Subquery in a CHECK constraint, including domain CHECK (permanent refusal, 0A000) |
-| New | CS01076 | Subquery in a DEFAULT expression, including a domain DEFAULT (permanent refusal, 0A000) |
+| New | CS01076 | Subquery in a DEFAULT expression, including a domain DEFAULT or an indirect read through a SQL function (permanent refusal, 0A000) |
 | New | CS01077 | SELECT INTO in a COPY query (permanent refusal, 0A000) |
 | New | CS01078 | Utility command in a COPY query (permanent refusal, 0A000) |
 | COHSQLE001 | CS02001 | Values/types |
@@ -301,9 +301,14 @@ structured-carrier messages remain unprefixed.
 | COHSQLS003 | CS03203 | Schema/constraints |
 | COHSQLS004 | CS03204 | Schema/constraints |
 | COHSQLS005 | CS03205 | Schema/constraints |
-| COHSQLD001 | CS03301 | Schema/constraints |
-| COHSQLD002 | CS03302 | Schema/constraints |
+| COHSQLD001 | CS03301 | Invalid SQL definition, including recursive calls or incompatible volatility |
+| COHSQLD002 | CS03302 | A dependent object blocks DROP or ALTER, including a query in a SQL function (2BP01) |
 | COHSQLD003 | CS03303 | Schema/constraints |
+| New | CS03304 | CREATE OR REPLACE FUNCTION changes the existing return type (42P13) |
+| New | CS03305 | Replacement renames an existing input parameter (42P13) |
+| New | CS03306 | Replacement changes an input type within the same storage signature |
+| New | CS03307 | An IMMUTABLE function has a scalar query body |
+| New | CS03308 | Replacing a function would change partial-index membership for a live row |
 | COHSQLC001 | CS03401 | Schema/constraints |
 | COHSQLT001 | CS04001 | Transactions/locking |
 | COHSQLT002 | CS04002 | Transactions/locking |

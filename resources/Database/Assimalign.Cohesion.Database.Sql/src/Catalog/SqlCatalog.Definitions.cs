@@ -17,6 +17,43 @@ namespace Assimalign.Cohesion.Database.Sql.Catalog;
 
 public sealed partial class SqlCatalog
 {
+    internal event Action<string>? FunctionInvalidated;
+
+    // The immutable replacement and all its bindings are prepared before entering
+    // the metadata lock. Only a confirmed catalog transaction can publish them.
+    internal ValueTask ReplaceFunctionAsync(SqlCatalogFunction previous, SqlCatalogFunction replacement,
+        SqlCatalogScriptPublication? publication, Action publish, CancellationToken cancellationToken,
+        ulong? expectedGeneration = null)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        string key = replacement.Signature;
+        byte[] record = new DatabaseKeyWriter().AppendInt32(functionRecordKind)
+            .AppendString(JsonSerializer.Serialize(replacement, SqlCatalogJsonContext.Default.SqlCatalogFunction), Collation.Binary).ToArray();
+        if (record.Length > SlottedPage.MaxRecordSize)
+        {
+            throw new SqlCatalogException("CS05042", string.Format(System.Globalization.CultureInfo.CurrentCulture,
+                ErrorMessages.CreateDefinitionAsyncSqlCatalog, key, SlottedPage.MaxRecordSize));
+        }
+        lock (_sync)
+        {
+            ThrowIfOffline();
+            if (expectedGeneration is { } generation && generation != DdlGeneration ||
+                !_functions.TryGetValue(key, out var slot) || !ReferenceEquals(slot.Value, previous))
+            { throw new SqlCatalogException("CS04064", ErrorMessages.FunctionReplacementConflict); }
+            using var admission = TransactionCheckpointInterlock.ForStorage(_storage).Enter("SqlCatalog",
+                cancellationToken: cancellationToken, waitForAdmission: false);
+            using var transaction = _storage.BeginTransaction("SqlCatalog");
+            var location = UpsertRecord(transaction, slot.Location, record);
+            var next = new DefinitionSlot<SqlCatalogFunction>(replacement, location);
+            CommitCatalogChange(transaction, publication: publication, actualObject: "F:" + key,
+                parameterTypes: replacement.ParameterTypes);
+            _functions[key] = next;
+            publish();
+        }
+        FunctionInvalidated?.Invoke(key);
+        return default;
+    }
+
     private const int functionRecordKind = 10;
     private const int domainRecordKind = 11;
     private readonly Dictionary<string, DefinitionSlot<SqlCatalogFunction>> _functions = new(StringComparer.OrdinalIgnoreCase);
@@ -266,6 +303,7 @@ public sealed partial class SqlCatalog
                 parameterTypes: requestedParameterTypes);
             directory.Remove(key);
         }
+        if (typeof(T) == typeof(SqlCatalogFunction)) { FunctionInvalidated?.Invoke(key); }
         return default;
     }
 

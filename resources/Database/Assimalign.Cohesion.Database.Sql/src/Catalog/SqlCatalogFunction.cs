@@ -18,7 +18,7 @@ public sealed class SqlCatalogFunction
     /// <param name="volatility">The volatility keyword.</param>
     /// <param name="isStrict">Whether NULL arguments bypass execution.</param>
     /// <param name="body">The canonical SQL expression body.</param>
-    /// <param name="dependencies">The function signature and domain dependency identities.</param>
+    /// <param name="dependencies">The function, domain, table, column and view dependency identities.</param>
     /// <param name="owner">The durable owner.</param>
     /// <param name="owningSchema">The owning schema, or null for an ad-hoc definition.</param>
     /// <param name="bodyFunctionCalls">Resolved normalized function signatures in expression preorder, retaining repeated calls.</param>
@@ -85,7 +85,9 @@ public sealed class SqlCatalogFunction
     /// <summary>Gets the canonical SQL expression body.</summary>
     public string Body { get; }
 
-    /// <summary>Gets the function signature and domain dependency identities.</summary>
+    /// <summary>
+    /// Gets the identities of functions, domains, tables, columns and views used by this definition.
+    /// </summary>
     public IReadOnlyList<string> Dependencies { get; }
 
     /// <summary>Gets the expression's resolved normalized function signatures in preorder.</summary>

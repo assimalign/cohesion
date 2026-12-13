@@ -221,7 +221,9 @@ public sealed partial class SqlQueryParser : QueryParser
             RejectLexicalErrors(preflightLexer);
             int lexicalCount = _parseDiagnostics.Count;
             bool copyQuery = expression is SqlCopyToExpression && PositionCopyQueryScan(ref preflightLexer);
-            hasUnsupportedClause = TryFindUnsupportedClause(preflightLexer, copyQuery, out unsupportedClause, out unsupportedLocation);
+            hasUnsupportedClause = TryFindUnsupportedClause(preflightLexer,
+                expression is SqlCreateFunctionExpression { Body: SqlSubqueryExpression }, copyQuery,
+                out unsupportedClause, out unsupportedLocation);
             int preflightClauseStart = hasUnsupportedClause ? unsupportedLocation.Start : -1;
             int syntaxCount = _mergeSourceRecovery is { } recovery && recovery.Position == preflightClauseStart
                 ? recovery.DiagnosticCount : syntaxDiagnostics.Length;
@@ -1076,6 +1078,7 @@ public sealed partial class SqlQueryParser : QueryParser
 
     private bool TryFindUnsupportedClause(
         TokenLexer lexer,
+        bool scalarFunctionBody,
         bool copyQuery,
         out string clause,
         out Location location)
@@ -1138,6 +1141,11 @@ public sealed partial class SqlQueryParser : QueryParser
                 continue;
             }
             firstToken ??= token == "(" ? "SELECT" : token;
+            if (scalarFunctionBody && IsKeyword(ref lexer, "RETURN"))
+            {
+                // The parsed RETURN owns the entire scalar query, including its nested SELECTs.
+                firstToken = "SELECT";
+            }
             // Namespace words stay contextual. Their dedicated grammar owns the complete
             // clause gate and named exclusions, including CASCADE/RESTRICT independently
             // of the referential-action capabilities.

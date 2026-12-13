@@ -20,6 +20,11 @@ public sealed class SqlCreateFunctionExpression : SqlQueryExpression
         Body = body;
     }
 
+    /// <summary>
+    /// Gets whether CREATE OR REPLACE may update the existing function with this signature.
+    /// </summary>
+    public bool OrReplace { get; internal init; }
+
     /// <summary>Gets the function name.</summary>
     public string Name { get; }
 
@@ -32,7 +37,9 @@ public sealed class SqlCreateFunctionExpression : SqlQueryExpression
     /// <summary>Gets the volatility keyword; VOLATILE by default.</summary>
     public string Volatility { get; }
 
-    /// <summary>Gets the whether a NULL argument bypasses the body.</summary>
+    /// <summary>
+    /// Gets whether a NULL argument bypasses the body.
+    /// </summary>
     public bool IsStrict { get; }
 
     /// <summary>Gets the single expression body.</summary>

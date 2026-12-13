@@ -20,6 +20,14 @@ public sealed partial class SqlQueryParser
         Advance(ref lexer); // consume CREATE
 
         var header = lexer;
+        if (IsKeyword(ref header, "OR") && MoveTypeLookahead(ref header) &&
+            IsKeywordOrFunction(ref header, "REPLACE") && MoveTypeLookahead(ref header) &&
+            IsKeyword(ref header, "FUNCTION"))
+        {
+            lexer = header;
+            return ParseCreateFunction(ref lexer, pos, orReplace: true);
+        }
+        header = lexer;
         string modifiers = "";
         while (IsWord(ref header, "OR") || IsKeywordOrFunction(ref header, "REPLACE") || IsWord(ref header, "MATERIALIZED") ||
             IsWord(ref header, "RECURSIVE") || IsWord(ref header, "TEMP") || IsWord(ref header, "TEMPORARY"))
@@ -45,7 +53,7 @@ public sealed partial class SqlQueryParser
 
         if (IsKeyword(ref lexer, "FUNCTION"))
         {
-            return ParseCreateFunction(ref lexer, pos);
+            return ParseCreateFunction(ref lexer, pos, orReplace: false);
         }
         if (IsKeyword(ref lexer, "DOMAIN"))
         {

@@ -56,6 +56,7 @@ internal sealed partial class SqlExpressionEvaluator
 
     private void RecordViewCall(SqlFunctionCallExpression call, SqlFunction function)
     {
+        if (function is SqlExpressionFunction sql) { sql.Nesting.ValidateCall(call); }
         if (_functions.ViewCalls is SqlViewCallCapture capture) { capture[call] = SqlDefinitionBinder.Key(function); }
     }
 
