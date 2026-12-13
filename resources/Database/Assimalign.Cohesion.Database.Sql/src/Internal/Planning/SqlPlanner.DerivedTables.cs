@@ -18,8 +18,10 @@ internal sealed partial class SqlPlanner
     private SqlProjectionMetadata? CaptureProjectionMetadata(SqlCollationCandidate candidate, SqlCatalogColumn? source = null,
         SqlExpression? expression = null, SqlExpressionEvaluator? evaluator = null)
     {
-        if (ViewDefinitionBinding is null && !_inferringTableOutput && !InDerivedBody && _commonTableState?.BindingOperands is null && !(_queryScopes?.SetOperandDepth > 0)) { return null; }
-        SqlType? declared = expression is null ? null : UnwrapCollation(expression) switch
+        bool relationOutput = ViewDefinitionBinding is not null || _inferringTableOutput || InDerivedBody ||
+            _commonTableState?.BindingOperands is not null || _queryScopes?.SetOperandDepth > 0;
+        if (!relationOutput && !_inferringCopyOutput) { return null; }
+        SqlType? declared = expression is null || !relationOutput ? null : UnwrapCollation(expression) switch
         {
             SqlCastExpression cast => SqlDefinitionBinder.ResolveType(cast.TargetType, _functions, cast.Location),
             SqlJsonFunctionExpression json => evaluator!.JsonReturning(json),

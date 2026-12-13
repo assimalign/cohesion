@@ -38,9 +38,15 @@ CTAS, quota-zero and exact grant boundaries, crash-image convergence and during-
 live-heap checks that reject retained partition rows and per-row boxes. Oversized single
 partitions retain the existing window refusal pending paged partition access.
 
-## COPY table export grammar (#1724)
+## COPY export grammar
 
-SqlCopyToExpression retains the ordered table column list and immutable resolved SqlCopyOptions.
+SqlCopyToExpression carries a table with an ordered column list or a query body. The
+query form parses SELECT, set operations and WITH through the ordinary query grammar.
+Its capability scan begins inside the opening parenthesis and ends at the matching close,
+so a root CTE and nested SELECTs have the same scope as in a standalone query.
+Both forms retain immutable resolved SqlCopyOptions and use the existing COPY TO STDOUT
+profile clause. SELECT INTO and utility statements have permanent refusals CS01077 and
+CS01078. Data-modifying statements and CTE bodies use CK00001.
 COPY and its option words remain contextual, preserving every existing identifier and persisted
 expression. The profile adds COPY TO STDOUT beside TRUNCATE (+1 clause). The parser validates
 option duplicates and incompatibilities before execution; the renderer emits explicit defaults.

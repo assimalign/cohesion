@@ -211,11 +211,20 @@ is counted by storage and does not replace completion. EXPLAIN changes no fields
 adds spilled_bytes, spill_peak_bytes, spill_runs and spill_merge_passes only after a spill.
 SqlSortSpillConformanceTests is the executable differential, lifetime, memory and wire corpus.
 
-## COPY TO STDOUT (#1724, SQ-C1)
+## COPY TO STDOUT
 
 `COPY table [(column, ...)] TO STDOUT [WITH] [(option, ...)]` exports a physical table
 in written column order, or every live column in catalog order. Row order is unspecified.
-Column binding is case-insensitive; HEADER uses the catalog spelling. COPY and option words are
+Column binding is case-insensitive and HEADER uses the catalog spelling.
+
+`COPY (query) TO STDOUT [WITH] [(option, ...)]` exports the ordinary SELECT result,
+including its output names, aliases, row order and access to views. The source accepts
+set operations, grouping parentheses, ORDER BY, scalar subqueries in LIMIT and
+WITH or WITH RECURSIVE. Write projections and aliases in the query itself. A column list
+after its closing parenthesis fails with CS00003. Parameter references use ordinary SELECT
+syntax. The embedded and remote COPY calls take statement text and supply zero parameters.
+
+Both forms use the same field encoder and options. COPY and option words are
 contextual identifiers. Parenthesized options support FORMAT text/csv, DELIMITER, NULL,
 HEADER [boolean], QUOTE, ESCAPE, FORCE_QUOTE * or (columns), and ENCODING UTF8/'UTF-8'/UNICODE.
 Scalar option arguments accept strings, words and signed numbers. Unquoted option words fold to
@@ -237,7 +246,9 @@ These rules follow local PostgreSQL `src/backend/commands/copy.c:389-473,581-780
 `src/common/encnames.c:194-197,519-560`.
 
 Text escapes backslash, delimiter, backspace, form feed, LF, CR, tab and vertical tab. NULL is
-written verbatim. CSV quotes fields matching the NULL marker or containing delimiter, quote,
+written verbatim. A custom text NULL marker can also be the spelling of an ordinary value.
+For example, the marker `nil` makes both SQL NULL and the string `'nil'` produce the bytes
+`nil`. CSV quotes fields matching the NULL marker or containing delimiter, quote,
 CR or LF; it also quotes a single-column `\.`. Inside quotes, quote and escape characters are
 prefixed with ESCAPE. FORCE_QUOTE affects non-NULL data only; headers use ordinary escaping.
 This follows PostgreSQL `src/backend/commands/copyto.c:231-250,1443-1708`.
@@ -255,17 +266,28 @@ lowercase `\x` hex spelling, without its configurable escape output. Integers, d
 scale, TEXT/VARCHAR, DATE and UUID have the same ordinary spelling within engine type ranges.
 Custom casts own their representation; malformed UTF-16 output refuses with existing CS05045. No PostgreSQL binary compatibility is implied.
 
-Files, PROGRAM, binary, query-form export, views and COPY FROM use CK00001. PostgreSQL's file
+Files, PROGRAM, binary, direct table-form exports of views and COPY FROM use CK00001. PostgreSQL's file
 privilege alternative is `src/backend/commands/copy.c:74-110`; Cohesion deliberately refuses it.
 COPY inside BEGIN uses CS04075. Embedded consumers use SqlDatabaseSession.CopyToAsync;
 remote consumers use SqlConnection.CopyToAsync with separately negotiated sql.outbound-stream.
-Ordinary Execute/Query has no export sink and refuses COPY with CS05096. COPY FROM remains
-gated by #1656/#1545; query-form export remains gated by bounded query production (#1523).
+Ordinary Execute/Query has no export sink and refuses COPY with CS05096.
 
-One statement snapshot covers binding, row reads and delivery.
+SELECT INTO fails with CS01077, `COPY (SELECT INTO) is not supported`. A utility command
+fails with CS01078, `COPY query must not be a utility command`. Both messages follow
+the PostgreSQL 16.15 backend check. Its grammar also rejects direct utility commands
+before that check. PostgreSQL executes INSERT, UPDATE and DELETE with RETURNING and permits a
+data-modifying CTE in the source. These forms receive CK00001 here. Standalone VALUES
+has no query production in this dialect and receives CK00001. EXPLAIN COPY retains CK00001.
+[PostgreSQL COPY grammar](https://github.com/postgres/postgres/blob/7d3e000c5961a544302072058a1184e9a588837b/src/backend/parser/gram.y#L3323-L3338),
+[query planning and refusals](https://github.com/postgres/postgres/blob/7d3e000c5961a544302072058a1184e9a588837b/src/backend/commands/copyto.c#L450-L570).
+
+One statement snapshot covers binding, row reads and delivery. Query export materializes
+the result against the SELECT statement memory budget before sending CopyStart. A spillable
+result that exceeds its grant uses statement temporary space. When memory and spill headroom
+cannot admit the result, COPY returns CS05067 before the first output frame.
 Each data frame has an empty delivery acknowledgment; the one-frame window bounds queued bytes
 even on transports without backpressure. The 16 KiB byte buffer fills across rows before sending,
-so delivery round trips scale with encoded bytes. The producer retains one row, one nonlocking
+so delivery round trips scale with encoded bytes. The table producer retains one row, one nonlocking
 page pin, a reusable row encoder and the table-scoped iterator's 8-byte entry per table page.
 It takes no writer, row or object locks. Its physical iterator visits only the target's data
 pages, excluding unrelated tables and indexes. COPY waits for deferred migration admission before
@@ -1595,7 +1617,8 @@ src/backend/commands/tablecmds.c:2033-2090 and src/backend/catalog/heap.c:3701-3
 With INSERT ... ON CONFLICT (#1118), DML RETURNING (#1117), persisted CREATE/DROP VIEW (#1124), CREATE/DROP SCHEMA (#1030), set operations (#1114), quantified comparisons (#1718), UPDATE ... FROM / DELETE ... USING (#1714), TRUNCATE and CREATE TABLE AS (#1716), table COPY TO STDOUT (#1724, +1 clause), SQL/JSON path functions JSON_VALUE, JSON_QUERY and JSON_EXISTS (#1722, +3 clauses), MERGE (#1715), aggregate FILTER (#1720), grouping sets (#1720), and sequence DDL, NEXT VALUE FOR and DISCARD ALL (#1717), window functions, frame modes, exclusion and NULL treatment (#1526) and identity, SERIAL and OVERRIDING forms (#1717), and foreign-key ON UPDATE declarations (#1723, SQ-F1), plus isolation options and SET TRANSACTION (#1012) and named savepoints (+3 clauses, #1726), and partial index predicates (#1630, SQ-P1), plus per-column index ordering (#1631, SQ-K1), NATURAL joins and LATERAL subqueries (#1792, one clause each), and two clauses for foreign-key timing and SET CONSTRAINTS (#1794), explicit SELECT ALL, SIMILAR TO and CREATE INDEX INCLUDE bring the profile to **98 of 98 declared clauses** measured against the live SQL engine, including MERGE actions and RETURNING. WITH RECURSIVE (#1719, SQ-R1/SQ-R2) includes one measured clause with demand-driven recursive fixpoints.
 Scalar subqueries in assignments, VALUES rows, row counts and SQL function bodies reuse the
 measured SUBQUERY clause. CREATE OR REPLACE FUNCTION, LANGUAGE SQL and BEGIN ATOMIC add
-no named clause or reserved word. The profile remains **98/98**.
+no named clause or reserved word.
+Table and query exports share the COPY TO STDOUT clause. The profile remains **98/98**.
 The UNIQUE KEYS modifier of IS JSON uses existing expression syntax (+0 declared clauses).
 Phase 22 measured 33 of 49.
 The earlier 32/48 figure included `JOIN`, `GROUP BY`, `HAVING`, and `SUBQUERY`,
@@ -1635,7 +1658,7 @@ All declared clauses have execution coverage. The boundaries below describe each
 | `CREATE TABLE AS` | Supported | Optional complete output names and WITH [NO] DATA; unpublished durable build and atomic publication. See the CTAS contract above. |
 | `ALTER TABLE` | Supported subset, measured | ADD/DROP COLUMN and ADD/DROP CONSTRAINT execute. Full-definition `ALTER COLUMN c <type> [NULL | NOT NULL] [DEFAULT expression]` retains the validation-only path for nullability, length and precision when storage type, scale, collation and domain stay unchanged; DEFAULT changes on that path use SET/DROP DEFAULT. Tightening and every CHAR length change validate existing values and refuse repadding through that path. Storage-type, scale, domain and collation changes use the shared rewrite; full-definition identity-type changes retain their refusal. RENAME TO, RENAME [COLUMN], ALTER [COLUMN] SET/DROP DEFAULT and SET/DROP NOT NULL also execute (#1122). PostgreSQL TYPE/SET DATA TYPE with optional COLLATE/USING execute through the exclusive rewrite (#1447); see the ALTER TYPE contract below. ADD COLUMN nonvolatile defaults backfill old-row reads and apply to subsequent inserts that omit the column; explicit NULL follows nullability. Nullable additions without a default read NULL. NOT NULL additions to populated tables require a non-null default. Invalid defaults reject before mutation; expression defaults follow the fast-default contract below. Column COLLATE persists and governs default comparisons. See the default, atomicity and MVCC contract below (#1023). DROP COLUMN changes only the catalog: it rewrites no row, survives a crash at any point on one definition, and SELECTs running beside it read every value in its own column; see the DROP COLUMN contract below (#1241). |
 | `TRUNCATE` | Supported | Table lists, per-table ONLY, CONTINUE/RESTART IDENTITY and CASCADE/RESTRICT; auto-commit only; old snapshots retain their rows and defer storage reclamation. See the contract below. |
-| `COPY table [(columns)] TO STDOUT` | Supported | Snapshot-consistent UTF-8 text/CSV, parenthesized PostgreSQL options and bounded outbound streaming; explicit transactions, query form, files, PROGRAM and binary refuse with codes. See COPY TO STDOUT above. |
+| `COPY table [(columns)] TO STDOUT` or `COPY (query) TO STDOUT` | Supported | Snapshot-consistent UTF-8 text/CSV with PostgreSQL options. Query exports use the SELECT result and its output names. Explicit transactions, files, PROGRAM and binary refuse with codes. See COPY TO STDOUT above. |
 | `DROP TABLE` | Supported | `IF EXISTS`; returns after catalog unpublication, with page reclamation asynchronous after older readers finish; the name may be recreated immediately |
 | `CREATE SCHEMA` | Supported subset, measured | `CREATE SCHEMA [IF NOT EXISTS] name` persists an empty SQL namespace; AUTHORIZATION and nested schema elements report named `CK00001` errors. Namespace names compare without case and keep their stored spelling. |
 | `DROP SCHEMA` | Supported subset, measured | `DROP SCHEMA [IF EXISTS] name [RESTRICT \| CASCADE]`; omission means RESTRICT. CASCADE removes contained tables/indexes and incoming foreign keys atomically, retaining external child tables. Compiled ownership blocks the operation. `dbo` cannot be dropped. |
@@ -6008,6 +6031,8 @@ pin in the same change.
 | `CS05017` | Error | Invalid aggregate placement or grouping expression |
 | `CS01075` | Error | Subquery in a CHECK constraint (permanent refusal, SQLSTATE 0A000) |
 | `CS01076` | Error | Subquery in a DEFAULT expression, including a table read through a SQL function (permanent refusal, SQLSTATE 0A000) |
+| `CS01077` | Error | SELECT INTO in a COPY source (permanent refusal, SQLSTATE 0A000) |
+| `CS01078` | Error | Utility command in a COPY source (permanent refusal, SQLSTATE 0A000) |
 | `CS02018` | Error | Invalid ordering ordinal, row count or CAST target declaration |
 | `CS01019` | Error | Duplicate target column, key constraint column, PRIMARY KEY declaration, table binding or ambiguous output alias |
 | `CS01020` | Error | No value supplied for a parameter; rejected before rows are read or written |

@@ -119,6 +119,7 @@ internal sealed partial class SqlSchemaProvisioner
     private static IEnumerable<SqlTableReference> References(SqlQueryExpression query)
     {
         RuntimeHelpers.EnsureSufficientExecutionStack();
+        if (query is SqlCopyToExpression { Query: { } sourceQuery }) { query = sourceQuery; }
         IReadOnlyList<SqlCommonTableExpression> commonTables = query switch
         {
             SqlQueryBodyExpression select => select.CommonTables,
@@ -134,8 +135,8 @@ internal sealed partial class SqlSchemaProvisioner
         }
         switch (query)
         {
-            case SqlCopyToExpression copy:
-                yield return copy.Table;
+            case SqlCopyToExpression { Table: { } target }:
+                yield return target;
                 break;
             case SqlExplainExpression explain:
                 foreach (var table in References(explain.Statement))

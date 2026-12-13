@@ -92,7 +92,14 @@ internal sealed partial class SqlPlanner
 
     internal SqlPlan Plan(SqlQueryExpression expression, TransactionSnapshot? snapshot = null,
         int expressionNestingLimit = SqlQueryParserOptions.DefaultExpressionNestingLimit)
+        => Plan(expression, snapshot, out _, expressionNestingLimit);
+
+    internal SqlPlan Plan(SqlQueryExpression expression, TransactionSnapshot? snapshot, out SqlProjection[]? copyCasts,
+        int expressionNestingLimit = SqlQueryParserOptions.DefaultExpressionNestingLimit)
     {
+        copyCasts = null;
+        var copyQuery = (expression as SqlCopyToExpression)?.Query;
+        if (copyQuery is not null) { expression = copyQuery; }
         var planner = this;
         while (true)
         {
@@ -109,7 +116,7 @@ internal sealed partial class SqlPlanner
                     planner.UseTruncateSnapshot(snapshot);
                 }
                 using var nesting = new SqlFunctionNesting.PlanningScope(expressionNestingLimit);
-                var plan = planner.PlanOnce(expression);
+                var plan = copyQuery is null ? planner.PlanOnce(expression) : planner.PlanCopyQuery(copyQuery, out copyCasts);
                 if (_catalog.BindingGeneration == generation)
                 {
                     UsesSqlFunctions = planner.UsesSqlFunctions;

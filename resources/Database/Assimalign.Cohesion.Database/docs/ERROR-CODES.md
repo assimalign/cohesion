@@ -94,6 +94,12 @@ temporary close failures. CS05067 remains the memory/codec/eligibility refusal a
 reports eight undisposed SQL spilled results or exhausted active-reader workspace;
 no new diagnostic identity is allocated.
 
+COPY query result admission reports CS05067 before CopyStart when retained output
+exceeds the statement memory budget and no spill headroom remains. For this export,
+engine quota (CK05001), statement quota (CK05002) and free-space reserve (CK05003)
+refusals during materialization report CS05067. Temporary integrity and I/O failures
+keep their own codes.
+
 ## Sql migration
 
 SQL syntax uses `CS00001`–`CS00099`. `CS00009` is the informational note for an omitted
@@ -196,6 +202,8 @@ structured-carrier messages remain unprefixed.
 | New (#1793) | CS01074 | An ORDER BY expression precedes a still-unmatched DISTINCT ON key (42P10) |
 | New | CS01075 | Subquery in a CHECK constraint, including domain CHECK (permanent refusal, 0A000) |
 | New | CS01076 | Subquery in a DEFAULT expression, including a domain DEFAULT or an indirect read through a SQL function (permanent refusal, 0A000) |
+| New | CS01077 | SELECT INTO in a COPY query (permanent refusal, 0A000) |
+| New | CS01078 | Utility command in a COPY query (permanent refusal, 0A000) |
 | COHSQLE001 | CS02001 | Values/types |
 | COHSQLE002 | CS02002 | Values/types — identity or standalone sequence range exhaustion (#1717) |
 | COHSQLE003 | CS02003 | Values/types |

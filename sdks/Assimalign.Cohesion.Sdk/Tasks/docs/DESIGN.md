@@ -50,7 +50,9 @@ read (owner decision, 2026-12-11: not `appsettings*.json`, which ASP.NET Core to
 own). The MSBuild properties keep their `AppSettings` names, because they name the generated
 settings class, not a file.
 
-The generator merges `appconfig*.json` in ordinal-ignore-case path order.
+The generator merges `appconfig*.json` in ordinal-ignore-case path order. A root `$schema`
+property is skipped: it points an editor at the file's JSON schema (`assets/schemas/README.md`), it
+is not a setting, and as a property name it would not compile.
 Null values do not erase known types, integer/floating-point overlays widen to
 `double`, and incompatible shapes fail the build. Generated binding uses
 explicit `IConfiguration.GetEntry` calls; it does not use reflection, dynamic

@@ -712,7 +712,10 @@ The binding is deliberately **not** reflection-based:
 - **Body size.** `"unbounded"` / `"none"` bind to `null` (no cap); otherwise a
   non-negative integer.
 - **Timeouts.** A `TimeSpan` string (`"00:00:30"`), a bare whole number of
-  seconds, or `"infinite"` / `"-1"` for `Timeout.InfiniteTimeSpan`.
+  seconds, or `"infinite"` / `"-1"` for `Timeout.InfiniteTimeSpan`. The whole number is read
+  before the `TimeSpan` forms, because `TimeSpan.TryParse` reads `"130"` as 130 days; until
+  2026-12-13 the limits' timeouts did exactly that, and only the endpoint handshake timeout read
+  seconds. A whole number too large for a `TimeSpan` fails with the key's path.
 - **Endpoint handshake timeout.** `Http:Endpoints:<name>:HandshakeTimeout` applies to
   `Https`, `Http1s`, `Http2s`, and `Http3` and defaults to 10 seconds (#1311). It accepts a
   `TimeSpan` string or whole seconds (a bare `"3"` means three seconds), with `"infinite"`,
@@ -778,6 +781,28 @@ Not bound: the HTTP/3
 `MaxRequestHeadersFrameSize` and QPACK options, QUIC stream limits, and a client-certificate
 validation callback. The minimum request-body and response data rates are bound
 (`Limits:MinRequestBodyDataRate`, `Limits:MinResponseDataRate`; #1383, #1384).
+
+### Published schema
+
+`assets/schemas/appconfig.web.schema.json` describes every key this binder reads, so an editor can
+validate and complete the `Http` section of `appconfig*.json`. `.github/workflows/schemas.yml`
+publishes it at `https://raw.githubusercontent.com/assimalign/cohesion/schemas/appconfig.web.schema.json`
+(see `assets/schemas/README.md`). The section is the whole of what a Web application configures
+through `appconfig.json` today: the feature packages take their options in code, through their
+registration verbs, and bind no configuration (`web-area.md`, "Builder verbs ship with their
+feature").
+
+`tests/AppConfigSchemaTests.cs` holds the two to each other, in both directions:
+
+- It binds a configuration that sets every key, through a recorder that notes every path the
+  binder reads, and fails when the schema does not describe one, or describes one the binder never
+  reads. A key added to the binder without the schema fails the build of this project's tests.
+- Documents the binder accepts must be valid against the schema, and documents it refuses must
+  not be. The schema states the documented spellings in the documented case, and JSON values in
+  their JSON type: the binder also accepts other casings and quoted numbers, which an editor flags.
+- No other file in `src/` reads configuration, so the binder is the only place a key can be added.
+
+The schema allows every key outside `Http`, because the rest of the file is the application's own.
 
 ### Entry-point defaults (#1047)
 

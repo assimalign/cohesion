@@ -1,0 +1,332 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://raw.githubusercontent.com/assimalign/cohesion/schemas/appconfig.web.schema.json",
+  "title": "Cohesion Web application configuration",
+  "description": "appconfig.json and appconfig.{Environment}.json of an application built with Assimalign.Cohesion.Sdk.Web. Describes every key the Web host reads; any other key is the application's own and is allowed. Environment variables (COHESION_CONFIG__Http__Limits__MaxRequestBodySize) and command-line arguments set the same keys.",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "The schema that describes this file."
+    },
+    "Http": {
+      "allOf": [{ "$ref": "#/definitions/http" }],
+      "description": "The HTTP server. WebApplication.CreateBuilder(args) binds this section when the application configures no listener in code, and Server.UseConfiguration(configuration) binds it on request. A value that is present but cannot be parsed fails the build of the application."
+    }
+  },
+  "additionalProperties": true,
+  "examples": [
+    {
+      "Http": {
+        "Endpoints": {
+          "Public": {
+            "Protocol": "Https",
+            "Host": "0.0.0.0",
+            "Port": 443,
+            "Certificate": { "Path": "certs/site.pem", "KeyPath": "certs/site.key" }
+          },
+          "Quic": {
+            "Protocol": "Http3",
+            "Host": "0.0.0.0",
+            "Port": 443,
+            "HandshakeTimeout": "00:00:10",
+            "Certificate": { "Path": "certs/site.pfx", "Password": "..." }
+          },
+          "Internal": { "Protocol": "Http1", "Host": "localhost", "Port": 8080 }
+        },
+        "Limits": {
+          "MaxConcurrentConnections": 1000,
+          "MaxRequestLineSize": 8192,
+          "MaxRequestHeaderCount": 100,
+          "MaxRequestHeadersTotalSize": 32768,
+          "MaxChunkFramingLineSize": 8192,
+          "MaxRequestBodySize": 30000000,
+          "KeepAliveTimeout": "00:02:10",
+          "RequestHeadersTimeout": "00:00:30",
+          "MinRequestBodyDataRate": { "BytesPerSecond": 240, "GracePeriod": "00:00:05" },
+          "MinResponseDataRate": { "BytesPerSecond": 240, "GracePeriod": "00:00:05" },
+          "Http2": { "MaxStreamsPerConnection": 100, "MaxRequestHeaderListSize": 16384 }
+        }
+      }
+    }
+  ],
+  "definitions": {
+    "http": {
+      "type": "object",
+      "properties": {
+        "AllowAlternateSchemes": {
+          "type": "boolean",
+          "default": false,
+          "description": "Whether cleartext HTTP/2 accepts an https :scheme. Enable only behind a trusted gateway that terminates TLS and forwards the original scheme to an h2c backend."
+        },
+        "AddDateHeader": {
+          "type": "boolean",
+          "default": true,
+          "description": "Whether the server adds a Date header when the application supplies none. Turn off when a trusted proxy supplies Date."
+        },
+        "Endpoints": {
+          "type": "object",
+          "description": "The listeners, keyed by a name of your choice. With no endpoint, an entry-point application serves the endpoint its platform assigned it, or HTTP/1.1 on 127.0.0.1:5000.",
+          "additionalProperties": { "$ref": "#/definitions/endpoint" }
+        },
+        "Limits": {
+          "allOf": [{ "$ref": "#/definitions/limits" }],
+          "description": "Limits applied to every endpoint this section declares. Each endpoint takes the keys of the HTTP versions it serves."
+        }
+      },
+      "additionalProperties": false
+    },
+    "endpoint": {
+      "type": "object",
+      "properties": {
+        "Protocol": {
+          "anyOf": [
+            { "enum": ["Http1", "Http2", "Https", "Http1s", "Http2s", "Http3"] },
+            {
+              "enum": ["Http/1.1", "Http1.1", "h1", "Http/2", "Http2.0", "h2", "Http/3", "Http3.0", "h3"],
+              "description": "Aliases: Http/1.1, Http1.1 and h1 mean Http1; Http/2, Http2.0 and h2 mean Http2; Http/3, Http3.0 and h3 mean Http3.",
+              "doNotSuggest": true
+            }
+          ],
+          "default": "Http1",
+          "description": "Http1 and Http2 are cleartext. Https serves HTTP/2 and HTTP/1.1 over TLS, chosen per connection through ALPN. Http1s and Http2s serve one version over TLS. Http3 serves HTTP/3 over QUIC (Windows, Linux and macOS)."
+        },
+        "Host": {
+          "anyOf": [
+            { "enum": ["localhost", "*", "+", "0.0.0.0", "::", "[::]"] },
+            { "type": "string", "format": "ipv4" },
+            { "type": "string", "format": "ipv6" }
+          ],
+          "default": "localhost",
+          "description": "An IP address, localhost (loopback), * / + / 0.0.0.0 (every IPv4 address) or :: / [::] (every IPv6 address). Host names are not resolved and are refused."
+        },
+        "Port": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535,
+          "description": "The port. 0 asks the operating system for a free one."
+        },
+        "Certificate": {
+          "allOf": [{ "$ref": "#/definitions/certificate" }],
+          "description": "The server certificate. Required by Https, Http1s, Http2s and Http3."
+        },
+        "ClientCertificateMode": {
+          "enum": ["NoCertificate", "AllowCertificate", "RequireCertificate"],
+          "default": "NoCertificate",
+          "description": "Whether the TLS handshake asks for a client certificate. A presented certificate is accepted only when it chains to a root the machine trusts. TLS endpoints only."
+        },
+        "HandshakeTimeout": {
+          "allOf": [{ "$ref": "#/definitions/handshakeTimeout" }],
+          "default": "00:00:10",
+          "description": "How long a TLS or QUIC handshake may take. Zero, a negative value or infinite turns the timeout off. TLS endpoints only."
+        }
+      },
+      "required": ["Port"],
+      "additionalProperties": false,
+      "if": {
+        "properties": { "Protocol": { "enum": ["Https", "Http1s", "Http2s", "Http3", "Http/3", "Http3.0", "h3"] } },
+        "required": ["Protocol"]
+      },
+      "then": { "required": ["Certificate"] },
+      "else": {
+        "properties": { "ClientCertificateMode": { "const": "NoCertificate" } }
+      }
+    },
+    "certificate": {
+      "type": "object",
+      "properties": {
+        "Path": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "A PEM or PKCS#12 (PFX) file. A relative path resolves against the content root."
+        },
+        "KeyPath": {
+          "type": "string",
+          "description": "A separate PEM private key, when Path holds only the certificate."
+        },
+        "Password": {
+          "type": "string",
+          "description": "The password of an encrypted PEM key or a protected PFX file. Keep it out of source control: set it through an environment variable or a secret store."
+        }
+      },
+      "required": ["Path"],
+      "additionalProperties": false
+    },
+    "limits": {
+      "type": "object",
+      "properties": {
+        "MaxConcurrentConnections": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647,
+          "description": "The most connections the server holds open at once, across every endpoint. Unlimited when absent."
+        },
+        "MaxRequestLineSize": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647,
+          "default": 8192,
+          "description": "The longest HTTP/1.1 request line, in octets."
+        },
+        "MaxRequestHeaderCount": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647,
+          "default": 100,
+          "description": "The most header fields an HTTP/1.1 request may carry."
+        },
+        "MaxRequestHeadersTotalSize": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647,
+          "default": 32768,
+          "description": "The largest HTTP/1.1 request header section, in octets."
+        },
+        "MaxChunkFramingLineSize": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647,
+          "default": 8192,
+          "description": "The longest chunk-size line of an HTTP/1.1 chunked request body, in octets."
+        },
+        "MaxRequestBodySize": {
+          "anyOf": [
+            { "type": "integer", "minimum": 0, "maximum": 9223372036854775807 },
+            { "enum": ["unbounded", "none"] }
+          ],
+          "default": 30000000,
+          "description": "The largest request body, in octets, on every HTTP version. unbounded or none removes the cap."
+        },
+        "KeepAliveTimeout": {
+          "allOf": [{ "$ref": "#/definitions/timeout" }],
+          "default": "00:02:10",
+          "description": "How long an idle connection stays open, on every HTTP version."
+        },
+        "RequestHeadersTimeout": {
+          "allOf": [{ "$ref": "#/definitions/timeout" }],
+          "default": "00:00:30",
+          "description": "How long the server waits for a request's headers, on every HTTP version."
+        },
+        "MinRequestBodyDataRate": {
+          "allOf": [{ "$ref": "#/definitions/dataRate" }],
+          "default": { "BytesPerSecond": 240, "GracePeriod": "00:00:05" },
+          "description": "The slowest a client may send a request body before the request is ended, on every HTTP version."
+        },
+        "MinResponseDataRate": {
+          "allOf": [{ "$ref": "#/definitions/dataRate" }],
+          "default": { "BytesPerSecond": 240, "GracePeriod": "00:00:05" },
+          "description": "The slowest a client may read a response before the connection is ended, on every HTTP version."
+        },
+        "Http2": {
+          "allOf": [{ "$ref": "#/definitions/http2Limits" }],
+          "description": "Limits that apply to HTTP/2 connections only."
+        }
+      },
+      "additionalProperties": false
+    },
+    "http2Limits": {
+      "type": "object",
+      "properties": {
+        "MaxStreamsPerConnection": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647,
+          "default": 100,
+          "description": "The most concurrent streams per connection, advertised as SETTINGS_MAX_CONCURRENT_STREAMS."
+        },
+        "MaxRequestHeaderListSize": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647,
+          "default": 16384,
+          "description": "The largest decoded request header list, in octets, advertised as SETTINGS_MAX_HEADER_LIST_SIZE."
+        },
+        "MaxResetStreamsPerWindow": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647,
+          "default": 200,
+          "description": "The most streams a client may reset within FloodDetectionWindow before the connection is ended (rapid reset)."
+        },
+        "MaxSettingsFramesPerWindow": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647,
+          "default": 100,
+          "description": "The most SETTINGS frames a client may send within FloodDetectionWindow."
+        },
+        "MaxPingFramesPerWindow": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647,
+          "default": 100,
+          "description": "The most PING frames a client may send within FloodDetectionWindow."
+        },
+        "FloodDetectionWindow": {
+          "allOf": [{ "$ref": "#/definitions/positiveTimeout" }],
+          "default": "00:00:05",
+          "description": "The sliding window the three frame and reset counts are measured over."
+        }
+      },
+      "additionalProperties": false
+    },
+    "dataRate": {
+      "oneOf": [
+        {
+          "enum": ["none", "disabled"],
+          "description": "Turns the check off."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "BytesPerSecond": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "default": 240,
+              "description": "The minimum rate, in octets per second."
+            },
+            "GracePeriod": {
+              "allOf": [{ "$ref": "#/definitions/positiveTimeout" }],
+              "default": "00:00:05",
+              "description": "How long the rate may stay below the minimum before the check applies."
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "timeSpan": {
+      "type": "string",
+      "pattern": "^(\\d{1,8}\\.)?([01]?\\d|2[0-3]):[0-5]?\\d(:[0-5]?\\d(\\.\\d{1,7})?)?$",
+      "description": "A duration as [d.]hh:mm[:ss[.fffffff]]."
+    },
+    "positiveTimeout": {
+      "description": "A positive duration: a [d.]hh:mm[:ss[.fffffff]] string or a whole number of seconds.",
+      "anyOf": [
+        { "type": "integer", "minimum": 1, "maximum": 922337203685 },
+        {
+          "allOf": [{ "$ref": "#/definitions/timeSpan" }],
+          "not": { "pattern": "^(0+\\.)?0?0:0?0(:0?0(\\.0+)?)?$" }
+        }
+      ]
+    },
+    "timeout": {
+      "description": "A positive duration (a [d.]hh:mm[:ss[.fffffff]] string or a whole number of seconds), or infinite.",
+      "anyOf": [
+        { "$ref": "#/definitions/positiveTimeout" },
+        { "enum": ["infinite", "-1", -1] }
+      ]
+    },
+    "handshakeTimeout": {
+      "description": "A duration (a [-][d.]hh:mm[:ss[.fffffff]] string or a whole number of seconds), or infinite.",
+      "anyOf": [
+        { "type": "integer", "minimum": -922337203685, "maximum": 922337203685 },
+        {
+          "type": "string",
+          "pattern": "^-?(\\d{1,8}\\.)?([01]?\\d|2[0-3]):[0-5]?\\d(:[0-5]?\\d(\\.\\d{1,7})?)?$"
+        },
+        { "enum": ["infinite", "-1"] }
+      ]
+    }
+  }
+}

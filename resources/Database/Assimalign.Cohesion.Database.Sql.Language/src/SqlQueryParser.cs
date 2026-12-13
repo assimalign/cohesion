@@ -220,8 +220,9 @@ public sealed partial class SqlQueryParser : QueryParser
             _parseDiagnostics.Clear();
             RejectLexicalErrors(preflightLexer);
             int lexicalCount = _parseDiagnostics.Count;
+            bool copyQuery = expression is SqlCopyToExpression && PositionCopyQueryScan(ref preflightLexer);
             hasUnsupportedClause = TryFindUnsupportedClause(preflightLexer,
-                expression is SqlCreateFunctionExpression { Body: SqlSubqueryExpression },
+                expression is SqlCreateFunctionExpression { Body: SqlSubqueryExpression }, copyQuery,
                 out unsupportedClause, out unsupportedLocation);
             int preflightClauseStart = hasUnsupportedClause ? unsupportedLocation.Start : -1;
             int syntaxCount = _mergeSourceRecovery is { } recovery && recovery.Position == preflightClauseStart
@@ -1078,6 +1079,7 @@ public sealed partial class SqlQueryParser : QueryParser
     private bool TryFindUnsupportedClause(
         TokenLexer lexer,
         bool scalarFunctionBody,
+        bool copyQuery,
         out string clause,
         out Location location)
     {
@@ -1112,7 +1114,8 @@ public sealed partial class SqlQueryParser : QueryParser
                 continue;
             }
 
-            if (lexer.Current.Type == TokenType.Semicolon)
+            if (lexer.Current.Type == TokenType.Semicolon ||
+                copyQuery && lexer.Current.Type == TokenType.RightParen && fromScopes.Count == 0)
             {
                 break;
             }

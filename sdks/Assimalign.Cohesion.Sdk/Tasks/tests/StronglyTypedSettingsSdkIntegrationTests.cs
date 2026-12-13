@@ -76,6 +76,7 @@ public sealed class StronglyTypedSettingsSdkIntegrationTests
         source.ShouldContain("configuration.GetEntry(\"Tags:0\")");
         source.ShouldContain("configuration.GetEntry(\"Replicas:1:Enabled\")");
         source.ShouldContain("new List<string?>(this.Tags)");
+        source.ShouldNotContain("$schema");
         source.ShouldNotContain("System.Reflection");
         source.ShouldNotContain("ConfigurationBinder");
         source.ShouldNotContain("GetValue<");
