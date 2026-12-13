@@ -864,6 +864,47 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
     }
 
     private Task<DatabaseResult> ExecuteDataOrExplainAsync(SqlQueryRequest request, SqlStatementContext scope, CancellationToken cancellationToken)
+        => request.Statement.SqlExpression is SqlSelectExpression { Locking: not null }
+            or SqlExplainExpression { Analyze: true, Statement: SqlSelectExpression { Locking: not null } }
+            ? ExecuteLockingReadAsync(request, scope, cancellationToken)
+            : ExecuteDataOrExplainCoreAsync(request, scope, cancellationToken);
+
+    // A statement mark cannot downgrade a pre-existing shared grant. Keep the
+    // kernel scope through EXPLAIN ANALYZE and wire encoding, both of which
+    // can fail after the last grant. The session already owns admission here.
+    private async Task<DatabaseResult> ExecuteLockingReadAsync(SqlQueryRequest request,
+        SqlStatementContext scope, CancellationToken cancellationToken)
+    {
+        var context = scope.Transaction;
+        var marker = await _coordinator.CreateSavepointAsync(context, cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var result = await ExecuteDataOrExplainCoreAsync(request, scope, cancellationToken).ConfigureAwait(false);
+            result = await scope.PrepareResultAsync(result, cancellationToken).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (CurrentTransaction is { CanPublishRead: false } transaction)
+            { return await RefuseEndedReadAsync(result, transaction.CreateStatementRefusal()).ConfigureAwait(false); }
+            await _coordinator.ReleaseSavepointAsync(context, marker).ConfigureAwait(false);
+            return result;
+        }
+        catch
+        {
+            if (context.State != TransactionState.Active)
+            {
+                // An owner ended directly by the host no longer has a marker.
+                // Remove any late grant after the coordinator's final release.
+                _coordinator.LockManager.ReleaseAll(context.Sequence);
+            }
+            else if (!_database.IsOffline)
+            {
+                await _coordinator.RollbackToSavepointAsync(context, marker).ConfigureAwait(false);
+                await _coordinator.ReleaseSavepointAsync(context, marker).ConfigureAwait(false);
+            }
+            throw;
+        }
+    }
+
+    private Task<DatabaseResult> ExecuteDataOrExplainCoreAsync(SqlQueryRequest request, SqlStatementContext scope, CancellationToken cancellationToken)
     {
         if (request.Statement.SqlExpression is not SqlExplainExpression explain)
         {

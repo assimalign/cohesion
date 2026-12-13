@@ -9,7 +9,7 @@ using Assimalign.Cohesion.Database.Language;
 /// </summary>
 public sealed class SqlSelectExpression : SqlQueryBodyExpression
 {
-    private readonly object _grouping;
+    private object _grouping;
 
     /// <summary>
     /// Initializes a new <see cref="SqlSelectExpression"/>.
@@ -160,4 +160,24 @@ public sealed class SqlSelectExpression : SqlQueryBodyExpression
     /// Gets the DISTINCT ON key expressions in written order, or an empty list when the clause is absent.
     /// </summary>
     public IReadOnlyList<SqlExpression> DistinctOn => (_grouping as DistinctOnClause)?.Keys ?? [];
+
+    /// <summary>
+    /// Gets the FOR UPDATE or FOR SHARE clause, or null for an ordinary SELECT.
+    /// </summary>
+    public SqlLockingClause? Locking => (_grouping as LockedSelect)?.Clause;
+
+    // DISTINCT and locking are mutually exclusive. Keep the same per-SELECT layout
+    // and retain any named windows, even when the SELECT has no window calls.
+    internal void SetLocking(SqlLockingClause clause) => _grouping = new LockedSelect(GroupBy, Windows, clause);
+
+    private sealed record LockedSelect : WindowClause
+    {
+        internal LockedSelect(IReadOnlyList<SqlExpression> groupBy, IReadOnlyList<SqlNamedWindow> windows,
+            SqlLockingClause clause) : base(groupBy, windows)
+        {
+            Clause = clause;
+        }
+
+        internal SqlLockingClause Clause { get; }
+    }
 }

@@ -56,6 +56,21 @@
                     <DataTrigger Binding="{Binding Icon}" Value="connection">
                         <Setter Property="Moniker" Value="{x:Static catalog:KnownMonikers.ConnectToDatabase}" />
                     </DataTrigger>
+                    <DataTrigger Binding="{Binding Icon}" Value="model.sql">
+                        <Setter Property="Moniker" Value="{x:Static catalog:KnownMonikers.SQLDatabase}" />
+                    </DataTrigger>
+                    <DataTrigger Binding="{Binding Icon}" Value="model.documents">
+                        <Setter Property="Moniker" Value="{x:Static catalog:KnownMonikers.JSONScript}" />
+                    </DataTrigger>
+                    <DataTrigger Binding="{Binding Icon}" Value="model.graph">
+                        <Setter Property="Moniker" Value="{x:Static catalog:KnownMonikers.NeuralNetwork}" />
+                    </DataTrigger>
+                    <DataTrigger Binding="{Binding Icon}" Value="model.keyvalue">
+                        <Setter Property="Moniker" Value="{x:Static catalog:KnownMonikers.KeyVertical}" />
+                    </DataTrigger>
+                    <DataTrigger Binding="{Binding Icon}" Value="model.blob">
+                        <Setter Property="Moniker" Value="{x:Static catalog:KnownMonikers.StorageContainer}" />
+                    </DataTrigger>
                     <DataTrigger Binding="{Binding Icon}" Value="local">
                         <Setter Property="Moniker" Value="{x:Static catalog:KnownMonikers.Computer}" />
                     </DataTrigger>

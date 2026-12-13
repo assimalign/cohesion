@@ -3,7 +3,10 @@ import type { ToolAction, ToolNode, TreeChanged, TreeChildren } from "./protocol
 const icons = new Map(Object.entries({
     database: "database", table: "table", view: "eye", folder: "folder",
     collection: "files", graph: "type-hierarchy", key: "key", container: "package",
-    blob: "file", connection: "plug", local: "device-desktop", running: "server-process",
+    blob: "file", connection: "plug",
+    "model.sql": "server", "model.documents": "file-code", "model.graph": "git-merge",
+    "model.keyvalue": "key", "model.blob": "archive",
+    local: "device-desktop", running: "server-process",
     refresh: "refresh", info: "info", lock: "lock"
 }));
 

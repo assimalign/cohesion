@@ -15,7 +15,8 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 
 /// <summary>
 /// Encodes individual result frames. Writing statements retain their payloads inside execution,
-/// including the DML apply bracket; read-only statements encode one frame at a time during delivery.
+/// including the DML apply bracket and the undo scope of a locking SELECT.
+/// Ordinary reads encode one frame at a time during delivery.
 /// </summary>
 [global::System.Diagnostics.DebuggerDisplay("SqlResultPreparation")]
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Sql.Internal.SqlResultPreparation.DebugView))]

@@ -19,6 +19,8 @@ internal sealed partial class SqlPlanExecutor
         if (plan is SqlRelationPlan relation && (JsonProjections(relation.OutputProjections, token) || JsonCounts(plan, token))) { return true; }
         switch (plan)
         {
+            case SqlLockRowsPlan locking:
+                return PlanUsesJson(locking.Input, token);
             case SqlSelectPlan select:
                 return _definitions.PreparedTable(select.Table)?.ReadsJsonPath == true ||
                     (JsonExpression(select.Where, token) || JsonOrder(select.OrderBy, token));

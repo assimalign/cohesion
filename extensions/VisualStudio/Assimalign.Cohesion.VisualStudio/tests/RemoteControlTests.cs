@@ -47,6 +47,36 @@ public sealed class RemoteControlTests
     }
 
     /// <summary>
+    /// The tree template resolves the host's model icons to Visual Studio monikers.
+    /// </summary>
+    /// <param name="icon">The semantic icon sent by the host.</param>
+    /// <param name="moniker">The expected KnownMonikers property.</param>
+    [Theory(DisplayName = "Cohesion Test [VisualStudio] - Tree: Should map database model icons to monikers")]
+    [InlineData("model.sql", "SQLDatabase")]
+    [InlineData("model.documents", "JSONScript")]
+    [InlineData("model.graph", "NeuralNetwork")]
+    [InlineData("model.keyvalue", "KeyVertical")]
+    [InlineData("model.blob", "StorageContainer")]
+    public void Tree_DatabaseModelIcon_ShouldUseMoniker(string icon, string moniker)
+    {
+        // Arrange
+        XNamespace wpf = "http://schemas.microsoft.com/winfx/2006/xaml/presentation";
+        XNamespace x = "http://schemas.microsoft.com/winfx/2006/xaml";
+        using var stream = typeof(TreeControl).Assembly.GetManifestResourceStream(typeof(TreeControl), "TreeControl.xaml");
+        var style = XDocument.Load(stream.ShouldNotBeNull()).Descendants(wpf + "Style")
+            .Single(item => (string?)item.Attribute(x + "Key") == "SemanticIcon");
+
+        // Act
+        var trigger = style.Descendants(wpf + "DataTrigger").Single(item => (string?)item.Attribute("Value") == icon);
+
+        // Assert
+        trigger.Attribute("Binding")?.Value.ShouldBe("{Binding Icon}");
+        var setter = trigger.Elements(wpf + "Setter").ShouldHaveSingleItem();
+        setter.Attribute("Property")?.Value.ShouldBe("Moniker");
+        setter.Attribute("Value")?.Value.ShouldBe($"{{x:Static catalog:KnownMonikers.{moniker}}}");
+    }
+
+    /// <summary>
     /// The Cohesion window shares the Run Query toolbar available from View.
     /// </summary>
     [Fact(DisplayName = "Cohesion Test [VisualStudio] - Toolbar: Should offer only Run Query on the shared toolbar")]

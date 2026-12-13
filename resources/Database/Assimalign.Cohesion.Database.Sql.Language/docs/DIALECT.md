@@ -459,8 +459,9 @@ For example, `CREATE INDEX ix ON orders (order_id) INCLUDE (status)` can supply
 An index with key columns alone can also cover a projection. ORDER BY uses an index's order
 under the usual matching rules and retains a sort otherwise. An ordering with ties has the
 ordinary SQL tie-order semantics. The supported transaction isolation levels select the same
-versions as a heap read. SERIALIZABLE and SELECT row-locking strengths retain their existing
-refusals.
+versions as a heap read. SERIALIZABLE remains unsupported. A
+[locking SELECT](#select-locking-clauses) also needs the physical row identity
+and checks the current version after acquiring the lock.
 
 EXPLAIN reports `IndexOnlyScan` only for a proven heap-free access. Its EXPLAIN ANALYZE
 detail includes `index_entries_read` before residual filtering and `base_rows_fetched=0`.
@@ -1684,7 +1685,8 @@ All declared clauses have execution coverage. The boundaries below describe each
 | `WITH` (CTEs) | Supported subset, measured | Ordered non-recursive SELECT bodies before SELECT, INSERT, UPDATE, DELETE or MERGE; optional output column lists; also INSERT INTO t WITH ... SELECT |
 | `WITH RECURSIVE` | Supported subset, measured | Anchor-typed UNION ALL and DISTINCT fixpoints, demand-driven shared scans, budget/cancellation and EXPLAIN. WITH RECURSIVE before MERGE remains excluded. |
 | `WITH RECURSIVE ... MERGE` | Recognized, not supported | CK00001 at RECURSIVE even for acyclic lists; plain WITH ... MERGE binds and executes. |
-| `SELECT ... FOR UPDATE` / `FOR NO KEY UPDATE` / `FOR SHARE` / `FOR KEY SHARE` | Recognized, not supported | Complete locking strengths in the SELECT tail report CK00001, including in subqueries and CTE bodies. Deliberate change from CS00003 in #1719; qualified identifiers and implicit aliases retain their ordinary meaning. |
+| `SELECT ... FOR UPDATE` / `FOR SHARE` | Supported subset | One [locking clause](#select-locking-clauses) on the outer SELECT, with optional OF targets and NOWAIT or SKIP LOCKED. |
+| `FOR NO KEY UPDATE` / `FOR KEY SHARE` | Recognized, unsupported | CK00001. The lock manager has no key-specific strength. |
 | Window functions / `OVER` / `WINDOW` | Ranking, navigation, aggregate and value functions execute | See Window stage; ROWS, RANGE offsets, GROUPS, EXCLUDE and NULL treatment execute, including the peer-based default |
 | `CREATE [OR REPLACE] VIEW` / `DROP VIEW` | Yes | Persisted read-only views; DROP defaults to RESTRICT and supports CASCADE |
 | `CREATE [OR REPLACE] FUNCTION` / `DROP FUNCTION` | Supported subset | Named parameters, a scalar result, optional LANGUAGE SQL and one RETURN, optionally wrapped in BEGIN ATOMIC. A whole-body scalar query can read tables and views. DROP takes a type signature. See [SQL definitions](#sql-definitions-and-declared-scripts-e4). |
@@ -1702,6 +1704,86 @@ committing at most 64 source rows per physical bracket (#1808). Metadata publish
 all chunks succeed; a failed build leaves the previous schema available. Buffered build rows
 charge the existing statement memory grant. DROP INDEX retains pages for old snapshots and
 statement handles, then reclaims only that index's physical owner.
+
+## SELECT locking clauses
+
+The optional final clause follows ORDER BY and pagination.
+
+```sql
+FOR { UPDATE | SHARE } [ OF table_or_alias [, ...] ] [ NOWAIT | SKIP LOCKED ]
+```
+
+For example, two workers can each claim one pending job in a transaction.
+
+```sql
+BEGIN;
+SELECT id FROM jobs WHERE pending ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED;
+```
+
+Update the chosen job in the same transaction and commit before requesting the
+next job. FOR UPDATE takes an exclusive row lock. FOR SHARE allows other readers
+to lock the same row for sharing and blocks writers. An upgrade to an exclusive
+lock waits for any other sharers. Ordinary snapshot readers can still read the row.
+
+Each OF item names one unqualified FROM relation, using its alias when one was
+given. With no OF list every FROM relation is a target. A join result locks each
+target's contributing row. Use OF to restrict an outer join to its preserved side.
+The execution plan shows `LockRows` with its strength, targets and wait policy.
+Plain EXPLAIN takes no row locks. EXPLAIN ANALYZE executes the statement.
+
+The executor applies WHERE and ordering before locking and locks only returned
+rows. An unavailable row normally waits, subject to cancellation, deadlock
+detection (CS04065) and the lock timeout (CS04044). NOWAIT fails immediately
+with CS04077 (PostgreSQL 55P03). SKIP LOCKED drops the candidate and continues
+until LIMIT is satisfied or the input ends. The resulting subset depends on
+other transactions and is suitable for queues. A concurrent commit that changed
+or deleted a selected version causes a retryable CS04064 (40001) after the lock
+is granted, even at READ COMMITTED. The executor checks the original version
+instead of following its successor and reapplying the predicate.
+
+All locks and version checks complete before the first result row is delivered.
+A conflict partway through the statement returns an error with no result prefix.
+An explicit transaction holds locks through COMMIT or ROLLBACK. ROLLBACK TO
+restores the locks and modes held at the savepoint. Autocommit releases them at
+statement end. Each locking SELECT admits up to 10,000 distinct physical row
+keys. Exceeding that limit reports CS04078 without table lock escalation.
+The statement memory budget also applies.
+
+The parser and planner reject the following forms before taking table or row locks.
+
+| Code | Condition |
+| --- | --- |
+| CK00001 | FOR NO KEY UPDATE or FOR KEY SHARE. READ ONLY transaction mode is itself unsupported. |
+| CS00003 | Malformed clause, qualified OF name, incomplete strength or conflicting wait options |
+| CS01079 | Lock in a subquery, derived query, CTE body, view definition, INSERT source, CREATE TABLE AS query, COPY query or cursor declaration |
+| CS01080 | More than one locking clause on a SELECT |
+| CS01081 | UNION, INTERSECT or EXCEPT, including a lock on a parenthesized operand |
+| CS01082 | DISTINCT or DISTINCT ON |
+| CS01083 | GROUP BY, including grouping sets |
+| CS01084 | HAVING |
+| CS01085 | Aggregate at this query level |
+| CS01086 | Window function at this query level |
+| CS01087 | Set-returning function in the SELECT list |
+| CS01088 | System relation as a target |
+| CS01089 | View as a target |
+| CS01090 | Derived table or CTE as a target |
+| CS01091 | Target on the nullable side of an outer join |
+| CS01092 | Missing, unknown or ambiguous lock target |
+
+The function catalog has no set-returning signatures. CS01087 recognizes
+`generate_series`, `generate_subscripts`, `unnest`, `json_array_elements`,
+`jsonb_array_elements`, `json_each` and `jsonb_each` when the catalog has
+no overload for the name. A registered scalar function keeps its usual meaning.
+
+PostgreSQL accepts locks before pagination, combines several strengths and wait
+policies and can propagate locks into subqueries. This dialect uses one final
+clause and direct base-table targets only. OFFSET rows take no row locks here.
+The READ COMMITTED conflict rule and per-statement key limit also differ.
+The reference is PostgreSQL commit `85f55534e80b633bdb7bfc91eaa5793021d6bf66`,
+including [the grammar](https://github.com/postgres/postgres/blob/85f55534e80b633bdb7bfc91eaa5793021d6bf66/src/backend/parser/gram.y#L13119-L13176),
+[locking analysis](https://github.com/postgres/postgres/blob/85f55534e80b633bdb7bfc91eaa5793021d6bf66/src/backend/parser/analyze.c),
+[wait policies](https://github.com/postgres/postgres/blob/85f55534e80b633bdb7bfc91eaa5793021d6bf66/src/include/nodes/lockoptions.h)
+and [row execution](https://github.com/postgres/postgres/blob/85f55534e80b633bdb7bfc91eaa5793021d6bf66/src/backend/executor/nodeLockRows.c).
 
 ## Unique-build failure order (#1444)
 
@@ -2979,7 +3061,7 @@ index inner is freshly decoded. Earlier indexed inputs retained by later steps a
 copied on delivery, as are unmatched LEFT outer values used in multiple results.
 
 Capability preflight skips advertised clauses and reports the first unadvertised
-one. USING and LATERAL can precede a located refusal for FOR UPDATE/SHARE. MERGE INTO ... USING
+one. USING and LATERAL can precede a located refusal for FOR KEY SHARE. MERGE INTO ... USING
 binds and explains; DELETE ... USING executes; CREATE INDEX ... USING remains a syntax error.
 
 ## MERGE syntax, binding and execution (#1715, SQ-M1/SQ-M2/SQ-M3)
@@ -4059,7 +4141,8 @@ independent subquery aggregates remain allowed. Outer-only subquery aggregates
 owned by the recursive level also report CS01061, including projection, HAVING and
 ORDER BY subqueries over grouped recursive inputs (PostgreSQL
 `src/backend/parser/parse_agg.c:646-690,1327-1334`). Top-level recursive UNION ORDER BY,
-LIMIT/FETCH, OFFSET and FOR UPDATE/SHARE use CK00001. SEARCH/CYCLE, CREATE RECURSIVE
+LIMIT/FETCH and OFFSET use CK00001. A locking clause in the CTE body reports
+CS01079. SEARCH/CYCLE, CREATE RECURSIVE
 VIEW, nested WITH and modifying CTE bodies remain CK00001.
 
 SQ-R2 executes the anchor once, then evaluates the recursive term over only the
@@ -4107,13 +4190,11 @@ IsRecursiveScope records the list modifier on each AST definition, independently
 of whether it self-references. Binding retains the existing case-insensitive name
 rules, requires complete output-name lists and conservatively makes recursive
 columns nullable. Independent ready definitions retain declaration-order priority.
-The complete row-locking strengths FOR UPDATE, FOR NO KEY UPDATE, FOR SHARE and
-FOR KEY SHARE are contextual CK00001 refusals after the SELECT's clauses, including
-in subqueries and CTE bodies. This deliberately replaces their previous CS00003
-syntax refusal. Qualified identifiers such as `t.for` with implicit aliases `share`,
+The [locking clause](#select-locking-clauses) is contextual. Qualified
+identifiers such as `t.for` with implicit aliases `share`,
 `no` or `key`, and explicit `AS share`, retain their ordinary meaning. Incomplete
-strengths such as FOR NO or FOR KEY UPDATE remain CS00003. The grammar position
-and complete strengths follow PostgreSQL `src/backend/parser/gram.y:13119-13176,13803-13840`.
+strengths such as FOR NO or FOR KEY UPDATE remain CS00003. The strength names
+follow PostgreSQL `src/backend/parser/gram.y:13803-13840`.
 
 WITH RECURSIVE before MERGE is refused with CK00001 at RECURSIVE, even for acyclic
 definitions (PostgreSQL `src/backend/parser/parse_merge.c:124-129`). Plain WITH
@@ -6033,6 +6114,7 @@ pin in the same change.
 | `CS01076` | Error | Subquery in a DEFAULT expression, including a table read through a SQL function (permanent refusal, SQLSTATE 0A000) |
 | `CS01077` | Error | SELECT INTO in a COPY source (permanent refusal, SQLSTATE 0A000) |
 | `CS01078` | Error | Utility command in a COPY source (permanent refusal, SQLSTATE 0A000) |
+| `CS01079` to `CS01092` | Error | Disallowed [SELECT locking clauses](#select-locking-clauses), query shapes and targets |
 | `CS02018` | Error | Invalid ordering ordinal, row count or CAST target declaration |
 | `CS01019` | Error | Duplicate target column, key constraint column, PRIMARY KEY declaration, table binding or ambiguous output alias |
 | `CS01020` | Error | No value supplied for a parameter; rejected before rows are read or written |
@@ -6051,7 +6133,9 @@ pin in the same change.
 | `CK04014` | Error | Statement deadline at journal checkpoint admission, or immediate admission refusal while metadata/gates must be retained (SQLSTATE 57014, query_canceled); the statement remains atomic. Persistent worker failures retain the offline window (#1283) |
 | `CS05097` | Error | Syntactic or expanded target list exceeds 1,664 entries; names the limit and attempted count (SQLSTATE 54011, too_many_columns; #1792) |
 | `CS04044` | Error | Individual lock-wait timeout, including unique-key waits (SQLSTATE 55P03, lock_not_available); same statement-atomic failure contract as CS05043 (#1231) |
-| `CS05045` | Error | Result encoding/preparation failed. Writing statements prepare header/rows before commit and any result frame; DML failures roll back only the statement. Read-only SELECT, EXPLAIN, system views and SHOW encode during delivery and may fail after partial frames, which the client discards. Includes encoding failures or a header/row above ProtocolFrameHeader.MaxPayloadLength (currently 16 MiB); there is no aggregate result cap. Size refusals map to SQLSTATE 54000 and report encoded size and frame limit. The connection and explicit transaction remain usable on result failures; transport failures are terminal (#1651). |
+| `CS04077` | Error | NOWAIT could not acquire a requested lock (SQLSTATE 55P03, lock_not_available) |
+| `CS04078` | Error | One SELECT requested more than 10,000 distinct physical row locks |
+| `CS05045` | Error | Result encoding/preparation failed. Writing statements and locking reads (including EXPLAIN ANALYZE of a locking SELECT) prepare the header and rows before commit and any result frame. A preparation failure rolls back only the DML statement or locking read. Ordinary SELECT, other EXPLAIN, system views and SHOW encode during delivery and may fail after partial frames, which the client discards. Includes encoding failures or a header/row above ProtocolFrameHeader.MaxPayloadLength (currently 16 MiB). The protocol imposes no aggregate result cap. Size refusals map to SQLSTATE 54000 and report encoded size and frame limit. The connection and explicit transaction remain usable on result failures. Transport failures are terminal (#1651). |
 | `CS02034` | Error | A LIKE, ILIKE or SIMILAR TO escape is neither empty nor one Unicode scalar, or a LIKE/ILIKE pattern ends with the escape character (SQLSTATE 22025); ExecutionFailure leaves the connection usable |
 | `CS02085` | Error | A regular-expression pattern is malformed or contains an unsupported construct. |
 | `CS02086` | Error | A pattern exceeds a syntax, repetition, class or automaton limit. |
@@ -6136,8 +6220,7 @@ construct. The table identifies clause keywords for the preflight scan.
 UNION, INTERSECT and EXCEPT remain profile keywords and execute; CORRESPONDING is rejected contextually after an operator and optional quantifier, without reserving that identifier. It also holds every other word or
 operator outside the profile's keywords that a dedicated rule recognizes and
 rejects with `CK00001`: `[NOT] MATERIALIZED`, `SEARCH`/`CYCLE`,
-SELECT-tail `FOR UPDATE` / `FOR NO KEY UPDATE` / `FOR SHARE` /
-`FOR KEY SHARE`,
+SELECT-tail `FOR NO KEY UPDATE` / `FOR KEY SHARE`,
 `CREATE COLLATION`, `CREATE FULLTEXT`, and
 `WITHIN GROUP` after a non-LISTAGG call, LISTAGG ON OVERFLOW (contextual), the `ANY`/`SOME` (and `ALL`) array comparisons,
 plus `PERCENT` and `WITH TIES` after
@@ -6451,7 +6534,7 @@ the diagnostic fixes introduce no persisted-format change beyond #1422's format-
 | `CS02062` | INTERVAL duration overflow in assignment, DEFAULT or CAST | 22015 (`interval_field_overflow`) |
 | `CS02063` | FOREIGN KEY columns have incompatible collations | 42P21 (`collation_mismatch`) |
 | `CS02064` | ALTER COLUMN TYPE old value, USING result or dependent DEFAULT has no assignment cast | 42804 (`datatype_mismatch`) |
-| `CS04064` | A bound table was replaced while DDL waited; retry the statement | 40001 (`serialization_failure`) |
+| `CS04064` | Retryable conflict when a bound table was replaced while DDL waited or a selected row changed before its lock was granted | 40001 (`serialization_failure`) |
 | `CS04066` | TRUNCATE inside an explicit transaction | 25001 (`active_sql_transaction`) |
 | `CS04071` | SET TRANSACTION outside a transaction block | 25000 (`invalid_transaction_state`) |
 | `CS04072` | SET TRANSACTION after data or during an operation | 25001 (`active_sql_transaction`) |

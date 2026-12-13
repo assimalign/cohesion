@@ -485,7 +485,8 @@ internal sealed partial class SqlDatabaseServerSession : DatabaseServerSession
 
         finally { _databaseSession.ResultPreparation = null; }
 
-        // Writes finished all fallible result work before committing. Reads encode during delivery.
+        // Writes and locking reads prepared their complete result before publication.
+        // Ordinary reads encode during delivery.
         await WriteResultAsync(result, preparation, cancellationToken).ConfigureAwait(false);
     }
 
