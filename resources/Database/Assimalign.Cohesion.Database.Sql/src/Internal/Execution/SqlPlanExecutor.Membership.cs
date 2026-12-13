@@ -110,7 +110,7 @@ internal sealed partial class SqlPlanExecutor
         SqlStatementContext statement, CancellationToken token)
     {
         if (SqlMembershipVector.For(values) is not null) { return values; }
-        try { frame.Admit(values, query.IsCorrelated); return values; }
+        try { frame.Admit(values, query.IsCorrelated, query.IsRowCount); return values; }
         catch (SqlExecutionException failure) when (SqlWindowInputSpool.IsMemoryRefusal(failure) && CanSpillMembership(query, statement))
         { return SpillCachedVector(query, values, statement, failure, token); }
     }

@@ -373,7 +373,7 @@ public sealed class AmqpNetLiteHostInteropTests : IDisposable
         // Act: AMQPNetLite answers a detach that does not close its link with one that does. A second attach of the
         // name then shows the exchange released it.
         await sender.DetachAsync(cancellationToken: timeout.Token);
-        IReadOnlyList<string> frames = _trace.LinkFrames;
+        IReadOnlyList<string> frames = await _trace.WaitForLinkFramesAsync(8, timeout.Token);
         IAmqpSender again = await AttachSenderAsync(session, "suspend", timeout.Token);
         AmqpDeliveryState? state = await again.SendAsync(new AmqpMessage { Body = new AmqpValueBody("after") }, cancellationToken: timeout.Token);
 

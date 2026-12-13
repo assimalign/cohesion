@@ -160,6 +160,11 @@ public sealed class SqlTempCodecTests
                 case DateTime date: Unsafe.BitCast<DateTime, ulong>((DateTime)decoded[i]!).ShouldBe(Unsafe.BitCast<DateTime, ulong>(date)); break;
                 case DateTimeOffset date: ((DateTimeOffset)decoded[i]!).EqualsExact(date).ShouldBeTrue(); break;
                 case SqlCharacter text: ((SqlCharacter)decoded[i]!).Value.ShouldBe(text.Value); ((SqlCharacter)decoded[i]!).Text.ShouldBe(text.Text); break;
+                case SqlJsonbValue jsonb:
+                    var decodedJsonb = (SqlJsonbValue)decoded[i]!;
+                    decodedJsonb.Text.ShouldBe(jsonb.Text);
+                    decodedJsonb.Text.ShouldNotBeSameAs(jsonb.Text);
+                    break;
                 case byte[] binary: ((byte[])decoded[i]!).ShouldBe(binary); ReferenceEquals(binary, decoded[i]).ShouldBeFalse(); break;
                 default: decoded[i].ShouldBe(row[i]); break;
             }
@@ -173,7 +178,8 @@ public sealed class SqlTempCodecTests
         object[][] classes = [[(sbyte)1, (short)1, 1, 1L, 1f, 1d, 1m, 1.0m, 1.00m],
             [0, -0d, -0f, new decimal(0, 0, 0, true, 28)],
             [float.NaN, double.NaN, BitConverter.UInt64BitsToDouble(0x7ff0000000000001)],
-            ["a", "A", new SqlCharacter("A  ")]];
+            ["a", "A", new SqlCharacter("A  ")],
+            [SqlJsonbValue.Normalize("1.0"), SqlJsonbValue.Normalize("1.00")]];
 
         // Act and assert
         foreach (object[] values in classes)

@@ -14,7 +14,9 @@ public sealed class SqlConstraintDefinition
         SqlReferentialAction onDelete = SqlReferentialAction.NoAction,
         SqlExpression? checkExpression = null,
         string? checkExpressionText = null,
-        SqlReferentialAction onUpdate = SqlReferentialAction.NoAction)
+        SqlReferentialAction onUpdate = SqlReferentialAction.NoAction,
+        bool isDeferrable = false,
+        bool initiallyDeferred = false)
     {
         Name = name;
         Kind = kind;
@@ -23,6 +25,8 @@ public sealed class SqlConstraintDefinition
         ReferencedColumns = referencedColumns ?? [];
         OnDelete = onDelete;
         OnUpdate = onUpdate;
+        IsDeferrable = isDeferrable;
+        InitiallyDeferred = initiallyDeferred;
         CheckExpression = checkExpression;
         CheckExpressionText = checkExpressionText;
     }
@@ -47,6 +51,12 @@ public sealed class SqlConstraintDefinition
 
     /// <summary>Gets the parent key update action; omitted actions default to NO ACTION.</summary>
     public SqlReferentialAction OnUpdate { get; }
+
+    /// <summary>Gets whether the foreign key allows transaction-deferred validation.</summary>
+    public bool IsDeferrable { get; }
+
+    /// <summary>Gets whether each transaction starts with this foreign key deferred.</summary>
+    public bool InitiallyDeferred { get; }
 
     /// <summary>Gets the predicate of a check constraint.</summary>
     public SqlExpression? CheckExpression { get; }

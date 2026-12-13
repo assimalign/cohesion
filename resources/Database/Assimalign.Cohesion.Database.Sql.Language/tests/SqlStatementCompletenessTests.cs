@@ -23,7 +23,8 @@ public sealed class SqlStatementCompletenessTests
     /// </summary>
     private static readonly Dictionary<string, string[]> _corpus = new(StringComparer.Ordinal)
     {
-        [SqlClauses.Select] = ["SELECT 1", "SELECT a, b AS c FROM t", "SELECT DISTINCT a FROM t"],
+        [SqlClauses.Select] = ["SELECT 1", "SELECT a, b AS c FROM t", "SELECT DISTINCT a FROM t", "SELECT DISTINCT ON (a, b) * FROM t ORDER BY b, a"],
+        [SqlClauses.All] = ["SELECT ALL 1", "SELECT ALL a FROM t"],
         [SqlClauses.Explain] =
         [
             "EXPLAIN SELECT * FROM t", "EXPLAIN SELECT a FROM t WHERE a = 1",
@@ -42,6 +43,8 @@ public sealed class SqlStatementCompletenessTests
             "SELECT * FROM t WHERE a = 1",
             "SELECT * FROM t WHERE a IS NOT NULL",
             "SELECT * FROM t WHERE a LIKE 'x%'",
+            "SELECT 2 ^ 3 FROM t",
+            "SELECT * FROM t WHERE a ~ 'x' AND a ~* 'x' AND a !~ 'y' AND a !~* 'y'",
             "SELECT * FROM t WHERE a ILIKE 'X%'",
             "SELECT * FROM t WHERE a NOT BETWEEN 1 AND 2",
             "SELECT * FROM t WHERE a NOT IN (1, 2)",
@@ -72,6 +75,7 @@ public sealed class SqlStatementCompletenessTests
         [SqlClauses.Except] = ["SELECT a FROM t EXCEPT DISTINCT SELECT a FROM u"],
         [SqlClauses.Recursive] = ["WITH RECURSIVE r(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM r) SELECT n FROM r"],
         [SqlClauses.Cte] = ["WITH c AS (SELECT a FROM t) SELECT * FROM c", "WITH c AS (SELECT a FROM t) DELETE FROM t WHERE a IN (SELECT a FROM c)", "INSERT INTO t WITH c AS (SELECT a FROM t) SELECT * FROM c"],
+        [SqlClauses.SimilarTo] = ["SELECT a SIMILAR TO p FROM t", "SELECT a NOT SIMILAR TO p ESCAPE e FROM t"],
         [SqlClauses.QuantifiedComparison] = ["SELECT a = ANY (SELECT b FROM u) FROM t", "SELECT a <> SOME (SELECT b FROM u) FROM t", "SELECT a < ALL (SELECT b FROM u) FROM t"],
         [SqlClauses.Subquery] =
         [
@@ -117,6 +121,7 @@ public sealed class SqlStatementCompletenessTests
         [SqlClauses.NextValue] = ["SELECT NEXT VALUE FOR dbo.ids"],
         [SqlClauses.Identity] = ["CREATE TABLE t (id BIGINT GENERATED ALWAYS AS IDENTITY)", "ALTER TABLE t ADD id INT IDENTITY(100, 5)"],
         [SqlClauses.IndexKeyOrder] = ["CREATE INDEX ix ON t(a ASC NULLS FIRST,b DESC NULLS LAST)", "CREATE UNIQUE INDEX ix ON t(a DESC,b) WHERE b IS NOT NULL"],
+        [SqlClauses.IndexInclude] = ["CREATE INDEX ix ON t(a) INCLUDE (b)", "CREATE UNIQUE INDEX ix ON t(a DESC) INCLUDE (b,c) WHERE b IS NOT NULL"],
         [SqlClauses.PartialIndex] = ["CREATE INDEX ix ON t (a) WHERE b > 0", "CREATE UNIQUE INDEX ix ON t (a) WHERE b IS NOT NULL"],
         [SqlClauses.CreateIndex] = ["CREATE INDEX ix ON t (a)", "CREATE UNIQUE INDEX IF NOT EXISTS ix ON dbo.t (a, b)"],
         [SqlClauses.AlterTable] =
@@ -138,7 +143,8 @@ public sealed class SqlStatementCompletenessTests
         [SqlClauses.DropView] = ["DROP VIEW v", "DROP VIEW IF EXISTS dbo.v RESTRICT", "DROP VIEW v CASCADE"],
         [SqlClauses.DropTable] = ["DROP TABLE t", "DROP TABLE IF EXISTS dbo.t"],
         [SqlClauses.Truncate] = ["TRUNCATE t", "TRUNCATE TABLE ONLY dbo.t, u RESTART IDENTITY CASCADE", "TRUNCATE t CONTINUE IDENTITY RESTRICT"],
-        [SqlClauses.CopyTo] = ["COPY t TO STDOUT", "COPY dbo.t(a,b) TO STDOUT WITH (FORMAT csv, HEADER, FORCE_QUOTE(a))"],
+        [SqlClauses.CopyTo] = ["COPY t TO STDOUT", "COPY dbo.t(a,b) TO STDOUT WITH (FORMAT csv, HEADER, FORCE_QUOTE(a))",
+            "COPY (SELECT a FROM t ORDER BY a LIMIT (SELECT 1)) TO STDOUT WITH (FORMAT csv, HEADER)"],
         [SqlClauses.CreateSchema] = ["CREATE SCHEMA sales", "CREATE SCHEMA IF NOT EXISTS sales"],
         [SqlClauses.DropSchema] = ["DROP SCHEMA sales", "DROP SCHEMA IF EXISTS sales RESTRICT", "DROP SCHEMA sales CASCADE"],
         [SqlClauses.DropIndex] = ["DROP INDEX ix ON t", "DROP INDEX IF EXISTS ix ON dbo.t"],
@@ -157,6 +163,8 @@ public sealed class SqlStatementCompletenessTests
             "CREATE TABLE c (p INT REFERENCES t (id) ON DELETE RESTRICT)",
             "ALTER TABLE c ADD CONSTRAINT fk FOREIGN KEY (p) REFERENCES t (id) ON DELETE RESTRICT",
         ],
+        [SqlClauses.DeferrableForeignKey] = ["CREATE TABLE c (p INT REFERENCES t (id) DEFERRABLE INITIALLY DEFERRED)"],
+        [SqlClauses.SetConstraints] = ["SET CONSTRAINTS ALL IMMEDIATE", "SET CONSTRAINTS fk, app.other DEFERRED"],
         [SqlClauses.Begin] = ["BEGIN", "START TRANSACTION", "BEGIN WORK"],
         [SqlClauses.IsolationLevel] = ["BEGIN ISOLATION LEVEL READ COMMITTED", "START TRANSACTION ISOLATION LEVEL REPEATABLE READ"],
         [SqlClauses.SetTransaction] = ["SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED"],
@@ -179,7 +187,7 @@ public sealed class SqlStatementCompletenessTests
     /// </summary>
     private static readonly string[] _leftovers =
     [
-        " x y", " 1", " )", " WHRE id = 1", "; x", "; DELETE FROM t", ";;", " 'x", " /* x", " ^ x",
+        " x y", " 1", " )", " WHRE id = 1", "; x", "; DELETE FROM t", ";;", " 'x", " /* x", " ! x",
         " -- c\n x y", " -- c\r x y", " -- c\r\n x y", " -- c" + (char)0x0085 + " x y",
         " -- c" + (char)0x2028 + " x y", " -- c" + (char)0x2029 + " x y",
     ];

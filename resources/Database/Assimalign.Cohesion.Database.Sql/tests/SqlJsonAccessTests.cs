@@ -48,8 +48,8 @@ public sealed class SqlJsonAccessTests
                     foreach (bool text in new[] { false, true })
                     {
                         var actual = evaluator.Evaluate(Expression($"CAST(@doc AS {type}) {(text ? "->>" : "->")} @selector"), []);
-                        if (actual is byte[] bytes) { actual = Encoding.UTF8.GetString(bytes); }
-                        actual.ShouldBe(text && selected?.IsNull == true ? null : text ? selected?.Text ?? selected?.Raw : selected?.Raw);
+                        actual = Display(actual);
+                        actual.ShouldBe(selected?.Result(text, type == "JSONB"));
                         comparisons++;
                     }
                 }
@@ -201,6 +201,8 @@ public sealed class SqlJsonAccessTests
     [InlineData("'{}'::JSON -> 1::BIGINT")]
     [InlineData("'{}'::JSON -> TRUE")]
     [InlineData("1 IS JSON")]
+    [InlineData("TRUE IS JSON WITH UNIQUE KEYS")]
+    [InlineData("FALSE IS JSON WITHOUT UNIQUE KEYS")]
     [InlineData("(CASE WHEN TRUE THEN DATE '2024-01-01' ELSE TIMESTAMP '2024-01-01 00:00:00' END) IS JSON")]
     [InlineData("(CASE WHEN TRUE THEN '{}'::JSON ELSE @bad END) -> 'a'")]
     [InlineData("'{}'::JSON -> COALESCE(1,@bad)")]
@@ -217,7 +219,7 @@ public sealed class SqlJsonAccessTests
         error.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS01067");
     }
 
-    [Fact(DisplayName = "Cohesion Test [Sql] - JSON: assignment validates JSON and JSONB and preserves raw storage (#1722)")]
+    [Fact(DisplayName = "Cohesion Test [Sql] - JSON: assignment validates both types and preserves JSON spelling (#1722)")]
     public async Task Execute_AssignmentValidation_ShouldBeAtomicAndPreserveBytesAsync()
     {
         // Arrange
@@ -235,7 +237,7 @@ public sealed class SqlJsonAccessTests
             error.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS02078");
         }
         var row = (await SqlPredicateExecutionTests.RowsAsync(session, "SELECT doc,bin,doc->>'a',bin->>'a' FROM j")).ShouldHaveSingleItem();
-        row[0].ShouldBe(raw); row[1].ShouldBeOfType<byte[]>().ShouldBe(Encoding.UTF8.GetBytes(raw));
+        row[0].ShouldBe(raw); row[1].ShouldBeOfType<byte[]>().ShouldBe(Encoding.UTF8.GetBytes("{\"a\": 2}"));
         row[2].ShouldBe("2"); row[3].ShouldBe("2");
     }
 
@@ -348,7 +350,7 @@ public sealed class SqlJsonAccessTests
         foreach (string type in new[] { "JSON", "JSONB" })
         {
             var source = type == "JSON" ? DatabaseType.Json : DatabaseType.JsonBinary;
-            var documents = Documents().Select(document => (Oracle: document, Value: source == DatabaseType.Json ? (object)document.Raw : Encoding.UTF8.GetBytes(document.Raw))).ToArray();
+            var documents = Documents().Select(document => (Oracle: document, Value: source == DatabaseType.Json ? (object)document.Raw : SqlJsonbValue.Normalize(document.Raw))).ToArray();
             foreach (object first in selectors)
             {
                 foreach (object second in selectors)
@@ -365,11 +367,11 @@ public sealed class SqlJsonAccessTests
                             object?[] row = [document.Value];
                             object? actual = evaluator.Evaluate(chain, row);
                             object? expected = evaluator.Evaluate(unfolded, row);
-                            if (actual is byte[] bytes) { actual = Encoding.UTF8.GetString(bytes); }
-                            if (expected is byte[] raw) { expected = Encoding.UTF8.GetString(raw); }
+                            actual = Display(actual);
+                            expected = Display(expected);
                             actual.ShouldBe(expected);
                             var selected = document.Oracle.Select(first)?.Select(second);
-                            actual.ShouldBe(text && selected?.IsNull == true ? null : text ? selected?.Text ?? selected?.Raw : selected?.Raw);
+                            actual.ShouldBe(selected?.Result(text, type == "JSONB"));
                             comparisons++;
                         }
                         evaluator.Evaluate(chain, [null]).ShouldBeNull();
@@ -380,6 +382,13 @@ public sealed class SqlJsonAccessTests
         comparisons.ShouldBe(204_800);
         _output.WriteLine($"{comparisons} chained/unfolded/oracle comparisons, plus 1600 SQL NULL chains");
     }
+
+    private static object? Display(object? value) => value switch
+    {
+        SqlJsonbValue jsonb => Encoding.UTF8.GetString(jsonb.Text),
+        byte[] bytes => Encoding.UTF8.GetString(bytes),
+        _ => value,
+    };
 
     private static SqlExpression Expression(string text)
     {
@@ -393,7 +402,7 @@ public sealed class SqlJsonAccessTests
         for (int seed = 0; seed < 32; seed++)
         {
             var number = new JsonOracle(seed.ToString(CultureInfo.InvariantCulture));
-            var unicode = new JsonOracle("\"caf\\u00e9\\uD83D\\uDE00\"", "café😀");
+            var unicode = new JsonOracle("\"caf\\u00e9\\uD83D\\uDE00\"", "café😀") { Canonical = "\"café😀\"" };
             var child = JsonOracle.Object(("nested", number), ("é", unicode));
             var array = JsonOracle.Array(new JsonOracle("null"), number, unicode, child);
             yield return array;
@@ -405,10 +414,30 @@ public sealed class SqlJsonAccessTests
 
     private sealed record JsonOracle(string Raw, string? Text = null, JsonOracle[]? Elements = null, (string Key, JsonOracle Value)[]? Members = null)
     {
-        internal bool IsNull => Raw == "null";
-        internal static JsonOracle Array(params JsonOracle[] elements) => new("[ " + string.Join(", ", elements.Select(value => value.Raw)) + " ]", Elements: elements);
+        internal string Canonical { get; init; } = Raw;
+
+        internal string? Result(bool asText, bool binary)
+        {
+            if (asText && Raw == "null") { return null; }
+            return asText && Text is not null ? Text : binary ? Canonical : Raw;
+        }
+
+        internal static JsonOracle Array(params JsonOracle[] elements) =>
+            new("[ " + string.Join(", ", elements.Select(value => value.Raw)) + " ]", Elements: elements)
+            { Canonical = "[" + string.Join(", ", elements.Select(value => value.Canonical)) + "]" };
+
         internal static JsonOracle Object(params (string Key, JsonOracle Value)[] members)
-            => new("{ " + string.Join(", ", members.Select(member => "\"" + member.Key + "\": " + member.Value.Raw)) + " }", Members: members);
+        {
+            // The generated member names contain only BMP characters, so ordinal breaks
+            // equal UTF-8 lengths in byte order. Build both spellings from the model.
+            var kept = members.Reverse().DistinctBy(member => member.Key)
+                .OrderBy(member => Encoding.UTF8.GetByteCount(member.Key)).ThenBy(member => member.Key, StringComparer.Ordinal);
+            return new("{ " + string.Join(", ", members.Select(member => "\"" + member.Key + "\": " + member.Value.Raw)) + " }", Members: members)
+            {
+                Canonical = "{" + string.Join(", ", kept.Select(member => "\"" + member.Key + "\": " + member.Value.Canonical)) + "}",
+            };
+        }
+
         internal JsonOracle? Select(object selector)
         {
             if (selector is string key) { return Members?.LastOrDefault(member => member.Key == key).Value; }

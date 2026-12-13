@@ -33,6 +33,25 @@ public sealed class SqlCatalogConstraint
         SqlCatalogReferentialAction onDelete = SqlCatalogReferentialAction.Restrict,
         IReadOnlyList<string>? checkFunctionCalls = null,
         SqlCatalogReferentialAction onUpdate = SqlCatalogReferentialAction.NoAction)
+        : this(name, kind, columns, false, false, referencedSchema, referencedTable, referencedColumns,
+            checkExpression, onDelete, checkFunctionCalls, onUpdate)
+    {
+    }
+
+    // Format 40 stores these two flags for SQL-declared foreign keys.
+    internal SqlCatalogConstraint(
+        string name,
+        SqlCatalogConstraintKind kind,
+        IReadOnlyList<string> columns,
+        bool isDeferrable,
+        bool initiallyDeferred,
+        string? referencedSchema = null,
+        string? referencedTable = null,
+        IReadOnlyList<string>? referencedColumns = null,
+        string? checkExpression = null,
+        SqlCatalogReferentialAction onDelete = SqlCatalogReferentialAction.Restrict,
+        IReadOnlyList<string>? checkFunctionCalls = null,
+        SqlCatalogReferentialAction onUpdate = SqlCatalogReferentialAction.NoAction)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         ArgumentNullException.ThrowIfNull(columns);
@@ -43,6 +62,10 @@ public sealed class SqlCatalogConstraint
             throw new ArgumentException(ErrorMessages.SqlCatalogConstraintArgument);
         }
 
+        if (initiallyDeferred && !isDeferrable || isDeferrable && kind != SqlCatalogConstraintKind.Reference)
+        {
+            throw new ArgumentException(ErrorMessages.ConstraintTimingInvalid);
+        }
         if (kind == SqlCatalogConstraintKind.Reference)
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(referencedSchema);
@@ -59,6 +82,8 @@ public sealed class SqlCatalogConstraint
             throw new ArgumentException(ErrorMessages.SqlCatalogConstraintArgument3);
         }
 
+        IsDeferrable = isDeferrable;
+        InitiallyDeferred = initiallyDeferred;
         Name = name;
         Kind = kind;
         Columns = Snapshot(columns);
@@ -99,6 +124,16 @@ public sealed class SqlCatalogConstraint
     public SqlCatalogReferentialAction OnDelete { get; }
     /// <summary>Gets the action when a referenced parent key is updated; defaults to NO ACTION.</summary>
     public SqlCatalogReferentialAction OnUpdate { get; }
+
+    /// <summary>
+    /// Gets whether this foreign key accepts SET CONSTRAINTS.
+    /// </summary>
+    internal bool IsDeferrable { get; }
+
+    /// <summary>
+    /// Gets whether a transaction starts with this foreign key deferred.
+    /// </summary>
+    internal bool InitiallyDeferred { get; }
 
     private static IReadOnlyList<string> Snapshot(IReadOnlyList<string> values)
     {

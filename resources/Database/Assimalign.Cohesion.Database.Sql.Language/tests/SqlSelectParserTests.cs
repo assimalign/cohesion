@@ -96,6 +96,69 @@ public class SqlSelectParserTests
         select.Columns.Count.ShouldBe(1);
     }
 
+    [Theory(DisplayName = "Cohesion Test [Sql.Language] - SELECT: Distinct keys and explicit ALL round trip through canonical SQL")]
+    [InlineData("SELECT DISTINCT ON /* keys */ (x, 2) a AS x, b FROM t", "SELECT DISTINCT ON (x, 2) a AS x, b FROM t", true, 2)]
+    [InlineData("SELECT DISTINCT ON (a) * FROM t", "SELECT DISTINCT ON (a) * FROM t", true, 1)]
+    [InlineData("SELECT DISTINCT ON (a) filter FROM t", "SELECT DISTINCT ON (a) \"filter\" FROM t", true, 1)]
+    [InlineData("SELECT ALL a FROM t", "SELECT a FROM t", false, 0)]
+    [InlineData("SELECT DISTINCT a FROM t", "SELECT DISTINCT a FROM t", true, 0)]
+    [InlineData("SELECT a FROM t", "SELECT a FROM t", false, 0)]
+    public void Parse_SelectQuantifier_ShouldRetainOnlyDistinctKeys(string sql, string canonical, bool distinct, int keyCount)
+    {
+        // Act
+        var statement = (SqlQueryStatement)_parser.Parse(sql);
+        var select = statement.SqlExpression.ShouldBeOfType<SqlSelectExpression>();
+
+        // Assert
+        statement.Diagnostics.ShouldNotContain(item => item.Severity == DiagnosticSeverity.Error);
+        select.IsDistinct.ShouldBe(distinct);
+        select.DistinctOn.Count.ShouldBe(keyCount);
+        SqlExpressionRenderer.Render(select).ShouldBe(canonical);
+        var reparsed = (SqlQueryStatement)_parser.Parse(canonical);
+        reparsed.Diagnostics.ShouldNotContain(item => item.Severity == DiagnosticSeverity.Error);
+        SqlExpressionRenderer.Render(reparsed.SqlExpression.ShouldBeOfType<SqlSelectExpression>()).ShouldBe(canonical);
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Sql.Language] - SELECT: Keyword names remain columns and function calls")]
+    [InlineData("SELECT DISTINCT on FROM t", "SELECT DISTINCT \"on\" FROM t")]
+    [InlineData("SELECT DISTINCT \"on\"(a) FROM t", "SELECT DISTINCT \"on\"(a) FROM t")]
+    [InlineData("SELECT DISTINCT on(a) FROM t", "SELECT DISTINCT \"on\"(a) FROM t")]
+    [InlineData("SELECT DISTINCT on(a) AS x FROM t", "SELECT DISTINCT \"on\"(a) AS x FROM t")]
+    [InlineData("SELECT DISTINCT on() FROM t", "SELECT DISTINCT \"on\"() FROM t")]
+    [InlineData("SELECT DISTINCT on(2) * 3", "SELECT DISTINCT \"on\"(2) * 3")]
+    [InlineData("SELECT DISTINCT on(2) NOT IN (1, 2)", "SELECT DISTINCT \"on\"(2) NOT IN (1, 2)")]
+    [InlineData("SELECT DISTINCT ALL", "SELECT DISTINCT \"ALL\"")]
+    [InlineData("SELECT DISTINCT all(a) FROM t", "SELECT DISTINCT \"all\"(a) FROM t")]
+    [InlineData("SELECT ALL \"all\", \"on\"(a) FROM t", "SELECT \"all\", \"on\"(a) FROM t")]
+    public void Parse_KeywordProjection_ShouldPreserveName(string sql, string canonical)
+    {
+        // Act
+        var statement = (SqlQueryStatement)_parser.Parse(sql);
+
+        // Assert
+        statement.Diagnostics.ShouldNotContain(item => item.Severity == DiagnosticSeverity.Error);
+        var select = statement.SqlExpression.ShouldBeOfType<SqlSelectExpression>();
+        select.DistinctOn.ShouldBeEmpty();
+        SqlExpressionRenderer.Render(select).ShouldBe(canonical);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Sql.Language] - DISTINCT ON: A collated ordering key retains its exact input span")]
+    public void Parse_CollatedDistinctOnOrdering_ShouldLocateTheWholeExpression()
+    {
+        // Arrange
+        const string key = "(a COLLATE /* explicit */ \"binary\")";
+        string sql = "SELECT DISTINCT ON (a) a FROM t ORDER BY " + key + " /* end */ NULLS FIRST";
+
+        // Act
+        var statement = (SqlQueryStatement)_parser.Parse(sql);
+
+        // Assert
+        statement.Diagnostics.ShouldNotContain(item => item.Severity == DiagnosticSeverity.Error);
+        var select = statement.SqlExpression.ShouldBeOfType<SqlSelectExpression>();
+        var location = select.OrderBy.ShouldHaveSingleItem().Expression.Location.ShouldNotBeNull();
+        sql[location.Start..location.End].ShouldBe(key);
+    }
+
     [Fact]
     public void Parse_SelectWithInnerJoin_ParsesJoinClause()
     {

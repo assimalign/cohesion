@@ -78,10 +78,9 @@ internal static class SqlTempCodecValues
         Add("uint", [null, uint.MinValue, uint.MaxValue], () => (uint)Bits());
         Add("ulong", [null, ulong.MinValue, ulong.MaxValue], () => (ulong)Bits());
         Add("char", [null, char.MinValue, char.MaxValue, 'a', 'A', '\ud800'], () => (char)random.Next(65536));
-        // JSONB projections are byte arrays, including when used as ORDER BY keys.
-        Add("JSONB", [null, System.Text.Encoding.UTF8.GetBytes("{}"), System.Text.Encoding.UTF8.GetBytes("[]"),
-            System.Text.Encoding.UTF8.GetBytes("{\"a\":1}"), System.Text.Encoding.UTF8.GetBytes("{\"a\":2}")],
-            () => System.Text.Encoding.UTF8.GetBytes("[" + random.Next(10000) + "]"));
+        Add("JSONB", [null, SqlJsonbValue.Normalize("{}"), SqlJsonbValue.Normalize("[]"),
+            SqlJsonbValue.Normalize("{\"a\":1}"), SqlJsonbValue.Normalize("{\"a\":2}")],
+            () => SqlJsonbValue.Normalize("[" + random.Next(10000) + "]"));
         return domains;
     }
     internal static List<KeyDomain> CreateKeys(List<Domain> domains)

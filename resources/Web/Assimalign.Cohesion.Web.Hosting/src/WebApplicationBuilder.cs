@@ -410,7 +410,7 @@ public sealed class WebApplicationBuilder : IWebApplicationBuilder, IHostBuilder
     }
 
     // The explicit option wins, then the application's base directory (where the SDK copies
-    // appsettings*.json and wwwroot).
+    // appconfig*.json and wwwroot).
     private static string ResolveContentRoot(FileSystemPath? configured)
     {
         if (configured is { IsEmpty: false } contentRoot)
@@ -424,7 +424,7 @@ public sealed class WebApplicationBuilder : IWebApplicationBuilder, IHostBuilder
     // A configured web root is resolved against the content root and kept even when it does not
     // exist yet (the static-files middleware then serves nothing). Without one, wwwroot under the
     // content root is the web root only when that directory exists. The content root itself is
-    // never a web root: it holds appsettings*.json and the application's binaries.
+    // never a web root: it holds appconfig*.json and the application's binaries.
     private static FileSystemPath? ResolveWebRoot(string contentRootPath, FileSystemPath? configured)
     {
         if (configured is { IsEmpty: false } webRoot)
@@ -455,10 +455,10 @@ public sealed class WebApplicationBuilder : IWebApplicationBuilder, IHostBuilder
         });
 
         Configuration
-            .AddJsonFile(contentRoot, "appsettings.json", optional: true)
+            .AddJsonFile(contentRoot, "appconfig.json", optional: true)
             .AddJsonFile(
                 contentRoot,
-                $"appsettings.{Environment.Name}.json",
+                $"appconfig.{Environment.Name}.json",
                 optional: true)
             .AddEnvironmentVariables("COHESION_CONFIG__")
             .AddCommandLine(args);

@@ -56,6 +56,7 @@ internal sealed partial class SqlPlanExecutor
     private SqlSubqueryValues? _subqueryValues;
     // Preserve the fitting executor's byte slot. Eligibility is fixed for all
     // bound expressions of this statement, even if another session refreshes DDL.
+    private const byte functionStatement = 32;
     private byte _expressionFlags;
     private bool ContainsLike { get => (_expressionFlags & 1) != 0; set { if (value) { _expressionFlags |= 1; } } }
     private SqlValueSpillMode ValueSpillMode => (SqlValueSpillMode)((_expressionFlags >> 1) & 3);
@@ -82,13 +83,13 @@ internal sealed partial class SqlPlanExecutor
     }
 
     internal SqlPlanExecutor(SqlStorage storage, SqlCatalog catalog, SqlIndexManager indexManager, SqlBoundTableCache definitions,
-        SqlValueSpillMode valueSpillMode)
+        SqlValueSpillMode valueSpillMode, bool usesSqlFunctions = false)
     {
         _storage = storage;
         _catalog = catalog;
         _indexManager = indexManager;
         _definitions = definitions;
-        _expressionFlags = (byte)((byte)valueSpillMode << 1);
+        _expressionFlags = (byte)(((byte)valueSpillMode << 1) | (usesSqlFunctions ? functionStatement : 0));
     }
 
     /// <summary>
@@ -165,6 +166,8 @@ internal sealed partial class SqlPlanExecutor
             {
                 case SqlWindowAggregatePlan window:
                     return await ExecuteWindowAggregateAsync(window, statement, cancellationToken).ConfigureAwait(false);
+                case SqlDistinctOnPlan distinctOn:
+                    return await ExecuteDistinctOnAsync(distinctOn, statement, cancellationToken, statement.MembershipSession).ConfigureAwait(false);
                 case SqlSetOperationPlan set:
                     return await ExecuteSetOperationAsync(set, statement, cancellationToken).ConfigureAwait(false);
                 case SqlConstantPlan constant:
@@ -277,7 +280,7 @@ internal sealed partial class SqlPlanExecutor
     private DatabaseResult ExecuteSelect(SqlSelectPlan plan, SqlStatementContext statement, CancellationToken cancellationToken,
         int? retainRows, SqlPlan? retentionPlan = null, SqlDatabaseSession? spillOwner = null, SqlGroupPlan? hashInput = null)
     {
-        if (plan.Access is SqlOrderedIndexPath ordered) { return ExecuteOrderedSelect(plan, ordered, statement, cancellationToken, retentionPlan, spillOwner, hashInput); }
+        if ((plan.Access is SqlCoveredIndexPath covered ? covered.Seek : plan.Access) is SqlOrderedIndexPath ordered) { return ExecuteOrderedSelect(plan, ordered, statement, cancellationToken, retentionPlan, spillOwner, hashInput); }
         var evaluator = ExecutionEvaluator(_subqueryValues, cancellationToken);
         // The access path narrows the candidate set; the full WHERE stays the
         // residual predicate for both paths, so seek results are equivalent to
@@ -301,7 +304,9 @@ internal sealed partial class SqlPlanExecutor
         // Resolve once before omitting the sort. A detached/replaced tree falls back to
         // a heap scan with the original ordering. The statement's reclamation horizon
         // retains a successfully resolved handle's pages even if DROP detaches it later.
-        if (!TryResolveSeekTree(plan.Table, path.Index, out var tree))
+        BTreeIndex tree;
+        if (plan.Access is SqlCoveredIndexPath covered) { tree = covered.Tree; }
+        else if (!TryResolveSeekTree(plan.Table, path.Index, out tree))
         { return ExecuteSelect(plan with { Access = SqlScanPath.Instance }, statement, cancellationToken, retainRows: null, retentionPlan: retentionPlan ?? plan, spillOwner: spillOwner, hashInput: hashInput); }
         var evaluator = ExecutionEvaluator(_subqueryValues, cancellationToken);
         statement.Metrics.AccessPath = "ordered:" + path.Index.Name + (path.Reverse ? ":backward" : ":forward");
@@ -311,7 +316,9 @@ internal sealed partial class SqlPlanExecutor
 
         IEnumerable<object?[]> Matches()
         {
-            foreach (var (_, values) in SeekRows(plan.Table, path, tree, statement, cancellationToken))
+            foreach (var (_, values) in plan.Access is SqlCoveredIndexPath leaf
+                ? ReadCoveredAccess(plan.Table, leaf, statement, cancellationToken)
+                : SeekRows(plan.Table, path, tree, statement, cancellationToken))
             { if (evaluator.Matches(plan.Where, values)) { yield return values; } }
         }
     }
@@ -464,7 +471,7 @@ internal sealed partial class SqlPlanExecutor
                 }
                 return projected;
             }
-            if (HasSequenceProjection(projections) &&
+            if (orderBy is not SqlDistinctOnOrdering && HasSequenceProjection(projections) &&
                 !OrderingUsesSequence(projections, outputSlots?.Values))
             {
                 // PostgreSQL planner.c:6703-6763 postpones volatile outputs independent of
@@ -492,7 +499,7 @@ internal sealed partial class SqlPlanExecutor
                 }
                 return ApplyRowWindow(projected, limit, offset);
             }
-            if (outputSlots is not { Count: > 0 } && projections.Any(projection => ContainsVolatileCall(projection.Value)))
+            if (orderBy is not SqlDistinctOnOrdering && outputSlots is not { Count: > 0 } && projections.Any(projection => ContainsVolatileCall(projection.Value)))
             {
                 // Preserve the old sort-then-project path, including its call count before
                 // pagination. PostgreSQL planner.c:6649-6662 likewise postpones independent
@@ -862,6 +869,10 @@ internal sealed partial class SqlPlanExecutor
             {
                 if (valueRow[i].Kind != SqlBoundExpressionKind.DefaultItem)
                 {
+                    if (_subqueryValues?.PrepareDmlValues == true)
+                    {
+                        await PrepareDmlValueAsync(valueRow[i], row, statement, cancellationToken).ConfigureAwait(false);
+                    }
                     row[i] = evaluator.Evaluate(valueRow[i], Array.Empty<object?>(), copySharedBinary: true);
                 }
             }
@@ -914,6 +925,12 @@ internal sealed partial class SqlPlanExecutor
 
             foreach (var (ordinal, expression) in plan.Assignments)
             {
+                // The complete write set is staged before apply. Child scans still see the
+                // original rows and index entries, including versions from earlier statements.
+                if (_subqueryValues?.PrepareDmlValues == true)
+                {
+                    await PrepareDmlValueAsync(expression, values, statement, cancellationToken).ConfigureAwait(false);
+                }
                 // Assignments evaluate against the ORIGINAL row (SQL semantics).
                 updated[ordinal] = expression.Kind == SqlBoundExpressionKind.DefaultItem
                     ? ResolveColumnDefault(plan.Table, ordinal, bound.DefaultValues[ordinal], statement, cancellationToken)
@@ -982,7 +999,7 @@ internal sealed partial class SqlPlanExecutor
             return await statement.Coordinator.ApplyStatementAsync(statement.Transaction, async bracket =>
             {
                 int applied = 0;
-                foreach (var (pageId, slotIndex, oldValues, _, _) in replacements)
+                foreach (var (pageId, slotIndex, oldValues, newValues, _) in replacements)
                 {
                     if ((applied++ & 63) == 0) { cancellationToken.ThrowIfCancellationRequested(); }
                     EnsureLatestVersion(plan.Table, pageId, slotIndex, statement.Transaction.Sequence);
@@ -995,7 +1012,7 @@ internal sealed partial class SqlPlanExecutor
                     // location gets fresh entries with the same writer.
                     TombstoneVersion(statement, bracket, pageId, slotIndex);
                     await TombstoneIndexEntriesAsync(
-                        statement, indexes, plan.Table, oldValues, SqlRecordLocation.Pack(pageId, slotIndex), cancellationToken).ConfigureAwait(false);
+                        statement, indexes, plan.Table, oldValues, SqlRecordLocation.Pack(pageId, slotIndex), cancellationToken, newValues).ConfigureAwait(false);
 
                 }
                 // Release every replaced unique mapping before inserting replacements,
@@ -1113,7 +1130,7 @@ internal sealed partial class SqlPlanExecutor
                             cancellationToken.ThrowIfCancellationRequested();
                             TombstoneVersion(statement, bracket, update.Location.PageId, update.Location.SlotIndex);
                             await TombstoneIndexEntriesAsync(statement, GetLiveIndexes(update.Table, statement), update.Table, update.OldValues,
-                                SqlRecordLocation.Pack(update.Location.PageId, update.Location.SlotIndex), cancellationToken).ConfigureAwait(false);
+                                SqlRecordLocation.Pack(update.Location.PageId, update.Location.SlotIndex), cancellationToken, update.NewValues).ConfigureAwait(false);
                         }
                         foreach (var update in updates.Values)
                         {
@@ -1236,6 +1253,7 @@ internal sealed partial class SqlPlanExecutor
     /// </summary>
     private List<SqlLiveIndex> GetLiveIndexes(SqlCatalogTable table, SqlStatementContext statement)
     {
+        if (!_definitions.CurrentGenerationMatches) { CheckStaleIndexPredicates(table); }
         var cached = statement.References.LiveIndexes;
         if (cached.TryGetValue(table, out var found)) { return found; }
         statement.Metrics.LiveIndexBuilds++;
@@ -1351,6 +1369,35 @@ internal sealed partial class SqlPlanExecutor
         return key;
     }
 
+    // The ordered column vector and its types live in the SQL catalog. Each component
+    // uses the row representation, including original CHAR padding, collation-sensitive
+    // spelling and temporal offset. MVCC stamps and row reference live in the leaf.
+    private static ReadOnlyMemory<byte> BuildIndexPayload(SqlCatalogTable table, SqlCatalogIndex? index, object?[] values)
+    {
+        if (index is null || index.IncludedColumns.Count == 0) { return ReadOnlyMemory<byte>.Empty; }
+        var writer = new DatabaseKeyWriter();
+        for (int i = 0; i < index.IncludedColumns.Count; i++)
+        {
+            int ordinal = FindColumnOrdinal(table, index.IncludedColumns[i]);
+            SqlRowCodec.AppendValue(writer, table.Columns[ordinal].Type.Type, values[ordinal]);
+        }
+        if (writer.Length > BTreeIndex.MaxPayloadLength)
+        {
+            throw SqlEvaluationException.IndexPayloadTooLarge($"{table.Schema}.{table.Name}", index.Name,
+                writer.Length, BTreeIndex.MaxPayloadLength);
+        }
+        return writer.ToArray();
+    }
+
+    // The two-byte payload length only exists on nonempty entries. Treating leaf
+    // widths as a separator bound is conservative: internal nodes carry no payload.
+    private int BuildEntryWidth(SqlCatalogTable table, SqlCatalogIndex? index, int[] keyOrdinals, object?[] values)
+    {
+        int size = BuildIndexKey(table, keyOrdinals, values, index?.KeyOrders).Length + 28;
+        if (index is null || index.IncludedColumns.Count == 0) { return size; }
+        return size + 2 + BuildIndexPayload(table, index, values).Length;
+    }
+
     /// <summary>
     /// Collects lock hashes for existing values without validating or building nonunique keys.
     /// </summary>
@@ -1424,6 +1471,10 @@ internal sealed partial class SqlPlanExecutor
         ulong entryReference,
         CancellationToken cancellationToken)
     {
+        if (table.HasDeferrableForeignKeys)
+        {
+            ChangeDeferredChildWitnesses(statement, table, values, entryReference, add: true, cancellationToken);
+        }
         foreach (var liveIndex in indexes)
         {
             if (!MatchesIndex(table, liveIndex.Metadata, values, prepared: true)) { continue; }
@@ -1436,9 +1487,13 @@ internal sealed partial class SqlPlanExecutor
                 if (PartialNullKey(liveIndex.Metadata, liveIndex.KeyOrdinals, values))
                 {
                     await liveIndex.Index.InsertVersionAsync(bracket, key, entryReference, statement.Transaction.Sequence,
-                        TransactionSequence.None, cancellationToken).ConfigureAwait(false);
+                        TransactionSequence.None, BuildIndexPayload(table, liveIndex.Metadata, values), cancellationToken).ConfigureAwait(false);
                 }
-                else { await liveIndex.Index.InsertAsync(statement.Transaction, key, entryReference, cancellationToken).ConfigureAwait(false); }
+                else
+                {
+                    await liveIndex.Index.InsertAsync(statement.Transaction, key, entryReference,
+                        BuildIndexPayload(table, liveIndex.Metadata, values), cancellationToken).ConfigureAwait(false);
+                }
             }
             catch (IndexUniqueViolationException)
             {
@@ -1460,8 +1515,17 @@ internal sealed partial class SqlPlanExecutor
         SqlCatalogTable table,
         object?[] values,
         ulong entryReference,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        object?[]? replacement = null)
     {
+        if (table.HasDeferrableForeignKeys)
+        {
+            ChangeDeferredChildWitnesses(statement, table, values, entryReference, add: false, cancellationToken);
+        }
+        if (_catalog.HasIncomingDeferrableReferences(table))
+        {
+            RecordDeferredParentRemoval(statement, table, values, replacement, cancellationToken);
+        }
         foreach (var liveIndex in indexes)
         {
             if (!MatchesIndex(table, liveIndex.Metadata, values, prepared: true)) { continue; }
@@ -1542,8 +1606,7 @@ internal sealed partial class SqlPlanExecutor
     }
 
     /// <summary>
-    /// Reads the writer and deleter stamps of the row version in a slot. The caller holds the
-    /// row's exclusive lock, so the slot holds a live version the purge cannot reclaim.
+    /// Reads the writer and deleter stamps of a retained row version under its row lock.
     /// </summary>
     /// <exception cref="StorageCorruptionException">
     /// The slot holds a record too short for its version stamps: damage, not a version to retry
@@ -1708,9 +1771,7 @@ internal sealed partial class SqlPlanExecutor
             _definitions.Get(prepared, cancellationToken);
         }
 
-        var droppedIndexes = _catalog.GetIndexes(current.ObjectId).Where(index => index.Predicate is not null &&
-            (index.PredicateColumns.Contains(plan.ColumnName, StringComparer.OrdinalIgnoreCase) ||
-             index.ColumnNames.Contains(plan.ColumnName, StringComparer.OrdinalIgnoreCase))).ToArray();
+        var droppedIndexes = _catalog.GetIndexes(current.ObjectId).Where(index => index.RetiresOnColumnDrop(plan.ColumnName)).ToArray();
         foreach (var index in droppedIndexes) { EnsureCanChange(index.Owner, index.Name, index.OwningSchema, "ALTER TABLE DROP COLUMN dependency", statement); }
 
         // The authoritative step: the catalog checks the drop again under its own lock
@@ -1869,7 +1930,10 @@ internal sealed partial class SqlPlanExecutor
         var metadata = new SqlCatalogIndex(plan.Table.ObjectId, plan.IndexName, plan.ColumnNames, plan.IsUnique,
             statement.ProvisioningSchema is null ? DatabaseObjectOwner.Adhoc : DatabaseObjectOwner.Schema,
             statement.ProvisioningSchema, predicate: plan.PartialIndex?.Predicate,
-            predicateColumns: plan.PartialIndex?.PredicateColumns, predicateFunctionCalls: plan.PartialIndex?.PredicateFunctionCalls, keyOrders: plan.KeyOrders);
+            predicateColumns: plan.PartialIndex?.PredicateColumns, predicateFunctionCalls: plan.PartialIndex?.PredicateFunctionCalls, keyOrders: plan.KeyOrders)
+        {
+            IncludedColumns = plan.IncludedColumns,
+        };
         if (metadata.Predicate is not null) { _definitions.GetIndexPredicate(plan.Table, metadata, cancellationToken); }
         var definition = new IndexDefinition(plan.IndexName, IndexKind.BTree, plan.IsUnique);
         bool registered = false;
@@ -2024,6 +2088,11 @@ internal sealed partial class SqlPlanExecutor
         SqlStatementContext statement,
         CancellationToken cancellationToken)
     {
+        if (access is SqlCoveredIndexPath covered)
+        {
+            statement.Metrics.AccessPath = $"seek:{covered.Seek.Index.Name}";
+            return ReadCoveredAccess(table, covered, statement, cancellationToken);
+        }
         if (access is SqlIndexSeekPath seek && TryResolveSeekTree(table, seek.Index, out var index))
         {
             // DML's IX object lock stabilizes these lookups against DDL's X lock.
@@ -2077,12 +2146,14 @@ internal sealed partial class SqlPlanExecutor
             while (cursor.MoveNextAsync(cancellationToken).GetAwaiter().GetResult())
             {
                 statement.Metrics.RecordsExamined++;
+                statement.Metrics.RecordIndexEntry();
 
                 var (pageId, slotIndex) = SqlRecordLocation.Unpack(cursor.CurrentEntryReference);
 
                 // Only a row reclaimed beneath the entry is skipped; a page that fails its
                 // checksum or cannot be read (#1342), or a row that does not decode (#1362),
                 // fails the statement.
+                statement.Metrics.RecordBaseFetch();
                 if (!_storage.TryReadRecord(pageId, slotIndex, table.ObjectId, out var record))
                 {
                     continue;
@@ -2175,6 +2246,7 @@ internal sealed partial class SqlPlanExecutor
             cancellationToken.ThrowIfCancellationRequested();
 
             var unit = iterator.Current;
+            metrics?.RecordBaseFetch();
             var values = DecodeRow(unit.Data, unit.PageId, unit.SlotIndex, table, defaults, out var writer, out var deleter);
 
             if (metrics is not null)
@@ -2221,6 +2293,8 @@ internal sealed partial class SqlPlanExecutor
                     : Convert.ToDecimal(value, CultureInfo.InvariantCulture),
                 DatabaseType.String or DatabaseType.Character or DatabaseType.Json => value as string
                     ?? Convert.ToString(value, CultureInfo.InvariantCulture)!,
+                DatabaseType.JsonBinary when value is string or byte[] or SqlJsonbValue => value,
+                DatabaseType.Binary when value is SqlJsonbValue => value,
                 DatabaseType.Binary or DatabaseType.JsonBinary => value is byte[] bytes
                     ? bytes
                     : throw new SqlExecutionException(SqlExecutionException.DatatypeMismatchCode, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ColumnBinaryRequired, column.Name)),

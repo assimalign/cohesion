@@ -17,7 +17,7 @@ internal sealed partial class SqlExpressionEvaluator
         var source = ValidateJsonOperand(json.Operand, selector: false, predicate: true, types);
         var operand = BindAlternativeOperand(json.Operand, out SqlCollationCandidate _, statisticsInput, types, jsonPosition: true);
         collation = default;
-        return new SqlBoundIsJson(operand, source, json.Kind, json.IsNegated);
+        return new SqlBoundIsJson(operand, source, json.Kind, json.IsNegated, json.WithUniqueKeys);
     }
 
     private DatabaseType JsonOperandType(SqlExpression expression, bool alternative = false, Dictionary<SqlExpression, DatabaseType>? types = null)
@@ -64,6 +64,7 @@ internal sealed partial class SqlExpressionEvaluator
     private object? EvaluateIsJson(SqlBoundIsJson expression, object?[] row)
     {
         var operand = EvaluateCore(expression.Operand, row);
-        return operand is null ? null : SqlJsonAccess.IsJson(operand, expression.JsonKind) != expression.IsNegated;
+        return operand is null ? null : SqlJsonAccess.IsJson(operand, expression.JsonKind,
+            expression.WithUniqueKeys && expression.Source != DatabaseType.JsonBinary) != expression.IsNegated;
     }
 }

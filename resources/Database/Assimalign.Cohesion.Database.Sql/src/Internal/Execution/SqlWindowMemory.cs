@@ -220,6 +220,7 @@ internal sealed class SqlWindowMemory : IDisposable
         string text => (24L + 2L * text.Length + 7) & ~7L,
         byte[] binary => (24L + binary.Length + 7) & ~7L,
         SqlCharacter => 32L,
+        SqlJsonbValue jsonb => SqlHashJoinTable.ValueBytes(jsonb),
         decimal or DateTimeOffset or Guid => 32L,
         _ => 24L,
     };

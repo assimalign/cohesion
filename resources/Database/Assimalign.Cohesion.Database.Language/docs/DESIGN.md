@@ -171,7 +171,7 @@ language's syntax code. The rules, shared by SQL, OQL and GQL:
   after an operand, or the token before a path pattern.
 - **`CK00001` is for recognized constructs.** That covers a clause, a statement, a multi-word
   prefix such as GQL `ALL SHORTEST`, a quantified predicate, a label-expression operator, or an
-  operator such as SQL `~`. A statement whose first word is unsupported is one construct; the
+  operator such as SQL `~~`. A statement whose first word is unsupported is one construct; the
   scan reports that word and nothing after it. A construct owns its modifiers and its operand:
   GQL `ALL TRAIL PATHS` and OQL `UNION ALL` are one construct each, and SQL skips the text of
   `WITHIN GROUP (...)` or a direct `LATERAL (...)` source in joined DML once it is reported.
@@ -193,8 +193,7 @@ language's syntax code. The rules, shared by SQL, OQL and GQL:
   the graph engine stores undirected relationships.
 - **An unclassified character is `TokenType.Unrecognized`.** Characters outside the lexer's
   fixed token classes stay raw tokens, never identifiers: `?`, `#`, `^`, `§`, a backtick,
-  or a zero-width space. SQL interprets raw `#` as XOR (#1721) and recognizes `^` as deferred
-  exponentiation; OQL and GQL retain their character refusals. A surrogate pair is one token.
+  or a zero-width space. SQL interprets raw `#` as XOR and `^` as exponentiation. OQL and GQL retain their character refusals. A surrogate pair is one token.
   Only ASCII digits make a numeric
   literal, so a Unicode decimal digit outside a name, such as Arabic-Indic `٣` or fullwidth `１`,
   is `Unrecognized` too; `char.IsDigit` used to lex it as an integer that the engines could not

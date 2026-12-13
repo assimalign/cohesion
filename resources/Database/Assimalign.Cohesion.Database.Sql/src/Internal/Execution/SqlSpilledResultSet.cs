@@ -67,14 +67,12 @@ internal sealed partial class SqlSpilledResultSet : DatabaseResultSet
     internal static IEnumerable<object?[]> ReadRelation(List<object?[]> rows, SqlStatementMetrics metrics, long budget, CancellationToken token)
         => _relations?.TryGetValue(rows, out var retained) == true ? retained.ReadValues(metrics, budget, token) : rows;
 
-    internal IEnumerable<object?[]> ReadValues(SqlStatementMetrics metrics, long budget, CancellationToken token)
+    internal IEnumerable<object?[]> ReadValues(SqlStatementMetrics metrics, long budget, CancellationToken token, bool rawValues = false)
     {
         // Relation materialization delivers CHAR through its declared type and copies
         // binary cells. Four raw-row allowances cover decoding, conversion and old/new
         // consumer overlap, including a runtime value whose declared type differs.
-        long bytes;
-        lock (_gate) { Check(); bytes = WorkspaceBytes + 4 * _maximumDecodedRowBytes + 64L * _columns.Count; }
-        metrics.ReservePlainSelectMemory(bytes, budget);
+        long bytes = ReserveReader(metrics, budget, converting: !rawValues);
         Cursor? reader = null;
         try
         {
@@ -84,8 +82,11 @@ internal sealed partial class SqlSpilledResultSet : DatabaseResultSet
             {
                 if (skip > 0) { skip--; continue; }
                 if (left > 0) { left--; }
-                for (int i = 0; i < row!.Length; i++)
-                { row[i] = SqlBinaryValue.CopyShared(SqlCharacter.Input(SqlCharacter.Output(row[i]), _columns[i].Type)); }
+                if (!rawValues)
+                {
+                    for (int i = 0; i < row!.Length; i++)
+                    { row[i] = SqlBinaryValue.CopyShared(SqlCharacter.Input(SqlCharacter.Output(row[i]), _columns[i].Type)); }
+                }
                 yield return row!;
             }
         }

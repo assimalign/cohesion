@@ -37,4 +37,6 @@ public enum SqlQueryCommandType
     ReleaseSavepoint,
     /// <summary>Undo to a named scope, retaining it.</summary>
     RollbackToSavepoint,
+    /// <summary>Change when the transaction validates foreign keys.</summary>
+    SetConstraints,
 }

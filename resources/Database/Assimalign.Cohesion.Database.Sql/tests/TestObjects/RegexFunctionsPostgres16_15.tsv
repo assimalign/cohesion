@@ -1,0 +1,2596 @@
+# PostgreSQL 16.15 (Ubuntu 16.15-0ubuntu0.24.04.1) on x86_64-pc-linux-gnu, compiled by gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0, 64-bit | UTF8 | C.UTF-8 | C.UTF-8
+# SQL, PostgreSQL value, optional Cohesion value or diagnostic (tab-separated JSON)
+"SELECT regexp_like('', '[[:alpha:]]', 'w')"	false
+"SELECT regexp_count('', '[[:alpha:]]', 1, 'w')"	0
+"SELECT regexp_instr('', '[[:alpha:]]', 1, 1, 1, 'w')"	0
+"SELECT regexp_substr('', '[[:alpha:]]', 1, 1, 'w')"	null
+"SELECT regexp_replace('', '[[:alpha:]]', '<\\&>', 1, 0, 'w')"	""
+"SELECT regexp_like('', '😀', 'i')"	false
+"SELECT regexp_count('', '😀', 1, 'i')"	0
+"SELECT regexp_instr('', '😀', 1, 1, 1, 'i')"	0
+"SELECT regexp_substr('', '😀', 1, 1, 'i')"	null
+"SELECT regexp_replace('', '😀', '<\\&>', 1, 0, 'i')"	""
+"SELECT regexp_like('', 'a+', 'n')"	false
+"SELECT regexp_count('', 'a+', 1, 'n')"	0
+"SELECT regexp_instr('', 'a+', 1, 1, 1, 'n')"	0
+"SELECT regexp_substr('', 'a+', 1, 1, 'n')"	null
+"SELECT regexp_replace('', 'a+', '<\\&>', 1, 0, 'n')"	""
+"SELECT regexp_like('', '(b)', '')"	false
+"SELECT regexp_count('', '(b)', 1, '')"	0
+"SELECT regexp_instr('', '(b)', 1, 1, 1, '')"	0
+"SELECT regexp_substr('', '(b)', 1, 1, '')"	null
+"SELECT regexp_replace('', '(b)', '<\\&>', 1, 0, '')"	""
+"SELECT regexp_like('', '', 's')"	true
+"SELECT regexp_count('', '', 1, 's')"	1
+"SELECT regexp_instr('', '', 1, 1, 1, 's')"	1
+"SELECT regexp_substr('', '', 1, 1, 's')"	""
+"SELECT regexp_replace('', '', '<\\&>', 1, 0, 's')"	"<>"
+"SELECT regexp_like('', '(a)?b', 'p')"	false
+"SELECT regexp_count('', '(a)?b', 1, 'p')"	0
+"SELECT regexp_instr('', '(a)?b', 1, 1, 1, 'p')"	0
+"SELECT regexp_substr('', '(a)?b', 1, 1, 'p')"	null
+"SELECT regexp_replace('', '(a)?b', '<\\&>', 1, 0, 'p')"	""
+"SELECT regexp_like('a', '(?:b|á)+', 'w')"	false
+"SELECT regexp_count('a', '(?:b|á)+', 1, 'w')"	0
+"SELECT regexp_instr('a', '(?:b|á)+', 1, 1, 1, 'w')"	0
+"SELECT regexp_substr('a', '(?:b|á)+', 1, 1, 'w')"	null
+"SELECT regexp_replace('a', '(?:b|á)+', '<\\&>', 1, 0, 'w')"	"a"
+"SELECT regexp_like('a', '\\m', 's')"	true
+"SELECT regexp_count('a', '\\m', 1, 's')"	1
+"SELECT regexp_instr('a', '\\m', 1, 1, 1, 's')"	1
+"SELECT regexp_substr('a', '\\m', 1, 1, 's')"	""
+"SELECT regexp_replace('a', '\\m', '<\\&>', 1, 0, 's')"	"<>a"
+"SELECT regexp_like('a', 'a+', 'i')"	true
+"SELECT regexp_count('a', 'a+', 1, 'i')"	1
+"SELECT regexp_instr('a', 'a+', 1, 1, 1, 'i')"	2
+"SELECT regexp_substr('a', 'a+', 1, 1, 'i')"	"a"
+"SELECT regexp_replace('a', 'a+', '<\\&>', 1, 0, 'i')"	"<a>"
+"SELECT regexp_like('a', '[^x]', 'i')"	true
+"SELECT regexp_count('a', '[^x]', 1, 'i')"	1
+"SELECT regexp_instr('a', '[^x]', 1, 1, 1, 'i')"	2
+"SELECT regexp_substr('a', '[^x]', 1, 1, 'i')"	"a"
+"SELECT regexp_replace('a', '[^x]', '<\\&>', 1, 0, 'i')"	"<a>"
+"SELECT regexp_like('a', '[[:alpha:]]', 'w')"	true
+"SELECT regexp_count('a', '[[:alpha:]]', 1, 'w')"	1
+"SELECT regexp_instr('a', '[[:alpha:]]', 1, 1, 1, 'w')"	2
+"SELECT regexp_substr('a', '[[:alpha:]]', 1, 1, 'w')"	"a"
+"SELECT regexp_replace('a', '[[:alpha:]]', '<\\&>', 1, 0, 'w')"	"<a>"
+"SELECT regexp_like('a', '.?', 's')"	true
+"SELECT regexp_count('a', '.?', 1, 's')"	2
+"SELECT regexp_instr('a', '.?', 1, 1, 1, 's')"	2
+"SELECT regexp_substr('a', '.?', 1, 1, 's')"	"a"
+"SELECT regexp_replace('a', '.?', '<\\&>', 1, 0, 's')"	"<a><>"
+"SELECT regexp_like('ab', '\\m', '')"	true
+"SELECT regexp_count('ab', '\\m', 1, '')"	1
+"SELECT regexp_instr('ab', '\\m', 1, 1, 1, '')"	1
+"SELECT regexp_substr('ab', '\\m', 1, 1, '')"	""
+"SELECT regexp_replace('ab', '\\m', '<\\&>', 1, 0, '')"	"<>ab"
+"SELECT regexp_like('ab', 'a+', '')"	true
+"SELECT regexp_count('ab', 'a+', 1, '')"	1
+"SELECT regexp_instr('ab', 'a+', 1, 1, 1, '')"	2
+"SELECT regexp_substr('ab', 'a+', 1, 1, '')"	"a"
+"SELECT regexp_replace('ab', 'a+', '<\\&>', 1, 0, '')"	"<a>b"
+"SELECT regexp_like('ab', '^', 's')"	true
+"SELECT regexp_count('ab', '^', 1, 's')"	1
+"SELECT regexp_instr('ab', '^', 1, 1, 1, 's')"	1
+"SELECT regexp_substr('ab', '^', 1, 1, 's')"	""
+"SELECT regexp_replace('ab', '^', '<\\&>', 1, 0, 's')"	"<>ab"
+"SELECT regexp_like('ab', '$', 'c')"	true
+"SELECT regexp_count('ab', '$', 1, 'c')"	1
+"SELECT regexp_instr('ab', '$', 1, 1, 1, 'c')"	3
+"SELECT regexp_substr('ab', '$', 1, 1, 'c')"	""
+"SELECT regexp_replace('ab', '$', '<\\&>', 1, 0, 'c')"	"ab<>"
+"SELECT regexp_like('ab', '😀', 'c')"	false
+"SELECT regexp_count('ab', '😀', 1, 'c')"	0
+"SELECT regexp_instr('ab', '😀', 1, 1, 1, 'c')"	0
+"SELECT regexp_substr('ab', '😀', 1, 1, 'c')"	null
+"SELECT regexp_replace('ab', '😀', '<\\&>', 1, 0, 'c')"	"ab"
+"SELECT regexp_like('ab', '[^x]', 'c')"	true
+"SELECT regexp_count('ab', '[^x]', 1, 'c')"	2
+"SELECT regexp_instr('ab', '[^x]', 1, 1, 1, 'c')"	2
+"SELECT regexp_substr('ab', '[^x]', 1, 1, 'c')"	"a"
+"SELECT regexp_replace('ab', '[^x]', '<\\&>', 1, 0, 'c')"	"<a><b>"
+"SELECT regexp_like('bbb', '😀', '')"	false
+"SELECT regexp_count('bbb', '😀', 1, '')"	0
+"SELECT regexp_instr('bbb', '😀', 1, 1, 1, '')"	0
+"SELECT regexp_substr('bbb', '😀', 1, 1, '')"	null
+"SELECT regexp_replace('bbb', '😀', '<\\&>', 1, 0, '')"	"bbb"
+"SELECT regexp_like('bbb', '$', 'n')"	true
+"SELECT regexp_count('bbb', '$', 1, 'n')"	1
+"SELECT regexp_instr('bbb', '$', 1, 1, 1, 'n')"	4
+"SELECT regexp_substr('bbb', '$', 1, 1, 'n')"	""
+"SELECT regexp_replace('bbb', '$', '<\\&>', 1, 0, 'n')"	"bbb<>"
+"SELECT regexp_like('bbb', 'a+', 'm')"	false
+"SELECT regexp_count('bbb', 'a+', 1, 'm')"	0
+"SELECT regexp_instr('bbb', 'a+', 1, 1, 1, 'm')"	0
+"SELECT regexp_substr('bbb', 'a+', 1, 1, 'm')"	null
+"SELECT regexp_replace('bbb', 'a+', '<\\&>', 1, 0, 'm')"	"bbb"
+"SELECT regexp_like('bbb', '(?:b|á)+', 'w')"	true
+"SELECT regexp_count('bbb', '(?:b|á)+', 1, 'w')"	1
+"SELECT regexp_instr('bbb', '(?:b|á)+', 1, 1, 1, 'w')"	4
+"SELECT regexp_substr('bbb', '(?:b|á)+', 1, 1, 'w')"	"bbb"
+"SELECT regexp_replace('bbb', '(?:b|á)+', '<\\&>', 1, 0, 'w')"	"<bbb>"
+"SELECT regexp_like('bbb', '(b)', 'n')"	true
+"SELECT regexp_count('bbb', '(b)', 1, 'n')"	3
+"SELECT regexp_instr('bbb', '(b)', 1, 1, 1, 'n')"	2
+"SELECT regexp_substr('bbb', '(b)', 1, 1, 'n')"	"b"
+"SELECT regexp_replace('bbb', '(b)', '<\\&>', 1, 0, 'n')"	"<b><b><b>"
+"SELECT regexp_like('bbb', '^', 'w')"	true
+"SELECT regexp_count('bbb', '^', 1, 'w')"	1
+"SELECT regexp_instr('bbb', '^', 1, 1, 1, 'w')"	1
+"SELECT regexp_substr('bbb', '^', 1, 1, 'w')"	""
+"SELECT regexp_replace('bbb', '^', '<\\&>', 1, 0, 'w')"	"<>bbb"
+"SELECT regexp_like('áÉ', '[[:alpha:]]', 'i')"	true
+"SELECT regexp_count('áÉ', '[[:alpha:]]', 1, 'i')"	2
+"SELECT regexp_instr('áÉ', '[[:alpha:]]', 1, 1, 1, 'i')"	2
+"SELECT regexp_substr('áÉ', '[[:alpha:]]', 1, 1, 'i')"	"á"
+"SELECT regexp_replace('áÉ', '[[:alpha:]]', '<\\&>', 1, 0, 'i')"	"<á><É>"
+"SELECT regexp_like('áÉ', '(?:b|á)+', 'p')"	true
+"SELECT regexp_count('áÉ', '(?:b|á)+', 1, 'p')"	1
+"SELECT regexp_instr('áÉ', '(?:b|á)+', 1, 1, 1, 'p')"	2
+"SELECT regexp_substr('áÉ', '(?:b|á)+', 1, 1, 'p')"	"á"
+"SELECT regexp_replace('áÉ', '(?:b|á)+', '<\\&>', 1, 0, 'p')"	"<á>É"
+"SELECT regexp_like('áÉ', '.?', 'w')"	true
+"SELECT regexp_count('áÉ', '.?', 1, 'w')"	3
+"SELECT regexp_instr('áÉ', '.?', 1, 1, 1, 'w')"	2
+"SELECT regexp_substr('áÉ', '.?', 1, 1, 'w')"	"á"
+"SELECT regexp_replace('áÉ', '.?', '<\\&>', 1, 0, 'w')"	"<á><É><>"
+"SELECT regexp_like('áÉ', 'a+', 'n')"	false
+"SELECT regexp_count('áÉ', 'a+', 1, 'n')"	0
+"SELECT regexp_instr('áÉ', 'a+', 1, 1, 1, 'n')"	0
+"SELECT regexp_substr('áÉ', 'a+', 1, 1, 'n')"	null
+"SELECT regexp_replace('áÉ', 'a+', '<\\&>', 1, 0, 'n')"	"áÉ"
+"SELECT regexp_like('áÉ', '(b)', 'n')"	false
+"SELECT regexp_count('áÉ', '(b)', 1, 'n')"	0
+"SELECT regexp_instr('áÉ', '(b)', 1, 1, 1, 'n')"	0
+"SELECT regexp_substr('áÉ', '(b)', 1, 1, 'n')"	null
+"SELECT regexp_replace('áÉ', '(b)', '<\\&>', 1, 0, 'n')"	"áÉ"
+"SELECT regexp_like('áÉ', '\\m', 'n')"	true
+"SELECT regexp_count('áÉ', '\\m', 1, 'n')"	1
+"SELECT regexp_instr('áÉ', '\\m', 1, 1, 1, 'n')"	1
+"SELECT regexp_substr('áÉ', '\\m', 1, 1, 'n')"	""
+"SELECT regexp_replace('áÉ', '\\m', '<\\&>', 1, 0, 'n')"	"<>áÉ"
+"SELECT regexp_like('é', '$', 'p')"	true
+"SELECT regexp_count('é', '$', 1, 'p')"	1
+"SELECT regexp_instr('é', '$', 1, 1, 1, 'p')"	3
+"SELECT regexp_substr('é', '$', 1, 1, 'p')"	""
+"SELECT regexp_replace('é', '$', '<\\&>', 1, 0, 'p')"	"é<>"
+"SELECT regexp_like('é', '😀', 'n')"	false
+"SELECT regexp_count('é', '😀', 1, 'n')"	0
+"SELECT regexp_instr('é', '😀', 1, 1, 1, 'n')"	0
+"SELECT regexp_substr('é', '😀', 1, 1, 'n')"	null
+"SELECT regexp_replace('é', '😀', '<\\&>', 1, 0, 'n')"	"é"
+"SELECT regexp_like('é', '.?', 'c')"	true
+"SELECT regexp_count('é', '.?', 1, 'c')"	3
+"SELECT regexp_instr('é', '.?', 1, 1, 1, 'c')"	2
+"SELECT regexp_substr('é', '.?', 1, 1, 'c')"	"e"
+"SELECT regexp_replace('é', '.?', '<\\&>', 1, 0, 'c')"	"<e><́><>"
+"SELECT regexp_like('é', '^', 'n')"	true
+"SELECT regexp_count('é', '^', 1, 'n')"	1
+"SELECT regexp_instr('é', '^', 1, 1, 1, 'n')"	1
+"SELECT regexp_substr('é', '^', 1, 1, 'n')"	""
+"SELECT regexp_replace('é', '^', '<\\&>', 1, 0, 'n')"	"<>é"
+"SELECT regexp_like('é', '\\m', 'i')"	true
+"SELECT regexp_count('é', '\\m', 1, 'i')"	1
+"SELECT regexp_instr('é', '\\m', 1, 1, 1, 'i')"	1
+"SELECT regexp_substr('é', '\\m', 1, 1, 'i')"	""
+"SELECT regexp_replace('é', '\\m', '<\\&>', 1, 0, 'i')"	"<>é"
+"SELECT regexp_like('é', '[[:alpha:]]', 'm')"	true
+"SELECT regexp_count('é', '[[:alpha:]]', 1, 'm')"	1
+"SELECT regexp_instr('é', '[[:alpha:]]', 1, 1, 1, 'm')"	2
+"SELECT regexp_substr('é', '[[:alpha:]]', 1, 1, 'm')"	"e"
+"SELECT regexp_replace('é', '[[:alpha:]]', '<\\&>', 1, 0, 'm')"	"<e>́"
+"SELECT regexp_like('a😀𐐨', '😀', 'm')"	true
+"SELECT regexp_count('a😀𐐨', '😀', 1, 'm')"	1
+"SELECT regexp_instr('a😀𐐨', '😀', 1, 1, 1, 'm')"	3
+"SELECT regexp_substr('a😀𐐨', '😀', 1, 1, 'm')"	"😀"
+"SELECT regexp_replace('a😀𐐨', '😀', '<\\&>', 1, 0, 'm')"	"a<😀>𐐨"
+"SELECT regexp_like('a😀𐐨', '(a)?b', 's')"	false
+"SELECT regexp_count('a😀𐐨', '(a)?b', 1, 's')"	0
+"SELECT regexp_instr('a😀𐐨', '(a)?b', 1, 1, 1, 's')"	0
+"SELECT regexp_substr('a😀𐐨', '(a)?b', 1, 1, 's')"	null
+"SELECT regexp_replace('a😀𐐨', '(a)?b', '<\\&>', 1, 0, 's')"	"a😀𐐨"
+"SELECT regexp_like('a😀𐐨', '', 'c')"	true
+"SELECT regexp_count('a😀𐐨', '', 1, 'c')"	4
+"SELECT regexp_instr('a😀𐐨', '', 1, 1, 1, 'c')"	1
+"SELECT regexp_substr('a😀𐐨', '', 1, 1, 'c')"	""
+"SELECT regexp_replace('a😀𐐨', '', '<\\&>', 1, 0, 'c')"	"<>a<>😀<>𐐨<>"
+"SELECT regexp_like('a😀𐐨', '$', 'm')"	true
+"SELECT regexp_count('a😀𐐨', '$', 1, 'm')"	1
+"SELECT regexp_instr('a😀𐐨', '$', 1, 1, 1, 'm')"	4
+"SELECT regexp_substr('a😀𐐨', '$', 1, 1, 'm')"	""
+"SELECT regexp_replace('a😀𐐨', '$', '<\\&>', 1, 0, 'm')"	"a😀𐐨<>"
+"SELECT regexp_like('a😀𐐨', '^', 'p')"	true
+"SELECT regexp_count('a😀𐐨', '^', 1, 'p')"	1
+"SELECT regexp_instr('a😀𐐨', '^', 1, 1, 1, 'p')"	1
+"SELECT regexp_substr('a😀𐐨', '^', 1, 1, 'p')"	""
+"SELECT regexp_replace('a😀𐐨', '^', '<\\&>', 1, 0, 'p')"	"<>a😀𐐨"
+"SELECT regexp_like('a😀𐐨', '[^x]', 'i')"	true
+"SELECT regexp_count('a😀𐐨', '[^x]', 1, 'i')"	3
+"SELECT regexp_instr('a😀𐐨', '[^x]', 1, 1, 1, 'i')"	2
+"SELECT regexp_substr('a😀𐐨', '[^x]', 1, 1, 'i')"	"a"
+"SELECT regexp_replace('a😀𐐨', '[^x]', '<\\&>', 1, 0, 'i')"	"<a><😀><𐐨>"
+"SELECT regexp_like('雪🙃雪', '\\m', 'p')"	true
+"SELECT regexp_count('雪🙃雪', '\\m', 1, 'p')"	2
+"SELECT regexp_instr('雪🙃雪', '\\m', 1, 1, 1, 'p')"	1
+"SELECT regexp_substr('雪🙃雪', '\\m', 1, 1, 'p')"	""
+"SELECT regexp_replace('雪🙃雪', '\\m', '<\\&>', 1, 0, 'p')"	"<>雪🙃<>雪"
+"SELECT regexp_like('雪🙃雪', '[[:alpha:]]', 'w')"	true
+"SELECT regexp_count('雪🙃雪', '[[:alpha:]]', 1, 'w')"	2
+"SELECT regexp_instr('雪🙃雪', '[[:alpha:]]', 1, 1, 1, 'w')"	2
+"SELECT regexp_substr('雪🙃雪', '[[:alpha:]]', 1, 1, 'w')"	"雪"
+"SELECT regexp_replace('雪🙃雪', '[[:alpha:]]', '<\\&>', 1, 0, 'w')"	"<雪>🙃<雪>"
+"SELECT regexp_like('雪🙃雪', '😀', 'p')"	false
+"SELECT regexp_count('雪🙃雪', '😀', 1, 'p')"	0
+"SELECT regexp_instr('雪🙃雪', '😀', 1, 1, 1, 'p')"	0
+"SELECT regexp_substr('雪🙃雪', '😀', 1, 1, 'p')"	null
+"SELECT regexp_replace('雪🙃雪', '😀', '<\\&>', 1, 0, 'p')"	"雪🙃雪"
+"SELECT regexp_like('雪🙃雪', '[^x]', 'n')"	true
+"SELECT regexp_count('雪🙃雪', '[^x]', 1, 'n')"	3
+"SELECT regexp_instr('雪🙃雪', '[^x]', 1, 1, 1, 'n')"	2
+"SELECT regexp_substr('雪🙃雪', '[^x]', 1, 1, 'n')"	"雪"
+"SELECT regexp_replace('雪🙃雪', '[^x]', '<\\&>', 1, 0, 'n')"	"<雪><🙃><雪>"
+"SELECT regexp_like('雪🙃雪', '(?:b|á)+', '')"	false
+"SELECT regexp_count('雪🙃雪', '(?:b|á)+', 1, '')"	0
+"SELECT regexp_instr('雪🙃雪', '(?:b|á)+', 1, 1, 1, '')"	0
+"SELECT regexp_substr('雪🙃雪', '(?:b|á)+', 1, 1, '')"	null
+"SELECT regexp_replace('雪🙃雪', '(?:b|á)+', '<\\&>', 1, 0, '')"	"雪🙃雪"
+"SELECT regexp_like('雪🙃雪', '', 'p')"	true
+"SELECT regexp_count('雪🙃雪', '', 1, 'p')"	4
+"SELECT regexp_instr('雪🙃雪', '', 1, 1, 1, 'p')"	1
+"SELECT regexp_substr('雪🙃雪', '', 1, 1, 'p')"	""
+"SELECT regexp_replace('雪🙃雪', '', '<\\&>', 1, 0, 'p')"	"<>雪<>🙃<>雪<>"
+"SELECT regexp_like('a\nb', '.?', 'i')"	true
+"SELECT regexp_count('a\nb', '.?', 1, 'i')"	4
+"SELECT regexp_instr('a\nb', '.?', 1, 1, 1, 'i')"	2
+"SELECT regexp_substr('a\nb', '.?', 1, 1, 'i')"	"a"
+"SELECT regexp_replace('a\nb', '.?', '<\\&>', 1, 0, 'i')"	"<a><\n><b><>"
+"SELECT regexp_like('a\nb', '(?:b|á)+', 'i')"	true
+"SELECT regexp_count('a\nb', '(?:b|á)+', 1, 'i')"	1
+"SELECT regexp_instr('a\nb', '(?:b|á)+', 1, 1, 1, 'i')"	4
+"SELECT regexp_substr('a\nb', '(?:b|á)+', 1, 1, 'i')"	"b"
+"SELECT regexp_replace('a\nb', '(?:b|á)+', '<\\&>', 1, 0, 'i')"	"a\n<b>"
+"SELECT regexp_like('a\nb', '😀', 's')"	false
+"SELECT regexp_count('a\nb', '😀', 1, 's')"	0
+"SELECT regexp_instr('a\nb', '😀', 1, 1, 1, 's')"	0
+"SELECT regexp_substr('a\nb', '😀', 1, 1, 's')"	null
+"SELECT regexp_replace('a\nb', '😀', '<\\&>', 1, 0, 's')"	"a\nb"
+"SELECT regexp_like('a\nb', '^', 'i')"	true
+"SELECT regexp_count('a\nb', '^', 1, 'i')"	1
+"SELECT regexp_instr('a\nb', '^', 1, 1, 1, 'i')"	1
+"SELECT regexp_substr('a\nb', '^', 1, 1, 'i')"	""
+"SELECT regexp_replace('a\nb', '^', '<\\&>', 1, 0, 'i')"	"<>a\nb"
+"SELECT regexp_like('a\nb', 'a+', 'm')"	true
+"SELECT regexp_count('a\nb', 'a+', 1, 'm')"	1
+"SELECT regexp_instr('a\nb', 'a+', 1, 1, 1, 'm')"	2
+"SELECT regexp_substr('a\nb', 'a+', 1, 1, 'm')"	"a"
+"SELECT regexp_replace('a\nb', 'a+', '<\\&>', 1, 0, 'm')"	"<a>\nb"
+"SELECT regexp_like('a\nb', '[[:alpha:]]', 'p')"	true
+"SELECT regexp_count('a\nb', '[[:alpha:]]', 1, 'p')"	2
+"SELECT regexp_instr('a\nb', '[[:alpha:]]', 1, 1, 1, 'p')"	2
+"SELECT regexp_substr('a\nb', '[[:alpha:]]', 1, 1, 'p')"	"a"
+"SELECT regexp_replace('a\nb', '[[:alpha:]]', '<\\&>', 1, 0, 'p')"	"<a>\n<b>"
+"SELECT regexp_like('\n', '😀', 'm')"	false
+"SELECT regexp_count('\n', '😀', 1, 'm')"	0
+"SELECT regexp_instr('\n', '😀', 1, 1, 1, 'm')"	0
+"SELECT regexp_substr('\n', '😀', 1, 1, 'm')"	null
+"SELECT regexp_replace('\n', '😀', '<\\&>', 1, 0, 'm')"	"\n"
+"SELECT regexp_like('\n', '(b)', 'w')"	false
+"SELECT regexp_count('\n', '(b)', 1, 'w')"	0
+"SELECT regexp_instr('\n', '(b)', 1, 1, 1, 'w')"	0
+"SELECT regexp_substr('\n', '(b)', 1, 1, 'w')"	null
+"SELECT regexp_replace('\n', '(b)', '<\\&>', 1, 0, 'w')"	"\n"
+"SELECT regexp_like('\n', '(a)?b', '')"	false
+"SELECT regexp_count('\n', '(a)?b', 1, '')"	0
+"SELECT regexp_instr('\n', '(a)?b', 1, 1, 1, '')"	0
+"SELECT regexp_substr('\n', '(a)?b', 1, 1, '')"	null
+"SELECT regexp_replace('\n', '(a)?b', '<\\&>', 1, 0, '')"	"\n"
+"SELECT regexp_like('\n', 'a+', 's')"	false
+"SELECT regexp_count('\n', 'a+', 1, 's')"	0
+"SELECT regexp_instr('\n', 'a+', 1, 1, 1, 's')"	0
+"SELECT regexp_substr('\n', 'a+', 1, 1, 's')"	null
+"SELECT regexp_replace('\n', 'a+', '<\\&>', 1, 0, 's')"	"\n"
+"SELECT regexp_like('\n', '\\m', 'm')"	false
+"SELECT regexp_count('\n', '\\m', 1, 'm')"	0
+"SELECT regexp_instr('\n', '\\m', 1, 1, 1, 'm')"	0
+"SELECT regexp_substr('\n', '\\m', 1, 1, 'm')"	null
+"SELECT regexp_replace('\n', '\\m', '<\\&>', 1, 0, 'm')"	"\n"
+"SELECT regexp_like('\n', '.?', 'c')"	true
+"SELECT regexp_count('\n', '.?', 1, 'c')"	2
+"SELECT regexp_instr('\n', '.?', 1, 1, 1, 'c')"	2
+"SELECT regexp_substr('\n', '.?', 1, 1, 'c')"	"\n"
+"SELECT regexp_replace('\n', '.?', '<\\&>', 1, 0, 'c')"	"<\n><>"
+"SELECT regexp_like('ab a', '😀', '')"	false
+"SELECT regexp_count('ab a', '😀', 1, '')"	0
+"SELECT regexp_instr('ab a', '😀', 1, 1, 1, '')"	0
+"SELECT regexp_substr('ab a', '😀', 1, 1, '')"	null
+"SELECT regexp_replace('ab a', '😀', '<\\&>', 1, 0, '')"	"ab a"
+"SELECT regexp_like('ab a', '(a)?b', 'n')"	true
+"SELECT regexp_count('ab a', '(a)?b', 1, 'n')"	1
+"SELECT regexp_instr('ab a', '(a)?b', 1, 1, 1, 'n')"	3
+"SELECT regexp_substr('ab a', '(a)?b', 1, 1, 'n')"	"ab"
+"SELECT regexp_replace('ab a', '(a)?b', '<\\&>', 1, 0, 'n')"	"<ab> a"
+"SELECT regexp_like('ab a', '.?', 'w')"	true
+"SELECT regexp_count('ab a', '.?', 1, 'w')"	5
+"SELECT regexp_instr('ab a', '.?', 1, 1, 1, 'w')"	2
+"SELECT regexp_substr('ab a', '.?', 1, 1, 'w')"	"a"
+"SELECT regexp_replace('ab a', '.?', '<\\&>', 1, 0, 'w')"	"<a><b>< ><a><>"
+"SELECT regexp_like('ab a', '\\m', 'm')"	true
+"SELECT regexp_count('ab a', '\\m', 1, 'm')"	2
+"SELECT regexp_instr('ab a', '\\m', 1, 1, 1, 'm')"	1
+"SELECT regexp_substr('ab a', '\\m', 1, 1, 'm')"	""
+"SELECT regexp_replace('ab a', '\\m', '<\\&>', 1, 0, 'm')"	"<>ab <>a"
+"SELECT regexp_like('ab a', '[^x]', 'c')"	true
+"SELECT regexp_count('ab a', '[^x]', 1, 'c')"	4
+"SELECT regexp_instr('ab a', '[^x]', 1, 1, 1, 'c')"	2
+"SELECT regexp_substr('ab a', '[^x]', 1, 1, 'c')"	"a"
+"SELECT regexp_replace('ab a', '[^x]', '<\\&>', 1, 0, 'c')"	"<a><b>< ><a>"
+"SELECT regexp_like('ab a', 'a+', 'n')"	true
+"SELECT regexp_count('ab a', 'a+', 1, 'n')"	2
+"SELECT regexp_instr('ab a', 'a+', 1, 1, 1, 'n')"	2
+"SELECT regexp_substr('ab a', 'a+', 1, 1, 'n')"	"a"
+"SELECT regexp_replace('ab a', 'a+', '<\\&>', 1, 0, 'n')"	"<a>b <a>"
+"SELECT regexp_instr('😀a雪', '', 1, 1, 0)"	1
+"SELECT regexp_substr('😀a雪', '', 1, 1)"	""
+"SELECT regexp_instr('😀a雪', '', 1, 2, 1)"	2
+"SELECT regexp_substr('😀a雪', '', 1, 2)"	""
+"SELECT regexp_count('😀a雪', '', 1)"	4
+"SELECT regexp_replace('😀a雪', '', '/', 1)"	"/😀a雪"
+"SELECT regexp_replace('😀a雪', '', '/', 1, 0)"	"/😀/a/雪/"
+"SELECT regexp_instr('😀a雪', '.', 1, 1, 0)"	1
+"SELECT regexp_substr('😀a雪', '.', 1, 1)"	"😀"
+"SELECT regexp_instr('😀a雪', '.', 1, 2, 1)"	3
+"SELECT regexp_substr('😀a雪', '.', 1, 2)"	"a"
+"SELECT regexp_count('😀a雪', '.', 1)"	3
+"SELECT regexp_replace('😀a雪', '.', '/', 1)"	"/a雪"
+"SELECT regexp_replace('😀a雪', '.', '/', 1, 0)"	"///"
+"SELECT regexp_instr('😀a雪', '$', 1, 1, 0)"	4
+"SELECT regexp_substr('😀a雪', '$', 1, 1)"	""
+"SELECT regexp_instr('😀a雪', '$', 1, 2, 1)"	0
+"SELECT regexp_substr('😀a雪', '$', 1, 2)"	null
+"SELECT regexp_count('😀a雪', '$', 1)"	1
+"SELECT regexp_replace('😀a雪', '$', '/', 1)"	"😀a雪/"
+"SELECT regexp_replace('😀a雪', '$', '/', 1, 0)"	"😀a雪/"
+"SELECT regexp_instr('😀a雪', '^', 1, 1, 0)"	1
+"SELECT regexp_substr('😀a雪', '^', 1, 1)"	""
+"SELECT regexp_instr('😀a雪', '^', 1, 2, 1)"	0
+"SELECT regexp_substr('😀a雪', '^', 1, 2)"	null
+"SELECT regexp_count('😀a雪', '^', 1)"	1
+"SELECT regexp_replace('😀a雪', '^', '/', 1)"	"/😀a雪"
+"SELECT regexp_replace('😀a雪', '^', '/', 1, 0)"	"/😀a雪"
+"SELECT regexp_instr('😀a雪', '\\m', 1, 1, 0)"	2
+"SELECT regexp_substr('😀a雪', '\\m', 1, 1)"	""
+"SELECT regexp_instr('😀a雪', '\\m', 1, 2, 1)"	0
+"SELECT regexp_substr('😀a雪', '\\m', 1, 2)"	null
+"SELECT regexp_count('😀a雪', '\\m', 1)"	1
+"SELECT regexp_replace('😀a雪', '\\m', '/', 1)"	"😀/a雪"
+"SELECT regexp_replace('😀a雪', '\\m', '/', 1, 0)"	"😀/a雪"
+"SELECT regexp_instr('😀a雪', '', 2, 1, 0)"	2
+"SELECT regexp_substr('😀a雪', '', 2, 1)"	""
+"SELECT regexp_instr('😀a雪', '', 2, 2, 1)"	3
+"SELECT regexp_substr('😀a雪', '', 2, 2)"	""
+"SELECT regexp_count('😀a雪', '', 2)"	3
+"SELECT regexp_replace('😀a雪', '', '/', 2)"	"😀/a雪"
+"SELECT regexp_replace('😀a雪', '', '/', 2, 0)"	"😀/a/雪/"
+"SELECT regexp_instr('😀a雪', '.', 2, 1, 0)"	2
+"SELECT regexp_substr('😀a雪', '.', 2, 1)"	"a"
+"SELECT regexp_instr('😀a雪', '.', 2, 2, 1)"	4
+"SELECT regexp_substr('😀a雪', '.', 2, 2)"	"雪"
+"SELECT regexp_count('😀a雪', '.', 2)"	2
+"SELECT regexp_replace('😀a雪', '.', '/', 2)"	"😀/雪"
+"SELECT regexp_replace('😀a雪', '.', '/', 2, 0)"	"😀//"
+"SELECT regexp_instr('😀a雪', '$', 2, 1, 0)"	4
+"SELECT regexp_substr('😀a雪', '$', 2, 1)"	""
+"SELECT regexp_instr('😀a雪', '$', 2, 2, 1)"	0
+"SELECT regexp_substr('😀a雪', '$', 2, 2)"	null
+"SELECT regexp_count('😀a雪', '$', 2)"	1
+"SELECT regexp_replace('😀a雪', '$', '/', 2)"	"😀a雪/"
+"SELECT regexp_replace('😀a雪', '$', '/', 2, 0)"	"😀a雪/"
+"SELECT regexp_instr('😀a雪', '^', 2, 1, 0)"	0
+"SELECT regexp_substr('😀a雪', '^', 2, 1)"	null
+"SELECT regexp_instr('😀a雪', '^', 2, 2, 1)"	0
+"SELECT regexp_substr('😀a雪', '^', 2, 2)"	null
+"SELECT regexp_count('😀a雪', '^', 2)"	0
+"SELECT regexp_replace('😀a雪', '^', '/', 2)"	"😀a雪"
+"SELECT regexp_replace('😀a雪', '^', '/', 2, 0)"	"😀a雪"
+"SELECT regexp_instr('😀a雪', '\\m', 2, 1, 0)"	2
+"SELECT regexp_substr('😀a雪', '\\m', 2, 1)"	""
+"SELECT regexp_instr('😀a雪', '\\m', 2, 2, 1)"	0
+"SELECT regexp_substr('😀a雪', '\\m', 2, 2)"	null
+"SELECT regexp_count('😀a雪', '\\m', 2)"	1
+"SELECT regexp_replace('😀a雪', '\\m', '/', 2)"	"😀/a雪"
+"SELECT regexp_replace('😀a雪', '\\m', '/', 2, 0)"	"😀/a雪"
+"SELECT regexp_instr('😀a雪', '', 3, 1, 0)"	3
+"SELECT regexp_substr('😀a雪', '', 3, 1)"	""
+"SELECT regexp_instr('😀a雪', '', 3, 2, 1)"	4
+"SELECT regexp_substr('😀a雪', '', 3, 2)"	""
+"SELECT regexp_count('😀a雪', '', 3)"	2
+"SELECT regexp_replace('😀a雪', '', '/', 3)"	"😀a/雪"
+"SELECT regexp_replace('😀a雪', '', '/', 3, 0)"	"😀a/雪/"
+"SELECT regexp_instr('😀a雪', '.', 3, 1, 0)"	3
+"SELECT regexp_substr('😀a雪', '.', 3, 1)"	"雪"
+"SELECT regexp_instr('😀a雪', '.', 3, 2, 1)"	0
+"SELECT regexp_substr('😀a雪', '.', 3, 2)"	null
+"SELECT regexp_count('😀a雪', '.', 3)"	1
+"SELECT regexp_replace('😀a雪', '.', '/', 3)"	"😀a/"
+"SELECT regexp_replace('😀a雪', '.', '/', 3, 0)"	"😀a/"
+"SELECT regexp_instr('😀a雪', '$', 3, 1, 0)"	4
+"SELECT regexp_substr('😀a雪', '$', 3, 1)"	""
+"SELECT regexp_instr('😀a雪', '$', 3, 2, 1)"	0
+"SELECT regexp_substr('😀a雪', '$', 3, 2)"	null
+"SELECT regexp_count('😀a雪', '$', 3)"	1
+"SELECT regexp_replace('😀a雪', '$', '/', 3)"	"😀a雪/"
+"SELECT regexp_replace('😀a雪', '$', '/', 3, 0)"	"😀a雪/"
+"SELECT regexp_instr('😀a雪', '^', 3, 1, 0)"	0
+"SELECT regexp_substr('😀a雪', '^', 3, 1)"	null
+"SELECT regexp_instr('😀a雪', '^', 3, 2, 1)"	0
+"SELECT regexp_substr('😀a雪', '^', 3, 2)"	null
+"SELECT regexp_count('😀a雪', '^', 3)"	0
+"SELECT regexp_replace('😀a雪', '^', '/', 3)"	"😀a雪"
+"SELECT regexp_replace('😀a雪', '^', '/', 3, 0)"	"😀a雪"
+"SELECT regexp_instr('😀a雪', '\\m', 3, 1, 0)"	0
+"SELECT regexp_substr('😀a雪', '\\m', 3, 1)"	null
+"SELECT regexp_instr('😀a雪', '\\m', 3, 2, 1)"	0
+"SELECT regexp_substr('😀a雪', '\\m', 3, 2)"	null
+"SELECT regexp_count('😀a雪', '\\m', 3)"	0
+"SELECT regexp_replace('😀a雪', '\\m', '/', 3)"	"😀a雪"
+"SELECT regexp_replace('😀a雪', '\\m', '/', 3, 0)"	"😀a雪"
+"SELECT regexp_instr('😀a雪', '', 4, 1, 0)"	4
+"SELECT regexp_substr('😀a雪', '', 4, 1)"	""
+"SELECT regexp_instr('😀a雪', '', 4, 2, 1)"	0
+"SELECT regexp_substr('😀a雪', '', 4, 2)"	null
+"SELECT regexp_count('😀a雪', '', 4)"	1
+"SELECT regexp_replace('😀a雪', '', '/', 4)"	"😀a雪/"
+"SELECT regexp_replace('😀a雪', '', '/', 4, 0)"	"😀a雪/"
+"SELECT regexp_instr('😀a雪', '.', 4, 1, 0)"	0
+"SELECT regexp_substr('😀a雪', '.', 4, 1)"	null
+"SELECT regexp_instr('😀a雪', '.', 4, 2, 1)"	0
+"SELECT regexp_substr('😀a雪', '.', 4, 2)"	null
+"SELECT regexp_count('😀a雪', '.', 4)"	0
+"SELECT regexp_replace('😀a雪', '.', '/', 4)"	"😀a雪"
+"SELECT regexp_replace('😀a雪', '.', '/', 4, 0)"	"😀a雪"
+"SELECT regexp_instr('😀a雪', '$', 4, 1, 0)"	4
+"SELECT regexp_substr('😀a雪', '$', 4, 1)"	""
+"SELECT regexp_instr('😀a雪', '$', 4, 2, 1)"	0
+"SELECT regexp_substr('😀a雪', '$', 4, 2)"	null
+"SELECT regexp_count('😀a雪', '$', 4)"	1
+"SELECT regexp_replace('😀a雪', '$', '/', 4)"	"😀a雪/"
+"SELECT regexp_replace('😀a雪', '$', '/', 4, 0)"	"😀a雪/"
+"SELECT regexp_instr('😀a雪', '^', 4, 1, 0)"	0
+"SELECT regexp_substr('😀a雪', '^', 4, 1)"	null
+"SELECT regexp_instr('😀a雪', '^', 4, 2, 1)"	0
+"SELECT regexp_substr('😀a雪', '^', 4, 2)"	null
+"SELECT regexp_count('😀a雪', '^', 4)"	0
+"SELECT regexp_replace('😀a雪', '^', '/', 4)"	"😀a雪"
+"SELECT regexp_replace('😀a雪', '^', '/', 4, 0)"	"😀a雪"
+"SELECT regexp_instr('😀a雪', '\\m', 4, 1, 0)"	0
+"SELECT regexp_substr('😀a雪', '\\m', 4, 1)"	null
+"SELECT regexp_instr('😀a雪', '\\m', 4, 2, 1)"	0
+"SELECT regexp_substr('😀a雪', '\\m', 4, 2)"	null
+"SELECT regexp_count('😀a雪', '\\m', 4)"	0
+"SELECT regexp_replace('😀a雪', '\\m', '/', 4)"	"😀a雪"
+"SELECT regexp_replace('😀a雪', '\\m', '/', 4, 0)"	"😀a雪"
+"SELECT regexp_instr('😀a雪', '', 5, 1, 0)"	0
+"SELECT regexp_substr('😀a雪', '', 5, 1)"	null
+"SELECT regexp_instr('😀a雪', '', 5, 2, 1)"	0
+"SELECT regexp_substr('😀a雪', '', 5, 2)"	null
+"SELECT regexp_count('😀a雪', '', 5)"	0
+"SELECT regexp_replace('😀a雪', '', '/', 5)"	"😀a雪"
+"SELECT regexp_replace('😀a雪', '', '/', 5, 0)"	"😀a雪"
+"SELECT regexp_instr('😀a雪', '.', 5, 1, 0)"	0
+"SELECT regexp_substr('😀a雪', '.', 5, 1)"	null
+"SELECT regexp_instr('😀a雪', '.', 5, 2, 1)"	0
+"SELECT regexp_substr('😀a雪', '.', 5, 2)"	null
+"SELECT regexp_count('😀a雪', '.', 5)"	0
+"SELECT regexp_replace('😀a雪', '.', '/', 5)"	"😀a雪"
+"SELECT regexp_replace('😀a雪', '.', '/', 5, 0)"	"😀a雪"
+"SELECT regexp_instr('😀a雪', '$', 5, 1, 0)"	0
+"SELECT regexp_substr('😀a雪', '$', 5, 1)"	null
+"SELECT regexp_instr('😀a雪', '$', 5, 2, 1)"	0
+"SELECT regexp_substr('😀a雪', '$', 5, 2)"	null
+"SELECT regexp_count('😀a雪', '$', 5)"	0
+"SELECT regexp_replace('😀a雪', '$', '/', 5)"	"😀a雪"
+"SELECT regexp_replace('😀a雪', '$', '/', 5, 0)"	"😀a雪"
+"SELECT regexp_instr('😀a雪', '^', 5, 1, 0)"	0
+"SELECT regexp_substr('😀a雪', '^', 5, 1)"	null
+"SELECT regexp_instr('😀a雪', '^', 5, 2, 1)"	0
+"SELECT regexp_substr('😀a雪', '^', 5, 2)"	null
+"SELECT regexp_count('😀a雪', '^', 5)"	0
+"SELECT regexp_replace('😀a雪', '^', '/', 5)"	"😀a雪"
+"SELECT regexp_replace('😀a雪', '^', '/', 5, 0)"	"😀a雪"
+"SELECT regexp_instr('😀a雪', '\\m', 5, 1, 0)"	0
+"SELECT regexp_substr('😀a雪', '\\m', 5, 1)"	null
+"SELECT regexp_instr('😀a雪', '\\m', 5, 2, 1)"	0
+"SELECT regexp_substr('😀a雪', '\\m', 5, 2)"	null
+"SELECT regexp_count('😀a雪', '\\m', 5)"	0
+"SELECT regexp_replace('😀a雪', '\\m', '/', 5)"	"😀a雪"
+"SELECT regexp_replace('😀a雪', '\\m', '/', 5, 0)"	"😀a雪"
+"SELECT regexp_instr('😀a雪', '', 2147483647, 1, 0)"	0
+"SELECT regexp_substr('😀a雪', '', 2147483647, 1)"	null
+"SELECT regexp_instr('😀a雪', '', 2147483647, 2, 1)"	0
+"SELECT regexp_substr('😀a雪', '', 2147483647, 2)"	null
+"SELECT regexp_count('😀a雪', '', 2147483647)"	0
+"SELECT regexp_replace('😀a雪', '', '/', 2147483647)"	"😀a雪"
+"SELECT regexp_replace('😀a雪', '', '/', 2147483647, 0)"	"😀a雪"
+"SELECT regexp_instr('😀a雪', '.', 2147483647, 1, 0)"	0
+"SELECT regexp_substr('😀a雪', '.', 2147483647, 1)"	null
+"SELECT regexp_instr('😀a雪', '.', 2147483647, 2, 1)"	0
+"SELECT regexp_substr('😀a雪', '.', 2147483647, 2)"	null
+"SELECT regexp_count('😀a雪', '.', 2147483647)"	0
+"SELECT regexp_replace('😀a雪', '.', '/', 2147483647)"	"😀a雪"
+"SELECT regexp_replace('😀a雪', '.', '/', 2147483647, 0)"	"😀a雪"
+"SELECT regexp_instr('😀a雪', '$', 2147483647, 1, 0)"	0
+"SELECT regexp_substr('😀a雪', '$', 2147483647, 1)"	null
+"SELECT regexp_instr('😀a雪', '$', 2147483647, 2, 1)"	0
+"SELECT regexp_substr('😀a雪', '$', 2147483647, 2)"	null
+"SELECT regexp_count('😀a雪', '$', 2147483647)"	0
+"SELECT regexp_replace('😀a雪', '$', '/', 2147483647)"	"😀a雪"
+"SELECT regexp_replace('😀a雪', '$', '/', 2147483647, 0)"	"😀a雪"
+"SELECT regexp_instr('😀a雪', '^', 2147483647, 1, 0)"	0
+"SELECT regexp_substr('😀a雪', '^', 2147483647, 1)"	null
+"SELECT regexp_instr('😀a雪', '^', 2147483647, 2, 1)"	0
+"SELECT regexp_substr('😀a雪', '^', 2147483647, 2)"	null
+"SELECT regexp_count('😀a雪', '^', 2147483647)"	0
+"SELECT regexp_replace('😀a雪', '^', '/', 2147483647)"	"😀a雪"
+"SELECT regexp_replace('😀a雪', '^', '/', 2147483647, 0)"	"😀a雪"
+"SELECT regexp_instr('😀a雪', '\\m', 2147483647, 1, 0)"	0
+"SELECT regexp_substr('😀a雪', '\\m', 2147483647, 1)"	null
+"SELECT regexp_instr('😀a雪', '\\m', 2147483647, 2, 1)"	0
+"SELECT regexp_substr('😀a雪', '\\m', 2147483647, 2)"	null
+"SELECT regexp_count('😀a雪', '\\m', 2147483647)"	0
+"SELECT regexp_replace('😀a雪', '\\m', '/', 2147483647)"	"😀a雪"
+"SELECT regexp_replace('😀a雪', '\\m', '/', 2147483647, 0)"	"😀a雪"
+"SELECT regexp_like('Aba', 'a')"	true
+"SELECT regexp_like('Aba', 'a', 'i')"	true
+"SELECT regexp_like(NULL, 'a', 'i')"	null
+"SELECT regexp_like('Aba', NULL, 'i')"	null
+"SELECT regexp_like('Aba', 'a', NULL)"	null
+"SELECT regexp_count('Aba', 'a')"	1
+"SELECT regexp_count('Aba', 'a', 1)"	1
+"SELECT regexp_count('Aba', 'a', 1, 'i')"	2
+"SELECT regexp_count(NULL, 'a', 1, 'i')"	null
+"SELECT regexp_count('Aba', NULL, 1, 'i')"	null
+"SELECT regexp_count('Aba', 'a', NULL, 'i')"	null
+"SELECT regexp_count('Aba', 'a', 1, NULL)"	null
+"SELECT regexp_instr('Aba', '(a)')"	3
+"SELECT regexp_instr('Aba', '(a)', 1)"	3
+"SELECT regexp_instr('Aba', '(a)', 1, 2)"	0
+"SELECT regexp_instr('Aba', '(a)', 1, 2, 1)"	0
+"SELECT regexp_instr('Aba', '(a)', 1, 2, 1, 'i')"	4
+"SELECT regexp_instr('Aba', '(a)', 1, 2, 1, 'i', 1)"	4
+"SELECT regexp_instr(NULL, '(a)', 1, 2, 1, 'i', 1)"	null
+"SELECT regexp_instr('Aba', NULL, 1, 2, 1, 'i', 1)"	null
+"SELECT regexp_instr('Aba', '(a)', NULL, 2, 1, 'i', 1)"	null
+"SELECT regexp_instr('Aba', '(a)', 1, NULL, 1, 'i', 1)"	null
+"SELECT regexp_instr('Aba', '(a)', 1, 2, NULL, 'i', 1)"	null
+"SELECT regexp_instr('Aba', '(a)', 1, 2, 1, NULL, 1)"	null
+"SELECT regexp_instr('Aba', '(a)', 1, 2, 1, 'i', NULL)"	null
+"SELECT regexp_substr('Aba', '(a)')"	"a"
+"SELECT regexp_substr('Aba', '(a)', 1)"	"a"
+"SELECT regexp_substr('Aba', '(a)', 1, 2)"	null
+"SELECT regexp_substr('Aba', '(a)', 1, 2, 'i')"	"a"
+"SELECT regexp_substr('Aba', '(a)', 1, 2, 'i', 1)"	"a"
+"SELECT regexp_substr(NULL, '(a)', 1, 2, 'i', 1)"	null
+"SELECT regexp_substr('Aba', NULL, 1, 2, 'i', 1)"	null
+"SELECT regexp_substr('Aba', '(a)', NULL, 2, 'i', 1)"	null
+"SELECT regexp_substr('Aba', '(a)', 1, NULL, 'i', 1)"	null
+"SELECT regexp_substr('Aba', '(a)', 1, 2, NULL, 1)"	null
+"SELECT regexp_substr('Aba', '(a)', 1, 2, 'i', NULL)"	null
+"SELECT regexp_replace('Aba', 'a', '!')"	"Ab!"
+"SELECT regexp_replace('Aba', 'a', '!', 1)"	"Ab!"
+"SELECT regexp_replace('Aba', 'a', '!', 1, 1)"	"Ab!"
+"SELECT regexp_replace('Aba', 'a', '!', 1, 1, 'ig')"	"!ba"
+"SELECT regexp_replace(NULL, 'a', '!', 1, 1, 'ig')"	null
+"SELECT regexp_replace('Aba', NULL, '!', 1, 1, 'ig')"	null
+"SELECT regexp_replace('Aba', 'a', NULL, 1, 1, 'ig')"	null
+"SELECT regexp_replace('Aba', 'a', '!', NULL, 1, 'ig')"	null
+"SELECT regexp_replace('Aba', 'a', '!', 1, NULL, 'ig')"	null
+"SELECT regexp_replace('Aba', 'a', '!', 1, 1, NULL)"	null
+"SELECT regexp_replace('Aba', 'a', '!', 'ig')"	"!b!"
+"SELECT regexp_replace(NULL, 'a', '!', 'ig')"	null
+"SELECT regexp_replace('Aba', NULL, '!', 'ig')"	null
+"SELECT regexp_replace('Aba', 'a', NULL, 'ig')"	null
+"SELECT regexp_replace('Aba', 'a', '!', NULL)"	null
+"SELECT regexp_like('a\nb\n', '^b', 's')"	false
+"SELECT regexp_count('a\nb\n', '^b', 1, 's')"	0
+"SELECT regexp_instr('a\nb\n', '^b', 1, 1, 1, 's')"	0
+"SELECT regexp_substr('a\nb\n', '^b', 1, 1, 's')"	null
+"SELECT regexp_replace('a\nb\n', '^b', '<\\&>', 1, 0, 's')"	"a\nb\n"
+"SELECT regexp_like('a\nb\n', 'a$', 's')"	false
+"SELECT regexp_count('a\nb\n', 'a$', 1, 's')"	0
+"SELECT regexp_instr('a\nb\n', 'a$', 1, 1, 1, 's')"	0
+"SELECT regexp_substr('a\nb\n', 'a$', 1, 1, 's')"	null
+"SELECT regexp_replace('a\nb\n', 'a$', '<\\&>', 1, 0, 's')"	"a\nb\n"
+"SELECT regexp_like('a\nb\n', 'a.b', 's')"	true
+"SELECT regexp_count('a\nb\n', 'a.b', 1, 's')"	1
+"SELECT regexp_instr('a\nb\n', 'a.b', 1, 1, 1, 's')"	4
+"SELECT regexp_substr('a\nb\n', 'a.b', 1, 1, 's')"	"a\nb"
+"SELECT regexp_replace('a\nb\n', 'a.b', '<\\&>', 1, 0, 's')"	"<a\nb>\n"
+"SELECT regexp_like('a\nb\n', '[^q]', 's')"	true
+"SELECT regexp_count('a\nb\n', '[^q]', 1, 's')"	4
+"SELECT regexp_instr('a\nb\n', '[^q]', 1, 1, 1, 's')"	2
+"SELECT regexp_substr('a\nb\n', '[^q]', 1, 1, 's')"	"a"
+"SELECT regexp_replace('a\nb\n', '[^q]', '<\\&>', 1, 0, 's')"	"<a><\n><b><\n>"
+"SELECT regexp_like('a\nb\n', '^b', 'n')"	true
+"SELECT regexp_count('a\nb\n', '^b', 1, 'n')"	1
+"SELECT regexp_instr('a\nb\n', '^b', 1, 1, 1, 'n')"	4
+"SELECT regexp_substr('a\nb\n', '^b', 1, 1, 'n')"	"b"
+"SELECT regexp_replace('a\nb\n', '^b', '<\\&>', 1, 0, 'n')"	"a\n<b>\n"
+"SELECT regexp_like('a\nb\n', 'a$', 'n')"	true
+"SELECT regexp_count('a\nb\n', 'a$', 1, 'n')"	1
+"SELECT regexp_instr('a\nb\n', 'a$', 1, 1, 1, 'n')"	2
+"SELECT regexp_substr('a\nb\n', 'a$', 1, 1, 'n')"	"a"
+"SELECT regexp_replace('a\nb\n', 'a$', '<\\&>', 1, 0, 'n')"	"<a>\nb\n"
+"SELECT regexp_like('a\nb\n', 'a.b', 'n')"	false
+"SELECT regexp_count('a\nb\n', 'a.b', 1, 'n')"	0
+"SELECT regexp_instr('a\nb\n', 'a.b', 1, 1, 1, 'n')"	0
+"SELECT regexp_substr('a\nb\n', 'a.b', 1, 1, 'n')"	null
+"SELECT regexp_replace('a\nb\n', 'a.b', '<\\&>', 1, 0, 'n')"	"a\nb\n"
+"SELECT regexp_like('a\nb\n', '[^q]', 'n')"	true
+"SELECT regexp_count('a\nb\n', '[^q]', 1, 'n')"	2
+"SELECT regexp_instr('a\nb\n', '[^q]', 1, 1, 1, 'n')"	2
+"SELECT regexp_substr('a\nb\n', '[^q]', 1, 1, 'n')"	"a"
+"SELECT regexp_replace('a\nb\n', '[^q]', '<\\&>', 1, 0, 'n')"	"<a>\n<b>\n"
+"SELECT regexp_like('a\nb\n', '^b', 'm')"	true
+"SELECT regexp_count('a\nb\n', '^b', 1, 'm')"	1
+"SELECT regexp_instr('a\nb\n', '^b', 1, 1, 1, 'm')"	4
+"SELECT regexp_substr('a\nb\n', '^b', 1, 1, 'm')"	"b"
+"SELECT regexp_replace('a\nb\n', '^b', '<\\&>', 1, 0, 'm')"	"a\n<b>\n"
+"SELECT regexp_like('a\nb\n', 'a$', 'm')"	true
+"SELECT regexp_count('a\nb\n', 'a$', 1, 'm')"	1
+"SELECT regexp_instr('a\nb\n', 'a$', 1, 1, 1, 'm')"	2
+"SELECT regexp_substr('a\nb\n', 'a$', 1, 1, 'm')"	"a"
+"SELECT regexp_replace('a\nb\n', 'a$', '<\\&>', 1, 0, 'm')"	"<a>\nb\n"
+"SELECT regexp_like('a\nb\n', 'a.b', 'm')"	false
+"SELECT regexp_count('a\nb\n', 'a.b', 1, 'm')"	0
+"SELECT regexp_instr('a\nb\n', 'a.b', 1, 1, 1, 'm')"	0
+"SELECT regexp_substr('a\nb\n', 'a.b', 1, 1, 'm')"	null
+"SELECT regexp_replace('a\nb\n', 'a.b', '<\\&>', 1, 0, 'm')"	"a\nb\n"
+"SELECT regexp_like('a\nb\n', '[^q]', 'm')"	true
+"SELECT regexp_count('a\nb\n', '[^q]', 1, 'm')"	2
+"SELECT regexp_instr('a\nb\n', '[^q]', 1, 1, 1, 'm')"	2
+"SELECT regexp_substr('a\nb\n', '[^q]', 1, 1, 'm')"	"a"
+"SELECT regexp_replace('a\nb\n', '[^q]', '<\\&>', 1, 0, 'm')"	"<a>\n<b>\n"
+"SELECT regexp_like('a\nb\n', '^b', 'p')"	false
+"SELECT regexp_count('a\nb\n', '^b', 1, 'p')"	0
+"SELECT regexp_instr('a\nb\n', '^b', 1, 1, 1, 'p')"	0
+"SELECT regexp_substr('a\nb\n', '^b', 1, 1, 'p')"	null
+"SELECT regexp_replace('a\nb\n', '^b', '<\\&>', 1, 0, 'p')"	"a\nb\n"
+"SELECT regexp_like('a\nb\n', 'a$', 'p')"	false
+"SELECT regexp_count('a\nb\n', 'a$', 1, 'p')"	0
+"SELECT regexp_instr('a\nb\n', 'a$', 1, 1, 1, 'p')"	0
+"SELECT regexp_substr('a\nb\n', 'a$', 1, 1, 'p')"	null
+"SELECT regexp_replace('a\nb\n', 'a$', '<\\&>', 1, 0, 'p')"	"a\nb\n"
+"SELECT regexp_like('a\nb\n', 'a.b', 'p')"	false
+"SELECT regexp_count('a\nb\n', 'a.b', 1, 'p')"	0
+"SELECT regexp_instr('a\nb\n', 'a.b', 1, 1, 1, 'p')"	0
+"SELECT regexp_substr('a\nb\n', 'a.b', 1, 1, 'p')"	null
+"SELECT regexp_replace('a\nb\n', 'a.b', '<\\&>', 1, 0, 'p')"	"a\nb\n"
+"SELECT regexp_like('a\nb\n', '[^q]', 'p')"	true
+"SELECT regexp_count('a\nb\n', '[^q]', 1, 'p')"	2
+"SELECT regexp_instr('a\nb\n', '[^q]', 1, 1, 1, 'p')"	2
+"SELECT regexp_substr('a\nb\n', '[^q]', 1, 1, 'p')"	"a"
+"SELECT regexp_replace('a\nb\n', '[^q]', '<\\&>', 1, 0, 'p')"	"<a>\n<b>\n"
+"SELECT regexp_like('a\nb\n', '^b', 'w')"	true
+"SELECT regexp_count('a\nb\n', '^b', 1, 'w')"	1
+"SELECT regexp_instr('a\nb\n', '^b', 1, 1, 1, 'w')"	4
+"SELECT regexp_substr('a\nb\n', '^b', 1, 1, 'w')"	"b"
+"SELECT regexp_replace('a\nb\n', '^b', '<\\&>', 1, 0, 'w')"	"a\n<b>\n"
+"SELECT regexp_like('a\nb\n', 'a$', 'w')"	true
+"SELECT regexp_count('a\nb\n', 'a$', 1, 'w')"	1
+"SELECT regexp_instr('a\nb\n', 'a$', 1, 1, 1, 'w')"	2
+"SELECT regexp_substr('a\nb\n', 'a$', 1, 1, 'w')"	"a"
+"SELECT regexp_replace('a\nb\n', 'a$', '<\\&>', 1, 0, 'w')"	"<a>\nb\n"
+"SELECT regexp_like('a\nb\n', 'a.b', 'w')"	true
+"SELECT regexp_count('a\nb\n', 'a.b', 1, 'w')"	1
+"SELECT regexp_instr('a\nb\n', 'a.b', 1, 1, 1, 'w')"	4
+"SELECT regexp_substr('a\nb\n', 'a.b', 1, 1, 'w')"	"a\nb"
+"SELECT regexp_replace('a\nb\n', 'a.b', '<\\&>', 1, 0, 'w')"	"<a\nb>\n"
+"SELECT regexp_like('a\nb\n', '[^q]', 'w')"	true
+"SELECT regexp_count('a\nb\n', '[^q]', 1, 'w')"	4
+"SELECT regexp_instr('a\nb\n', '[^q]', 1, 1, 1, 'w')"	2
+"SELECT regexp_substr('a\nb\n', '[^q]', 1, 1, 'w')"	"a"
+"SELECT regexp_replace('a\nb\n', '[^q]', '<\\&>', 1, 0, 'w')"	"<a><\n><b><\n>"
+"SELECT regexp_like('a\nb\n', '^b', 'wn')"	true
+"SELECT regexp_count('a\nb\n', '^b', 1, 'wn')"	1
+"SELECT regexp_instr('a\nb\n', '^b', 1, 1, 1, 'wn')"	4
+"SELECT regexp_substr('a\nb\n', '^b', 1, 1, 'wn')"	"b"
+"SELECT regexp_replace('a\nb\n', '^b', '<\\&>', 1, 0, 'wn')"	"a\n<b>\n"
+"SELECT regexp_like('a\nb\n', 'a$', 'wn')"	true
+"SELECT regexp_count('a\nb\n', 'a$', 1, 'wn')"	1
+"SELECT regexp_instr('a\nb\n', 'a$', 1, 1, 1, 'wn')"	2
+"SELECT regexp_substr('a\nb\n', 'a$', 1, 1, 'wn')"	"a"
+"SELECT regexp_replace('a\nb\n', 'a$', '<\\&>', 1, 0, 'wn')"	"<a>\nb\n"
+"SELECT regexp_like('a\nb\n', 'a.b', 'wn')"	false
+"SELECT regexp_count('a\nb\n', 'a.b', 1, 'wn')"	0
+"SELECT regexp_instr('a\nb\n', 'a.b', 1, 1, 1, 'wn')"	0
+"SELECT regexp_substr('a\nb\n', 'a.b', 1, 1, 'wn')"	null
+"SELECT regexp_replace('a\nb\n', 'a.b', '<\\&>', 1, 0, 'wn')"	"a\nb\n"
+"SELECT regexp_like('a\nb\n', '[^q]', 'wn')"	true
+"SELECT regexp_count('a\nb\n', '[^q]', 1, 'wn')"	2
+"SELECT regexp_instr('a\nb\n', '[^q]', 1, 1, 1, 'wn')"	2
+"SELECT regexp_substr('a\nb\n', '[^q]', 1, 1, 'wn')"	"a"
+"SELECT regexp_replace('a\nb\n', '[^q]', '<\\&>', 1, 0, 'wn')"	"<a>\n<b>\n"
+"SELECT regexp_like('a\nb\n', '^b', 'nw')"	true
+"SELECT regexp_count('a\nb\n', '^b', 1, 'nw')"	1
+"SELECT regexp_instr('a\nb\n', '^b', 1, 1, 1, 'nw')"	4
+"SELECT regexp_substr('a\nb\n', '^b', 1, 1, 'nw')"	"b"
+"SELECT regexp_replace('a\nb\n', '^b', '<\\&>', 1, 0, 'nw')"	"a\n<b>\n"
+"SELECT regexp_like('a\nb\n', 'a$', 'nw')"	true
+"SELECT regexp_count('a\nb\n', 'a$', 1, 'nw')"	1
+"SELECT regexp_instr('a\nb\n', 'a$', 1, 1, 1, 'nw')"	2
+"SELECT regexp_substr('a\nb\n', 'a$', 1, 1, 'nw')"	"a"
+"SELECT regexp_replace('a\nb\n', 'a$', '<\\&>', 1, 0, 'nw')"	"<a>\nb\n"
+"SELECT regexp_like('a\nb\n', 'a.b', 'nw')"	true
+"SELECT regexp_count('a\nb\n', 'a.b', 1, 'nw')"	1
+"SELECT regexp_instr('a\nb\n', 'a.b', 1, 1, 1, 'nw')"	4
+"SELECT regexp_substr('a\nb\n', 'a.b', 1, 1, 'nw')"	"a\nb"
+"SELECT regexp_replace('a\nb\n', 'a.b', '<\\&>', 1, 0, 'nw')"	"<a\nb>\n"
+"SELECT regexp_like('a\nb\n', '[^q]', 'nw')"	true
+"SELECT regexp_count('a\nb\n', '[^q]', 1, 'nw')"	4
+"SELECT regexp_instr('a\nb\n', '[^q]', 1, 1, 1, 'nw')"	2
+"SELECT regexp_substr('a\nb\n', '[^q]', 1, 1, 'nw')"	"a"
+"SELECT regexp_replace('a\nb\n', '[^q]', '<\\&>', 1, 0, 'nw')"	"<a><\n><b><\n>"
+"SELECT regexp_like('a\nb\n', '^b', 'ps')"	false
+"SELECT regexp_count('a\nb\n', '^b', 1, 'ps')"	0
+"SELECT regexp_instr('a\nb\n', '^b', 1, 1, 1, 'ps')"	0
+"SELECT regexp_substr('a\nb\n', '^b', 1, 1, 'ps')"	null
+"SELECT regexp_replace('a\nb\n', '^b', '<\\&>', 1, 0, 'ps')"	"a\nb\n"
+"SELECT regexp_like('a\nb\n', 'a$', 'ps')"	false
+"SELECT regexp_count('a\nb\n', 'a$', 1, 'ps')"	0
+"SELECT regexp_instr('a\nb\n', 'a$', 1, 1, 1, 'ps')"	0
+"SELECT regexp_substr('a\nb\n', 'a$', 1, 1, 'ps')"	null
+"SELECT regexp_replace('a\nb\n', 'a$', '<\\&>', 1, 0, 'ps')"	"a\nb\n"
+"SELECT regexp_like('a\nb\n', 'a.b', 'ps')"	true
+"SELECT regexp_count('a\nb\n', 'a.b', 1, 'ps')"	1
+"SELECT regexp_instr('a\nb\n', 'a.b', 1, 1, 1, 'ps')"	4
+"SELECT regexp_substr('a\nb\n', 'a.b', 1, 1, 'ps')"	"a\nb"
+"SELECT regexp_replace('a\nb\n', 'a.b', '<\\&>', 1, 0, 'ps')"	"<a\nb>\n"
+"SELECT regexp_like('a\nb\n', '[^q]', 'ps')"	true
+"SELECT regexp_count('a\nb\n', '[^q]', 1, 'ps')"	4
+"SELECT regexp_instr('a\nb\n', '[^q]', 1, 1, 1, 'ps')"	2
+"SELECT regexp_substr('a\nb\n', '[^q]', 1, 1, 'ps')"	"a"
+"SELECT regexp_replace('a\nb\n', '[^q]', '<\\&>', 1, 0, 'ps')"	"<a><\n><b><\n>"
+"SELECT regexp_like('a\nb\n', '^b', 'sw')"	true
+"SELECT regexp_count('a\nb\n', '^b', 1, 'sw')"	1
+"SELECT regexp_instr('a\nb\n', '^b', 1, 1, 1, 'sw')"	4
+"SELECT regexp_substr('a\nb\n', '^b', 1, 1, 'sw')"	"b"
+"SELECT regexp_replace('a\nb\n', '^b', '<\\&>', 1, 0, 'sw')"	"a\n<b>\n"
+"SELECT regexp_like('a\nb\n', 'a$', 'sw')"	true
+"SELECT regexp_count('a\nb\n', 'a$', 1, 'sw')"	1
+"SELECT regexp_instr('a\nb\n', 'a$', 1, 1, 1, 'sw')"	2
+"SELECT regexp_substr('a\nb\n', 'a$', 1, 1, 'sw')"	"a"
+"SELECT regexp_replace('a\nb\n', 'a$', '<\\&>', 1, 0, 'sw')"	"<a>\nb\n"
+"SELECT regexp_like('a\nb\n', 'a.b', 'sw')"	true
+"SELECT regexp_count('a\nb\n', 'a.b', 1, 'sw')"	1
+"SELECT regexp_instr('a\nb\n', 'a.b', 1, 1, 1, 'sw')"	4
+"SELECT regexp_substr('a\nb\n', 'a.b', 1, 1, 'sw')"	"a\nb"
+"SELECT regexp_replace('a\nb\n', 'a.b', '<\\&>', 1, 0, 'sw')"	"<a\nb>\n"
+"SELECT regexp_like('a\nb\n', '[^q]', 'sw')"	true
+"SELECT regexp_count('a\nb\n', '[^q]', 1, 'sw')"	4
+"SELECT regexp_instr('a\nb\n', '[^q]', 1, 1, 1, 'sw')"	2
+"SELECT regexp_substr('a\nb\n', '[^q]', 1, 1, 'sw')"	"a"
+"SELECT regexp_replace('a\nb\n', '[^q]', '<\\&>', 1, 0, 'sw')"	"<a><\n><b><\n>"
+"SELECT regexp_like('a\nb\n', '^b', '')"	false
+"SELECT regexp_count('a\nb\n', '^b', 1, '')"	0
+"SELECT regexp_instr('a\nb\n', '^b', 1, 1, 1, '')"	0
+"SELECT regexp_substr('a\nb\n', '^b', 1, 1, '')"	null
+"SELECT regexp_replace('a\nb\n', '^b', '<\\&>', 1, 0, '')"	"a\nb\n"
+"SELECT regexp_like('a\nb\n', 'a$', '')"	false
+"SELECT regexp_count('a\nb\n', 'a$', 1, '')"	0
+"SELECT regexp_instr('a\nb\n', 'a$', 1, 1, 1, '')"	0
+"SELECT regexp_substr('a\nb\n', 'a$', 1, 1, '')"	null
+"SELECT regexp_replace('a\nb\n', 'a$', '<\\&>', 1, 0, '')"	"a\nb\n"
+"SELECT regexp_like('a\nb\n', 'a.b', '')"	true
+"SELECT regexp_count('a\nb\n', 'a.b', 1, '')"	1
+"SELECT regexp_instr('a\nb\n', 'a.b', 1, 1, 1, '')"	4
+"SELECT regexp_substr('a\nb\n', 'a.b', 1, 1, '')"	"a\nb"
+"SELECT regexp_replace('a\nb\n', 'a.b', '<\\&>', 1, 0, '')"	"<a\nb>\n"
+"SELECT regexp_like('a\nb\n', '[^q]', '')"	true
+"SELECT regexp_count('a\nb\n', '[^q]', 1, '')"	4
+"SELECT regexp_instr('a\nb\n', '[^q]', 1, 1, 1, '')"	2
+"SELECT regexp_substr('a\nb\n', '[^q]', 1, 1, '')"	"a"
+"SELECT regexp_replace('a\nb\n', '[^q]', '<\\&>', 1, 0, '')"	"<a><\n><b><\n>"
+"SELECT regexp_like('É', 'é', 'i')"	true
+"SELECT regexp_count('É', 'é', 1, 'i')"	1
+"SELECT regexp_instr('É', 'é', 1, 1, 1, 'i')"	2
+"SELECT regexp_substr('É', 'é', 1, 1, 'i')"	"É"
+"SELECT regexp_replace('É', 'é', '<\\&>', 1, 0, 'i')"	"<É>"
+"SELECT regexp_like('𐐀', '𐐨', 'i')"	true
+"SELECT regexp_count('𐐀', '𐐨', 1, 'i')"	1
+"SELECT regexp_instr('𐐀', '𐐨', 1, 1, 1, 'i')"	2
+"SELECT regexp_substr('𐐀', '𐐨', 1, 1, 'i')"	"𐐀"
+"SELECT regexp_replace('𐐀', '𐐨', '<\\&>', 1, 0, 'i')"	"<𐐀>"
+"SELECT regexp_like('A', 'a', 'ci')"	true
+"SELECT regexp_count('A', 'a', 1, 'ci')"	1
+"SELECT regexp_instr('A', 'a', 1, 1, 1, 'ci')"	2
+"SELECT regexp_substr('A', 'a', 1, 1, 'ci')"	"A"
+"SELECT regexp_replace('A', 'a', '<\\&>', 1, 0, 'ci')"	"<A>"
+"SELECT regexp_like('A', 'a', 'ic')"	false
+"SELECT regexp_count('A', 'a', 1, 'ic')"	0
+"SELECT regexp_instr('A', 'a', 1, 1, 1, 'ic')"	0
+"SELECT regexp_substr('A', 'a', 1, 1, 'ic')"	null
+"SELECT regexp_replace('A', 'a', '<\\&>', 1, 0, 'ic')"	"A"
+"SELECT regexp_like('ab', 'a b', 'x')"	true
+"SELECT regexp_count('ab', 'a b', 1, 'x')"	1
+"SELECT regexp_instr('ab', 'a b', 1, 1, 1, 'x')"	3
+"SELECT regexp_substr('ab', 'a b', 1, 1, 'x')"	"ab"
+"SELECT regexp_replace('ab', 'a b', '<\\&>', 1, 0, 'x')"	"<ab>"
+"SELECT regexp_like('ab', 'a b', 'xt')"	false
+"SELECT regexp_count('ab', 'a b', 1, 'xt')"	0
+"SELECT regexp_instr('ab', 'a b', 1, 1, 1, 'xt')"	0
+"SELECT regexp_substr('ab', 'a b', 1, 1, 'xt')"	null
+"SELECT regexp_replace('ab', 'a b', '<\\&>', 1, 0, 'xt')"	"ab"
+"SELECT regexp_like('ab', 'a b', 'tx')"	true
+"SELECT regexp_count('ab', 'a b', 1, 'tx')"	1
+"SELECT regexp_instr('ab', 'a b', 1, 1, 1, 'tx')"	3
+"SELECT regexp_substr('ab', 'a b', 1, 1, 'tx')"	"ab"
+"SELECT regexp_replace('ab', 'a b', '<\\&>', 1, 0, 'tx')"	"<ab>"
+"SELECT regexp_like('a.b', 'a.b', 'q')"	true
+"SELECT regexp_count('a.b', 'a.b', 1, 'q')"	1
+"SELECT regexp_instr('a.b', 'a.b', 1, 1, 1, 'q')"	4
+"SELECT regexp_substr('a.b', 'a.b', 1, 1, 'q')"	"a.b"
+"SELECT regexp_replace('a.b', 'a.b', '<\\&>', 1, 0, 'q')"	"<a.b>"
+"SELECT regexp_like('***=a', '***=a', 'q')"	true
+"SELECT regexp_count('***=a', '***=a', 1, 'q')"	1
+"SELECT regexp_instr('***=a', '***=a', 1, 1, 1, 'q')"	6
+"SELECT regexp_substr('***=a', '***=a', 1, 1, 'q')"	"***=a"
+"SELECT regexp_replace('***=a', '***=a', '<\\&>', 1, 0, 'q')"	"<***=a>"
+"SELECT regexp_like('A.', 'a.', 'qi')"	true
+"SELECT regexp_count('A.', 'a.', 1, 'qi')"	1
+"SELECT regexp_instr('A.', 'a.', 1, 1, 1, 'qi')"	3
+"SELECT regexp_substr('A.', 'a.', 1, 1, 'qi')"	"A."
+"SELECT regexp_replace('A.', 'a.', '<\\&>', 1, 0, 'qi')"	"<A.>"
+"SELECT regexp_like('a.', 'a.', 'bq')"	true
+"SELECT regexp_count('a.', 'a.', 1, 'bq')"	1
+"SELECT regexp_instr('a.', 'a.', 1, 1, 1, 'bq')"	3
+"SELECT regexp_substr('a.', 'a.', 1, 1, 'bq')"	"a."
+"SELECT regexp_replace('a.', 'a.', '<\\&>', 1, 0, 'bq')"	"<a.>"
+"SELECT regexp_like('a.', 'a.', 'eq')"	true
+"SELECT regexp_count('a.', 'a.', 1, 'eq')"	1
+"SELECT regexp_instr('a.', 'a.', 1, 1, 1, 'eq')"	3
+"SELECT regexp_substr('a.', 'a.', 1, 1, 'eq')"	"a."
+"SELECT regexp_replace('a.', 'a.', '<\\&>', 1, 0, 'eq')"	"<a.>"
+"SELECT regexp_like('A', '(?i)a', 'c')"	true
+"SELECT regexp_count('A', '(?i)a', 1, 'c')"	1
+"SELECT regexp_instr('A', '(?i)a', 1, 1, 1, 'c')"	2
+"SELECT regexp_substr('A', '(?i)a', 1, 1, 'c')"	"A"
+"SELECT regexp_replace('A', '(?i)a', '<\\&>', 1, 0, 'c')"	"<A>"
+"SELECT regexp_like('A', '(?c)a', 'i')"	false
+"SELECT regexp_count('A', '(?c)a', 1, 'i')"	0
+"SELECT regexp_instr('A', '(?c)a', 1, 1, 1, 'i')"	0
+"SELECT regexp_substr('A', '(?c)a', 1, 1, 'i')"	null
+"SELECT regexp_replace('A', '(?c)a', '<\\&>', 1, 0, 'i')"	"A"
+"SELECT regexp_like('aa', 'a+', 'b')"	false	{"code": "CS02089"}
+"SELECT regexp_count('aa', 'a+', 1, 'b')"	0	{"code": "CS02089"}
+"SELECT regexp_instr('aa', 'a+', 1, 1, 1, 'b')"	0	{"code": "CS02089"}
+"SELECT regexp_substr('aa', 'a+', 1, 1, 'b')"	null	{"code": "CS02089"}
+"SELECT regexp_replace('aa', 'a+', '<\\&>', 1, 0, 'b')"	"aa"	{"code": "CS02089"}
+"SELECT regexp_like('aa', 'a+', 'e')"	false	{"code": "CS02089"}
+"SELECT regexp_count('aa', 'a+', 1, 'e')"	0	{"code": "CS02089"}
+"SELECT regexp_instr('aa', 'a+', 1, 1, 1, 'e')"	0	{"code": "CS02089"}
+"SELECT regexp_substr('aa', 'a+', 1, 1, 'e')"	null	{"code": "CS02089"}
+"SELECT regexp_replace('aa', 'a+', '<\\&>', 1, 0, 'e')"	"aa"	{"code": "CS02089"}
+"SELECT regexp_instr('𐐀ab😀', '(a)(b)(😀)', 1, 1, 0, '', 0)"	2
+"SELECT regexp_instr('𐐀ab😀', '(a)(b)(😀)', 1, 1, 1, '', 0)"	5
+"SELECT regexp_substr('𐐀ab😀', '(a)(b)(😀)', 1, 1, '', 0)"	"ab😀"
+"SELECT regexp_instr('𐐀ab😀', '(a)(b)(😀)', 1, 1, 0, '', 1)"	2
+"SELECT regexp_instr('𐐀ab😀', '(a)(b)(😀)', 1, 1, 1, '', 1)"	3
+"SELECT regexp_substr('𐐀ab😀', '(a)(b)(😀)', 1, 1, '', 1)"	"a"
+"SELECT regexp_instr('𐐀ab😀', '(a)(b)(😀)', 1, 1, 0, '', 2)"	3
+"SELECT regexp_instr('𐐀ab😀', '(a)(b)(😀)', 1, 1, 1, '', 2)"	4
+"SELECT regexp_substr('𐐀ab😀', '(a)(b)(😀)', 1, 1, '', 2)"	"b"
+"SELECT regexp_instr('𐐀ab😀', '(a)(b)(😀)', 1, 1, 0, '', 3)"	4
+"SELECT regexp_instr('𐐀ab😀', '(a)(b)(😀)', 1, 1, 1, '', 3)"	5
+"SELECT regexp_substr('𐐀ab😀', '(a)(b)(😀)', 1, 1, '', 3)"	"😀"
+"SELECT regexp_instr('𐐀ab😀', '(a)(b)(😀)', 1, 1, 0, '', 9)"	0
+"SELECT regexp_instr('𐐀ab😀', '(a)(b)(😀)', 1, 1, 1, '', 9)"	0
+"SELECT regexp_substr('𐐀ab😀', '(a)(b)(😀)', 1, 1, '', 9)"	null
+"SELECT regexp_instr('𐐀ab😀', '(a)(b)(😀)', 1, 1, 0, '', 2147483647)"	0
+"SELECT regexp_instr('𐐀ab😀', '(a)(b)(😀)', 1, 1, 1, '', 2147483647)"	0
+"SELECT regexp_substr('𐐀ab😀', '(a)(b)(😀)', 1, 1, '', 2147483647)"	null
+"SELECT regexp_replace('𐐀ab😀', '(a)(b)(😀)', '\\1-\\2-\\3', 'g')"	"𐐀a-b-😀"
+"SELECT regexp_replace('𐐀ab😀', '(a)(b)(😀)', '\\9\\&\\\\', 'g')"	"𐐀ab😀\\"
+"SELECT regexp_replace('𐐀ab😀', '(a)(b)(😀)', '\\z\\0', 'g')"	"𐐀\\z\\0"
+"SELECT regexp_replace('𐐀ab😀', '(a)(b)(😀)', '\\12', 'g')"	"𐐀a2"
+"SELECT regexp_replace('𐐀ab😀', '(a)(b)(😀)', 'end\\', 'g')"	"𐐀end\\"
+"SELECT regexp_replace('𐐀ab😀', '(a)(b)(😀)', '', 'g')"	"𐐀"
+"SELECT regexp_instr('b', '(a)?b', 1, 1, 0, '', 0)"	1
+"SELECT regexp_instr('b', '(a)?b', 1, 1, 1, '', 0)"	2
+"SELECT regexp_substr('b', '(a)?b', 1, 1, '', 0)"	"b"
+"SELECT regexp_instr('b', '(a)?b', 1, 1, 0, '', 1)"	0
+"SELECT regexp_instr('b', '(a)?b', 1, 1, 1, '', 1)"	0
+"SELECT regexp_substr('b', '(a)?b', 1, 1, '', 1)"	null
+"SELECT regexp_instr('b', '(a)?b', 1, 1, 0, '', 2)"	0
+"SELECT regexp_instr('b', '(a)?b', 1, 1, 1, '', 2)"	0
+"SELECT regexp_substr('b', '(a)?b', 1, 1, '', 2)"	null
+"SELECT regexp_instr('b', '(a)?b', 1, 1, 0, '', 3)"	0
+"SELECT regexp_instr('b', '(a)?b', 1, 1, 1, '', 3)"	0
+"SELECT regexp_substr('b', '(a)?b', 1, 1, '', 3)"	null
+"SELECT regexp_instr('b', '(a)?b', 1, 1, 0, '', 9)"	0
+"SELECT regexp_instr('b', '(a)?b', 1, 1, 1, '', 9)"	0
+"SELECT regexp_substr('b', '(a)?b', 1, 1, '', 9)"	null
+"SELECT regexp_instr('b', '(a)?b', 1, 1, 0, '', 2147483647)"	0
+"SELECT regexp_instr('b', '(a)?b', 1, 1, 1, '', 2147483647)"	0
+"SELECT regexp_substr('b', '(a)?b', 1, 1, '', 2147483647)"	null
+"SELECT regexp_replace('b', '(a)?b', '\\1-\\2-\\3', 'g')"	"--"
+"SELECT regexp_replace('b', '(a)?b', '\\9\\&\\\\', 'g')"	"b\\"
+"SELECT regexp_replace('b', '(a)?b', '\\z\\0', 'g')"	"\\z\\0"
+"SELECT regexp_replace('b', '(a)?b', '\\12', 'g')"	"2"
+"SELECT regexp_replace('b', '(a)?b', 'end\\', 'g')"	"end\\"
+"SELECT regexp_replace('b', '(a)?b', '', 'g')"	""
+"SELECT regexp_instr('b', '()(b)', 1, 1, 0, '', 0)"	1
+"SELECT regexp_instr('b', '()(b)', 1, 1, 1, '', 0)"	2
+"SELECT regexp_substr('b', '()(b)', 1, 1, '', 0)"	"b"
+"SELECT regexp_instr('b', '()(b)', 1, 1, 0, '', 1)"	1
+"SELECT regexp_instr('b', '()(b)', 1, 1, 1, '', 1)"	1
+"SELECT regexp_substr('b', '()(b)', 1, 1, '', 1)"	""
+"SELECT regexp_instr('b', '()(b)', 1, 1, 0, '', 2)"	1
+"SELECT regexp_instr('b', '()(b)', 1, 1, 1, '', 2)"	2
+"SELECT regexp_substr('b', '()(b)', 1, 1, '', 2)"	"b"
+"SELECT regexp_instr('b', '()(b)', 1, 1, 0, '', 3)"	0
+"SELECT regexp_instr('b', '()(b)', 1, 1, 1, '', 3)"	0
+"SELECT regexp_substr('b', '()(b)', 1, 1, '', 3)"	null
+"SELECT regexp_instr('b', '()(b)', 1, 1, 0, '', 9)"	0
+"SELECT regexp_instr('b', '()(b)', 1, 1, 1, '', 9)"	0
+"SELECT regexp_substr('b', '()(b)', 1, 1, '', 9)"	null
+"SELECT regexp_instr('b', '()(b)', 1, 1, 0, '', 2147483647)"	0
+"SELECT regexp_instr('b', '()(b)', 1, 1, 1, '', 2147483647)"	0
+"SELECT regexp_substr('b', '()(b)', 1, 1, '', 2147483647)"	null
+"SELECT regexp_replace('b', '()(b)', '\\1-\\2-\\3', 'g')"	"-b-"
+"SELECT regexp_replace('b', '()(b)', '\\9\\&\\\\', 'g')"	"b\\"
+"SELECT regexp_replace('b', '()(b)', '\\z\\0', 'g')"	"\\z\\0"
+"SELECT regexp_replace('b', '()(b)', '\\12', 'g')"	"2"
+"SELECT regexp_replace('b', '()(b)', 'end\\', 'g')"	"end\\"
+"SELECT regexp_replace('b', '()(b)', '', 'g')"	""
+"SELECT regexp_instr('abcabc', '(a(?:b(c)))', 1, 1, 0, '', 0)"	1
+"SELECT regexp_instr('abcabc', '(a(?:b(c)))', 1, 1, 1, '', 0)"	4
+"SELECT regexp_substr('abcabc', '(a(?:b(c)))', 1, 1, '', 0)"	"abc"
+"SELECT regexp_instr('abcabc', '(a(?:b(c)))', 1, 1, 0, '', 1)"	1
+"SELECT regexp_instr('abcabc', '(a(?:b(c)))', 1, 1, 1, '', 1)"	4
+"SELECT regexp_substr('abcabc', '(a(?:b(c)))', 1, 1, '', 1)"	"abc"
+"SELECT regexp_instr('abcabc', '(a(?:b(c)))', 1, 1, 0, '', 2)"	3
+"SELECT regexp_instr('abcabc', '(a(?:b(c)))', 1, 1, 1, '', 2)"	4
+"SELECT regexp_substr('abcabc', '(a(?:b(c)))', 1, 1, '', 2)"	"c"
+"SELECT regexp_instr('abcabc', '(a(?:b(c)))', 1, 1, 0, '', 3)"	0
+"SELECT regexp_instr('abcabc', '(a(?:b(c)))', 1, 1, 1, '', 3)"	0
+"SELECT regexp_substr('abcabc', '(a(?:b(c)))', 1, 1, '', 3)"	null
+"SELECT regexp_instr('abcabc', '(a(?:b(c)))', 1, 1, 0, '', 9)"	0
+"SELECT regexp_instr('abcabc', '(a(?:b(c)))', 1, 1, 1, '', 9)"	0
+"SELECT regexp_substr('abcabc', '(a(?:b(c)))', 1, 1, '', 9)"	null
+"SELECT regexp_instr('abcabc', '(a(?:b(c)))', 1, 1, 0, '', 2147483647)"	0
+"SELECT regexp_instr('abcabc', '(a(?:b(c)))', 1, 1, 1, '', 2147483647)"	0
+"SELECT regexp_substr('abcabc', '(a(?:b(c)))', 1, 1, '', 2147483647)"	null
+"SELECT regexp_replace('abcabc', '(a(?:b(c)))', '\\1-\\2-\\3', 'g')"	"abc-c-abc-c-"
+"SELECT regexp_replace('abcabc', '(a(?:b(c)))', '\\9\\&\\\\', 'g')"	"abc\\abc\\"
+"SELECT regexp_replace('abcabc', '(a(?:b(c)))', '\\z\\0', 'g')"	"\\z\\0\\z\\0"
+"SELECT regexp_replace('abcabc', '(a(?:b(c)))', '\\12', 'g')"	"abc2abc2"
+"SELECT regexp_replace('abcabc', '(a(?:b(c)))', 'end\\', 'g')"	"end\\end\\"
+"SELECT regexp_replace('abcabc', '(a(?:b(c)))', '', 'g')"	""
+"SELECT regexp_instr('zzz', 'zz', 1, 1, 0, '', 0)"	1
+"SELECT regexp_instr('zzz', 'zz', 1, 1, 1, '', 0)"	3
+"SELECT regexp_substr('zzz', 'zz', 1, 1, '', 0)"	"zz"
+"SELECT regexp_instr('zzz', 'zz', 1, 1, 0, '', 1)"	1
+"SELECT regexp_instr('zzz', 'zz', 1, 1, 1, '', 1)"	3
+"SELECT regexp_substr('zzz', 'zz', 1, 1, '', 1)"	"zz"
+"SELECT regexp_instr('zzz', 'zz', 1, 1, 0, '', 2)"	0
+"SELECT regexp_instr('zzz', 'zz', 1, 1, 1, '', 2)"	0
+"SELECT regexp_substr('zzz', 'zz', 1, 1, '', 2)"	null
+"SELECT regexp_instr('zzz', 'zz', 1, 1, 0, '', 3)"	0
+"SELECT regexp_instr('zzz', 'zz', 1, 1, 1, '', 3)"	0
+"SELECT regexp_substr('zzz', 'zz', 1, 1, '', 3)"	null
+"SELECT regexp_instr('zzz', 'zz', 1, 1, 0, '', 9)"	0
+"SELECT regexp_instr('zzz', 'zz', 1, 1, 1, '', 9)"	0
+"SELECT regexp_substr('zzz', 'zz', 1, 1, '', 9)"	null
+"SELECT regexp_instr('zzz', 'zz', 1, 1, 0, '', 2147483647)"	0
+"SELECT regexp_instr('zzz', 'zz', 1, 1, 1, '', 2147483647)"	0
+"SELECT regexp_substr('zzz', 'zz', 1, 1, '', 2147483647)"	null
+"SELECT regexp_replace('zzz', 'zz', '\\1-\\2-\\3', 'g')"	"--z"
+"SELECT regexp_replace('zzz', 'zz', '\\9\\&\\\\', 'g')"	"zz\\z"
+"SELECT regexp_replace('zzz', 'zz', '\\z\\0', 'g')"	"\\z\\0z"
+"SELECT regexp_replace('zzz', 'zz', '\\12', 'g')"	"2z"
+"SELECT regexp_replace('zzz', 'zz', 'end\\', 'g')"	"end\\z"
+"SELECT regexp_replace('zzz', 'zz', '', 'g')"	"z"
+"SELECT regexp_instr('a', '(a)+', 1, 1, 0, '', 0)"	1
+"SELECT regexp_instr('a', '(a)+', 1, 1, 1, '', 0)"	2
+"SELECT regexp_substr('a', '(a)+', 1, 1, '', 0)"	"a"
+"SELECT regexp_instr('a', '(a)+', 1, 1, 0, '', 1)"	1
+"SELECT regexp_instr('a', '(a)+', 1, 1, 1, '', 1)"	2
+"SELECT regexp_substr('a', '(a)+', 1, 1, '', 1)"	"a"
+"SELECT regexp_instr('a', '(a)+', 1, 1, 0, '', 2)"	0
+"SELECT regexp_instr('a', '(a)+', 1, 1, 1, '', 2)"	0
+"SELECT regexp_substr('a', '(a)+', 1, 1, '', 2)"	null
+"SELECT regexp_instr('a', '(a)+', 1, 1, 0, '', 3)"	0
+"SELECT regexp_instr('a', '(a)+', 1, 1, 1, '', 3)"	0
+"SELECT regexp_substr('a', '(a)+', 1, 1, '', 3)"	null
+"SELECT regexp_instr('a', '(a)+', 1, 1, 0, '', 9)"	0
+"SELECT regexp_instr('a', '(a)+', 1, 1, 1, '', 9)"	0
+"SELECT regexp_substr('a', '(a)+', 1, 1, '', 9)"	null
+"SELECT regexp_instr('a', '(a)+', 1, 1, 0, '', 2147483647)"	0
+"SELECT regexp_instr('a', '(a)+', 1, 1, 1, '', 2147483647)"	0
+"SELECT regexp_substr('a', '(a)+', 1, 1, '', 2147483647)"	null
+"SELECT regexp_replace('a', '(a)+', '\\1-\\2-\\3', 'g')"	"a--"
+"SELECT regexp_replace('a', '(a)+', '\\9\\&\\\\', 'g')"	"a\\"
+"SELECT regexp_replace('a', '(a)+', '\\z\\0', 'g')"	"\\z\\0"
+"SELECT regexp_replace('a', '(a)+', '\\12', 'g')"	"a2"
+"SELECT regexp_replace('a', '(a)+', 'end\\', 'g')"	"end\\"
+"SELECT regexp_replace('a', '(a)+', '', 'g')"	""
+"SELECT regexp_like('aa😀', '', '')"	true
+"SELECT regexp_count('aa😀', '', 1, '')"	4
+"SELECT regexp_instr('aa😀', '', 1, 1, 1, '')"	1
+"SELECT regexp_substr('aa😀', '', 1, 1, '')"	""
+"SELECT regexp_replace('aa😀', '', '<\\&>', 1, 0, '')"	"<>a<>a<>😀<>"
+"SELECT regexp_like('aa😀', '.?', '')"	true
+"SELECT regexp_count('aa😀', '.?', 1, '')"	4
+"SELECT regexp_instr('aa😀', '.?', 1, 1, 1, '')"	2
+"SELECT regexp_substr('aa😀', '.?', 1, 1, '')"	"a"
+"SELECT regexp_replace('aa😀', '.?', '<\\&>', 1, 0, '')"	"<a><a><😀><>"
+"SELECT regexp_like('aa😀', 'a*', '')"	true
+"SELECT regexp_count('aa😀', 'a*', 1, '')"	3
+"SELECT regexp_instr('aa😀', 'a*', 1, 1, 1, '')"	3
+"SELECT regexp_substr('aa😀', 'a*', 1, 1, '')"	"aa"
+"SELECT regexp_replace('aa😀', 'a*', '<\\&>', 1, 0, '')"	"<aa><>😀<>"
+"SELECT regexp_like('aa😀', '(a)?', '')"	true
+"SELECT regexp_count('aa😀', '(a)?', 1, '')"	4
+"SELECT regexp_instr('aa😀', '(a)?', 1, 1, 1, '')"	2
+"SELECT regexp_substr('aa😀', '(a)?', 1, 1, '')"	"a"
+"SELECT regexp_replace('aa😀', '(a)?', '<\\&>', 1, 0, '')"	"<a><a><>😀<>"
+"SELECT regexp_like('aa', 'a|aa', '')"	true
+"SELECT regexp_count('aa', 'a|aa', 1, '')"	1	2
+"SELECT regexp_instr('aa', 'a|aa', 1, 1, 1, '')"	3	2
+"SELECT regexp_substr('aa', 'a|aa', 1, 1, '')"	"aa"	"a"
+"SELECT regexp_replace('aa', 'a|aa', '<\\&>', 1, 0, '')"	"<aa>"	"<a><a>"
+"SELECT regexp_like('aaaa', 'a+a+?', '')"	true
+"SELECT regexp_count('aaaa', 'a+a+?', 1, '')"	1
+"SELECT regexp_instr('aaaa', 'a+a+?', 1, 1, 1, '')"	5
+"SELECT regexp_substr('aaaa', 'a+a+?', 1, 1, '')"	"aaaa"
+"SELECT regexp_replace('aaaa', 'a+a+?', '<\\&>', 1, 0, '')"	"<aaaa>"
+"SELECT regexp_like('a', '(?:\\m|a)*', '')"	true
+"SELECT regexp_count('a', '(?:\\m|a)*', 1, '')"	2	{"code": "CS02085"}
+"SELECT regexp_instr('a', '(?:\\m|a)*', 1, 1, 1, '')"	2	{"code": "CS02085"}
+"SELECT regexp_substr('a', '(?:\\m|a)*', 1, 1, '')"	"a"	{"code": "CS02085"}
+"SELECT regexp_replace('a', '(?:\\m|a)*', '<\\&>', 1, 0, '')"	"<a><>"	{"code": "CS02085"}
+"SELECT regexp_like('a', '\\m|a', '')"	true
+"SELECT regexp_count('a', '\\m|a', 1, '')"	1
+"SELECT regexp_instr('a', '\\m|a', 1, 1, 1, '')"	2	1
+"SELECT regexp_substr('a', '\\m|a', 1, 1, '')"	"a"	""
+"SELECT regexp_replace('a', '\\m|a', '<\\&>', 1, 0, '')"	"<a>"	"<>a"
+"SELECT regexp_like('a', 'a|\\m', '')"	true
+"SELECT regexp_count('a', 'a|\\m', 1, '')"	1
+"SELECT regexp_instr('a', 'a|\\m', 1, 1, 1, '')"	2
+"SELECT regexp_substr('a', 'a|\\m', 1, 1, '')"	"a"
+"SELECT regexp_replace('a', 'a|\\m', '<\\&>', 1, 0, '')"	"<a>"
+"SELECT regexp_substr('a', '(?:\\m){0}')"	""
+"SELECT regexp_substr('a', '(?:\\m){1}')"	""
+"SELECT regexp_substr('a', '(?:\\ma)+')"	"a"
+"SELECT regexp_substr('a', '(?:^|a)*')"	"a"	""
+"SELECT regexp_substr('a', '(?:\\m|a){0,1}')"	"a"	""
+"SELECT regexp_like('aaaa', 'a+?a+', '')"	true
+"SELECT regexp_count('aaaa', 'a+?a+', 1, '')"	2	1
+"SELECT regexp_instr('aaaa', 'a+?a+', 1, 1, 1, '')"	3	5
+"SELECT regexp_substr('aaaa', 'a+?a+', 1, 1, '')"	"aa"	"aaaa"
+"SELECT regexp_replace('aaaa', 'a+?a+', '<\\&>', 1, 0, '')"	"<aa><aa>"	"<aaaa>"
+"SELECT regexp_substr('aa', '(a|aa)(a?)', 1, 1, '', 1)"	"aa"	"a"
+"SELECT regexp_replace('aa', '(a|aa)(a?)', '[\\1,\\2]')"	"[aa,]"	"[a,a]"
+"SELECT regexp_substr('aba', '(a(b)?)+', 1, 1, '', 2)"	null	"b"
+"SELECT regexp_replace('aba', '(a(b)?)+', '[\\1,\\2]')"	"[a,]"	"[a,b]"
+"SELECT regexp_like('ͅ', '[[:alpha:]]', '')"	true	false
+"SELECT regexp_count('ͅ', '[[:alpha:]]', 1, '')"	1	0
+"SELECT regexp_instr('ͅ', '[[:alpha:]]', 1, 1, 1, '')"	2	0
+"SELECT regexp_substr('ͅ', '[[:alpha:]]', 1, 1, '')"	"ͅ"	null
+"SELECT regexp_replace('ͅ', '[[:alpha:]]', '<\\&>', 1, 0, '')"	"<ͅ>"	"ͅ"
+"SELECT regexp_count('ABCABCAXYaxy', 'A.')"	3
+"SELECT regexp_count('ABCABCAXYaxy', 'A.', 1, 'i')"	4
+"SELECT regexp_instr('number of your street, town zip, FR', '[^,]+', 1, 2)"	23
+"SELECT regexp_instr('ABCDEFGHI', '(c..)(...)', 1, 1, 0, 'i', 2)"	6
+"SELECT regexp_like('Hello World', 'world')"	false
+"SELECT regexp_like('Hello World', 'world', 'i')"	true
+"SELECT regexp_replace('foobarbaz', 'b..', 'X')"	"fooXbaz"
+"SELECT regexp_replace('foobarbaz', 'b..', 'X', 'g')"	"fooXX"
+"SELECT regexp_replace('foobarbaz', 'b(..)', 'X\\1Y', 'g')"	"fooXarYXazY"
+"SELECT regexp_replace('A PostgreSQL function', 'a|e|i|o|u', 'X', 1, 0, 'i')"	"X PXstgrXSQL fXnctXXn"
+"SELECT regexp_replace('A PostgreSQL function', 'a|e|i|o|u', 'X', 1, 3, 'i')"	"A PostgrXSQL function"
+"SELECT regexp_substr('number of your street, town zip, FR', '[^,]+', 1, 2)"	" town zip"
+"SELECT regexp_substr('ABCDEFGHI', '(c..)(...)', 1, 1, 'i', 2)"	"FGH"
+"SELECT regexp_count('abc', 'a', '1')"	1	{"code": "CS01006"}
+"SELECT regexp_count('abc', 'a', '1'::INTEGER)"	1
+"SELECT regexp_like('x'::CHAR(4), '^x$')"	true
+"SELECT regexp_count('x'::CHAR(4), '.')"	1
+"SELECT regexp_like('x', '^x$'::CHAR(7))"	true
+"SELECT regexp_like(NULL::TEXT, '(')"	null
+"SELECT regexp_substr('x', '(', 1, NULL::INTEGER, 'bogus')"	null
+"SELECT regexp_replace('x', '(', NULL, 'bogus')"	null
+"SELECT regexp_instr(NULL::TEXT, '.', 0, 0, -1, 'g', -1)"	null
+"SELECT regexp_replace('a', '(a)', 'ABC', NULL::INTEGER)"	null
+"SELECT regexp_replace('a', '(a)', 'ABC', NULL::TEXT)"	null
+"SELECT regexp_like('bad', 'a', NULL::TEXT)"	null
+"SELECT regexp_like(NULL, '', '')"	null
+"SELECT regexp_count(NULL, '', 1, '')"	null
+"SELECT regexp_instr(NULL, '', 1, 1, 1, '')"	null
+"SELECT regexp_substr(NULL, '', 1, 1, '')"	null
+"SELECT regexp_replace(NULL, '', '<\\&>', 1, 0, '')"	null
+"SELECT regexp_like('.', '', '')"	true
+"SELECT regexp_count('.', '', 1, '')"	2
+"SELECT regexp_instr('.', '', 1, 1, 1, '')"	1
+"SELECT regexp_substr('.', '', 1, 1, '')"	""
+"SELECT regexp_replace('.', '', '<\\&>', 1, 0, '')"	"<>.<>"
+"SELECT regexp_like('', 'a|ab', '')"	false
+"SELECT regexp_count('', 'a|ab', 1, '')"	0
+"SELECT regexp_instr('', 'a|ab', 1, 1, 1, '')"	0
+"SELECT regexp_substr('', 'a|ab', 1, 1, '')"	null
+"SELECT regexp_replace('', 'a|ab', '<\\&>', 1, 0, '')"	""
+"SELECT regexp_like('%', 'a|ab', '')"	false
+"SELECT regexp_count('%', 'a|ab', 1, '')"	0
+"SELECT regexp_instr('%', 'a|ab', 1, 1, 1, '')"	0
+"SELECT regexp_substr('%', 'a|ab', 1, 1, '')"	null
+"SELECT regexp_replace('%', 'a|ab', '<\\&>', 1, 0, '')"	"%"
+"SELECT regexp_like('a', 'ab|a', '')"	true
+"SELECT regexp_count('a', 'ab|a', 1, '')"	1
+"SELECT regexp_instr('a', 'ab|a', 1, 1, 1, '')"	2
+"SELECT regexp_substr('a', 'ab|a', 1, 1, '')"	"a"
+"SELECT regexp_replace('a', 'ab|a', '<\\&>', 1, 0, '')"	"<a>"
+"SELECT regexp_like('ab', '^(a|ab)$', '')"	true
+"SELECT regexp_count('ab', '^(a|ab)$', 1, '')"	1
+"SELECT regexp_instr('ab', '^(a|ab)$', 1, 1, 1, '')"	3
+"SELECT regexp_substr('ab', '^(a|ab)$', 1, 1, '')"	"ab"
+"SELECT regexp_replace('ab', '^(a|ab)$', '<\\&>', 1, 0, '')"	"<ab>"
+"SELECT regexp_like('abc', '^(a|ab)$', '')"	false
+"SELECT regexp_count('abc', '^(a|ab)$', 1, '')"	0
+"SELECT regexp_instr('abc', '^(a|ab)$', 1, 1, 1, '')"	0
+"SELECT regexp_substr('abc', '^(a|ab)$', 1, 1, '')"	null
+"SELECT regexp_replace('abc', '^(a|ab)$', '<\\&>', 1, 0, '')"	"abc"
+"SELECT regexp_like('aa', '^(ab|a)$', '')"	false
+"SELECT regexp_count('aa', '^(ab|a)$', 1, '')"	0
+"SELECT regexp_instr('aa', '^(ab|a)$', 1, 1, 1, '')"	0
+"SELECT regexp_substr('aa', '^(ab|a)$', 1, 1, '')"	null
+"SELECT regexp_replace('aa', '^(ab|a)$', '<\\&>', 1, 0, '')"	"aa"
+"SELECT regexp_like(NULL, '^(ab|a)$', '')"	null
+"SELECT regexp_count(NULL, '^(ab|a)$', 1, '')"	null
+"SELECT regexp_instr(NULL, '^(ab|a)$', 1, 1, 1, '')"	null
+"SELECT regexp_substr(NULL, '^(ab|a)$', 1, 1, '')"	null
+"SELECT regexp_replace(NULL, '^(ab|a)$', '<\\&>', 1, 0, '')"	null
+"SELECT regexp_like('abc', '.', '')"	true
+"SELECT regexp_count('abc', '.', 1, '')"	3
+"SELECT regexp_instr('abc', '.', 1, 1, 1, '')"	2
+"SELECT regexp_substr('abc', '.', 1, 1, '')"	"a"
+"SELECT regexp_replace('abc', '.', '<\\&>', 1, 0, '')"	"<a><b><c>"
+"SELECT regexp_like('\n', '.', '')"	true
+"SELECT regexp_count('\n', '.', 1, '')"	1
+"SELECT regexp_instr('\n', '.', 1, 1, 1, '')"	2
+"SELECT regexp_substr('\n', '.', 1, 1, '')"	"\n"
+"SELECT regexp_replace('\n', '.', '<\\&>', 1, 0, '')"	"<\n>"
+"SELECT regexp_like('A', '^.$', '')"	true
+"SELECT regexp_count('A', '^.$', 1, '')"	1
+"SELECT regexp_instr('A', '^.$', 1, 1, 1, '')"	2
+"SELECT regexp_substr('A', '^.$', 1, 1, '')"	"A"
+"SELECT regexp_replace('A', '^.$', '<\\&>', 1, 0, '')"	"<A>"
+"SELECT regexp_like('é', '^.$', '')"	false
+"SELECT regexp_count('é', '^.$', 1, '')"	0
+"SELECT regexp_instr('é', '^.$', 1, 1, 1, '')"	0
+"SELECT regexp_substr('é', '^.$', 1, 1, '')"	null
+"SELECT regexp_replace('é', '^.$', '<\\&>', 1, 0, '')"	"é"
+"SELECT regexp_like('9', '^..$', '')"	false
+"SELECT regexp_count('9', '^..$', 1, '')"	0
+"SELECT regexp_instr('9', '^..$', 1, 1, 1, '')"	0
+"SELECT regexp_substr('9', '^..$', 1, 1, '')"	null
+"SELECT regexp_replace('9', '^..$', '<\\&>', 1, 0, '')"	"9"
+"SELECT regexp_like('''', '^..$', '')"	false
+"SELECT regexp_count('''', '^..$', 1, '')"	0
+"SELECT regexp_instr('''', '^..$', 1, 1, 1, '')"	0
+"SELECT regexp_substr('''', '^..$', 1, 1, '')"	null
+"SELECT regexp_replace('''', '^..$', '<\\&>', 1, 0, '')"	"'"
+"SELECT regexp_like('_', 'a$', '')"	false
+"SELECT regexp_count('_', 'a$', 1, '')"	0
+"SELECT regexp_instr('_', 'a$', 1, 1, 1, '')"	0
+"SELECT regexp_substr('_', 'a$', 1, 1, '')"	null
+"SELECT regexp_replace('_', 'a$', '<\\&>', 1, 0, '')"	"_"
+"SELECT regexp_like('\n', 'a$', '')"	false
+"SELECT regexp_count('\n', 'a$', 1, '')"	0
+"SELECT regexp_instr('\n', 'a$', 1, 1, 1, '')"	0
+"SELECT regexp_substr('\n', 'a$', 1, 1, '')"	null
+"SELECT regexp_replace('\n', 'a$', '<\\&>', 1, 0, '')"	"\n"
+"SELECT regexp_like('.', '^b', '')"	false
+"SELECT regexp_count('.', '^b', 1, '')"	0
+"SELECT regexp_instr('.', '^b', 1, 1, 1, '')"	0
+"SELECT regexp_substr('.', '^b', 1, 1, '')"	null
+"SELECT regexp_replace('.', '^b', '<\\&>', 1, 0, '')"	"."
+"SELECT regexp_like('aa', '^b', '')"	false
+"SELECT regexp_count('aa', '^b', 1, '')"	0
+"SELECT regexp_instr('aa', '^b', 1, 1, 1, '')"	0
+"SELECT regexp_substr('aa', '^b', 1, 1, '')"	null
+"SELECT regexp_replace('aa', '^b', '<\\&>', 1, 0, '')"	"aa"
+"SELECT regexp_like('%', 'a.b', '')"	false
+"SELECT regexp_count('%', 'a.b', 1, '')"	0
+"SELECT regexp_instr('%', 'a.b', 1, 1, 1, '')"	0
+"SELECT regexp_substr('%', 'a.b', 1, 1, '')"	null
+"SELECT regexp_replace('%', 'a.b', '<\\&>', 1, 0, '')"	"%"
+"SELECT regexp_like('A', 'a.b', '')"	false
+"SELECT regexp_count('A', 'a.b', 1, '')"	0
+"SELECT regexp_instr('A', 'a.b', 1, 1, 1, '')"	0
+"SELECT regexp_substr('A', 'a.b', 1, 1, '')"	null
+"SELECT regexp_replace('A', 'a.b', '<\\&>', 1, 0, '')"	"A"
+"SELECT regexp_like('É', '^[😀𐐀-𐐨]$', '')"	false
+"SELECT regexp_count('É', '^[😀𐐀-𐐨]$', 1, '')"	0
+"SELECT regexp_instr('É', '^[😀𐐀-𐐨]$', 1, 1, 1, '')"	0
+"SELECT regexp_substr('É', '^[😀𐐀-𐐨]$', 1, 1, '')"	null
+"SELECT regexp_replace('É', '^[😀𐐀-𐐨]$', '<\\&>', 1, 0, '')"	"É"
+"SELECT regexp_like(NULL, '^[😀𐐀-𐐨]$', '')"	null
+"SELECT regexp_count(NULL, '^[😀𐐀-𐐨]$', 1, '')"	null
+"SELECT regexp_instr(NULL, '^[😀𐐀-𐐨]$', 1, 1, 1, '')"	null
+"SELECT regexp_substr(NULL, '^[😀𐐀-𐐨]$', 1, 1, '')"	null
+"SELECT regexp_replace(NULL, '^[😀𐐀-𐐨]$', '<\\&>', 1, 0, '')"	null
+"SELECT regexp_like('é', '^[^😀]$', '')"	false
+"SELECT regexp_count('é', '^[^😀]$', 1, '')"	0
+"SELECT regexp_instr('é', '^[^😀]$', 1, 1, 1, '')"	0
+"SELECT regexp_substr('é', '^[^😀]$', 1, 1, '')"	null
+"SELECT regexp_replace('é', '^[^😀]$', '<\\&>', 1, 0, '')"	"é"
+"SELECT regexp_like('.', '^[^😀]$', '')"	true
+"SELECT regexp_count('.', '^[^😀]$', 1, '')"	1
+"SELECT regexp_instr('.', '^[^😀]$', 1, 1, 1, '')"	2
+"SELECT regexp_substr('.', '^[^😀]$', 1, 1, '')"	"."
+"SELECT regexp_replace('.', '^[^😀]$', '<\\&>', 1, 0, '')"	"<.>"
+"SELECT regexp_like('ß', '^(?:a|b){0,3}?$', '')"	false
+"SELECT regexp_count('ß', '^(?:a|b){0,3}?$', 1, '')"	0
+"SELECT regexp_instr('ß', '^(?:a|b){0,3}?$', 1, 1, 1, '')"	0
+"SELECT regexp_substr('ß', '^(?:a|b){0,3}?$', 1, 1, '')"	null
+"SELECT regexp_replace('ß', '^(?:a|b){0,3}?$', '<\\&>', 1, 0, '')"	"ß"
+"SELECT regexp_like('%', '^(?:a|b){0,3}?$', '')"	false
+"SELECT regexp_count('%', '^(?:a|b){0,3}?$', 1, '')"	0
+"SELECT regexp_instr('%', '^(?:a|b){0,3}?$', 1, 1, 1, '')"	0
+"SELECT regexp_substr('%', '^(?:a|b){0,3}?$', 1, 1, '')"	null
+"SELECT regexp_replace('%', '^(?:a|b){0,3}?$', '<\\&>', 1, 0, '')"	"%"
+"SELECT regexp_like('😀', '(?i)^é$', '')"	false
+"SELECT regexp_count('😀', '(?i)^é$', 1, '')"	0
+"SELECT regexp_instr('😀', '(?i)^é$', 1, 1, 1, '')"	0
+"SELECT regexp_substr('😀', '(?i)^é$', 1, 1, '')"	null
+"SELECT regexp_replace('😀', '(?i)^é$', '<\\&>', 1, 0, '')"	"😀"
+"SELECT regexp_like('雪', '(?i)^é$', '')"	false
+"SELECT regexp_count('雪', '(?i)^é$', 1, '')"	0
+"SELECT regexp_instr('雪', '(?i)^é$', 1, 1, 1, '')"	0
+"SELECT regexp_substr('雪', '(?i)^é$', 1, 1, '')"	null
+"SELECT regexp_replace('雪', '(?i)^é$', '<\\&>', 1, 0, '')"	"雪"
+"SELECT regexp_like('𐐨', '***:a', '')"	false
+"SELECT regexp_count('𐐨', '***:a', 1, '')"	0
+"SELECT regexp_instr('𐐨', '***:a', 1, 1, 1, '')"	0
+"SELECT regexp_substr('𐐨', '***:a', 1, 1, '')"	null
+"SELECT regexp_replace('𐐨', '***:a', '<\\&>', 1, 0, '')"	"𐐨"
+"SELECT regexp_like('ß', '***:a', '')"	false
+"SELECT regexp_count('ß', '***:a', 1, '')"	0
+"SELECT regexp_instr('ß', '***:a', 1, 1, 1, '')"	0
+"SELECT regexp_substr('ß', '***:a', 1, 1, '')"	null
+"SELECT regexp_replace('ß', '***:a', '<\\&>', 1, 0, '')"	"ß"
+"SELECT regexp_like('٣', '(?n)^b', '')"	false
+"SELECT regexp_count('٣', '(?n)^b', 1, '')"	0
+"SELECT regexp_instr('٣', '(?n)^b', 1, 1, 1, '')"	0
+"SELECT regexp_substr('٣', '(?n)^b', 1, 1, '')"	null
+"SELECT regexp_replace('٣', '(?n)^b', '<\\&>', 1, 0, '')"	"٣"
+"SELECT regexp_like('ab', '(?n)^b', '')"	false
+"SELECT regexp_count('ab', '(?n)^b', 1, '')"	0
+"SELECT regexp_instr('ab', '(?n)^b', 1, 1, 1, '')"	0
+"SELECT regexp_substr('ab', '(?n)^b', 1, 1, '')"	null
+"SELECT regexp_replace('ab', '(?n)^b', '<\\&>', 1, 0, '')"	"ab"
+"SELECT regexp_like('a\nb', '(?n)a.b', '')"	false
+"SELECT regexp_count('a\nb', '(?n)a.b', 1, '')"	0
+"SELECT regexp_instr('a\nb', '(?n)a.b', 1, 1, 1, '')"	0
+"SELECT regexp_substr('a\nb', '(?n)a.b', 1, 1, '')"	null
+"SELECT regexp_replace('a\nb', '(?n)a.b', '<\\&>', 1, 0, '')"	"a\nb"
+"SELECT regexp_like('ab', '(?n)a.b', '')"	false
+"SELECT regexp_count('ab', '(?n)a.b', 1, '')"	0
+"SELECT regexp_instr('ab', '(?n)a.b', 1, 1, 1, '')"	0
+"SELECT regexp_substr('ab', '(?n)a.b', 1, 1, '')"	null
+"SELECT regexp_replace('ab', '(?n)a.b', '<\\&>', 1, 0, '')"	"ab"
+"SELECT regexp_like('a\n', '(?p)a.b', '')"	false
+"SELECT regexp_count('a\n', '(?p)a.b', 1, '')"	0
+"SELECT regexp_instr('a\n', '(?p)a.b', 1, 1, 1, '')"	0
+"SELECT regexp_substr('a\n', '(?p)a.b', 1, 1, '')"	null
+"SELECT regexp_replace('a\n', '(?p)a.b', '<\\&>', 1, 0, '')"	"a\n"
+"SELECT regexp_like('.', '(?p)a.b', '')"	false
+"SELECT regexp_count('.', '(?p)a.b', 1, '')"	0
+"SELECT regexp_instr('.', '(?p)a.b', 1, 1, 1, '')"	0
+"SELECT regexp_substr('.', '(?p)a.b', 1, 1, '')"	null
+"SELECT regexp_replace('.', '(?p)a.b', '<\\&>', 1, 0, '')"	"."
+"SELECT regexp_like('\n', '(?w)^b', '')"	false
+"SELECT regexp_count('\n', '(?w)^b', 1, '')"	0
+"SELECT regexp_instr('\n', '(?w)^b', 1, 1, 1, '')"	0
+"SELECT regexp_substr('\n', '(?w)^b', 1, 1, '')"	null
+"SELECT regexp_replace('\n', '(?w)^b', '<\\&>', 1, 0, '')"	"\n"
+"SELECT regexp_like('é', '(?w)^b', '')"	false
+"SELECT regexp_count('é', '(?w)^b', 1, '')"	0
+"SELECT regexp_instr('é', '(?w)^b', 1, 1, 1, '')"	0
+"SELECT regexp_substr('é', '(?w)^b', 1, 1, '')"	null
+"SELECT regexp_replace('é', '(?w)^b', '<\\&>', 1, 0, '')"	"é"
+"SELECT regexp_like('雪', '\\A[a-z]+\\Z', '')"	false
+"SELECT regexp_count('雪', '\\A[a-z]+\\Z', 1, '')"	0
+"SELECT regexp_instr('雪', '\\A[a-z]+\\Z', 1, 1, 1, '')"	0
+"SELECT regexp_substr('雪', '\\A[a-z]+\\Z', 1, 1, '')"	null
+"SELECT regexp_replace('雪', '\\A[a-z]+\\Z', '<\\&>', 1, 0, '')"	"雪"
+"SELECT regexp_like('é', '\\A[a-z]+\\Z', '')"	false
+"SELECT regexp_count('é', '\\A[a-z]+\\Z', 1, '')"	0
+"SELECT regexp_instr('é', '\\A[a-z]+\\Z', 1, 1, 1, '')"	0
+"SELECT regexp_substr('é', '\\A[a-z]+\\Z', 1, 1, '')"	null
+"SELECT regexp_replace('é', '\\A[a-z]+\\Z', '<\\&>', 1, 0, '')"	"é"
+"SELECT regexp_like('''', '\\ma\\M', '')"	false
+"SELECT regexp_count('''', '\\ma\\M', 1, '')"	0
+"SELECT regexp_instr('''', '\\ma\\M', 1, 1, 1, '')"	0
+"SELECT regexp_substr('''', '\\ma\\M', 1, 1, '')"	null
+"SELECT regexp_replace('''', '\\ma\\M', '<\\&>', 1, 0, '')"	"'"
+"SELECT regexp_like('_', '\\ma\\M', '')"	false
+"SELECT regexp_count('_', '\\ma\\M', 1, '')"	0
+"SELECT regexp_instr('_', '\\ma\\M', 1, 1, 1, '')"	0
+"SELECT regexp_substr('_', '\\ma\\M', 1, 1, '')"	null
+"SELECT regexp_replace('_', '\\ma\\M', '<\\&>', 1, 0, '')"	"_"
+"SELECT regexp_like(NULL, '\\yab\\y', '')"	null
+"SELECT regexp_count(NULL, '\\yab\\y', 1, '')"	null
+"SELECT regexp_instr(NULL, '\\yab\\y', 1, 1, 1, '')"	null
+"SELECT regexp_substr(NULL, '\\yab\\y', 1, 1, '')"	null
+"SELECT regexp_replace(NULL, '\\yab\\y', '<\\&>', 1, 0, '')"	null
+"SELECT regexp_like('aa', '\\yab\\y', '')"	false
+"SELECT regexp_count('aa', '\\yab\\y', 1, '')"	0
+"SELECT regexp_instr('aa', '\\yab\\y', 1, 1, 1, '')"	0
+"SELECT regexp_substr('aa', '\\yab\\y', 1, 1, '')"	null
+"SELECT regexp_replace('aa', '\\yab\\y', '<\\&>', 1, 0, '')"	"aa"
+"SELECT regexp_like('', 'a\\Yb', '')"	false
+"SELECT regexp_count('', 'a\\Yb', 1, '')"	0
+"SELECT regexp_instr('', 'a\\Yb', 1, 1, 1, '')"	0
+"SELECT regexp_substr('', 'a\\Yb', 1, 1, '')"	null
+"SELECT regexp_replace('', 'a\\Yb', '<\\&>', 1, 0, '')"	""
+"SELECT regexp_like('aa', 'a\\Yb', '')"	false
+"SELECT regexp_count('aa', 'a\\Yb', 1, '')"	0
+"SELECT regexp_instr('aa', 'a\\Yb', 1, 1, 1, '')"	0
+"SELECT regexp_substr('aa', 'a\\Yb', 1, 1, '')"	null
+"SELECT regexp_replace('aa', 'a\\Yb', '<\\&>', 1, 0, '')"	"aa"
+"SELECT regexp_like('a', NULL, '')"	null
+"SELECT regexp_count('a', NULL, 1, '')"	null
+"SELECT regexp_instr('a', NULL, 1, 1, 1, '')"	null
+"SELECT regexp_substr('a', NULL, 1, 1, '')"	null
+"SELECT regexp_replace('a', NULL, '<\\&>', 1, 0, '')"	null
+"SELECT regexp_like('é', NULL, '')"	null
+"SELECT regexp_count('é', NULL, 1, '')"	null
+"SELECT regexp_instr('é', NULL, 1, 1, 1, '')"	null
+"SELECT regexp_substr('é', NULL, 1, 1, '')"	null
+"SELECT regexp_replace('é', NULL, '<\\&>', 1, 0, '')"	null
+"SELECT regexp_like('٣', '[0-9]+?$', '')"	false
+"SELECT regexp_count('٣', '[0-9]+?$', 1, '')"	0
+"SELECT regexp_instr('٣', '[0-9]+?$', 1, 1, 1, '')"	0
+"SELECT regexp_substr('٣', '[0-9]+?$', 1, 1, '')"	null
+"SELECT regexp_replace('٣', '[0-9]+?$', '<\\&>', 1, 0, '')"	"٣"
+"SELECT regexp_like('.', '[0-9]{2}', '')"	false
+"SELECT regexp_count('.', '[0-9]{2}', 1, '')"	0
+"SELECT regexp_instr('.', '[0-9]{2}', 1, 1, 1, '')"	0
+"SELECT regexp_substr('.', '[0-9]{2}', 1, 1, '')"	null
+"SELECT regexp_replace('.', '[0-9]{2}', '<\\&>', 1, 0, '')"	"."
+"SELECT regexp_like('٣', 'a$', '')"	false
+"SELECT regexp_count('٣', 'a$', 1, '')"	0
+"SELECT regexp_instr('٣', 'a$', 1, 1, 1, '')"	0
+"SELECT regexp_substr('٣', 'a$', 1, 1, '')"	null
+"SELECT regexp_replace('٣', 'a$', '<\\&>', 1, 0, '')"	"٣"
+"SELECT regexp_like('', 'a{2}$', '')"	false
+"SELECT regexp_count('', 'a{2}$', 1, '')"	0
+"SELECT regexp_instr('', 'a{2}$', 1, 1, 1, '')"	0
+"SELECT regexp_substr('', 'a{2}$', 1, 1, '')"	null
+"SELECT regexp_replace('', 'a{2}$', '<\\&>', 1, 0, '')"	""
+"SELECT regexp_like('A', '^😀?$', '')"	false
+"SELECT regexp_count('A', '^😀?$', 1, '')"	0
+"SELECT regexp_instr('A', '^😀?$', 1, 1, 1, '')"	0
+"SELECT regexp_substr('A', '^😀?$', 1, 1, '')"	null
+"SELECT regexp_replace('A', '^😀?$', '<\\&>', 1, 0, '')"	"A"
+"SELECT regexp_like('abc', '(?:ab|b)*', '')"	true
+"SELECT regexp_count('abc', '(?:ab|b)*', 1, '')"	3
+"SELECT regexp_instr('abc', '(?:ab|b)*', 1, 1, 1, '')"	3
+"SELECT regexp_substr('abc', '(?:ab|b)*', 1, 1, '')"	"ab"
+"SELECT regexp_replace('abc', '(?:ab|b)*', '<\\&>', 1, 0, '')"	"<ab><>c<>"
+"SELECT regexp_like('9', '^😀?$', '')"	false
+"SELECT regexp_count('9', '^😀?$', 1, '')"	0
+"SELECT regexp_instr('9', '^😀?$', 1, 1, 1, '')"	0
+"SELECT regexp_substr('9', '^😀?$', 1, 1, '')"	null
+"SELECT regexp_replace('9', '^😀?$', '<\\&>', 1, 0, '')"	"9"
+"SELECT regexp_like('𐐨', '^é?', '')"	true
+"SELECT regexp_count('𐐨', '^é?', 1, '')"	1
+"SELECT regexp_instr('𐐨', '^é?', 1, 1, 1, '')"	1
+"SELECT regexp_substr('𐐨', '^é?', 1, 1, '')"	""
+"SELECT regexp_replace('𐐨', '^é?', '<\\&>', 1, 0, '')"	"<>𐐨"
+"SELECT regexp_like('''', '^(?:ab|b){1,3}|ab', '')"	false
+"SELECT regexp_count('''', '^(?:ab|b){1,3}|ab', 1, '')"	0
+"SELECT regexp_instr('''', '^(?:ab|b){1,3}|ab', 1, 1, 1, '')"	0
+"SELECT regexp_substr('''', '^(?:ab|b){1,3}|ab', 1, 1, '')"	null
+"SELECT regexp_replace('''', '^(?:ab|b){1,3}|ab', '<\\&>', 1, 0, '')"	"'"
+"SELECT regexp_like('a\n', 'é|ab', '')"	false
+"SELECT regexp_count('a\n', 'é|ab', 1, '')"	0
+"SELECT regexp_instr('a\n', 'é|ab', 1, 1, 1, '')"	0
+"SELECT regexp_substr('a\n', 'é|ab', 1, 1, '')"	null
+"SELECT regexp_replace('a\n', 'é|ab', '<\\&>', 1, 0, '')"	"a\n"
+"SELECT regexp_like(NULL, '^é+?$', '')"	null
+"SELECT regexp_count(NULL, '^é+?$', 1, '')"	null
+"SELECT regexp_instr(NULL, '^é+?$', 1, 1, 1, '')"	null
+"SELECT regexp_substr(NULL, '^é+?$', 1, 1, '')"	null
+"SELECT regexp_replace(NULL, '^é+?$', '<\\&>', 1, 0, '')"	null
+"SELECT regexp_like('雪', '[[:alpha:]]+?|ab', '')"	true
+"SELECT regexp_count('雪', '[[:alpha:]]+?|ab', 1, '')"	1
+"SELECT regexp_instr('雪', '[[:alpha:]]+?|ab', 1, 1, 1, '')"	2
+"SELECT regexp_substr('雪', '[[:alpha:]]+?|ab', 1, 1, '')"	"雪"
+"SELECT regexp_replace('雪', '[[:alpha:]]+?|ab', '<\\&>', 1, 0, '')"	"<雪>"
+"SELECT regexp_like('𐐨', '(?:ab|b)*|ab', '')"	true
+"SELECT regexp_count('𐐨', '(?:ab|b)*|ab', 1, '')"	2
+"SELECT regexp_instr('𐐨', '(?:ab|b)*|ab', 1, 1, 1, '')"	1
+"SELECT regexp_substr('𐐨', '(?:ab|b)*|ab', 1, 1, '')"	""
+"SELECT regexp_replace('𐐨', '(?:ab|b)*|ab', '<\\&>', 1, 0, '')"	"<>𐐨<>"
+"SELECT regexp_like('.', '.*$', '')"	true
+"SELECT regexp_count('.', '.*$', 1, '')"	2
+"SELECT regexp_instr('.', '.*$', 1, 1, 1, '')"	2
+"SELECT regexp_substr('.', '.*$', 1, 1, '')"	"."
+"SELECT regexp_replace('.', '.*$', '<\\&>', 1, 0, '')"	"<.><>"
+"SELECT regexp_like('_', '^[0-9]{1,3}|ab', '')"	false
+"SELECT regexp_count('_', '^[0-9]{1,3}|ab', 1, '')"	0
+"SELECT regexp_instr('_', '^[0-9]{1,3}|ab', 1, 1, 1, '')"	0
+"SELECT regexp_substr('_', '^[0-9]{1,3}|ab', 1, 1, '')"	null
+"SELECT regexp_replace('_', '^[0-9]{1,3}|ab', '<\\&>', 1, 0, '')"	"_"
+"SELECT regexp_like('A', '^a*$', '')"	false
+"SELECT regexp_count('A', '^a*$', 1, '')"	0
+"SELECT regexp_instr('A', '^a*$', 1, 1, 1, '')"	0
+"SELECT regexp_substr('A', '^a*$', 1, 1, '')"	null
+"SELECT regexp_replace('A', '^a*$', '<\\&>', 1, 0, '')"	"A"
+"SELECT regexp_like('''', '^.', '')"	true
+"SELECT regexp_count('''', '^.', 1, '')"	1
+"SELECT regexp_instr('''', '^.', 1, 1, 1, '')"	2
+"SELECT regexp_substr('''', '^.', 1, 1, '')"	"'"
+"SELECT regexp_replace('''', '^.', '<\\&>', 1, 0, '')"	"<'>"
+"SELECT regexp_like('\n', '[0-9]+?|ab', '')"	false
+"SELECT regexp_count('\n', '[0-9]+?|ab', 1, '')"	0
+"SELECT regexp_instr('\n', '[0-9]+?|ab', 1, 1, 1, '')"	0
+"SELECT regexp_substr('\n', '[0-9]+?|ab', 1, 1, '')"	null
+"SELECT regexp_replace('\n', '[0-9]+?|ab', '<\\&>', 1, 0, '')"	"\n"
+"SELECT regexp_like('abc', 'é{2}$', '')"	false
+"SELECT regexp_count('abc', 'é{2}$', 1, '')"	0
+"SELECT regexp_instr('abc', 'é{2}$', 1, 1, 1, '')"	0
+"SELECT regexp_substr('abc', 'é{2}$', 1, 1, '')"	null
+"SELECT regexp_replace('abc', 'é{2}$', '<\\&>', 1, 0, '')"	"abc"
+"SELECT regexp_like('É', '^😀{1,3}|ab', '')"	false
+"SELECT regexp_count('É', '^😀{1,3}|ab', 1, '')"	0
+"SELECT regexp_instr('É', '^😀{1,3}|ab', 1, 1, 1, '')"	0
+"SELECT regexp_substr('É', '^😀{1,3}|ab', 1, 1, '')"	null
+"SELECT regexp_replace('É', '^😀{1,3}|ab', '<\\&>', 1, 0, '')"	"É"
+"SELECT regexp_like('ab', '😀*$', '')"	true
+"SELECT regexp_count('ab', '😀*$', 1, '')"	1
+"SELECT regexp_instr('ab', '😀*$', 1, 1, 1, '')"	3
+"SELECT regexp_substr('ab', '😀*$', 1, 1, '')"	""
+"SELECT regexp_replace('ab', '😀*$', '<\\&>', 1, 0, '')"	"ab<>"
+"SELECT regexp_like('', '^(?:ab|b)+?$', '')"	false
+"SELECT regexp_count('', '^(?:ab|b)+?$', 1, '')"	0
+"SELECT regexp_instr('', '^(?:ab|b)+?$', 1, 1, 1, '')"	0
+"SELECT regexp_substr('', '^(?:ab|b)+?$', 1, 1, '')"	null
+"SELECT regexp_replace('', '^(?:ab|b)+?$', '<\\&>', 1, 0, '')"	""
+"SELECT regexp_like('%', '[0-9]+?$', '')"	false
+"SELECT regexp_count('%', '[0-9]+?$', 1, '')"	0
+"SELECT regexp_instr('%', '[0-9]+?$', 1, 1, 1, '')"	0
+"SELECT regexp_substr('%', '[0-9]+?$', 1, 1, '')"	null
+"SELECT regexp_replace('%', '[0-9]+?$', '<\\&>', 1, 0, '')"	"%"
+"SELECT regexp_like('9', '^é{2}', '')"	false
+"SELECT regexp_count('9', '^é{2}', 1, '')"	0
+"SELECT regexp_instr('9', '^é{2}', 1, 1, 1, '')"	0
+"SELECT regexp_substr('9', '^é{2}', 1, 1, '')"	null
+"SELECT regexp_replace('9', '^é{2}', '<\\&>', 1, 0, '')"	"9"
+"SELECT regexp_like('a\nb', '^a?$', '')"	false
+"SELECT regexp_count('a\nb', '^a?$', 1, '')"	0
+"SELECT regexp_instr('a\nb', '^a?$', 1, 1, 1, '')"	0
+"SELECT regexp_substr('a\nb', '^a?$', 1, 1, '')"	null
+"SELECT regexp_replace('a\nb', '^a?$', '<\\&>', 1, 0, '')"	"a\nb"
+"SELECT regexp_like('É', '^a?|ab', '')"	true
+"SELECT regexp_count('É', '^a?|ab', 1, '')"	1
+"SELECT regexp_instr('É', '^a?|ab', 1, 1, 1, '')"	1
+"SELECT regexp_substr('É', '^a?|ab', 1, 1, '')"	""
+"SELECT regexp_replace('É', '^a?|ab', '<\\&>', 1, 0, '')"	"<>É"
+"SELECT regexp_like('ab', '(?:ab|b){1,3}|ab', '')"	true
+"SELECT regexp_count('ab', '(?:ab|b){1,3}|ab', 1, '')"	1
+"SELECT regexp_instr('ab', '(?:ab|b){1,3}|ab', 1, 1, 1, '')"	3
+"SELECT regexp_substr('ab', '(?:ab|b){1,3}|ab', 1, 1, '')"	"ab"
+"SELECT regexp_replace('ab', '(?:ab|b){1,3}|ab', '<\\&>', 1, 0, '')"	"<ab>"
+"SELECT regexp_like('😀', '^[0-9]+?$', '')"	false
+"SELECT regexp_count('😀', '^[0-9]+?$', 1, '')"	0
+"SELECT regexp_instr('😀', '^[0-9]+?$', 1, 1, 1, '')"	0
+"SELECT regexp_substr('😀', '^[0-9]+?$', 1, 1, '')"	null
+"SELECT regexp_replace('😀', '^[0-9]+?$', '<\\&>', 1, 0, '')"	"😀"
+"SELECT regexp_like('aa', '😀+?$', '')"	false
+"SELECT regexp_count('aa', '😀+?$', 1, '')"	0
+"SELECT regexp_instr('aa', '😀+?$', 1, 1, 1, '')"	0
+"SELECT regexp_substr('aa', '😀+?$', 1, 1, '')"	null
+"SELECT regexp_replace('aa', '😀+?$', '<\\&>', 1, 0, '')"	"aa"
+"SELECT regexp_like('a', '^a{2}$', '')"	false
+"SELECT regexp_count('a', '^a{2}$', 1, '')"	0
+"SELECT regexp_instr('a', '^a{2}$', 1, 1, 1, '')"	0
+"SELECT regexp_substr('a', '^a{2}$', 1, 1, '')"	null
+"SELECT regexp_replace('a', '^a{2}$', '<\\&>', 1, 0, '')"	"a"
+"SELECT regexp_like('😀', '.{1,3}$', '')"	true
+"SELECT regexp_count('😀', '.{1,3}$', 1, '')"	1
+"SELECT regexp_instr('😀', '.{1,3}$', 1, 1, 1, '')"	2
+"SELECT regexp_substr('😀', '.{1,3}$', 1, 1, '')"	"😀"
+"SELECT regexp_replace('😀', '.{1,3}$', '<\\&>', 1, 0, '')"	"<😀>"
+"SELECT regexp_like('雪', '^(?:ab|b)?$', '')"	false
+"SELECT regexp_count('雪', '^(?:ab|b)?$', 1, '')"	0
+"SELECT regexp_instr('雪', '^(?:ab|b)?$', 1, 1, 1, '')"	0
+"SELECT regexp_substr('雪', '^(?:ab|b)?$', 1, 1, '')"	null
+"SELECT regexp_replace('雪', '^(?:ab|b)?$', '<\\&>', 1, 0, '')"	"雪"
+"SELECT regexp_like(NULL, '', 'i')"	null
+"SELECT regexp_count(NULL, '', 1, 'i')"	null
+"SELECT regexp_instr(NULL, '', 1, 1, 1, 'i')"	null
+"SELECT regexp_substr(NULL, '', 1, 1, 'i')"	null
+"SELECT regexp_replace(NULL, '', '<\\&>', 1, 0, 'i')"	null
+"SELECT regexp_like('é', '', 'i')"	true
+"SELECT regexp_count('é', '', 1, 'i')"	3
+"SELECT regexp_instr('é', '', 1, 1, 1, 'i')"	1
+"SELECT regexp_substr('é', '', 1, 1, 'i')"	""
+"SELECT regexp_replace('é', '', '<\\&>', 1, 0, 'i')"	"<>e<>́<>"
+"SELECT regexp_like('', 'a|ab', 'i')"	false
+"SELECT regexp_count('', 'a|ab', 1, 'i')"	0
+"SELECT regexp_instr('', 'a|ab', 1, 1, 1, 'i')"	0
+"SELECT regexp_substr('', 'a|ab', 1, 1, 'i')"	null
+"SELECT regexp_replace('', 'a|ab', '<\\&>', 1, 0, 'i')"	""
+"SELECT regexp_like('.', 'a|ab', 'i')"	false
+"SELECT regexp_count('.', 'a|ab', 1, 'i')"	0
+"SELECT regexp_instr('.', 'a|ab', 1, 1, 1, 'i')"	0
+"SELECT regexp_substr('.', 'a|ab', 1, 1, 'i')"	null
+"SELECT regexp_replace('.', 'a|ab', '<\\&>', 1, 0, 'i')"	"."
+"SELECT regexp_like('a', 'ab|a', 'i')"	true
+"SELECT regexp_count('a', 'ab|a', 1, 'i')"	1
+"SELECT regexp_instr('a', 'ab|a', 1, 1, 1, 'i')"	2
+"SELECT regexp_substr('a', 'ab|a', 1, 1, 'i')"	"a"
+"SELECT regexp_replace('a', 'ab|a', '<\\&>', 1, 0, 'i')"	"<a>"
+"SELECT regexp_like('', 'ab|a', 'i')"	false
+"SELECT regexp_count('', 'ab|a', 1, 'i')"	0
+"SELECT regexp_instr('', 'ab|a', 1, 1, 1, 'i')"	0
+"SELECT regexp_substr('', 'ab|a', 1, 1, 'i')"	null
+"SELECT regexp_replace('', 'ab|a', '<\\&>', 1, 0, 'i')"	""
+"SELECT regexp_like('ab', '^(a|ab)$', 'i')"	true
+"SELECT regexp_count('ab', '^(a|ab)$', 1, 'i')"	1
+"SELECT regexp_instr('ab', '^(a|ab)$', 1, 1, 1, 'i')"	3
+"SELECT regexp_substr('ab', '^(a|ab)$', 1, 1, 'i')"	"ab"
+"SELECT regexp_replace('ab', '^(a|ab)$', '<\\&>', 1, 0, 'i')"	"<ab>"
+"SELECT regexp_like('A', '^(a|ab)$', 'i')"	true
+"SELECT regexp_count('A', '^(a|ab)$', 1, 'i')"	1
+"SELECT regexp_instr('A', '^(a|ab)$', 1, 1, 1, 'i')"	2
+"SELECT regexp_substr('A', '^(a|ab)$', 1, 1, 'i')"	"A"
+"SELECT regexp_replace('A', '^(a|ab)$', '<\\&>', 1, 0, 'i')"	"<A>"
+"SELECT regexp_like('aa', '^(ab|a)$', 'i')"	false
+"SELECT regexp_count('aa', '^(ab|a)$', 1, 'i')"	0
+"SELECT regexp_instr('aa', '^(ab|a)$', 1, 1, 1, 'i')"	0
+"SELECT regexp_substr('aa', '^(ab|a)$', 1, 1, 'i')"	null
+"SELECT regexp_replace('aa', '^(ab|a)$', '<\\&>', 1, 0, 'i')"	"aa"
+"SELECT regexp_like('É', '^(ab|a)$', 'i')"	false
+"SELECT regexp_count('É', '^(ab|a)$', 1, 'i')"	0
+"SELECT regexp_instr('É', '^(ab|a)$', 1, 1, 1, 'i')"	0
+"SELECT regexp_substr('É', '^(ab|a)$', 1, 1, 'i')"	null
+"SELECT regexp_replace('É', '^(ab|a)$', '<\\&>', 1, 0, 'i')"	"É"
+"SELECT regexp_like('abc', '.', 'i')"	true
+"SELECT regexp_count('abc', '.', 1, 'i')"	3
+"SELECT regexp_instr('abc', '.', 1, 1, 1, 'i')"	2
+"SELECT regexp_substr('abc', '.', 1, 1, 'i')"	"a"
+"SELECT regexp_replace('abc', '.', '<\\&>', 1, 0, 'i')"	"<a><b><c>"
+"SELECT regexp_like('😀', '.', 'i')"	true
+"SELECT regexp_count('😀', '.', 1, 'i')"	1
+"SELECT regexp_instr('😀', '.', 1, 1, 1, 'i')"	2
+"SELECT regexp_substr('😀', '.', 1, 1, 'i')"	"😀"
+"SELECT regexp_replace('😀', '.', '<\\&>', 1, 0, 'i')"	"<😀>"
+"SELECT regexp_like('A', '^.$', 'i')"	true
+"SELECT regexp_count('A', '^.$', 1, 'i')"	1
+"SELECT regexp_instr('A', '^.$', 1, 1, 1, 'i')"	2
+"SELECT regexp_substr('A', '^.$', 1, 1, 'i')"	"A"
+"SELECT regexp_replace('A', '^.$', '<\\&>', 1, 0, 'i')"	"<A>"
+"SELECT regexp_like('9', '^..$', 'i')"	false
+"SELECT regexp_count('9', '^..$', 1, 'i')"	0
+"SELECT regexp_instr('9', '^..$', 1, 1, 1, 'i')"	0
+"SELECT regexp_substr('9', '^..$', 1, 1, 'i')"	null
+"SELECT regexp_replace('9', '^..$', '<\\&>', 1, 0, 'i')"	"9"
+"SELECT regexp_like('.', '^..$', 'i')"	false
+"SELECT regexp_count('.', '^..$', 1, 'i')"	0
+"SELECT regexp_instr('.', '^..$', 1, 1, 1, 'i')"	0
+"SELECT regexp_substr('.', '^..$', 1, 1, 'i')"	null
+"SELECT regexp_replace('.', '^..$', '<\\&>', 1, 0, 'i')"	"."
+"SELECT regexp_like('_', 'a$', 'i')"	false
+"SELECT regexp_count('_', 'a$', 1, 'i')"	0
+"SELECT regexp_instr('_', 'a$', 1, 1, 1, 'i')"	0
+"SELECT regexp_substr('_', 'a$', 1, 1, 'i')"	null
+"SELECT regexp_replace('_', 'a$', '<\\&>', 1, 0, 'i')"	"_"
+"SELECT regexp_like('𐐨', 'a$', 'i')"	false
+"SELECT regexp_count('𐐨', 'a$', 1, 'i')"	0
+"SELECT regexp_instr('𐐨', 'a$', 1, 1, 1, 'i')"	0
+"SELECT regexp_substr('𐐨', 'a$', 1, 1, 'i')"	null
+"SELECT regexp_replace('𐐨', 'a$', '<\\&>', 1, 0, 'i')"	"𐐨"
+"SELECT regexp_like('.', '^b', 'i')"	false
+"SELECT regexp_count('.', '^b', 1, 'i')"	0
+"SELECT regexp_instr('.', '^b', 1, 1, 1, 'i')"	0
+"SELECT regexp_substr('.', '^b', 1, 1, 'i')"	null
+"SELECT regexp_replace('.', '^b', '<\\&>', 1, 0, 'i')"	"."
+"SELECT regexp_like('9', '^b', 'i')"	false
+"SELECT regexp_count('9', '^b', 1, 'i')"	0
+"SELECT regexp_instr('9', '^b', 1, 1, 1, 'i')"	0
+"SELECT regexp_substr('9', '^b', 1, 1, 'i')"	null
+"SELECT regexp_replace('9', '^b', '<\\&>', 1, 0, 'i')"	"9"
+"SELECT regexp_like('%', 'a.b', 'i')"	false
+"SELECT regexp_count('%', 'a.b', 1, 'i')"	0
+"SELECT regexp_instr('%', 'a.b', 1, 1, 1, 'i')"	0
+"SELECT regexp_substr('%', 'a.b', 1, 1, 'i')"	null
+"SELECT regexp_replace('%', 'a.b', '<\\&>', 1, 0, 'i')"	"%"
+"SELECT regexp_like('_', 'a.b', 'i')"	false
+"SELECT regexp_count('_', 'a.b', 1, 'i')"	0
+"SELECT regexp_instr('_', 'a.b', 1, 1, 1, 'i')"	0
+"SELECT regexp_substr('_', 'a.b', 1, 1, 'i')"	null
+"SELECT regexp_replace('_', 'a.b', '<\\&>', 1, 0, 'i')"	"_"
+"SELECT regexp_like('É', '^[😀𐐀-𐐨]$', 'i')"	false
+"SELECT regexp_count('É', '^[😀𐐀-𐐨]$', 1, 'i')"	0
+"SELECT regexp_instr('É', '^[😀𐐀-𐐨]$', 1, 1, 1, 'i')"	0
+"SELECT regexp_substr('É', '^[😀𐐀-𐐨]$', 1, 1, 'i')"	null
+"SELECT regexp_replace('É', '^[😀𐐀-𐐨]$', '<\\&>', 1, 0, 'i')"	"É"
+"SELECT regexp_like('abc', '^[😀𐐀-𐐨]$', 'i')"	false
+"SELECT regexp_count('abc', '^[😀𐐀-𐐨]$', 1, 'i')"	0
+"SELECT regexp_instr('abc', '^[😀𐐀-𐐨]$', 1, 1, 1, 'i')"	0
+"SELECT regexp_substr('abc', '^[😀𐐀-𐐨]$', 1, 1, 'i')"	null
+"SELECT regexp_replace('abc', '^[😀𐐀-𐐨]$', '<\\&>', 1, 0, 'i')"	"abc"
+"SELECT regexp_like('é', '^[^😀]$', 'i')"	false
+"SELECT regexp_count('é', '^[^😀]$', 1, 'i')"	0
+"SELECT regexp_instr('é', '^[^😀]$', 1, 1, 1, 'i')"	0
+"SELECT regexp_substr('é', '^[^😀]$', 1, 1, 'i')"	null
+"SELECT regexp_replace('é', '^[^😀]$', '<\\&>', 1, 0, 'i')"	"é"
+"SELECT regexp_like('a', '^[^😀]$', 'i')"	true
+"SELECT regexp_count('a', '^[^😀]$', 1, 'i')"	1
+"SELECT regexp_instr('a', '^[^😀]$', 1, 1, 1, 'i')"	2
+"SELECT regexp_substr('a', '^[^😀]$', 1, 1, 'i')"	"a"
+"SELECT regexp_replace('a', '^[^😀]$', '<\\&>', 1, 0, 'i')"	"<a>"
+"SELECT regexp_like('ß', '^(?:a|b){0,3}?$', 'i')"	false
+"SELECT regexp_count('ß', '^(?:a|b){0,3}?$', 1, 'i')"	0
+"SELECT regexp_instr('ß', '^(?:a|b){0,3}?$', 1, 1, 1, 'i')"	0
+"SELECT regexp_substr('ß', '^(?:a|b){0,3}?$', 1, 1, 'i')"	null
+"SELECT regexp_replace('ß', '^(?:a|b){0,3}?$', '<\\&>', 1, 0, 'i')"	"ß"
+"SELECT regexp_like('\n', '^(?:a|b){0,3}?$', 'i')"	false
+"SELECT regexp_count('\n', '^(?:a|b){0,3}?$', 1, 'i')"	0
+"SELECT regexp_instr('\n', '^(?:a|b){0,3}?$', 1, 1, 1, 'i')"	0
+"SELECT regexp_substr('\n', '^(?:a|b){0,3}?$', 1, 1, 'i')"	null
+"SELECT regexp_replace('\n', '^(?:a|b){0,3}?$', '<\\&>', 1, 0, 'i')"	"\n"
+"SELECT regexp_like('😀', '(?i)^é$', 'i')"	false
+"SELECT regexp_count('😀', '(?i)^é$', 1, 'i')"	0
+"SELECT regexp_instr('😀', '(?i)^é$', 1, 1, 1, 'i')"	0
+"SELECT regexp_substr('😀', '(?i)^é$', 1, 1, 'i')"	null
+"SELECT regexp_replace('😀', '(?i)^é$', '<\\&>', 1, 0, 'i')"	"😀"
+"SELECT regexp_like('雪', '(?i)^é$', 'i')"	false
+"SELECT regexp_count('雪', '(?i)^é$', 1, 'i')"	0
+"SELECT regexp_instr('雪', '(?i)^é$', 1, 1, 1, 'i')"	0
+"SELECT regexp_substr('雪', '(?i)^é$', 1, 1, 'i')"	null
+"SELECT regexp_replace('雪', '(?i)^é$', '<\\&>', 1, 0, 'i')"	"雪"
+"SELECT regexp_like('𐐨', '***:a', 'i')"	false
+"SELECT regexp_count('𐐨', '***:a', 1, 'i')"	0
+"SELECT regexp_instr('𐐨', '***:a', 1, 1, 1, 'i')"	0
+"SELECT regexp_substr('𐐨', '***:a', 1, 1, 'i')"	null
+"SELECT regexp_replace('𐐨', '***:a', '<\\&>', 1, 0, 'i')"	"𐐨"
+"SELECT regexp_like('雪', '***:a', 'i')"	false
+"SELECT regexp_count('雪', '***:a', 1, 'i')"	0
+"SELECT regexp_instr('雪', '***:a', 1, 1, 1, 'i')"	0
+"SELECT regexp_substr('雪', '***:a', 1, 1, 'i')"	null
+"SELECT regexp_replace('雪', '***:a', '<\\&>', 1, 0, 'i')"	"雪"
+"SELECT regexp_like('٣', '(?n)^b', 'i')"	false
+"SELECT regexp_count('٣', '(?n)^b', 1, 'i')"	0
+"SELECT regexp_instr('٣', '(?n)^b', 1, 1, 1, 'i')"	0
+"SELECT regexp_substr('٣', '(?n)^b', 1, 1, 'i')"	null
+"SELECT regexp_replace('٣', '(?n)^b', '<\\&>', 1, 0, 'i')"	"٣"
+"SELECT regexp_like('É', '(?n)^b', 'i')"	false
+"SELECT regexp_count('É', '(?n)^b', 1, 'i')"	0
+"SELECT regexp_instr('É', '(?n)^b', 1, 1, 1, 'i')"	0
+"SELECT regexp_substr('É', '(?n)^b', 1, 1, 'i')"	null
+"SELECT regexp_replace('É', '(?n)^b', '<\\&>', 1, 0, 'i')"	"É"
+"SELECT regexp_like('a\nb', '(?n)a.b', 'i')"	false
+"SELECT regexp_count('a\nb', '(?n)a.b', 1, 'i')"	0
+"SELECT regexp_instr('a\nb', '(?n)a.b', 1, 1, 1, 'i')"	0
+"SELECT regexp_substr('a\nb', '(?n)a.b', 1, 1, 'i')"	null
+"SELECT regexp_replace('a\nb', '(?n)a.b', '<\\&>', 1, 0, 'i')"	"a\nb"
+"SELECT regexp_like('a', '(?n)a.b', 'i')"	false
+"SELECT regexp_count('a', '(?n)a.b', 1, 'i')"	0
+"SELECT regexp_instr('a', '(?n)a.b', 1, 1, 1, 'i')"	0
+"SELECT regexp_substr('a', '(?n)a.b', 1, 1, 'i')"	null
+"SELECT regexp_replace('a', '(?n)a.b', '<\\&>', 1, 0, 'i')"	"a"
+"SELECT regexp_like('a\n', '(?p)a.b', 'i')"	false
+"SELECT regexp_count('a\n', '(?p)a.b', 1, 'i')"	0
+"SELECT regexp_instr('a\n', '(?p)a.b', 1, 1, 1, 'i')"	0
+"SELECT regexp_substr('a\n', '(?p)a.b', 1, 1, 'i')"	null
+"SELECT regexp_replace('a\n', '(?p)a.b', '<\\&>', 1, 0, 'i')"	"a\n"
+"SELECT regexp_like('9', '(?p)a.b', 'i')"	false
+"SELECT regexp_count('9', '(?p)a.b', 1, 'i')"	0
+"SELECT regexp_instr('9', '(?p)a.b', 1, 1, 1, 'i')"	0
+"SELECT regexp_substr('9', '(?p)a.b', 1, 1, 'i')"	null
+"SELECT regexp_replace('9', '(?p)a.b', '<\\&>', 1, 0, 'i')"	"9"
+"SELECT regexp_like('\n', '(?w)^b', 'i')"	false
+"SELECT regexp_count('\n', '(?w)^b', 1, 'i')"	0
+"SELECT regexp_instr('\n', '(?w)^b', 1, 1, 1, 'i')"	0
+"SELECT regexp_substr('\n', '(?w)^b', 1, 1, 'i')"	null
+"SELECT regexp_replace('\n', '(?w)^b', '<\\&>', 1, 0, 'i')"	"\n"
+"SELECT regexp_like('_', '(?w)^b', 'i')"	false
+"SELECT regexp_count('_', '(?w)^b', 1, 'i')"	0
+"SELECT regexp_instr('_', '(?w)^b', 1, 1, 1, 'i')"	0
+"SELECT regexp_substr('_', '(?w)^b', 1, 1, 'i')"	null
+"SELECT regexp_replace('_', '(?w)^b', '<\\&>', 1, 0, 'i')"	"_"
+"SELECT regexp_like('雪', '\\A[a-z]+\\Z', 'i')"	false
+"SELECT regexp_count('雪', '\\A[a-z]+\\Z', 1, 'i')"	0
+"SELECT regexp_instr('雪', '\\A[a-z]+\\Z', 1, 1, 1, 'i')"	0
+"SELECT regexp_substr('雪', '\\A[a-z]+\\Z', 1, 1, 'i')"	null
+"SELECT regexp_replace('雪', '\\A[a-z]+\\Z', '<\\&>', 1, 0, 'i')"	"雪"
+"SELECT regexp_like('A', '\\A[a-z]+\\Z', 'i')"	true
+"SELECT regexp_count('A', '\\A[a-z]+\\Z', 1, 'i')"	1
+"SELECT regexp_instr('A', '\\A[a-z]+\\Z', 1, 1, 1, 'i')"	2
+"SELECT regexp_substr('A', '\\A[a-z]+\\Z', 1, 1, 'i')"	"A"
+"SELECT regexp_replace('A', '\\A[a-z]+\\Z', '<\\&>', 1, 0, 'i')"	"<A>"
+"SELECT regexp_like('''', '\\ma\\M', 'i')"	false
+"SELECT regexp_count('''', '\\ma\\M', 1, 'i')"	0
+"SELECT regexp_instr('''', '\\ma\\M', 1, 1, 1, 'i')"	0
+"SELECT regexp_substr('''', '\\ma\\M', 1, 1, 'i')"	null
+"SELECT regexp_replace('''', '\\ma\\M', '<\\&>', 1, 0, 'i')"	"'"
+"SELECT regexp_like(NULL, '\\yab\\y', 'i')"	null
+"SELECT regexp_count(NULL, '\\yab\\y', 1, 'i')"	null
+"SELECT regexp_instr(NULL, '\\yab\\y', 1, 1, 1, 'i')"	null
+"SELECT regexp_substr(NULL, '\\yab\\y', 1, 1, 'i')"	null
+"SELECT regexp_replace(NULL, '\\yab\\y', '<\\&>', 1, 0, 'i')"	null
+"SELECT regexp_like('a\n', '\\yab\\y', 'i')"	false
+"SELECT regexp_count('a\n', '\\yab\\y', 1, 'i')"	0
+"SELECT regexp_instr('a\n', '\\yab\\y', 1, 1, 1, 'i')"	0
+"SELECT regexp_substr('a\n', '\\yab\\y', 1, 1, 'i')"	null
+"SELECT regexp_replace('a\n', '\\yab\\y', '<\\&>', 1, 0, 'i')"	"a\n"
+"SELECT regexp_like('', 'a\\Yb', 'i')"	false
+"SELECT regexp_count('', 'a\\Yb', 1, 'i')"	0
+"SELECT regexp_instr('', 'a\\Yb', 1, 1, 1, 'i')"	0
+"SELECT regexp_substr('', 'a\\Yb', 1, 1, 'i')"	null
+"SELECT regexp_replace('', 'a\\Yb', '<\\&>', 1, 0, 'i')"	""
+"SELECT regexp_like('''', 'a\\Yb', 'i')"	false
+"SELECT regexp_count('''', 'a\\Yb', 1, 'i')"	0
+"SELECT regexp_instr('''', 'a\\Yb', 1, 1, 1, 'i')"	0
+"SELECT regexp_substr('''', 'a\\Yb', 1, 1, 'i')"	null
+"SELECT regexp_replace('''', 'a\\Yb', '<\\&>', 1, 0, 'i')"	"'"
+"SELECT regexp_like('a', NULL, 'i')"	null
+"SELECT regexp_count('a', NULL, 1, 'i')"	null
+"SELECT regexp_instr('a', NULL, 1, 1, 1, 'i')"	null
+"SELECT regexp_substr('a', NULL, 1, 1, 'i')"	null
+"SELECT regexp_replace('a', NULL, '<\\&>', 1, 0, 'i')"	null
+"SELECT regexp_like('É', NULL, 'i')"	null
+"SELECT regexp_count('É', NULL, 1, 'i')"	null
+"SELECT regexp_instr('É', NULL, 1, 1, 1, 'i')"	null
+"SELECT regexp_substr('É', NULL, 1, 1, 'i')"	null
+"SELECT regexp_replace('É', NULL, '<\\&>', 1, 0, 'i')"	null
+"SELECT regexp_like('É', '^😀{1,3}|ab', 'i')"	false
+"SELECT regexp_count('É', '^😀{1,3}|ab', 1, 'i')"	0
+"SELECT regexp_instr('É', '^😀{1,3}|ab', 1, 1, 1, 'i')"	0
+"SELECT regexp_substr('É', '^😀{1,3}|ab', 1, 1, 'i')"	null
+"SELECT regexp_replace('É', '^😀{1,3}|ab', '<\\&>', 1, 0, 'i')"	"É"
+"SELECT regexp_like('٣', '[[:alpha:]]?', 'i')"	true
+"SELECT regexp_count('٣', '[[:alpha:]]?', 1, 'i')"	2
+"SELECT regexp_instr('٣', '[[:alpha:]]?', 1, 1, 1, 'i')"	2
+"SELECT regexp_substr('٣', '[[:alpha:]]?', 1, 1, 'i')"	"٣"
+"SELECT regexp_replace('٣', '[[:alpha:]]?', '<\\&>', 1, 0, 'i')"	"<٣><>"
+"SELECT regexp_like('雪', 'a+?', 'i')"	false
+"SELECT regexp_count('雪', 'a+?', 1, 'i')"	0
+"SELECT regexp_instr('雪', 'a+?', 1, 1, 1, 'i')"	0
+"SELECT regexp_substr('雪', 'a+?', 1, 1, 'i')"	null
+"SELECT regexp_replace('雪', 'a+?', '<\\&>', 1, 0, 'i')"	"雪"
+"SELECT regexp_like('😀', '(?:ab|b){1,3}|ab', 'i')"	false
+"SELECT regexp_count('😀', '(?:ab|b){1,3}|ab', 1, 'i')"	0
+"SELECT regexp_instr('😀', '(?:ab|b){1,3}|ab', 1, 1, 1, 'i')"	0
+"SELECT regexp_substr('😀', '(?:ab|b){1,3}|ab', 1, 1, 'i')"	null
+"SELECT regexp_replace('😀', '(?:ab|b){1,3}|ab', '<\\&>', 1, 0, 'i')"	"😀"
+"SELECT regexp_like('\n', '.{2}', 'i')"	false
+"SELECT regexp_count('\n', '.{2}', 1, 'i')"	0
+"SELECT regexp_instr('\n', '.{2}', 1, 1, 1, 'i')"	0
+"SELECT regexp_substr('\n', '.{2}', 1, 1, 'i')"	null
+"SELECT regexp_replace('\n', '.{2}', '<\\&>', 1, 0, 'i')"	"\n"
+"SELECT regexp_like('a\nb', '^(?:ab|b)?', 'i')"	true
+"SELECT regexp_count('a\nb', '^(?:ab|b)?', 1, 'i')"	1
+"SELECT regexp_instr('a\nb', '^(?:ab|b)?', 1, 1, 1, 'i')"	1
+"SELECT regexp_substr('a\nb', '^(?:ab|b)?', 1, 1, 'i')"	""
+"SELECT regexp_replace('a\nb', '^(?:ab|b)?', '<\\&>', 1, 0, 'i')"	"<>a\nb"
+"SELECT regexp_like('A', '^😀*', 'i')"	true
+"SELECT regexp_count('A', '^😀*', 1, 'i')"	1
+"SELECT regexp_instr('A', '^😀*', 1, 1, 1, 'i')"	1
+"SELECT regexp_substr('A', '^😀*', 1, 1, 'i')"	""
+"SELECT regexp_replace('A', '^😀*', '<\\&>', 1, 0, 'i')"	"<>A"
+"SELECT regexp_like('𐐨', '^[[:alpha:]]+?|ab', 'i')"	true
+"SELECT regexp_count('𐐨', '^[[:alpha:]]+?|ab', 1, 'i')"	1
+"SELECT regexp_instr('𐐨', '^[[:alpha:]]+?|ab', 1, 1, 1, 'i')"	2
+"SELECT regexp_substr('𐐨', '^[[:alpha:]]+?|ab', 1, 1, 'i')"	"𐐨"
+"SELECT regexp_replace('𐐨', '^[[:alpha:]]+?|ab', '<\\&>', 1, 0, 'i')"	"<𐐨>"
+"SELECT regexp_like('ab', '😀{2}', 'i')"	false
+"SELECT regexp_count('ab', '😀{2}', 1, 'i')"	0
+"SELECT regexp_instr('ab', '😀{2}', 1, 1, 1, 'i')"	0
+"SELECT regexp_substr('ab', '😀{2}', 1, 1, 'i')"	null
+"SELECT regexp_replace('ab', '😀{2}', '<\\&>', 1, 0, 'i')"	"ab"
+"SELECT regexp_like('٣', '[0-9]{1,3}$', 'i')"	false
+"SELECT regexp_count('٣', '[0-9]{1,3}$', 1, 'i')"	0
+"SELECT regexp_instr('٣', '[0-9]{1,3}$', 1, 1, 1, 'i')"	0
+"SELECT regexp_substr('٣', '[0-9]{1,3}$', 1, 1, 'i')"	null
+"SELECT regexp_replace('٣', '[0-9]{1,3}$', '<\\&>', 1, 0, 'i')"	"٣"
+"SELECT regexp_like('9', '.{2}', 'i')"	false
+"SELECT regexp_count('9', '.{2}', 1, 'i')"	0
+"SELECT regexp_instr('9', '.{2}', 1, 1, 1, 'i')"	0
+"SELECT regexp_substr('9', '.{2}', 1, 1, 'i')"	null
+"SELECT regexp_replace('9', '.{2}', '<\\&>', 1, 0, 'i')"	"9"
+"SELECT regexp_like('雪', '(?:ab|b){1,3}$', 'i')"	false
+"SELECT regexp_count('雪', '(?:ab|b){1,3}$', 1, 'i')"	0
+"SELECT regexp_instr('雪', '(?:ab|b){1,3}$', 1, 1, 1, 'i')"	0
+"SELECT regexp_substr('雪', '(?:ab|b){1,3}$', 1, 1, 'i')"	null
+"SELECT regexp_replace('雪', '(?:ab|b){1,3}$', '<\\&>', 1, 0, 'i')"	"雪"
+"SELECT regexp_like('𐐨', 'é{1,3}', 'i')"	false
+"SELECT regexp_count('𐐨', 'é{1,3}', 1, 'i')"	0
+"SELECT regexp_instr('𐐨', 'é{1,3}', 1, 1, 1, 'i')"	0
+"SELECT regexp_substr('𐐨', 'é{1,3}', 1, 1, 'i')"	null
+"SELECT regexp_replace('𐐨', 'é{1,3}', '<\\&>', 1, 0, 'i')"	"𐐨"
+"SELECT regexp_like('٣', '^[[:alpha:]]*|ab', 'i')"	true
+"SELECT regexp_count('٣', '^[[:alpha:]]*|ab', 1, 'i')"	1
+"SELECT regexp_instr('٣', '^[[:alpha:]]*|ab', 1, 1, 1, 'i')"	2
+"SELECT regexp_substr('٣', '^[[:alpha:]]*|ab', 1, 1, 'i')"	"٣"
+"SELECT regexp_replace('٣', '^[[:alpha:]]*|ab', '<\\&>', 1, 0, 'i')"	"<٣>"
+"SELECT regexp_like('a\n', '[[:alpha:]]*', 'i')"	true
+"SELECT regexp_count('a\n', '[[:alpha:]]*', 1, 'i')"	3
+"SELECT regexp_instr('a\n', '[[:alpha:]]*', 1, 1, 1, 'i')"	2
+"SELECT regexp_substr('a\n', '[[:alpha:]]*', 1, 1, 'i')"	"a"
+"SELECT regexp_replace('a\n', '[[:alpha:]]*', '<\\&>', 1, 0, 'i')"	"<a><>\n<>"
+"SELECT regexp_like('.', '(?:ab|b){1,3}', 'i')"	false
+"SELECT regexp_count('.', '(?:ab|b){1,3}', 1, 'i')"	0
+"SELECT regexp_instr('.', '(?:ab|b){1,3}', 1, 1, 1, 'i')"	0
+"SELECT regexp_substr('.', '(?:ab|b){1,3}', 1, 1, 'i')"	null
+"SELECT regexp_replace('.', '(?:ab|b){1,3}', '<\\&>', 1, 0, 'i')"	"."
+"SELECT regexp_like('9', '^[0-9]+?', 'i')"	true
+"SELECT regexp_count('9', '^[0-9]+?', 1, 'i')"	1
+"SELECT regexp_instr('9', '^[0-9]+?', 1, 1, 1, 'i')"	2
+"SELECT regexp_substr('9', '^[0-9]+?', 1, 1, 'i')"	"9"
+"SELECT regexp_replace('9', '^[0-9]+?', '<\\&>', 1, 0, 'i')"	"<9>"
+"SELECT regexp_like('😀', '^[0-9]', 'i')"	false
+"SELECT regexp_count('😀', '^[0-9]', 1, 'i')"	0
+"SELECT regexp_instr('😀', '^[0-9]', 1, 1, 1, 'i')"	0
+"SELECT regexp_substr('😀', '^[0-9]', 1, 1, 'i')"	null
+"SELECT regexp_replace('😀', '^[0-9]', '<\\&>', 1, 0, 'i')"	"😀"
+"SELECT regexp_like('٣', '^é+?|ab', 'i')"	false
+"SELECT regexp_count('٣', '^é+?|ab', 1, 'i')"	0
+"SELECT regexp_instr('٣', '^é+?|ab', 1, 1, 1, 'i')"	0
+"SELECT regexp_substr('٣', '^é+?|ab', 1, 1, 'i')"	null
+"SELECT regexp_replace('٣', '^é+?|ab', '<\\&>', 1, 0, 'i')"	"٣"
+"SELECT regexp_like('É', '[[:alpha:]]{1,3}|ab', 'i')"	true
+"SELECT regexp_count('É', '[[:alpha:]]{1,3}|ab', 1, 'i')"	1
+"SELECT regexp_instr('É', '[[:alpha:]]{1,3}|ab', 1, 1, 1, 'i')"	2
+"SELECT regexp_substr('É', '[[:alpha:]]{1,3}|ab', 1, 1, 'i')"	"É"
+"SELECT regexp_replace('É', '[[:alpha:]]{1,3}|ab', '<\\&>', 1, 0, 'i')"	"<É>"
+"SELECT regexp_like('ß', '^.{2}$', 'i')"	false
+"SELECT regexp_count('ß', '^.{2}$', 1, 'i')"	0
+"SELECT regexp_instr('ß', '^.{2}$', 1, 1, 1, 'i')"	0
+"SELECT regexp_substr('ß', '^.{2}$', 1, 1, 'i')"	null
+"SELECT regexp_replace('ß', '^.{2}$', '<\\&>', 1, 0, 'i')"	"ß"
+"SELECT regexp_like('😀', 'a{1,3}|ab', 'i')"	false
+"SELECT regexp_count('😀', 'a{1,3}|ab', 1, 'i')"	0
+"SELECT regexp_instr('😀', 'a{1,3}|ab', 1, 1, 1, 'i')"	0
+"SELECT regexp_substr('😀', 'a{1,3}|ab', 1, 1, 'i')"	null
+"SELECT regexp_replace('😀', 'a{1,3}|ab', '<\\&>', 1, 0, 'i')"	"😀"
+"SELECT regexp_like('a', '^a?$', 'i')"	true
+"SELECT regexp_count('a', '^a?$', 1, 'i')"	1
+"SELECT regexp_instr('a', '^a?$', 1, 1, 1, 'i')"	2
+"SELECT regexp_substr('a', '^a?$', 1, 1, 'i')"	"a"
+"SELECT regexp_replace('a', '^a?$', '<\\&>', 1, 0, 'i')"	"<a>"
+"SELECT regexp_like('aa', '[0-9]', 'i')"	false
+"SELECT regexp_count('aa', '[0-9]', 1, 'i')"	0
+"SELECT regexp_instr('aa', '[0-9]', 1, 1, 1, 'i')"	0
+"SELECT regexp_substr('aa', '[0-9]', 1, 1, 'i')"	null
+"SELECT regexp_replace('aa', '[0-9]', '<\\&>', 1, 0, 'i')"	"aa"
+"SELECT regexp_like('', 'é?|ab', 'i')"	true
+"SELECT regexp_count('', 'é?|ab', 1, 'i')"	1
+"SELECT regexp_instr('', 'é?|ab', 1, 1, 1, 'i')"	1
+"SELECT regexp_substr('', 'é?|ab', 1, 1, 'i')"	""
+"SELECT regexp_replace('', 'é?|ab', '<\\&>', 1, 0, 'i')"	"<>"
+"SELECT regexp_like('a', '^[0-9]?', 'i')"	true
+"SELECT regexp_count('a', '^[0-9]?', 1, 'i')"	1
+"SELECT regexp_instr('a', '^[0-9]?', 1, 1, 1, 'i')"	1
+"SELECT regexp_substr('a', '^[0-9]?', 1, 1, 'i')"	""
+"SELECT regexp_replace('a', '^[0-9]?', '<\\&>', 1, 0, 'i')"	"<>a"
+"SELECT regexp_like('😀', '[[:alpha:]]{2}|ab', 'i')"	false
+"SELECT regexp_count('😀', '[[:alpha:]]{2}|ab', 1, 'i')"	0
+"SELECT regexp_instr('😀', '[[:alpha:]]{2}|ab', 1, 1, 1, 'i')"	0
+"SELECT regexp_substr('😀', '[[:alpha:]]{2}|ab', 1, 1, 'i')"	null
+"SELECT regexp_replace('😀', '[[:alpha:]]{2}|ab', '<\\&>', 1, 0, 'i')"	"😀"
+"SELECT regexp_like('ab', '.{1,3}', 'i')"	true
+"SELECT regexp_count('ab', '.{1,3}', 1, 'i')"	1
+"SELECT regexp_instr('ab', '.{1,3}', 1, 1, 1, 'i')"	3
+"SELECT regexp_substr('ab', '.{1,3}', 1, 1, 'i')"	"ab"
+"SELECT regexp_replace('ab', '.{1,3}', '<\\&>', 1, 0, 'i')"	"<ab>"
+"SELECT regexp_like('a', '^é{1,3}$', 'i')"	false
+"SELECT regexp_count('a', '^é{1,3}$', 1, 'i')"	0
+"SELECT regexp_instr('a', '^é{1,3}$', 1, 1, 1, 'i')"	0
+"SELECT regexp_substr('a', '^é{1,3}$', 1, 1, 'i')"	null
+"SELECT regexp_replace('a', '^é{1,3}$', '<\\&>', 1, 0, 'i')"	"a"
+"SELECT regexp_like('''', '^😀{2}|ab', 'i')"	false
+"SELECT regexp_count('''', '^😀{2}|ab', 1, 'i')"	0
+"SELECT regexp_instr('''', '^😀{2}|ab', 1, 1, 1, 'i')"	0
+"SELECT regexp_substr('''', '^😀{2}|ab', 1, 1, 'i')"	null
+"SELECT regexp_replace('''', '^😀{2}|ab', '<\\&>', 1, 0, 'i')"	"'"
+"SELECT regexp_like('𐐨', '^a?', 'i')"	true
+"SELECT regexp_count('𐐨', '^a?', 1, 'i')"	1
+"SELECT regexp_instr('𐐨', '^a?', 1, 1, 1, 'i')"	1
+"SELECT regexp_substr('𐐨', '^a?', 1, 1, 'i')"	""
+"SELECT regexp_replace('𐐨', '^a?', '<\\&>', 1, 0, 'i')"	"<>𐐨"
+"SELECT regexp_like('_', '', '')"	true
+"SELECT regexp_count('_', '', 1, '')"	2
+"SELECT regexp_instr('_', '', 1, 1, 1, '')"	1
+"SELECT regexp_substr('_', '', 1, 1, '')"	""
+"SELECT regexp_replace('_', '', '<\\&>', 1, 0, '')"	"<>_<>"
+"SELECT regexp_like('aa', 'a|ab', '')"	true
+"SELECT regexp_count('aa', 'a|ab', 1, '')"	2
+"SELECT regexp_instr('aa', 'a|ab', 1, 1, 1, '')"	2
+"SELECT regexp_substr('aa', 'a|ab', 1, 1, '')"	"a"
+"SELECT regexp_replace('aa', 'a|ab', '<\\&>', 1, 0, '')"	"<a><a>"
+"SELECT regexp_like('٣', 'ab|a', '')"	false
+"SELECT regexp_count('٣', 'ab|a', 1, '')"	0
+"SELECT regexp_instr('٣', 'ab|a', 1, 1, 1, '')"	0
+"SELECT regexp_substr('٣', 'ab|a', 1, 1, '')"	null
+"SELECT regexp_replace('٣', 'ab|a', '<\\&>', 1, 0, '')"	"٣"
+"SELECT regexp_like('\n', '^(a|ab)$', '')"	false
+"SELECT regexp_count('\n', '^(a|ab)$', 1, '')"	0
+"SELECT regexp_instr('\n', '^(a|ab)$', 1, 1, 1, '')"	0
+"SELECT regexp_substr('\n', '^(a|ab)$', 1, 1, '')"	null
+"SELECT regexp_replace('\n', '^(a|ab)$', '<\\&>', 1, 0, '')"	"\n"
+"SELECT regexp_like('9', '^(ab|a)$', '')"	false
+"SELECT regexp_count('9', '^(ab|a)$', 1, '')"	0
+"SELECT regexp_instr('9', '^(ab|a)$', 1, 1, 1, '')"	0
+"SELECT regexp_substr('9', '^(ab|a)$', 1, 1, '')"	null
+"SELECT regexp_replace('9', '^(ab|a)$', '<\\&>', 1, 0, '')"	"9"
+"SELECT regexp_like(NULL, '.', '')"	null
+"SELECT regexp_count(NULL, '.', 1, '')"	null
+"SELECT regexp_instr(NULL, '.', 1, 1, 1, '')"	null
+"SELECT regexp_substr(NULL, '.', 1, 1, '')"	null
+"SELECT regexp_replace(NULL, '.', '<\\&>', 1, 0, '')"	null
+"SELECT regexp_like('''', '^.$', '')"	true
+"SELECT regexp_count('''', '^.$', 1, '')"	1
+"SELECT regexp_instr('''', '^.$', 1, 1, 1, '')"	2
+"SELECT regexp_substr('''', '^.$', 1, 1, '')"	"'"
+"SELECT regexp_replace('''', '^.$', '<\\&>', 1, 0, '')"	"<'>"
+"SELECT regexp_like('é', '^..$', '')"	true
+"SELECT regexp_count('é', '^..$', 1, '')"	1
+"SELECT regexp_instr('é', '^..$', 1, 1, 1, '')"	3
+"SELECT regexp_substr('é', '^..$', 1, 1, '')"	"é"
+"SELECT regexp_replace('é', '^..$', '<\\&>', 1, 0, '')"	"<é>"
+"SELECT regexp_like('9', 'a$', '')"	false
+"SELECT regexp_count('9', 'a$', 1, '')"	0
+"SELECT regexp_instr('9', 'a$', 1, 1, 1, '')"	0
+"SELECT regexp_substr('9', 'a$', 1, 1, '')"	null
+"SELECT regexp_replace('9', 'a$', '<\\&>', 1, 0, '')"	"9"
+"SELECT regexp_like('雪', '^b', '')"	false
+"SELECT regexp_count('雪', '^b', 1, '')"	0
+"SELECT regexp_instr('雪', '^b', 1, 1, 1, '')"	0
+"SELECT regexp_substr('雪', '^b', 1, 1, '')"	null
+"SELECT regexp_replace('雪', '^b', '<\\&>', 1, 0, '')"	"雪"
+"SELECT regexp_like('𐐨', 'a.b', '')"	false
+"SELECT regexp_count('𐐨', 'a.b', 1, '')"	0
+"SELECT regexp_instr('𐐨', 'a.b', 1, 1, 1, '')"	0
+"SELECT regexp_substr('𐐨', 'a.b', 1, 1, '')"	null
+"SELECT regexp_replace('𐐨', 'a.b', '<\\&>', 1, 0, '')"	"𐐨"
+"SELECT regexp_like('abc', '^[😀𐐀-𐐨]$', '')"	false
+"SELECT regexp_count('abc', '^[😀𐐀-𐐨]$', 1, '')"	0
+"SELECT regexp_instr('abc', '^[😀𐐀-𐐨]$', 1, 1, 1, '')"	0
+"SELECT regexp_substr('abc', '^[😀𐐀-𐐨]$', 1, 1, '')"	null
+"SELECT regexp_replace('abc', '^[😀𐐀-𐐨]$', '<\\&>', 1, 0, '')"	"abc"
+"SELECT regexp_like('ab', '^[^😀]$', '')"	false
+"SELECT regexp_count('ab', '^[^😀]$', 1, '')"	0
+"SELECT regexp_instr('ab', '^[^😀]$', 1, 1, 1, '')"	0
+"SELECT regexp_substr('ab', '^[^😀]$', 1, 1, '')"	null
+"SELECT regexp_replace('ab', '^[^😀]$', '<\\&>', 1, 0, '')"	"ab"
+"SELECT regexp_like('''', '^(?:a|b){0,3}?$', '')"	false
+"SELECT regexp_count('''', '^(?:a|b){0,3}?$', 1, '')"	0
+"SELECT regexp_instr('''', '^(?:a|b){0,3}?$', 1, 1, 1, '')"	0
+"SELECT regexp_substr('''', '^(?:a|b){0,3}?$', 1, 1, '')"	null
+"SELECT regexp_replace('''', '^(?:a|b){0,3}?$', '<\\&>', 1, 0, '')"	"'"
+"SELECT regexp_like('ab', '(?i)^é$', '')"	false
+"SELECT regexp_count('ab', '(?i)^é$', 1, '')"	0
+"SELECT regexp_instr('ab', '(?i)^é$', 1, 1, 1, '')"	0
+"SELECT regexp_substr('ab', '(?i)^é$', 1, 1, '')"	null
+"SELECT regexp_replace('ab', '(?i)^é$', '<\\&>', 1, 0, '')"	"ab"
+"SELECT regexp_like('雪', '***:a', '')"	false
+"SELECT regexp_count('雪', '***:a', 1, '')"	0
+"SELECT regexp_instr('雪', '***:a', 1, 1, 1, '')"	0
+"SELECT regexp_substr('雪', '***:a', 1, 1, '')"	null
+"SELECT regexp_replace('雪', '***:a', '<\\&>', 1, 0, '')"	"雪"
+"SELECT regexp_like('😀', '(?n)a.b', '')"	false
+"SELECT regexp_count('😀', '(?n)a.b', 1, '')"	0
+"SELECT regexp_instr('😀', '(?n)a.b', 1, 1, 1, '')"	0
+"SELECT regexp_substr('😀', '(?n)a.b', 1, 1, '')"	null
+"SELECT regexp_replace('😀', '(?n)a.b', '<\\&>', 1, 0, '')"	"😀"
+"SELECT regexp_like('𐐨', '(?p)a.b', '')"	false
+"SELECT regexp_count('𐐨', '(?p)a.b', 1, '')"	0
+"SELECT regexp_instr('𐐨', '(?p)a.b', 1, 1, 1, '')"	0
+"SELECT regexp_substr('𐐨', '(?p)a.b', 1, 1, '')"	null
+"SELECT regexp_replace('𐐨', '(?p)a.b', '<\\&>', 1, 0, '')"	"𐐨"
+"SELECT regexp_like('''', '(?w)^b', '')"	false
+"SELECT regexp_count('''', '(?w)^b', 1, '')"	0
+"SELECT regexp_instr('''', '(?w)^b', 1, 1, 1, '')"	0
+"SELECT regexp_substr('''', '(?w)^b', 1, 1, '')"	null
+"SELECT regexp_replace('''', '(?w)^b', '<\\&>', 1, 0, '')"	"'"
+"SELECT regexp_like('٣', '\\A[a-z]+\\Z', '')"	false
+"SELECT regexp_count('٣', '\\A[a-z]+\\Z', 1, '')"	0
+"SELECT regexp_instr('٣', '\\A[a-z]+\\Z', 1, 1, 1, '')"	0
+"SELECT regexp_substr('٣', '\\A[a-z]+\\Z', 1, 1, '')"	null
+"SELECT regexp_replace('٣', '\\A[a-z]+\\Z', '<\\&>', 1, 0, '')"	"٣"
+"SELECT regexp_like('.', '\\ma\\M', '')"	false
+"SELECT regexp_count('.', '\\ma\\M', 1, '')"	0
+"SELECT regexp_instr('.', '\\ma\\M', 1, 1, 1, '')"	0
+"SELECT regexp_substr('.', '\\ma\\M', 1, 1, '')"	null
+"SELECT regexp_replace('.', '\\ma\\M', '<\\&>', 1, 0, '')"	"."
+"SELECT regexp_like('é', '\\yab\\y', '')"	false
+"SELECT regexp_count('é', '\\yab\\y', 1, '')"	0
+"SELECT regexp_instr('é', '\\yab\\y', 1, 1, 1, '')"	0
+"SELECT regexp_substr('é', '\\yab\\y', 1, 1, '')"	null
+"SELECT regexp_replace('é', '\\yab\\y', '<\\&>', 1, 0, '')"	"é"
+"SELECT regexp_like('٣', 'a\\Yb', '')"	false
+"SELECT regexp_count('٣', 'a\\Yb', 1, '')"	0
+"SELECT regexp_instr('٣', 'a\\Yb', 1, 1, 1, '')"	0
+"SELECT regexp_substr('٣', 'a\\Yb', 1, 1, '')"	null
+"SELECT regexp_replace('٣', 'a\\Yb', '<\\&>', 1, 0, '')"	"٣"
+"SELECT regexp_like('É', NULL, '')"	null
+"SELECT regexp_count('É', NULL, 1, '')"	null
+"SELECT regexp_instr('É', NULL, 1, 1, 1, '')"	null
+"SELECT regexp_substr('É', NULL, 1, 1, '')"	null
+"SELECT regexp_replace('É', NULL, '<\\&>', 1, 0, '')"	null
+"SELECT regexp_like('a', '[[:alpha:]]{1,3}$', '')"	true
+"SELECT regexp_count('a', '[[:alpha:]]{1,3}$', 1, '')"	1
+"SELECT regexp_instr('a', '[[:alpha:]]{1,3}$', 1, 1, 1, '')"	2
+"SELECT regexp_substr('a', '[[:alpha:]]{1,3}$', 1, 1, '')"	"a"
+"SELECT regexp_replace('a', '[[:alpha:]]{1,3}$', '<\\&>', 1, 0, '')"	"<a>"
+"SELECT regexp_like('''', '.+?', '')"	true
+"SELECT regexp_count('''', '.+?', 1, '')"	1
+"SELECT regexp_instr('''', '.+?', 1, 1, 1, '')"	2
+"SELECT regexp_substr('''', '.+?', 1, 1, '')"	"'"
+"SELECT regexp_replace('''', '.+?', '<\\&>', 1, 0, '')"	"<'>"
+"SELECT regexp_like('é', '^.*', '')"	true
+"SELECT regexp_count('é', '^.*', 1, '')"	1
+"SELECT regexp_instr('é', '^.*', 1, 1, 1, '')"	3
+"SELECT regexp_substr('é', '^.*', 1, 1, '')"	"é"
+"SELECT regexp_replace('é', '^.*', '<\\&>', 1, 0, '')"	"<é>"
+"SELECT regexp_like('ß', '😀{2}|ab', '')"	false
+"SELECT regexp_count('ß', '😀{2}|ab', 1, '')"	0
+"SELECT regexp_instr('ß', '😀{2}|ab', 1, 1, 1, '')"	0
+"SELECT regexp_substr('ß', '😀{2}|ab', 1, 1, '')"	null
+"SELECT regexp_replace('ß', '😀{2}|ab', '<\\&>', 1, 0, '')"	"ß"
+"SELECT regexp_like('_', '(?:ab|b){1,3}$', '')"	false
+"SELECT regexp_count('_', '(?:ab|b){1,3}$', 1, '')"	0
+"SELECT regexp_instr('_', '(?:ab|b){1,3}$', 1, 1, 1, '')"	0
+"SELECT regexp_substr('_', '(?:ab|b){1,3}$', 1, 1, '')"	null
+"SELECT regexp_replace('_', '(?:ab|b){1,3}$', '<\\&>', 1, 0, '')"	"_"
+"SELECT regexp_like('abc', '😀$', '')"	false
+"SELECT regexp_count('abc', '😀$', 1, '')"	0
+"SELECT regexp_instr('abc', '😀$', 1, 1, 1, '')"	0
+"SELECT regexp_substr('abc', '😀$', 1, 1, '')"	null
+"SELECT regexp_replace('abc', '😀$', '<\\&>', 1, 0, '')"	"abc"
+"SELECT regexp_like('abc', '.{1,3}', '')"	true
+"SELECT regexp_count('abc', '.{1,3}', 1, '')"	1
+"SELECT regexp_instr('abc', '.{1,3}', 1, 1, 1, '')"	4
+"SELECT regexp_substr('abc', '.{1,3}', 1, 1, '')"	"abc"
+"SELECT regexp_replace('abc', '.{1,3}', '<\\&>', 1, 0, '')"	"<abc>"
+"SELECT regexp_like('9', '^[[:alpha:]]+?$', '')"	false
+"SELECT regexp_count('9', '^[[:alpha:]]+?$', 1, '')"	0
+"SELECT regexp_instr('9', '^[[:alpha:]]+?$', 1, 1, 1, '')"	0
+"SELECT regexp_substr('9', '^[[:alpha:]]+?$', 1, 1, '')"	null
+"SELECT regexp_replace('9', '^[[:alpha:]]+?$', '<\\&>', 1, 0, '')"	"9"
+"SELECT regexp_like('ab', '(?:ab|b)*', '')"	true
+"SELECT regexp_count('ab', '(?:ab|b)*', 1, '')"	2
+"SELECT regexp_instr('ab', '(?:ab|b)*', 1, 1, 1, '')"	3
+"SELECT regexp_substr('ab', '(?:ab|b)*', 1, 1, '')"	"ab"
+"SELECT regexp_replace('ab', '(?:ab|b)*', '<\\&>', 1, 0, '')"	"<ab><>"
+"SELECT regexp_like('雪', '^(?:ab|b)|ab', '')"	false
+"SELECT regexp_count('雪', '^(?:ab|b)|ab', 1, '')"	0
+"SELECT regexp_instr('雪', '^(?:ab|b)|ab', 1, 1, 1, '')"	0
+"SELECT regexp_substr('雪', '^(?:ab|b)|ab', 1, 1, '')"	null
+"SELECT regexp_replace('雪', '^(?:ab|b)|ab', '<\\&>', 1, 0, '')"	"雪"
+"SELECT regexp_like(NULL, '^(?:ab|b)*', '')"	null
+"SELECT regexp_count(NULL, '^(?:ab|b)*', 1, '')"	null
+"SELECT regexp_instr(NULL, '^(?:ab|b)*', 1, 1, 1, '')"	null
+"SELECT regexp_substr(NULL, '^(?:ab|b)*', 1, 1, '')"	null
+"SELECT regexp_replace(NULL, '^(?:ab|b)*', '<\\&>', 1, 0, '')"	null
+"SELECT regexp_like('😀', '(?:ab|b){2}|ab', '')"	false
+"SELECT regexp_count('😀', '(?:ab|b){2}|ab', 1, '')"	0
+"SELECT regexp_instr('😀', '(?:ab|b){2}|ab', 1, 1, 1, '')"	0
+"SELECT regexp_substr('😀', '(?:ab|b){2}|ab', 1, 1, '')"	null
+"SELECT regexp_replace('😀', '(?:ab|b){2}|ab', '<\\&>', 1, 0, '')"	"😀"
+"SELECT regexp_like('雪', '(?:ab|b)', '')"	false
+"SELECT regexp_count('雪', '(?:ab|b)', 1, '')"	0
+"SELECT regexp_instr('雪', '(?:ab|b)', 1, 1, 1, '')"	0
+"SELECT regexp_substr('雪', '(?:ab|b)', 1, 1, '')"	null
+"SELECT regexp_replace('雪', '(?:ab|b)', '<\\&>', 1, 0, '')"	"雪"
+"SELECT regexp_like('😀', '^a{2}$', '')"	false
+"SELECT regexp_count('😀', '^a{2}$', 1, '')"	0
+"SELECT regexp_instr('😀', '^a{2}$', 1, 1, 1, '')"	0
+"SELECT regexp_substr('😀', '^a{2}$', 1, 1, '')"	null
+"SELECT regexp_replace('😀', '^a{2}$', '<\\&>', 1, 0, '')"	"😀"
+"SELECT regexp_like('雪', '^[[:alpha:]]+?', '')"	true
+"SELECT regexp_count('雪', '^[[:alpha:]]+?', 1, '')"	1
+"SELECT regexp_instr('雪', '^[[:alpha:]]+?', 1, 1, 1, '')"	2
+"SELECT regexp_substr('雪', '^[[:alpha:]]+?', 1, 1, '')"	"雪"
+"SELECT regexp_replace('雪', '^[[:alpha:]]+?', '<\\&>', 1, 0, '')"	"<雪>"
+"SELECT regexp_like('é', 'a{1,3}', '')"	false
+"SELECT regexp_count('é', 'a{1,3}', 1, '')"	0
+"SELECT regexp_instr('é', 'a{1,3}', 1, 1, 1, '')"	0
+"SELECT regexp_substr('é', 'a{1,3}', 1, 1, '')"	null
+"SELECT regexp_replace('é', 'a{1,3}', '<\\&>', 1, 0, '')"	"é"
+"SELECT regexp_like('9', 'a{2}$', '')"	false
+"SELECT regexp_count('9', 'a{2}$', 1, '')"	0
+"SELECT regexp_instr('9', 'a{2}$', 1, 1, 1, '')"	0
+"SELECT regexp_substr('9', 'a{2}$', 1, 1, '')"	null
+"SELECT regexp_replace('9', 'a{2}$', '<\\&>', 1, 0, '')"	"9"
+"SELECT regexp_like('ß', '^[0-9]', '')"	false
+"SELECT regexp_count('ß', '^[0-9]', 1, '')"	0
+"SELECT regexp_instr('ß', '^[0-9]', 1, 1, 1, '')"	0
+"SELECT regexp_substr('ß', '^[0-9]', 1, 1, '')"	null
+"SELECT regexp_replace('ß', '^[0-9]', '<\\&>', 1, 0, '')"	"ß"
+"SELECT regexp_like('%', '^[0-9]|ab', '')"	false
+"SELECT regexp_count('%', '^[0-9]|ab', 1, '')"	0
+"SELECT regexp_instr('%', '^[0-9]|ab', 1, 1, 1, '')"	0
+"SELECT regexp_substr('%', '^[0-9]|ab', 1, 1, '')"	null
+"SELECT regexp_replace('%', '^[0-9]|ab', '<\\&>', 1, 0, '')"	"%"
+"SELECT regexp_like('𐐨', '[[:alpha:]]{2}', '')"	false
+"SELECT regexp_count('𐐨', '[[:alpha:]]{2}', 1, '')"	0
+"SELECT regexp_instr('𐐨', '[[:alpha:]]{2}', 1, 1, 1, '')"	0
+"SELECT regexp_substr('𐐨', '[[:alpha:]]{2}', 1, 1, '')"	null
+"SELECT regexp_replace('𐐨', '[[:alpha:]]{2}', '<\\&>', 1, 0, '')"	"𐐨"
+"SELECT regexp_like('雪', 'é{1,3}|ab', '')"	false
+"SELECT regexp_count('雪', 'é{1,3}|ab', 1, '')"	0
+"SELECT regexp_instr('雪', 'é{1,3}|ab', 1, 1, 1, '')"	0
+"SELECT regexp_substr('雪', 'é{1,3}|ab', 1, 1, '')"	null
+"SELECT regexp_replace('雪', 'é{1,3}|ab', '<\\&>', 1, 0, '')"	"雪"
+"SELECT regexp_like('ab', '^é{2}|ab', '')"	true
+"SELECT regexp_count('ab', '^é{2}|ab', 1, '')"	1
+"SELECT regexp_instr('ab', '^é{2}|ab', 1, 1, 1, '')"	3
+"SELECT regexp_substr('ab', '^é{2}|ab', 1, 1, '')"	"ab"
+"SELECT regexp_replace('ab', '^é{2}|ab', '<\\&>', 1, 0, '')"	"<ab>"
+"SELECT regexp_like('A', '^(?:ab|b)+?', '')"	false
+"SELECT regexp_count('A', '^(?:ab|b)+?', 1, '')"	0
+"SELECT regexp_instr('A', '^(?:ab|b)+?', 1, 1, 1, '')"	0
+"SELECT regexp_substr('A', '^(?:ab|b)+?', 1, 1, '')"	null
+"SELECT regexp_replace('A', '^(?:ab|b)+?', '<\\&>', 1, 0, '')"	"A"
+"SELECT regexp_like('É', '😀{1,3}', '')"	false
+"SELECT regexp_count('É', '😀{1,3}', 1, '')"	0
+"SELECT regexp_instr('É', '😀{1,3}', 1, 1, 1, '')"	0
+"SELECT regexp_substr('É', '😀{1,3}', 1, 1, '')"	null
+"SELECT regexp_replace('É', '😀{1,3}', '<\\&>', 1, 0, '')"	"É"
+"SELECT regexp_like('雪', '^[[:alpha:]]?$', '')"	true
+"SELECT regexp_count('雪', '^[[:alpha:]]?$', 1, '')"	1
+"SELECT regexp_instr('雪', '^[[:alpha:]]?$', 1, 1, 1, '')"	2
+"SELECT regexp_substr('雪', '^[[:alpha:]]?$', 1, 1, '')"	"雪"
+"SELECT regexp_replace('雪', '^[[:alpha:]]?$', '<\\&>', 1, 0, '')"	"<雪>"
+"SELECT regexp_like('É', '^(?:ab|b){1,3}', '')"	false
+"SELECT regexp_count('É', '^(?:ab|b){1,3}', 1, '')"	0
+"SELECT regexp_instr('É', '^(?:ab|b){1,3}', 1, 1, 1, '')"	0
+"SELECT regexp_substr('É', '^(?:ab|b){1,3}', 1, 1, '')"	null
+"SELECT regexp_replace('É', '^(?:ab|b){1,3}', '<\\&>', 1, 0, '')"	"É"
+"SELECT regexp_like('É', '^(?:ab|b){2}', '')"	false
+"SELECT regexp_count('É', '^(?:ab|b){2}', 1, '')"	0
+"SELECT regexp_instr('É', '^(?:ab|b){2}', 1, 1, 1, '')"	0
+"SELECT regexp_substr('É', '^(?:ab|b){2}', 1, 1, '')"	null
+"SELECT regexp_replace('É', '^(?:ab|b){2}', '<\\&>', 1, 0, '')"	"É"
+"SELECT regexp_like('abc', '^a{2}', '')"	false
+"SELECT regexp_count('abc', '^a{2}', 1, '')"	0
+"SELECT regexp_instr('abc', '^a{2}', 1, 1, 1, '')"	0
+"SELECT regexp_substr('abc', '^a{2}', 1, 1, '')"	null
+"SELECT regexp_replace('abc', '^a{2}', '<\\&>', 1, 0, '')"	"abc"
+"SELECT regexp_like('a\nb', '.|ab', '')"	true
+"SELECT regexp_count('a\nb', '.|ab', 1, '')"	3
+"SELECT regexp_instr('a\nb', '.|ab', 1, 1, 1, '')"	2
+"SELECT regexp_substr('a\nb', '.|ab', 1, 1, '')"	"a"
+"SELECT regexp_replace('a\nb', '.|ab', '<\\&>', 1, 0, '')"	"<a><\n><b>"
+"SELECT regexp_like('aa', '[0-9]*$', '')"	true
+"SELECT regexp_count('aa', '[0-9]*$', 1, '')"	1
+"SELECT regexp_instr('aa', '[0-9]*$', 1, 1, 1, '')"	3
+"SELECT regexp_substr('aa', '[0-9]*$', 1, 1, '')"	""
+"SELECT regexp_replace('aa', '[0-9]*$', '<\\&>', 1, 0, '')"	"aa<>"
+"SELECT regexp_like('\n', 'a', '')"	false
+"SELECT regexp_count('\n', 'a', 1, '')"	0
+"SELECT regexp_instr('\n', 'a', 1, 1, 1, '')"	0
+"SELECT regexp_substr('\n', 'a', 1, 1, '')"	null
+"SELECT regexp_replace('\n', 'a', '<\\&>', 1, 0, '')"	"\n"
+"SELECT regexp_like('.', '^[0-9]{1,3}|ab', '')"	false
+"SELECT regexp_count('.', '^[0-9]{1,3}|ab', 1, '')"	0
+"SELECT regexp_instr('.', '^[0-9]{1,3}|ab', 1, 1, 1, '')"	0
+"SELECT regexp_substr('.', '^[0-9]{1,3}|ab', 1, 1, '')"	null
+"SELECT regexp_replace('.', '^[0-9]{1,3}|ab', '<\\&>', 1, 0, '')"	"."
+"SELECT regexp_like('a\n', '', 'i')"	true
+"SELECT regexp_count('a\n', '', 1, 'i')"	3
+"SELECT regexp_instr('a\n', '', 1, 1, 1, 'i')"	1
+"SELECT regexp_substr('a\n', '', 1, 1, 'i')"	""
+"SELECT regexp_replace('a\n', '', '<\\&>', 1, 0, 'i')"	"<>a<>\n<>"
+"SELECT regexp_like('aa', 'a|ab', 'i')"	true
+"SELECT regexp_count('aa', 'a|ab', 1, 'i')"	2
+"SELECT regexp_instr('aa', 'a|ab', 1, 1, 1, 'i')"	2
+"SELECT regexp_substr('aa', 'a|ab', 1, 1, 'i')"	"a"
+"SELECT regexp_replace('aa', 'a|ab', '<\\&>', 1, 0, 'i')"	"<a><a>"
+"SELECT regexp_like('٣', 'ab|a', 'i')"	false
+"SELECT regexp_count('٣', 'ab|a', 1, 'i')"	0
+"SELECT regexp_instr('٣', 'ab|a', 1, 1, 1, 'i')"	0
+"SELECT regexp_substr('٣', 'ab|a', 1, 1, 'i')"	null
+"SELECT regexp_replace('٣', 'ab|a', '<\\&>', 1, 0, 'i')"	"٣"
+"SELECT regexp_like('abc', '^(a|ab)$', 'i')"	false
+"SELECT regexp_count('abc', '^(a|ab)$', 1, 'i')"	0
+"SELECT regexp_instr('abc', '^(a|ab)$', 1, 1, 1, 'i')"	0
+"SELECT regexp_substr('abc', '^(a|ab)$', 1, 1, 'i')"	null
+"SELECT regexp_replace('abc', '^(a|ab)$', '<\\&>', 1, 0, 'i')"	"abc"
+"SELECT regexp_like('9', '^(ab|a)$', 'i')"	false
+"SELECT regexp_count('9', '^(ab|a)$', 1, 'i')"	0
+"SELECT regexp_instr('9', '^(ab|a)$', 1, 1, 1, 'i')"	0
+"SELECT regexp_substr('9', '^(ab|a)$', 1, 1, 'i')"	null
+"SELECT regexp_replace('9', '^(ab|a)$', '<\\&>', 1, 0, 'i')"	"9"
+"SELECT regexp_like('aa', '.', 'i')"	true
+"SELECT regexp_count('aa', '.', 1, 'i')"	2
+"SELECT regexp_instr('aa', '.', 1, 1, 1, 'i')"	2
+"SELECT regexp_substr('aa', '.', 1, 1, 'i')"	"a"
+"SELECT regexp_replace('aa', '.', '<\\&>', 1, 0, 'i')"	"<a><a>"
+"SELECT regexp_like('𐐨', '^.$', 'i')"	true
+"SELECT regexp_count('𐐨', '^.$', 1, 'i')"	1
+"SELECT regexp_instr('𐐨', '^.$', 1, 1, 1, 'i')"	2
+"SELECT regexp_substr('𐐨', '^.$', 1, 1, 'i')"	"𐐨"
+"SELECT regexp_replace('𐐨', '^.$', '<\\&>', 1, 0, 'i')"	"<𐐨>"
+"SELECT regexp_like('A', '^..$', 'i')"	false
+"SELECT regexp_count('A', '^..$', 1, 'i')"	0
+"SELECT regexp_instr('A', '^..$', 1, 1, 1, 'i')"	0
+"SELECT regexp_substr('A', '^..$', 1, 1, 'i')"	null
+"SELECT regexp_replace('A', '^..$', '<\\&>', 1, 0, 'i')"	"A"
+"SELECT regexp_like('a\nb', 'a$', 'i')"	false
+"SELECT regexp_count('a\nb', 'a$', 1, 'i')"	0
+"SELECT regexp_instr('a\nb', 'a$', 1, 1, 1, 'i')"	0
+"SELECT regexp_substr('a\nb', 'a$', 1, 1, 'i')"	null
+"SELECT regexp_replace('a\nb', 'a$', '<\\&>', 1, 0, 'i')"	"a\nb"
+"SELECT regexp_like('𐐨', 'a.b', 'i')"	false
+"SELECT regexp_count('𐐨', 'a.b', 1, 'i')"	0
+"SELECT regexp_instr('𐐨', 'a.b', 1, 1, 1, 'i')"	0
+"SELECT regexp_substr('𐐨', 'a.b', 1, 1, 'i')"	null
+"SELECT regexp_replace('𐐨', 'a.b', '<\\&>', 1, 0, 'i')"	"𐐨"
+"SELECT regexp_like('a\nb', '^[😀𐐀-𐐨]$', 'i')"	false
+"SELECT regexp_count('a\nb', '^[😀𐐀-𐐨]$', 1, 'i')"	0
+"SELECT regexp_instr('a\nb', '^[😀𐐀-𐐨]$', 1, 1, 1, 'i')"	0
+"SELECT regexp_substr('a\nb', '^[😀𐐀-𐐨]$', 1, 1, 'i')"	null
+"SELECT regexp_replace('a\nb', '^[😀𐐀-𐐨]$', '<\\&>', 1, 0, 'i')"	"a\nb"
+"SELECT regexp_like('', '^[^😀]$', 'i')"	false
+"SELECT regexp_count('', '^[^😀]$', 1, 'i')"	0
+"SELECT regexp_instr('', '^[^😀]$', 1, 1, 1, 'i')"	0
+"SELECT regexp_substr('', '^[^😀]$', 1, 1, 'i')"	null
+"SELECT regexp_replace('', '^[^😀]$', '<\\&>', 1, 0, 'i')"	""
+"SELECT regexp_like('A', '^(?:a|b){0,3}?$', 'i')"	true
+"SELECT regexp_count('A', '^(?:a|b){0,3}?$', 1, 'i')"	1
+"SELECT regexp_instr('A', '^(?:a|b){0,3}?$', 1, 1, 1, 'i')"	2
+"SELECT regexp_substr('A', '^(?:a|b){0,3}?$', 1, 1, 'i')"	"A"
+"SELECT regexp_replace('A', '^(?:a|b){0,3}?$', '<\\&>', 1, 0, 'i')"	"<A>"
+"SELECT regexp_like('_', '(?i)^é$', 'i')"	false
+"SELECT regexp_count('_', '(?i)^é$', 1, 'i')"	0
+"SELECT regexp_instr('_', '(?i)^é$', 1, 1, 1, 'i')"	0
+"SELECT regexp_substr('_', '(?i)^é$', 1, 1, 'i')"	null
+"SELECT regexp_replace('_', '(?i)^é$', '<\\&>', 1, 0, 'i')"	"_"
+"SELECT regexp_like('ab', '***:a', 'i')"	true
+"SELECT regexp_count('ab', '***:a', 1, 'i')"	1
+"SELECT regexp_instr('ab', '***:a', 1, 1, 1, 'i')"	2
+"SELECT regexp_substr('ab', '***:a', 1, 1, 'i')"	"a"
+"SELECT regexp_replace('ab', '***:a', '<\\&>', 1, 0, 'i')"	"<a>b"
+"SELECT regexp_like('.', '(?n)^b', 'i')"	false
+"SELECT regexp_count('.', '(?n)^b', 1, 'i')"	0
+"SELECT regexp_instr('.', '(?n)^b', 1, 1, 1, 'i')"	0
+"SELECT regexp_substr('.', '(?n)^b', 1, 1, 'i')"	null
+"SELECT regexp_replace('.', '(?n)^b', '<\\&>', 1, 0, 'i')"	"."
+"SELECT regexp_like('', '(?n)a.b', 'i')"	false
+"SELECT regexp_count('', '(?n)a.b', 1, 'i')"	0
+"SELECT regexp_instr('', '(?n)a.b', 1, 1, 1, 'i')"	0
+"SELECT regexp_substr('', '(?n)a.b', 1, 1, 'i')"	null
+"SELECT regexp_replace('', '(?n)a.b', '<\\&>', 1, 0, 'i')"	""
+"SELECT regexp_like('ab', '(?p)a.b', 'i')"	false
+"SELECT regexp_count('ab', '(?p)a.b', 1, 'i')"	0
+"SELECT regexp_instr('ab', '(?p)a.b', 1, 1, 1, 'i')"	0
+"SELECT regexp_substr('ab', '(?p)a.b', 1, 1, 'i')"	null
+"SELECT regexp_replace('ab', '(?p)a.b', '<\\&>', 1, 0, 'i')"	"ab"
+"SELECT regexp_like('%', '(?w)^b', 'i')"	false
+"SELECT regexp_count('%', '(?w)^b', 1, 'i')"	0
+"SELECT regexp_instr('%', '(?w)^b', 1, 1, 1, 'i')"	0
+"SELECT regexp_substr('%', '(?w)^b', 1, 1, 'i')"	null
+"SELECT regexp_replace('%', '(?w)^b', '<\\&>', 1, 0, 'i')"	"%"
+"SELECT regexp_like('ab', '\\A[a-z]+\\Z', 'i')"	true
+"SELECT regexp_count('ab', '\\A[a-z]+\\Z', 1, 'i')"	1
+"SELECT regexp_instr('ab', '\\A[a-z]+\\Z', 1, 1, 1, 'i')"	3
+"SELECT regexp_substr('ab', '\\A[a-z]+\\Z', 1, 1, 'i')"	"ab"
+"SELECT regexp_replace('ab', '\\A[a-z]+\\Z', '<\\&>', 1, 0, 'i')"	"<ab>"
+"SELECT regexp_like('ab', '\\ma\\M', 'i')"	false
+"SELECT regexp_count('ab', '\\ma\\M', 1, 'i')"	0
+"SELECT regexp_instr('ab', '\\ma\\M', 1, 1, 1, 'i')"	0
+"SELECT regexp_substr('ab', '\\ma\\M', 1, 1, 'i')"	null
+"SELECT regexp_replace('ab', '\\ma\\M', '<\\&>', 1, 0, 'i')"	"ab"
+"SELECT regexp_like('雪', NULL, 'i')"	null
+"SELECT regexp_count('雪', NULL, 1, 'i')"	null
+"SELECT regexp_instr('雪', NULL, 1, 1, 1, 'i')"	null
+"SELECT regexp_substr('雪', NULL, 1, 1, 'i')"	null
+"SELECT regexp_replace('雪', NULL, '<\\&>', 1, 0, 'i')"	null
+"SELECT regexp_like('ß', 'é*$', 'i')"	true
+"SELECT regexp_count('ß', 'é*$', 1, 'i')"	1
+"SELECT regexp_instr('ß', 'é*$', 1, 1, 1, 'i')"	2
+"SELECT regexp_substr('ß', 'é*$', 1, 1, 'i')"	""
+"SELECT regexp_replace('ß', 'é*$', '<\\&>', 1, 0, 'i')"	"ß<>"
+"SELECT regexp_like('😀', '😀*|ab', 'i')"	true
+"SELECT regexp_count('😀', '😀*|ab', 1, 'i')"	2
+"SELECT regexp_instr('😀', '😀*|ab', 1, 1, 1, 'i')"	2
+"SELECT regexp_substr('😀', '😀*|ab', 1, 1, 'i')"	"😀"
+"SELECT regexp_replace('😀', '😀*|ab', '<\\&>', 1, 0, 'i')"	"<😀><>"
+"SELECT regexp_like('_', 'é*$', 'i')"	true
+"SELECT regexp_count('_', 'é*$', 1, 'i')"	1
+"SELECT regexp_instr('_', 'é*$', 1, 1, 1, 'i')"	2
+"SELECT regexp_substr('_', 'é*$', 1, 1, 'i')"	""
+"SELECT regexp_replace('_', 'é*$', '<\\&>', 1, 0, 'i')"	"_<>"
+"SELECT regexp_like('É', '^[[:alpha:]]?', 'i')"	true
+"SELECT regexp_count('É', '^[[:alpha:]]?', 1, 'i')"	1
+"SELECT regexp_instr('É', '^[[:alpha:]]?', 1, 1, 1, 'i')"	2
+"SELECT regexp_substr('É', '^[[:alpha:]]?', 1, 1, 'i')"	"É"
+"SELECT regexp_replace('É', '^[[:alpha:]]?', '<\\&>', 1, 0, 'i')"	"<É>"
+"SELECT regexp_like('雪', '^.+?|ab', 'i')"	true
+"SELECT regexp_count('雪', '^.+?|ab', 1, 'i')"	1
+"SELECT regexp_instr('雪', '^.+?|ab', 1, 1, 1, 'i')"	2
+"SELECT regexp_substr('雪', '^.+?|ab', 1, 1, 'i')"	"雪"
+"SELECT regexp_replace('雪', '^.+?|ab', '<\\&>', 1, 0, 'i')"	"<雪>"
+"SELECT regexp_like('%', '.{1,3}$', 'i')"	true
+"SELECT regexp_count('%', '.{1,3}$', 1, 'i')"	1
+"SELECT regexp_instr('%', '.{1,3}$', 1, 1, 1, 'i')"	2
+"SELECT regexp_substr('%', '.{1,3}$', 1, 1, 'i')"	"%"
+"SELECT regexp_replace('%', '.{1,3}$', '<\\&>', 1, 0, 'i')"	"<%>"
+"SELECT regexp_like('A', '^.+?|ab', 'i')"	true
+"SELECT regexp_count('A', '^.+?|ab', 1, 'i')"	1
+"SELECT regexp_instr('A', '^.+?|ab', 1, 1, 1, 'i')"	2
+"SELECT regexp_substr('A', '^.+?|ab', 1, 1, 'i')"	"A"
+"SELECT regexp_replace('A', '^.+?|ab', '<\\&>', 1, 0, 'i')"	"<A>"
+"SELECT regexp_like('ab', '^😀|ab', 'i')"	true
+"SELECT regexp_count('ab', '^😀|ab', 1, 'i')"	1
+"SELECT regexp_instr('ab', '^😀|ab', 1, 1, 1, 'i')"	3
+"SELECT regexp_substr('ab', '^😀|ab', 1, 1, 'i')"	"ab"
+"SELECT regexp_replace('ab', '^😀|ab', '<\\&>', 1, 0, 'i')"	"<ab>"
+"SELECT regexp_like(NULL, '.?$', 'i')"	null
+"SELECT regexp_count(NULL, '.?$', 1, 'i')"	null
+"SELECT regexp_instr(NULL, '.?$', 1, 1, 1, 'i')"	null
+"SELECT regexp_substr(NULL, '.?$', 1, 1, 'i')"	null
+"SELECT regexp_replace(NULL, '.?$', '<\\&>', 1, 0, 'i')"	null
+"SELECT regexp_like('%', '^[[:alpha:]]+?|ab', 'i')"	false
+"SELECT regexp_count('%', '^[[:alpha:]]+?|ab', 1, 'i')"	0
+"SELECT regexp_instr('%', '^[[:alpha:]]+?|ab', 1, 1, 1, 'i')"	0
+"SELECT regexp_substr('%', '^[[:alpha:]]+?|ab', 1, 1, 'i')"	null
+"SELECT regexp_replace('%', '^[[:alpha:]]+?|ab', '<\\&>', 1, 0, 'i')"	"%"
+"SELECT regexp_like('A', 'é', 'i')"	false
+"SELECT regexp_count('A', 'é', 1, 'i')"	0
+"SELECT regexp_instr('A', 'é', 1, 1, 1, 'i')"	0
+"SELECT regexp_substr('A', 'é', 1, 1, 'i')"	null
+"SELECT regexp_replace('A', 'é', '<\\&>', 1, 0, 'i')"	"A"
+"SELECT regexp_like('雪', '^é{2}', 'i')"	false
+"SELECT regexp_count('雪', '^é{2}', 1, 'i')"	0
+"SELECT regexp_instr('雪', '^é{2}', 1, 1, 1, 'i')"	0
+"SELECT regexp_substr('雪', '^é{2}', 1, 1, 'i')"	null
+"SELECT regexp_replace('雪', '^é{2}', '<\\&>', 1, 0, 'i')"	"雪"
+"SELECT regexp_like('a\n', '^a', 'i')"	true
+"SELECT regexp_count('a\n', '^a', 1, 'i')"	1
+"SELECT regexp_instr('a\n', '^a', 1, 1, 1, 'i')"	2
+"SELECT regexp_substr('a\n', '^a', 1, 1, 'i')"	"a"
+"SELECT regexp_replace('a\n', '^a', '<\\&>', 1, 0, 'i')"	"<a>\n"
+"SELECT regexp_like('٣', '^[[:alpha:]]{2}|ab', 'i')"	false
+"SELECT regexp_count('٣', '^[[:alpha:]]{2}|ab', 1, 'i')"	0
+"SELECT regexp_instr('٣', '^[[:alpha:]]{2}|ab', 1, 1, 1, 'i')"	0
+"SELECT regexp_substr('٣', '^[[:alpha:]]{2}|ab', 1, 1, 'i')"	null
+"SELECT regexp_replace('٣', '^[[:alpha:]]{2}|ab', '<\\&>', 1, 0, 'i')"	"٣"
+"SELECT regexp_like('a', '(?:ab|b)$', 'i')"	false
+"SELECT regexp_count('a', '(?:ab|b)$', 1, 'i')"	0
+"SELECT regexp_instr('a', '(?:ab|b)$', 1, 1, 1, 'i')"	0
+"SELECT regexp_substr('a', '(?:ab|b)$', 1, 1, 'i')"	null
+"SELECT regexp_replace('a', '(?:ab|b)$', '<\\&>', 1, 0, 'i')"	"a"
+"SELECT regexp_like('𐐨', 'a{2}|ab', 'i')"	false
+"SELECT regexp_count('𐐨', 'a{2}|ab', 1, 'i')"	0
+"SELECT regexp_instr('𐐨', 'a{2}|ab', 1, 1, 1, 'i')"	0
+"SELECT regexp_substr('𐐨', 'a{2}|ab', 1, 1, 'i')"	null
+"SELECT regexp_replace('𐐨', 'a{2}|ab', '<\\&>', 1, 0, 'i')"	"𐐨"
+"SELECT regexp_like('', '[0-9]$', 'i')"	false
+"SELECT regexp_count('', '[0-9]$', 1, 'i')"	0
+"SELECT regexp_instr('', '[0-9]$', 1, 1, 1, 'i')"	0
+"SELECT regexp_substr('', '[0-9]$', 1, 1, 'i')"	null
+"SELECT regexp_replace('', '[0-9]$', '<\\&>', 1, 0, 'i')"	""
+"SELECT regexp_like('_', 'a+?$', 'i')"	false
+"SELECT regexp_count('_', 'a+?$', 1, 'i')"	0
+"SELECT regexp_instr('_', 'a+?$', 1, 1, 1, 'i')"	0
+"SELECT regexp_substr('_', 'a+?$', 1, 1, 'i')"	null
+"SELECT regexp_replace('_', 'a+?$', '<\\&>', 1, 0, 'i')"	"_"
+"SELECT regexp_like('a\nb', '^[0-9]*|ab', 'i')"	true
+"SELECT regexp_count('a\nb', '^[0-9]*|ab', 1, 'i')"	1
+"SELECT regexp_instr('a\nb', '^[0-9]*|ab', 1, 1, 1, 'i')"	1
+"SELECT regexp_substr('a\nb', '^[0-9]*|ab', 1, 1, 'i')"	""
+"SELECT regexp_replace('a\nb', '^[0-9]*|ab', '<\\&>', 1, 0, 'i')"	"<>a\nb"
+"SELECT regexp_like('A', '^[0-9]|ab', 'i')"	false
+"SELECT regexp_count('A', '^[0-9]|ab', 1, 'i')"	0
+"SELECT regexp_instr('A', '^[0-9]|ab', 1, 1, 1, 'i')"	0
+"SELECT regexp_substr('A', '^[0-9]|ab', 1, 1, 'i')"	null
+"SELECT regexp_replace('A', '^[0-9]|ab', '<\\&>', 1, 0, 'i')"	"A"
+"SELECT regexp_like('.', '^😀$', 'i')"	false
+"SELECT regexp_count('.', '^😀$', 1, 'i')"	0
+"SELECT regexp_instr('.', '^😀$', 1, 1, 1, 'i')"	0
+"SELECT regexp_substr('.', '^😀$', 1, 1, 'i')"	null
+"SELECT regexp_replace('.', '^😀$', '<\\&>', 1, 0, 'i')"	"."
+"SELECT regexp_like('ß', '.+?', 'i')"	true
+"SELECT regexp_count('ß', '.+?', 1, 'i')"	1
+"SELECT regexp_instr('ß', '.+?', 1, 1, 1, 'i')"	2
+"SELECT regexp_substr('ß', '.+?', 1, 1, 'i')"	"ß"
+"SELECT regexp_replace('ß', '.+?', '<\\&>', 1, 0, 'i')"	"<ß>"
+"SELECT regexp_like('𐐨', '(?:ab|b){1,3}$', 'i')"	false
+"SELECT regexp_count('𐐨', '(?:ab|b){1,3}$', 1, 'i')"	0
+"SELECT regexp_instr('𐐨', '(?:ab|b){1,3}$', 1, 1, 1, 'i')"	0
+"SELECT regexp_substr('𐐨', '(?:ab|b){1,3}$', 1, 1, 'i')"	null
+"SELECT regexp_replace('𐐨', '(?:ab|b){1,3}$', '<\\&>', 1, 0, 'i')"	"𐐨"
+"SELECT regexp_like('9', 'a*|ab', 'i')"	true
+"SELECT regexp_count('9', 'a*|ab', 1, 'i')"	2
+"SELECT regexp_instr('9', 'a*|ab', 1, 1, 1, 'i')"	1
+"SELECT regexp_substr('9', 'a*|ab', 1, 1, 'i')"	""
+"SELECT regexp_replace('9', 'a*|ab', '<\\&>', 1, 0, 'i')"	"<>9<>"
+"SELECT regexp_like('😀', '.?$', 'i')"	true
+"SELECT regexp_count('😀', '.?$', 1, 'i')"	2
+"SELECT regexp_instr('😀', '.?$', 1, 1, 1, 'i')"	2
+"SELECT regexp_substr('😀', '.?$', 1, 1, 'i')"	"😀"
+"SELECT regexp_replace('😀', '.?$', '<\\&>', 1, 0, 'i')"	"<😀><>"
+"SELECT regexp_like('a', 'a|ab', 'i')"	true
+"SELECT regexp_count('a', 'a|ab', 1, 'i')"	1
+"SELECT regexp_instr('a', 'a|ab', 1, 1, 1, 'i')"	2
+"SELECT regexp_substr('a', 'a|ab', 1, 1, 'i')"	"a"
+"SELECT regexp_replace('a', 'a|ab', '<\\&>', 1, 0, 'i')"	"<a>"
+"SELECT regexp_like('abc', 'a{2}|ab', 'i')"	true
+"SELECT regexp_count('abc', 'a{2}|ab', 1, 'i')"	1
+"SELECT regexp_instr('abc', 'a{2}|ab', 1, 1, 1, 'i')"	3
+"SELECT regexp_substr('abc', 'a{2}|ab', 1, 1, 'i')"	"ab"
+"SELECT regexp_replace('abc', 'a{2}|ab', '<\\&>', 1, 0, 'i')"	"<ab>c"
+"SELECT regexp_like('ß', '[[:alpha:]]$', 'i')"	true
+"SELECT regexp_count('ß', '[[:alpha:]]$', 1, 'i')"	1
+"SELECT regexp_instr('ß', '[[:alpha:]]$', 1, 1, 1, 'i')"	2
+"SELECT regexp_substr('ß', '[[:alpha:]]$', 1, 1, 'i')"	"ß"
+"SELECT regexp_replace('ß', '[[:alpha:]]$', '<\\&>', 1, 0, 'i')"	"<ß>"
+"SELECT regexp_like('A', 'é$', 'i')"	false
+"SELECT regexp_count('A', 'é$', 1, 'i')"	0
+"SELECT regexp_instr('A', 'é$', 1, 1, 1, 'i')"	0
+"SELECT regexp_substr('A', 'é$', 1, 1, 'i')"	null
+"SELECT regexp_replace('A', 'é$', '<\\&>', 1, 0, 'i')"	"A"
+"SELECT regexp_like('ab', '(?:ab|b){2}|ab', 'i')"	true
+"SELECT regexp_count('ab', '(?:ab|b){2}|ab', 1, 'i')"	1
+"SELECT regexp_instr('ab', '(?:ab|b){2}|ab', 1, 1, 1, 'i')"	3
+"SELECT regexp_substr('ab', '(?:ab|b){2}|ab', 1, 1, 'i')"	"ab"
+"SELECT regexp_replace('ab', '(?:ab|b){2}|ab', '<\\&>', 1, 0, 'i')"	"<ab>"
+"SELECT regexp_like('𐐨', '(?:ab|b)?', 'i')"	true
+"SELECT regexp_count('𐐨', '(?:ab|b)?', 1, 'i')"	2
+"SELECT regexp_instr('𐐨', '(?:ab|b)?', 1, 1, 1, 'i')"	1
+"SELECT regexp_substr('𐐨', '(?:ab|b)?', 1, 1, 'i')"	""
+"SELECT regexp_replace('𐐨', '(?:ab|b)?', '<\\&>', 1, 0, 'i')"	"<>𐐨<>"
+"SELECT regexp_like('_', '^a?', 'i')"	true
+"SELECT regexp_count('_', '^a?', 1, 'i')"	1
+"SELECT regexp_instr('_', '^a?', 1, 1, 1, 'i')"	1
+"SELECT regexp_substr('_', '^a?', 1, 1, 'i')"	""
+"SELECT regexp_replace('_', '^a?', '<\\&>', 1, 0, 'i')"	"<>_"
+"SELECT regexp_like('ab', 'a|ab', '')"	true
+"SELECT regexp_count('ab', 'a|ab', 1, '')"	1
+"SELECT regexp_instr('ab', 'a|ab', 1, 1, 1, '')"	3	2
+"SELECT regexp_substr('ab', 'a|ab', 1, 1, '')"	"ab"	"a"
+"SELECT regexp_replace('ab', 'a|ab', '<\\&>', 1, 0, '')"	"<ab>"	"<a>b"
+"SELECT regexp_like('ab', 'ab|a', '')"	true
+"SELECT regexp_count('ab', 'ab|a', 1, '')"	1
+"SELECT regexp_instr('ab', 'ab|a', 1, 1, 1, '')"	3
+"SELECT regexp_substr('ab', 'ab|a', 1, 1, '')"	"ab"
+"SELECT regexp_replace('ab', 'ab|a', '<\\&>', 1, 0, '')"	"<ab>"
+"SELECT regexp_like('ab', '^(ab|a)$', '')"	true
+"SELECT regexp_count('ab', '^(ab|a)$', 1, '')"	1
+"SELECT regexp_instr('ab', '^(ab|a)$', 1, 1, 1, '')"	3
+"SELECT regexp_substr('ab', '^(ab|a)$', 1, 1, '')"	"ab"
+"SELECT regexp_replace('ab', '^(ab|a)$', '<\\&>', 1, 0, '')"	"<ab>"
+"SELECT regexp_like('a\nb', 'a.b', '')"	true
+"SELECT regexp_count('a\nb', 'a.b', 1, '')"	1
+"SELECT regexp_instr('a\nb', 'a.b', 1, 1, 1, '')"	4
+"SELECT regexp_substr('a\nb', 'a.b', 1, 1, '')"	"a\nb"
+"SELECT regexp_replace('a\nb', 'a.b', '<\\&>', 1, 0, '')"	"<a\nb>"
+"SELECT regexp_like('a\n', 'a$', '')"	false
+"SELECT regexp_count('a\n', 'a$', 1, '')"	0
+"SELECT regexp_instr('a\n', 'a$', 1, 1, 1, '')"	0
+"SELECT regexp_substr('a\n', 'a$', 1, 1, '')"	null
+"SELECT regexp_replace('a\n', 'a$', '<\\&>', 1, 0, '')"	"a\n"
+"SELECT regexp_like('a\nb', '^b', '')"	false
+"SELECT regexp_count('a\nb', '^b', 1, '')"	0
+"SELECT regexp_instr('a\nb', '^b', 1, 1, 1, '')"	0
+"SELECT regexp_substr('a\nb', '^b', 1, 1, '')"	null
+"SELECT regexp_replace('a\nb', '^b', '<\\&>', 1, 0, '')"	"a\nb"
+"SELECT regexp_like('a\nb', '(?n)^b', '')"	true
+"SELECT regexp_count('a\nb', '(?n)^b', 1, '')"	1
+"SELECT regexp_instr('a\nb', '(?n)^b', 1, 1, 1, '')"	4
+"SELECT regexp_substr('a\nb', '(?n)^b', 1, 1, '')"	"b"
+"SELECT regexp_replace('a\nb', '(?n)^b', '<\\&>', 1, 0, '')"	"a\n<b>"
+"SELECT regexp_like('😀', '^.$', '')"	true
+"SELECT regexp_count('😀', '^.$', 1, '')"	1
+"SELECT regexp_instr('😀', '^.$', 1, 1, 1, '')"	2
+"SELECT regexp_substr('😀', '^.$', 1, 1, '')"	"😀"
+"SELECT regexp_replace('😀', '^.$', '<\\&>', 1, 0, '')"	"<😀>"
+"SELECT regexp_like('😀', '^..$', '')"	false
+"SELECT regexp_count('😀', '^..$', 1, '')"	0
+"SELECT regexp_instr('😀', '^..$', 1, 1, 1, '')"	0
+"SELECT regexp_substr('😀', '^..$', 1, 1, '')"	null
+"SELECT regexp_replace('😀', '^..$', '<\\&>', 1, 0, '')"	"😀"
+"SELECT regexp_like('a😀b', '^a[^a]b$', '')"	true
+"SELECT regexp_count('a😀b', '^a[^a]b$', 1, '')"	1
+"SELECT regexp_instr('a😀b', '^a[^a]b$', 1, 1, 1, '')"	4
+"SELECT regexp_substr('a😀b', '^a[^a]b$', 1, 1, '')"	"a😀b"
+"SELECT regexp_replace('a😀b', '^a[^a]b$', '<\\&>', 1, 0, '')"	"<a😀b>"
+"SELECT regexp_like('😀', '^[😀]$', '')"	true
+"SELECT regexp_count('😀', '^[😀]$', 1, '')"	1
+"SELECT regexp_instr('😀', '^[😀]$', 1, 1, 1, '')"	2
+"SELECT regexp_substr('😀', '^[😀]$', 1, 1, '')"	"😀"
+"SELECT regexp_replace('😀', '^[😀]$', '<\\&>', 1, 0, '')"	"<😀>"
+"SELECT regexp_like('é', '^\\w$', '')"	true
+"SELECT regexp_count('é', '^\\w$', 1, '')"	1
+"SELECT regexp_instr('é', '^\\w$', 1, 1, 1, '')"	2
+"SELECT regexp_substr('é', '^\\w$', 1, 1, '')"	"é"
+"SELECT regexp_replace('é', '^\\w$', '<\\&>', 1, 0, '')"	"<é>"
+"SELECT regexp_like('٣', '^\\d$', '')"	false
+"SELECT regexp_count('٣', '^\\d$', 1, '')"	0
+"SELECT regexp_instr('٣', '^\\d$', 1, 1, 1, '')"	0
+"SELECT regexp_substr('٣', '^\\d$', 1, 1, '')"	null
+"SELECT regexp_replace('٣', '^\\d$', '<\\&>', 1, 0, '')"	"٣"
+"SELECT regexp_like('٣', '[[:alpha:]]', '')"	true
+"SELECT regexp_count('٣', '[[:alpha:]]', 1, '')"	1
+"SELECT regexp_instr('٣', '[[:alpha:]]', 1, 1, 1, '')"	2
+"SELECT regexp_substr('٣', '[[:alpha:]]', 1, 1, '')"	"٣"
+"SELECT regexp_replace('٣', '[[:alpha:]]', '<\\&>', 1, 0, '')"	"<٣>"
+"SELECT regexp_like('́', '^\\w$', '')"	false
+"SELECT regexp_count('́', '^\\w$', 1, '')"	0
+"SELECT regexp_instr('́', '^\\w$', 1, 1, 1, '')"	0
+"SELECT regexp_substr('́', '^\\w$', 1, 1, '')"	null
+"SELECT regexp_replace('́', '^\\w$', '<\\&>', 1, 0, '')"	"́"
+"SELECT regexp_like('ͅ', '[[:lower:]]', '')"	true	false
+"SELECT regexp_count('ͅ', '[[:lower:]]', 1, '')"	1	0
+"SELECT regexp_instr('ͅ', '[[:lower:]]', 1, 1, 1, '')"	2	0
+"SELECT regexp_substr('ͅ', '[[:lower:]]', 1, 1, '')"	"ͅ"	null
+"SELECT regexp_replace('ͅ', '[[:lower:]]', '<\\&>', 1, 0, '')"	"<ͅ>"	"ͅ"
+"SELECT regexp_like('😀', '[[:punct:]]', '')"	true
+"SELECT regexp_count('😀', '[[:punct:]]', 1, '')"	1
+"SELECT regexp_instr('😀', '[[:punct:]]', 1, 1, 1, '')"	2
+"SELECT regexp_substr('😀', '[[:punct:]]', 1, 1, '')"	"😀"
+"SELECT regexp_replace('😀', '[[:punct:]]', '<\\&>', 1, 0, '')"	"<😀>"
+"SELECT regexp_like(' ', '\\s', '')"	true
+"SELECT regexp_count(' ', '\\s', 1, '')"	1
+"SELECT regexp_instr(' ', '\\s', 1, 1, 1, '')"	2
+"SELECT regexp_substr(' ', '\\s', 1, 1, '')"	" "
+"SELECT regexp_replace(' ', '\\s', '<\\&>', 1, 0, '')"	"< >"
+"SELECT regexp_like('𐐀', '[[:upper:]]', '')"	true
+"SELECT regexp_count('𐐀', '[[:upper:]]', 1, '')"	1
+"SELECT regexp_instr('𐐀', '[[:upper:]]', 1, 1, 1, '')"	2
+"SELECT regexp_substr('𐐀', '[[:upper:]]', 1, 1, '')"	"𐐀"
+"SELECT regexp_replace('𐐀', '[[:upper:]]', '<\\&>', 1, 0, '')"	"<𐐀>"
+"SELECT regexp_like('ab c', '\\mab\\M', '')"	true
+"SELECT regexp_count('ab c', '\\mab\\M', 1, '')"	1
+"SELECT regexp_instr('ab c', '\\mab\\M', 1, 1, 1, '')"	3
+"SELECT regexp_substr('ab c', '\\mab\\M', 1, 1, '')"	"ab"
+"SELECT regexp_replace('ab c', '\\mab\\M', '<\\&>', 1, 0, '')"	"<ab> c"
+"SELECT regexp_like('!ab!', '\\yab\\y', '')"	true
+"SELECT regexp_count('!ab!', '\\yab\\y', 1, '')"	1
+"SELECT regexp_instr('!ab!', '\\yab\\y', 1, 1, 1, '')"	4
+"SELECT regexp_substr('!ab!', '\\yab\\y', 1, 1, '')"	"ab"
+"SELECT regexp_replace('!ab!', '\\yab\\y', '<\\&>', 1, 0, '')"	"!<ab>!"
+"SELECT regexp_like('ab', 'a\\Yb', '')"	true
+"SELECT regexp_count('ab', 'a\\Yb', 1, '')"	1
+"SELECT regexp_instr('ab', 'a\\Yb', 1, 1, 1, '')"	3
+"SELECT regexp_substr('ab', 'a\\Yb', 1, 1, '')"	"ab"
+"SELECT regexp_replace('ab', 'a\\Yb', '<\\&>', 1, 0, '')"	"<ab>"
+"SELECT regexp_like('Σ', 'σ', 'i')"	true
+"SELECT regexp_count('Σ', 'σ', 1, 'i')"	1
+"SELECT regexp_instr('Σ', 'σ', 1, 1, 1, 'i')"	2
+"SELECT regexp_substr('Σ', 'σ', 1, 1, 'i')"	"Σ"
+"SELECT regexp_replace('Σ', 'σ', '<\\&>', 1, 0, 'i')"	"<Σ>"
+"SELECT regexp_like('ς', 'σ', 'i')"	false
+"SELECT regexp_count('ς', 'σ', 1, 'i')"	0
+"SELECT regexp_instr('ς', 'σ', 1, 1, 1, 'i')"	0
+"SELECT regexp_substr('ς', 'σ', 1, 1, 'i')"	null
+"SELECT regexp_replace('ς', 'σ', '<\\&>', 1, 0, 'i')"	"ς"
+"SELECT regexp_like('ſ', 's', 'i')"	false
+"SELECT regexp_count('ſ', 's', 1, 'i')"	0
+"SELECT regexp_instr('ſ', 's', 1, 1, 1, 'i')"	0
+"SELECT regexp_substr('ſ', 's', 1, 1, 'i')"	null
+"SELECT regexp_replace('ſ', 's', '<\\&>', 1, 0, 'i')"	"ſ"
+"SELECT regexp_like('İ', 'i', 'i')"	false
+"SELECT regexp_count('İ', 'i', 1, 'i')"	0
+"SELECT regexp_instr('İ', 'i', 1, 1, 1, 'i')"	0
+"SELECT regexp_substr('İ', 'i', 1, 1, 'i')"	null
+"SELECT regexp_replace('İ', 'i', '<\\&>', 1, 0, 'i')"	"İ"
+"SELECT regexp_like('ı', 'I', 'i')"	false
+"SELECT regexp_count('ı', 'I', 1, 'i')"	0
+"SELECT regexp_instr('ı', 'I', 1, 1, 1, 'i')"	0
+"SELECT regexp_substr('ı', 'I', 1, 1, 'i')"	null
+"SELECT regexp_replace('ı', 'I', '<\\&>', 1, 0, 'i')"	"ı"
+"SELECT regexp_like('K', 'k', 'i')"	false
+"SELECT regexp_count('K', 'k', 1, 'i')"	0
+"SELECT regexp_instr('K', 'k', 1, 1, 1, 'i')"	0
+"SELECT regexp_substr('K', 'k', 1, 1, 'i')"	null
+"SELECT regexp_replace('K', 'k', '<\\&>', 1, 0, 'i')"	"K"

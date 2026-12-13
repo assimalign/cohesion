@@ -8,9 +8,13 @@ using Assimalign.Cohesion.Database.Language;
 public sealed partial class SqlQueryParser
 {
     private const int maximumSubqueryDepth = 32;
+    private const string updateValueSubqueryClause = "SUBQUERY in UPDATE";
+    private const string insertValueSubqueryClause = "SUBQUERY in INSERT VALUES; use INSERT ... SELECT";
     private int _subqueryDepth;
-    private int _paginationDepth;
-    private string _paginationClause = "LIMIT or OFFSET";
+    private enum SubqueryContext : byte { Any, InsertValue, UpdateValue, Limit, Offset, Fetch, Top }
+    private SubqueryContext _subqueryContext;
+    private bool _insideRefusedCountSubquery;
+    private List<(int Start, int End)>? _dmlScalarQueries;
 
     private void SkipQueryRemainder(ref TokenLexer lexer)
     {
@@ -24,8 +28,20 @@ public sealed partial class SqlQueryParser
         }
     }
 
-    private SqlQueryBodyExpression ParseSubquery(ref TokenLexer lexer)
+    private SqlQueryBodyExpression ParseSubquery(ref TokenLexer lexer, bool scalar = false)
     {
+        if (_declarationExpression != DeclarationExpressionKind.None)
+        {
+            // Like PostgreSQL transformSubLink, reject the use site before analyzing the query.
+            int start = lexer.Current.Position;
+            SkipQueryRemainder(ref lexer);
+            bool check = _declarationExpression == DeclarationExpressionKind.Check;
+            int end = IsAtEnd(ref lexer) ? _lastTokenEnd : lexer.Current.Position;
+            AddSyntaxDiagnostic(start, end, check ? ErrorMessages.CheckSubquery : ErrorMessages.DefaultSubquery,
+                check ? "CS01075" : "CS01076");
+            return EmptyWithQuery();
+        }
+
         if (IsKeyword(ref lexer, "WITH"))
         {
             RequireSkippedConstruct(lexer.Current.Position, lexer.Current.Position + lexer.Current.Value.Length,
@@ -34,11 +50,16 @@ public sealed partial class SqlQueryParser
             return EmptyWithQuery();
         }
 
-        if (_paginationDepth > 0)
+        var context = _subqueryContext;
+        bool parentCountRefusal = _insideRefusedCountSubquery;
+        int queryStart = lexer.Current.Position;
+        bool refusedCount = (!scalar || parentCountRefusal) &&
+            context is SubqueryContext.Limit or SubqueryContext.Offset or SubqueryContext.Fetch or SubqueryContext.Top;
+        if (refusedCount)
         {
-            AddUnsupportedSurfaceDiagnostic(lexer.Current.Position,
-                lexer.Current.Position + lexer.Current.Value.Length,
-                string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SqlQueryParserParseSubqueryVoid, _paginationClause));
+            AddUnsupportedSurfaceDiagnostic(queryStart, queryStart + lexer.Current.Value.Length,
+                string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SqlQueryParserParseSubqueryVoid,
+                    context.ToString().ToUpperInvariant()));
         }
 
         if (_subqueryDepth >= maximumSubqueryDepth)
@@ -80,31 +101,50 @@ public sealed partial class SqlQueryParser
         }
 
         _subqueryDepth++;
+        // A refused count reports each enclosed subquery at its original span.
+        _subqueryContext = refusedCount ? context : SubqueryContext.Any;
+        _insideRefusedCountSubquery = refusedCount;
         try
         {
-            return ParseQueryExpression(ref lexer);
+            var query = ParseQueryExpression(ref lexer);
+            if (scalar && context is (SubqueryContext.UpdateValue or SubqueryContext.InsertValue)
+                && lexer.Current.Type == TokenType.RightParen)
+            {
+                // The capability scan can pass every SELECT in this particular scalar body.
+                // It still sees SELECTs in earlier or later predicate subqueries and syntax recovery.
+                (_dmlScalarQueries ??= []).Add((queryStart, lexer.Current.Position));
+            }
+            return query;
         }
         finally
         {
+            _subqueryContext = context;
+            _insideRefusedCountSubquery = parentCountRefusal;
             _subqueryDepth--;
             _expressionDepth--;
         }
     }
 
-    private SqlExpression ParsePaginationExpression(ref TokenLexer lexer, string clause, bool primaryOnly = false)
+    private SqlExpression ParsePaginationExpression(ref TokenLexer lexer, SubqueryContext context, bool primaryOnly = false)
     {
-        string previousClause = _paginationClause;
-        _paginationClause = clause;
-        _paginationDepth++;
+        var previous = _subqueryContext;
+        _subqueryContext = context;
         try
         {
             return primaryOnly ? ParsePrimary(ref lexer) : ParseExpression(ref lexer);
         }
         finally
         {
-            _paginationDepth--;
-            _paginationClause = previousClause;
+            _subqueryContext = previous;
         }
+    }
+
+    private bool WithinDmlScalarQuery(int position, ref int index)
+    {
+        if (_dmlScalarQueries is not { } queries) { return false; }
+        // Disjoint bodies are recorded in source order. Advance once across any multi-row VALUES list.
+        while (index < queries.Count && queries[index].End <= position) { index++; }
+        return index < queries.Count && queries[index].Start <= position;
     }
 
     private static bool TryFindUnsupportedSubqueryForm(
@@ -135,7 +175,7 @@ public sealed partial class SqlQueryParser
             }
             else if (insertValues)
             {
-                clause = "SUBQUERY in INSERT VALUES; use INSERT ... SELECT";
+                clause = insertValueSubqueryClause;
             }
         }
 

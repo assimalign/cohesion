@@ -17,11 +17,22 @@ internal sealed partial class SqlPlanExecutor
 
     // Costing follows binding, so ordinary unique lookups allocate neither a cost context nor
     // a probe. All counts are statement-local observations, never catalog statistics.
-    internal SqlPlan Cost(SqlPlan plan, SqlStatementContext statement, CancellationToken cancellationToken)
-        => plan.ContainsRecursion || plan is SqlSelectPlan { Access: SqlScanPath } ||
+    internal SqlPlan Cost(SqlPlan plan, SqlStatementContext statement, CancellationToken cancellationToken,
+        bool forceHeapForCoveredReads = false)
+    {
+        if (StatementInput(plan) is SqlRelationPlan) { statement.Metrics.MeasureSelectReads(); }
+        if (plan is SqlSelectPlan select)
+        {
+            if (FindCoveredAccess(select, cancellationToken) is { } covered)
+            {
+                return select with { Access = forceHeapForCoveredReads ? covered with { FetchHeap = true } : covered };
+            }
+        }
+        return plan.ContainsRecursion || plan is SqlSelectPlan { Access: SqlScanPath } ||
            plan is SqlSelectPlan { Access: SqlIndexSeekPath { Cost: null, Index.IsUnique: true } unique } &&
                unique.EqualityValues.Count == unique.Index.ColumnNames.Count
             ? plan : CostCore(plan, statement, cancellationToken, new(ReferenceEqualityComparer.Instance), JoinedDml(plan));
+    }
 
     private SqlPlan CostCore(SqlPlan plan, SqlStatementContext statement, CancellationToken cancellationToken,
         Dictionary<SqlDerivedRelation, SqlDerivedRelation> relations, bool retainedFrames)
@@ -31,6 +42,9 @@ internal sealed partial class SqlPlanExecutor
         bool definitionChanged = false;
         var costed = plan switch
         {
+            SqlDistinctOnPlan p => p.Input is SqlSelectPlan { Access: SqlOrderedIndexPath ordered } scan
+                ? p with { Input = scan with { Access = ChooseOrdered(scan, ordered, p) } }
+                : p with { Input = (SqlRelationPlan)Rewrite(p.Input) },
             SqlSelectPlan p => CostSelect(p),
             SqlUpdatePlan p => p with { Access = Choose(p.Table, p.Access), Source = RewriteDmlSource(p.Source) },
             SqlDeletePlan p => p with { Access = Choose(p.Table, p.Access), Source = RewriteDmlSource(p.Source) },
@@ -75,12 +89,16 @@ internal sealed partial class SqlPlanExecutor
             return ReferenceEquals(chosen, select.Access) ? select : select with { Access = chosen };
         }
 
-        SqlAccessPath ChooseOrdered(SqlSelectPlan select, SqlOrderedIndexPath original)
+        SqlAccessPath ChooseOrdered(SqlSelectPlan select, SqlOrderedIndexPath original, SqlDistinctOnPlan? distinctOn = null)
         {
             SqlIndexSeekPath best = original;
             BTreeRangeCount? bestCount = null;
             double bestWork = double.PositiveInfinity;
-            double window = select.IsDistinct ? double.PositiveInfinity : CostCount(select.Limit, double.PositiveInfinity) + CostCount(select.Offset, 0);
+            // A first-of-group scan can stop on the requested group. Without group
+            // cardinality statistics its row-count target is a lower bound on that work.
+            double window = select.IsDistinct ? double.PositiveInfinity : CostCount(distinctOn?.Limit ?? select.Limit, double.PositiveInfinity)
+                + CostCount(distinctOn?.Offset ?? select.Offset, 0);
+            double sortWindow = distinctOn is null ? window : double.PositiveInfinity;
             var alternatives = original.Cost!.Alternatives;
             var counts = new BTreeRangeCount?[alternatives.Count];
             for (int i = 0; i < alternatives.Count; i++) { counts[i] = Probe(select.Table, alternatives[i]); }
@@ -96,7 +114,7 @@ internal sealed partial class SqlPlanExecutor
                 // A comparison costs one eighth of a sequential row. A bounded sorter
                 // compares against its retained top-N window, but still reads all candidates.
                 double work = candidate is SqlOrderedIndexPath
-                    ? 4 * Math.Min(rows, window / ResidualSelectivity(candidate)) : 4 * rows + SortWork(rows);
+                    ? 4 * Math.Min(rows, window / ResidualSelectivity(candidate)) : 4 * rows + SortWork(rows, sortWindow);
                 if (work < bestWork) { best = candidate; bestCount = count; bestWork = work; }
             }
             if (bestCount is null) { return original; }
@@ -106,12 +124,12 @@ internal sealed partial class SqlPlanExecutor
                 // An unbounded unconditional index proves the same candidate population
                 // as the table, so its estimate also permits comparing full-scan work.
                 bool wholeTable = best.Index.Predicate is null && best.EqualityValues.Count == 0 && best.Lower is null && best.Upper is null;
-                if (total is { } observed && (observed.IsComplete || wholeTable) && Estimate(total) + SortWork(Estimate(total)) < bestWork)
+                if (total is { } observed && (observed.IsComplete || wholeTable) && Estimate(total) + SortWork(Estimate(total), sortWindow) < bestWork)
                 { return new SqlScanPath { Cost = new([]) { Estimate = total } }; }
             }
             return best with { Cost = new([]) { Estimate = bestCount } };
 
-            double SortWork(double rows) => rows * Math.Log2(Math.Min(rows, window) + 1) / 8;
+            static double SortWork(double rows, double bound) => rows * Math.Log2(Math.Min(rows, bound) + 1) / 8;
 
             BTreeRangeCount? Total()
             {

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -18,12 +19,53 @@ internal sealed partial class SqlPlanExecutor
     internal static Action<StorageUnitIterator>? CopyIteratorOpened { get; set; }
     internal static Action<StorageUnit>? CopyUnitRead { get; set; }
 
-    internal async Task<DatabaseResult> CopyToAsync(SqlSelectPlan plan, SqlCopyOptions options, Stream destination,
+    internal Task<DatabaseResult> CopyToAsync(SqlSelectPlan plan, SqlCopyOptions options, Stream destination,
         SqlStatementContext statement, CancellationToken cancellationToken)
+        => CopyRowsAsync(plan.Projections, options, destination, ReadCopyTable(plan, statement, cancellationToken),
+            admitReader: false, cancellationToken);
+
+    internal async Task<DatabaseResult> CopyQueryResultAsync(DatabaseResultSet result, SqlProjection[] casts,
+        SqlCopyOptions options, Stream destination, SqlStatementContext statement, SqlDatabaseSession owner,
+        CancellationToken cancellationToken)
+    {
+        long reservation = 0;
+        long budget = _definitions.StatementMemoryBudget;
+        SqlSpilledResultSet? transferred = null;
+        try
+        {
+            if (result is SqlMaterializedResultSet materialized)
+            {
+                try { reservation = materialized.ReserveMemory(statement.Metrics, budget, cancellationToken, plainSelect: true); }
+                catch (SqlExecutionException failure) when (failure.Diagnostics[0].Code == SqlExecutionException.StatementMemoryBudgetCode
+                    && owner.Database.Engine.TempSpace is not null)
+                {
+                    // Transfer the evaluated rows in order. A volatile projection cannot
+                    // be executed again just because the consumer's reservation failed.
+                    transferred = SqlOutputSpool.SpillMaterialized(materialized, statement.Metrics, budget, owner,
+                        ref reservation, cancellationToken);
+                    result = transferred;
+                }
+            }
+            var rows = result is SqlSpilledResultSet spilled
+                ? spilled.ReadValues(statement.Metrics, budget, cancellationToken, rawValues: true)
+                : ((SqlMaterializedResultSet)result).Rows;
+            return await CopyRowsAsync(casts, options, destination, rows, admitReader: true, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception failure) { transferred?.DisposeAfterFailure(failure); throw; }
+        finally
+        {
+            try { transferred?.Dispose(); }
+            finally { statement.Metrics.ReleasePlainSelectMemory(reservation); }
+        }
+    }
+
+    private async Task<DatabaseResult> CopyRowsAsync(IReadOnlyList<SqlProjection> projections, SqlCopyOptions options,
+        Stream destination, IEnumerable<object?[]> rows, bool admitReader, CancellationToken cancellationToken)
     {
         var evaluator = ExecutionEvaluator(null, cancellationToken);
-        var forced = plan.Projections.Select(projection => options.ForceQuoteAll ||
-            options.ForceQuote.Contains(projection.Name, StringComparer.OrdinalIgnoreCase)).ToArray();
+        // The name list binds to the first matching ordinal (PostgreSQL CopyGetAttnums).
+        var names = new HashSet<string>(options.ForceQuote, StringComparer.OrdinalIgnoreCase);
+        var forced = projections.Select(projection => options.ForceQuoteAll || names.Remove(projection.Name)).ToArray();
         var row = new StringBuilder();
         // Do not dispose a StreamWriter with pending data after cancellation or failure: its
         // Dispose would write again without the operation token. The encoder owns no resource.
@@ -71,17 +113,43 @@ internal sealed partial class SqlPlanExecutor
             catch (Exception exception) when (exception is not (OperationCanceledException or OutOfMemoryException))
             { throw new SqlCopyDeliveryException(exception); }
         }
+        // A spill reader reserves its workspace on the first MoveNext. This must even
+        // precede a wide HEADER, whose first chunk can open the outbound exchange.
+        using var values = rows.GetEnumerator();
+        bool current = admitReader && values.MoveNext();
         if (options.Header)
         {
-            for (int i = 0; i < plan.Projections.Count; i++)
+            for (int i = 0; i < projections.Count; i++)
             {
                 if (i > 0) { row.Append(options.Delimiter); }
-                SqlCopyEncoder.Append(row, plan.Projections[i].Name, options, false, plan.Projections.Count == 1);
+                SqlCopyEncoder.Append(row, projections[i].Name, options, false, projections.Count == 1);
             }
             row.Append('\n');
             await WriteAsync().ConfigureAwait(false);
         }
         long count = 0;
+        if (!admitReader) { current = values.MoveNext(); }
+        while (current)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            for (int i = 0; i < projections.Count; i++)
+            {
+                if (i > 0) { row.Append(options.Delimiter); }
+                var text = (string?)evaluator.Evaluate(projections[i].Value!, values.Current);
+                SqlCopyEncoder.Append(row, text, options, forced[i], projections.Count == 1);
+            }
+            row.Append('\n');
+            await WriteAsync().ConfigureAwait(false);
+            count++;
+            current = values.MoveNext();
+        }
+        cancellationToken.ThrowIfCancellationRequested();
+        if (buffered > 0) { await DeliverAsync(buffered).ConfigureAwait(false); }
+        return new SqlQueryResult(DatabaseResultStatus.Success, count);
+    }
+
+    private IEnumerable<object?[]> ReadCopyTable(SqlSelectPlan plan, SqlStatementContext statement, CancellationToken cancellationToken)
+    {
         var defaults = _definitions.Get(plan.Table, cancellationToken).MissingValues;
         // Lock/latch order: root session admission -> snapshot -> catalog publication monitor
         // (binding only) -> page pin / optimistic page read. No row/object/writer lock or page
@@ -102,19 +170,7 @@ internal sealed partial class SqlPlanExecutor
             if (!statement.Snapshot.IsVisible(writer) || deleter != TransactionSequence.None && statement.Snapshot.IsVisible(deleter))
             { continue; }
             statement.Metrics.RecordsExamined++;
-            var values = DecodeRow(unit.Data, unit.PageId, unit.SlotIndex, plan.Table, defaults, out _, out _);
-            for (int i = 0; i < plan.Projections.Count; i++)
-            {
-                if (i > 0) { row.Append(options.Delimiter); }
-                var text = (string?)evaluator.Evaluate(plan.Projections[i].Value!, values);
-                SqlCopyEncoder.Append(row, text, options, forced[i], plan.Projections.Count == 1);
-            }
-            row.Append('\n');
-            await WriteAsync().ConfigureAwait(false);
-            count++;
+            yield return DecodeRow(unit.Data, unit.PageId, unit.SlotIndex, plan.Table, defaults, out _, out _);
         }
-        cancellationToken.ThrowIfCancellationRequested();
-        if (buffered > 0) { await DeliverAsync(buffered).ConfigureAwait(false); }
-        return new SqlQueryResult(DatabaseResultStatus.Success, count);
     }
 }

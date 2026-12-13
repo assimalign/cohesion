@@ -21,7 +21,7 @@ namespace Assimalign.Cohesion.Database.Sql;
 /// <b>The end state machine is the root base's</b> (<see cref="DatabaseTransaction"/>, the #1188
 /// contract): commit, rollback, disposal and the session's teardown pass one end gate, so they
 /// never race into the kernel; a transaction that did not commit accepts any number of rollbacks;
-/// a token is observed only before a commit or rollback starts; a commit while a statement of the
+/// commit validation observes cancellation until kernel commit starts; a commit while a statement of the
 /// transaction still runs is refused and leaves it active; and a transaction the kernel ended under
 /// its caller (its database was dropped or closed, say) reports <see cref="TransactionState.Faulted"/>
 /// and refuses statements, BEGIN and COMMIT with <c>CS04005</c> until the caller rolls it back.
@@ -61,7 +61,8 @@ public sealed class SqlDatabaseTransaction : DatabaseTransaction
     private static readonly string _failureCause = ErrorMessages.TransactionFailureCause;
 
     private TransactionContext? _configurationPin;
-    private bool _dataStatementStarted;
+    private enum StatementState : byte { None, Read, Write }
+    private StatementState _statementState;
 
     // The database whose offline state (#1243) refuses the transaction's commit and rollback and
     // makes its disposal touch nothing.
@@ -94,17 +95,41 @@ public sealed class SqlDatabaseTransaction : DatabaseTransaction
     /// which every system-view statement of the transaction reads; null for
     /// <see cref="IsolationLevel.ReadCommitted"/>, whose statements capture at their start.
     /// </summary>
-    internal SqlCatalogSnapshot? CatalogSnapshot => IsolationLevel == IsolationLevel.Snapshot ? _catalogSnapshot : null;
+    internal SqlCatalogSnapshot? CatalogSnapshot => Replacement?.Snapshot ??
+        (IsolationLevel == IsolationLevel.Snapshot ? _catalogSnapshot : null);
+
+    // A read-only kernel transaction needs no data commit record. That leaves the
+    // catalog as the sole durable participant in a transactional replacement.
+    private SqlFunctionReplacement? Replacement => Context.BeforeCommit?.Target as SqlFunctionReplacement;
+    internal SqlBoundTableCache? ReplacementDefinitions => Replacement?.Candidate;
+    internal bool CanStageReplacement => _statementState != StatementState.Write && Context.BeforeCommit is null;
+
+    internal bool TryStartWrite()
+    {
+        if (Replacement is not null) { return false; }
+        _statementState = StatementState.Write;
+        return true;
+    }
+
+    internal int PendingForeignKeyCount => (Context.BeforeCommit?.Target as SqlDeferredForeignKeys)?.PendingKeyCount ?? 0;
+
+    internal SqlDeferredForeignKeys GetDeferredForeignKeys()
+        => SqlDeferredForeignKeys.Find(Context) ?? new SqlDeferredForeignKeys(
+            _database.Definitions.StatementMemoryBudget, new SqlPlanExecutor(_database.DataStorage, _database.Catalog,
+                _database.IndexManager, _database.Definitions), Context, KernelCoordinator);
 
     internal bool HasSavepointScope => HasSavepoints;
 
     internal bool TrySetIsolationLevel(IsolationLevel isolationLevel)
     {
-        if (_dataStatementStarted) { return false; }
+        if (_statementState != StatementState.None) { return false; }
         return TryConfigureIsolationLevel(isolationLevel, () =>
         {
-            if (_dataStatementStarted) { return false; }
-            UpdateSavepointContext(KernelCoordinator.ReplaceIsolationLevel(KernelContext, isolationLevel));
+            if (_statementState != StatementState.None) { return false; }
+            var previous = KernelContext;
+            var replacement = KernelCoordinator.ReplaceIsolationLevel(previous, isolationLevel);
+            UpdateSavepointContext(replacement);
+            SqlDeferredForeignKeys.ReplaceContext(previous, replacement);
             return true;
         });
     }
@@ -113,7 +138,7 @@ public sealed class SqlDatabaseTransaction : DatabaseTransaction
     {
         // Admission is already held: configuration sees RunningOperations, including the
         // interval before this flag is published. Even a failing data statement closes SET.
-        _dataStatementStarted = true;
+        if (_statementState == StatementState.None) { _statementState = StatementState.Read; }
         if (IsolationLevel == IsolationLevel.ReadCommitted) { _catalogSnapshot = null; }
         await ReleaseConfigurationPinAsync().ConfigureAwait(false);
     }
@@ -162,6 +187,8 @@ public sealed class SqlDatabaseTransaction : DatabaseTransaction
     internal DatabaseException CreateStatementRefusal()
         => _database.IsClosed ? CreateAbortedException(null, commit: false) : CreateRefusal();
 
+    internal bool CanPublishRead => IsUsable;
+
     internal bool HasStorageFailure => _storageFailure is not null;
 
     internal Exception RecordStorageFailure(Exception cause)
@@ -188,8 +215,8 @@ public sealed class SqlDatabaseTransaction : DatabaseTransaction
 
     /// <inheritdoc />
     /// <remarks>
-    /// The caller's token is not passed on: under the base a token is observed only before the
-    /// commit starts. While the database closes, the kernel refuses every end before it starts: a
+    /// The root end gate has completed any deferred validation with the caller's token.
+    /// Kernel commit runs to completion. While the database closes, the kernel refuses every end before it starts: a
     /// commit then fails with <see cref="ObjectDisposedException"/>, and the base reports the
     /// transaction ended with nothing committed. A commit whose record was written but could not be
     /// made durable throws <see cref="DatabaseTransactionCommitUnconfirmedException"/> and leaves the
@@ -200,7 +227,13 @@ public sealed class SqlDatabaseTransaction : DatabaseTransaction
     {
         try
         {
-            try { await KernelCoordinator.CommitAsync(KernelContext).ConfigureAwait(false); }
+            try
+            {
+                if (Replacement is { } pending)
+                { await pending.CommitAsync(KernelCoordinator).ConfigureAwait(false); }
+                else
+                { await KernelCoordinator.CommitAsync(KernelContext).ConfigureAwait(false); }
+            }
             finally { await ReleaseConfigurationPinAsync().ConfigureAwait(false); }
         }
         catch (Exception error)

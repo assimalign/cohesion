@@ -42,41 +42,44 @@ internal sealed partial class SqlPlanner
         }
 
         var slots = new Dictionary<SqlExpression, int>();
-        foreach (var order in select.OrderBy)
+        foreach (var order in select.OrderBy) { BindTerm(order.Expression); }
+        for (int i = 0; i < select.DistinctOn.Count; i++) { BindTerm(select.DistinctOn[i]); }
+        return slots;
+
+        void BindTerm(SqlExpression expression)
         {
-            var literal = order.Expression as SqlLiteralExpression;
-            bool negative = order.Expression is SqlUnaryExpression
+            var literal = expression as SqlLiteralExpression;
+            bool negative = expression is SqlUnaryExpression
             {
                 Operator: SqlUnaryOperator.Negate, Operand: SqlLiteralExpression,
             };
             if (negative)
             {
-                literal = (SqlLiteralExpression)((SqlUnaryExpression)order.Expression).Operand;
+                literal = (SqlLiteralExpression)((SqlUnaryExpression)expression).Operand;
             }
             if (literal is { LiteralType: SqlLiteralType.Integer or SqlLiteralType.Float })
             {
                 string text = negative ? $"-{literal.Value}" : literal.Value;
                 if (literal.LiteralType != SqlLiteralType.Integer)
                 {
-                    throw new SqlPlanningException("CS02018", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.BindOrderByProjectionsSqlPlanning, text), order.Expression.Location);
+                    throw new SqlPlanningException("CS02018", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.BindOrderByProjectionsSqlPlanning, text), expression.Location);
                 }
                 if (negative || literal.Value.TrimStart('0').Length == 0)
                 {
-                    throw new SqlPlanningException("CS02018", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.BindOrderByProjectionsSqlPlanning2, text), order.Expression.Location);
+                    throw new SqlPlanningException("CS02018", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.BindOrderByProjectionsSqlPlanning2, text), expression.Location);
                 }
                 if (!int.TryParse(literal.Value, NumberStyles.None, CultureInfo.InvariantCulture, out int ordinal)
                     || ordinal > projections.Count)
                 {
-                    throw new SqlPlanningException("CS02018", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.BindOrderByProjectionsSqlPlanning3, text, projections.Count), order.Expression.Location);
+                    throw new SqlPlanningException("CS02018", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.BindOrderByProjectionsSqlPlanning3, text, projections.Count), expression.Location);
                 }
-                slots.Add(order.Expression, ordinal - 1);
+                slots.Add(expression, ordinal - 1);
             }
             else
             {
-                BindAliases(order.Expression);
+                BindAliases(expression);
             }
         }
-        return slots;
 
         void BindAliases(SqlExpression expression)
         {

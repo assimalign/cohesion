@@ -1,6 +1,6 @@
 # Assimalign.Cohesion.Database.Indexing — Overview
 
-Shared index infrastructure for every Cohesion database engine: order-preserving byte-comparable keys, index and cursor contracts, and per-database index management. B+Tree and compressed posting indexes share storage, recovery and maintenance.
+Shared index infrastructure for every Cohesion database engine: order-preserving byte-comparable keys, index and cursor contracts, and per-database index management. B+Trees, compressed posting indexes and HNSW graphs share storage, recovery and maintenance.
 
 ## Scope
 
@@ -11,13 +11,18 @@ Shared index infrastructure for every Cohesion database engine: order-preserving
   registrations a catalog persists (sealed; `BTreeIndexManager.Create`)
 - `PostingIndexManager` — full-text structure registration in the shared maintenance directory
 - `PostingIndex` / `PostingCursor` — whole-document updates, physical ranking counters, term ranges and snapshot reads of one term in reference order
-- `IndexKind` — BTree (default), Hash (reserved) and Posting
+- `PostingIndex.BulkBuild` fills a new, unpublished index from sorted document lengths and term/reference postings. Work begins on the first move of the single-use sequence. Each yielded batch has committed at most 64 inputs. Exhausting the sequence installs the complete dictionary and counters. The model can then publish the registration. Early disposal leaves the owner covered by its abandonment intent. [Sorted posting build](DESIGN.md#sorted-posting-build)
+- `PostingIndex.OpenScan` streams visible matches in entry-reference order. `FindTopK` returns the best matches by frequency/proximity or cover-density rank, breaking ties by unsigned reference. Both accept visit and memory limits. Positional matching and ranking require an index populated with `PostingTerm.Encode`. [Text query evaluation](DESIGN.md#text-query-evaluation)
+- `IndexKind` — BTree (default), Hash (reserved), Posting and Hnsw
 - `VectorDistance.Measure` computes L2, cosine, negative inner product and L1 on `DatabaseVector` values. Four fixed binary64 lanes give scalar and hardware-accelerated scans the same reduction order.
+- `HnswIndexManager` and `HnswIndex` create and search stamped page-backed graphs. A graph fixes its dimension (up to 2,000), metric, degree and construction breadth at creation. The default search breadth of 200 gave recall@10 of 0.9840 for L2 and 0.9755 for cosine on 50,000 clustered 128-dimensional vectors. Purge repairs links and recycles dead slots, side records and empty pages within the graph. DROP releases the owner's pages. An adopting model gates graph format 2 through its catalog format marker. [Layout and maintenance](DESIGN.md#hnsw-on-versioned-pages-1627)
+- `HnswIndex.OpenScan` opens a bounded scan at one pinned snapshot. Opening uses upper-layer descent and one base-layer search at the requested breadth (default 200). Read batches from `HnswScan`, apply the predicate and stop when enough references pass. Asking for more can resume the base search. The latch is released between steps. Strict ordering by distance and unsigned reference can discard nearer elements discovered later. `StoppedAtBound` reports truncated exploration. [Scan contract and memory budget](DESIGN.md#filtered-iterative-scans)
 - `ExactVectorSearch.FindNearestAsync` ranks visible entries supplied by a caller, breaking distance ties by unsigned entry reference. It retains up to k reference/distance pairs. The exact scan serves as a fallback and a recall oracle for #1627.
 
 ## Dependencies
 
 - `Assimalign.Cohesion.Database.Types` (byte-comparable keys and dense vectors)
+- `Assimalign.Cohesion.Database.Types.Text` (query trees, positional matching and document-local scoring)
 - `Assimalign.Cohesion.Database.Storage` (pages the structures are built on)
 - `Assimalign.Cohesion.Database.Transactions` (mutations ride the owning transaction)
 

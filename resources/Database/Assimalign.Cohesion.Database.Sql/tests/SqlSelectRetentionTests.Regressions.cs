@@ -8,6 +8,7 @@ using Shouldly;
 using Xunit;
 
 using Assimalign.Cohesion.Database.Execution;
+using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Types;
 using Assimalign.Cohesion.Testing;
 
@@ -103,10 +104,10 @@ public sealed partial class SqlSelectRetentionTests
         await Execute(session, "INSERT INTO t VALUES(1,0),(2,0),(3,0)");
         await Execute(session, "INSERT INTO u VALUES(1)");
 
-        // Act / Assert: SET subqueries retain their parse refusal; the SELECT analog shares its derived body.
-        var refusal = await Should.ThrowAsync<DatabaseParseException>(() => Execute(session,
-            "UPDATE t SET x=(SELECT MAX(d.n) FROM (SELECT nextval('s') AS n FROM u) d WHERE t.k>0)"));
-        refusal.Diagnostics.ShouldContain(item => item.Code == "CK00001");
+        // Act / Assert: each statement materializes the independent derived body once.
+        await Execute(session, "UPDATE t SET x=(SELECT MAX(d.n) FROM (SELECT nextval('s') AS n FROM u) d WHERE t.k>0)");
+        (await Rows(session, "SELECT x FROM t ORDER BY k")).ShouldBe([[1L], [1L], [1L]]);
+        await Execute(session, "ALTER SEQUENCE s RESTART WITH 1");
         (await Rows(session, "SELECT (SELECT MAX(d.n) FROM (SELECT nextval('s') AS n FROM u) d WHERE t.k>0) FROM t ORDER BY k"))
             .ShouldBe([[1L], [1L], [1L]]);
         (await Rows(session, "SELECT nextval('s')")).ShouldBe([[2L]]);
@@ -175,6 +176,12 @@ public sealed partial class SqlSelectRetentionTests
     [Fact(DisplayName = "Cohesion Test [Sql] - SELECT retention: 262144-row inputs retain constant intermediate rows and do the same work (#1776)")]
     public async Task ExecuteAsync_LargeInput_ShouldBoundIntermediateRetention()
     {
+        if (!SqlHeapProcess.IsChild)
+        {
+            await SqlHeapProcess.RunAsync(_output, ExecuteAsync_LargeInput_ShouldBoundIntermediateRetention);
+            return;
+        }
+
         // Arrange: doubling uses the statement snapshot and avoids a giant VALUES parse.
         const int count = 262144;
         int calls = 0;

@@ -8,6 +8,13 @@ namespace Assimalign.Cohesion.Database.Indexing;
 /// <summary>Measures distances between dense vectors for index and scan comparisons.</summary>
 public static class VectorDistance
 {
+    // Page-backed operands stay inside their Storage pins.
+    internal static double Measure(VectorMetric metric, ReadOnlySpan<float> left, ReadOnlySpan<float> right,
+        double leftSquaredNorm = -1, double rightSquaredNorm = -1) =>
+        VectorDistanceKernel.MeasurePrepared(metric, left, right, leftSquaredNorm, rightSquaredNorm);
+
+    internal static double SquaredNorm(ReadOnlySpan<float> vector) => VectorDistanceKernel.SquaredNorm(vector);
+
     /// <summary>Measures the distance using four fixed binary64 accumulation lanes.</summary>
     /// <param name="metric">The distance definition.</param>
     /// <param name="left">The first vector.</param>

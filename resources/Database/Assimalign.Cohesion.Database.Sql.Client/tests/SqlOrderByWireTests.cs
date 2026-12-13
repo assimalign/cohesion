@@ -295,6 +295,38 @@ public sealed class SqlOrderByWireTests
         await AssertOrderedAsync(connection, $"SELECT {projection}, id FROM collated_order", ordering, inserted, expected);
     }
 
+    /// <summary>
+    /// A group-key mismatch preserves its source span and the next query returns typed survivors.
+    /// </summary>
+    /// <param name="tcp">Whether the client connects over TCP.</param>
+    [Theory(DisplayName = "Cohesion Test [Database.Sql.Client] - DISTINCT ON: a prefix mismatch leaves the connection usable")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task QueryAsync_DistinctOnMismatch_ShouldReturnLocatedErrorAndKeepConnectionUsable(bool tcp)
+    {
+        // Arrange
+        await using var harness = await SqlClientTestHarness.StartAsync(tcp: tcp);
+        await using var connection = await harness.Client.ConnectAsync(SqlClientTestHarness.Timeout());
+        await ExecuteAsync(connection, "CREATE TABLE points(k INT,id INT)");
+        await ExecuteAsync(connection, "INSERT INTO points VALUES (1,2),(NULL,4),(1,7),(NULL,3)");
+        const string projection = "SELECT DISTINCT ON (k) k,id FROM points";
+        const string invalid = projection + " ORDER BY id";
+
+        // Act
+        var failure = await Should.ThrowAsync<SqlClientException>(() => QueryAsync(connection, invalid));
+        var rows = await QueryAsync(connection, projection + " ORDER BY k NULLS LAST,id DESC");
+
+        // Assert
+        failure.Kind.ShouldBe(SqlClientErrorKind.ExecutionFailure);
+        failure.ConnectionUsable.ShouldBeTrue();
+        var diagnostic = failure.Diagnostics.ShouldHaveSingleItem();
+        diagnostic.Code.ShouldBe("CS01074");
+        diagnostic.Start.ShouldBe(invalid.Length - 2);
+        diagnostic.End.ShouldBe(invalid.Length);
+        rows.Select(row => row[0]).ShouldBe(new object?[] { 1, null });
+        rows.Select(row => row[1]).ShouldBe(new object?[] { 7, 4 });
+    }
+
     /// <summary>Excluded ordering forms return the capability diagnostic and preserve the connection.</summary>
     /// <param name="statement">The excluded form.</param>
     [Theory(DisplayName = "Cohesion Test [Database.Sql.Client] - ORDER BY: excluded forms report CK00001 over the wire")]

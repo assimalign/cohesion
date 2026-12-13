@@ -33,7 +33,7 @@ public sealed class SqlExpressionDepthTests
     /// </summary>
     public static TheoryData<string> Constructs => new()
     {
-        "additive", "multiplicative", "concatenation", "bitwise", "shift", "right-nested", "and-right-nested", "or-and-alternating",
+        "additive", "multiplicative", "power", "regex", "concatenation", "bitwise", "shift", "right-nested", "and-right-nested", "or-and-alternating",
         "minus", "plus", "bitwise-not", "not", "case", "function", "cast", "in-list", "collate", "between",
     };
 
@@ -43,6 +43,8 @@ public sealed class SqlExpressionDepthTests
         "additive" => string.Join(" + ", Enumerable.Repeat("1", depth)),
         "multiplicative" => string.Join(" * ", Enumerable.Repeat("1", depth)),
         "concatenation" => string.Join(" || ", Enumerable.Repeat("'a'", depth)),
+        "power" => string.Join(" ^ ", Enumerable.Repeat("1", depth)),
+        "regex" => string.Join(" ~ ", Enumerable.Repeat("a", depth)),
         "bitwise" => string.Join(" # ", Enumerable.Repeat("1", depth)),
         "shift" => string.Join(" << ", Enumerable.Repeat("1", depth)),
         // 1 + (1 + (... + 1)): N terms, N - 1 parentheses.
@@ -451,9 +453,9 @@ public sealed class SqlExpressionDepthTests
     [Fact(DisplayName = "Cohesion Test [Sql.Language] - Nesting: diagnostics before the limit are kept and nothing after it is reported")]
     public void Parse_PastLimit_ShouldKeepEarlierDiagnosticsOnly()
     {
-        // Arrange: infix ~ is reported before the limit; the unclosed parentheses and missing END after
+        // Arrange: the infix ~~ alias is reported before the limit; the unclosed parentheses and missing END after
         // it would each report CS00003 if the abandoned rules were allowed to.
-        string sql = $"SELECT a ~ 'x', (CASE WHEN {Build("additive", limitValue + 1)} THEN 1 FROM t WHRE (id = 1;";
+        string sql = $"SELECT a ~~ 'x', (CASE WHEN {Build("additive", limitValue + 1)} THEN 1 FROM t WHRE (id = 1;";
 
         // Act
         var statement = Parse(sql);

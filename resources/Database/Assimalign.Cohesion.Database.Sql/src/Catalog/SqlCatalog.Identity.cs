@@ -82,6 +82,9 @@ public sealed partial class SqlCatalog
         => IncomingActions().Tables.TryGetValue((table.Schema, table.Name), out var incoming)
             ? changingOnly ? incoming.UpdateColumns : incoming.ReferencedColumns : null;
 
+    internal bool HasIncomingDeferrableReferences(SqlCatalogTable table)
+        => IncomingActions().Tables.TryGetValue((table.Schema, table.Name), out var incoming) && incoming.Deferrable;
+
     internal bool HasDeleteActions(SqlCatalogTable table)
         => IncomingActions().Tables.TryGetValue((table.Schema, table.Name), out var incoming) && incoming.DeleteActions;
 
@@ -105,7 +108,9 @@ public sealed partial class SqlCatalog
                         !_tables.TryGetValue((constraint.ReferencedSchema!, constraint.ReferencedTable!), out var parent)) { continue; }
                     var key = (parent.Table.Schema, parent.Table.Name);
                     if (!tables.TryGetValue(key, out var incoming))
-                    { tables.Add(key, incoming = new(new(StringComparer.OrdinalIgnoreCase), new(StringComparer.OrdinalIgnoreCase), false, true)); }
+                    { tables.Add(key, incoming = new(new(StringComparer.OrdinalIgnoreCase), new(StringComparer.OrdinalIgnoreCase), false, true, false)); }
+                    if (constraint.IsDeferrable && !incoming.Deferrable)
+                    { tables[key] = incoming = incoming with { Deferrable = true }; }
                     foreach (string column in constraint.ReferencedColumns) { incoming.ReferencedColumns.Add(column); }
                     if (constraint.OnUpdate is SqlCatalogReferentialAction.Cascade or SqlCatalogReferentialAction.SetNull or SqlCatalogReferentialAction.SetDefault)
                     { foreach (string column in constraint.ReferencedColumns) { incoming.UpdateColumns.Add(column); } }
@@ -120,7 +125,7 @@ public sealed partial class SqlCatalog
     }
 
     private sealed record IncomingActionDirectory(ulong Generation, Dictionary<(string Schema, string Name), IncomingActionSet> Tables);
-    private sealed record IncomingActionSet(HashSet<string> UpdateColumns, HashSet<string> ReferencedColumns, bool DeleteActions, bool Any);
+    private sealed record IncomingActionSet(HashSet<string> UpdateColumns, HashSet<string> ReferencedColumns, bool DeleteActions, bool Any, bool Deferrable);
 
     internal SqlCatalogSequence IdentitySequence(ulong tableId, string column)
     {

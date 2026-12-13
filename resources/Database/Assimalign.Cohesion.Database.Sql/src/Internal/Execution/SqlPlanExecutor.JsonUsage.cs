@@ -49,6 +49,7 @@ internal sealed partial class SqlPlanExecutor
                     if (JsonExpressions(aggregate.Arguments, token) || JsonExpression(aggregate.Filter, token) || JsonOrder(aggregate.OrderBy, token)) { return true; }
                 }
                 return JsonExpression(group.Having, token) || JsonOrder(group.OrderBy, token);
+            case SqlDistinctOnPlan distinct: return PlanUsesJson(distinct.Input, token);
             case SqlWindowAggregatePlan window:
                 if (PlanUsesJson(window.Input, token)) { return true; }
                 for (int index = 0; index < window.Groups.Count; index++)
@@ -191,7 +192,9 @@ internal sealed partial class SqlPlanExecutor
         foreach (var function in _definitions.Functions.Catalog)
         {
             if (function is not SqlScalarFunction scalar || !SqlJsonUsage.FunctionContains(scalar, _catalog.DefaultCollation, token)) { continue; }
-            string key = SqlDefinitionBinder.Key(function);
+            // Regex overloads share these stable keys across engines. Scanning them
+            // for an unrelated stored default or view must not allocate signatures.
+            string key = function is SqlRegexpFunction regex ? regex.DefinitionKey : SqlDefinitionBinder.Key(function);
             for (int index = 0; index < keys.Count; index++)
             { if (string.Equals(keys[index], key, StringComparison.OrdinalIgnoreCase)) { return true; } }
         }
@@ -200,13 +203,7 @@ internal sealed partial class SqlPlanExecutor
 
     private bool JsonCounts(SqlPlan plan, CancellationToken token)
     {
-        (SqlRowCount? Limit, SqlRowCount? Offset) counts = plan switch
-        {
-            SqlConstantPlan p => (p.Limit, p.Offset), SqlSelectPlan p => (p.Limit, p.Offset),
-            SqlSystemViewPlan p => (p.Limit, p.Offset), SqlJoinPlan p => (p.Limit, p.Offset),
-            SqlGroupPlan p => (p.Limit, p.Offset), SqlWindowAggregatePlan p => (p.Limit, p.Offset),
-            SqlSetOperationPlan p => (p.Limit, p.Offset), _ => (null, null),
-        };
+        var counts = RowCounts(plan);
         return JsonExpression(counts.Limit?.Expression, token) || JsonExpression(counts.Offset?.Expression, token);
     }
 

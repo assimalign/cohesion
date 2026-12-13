@@ -196,6 +196,13 @@ internal sealed partial class SqlExpressionEvaluator
     [MethodImpl(MethodImplOptions.NoInlining)]
     private SqlBoundExpression BindBinary(SqlBinaryExpression binary, out SqlCollationCandidate collation, bool statisticsInput)
     {
+        if (SqlBoundRegex.IsOperator(binary.Operator))
+        {
+            return BindRegex(binary, binary.Left, binary.Right, null, false,
+                binary.Operator is SqlBinaryOperator.RegexMatchInsensitive or SqlBinaryOperator.RegexNotMatchInsensitive,
+                binary.Operator is SqlBinaryOperator.RegexNotMatch or SqlBinaryOperator.RegexNotMatchInsensitive,
+                out collation, statisticsInput);
+        }
         if (SqlJsonAccess.IsOperator(binary.Operator))
         {
             var types = new Dictionary<SqlExpression, DatabaseType>();
@@ -235,7 +242,7 @@ internal sealed partial class SqlExpressionEvaluator
         }
         if (binary.Operator == SqlBinaryOperator.Concat)
         {
-            // JSONB shares byte[] with BYTEA; retain its declared identity for text output.
+            // Concatenation uses the registered JSONB-to-text cast and its canonical spelling.
             left = JsonBinaryToText(binary.Left, left);
             right = JsonBinaryToText(binary.Right, right);
         }
@@ -371,6 +378,10 @@ internal sealed partial class SqlExpressionEvaluator
     [MethodImpl(MethodImplOptions.NoInlining)]
     private SqlBoundExpression BindLike(SqlLikeExpression like, out SqlCollationCandidate collation, bool statisticsInput)
     {
+        if (like.IsSimilar)
+        {
+            return BindRegex(like, like.Operand, like.Pattern, like.Escape, true, false, like.IsNegated, out collation, statisticsInput);
+        }
         var operand = Bind(like.Operand, out SqlCollationCandidate operandCollation, statisticsInput: statisticsInput);
         var pattern = Bind(like.Pattern, out SqlCollationCandidate patternCollation, statisticsInput: statisticsInput);
         SqlCollationCandidate escapeCollation = default;
@@ -876,8 +887,13 @@ internal sealed partial class SqlExpressionEvaluator
         bool fixedArguments = AreFixed(arguments, out bool parameterDependent);
         var callCollation = SqlBoundCollation.Of(collation, default, _defaultCollation);
         BindParameterCoercions(scalar, arguments, callCollation);
+        if (scalar is SqlRegexpFunction regexp)
+        {
+            return BindRegexpFunction(call, regexp, arguments, callCollation, fixedArguments, parameterDependent);
+        }
         var bound = new SqlBoundCall(scalar, arguments, SqlFunctionResolver.CoercionTargets(scalar, arguments.Length),
-            callCollation, _functions.Database, _cancellationToken, _functions.TransactionStart);
+            callCollation, _functions.Database, _cancellationToken, _functions.TransactionStart)
+        { ReturnsJsonbElement = ReturnsApplicationJsonbElement(scalar, call) };
         return (_foldConstants || _validatingIgnoredIdentityInput) && scalar.Volatility == SqlFunctionVolatility.Immutable && fixedArguments
             ? Fold(bound, parameterDependent) : bound;
     }

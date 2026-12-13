@@ -68,11 +68,31 @@ internal sealed class SqlStatementMetrics
     /// <summary>Peak ordered candidate rows retained by any SELECT collector in this statement.</summary>
     internal int PeakOrderedRows { get; set; }
 
+    // A standalone table SELECT never performs foreign-key checks. Share these two
+    // counters with statement-local constraint work to preserve the allocation footprint.
+    private long _indexEntriesOrConstraintVisits;
+    private long _baseFetchesOrConstraintProbes;
+    private bool _measureSelectReads;
+    internal bool UsedCoveredAccess { get; set; }
+    internal void MeasureSelectReads() => _measureSelectReads = true;
+    internal long IndexEntriesRead => _measureSelectReads ? _indexEntriesOrConstraintVisits : 0;
+    internal long BaseRowsFetched => _measureSelectReads ? _baseFetchesOrConstraintProbes : 0;
+    internal void RecordIndexEntry() { if (_measureSelectReads) { _indexEntriesOrConstraintVisits++; } }
+    internal void RecordBaseFetch() { if (_measureSelectReads) { _baseFetchesOrConstraintProbes++; } }
+
     /// <summary>Candidate rows visited while building self-reference key sets.</summary>
-    internal long SelfReferenceCandidateVisits { get; set; }
+    internal long SelfReferenceCandidateVisits
+    {
+        get => _measureSelectReads ? 0 : _indexEntriesOrConstraintVisits;
+        set => _indexEntriesOrConstraintVisits = value;
+    }
 
     /// <summary>Self-reference key-set membership probes, including misses.</summary>
-    internal long SelfReferenceProbes { get; set; }
+    internal long SelfReferenceProbes
+    {
+        get => _measureSelectReads ? 0 : _baseFetchesOrConstraintProbes;
+        set => _baseFetchesOrConstraintProbes = value;
+    }
 
     /// <summary>Scalar key comparisons performed by constraint lookups, including hash collisions.</summary>
     internal long ConstraintKeyComparisons { get; set; }

@@ -6,19 +6,25 @@ using Assimalign.Cohesion.Database.Language;
 
 namespace Assimalign.Cohesion.Database.Sql.Language;
 
-/// <summary>A table export to the caller's standard output stream.</summary>
+/// <summary>A table or query export to the caller's standard output stream.</summary>
 public sealed class SqlCopyToExpression : SqlQueryExpression
 {
-    internal SqlCopyToExpression(SqlTableReference table, IReadOnlyList<string> columns, SqlCopyOptions options, Location? location)
+    private readonly object _source;
+
+    internal SqlCopyToExpression(SqlTableReference? table, IReadOnlyList<string> columns, SqlCopyOptions options,
+        Location? location, SqlQueryBodyExpression? query = null)
         : base(SqlQueryCommandType.CopyTo, null, location)
     {
-        Table = table;
+        _source = (object?)table ?? query!;
         Columns = Array.AsReadOnly(columns.ToArray());
         Options = options;
     }
 
-    /// <summary>Gets the source table.</summary>
-    public SqlTableReference Table { get; }
+    /// <summary>Gets the source table for a table export.</summary>
+    public SqlTableReference? Table => _source as SqlTableReference;
+
+    /// <summary>Gets the source query for a parenthesized query export.</summary>
+    public SqlQueryBodyExpression? Query => _source as SqlQueryBodyExpression;
 
     /// <summary>Gets the ordered column list; empty selects every live column.</summary>
     public IReadOnlyList<string> Columns { get; }

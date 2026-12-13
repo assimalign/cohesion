@@ -433,8 +433,7 @@ TIMESTAMP assignment returns Kind Unspecified; TIMESTAMPTZ preserves its offset,
 
 The expanded built-in CAST matrix uses the existing scalar type tags and result metadata.
 Wire tests cover float, temporal, interval, UUID, BYTEA, JSON and JSONB values, canonical text,
-conversion refusals and connection reuse after a floating arithmetic overflow. JSONB remains
-validated UTF-8 bytes with byte equality; there is no new wire encoding.
+conversion refusals and connection reuse after a floating arithmetic overflow. A JSONB result carries its canonical UTF-8 text in the existing binary cell with JSONB column metadata. The SQL cast or destination column supplies the JSONB type for an input parameter.
 
 ## RETURNING and affected counts (#1117)
 
@@ -477,7 +476,11 @@ SQL transactions currently use ordinary `BEGIN`, `COMMIT` and `ROLLBACK` command
 on one connection. The wire protocol does not expose a durable transaction token,
 status lookup or replay deduplication. A connection loss after the server publishes
 COMMIT but before the response reaches the client has an unknown outcome. Client
-exceptions do not promise that a failed COMMIT left no writes. Callers must reconcile
+transport errors cannot establish the outcome. A server-reported CS03039 from COMMIT
+names the deferred foreign key and confirms that the server rolled back every write.
+The existing error and diagnostic frames are followed by Ready idle. A second BEGIN
+can use the same physical connection. Returning a connection with pending checks
+rolls it back through the pool's ordinary reset. Callers must reconcile
 an uncertain outcome through application state before deciding whether to retry;
 the client provides no automatic replay or reconciliation operation.
 
@@ -603,7 +606,7 @@ observers override the hooks as `protected internal`, which the project's test-o
 
 ## COPY stream consumer (#1724)
 
-SqlConnection.CopyToAsync copies a negotiated table export to a caller-owned Stream and returns
+SqlConnection.CopyToAsync copies a negotiated table or query export to a caller-owned Stream and returns
 the verified data-row count. The API accepts a destination, so DatabaseProtocolExchange owns
 one admitted transfer and hands it bounded frames directly, without an independent download
 queue. Each frame is acknowledged only after destination delivery, bounding the server's

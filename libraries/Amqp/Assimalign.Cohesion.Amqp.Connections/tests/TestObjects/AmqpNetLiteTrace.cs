@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Text.RegularExpressions;
 using System.Threading;
+using System.Threading.Tasks;
 
 using Xunit.Abstractions;
 
@@ -12,28 +13,33 @@ namespace Assimalign.Cohesion.Amqp.Connections.Tests;
 
 /// <summary>
 /// Routes AMQPNetLite's frame trace into the running test's output, so a failing interoperability test shows
-/// every frame the peer sent and received, in order, as the peer decoded them. That is what tells a Cohesion
+/// every frame the peer sent and received as the peer traced it. That is what tells a Cohesion
 /// defect (a frame Cohesion should not have sent, or one it failed to accept) from a feature the peer does not
-/// support (the peer refusing with <c>amqp:not-implemented</c>, or never sending the frame). A test that asserts
-/// on the exchange itself reads the frames from <see cref="Frames"/>.
+/// support (the peer refusing with <c>amqp:not-implemented</c>, or never sending the frame). A test can read
+/// <see cref="Frames"/> or use <see cref="WaitForLinkFramesAsync"/> to wait for the link frames it expects.
 /// </summary>
 /// <remarks>
 /// AMQPNetLite's trace is a static field, so only one test may own it; the tests that attach it run in
 /// <see cref="AmqpInteropCollection"/>, which is never parallelized.
+/// <c>RECV</c> lines follow wire order. <c>SEND</c> lines follow wire order when the frames are sent from
+/// one thread. A <c>SEND</c> line can lag behind the frame because AMQPNetLite traces it after handing it
+/// to the transport.
 /// </remarks>
 internal sealed partial class AmqpNetLiteTrace : IDisposable
 {
     private static readonly Lock _sync = new();
+    private static readonly List<string> _linkFrames = [];
     private static ITestOutputHelper? _output;
     private static List<string>? _frames;
+    private static TaskCompletionSource? _linkFramesChanged;
 
     private AmqpNetLiteTrace()
     {
     }
 
     /// <summary>
-    /// Gets the frames the peer sent and received since the trace was attached, in order, each as AMQPNetLite
-    /// traced it: <c>SEND</c> or <c>RECV</c>, the channel, then the performative and its fields.
+    /// Gets the frames the peer sent and received since the trace was attached, in trace order. Each line
+    /// contains <c>SEND</c> or <c>RECV</c>, the channel, then the performative and its fields.
     /// </summary>
     public IReadOnlyList<string> Frames
     {
@@ -47,30 +53,34 @@ internal sealed partial class AmqpNetLiteTrace : IDisposable
     }
 
     /// <summary>
-    /// Gets the <c>attach</c> and <c>detach</c> frames of <see cref="Frames"/>, each as its direction and
-    /// performative, with <c>closed</c> after a detach that closes its link: <c>RECV attach</c>,
-    /// <c>SEND detach closed</c>.
+    /// Waits for the trace to hold at least the requested number of <c>attach</c> and <c>detach</c> frames.
     /// </summary>
-    public IReadOnlyList<string> LinkFrames
+    /// <param name="count">The minimum number of link frames to wait for.</param>
+    /// <param name="cancellationToken">The token that cancels the wait.</param>
+    /// <returns>A snapshot with each frame's direction, performative, and <c>closed</c> flag for a closing detach.</returns>
+    /// <exception cref="ArgumentOutOfRangeException">The count is negative.</exception>
+    /// <exception cref="OperationCanceledException">The token was canceled.</exception>
+    public async Task<IReadOnlyList<string>> WaitForLinkFramesAsync(int count, CancellationToken cancellationToken = default)
     {
-        get
+        ArgumentOutOfRangeException.ThrowIfNegative(count);
+
+        while (true)
         {
-            List<string> frames = [];
+            cancellationToken.ThrowIfCancellationRequested();
+            Task framesChanged;
 
-            foreach (string frame in Frames)
+            lock (_sync)
             {
-                Match match = LinkFrame().Match(frame);
-
-                if (match.Success)
+                if (_linkFrames.Count >= count)
                 {
-                    string performative = match.Groups["performative"].Value;
-                    bool closes = performative == "detach" && frame.Contains("closed:True", StringComparison.Ordinal);
-
-                    frames.Add($"{match.Groups["direction"].Value} {performative}{(closes ? " closed" : string.Empty)}");
+                    return [.. _linkFrames];
                 }
+
+                _linkFramesChanged ??= new(TaskCreationOptions.RunContinuationsAsynchronously);
+                framesChanged = _linkFramesChanged.Task;
             }
 
-            return frames;
+            await framesChanged.WaitAsync(cancellationToken);
         }
     }
 
@@ -85,6 +95,8 @@ internal sealed partial class AmqpNetLiteTrace : IDisposable
         {
             _output = output;
             _frames = [];
+            _linkFrames.Clear();
+            _linkFramesChanged = null;
             NetLite.Trace.TraceLevel = NetLite.TraceLevel.Frame | NetLite.TraceLevel.Error;
             NetLite.Trace.TraceListener = Write;
         }
@@ -100,6 +112,8 @@ internal sealed partial class AmqpNetLiteTrace : IDisposable
             NetLite.Trace.TraceLevel = 0;
             _output = null;
             _frames = null;
+            _linkFrames.Clear();
+            _linkFramesChanged = null;
         }
     }
 
@@ -111,9 +125,21 @@ internal sealed partial class AmqpNetLiteTrace : IDisposable
 
         lock (_sync)
         {
-            if (level == NetLite.TraceLevel.Frame)
+            if (level == NetLite.TraceLevel.Frame && _frames is not null)
             {
-                _frames?.Add(line);
+                _frames.Add(line);
+
+                Match match = LinkFrame().Match(line);
+
+                if (match.Success)
+                {
+                    string performative = match.Groups["performative"].Value;
+                    bool closes = performative == "detach" && line.Contains("closed:True", StringComparison.Ordinal);
+
+                    _linkFrames.Add($"{match.Groups["direction"].Value} {performative}{(closes ? " closed" : string.Empty)}");
+                    _linkFramesChanged?.SetResult();
+                    _linkFramesChanged = null;
+                }
             }
 
             try

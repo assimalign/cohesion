@@ -38,9 +38,15 @@ CTAS, quota-zero and exact grant boundaries, crash-image convergence and during-
 live-heap checks that reject retained partition rows and per-row boxes. Oversized single
 partitions retain the existing window refusal pending paged partition access.
 
-## COPY table export grammar (#1724)
+## COPY export grammar
 
-SqlCopyToExpression retains the ordered table column list and immutable resolved SqlCopyOptions.
+SqlCopyToExpression carries a table with an ordered column list or a query body. The
+query form parses SELECT, set operations and WITH through the ordinary query grammar.
+Its capability scan begins inside the opening parenthesis and ends at the matching close,
+so a root CTE and nested SELECTs have the same scope as in a standalone query.
+Both forms retain immutable resolved SqlCopyOptions and use the existing COPY TO STDOUT
+profile clause. SELECT INTO and utility statements have permanent refusals CS01077 and
+CS01078. Data-modifying statements and CTE bodies use CK00001.
 COPY and its option words remain contextual, preserving every existing identifier and persisted
 expression. The profile adds COPY TO STDOUT beside TRUNCATE (+1 clause). The parser validates
 option duplicates and incompatibilities before execution; the renderer emits explicit defaults.
@@ -84,9 +90,18 @@ covers default ORDER BY against default indexes on primary keys and filtered nul
 persisted contract; earlier artifacts are refused, with no upgrade reader.
 
 
-The current record-space format is 39; index predicates are persisted by Sql, independently
+The current record-space format is 42; index predicates are persisted by Sql, independently
 of this parser assembly. Earlier catalog formats are refused without conversion.
 
+
+## Included index columns
+
+`SqlCreateIndexExpression.IncludedColumns` retains the ordered names after the key list
+and before the optional predicate. INCLUDE is contextual. The parser shares the strict
+parenthesized column-name grammar used by INSERT. The renderer quotes each identifier
+and writes the clause in the same position. The key and key-order lists continue to
+describe only comparison keys. SQL format 41 introduced catalog storage for the included names.
+Compiled-schema v12 has no INCLUDE field. The profile measures CREATE INDEX INCLUDE separately.
 
 ## Partial index grammar (#1630, SQ-P1/SQ-P2)
 
@@ -211,7 +226,7 @@ CREATE/ALTER/DROP SEQUENCE use sealed statement leaves and a closed option list 
 
 ## Sequence catalog review (#1717)
 
-DIALECT.md distinguishes format 27's TYPE default-assignment flag from current format 39's
+DIALECT.md distinguishes format 27's TYPE default-assignment flag from current format 42's
 sequence records. Existing-sequence relation collisions use CS03070 (42P07) and identify the
 existing kind; table-on-table collisions retain their existing identity. The engine conformance
 regressions exercise CREATE TABLE, CTAS, RENAME and CREATE VIEW at this boundary. Sequence SQL
@@ -402,7 +417,7 @@ bodies. This is an engine binding rule; syntax and persisted representations are
 SqlUpdateExpression.From and SqlDeleteExpression.Using retain comma items and existing relation/join
 variants without adding a public construction bridge. Shared parsing and canonical source rendering
 preserve SELECT behavior and DML round trips, including WITH, derived bodies and RETURNING. The
-capability scan admits read-source queries while keeping SET/RETURNING subquery exclusions.
+capability scan admits read-source queries and scalar SET assignments. RETURNING retains its subquery exclusion.
 Visible source OLD/NEW names mask pseudo-relations. The profile now advertises UPDATE FROM and
 DELETE USING; DIALECT.md records pre-write CS05068 and physical-target DELETE deduplication.
 Joined execution uses target-outer predicate pushdown/costing, one materialization per CTE, and
@@ -437,6 +452,17 @@ MATCH SIMPLE null keys and input-satisfied self-keys require no parent probe; re
 ON CONFLICT uses refreshed probe visibility. Engine conformance cases exercise empty UPDATE,
 empty INSERT SELECT and all-null FK inserts across a retained parent rewrite. Grammar, AST,
 diagnostic identities and format 26 are unchanged.
+
+## SELECT quantifiers
+
+`SqlSelectExpression.IsDistinct` covers both DISTINCT forms. `DistinctOn` exposes the key
+expressions in source order and is empty for plain DISTINCT, explicit ALL and default SELECT.
+The internal constructor and read-only key list preserve this relationship. Keys share the
+optional grouping/window storage so ordinary queries keep their allocation size.
+`SqlQueryParser` reads the quantifier at the start of each SELECT body, before TOP.
+`SqlExpressionRenderer` writes the key list for DISTINCT ON and omits the default ALL,
+including in stored view definitions. Binding, group selection and pagination are described
+in [DIALECT.md](DIALECT.md#distinct-on).
 
 ## Bounded SELECT evaluation (#1523)
 
@@ -520,8 +546,8 @@ DIALECT specifies execution and errors.
 ## CREATE modifier dispatch (#1124 review)
 
 CREATE examines the object word after modifiers before choosing the view parser.
-Excluded TEMP/TEMPORARY TABLE and OR REPLACE FUNCTION constructs keep their own
-CK00001 names. View input references are serialized from their engine bindings;
+OR REPLACE FUNCTION dispatches to the function parser. TEMP and TEMPORARY TABLE
+keep their own CK00001 names. View input references are serialized from their engine bindings;
 ORDER BY output aliases remain output references. DIALECT.md specifies frozen view
 metadata and isolated bind failures.
 
@@ -578,7 +604,6 @@ FILTER and Boolean/statistical aggregates (#1720, SQ-H1) extend this representat
 SqlFunctionCallExpression.Filter retains the optional condition, including depth and source
 extent. Rendering, semantic child walks, aggregate-level correlation and persisted equality
 include it. FILTER adds one named clause and nine function names join the executable profile.
-The profile has 59 declared clauses, or 64 including the five documented exclusions.
 Aggregate windows and their FILTER execute; window calls inside a plain aggregate's FILTER fail
 with CS05076 and inside a window aggregate's FILTER with CS05077 (both 42P20). The catalog owns aggregate
 admission (CS05072 for FILTER on scalar calls); a same-scope aggregate in the condition is
@@ -613,6 +638,11 @@ specifies filtering, aggregation and wildcard refusal. No profile count changes.
 Column DEFAULT uses the restricted comparison/distinct expression grammar, leaving following column constraints
 unconsumed (PostgreSQL gram.y:4032-4037). Parentheses, CAST and scalar calls execute; the
 engine enforces variable-free definitions and volatility. NO and ACTION are contextual words.
+SqlConstraintDefinition retains IsDeferrable and InitiallyDeferred. SqlTransactionExpression represents
+SET CONSTRAINTS with an ordered selection of schema and constraint names or an empty selection for ALL.
+Its mode and the foreign-key timing attributes use contextual words. The renderer preserves qualified
+names and writes each deferrable key's initial mode after the referential actions.
+
 The five delete actions are retained in the AST; omitted references use NoAction (#1121).
 SET column lists retain CK00001. The profile and live clause corpus add exactly three clauses.
 
@@ -635,8 +665,7 @@ is the issue's approved public-profile option; no visibility grant or public int
 
 The UPDATE and DELETE dialect rows specify the same target qualifier rule as SELECT:
 an alias hides the base relation name, and unknown qualifiers fail with located CS01015
-before any mutation. The engine supplies relation bindings; parser shapes are unchanged. #1113 adds correlated and uncorrelated WHERE subqueries; the existing
-CK00001 refusal is retained for UPDATE SET. PostgreSQL `parse_relation.c:3759`
+before any mutation. The engine supplies relation bindings for WHERE subqueries and scalar SET children. PostgreSQL `parse_relation.c:3759`
 is the reference for the hidden-name rule.
 
 ## NATURAL joins and qualified SELECT wildcards (#1792, SQ-J3)
@@ -648,8 +677,8 @@ combinations and keeps direct mutation sources excluded. Qualified stars parse o
 standalone SELECT targets; generic expression parsing and RETURNING retain CK00001.
 The renderer round-trips both forms for binding, while CREATE VIEW stores only their
 expanded forms. The natural/lateral identifier corpus confirms unchanged canonical quoting.
-NATURAL and LATERAL each have a measured clause. The profile covers 93 of 94 declared
-clauses. Zero-name LEFT/RIGHT retain ON TRUE; FULL retains its executable-subset refusal.
+NATURAL and LATERAL each have a measured clause. Foreign-key timing and SET CONSTRAINTS (#1794) add two more. The profile covers
+all 98 declared clauses, including SELECT ALL, SIMILAR TO and CREATE INDEX INCLUDE. Zero-name LEFT/RIGHT retain ON TRUE; FULL retains its executable-subset refusal.
 Star aliases are discarded as in PostgreSQL parse_target.c:148-152. A star followed by
 a row-expression operator keeps the QualifiedStarContext CK00001 refusal. NATURAL never
 consumes ON, allowing INSERT SELECT ON CONFLICT and retaining syntax errors elsewhere.
@@ -675,8 +704,7 @@ and the live JOIN conformance case cover system-to-system joins.
 `SqlExplainExpression` wraps a SELECT, INSERT, UPDATE or DELETE tree, retains the source text,
 and reports `SqlQueryCommandType.Explain`. The parser handles the prefix once, then uses the
 ordinary statement parser and terminator check. Capability scanning classifies the wrapped
-statement, so supported subqueries remain supported and excluded UPDATE SET subqueries stay
-excluded. DDL, transactions, nested EXPLAIN and ANALYZE receive `CK00001`. The wrapped
+statement, including subqueries in assignments, VALUES rows and counts. DDL, transactions, nested EXPLAIN and ANALYZE receive `CK00001`. The wrapped
 statement's nesting measure remains subject to the engine's existing limit. SqlClauses.Explain,
 the statement corpus and the live conformance case change together; DIALECT.md is the contract.
 The engine's deferred-provisioning admission walks the wrapped statement before binding, just
@@ -694,7 +722,7 @@ Rendering and tree dumps retain the whole body, including set operations.
 SqlClauses.QuantifiedComparison adds one measured profile clause beside Subquery.
 ANY/SOME remain contextual words in the recognized vocabulary for array refusals;
 their existing canonical identifier quoting stays stable. Row values retain the
-existing syntax refusal and excluded subquery positions keep CK00001. DIALECT.md
+existing syntax refusal. Quantified operands in scalar-only assignment, VALUES and count positions retain CK00001. DIALECT.md
 specifies truth tables, comparison rules and materialization. No format changes.
 
 ## Derived relation AST (#1113, part b)
@@ -707,8 +735,8 @@ checks full output-name width and rejects blank names with CS05013 before execut
 Rendering and query depth visit every body. Derived-name classification waits for
 catalog binding: only actual sibling references require LATERAL, enclosing-query
 references resolve through the lexical scope chain, and unknown/hidden names retain CS01015.
-Correlated and uncorrelated UPDATE/DELETE WHERE children use ordinary subquery grammar;
-UPDATE SET subqueries and direct LATERAL sources in joined mutations retain CK00001.
+Correlated and uncorrelated UPDATE/DELETE WHERE and scalar UPDATE SET children use the ordinary
+subquery grammar. Direct LATERAL sources in joined mutations retain CK00001.
 
 `SqlDerivedTableReference.IsLateral` records sibling visibility on the existing sealed
 derived node. The parser recognizes the keyword in the relation grammar and parses its
@@ -778,9 +806,9 @@ Parse the declared dialect into a stable, fully-typed AST that planners, catalog
 tooling, and the SDK schema compiler can rely on. "Declared" is the operative word:
 [DIALECT.md](DIALECT.md) is a contract, not aspiration — the parser, the matrix,
 and the conformance corpus change together, and anything outside the matrix fails
-loudly instead of half-parsing. `SqlLanguageProfile.Instance` is the executable
-contract: it owns the SQL keyword/function tables and opts into only the clauses
-the parser implements today. Recognized clauses outside that set produce the shared
+loudly instead of half-parsing. `SqlLanguageProfile.Instance` owns the lexical keyword
+and function tables and the implemented clauses. The engine catalog also binds
+scalar functions that use ordinary identifier-call syntax. Recognized clauses outside that set produce the shared
 `CK00001` model-specific diagnostic; `CS00002` remains the unknown-command diagnostic.
 
 ## Why-this-not-that decisions
@@ -815,7 +843,7 @@ Pagination (#1107) normalizes LIMIT, FETCH and the D1 TOP lexical alias into the
 Limit/Offset fields and count validator, with a nullable SqlLimitSyntaxKind on SELECT
 so tools and conformance distinguish the syntax family. No extra plan or executor is needed.
 FIRST stays contextual. Unparenthesized TOP consumes one integer or parameter, while
-TOP (expression) uses the ordinary pagination subquery ban. Canonical output uses
+TOP (expression) accepts an uncorrelated scalar subquery, as do LIMIT, OFFSET and FETCH. Canonical output uses
 LIMIT before OFFSET, FETCH FIRST n ROWS ONLY and TOP (n), preserving the syntax kind
 rather than source trivia. FETCH consumes a primary expression or signed numeric constant,
 following PostgreSQL src/backend/parser/gram.y:13674-13696; compound counts require
@@ -894,6 +922,8 @@ common-typed merged expressions and modifier clearing for USING. Qualified SELEC
   valid forms (including year-month intervals) report CK00001, invalid contents
   CS00008, both at the complete literal. Canonical rendering retains typed prefixes
   so persisted-expression equivalence checks kind and value without losing type.
+  A JSONB typed string lowers to SqlCastExpression over an ordinary string literal.
+  The catalog renders it as CAST and the engine's JSONB conversion validates it.
   TIME and INTERVAL plain-string assignment share these readers with CAST (#1422).
   An unqualified bare signed interval number means seconds, following PostgreSQL's
   DecodeInterval default (src/backend/utils/adt/datetime.c:3625-3657). DATE and timestamp
@@ -972,6 +1002,17 @@ Types live in `Assimalign.Cohesion.Database.Sql.Language`, matching the assembly
 name (the repo rule). Earlier scaffolding used `...Database.Language.Sql`; the
 rename happened before external consumers existed.
 
+## Scalar subqueries in assignments, VALUES and counts
+
+The scalar query grammar supplies the existing expression node in each position. Its depth
+contributes to both the 32-level subquery bound and the statement expression limit. The live
+profile remains 98/98. The language adds no public syntax node or vocabulary entry.
+
+CHECK and DEFAULT grammar productions identify the declaration while their expression parses.
+Encountering a query there reports CS01075 or CS01076 at the child before relation binding.
+Domain DEFAULT keeps its unary/literal syntax. Column DEFAULT keeps its restricted expression
+grammar so the parser still recognizes a following column constraint.
+
 ## Written-row projections (#1117)
 
 The three DML nodes expose optional Returning lists. Parsing shares the SELECT list
@@ -986,7 +1027,7 @@ its ordinary bare output alias before SET.
 
 CORRESPONDING, nested or data-modifying CTEs,
 FROM FIRST/LAST, LATERAL table functions and direct joined mutation sources,
-UPDATE SET subqueries,
+row-valued SET assignments, ON CONFLICT DO UPDATE subqueries,
 RETURNING subqueries/OLD/NEW/INTO and cost-hint syntax.
 Each is an additive dialect extension when its engine feature
 lands.
@@ -1289,10 +1330,20 @@ reflection, no grammar codegen.
 
 ## E4 grammar
 
-SqlQueryParser.Definitions parses single-expression CREATE FUNCTION, DROP FUNCTION with its
-parameter-type signature, and CREATE/DROP DOMAIN. Immutable AST nodes carry bodies, domain
-checks/defaults and declaration attributes. Syntax belongs here; namespace, volatility, recursion,
-ownership and binding belong to the engine. DIALECT.md defines the supported clauses and errors.
+SqlQueryParser.Definitions parses CREATE [OR REPLACE] FUNCTION, DROP FUNCTION with its
+parameter-type signature, and CREATE/DROP DOMAIN. SqlCreateFunctionExpression.OrReplace
+distinguishes a replacement request from an ordinary CREATE. Both RETURN and the single
+RETURN inside BEGIN ATOMIC produce the same Body expression. The block consumes its own
+semicolon, leaving END and any statement terminator distinct for completeness checks.
+The capability scan treats a scalar query body as a query only after the parser has recognized
+that shape. A CHECK or DEFAULT still rejects a subquery at its original SELECT token.
+
+LANGUAGE, SQL and ATOMIC remain contextual to preserve identifier spelling. SQL is the only
+language, so an explicit LANGUAGE SQL clause needs no stored flag. The two body spellings
+reuse scalar expression parsing, depth measurement and canonical rendering. The profile
+remains at 98/98 clauses. The engine binds dependencies, checks ownership and enforces
+volatility and recursion rules. [DIALECT.md](DIALECT.md#sql-definitions-and-declared-scripts-e4)
+specifies the accepted forms and diagnostics.
 Function parameter and return type text retains identifier delimiters until the engine resolves
 it, so a quoted type name's punctuation cannot be mistaken for type arguments.
 
@@ -1377,8 +1428,7 @@ The DIALECT records every effective default and the exact PostgreSQL source anch
 Context conversion validates the original DOM through the N1 reader, applies last-duplicate
 membership and UTF-8 length/binary wildcard order during traversal, and serializes only
 selected results. Pooled input and direct Unicode-escape validation keep narrow-path
-allocation flat in unselected padding. Stored JSONB,
-its equality and arrows remain unchanged. Input conversion precedes error handling;
+allocation flat in unselected padding. JSONB paths read the canonical UTF-8 stored by the engine. Input conversion precedes error handling;
 ON ERROR covers path/cardinality and result coercion only. ERROR ON EMPTY, behavior
 failures, cancellation and budget failures escape. Result conversions reuse the local
 cast registry, modifiers and domain checks without a new assembly boundary. $name, @name
@@ -1407,9 +1457,9 @@ Nested statements retain separate work and memory ledgers.
 | CS02081 | Invalid or unsupported path before rows (42601/0A000) |
 | CS02082 | Strict accessor structural error (2203A) |
 | CS02083 | ERROR ON EMPTY (2203F) |
-| CS02084 | Context jsonb number exceeds exponent, precision or scale bounds (22003) |
+| CS02084 | JSONB input or path context number exceeds exponent, precision or scale bounds (22003) |
 | CS05093 | Result cardinality or scalar-kind error (22034/2203B) |
-| CS05094 | Path size, statement work or memory budget (54000) |
+| CS05094 | Path size, statement work or memory budget, or JSONB normalization budget (54000) |
 
 
 ## JSON access (#1722, SQ-N1)
@@ -1417,9 +1467,12 @@ Nested statements retain separate work and memory ledgers.
 The existing SqlBinaryExpression gains JsonAccess and JsonTextAccess operators at the
 left-associative generic-operator rung. SQL combines the existing RightArrow token
 with an immediately adjacent GreaterThan token for ->>; shared lexer/token/profile
-values and keyword reservations do not change. SqlIsJsonExpression carries one operand,
-negation and SqlJsonKind (default VALUE); its IS precedence and nesting use the existing
-predicate machinery. UNIQUE KEYS variants remain a named CK00001 capability refusal.
+values and keyword reservations do not change. SqlIsJsonExpression carries one operand, negation,
+SqlJsonKind (default VALUE) and WithUniqueKeys. The parser consumes WITH or WITHOUT
+when followed by UNIQUE, with optional KEYS. It leaves keyword reservations and the
+IS precedence and nesting rules in place. Omission and WITHOUT share the same false
+flag. Rendering emits WITH UNIQUE KEYS for the true flag. The modifier adds no profile
+clause to the existing 98 declared clauses.
 
 The engine binds dedicated JSON leaves, retaining JSON/JSONB identity without widening
 ordinary bound-node layouts. All scalar walkers traverse the new predicate operand,
@@ -1429,22 +1482,25 @@ positions (#1788), records the selector overload, and folds adjacent bound arrow
 validated document. Alternatives convert at each boundary, with unknown literals converted
 during binding even when skipped; all-unknown sets become TEXT. CS02080 covers incompatible
 declared alternatives in every position. DDL binds definitions before publication; grouped
-output normalization and statistical transitions retain their established contracts. Source syntax and canonical rendering are unchanged. DIALECT.md records unknown
+output normalization and statistical transitions retain their established contracts. DIALECT.md records unknown
 literal coercion and the CS02080 declared-type mismatch refusal; the conformance corpus covers
 common selectors and JSON partial predicates.
 The shared reader validates complete input with strict UTF-8 and maximum depth 128;
 missing/wrong-container results, JSON null and SQL NULL remain distinct. The dialect
 specifies extraction, Unicode conversion and numeric/Boolean cast rules and PostgreSQL
-source anchors. JSONB storage, comparison and raw serialization remain unnormalized.
-Scalar JSONB roots follow the owner's non-array NULL rule at indexes 0/-1; the local
-PostgreSQL implementation instead indexes its internal raw-scalar wrapper there.
+source anchors. JSONB casts and assignments normalize to canonical UTF-8. Arrow and
+path access preserve the selected canonical spelling. JSON keeps the input text.
+SQL format 42 stores JSONB comparison keys in structural order. Scalar JSONB roots
+return NULL for array indexes 0 and -1. PostgreSQL can index its scalar wrapper there.
 
-Canonical rendering writes arrows and an explicit predicate kind. The persisted-format
-audit compared 12,951 accepted baseline statements at 311cdf224 with zero canonical
-changes and fixed points in both assemblies. Existing interpretation and stored syntax
-are unchanged; no format bump or compatibility reader is needed. Views, defaults and
-CHECK constraints containing the new forms round-trip across restart. JSON assignment
-admission now refuses malformed input; it does not rewrite existing row bytes.
+Canonical rendering writes arrows and an explicit predicate kind. The binder carries
+the uniqueness flag into evaluation and the planner includes it in grouping,
+persisted-expression equivalence and partial-index proofs. The predicate still has
+one child, so statement walks visit only the operand. With UNIQUE KEYS, a streaming
+reader retains a set of decoded names for each open object, discarding the set when
+that object ends. On JSONB the first byte determines the root kind and normalization
+already establishes uniqueness. Views and CHECK constraints persist the explicit
+modifier and restore the same predicate on reopen.
 
 | Code | Condition |
 | --- | --- |
@@ -1458,6 +1514,33 @@ negative/boundary indexes, wrong containers, duplicate keys and Unicode escapes.
 Deterministic three-round allocation minima prove linear input-size allocation; existing
 Release query/DML guards protect non-JSON paths. No reflection, JsonSerializer, public
 interface, cross-assembly visibility grant or wire value type is introduced.
+
+## Regular-expression predicates and exponentiation
+
+The SQL parser recognizes the adjacent punctuation of `~`, `~*`, `!~` and
+`!~*` at the left-associative generic operator level. Four appended members
+of SqlBinaryOperator identify these forms for the engine and canonical renderer.
+The shared lexer continues to expose its original tokens. Prefix `~` retains
+its bitwise meaning. The SQL pattern predicate shares SqlLikeExpression's
+operand, pattern, optional escape and negation fields. Its IsSimilar flag selects
+SIMILAR TO syntax at the LIKE precedence level. SqlClauses.SimilarTo adds one
+measured clause. The positional word SIMILAR can still name a column or table
+and retains its original canonical spelling.
+
+The power precedence level sits between multiplication and COLLATE. The parser
+builds a POWER function call for each left-associated `^`, so binding, evaluation,
+type inference, expression depth and persisted canonical SQL use the existing
+function path. See [regular expressions](DIALECT.md#regular-expressions) for the
+engine's admitted ARE and SQL patterns and scalar matching semantics.
+
+The scalar regular-expression names use the ordinary identifier-call grammar.
+The function catalog supplies their 21 overloads. Keeping the names out of the
+lexical function table lets columns, aliases and migration identifiers with
+these spellings retain their canonical SQL. There are 81 measured executable
+function names, 76 lexical function tokens, 115 keywords and 98 declared clauses.
+The existing function-call node and renderer handle views, CHECK constraints,
+defaults and partial-index predicates. SQL record-space format 40 and
+compiled-schema v12 continue to read these representations.
 
 ## Integer bitwise operators (#1721, SQ-O2)
 
@@ -1516,8 +1599,7 @@ while still matching _. The two index-backed insensitive transforms remain uncha
 PostgreSQL src/backend/parser/gram.y:904-914 supplies precedence; like.c:186-221 supplies
 determinism admission and lowercasing. The shared lexer is unchanged. All three language profiles
 pin ::, adjacent colons and ~~* token sequences; GQL labels retain their colon grammar.
-SQ-O2 consumes # in SQL syntax; ^ retains its named CK00001 lexical refusal as
-exponentiation (PostgreSQL src/include/catalog/pg_operator.dat:2119,2300). No public interface,
+SQL consumes # and ^ in its expression grammar. No public interface,
 diagnostic identity, format or wire layout is added.
 Persisted-expression equality and grouping identity distinguish LIKE from ILIKE. Existing
 persisted canonical text, including contextual ilike identifiers and REGCLASS casts, keeps its form.
@@ -1528,8 +1610,7 @@ Dedicated SqlDistinctExpression and SqlBooleanTestExpression nodes retain negati
 SqlTruthValue selects TRUE, FALSE or UNKNOWN. SqlLikeExpression adds an optional Escape
 operand. Depth accounting, canonical rendering and the complete tree dump include every
 operand. The parser uses PostgreSQL's IS/comparison/predicate/ESCAPE ladder and separates
-concatenation from addition; no named clause or keyword is added. SIMILAR is refused
-positionally, so ordinary identifier quoting stays unchanged. ISNULL/NOTNULL are likewise
+concatenation from addition; no named clause or keyword is added. SIMILAR is recognized positionally before TO. Ordinary identifier quoting stays unchanged. ISNULL/NOTNULL are likewise
 postfix capability refusals. Both list and subquery IN/NOT IN forms complete at the
 closing parenthesis and can feed another predicate (gram.y:15632-15668); binary
 comparison, distinct, LIKE and BETWEEN rungs still refuse chaining once at the second operator. Unary signs

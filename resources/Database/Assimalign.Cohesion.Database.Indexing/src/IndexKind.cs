@@ -20,4 +20,9 @@ public enum IndexKind : byte
     /// A term dictionary and its compressed, versioned posting lists.
     /// </summary>
     Posting = 2,
+
+    /// <summary>
+    /// A hierarchical navigable small-world graph for approximate nearest-neighbor search.
+    /// </summary>
+    Hnsw = 3,
 }

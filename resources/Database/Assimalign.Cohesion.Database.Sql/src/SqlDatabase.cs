@@ -171,7 +171,7 @@ public sealed partial class SqlDatabase : DatabaseInstance
         // touches the database: a definition that does not load fails the open, naming its
         // table, instead of failing an arbitrary later write. Writes reuse these bindings.
         _definitions = new SqlBoundTableCache(_catalog, new SqlFunctionEnvironment(engine.Functions, name, engine.Types), cancellationToken)
-        { StatementMemoryBudget = engine.EngineOptions.StatementMemoryBudget };
+        { StatementMemoryBudget = engine.EngineOptions.StatementMemoryBudget, ExpressionNestingLimit = engine.EngineOptions.ExpressionNestingLimit };
         try
         {
             _definitions.BindCatalog(cancellationToken);

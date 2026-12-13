@@ -394,10 +394,10 @@ internal static class SqlPersistedExpression
         (SqlDistinctExpression a, SqlDistinctExpression b) => a.IsNegated == b.IsNegated,
         (SqlBooleanTestExpression a, SqlBooleanTestExpression b) => a.IsNegated == b.IsNegated && a.TruthValue == b.TruthValue,
         (SqlJsonFunctionExpression a, SqlJsonFunctionExpression b) => SqlPersistedExpression.SameJsonFunction(a, b),
-        (SqlIsJsonExpression a, SqlIsJsonExpression b) => a.IsNegated == b.IsNegated && a.Kind == b.Kind,
+        (SqlIsJsonExpression a, SqlIsJsonExpression b) => a.IsNegated == b.IsNegated && a.Kind == b.Kind && a.WithUniqueKeys == b.WithUniqueKeys,
         (SqlIsNullExpression a, SqlIsNullExpression b) => a.IsNegated == b.IsNegated,
         (SqlBetweenExpression a, SqlBetweenExpression b) => a.IsNegated == b.IsNegated,
-        (SqlLikeExpression a, SqlLikeExpression b) => a.IsNegated == b.IsNegated && a.IsCaseInsensitive == b.IsCaseInsensitive,
+        (SqlLikeExpression a, SqlLikeExpression b) => a.IsNegated == b.IsNegated && a.IsCaseInsensitive == b.IsCaseInsensitive && a.IsSimilar == b.IsSimilar,
         (SqlInExpression a, SqlInExpression b) => a.IsNegated == b.IsNegated &&
             (a.Values is null) == (b.Values is null) && (a.Values?.Count ?? 0) == (b.Values?.Count ?? 0) &&
             SameQuery(a.Subquery, b.Subquery),
@@ -445,7 +445,7 @@ internal static class SqlPersistedExpression
         }
         var first = (SqlSelectExpression)left;
         var second = (SqlSelectExpression)right;
-        return first.IsDistinct == second.IsDistinct && first.IsGroupByDistinct == second.IsGroupByDistinct &&
+        return first.IsDistinct == second.IsDistinct && SameList(first.DistinctOn, second.DistinctOn, AreEquivalent) && first.IsGroupByDistinct == second.IsGroupByDistinct &&
             SameList(first.Columns, second.Columns, (a, b) => Same(a.Alias, b.Alias) && AreEquivalent(a.Expression, b.Expression)) &&
             SameList(first.From, second.From, (a, b) => SameTable(a.Table, b.Table) &&
                 SameList(a.Joins, b.Joins, (x, y) => x.JoinType == y.JoinType && x.IsNatural == y.IsNatural && SameTable(x.Table, y.Table) &&

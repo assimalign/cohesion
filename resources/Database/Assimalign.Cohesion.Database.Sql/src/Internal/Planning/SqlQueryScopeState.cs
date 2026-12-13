@@ -29,6 +29,8 @@ internal sealed class SqlQueryScopeState
     internal int NextScopeId { get; set; }
     internal bool DeferQueryEvaluation { get; set; }
     internal bool HasGroupingCalls { get; set; }
+    // Recorded by the existing function walk so ordinary writes need no second traversal.
+    internal bool HasDmlValueSubquery { get; set; }
     internal Dictionary<SqlSelectExpression, List<SqlBoundGrouping>>? GroupingCalls
     {
         get => (_viewOrGrouping as GroupingState)?.Calls;

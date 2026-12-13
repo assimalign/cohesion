@@ -84,7 +84,7 @@ internal static class Program
         "CAST(CAST('{\"雪\":1}' AS JSONB) AS JSON), TRUE || '', " +
         "CAST(CAST('1.0000000596046448' AS REAL) AS TEXT) FROM customers WHERE Id = 1";
     private static readonly object?[][] _allCasts =
-        [[0.8455124082255701m, new DateTime(2024, 1, 1), new TimeOnly(23, 0), new TimeSpan(1, 2, 3), "\\x00ff", "{\"雪\":1}", "TRUE", "1.0000001"]];
+        [[0.8455124082255701m, new DateTime(2024, 1, 1), new TimeOnly(23, 0), new TimeSpan(1, 2, 3), "\\x00ff", "{\"雪\": 1}", "TRUE", "1.0000001"]];
 
     private const string jsonAccess = "SELECT '{\"a\":[\"café\",null,3]}'::JSON->'a'->>0, " +
         "'{\"a\":[\"café\",null,3]}'::JSONB->'a'->-1, 'null'::JSON->>0, " +
@@ -382,6 +382,13 @@ internal static class Program
     {
         engine.TryGetDatabase(databaseName, out SqlDatabase? database);
         await using SqlDatabaseSession session = await database!.CreateSessionAsync(CancellationToken.None);
+        await session.ExecuteAsync("CREATE TABLE fk_native(id INT PRIMARY KEY, pid INT, CONSTRAINT fk_cycle FOREIGN KEY(pid) REFERENCES fk_native(id) DEFERRABLE INITIALLY DEFERRED)");
+        foreach (var command in new[] { "BEGIN", "INSERT INTO fk_native VALUES(1,2)", "INSERT INTO fk_native VALUES(2,1)", "COMMIT",
+            "BEGIN", "INSERT INTO fk_native VALUES(3,4)" })
+        { await session.ExecuteAsync(command); }
+        CheckFailure("deferred foreign key at commit", await FailureAsync(() => session.ExecuteAsync("COMMIT").AsTask()), "CS03039");
+        Check("deferred cycle and rollback", await RowsAsync(session, "SELECT id FROM fk_native ORDER BY id"), [[1], [2]]);
+        await session.ExecuteAsync("DROP TABLE fk_native");
         await session.ExecuteAsync("CREATE TABLE copy_native(id INT, flag BOOLEAN)");
         await session.ExecuteAsync("INSERT INTO copy_native VALUES(1,TRUE),(2,NULL)");
         using var copyText = new MemoryStream();
@@ -513,6 +520,8 @@ internal static class Program
         await session.ExecuteAsync("INSERT INTO null_ordering VALUES (2, NULL, 'b'), (1, 1, 'a'), (3, 2, 'c')");
         Check("in process: NULLS LAST", await RowsAsync(session, "SELECT id FROM null_ordering ORDER BY x NULLS LAST, id"), [[1], [3], [2]]);
         Check("in process: DESC NULLS FIRST", await RowsAsync(session, "SELECT id FROM null_ordering ORDER BY x DESC NULLS FIRST, id"), [[2], [3], [1]]);
+        Check("in process: DISTINCT ON keeps the highest id per group", await RowsAsync(session,
+            "SELECT DISTINCT ON (id % 2) id FROM null_ordering ORDER BY id % 2,id DESC"), [[2], [3]]);
         Check("in process: aggregate NULL placement", await RowsAsync(session, "SELECT STRING_AGG(name, ',' ORDER BY x NULLS LAST, id) FROM null_ordering"), [["a,c,b"]]);
         Check("in process: SELECT without FROM (#1373)", await RowsAsync(session, "SELECT (SELECT 42) WHERE 1 IN (SELECT 1) AND EXISTS (SELECT NULL)"), [[42L]]);
         Check("in process: recursive LIMIT demand (#1719)", await RowsAsync(session,
@@ -538,6 +547,12 @@ internal static class Program
         Check("in process: SQL/JSON path clauses and coercions", await RowsAsync(session, jsonPaths), _jsonPaths);
         Check("in process: distinct truth tests and ESCAPE", await RowsAsync(session, predicates), _predicates);
         Check("in process: integer bitwise types and precedence", await RowsAsync(session, bitwise), _bitwise);
+        Check("in process: regex built from each row", await RowsAsync(session,
+            "SELECT Name ~ ('^' || SUBSTRING(Name, 1, 1) || '.*$') FROM customers ORDER BY Id"), [[true], [true]]);
+        Check("in process: scalar regex functions and captures", await RowsAsync(session,
+            "SELECT REGEXP_LIKE(Name, 'a', 'i'), REGEXP_COUNT(Name, '.'), REGEXP_INSTR('😀' || Name, '(.+)', 2, 1, 0, '', 1), " +
+            "REGEXP_SUBSTR(Name, '(.)', 1, 1, '', 1), REGEXP_REPLACE('😀' || Name, '^(.).+', '<\\1>') " +
+            "FROM customers WHERE Id = 1"), [[true, 12, 2, "A", "<😀>"]]);
         Check("in process: ordinary invariant LIKE anchors", await RowsAsync(session,
             "SELECT RPAD('a', 200000, 'a') COLLATE invariant LIKE '%a', " +
             "(RPAD('z', 199997, 'z') || 'abc') COLLATE invariant LIKE '%abc%', " +
@@ -714,7 +729,7 @@ internal static class Program
             bool describedBytes = false;
             await foreach (var row in description.GetRowsAsync(CancellationToken.None))
             {
-                describedBytes |= row.GetString(2) == "IndexSeek" && row.GetString(5) == "key_bytes = X'00ABFF'; estimate_kind=exact_probe; probe_entries=0; probe_pages=1";
+                describedBytes |= row.GetString(2) == "IndexOnlyScan" && row.GetString(5) == "key_bytes = X'00ABFF'";
             }
             Check("in process: EXPLAIN binary bounds", describedBytes, true);
         }

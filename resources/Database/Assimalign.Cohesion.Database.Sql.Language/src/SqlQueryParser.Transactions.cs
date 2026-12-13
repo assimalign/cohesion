@@ -17,8 +17,58 @@ public sealed partial class SqlQueryParser
         return name;
     }
 
-    private static bool StartsSetTransaction(TokenLexer lexer)
-        => MoveTypeLookahead(ref lexer) && IsWord(ref lexer, "TRANSACTION");
+    private static bool NextWord(TokenLexer lexer, string word)
+        => MoveTypeLookahead(ref lexer) && IsWord(ref lexer, word);
+
+    private SqlTransactionExpression ParseSetConstraints(ref TokenLexer lexer)
+    {
+        int start = lexer.Current.Position;
+        RequireSchemaClause(ref lexer, SqlClauses.SetConstraints);
+        Advance(ref lexer); // SET
+        Advance(ref lexer); // CONSTRAINTS
+        List<(string? SchemaName, string Name)>? names = null;
+        if (IsWord(ref lexer, "ALL"))
+        {
+            Advance(ref lexer);
+        }
+        else
+        {
+            names = [];
+            do
+            {
+                if (IsWord(ref lexer, "ALL"))
+                {
+                    AddSyntaxDiagnostic(ref lexer, ErrorMessages.ConstraintAllRequiresSingleTarget);
+                }
+                string? schema = null;
+                string name = ReadSetConstraintName(ref lexer);
+                if (lexer.Current.Type == TokenType.Dot)
+                {
+                    Advance(ref lexer);
+                    schema = name;
+                    name = ReadSetConstraintName(ref lexer);
+                }
+                names.Add((schema, name));
+                if (lexer.Current.Type != TokenType.Comma) { break; }
+                Advance(ref lexer);
+            }
+            while (true);
+        }
+
+        bool deferred = IsWord(ref lexer, "DEFERRED");
+        if (deferred || IsWord(ref lexer, "IMMEDIATE")) { Advance(ref lexer); }
+        else { AddExpectedDiagnostic(ref lexer, "DEFERRED or IMMEDIATE"); }
+        return new SqlTransactionExpression(Location.Create(1, 1, start, _lastTokenEnd), names?.ToArray() ?? [], deferred);
+    }
+
+    private string ReadSetConstraintName(ref TokenLexer lexer)
+    {
+        if (lexer.Current.Type == TokenType.QuotedIdentifier && lexer.Current.Value.Length == 2)
+        {
+            AddExpectedDiagnostic(ref lexer, "a nonempty constraint or schema name");
+        }
+        return ReadDdlIdentifier(ref lexer);
+    }
 
     private void ParseTransactionModes(ref TokenLexer lexer, List<SqlTransactionIsolationLevel> levels, bool required)
     {

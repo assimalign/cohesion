@@ -1,0 +1,148 @@
+# IDE tool contract design
+
+## Intent and family map
+
+The contract separates the assemblies compiled into the .NET 11 host from the controls
+in Visual Studio and VS Code. A tool can add a tree, forms, results and query languages
+using a fixed vocabulary. Both shells can render a new tool without a tool-specific
+implementation. A new view kind requires coordination with both shells.
+
+The host references the contract and its tools. The Visual Studio shell and each tool
+reference the contract independently.
+
+```mermaid
+flowchart LR
+    Host["Assimalign.Cohesion.Ide.Host"] --> Contract["Assimalign.Cohesion.Ide"]
+    Host --> Db["Assimalign.Cohesion.Ide.Database"]
+    Db --> Contract
+    VS["Assimalign.Cohesion.VisualStudio"] --> Contract
+```
+
+| Project | Role |
+| --- | --- |
+| `Assimalign.Cohesion.Ide` | Owns tool interfaces, views, JSON payloads and framing. |
+| `Assimalign.Cohesion.Ide.Host` | Owns one window's session, cancellation, request routing and retained rows. |
+| `Assimalign.Cohesion.Ide.Database` | Owns Database settings, wire sessions and presentation of results. |
+| [`Assimalign.Cohesion.VisualStudio`](../../../../extensions/VisualStudio/Assimalign.Cohesion.VisualStudio/docs/DESIGN.md) | Renders host views and binds editor documents to opaque targets. |
+
+All four projects are non-packable. The contract also targets .NET 10 for the Visual
+Studio extension host. Both builds use the same generated wire metadata and framing.
+The host composes tools explicitly so that the
+native compiler can see every implementation. No tool registration or view uses
+runtime assembly discovery.
+
+## Wire boundary
+
+Each frame carries one JSON-RPC 2.0 object. Write an ASCII `Content-Length` header
+with the UTF-8 byte count, then two CRLF pairs and the JSON bytes. Readers ignore
+`Content-Type` and other extension headers. The input limits are 8 KiB for the whole
+header and 64 MiB for the body. This bounds allocation before parsing a declared
+length. A clean EOF returns null. A partial frame, duplicate length, malformed
+header or invalid UTF-8 fails the read. A caller may resume after an invalid UTF-8
+body because the declared bytes have already been consumed. Buffer the input
+stream across reads and serialize access to each output stream across whole frames.
+
+`IdeJsonContext` generates System.Text.Json metadata for the full graph. Member names
+are camel case. Optional nulls are omitted. A shutdown result, the id of an error that
+cannot be attributed to a request and a root change carry explicit nulls. An absent
+request id denotes a notification. The envelope keeps ids and parameters as
+`JsonElement` so the host can echo the original id and select typed parameters by
+method. Settings and command arguments remain tool-owned JSON objects. This keeps
+the contract independent of each tool's configuration schema.
+
+The first request negotiates the integer contract version independently of product
+versions. An illustrative request body for a client with no saved settings follows.
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"cohesion/initialize","params":{"contractVersion":1,"clientName":"editor","clientVersion":"1.0"}}
+```
+
+The host passes each tool its entry from `settings`, or an undefined element when
+absent. Its response advertises the contract, host version and descriptors, including
+each query tool's language list. The following payloads use the same envelope.
+
+| Method | Parameters | Success |
+| --- | --- | --- |
+| `cohesion/tree/children` | `toolId`, optional `parent` | Ordered nodes |
+| `cohesion/panel/open` | `toolId`, `nodeId`, `actionId` | Panel |
+| `cohesion/command/invoke` | `toolId`, `commandId`, `arguments`, optional `nodeId` and `panelId` | Optional panel, message, changed nodes and document instruction |
+| `cohesion/query/execute` | `language`, `text`, `targetNodeId`, optional `selectionStart`, `selectionEnd` and `continueOnError` | Panel |
+| `cohesion/panel/rows` | `panelId`, `tableId`, `offset`, `count` | Rows, total count and `hasMore` |
+| `cohesion/panel/close` | `panelId` | Notification |
+| `$/cancelRequest` | `id` | Notification |
+| `cohesion/tree/changed` | `toolId`, `nodeId` | Host notification |
+| `cohesion/progress` | `id`, `completed`, optional `total` and `text` | Host notification |
+| `cohesion/shutdown` | None | Null after tool disposal |
+| `cohesion/exit` | None | Notification |
+
+Tools can report cumulative progress through the optional `IProgress<ToolProgress>`
+argument to `ITool.InvokeAsync`. The host echoes the request id in `params.id` with
+its original JSON type. A shell can display the short `text` beside a bar showing
+`completed` out of `total`. File transfers count bytes. Without a total, show the
+completed amount with an indeterminate indicator. The host sends at most one update
+per 100 ms per request and delivers the last distinct update before the response.
+
+## Presentation and ownership
+
+`ToolView` declares the `kind` discriminator. The concrete node and open-document
+contracts register their own discriminator too, since they also travel in typed
+responses outside a panel. A panel groups views under an identifier and title.
+Panel ids must be unique across all tools in a window because paging and close
+requests identify the panel without a tool id. The Database tool generates GUIDs.
+Reusing an id replaces that panel's contents.
+
+- `node` supplies a stable opaque identifier, label, optional description, context,
+  expandability and actions. Use `isDefault` on double-click. An action with
+  `invokesCommand` calls the command method with an arguments object, empty when
+  appropriate. Other actions request a panel. The shell maps the semantic icons
+  `database`, `table`, `view`, `folder`, `collection`, `graph`, `key`, `container`,
+  `blob`, `connection`, `local`, `running`, `refresh`, `info` and `lock` to local artwork. Icon ids are open
+  strings so the shell can choose a fallback for an unfamiliar icon.
+- `table` uses display strings and ordered columns with `left`, `center` or `right`
+  alignment. A tool can stop formatting after 10,000 rows and report the original
+  count. The host sends the first 200 rows and pages the retained remainder by
+  zero-based offset. Use `hasMore` to stop, since a truncation warning can accompany
+  a larger total. Close the panel to release it.
+- `properties` supplies ordered name and value pairs.
+- `form` supplies `text`, `multiline`, `password`, `number`, `boolean`, `choice` or `filePath`
+  controls. The shell submits the values under their field ids to the advertised
+  command, preserving the originating node and panel.
+- `fileTransfer` asks the shell to pick an `upload` source or `download` destination.
+  Repeat the command with the original arguments plus the selected local `path`.
+  Cancelling the picker requires no command.
+- `openDocument` binds initial text to a language and target node. The shell assigns
+  the language on open. The contract claims no file extension.
+- `messages` carries status, timings, affected counts and diagnostic locations.
+  Each item has severity `info`, `warning` or `error`.
+  Selections and message ranges use zero-based, half-open UTF-16 offsets in the
+  complete text, preserving the original line endings. Supply both selection bounds
+  or omit both.
+
+Severity, alignment, field kind and transfer direction are enums. Deserialization
+accepts only the exact wire spellings above.
+
+Node and action identifiers use ordinal comparison and reject blank input through
+generated value objects. A default identifier is invalid. Commands return affected
+parents in `changedNodes`. For other changes, `WatchChangesAsync` yields a parent
+id or null to refresh the whole tree. The latter sends an explicit null `nodeId`.
+
+## Failures and extension points
+
+JSON-RPC parse, invalid request, unknown method, invalid parameters and internal
+errors use the standard codes. Tools throw `ToolException` to preserve a protocol
+code and user-facing diagnostic. The host codes are -32002 for uninitialized,
+-32003 for contract mismatch, -32004 for unknown tool, -32005 for unknown node
+and -32800 for cancellation. Execution diagnostics belong in the results panel so
+that successful earlier statements remain visible.
+
+To add a tool, implement the interfaces, assign a unique id and language ids,
+and register the instance at [host composition](../../Assimalign.Cohesion.Ide.Host/src/Internal/Program.cs).
+Observe the supplied cancellation tokens and dispose session resources in
+`DisposeAsync`. The [host design](../../Assimalign.Cohesion.Ide.Host/docs/DESIGN.md)
+describes request ordering and shutdown.
+
+The Database tool uses the same contract for **Running locally** and manual **Connections**.
+Changes to [local connection files](../../Assimalign.Cohesion.Ide.Database/docs/DESIGN.md#running-locally)
+refresh the `local` node. The Visual Studio shell reads tool settings at initialization.
+Interactive connections last until shutdown. Credential storage remains outside this contract.
+Phase 5 adds the language server and wire listing verbs.

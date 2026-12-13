@@ -1,230 +1,186 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
+using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
 
 namespace Assimalign.Cohesion.Resilience;
 
 /// <summary>
-/// A sum type representing a either a <typeparamref name="TResult"/> or <see cref="=Exception"/>.
+/// Represents the result or failure of an operation.
 /// </summary>
-/// <typeparam name="TResult"></typeparam>
-[DebuggerDisplay("{ToString()}")]
-[DebuggerTypeProxy(typeof(Outcome<>.DebuggerView))]
-public readonly struct Outcome<TResult> : IEither
+/// <remarks>
+/// In a pattern <c>switch</c>, handle <typeparamref name="TResult"/> for a non-null result
+/// and <see cref="Exception"/> for a failure. Include a <see langword="null"/> arm to cover
+/// a successful null result and the default outcome.
+/// When <typeparamref name="TResult"/> is non-nullable, always include the <see langword="null"/>
+/// arm because the compiler accepts a switch that omits it without a warning.
+/// </remarks>
+/// <typeparam name="TResult">The type of result produced by the operation.</typeparam>
+[Union]
+[DebuggerDisplay("{ToString(),nq}")]
+[DebuggerTypeProxy(typeof(Outcome<>.DebugView))]
+public readonly struct Outcome<TResult> : IUnion
 {
-    private readonly int _typeIndex = -1;
-    private readonly object? _typeValue;
+    private static readonly bool _isNonNullableValueType =
+        typeof(TResult).IsValueType && Nullable.GetUnderlyingType(typeof(TResult)) is null;
 
+    private readonly TResult _result;
+    private readonly ExceptionDispatchInfo? _exception;
+    private readonly bool _hasResult;
+
+    /// <summary>
+    /// Creates a successful outcome with the specified result.
+    /// </summary>
+    /// <param name="value">The result of the operation, which may be <see langword="null"/>.</param>
     public Outcome(TResult value)
     {
-        _typeIndex = 1;
-        _typeValue = value;
+        _result = value;
+        _hasResult = true;
     }
-
-    public Outcome(Exception exception)
-    {
-        ArgumentNullException.ThrowIfNull(exception);
-
-        _typeIndex = 2;
-        _typeValue = ExceptionDispatchInfo.Capture(exception);
-    }
-
-    int IEither.TypeIndex => _typeIndex;
-    Type IEither.Type => _typeIndex switch
-    {
-        1 => typeof(TResult),
-        2 => AsT2!.GetType(),
-        _ => throw new InvalidOperationException()
-    };
-    object? IEither.Value => _typeValue;
-    TResult AsT1 => (TResult)_typeValue!;
-    Exception AsT2 => ((ExceptionDispatchInfo)_typeValue!).SourceException;
 
     /// <summary>
-    /// Determines whether the current result represents a successful outcome.
+    /// Creates a failed outcome and captures the exception for rethrowing.
     /// </summary>
-    /// <returns>true if the result is successful; otherwise, false.</returns>
+    /// <param name="value">The exception that caused the operation to fail.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="value"/> is <see langword="null"/>.</exception>
+    public Outcome(Exception value)
+    {
+        ArgumentNullException.ThrowIfNull(value);
+
+        _result = default!;
+        _exception = ExceptionDispatchInfo.Capture(value);
+    }
+
+    /// <summary>
+    /// Gets the result for a success, the exception for a failure, or <see langword="null"/> for the default outcome.
+    /// </summary>
+    public object? Value => _hasResult ? _result : _exception?.SourceException;
+
+    /// <summary>
+    /// Gets a value indicating whether this outcome contains a non-null result or an exception.
+    /// </summary>
+    public bool HasValue => _exception is not null || HasNonNullResult;
+
+    // The default of a nullable result type is null. Its comparer checks for null without boxing the result.
+    private bool HasNonNullResult =>
+        _hasResult && (_isNonNullableValueType || !EqualityComparer<TResult>.Default.Equals(default, _result));
+
+    /// <summary>
+    /// Tries to get a non-null result from a successful outcome.
+    /// </summary>
+    /// <param name="value">The non-null result if one is present, otherwise the default value.</param>
+    /// <returns><see langword="true"/> if a non-null result is present, otherwise <see langword="false"/>.</returns>
+    public bool TryGetValue([MaybeNullWhen(false)] out TResult value)
+    {
+        value = _result;
+        return HasNonNullResult;
+    }
+
+    /// <summary>
+    /// Tries to get the exception from a failed outcome.
+    /// </summary>
+    /// <param name="value">The exception if one is present, otherwise <see langword="null"/>.</param>
+    /// <returns><see langword="true"/> if the outcome contains an exception, otherwise <see langword="false"/>.</returns>
+    public bool TryGetValue([MaybeNullWhen(false)] out Exception value)
+    {
+        value = _exception?.SourceException;
+        return value is not null;
+    }
+
+    /// <summary>
+    /// Determines whether the operation completed successfully.
+    /// </summary>
+    /// <returns><see langword="true"/> for a success, otherwise <see langword="false"/>.</returns>
     public bool IsSuccess()
     {
-        return _typeIndex == 1;
+        return _hasResult;
     }
 
     /// <summary>
-    /// Gets a value indicating whether the operation completed successfully.
+    /// Determines whether the operation completed successfully and retrieves its result, including a null result.
     /// </summary>
-    public bool IsSuccess([NotNullWhen(true)] out TResult? result)
+    /// <param name="result">The result for a success, otherwise the default value.</param>
+    /// <returns><see langword="true"/> for a success, otherwise <see langword="false"/>.</returns>
+    public bool IsSuccess([MaybeNullWhen(false)] out TResult result)
     {
-        result = default!;
-        if (_typeIndex == 1)
-        {
-            result = AsT1!;
-            return true;
-        }
-        return false;
+        result = _result;
+        return _hasResult;
     }
 
     /// <summary>
-    /// 
+    /// Determines whether the operation failed.
     /// </summary>
-    /// <returns></returns>
+    /// <returns><see langword="true"/> for a failure, otherwise <see langword="false"/>.</returns>
     public bool IsFailure()
     {
-        return _typeIndex == 2;
+        return _exception is not null;
     }
 
     /// <summary>
-    /// 
+    /// Determines whether the operation failed and retrieves the exception.
     /// </summary>
-    /// <param name="exception"></param>
-    /// <returns></returns>
+    /// <param name="exception">The exception for a failure, otherwise <see langword="null"/>.</param>
+    /// <returns><see langword="true"/> for a failure, otherwise <see langword="false"/>.</returns>
     public bool IsFailure([NotNullWhen(true)] out Exception? exception)
     {
-        exception = null;
-
-        if (_typeIndex == 2)
-        {
-            exception = AsT2;
-        }
-
-        return exception is not null;
+        return TryGetValue(out exception);
     }
 
     /// <summary>
-    /// 
+    /// Determines whether the operation failed with an exception of the specified type and retrieves it.
     /// </summary>
-    /// <typeparam name="TException"></typeparam>
-    /// <param name="exception"></param>
-    /// <returns></returns>
+    /// <typeparam name="TException">The type of exception to retrieve.</typeparam>
+    /// <param name="exception">
+    /// The exception if it is assignable to <typeparamref name="TException"/>, otherwise <see langword="null"/>.
+    /// </param>
+    /// <returns><see langword="true"/> if a matching exception is present, otherwise <see langword="false"/>.</returns>
     public bool IsFailure<TException>([NotNullWhen(true)] out TException? exception) where TException : Exception
     {
-        exception = null;
-
-        if (_typeIndex == 2 && AsT2 is TException exception1)
-        {
-            exception = exception1;
-        }
-
+        exception = _exception?.SourceException as TException;
         return exception is not null;
     }
 
     /// <summary>
-    /// 
+    /// Rethrows the captured exception for a failure, preserving its original stack trace.
     /// </summary>
-    /// <typeparam name="T"></typeparam>
-    /// <param name="onSuccess"></param>
-    /// <param name="onFailure"></param>
-    /// <returns></returns>
-    /// <exception cref="InvalidOperationException"></exception>
-    public T Match<T>(Func<TResult, T> onSuccess, Func<Exception, T> onFailure)
-    {
-        return _typeIndex switch
-        {
-            1 => onSuccess.Invoke(AsT1),
-            2 => onFailure.Invoke(AsT2),
-            _ => throw new InvalidOperationException()
-        };
-    }
-
-    /// <summary>
-    /// 
-    /// </summary>
-    /// <typeparam name="TResult1"></typeparam>
-    /// <param name="onSuccess"></param>
-    /// <returns></returns>
-    /// <exception cref="InvalidOperationException"></exception>
-    public Outcome<TResult1> Match<TResult1>(Func<TResult, TResult1> onSuccess)
-    {
-        return _typeIndex switch
-        {
-            1 => onSuccess(AsT1),
-            2 => AsT2,
-            _ => throw new InvalidOperationException()
-        };
-    }
-
-    /// <summary>
-    /// 
-    /// </summary>
-    /// <param name="onSuccess"></param>
-    /// <param name="onFailure"></param>
-    /// <exception cref="InvalidOperationException"></exception>
-    public void Switch(Action<TResult> onSuccess, Action<Exception> onFailure)
-    {
-        switch (_typeIndex)
-        {
-            case 1: onSuccess(AsT1); break;
-            case 2: onFailure(AsT2); break;
-            default: throw new InvalidOperationException();
-        }
-    }
-
-    /// <summary>
-    /// 
-    /// </summary>
+    /// <exception cref="Exception">The captured exception, if present.</exception>
     public void ThrowIfException()
     {
-        if (_typeIndex == 2)
-        {
-            ((ExceptionDispatchInfo)_typeValue!).Throw();
-        }
+        _exception?.Throw();
     }
 
-    /// <inheritdoc />
+    /// <summary>
+    /// Returns a string that describes the outcome.
+    /// </summary>
+    /// <returns>A description of the success, failure, or default outcome.</returns>
     public override string ToString()
     {
-        if (IsFailure())
+        if (_hasResult)
         {
-            return "Failure: " + _typeValue!.GetType().Name;
+            return "Success: " + (_result?.GetType().Name ?? "null");
         }
 
-        if (IsSuccess())
+        if (IsFailure(out Exception? exception))
         {
-            return "Success: " + _typeValue!.GetType().Name;
+            return "Failure: " + exception.GetType().Name;
         }
 
         return "Outcome: none";
     }
 
-    public static implicit operator Outcome<TResult>(TResult value)
+    private sealed class DebugView
     {
-        return new Outcome<TResult>(value);
-    }
+        private readonly Outcome<TResult> _outcome;
 
-    public static implicit operator Outcome<TResult>(Exception value)
-    {
-        return new Outcome<TResult>(value);
-    }
-
-    public static explicit operator TResult(Outcome<TResult> either)
-    {
-        return either.AsT1;
-    }
-
-    public static explicit operator Exception(Outcome<TResult> either)
-    {
-        return either.AsT2;
-    }
-
-
-
-    partial class DebuggerView
-    {
-        public DebuggerView(Outcome<TResult> outcome)
+        public DebugView(Outcome<TResult> outcome)
         {
-            if (outcome.IsFailure(out Exception? exception))
-            {
-                Exception = exception;
-            }
-
-            if (outcome.IsSuccess(out TResult? result))
-            {
-                Result = result;
-            }
+            _outcome = outcome;
         }
 
-        public bool IsSuccess => Exception is null;
-        public TResult? Result { get; }
-        public Exception? Exception { get; }
+        public bool IsSuccess => _outcome.IsSuccess();
+        public Exception? Exception => _outcome.IsFailure(out Exception? exception) ? exception : null;
+        public TResult? Result => _outcome.IsSuccess(out TResult? result) ? result : default;
     }
 }

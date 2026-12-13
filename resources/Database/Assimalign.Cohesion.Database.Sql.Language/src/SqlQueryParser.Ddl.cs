@@ -20,6 +20,14 @@ public sealed partial class SqlQueryParser
         Advance(ref lexer); // consume CREATE
 
         var header = lexer;
+        if (IsKeyword(ref header, "OR") && MoveTypeLookahead(ref header) &&
+            IsKeywordOrFunction(ref header, "REPLACE") && MoveTypeLookahead(ref header) &&
+            IsKeyword(ref header, "FUNCTION"))
+        {
+            lexer = header;
+            return ParseCreateFunction(ref lexer, pos, orReplace: true);
+        }
+        header = lexer;
         string modifiers = "";
         while (IsWord(ref header, "OR") || IsKeywordOrFunction(ref header, "REPLACE") || IsWord(ref header, "MATERIALIZED") ||
             IsWord(ref header, "RECURSIVE") || IsWord(ref header, "TEMP") || IsWord(ref header, "TEMPORARY"))
@@ -45,7 +53,7 @@ public sealed partial class SqlQueryParser
 
         if (IsKeyword(ref lexer, "FUNCTION"))
         {
-            return ParseCreateFunction(ref lexer, pos);
+            return ParseCreateFunction(ref lexer, pos, orReplace: false);
         }
         if (IsKeyword(ref lexer, "DOMAIN"))
         {
@@ -132,6 +140,21 @@ public sealed partial class SqlQueryParser
             SkipToClosingParenthesis(ref lexer);
         }
 
+        IReadOnlyList<string> includedColumns = Array.Empty<string>();
+        if (IsWord(ref lexer, "INCLUDE"))
+        {
+            RequireSchemaClause(ref lexer, SqlClauses.IndexInclude);
+            Advance(ref lexer);
+            if (lexer.Current.Type == TokenType.LeftParen)
+            {
+                includedColumns = ParseInsertColumnList(ref lexer).AsReadOnly();
+            }
+            else
+            {
+                AddExpectedDiagnostic(ref lexer, "'('");
+            }
+        }
+
         SqlExpression? predicate = null;
         if (IsKeyword(ref lexer, "WHERE"))
         {
@@ -140,7 +163,7 @@ public sealed partial class SqlQueryParser
             predicate = ParseExpression(ref lexer);
         }
 
-        return new SqlCreateIndexExpression(indexName, table, columns, keyOrders, isUnique, ifNotExists, predicate, null,
+        return new SqlCreateIndexExpression(indexName, table, columns, keyOrders, includedColumns, isUnique, ifNotExists, predicate, null,
             Location.Create(1, 1, pos, _lastTokenEnd));
     }
 
@@ -328,6 +351,7 @@ public sealed partial class SqlQueryParser
                     isNullable = false;
                     sawNotNull = true;
                     Advance(ref lexer);
+                    RefuseConstraintTiming(ref lexer, "NOT NULL", unsupported: false);
                 }
                 else
                 {
@@ -353,7 +377,7 @@ public sealed partial class SqlQueryParser
             else if (IsKeyword(ref lexer, "DEFAULT"))
             {
                 Advance(ref lexer);
-                defaultValue = ParseColumnDefault(ref lexer);
+                defaultValue = ParseDeclarationExpression(ref lexer, DeclarationExpressionKind.ColumnDefault);
             }
             else
             {
@@ -579,7 +603,25 @@ public sealed partial class SqlQueryParser
             Location.Create(1, 1, pos, _lastTokenEnd));
     }
 
+    private enum DeclarationExpressionKind : byte { None, Check, ColumnDefault, DomainDefault }
+
+    private DeclarationExpressionKind _declarationExpression;
     private bool _columnDefault;
+
+    private SqlExpression ParseDeclarationExpression(ref TokenLexer lexer, DeclarationExpressionKind kind)
+    {
+        _declarationExpression = kind;
+        try
+        {
+            return kind switch
+            {
+                DeclarationExpressionKind.Check => ParseExpression(ref lexer),
+                DeclarationExpressionKind.DomainDefault => ParseUnary(ref lexer),
+                _ => ParseColumnDefault(ref lexer),
+            };
+        }
+        finally { _declarationExpression = DeclarationExpressionKind.None; }
+    }
 
     private SqlExpression ParseColumnDefault(ref TokenLexer lexer)
     {
@@ -620,8 +662,7 @@ public sealed partial class SqlQueryParser
         Advance(ref lexer);
         if (IsWord(ref lexer, "CONSTRAINT"))
         {
-            RejectAlterTableAction(ref lexer);
-            ConsumeRemaining(ref lexer);
+            RejectAlterForm(ref lexer, "ALTER CONSTRAINT");
             return null;
         }
         if (IsWord(ref lexer, "COLUMN")) { Advance(ref lexer); }
@@ -635,7 +676,7 @@ public sealed partial class SqlQueryParser
             if (IsWord(ref lexer, "DEFAULT"))
             {
                 Advance(ref lexer);
-                return set ? new SqlAlterSetDefaultAction(column, ParseColumnDefault(ref lexer)) : new SqlAlterDropDefaultAction(column);
+                return set ? new SqlAlterSetDefaultAction(column, ParseDeclarationExpression(ref lexer, DeclarationExpressionKind.ColumnDefault)) : new SqlAlterDropDefaultAction(column);
             }
             if (IsWord(ref lexer, "NOT"))
             {

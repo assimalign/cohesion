@@ -52,7 +52,7 @@ public sealed class WebApplicationContentRootTests : IDisposable
     public async Task Build_ContentRootWithoutWwwroot_ShouldHaveNoWebRoot()
     {
         // Arrange
-        File.WriteAllText(Path.Combine(_contentRootPath, "appsettings.json"), "{}");
+        File.WriteAllText(Path.Combine(_contentRootPath, "appconfig.json"), "{}");
         WebApplicationBuilder builder = WebApplication.CreateBuilder(new WebApplicationOptions
         {
             ContentRootPath = FileSystemPath.Parse(_contentRootPath),

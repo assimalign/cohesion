@@ -44,18 +44,18 @@ public sealed partial class SqlQueryParser
         return true;
     }
 
-    private SqlQueryBodyExpression ParseQueryExpression(ref TokenLexer lexer)
+    private SqlQueryBodyExpression ParseQueryExpression(ref TokenLexer lexer, bool copySource = false)
     {
-        var query = ParseSetLevel(ref lexer, intersect: false);
+        var query = ParseSetLevel(ref lexer, intersect: false, copySource);
         ParseQueryTail(ref lexer, query);
         return query;
     }
 
     // PostgreSQL src/backend/parser/gram.y:845-846: INTERSECT binds tighter;
     // UNION and EXCEPT share a left-associative rung.
-    private SqlQueryBodyExpression ParseSetLevel(ref TokenLexer lexer, bool intersect)
+    private SqlQueryBodyExpression ParseSetLevel(ref TokenLexer lexer, bool intersect, bool copySource)
     {
-        var left = intersect ? ParseQueryOperand(ref lexer) : ParseSetLevel(ref lexer, intersect: true);
+        var left = intersect ? ParseQueryOperand(ref lexer, copySource) : ParseSetLevel(ref lexer, intersect: true, copySource);
         while (intersect ? IsKeyword(ref lexer, "INTERSECT") : IsKeyword(ref lexer, "UNION") || IsKeyword(ref lexer, "EXCEPT"))
         {
             var operation = IsKeyword(ref lexer, "UNION") ? SqlSetOperator.Union
@@ -72,7 +72,7 @@ public sealed partial class SqlQueryParser
             }
             if (!TryOpenChain(ref lexer, left.ExpressionDepth) || !TryEnterOperand(ref lexer)) { return left; }
             SqlQueryBodyExpression right;
-            try { right = intersect ? ParseQueryOperand(ref lexer) : ParseSetLevel(ref lexer, intersect: true); }
+            try { right = intersect ? ParseQueryOperand(ref lexer, copySource) : ParseSetLevel(ref lexer, intersect: true, copySource); }
             finally { _expressionDepth--; }
             left = new SqlSetOperationExpression(left, right, operation, isAll, Location.Create(1, 1, start, _lastTokenEnd));
             if (_expressionDepth + left.ExpressionDepth > _nestingLimit)
@@ -85,9 +85,9 @@ public sealed partial class SqlQueryParser
         return left;
     }
 
-    private SqlQueryBodyExpression ParseQueryOperand(ref TokenLexer lexer)
+    private SqlQueryBodyExpression ParseQueryOperand(ref TokenLexer lexer, bool copySource)
     {
-        if (IsKeyword(ref lexer, "SELECT")) { return ParseSelect(ref lexer); }
+        if (IsKeyword(ref lexer, "SELECT")) { return ParseSelect(ref lexer, copySource); }
         if (IsKeyword(ref lexer, "WITH"))
         {
             RequireSkippedConstruct(lexer.Current.Position, CurrentTokenEnd(ref lexer), "WITH inside a subquery or derived table");
@@ -127,11 +127,12 @@ public sealed partial class SqlQueryParser
             Advance(ref lexer);
             ExpectKeyword(ref lexer, "BY", "BY after ORDER");
 
-            orderBy.Add(ParseOrderByColumn(ref lexer));
+            bool locateDistinctOnKey = query is SqlSelectExpression { DistinctOn.Count: > 0 };
+            orderBy.Add(ParseOrderByColumn(ref lexer, locateDistinctOnKey: locateDistinctOnKey));
             while (!IsAtEnd(ref lexer) && lexer.Current.Type == TokenType.Comma)
             {
                 Advance(ref lexer);
-                orderBy.Add(ParseOrderByColumn(ref lexer));
+                orderBy.Add(ParseOrderByColumn(ref lexer, locateDistinctOnKey: locateDistinctOnKey));
             }
         }
 
@@ -149,12 +150,12 @@ public sealed partial class SqlQueryParser
             Advance(ref lexer);
             if (clause == "OFFSET")
             {
-                offset = ParsePaginationExpression(ref lexer, "OFFSET");
+                offset = ParsePaginationExpression(ref lexer, SubqueryContext.Offset);
                 if (IsKeyword(ref lexer, "ROW") || IsKeyword(ref lexer, "ROWS")) { Advance(ref lexer); }
             }
             else if (clause == "LIMIT")
             {
-                limit = ParsePaginationExpression(ref lexer, "LIMIT");
+                limit = ParsePaginationExpression(ref lexer, SubqueryContext.Limit);
                 limitSyntaxKind = SqlLimitSyntaxKind.Limit;
             }
             else

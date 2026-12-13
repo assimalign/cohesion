@@ -64,6 +64,7 @@ public class TimeoutCompletionTests
 
         // Assert
         result.ShouldBe(42);
+        _ = timeProvider.WaitForOutstandingTimers(0, TimeSpan.FromSeconds(10));
         timeProvider.OutstandingTimerCount.ShouldBe(0);
     }
 
@@ -84,6 +85,7 @@ public class TimeoutCompletionTests
 
         // Assert
         ContainsException(exception, failure).ShouldBeTrue();
+        _ = timeProvider.WaitForOutstandingTimers(0, TimeSpan.FromSeconds(10));
         timeProvider.OutstandingTimerCount.ShouldBe(0);
     }
 
@@ -106,6 +108,7 @@ public class TimeoutCompletionTests
         // Assert
         ContainsException(exception, failure).ShouldBeTrue();
         timeoutCalls.ShouldBe(0);
+        _ = timeProvider.WaitForOutstandingTimers(0, TimeSpan.FromSeconds(10));
         timeProvider.OutstandingTimerCount.ShouldBe(0);
     }
 
@@ -164,6 +167,7 @@ public class TimeoutCompletionTests
         // Assert
         FindException<OperationCanceledException>(exception).ShouldNotBeNull();
         timeoutCalls.ShouldBe(0);
+        _ = timeProvider.WaitForOutstandingTimers(0, TimeSpan.FromSeconds(10));
         timeProvider.OutstandingTimerCount.ShouldBe(0);
     }
 
@@ -206,6 +210,7 @@ public class TimeoutCompletionTests
         await execution.WaitAsync(TimeSpan.FromSeconds(10), CancellationToken.None);
 
         // Assert
+        _ = timeProvider.WaitForOutstandingTimers(0, TimeSpan.FromSeconds(10));
         timeProvider.OutstandingTimerCount.ShouldBe(0);
     }
 

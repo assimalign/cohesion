@@ -7,8 +7,8 @@ EXPLAIN reports the chosen
 order and search work; legality barriers and zero additional retained execution memory govern
 both paths (#1629).
 
-SqlDatabaseSession.CopyToAsync and its negotiated SQL outbound stream export physical tables as
-snapshot-consistent UTF-8 text/CSV (#1724).
+SqlDatabaseSession.CopyToAsync and its negotiated SQL outbound stream export a physical table or query result as
+snapshot-consistent UTF-8 text or CSV.
 
 Typed migrations containing TYPE rewrites prepare the entire target unpublished and publish
 it in one catalog commit. Failed preparation leaves the old schema online and available to
@@ -16,8 +16,13 @@ a rolled-back application. Earlier applied declarations refuse unsafe rollback r
 their opt-in; Build holds online with CS03405 and explicit apply throws CS03105 (#1779).
 
 Index DDL defaults to ASC NULLS FIRST and DESC NULLS LAST, matching ORDER BY (#1787).
-Default nullable indexes can remove sorts in both directions. SQL format 39 and compiled-schema
-v12 fence the new enum meanings; earlier databases and artifacts must be recreated or rebuilt.
+Typed declarations of deferrable foreign keys are not available yet.
+
+Default nullable indexes can remove sorts in both directions. SQL format 40 and compiled-schema
+v12 introduced the current NULL placement meanings. SQL format 42 also persists the ordered
+columns of an INCLUDE index. A single-table SELECT whose filter, projection and ordering are
+covered can read the versioned index alone. EXPLAIN ANALYZE reports the entries read and base
+rows fetched on IndexOnlyScan.
 
 Partial indexes use proven local predicates for seeks, ranges, subset scans, joins and joined DML.
 Conservative implication also supports ON CONFLICT target-WHERE inference; EXPLAIN reports the
@@ -192,7 +197,7 @@ shared storage, with DDL flowing through this assembly's relational Catalog comp
 - **SQL definitions and declared scripts (E4)** — database-local SQL functions use the same
   bound expression evaluator and scalar ABI as registered functions. SQL domains share type
   resolution and write enforcement with registered domains. Canonical definitions, dependencies,
-  ownership, script receipts and table reclamation intents persist in the catalog (format 39). A builder's named scripts run
+  ownership, script receipts and table reclamation intents persist in the catalog (format 40). A builder's named scripts run
   inline after its typed schema, in declaration order, and resume at committed statement
   boundaries after a crash. Checksums prohibit edits to an applied name; Verify checks receipts;
   an unchanged script-set hash and catalog generation skip reconciliation in constant time.

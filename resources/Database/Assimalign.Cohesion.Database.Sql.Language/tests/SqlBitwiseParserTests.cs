@@ -11,7 +11,7 @@ public sealed class SqlBitwiseParserTests
 {
     public static IEnumerable<object[]> BinaryPairs()
     {
-        string[] operators = ["&", "|", "#", "<<", ">>", "||"];
+        string[] operators = ["&", "|", "#", "<<", ">>", "||", "~", "~*", "!~", "!~*"];
         foreach (string first in operators)
         {
             foreach (string second in operators) { yield return [first, second]; }
@@ -57,6 +57,9 @@ public sealed class SqlBitwiseParserTests
     [InlineData("# 1")]
     [InlineData("1 &")]
     [InlineData("~")]
+    [InlineData("a ! b")]
+    [InlineData("a ! ~ b")]
+    [InlineData("a ! /* gap */ ~ b")]
     [InlineData("1 < < 2")]
     [InlineData("1 > /* gap */ > 2")]
     public void Parse_MalformedBitwise_ShouldRefuse(string text)
@@ -68,6 +71,7 @@ public sealed class SqlBitwiseParserTests
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql.Language] - Bitwise: a leading XOR token cannot be skipped during command recovery (#1721)")]
+    [InlineData("^ SELECT 1;")]
     [InlineData("# SELECT 1;")]
     [InlineData("# DELETE FROM t;")]
     [InlineData("#")]

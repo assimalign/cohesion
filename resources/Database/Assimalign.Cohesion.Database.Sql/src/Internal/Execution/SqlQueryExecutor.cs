@@ -69,18 +69,28 @@ internal sealed partial class SqlQueryExecutor
 
         var parameters = NormalizeParameters(request.Parameters);
         _definitions.EnsureDefinitions(cancellationToken);
-        if (request.Statement.SqlExpression is SqlCopyToExpression copy)
-        { return ExecuteCopyAsync(copy, statement, session?.CopyDestination(request), cancellationToken); }
+        var copy = request.Statement.SqlExpression as SqlCopyToExpression;
+        System.IO.Stream? destination = null;
+        if (copy is not null)
+        {
+            destination = session?.CopyDestination(request)
+                ?? throw new SqlExecutionException("CS05096", ErrorMessages.CopyStreamRequired);
+            if (copy.Query is null) { return ExecuteCopyAsync(copy, statement, destination, cancellationToken); }
+        }
+        var definitions = session?.CurrentTransaction?.ReplacementDefinitions ?? _definitions;
+        if (request.Statement.SqlExpression is SqlQueryBodyExpression or SqlInsertExpression or SqlUpdateExpression or SqlDeleteExpression or SqlMergeExpression or SqlCopyToExpression)
+        { definitions = definitions.ForStatement(); }
+        var functions = definitions.CaptureFunctions(out var valueSpillMode);
         BeforePlan?.Invoke(request);
-        var functions = _definitions.CaptureFunctions(out var valueSpillMode);
         var planner = new SqlPlanner(_catalog, parameters, functions, cancellationToken, statement);
         SqlPlan plan;
+        SqlProjection[]? copyCasts;
         try
         {
             using var jsonPlanning = SqlJsonPathExecution.BeginPlanning(statement.Metrics, _definitions.StatementMemoryBudget, cancellationToken);
-            plan = planner.Plan(request.Statement.SqlExpression, statement.Snapshot);
+            plan = planner.Plan(request.Statement.SqlExpression, statement.Snapshot, out copyCasts, definitions.ExpressionNestingLimit);
         }
-        catch (SqlUnsupportedQueryException exception)
+        catch (SqlUnsupportedQueryException exception) when (copy is null)
         {
             return Task.FromResult<DatabaseResult>(new SqlQueryResult(DatabaseResultStatus.Error, affectedCount: 0,
                 [.. exception.Diagnostics]));
@@ -88,13 +98,21 @@ internal sealed partial class SqlQueryExecutor
 
         AfterPlan?.Invoke(request, plan);
         statement.Metrics.IsPlanned = true;
-        var executor = new SqlPlanExecutor(_storage, _catalog, _indexManager, _definitions, valueSpillMode);
+        var executor = new SqlPlanExecutor(_storage, _catalog, _indexManager, definitions, valueSpillMode, planner.UsesSqlFunctions && definitions.HasQueryFunctions);
+        return copyCasts is null
+            ? ExecutePlanAsync(executor, plan, request.Statement.SqlExpression, statement, session, cancellationToken)
+            : ExecuteCopyQueryAsync(executor, plan, copy!, copyCasts, destination!, statement, session!, cancellationToken);
+    }
+
+    private Task<DatabaseResult> ExecutePlanAsync(SqlPlanExecutor executor, SqlPlan plan, SqlQueryExpression expression,
+        SqlStatementContext statement, SqlDatabaseSession? session, CancellationToken cancellationToken)
+    {
         var sequenceUsage = plan.SequenceUsage;
         if (plan is SqlSequenceScopePlan sequenceScope) { plan = sequenceScope.Input; }
         using (SqlJsonPathExecution.BeginPlanning(statement.Metrics, _definitions.StatementMemoryBudget, cancellationToken))
-        { plan = executor.Cost(plan, statement, cancellationToken); }
-        return sequenceUsage is not null ? ExecuteSequencesAsync(executor, plan, statement, session, cancellationToken, sequenceUsage, request.Statement.SqlExpression.CommandType is not (SqlQueryCommandType.Create or SqlQueryCommandType.Alter or SqlQueryCommandType.Drop or SqlQueryCommandType.Truncate), request.Statement.SqlExpression.Location)
-            : executor.ExecuteRootAsync(plan, statement, cancellationToken, session, request.Statement.SqlExpression.Location);
+        { plan = executor.Cost(plan, statement, cancellationToken, session?.ForceHeapForCoveredReads == true); }
+        return sequenceUsage is not null ? ExecuteSequencesAsync(executor, plan, statement, session, cancellationToken, sequenceUsage, expression.CommandType is not (SqlQueryCommandType.Create or SqlQueryCommandType.Alter or SqlQueryCommandType.Drop or SqlQueryCommandType.Truncate), expression.Location)
+            : executor.ExecuteRootAsync(plan, statement, cancellationToken, session, expression.Location);
     }
 
     internal async Task<DatabaseResult> ExecuteSequencesAsync(SqlPlanExecutor executor, SqlPlan plan, SqlStatementContext statement,

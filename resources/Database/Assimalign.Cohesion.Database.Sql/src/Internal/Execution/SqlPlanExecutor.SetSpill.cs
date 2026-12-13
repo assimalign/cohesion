@@ -60,6 +60,7 @@ internal sealed partial class SqlPlanExecutor
                     foreach (var operand in set.Operands)
                     { if (HasOperatorSpillCorrelation(operand.Query)) { return true; } }
                     return false;
+                case SqlDistinctOnPlan distinctOn: return HasOperatorSpillCorrelation(distinctOn.Input);
                 case SqlGroupPlan group: return HasOperatorSpillCorrelation(group.Input);
                 case SqlWindowAggregatePlan window: return HasOperatorSpillCorrelation(window.Input);
                 case SqlSequenceScopePlan sequence: return HasOperatorSpillCorrelation(sequence.Input);
@@ -166,7 +167,7 @@ internal sealed partial class SqlPlanExecutor
         IReadOnlyList<SqlBoundExpression> conversions, SqlSetOperationPlan plan, SqlExpressionEvaluator evaluator)
     {
         var values = new object?[row.FieldCount];
-        for (int i = 0; i < values.Length; i++) { values[i] = SqlBinaryValue.CopyShared(SqlCharacter.Input(row.GetValue(i), columns[i].Type)); }
+        for (int i = 0; i < values.Length; i++) { values[i] = SqlBinaryValue.CopyShared(SqlMaterializedRow.ReadValue(row, i, columns[i].Type)); }
         var converted = new object?[values.Length];
         for (int i = 0; i < values.Length; i++)
         { converted[i] = SqlTemporalArithmetic.Promote(evaluator.Evaluate(conversions[i], values), plan.Projections[i].Type); }

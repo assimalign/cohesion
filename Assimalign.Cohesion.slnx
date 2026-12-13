@@ -92,8 +92,9 @@
 	</Folder>
 	<Folder Name="/cohesion/assets/" />
 	<Folder Name="/cohesion/assets/schemas/">
-		<File Path="assets/schemas/cohesion.config.IoTHub.json" />
-		<File Path="assets/schemas/cohesion.config.json" />
+		<File Path="assets/schemas/README.md" />
+		<File Path="assets/schemas/appconfig.web.schema.json" />
+		<File Path="assets/schemas/cohesion.run.json" />
 	</Folder>
 	<Folder Name="/cohesion/build/" />
 	<Folder Name="/cohesion/fixtures/IntegrationCheck/">
@@ -138,13 +139,19 @@
 		<File Path="docs/versioning/VERSIONING.md" />
 	</Folder>
 	<Folder Name="/cohesion/extensions/" />
-	<Folder Name="/cohesion/extensions/VisualStudio/" />
-	<Folder Name="/cohesion/extensions/VisualStudio/src/" />
-	<Folder Name="/cohesion/extensions/VisualStudio/src/Assimalign.Cohesion/">
-		<!-- Owned by the VisualStudio extension program: this legacy VSIX project uses non-SDK MSBuild,
-		     ToolsVersion 15.0, TargetFrameworkVersion v4.7.2, Microsoft.VisualStudio.SDK, and
-		     Microsoft.VsSDK.targets. It requires a Visual Studio install and is excluded from the
-		     root solution; tracked by #985. -->
+	<Folder Name="/cohesion/extensions/VisualStudio/">
+		<File Path="extensions/VisualStudio/Directory.Build.props" />
+		<File Path="extensions/VisualStudio/README.md" />
+	</Folder>
+	<Folder Name="/cohesion/extensions/VisualStudio/Assimalign.Cohesion.VisualStudio/docs/">
+		<File Path="extensions/VisualStudio/Assimalign.Cohesion.VisualStudio/docs/OVERVIEW.md" />
+		<File Path="extensions/VisualStudio/Assimalign.Cohesion.VisualStudio/docs/DESIGN.md" />
+	</Folder>
+	<Folder Name="/cohesion/extensions/VisualStudio/Assimalign.Cohesion.VisualStudio/src/">
+		<Project Path="extensions/VisualStudio/Assimalign.Cohesion.VisualStudio/src/Assimalign.Cohesion.VisualStudio.csproj" />
+	</Folder>
+	<Folder Name="/cohesion/extensions/VisualStudio/Assimalign.Cohesion.VisualStudio/tests/">
+		<Project Path="extensions/VisualStudio/Assimalign.Cohesion.VisualStudio/tests/Assimalign.Cohesion.VisualStudio.Tests.csproj" />
 	</Folder>
 	<Folder Name="/cohesion/fabric/">
 		<File Path="fabric/Directory.Build.props" />
@@ -2797,6 +2804,40 @@
 	<Folder Name="/cohesion/tooling/Cli/Assimalign.Cohesion.Cli/tests/">
 		<Project Path="tooling/Cli/Assimalign.Cohesion.Cli/tests/Assimalign.Cohesion.Cli.Tests.csproj" />
 	</Folder>
+	<Folder Name="/cohesion/tooling/Ide/">
+		<File Path="tooling/Ide/Assimalign.Cohesion.Ide.slnx" />
+		<File Path="tooling/Ide/Directory.Build.props" />
+	</Folder>
+	<Folder Name="/cohesion/tooling/Ide/Assimalign.Cohesion.Ide/docs/">
+		<File Path="tooling/Ide/Assimalign.Cohesion.Ide/docs/OVERVIEW.md" />
+		<File Path="tooling/Ide/Assimalign.Cohesion.Ide/docs/DESIGN.md" />
+	</Folder>
+	<Folder Name="/cohesion/tooling/Ide/Assimalign.Cohesion.Ide/src/">
+		<Project Path="tooling/Ide/Assimalign.Cohesion.Ide/src/Assimalign.Cohesion.Ide.csproj" />
+	</Folder>
+	<Folder Name="/cohesion/tooling/Ide/Assimalign.Cohesion.Ide/tests/">
+		<Project Path="tooling/Ide/Assimalign.Cohesion.Ide/tests/Assimalign.Cohesion.Ide.Tests.csproj" />
+	</Folder>
+	<Folder Name="/cohesion/tooling/Ide/Assimalign.Cohesion.Ide.Database/docs/">
+		<File Path="tooling/Ide/Assimalign.Cohesion.Ide.Database/docs/OVERVIEW.md" />
+		<File Path="tooling/Ide/Assimalign.Cohesion.Ide.Database/docs/DESIGN.md" />
+	</Folder>
+	<Folder Name="/cohesion/tooling/Ide/Assimalign.Cohesion.Ide.Database/src/">
+		<Project Path="tooling/Ide/Assimalign.Cohesion.Ide.Database/src/Assimalign.Cohesion.Ide.Database.csproj" />
+	</Folder>
+	<Folder Name="/cohesion/tooling/Ide/Assimalign.Cohesion.Ide.Database/tests/">
+		<Project Path="tooling/Ide/Assimalign.Cohesion.Ide.Database/tests/Assimalign.Cohesion.Ide.Database.Tests.csproj" />
+	</Folder>
+	<Folder Name="/cohesion/tooling/Ide/Assimalign.Cohesion.Ide.Host/docs/">
+		<File Path="tooling/Ide/Assimalign.Cohesion.Ide.Host/docs/OVERVIEW.md" />
+		<File Path="tooling/Ide/Assimalign.Cohesion.Ide.Host/docs/DESIGN.md" />
+	</Folder>
+	<Folder Name="/cohesion/tooling/Ide/Assimalign.Cohesion.Ide.Host/src/">
+		<Project Path="tooling/Ide/Assimalign.Cohesion.Ide.Host/src/Assimalign.Cohesion.Ide.Host.csproj" />
+	</Folder>
+	<Folder Name="/cohesion/tooling/Ide/Assimalign.Cohesion.Ide.Host/tests/">
+		<Project Path="tooling/Ide/Assimalign.Cohesion.Ide.Host/tests/Assimalign.Cohesion.Ide.Host.Tests.csproj" />
+	</Folder>
 	<Folder Name="/cohesion/tooling/templates/">
 		<File Path="tooling/templates/README.md" />
 		<File Path="tooling/templates/Assimalign.Cohesion.Templates.slnx" />
@@ -3150,6 +3191,12 @@
 	</Folder>
 	<Folder Name="/cohesion/fixtures/ResourceGenerationCheck/">
 		<Project Path="fixtures/ResourceGenerationCheck/Assimalign.Cohesion.ResourceGenerationCheck.csproj" />
+	</Folder>
+	<Folder Name="/cohesion/fixtures/SchemaCheck/">
+		<Project Path="fixtures/SchemaCheck/Assimalign.Cohesion.SchemaCheck.csproj" />
+	</Folder>
+	<Folder Name="/cohesion/fixtures/SchemaCheck/docs/">
+		<File Path="fixtures/SchemaCheck/docs/DESIGN.md" />
 	</Folder>
 	<Folder Name="/cohesion/scripts/">
 		<File Path="scripts/Get-CohesionVersion.ps1" />

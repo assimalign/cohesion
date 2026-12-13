@@ -34,6 +34,7 @@ internal static class SqlTempRowCodec
                 decimal or Guid => 16,
                 string text => TextLength(text),
                 SqlCharacter character => TextLength(character.Value),
+                SqlJsonbValue jsonb => 4 + jsonb.Text.Length,
                 byte[] bytes when !SqlBinaryValue.IsApplicationValue(bytes) && bytes.Length <= int.MaxValue - 4 => 4 + bytes.Length,
                 _ => -1,
             };
@@ -57,6 +58,7 @@ internal static class SqlTempRowCodec
                 string text => Align(22L + 2L * text.Length),
                 SqlCharacter text => 32L + Align(22L + 2L * text.Value.Length) + Align(22L + 2L * text.Text.Length),
                 byte[] binary => Align(24L + binary.Length),
+                SqlJsonbValue jsonb => SqlHashJoinTable.ValueBytes(jsonb),
                 decimal or Guid or DateTimeOffset => 32,
                 _ => 24,
             };
@@ -91,6 +93,7 @@ internal static class SqlTempRowCodec
                 short => (byte)DatabaseType.Int16, int => (byte)DatabaseType.Int32, long => (byte)DatabaseType.Int64,
                 float => (byte)DatabaseType.Float32, double => (byte)DatabaseType.Float64, decimal => (byte)DatabaseType.Decimal,
                 string => (byte)DatabaseType.String, byte[] => (byte)DatabaseType.Binary,
+                SqlJsonbValue => (byte)DatabaseType.JsonBinary,
                 DateOnly => (byte)DatabaseType.Date, TimeOnly => (byte)DatabaseType.Time,
                 DateTime => (byte)DatabaseType.DateTime, DateTimeOffset => (byte)DatabaseType.DateTimeOffset,
                 TimeSpan => (byte)DatabaseType.TimeSpan, Guid => (byte)DatabaseType.Guid,
@@ -128,6 +131,9 @@ internal static class SqlTempRowCodec
                     for (int i = 0; i < 4; i++) { BinaryPrimitives.WriteInt32LittleEndian(target[(i * 4)..], parts[i]); }
                     offset += 16; break;
                 case Guid item: item.TryWriteBytes(target); offset += 16; break;
+                case SqlJsonbValue jsonb:
+                    BinaryPrimitives.WriteInt32LittleEndian(target, jsonb.Text.Length);
+                    jsonb.Text.CopyTo(target[4..]); offset += 4 + jsonb.Text.Length; break;
                 case byte[] item:
                     BinaryPrimitives.WriteInt32LittleEndian(target, item.Length);
                     item.CopyTo(target[4..]); offset += 4 + item.Length; break;
@@ -202,7 +208,7 @@ internal static class SqlTempRowCodec
                     or (byte)DatabaseType.DateTime or (byte)DatabaseType.TimeSpan or ulongTag => 8,
                 (byte)DatabaseType.DateTimeOffset => 10,
                 (byte)DatabaseType.Decimal or (byte)DatabaseType.Guid => 16,
-                (byte)DatabaseType.String or (byte)DatabaseType.Binary or (byte)DatabaseType.Character
+                (byte)DatabaseType.String or (byte)DatabaseType.Binary or (byte)DatabaseType.JsonBinary or (byte)DatabaseType.Character
                     or utf8StringTag or utf8CharacterTag => -1,
                 _ => -2,
             };
@@ -212,10 +218,11 @@ internal static class SqlTempRowCodec
                 if (bytes.Length - offset < 4) { return false; }
                 size = BinaryPrimitives.ReadInt32LittleEndian(bytes[offset..]); offset += 4;
                 if (size < 0 || size > bytes.Length - offset || (tag is (byte)DatabaseType.String or (byte)DatabaseType.Character) && (size & 1) != 0) { return false; }
-                if (tag == (byte)DatabaseType.Binary)
+                if (tag is (byte)DatabaseType.Binary or (byte)DatabaseType.JsonBinary)
                 {
                     var binary = new byte[size];
-                    bytes.Slice(offset, size).CopyTo(binary); result[i] = binary;
+                    bytes.Slice(offset, size).CopyTo(binary);
+                    result[i] = tag == (byte)DatabaseType.JsonBinary ? SqlJsonbValue.FromCanonical(binary) : binary;
                 }
                 else
                 {

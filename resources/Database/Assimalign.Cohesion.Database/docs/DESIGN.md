@@ -290,7 +290,7 @@ application composition under [O34a](../../../../docs/DEVELOPER_EXPERIENCE_DESIG
 | `DatabaseExecutionSession<TRequest>` | Added 2026-10-16 (#1578) | the typed execute core; Sql, Documents, Graph and KeyValuePair variants | typed execution validation and tracing |
 | `DatabaseLanguageSession<TRequest>` | Added 2026-10-16 (#1578) | the text execute core; Sql, Documents and Graph variants | text execution validation and tracing, plus a typed forwarder through the public NVI |
 | `DatabaseTransaction` | `IDatabaseTransaction` | the kernel state, commit and rollback cores with their own exception translation, the offline refusal, the coded aborted error | identity and isolation level, the end gate and the whole end state machine |
-| `DatabaseServer` | `IDatabaseServer`, `IDatabaseServerContext` | start and stop cores, and `Sessions` | the engine (the context's `Engine`), the lifecycle state machine |
+| `DatabaseServer` | `IDatabaseServer`, `IDatabaseServerContext` | start and stop cores, and `Sessions` | the engine (the context's `Engine`), the bound `EndPoint`, the lifecycle state machine |
 | `DatabaseServerSession` | `IDatabaseServerSession` | the engine session and disposal | the identity, the negotiated version, the authenticated principal |
 | `DatabaseEngineWorker` | `IDatabaseEngineWorker` | the per-pass work and, when signal-driven, the trigger wait | name, kind and interval (since phase 3), the pump loop and failure record (#1268), the escalation to the owning engine once a database's failures last its window across its minimum of passes (owner decisions 25 and 42) |
 
@@ -364,7 +364,10 @@ carried: `DatabaseEngine` and `DatabaseInstance` are `IAsyncDisposable` and `IDi
   stopped and joined, then the workers (last attached first, each through its release hook: the
   lane workers join the work they left running), then the leaf closes its databases
   (`DisposeAsyncCore`). Every step runs whatever an earlier one threw, and the failures are
-  reported together in one `AggregateException`.
+  reported together in one `AggregateException`. Built-in lane workers wait for either their
+  work signal or the engine stop token's wait handle, with the usual per-pass timeout.
+  The stop handle stays signaled through all pump joins, so cancellation wakes a worker
+  even when it arrives just before the worker enters its trigger wait.
 - **A worker belongs to one engine and is released once, by its owner.** `DatabaseEngineWorker` has a `protected virtual DisposeAsyncCore`
   release hook with an empty default, the second lifecycle hook beside `WaitForTrigger`, and no
   public disposal: it is neither `IAsyncDisposable` nor `IDisposable`. `AttachWorker` claims the
@@ -1528,6 +1531,12 @@ For TLS or another transport, supply a listener configured for it. The server ow
 and terminal disposal of the listener. Multiple servers on the same host need distinct bind
 addresses. A duplicate bind reports `AddressAlreadyInUse`, and host startup rolls back the bind
 that succeeded.
+
+`DatabaseServer.EndPoint` is null until the listener binds. Each model calls the protected,
+non-virtual `SetEndPoint` once after `BindAsync` succeeds and before accepting connections.
+Hosting can then read the actual address, including the port the OS assigned to a TCP listener
+configured with port zero. The setter rejects null and a second assignment. The address remains
+available after the server stops.
 
 ## Shared server options and TCP composition (#1391, D7 B)
 

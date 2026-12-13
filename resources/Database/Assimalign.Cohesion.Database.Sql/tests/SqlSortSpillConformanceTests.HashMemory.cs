@@ -138,6 +138,12 @@ public sealed partial class SqlSortSpillConformanceTests
     [Fact(DisplayName = "Cohesion Test [Sql] - Hash live heap: replay stays within 256 KiB scratch and growth below 128 KiB (#1789)")]
     public async Task ExecuteAsync_HashLiveObjects_ShouldRejectRetainingMutant()
     {
+        if (!SqlHeapProcess.IsChild)
+        {
+            await SqlHeapProcess.RunAsync(_output, ExecuteAsync_HashLiveObjects_ShouldRejectRetainingMutant);
+            return;
+        }
+
         // Arrange: both populations fill a replay batch before repartitioning. Keep later hash bits.
         using var pool = new HashPoolEvents();
         await using var batch = new Batch(pool, _output, nameof(ExecuteAsync_HashLiveObjects_ShouldRejectRetainingMutant));

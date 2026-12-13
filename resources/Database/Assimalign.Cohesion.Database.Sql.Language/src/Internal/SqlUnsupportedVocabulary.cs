@@ -37,13 +37,11 @@ internal static class SqlUnsupportedVocabulary
         new("OVER", SqlClauses.Over, SqlWordPosition.Clause),
         new("PARTITION", SqlClauses.Partition, SqlWordPosition.Clause),
         new("USING", SqlClauses.Using, SqlWordPosition.Clause),
-        new("ALL", SqlClauses.All, SqlWordPosition.Rule),
         new("COLLATION", "user-defined collations (CREATE COLLATION)", SqlWordPosition.Rule),
         new("FULLTEXT", "collation-aware full-text indexes", SqlWordPosition.Rule),
         new("WITHIN", "WITHIN GROUP", SqlWordPosition.Rule),
         new("ANY", "ANY array comparison", SqlWordPosition.Rule),
         new("SOME", "SOME array comparison", SqlWordPosition.Rule),
-        new("~", "infix ~ operator", SqlWordPosition.Rule),
     ];
 
     /// <summary>Whether a name is a recognized function that does not execute.</summary>

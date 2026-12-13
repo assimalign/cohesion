@@ -699,9 +699,12 @@ public sealed class AmqpNetLiteClientInteropTests : IDisposable
         await delivery.AcceptAsync(timeout.Token);
         await send.WaitAsync(timeout.Token);
 
-        // Assert: the client's second attach carried no unsettled map, and the broker took it as an ordinary link.
+        // Assert: both directions show an attach, a closing detach, and a second attach. The client's second
+        // attach carried no unsettled map, and the broker took it as an ordinary link.
+        IReadOnlyList<string> frames = await _trace.WaitForLinkFramesAsync(6, timeout.Token);
         string[] attaches = [.. _trace.Frames.Where(frame => frame.StartsWith("SEND", StringComparison.Ordinal) && frame.Contains(") attach(", StringComparison.Ordinal))];
-        _trace.LinkFrames.ShouldBe(["SEND attach", "RECV attach", "RECV detach closed", "SEND detach closed", "SEND attach", "RECV attach"]);
+        frames.Where(frame => frame.StartsWith("RECV ", StringComparison.Ordinal)).ShouldBe(["RECV attach", "RECV detach closed", "RECV attach"]);
+        frames.Where(frame => frame.StartsWith("SEND ", StringComparison.Ordinal)).ShouldBe(["SEND attach", "SEND detach closed", "SEND attach"]);
         error.ShouldNotBeNull().Condition.ToString().ShouldBe(NetLite.ErrorCode.NotFound);
         attaches.Length.ShouldBe(2);
         attaches[1].ShouldNotContain(",unsettled:", Case.Sensitive);
@@ -911,7 +914,9 @@ public sealed class AmqpNetLiteClientInteropTests : IDisposable
         (IAmqpConnection server, NetLite.Connection peer) = await ConnectAsync(broker, timeout.Token);
         await using IAmqpConnection serverConnection = server;
         Task<IAmqpSession> accept = AcceptSessionWithPeerAsync(server, peer, out NetLite.Session peerSession, timeout.Token);
+        TaskCompletionSource closed = new(TaskCreationOptions.RunContinuationsAsynchronously);
         NetLite.ReceiverLink suspended = new(peerSession, "suspend-receiver", "suspend");
+        suspended.AddClosedCallback((_, _) => closed.TrySetResult());
         IAmqpSession session = await accept;
         IAmqpSender sender = await AcceptSenderAsync(session, null, timeout.Token);
 
@@ -919,6 +924,9 @@ public sealed class AmqpNetLiteClientInteropTests : IDisposable
         // connection and the session still carry links: AMQPNetLite closes the connection on an attach it did not
         // ask for, so a broker that attached the link again to close it would end both.
         await sender.DetachAsync(cancellationToken: timeout.Token);
+        // AMQPNetLite runs the closed callback after tracing its closing detach, so waiting here puts that
+        // trace line before the second link's attach.
+        await closed.Task.WaitAsync(timeout.Token);
         Task<IAmqpSender> attach = AcceptSenderAsync(session, null, timeout.Token);
         NetLite.ReceiverLink peerReceiver = new(peerSession, "after-receiver", "after");
         IAmqpSender after = await attach;
@@ -927,9 +935,13 @@ public sealed class AmqpNetLiteClientInteropTests : IDisposable
         peerReceiver.Accept(message);
         AmqpDeliveryState? state = await send.WaitAsync(timeout.Token);
 
-        // Assert: the client's view: its attach and the broker's answer, the broker's suspending detach and the
-        // client's closing answer, then the second link's attaches, with no attach from the broker in between.
-        _trace.LinkFrames.ShouldBe(["SEND attach", "RECV attach", "RECV detach", "SEND detach closed", "SEND attach", "RECV attach"]);
+        // Assert: the client receives exactly three frames from the broker for these links: the first attach,
+        // the suspending detach, and the second link's attach. That rules out a broker reattach of the suspended
+        // link. The client sends its first attach, its closing answer, and its second attach. The test checks
+        // each direction on its own because the test thread and the reader thread both send.
+        IReadOnlyList<string> frames = await _trace.WaitForLinkFramesAsync(6, timeout.Token);
+        frames.Where(frame => frame.StartsWith("RECV ", StringComparison.Ordinal)).ShouldBe(["RECV attach", "RECV detach", "RECV attach"]);
+        frames.Where(frame => frame.StartsWith("SEND ", StringComparison.Ordinal)).ShouldBe(["SEND attach", "SEND detach closed", "SEND attach"]);
         suspended.IsClosed.ShouldBeTrue();
         message.Body.ShouldBe("after");
         state.ShouldBeOfType<AmqpAccepted>();

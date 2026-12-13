@@ -234,7 +234,7 @@ public sealed class SqlFunctionArityTests : IDisposable
     /// <summary>
     /// The engine's function catalog is the one list of executable functions, and the standard
     /// library its built-in part (phase E2: the built-ins are leaves of the public function family).
-    /// Every built-in is a name the SQL profile declares, and every scalar computes at the number of
+    /// Every built-in has a declared token or ordinary identifier name, and every scalar computes at the number of
     /// parameters it declares, so a built-in whose body reads arguments another count implies fails
     /// here rather than at a user's first call. <c>COALESCE</c> is a special form, not a catalog
     /// function, and evaluates at its fewest operands and one more.
@@ -245,6 +245,9 @@ public sealed class SqlFunctionArityTests : IDisposable
         // Arrange
         var declared = new HashSet<string>(SqlLanguageProfile.Instance.Functions.ToArray(), StringComparer.OrdinalIgnoreCase);
         var evaluator = new SqlExpressionEvaluator(Array.Empty<SqlCatalogColumn>(), null);
+
+        // These names use ordinary identifier-call syntax so persisted identifiers remain bare.
+        declared.UnionWith(["REGEXP_LIKE", "REGEXP_COUNT", "REGEXP_INSTR", "REGEXP_REPLACE", "REGEXP_SUBSTR"]);
 
         // Act
         var functions = SqlFunctionCatalog.Standard.ToArray();
@@ -270,6 +273,7 @@ public sealed class SqlFunctionArityTests : IDisposable
                 }
                 var values = function.Parameters.Select((parameter, index) => SqlValue.FromObject(
                     function.Name == "DATE_TRUNC" ? index == 0 ? (object)"day" : new DateOnly(2024, 1, 1) :
+                    parameter == SqlType.Integer ? (object)1 :
                     parameter == SqlType.Text ? (object)"x" : 2L)).ToArray();
                 Should.NotThrow(() => ((SqlScalarFunction)function).Invoke(new SqlArguments(values,
                     new SqlFunctionContext(default, null, CancellationToken.None, SqlT1ScalarTests.Instant))), $"{function.Name}/{function.Parameters.Count}");

@@ -14,8 +14,8 @@ public sealed partial class SqlDatabaseSession
     internal Stream? CopyDestination(SqlQueryRequest request)
         => Volatile.Read(ref _copyOperation) is { } operation && ReferenceEquals(operation.Request, request) ? operation.Destination : null;
 
-    /// <summary>Exports one table as UTF-8 text or CSV to a caller-owned destination.</summary>
-    /// <param name="statement">A COPY table TO STDOUT statement.</param>
+    /// <summary>Exports one table or query as UTF-8 text or CSV to a caller-owned destination.</summary>
+    /// <param name="statement">A COPY TO STDOUT statement with a table or parenthesized query.</param>
     /// <param name="destination">The writable destination, left open on every outcome; it must honor cancellation.</param>
     /// <param name="cancellationToken">Cancellation token for binding, scanning and delivery.</param>
     /// <returns>The number of exported data rows, excluding an optional header.</returns>
@@ -69,7 +69,7 @@ public sealed partial class SqlDatabaseSession
         if (CopyDestination(request) is null)
         {
             if (Volatile.Read(ref _copyOperation) is not null) { throw new InvalidOperationException(ErrorMessages.CopyAlreadyActive); }
-            if (request.Statement.SqlExpression is not SqlTransactionExpression && !TryEnterOperation())
+            if (request.Statement.SqlExpression is not SqlTransactionExpression { CommandType: not SqlQueryCommandType.SetConstraints } && !TryEnterOperation())
             {
                 // Preserve an active transaction's more specific recovery/state refusal.
                 ThrowIfPartialUndoPending();
@@ -83,21 +83,25 @@ public sealed partial class SqlDatabaseSession
 
     private void ExitExecution(SqlQueryRequest request)
     {
-        if (request.Statement.SqlExpression is not SqlTransactionExpression && CopyDestination(request) is null) { ExitOperation(); }
+        if (request.Statement.SqlExpression is not SqlTransactionExpression { CommandType: not SqlQueryCommandType.SetConstraints } && CopyDestination(request) is null) { ExitOperation(); }
     }
 
     /// <inheritdoc />
     protected override async ValueTask DisposeAsyncCore()
     {
+        if (Volatile.Read(ref _copyOperation) is { Request.Statement.SqlExpression: SqlCopyToExpression { Query: not null } } query)
+        {
+            // The export owns its active spool reader. Cancel and join it before
+            // reclaiming all other results, including on a simultaneous peer close.
+            try { await query.CancelAndJoinAsync().ConfigureAwait(false); }
+            finally { if (Database.Engine.TempSpace is not null) { SqlSpillLifetime.Close(this); } }
+            return;
+        }
         try { if (Database.Engine.TempSpace is not null) { SqlSpillLifetime.Close(this); } }
         finally
         {
-            // A failed temporary close must still cancel/join the session's active export.
             if (Volatile.Read(ref _copyOperation) is { } operation)
-            {
-                try { await operation.CancelAsync().ConfigureAwait(false); }
-                finally { await operation.Completion.Task.ConfigureAwait(false); }
-            }
+            { await operation.CancelAndJoinAsync().ConfigureAwait(false); }
         }
     }
 
@@ -123,6 +127,11 @@ public sealed partial class SqlDatabaseSession
             // The session monitor is never held here. This short monitor only publishes the
             // cancellation task; no callbacks, transport waits or snapshot work run under it.
             lock (_sync) { return _finished ? Task.CompletedTask : _canceling ??= Cancellation.CancelAsync(); }
+        }
+        internal async ValueTask CancelAndJoinAsync()
+        {
+            try { await CancelAsync().ConfigureAwait(false); }
+            finally { await Completion.Task.ConfigureAwait(false); }
         }
         internal async ValueTask CompleteAsync()
         {

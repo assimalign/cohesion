@@ -100,7 +100,7 @@ public class SqlExecutionSurfaceDiagnosticTests
 
     [Theory(DisplayName = "Cohesion Test [Database.Sql.Language] - Subquery: Reports retained execution boundaries")]
 
-    [InlineData("UPDATE t SET id = (SELECT id FROM u);", "SUBQUERY in UPDATE", "SELECT")]
+    [InlineData("UPDATE t SET id = EXISTS (SELECT id FROM u);", "SUBQUERY in UPDATE", "SELECT")]
 
     public void Parse_UnsupportedSubquery_ReportsModelDiagnostic(string sql, string form, string locationText)
     {

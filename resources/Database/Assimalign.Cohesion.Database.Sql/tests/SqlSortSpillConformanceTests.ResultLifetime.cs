@@ -11,6 +11,7 @@ using Xunit;
 
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Sql.Internal;
+using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Transactions;
 using Assimalign.Cohesion.Testing;
 
@@ -191,6 +192,12 @@ public sealed partial class SqlSortSpillConformanceTests
     [InlineData(true)]
     public async Task Add_OutputLiveHeap_ShouldRejectKeptPrefixAndPerRowRetention(bool mutant)
     {
+        if (!SqlHeapProcess.IsChild)
+        {
+            await SqlHeapProcess.RunAsync(_output, Add_OutputLiveHeap_ShouldRejectKeptPrefixAndPerRowRetention, mutant);
+            return;
+        }
+
         // Arrange: minimum of three executions per population in the same warmed engine.
         const long grant = 1048576;
         await using var engine = await Create("output-live", grant);

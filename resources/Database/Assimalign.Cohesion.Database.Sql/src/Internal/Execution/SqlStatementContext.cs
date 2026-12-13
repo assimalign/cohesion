@@ -176,6 +176,14 @@ internal readonly struct SqlStatementContext
     /// </summary>
     internal SqlStatementMetrics Metrics { get; }
 
+    internal SqlDeferredForeignKeys? DeferredForeignKeys => SqlDeferredForeignKeys.Find(Transaction);
+
+    internal bool IsDeferred(SqlCatalogConstraint constraint)
+        => constraint.IsDeferrable && (DeferredForeignKeys?.IsDeferred(constraint) ?? constraint.InitiallyDeferred);
+
+    internal SqlDeferredForeignKeys GetOrCreateDeferredForeignKeys(SqlPlanExecutor executor)
+        => DeferredForeignKeys ?? executor.CreateDeferredForeignKeys(Transaction, Coordinator);
+
     internal SqlStatementReferences References => Metrics.References ??= new SqlStatementReferences();
 
     /// <summary>Gets the applying compiled schema's name, or null for a live-session statement.</summary>

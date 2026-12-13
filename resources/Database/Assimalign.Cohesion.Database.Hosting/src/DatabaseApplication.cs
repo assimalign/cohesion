@@ -16,6 +16,7 @@ public sealed class DatabaseApplication : Host<DatabaseApplicationContext>, IDat
 {
     private readonly DatabaseApplicationContext _context;
     private readonly DatabaseApplicationOwnership _ownership;
+    private readonly ConnectionFilePublisher? _connectionFile;
     private readonly object _disposeGate = new();
     private Task? _disposeTask;
     private bool _startAttempted;
@@ -26,6 +27,7 @@ public sealed class DatabaseApplication : Host<DatabaseApplicationContext>, IDat
     {
         _context = composition.Context;
         _ownership = composition.Ownership;
+        _connectionFile = composition.ConnectionFile;
         var services = new List<IHostService>(composition.Services);
         foreach (DatabaseServer server in composition.Context.Servers)
         {
@@ -47,7 +49,7 @@ public sealed class DatabaseApplication : Host<DatabaseApplicationContext>, IDat
 
     /// <summary>
     /// Creates a builder whose configuration loads the default sources now: optional
-    /// <c>appsettings.json</c> and <c>appsettings.{Environment}.json</c> under the content root,
+    /// <c>appconfig.json</c> and <c>appconfig.{Environment}.json</c> under the content root,
     /// environment variables prefixed <c>COHESION_CONFIG__</c> and <paramref name="args"/>, later
     /// sources winning.
     /// </summary>
@@ -82,6 +84,7 @@ public sealed class DatabaseApplication : Host<DatabaseApplicationContext>, IDat
     /// <inheritdoc />
     protected override Task OnStartedAsync(CancellationToken cancellationToken = default)
     {
+        _connectionFile?.Publish(_context);
         DatabaseHostingEventSource.Log.ApplicationStarted(_context, _startingTimestamp);
         return Task.CompletedTask;
     }
@@ -97,6 +100,7 @@ public sealed class DatabaseApplication : Host<DatabaseApplicationContext>, IDat
     protected override Task OnStoppingAsync(CancellationToken cancellationToken = default)
     {
         _stoppingTimestamp = DatabaseHostingEventSource.Log.LifecycleTimestamp();
+        _connectionFile?.Remove();
         return Task.CompletedTask;
     }
 

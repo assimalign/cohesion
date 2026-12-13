@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Threading;
 
 using Assimalign.Cohesion.Database.Sql.Language;
 using Assimalign.Cohesion.Database.Types;
@@ -43,6 +44,16 @@ internal sealed class SqlGroupAggregate
         FirstTarget = targets is { Length: > 0 } ? targets[0] : DatabaseType.Null;
         Collation = collation;
         Database = database;
+    }
+
+    internal bool ReturnsJsonbElement { get; init; }
+
+    // Convert an application's binary result before HAVING, later expressions and
+    // spill encoders see the finished group, including a group with no input.
+    internal object? Finish(SqlAggregateAccumulator accumulator, CancellationToken token)
+    {
+        var value = accumulator.Finish(token).ToObject();
+        return ReturnsJsonbElement ? Function.JsonbElementResult(value) : value;
     }
 
     /// <summary>Gets each DISTINCT argument's own comparison collation.</summary>

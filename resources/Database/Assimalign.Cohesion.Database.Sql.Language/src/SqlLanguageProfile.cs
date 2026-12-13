@@ -78,6 +78,7 @@ public static class SqlLanguageProfile
     private static readonly string[] _clauses =
     [
         SqlClauses.Select,
+        SqlClauses.All,
         SqlClauses.Explain,
         SqlClauses.Insert,
         SqlClauses.OnConflict,
@@ -103,6 +104,7 @@ public static class SqlLanguageProfile
         SqlClauses.CreateIndex,
         SqlClauses.PartialIndex,
         SqlClauses.IndexKeyOrder,
+        SqlClauses.IndexInclude,
         SqlClauses.AlterTable,
         SqlClauses.DropTable,
         SqlClauses.Truncate,
@@ -142,6 +144,7 @@ public static class SqlLanguageProfile
         SqlClauses.Except,
         SqlClauses.Subquery,
         SqlClauses.QuantifiedComparison,
+        SqlClauses.SimilarTo,
         SqlClauses.Cte,
         SqlClauses.Recursive,
         SqlClauses.Case,
@@ -152,6 +155,8 @@ public static class SqlLanguageProfile
         SqlClauses.Collate,
         SqlClauses.Constraint,
         SqlClauses.ForeignKey,
+        SqlClauses.DeferrableForeignKey,
+        SqlClauses.SetConstraints,
         SqlClauses.References,
         SqlClauses.OnUpdate,
         SqlClauses.Check,

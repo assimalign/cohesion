@@ -1,0 +1,78 @@
+{"setup": "CREATE TABLE cq(id INT, grp INT, label TEXT)"}
+{"setup": "INSERT INTO cq VALUES (0,0,NULL),(1,1,''),(2,2,'\\N'),(3,3,'comma,h'),(4,0,'quote\"here'),(5,1,'nil'),(6,2,'vertical|bang!~'),(7,3,'é中😀'),(8,0,'new\nline'),(9,1,'tab\there'),(10,2,'carriage\rreturn'),(11,3,'\\.'),(12,0,'back\\slash')"}
+{"setup": "CREATE VIEW cq_view AS SELECT id AS seq, grp AS bucket, label AS note FROM cq"}
+{"copy": "COPY (SELECT id, label FROM cq ORDER BY id) TO STDOUT", "output": "0\t\\N\n1\t\n2\t\\\\N\n3\tcomma,h\n4\tquote\"here\n5\tnil\n6\tvertical|bang!~\n7\té中😀\n8\tnew\\nline\n9\ttab\\there\n10\tcarriage\\rreturn\n11\t\\\\.\n12\tback\\\\slash\n"}
+{"copy": "COPY (SELECT id, label FROM cq ORDER BY id) TO STDOUT WITH (FORMAT text, DELIMITER '|', NULL '#NULL#', HEADER on, ENCODING 'UTF-8')", "output": "id|label\n0|#NULL#\n1|\n2|\\\\N\n3|comma,h\n4|quote\"here\n5|nil\n6|vertical\\|bang!~\n7|é中😀\n8|new\\nline\n9|tab\\there\n10|carriage\\rreturn\n11|\\\\.\n12|back\\\\slash\n"}
+{"copy": "COPY (SELECT id, label FROM cq ORDER BY id) TO STDOUT (FORMAT csv)", "output": "0,\n1,\"\"\n2,\\N\n3,\"comma,h\"\n4,\"quote\"\"here\"\n5,nil\n6,vertical|bang!~\n7,é中😀\n8,\"new\nline\"\n9,tab\there\n10,\"carriage\rreturn\"\n11,\\.\n12,back\\slash\n"}
+{"copy": "COPY (SELECT id, label FROM cq ORDER BY id) TO STDOUT WITH (FORMAT csv, HEADER, DELIMITER '|', NULL 'nil', QUOTE '~', ESCAPE '!', FORCE_QUOTE *, ENCODING 'UTF8')", "output": "id|label\n~0~|nil\n~1~|~~\n~2~|~\\N~\n~3~|~comma,h~\n~4~|~quote\"here~\n~5~|~nil~\n~6~|~vertical|bang!!!~~\n~7~|~é中😀~\n~8~|~new\nline~\n~9~|~tab\there~\n~10~|~carriage\rreturn~\n~11~|~\\.~\n~12~|~back\\slash~\n"}
+{"copy": "COPY (SELECT label AS renamed FROM cq WHERE id=11) TO STDOUT", "output": "\\\\.\n"}
+{"copy": "COPY (SELECT label AS renamed FROM cq WHERE id=11) TO STDOUT WITH (FORMAT text, DELIMITER '|', NULL '#NULL#', HEADER on, ENCODING 'UTF-8')", "output": "renamed\n\\\\.\n"}
+{"copy": "COPY (SELECT label AS renamed FROM cq WHERE id=11) TO STDOUT (FORMAT csv)", "output": "\"\\.\"\n"}
+{"copy": "COPY (SELECT label AS renamed FROM cq WHERE id=11) TO STDOUT WITH (FORMAT csv, HEADER, DELIMITER '|', NULL 'nil', QUOTE '~', ESCAPE '!', FORCE_QUOTE *, ENCODING 'UTF8')", "output": "renamed\n~\\.~\n"}
+{"copy": "COPY (SELECT label AS renamed, id FROM cq WHERE grp=1 ORDER BY id DESC) TO STDOUT", "output": "tab\\there\t9\nnil\t5\n\t1\n"}
+{"copy": "COPY (SELECT label AS renamed, id FROM cq WHERE grp=1 ORDER BY id DESC) TO STDOUT WITH (FORMAT text, DELIMITER '|', NULL '#NULL#', HEADER on, ENCODING 'UTF-8')", "output": "renamed|id\ntab\\there|9\nnil|5\n|1\n"}
+{"copy": "COPY (SELECT label AS renamed, id FROM cq WHERE grp=1 ORDER BY id DESC) TO STDOUT (FORMAT csv)", "output": "tab\there,9\nnil,5\n\"\",1\n"}
+{"copy": "COPY (SELECT label AS renamed, id FROM cq WHERE grp=1 ORDER BY id DESC) TO STDOUT WITH (FORMAT csv, HEADER, DELIMITER '|', NULL 'nil', QUOTE '~', ESCAPE '!', FORCE_QUOTE *, ENCODING 'UTF8')", "output": "renamed|id\n~tab\there~|~9~\n~nil~|~5~\n~~|~1~\n"}
+{"copy": "COPY (SELECT seq AS changed, note FROM cq_view ORDER BY seq) TO STDOUT", "output": "0\t\\N\n1\t\n2\t\\\\N\n3\tcomma,h\n4\tquote\"here\n5\tnil\n6\tvertical|bang!~\n7\té中😀\n8\tnew\\nline\n9\ttab\\there\n10\tcarriage\\rreturn\n11\t\\\\.\n12\tback\\\\slash\n"}
+{"copy": "COPY (SELECT seq AS changed, note FROM cq_view ORDER BY seq) TO STDOUT WITH (FORMAT text, DELIMITER '|', NULL '#NULL#', HEADER on, ENCODING 'UTF-8')", "output": "changed|note\n0|#NULL#\n1|\n2|\\\\N\n3|comma,h\n4|quote\"here\n5|nil\n6|vertical\\|bang!~\n7|é中😀\n8|new\\nline\n9|tab\\there\n10|carriage\\rreturn\n11|\\\\.\n12|back\\\\slash\n"}
+{"copy": "COPY (SELECT seq AS changed, note FROM cq_view ORDER BY seq) TO STDOUT (FORMAT csv)", "output": "0,\n1,\"\"\n2,\\N\n3,\"comma,h\"\n4,\"quote\"\"here\"\n5,nil\n6,vertical|bang!~\n7,é中😀\n8,\"new\nline\"\n9,tab\there\n10,\"carriage\rreturn\"\n11,\\.\n12,back\\slash\n"}
+{"copy": "COPY (SELECT seq AS changed, note FROM cq_view ORDER BY seq) TO STDOUT WITH (FORMAT csv, HEADER, DELIMITER '|', NULL 'nil', QUOTE '~', ESCAPE '!', FORCE_QUOTE *, ENCODING 'UTF8')", "output": "changed|note\n~0~|nil\n~1~|~~\n~2~|~\\N~\n~3~|~comma,h~\n~4~|~quote\"here~\n~5~|~nil~\n~6~|~vertical|bang!!!~~\n~7~|~é中😀~\n~8~|~new\nline~\n~9~|~tab\there~\n~10~|~carriage\rreturn~\n~11~|~\\.~\n~12~|~back\\slash~\n"}
+{"copy": "COPY (SELECT 7 AS number, CAST(123.456 AS NUMERIC(10,3)) AS amount) TO STDOUT", "output": "7\t123.456\n"}
+{"copy": "COPY (SELECT 7 AS number, CAST(123.456 AS NUMERIC(10,3)) AS amount) TO STDOUT WITH (FORMAT text, DELIMITER '|', NULL '#NULL#', HEADER on, ENCODING 'UTF-8')", "output": "number|amount\n7|123.456\n"}
+{"copy": "COPY (SELECT 7 AS number, CAST(123.456 AS NUMERIC(10,3)) AS amount) TO STDOUT (FORMAT csv)", "output": "7,123.456\n"}
+{"copy": "COPY (SELECT 7 AS number, CAST(123.456 AS NUMERIC(10,3)) AS amount) TO STDOUT WITH (FORMAT csv, HEADER, DELIMITER '|', NULL 'nil', QUOTE '~', ESCAPE '!', FORCE_QUOTE *, ENCODING 'UTF8')", "output": "number|amount\n~7~|~123.456~\n"}
+{"copy": "COPY (SELECT CAST(NULL AS TEXT) AS missing, CAST('' AS TEXT) AS empty_string) TO STDOUT", "output": "\\N\t\n"}
+{"copy": "COPY (SELECT CAST(NULL AS TEXT) AS missing, CAST('' AS TEXT) AS empty_string) TO STDOUT WITH (FORMAT text, DELIMITER '|', NULL '#NULL#', HEADER on, ENCODING 'UTF-8')", "output": "missing|empty_string\n#NULL#|\n"}
+{"copy": "COPY (SELECT CAST(NULL AS TEXT) AS missing, CAST('' AS TEXT) AS empty_string) TO STDOUT (FORMAT csv)", "output": ",\"\"\n"}
+{"copy": "COPY (SELECT CAST(NULL AS TEXT) AS missing, CAST('' AS TEXT) AS empty_string) TO STDOUT WITH (FORMAT csv, HEADER, DELIMITER '|', NULL 'nil', QUOTE '~', ESCAPE '!', FORCE_QUOTE *, ENCODING 'UTF8')", "output": "missing|empty_string\nnil|~~\n"}
+{"copy": "COPY (SELECT label AS \"column,one\" FROM cq WHERE id<8 ORDER BY id) TO STDOUT", "output": "\\N\n\n\\\\N\ncomma,h\nquote\"here\nnil\nvertical|bang!~\né中😀\n"}
+{"copy": "COPY (SELECT label AS \"column,one\" FROM cq WHERE id<8 ORDER BY id) TO STDOUT WITH (FORMAT text, DELIMITER '|', NULL '#NULL#', HEADER on, ENCODING 'UTF-8')", "output": "column,one\n#NULL#\n\n\\\\N\ncomma,h\nquote\"here\nnil\nvertical\\|bang!~\né中😀\n"}
+{"copy": "COPY (SELECT label AS \"column,one\" FROM cq WHERE id<8 ORDER BY id) TO STDOUT (FORMAT csv)", "output": "\n\"\"\n\\N\n\"comma,h\"\n\"quote\"\"here\"\nnil\nvertical|bang!~\né中😀\n"}
+{"copy": "COPY (SELECT label AS \"column,one\" FROM cq WHERE id<8 ORDER BY id) TO STDOUT WITH (FORMAT csv, HEADER, DELIMITER '|', NULL 'nil', QUOTE '~', ESCAPE '!', FORCE_QUOTE *, ENCODING 'UTF8')", "output": "column,one\nnil\n~~\n~\\N~\n~comma,h~\n~quote\"here~\n~nil~\n~vertical|bang!!!~~\n~é中😀~\n"}
+{"copy": "COPY (SELECT grp,COUNT(*) AS n FROM cq GROUP BY grp ORDER BY grp) TO STDOUT", "output": "0\t4\n1\t3\n2\t3\n3\t3\n"}
+{"copy": "COPY (SELECT grp,COUNT(*) AS n FROM cq GROUP BY grp ORDER BY grp) TO STDOUT WITH (FORMAT text, DELIMITER '|', NULL '#NULL#', HEADER on, ENCODING 'UTF-8')", "output": "grp|n\n0|4\n1|3\n2|3\n3|3\n"}
+{"copy": "COPY (SELECT grp,COUNT(*) AS n FROM cq GROUP BY grp ORDER BY grp) TO STDOUT (FORMAT csv)", "output": "0,4\n1,3\n2,3\n3,3\n"}
+{"copy": "COPY (SELECT grp,COUNT(*) AS n FROM cq GROUP BY grp ORDER BY grp) TO STDOUT WITH (FORMAT csv, HEADER, DELIMITER '|', NULL 'nil', QUOTE '~', ESCAPE '!', FORCE_QUOTE *, ENCODING 'UTF8')", "output": "grp|n\n~0~|~4~\n~1~|~3~\n~2~|~3~\n~3~|~3~\n"}
+{"copy": "COPY (SELECT id FROM cq ORDER BY id DESC LIMIT (SELECT 2)) TO STDOUT", "output": "12\n11\n"}
+{"copy": "COPY (SELECT id FROM cq ORDER BY id DESC LIMIT (SELECT 2)) TO STDOUT WITH (FORMAT text, DELIMITER '|', NULL '#NULL#', HEADER on, ENCODING 'UTF-8')", "output": "id\n12\n11\n"}
+{"copy": "COPY (SELECT id FROM cq ORDER BY id DESC LIMIT (SELECT 2)) TO STDOUT (FORMAT csv)", "output": "12\n11\n"}
+{"copy": "COPY (SELECT id FROM cq ORDER BY id DESC LIMIT (SELECT 2)) TO STDOUT WITH (FORMAT csv, HEADER, DELIMITER '|', NULL 'nil', QUOTE '~', ESCAPE '!', FORCE_QUOTE *, ENCODING 'UTF8')", "output": "id\n~12~\n~11~\n"}
+{"copy": "COPY (WITH q AS (SELECT id AS k FROM cq WHERE id=3) SELECT k FROM q) TO STDOUT", "output": "3\n"}
+{"copy": "COPY (WITH q AS (SELECT id AS k FROM cq WHERE id=3) SELECT k FROM q) TO STDOUT WITH (FORMAT text, DELIMITER '|', NULL '#NULL#', HEADER on, ENCODING 'UTF-8')", "output": "k\n3\n"}
+{"copy": "COPY (WITH q AS (SELECT id AS k FROM cq WHERE id=3) SELECT k FROM q) TO STDOUT (FORMAT csv)", "output": "3\n"}
+{"copy": "COPY (WITH q AS (SELECT id AS k FROM cq WHERE id=3) SELECT k FROM q) TO STDOUT WITH (FORMAT csv, HEADER, DELIMITER '|', NULL 'nil', QUOTE '~', ESCAPE '!', FORCE_QUOTE *, ENCODING 'UTF8')", "output": "k\n~3~\n"}
+{"copy": "COPY (WITH RECURSIVE q(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM q WHERE n<4) SELECT n FROM q ORDER BY n DESC) TO STDOUT", "output": "4\n3\n2\n1\n"}
+{"copy": "COPY (WITH RECURSIVE q(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM q WHERE n<4) SELECT n FROM q ORDER BY n DESC) TO STDOUT WITH (FORMAT text, DELIMITER '|', NULL '#NULL#', HEADER on, ENCODING 'UTF-8')", "output": "n\n4\n3\n2\n1\n"}
+{"copy": "COPY (WITH RECURSIVE q(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM q WHERE n<4) SELECT n FROM q ORDER BY n DESC) TO STDOUT (FORMAT csv)", "output": "4\n3\n2\n1\n"}
+{"copy": "COPY (WITH RECURSIVE q(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM q WHERE n<4) SELECT n FROM q ORDER BY n DESC) TO STDOUT WITH (FORMAT csv, HEADER, DELIMITER '|', NULL 'nil', QUOTE '~', ESCAPE '!', FORCE_QUOTE *, ENCODING 'UTF8')", "output": "n\n~4~\n~3~\n~2~\n~1~\n"}
+{"copy": "COPY (SELECT 4 AS n UNION ALL SELECT 2 ORDER BY n) TO STDOUT", "output": "2\n4\n"}
+{"copy": "COPY (SELECT 4 AS n UNION ALL SELECT 2 ORDER BY n) TO STDOUT WITH (FORMAT text, DELIMITER '|', NULL '#NULL#', HEADER on, ENCODING 'UTF-8')", "output": "n\n2\n4\n"}
+{"copy": "COPY (SELECT 4 AS n UNION ALL SELECT 2 ORDER BY n) TO STDOUT (FORMAT csv)", "output": "2\n4\n"}
+{"copy": "COPY (SELECT 4 AS n UNION ALL SELECT 2 ORDER BY n) TO STDOUT WITH (FORMAT csv, HEADER, DELIMITER '|', NULL 'nil', QUOTE '~', ESCAPE '!', FORCE_QUOTE *, ENCODING 'UTF8')", "output": "n\n~2~\n~4~\n"}
+{"copy": "COPY (((SELECT 8 AS nested))) TO STDOUT", "output": "8\n"}
+{"copy": "COPY (((SELECT 8 AS nested))) TO STDOUT WITH (FORMAT text, DELIMITER '|', NULL '#NULL#', HEADER on, ENCODING 'UTF-8')", "output": "nested\n8\n"}
+{"copy": "COPY (((SELECT 8 AS nested))) TO STDOUT (FORMAT csv)", "output": "8\n"}
+{"copy": "COPY (((SELECT 8 AS nested))) TO STDOUT WITH (FORMAT csv, HEADER, DELIMITER '|', NULL 'nil', QUOTE '~', ESCAPE '!', FORCE_QUOTE *, ENCODING 'UTF8')", "output": "nested\n~8~\n"}
+{"copy": "COPY (SELECT note AS output FROM cq_view WHERE seq<0) TO STDOUT", "output": ""}
+{"copy": "COPY (SELECT note AS output FROM cq_view WHERE seq<0) TO STDOUT WITH (FORMAT text, DELIMITER '|', NULL '#NULL#', HEADER on, ENCODING 'UTF-8')", "output": "output\n"}
+{"copy": "COPY (SELECT note AS output FROM cq_view WHERE seq<0) TO STDOUT (FORMAT csv)", "output": ""}
+{"copy": "COPY (SELECT note AS output FROM cq_view WHERE seq<0) TO STDOUT WITH (FORMAT csv, HEADER, DELIMITER '|', NULL 'nil', QUOTE '~', ESCAPE '!', FORCE_QUOTE *, ENCODING 'UTF8')", "output": "output\n"}
+{"copy": "COPY (SELECT 'quote\" and ~! ,|' AS special) TO STDOUT", "output": "quote\" and ~! ,|\n"}
+{"copy": "COPY (SELECT 'quote\" and ~! ,|' AS special) TO STDOUT WITH (FORMAT text, DELIMITER '|', NULL '#NULL#', HEADER on, ENCODING 'UTF-8')", "output": "special\nquote\" and ~! ,\\|\n"}
+{"copy": "COPY (SELECT 'quote\" and ~! ,|' AS special) TO STDOUT (FORMAT csv)", "output": "\"quote\"\" and ~! ,|\"\n"}
+{"copy": "COPY (SELECT 'quote\" and ~! ,|' AS special) TO STDOUT WITH (FORMAT csv, HEADER, DELIMITER '|', NULL 'nil', QUOTE '~', ESCAPE '!', FORCE_QUOTE *, ENCODING 'UTF8')", "output": "special\n~quote\" and !~!! ,|~\n"}
+{"copy": "COPY (SELECT id AS split, label AS text_value FROM cq WHERE grp=0 ORDER BY id DESC) TO STDOUT", "output": "12\tback\\\\slash\n8\tnew\\nline\n4\tquote\"here\n0\t\\N\n"}
+{"copy": "COPY (SELECT id AS split, label AS text_value FROM cq WHERE grp=0 ORDER BY id DESC) TO STDOUT WITH (FORMAT text, DELIMITER '|', NULL '#NULL#', HEADER on, ENCODING 'UTF-8')", "output": "split|text_value\n12|back\\\\slash\n8|new\\nline\n4|quote\"here\n0|#NULL#\n"}
+{"copy": "COPY (SELECT id AS split, label AS text_value FROM cq WHERE grp=0 ORDER BY id DESC) TO STDOUT (FORMAT csv)", "output": "12,back\\slash\n8,\"new\nline\"\n4,\"quote\"\"here\"\n0,\n"}
+{"copy": "COPY (SELECT id AS split, label AS text_value FROM cq WHERE grp=0 ORDER BY id DESC) TO STDOUT WITH (FORMAT csv, HEADER, DELIMITER '|', NULL 'nil', QUOTE '~', ESCAPE '!', FORCE_QUOTE *, ENCODING 'UTF8')", "output": "split|text_value\n~12~|~back\\slash~\n~8~|~new\nline~\n~4~|~quote\"here~\n~0~|nil\n"}
+{"copy": "COPY (SELECT id AS n, label AS note FROM cq ORDER BY id) TO STDOUT (FORMAT csv, FORCE_QUOTE(note), HEADER 0)", "output": "0,\n1,\"\"\n2,\"\\N\"\n3,\"comma,h\"\n4,\"quote\"\"here\"\n5,\"nil\"\n6,\"vertical|bang!~\"\n7,\"é中😀\"\n8,\"new\nline\"\n9,\"tab\there\"\n10,\"carriage\rreturn\"\n11,\"\\.\"\n12,\"back\\slash\"\n"}
+{"copy": "COPY (SELECT 1 AS x, 2 AS x) TO STDOUT (FORMAT csv, FORCE_QUOTE(x), HEADER)", "output": "x,x\n\"1\",2\n"}
+{"copy": "COPY (SELECT 'nil' AS literal_value, CAST(NULL AS TEXT) AS missing) TO STDOUT (FORMAT text, DELIMITER '|', NULL 'nil')", "output": "nil|nil\n"}
+{"copy": "COPY (SELECT 'nil' AS literal_value, CAST(NULL AS TEXT) AS missing) TO STDOUT (FORMAT csv, DELIMITER '|', NULL 'nil')", "output": "\"nil\"|nil\n"}
+{"copy": "COPY (SELECT 1 INTO cq_new) TO STDOUT", "sqlstate": "0A000", "message": "COPY (SELECT INTO) is not supported", "refusal": "CS01077"}
+{"copy": "COPY (VACUUM) TO STDOUT", "sqlstate": "42601", "message": "syntax error at or near \"VACUUM\"", "refusal": "CS01078"}
+{"copy": "COPY (SELECT id FROM cq) (id) TO STDOUT", "sqlstate": "42601", "message": "syntax error at or near \"(\"", "refusal": "CS00003"}
+{"copy": "COPY (DELETE FROM cq WHERE id=-1) TO STDOUT", "sqlstate": "0A000", "message": "COPY query must have a RETURNING clause", "refusal": "CK00001"}
+{"copy": "COPY (INSERT INTO cq VALUES (99,0,'write') RETURNING id) TO STDOUT", "output": "99\n", "refusal": "CK00001"}
+{"copy": "COPY (WITH d AS (DELETE FROM cq WHERE id=99 RETURNING id) SELECT id FROM d) TO STDOUT", "output": "99\n", "refusal": "CK00001"}
+{"copy": "COPY (INSERT INTO cq_rule VALUES(42)) TO STDOUT", "sqlstate": "0A000", "message": "COPY query must not be a utility command", "refusal": "CK00001"}

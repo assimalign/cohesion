@@ -24,10 +24,13 @@ cancellation is still classified after consuming the outcome, so the fast path p
 and `OnTimeout` behavior when the cancellation source fired during an inline callback.
 
 Incomplete callbacks use `Task.WaitAsync(timeout, TimeProvider)` to enforce the hard deadline.
-The wait disposes its own timer when the callback or deadline wins. The previous `Task.Delay` /
-`Task.WhenAny` race left its delay timer pending after successful completion, retaining one timer
-per call for the full timeout budget. The cancellation source's separate timer remains reusable
-through the existing pool and is disarmed on return.
+The wait disposes its own timer when the callback or deadline wins, but only after it completes the
+task it returned, on the completing thread. The strategy, and its caller, can therefore resume a
+moment before the timer is gone, so the tests wait for the release instead of asserting it as soon
+as the await resumes. The previous `Task.Delay` / `Task.WhenAny` race left its delay timer pending
+after successful completion, retaining one timer per call for the full timeout budget. The
+cancellation source's separate timer remains reusable through the existing pool and is disarmed on
+return.
 
 When the deadline wins, the strategy cancels the execution token and rejects promptly even if the
 callback ignores cancellation. A late-completion observer consumes its eventual outcome and owns

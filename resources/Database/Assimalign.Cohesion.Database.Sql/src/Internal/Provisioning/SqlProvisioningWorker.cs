@@ -68,8 +68,13 @@ internal sealed class SqlProvisioningWorker : DatabaseEngineWorker
 
     protected override void WaitForTrigger(CancellationToken cancellationToken)
     {
-        _ready.Wait(cancellationToken);
-        _signal.Wait(cancellationToken);
+        var stop = cancellationToken.WaitHandle;
+        if (!_ready.IsSet && WaitHandle.WaitAny([stop, _ready.WaitHandle]) == 0)
+        {
+            return;
+        }
+
+        WaitHandle.WaitAny([stop, _signal.WaitHandle]);
     }
 
     protected override void RunIterationCore(CancellationToken cancellationToken)

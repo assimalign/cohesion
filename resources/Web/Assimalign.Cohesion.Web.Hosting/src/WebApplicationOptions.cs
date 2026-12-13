@@ -26,7 +26,7 @@ public class WebApplicationOptions : HostOptions<WebApplicationContext>
     }
 
     /// <summary>
-    /// Gets or sets the content root: the directory configuration files (<c>appsettings.json</c>)
+    /// Gets or sets the content root: the directory configuration files (<c>appconfig.json</c>)
     /// are read from and the web root is resolved against.
     /// </summary>
     /// <remarks>

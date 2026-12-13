@@ -164,7 +164,7 @@ internal static class SqlPredicateImplication
                 q.Syntax.Path is SqlLiteralExpression && p.Syntax.Path is SqlLiteralExpression &&
                 SqlPersistedExpression.AreEquivalent(q.Syntax.Path, p.Syntax.Path) && Same(q.Context, p.Context, offset) &&
                 Same(q.Conversion, p.Conversion, offset) && SameOptional(q.EmptyDefault, p.EmptyDefault, offset) && SameOptional(q.ErrorDefault, p.ErrorDefault, offset),
-            (SqlBoundIsJson q, SqlBoundIsJson p) => q.Source == p.Source && q.JsonKind == p.JsonKind && q.IsNegated == p.IsNegated &&
+            (SqlBoundIsJson q, SqlBoundIsJson p) => q.Source == p.Source && q.JsonKind == p.JsonKind && q.IsNegated == p.IsNegated && q.WithUniqueKeys == p.WithUniqueKeys &&
                 Same(q.Operand, p.Operand, offset),
             (SqlBoundIsNull q, SqlBoundIsNull p) => q.IsNegated == p.IsNegated && Same(q.Operand, p.Operand, offset),
             (SqlBoundBooleanTest q, SqlBoundBooleanTest p) => q.IsNegated == p.IsNegated && q.TruthValue == p.TruthValue && Same(q.Operand, p.Operand, offset),
@@ -180,6 +180,9 @@ internal static class SqlPredicateImplication
             (SqlBoundBetween q, SqlBoundBetween p) => q.IsNegated == p.IsNegated && SameCollation(q.LowCollation, p.LowCollation) &&
                 SameCollation(q.HighCollation, p.HighCollation) && Same(q.LowOperand, p.LowOperand, offset) && Same(q.HighOperand, p.HighOperand, offset) &&
                 Same(q.Low, p.Low, offset) && Same(q.High, p.High, offset),
+            (SqlBoundRegex q, SqlBoundRegex p) => q.Negated == p.Negated && q.IgnoreCase == p.IgnoreCase &&
+                SameCollation(q.Collation, p.Collation) && Same(q.Operand, p.Operand, offset) &&
+                Same(q.Pattern, p.Pattern, offset) && SameOptional(q.Escape, p.Escape, offset),
             (SqlBoundLike q, SqlBoundLike p) => q.IsNegated == p.IsNegated && q.IsCaseInsensitive == p.IsCaseInsensitive &&
                 SameCollation(q.Collation, p.Collation) && Same(q.Operand, p.Operand, offset) && Same(q.Pattern, p.Pattern, offset) && Same(q.Escape, p.Escape, offset),
             (SqlBoundIn q, SqlBoundIn p) => q.IsNegated == p.IsNegated && q.ComparisonType == p.ComparisonType &&
@@ -215,6 +218,8 @@ internal static class SqlPredicateImplication
             case DateTimeOffset timestamp:
                 var other = (DateTimeOffset)predicate;
                 return timestamp.Ticks == other.Ticks && timestamp.Offset == other.Offset;
+            case SqlJsonbValue jsonb:
+                return jsonb.Text.AsSpan().SequenceEqual(((SqlJsonbValue)predicate).Text);
             case byte[] bytes:
                 return bytes.AsSpan().SequenceEqual((byte[])predicate);
             default:
@@ -284,6 +289,7 @@ internal static class SqlPredicateImplication
             SqlBoundCoalesce coalesce => coalesce.Arguments.All(Local),
             SqlBoundDistinct distinct => Local(distinct.Left) && Local(distinct.Right),
             SqlBoundBetween between => Local(between.LowOperand) && Local(between.HighOperand) && Local(between.Low) && Local(between.High),
+            SqlBoundRegex regex => Local(regex.Operand) && Local(regex.Pattern) && (regex.Escape is null || Local(regex.Escape)),
             SqlBoundLike like => Local(like.Operand) && Local(like.Pattern) && Local(like.Escape),
             SqlBoundIn member => Local(member.Operand) && member.Candidates.All(Local),
             SqlBoundSpecialForm special => special.Arguments.All(Local),
@@ -318,7 +324,8 @@ internal static class SqlPredicateImplication
             SqlBoundBinary binary => "(" + Render(binary.Left) + " " + Operator(binary.Operator) + " " + Render(binary.Right) + ")",
             SqlBoundJsonAccess json => "(" + Render(json.Operand) + string.Concat(json.Steps.Select((step, index) =>
                 (json.AsText && index == json.Steps.Length - 1 ? " ->> " : " -> ") + Render(step.Selector))) + ")",
-            SqlBoundIsJson json => Render(json.Operand) + (json.IsNegated ? " IS NOT JSON " : " IS JSON ") + json.JsonKind.ToString().ToUpperInvariant(),
+            SqlBoundIsJson json => Render(json.Operand) + (json.IsNegated ? " IS NOT JSON " : " IS JSON ") + json.JsonKind.ToString().ToUpperInvariant()
+                + (json.WithUniqueKeys ? " WITH UNIQUE KEYS" : string.Empty),
             SqlBoundJsonFunction json => SqlExpressionRenderer.Render(json.Syntax),
             SqlBoundIsNull test => Render(test.Operand) + (test.IsNegated ? " IS NOT NULL" : " IS NULL"),
             SqlBoundCall call => call.Function.Name + "(" + string.Join(", ", call.Arguments.Select(Render)) + ")",
@@ -328,6 +335,8 @@ internal static class SqlPredicateImplication
             SqlBoundCoalesce coalesce => "COALESCE(" + string.Join(", ", coalesce.Arguments.Select(Render)) + ")",
             SqlBoundDistinct distinct => Render(distinct.Left) + (distinct.IsNegated ? " IS NOT DISTINCT FROM " : " IS DISTINCT FROM ") + Render(distinct.Right),
             SqlBoundBetween between => Render(between.LowOperand) + (between.IsNegated ? " NOT BETWEEN " : " BETWEEN ") + Render(between.Low) + " AND " + Render(between.High),
+            SqlBoundRegex regex => Render(regex.Operand) + " " + regex.Operator + " " + Render(regex.Pattern) +
+                (regex.Escape is null ? "" : " ESCAPE " + Render(regex.Escape)),
             SqlBoundLike like => Render(like.Operand) + (like.IsNegated ? " NOT" : "") + (like.IsCaseInsensitive ? " ILIKE " : " LIKE ") + Render(like.Pattern) + " ESCAPE " + Render(like.Escape),
             SqlBoundIn member => Render(member.Operand) + (member.IsNegated ? " NOT IN (" : " IN (") + string.Join(", ", member.Candidates.Select(Render)) + ")",
             SqlBoundSpecialForm special => special.Name + "(" + string.Join(", ", special.Arguments.Select(Render)) + ")",

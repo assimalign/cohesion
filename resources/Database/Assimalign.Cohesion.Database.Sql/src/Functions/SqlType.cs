@@ -156,7 +156,7 @@ public sealed class SqlType : IEquatable<SqlType>
     public static SqlType Json { get; } = Create("JSON", DatabaseType.Json);
 
     /// <summary>
-    /// Gets <c>JSONB</c>, binary JSON. As for <see cref="Json"/>, a function over it is a leaf that
+    /// Gets <c>JSONB</c>, represented by canonical UTF-8 JSON text. As for <see cref="Json"/>, a function over it is a leaf that
     /// declares a <see cref="Jsonb"/> parameter and reads the argument with <see cref="SqlArguments.GetBinary(int)"/>.
     /// </summary>
     public static SqlType Jsonb { get; } = Create("JSONB", DatabaseType.JsonBinary);

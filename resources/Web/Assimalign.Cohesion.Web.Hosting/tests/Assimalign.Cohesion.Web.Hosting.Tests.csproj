@@ -30,6 +30,10 @@
 		<!-- Default EventSource forwarding must preserve the separately composed HTTP access log. -->
 		<CohesionProjectReference Include="Assimalign.Cohesion.Web.Diagnostics" />
 		<CohesionProjectReference Include="Assimalign.Cohesion.Configuration" />
+		<!-- Test-only: AppConfigSchemaTests binds appconfig documents through the JSON provider and
+		     evaluates them against assets/schemas/appconfig.web.schema.json. -->
+		<CohesionProjectReference Include="Assimalign.Cohesion.Configuration.Json" />
+		<CohesionProjectReference Include="Assimalign.Cohesion.JsonSchema" />
 		<!-- Test-only: a raw in-memory connection pipelines HTTP/1.1 requests, which a real client never does. -->
 		<CohesionProjectReference Include="Assimalign.Cohesion.Connections.InMemory" />
 		<CohesionProjectReference Include="Assimalign.Cohesion.Connections.Tcp" />

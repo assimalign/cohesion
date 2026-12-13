@@ -198,7 +198,8 @@ public abstract class SqlFunction
     /// <see cref="SqlType.AnyElement"/> arguments. One comparison when the type is the declared one.
     /// </summary>
     /// <param name="result">What the core returned.</param>
-    /// <param name="arguments">The call's arguments; none for an aggregate's result, whose ANYELEMENT type is not checked.</param>
+    /// <param name="arguments">The call's arguments. Aggregate completion has no argument frame.
+    /// The bound call supplies the JSONB identity when ANYELEMENT resolved to JSONB.</param>
     /// <returns>The result, converted to the declared type when it widened to it.</returns>
     /// <exception cref="DatabaseException">The result does not match (<c>CS05007</c>, naming the function).</exception>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -255,16 +256,27 @@ public abstract class SqlFunction
             {
                 if (ReferenceEquals(ParameterAt(index), SqlType.AnyElement) && !arguments[index].IsNull)
                 {
+                    if (arguments[index].Type == DatabaseType.JsonBinary && result.Type == DatabaseType.Binary)
+                    {
+                        return SqlValue.FromObject(SqlJsonbValue.Normalize(result.ToObject()!));
+                    }
                     return arguments[index].Type == result.Type
                         ? result
-                        : throw ResultMismatch(returned, $"its ANYELEMENT arguments are {SqlType.NameOf(arguments[index].Type)}");
+                        : throw ElementMismatch(returned, arguments[index].Type);
                 }
             }
 
             return result; // no ANYELEMENT argument to compare with: NULLs only, or an aggregate's result
         }
-        if (_resultType == DatabaseType.Json && result.Type == DatabaseType.String
-            || _resultType == DatabaseType.JsonBinary && result.Type == DatabaseType.Binary)
+        if (_resultType == DatabaseType.JsonBinary && result.Type == DatabaseType.Binary)
+        {
+            return SqlValue.FromObject(SqlJsonbValue.Normalize(result.ToObject()!));
+        }
+        if (_resultType == DatabaseType.Binary && result.Type == DatabaseType.JsonBinary)
+        {
+            return SqlValue.FromBinary((byte[])((SqlJsonbValue)result.ToObject()!).Text.Clone());
+        }
+        if (_resultType == DatabaseType.Json && result.Type == DatabaseType.String)
         {
             return result;
         }
@@ -273,6 +285,19 @@ public abstract class SqlFunction
             ? widened
             : throw ResultMismatch(returned, $"it declares {ReturnType.Name}");
     }
+
+    // A bound ANYELEMENT call knows its result type even when every input is NULL or
+    // an aggregate is finishing an empty group. Application code can supply JSONB
+    // through the public binary factory, which carries no JSONB type identity.
+    internal object? JsonbElementResult(object? result) => result switch
+    {
+        null or SqlJsonbValue => result,
+        byte[] bytes => SqlJsonbValue.Normalize(bytes),
+        _ => throw ElementMismatch(SqlType.NameOf(SqlValue.FromObject(result).Type), DatabaseType.JsonBinary),
+    };
+
+    private SqlEvaluationException ElementMismatch(string returned, DatabaseType element)
+        => ResultMismatch(returned, $"its ANYELEMENT arguments are {SqlType.NameOf(element)}");
 
     private SqlEvaluationException ResultMismatch(string returned, string declared)
         => SqlEvaluationException.FunctionFailed(Name, new InvalidCastException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SqlFunctionResultMismatchInvalidCast, returned, declared)));

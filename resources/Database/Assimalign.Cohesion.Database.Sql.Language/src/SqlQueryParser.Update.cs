@@ -19,12 +19,12 @@ public sealed partial class SqlQueryParser
         var assignments = new List<SqlAssignment>();
         if (ExpectKeyword(ref lexer, "SET", "SET after the UPDATE table"))
         {
-            assignments.Add(ParseAssignment(ref lexer));
+            assignments.Add(ParseAssignment(ref lexer, SubqueryContext.UpdateValue));
 
             while (!IsAtEnd(ref lexer) && lexer.Current.Type == TokenType.Comma)
             {
                 Advance(ref lexer);
-                assignments.Add(ParseAssignment(ref lexer));
+                assignments.Add(ParseAssignment(ref lexer, SubqueryContext.UpdateValue));
             }
         }
 
@@ -55,7 +55,7 @@ public sealed partial class SqlQueryParser
     /// <c>SET a = 1, WHERE id = 1</c> reports the trailing comma instead of assigning
     /// <c>(id = 1)</c> to a column named WHERE on every row (#1068).
     /// </summary>
-    private SqlAssignment ParseAssignment(ref TokenLexer lexer)
+    private SqlAssignment ParseAssignment(ref TokenLexer lexer, SubqueryContext context = SubqueryContext.Any)
     {
         int position = lexer.Current.Position;
         string columnName = string.Empty;
@@ -66,6 +66,7 @@ public sealed partial class SqlQueryParser
         }
         else
         {
+            context = SubqueryContext.Any;
             AddExpectedDiagnostic(ref lexer, "a column name after SET or ','");
             if (lexer.Current.Type != TokenType.Equals)
             {
@@ -81,6 +82,7 @@ public sealed partial class SqlQueryParser
         }
         else
         {
+            context = SubqueryContext.Any;
             AddExpectedDiagnostic(ref lexer, "'=' after the SET column");
             if (!CanStartOperand(ref lexer))
             {
@@ -89,7 +91,7 @@ public sealed partial class SqlQueryParser
             }
         }
 
-        var value = ParseDefaultableValue(ref lexer);
+        var value = ParseDefaultableValue(ref lexer, context);
 
         return new SqlAssignment(columnName, value);
     }

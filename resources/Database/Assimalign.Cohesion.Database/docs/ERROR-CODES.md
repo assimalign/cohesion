@@ -73,6 +73,12 @@ error and has no production diagnostic code.
 | New (owner decisions 115 and 121) | CK06007 | Unix root grants group write or access to others; a named foreign entry, failed directory inspection or failed mode change prevents automatic tightening |
 | COHDBI001 | CK06101 | A registered index root has an unsupported physical format |
 | COHDBI002 | CK06102 | An attached index reaches damaged metadata or node data |
+| New (#1626) | CK06103 | Full-text prefix expansion exceeded its term or dictionary visit limit |
+| New (#1626) | CK06104 | Full-text negation has no positive posting operand to supply candidates |
+| New (#1626) | CK06105 | Rank normalization unavailable from a posting index (unique-word divisors; cover density with a document-length divisor) |
+| New (#1626) | CK06107 | Full-text key is empty, not valid UTF-8, contains a null character or exceeds 1,024 bytes |
+| New (#1626) | CK06108 | Sorted posting build input has an invalid length, key, payload, document reference or ordering |
+| New (#1626) | CK06109 | Sorted posting build requires a newly created, empty index reserved for this build |
 | COHDBP001 | CK07001 | Diagnostic truncation notice |
 | COHDBP002 | CK07002 | Transaction status refusal |
 | COHDBTCP001 | CK07101 | TCP listener host/address refusal |
@@ -88,6 +94,12 @@ temporary close failures. CS05067 remains the memory/codec/eligibility refusal a
 reports eight undisposed SQL spilled results or exhausted active-reader workspace;
 no new diagnostic identity is allocated.
 
+COPY query result admission reports CS05067 before CopyStart when retained output
+exceeds the statement memory budget and no spill headroom remains. For this export,
+engine quota (CK05001), statement quota (CK05002) and free-space reserve (CK05003)
+refusals during materialization report CS05067. Temporary integrity and I/O failures
+keep their own codes.
+
 ## Sql migration
 
 SQL syntax uses `CS00001`–`CS00099`. `CS00009` is the informational note for an omitted
@@ -98,7 +110,7 @@ Foreign-key ON UPDATE execution (#1723, SQ-F2) adds CS05085 for different action
 proposing conflicting stored values. A same-parent-row/constraint revisit replaces its earlier
 proposal; actions match the statement's completed direct assignments. Every referential closure,
 including plain UPDATE, upsert and DELETE, obeys CS05067's retained-memory budget.
-RESTRICT uses the existing CS03039 FK violation immediately; NO ACTION checks statement-end state.
+RESTRICT reports CS03039 immediately. A deferred child or NO ACTION check reports CS03039 when SET CONSTRAINTS switches it to IMMEDIATE or at commit.
 Update-action snapshot conflicts retain CS04064 (40001) through the existing serialization condition. Malformed/duplicate
 action syntax retains CS00003; malformed catalog action metadata retains CS06059, unsupported
 table extensions CS06060, and earlier SQL record-space formats CS06041. Compiled v8 is refused as the
@@ -106,7 +118,7 @@ existing InvalidDocument schema.format condition.
 ILIKE and postfix casts (#1721, SQ-O1) allocate no diagnostic identity. ILIKE reuses
 CS02034 for malformed ESCAPE and CS05040 for the existing linguistic work budget.
 Postfix casts use the existing CAST CS02 conditions; malformed suffixes use CS00003.
-Regex, SIMILAR TO and deferred operators retain CK00001; ^ names exponentiation.
+The PostgreSQL LIKE operator spellings `~~`, `~~*`, `!~~` and `!~~*` produce CK00001. Exponentiation uses the diagnostics of POWER.
 
 Sequence session reset (#1717) reuses CS04070 for DISCARD inside BEGIN and CK07002 for malformed
 two-byte statement Ready (I/T/E plus 0/1 retained state). Host timeout reset values survive DISCARD;
@@ -141,7 +153,7 @@ structured-carrier messages remain unprefixed.
 |---|---|---|
 | SQL0001 | CS00001 | Language/syntax |
 | SQL0002 | CS00002 | Language/syntax |
-| SQL0003 | CS00003 | Language/syntax |
+| SQL0003 | CS00003 | Invalid SQL syntax, including INITIALLY DEFERRED without DEFERRABLE or timing on CHECK or NOT NULL (42601) |
 | SQL0004 | CS00004 | Retired (E3): non-built-in type names are left to the engine catalog; identity remains reserved |
 | SQL0005 | CS00005 | Language/syntax |
 | SQL0006 | CS00006 | Language/syntax |
@@ -152,7 +164,7 @@ structured-carrier messages remain unprefixed.
 | New (#1526, SQ-W1) | CS00011 | Window function argument count or call modifier (42601) |
 | New (#1012, SQ-I1) | CS00012 | Malformed or incomplete transaction isolation mode (42601) |
 | New (#1792) | CS00013 | LATERAL introduces a source other than a parenthesized query, including a table function |
-| COHSQLE005 | CS01005 | Binding/names |
+| COHSQLE005 | CS01005 | Column reference in a scopeless VALUES expression or row count, including a count subquery referencing its owner or an ancestor |
 | COHSQLE006 | CS01006 | Binding/names |
 | COHSQLE008 | CS01008 | Binding/names |
 | COHSQLE009 | CS01009 | Binding/names |
@@ -165,7 +177,7 @@ structured-carrier messages remain unprefixed.
 | COHSQLE026 | CS01026 | Binding/names |
 | COHSQLE028 | CS01028 | Binding/names |
 | COHSQLE051 | CS01051 | Binding/names |
-| COHSQLE052 | CS01052 | Binding/names |
+| COHSQLE052 | CS01052 | A referenced object is undefined, including a SET CONSTRAINTS name absent from its schema (42704) |
 | New (#1715, SQ-M1) | CS01053 | Binding/names — merge_action() outside MERGE RETURNING |
 | New (#1719, SQ-R1) | CS01054 | Binding/names — Recursive definition lacks a top-level anchor UNION [ALL] recursive term (42P19) |
 | New (#1719, SQ-R1) | CS01055 | Binding/names — Recursive reference in the anchor (42P19) |
@@ -187,15 +199,20 @@ structured-carrier messages remain unprefixed.
 | New (#1724, SQ-C1) | CS01071 | Duplicate COPY output column or FORCE_QUOTE column outside the export |
 | New (#1792) | CS01072 | A LATERAL body references a relation across the left-to-right boundary of a RIGHT or FULL join (42P10) |
 | New (#1792) | CS01073 | A derived body references a preceding FROM item without LATERAL. The hint to add the keyword appears when the intervening joins permit that reference (42P01 for a table, 42703 for an unqualified column) |
+| New (#1793) | CS01074 | An ORDER BY expression precedes a still-unmatched DISTINCT ON key (42P10) |
+| New | CS01075 | Subquery in a CHECK constraint, including domain CHECK (permanent refusal, 0A000) |
+| New | CS01076 | Subquery in a DEFAULT expression, including a domain DEFAULT or an indirect read through a SQL function (permanent refusal, 0A000) |
+| New | CS01077 | SELECT INTO in a COPY query (permanent refusal, 0A000) |
+| New | CS01078 | Utility command in a COPY query (permanent refusal, 0A000) |
 | COHSQLE001 | CS02001 | Values/types |
 | COHSQLE002 | CS02002 | Values/types — identity or standalone sequence range exhaustion (#1717) |
 | COHSQLE003 | CS02003 | Values/types |
 | COHSQLE010 | CS02010 | Values/types |
 | COHSQLE011 | CS02011 | Values/types |
 | COHSQLE012 | CS02012 | Values/types |
-| COHSQLE018 | CS02018 | Values/types |
+| COHSQLE018 | CS02018 | Invalid ordering ordinal, CAST declaration or row count. A NULL, negative or noninteger count names LIMIT, OFFSET, FETCH or TOP |
 | COHSQLE022 | CS02022 | Values/types |
-| COHSQLE034 | CS02034 | Values/types |
+| COHSQLE034 | CS02034 | A LIKE, ILIKE or SIMILAR TO escape is neither empty nor one Unicode scalar, or a LIKE or ILIKE pattern ends with its escape character |
 | COHSQLE046 | CS02046 | Values/types |
 | COHSQLE047 | CS02047 | Values/types |
 | COHSQLE048 | CS02048 | Values/types |
@@ -222,7 +239,13 @@ structured-carrier messages remain unprefixed.
 | New (#1722, SQ-N2) | CS02081 | Invalid or unsupported SQL/JSON path, refused before rows (42601/0A000) |
 | New (#1722, SQ-N2) | CS02082 | Strict SQL/JSON accessor structural error (2203A) |
 | New (#1722, SQ-N2) | CS02083 | Empty SQL/JSON sequence with ERROR ON EMPTY (2203F) |
-| New (#1722, SQ-N2) | CS02084 | SQL/JSON context number exceeds jsonb exponent, precision or scale bounds (22003) |
+| New (#1722) | CS02084 | JSONB input or SQL/JSON context number exceeds the exponent, precision or scale bounds (22003) |
+| New | CS02085 | An ARE or SIMILAR TO pattern has invalid syntax or uses an unsupported construct |
+| New | CS02086 | A pattern exceeds a syntax or automaton admission limit |
+| New | CS02087 | A regex operand, SIMILAR TO pattern or escape has a non-text type |
+| New | CS02088 | The effective collation of a regular-expression operator or scalar function is nondeterministic |
+| New | CS02089 | A scalar regex flag is unknown, requests an unsupported syntax mode or requests global matching outside REGEXP_REPLACE |
+| New | CS02090 | A scalar regex start, N, endoption or subexpr value is outside its allowed range (PostgreSQL 22023) |
 | COHSQLE024 | CS03024 | Schema/constraints |
 | COHSQLE025 | CS03025 | Schema/constraints |
 | COHSQLE027 | CS03027 | Schema/constraints |
@@ -233,12 +256,12 @@ structured-carrier messages remain unprefixed.
 | COHSQLE035 | CS03035 | Schema/constraints |
 | COHSQLE037 | CS03037 | Schema/constraints |
 | COHSQLE038 | CS03038 | Schema/constraints |
-| COHSQLE039 | CS03039 | Schema/constraints |
+| COHSQLE039 | CS03039 | A foreign-key check fails at the statement, SET CONSTRAINTS IMMEDIATE, or commit (23503) |
 | COHSQLE049 | CS03049 | Schema/constraints |
 | COHSQLE050 | CS03050 | Schema/constraints |
 | COHSQLE053 | CS03053 | Schema/constraints |
 | COHSQLE054 | CS03054 | Schema/constraints |
-| COHSQLE056 | CS03056 | Schema/constraints |
+| COHSQLE056 | CS03056 | A dependent schema object prevents the requested column change. This includes a joint migration removing a column from a retained INCLUDE index and a SQL column drop retiring a unique index required by a foreign key. |
 | COHSQLE059 | CS03059 | Schema/constraints |
 | COHSQLE061 | CS03061 | Schema/constraints |
 | COHSQLE065 | CS03065 | Schema/constraints |
@@ -262,23 +285,30 @@ structured-carrier messages remain unprefixed.
 | New (#1630, SQ-P1) | CS03083 | Type change of a column read by a partial-index predicate (0A000) |
 | New (#1630, SQ-P1) | CS03084 | Inconsistent index predicate text/dependency metadata (42P17) |
 | New (#1631, SQ-K1) | CS03085 | Invalid per-column index key orders or directed primary-key metadata (42P17) |
+| New | CS03086 | An INCLUDE list repeats a key or included column, or the index exceeds 32 key and included columns together. The repetition rule also applies to a key whose collation or encoding loses its original representation. |
 | COHSQLP001 | CS03101 | Schema/constraints |
 | COHSQLP002 | CS03102 | Schema/constraints |
 | COHSQLP003 | CS03103 | Schema/constraints |
 | COHSQLP004 | CS03104 | Retired (#1778): every schema apply uses joint publication and CS03402/CS03403 |
-| COHSQLP005 | CS03105 | Compiled-schema policy refusal, including explicit apply of an earlier first-applied declaration with non-Safe steps, dropped-table/column re-creation or existing-data validation; rollback ignores destructive opt-in; non-literal compiled DEFAULT (imperative apply and script generation; Build phase 3 leads its message with CS03101) (#1779, #1788) |
+| COHSQLP005 | CS03105 | The typed schema would adopt an index with SQL INCLUDE columns, or another compiled-schema policy refuses the change, including explicit apply of an earlier first-applied declaration with non-Safe steps, dropped-table/column re-creation or existing-data validation; rollback ignores destructive opt-in; non-literal compiled DEFAULT (imperative apply and script generation; Build phase 3 leads its message with CS03101) (#1779, #1788) |
 | New (#1447, SQ-A3) | CS03402 | Joint preparation/space admission failed or unpublished target/route discarded; old schema retained, unsafe-storage latches still apply |
 | New (#1447, SQ-A3 fix) | CS03403 | Joint publication commit unconfirmed; recovery determines old/new schema |
 | New (#1447, SQ-A3 fix) | CS03404 | Session relation creation or table rename names an unpublished table reserved by a pending joint plan |
 | New (#1779, SQ-A7) | CS03405 | Build holds an earlier first-applied schema whose reversal is non-Safe, re-creates a dropped table/column or validates existing data; stored schema stays online, Degraded, with hashes and refused steps |
+| New | CS03406 | SET CONSTRAINTS DEFERRED names a nondeferrable constraint (42809) |
 | COHSQLS001 | CS03201 | Schema/constraints |
 | COHSQLS002 | CS03202 | Schema/constraints |
 | COHSQLS003 | CS03203 | Schema/constraints |
 | COHSQLS004 | CS03204 | Schema/constraints |
 | COHSQLS005 | CS03205 | Schema/constraints |
-| COHSQLD001 | CS03301 | Schema/constraints |
-| COHSQLD002 | CS03302 | Schema/constraints |
+| COHSQLD001 | CS03301 | Invalid SQL definition, including recursive calls or incompatible volatility |
+| COHSQLD002 | CS03302 | A dependent object blocks DROP or ALTER, including a query in a SQL function (2BP01) |
 | COHSQLD003 | CS03303 | Schema/constraints |
+| New | CS03304 | CREATE OR REPLACE FUNCTION changes the existing return type (42P13) |
+| New | CS03305 | Replacement renames an existing input parameter (42P13) |
+| New | CS03306 | Replacement changes an input type within the same storage signature |
+| New | CS03307 | An IMMUTABLE function has a scalar query body |
+| New | CS03308 | Replacing a function would change partial-index membership for a live row |
 | COHSQLC001 | CS03401 | Schema/constraints |
 | COHSQLT001 | CS04001 | Transactions/locking |
 | COHSQLT002 | CS04002 | Transactions/locking |
@@ -300,6 +330,7 @@ structured-carrier messages remain unprefixed.
 | New (#1012, SQ-I1) | CS04073 | SERIALIZABLE text transaction isolation is unsupported (0A000) |
 | New (#1726, XT-4) | CS04074 | SET TRANSACTION inside an active named savepoint (25001) |
 | New (#1724, SQ-C1) | CS04075 | COPY inside an explicit transaction (25001, Cohesion policy) |
+| New | CS04076 | SET CONSTRAINTS runs outside a transaction block and returns a warning (25P01) |
 | COHSQLE004 | CS05004 | Statement parsing, planning or execution needs more execution stack than the executing thread has left; the statement fails and the session stays open (SQLSTATE 54001) |
 | COHSQLE007 | CS05007 | Execution/budgets |
 | COHSQLE013 | CS05013 | Execution/budgets |
@@ -307,7 +338,7 @@ structured-carrier messages remain unprefixed.
 | COHSQLE032 | CS05032 | Execution/budgets |
 | COHSQLE036 | CS05036 | Repeated target modification by ON CONFLICT or MERGE |
 | COHSQLE040 | CS05040 | Execution/budgets |
-| COHSQLE042 | CS05042 | Execution/budgets |
+| COHSQLE042 | CS05042 | An execution limit is exceeded, including when one row version’s encoded index payload exceeds 1,024 bytes (54000) |
 | COHSQLE043 | CS05043 | Execution/budgets |
 | COHSQLE045 | CS05045 | Execution/budgets |
 | COHSQLE057 | CS05057 | Execution/budgets |
@@ -338,11 +369,13 @@ structured-carrier messages remain unprefixed.
 | New (#1630, SQ-P1) | CS05091 | Prohibited expression or non-immutable function in a partial-index predicate (42P17) |
 | New (#1630, SQ-P2) | CS05092 | Non-row-local ON CONFLICT inference predicate |
 | New (#1722, SQ-N2) | CS05093 | SQL/JSON result cardinality or scalar-kind violation (22034/2203B) |
-| New (#1722, SQ-N2) | CS05094 | SQL/JSON path parse size, statement work or transient result memory budget exceeded (54000) |
+| New (#1722) | CS05094 | SQL/JSON path size, statement work, transient result memory or per-value JSONB normalization budget exceeded (54000) |
 | New (#1724, SQ-C1) | CS05095 | A streaming COPY consumer was given another statement kind |
 | New (#1724, SQ-C1) | CS05096 | COPY TO requires its SQL outbound-stream capability and consumer API |
 | New (#1792, SQ-J3 fix) | CS05097 | Syntactic or expanded target list exceeds 1,664 entries (54011); reports limit and attempted count |
-| COHSQLE041 | CS06041 | SQL storage/durability failure, including refusal of earlier record-space formats before any file write; current format 39 retains applied-schema history and per-index owners (#1779, #1808) |
+| New | CS05098 | Deferred foreign-key checks and their rollback records exceed the transaction memory budget |
+| New | CS05099 | The deterministic work charge for one regular-expression evaluation exceeds its limit |
+| COHSQLE041 | CS06041 | A SQL storage or durability operation fails, including when the database record-space marker differs from the supported format 42. The marker check precedes any file write |
 | COHSQLE058 | CS06058 | Storage/durability |
 
 SQLSTATE meanings remain those in [the SQL dialect](../../Assimalign.Cohesion.Database.Sql.Language/docs/DIALECT.md); the Cohesion identities changed, not ISO/PostgreSQL SQLSTATE values.

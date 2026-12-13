@@ -149,10 +149,10 @@ public sealed class SqlProvisioningAdmissionTests
         await AssertRowAsync(holder, "z_existing", timeout.Token);
     }
 
-    [Theory(DisplayName = "Cohesion Test [Database.Sql] - EXPLAIN: direct and derived deferred index admission waits and describes the published seek")]
-    [InlineData("SELECT id FROM items WHERE id = 1;")]
-    [InlineData("SELECT d.id FROM (SELECT id FROM items WHERE id = 1) d;")]
-    public async Task Execute_ExplainDuringDeferredIndex_ShouldWaitAndDescribePublishedPlan(string query)
+    [Theory(DisplayName = "Cohesion Test [Database.Sql] - EXPLAIN: direct and derived reads wait for the published index")]
+    [InlineData("SELECT id FROM items WHERE id = 1;", "IndexOnlyScan")]
+    [InlineData("SELECT d.id FROM (SELECT id FROM items WHERE id = 1) d;", "IndexSeek")]
+    public async Task Execute_ExplainDuringDeferredIndex_ShouldWaitAndDescribePublishedPlan(string query, string expectedOperator)
     {
         // Arrange: pause the existing worker hook after it reserves a populated table.
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
@@ -210,8 +210,8 @@ public sealed class SqlProvisioningAdmissionTests
             }
             count.ShouldBe(1);
             reader.LastStatementMetrics.ShouldNotBeNull().AccessPath.ShouldBe("seek:ix_items");
-            await AssertIndexPlanAsync(await describing.WaitAsync(timeout.Token), timeout.Token);
-            await AssertIndexPlanAsync(await explainer.ExecuteAsync("EXPLAIN " + query, cancellationToken: timeout.Token), timeout.Token);
+            await AssertIndexPlanAsync(await describing.WaitAsync(timeout.Token), expectedOperator, timeout.Token);
+            await AssertIndexPlanAsync(await explainer.ExecuteAsync("EXPLAIN " + query, cancellationToken: timeout.Token), expectedOperator, timeout.Token);
             database.Catalog.SchemaState.ShouldNotBeNull().ContentHash.ShouldBe(desired.Hash);
         }
         finally
@@ -270,21 +270,21 @@ public sealed class SqlProvisioningAdmissionTests
         }
     }
 
-    private static async Task AssertIndexPlanAsync(DatabaseResult result, CancellationToken cancellationToken)
+    private static async Task AssertIndexPlanAsync(DatabaseResult result, string expectedOperator, CancellationToken cancellationToken)
     {
         await using var description = result.ShouldBeOfType<DatabasePlanDescription>();
-        int seeks = 0;
+        int indexAccesses = 0;
         await foreach (var row in description.GetRowsAsync(cancellationToken))
         {
             row.GetString(2).ShouldNotBe("TableScan");
-            if (row.GetString(2) == "IndexSeek")
+            if (row.GetString(2) == expectedOperator)
             {
                 row.GetString(3).ShouldBe("dbo.items");
                 row.GetString(4).ShouldBe("ix_items");
-                seeks++;
+                indexAccesses++;
             }
         }
-        seeks.ShouldBe(1);
+        indexAccesses.ShouldBe(1);
     }
 
     private static SqlCompiledSchema Schema(params CompiledSchemaTable[] tables)

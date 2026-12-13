@@ -10,6 +10,7 @@ using Xunit;
 
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Sql.Internal;
+using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 
 using static Assimalign.Cohesion.Database.Sql.Tests.TestObjects.SqlHeapAcceptance;
 using static Assimalign.Cohesion.Database.Sql.Tests.TestObjects.SqlHeapPool;
@@ -26,6 +27,12 @@ public sealed partial class SqlSortSpillConformanceTests
     [InlineData("result")]
     public async Task ExecuteAsync_MembershipRecursiveHeap_ShouldBoundBothPopulations(string operation)
     {
+        if (!SqlHeapProcess.IsChild)
+        {
+            await SqlHeapProcess.RunAsync(_output, ExecuteAsync_MembershipRecursiveHeap_ShouldBoundBothPopulations, operation);
+            return;
+        }
+
         // Arrange. Archive 79c035a5 refused membership after 556 examined rows,
         // UNION after 419 and UNION ALL after 496, all CS05067. At 64 MiB the
         // four table queries examined 4096 rows. The delivered recursive series

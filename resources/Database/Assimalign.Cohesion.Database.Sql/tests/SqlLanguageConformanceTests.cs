@@ -527,7 +527,7 @@ public sealed class SqlLanguageConformanceTests
         // Named savepoint controls (#1726, XT-4) add exactly three measured clauses.
         // SQL/JSON query functions (#1722, SQ-N2) add three measured expression clauses.
         // Table COPY TO STDOUT (#1724, SQ-C1) adds one measured streaming clause.
-        SqlLanguageProfile.Instance.Clauses.Count().ShouldBe(93);
+        SqlLanguageProfile.Instance.Clauses.Count().ShouldBe(98);
         RequireExecutionCases(SqlLanguageProfile.Instance.Clauses, cases);
         cases.Keys.Except(SqlLanguageProfile.Instance.Clauses).ShouldBeEmpty("Cases must describe the current profile.");
 
@@ -1037,6 +1037,11 @@ public sealed class SqlLanguageConformanceTests
             ["UPPER"] = new("UPPER('Ada')", "ADA"),
             ["LOWER"] = new("LOWER('Ada')", "ada"),
             ["LENGTH"] = new("LENGTH('Ada')", 3L),
+            ["REGEXP_LIKE"] = new("regexp_like('Ada', '^a', 'i')", true),
+            ["REGEXP_COUNT"] = new("regexp_count('Ada', 'a', 1, 'i')", 2),
+            ["REGEXP_INSTR"] = new("regexp_instr('Ada', 'd')", 2),
+            ["REGEXP_REPLACE"] = new("regexp_replace('Ada', 'a', '!', 'ig')", "!d!"),
+            ["REGEXP_SUBSTR"] = new("regexp_substr('Ada', '(d)a', 1, 1, '', 1)", "d"),
             ["ABS"] = new("ABS(-2)", 2L),
         };
         foreach (var item in SqlT1ScalarTests.Cases())
@@ -1050,7 +1055,7 @@ public sealed class SqlLanguageConformanceTests
     public async Task Profile_DeclaredFunctions_ShouldExecuteEveryCase()
     {
         // Arrange
-        RequireFunctionCoverage(SqlLanguageProfile.Instance.Functions.ToArray(), _functionCases.Keys);
+        RequireFunctionCoverage(DeclaredFunctionNames(), _functionCases.Keys);
         await using var engine = SqlDatabaseEngine.Create("sql-functions", new() { TimeProvider = new ScalarClock(SqlT1ScalarTests.Instant) });
         var database = await engine.CreateDatabaseAsync("functions", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
@@ -1061,7 +1066,7 @@ public sealed class SqlLanguageConformanceTests
         await ExecuteAsync(session, "INSERT INTO scalar_rows VALUES ('A😀b', -2, 2.5, DATE '2024-03-04');");
 
         // Act / Assert
-        foreach (string name in SqlLanguageProfile.Instance.Functions.ToArray())
+        foreach (string name in DeclaredFunctionNames())
         {
             var execution = _functionCases[name];
             await using var result = (await ExecuteAsync(session, $"SELECT {execution.Expression} FROM {execution.Source}")).ShouldBeAssignableTo<DatabaseResultSet>();
@@ -1078,13 +1083,17 @@ public sealed class SqlLanguageConformanceTests
     public void Profile_FunctionCoverageMismatch_ShouldFail(bool addedDeclaration)
     {
         // Arrange
-        var declarations = SqlLanguageProfile.Instance.Functions.ToArray();
+        var declarations = DeclaredFunctionNames();
         var cases = _functionCases.Keys;
         // Act / Assert
         Should.Throw<ShouldAssertException>(() => RequireFunctionCoverage(
             addedDeclaration ? declarations.Append("FUTURE") : declarations,
             addedDeclaration ? cases : cases.Append("RETIRED")));
     }
+
+    // Ordinary identifier calls can be executable without belonging to the lexer's function vocabulary.
+    private static string[] DeclaredFunctionNames() => SqlLanguageProfile.Instance.Functions.ToArray()
+        .Union(SqlFunctionCatalog.Standard.Select(function => function.Name), StringComparer.OrdinalIgnoreCase).ToArray();
 
     private static void RequireFunctionCoverage(IEnumerable<string> declarations, IEnumerable<string> cases)
     {
@@ -1114,6 +1123,8 @@ public sealed class SqlLanguageConformanceTests
                 (await ReadRowsAsync(result)).Select(row => row[0]).ShouldBe(["DELETE", "DELETE", "DELETE"]);
                 await ExpectRowsAsync(session, "SELECT id FROM t", []);
             }),
+        [SqlClauses.All] = Query("SELECT ALL 1 FROM t;", expression => expression is SqlSelectExpression { IsDistinct: false }
+            && expression.Text!.Contains("SELECT ALL", StringComparison.OrdinalIgnoreCase), [[1L], [1L], [1L]]),
         [SqlClauses.Select] = new("SELECT id, age + 1 AS next_age FROM t ORDER BY id;", _seed,
             expression => expression is SqlSelectExpression,
             async (session, result) =>
@@ -1152,6 +1163,8 @@ public sealed class SqlLanguageConformanceTests
                 (await session.ExecuteAsync("WITH a AS (SELECT id FROM t WHERE age > 40) DELETE FROM t WHERE id IN (SELECT id FROM a);", cancellationToken: CancellationToken.None)).AffectedCount.ShouldBe(2);
                 await ExpectRowsAsync(session, "SELECT id FROM t;", [[1]]);
             }),
+        [SqlClauses.SimilarTo] = Query("SELECT id FROM t WHERE name NOT SIMILAR TO '(Alan|Grace)' ESCAPE '!' ORDER BY id;",
+            expression => expression is SqlSelectExpression { Where: SqlLikeExpression { IsSimilar: true, IsNegated: true, Escape: not null } }, [[1]]),
         [SqlClauses.QuantifiedComparison] = Query("SELECT id FROM t WHERE age >= ALL (SELECT age FROM t) AND id = SOME (SELECT id FROM t) AND id = ANY (SELECT id FROM t) ORDER BY id;",
             expression => expression is SqlSelectExpression { Where: SqlLogicalExpression }, [[2]]),
         [SqlClauses.Subquery] = new("SELECT id, (SELECT MAX(age) FROM t) AS oldest FROM t WHERE id IN (SELECT id FROM t WHERE age > 40) AND EXISTS (SELECT id FROM t WHERE age = 36) ORDER BY id;", _seed,
@@ -1497,6 +1510,14 @@ public sealed class SqlLanguageConformanceTests
                 session.LastStatementMetrics!.AccessPath.ShouldBe("scan");
                 await SqlConstraintAssertions.ThrowAsync(() => ExecuteAsync(session, "UPDATE t SET age=1 WHERE id=4;"));
             }),
+        [SqlClauses.IndexInclude] = new("CREATE INDEX IF NOT EXISTS ix_payload ON t(age) INCLUDE (name);", _seed,
+            expression => expression is SqlCreateIndexExpression { IncludedColumns: ["name"] },
+            async (session, _) =>
+            {
+                await ExecuteAsync(session, "CREATE INDEX IF NOT EXISTS ix_payload ON t(age) INCLUDE (id);");
+                await ExpectRowsAsync(session, "SELECT column_name, direction FROM information_schema.indexes WHERE index_name='ix_payload' ORDER BY ordinal_position;",
+                    [["age", null], ["name", "INCLUDE"]]);
+            }),
         [SqlClauses.IndexKeyOrder] = new("CREATE INDEX ix_order ON t(age DESC,name);", _seed,
             expression => expression is SqlCreateIndexExpression create && create.KeyOrders[0] == SqlIndexKeyOrder.DescendingNullsLast &&
                 create.KeyOrders[1] == SqlIndexKeyOrder.AscendingNullsFirst,
@@ -1637,6 +1658,27 @@ public sealed class SqlLanguageConformanceTests
                 await VerifyReferenceAsync(session, result);
                 await SqlConstraintAssertions.ThrowAsync(() => ExecuteAsync(session, "DELETE FROM t WHERE id = 1;"));
                 await ExpectRowsAsync(session, "SELECT pid FROM c WHERE pid = 1;", [[1]]);
+            }),
+        [SqlClauses.DeferrableForeignKey] = new("CREATE TABLE c (pid INT REFERENCES t(id) DEFERRABLE INITIALLY DEFERRED);", _seed,
+            expression => expression is SqlCreateTableExpression create && create.Constraints.Single().InitiallyDeferred,
+            async (session, _) =>
+            {
+                await ExecuteAsync(session, "BEGIN;");
+                await ExecuteAsync(session, "INSERT INTO c VALUES(4);");
+                await ExecuteAsync(session, "INSERT INTO t VALUES(4, 'parent', 40);");
+                await ExecuteAsync(session, "COMMIT;");
+                await ExpectRowsAsync(session, "SELECT pid FROM c;", [[4]]);
+            }),
+        [SqlClauses.SetConstraints] = new("SET CONSTRAINTS fk DEFERRED;",
+            [.. _seed, "CREATE TABLE c (pid INT CONSTRAINT fk REFERENCES t(id) DEFERRABLE);", "BEGIN;"],
+            expression => expression is SqlTransactionExpression { CommandType: SqlQueryCommandType.SetConstraints, DeferConstraints: true },
+            async (session, _) =>
+            {
+                await ExecuteAsync(session, "INSERT INTO c VALUES(4);");
+                await ExecuteAsync(session, "INSERT INTO t VALUES(4, 'parent', 40);");
+                await ExecuteAsync(session, "SET CONSTRAINTS fk IMMEDIATE;");
+                await ExecuteAsync(session, "COMMIT;");
+                await ExpectRowsAsync(session, "SELECT pid FROM c;", [[4]]);
             }),
         [SqlClauses.Begin] = new("BEGIN;", _seed,
             expression => expression is SqlTransactionExpression { CommandType: SqlQueryCommandType.Begin }, VerifyBeginAsync),
@@ -1781,6 +1823,50 @@ public sealed class SqlLanguageConformanceTests
         await ExpectRowsAsync(session, "SELECT COUNT(*) FROM t;", [[4L]]);
         await ExecuteAsync(session, "ROLLBACK;");
         await ExpectRowsAsync(observer, "SELECT COUNT(*) FROM t;", [[3L]]);
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Sql] - Index INCLUDE binds live, distinct non-key columns")]
+    [InlineData("k", "CS03086")]
+    [InlineData("v,V", "CS03086")]
+    [InlineData("absent", "CS01015")]
+    public async Task ExecuteAsync_InvalidIncludedColumn_ShouldRefuseBeforeBuilding(string columns, string code)
+    {
+        // Arrange
+        await using var engine = SqlDatabaseEngine.Create("include-admission", new());
+        var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
+        await using var session = await database.CreateSessionAsync(CancellationToken.None);
+        await ExecuteAsync(session, "CREATE TABLE t(k INT, v TEXT)");
+        await ExecuteAsync(session, "CREATE INDEX existing ON t(k)");
+
+        // Act
+        var failure = await Should.ThrowAsync<DatabaseException>(() => ExecuteAsync(session, "CREATE INDEX ix ON t(k) INCLUDE (" + columns + ")"));
+        var guarded = await Should.ThrowAsync<DatabaseException>(() => ExecuteAsync(session, "CREATE INDEX IF NOT EXISTS existing ON t(k) INCLUDE (" + columns + ")"));
+
+        // Assert
+        failure.Diagnostics.ShouldContain(diagnostic => diagnostic.Code == code);
+        guarded.Diagnostics.ShouldContain(diagnostic => diagnostic.Code == code);
+        await ExpectRowsAsync(session, "SELECT column_name FROM information_schema.indexes WHERE index_name='ix'", []);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Sql] - Index INCLUDE admits up to 32 key and payload columns together")]
+    public async Task ExecuteAsync_IncludeColumnLimit_ShouldCountKeysAndIncludedColumns()
+    {
+        // Arrange
+        await using var engine = SqlDatabaseEngine.Create("include-width", new());
+        var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
+        await using var session = await database.CreateSessionAsync(CancellationToken.None);
+        string[] names = Enumerable.Range(1, 33).Select(i => "c" + i).ToArray();
+        await ExecuteAsync(session, "CREATE TABLE t(" + string.Join(", ", names.Select(column => column + " INT")) + ")");
+
+        // Act
+        await ExecuteAsync(session, "CREATE INDEX ix ON t(c1) INCLUDE (" + string.Join(", ", names.Skip(1).Take(31)) + ")");
+        await ExecuteAsync(session, "CREATE INDEX keys_only ON t(" + string.Join(", ", names) + ")");
+        var failure = await Should.ThrowAsync<DatabaseException>(() => ExecuteAsync(session,
+            "CREATE INDEX too_wide ON t(c1, c2) INCLUDE (" + string.Join(", ", names.Skip(2)) + ")"));
+
+        // Assert
+        failure.Diagnostics.ShouldContain(diagnostic => diagnostic.Code == "CS03086");
+        await ExpectRowsAsync(session, "SELECT COUNT(*) FROM cohesion_schema.indexes WHERE index_name='ix'", [[32L]]);
     }
 
     private static Task<DatabaseResult> ExecuteAsync(SqlDatabaseSession session, string statement)

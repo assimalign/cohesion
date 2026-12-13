@@ -68,6 +68,8 @@ internal sealed partial class SqlRowCollector : IDisposable
     internal object?[]? Add(object?[] output, object?[] keys, SqlDatabaseSession? spillOwner = null)
     {
         _cancellationToken.ThrowIfCancellationRequested();
+        if (_orderBy is SqlDistinctOnOrdering distinct)
+        { distinct.CaptureKeys(output, keys); }
         var windowMemory = SqlWindowMemory.For(_metrics);
         if (windowMemory is null && spillOwner is not null && _spills.TryGetValue(this, out var spill))
         { AppendSpilled(spill, output, keys); _visited++; return output; }
@@ -187,6 +189,8 @@ internal sealed partial class SqlRowCollector : IDisposable
                 if (i < start || i >= start + count) { windowMemory.ReleaseRow(_ordered[i].Output); }
             }
         }
+        if (_orderBy is SqlDistinctOnOrdering distinctOn && _rows.Count > 0)
+        { SqlPlanExecutor.CaptureDistinctOnCollations(_metrics, distinctOn, _collations); }
         _ordered.Clear();
         Dispose();
         return _rows;

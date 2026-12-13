@@ -58,7 +58,7 @@ internal static class SqlCastConverter
                         : (value is string || value is SqlCharacter) && cast.Target.Storage.Type == DatabaseType.Decimal
                         && SqlStandardCasts.Contains(registered)
                         ? ParseNumericText(value is SqlCharacter fixedText ? fixedText.Text : (string)value, cast.Target.Storage)
-                        : registered.Apply(value);
+                        : registered.Apply(value is SqlJsonbValue jsonb ? jsonb.Text : value);
                     if (copySharedBinary) { converted = SqlBinaryValue.CopyShared(converted); }
                 }
                 else if (source != DatabaseType.Null)
@@ -120,7 +120,11 @@ internal static class SqlCastConverter
     /// <exception cref="InvalidCastException">A binary value exceeds its declared length.</exception>
     internal static object ApplyModifiers(object value, DatabaseTypeInfo target, bool isExplicit = false)
     {
-        if (target.Type is DatabaseType.Json or DatabaseType.JsonBinary) { SqlJsonAccess.Validate(value); return value; }
+        if (target.Type == DatabaseType.JsonBinary) { return SqlJsonbValue.Normalize(value); }
+        if (target.Type == DatabaseType.Json) { SqlJsonAccess.Validate(value); return value; }
+        // A binary assignment or runtime binary identity conversion retains its
+        // original byte-array result and still applies the destination length below.
+        if (target.Type == DatabaseType.Binary && value is SqlJsonbValue jsonb) { value = (byte[])jsonb.Text.Clone(); }
         if (value is SqlCharacter character) { value = character.Value; }
         if (target.Type == DatabaseType.Character)
         {
@@ -202,8 +206,8 @@ internal static class SqlCastConverter
     internal static DatabaseType DispatchType(DatabaseType operandType, DatabaseType valueType)
         => operandType is DatabaseType.Json or DatabaseType.JsonBinary ? operandType : valueType switch
         {
-            // JSON values share the string/byte[] representations. Only a statically
-            // JSON-typed operand preserves their SQL identity at the conversion boundary.
+            // If the SQL source is unknown, keep the existing text and binary cast
+            // slots exposed to application conversions. A declared JSON type selects its own slot.
             DatabaseType.Json => DatabaseType.String,
             DatabaseType.JsonBinary => DatabaseType.Binary,
             _ => valueType,
@@ -219,6 +223,7 @@ internal static class SqlCastConverter
     private static DatabaseType StorageTypeOf(object value) => value switch
     {
         SqlCharacter => DatabaseType.Character,
+        SqlJsonbValue => DatabaseType.JsonBinary,
         string => DatabaseType.String,
         long => DatabaseType.Int64,
         int => DatabaseType.Int32,

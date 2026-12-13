@@ -199,14 +199,20 @@ public readonly struct SqlValue : IEquatable<SqlValue>
     }
 
     /// <summary>
-    /// Reads a binary value, read-only: the bytes are the engine's (a row's stored value, or a
-    /// caller's parameter), so a function cannot change them. <see cref="ReadOnlyMemory{T}.ToArray"/>
-    /// copies them when the function needs an array of its own.
+    /// Reads a binary value as read-only memory. For JSONB this returns a detached copy of
+    /// the canonical UTF-8 text. For binary data <see cref="ReadOnlyMemory{T}.ToArray"/>
+    /// copies the bytes when the function needs its own mutable array.
     /// </summary>
     /// <returns>The value.</returns>
     /// <exception cref="InvalidCastException">The value is NULL or of another type.</exception>
     public ReadOnlyMemory<byte> AsBinary()
     {
+        if (_type == DatabaseType.JsonBinary)
+        {
+            // A function can recover a managed backing array from ReadOnlyMemory.
+            // Keep the canonical spelling and its cached comparison key inseparable.
+            return (byte[])((SqlJsonbValue)_reference!).Text.Clone();
+        }
         if (_type != DatabaseType.Binary)
         {
             ThrowMismatch(DatabaseType.Binary);
@@ -258,6 +264,7 @@ public readonly struct SqlValue : IEquatable<SqlValue>
             DatabaseType.Null => true,
             DatabaseType.Character => ((SqlCharacter)_reference!).Text == ((SqlCharacter)other._reference!).Text,
             DatabaseType.String => string.Equals((string)_reference!, (string)other._reference!, StringComparison.Ordinal),
+            DatabaseType.JsonBinary => SqlValueComparer.Compare(_reference!, other._reference!) == 0,
             DatabaseType.Binary => ((byte[])_reference!).AsSpan().SequenceEqual((byte[])other._reference!),
             DatabaseType.Float32 => Read<float>().Equals(other.Read<float>()),
             DatabaseType.Float64 => Read<double>().Equals(other.Read<double>()),
@@ -278,6 +285,7 @@ public readonly struct SqlValue : IEquatable<SqlValue>
         DatabaseType.Null => 0,
         DatabaseType.Character => HashCode.Combine(_type, StringComparer.Ordinal.GetHashCode(((SqlCharacter)_reference!).Text)),
         DatabaseType.String => HashCode.Combine(_type, StringComparer.Ordinal.GetHashCode((string)_reference!)),
+        DatabaseType.JsonBinary => SqlValueComparer.GetHashCode(_reference, Collation.Binary),
         DatabaseType.Binary => HashCode.Combine(_type, ((byte[])_reference!).Length),
         DatabaseType.Float32 => HashCode.Combine(_type, Read<float>()),
         DatabaseType.Float64 => HashCode.Combine(_type, Read<double>()),
@@ -295,6 +303,7 @@ public readonly struct SqlValue : IEquatable<SqlValue>
         DatabaseType.Null => "NULL",
         DatabaseType.Character => ((SqlCharacter)_reference!).Value,
         DatabaseType.String => (string)_reference!,
+        DatabaseType.JsonBinary => System.Text.Encoding.UTF8.GetString(((SqlJsonbValue)_reference!).Text),
         DatabaseType.Binary => "0x" + Convert.ToHexString((byte[])_reference!),
         _ => Convert.ToString(ToObject(), CultureInfo.InvariantCulture) ?? string.Empty,
     };
@@ -419,6 +428,7 @@ public readonly struct SqlValue : IEquatable<SqlValue>
     private static SqlValue FromOtherObject(object value) => value switch
     {
         SqlCharacter character => new(DatabaseType.Character, character, default),
+        SqlJsonbValue jsonb => new(DatabaseType.JsonBinary, jsonb, default),
         double number => new(DatabaseType.Float64, value, Pack(number)),
         bool flag => new(DatabaseType.Boolean, value, Pack(flag)),
         short number => new(DatabaseType.Int16, value, Pack(number)),

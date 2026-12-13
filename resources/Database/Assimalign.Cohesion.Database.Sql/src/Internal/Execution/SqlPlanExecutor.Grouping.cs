@@ -96,7 +96,7 @@ internal sealed partial class SqlPlanExecutor
                 var row = new object?[source.FieldCount];
                 for (int i = 0; i < row.Length; i++)
                 {
-                    row[i] = SqlCharacter.Input(source.GetValue(i), input.Columns[i].Type);
+                    row[i] = SqlMaterializedRow.ReadValue(source, i, input.Columns[i].Type);
                 }
                 var key = keys.Count == 0 ? [] : new object?[keys.Count];
                 for (int i = 0; i < key.Length; i++)
@@ -181,7 +181,7 @@ internal sealed partial class SqlPlanExecutor
 
             int projectionStart = keys.Count + aggregates.Count;
             var matches = new List<object?[]>();
-            var sequenceOrdering = !plan.IsDistinct && HasSequenceProjection(plan.Projections)
+            var sequenceOrdering = !plan.IsDistinct && plan.OrderBy is not SqlDistinctOnOrdering && HasSequenceProjection(plan.Projections)
                 ? OrderingOutputSlots(plan.OrderBy, projectionStart) : null;
             bool deferredSequence = sequenceOrdering is not null && plan.OrderBy.Count > 0 && !OrderingUsesSequence(plan.Projections, sequenceOrdering);
             bool correlatedOrdering = _subqueryValues is { HasCorrelatedQueries: true } && plan.OrderBy.Count > 0;
@@ -215,7 +215,7 @@ internal sealed partial class SqlPlanExecutor
                         }
                         finally { ReleaseSelectMemory(ref orderedBytes); }
                     }
-                    row[key.Length + i] = state.Accumulator.Finish(cancellationToken).ToObject();
+                    row[key.Length + i] = aggregates[i].Finish(state.Accumulator, cancellationToken);
                 }
                 await PrepareSubqueriesAsync(plan.Having, row, statement, cancellationToken).ConfigureAwait(false);
                 if (!evaluator.Matches(plan.Having, row))
@@ -418,7 +418,7 @@ internal sealed partial class SqlPlanExecutor
 
                 int projectionStart = keys.Count + aggregates.Count;
                 var matches = new List<object?[]>();
-                var sequenceOrdering = !plan.IsDistinct && HasSequenceProjection(plan.Projections)
+                var sequenceOrdering = !plan.IsDistinct && plan.OrderBy is not SqlDistinctOnOrdering && HasSequenceProjection(plan.Projections)
                     ? OrderingOutputSlots(plan.OrderBy, projectionStart) : null;
                 bool deferredSequence = sequenceOrdering is not null && plan.OrderBy.Count > 0 && !OrderingUsesSequence(plan.Projections, sequenceOrdering);
                 bool correlatedOrdering = _subqueryValues is { HasCorrelatedQueries: true } && plan.OrderBy.Count > 0;
@@ -452,7 +452,7 @@ internal sealed partial class SqlPlanExecutor
                             }
                             finally { ReleaseSelectMemory(ref orderedBytes); }
                         }
-                        row[key.Length + i] = state.Accumulator.Finish(cancellationToken).ToObject();
+                        row[key.Length + i] = aggregates[i].Finish(state.Accumulator, cancellationToken);
                     }
                     await PrepareSubqueriesAsync(plan.Having, row, statement, cancellationToken).ConfigureAwait(false);
                     if (!evaluator.Matches(plan.Having, row))
@@ -786,7 +786,7 @@ internal sealed partial class SqlPlanExecutor
         // Fixed-width values stay inline in the value ABI; size only retained references.
         static long PayloadBytes(SqlValue value, out long raw)
         {
-            raw = value.Type is DatabaseType.String or DatabaseType.Binary or DatabaseType.Character
+            raw = value.Type is DatabaseType.String or DatabaseType.Binary or DatabaseType.Character or DatabaseType.JsonBinary
                 ? SqlHashJoinTable.ValueBytes(value.ToObject()) : 0;
             return Math.Max(0, raw - 32L);
         }
@@ -954,14 +954,16 @@ internal sealed partial class SqlPlanExecutor
             for (int i = 0; i < left.Length; i++)
             {
                 if (_constraintMetrics is not null) { _constraintMetrics.ConstraintKeyComparisons++; }
-                if (left[i] is null ? right[i] is not null : right[i] is null
-                    || SqlValueComparer.Compare(left[i]!, right[i]!, _collations[i]) != 0)
+                if (!EqualCell(left[i], right[i], _collations[i]))
                 {
                     return false;
                 }
             }
             return true;
         }
+
+        internal static bool EqualCell(object? left, object? right, Collation collation)
+            => left is null ? right is null : right is not null && SqlValueComparer.Compare(left, right, collation) == 0;
 
         public int GetHashCode(object?[] values)
         {

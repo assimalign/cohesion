@@ -49,7 +49,7 @@ public sealed partial class SqlQueryParser : QueryParser
         _sawUnrecognizedCharacter = false;
         _lastTokenEnd = 0;
         _subqueryDepth = 0;
-        _paginationDepth = 0;
+        _dmlScalarQueries = null;
         _expressionDepth = 0;
         _parenthesisDepth = 0;
         _deepestNesting = 0;
@@ -94,9 +94,9 @@ public sealed partial class SqlQueryParser : QueryParser
         bool skippedStrayCharacter = false;
         while (lexer.Current.Type == TokenType.Unrecognized)
         {
-            // # is an operator only inside an expression. Lexical preflight deliberately
+            // # and ^ are operators only inside expressions. Lexical preflight deliberately
             // leaves it to SQL syntax, so recovery must still refuse it at the command head.
-            if (lexer.Current.Value.SequenceEqual("#"))
+            if (lexer.Current.Value.SequenceEqual("#") || lexer.Current.Value.SequenceEqual("^"))
             {
                 AddExpectedDiagnostic(ref lexer, ErrorMessages.SqlStatementSubject);
                 _sawUnrecognizedCharacter = true;
@@ -112,7 +112,11 @@ public sealed partial class SqlQueryParser : QueryParser
         SqlQueryExpression expression;
 
         if (IsWord(ref lexer, "COPY")) { expression = ParseCopy(ref lexer); }
-        else if (IsWord(ref lexer, "SAVEPOINT") || IsWord(ref lexer, "RELEASE") || IsWord(ref lexer, "SET") && StartsSetTransaction(lexer))
+        else if (IsWord(ref lexer, "SET") && NextWord(lexer, "CONSTRAINTS"))
+        {
+            expression = ParseSetConstraints(ref lexer);
+        }
+        else if (IsWord(ref lexer, "SAVEPOINT") || IsWord(ref lexer, "RELEASE") || IsWord(ref lexer, "SET") && NextWord(lexer, "TRANSACTION"))
         {
             expression = ParseTransaction(ref lexer);
         }
@@ -216,7 +220,10 @@ public sealed partial class SqlQueryParser : QueryParser
             _parseDiagnostics.Clear();
             RejectLexicalErrors(preflightLexer);
             int lexicalCount = _parseDiagnostics.Count;
-            hasUnsupportedClause = TryFindUnsupportedClause(preflightLexer, out unsupportedClause, out unsupportedLocation);
+            bool copyQuery = expression is SqlCopyToExpression && PositionCopyQueryScan(ref preflightLexer);
+            hasUnsupportedClause = TryFindUnsupportedClause(preflightLexer,
+                expression is SqlCreateFunctionExpression { Body: SqlSubqueryExpression }, copyQuery,
+                out unsupportedClause, out unsupportedLocation);
             int preflightClauseStart = hasUnsupportedClause ? unsupportedLocation.Start : -1;
             int syntaxCount = _mergeSourceRecovery is { } recovery && recovery.Position == preflightClauseStart
                 ? recovery.DiagnosticCount : syntaxDiagnostics.Length;
@@ -224,6 +231,13 @@ public sealed partial class SqlQueryParser : QueryParser
             for (int index = 0; index < syntaxCount; index++)
             {
                 var diagnostic = syntaxDiagnostics[index];
+                // The declaration grammar owns the entire refused child. A lexical capability
+                // hit inside it would report the same subquery a second time as CK00001.
+                if (hasUnsupportedClause && diagnostic.Code is "CS01075" or "CS01076" &&
+                    diagnostic.Start <= preflightClauseStart && preflightClauseStart < diagnostic.End)
+                {
+                    hasUnsupportedClause = false;
+                }
                 bool window = _windowFunctionDiagnostics is not null && windowDiagnostic < _windowFunctionDiagnostics.Count &&
                     _windowFunctionDiagnostics[windowDiagnostic] == index;
                 if (window) { windowDiagnostic++; }
@@ -526,8 +540,8 @@ public sealed partial class SqlQueryParser : QueryParser
     /// diagnostic: <c>DELETE FROM t /* WHERE id = 1;</c> deleted every row (#1068). A
     /// character outside the dialect, such as <c>?</c> or a zero-width space,
     /// lexes as <see cref="TokenType.Unrecognized"/>. It used to lex as a one-character
-    /// identifier that the parser bound as an alias or a column (#1101). Deferred PostgreSQL
-    /// # and ^ symbols receive the existing unsupported-surface identity instead (#1721).
+    /// identifier that the parser bound as an alias or a column (#1101). SQL consumes
+    /// the raw # and ^ tokens as expression operators.
     /// </summary>
     private void RejectLexicalErrors(TokenLexer lexer)
     {
@@ -549,15 +563,8 @@ public sealed partial class SqlQueryParser : QueryParser
                     AddSyntaxDiagnostic(position, position + 2,
                         ErrorMessages.SqlQueryParserRejectLexicalErrorsVoid3);
                     break;
-                case TokenType.Unrecognized when value.SequenceEqual("#"):
-                    // SQL consumes this spelling as XOR; other language profiles keep their
-                    // existing lexical refusal and the shared token type stays unchanged.
-                    break;
-                case TokenType.Unrecognized when value.SequenceEqual("^"):
-                    _sawUnrecognizedCharacter = true;
-                    AddUnsupportedSurfaceDiagnostic(position, position + value.Length,
-                        string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.DeferredOperator,
-                            "^ (exponentiation)"));
+                case TokenType.Unrecognized when value.SequenceEqual("#") || value.SequenceEqual("^"):
+                    // SQL parses these characters at their operator precedence levels.
                     break;
                 case TokenType.Unrecognized:
                     _sawUnrecognizedCharacter = true;
@@ -643,11 +650,11 @@ public sealed partial class SqlQueryParser : QueryParser
         return depth == 0;
     }
 
-    private void AddSyntaxDiagnostic(int start, int end, string message)
+    private void AddSyntaxDiagnostic(int start, int end, string message, string code = "CS00003")
     {
         _parseDiagnostics.Add(new Diagnostic
         {
-            Code = "CS00003",
+            Code = code,
             Message = message,
             Start = start,
             End = end,
@@ -757,6 +764,7 @@ public sealed partial class SqlQueryParser : QueryParser
             SqlQueryCommandType.Drop => "DROP",
             SqlQueryCommandType.Begin => "BEGIN",
             SqlQueryCommandType.SetTransaction => "SET TRANSACTION",
+            SqlQueryCommandType.SetConstraints => "SET CONSTRAINTS",
             SqlQueryCommandType.Commit => "COMMIT",
             SqlQueryCommandType.Rollback => "ROLLBACK",
             SqlQueryCommandType.Savepoint => "SAVEPOINT",
@@ -1070,6 +1078,8 @@ public sealed partial class SqlQueryParser : QueryParser
 
     private bool TryFindUnsupportedClause(
         TokenLexer lexer,
+        bool scalarFunctionBody,
+        bool copyQuery,
         out string clause,
         out Location location)
     {
@@ -1083,6 +1093,7 @@ public sealed partial class SqlQueryParser : QueryParser
         string? previousToken = null;
         string? firstToken = null;
         bool insertValues = false;
+        int dmlScalarIndex = 0;
         bool dmlWhere = false;
         bool createIndex = false;
         bool dmlStatement = false;
@@ -1103,7 +1114,8 @@ public sealed partial class SqlQueryParser : QueryParser
                 continue;
             }
 
-            if (lexer.Current.Type == TokenType.Semicolon)
+            if (lexer.Current.Type == TokenType.Semicolon ||
+                copyQuery && lexer.Current.Type == TokenType.RightParen && fromScopes.Count == 0)
             {
                 break;
             }
@@ -1129,6 +1141,11 @@ public sealed partial class SqlQueryParser : QueryParser
                 continue;
             }
             firstToken ??= token == "(" ? "SELECT" : token;
+            if (scalarFunctionBody && IsKeyword(ref lexer, "RETURN"))
+            {
+                // The parsed RETURN owns the entire scalar query, including its nested SELECTs.
+                firstToken = "SELECT";
+            }
             // Namespace words stay contextual. Their dedicated grammar owns the complete
             // clause gate and named exclusions, including CASCADE/RESTRICT independently
             // of the referential-action capabilities.
@@ -1222,7 +1239,9 @@ public sealed partial class SqlQueryParser : QueryParser
             }
 
             if (TryFindUnsupportedSubqueryForm(lexer, firstToken.Equals("WITH", StringComparison.OrdinalIgnoreCase) ? "SELECT" : firstToken, previousToken,
-                insertValues, dmlWhere, returning, onConflictUpdate, out clause))
+                insertValues, dmlWhere, returning, onConflictUpdate, out clause) &&
+                !(clause is (updateValueSubqueryClause or insertValueSubqueryClause) &&
+                    WithinDmlScalarQuery(lexer.Current.Position, ref dmlScalarIndex)))
             {
                 location = tokenLocation;
                 return true;
@@ -1232,7 +1251,7 @@ public sealed partial class SqlQueryParser : QueryParser
                 firstToken.Equals("INSERT", StringComparison.OrdinalIgnoreCase) &&
                 token.Equals("VALUES", StringComparison.OrdinalIgnoreCase);
 
-            // FROM/USING and WHERE admit read subqueries; SET still refuses them.
+            // FROM/USING and WHERE admit read subqueries. SET and VALUES admit their parsed scalar bodies.
             dmlWhere |= fromScopes.Count == 0 &&
                 (IsKeyword(ref lexer, "FROM") && firstToken.Equals("UPDATE", StringComparison.OrdinalIgnoreCase) ||
                  IsKeyword(ref lexer, "USING") && (firstToken.Equals("DELETE", StringComparison.OrdinalIgnoreCase) || firstToken.Equals("MERGE", StringComparison.OrdinalIgnoreCase)));
@@ -1318,14 +1337,6 @@ public sealed partial class SqlQueryParser : QueryParser
 
             if (lexer.Current.Type == TokenType.Keyword)
             {
-                if (token.Equals(SqlClauses.All, StringComparison.OrdinalIgnoreCase) &&
-                    previousToken?.Equals(SqlClauses.Select, StringComparison.OrdinalIgnoreCase) == true)
-                {
-                    clause = SqlClauses.All;
-                    location = tokenLocation;
-                    return true;
-                }
-
                 bool cteIdentifier = cteNames?.Contains(CurrentIdentifierText(ref lexer)) == true && IsCommonTableNameToken(ref lexer) &&
                     !(IsKeyword(ref lexer, "RECURSIVE") && string.Equals(previousToken, "WITH", StringComparison.OrdinalIgnoreCase)) &&
                     (inWithDefinitions && fromScopes.Count == 0 &&

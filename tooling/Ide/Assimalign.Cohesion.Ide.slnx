@@ -1,0 +1,35 @@
+<Solution>
+  <Folder Name="/Ide/">
+    <File Path="Directory.Build.props" />
+  </Folder>
+  <Folder Name="/Ide/Assimalign.Cohesion.Ide/docs/">
+    <File Path="Assimalign.Cohesion.Ide/docs/OVERVIEW.md" />
+    <File Path="Assimalign.Cohesion.Ide/docs/DESIGN.md" />
+  </Folder>
+  <Folder Name="/Ide/Assimalign.Cohesion.Ide/src/">
+    <Project Path="Assimalign.Cohesion.Ide/src/Assimalign.Cohesion.Ide.csproj" />
+  </Folder>
+  <Folder Name="/Ide/Assimalign.Cohesion.Ide/tests/">
+    <Project Path="Assimalign.Cohesion.Ide/tests/Assimalign.Cohesion.Ide.Tests.csproj" />
+  </Folder>
+  <Folder Name="/Ide/Assimalign.Cohesion.Ide.Database/docs/">
+    <File Path="Assimalign.Cohesion.Ide.Database/docs/OVERVIEW.md" />
+    <File Path="Assimalign.Cohesion.Ide.Database/docs/DESIGN.md" />
+  </Folder>
+  <Folder Name="/Ide/Assimalign.Cohesion.Ide.Database/src/">
+    <Project Path="Assimalign.Cohesion.Ide.Database/src/Assimalign.Cohesion.Ide.Database.csproj" />
+  </Folder>
+  <Folder Name="/Ide/Assimalign.Cohesion.Ide.Database/tests/">
+    <Project Path="Assimalign.Cohesion.Ide.Database/tests/Assimalign.Cohesion.Ide.Database.Tests.csproj" />
+  </Folder>
+  <Folder Name="/Ide/Assimalign.Cohesion.Ide.Host/docs/">
+    <File Path="Assimalign.Cohesion.Ide.Host/docs/OVERVIEW.md" />
+    <File Path="Assimalign.Cohesion.Ide.Host/docs/DESIGN.md" />
+  </Folder>
+  <Folder Name="/Ide/Assimalign.Cohesion.Ide.Host/src/">
+    <Project Path="Assimalign.Cohesion.Ide.Host/src/Assimalign.Cohesion.Ide.Host.csproj" />
+  </Folder>
+  <Folder Name="/Ide/Assimalign.Cohesion.Ide.Host/tests/">
+    <Project Path="Assimalign.Cohesion.Ide.Host/tests/Assimalign.Cohesion.Ide.Host.Tests.csproj" />
+  </Folder>
+</Solution>

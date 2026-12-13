@@ -433,6 +433,29 @@ public sealed class SqlSubqueryWireTests
             .ShouldBe(new object?[] { 1, 2 });
     }
 
+    [Theory(DisplayName = "Cohesion Test [Database.Sql.Client] - Scalar writes and counts preserve the snapshot across transports")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Execute_ScalarWriteValues_ShouldShareSnapshotOverWire(bool tcp)
+    {
+        // Arrange
+        await using var harness = await SqlClientTestHarness.StartAsync(tcp: tcp);
+        await using var connection = await harness.Client.ConnectAsync(SqlClientTestHarness.Timeout());
+        await ExecuteAsync(connection, "CREATE TABLE t(id INT PRIMARY KEY, x INT)");
+        await ExecuteAsync(connection, "INSERT INTO t VALUES(1,10),(2,20)");
+
+        // Act
+        (await ExecuteAsync(connection, "INSERT INTO t VALUES ((SELECT MAX(id)+1 FROM t),30), ((SELECT MAX(id)+2 FROM t),40)")).ShouldBe(2);
+        (await ExecuteAsync(connection, "UPDATE t SET x=(SELECT p.x FROM t AS p WHERE p.id=t.id-1)")).ShouldBe(4);
+        var rows = await QueryAsync(connection, "SELECT x FROM t ORDER BY id LIMIT (SELECT 2) OFFSET (SELECT 1)");
+
+        // Assert
+        rows.Select(row => row[0]).ShouldBe(new object?[] { 10, 20 });
+        var error = await Should.ThrowAsync<SqlClientException>(() => ExecuteAsync(connection, "UPDATE t SET x=(SELECT id FROM t)"));
+        error.Diagnostics.ShouldContain(diagnostic => diagnostic.Code == "CS02046");
+        error.ConnectionUsable.ShouldBeTrue();
+    }
+
     private static async Task SeedAsync(SqlConnection connection)
     {
         await ExecuteAsync(connection, "CREATE TABLE candidates (id INT)");

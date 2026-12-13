@@ -63,9 +63,10 @@ internal sealed partial class SqlPlanner
         }
         var outputSlots = BindOrderByProjections(select, projections, 0, evaluator);
         CaptureViewOrdering(select, [], null, evaluator, outputSlots);
+        for (int i = 0; i < select.DistinctOn.Count; i++) { ValidateExpression(select.DistinctOn[i], evaluator, _subqueryTypes, outputSlots); }
         foreach (var order in select.OrderBy) { ValidateExpression(order.Expression, evaluator, _subqueryTypes, outputSlots); }
         return new SqlConstantPlan(projections, where,
-            BindOrdering(select.OrderBy, evaluator.ForOrdering(projections, outputSlots, 0)),
+            BindSelectOrdering(select, evaluator, projections, outputSlots, 0),
             BindCount(select.Limit, LimitClause(select)), BindCount(select.Offset, "OFFSET"), select.IsDistinct, outputSlots);
     }
 

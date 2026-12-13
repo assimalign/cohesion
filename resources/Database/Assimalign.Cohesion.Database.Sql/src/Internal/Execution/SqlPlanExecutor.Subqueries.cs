@@ -17,12 +17,13 @@ internal sealed partial class SqlPlanExecutor
         bool deferred = false;
         for (int index = 0; index < queries.Count; index++) { deferred |= queries[index].IsDeferred; }
         var frame = CreateSubqueryFrame(queries, deferred);
+        frame.PrepareDmlValues = deferred && input is (SqlInsertPlan or SqlUpdatePlan);
         _subqueryValues = frame;
         try
         {
             foreach (var query in queries)
             {
-                if (query.IsCorrelated || query.IsDeferred) { continue; }
+                if (query.IsCorrelated || query.IsDeferred || query.IsRowCount) { continue; }
                 if (!frame.StatementValues.TryGetValue(query.Slot, out var values))
                 {
                     values = await MaterializeSubqueryAsync(query, statement, cancellationToken).ConfigureAwait(false);
@@ -31,9 +32,10 @@ internal sealed partial class SqlPlanExecutor
                 }
                 frame.Set(query.Slot, values);
             }
-            return await ExecuteAsync(input, statement, cancellationToken).ConfigureAwait(false);
+            return await (frame.HasRowCounts ? ExecuteCountedAsync(input, statement, cancellationToken)
+                : ExecuteAsync(input, statement, cancellationToken)).ConfigureAwait(false);
         }
-        finally { frame.ClearCorrelated(RecursiveState?.Memory); frame.ReleaseMemory(); _subqueryValues = parent; }
+        finally { frame.ClearCorrelated(RecursiveState?.Memory); frame.ReleaseMemory(RecursiveState?.Memory ?? SqlWindowMemory.For(statement.Metrics)); _subqueryValues = parent; }
     }
 
     private SqlSubqueryValues CreateSubqueryFrame(IReadOnlyList<SqlSubqueryBinding> queries, bool deferred)
@@ -86,7 +88,7 @@ internal sealed partial class SqlPlanExecutor
                         }
                         found = true;
                         if (query.Kind == SqlSubqueryKind.Exists) { break; }
-                        var value = SqlCharacter.Input(row.GetValue(0), result.Columns[0].Type);
+                        var value = SqlMaterializedRow.ReadValue(row, 0, result.Columns[0].Type);
                         AppendMembership(result, rows, value, ref retainedBytes, query, statement, cancellationToken);
                     }
                     if (query.Kind == SqlSubqueryKind.Exists) { rows.Add(query.IsNegated ? !found : found); }
@@ -172,7 +174,7 @@ internal sealed partial class SqlPlanExecutor
                     }
                     found = true;
                     if (query.Kind == SqlSubqueryKind.Exists) { break; }
-                    Add(SqlCharacter.Input(row.GetValue(0), result.Columns[0].Type));
+                    Add(SqlMaterializedRow.ReadValue(row, 0, result.Columns[0].Type));
                 }
                 if (query.Kind == SqlSubqueryKind.Exists) { Add(query.IsNegated ? !found : found); }
                 else if (query.Kind == SqlSubqueryKind.Scalar && !found) { Add(null); }

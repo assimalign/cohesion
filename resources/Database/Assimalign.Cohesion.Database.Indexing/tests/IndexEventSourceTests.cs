@@ -86,6 +86,42 @@ public sealed class IndexEventSourceTests
         events[3].Payload.ShouldBe([database, (long)PostingTestModel.Owner, PostingTestModel.Name]);
     }
 
+    [Fact(DisplayName = "Cohesion Test [Database.Indexing] - HNSW: format, corruption and lifecycle events identify the graph and damaged page")]
+    public async Task Search_DamagedVectorElement_ShouldRaiseCorruptionAndUseExistingEventIds()
+    {
+        string database = UniqueName();
+        await using var harness = new IndexTestHarness(name: database);
+        using var recorder = new IndexEventRecorder(EventLevel.Verbose);
+        var (manager, graph) = await HnswTestModel.CreateAsync(harness);
+        var query = HnswTestModel.Point(9);
+        var writer = await harness.BeginAsync();
+        await graph.InsertAsync(writer, 17, query);
+        await harness.CommitAsync(writer);
+        long element = harness.Storage.GetOwnerIndexPages(HnswTestModel.Owner).Single(page =>
+        {
+            using var pin = harness.Storage.PageManager.GetPage(page);
+            return pin.Page.AsBodySpan().StartsWith("HE"u8);
+        });
+        var registrations = manager.ExportRegistrations();
+        long root = registrations.Single().RootPageId;
+        RewritePage(harness.Storage, element, body => body[2] = 91);
+        var corruption = Should.Throw<IndexCorruptionException>(() => graph.Search(PostingTestModel.View(), query, 1));
+        corruption.PageId.ShouldBe(element);
+        RewritePage(harness.Storage, root, body => body[4] = 83);
+        Should.Throw<IndexFormatException>(() => HnswIndexManager.EnsureFormat(harness.Storage, registrations));
+        var drop = await harness.BeginAsync();
+        await manager.DropIndexAsync(drop, HnswTestModel.Owner, HnswTestModel.Name);
+        await harness.CommitAsync(drop);
+
+        recorder.ShouldHaveNoInstrumentationError();
+        var events = recorder.For(database);
+        events.Select(item => item.EventId).ShouldBe([1, 4, 3, 2]);
+        events[0].Payload.ShouldBe([database, (long)HnswTestModel.Owner, HnswTestModel.Name, nameof(IndexKind.Hnsw)]);
+        events[1].Payload.ShouldBe([database, HnswTestModel.Name, element, 91]);
+        events[2].Payload.ShouldBe([database, (long)HnswTestModel.Owner, HnswTestModel.Name, root, 83]);
+        events[3].Payload.ShouldBe([database, (long)HnswTestModel.Owner, HnswTestModel.Name]);
+    }
+
     [Fact(DisplayName = "Cohesion Test [Database.Indexing] - IndexEventSource: Should be named for its assembly")]
     public void GetName_IndexEventSource_ShouldEqualAssemblyName()
     {

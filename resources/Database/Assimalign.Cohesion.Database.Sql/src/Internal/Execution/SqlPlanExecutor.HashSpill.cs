@@ -16,7 +16,8 @@ internal sealed partial class SqlPlanExecutor
 {
     // Reader, iterator and the two byte-array headers; measured by the marginal cursor test.
     private const long hashReaderObjectBytes = 256;
-    internal static Action<string, long>? ObserveHashSpill { get => HashSpill.Observe; set => HashSpill.Observe = value; }
+    private static readonly AsyncLocal<Action<string, long>?> _observeHashSpill = new();
+    internal static Action<string, long>? ObserveHashSpill { get => _observeHashSpill.Value; set => _observeHashSpill.Value = value; }
     private static readonly AsyncLocal<Action<long>?> _observeHashReplay = new();
     internal static Action<long>? ObserveHashReplay { get => _observeHashReplay.Value; set => _observeHashReplay.Value = value; }
     private static readonly AsyncLocal<Func<int, int>?> _hashSpillPartitionHash = new();
@@ -352,9 +353,6 @@ internal sealed partial class SqlPlanExecutor
         internal bool SharedStatement => _sharedStatement;
         internal void Transfer() => _disposed = true;
         internal long MaximumDecodedBytes { get; private set; }
-        // Test-only deterministic observers; no process-global collection of rows.
-        private static readonly AsyncLocal<Action<string, long>?> _observe = new();
-        internal static Action<string, long>? Observe { get => _observe.Value; set => _observe.Value = value; }
 
         internal HashSpill(SqlPlanExecutor executor, SqlDatabaseSession owner, Collation[] collations,
             SqlGroupPlan? plan = null, SqlStatementContext? context = null, StorageTempStatement? shared = null, bool stage = false)
@@ -419,7 +417,7 @@ internal sealed partial class SqlPlanExecutor
             key.CopyTo(row, 1); values.CopyTo(row, 1 + key.Length);
             if (_stage) { _maximumInputDecoded = Math.Max(_maximumInputDecoded, SqlTempRowCodec.DecodedBytes(row)); }
             AppendPartition(_partitions, row, key, 0, token);
-            Observe?.Invoke("input", ordinal);
+            ObserveHashSpill?.Invoke("input", ordinal);
         }
 
         private void AppendPartition(StorageTempPartitions target, object?[] row, object?[] key, int depth, CancellationToken token)
@@ -445,7 +443,7 @@ internal sealed partial class SqlPlanExecutor
         private void Emit(object?[] key, GroupAggregateState[] states, long ordinal, CancellationToken token)
         {
             var row = new object?[1 + key.Length + states.Length]; row[0] = ordinal; key.CopyTo(row, 1);
-            for (int i = 0; i < states.Length; i++) { row[1 + key.Length + i] = states[i].Accumulator.Finish(token).ToObject(); }
+            for (int i = 0; i < states.Length; i++) { row[1 + key.Length + i] = _plan!.Aggregates[i].Finish(states[i].Accumulator, token); }
             RememberTypes(row.AsSpan(1 + key.Length), _outputTypes);
             MaximumDecodedBytes = Math.Max(MaximumDecodedBytes, SqlTempRowCodec.DecodedBytes(row));
             _outputs.Append(Encode(row), token);
@@ -458,7 +456,7 @@ internal sealed partial class SqlPlanExecutor
             Process(_partitions, 0, token);
             try { _outputs.Seal(token); }
             finally { if (_stage) { ReleaseStageMemory(8704L); } }
-            Observe?.Invoke("partitioned", _outputs.RecordCount);
+            ObserveHashSpill?.Invoke("partitioned", _outputs.RecordCount);
             long scratch = hashReaderObjectBytes + StorageTempSpace.PageSize + _outputs.MaximumRecordLength + 2 * MaximumDecodedBytes;
             System.Diagnostics.Debug.Assert(SqlHashSpillMetrics.For(_executor._metrics!)?.HasOptionalArenas != true);
             long grant = Math.Min(int.MaxValue, _budget - _executor._metrics!.HashMemoryBytes - scratch);
@@ -480,7 +478,7 @@ internal sealed partial class SqlPlanExecutor
                     if (value.Length + 24L > bound)
                     { throw new SqlExecutionException(SqlExecutionException.StatementMemoryBudgetCode, ErrorMessages.HashSpillOrdinalRecordTooLarge); }
                     sorter.Append(key, value, token);
-                    Observe?.Invoke("ordinal-append", grant - 32768);
+                    ObserveHashSpill?.Invoke("ordinal-append", grant - 32768);
                 }
                 if (_stage) { _ = CloseResource(_outputs, null); } else { _outputs.Dispose(); }
                 sorted = sorter.Complete(token);
@@ -489,7 +487,7 @@ internal sealed partial class SqlPlanExecutor
                 while (sorted.MoveNext(token)) { output.Append(sorted.Value.Span, token); }
                 output.Seal(token);
                 SqlHashSpillMetrics.Refresh(_executor._metrics, _statement);
-                Observe?.Invoke("ordered", output.RecordCount);
+                ObserveHashSpill?.Invoke("ordered", output.RecordCount);
                 return output;
             }
             catch (Exception exception) { failure = exception; throw; }
@@ -508,7 +506,7 @@ internal sealed partial class SqlPlanExecutor
             {
                 if (files.GetPartition(partition) is not { } run) { continue; }
                 SqlHashSpillMetrics.Batch(_executor._metrics!, depth + 1);
-                Observe?.Invoke("batch", depth + 1);
+                ObserveHashSpill?.Invoke("batch", depth + 1);
                 var groups = new Dictionary<object?[], HashSpillEntry>(_comparer);
                 SqlSelectMemory memory = default;
                 long statesBytes = 0;
@@ -573,7 +571,7 @@ internal sealed partial class SqlPlanExecutor
                             position += aggregate.Arguments.Length;
                         }
                     }
-                    Observe?.Invoke("batch-live", groups.Count);
+                    ObserveHashSpill?.Invoke("batch-live", groups.Count);
                     foreach (var entry in groups) { Emit(entry.Key, entry.Value.States, entry.Value.Ordinal, token); }
                     groups.Clear(); groups.TrimExcess(); memory.Clear();
                     _executor.ReleaseGroupMemory(aggregateMemory, ref statesBytes); aggregateMemory = null;

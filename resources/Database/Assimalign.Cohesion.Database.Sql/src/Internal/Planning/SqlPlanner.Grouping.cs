@@ -23,6 +23,7 @@ internal sealed partial class SqlPlanner
         for (int i = 0; i < select.Columns.Count; i++) { extended |= ContainsGrouping(select.Columns[i].Expression); }
         if (select.Having is not null) { extended |= ContainsGrouping(select.Having); }
         for (int i = 0; i < select.OrderBy.Count; i++) { extended |= ContainsGrouping(select.OrderBy[i].Expression); }
+        for (int i = 0; i < select.DistinctOn.Count; i++) { extended |= ContainsGrouping(select.DistinctOn[i]); }
         for (int i = 0; i < select.Windows.Count; i++)
         {
             var definition = select.Windows[i].Specification;
@@ -100,6 +101,7 @@ internal sealed partial class SqlPlanner
 
         var orderByProjections = BindOrderByProjections(select, projections, columns.Count);
         CaptureViewOrdering(select, columns, bindings, evaluator, orderByProjections);
+        for (int i = 0; i < select.DistinctOn.Count; i++) { BindKey(select.DistinctOn[i], orderByProjections); }
         foreach (var order in select.OrderBy)
         {
             BindKey(order.Expression, orderByProjections);
@@ -156,7 +158,8 @@ internal sealed partial class SqlPlanner
             boundAggregates[i] = new SqlGroupAggregate(call, function, arguments,
                 SqlFunctionResolver.CoercionTargets(function, arguments.Length), collation, _functions.Database, BindOrdering(call.OrderBy, sourceScope),
                 call.Quantifier == SqlSetQuantifier.Distinct ? call.Arguments.Select(sourceScope.BindCollation).ToArray() : [],
-                call.Filter is null ? null : sourceScope.BindPredicate(call.Filter));
+                call.Filter is null ? null : sourceScope.BindPredicate(call.Filter))
+            { ReturnsJsonbElement = evaluator.ReturnsApplicationJsonbElement(function, call) };
         }
 
         var windows = HasWindows(select) ? BindWindows(select, groupScope, slots, keys.Length + boundAggregates.Length) : null;
@@ -173,8 +176,7 @@ internal sealed partial class SqlPlanner
 
         if (select.Having is not null) { ValidatePredicate(select.Having, groupScope, "HAVING", _subqueryTypes); }
         var having = select.Having is null ? null : groupScope.BindPredicate(select.Having);
-        var ordering = BindOrdering(select.OrderBy,
-            groupScope.ForOrdering(projections, orderByProjections, keys.Length + boundAggregates.Length));
+        var ordering = BindSelectOrdering(select, groupScope, projections, orderByProjections, keys.Length + boundAggregates.Length);
 
         var result = new SqlGroupPlan(input, columns, bindings, keys, boundAggregates, projections,
             having, ordering, BindCount(select.Limit, LimitClause(select)), BindCount(select.Offset, "OFFSET"),
@@ -323,6 +325,7 @@ internal sealed partial class SqlPlanner
             foreach (var candidate in definition.Specification.OrderBy) { if (Match(candidate.Expression)) { return; } }
         }
         foreach (var candidate in select.OrderBy) { if (Match(candidate.Expression)) { return; } }
+        for (int i = 0; i < select.DistinctOn.Count; i++) { if (Match(select.DistinctOn[i])) { return; } }
 
         bool Match(SqlExpression counterpart)
         {
@@ -401,7 +404,13 @@ internal sealed partial class SqlPlanner
     private bool SameGroupExpression(SqlExpression left, SqlExpression right, SqlExpressionEvaluator evaluator)
     {
         RuntimeHelpers.EnsureSufficientExecutionStack();
-        bool same = (left, right) switch
+        return SameGroupNode(left, right, evaluator)
+            && Children(left).SequenceEqual(Children(right), new GroupExpressionComparer(this, evaluator));
+    }
+
+    private static bool SameGroupNode(SqlExpression left, SqlExpression right, SqlExpressionEvaluator evaluator)
+    {
+        return (left, right) switch
         {
             // Repeated subqueries in one scope share a group key when their complete bodies
             // match structurally. The ordinary child comparison still binds scalar operands.
@@ -434,17 +443,16 @@ internal sealed partial class SqlPlanner
             (SqlDistinctExpression a, SqlDistinctExpression b) => a.IsNegated == b.IsNegated,
             (SqlBooleanTestExpression a, SqlBooleanTestExpression b) => a.IsNegated == b.IsNegated && a.TruthValue == b.TruthValue,
             (SqlJsonFunctionExpression a, SqlJsonFunctionExpression b) => SqlPersistedExpression.SameJsonFunction(a, b),
-            (SqlIsJsonExpression a, SqlIsJsonExpression b) => a.IsNegated == b.IsNegated && a.Kind == b.Kind,
+            (SqlIsJsonExpression a, SqlIsJsonExpression b) => a.IsNegated == b.IsNegated && a.Kind == b.Kind && a.WithUniqueKeys == b.WithUniqueKeys,
             (SqlIsNullExpression a, SqlIsNullExpression b) => a.IsNegated == b.IsNegated,
             (SqlBetweenExpression a, SqlBetweenExpression b) => a.IsNegated == b.IsNegated,
             (SqlInExpression a, SqlInExpression b) => a.IsNegated == b.IsNegated &&
                 SqlPersistedExpression.SameQuery(a.Subquery, b.Subquery),
-            (SqlLikeExpression a, SqlLikeExpression b) => a.IsNegated == b.IsNegated && a.IsCaseInsensitive == b.IsCaseInsensitive,
+            (SqlLikeExpression a, SqlLikeExpression b) => a.IsNegated == b.IsNegated && a.IsCaseInsensitive == b.IsCaseInsensitive && a.IsSimilar == b.IsSimilar,
             (SqlCaseExpression a, SqlCaseExpression b) => (a.Input is null) == (b.Input is null)
                 && (a.ElseResult is null) == (b.ElseResult is null) && a.WhenClauses.Count == b.WhenClauses.Count,
             _ => false,
         };
-        return same && Children(left).SequenceEqual(Children(right), new GroupExpressionComparer(this, evaluator));
 
         bool SameColumn(SqlColumnReferenceExpression a, SqlColumnReferenceExpression b)
         {

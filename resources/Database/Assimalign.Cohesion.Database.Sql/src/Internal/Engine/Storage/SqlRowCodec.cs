@@ -1,4 +1,5 @@
 using System;
+using System.Buffers.Binary;
 
 using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Storage.Units;
@@ -55,7 +56,10 @@ internal static class SqlRowCodec
     /// <summary>
     /// The format version of the database's data storage (rows and the index
     /// trees that share its file set) this engine reads and writes, persisted in
-    /// the catalog: 38 adds hash-only applied-schema history (kind 20, #1779);
+    /// the catalog. Format 41 records ordered INCLUDE columns and their leaf payload tuple.
+    /// Format 42 stores canonical JSONB text and indexes its structural comparison key.
+    /// Format 40 stores foreign-key timing in table extension 9.
+    /// Format 39 added physical index owners. Format 38 added hash-only applied-schema history (kind 20, #1779);
     /// 37 requires joint publication for every deferred migration (#1778);
     /// 36 makes zero key order ASC NULLS FIRST, matching ORDER BY (#1787);
     /// 35 separates joint index tree ownership from its logical table (#1777);
@@ -95,9 +99,7 @@ internal static class SqlRowCodec
     /// There is no upgrade path (owner decisions of 2026-10-01 and 2026-10-02;
     /// upgrades are #1152).
     /// </summary>
-    // Format 30 adds foreign-key ON UPDATE metadata to table extension 8; rows and
-    // format-29 identity/owned-sequence records are unchanged (#1723, SQ-F1).
-    internal const int RecordSpaceFormatVersion = 39;
+    internal const int RecordSpaceFormatVersion = 42;
 
     /// <summary>
     /// The size of the fixed version-stamp header preceding the tuple payload.
@@ -269,6 +271,11 @@ internal static class SqlRowCodec
             writer.AppendString(value is SqlCharacter character ? character.Text : ((string)value).TrimEnd(' '), collation);
             return;
         }
+        if (type == DatabaseType.JsonBinary && value is not null)
+        {
+            writer.AppendBinary(SqlJsonbValue.Normalize(value).Key);
+            return;
+        }
         AppendValue(writer, type, ToKeyIdentity(value), collation);
     }
 
@@ -373,7 +380,8 @@ internal static class SqlRowCodec
             case DatabaseType.Decimal: writer.AppendDecimal((decimal)value); break;
             case DatabaseType.Character: writer.AppendString(((SqlCharacter)value).Value, collation ?? Collation.Binary); break;
             case DatabaseType.String or DatabaseType.Json: writer.AppendString((string)value, collation ?? Collation.Binary); break;
-            case DatabaseType.Binary or DatabaseType.JsonBinary: writer.AppendBinary((byte[])value); break;
+            case DatabaseType.Binary: writer.AppendBinary((byte[])value); break;
+            case DatabaseType.JsonBinary: writer.AppendBinary(SqlJsonbValue.Normalize(value).Text); break;
             case DatabaseType.Date: writer.AppendDate((DateOnly)value); break;
             case DatabaseType.Time: writer.AppendTime((TimeOnly)value); break;
             case DatabaseType.DateTime: writer.AppendDateTime((DateTime)value); break;
@@ -383,6 +391,39 @@ internal static class SqlRowCodec
             default:
                 throw new DatabaseException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SqlRowCodecAppendValueDatabase, type));
         }
+    }
+
+    internal static int FixedColumnWidth(DatabaseType type) => type switch
+    {
+        DatabaseType.Null => 1,
+        DatabaseType.Boolean or DatabaseType.Int8 => 2, DatabaseType.Int16 => 3,
+        DatabaseType.Int32 or DatabaseType.Float32 or DatabaseType.Date => 5,
+        DatabaseType.Int64 or DatabaseType.Float64 or DatabaseType.Time or DatabaseType.TimeSpan => 9,
+        DatabaseType.DateTime => 10, DatabaseType.DateTimeOffset => 11, DatabaseType.Guid => 17,
+        _ => 0,
+    };
+
+    internal static int ComponentLength(ReadOnlySpan<byte> source)
+    {
+        var reader = new DatabaseKeyReader(source);
+        var type = reader.PeekType();
+        reader.Skip(); // Validate geometry/terminators before the length-only walk.
+        int fixedWidth = FixedColumnWidth(type);
+        if (fixedWidth != 0) { return fixedWidth; }
+        if (type == DatabaseType.Decimal)
+        {
+            if (source[1] == 1) { return 2; }
+            return 4 + source[3..].IndexOf(source[1] == 0 ? (byte)255 : (byte)0);
+        }
+        int position = type == DatabaseType.String ? 2 : 1;
+        while (true)
+        {
+            position += source[position..].IndexOf((byte)0) + 1;
+            if (source[position++] == 0) { break; }
+        }
+        if (type == DatabaseType.String && !Collation.FromId(source[1]).IsIndexBacked)
+        { position += 4 + BinaryPrimitives.ReadInt32BigEndian(source[position..]); }
+        return position;
     }
 
     private static byte[] ReadBinary(ref DatabaseKeyReader reader)
@@ -401,7 +442,7 @@ internal static class SqlRowCodec
     /// <param name="type">The column's type.</param>
     /// <returns>The value.</returns>
     /// <exception cref="DatabaseTypeException">The component is malformed, truncated, or of another type.</exception>
-    private static object? ReadValue(ref DatabaseKeyReader reader, DatabaseType type)
+    internal static object? ReadValue(ref DatabaseKeyReader reader, DatabaseType type)
     {
         if (reader.PeekType() == DatabaseType.Null)
         {
@@ -420,7 +461,8 @@ internal static class SqlRowCodec
             DatabaseType.Decimal => reader.ReadDecimal(),
             DatabaseType.Character => new SqlCharacter(reader.ReadString(out _)),
             DatabaseType.String or DatabaseType.Json => reader.ReadString(out _),
-            DatabaseType.Binary or DatabaseType.JsonBinary => ReadBinary(ref reader),
+            DatabaseType.Binary => ReadBinary(ref reader),
+            DatabaseType.JsonBinary => SqlJsonbValue.FromCanonical(ReadBinary(ref reader)),
             DatabaseType.Date => reader.ReadDate(),
             DatabaseType.Time => reader.ReadTime(),
             DatabaseType.DateTime => reader.ReadDateTime(),

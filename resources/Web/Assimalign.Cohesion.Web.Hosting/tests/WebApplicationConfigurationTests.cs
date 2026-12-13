@@ -27,11 +27,11 @@ public sealed class WebApplicationConfigurationTests
         Directory.CreateDirectory(contentRootPath);
         try
         {
-            File.WriteAllText(Path.Combine(contentRootPath, "appsettings.json"),
+            File.WriteAllText(Path.Combine(contentRootPath, "appconfig.json"),
                 """{"EnvironmentFileSelection":"base"}""");
-            File.WriteAllText(Path.Combine(contentRootPath, "appsettings.Local.json"),
+            File.WriteAllText(Path.Combine(contentRootPath, "appconfig.Local.json"),
                 """{"EnvironmentFileSelection":"local-machine"}""");
-            File.WriteAllText(Path.Combine(contentRootPath, "appsettings.Development.json"),
+            File.WriteAllText(Path.Combine(contentRootPath, "appconfig.Development.json"),
                 """{"EnvironmentFileSelection":"development-deployment"}""");
 
             // Act
@@ -64,7 +64,7 @@ public sealed class WebApplicationConfigurationTests
         {
             // Arrange
             File.WriteAllText(
-                Path.Combine(contentRootPath, "appsettings.json"),
+                Path.Combine(contentRootPath, "appconfig.json"),
                 """
                 {
                   "Settings": {
@@ -77,7 +77,7 @@ public sealed class WebApplicationConfigurationTests
                 }
                 """);
             File.WriteAllText(
-                Path.Combine(contentRootPath, $"appsettings.{environmentName}.json"),
+                Path.Combine(contentRootPath, $"appconfig.{environmentName}.json"),
                 """
                 {
                   "Settings": {

@@ -131,19 +131,24 @@ public sealed class SqlBinaryOwnershipTests
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         await session.ExecuteAsync($"CREATE TABLE t (b {(type == DatabaseType.Binary ? "BINARY" : "JSONB")});");
         database.Catalog.TryGetTable("dbo", "t", out var table).ShouldBeTrue();
-        byte[] original = [0, 255];
+        byte[] original = type == DatabaseType.JsonBinary ? "[1.00]"u8.ToArray() : [0, 255];
         byte[] record = SqlRowCodec.Encode(table, [original], default);
 
         // Act: bypass materialization, so a result-boundary copy cannot hide a shared decoder value.
-        var first = SqlRowCodec.Decode(record, table, out _, out _, out _)[0].ShouldBeOfType<byte[]>();
-        var second = SqlRowCodec.Decode(record, table, out _, out _, out _)[0].ShouldBeOfType<byte[]>();
+        byte[] DecodePayload()
+        {
+            var value = SqlRowCodec.Decode(record, table, out _, out _, out _)[0];
+            return type == DatabaseType.JsonBinary ? value.ShouldBeOfType<SqlJsonbValue>().Text : value.ShouldBeOfType<byte[]>();
+        }
+        var first = DecodePayload();
+        var second = DecodePayload();
         first[0] = 0x99;
 
         // Assert
         first.ShouldNotBeSameAs(second);
         first.ShouldNotBeSameAs(original);
         second.ShouldBe(original);
-        SqlRowCodec.Decode(record, table, out _, out _, out _)[0].ShouldBe(original);
+        DecodePayload().ShouldBe(original);
     }
 
     [Theory(DisplayName = "Cohesion Test [SqlEngine] - Shared binary producers: cells, rows and later calls cannot mutate retained bytes")]
@@ -195,7 +200,7 @@ public sealed class SqlBinaryOwnershipTests
     [Theory(DisplayName = "Cohesion Test [SqlEngine] - Binary CAST: binary and JSONB outputs own each cell, row and later execution")]
     [InlineData("BYTEA", "\\x00ff", "00FF")]
     [InlineData("BYTEA", "\\x", "")]
-    [InlineData("JSONB", "{\"雪\":1}", "7B22E99BAA223A317D")]
+    [InlineData("JSONB", "{\"雪\":1}", "7B22E99BAA223A20317D")]
     public async Task Select_BinaryProducingCast_ShouldDetachEveryDeliveredValue(string type, string text, string expectedHex)
     {
         // Arrange
@@ -262,6 +267,23 @@ public sealed class SqlBinaryOwnershipTests
             row.GetValue(0).ShouldBe(new byte[] { 0, 255 });
             row.GetValue(1).ShouldBeNull();
         }
+    }
+
+    [Fact(DisplayName = "Cohesion Test [SqlEngine] - Function arguments cannot mutate cached JSONB text or comparison identity")]
+    public void AsBinary_JsonbFunctionArgument_ShouldDetachCanonicalBytes()
+    {
+        // Arrange
+        var value = SqlValue.FromObject(SqlJsonbValue.Normalize("1.00"));
+        var equal = SqlValue.FromObject(SqlJsonbValue.Normalize("1"));
+        SqlValue.Compare(value, equal).ShouldBe(0);
+
+        // Act
+        MemoryMarshal.TryGetArray(value.AsBinary(), out var bytes).ShouldBeTrue();
+        bytes.Array![bytes.Offset] = (byte)'9';
+
+        // Assert
+        value.AsBinary().ToArray().ShouldBe("1.00"u8.ToArray());
+        SqlValue.Compare(value, equal).ShouldBe(0);
     }
 
     private static async Task<List<byte[]>> ValuesAsync(SqlDatabaseSession session, string sql)

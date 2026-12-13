@@ -23,6 +23,12 @@ public sealed class SqlOperatorLexerConformanceTests
     [InlineData("->", new[] { TokenType.RightArrow })]
     [InlineData("->>", new[] { TokenType.RightArrow, TokenType.GreaterThan })]
     [InlineData("-> >", new[] { TokenType.RightArrow, TokenType.GreaterThan })]
+    [InlineData("^", new[] { TokenType.Unrecognized })]
+    [InlineData("!", new[] { TokenType.Bang })]
+    [InlineData("!=", new[] { TokenType.NotEquals })]
+    [InlineData("~*", new[] { TokenType.Tilde, TokenType.Asterisk })]
+    [InlineData("!~", new[] { TokenType.Bang, TokenType.Tilde })]
+    [InlineData("!~*", new[] { TokenType.Bang, TokenType.Tilde, TokenType.Asterisk })]
     [InlineData("~~*", new[] { TokenType.Tilde, TokenType.Tilde, TokenType.Asterisk })]
     [InlineData("!~~*", new[] { TokenType.Bang, TokenType.Tilde, TokenType.Tilde, TokenType.Asterisk })]
     public void Tokenize_OperatorSequences_ShouldRetainTokenTypes(string text, TokenType[] expected)

@@ -12,6 +12,12 @@ public static partial class SqlExpressionRenderer
     public static string Render(SqlTransactionExpression query)
     {
         ArgumentNullException.ThrowIfNull(query);
+        if (query.CommandType == SqlQueryCommandType.SetConstraints)
+        {
+            string selection = query.ConstraintNames.Count == 0 ? "ALL" : string.Join(", ", query.ConstraintNames.Select(
+                name => name.SchemaName is { } schema ? Identifier(schema) + "." + Identifier(name.Name) : Identifier(name.Name)));
+            return "SET CONSTRAINTS " + selection + (query.DeferConstraints ? " DEFERRED" : " IMMEDIATE");
+        }
         string command = query.CommandType switch
         {
             SqlQueryCommandType.Begin => "BEGIN",

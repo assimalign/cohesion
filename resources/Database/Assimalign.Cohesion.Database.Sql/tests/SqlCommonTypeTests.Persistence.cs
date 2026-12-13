@@ -112,10 +112,20 @@ public sealed partial class SqlCommonTypeTests
         finally { if (Directory.Exists(root)) { Directory.Delete(root, recursive: true); } }
     }
 
+    [Fact(DisplayName = "Cohesion Test [Sql] - COALESCE survives CREATE OR REPLACE FUNCTION")]
+    public async Task Declare_ReplaceFunction_ShouldBindCommonType()
+    {
+        await using var engine = SqlPredicateExecutionTests.CreateEngine();
+        var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
+        await using var session = await database.CreateSessionAsync(CancellationToken.None);
+        await Execute(session, "CREATE FUNCTION f() RETURNS INT RETURN 1");
+        await Execute(session, "CREATE OR REPLACE FUNCTION f() RETURNS INT RETURN COALESCE(NULL::INT,2)");
+        database.Catalog.Functions.Single().Body.ShouldContain("COALESCE");
+    }
+
     [Theory(DisplayName = "Cohesion Test [Sql] - CASE/COALESCE: unsupported persisted forms retain their existing boundaries (#1788)")]
     [InlineData("CREATE DOMAIN d AS INT DEFAULT COALESCE(1, 'x')", "CS03301")]
     [InlineData("ALTER DOMAIN d SET DEFAULT COALESCE(1, 'x')", "CS00003")]
-    [InlineData("CREATE OR REPLACE FUNCTION f() RETURNS INT RETURN COALESCE(NULL::INT,2)", "CK00001")]
     [InlineData("CREATE INDEX ix_expr ON t((COALESCE(n,1)))", "CS00003")]
     [InlineData("CREATE TABLE generated(n INT, g DECIMAL GENERATED ALWAYS AS (CASE WHEN n > 0 THEN n ELSE 2.5 END) STORED)", "CK00001")]
     public async Task Declare_UnsupportedForms_ShouldRetainRefusals(string sql, string code)

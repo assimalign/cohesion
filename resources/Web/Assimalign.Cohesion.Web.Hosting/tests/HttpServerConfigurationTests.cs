@@ -219,6 +219,49 @@ public class HttpServerConfigurationTests
         limits.KeepAliveTimeout.ShouldBe(Timeout.InfiniteTimeSpan);
     }
 
+    [Fact(DisplayName = "Cohesion Test [Web.Hosting] - HttpServerConfiguration: Should read a bare whole number timeout as seconds")]
+    public void Bind_OnWholeNumberTimeout_ShouldReadSeconds()
+    {
+        // Arrange — TimeSpan.TryParse alone reads "130" as 130 days; the documented contract is seconds.
+        IConfiguration configuration = BuildConfiguration(new Dictionary<string, string?>
+        {
+            ["Http:Limits:KeepAliveTimeout"] = "130",
+            ["Http:Limits:RequestHeadersTimeout"] = "15",
+            ["Http:Limits:MinRequestBodyDataRate:GracePeriod"] = "7",
+            ["Http:Limits:Http2:FloodDetectionWindow"] = "3",
+        });
+        Http1ConnectionListenerOptions.Http1Limits limits = new();
+        Http2ConnectionListenerOptions.Http2Limits http2Limits = new();
+
+        // Act
+        HttpServerConfiguration.BindLimits(configuration, HttpServerConfiguration.DefaultSectionKey, limits);
+        HttpServerConfiguration.BindHttp2Limits(configuration, HttpServerConfiguration.DefaultSectionKey, http2Limits);
+
+        // Assert
+        limits.KeepAliveTimeout.ShouldBe(TimeSpan.FromSeconds(130));
+        limits.RequestHeadersTimeout.ShouldBe(TimeSpan.FromSeconds(15));
+        limits.MinRequestBodyDataRate.ShouldNotBeNull().GracePeriod.ShouldBe(TimeSpan.FromSeconds(7));
+        http2Limits.FloodDetectionWindow.ShouldBe(TimeSpan.FromSeconds(3));
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Web.Hosting] - HttpServerConfiguration: Should refuse a whole number timeout no TimeSpan can hold")]
+    public void Bind_OnOverflowingWholeNumberTimeout_ShouldThrow()
+    {
+        // Arrange
+        IConfiguration configuration = BuildConfiguration(new Dictionary<string, string?>
+        {
+            ["Http:Limits:KeepAliveTimeout"] = "9223372036854775807",
+        });
+        Http1ConnectionListenerOptions.Http1Limits limits = new();
+
+        // Act
+        InvalidOperationException error = Should.Throw<InvalidOperationException>(
+            () => HttpServerConfiguration.BindLimits(configuration, HttpServerConfiguration.DefaultSectionKey, limits));
+
+        // Assert
+        error.Message.ShouldContain("Http:Limits:KeepAliveTimeout");
+    }
+
     [Fact(DisplayName = "Cohesion Test [Web.Hosting] - HttpServerConfiguration: Should bind the minimum request-body data rate from configuration")]
     public void BindLimits_OnMinRequestBodyDataRateSection_ShouldBindRate()
     {

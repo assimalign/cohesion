@@ -11,6 +11,7 @@ using Xunit;
 
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Sql.Internal;
+using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Testing;
 
 using static Assimalign.Cohesion.Database.Sql.Tests.TestObjects.SqlHeapPool;
@@ -27,6 +28,12 @@ public sealed partial class SqlSortSpillConformanceTests
     [InlineData(true, true)]
     public async Task ExecuteAsync_OutputDuringOperation_ShouldBoundLiveHeap(bool grouped, bool mutant)
     {
+        if (!SqlHeapProcess.IsChild)
+        {
+            await SqlHeapProcess.RunAsync(_output, ExecuteAsync_OutputDuringOperation_ShouldBoundLiveHeap, grouped, mutant);
+            return;
+        }
+
         // Arrange: each population uses three executions in one warmed engine. Root
         // reusable pool images before each baseline so collections cannot reclaim them mid-sample.
         long grant = grouped ? 8388608 : 1048576;
@@ -176,6 +183,12 @@ public sealed partial class SqlSortSpillConformanceTests
     [InlineData(true)]
     public async Task ExecuteAsync_CopyCreditDuringOperation_ShouldBoundLiveHeap(bool mutant)
     {
+        if (!SqlHeapProcess.IsChild)
+        {
+            await SqlHeapProcess.RunAsync(_output, ExecuteAsync_CopyCreditDuringOperation_ShouldBoundLiveHeap, mutant);
+            return;
+        }
+
         // Arrange: The NULL source fills G exactly, so no list or record reservation can succeed.
         const long batch = 520472, slack = 32768;
         using var pool = new HashPoolEvents();

@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.IO.Pipelines;
 using System.Net;
 using System.Net.Sockets;
 using System.Threading;
@@ -25,8 +26,9 @@ public class TcpConnectionDisposeTests
     private const int FrameSize = 16_393;
     private const int Iterations = 500;
 
-    // Far more than loopback socket buffers hold once the peer pins its receive buffer small.
-    private const int UnsendableSize = 8 * 1024 * 1024;
+    private const int writeChunkSize = 64 * 1024;
+    private const int maxFillBytes = 256 * 1024 * 1024;
+    private const int stallWindowMilliseconds = 500;
 
     private static readonly TimeSpan _closeTimeout = TimeSpan.FromMilliseconds(250);
 
@@ -91,38 +93,57 @@ public class TcpConnectionDisposeTests
         // Arrange
         using CancellationTokenSource cancellation = new(TimeSpan.FromSeconds(30));
         await using RawLoopback loopback = await RawLoopback.CreateAsync(cancellation.Token);
+        (_, Task<FlushResult> pendingFlush) = await FillUntilSendStallsAsync(loopback.Connection.Output, cancellation.Token);
 
-        // No write threshold, so the flush completes while the send loop is still stuck on a full socket.
-        await loopback.Connection.Output.WriteAsync(new byte[UnsendableSize], cancellation.Token);
+        try
+        {
+            // Act
+            Stopwatch elapsed = Stopwatch.StartNew();
+            await loopback.Connection.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(10), cancellation.Token);
+            elapsed.Stop();
 
-        // Act
-        Stopwatch elapsed = Stopwatch.StartNew();
-        await loopback.Connection.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(10), cancellation.Token);
-        elapsed.Stop();
-
-        // Assert
-        loopback.Connection.State.ShouldBe(ConnectionState.Aborted);
-        loopback.Connection.ConnectionClosed.IsCancellationRequested.ShouldBeTrue();
-        elapsed.Elapsed.ShouldBeGreaterThanOrEqualTo(_closeTimeout - TimeSpan.FromMilliseconds(50));
-        elapsed.Elapsed.ShouldBeLessThan(_closeTimeout + TimeSpan.FromSeconds(5));
+            // Assert
+            loopback.Connection.State.ShouldBe(ConnectionState.Aborted);
+            loopback.Connection.ConnectionClosed.IsCancellationRequested.ShouldBeTrue();
+            elapsed.Elapsed.ShouldBeGreaterThanOrEqualTo(_closeTimeout - TimeSpan.FromMilliseconds(50));
+            elapsed.Elapsed.ShouldBeLessThan(_closeTimeout + TimeSpan.FromSeconds(5));
+        }
+        finally
+        {
+            await ObservePendingFlushAsync(pendingFlush, cancellation.Token);
+        }
     }
 
-    [Fact(DisplayName = "Cohesion Test [Connections.Tcp] - Abort: Should discard unsent output and signal ConnectionClosed")]
-    public async Task Abort_AfterFlush_ShouldDiscardUnsentOutputAndSignalConnectionClosed()
+    [Fact(DisplayName = "Cohesion Test [Connections.Tcp] - Abort: Should discard unsent output and signal ConnectionClosed when the send loop stalls")]
+    public async Task Abort_WhenSendLoopStalls_ShouldDiscardUnsentOutputAndSignalConnectionClosed()
     {
         // Arrange
         using CancellationTokenSource cancellation = new(TimeSpan.FromSeconds(30));
         await using RawLoopback loopback = await RawLoopback.CreateAsync(cancellation.Token);
-        await loopback.Connection.Output.WriteAsync(new byte[UnsendableSize], cancellation.Token);
+        PipeWriter output = loopback.Connection.Output;
+        (int bytesWrittenBeforeExtraChunk, Task<FlushResult> stalledFlush) = await FillUntilSendStallsAsync(output, cancellation.Token);
+        output.CancelPendingFlush();
+        await stalledFlush;
 
-        // Act
-        loopback.Connection.Abort();
-        long received = await CountToEndAsync(loopback.Peer, cancellation.Token);
+        // The blocked send leaves this extra chunk unread in the pipe, so abort must discard it.
+        Task<FlushResult> pendingFlush = output.WriteAsync(new byte[writeChunkSize], cancellation.Token).AsTask();
 
-        // Assert
-        loopback.Connection.State.ShouldBe(ConnectionState.Aborted);
-        loopback.Connection.ConnectionClosed.IsCancellationRequested.ShouldBeTrue();
-        received.ShouldBeLessThan(UnsendableSize);
+        try
+        {
+            // Act
+            loopback.Connection.Abort();
+            long received = await CountToEndAsync(loopback.Peer, cancellation.Token);
+
+            // Assert
+            loopback.Connection.State.ShouldBe(ConnectionState.Aborted);
+            loopback.Connection.ConnectionClosed.IsCancellationRequested.ShouldBeTrue();
+            received.ShouldBeLessThanOrEqualTo(bytesWrittenBeforeExtraChunk);
+        }
+        finally
+        {
+            await ObservePendingFlushAsync(stalledFlush, cancellation.Token);
+            await ObservePendingFlushAsync(pendingFlush, cancellation.Token);
+        }
     }
 
     [Fact(DisplayName = "Cohesion Test [Connections.Tcp] - Complete: Should close gracefully, not abort, once the output drains")]
@@ -150,6 +171,38 @@ public class TcpConnectionDisposeTests
         received.ShouldBe(payload);
         drained.ShouldBe(ConnectionState.Closing);
         loopback.Connection.State.ShouldBe(ConnectionState.Closed);
+    }
+
+    // Windows completes a send in full while the socket is under its SO_SNDBUF quota, so one large write won't stall.
+    // Feed 64 KiB chunks so a flush that stays pending at the write threshold shows the send loop has
+    // stopped taking bytes while blocked on a send to a peer that never reads.
+    private static async Task<(int BytesWritten, Task<FlushResult> PendingFlush)> FillUntilSendStallsAsync(
+        PipeWriter output, CancellationToken cancellationToken = default)
+    {
+        byte[] chunk = new byte[writeChunkSize];
+        int bytesWritten = 0;
+        while (true)
+        {
+            bytesWritten.ShouldBeLessThan(maxFillBytes, "The send loop never stalled after writing 256 MiB.");
+            Task<FlushResult> flush = output.WriteAsync(chunk, cancellationToken).AsTask();
+            bytesWritten += chunk.Length;
+
+            if (await Task.WhenAny(flush, Task.Delay(stallWindowMilliseconds, cancellationToken)) != flush && !flush.IsCompleted)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                return (bytesWritten, flush);
+            }
+
+            await flush;
+        }
+    }
+
+    private static async Task ObservePendingFlushAsync(Task<FlushResult> flush, CancellationToken cancellationToken = default)
+    {
+        // Closing the socket can fault the flush. Observe that fault even if it arrives after the wait ends.
+        Task observation = flush.ContinueWith(static completed => { _ = completed.Exception; },
+            CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+        await Task.WhenAny(observation, Task.Delay(TimeSpan.FromSeconds(5), cancellationToken));
     }
 
     private static byte[] CreatePayload(int size)
@@ -195,20 +248,32 @@ public class TcpConnectionDisposeTests
         return state == ConnectionState.Closed ? null : $"the connection ended {state}, not Closed";
     }
 
-    private static async Task<byte[]> ReceiveToEndAsync(Socket socket, CancellationToken cancellationToken)
+    // On Windows AF_UNIX, an overlapped receive can stay pending at EOF after all bytes arrive.
+    // Poll reports the socket readable with zero bytes available, so use a synchronous receive once ready.
+    private static Task<byte[]> ReceiveToEndAsync(Socket socket, CancellationToken cancellationToken)
     {
-        using MemoryStream received = new();
-        byte[] buffer = new byte[16 * 1024];
-        while (true)
+        return Task.Run(() =>
         {
-            int count = await socket.ReceiveAsync(buffer, SocketFlags.None, cancellationToken);
-            if (count == 0)
+            using MemoryStream received = new();
+            byte[] buffer = new byte[16 * 1024];
+            while (true)
             {
-                return received.ToArray();
-            }
+                bool readable = socket.Poll(TimeSpan.FromMilliseconds(100), SelectMode.SelectRead);
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!readable)
+                {
+                    continue;
+                }
 
-            received.Write(buffer, 0, count);
-        }
+                int count = socket.Receive(buffer);
+                if (count == 0)
+                {
+                    return received.ToArray();
+                }
+
+                received.Write(buffer, 0, count);
+            }
+        }, cancellationToken);
     }
 
     private static async Task<long> CountToEndAsync(Socket socket, CancellationToken cancellationToken)
@@ -237,8 +302,8 @@ public class TcpConnectionDisposeTests
 
     /// <summary>
     /// A driver connection over an accepted loopback socket and the raw client socket at its other end.
-    /// The driver is constructed directly so the test controls its close timeout and write threshold,
-    /// and both socket buffers are pinned small so a peer that does not read stalls the send loop.
+    /// A short close timeout bounds draining. The 64 KiB write threshold and small socket buffers
+    /// let a pending application flush show when the send loop stalls on a peer that never reads.
     /// </summary>
     private sealed class RawLoopback : IAsyncDisposable
     {
@@ -271,7 +336,7 @@ public class TcpConnectionDisposeTests
 
                 SocketPipeOptionsContext pipeOptions = SocketPipeOptionsFactory.CreateSocketPipeOptions(
                     maxReadBufferSize: null,
-                    maxWriteBufferSize: null,
+                    maxWriteBufferSize: writeChunkSize,
                     unsafePreferInLineScheduling: false);
                 TcpConnectionSettings settings = new()
                 {

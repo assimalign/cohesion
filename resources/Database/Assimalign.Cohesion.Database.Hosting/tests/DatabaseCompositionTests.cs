@@ -415,9 +415,9 @@ public sealed class DatabaseCompositionTests
         string? oldValue = Environment.GetEnvironmentVariable(environmentKey);
         try
         {
-            File.WriteAllText(System.IO.Path.Combine(directory.FullName, "appsettings.json"),
+            File.WriteAllText(System.IO.Path.Combine(directory.FullName, "appconfig.json"),
                 """{"Phase29":{"Json":"base","Environment":"json","Arguments":"json"}}""");
-            File.WriteAllText(System.IO.Path.Combine(directory.FullName, "appsettings.Testing.json"),
+            File.WriteAllText(System.IO.Path.Combine(directory.FullName, "appconfig.Testing.json"),
                 """{"Phase29":{"Json":"environment-json"}}""");
             Environment.SetEnvironmentVariable(environmentKey, "environment");
             string[] args = ["--Phase29:Arguments=arguments"];

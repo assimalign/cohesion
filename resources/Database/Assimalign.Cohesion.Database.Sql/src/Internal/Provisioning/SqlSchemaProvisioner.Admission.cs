@@ -119,6 +119,7 @@ internal sealed partial class SqlSchemaProvisioner
     private static IEnumerable<SqlTableReference> References(SqlQueryExpression query)
     {
         RuntimeHelpers.EnsureSufficientExecutionStack();
+        if (query is SqlCopyToExpression { Query: { } sourceQuery }) { query = sourceQuery; }
         IReadOnlyList<SqlCommonTableExpression> commonTables = query switch
         {
             SqlQueryBodyExpression select => select.CommonTables,
@@ -134,8 +135,8 @@ internal sealed partial class SqlSchemaProvisioner
         }
         switch (query)
         {
-            case SqlCopyToExpression copy:
-                yield return copy.Table;
+            case SqlCopyToExpression { Table: { } target }:
+                yield return target;
                 break;
             case SqlExplainExpression explain:
                 foreach (var table in References(explain.Statement))
@@ -178,7 +179,7 @@ internal sealed partial class SqlSchemaProvisioner
                 }
                 var expressions = select.Columns.Select(value => value.Expression)
                     .Concat(select.From.SelectMany(item => item.Joins).Select(value => value.Condition))
-                    .Concat(select.GroupBy).Concat(select.OrderBy.Select(value => value.Expression))
+                    .Concat(select.GroupBy).Concat(select.DistinctOn).Concat(select.OrderBy.Select(value => value.Expression))
                     .Append(select.Where).Append(select.Having).Append(select.Limit).Append(select.Offset);
                 foreach (var expression in expressions)
                 {

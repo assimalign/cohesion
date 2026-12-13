@@ -12,6 +12,7 @@ using Xunit;
 
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Sql.Internal;
+using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Testing;
 
 using static Assimalign.Cohesion.Database.Sql.Tests.TestObjects.SqlHeapPool;
@@ -24,6 +25,12 @@ public sealed partial class SqlSortSpillConformanceTests
     [Fact(DisplayName = "Cohesion Test [Sql] - Window input membership caches remain charged throughout every spilled stage (#1789)")]
     public async Task ExecuteAsync_WindowCachedInputLiveHeap_ShouldCountPendingVectors()
     {
+        if (!SqlHeapProcess.IsChild)
+        {
+            await SqlHeapProcess.RunAsync(_output, ExecuteAsync_WindowCachedInputLiveHeap_ShouldCountPendingVectors);
+            return;
+        }
+
         // Arrange: the outer scalar owns the frame shared with the derived body's IN vector.
         const long grant = 4194304, floor = grant - 131072;
         using var pool = new HashPoolEvents();
@@ -89,6 +96,12 @@ public sealed partial class SqlSortSpillConformanceTests
     [Fact(DisplayName = "Cohesion Test [Sql] - Window live heap during execution stays bounded and rejects retained partition rows and per-row boxes (#1789)")]
     public async Task ExecuteAsync_WindowLiveHeap_ShouldRejectRetentionMutants()
     {
+        if (!SqlHeapProcess.IsChild)
+        {
+            await SqlHeapProcess.RunAsync(_output, ExecuteAsync_WindowLiveHeap_ShouldRejectRetentionMutants);
+            return;
+        }
+
         // Arrange: every execution uses the lower quiescent reading before and after it.
         // This is a real heap bound, including all decoded objects, not a ledger peak.
         const long grant = 1048576, handoff = 131072, runtimeSlack = 65536, floor = grant - 131072;

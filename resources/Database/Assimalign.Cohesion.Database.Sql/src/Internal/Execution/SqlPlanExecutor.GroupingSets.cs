@@ -75,7 +75,7 @@ internal sealed partial class SqlPlanExecutor
                 var row = new object?[source.FieldCount];
                 for (int i = 0; i < row.Length; i++)
                 {
-                    row[i] = SqlCharacter.Input(source.GetValue(i), input.Columns[i].Type);
+                    row[i] = SqlMaterializedRow.ReadValue(source, i, input.Columns[i].Type);
                 }
                 var key = keys.Count == 0 ? [] : new object?[keys.Count];
                 for (int i = 0; i < key.Length; i++)
@@ -160,7 +160,7 @@ internal sealed partial class SqlPlanExecutor
                             AddAggregateValues(state.Accumulator, aggregates[i], aggregateCollations[i], values, cancellationToken, statement.TransactionStart);
                         }
                     }
-                    row[keys.Count + i] = state.Accumulator.Finish(cancellationToken).ToObject();
+                    row[keys.Count + i] = aggregates[i].Finish(state.Accumulator, cancellationToken);
                 }
                 if (plan.GroupingArguments is { } groupingArguments)
                 {
@@ -250,7 +250,7 @@ internal sealed partial class SqlPlanExecutor
             var aggregates = plan.Aggregates;
             int projectionStart = keys.Count + aggregates.Count + (plan.GroupingArguments?.Length ?? 0);
             var matches = new List<object?[]>();
-            var sequenceOrdering = !plan.IsDistinct && HasSequenceProjection(plan.Projections)
+            var sequenceOrdering = !plan.IsDistinct && plan.OrderBy is not SqlDistinctOnOrdering && HasSequenceProjection(plan.Projections)
                 ? OrderingOutputSlots(plan.OrderBy, projectionStart) : null;
             bool deferredSequence = sequenceOrdering is not null && plan.OrderBy.Count > 0 && !OrderingUsesSequence(plan.Projections, sequenceOrdering);
             bool correlatedOrdering = _subqueryValues is { HasCorrelatedQueries: true } && plan.OrderBy.Count > 0;
@@ -277,7 +277,7 @@ internal sealed partial class SqlPlanExecutor
                             AddAggregateValues(state.Accumulator, aggregates[i], aggregateCollations[i], values, cancellationToken, statement.TransactionStart);
                         }
                     }
-                    row[keys.Count + i] = state.Accumulator.Finish(cancellationToken).ToObject();
+                    row[keys.Count + i] = aggregates[i].Finish(state.Accumulator, cancellationToken);
                 }
                 if (plan.GroupingArguments is { } groupingArguments)
                 {

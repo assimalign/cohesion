@@ -1,14 +1,15 @@
 using System;
 using System.Diagnostics;
 using System.Diagnostics.Tracing;
+using System.IO;
 
 using Assimalign.Cohesion.Database.Storage;
 
 namespace Assimalign.Cohesion.Database.Hosting.Internal;
 
 /// <summary>
-/// The Database hosting module's diagnostics: application lifecycle, the admin endpoint, health
-/// transitions, and each attempt to reopen a database its engine reports offline.
+/// Reports the application lifecycle, local connection files, the admin endpoint, health
+/// transitions and each attempt to reopen a database its engine reports offline.
 /// </summary>
 /// <remarks>
 /// Internal by the repository's EventSource convention (<c>.claude/rules/event-source.md</c>): a
@@ -219,6 +220,40 @@ internal sealed class DatabaseHostingEventSource : EventSource
         }
     }
 
+    [NonEvent]
+    public void ConnectionFilePublished(FileInfo file, int resourceCount)
+    {
+        if (IsEnabled(EventLevel.Informational, EventKeywords.None))
+        {
+            ConnectionFilePublished(file.Name, resourceCount);
+        }
+    }
+
+    [NonEvent]
+    public void ConnectionFileRemoved(FileInfo file)
+    {
+        if (IsEnabled(EventLevel.Informational, EventKeywords.None))
+        {
+            ConnectionFileRemoved(file.Name);
+        }
+    }
+
+    [NonEvent]
+    public void ConnectionFileFailed(string operation, Exception exception, string directory)
+    {
+        if (IsEnabled(EventLevel.Warning, EventKeywords.None))
+        {
+            // File-system messages can include the user profile or even a failing parent directory.
+            string message = exception.Message.Replace(directory + Path.DirectorySeparatorChar, string.Empty, StringComparison.Ordinal)
+                .Replace(directory, "run", StringComparison.Ordinal);
+            if (message.Contains(Path.DirectorySeparatorChar) || message.Contains(Path.AltDirectorySeparatorChar))
+            {
+                message = "The local connection file path is unavailable.";
+            }
+            ConnectionFileFailed(operation, exception.GetType().FullName ?? exception.GetType().Name, message);
+        }
+    }
+
     [Event(1, Level = EventLevel.Warning, Message = "Database '{1}' of engine {0} is offline ({2}); the application reopens it in {3} ms, with backoff.")]
     private void OfflineDatabaseFound(string engineName, string database, string cause, long delayMilliseconds)
         => WriteEvent(1, engineName, database, cause, delayMilliseconds);
@@ -284,6 +319,18 @@ internal sealed class DatabaseHostingEventSource : EventSource
 
     // Ids 18 (HealthEndpointAssignmentSkipped) and 19 (HealthEndpointOverridden) are retired
     // with implicit health endpoint binding.
+
+    [Event(20, Level = EventLevel.Informational, Message = "Published local connection file {0} with {1} resource(s).")]
+    private void ConnectionFilePublished(string fileName, int resourceCount)
+        => WriteEvent(20, fileName, resourceCount);
+
+    [Event(21, Level = EventLevel.Informational, Message = "Removed local connection file {0}.")]
+    private void ConnectionFileRemoved(string fileName)
+        => WriteEvent(21, fileName);
+
+    [Event(22, Level = EventLevel.Warning, Message = "Local connection file operation {0} failed: {1}: {2}")]
+    private void ConnectionFileFailed(string operation, string exceptionType, string exceptionMessage)
+        => WriteEvent(22, operation, exceptionType, exceptionMessage);
 
     private static double Elapsed(long started) => started == 0 ? 0 : Stopwatch.GetElapsedTime(started).TotalMilliseconds;
 

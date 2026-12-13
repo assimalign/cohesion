@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Diagnostics.Tracing;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -320,6 +321,7 @@ public sealed class MaintenanceCapacityTests
         using var held = new ManualResetEventSlim();
         using var finite = new ManualResetEventSlim();
         var worker = new SqlWriteAheadFlushWorker(engine, signal);
+        var lanes = LaneObservation<DatabaseWriteResult>.GetLanes(worker);
         int finiteCompleted = 0;
         int healthyVisits = 0;
         worker.BeforeDatabase = database =>
@@ -336,10 +338,18 @@ public sealed class MaintenanceCapacityTests
             for (int pass = 0; pass < 16; pass++)
             {
                 finite.Reset();
-                int started = finiteCompleted;
+                int started = Volatile.Read(ref finiteCompleted);
                 worker.RunIteration(CancellationToken.None);
                 finite.Set();
-                SpinWait.SpinUntil(() => finiteCompleted >= started + 62, TimeSpan.FromSeconds(30)).ShouldBeTrue();
+                // A callback can finish before its runner publishes Ended and returns the slot.
+                // Reset before inspecting lane state so even a coalesced completion wakes this wait.
+                while (true)
+                {
+                    signal.Reset();
+                    if (!databases.Skip(1).Any(database => lanes.IsRunning(database.DataStorage))) { break; }
+                    signal.Wait(TimeSpan.FromSeconds(30)).ShouldBeTrue();
+                }
+                (Volatile.Read(ref finiteCompleted) - started).ShouldBeGreaterThanOrEqualTo(62);
                 if (pass == 1) { servedBySecondPass = healthyVisits; }
             }
             // Assert: late-commit rechecks cannot consume the same 64 slots forever.
@@ -444,5 +454,11 @@ public sealed class MaintenanceCapacityTests
             checkpoint.BeforeCheckpoint = null; write.BeforeDatabase = null; purge.BeforeDatabase = null;
             checkpoint.PassCompleted = null; write.PassCompleted = null; purge.PassCompleted = null;
         }
+    }
+
+    private static class LaneObservation<TResult>
+    {
+        [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_Lanes")]
+        internal static extern DatabaseWorkerLanes<TResult> GetLanes(DatabaseLaneWorker<TResult> worker);
     }
 }

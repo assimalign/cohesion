@@ -296,7 +296,7 @@ internal sealed partial class SqlPlanExecutor
                         var (pageId, slotIndex) = SqlRecordLocation.Unpack(oldReference);
                         EnsureLatestVersion(table, pageId, slotIndex, statement.Transaction.Sequence);
                         TombstoneVersion(statement, bracket, pageId, slotIndex);
-                        await TombstoneIndexEntriesAsync(statement, indexes, table, write.OldValues!, oldReference, cancellationToken).ConfigureAwait(false);
+                        await TombstoneIndexEntriesAsync(statement, indexes, table, write.OldValues!, oldReference, cancellationToken, write.Values).ConfigureAwait(false);
                     }
                 }
                 // Release all replaced unique mappings before publishing any replacement.

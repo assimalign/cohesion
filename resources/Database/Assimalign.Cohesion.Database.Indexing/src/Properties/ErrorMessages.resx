@@ -31,7 +31,20 @@
   <data name="PostingOwnerInUse" xml:space="preserve"><value>The posting index requires a distinct physical page owner.</value></data>
   <data name="PostingTermInvalid" xml:space="preserve"><value>A posting term must contain between 1 and 1,024 bytes.</value></data>
   <data name="PostingTermOrder" xml:space="preserve"><value>Document terms must be distinct and sorted by unsigned byte order.</value></data>
+  <data name="PostingBuildInput" xml:space="preserve"><value>CK06108: Sorted posting build input contains an invalid length, key, payload, document reference or ordering.</value></data>
+  <data name="PostingBuildTarget" xml:space="preserve"><value>CK06109: A sorted posting build requires a new, empty index reserved for this build.</value></data>
   <data name="PostingTermLimit" xml:space="preserve"><value>A document exceeds the posting term limit.</value></data>
   <data name="PostingConflict" xml:space="preserve"><value>The current document version conflicts with this posting operation.</value></data>
   <data name="PostingUndoMismatch" xml:space="preserve"><value>The undo receipt belongs to a different posting structure.</value></data>
+  <data name="PostingQueryPrefixLimit" xml:space="preserve"><value>CK06103: Full-text prefix expansion exceeded the term or dictionary visit limit.</value></data>
+  <data name="PostingQueryUnanchored" xml:space="preserve"><value>CK06104: Full-text negation requires a positive posting operand to supply candidate references.</value></data>
+  <data name="PostingQueryNormalization" xml:space="preserve"><value>CK06105: The selected rank normalization is unavailable from this index.</value></data>
+  <data name="PostingQueryPayload" xml:space="preserve"><value>{0}: Posting index '{1}' at root {2} contains invalid full-text data.</value></data>
+  <data name="PostingQueryKey" xml:space="preserve"><value>CK06107: A full-text key must contain 1 through 1,024 valid UTF-8 bytes without null characters.</value></data>
+  <data name="HnswOwnerInUse" xml:space="preserve"><value>The HNSW index requires a distinct physical page owner.</value></data>
+  <data name="HnswConflict" xml:space="preserve"><value>The current vector version conflicts with this graph operation.</value></data>
+  <data name="HnswUndoMismatch" xml:space="preserve"><value>The undo receipt belongs to a different vector index.</value></data>
+  <data name="HnswFormatRefused" xml:space="preserve"><value>{0}: HNSW index '{1}' on owner {2} has an invalid root {3} or unsupported format {4}. The supported HNSW format is {5}.</value></data>
+  <data name="HnswPageDamaged" xml:space="preserve"><value>{0}: HNSW index '{1}' reached damaged page {2} (found format {3}, supported {4}).</value></data>
+  <data name="HnswAddressLimit" xml:space="preserve"><value>The HNSW page address exceeds the supported format limit.</value></data>
 </root>

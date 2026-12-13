@@ -46,6 +46,7 @@ public sealed class SqlAlterTableParserTests
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql.Language] - ALTER: excluded actions carry a named capability diagnostic")]
+    [InlineData("ALTER CONSTRAINT fk DEFERRABLE", "ALTER CONSTRAINT")]
     [InlineData("SET SCHEMA other", "SET SCHEMA")]
     [InlineData("RENAME CONSTRAINT old TO newer", "RENAME CONSTRAINT")]
     [InlineData("ALTER c SET DEFAULT 7, ALTER c SET NOT NULL", "comma-separated ALTER TABLE actions")]
@@ -137,7 +138,6 @@ public sealed class SqlAlterTableParserTests
     [InlineData("ALTER c DROP")]
     [InlineData("ALTER COLUMN c SET")]
     [InlineData("ALTER COLUMN c DROP")]
-    [InlineData("ALTER CONSTRAINT fk DEFERRABLE")]
     [InlineData("SET")]
     [InlineData("SET TABLESPACE x")]
     [InlineData("SET LOGGED")]

@@ -7,7 +7,7 @@ using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql.Internal;
 
-/// <summary>JSON execution reachable through bound calls and domain conversions.</summary>
+/// <summary>Identifies expressions needing the statement's scalar grant, including JSON paths and regular expressions.</summary>
 internal static class SqlJsonUsage
 {
     internal static bool Contains(SqlBoundExpression? expression, Collation collation, CancellationToken token)
@@ -17,7 +17,7 @@ internal static class SqlJsonUsage
         // and follow the exact bound function/domain version retained by the plan.
         switch (expression)
         {
-            case SqlBoundJsonFunction: return true;
+            case SqlBoundJsonFunction or SqlBoundRegex: return true;
             case SqlBoundBinary binary: return Child(binary.Left) || Child(binary.Right);
             case SqlBoundUnary unary: return Child(unary.Operand);
             case SqlBoundLogical logical: return Children(logical.Operands);
@@ -62,6 +62,7 @@ internal static class SqlJsonUsage
     {
         RuntimeHelpers.EnsureSufficientExecutionStack();
         if (function is null) { return false; }
+        if (function is SqlRegexpFunction) { return true; }
         if (function is SqlExpressionFunction body && (body.PreparedBody(collation) is not { } prepared || Contains(prepared, collation, token)) ||
             FunctionContains(function.ReturnType.Check, collation, token)) { return true; }
         for (int index = 0; index < function.Parameters.Count; index++)
@@ -75,12 +76,14 @@ internal static class SqlJsonUsage
     {
         RuntimeHelpers.EnsureSufficientExecutionStack();
         if (expression is null) { return false; }
-        if (expression is SqlJsonFunctionExpression) { return true; }
+        if (expression is SqlJsonFunctionExpression or SqlLikeExpression { IsSimilar: true } ||
+            expression is SqlBinaryExpression binary && SqlBoundRegex.IsOperator(binary.Operator)) { return true; }
         if (expression is SqlCastExpression cast && FunctionContains(functions.Types.Resolve(cast.TargetType, out _)?.Check, collation, token)) { return true; }
         if (expression is SqlFunctionCallExpression call && functions.Catalog.TryGetOverloads(call.FunctionName, out var overloads))
         {
             foreach (var function in overloads)
             {
+                if (function is SqlRegexpFunction && !SqlFunctionResolver.AcceptsShape(function, call.Arguments)) { continue; }
                 if (function is SqlScalarFunction scalar && FunctionContains(scalar, collation, token)) { return true; }
                 foreach (var parameter in function.Parameters)
                 { if (FunctionContains(parameter.Check, collation, token)) { return true; } }

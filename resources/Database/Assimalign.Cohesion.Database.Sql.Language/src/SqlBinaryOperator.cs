@@ -73,4 +73,16 @@ public enum SqlBinaryOperator
 
     /// <summary>JSON member or array element extraction as text (<c>-&gt;&gt;</c>).</summary>
     JsonTextAccess,
+
+    /// <summary>Regular-expression match (<c>~</c>).</summary>
+    RegexMatch,
+
+    /// <summary>Case-insensitive regular-expression match (<c>~*</c>).</summary>
+    RegexMatchInsensitive,
+
+    /// <summary>Negated regular-expression match (<c>!~</c>).</summary>
+    RegexNotMatch,
+
+    /// <summary>Negated case-insensitive regular-expression match (<c>!~*</c>).</summary>
+    RegexNotMatchInsensitive,
 }

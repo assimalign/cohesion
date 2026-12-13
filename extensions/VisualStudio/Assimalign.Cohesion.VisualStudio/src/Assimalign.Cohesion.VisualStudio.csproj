@@ -1,0 +1,41 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <RootNamespace>Assimalign.Cohesion.VisualStudio</RootNamespace>
+        <IsPackable>false</IsPackable>
+        <!-- Extensibility.Build supplies the VSIX defaults and imports Microsoft.VSSDK.targets.
+             Turning on BuildTools auto-setup here would import the same targets twice. -->
+        <VSSDKBuildToolsAutoSetup>false</VSSDKBuildToolsAutoSetup>
+        <CohesionIdeHostRids Condition="'$(CohesionIdeHostRids)' == '' and '$(Configuration)' == 'Debug' and '$(OS)' == 'Windows_NT'">$(NETCoreSdkPortableRuntimeIdentifier)</CohesionIdeHostRids>
+        <CohesionIdeHostRids Condition="'$(CohesionIdeHostRids)' == ''">win-x64;win-arm64</CohesionIdeHostRids>
+        <!-- The generated manifest must track the published set. Changing it also invalidates
+             VSSDK's timestamp-only VSIX check when switching between single and dual RID builds. -->
+        <DefineConstants Condition="'$(CohesionIdeHostRids)' == 'win-arm64'">$(DefineConstants);COHESION_HOST_ARM64_ONLY</DefineConstants>
+        <DefineConstants Condition="'$(CohesionIdeHostRids)' == 'win-x64'">$(DefineConstants);COHESION_HOST_X64_ONLY</DefineConstants>
+    </PropertyGroup>
+    <ItemGroup>
+        <CohesionProjectReference Include="Assimalign.Cohesion.Ide" />
+    </ItemGroup>
+    <ItemGroup>
+        <!-- Deviates from the repo Microsoft.Extensions.* rule per design decision: VS provides DI through its SDK. -->
+        <CohesionPackageReference Include="Microsoft.VisualStudio.Extensibility.Sdk" PrivateAssets="all" />
+        <CohesionPackageReference Include="Microsoft.VisualStudio.Extensibility.Build" PrivateAssets="all" Condition="'$(OS)' == 'Windows_NT'" />
+        <CohesionPackageReference Include="Microsoft.VSSDK.BuildTools" PrivateAssets="all" Condition="'$(OS)' == 'Windows_NT'" />
+    </ItemGroup>
+    <ItemGroup>
+        <EmbeddedResource Include="Internal\*.xaml" />
+    </ItemGroup>
+    <ItemGroup Condition="'$(OS)' == 'Windows_NT'">
+        <_HostRid Include="$(CohesionIdeHostRids)" Link="host\%(Identity)\Assimalign.Cohesion.Ide.Host.exe" />
+    </ItemGroup>
+    <ItemGroup>
+        <Content Include="@(_HostRid->'obj\$(Configuration)\host\%(Identity)\Assimalign.Cohesion.Ide.Host.exe')"
+                 CopyToOutputDirectory="PreserveNewest" IncludeInVSIX="true" />
+    </ItemGroup>
+    <Target Name="PublishCohesionIdeHost" BeforeTargets="PrepareForBuild"
+            Condition="'$(OS)' == 'Windows_NT' and '$(DesignTimeBuild)' != 'true'">
+        <Error Condition="'%(_HostRid.Identity)' != 'win-x64' and '%(_HostRid.Identity)' != 'win-arm64'"
+               Text="CohesionIdeHostRids accepts win-x64 and win-arm64." />
+        <!-- Batch sequentially. Isolate RID restores from the solution's normal project.assets.json. -->
+        <Exec Command="dotnet publish &quot;$(CohesionRepositoryDirectory)tooling\Ide\Assimalign.Cohesion.Ide.Host\src\Assimalign.Cohesion.Ide.Host.csproj&quot; -c $(Configuration) -r %(_HostRid.Identity) --artifacts-path &quot;$(CohesionOutputPath)\ide\%(_HostRid.Identity)&quot; -o &quot;$(MSBuildProjectDirectory)\obj\$(Configuration)\host\%(_HostRid.Identity)&quot;" />
+    </Target>
+</Project>

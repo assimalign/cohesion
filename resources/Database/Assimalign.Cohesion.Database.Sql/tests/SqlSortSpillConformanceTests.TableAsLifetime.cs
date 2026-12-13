@@ -69,6 +69,12 @@ public sealed partial class SqlSortSpillConformanceTests
     [InlineData(true)]
     public async Task ExecuteAsync_TableAsLiveCopy_ShouldReleaseDrainedRowsWithinBound(bool mutant)
     {
+        if (!SqlHeapProcess.IsChild)
+        {
+            await SqlHeapProcess.RunAsync(_output, ExecuteAsync_TableAsLiveCopy_ShouldReleaseDrainedRowsWithinBound, mutant);
+            return;
+        }
+
         // Arrange: a warmed minimum pool excludes destination page growth from the sample.
         const long grant = 1048576, constant = 553240;
         var peaks = new List<Sample<(long Peak, long Workspace, int Weak, int Alive)>>();

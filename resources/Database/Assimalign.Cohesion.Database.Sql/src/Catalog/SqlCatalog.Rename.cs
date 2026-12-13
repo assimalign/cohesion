@@ -164,7 +164,7 @@ public sealed partial class SqlCatalog
                 var table = slot.Table;
                 var constraints = table.Constraints.Select(constraint => new SqlCatalogConstraint(constraint.Name, constraint.Kind,
                     own ? constraint.Columns.Select(RenameColumn).ToArray() : constraint.Columns,
-                    constraint.ReferencedSchema,
+                    constraint.IsDeferrable, constraint.InitiallyDeferred, constraint.ReferencedSchema,
                     References(constraint) && columnName is null ? newName : constraint.ReferencedTable,
                     References(constraint) ? constraint.ReferencedColumns.Select(RenameColumn).ToArray() : constraint.ReferencedColumns,
                     own && constraint.Kind == SqlCatalogConstraintKind.Check ? checkExpressions[constraint.Name] : constraint.CheckExpression,
@@ -187,7 +187,10 @@ public sealed partial class SqlCatalog
                     var index = slot.Index;
                     var replacement = new SqlCatalogIndex(index.TableObjectId, index.Name, index.ColumnNames.Select(RenameColumn).ToArray(),
                         index.IsUnique, index.Owner, index.OwningSchema, index.IsPrimaryKey,
-                        index.Predicate is null ? null : checkExpressions[index.Name], index.PredicateColumns.Select(RenameColumn).ToArray(), index.PredicateFunctionCalls, index.KeyOrders);
+                        index.Predicate is null ? null : checkExpressions[index.Name], index.PredicateColumns.Select(RenameColumn).ToArray(), index.PredicateFunctionCalls, index.KeyOrders)
+                    {
+                        IncludedColumns = index.IncludedColumns.Count == 0 ? [] : index.IncludedColumns.Select(RenameColumn).ToArray()
+                    };
                     indexes.Add((slot, replacement, EncodeIndex(replacement)));
                 }
             }

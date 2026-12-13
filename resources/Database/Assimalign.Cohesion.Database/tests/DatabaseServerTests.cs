@@ -1,4 +1,5 @@
 using System;
+using System.Net;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -30,6 +31,26 @@ public class DatabaseServerTests
         server.Engine.ShouldBeSameAs(engine);
         server.Running.ShouldBeFalse();
         Should.Throw<ArgumentNullException>(() => new TestServer(null!));
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Database] - Server: the bound address is required and set only once")]
+    public void SetEndPoint_SecondBind_ShouldPreserveTheFirstAddress()
+    {
+        // Arrange
+        using var engine = new TestEngine();
+        var server = new TestServer(engine);
+        var address = new IPEndPoint(IPAddress.Loopback, 5740);
+
+        // Act
+        var before = server.EndPoint;
+        Should.Throw<ArgumentNullException>(() => server.Bind(null!));
+        server.Bind(address);
+
+        // Assert
+        before.ShouldBeNull();
+        server.EndPoint.ShouldBeSameAs(address);
+        Should.Throw<InvalidOperationException>(() => server.Bind(new IPEndPoint(IPAddress.Loopback, 5741)));
+        server.EndPoint.ShouldBeSameAs(address);
     }
 
     [Fact(DisplayName = "Cohesion Test [Database] - Server: a start starts once, and a second start while running returns")]

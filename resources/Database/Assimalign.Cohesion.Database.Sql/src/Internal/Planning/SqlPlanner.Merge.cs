@@ -44,7 +44,7 @@ internal sealed partial class SqlPlanner
             var actionExpressions = clause.Assignments.Select(assignment => assignment.Value)
                 .Concat(clause.Values ?? []).ToList();
             if (clause.Condition is { } predicate) { actionExpressions.Insert(0, predicate); }
-            var actionQueries = BindMergeActionQueries(actionExpressions, merge.Table, scope);
+            var actionQueries = BindActionQueries(actionExpressions, merge.Table, scope);
             if (clause.Condition is { } filter)
             {
                 // Keep these with the clause: SQ-M2 must not materialize a later action's
@@ -165,18 +165,22 @@ internal sealed partial class SqlPlanner
 
     private bool FoldQueryConstants => _queryScopes?.DeferQueryEvaluation != true;
 
-    private IReadOnlyList<SqlSubqueryBinding> BindMergeActionQueries(IEnumerable<SqlExpression> expressions,
-        SqlTableReference target, SqlExpressionEvaluator evaluator)
+    private IReadOnlyList<SqlSubqueryBinding> BindActionQueries(IEnumerable<SqlExpression> expressions,
+        SqlTableReference? target, SqlExpressionEvaluator evaluator, bool scalarValues = false, int? scopeId = null)
     {
-        var state = _queryScopes!;
+        var state = _queryScopes ??= new();
         bool deferred = state.DeferQueryEvaluation;
         var scopeless = CachedScopelessEvaluator;
         state.DeferQueryEvaluation = true;
         CachedScopelessEvaluator = null;
         try
         {
-            return BindSubqueries(expressions.SelectMany(WalkSubqueries), dml: target,
-                scope: new SqlCorrelationScope(NextCorrelationScope(), evaluator, OuterScope));
+            var nodes = expressions.SelectMany(WalkSubqueries);
+            // MERGE has its own lazy action frame. SET and VALUES use the statement frame
+            // and defer each scalar until execution reaches that expression.
+            return BindSubqueries(scalarValues ? nodes.OfType<SqlSubqueryExpression>() : nodes, dml: target,
+                scope: new SqlCorrelationScope(scopeId ?? NextCorrelationScope(), evaluator, OuterScope),
+                deferValues: scalarValues);
         }
         finally
         {

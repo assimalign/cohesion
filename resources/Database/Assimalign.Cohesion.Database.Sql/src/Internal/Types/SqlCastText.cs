@@ -62,11 +62,14 @@ internal static class SqlCastText
         return text;
     }
 
-    internal static byte[] JsonBytes(string text)
+    internal static SqlJsonbValue ParseJsonb(object input)
     {
-        byte[] bytes = Encode(text);
-        ValidateJson(bytes);
-        return bytes;
+        try { return SqlJsonbValue.Normalize(input); }
+        catch (SqlExecutionException failure) when (failure.InnerException is FormatException invalid)
+        {
+            // Invalid text CAST input uses the conversion diagnostic shared by other text casts.
+            throw new FormatException(ErrorMessages.CastJsonText, invalid);
+        }
     }
 
     internal static string JsonText(byte[] bytes)

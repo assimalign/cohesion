@@ -63,6 +63,7 @@ internal static class SqlTempSortKeyCodec
                 AppendNumber(writer, value); return true;
             case string text: return TryAppendText(writer, text, collation);
             case SqlCharacter character: return TryAppendText(writer, character.Text, collation);
+            case SqlJsonbValue jsonb: AppendEscaped(writer, jsonb.Key); return true;
             case byte[] binary:
                 if (SqlBinaryValue.IsApplicationValue(binary)) { return false; }
                 AppendEscaped(writer, binary); return true;

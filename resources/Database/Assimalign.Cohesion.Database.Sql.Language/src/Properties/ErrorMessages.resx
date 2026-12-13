@@ -5,6 +5,8 @@
   <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
   <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
   <data name="CopyOptionInvalid" xml:space="preserve"><value>COPY option {0} is invalid, repeated or incompatible with the selected format.</value></data>
+  <data name="CopySelectInto" xml:space="preserve"><value>COPY (SELECT INTO) is not supported</value></data>
+  <data name="CopyUtilityCommand" xml:space="preserve"><value>COPY query must not be a utility command</value></data>
   <data name="DateTextInvalid" xml:space="preserve"><value>DATE text must be a valid ISO 8601 date, yyyy-mm-dd.</value></data>
   <data name="TimestampTextInvalid" xml:space="preserve"><value>TIMESTAMP text requires yyyy-mm-dd and an optional time.</value></data>
   <data name="TimestampSeparatorInvalid" xml:space="preserve"><value>TIMESTAMP requires a space or T before the time.</value></data>
@@ -81,6 +83,9 @@
   <data name="QueryParserParseIntervalQualifierVoid" xml:space="preserve"><value>Invalid INTERVAL field range '{0} TO {1}'.</value></data>
   <data name="SqlQueryParserParseCreateFunctionVoid" xml:space="preserve"><value>Function volatility may be declared only once.</value></data>
   <data name="SqlQueryParserParseCreateFunctionVoid2" xml:space="preserve"><value>Function null behavior may be declared only once.</value></data>
+  <data name="FunctionLanguageRepeated" xml:space="preserve"><value>Function language may be declared only once.</value></data>
+  <data name="FunctionReturnTerminatorExpected" xml:space="preserve"><value>';' before END</value></data>
+  <data name="SimilarToExpected" xml:space="preserve"><value>Expected TO after SIMILAR.</value></data>
   <data name="SqlQueryParserParsePredicatesVoid" xml:space="preserve"><value>IS DISTINCT FROM predicates require parentheses to chain.</value></data>
   <data name="SqlQueryParserParsePredicatesVoid2" xml:space="preserve"><value>Comparison operators require parentheses to chain.</value></data>
   <data name="SqlQueryParserParsePredicatesVoid3" xml:space="preserve"><value>Predicates require parentheses to chain.</value></data>
@@ -191,4 +196,12 @@
     <value>A target list can have at most {0} entries; this expansion reaches {1} entries.</value>
   </data>
   <data name="LateralQueryRequired" xml:space="preserve"><value>LATERAL requires a parenthesized query.</value></data>
+  <data name="InitiallyDeferredRequiresDeferrable" xml:space="preserve"><value>A constraint declared INITIALLY DEFERRED must be DEFERRABLE.</value></data>
+  <data name="ConstraintTimingUnsupported" xml:space="preserve"><value>{0} constraints do not support constraint timing clauses.</value></data>
+  <data name="ConstraintAllRequiresSingleTarget" xml:space="preserve"><value>ALL must be the only target of SET CONSTRAINTS.</value></data>
+  <data name="ConflictingSelectQuantifiers" xml:space="preserve"><value>SELECT accepts only one set quantifier.</value></data>
+  <data name="SelectTargetExpected" xml:space="preserve"><value>a SELECT list item</value></data>
+  <data name="DistinctOnClosingParenthesis" xml:space="preserve"><value>')' after the DISTINCT ON keys</value></data>
+  <data name="CheckSubquery" xml:space="preserve"><value>cannot use subquery in check constraint</value></data>
+  <data name="DefaultSubquery" xml:space="preserve"><value>cannot use subquery in DEFAULT expression</value></data>
 </root>

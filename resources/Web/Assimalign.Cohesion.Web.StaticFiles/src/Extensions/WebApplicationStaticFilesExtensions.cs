@@ -45,7 +45,7 @@ public static class WebApplicationStaticFilesExtensions
         /// web root (<see cref="IWebApplicationContext.WebRootPath"/>, <c>wwwroot</c> under the content root
         /// by default), which this verb mounts read-only when the pipeline is built. Only the web root is
         /// served — never the content root or the process working directory, which hold
-        /// <c>appsettings*.json</c> and the application's binaries. When the application has no web root, or
+        /// <c>appconfig*.json</c> and the application's binaries. When the application has no web root, or
         /// the directory does not exist when the pipeline is built, the verb places nothing and every request
         /// passes to the next middleware.
         /// </para>

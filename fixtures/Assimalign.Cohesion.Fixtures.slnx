@@ -5,4 +5,7 @@
   <Folder Name="/ResourceGenerationCheck/">
     <Project Path="ResourceGenerationCheck/Assimalign.Cohesion.ResourceGenerationCheck.csproj" />
   </Folder>
+  <Folder Name="/SchemaCheck/">
+    <Project Path="SchemaCheck/Assimalign.Cohesion.SchemaCheck.csproj" />
+  </Folder>
 </Solution>

@@ -24,6 +24,8 @@ namespace Assimalign.Cohesion.Database.Sql.Tests;
 [Collection(nameof(SqlDatabaseEventSourceCollection))]
 public sealed partial class SqlSelectRetentionTests
 {
+    // Every seeded doc is non-null. Reading it keeps the failing projection in shuffled heap order.
+    private const string shuffledProjectionFailure = "SELECT DISTINCT 10/(id-2) FROM t WHERE doc IS NOT NULL LIMIT 1";
     private readonly ITestOutputHelper _output;
 
     public SqlSelectRetentionTests(ITestOutputHelper output) { _output = output; }
@@ -87,7 +89,7 @@ public sealed partial class SqlSelectRetentionTests
                 var baseline = await Capture(row, true);
                 long basePeak = capturedPeak;
                 var pipelined = await Capture(row, false);
-                if (row.Sql == "SELECT DISTINCT 10/(id-2) FROM t LIMIT 1")
+                if (row.Sql == shuffledProjectionFailure)
                 {
                     // This failing projection runs before base builds DISTINCT state.
                     Check(() => basePeak.ShouldBe(new long[] { 192, 480, 768 }[seed]));
@@ -273,7 +275,7 @@ public sealed partial class SqlSelectRetentionTests
         yield return Pipeline("SELECT EXISTS(SELECT a.id FROM t a JOIN u b ON a.k=b.k WHERE nextval('s')>0)", "subquery-body", "join-matches");
         yield return Pipeline("SELECT DISTINCT nextval('s') FROM t LIMIT 1", "distinct");
         yield return Pipeline("SELECT DISTINCT nextval('s') FROM t LIMIT 0", "distinct");
-        yield return Pipeline("SELECT DISTINCT 10/(id-2) FROM t LIMIT 1", "distinct") with { Fails = true };
+        yield return Pipeline(shuffledProjectionFailure, "distinct") with { Fails = true };
         // An ordered index already supplies representative order; #1789 keeps only the seen set.
         yield return Pipeline("SELECT DISTINCT k FROM t ORDER BY id DESC LIMIT 1", "distinct");
         yield return Pipeline("SELECT EXISTS(SELECT record_call(id) FROM t)", "subquery-body");

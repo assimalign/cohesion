@@ -1,6 +1,8 @@
 using System;
 using System.Buffers;
 using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -22,20 +24,30 @@ namespace Assimalign.Cohesion.Database.Documents.Catalog.Tests;
 public sealed partial class DocumentCatalogTests
 {
 
+    private const string RetainedStateChild = "COHESION_DOCUMENT_RETAINED_STATE_CHILD";
+
     [Theory(DisplayName = "Cohesion Test [Documents] - Build charges cover marginal forced-GC retained state at two populations (#1808)")]
     [InlineData(false)]
     [InlineData(true)]
     public async Task CreateIndexAsync_RetainedState_ShouldCoverMeasuredMarginalHeap(bool array)
     {
+        using var guard = new CancellationTokenSource(TimeSpan.FromMinutes(3));
+        if (Environment.GetEnvironmentVariable(RetainedStateChild) != array.ToString())
+        {
+            await MeasureInFreshProcess(array, guard.Token);
+            return;
+        }
+
         // Arrange: preserve only real build-owned objects, then measure their release
         // after execution. Catalog and storage caches remain resident on both sides.
-        using var guard = new CancellationTokenSource(TimeSpan.FromMinutes(3));
         var populations = new List<Dictionary<string, (long Heap, long Charge)>>();
         foreach (int population in array ? new[] { 1000, 10000 } : new[] { 8, 16 })
         {
             var rounds = new Dictionary<string, List<(long Heap, long Charge)>>();
+            int attempts = 0;
             for (int round = 0; round < 64; round++)
             {
+                attempts++;
                 await using var fixture = await Fixture.Create();
                 string json = array ? "{\"arr\":[" + string.Join(',', Enumerable.Range(0, population)) + "]}" : "{\"v\":1}";
                 for (int row = 0; row < (array ? 1 : population); row++)
@@ -62,9 +74,9 @@ public sealed partial class DocumentCatalogTests
                 GC.KeepAlive(fixture);
                 if (rounds.Count == 4 && rounds.Values.All(samples => samples.Count >= 5)) { break; }
             }
-            rounds.Values.ShouldAllBe(samples => samples.Count >= 5);
             foreach (var phase in rounds)
-            { _output.WriteLine($"{phase.Key}: population={population}; positive samples={string.Join(',', phase.Value.Select(sample => sample.Heap))}"); }
+            { _output.WriteLine($"{phase.Key}: population={population}; accepted={phase.Value.Count}/{attempts}; positive samples={string.Join(',', phase.Value.Select(sample => sample.Heap))}"); }
+            rounds.Values.ShouldAllBe(samples => samples.Count >= 5);
             var measured = rounds.ToDictionary(pair => pair.Key, pair => pair.Value.OrderBy(sample => sample.Heap).ElementAt(pair.Value.Count / 2));
             measured.Keys.Order().ShouldBe(new[] { "chunk", "documents", "keys", "names" });
             foreach (var sample in measured)
@@ -80,6 +92,45 @@ public sealed partial class DocumentCatalogTests
             long chargedSlope = populations[1][phase].Charge - populations[0][phase].Charge;
             _output.WriteLine($"{phase}: marginal population slope={slope}; charge slope={chargedSlope}");
             slope.ShouldBeLessThanOrEqualTo(chargedSlope);
+        }
+        _output.WriteLine($"Retained state verified (array={array}).");
+    }
+
+    // The collection already excludes other xUnit classes. A fresh host also
+    // excludes live objects and background work left over from earlier tests.
+    private async Task MeasureInFreshProcess(bool array, CancellationToken token)
+    {
+        var start = new ProcessStartInfo(Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet")
+        {
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+        };
+        start.ArgumentList.Add("vstest");
+        start.ArgumentList.Add(Path.Combine(AppContext.BaseDirectory, "Assimalign.Cohesion.Database.Documents.Tests.dll"));
+        start.ArgumentList.Add("--TestCaseFilter:FullyQualifiedName=" + typeof(DocumentCatalogTests).FullName
+            + "." + nameof(CreateIndexAsync_RetainedState_ShouldCoverMeasuredMarginalHeap) + "&DisplayName~" + array);
+        start.ArgumentList.Add("--Logger:console;verbosity=detailed");
+        start.Environment[RetainedStateChild] = array.ToString();
+        using var process = Process.Start(start)!;
+        try
+        {
+            var stdout = process.StandardOutput.ReadToEndAsync(token);
+            var stderr = process.StandardError.ReadToEndAsync(token);
+            await process.WaitForExitAsync(token);
+            string output = await stdout + await stderr;
+            _output.WriteLine(output);
+            process.ExitCode.ShouldBe(0, output);
+            // VSTest can exit successfully when a filter matches zero cases.
+            output.ShouldContain($"Retained state verified (array={array}).", Case.Sensitive);
+        }
+        finally
+        {
+            if (!process.HasExited)
+            {
+                process.Kill(entireProcessTree: true);
+                await process.WaitForExitAsync(CancellationToken.None);
+            }
         }
     }
 

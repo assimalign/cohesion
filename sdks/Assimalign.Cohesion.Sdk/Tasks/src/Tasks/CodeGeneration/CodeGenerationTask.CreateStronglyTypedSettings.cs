@@ -10,12 +10,12 @@ using Microsoft.Build.Framework;
 namespace Assimalign.Cohesion.Sdk.Tasks;
 
 /// <summary>
-/// Generates a strongly typed settings object from a consumer's appsettings JSON files.
+/// Generates a strongly typed settings object from a consumer's appconfig*.json files.
 /// </summary>
 public sealed class CreateStronglyTypedSettingsTask : CodeGenerationTask
 {
     /// <summary>
-    /// Gets or sets the appsettings JSON files that define the generated settings shape.
+    /// Gets or sets the appconfig*.json files that define the generated settings shape.
     /// </summary>
     public ITaskItem[] AppSettingsFiles { get; set; } = [];
 
@@ -76,6 +76,10 @@ public sealed class CreateStronglyTypedSettingsTask : CodeGenerationTask
                 Parse(schema, document.RootElement);
             }
 
+            // "$schema" points an editor at the file's JSON schema (assets/schemas). It is not a
+            // setting, and as a property name it would not compile.
+            schema.Remove("$schema");
+
             var source = new StringBuilder();
             source.AppendLine("#nullable enable");
             source.AppendLine();
@@ -126,7 +130,7 @@ public sealed class CreateStronglyTypedSettingsTask : CodeGenerationTask
         bool writeBinder)
     {
         source.AppendLine("/// <summary>");
-        source.AppendLine("/// Represents settings generated from the consumer's appsettings JSON files.");
+        source.AppendLine("/// Represents settings generated from the consumer's appconfig*.json files.");
         source.AppendLine("/// </summary>");
         source.AppendLine($"public class {typeName}");
         source.AppendLine("{");

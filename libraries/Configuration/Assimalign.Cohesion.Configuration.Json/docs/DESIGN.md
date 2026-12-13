@@ -31,14 +31,14 @@ Assimalign.Cohesion.Configuration.Json/
 
 ```csharp
 var configuration = new ConfigurationBuilder()
-    .AddJsonFile("appsettings.json")
+    .AddJsonFile("appconfig.json")
     .Build();
 ```
 
 ## Example 2: Register a stream-based provider
 
 ```csharp
-using var stream = File.OpenRead("appsettings.json");
+using var stream = File.OpenRead("appconfig.json");
 
 var configuration = new ConfigurationBuilder()
     .AddJsonStream(stream)

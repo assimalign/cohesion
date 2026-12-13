@@ -138,6 +138,9 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
     /// </summary>
     internal SqlStatementMetrics? LastStatementMetrics => _lastStatementMetrics;
 
+    /// <summary>Reads covered candidates through their heap references for differential tests.</summary>
+    internal bool ForceHeapForCoveredReads { get; set; }
+
     /// <summary>
     /// Gets or sets this session's statement execution timeout override. Null inherits the engine
     /// option; zero disables it. Changes apply to subsequent statements. A started commit always
@@ -316,7 +319,7 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
         }
         var statementTimeout = StatementTimeout ?? _database.Engine.EngineOptions.StatementTimeout;
         var lockTimeout = LockTimeout ?? _database.Engine.EngineOptions.LockTimeout;
-        return request.Statement.SqlExpression is SqlTransactionExpression || (statementTimeout == TimeSpan.Zero && lockTimeout == TimeSpan.Zero)
+        return request.Statement.SqlExpression is SqlTransactionExpression { CommandType: not SqlQueryCommandType.SetConstraints } || (statementTimeout == TimeSpan.Zero && lockTimeout == TimeSpan.Zero)
             ? ExecuteUntimedRequestAsync(request, cancellationToken, scriptReceipt)
             : ExecuteTimedRequestAsync(request, statementTimeout, lockTimeout, cancellationToken, scriptReceipt);
     }
@@ -424,7 +427,12 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
             finally
             {
                 // The session retains metrics after execution, but wire buffers belong to delivery.
-                if (_lastStatementMetrics is not null) { _lastStatementMetrics.ResultPreparation = null; }
+                if (_lastStatementMetrics is { } completed)
+                {
+                    completed.ResultPreparation = null;
+                    // EXPLAIN and failures during planning can admit a pattern without entering an execution scope.
+                    SqlJsonPathExecution.RegexCacheFor(completed)?.Dispose();
+                }
                 try { _database.TableReclamation.ExitStatement(readerEpoch); }
                 finally { ExitExecution(request); }
             }
@@ -503,9 +511,8 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
     }
 
     /// <summary>
-    /// Reports whether a request is a self-committing statement: DDL, which runs only in
-    /// auto-commit mode and commits durable brackets in the catalog and data file sets as it
-    /// goes, before and independently of its transaction's commit record.
+    /// Reports whether a request normally commits its own catalog changes. In an explicit
+    /// transaction the session can instead stage one existing function's replacement.
     /// </summary>
     /// <param name="request">The request.</param>
     /// <returns>True for a <c>CREATE</c>, <c>ALTER</c>, <c>DROP</c> or <c>TRUNCATE</c> statement.</returns>
@@ -612,6 +619,8 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
         // opened. Their result follows the ordinary query/wire diagnostic path.
         if (request.Statement.SqlExpression is SqlTransactionExpression control)
         {
+            if (control.CommandType == SqlQueryCommandType.SetConstraints && CurrentTransaction?.ReplacementDefinitions is not null)
+            { return TransactionDiagnostic("CS04003", ErrorMessages.FunctionReplacementTransaction); }
             // Control requests bypass the executor, but their maps obey the same contract.
             if (control.SavepointName is null) { _ = SqlQueryExecutor.NormalizeParameters(request.Parameters); }
             _lastStatementMetrics = null;
@@ -650,11 +659,20 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
                 {
                     return TransactionDiagnostic("CS04066", ErrorMessages.TruncateExplicitTransaction);
                 }
-                if (IsSelfCommitting(request))
+                if (request.Statement.SqlExpression is SqlCreateFunctionExpression { OrReplace: true })
+                {
+                    if (!transaction.CanStageReplacement)
+                    { return TransactionDiagnostic("CS04003", ErrorMessages.FunctionReplacementTransaction); }
+                }
+                else if (IsSelfCommitting(request))
                 {
                     return TransactionDiagnostic("CS04003",
                         ErrorMessages.StatementCoreAsyncDatabaseResult);
                 }
+
+                if (request.Statement.SqlExpression is (SqlInsertExpression or SqlUpdateExpression or SqlDeleteExpression or SqlMergeExpression)
+                    && !transaction.TryStartWrite())
+                { return TransactionDiagnostic("CS04003", ErrorMessages.FunctionReplacementTransaction); }
 
                 TransactionContext? snapshotPin = null;
                 var lockMark = _coordinator.LockManager.MarkStatement(transaction.Context.Sequence);
@@ -671,7 +689,18 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
                     var scope = new SqlStatementContext(transaction.Context, _coordinator, _provisioningSchema,
                         _database.Name.ToString(), transaction.CatalogSnapshot, transactionStart: transaction.TransactionStart, resultPreparation: ResultPreparation);
                     _lastStatementMetrics = scope.Metrics;
-                    return await ExecuteDataOrExplainAsync(request, scope, cancellationToken).ConfigureAwait(false);
+                    if (request.Statement.SqlExpression is SqlCreateFunctionExpression replacement)
+                    {
+                        return await StageReplacementAsync(transaction, request, replacement, scope, lockMark, cancellationToken).ConfigureAwait(false);
+                    }
+                    var result = await ExecuteDataOrExplainAsync(request, scope, cancellationToken).ConfigureAwait(false);
+                    // A host can end this transaction directly while a leaf batch is being read.
+                    // Publish the materialized result only while its owner's stamps still apply.
+                    if (_lastStatementMetrics!.UsedCoveredAccess && !transaction.CanPublishRead)
+                    {
+                        return await RefuseEndedReadAsync(result, transaction.CreateStatementRefusal()).ConfigureAwait(false);
+                    }
+                    return result;
                 }
                 catch (Exception exception) when (exception is TransactionDeadlockException || SqlDatabase.IsStorageFailure(exception))
                 {
@@ -743,6 +772,11 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
             {
                 await CompleteScriptStatementAsync(result, context, receipt, cancellationToken).ConfigureAwait(false);
             }
+            if (context.BeforeCommit is { } validate)
+            {
+                await validate(cancellationToken).ConfigureAwait(false);
+                cancellationToken.ThrowIfCancellationRequested();
+            }
             // Execution is complete: disarm the statement deadline before entering commit.
             // The linked caller token is also absent from the commit, as #1246 requires.
             _statementTimer?.CancelAfter(Timeout.InfiniteTimeSpan);
@@ -783,11 +817,50 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
         {
             if (scriptReceipt is { } receipt && !IsSelfCommitting(request))
             { await CompleteScriptStatementAsync(result, context, receipt, cancellationToken).ConfigureAwait(false); }
+            if (context.BeforeCommit is { } validate)
+            {
+                await validate(cancellationToken).ConfigureAwait(false);
+                cancellationToken.ThrowIfCancellationRequested();
+            }
             _statementTimer?.CancelAfter(Timeout.InfiniteTimeSpan);
             await _coordinator.CommitAsync(context).ConfigureAwait(false);
             return result;
         }
         catch (Exception exception) { result.DisposeAfterFailure(exception); throw; }
+    }
+
+    private static async Task<DatabaseResult> RefuseEndedReadAsync(DatabaseResult result, DatabaseException refusal)
+    {
+        if (result is DatabaseResultSet rows) { await rows.DisposeAsync().ConfigureAwait(false); }
+        throw refusal;
+    }
+
+    private async Task<DatabaseResult> StageReplacementAsync(SqlDatabaseTransaction transaction, SqlQueryRequest request,
+        SqlCreateFunctionExpression create, SqlStatementContext scope, LockStatementMark mark, CancellationToken cancellationToken)
+    {
+        var definitions = _database.Definitions;
+        definitions.EnsureDefinitions(cancellationToken);
+        var planner = new SqlPlanner(_database.Catalog, SqlQueryExecutor.NormalizeParameters(request.Parameters),
+            definitions.Functions, cancellationToken, scope);
+        _ = planner.Plan(create, scope.Snapshot, expressionNestingLimit: _parserOptions.ExpressionNestingLimit);
+        scope.Metrics.IsPlanned = true;
+        var executor = new SqlPlanExecutor(_database.DataStorage, _database.Catalog, _database.IndexManager, definitions);
+        ulong generation = _database.Catalog.DdlGeneration;
+        try
+        {
+            var prepared = executor.PrepareReplacement(create, scope.WithSession(this), cancellationToken);
+            var result = await scope.PrepareResultAsync(new SqlQueryResult(DatabaseResultStatus.Success, 0), cancellationToken).ConfigureAwait(false);
+            new SqlFunctionReplacement(_database, transaction, generation, prepared.Previous, prepared.Replacement, prepared.Candidate)
+                .Stage(_coordinator, cancellationToken);
+            return result;
+        }
+        catch
+        {
+            if (!_database.IsOffline && transaction.Context.State == TransactionState.Active &&
+                !TransactionCoordinator.IsPartialUndoPending(transaction.Context))
+            { _coordinator.LockManager.ReleaseSince(mark); }
+            throw;
+        }
     }
 
     private Task<DatabaseResult> ExecuteDataOrExplainAsync(SqlQueryRequest request, SqlStatementContext scope, CancellationToken cancellationToken)
@@ -813,17 +886,18 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
                 ErrorMessages.ExplainAnalyzeSelectOnly, location: explain.Location);
         }
         var parameters = SqlQueryExecutor.NormalizeParameters(request.Parameters);
-        _database.Definitions.EnsureDefinitions(cancellationToken);
-        var functions = _database.Definitions.CaptureFunctions(out var valueSpillMode);
+        var definitions = (CurrentTransaction?.ReplacementDefinitions ?? _database.Definitions).ForStatement();
+        definitions.EnsureDefinitions(cancellationToken);
+        var functions = definitions.CaptureFunctions(out var valueSpillMode);
         var planner = new SqlPlanner(_database.Catalog, parameters, functions, cancellationToken, scope);
         try
         {
             using var jsonPlanning = SqlJsonPathExecution.BeginPlanning(scope.Metrics, _database.Definitions.StatementMemoryBudget, cancellationToken);
-            var plan = planner.Plan(explain.Statement, scope.Snapshot);
+            var plan = planner.Plan(explain.Statement, scope.Snapshot, expressionNestingLimit: _parserOptions.ExpressionNestingLimit);
             var sequenceUsage = plan.SequenceUsage;
             if (plan is SqlSequenceScopePlan sequenceScope) { plan = sequenceScope.Input; }
-            var executor = new SqlPlanExecutor(_database.DataStorage, _database.Catalog, _database.IndexManager, _database.Definitions, valueSpillMode);
-            plan = executor.Cost(plan, scope, cancellationToken);
+            var executor = new SqlPlanExecutor(_database.DataStorage, _database.Catalog, _database.IndexManager, definitions, valueSpillMode, planner.UsesSqlFunctions && definitions.HasQueryFunctions);
+            plan = executor.Cost(plan, scope, cancellationToken, ForceHeapForCoveredReads);
             scope.Metrics.IsPlanned = true;
             if (explain.Analyze)
             {
@@ -972,7 +1046,9 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
     // add no fields or allocations to an ordinary BEGIN/COMMIT/ROLLBACK control frame.
     private ValueTask<DatabaseResult> ExecuteTransactionControlAsync(
         SqlTransactionExpression control, IReadOnlyDictionary<string, object?>? parameters, CancellationToken cancellationToken)
-        => control.SavepointName is { } name
+        => control.CommandType == SqlQueryCommandType.SetConstraints
+            ? ExecuteSetConstraintsAsync(control, cancellationToken)
+            : control.SavepointName is { } name
             ? ExecuteSavepointControlAsync(control, name, parameters, cancellationToken)
             : ExecuteWholeTransactionControlAsync(control, cancellationToken);
 

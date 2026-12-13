@@ -110,7 +110,7 @@ public sealed class SqlKeywordDispositionTests
         ["ROWS"] = Parses("SELECT a FROM t FETCH NEXT 1 ROWS ONLY"),
         ["ONLY"] = Parses("SELECT a FROM t FETCH NEXT 1 ROWS ONLY"),
         ["DISTINCT"] = Parses("SELECT DISTINCT a FROM t"),
-        ["ALL"] = Rejects("SELECT ALL a FROM t", SqlClauses.All),
+        ["ALL"] = Parses("SELECT ALL a FROM t"),
         ["TOP"] = Parses("SELECT TOP 1 a FROM t"),
         // Set operations
         ["UNION"] = Parses("SELECT a FROM t UNION SELECT a FROM u"),
@@ -124,12 +124,11 @@ public sealed class SqlKeywordDispositionTests
         ["EXISTS"] = Parses("SELECT a FROM t WHERE EXISTS (SELECT b FROM u)"),
         ["BETWEEN"] = Parses("SELECT a FROM t WHERE a BETWEEN 1 AND 2"),
         ["ILIKE"] = Parses("SELECT a FROM t WHERE a ILIKE 'x%'"),
-        ["SIMILAR"] = Rejects("SELECT a FROM t WHERE a SIMILAR TO 'x%'", "SIMILAR TO"),
+        ["SIMILAR"] = Parses("SELECT a FROM t WHERE a SIMILAR TO 'x%'"),
         ["LIKE"] = Parses("SELECT a FROM t WHERE a LIKE 'x%'"),
         ["IS"] = Parses("SELECT a FROM t WHERE a IS NULL"),
         ["ANY"] = Parses("SELECT a FROM t WHERE a = ANY (SELECT b FROM u)"),
         ["SOME"] = Parses("SELECT a FROM t WHERE a = SOME (SELECT b FROM u)"),
-        ["~"] = Rejects("SELECT a ~ 'x' FROM t", "infix ~ operator"),
         // Literals
         ["NULL"] = Parses("SELECT a FROM t WHERE a IS NULL"),
         ["TRUE"] = Parses("SELECT a FROM t WHERE b = TRUE"),

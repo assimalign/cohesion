@@ -10,6 +10,7 @@ using Xunit;
 
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Sql.Internal;
+using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 
 using static Assimalign.Cohesion.Database.Sql.Tests.TestObjects.SqlHeapAcceptance;
 using static Assimalign.Cohesion.Database.Sql.Tests.TestObjects.SqlHeapPool;
@@ -24,6 +25,13 @@ public sealed partial class SqlSortSpillConformanceTests
     [InlineData("", 536346624L, 34351349760L)]
     public async Task ExecuteAsync_WindowPartitionLiveHeap_ShouldRejectRetainedRowMutant(string ordering, long smallSum, long largeSum)
     {
+        if (!SqlHeapProcess.IsChild)
+        {
+            await SqlHeapProcess.RunAsync(_output, ExecuteAsync_WindowPartitionLiveHeap_ShouldRejectRetainedRowMutant,
+                ordering, smallSum, largeSum);
+            return;
+        }
+
         // Arrange. Archived b135bfb6 refused both populations with CS05079 at this grant.
         // At 64 MiB it examined all 4,096 rows and returned the sums pinned below.
         const long grant = 262144;

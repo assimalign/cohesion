@@ -62,8 +62,9 @@ public sealed class IndexFormatException : IndexException
     /// </summary>
     public int SupportedVersion { get; }
 
-    internal IndexFormatException(string indexName, ulong ownerId, long rootPageId, int foundVersion, int supportedVersion)
-        : base(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.PostingFormatRefused,
+    internal IndexFormatException(string indexName, ulong ownerId, long rootPageId, int foundVersion, int supportedVersion,
+        string? messageTemplate = null)
+        : base(string.Format(System.Globalization.CultureInfo.CurrentCulture, messageTemplate ?? ErrorMessages.PostingFormatRefused,
             ErrorCode, indexName, ownerId, rootPageId, foundVersion, supportedVersion))
     {
         IndexName = indexName;

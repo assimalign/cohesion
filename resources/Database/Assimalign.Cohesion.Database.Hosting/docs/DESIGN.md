@@ -165,7 +165,9 @@ The builder exposes the four host-level pieces `WebApplicationBuilder` exposes, 
 
 The root `IDatabaseApplicationBuilder` gains none of them: model packages and other feature code compose against the root without the container, configuration or logging (COHRES004, `resource-areas.md`). The engine factories of `AddEngine(name, factory)` run at Build, after the container closed, so their `DatabaseApplicationBuildContext` carries the built counterparts, not the builders: `Environment` (`HostEnvironment`, the builder's instance), `Configuration` (`ConfigurationManager`, the builder's instance), `Services` (the built `ServiceProvider`; the DependencyInjection library's provider type is public, so the context names it rather than `IServiceProvider`) and `LoggerFactory` (the built `LoggerFactory`). One build context exists per application, and every named factory receives it.
 
-`CreateBuilder(args)` adds the default configuration sources when it creates the builder, in order: optional `appsettings.json` and `appsettings.{Environment}.json` under the content root, environment variables prefixed `COHESION_CONFIG__`, then the caller's arguments, as Web adds them; later values win, and a provider the application adds afterwards wins over all of them. Environment uses the existing Hosting default; `Local` remains `Local`. JSON reload is disabled. `CreateBuilder()` and `new DatabaseApplicationBuilder(options)` start with an empty configuration, as Web's do. The manager loads each provider as it is added, so a provider that fails to load fails the call that added it, not Build, and a provider added after Build loads into the running configuration; engine factories read the configuration once, at Build, so nothing is recomposed. The default sources' physical file system is allocated when the builder is created and owned by the application from Build, which disposes it after the configuration.
+`CreateBuilder(args)` adds the default configuration sources when it creates the builder, in order: optional `appconfig.json` and `appconfig.{Environment}.json` under the content root, environment variables prefixed `COHESION_CONFIG__`, then the caller's arguments, as Web adds them; later values win, and a provider the application adds afterwards wins over all of them. Environment uses the existing Hosting default; `Local` remains `Local`. JSON reload is disabled. `CreateBuilder()` and `new DatabaseApplicationBuilder(options)` start with an empty configuration, as Web's do. The manager loads each provider as it is added, so a provider that fails to load fails the call that added it, not Build, and a provider added after Build loads into the running configuration; engine factories read the configuration once, at Build, so nothing is recomposed. The default sources' physical file system is allocated when the builder is created and owned by the application from Build, which disposes it after the configuration.
+
+The files are named `appconfig*.json`, not `appsettings*.json`, as Web names them (owner decision, 2026-12-11): a Cohesion application does not share its configuration file name with ASP.NET Core, whose SDK, editors and tooling treat `appsettings*.json` as their own. An `appsettings*.json` file left in a project is not loaded.
 
 The content root `CreateBuilder(args)` reads those files under is `AppContext.BaseDirectory`: the overload creates fresh options and loads the sources before it returns, so a plain application cannot set the path for it. `Options.ContentRootPath`, like `Options.Environment`, applies to `new DatabaseApplicationBuilder(options)`, and only as the builder is created: both are read into `Environment` then, a later change to `Options` changes neither, and Build's options snapshot takes both from `Environment`, so the application's options and its context never disagree.
 
@@ -244,6 +246,77 @@ continues with the remaining infrastructure in either case.
 A forwarding lifecycle factory (`sp => sp.GetRequiredService<X>()`) hands the provider an object it
 already owns; the provider disposes a captured object once. Use `AddService(instance)` or an
 instance registration when ownership must stay with the caller.
+
+## Local connection file
+
+In the `Local` environment, a Database program publishes one file under
+`~/.cohesion/run/` so the IDE can show it under **Running locally**. Build checks
+`IsLocal()` and reads `Cohesion:ConnectionFile` once. Only a Boolean false opts out.
+With the default configuration sources, set `COHESION_CONFIG__Cohesion__ConnectionFile=false`.
+Without a user profile or an IP listener there is no file.
+
+Build carries an internal publisher in the application composition. An `IHostService`
+would start before the model servers bind, too early to learn the port the OS assigned.
+`OnStartedAsync` sees every bound listener. `OnStoppingAsync` removes the file before
+servers drain, including when disposal calls stop. The hosted service list stays unchanged.
+
+The sequence shows when the IDE can discover a running program.
+
+```mermaid
+sequenceDiagram
+    participant App as Database program
+    participant Servers as Model servers
+    participant Run as Run directory
+    participant IDE as IDE Database tool
+    participant OS as Operating system
+    App->>Servers: Start
+    Servers-->>App: Listeners bound
+    App->>Run: Publish connection file
+    IDE->>Run: Scan JSON files
+    IDE->>OS: Check PID and start time
+    IDE->>IDE: Update Running locally
+    App->>Run: Remove file on stop
+    App->>Servers: Drain
+```
+
+The [version 1 schema](../../../../assets/schemas/cohesion.run.json) describes the snapshot.
+Each publisher reserves its name at construction. The first publisher in a process uses
+`<processId>-<application>.json`. Later publishers use `<processId>-<application>.<n>.json`
+with a process-wide sequence starting at 1. This lets applications sharing an entry assembly
+start and stop independently. Each removes only its own file.
+
+The entry assembly name defaults to `database`. For the file name only, the publisher replaces
+characters outside `[A-Za-z0-9._-]` with `_` and keeps the first 64 characters before adding
+any sequence suffix. The snapshot records the process start in UTC, the environment and
+the Hosting informational version without build metadata when available. Each engine
+with an IP listener contributes its name, model, ordered `cohesion-db://` endpoints and
+the names in `OpenDatabases` at publication. Wildcards become loopback addresses
+(`127.0.0.1` or `[::1]`), and IPv6 literals use brackets.
+
+The file contains no credentials, principals, connection strings or authenticator details.
+Hosting cannot determine authentication requirements from the model-neutral server API, so
+the format leaves room for a future authentication property. The writer also omits the
+optional `projectPath`. Hosting and [the IDE Database tool](../../../../tooling/Ide/Assimalign.Cohesion.Ide.Database/docs/DESIGN.md#running-locally)
+both compile [the same internal module](../shared/ConnectionFiles) for encoding, bounded
+parsing, naming and process checks. The sequence counter lives in the publisher.
+Readers ignore unknown properties and skip other resource kinds. Adding a kind or a
+model keeps schema version 1. Only a breaking change requires a new version. If the
+complete snapshot exceeds the format limits, the publisher raises a warning and writes no file.
+
+The publisher refuses a symbolic link at the run directory. On Unix it creates that directory
+with mode `0700` and reapplies the mode on every publication. A same-directory temporary
+file named `<file name>.<guid>.tmp` starts with mode `0600` on Unix. The publisher flushes
+the bytes to disk and atomically replaces the final file. It cleans up the temporary file
+on failure. File operations are synchronous and best effort. Failures raise a warning and
+leave the application running. Diagnostics omit directory paths.
+
+Before writing, the publisher sweeps `*.json` names beginning with digits and a hyphen,
+and `*.tmp` names beginning with digits. A matching PID and a UTC start time within two
+seconds identify a live process. Linux derives start times from boot time, so separate
+processes can observe slightly different values. If access to the start time is denied,
+the file stays. For incomplete temporary files and unparseable JSON, the sweep removes
+the file only when the PID in its name is gone. The IDE separately removes parsed files
+for dead processes on its next scan.
 
 ## Composition through the container (2026-11-23)
 
@@ -417,9 +490,13 @@ The module raises its own events through one internal event source, named for th
 | 15 | `AdminEndpointFailed` | Error | `endpoint` (scheme and authority only), `operation` (`Start`, `Stop`, `Dispose`), `exceptionType`, `exceptionMessage` |
 | 16 | `HealthDegraded` | Warning | `hostId`, `engineName`, `database`, `reason` (`Provisioning`/`Offline`/`Open failed`), `cause` (offline cause or empty), `operation`, `objectName`, `position`, `stepCount`, `rowsProcessed`, `totalRows`, `failureCode`, `detail` (4,096 characters) |
 | 17 | `HealthRestored` | Informational | same as 16; the condition and last observed progress that cleared |
+| 20 | `ConnectionFilePublished` | Informational | `fileName`, `resourceCount` |
+| 21 | `ConnectionFileRemoved` | Informational | `fileName` |
+| 22 | `ConnectionFileFailed` | Warning | `operation` (`publish`, `remove` or `sweep`), `exceptionType`, `exceptionMessage` with directory paths removed |
 
 IDs 13 (`ResourceCommandHandled`) and 14 (`ResourceCommandRejected`) are retired along with
-resource command dispatch. These IDs remain unavailable for reuse.
+resource command dispatch. IDs 18 and 19 were retired with implicit health endpoint binding.
+These IDs remain unavailable for reuse.
 
 Health transition tracing (#1349, #1790) observes database health through the open-instance inventory,
 failed-open records and provisioning state, with no SQL dependency or new public seam. The first enabled observation

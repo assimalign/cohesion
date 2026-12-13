@@ -584,6 +584,14 @@ internal sealed partial class SqlSchemaProvisioner
                     string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ProvisionerSnapshotCatalogFailure, Describe(), catalogTable.Schema, catalogTable.Name));
             }
 
+            foreach (var constraint in catalogTable.Constraints)
+            {
+                if (constraint.IsDeferrable)
+                {
+                    throw CodedMigrationFailure(SqlProvisioningCodes.PolicyRefused, string.Format(CultureInfo.CurrentCulture,
+                        ErrorMessages.DeferrableSchemaReconstruction, catalogTable.Schema, catalogTable.Name, constraint.Name));
+                }
+            }
             desiredTables.TryGetValue(catalogTable.Name, out CompiledSchemaTable? desiredTable);
             var columns = new List<CompiledSchemaColumn>(catalogTable.Columns.Count);
             foreach (SqlCatalogColumn column in catalogTable.Columns)
@@ -604,7 +612,12 @@ internal sealed partial class SqlSchemaProvisioner
             var indexes = catalogIndexes
                 .Where(index => !index.IsPrimaryKey && IsOwnedBy(index.Owner, index.OwningSchema, desired.Name) && !IsScriptObject(SqlObjectIdentity.Index(catalogTable.Schema, catalogTable.Name, index.Name)))
                 .OrderBy(index => index.Name, StringComparer.Ordinal)
-                .Select(index => new CompiledSchemaIndex(index.Name, index.ColumnNames, index.IsUnique, DeclaredIndexPredicate(desiredTable, index), index.KeyOrders.Select(order => (CompiledSchemaIndexKeyOrder)order).ToArray()))
+                .Select(index =>
+                {
+                    if (index.IncludedColumns.Count != 0) { throw TypedIncludeCollision(catalogTable, index); }
+                    return new CompiledSchemaIndex(index.Name, index.ColumnNames, index.IsUnique, DeclaredIndexPredicate(desiredTable, index),
+                        index.KeyOrders.Select(order => (CompiledSchemaIndexKeyOrder)order).ToArray());
+                })
                 .ToList();
             tables.Add(new CompiledSchemaTable(
                 catalogTable.Name,
@@ -711,7 +724,7 @@ internal sealed partial class SqlSchemaProvisioner
                     !NamesEqual(persisted.ReferencedColumns, constraint.ReferencedColumns) ||
                     !string.Equals(persisted.ReferencedTable, constraint.ReferencedObject, StringComparison.OrdinalIgnoreCase) ||
                     (persisted.Kind == SqlCatalogConstraintKind.Reference && !string.Equals(persisted.ReferencedSchema, SqlPlanner.DefaultSchema, StringComparison.OrdinalIgnoreCase)) ||
-                    CompiledDeleteAction(persisted.OnDelete) != constraint.OnDelete ||
+                    persisted.IsDeferrable || CompiledDeleteAction(persisted.OnDelete) != constraint.OnDelete ||
                     CompiledUpdateAction(persisted.OnUpdate) != constraint.OnUpdate ||
                     !string.Equals(persisted.CheckExpression, CanonicalCheck(constraint.Expression?.CanonicalText), StringComparison.Ordinal))
                 {
@@ -737,10 +750,15 @@ internal sealed partial class SqlSchemaProvisioner
                     index => string.Equals(index.Name, expectedIndex.Name, StringComparison.OrdinalIgnoreCase));
                 if (actualIndex is null)
                 {
+                    if (_catalog.TryGetIndex(actual.ObjectId, expectedIndex.Name, out var sqlIndex) && sqlIndex.IncludedColumns.Count != 0)
+                    {
+                        return string.Format(CultureInfo.CurrentCulture, ErrorMessages.TypedIndexIncludeCollision,
+                            actual.Schema, actual.Name, sqlIndex.Name);
+                    }
                     return string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.DeclaredIndexMissing, expected.Name, expectedIndex.Name);
                 }
 
-                if (actualIndex.IsUnique != expectedIndex.IsUnique ||
+                if (actualIndex.IncludedColumns.Count != 0 || actualIndex.IsUnique != expectedIndex.IsUnique ||
                     !actualIndex.KeyOrders.Select(order => (CompiledSchemaIndexKeyOrder)order).SequenceEqual(expectedIndex.KeyOrders) ||
                     !string.Equals(actualIndex.Predicate, expectedIndex.Predicate is null ? null : SqlPersistedExpression.Canonicalize(
                         SqlPersistedExpression.Load(expectedIndex.Predicate, expectedIndex.Name), expectedIndex.Name), StringComparison.Ordinal) ||
@@ -965,10 +983,18 @@ internal sealed partial class SqlSchemaProvisioner
                     string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ValidateCatalogOwnershipFailure, SqlProvisioningCodes.PolicyRefused, Describe(), schema.Name, table.Name));
             }
 
+            if (table.PrimaryKey is { } key && _catalog.TryGetIndex(actual.ObjectId, key.Name, out var primaryCandidate) &&
+                primaryCandidate.IncludedColumns.Count != 0)
+            { throw TypedIncludeCollision(actual, primaryCandidate); }
+
             foreach (CompiledSchemaIndex index in table.Indexes)
             {
-                if (_catalog.TryGetIndex(actual.ObjectId, index.Name, out SqlCatalogIndex existing) &&
-                    !IsOwnedBy(existing.Owner, existing.OwningSchema, schema.Name))
+                if (!_catalog.TryGetIndex(actual.ObjectId, index.Name, out SqlCatalogIndex existing)) { continue; }
+                if (existing.IncludedColumns.Count != 0)
+                {
+                    throw TypedIncludeCollision(actual, existing);
+                }
+                if (!IsOwnedBy(existing.Owner, existing.OwningSchema, schema.Name))
                 {
                     throw new SqlSchemaMigrationException(
                         string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ValidateCatalogOwnershipFailure2, SqlProvisioningCodes.PolicyRefused, Describe(), schema.Name, index.Name));
@@ -976,6 +1002,10 @@ internal sealed partial class SqlSchemaProvisioner
             }
         }
     }
+
+    private static SqlSchemaMigrationException TypedIncludeCollision(SqlCatalogTable table, SqlCatalogIndex index)
+        => CodedMigrationFailure(SqlProvisioningCodes.PolicyRefused, string.Format(CultureInfo.CurrentCulture,
+            ErrorMessages.TypedIndexIncludeCollision, table.Schema, table.Name, index.Name));
 
     private static bool IsOwnedBy(DatabaseObjectOwner owner, string? owningSchema, string expectedSchema)
         => owner == DatabaseObjectOwner.Schema &&

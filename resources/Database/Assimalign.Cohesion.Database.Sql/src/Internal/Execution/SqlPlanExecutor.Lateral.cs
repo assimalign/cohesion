@@ -186,7 +186,7 @@ internal sealed partial class SqlPlanExecutor
                 token.ThrowIfCancellationRequested();
                 var values = new object?[row.FieldCount];
                 for (int index = 0; index < values.Length; index++)
-                { values[index] = SqlBinaryValue.CopyShared(SqlCharacter.Input(row.GetValue(index), result.Columns[index].Type)); }
+                { values[index] = SqlBinaryValue.CopyShared(SqlMaterializedRow.ReadValue(row, index, result.Columns[index].Type)); }
                 rows.Add(values);
                 if (work is not null) { work.Candidates++; }
             }

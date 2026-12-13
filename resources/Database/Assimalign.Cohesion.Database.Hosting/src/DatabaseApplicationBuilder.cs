@@ -122,8 +122,8 @@ public sealed class DatabaseApplicationBuilder : IDatabaseApplicationBuilder
     /// </summary>
     /// <remarks>
     /// <see cref="DatabaseApplication.CreateBuilder(string[])"/> adds the default sources when it
-    /// creates the builder: optional <c>appsettings.json</c> and
-    /// <c>appsettings.{Environment}.json</c> under the content root, environment variables prefixed
+    /// creates the builder: optional <c>appconfig.json</c> and
+    /// <c>appconfig.{Environment}.json</c> under the content root, environment variables prefixed
     /// <c>COHESION_CONFIG__</c>, then the command-line arguments;
     /// later sources win. Registered in <see cref="Services"/> as <see cref="IConfiguration"/> at
     /// Build and owned by the application, which disposes it. A provider added after Build is
@@ -131,6 +131,9 @@ public sealed class DatabaseApplicationBuilder : IDatabaseApplicationBuilder
     /// configuration once, at Build.
     /// </remarks>
     public ConfigurationManager Configuration { get; }
+
+    // Tests isolate each application's files from the user's profile.
+    internal string? ConnectionFileDirectory { get; set; }
 
     /// <summary>
     /// Gets the application's logging composition: providers, filter rules, enrichers and
@@ -370,7 +373,13 @@ public sealed class DatabaseApplicationBuilder : IDatabaseApplicationBuilder
 
             context.FreezeRegistries(engines, servers);
             IReadOnlyList<IHostService> hostServices = ResolveLifecycleServices(services, composer.Products, servers);
-            return new DatabaseApplicationComposition(options, context, ownership, hostServices);
+            ConnectionFilePublisher? publisher = null;
+            if (Environment.IsLocal() && (!bool.TryParse(Configuration["Cohesion:ConnectionFile"], out bool on) || on)
+                && (ConnectionFileDirectory ?? ConnectionFile.DefaultDirectory) is { } directory)
+            {
+                publisher = new ConnectionFilePublisher(directory);
+            }
+            return new DatabaseApplicationComposition(options, context, ownership, hostServices, publisher);
         }
         catch (Exception exception)
         {
@@ -582,8 +591,8 @@ public sealed class DatabaseApplicationBuilder : IDatabaseApplicationBuilder
     }
 
     /// <summary>
-    /// Adds the default configuration sources, in order: optional <c>appsettings.json</c> and
-    /// <c>appsettings.{Environment}.json</c> under the content root (the options' content root, or
+    /// Adds the default configuration sources, in order: optional <c>appconfig.json</c> and
+    /// <c>appconfig.{Environment}.json</c> under the content root (the options' content root, or
     /// the application base directory), environment variables prefixed <c>COHESION_CONFIG__</c>,
     /// then the command-line arguments. Later sources win.
     /// </summary>
@@ -600,8 +609,8 @@ public sealed class DatabaseApplicationBuilder : IDatabaseApplicationBuilder
         try
         {
             Configuration
-                .AddJsonFile(contentRoot, "appsettings.json", optional: true)
-                .AddJsonFile(contentRoot, $"appsettings.{Environment.Name}.json", optional: true)
+                .AddJsonFile(contentRoot, "appconfig.json", optional: true)
+                .AddJsonFile(contentRoot, $"appconfig.{Environment.Name}.json", optional: true)
                 .AddEnvironmentVariables("COHESION_CONFIG__")
                 .AddCommandLine([.. args]);
         }

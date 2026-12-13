@@ -209,7 +209,7 @@ public sealed class TemplateTests : IClassFixture<TemplatePackageFixture>
 
         string ignore = File.ReadAllText(Path.Combine(output, ".gitignore"));
         ignore.ShouldNotContain(".cohesion/", Case.Sensitive);
-        ignore.ShouldNotContain("appsettings", Case.Sensitive);
+        ignore.ShouldNotContain("appconfig", Case.Sensitive);
         File.Exists(Path.Combine(output, ".github", "workflows", "credential-guard.yml")).ShouldBeTrue();
         XDocument nuget = XDocument.Load(Path.Combine(output, "nuget.config"));
         nuget.Descendants("packageSource" + "Credentials").ShouldBeEmpty();

@@ -542,16 +542,21 @@ currently captures only the design decisions that are settled.
 `WebApplication.CreateBuilder(args)` composes the application configuration in
 increasing precedence order:
 
-1. optional `appsettings.json`;
-2. optional `appsettings.{Environment}.json`;
+1. optional `appconfig.json`;
+2. optional `appconfig.{Environment}.json`;
 3. process environment variables prefixed with `COHESION_CONFIG__` (the prefix is
    removed and double underscores become configuration path separators);
 4. command-line arguments.
 
-The environment file name remains generic: `Local` selects `appsettings.Local.json`,
-and `Development` selects `appsettings.Development.json`. `Local` denotes a developer
+The environment file name remains generic: `Local` selects `appconfig.Local.json`,
+and `Development` selects `appconfig.Development.json`. `Local` denotes a developer
 machine; `Development` denotes a deployable environment. Neither file is an alias for
 the other, and the unset environment default remains `Production`.
+
+The files are named `appconfig*.json`, not `appsettings*.json` (owner decision, 2026-12-11),
+so a Cohesion application does not share its configuration file name with ASP.NET Core, whose
+SDK, editors and tooling treat `appsettings*.json` as their own. The host reads no
+`appsettings*.json` file: one left in a project is not loaded.
 
 The JSON files resolve from the content root: `WebApplicationOptions.ContentRootPath` when
 set, otherwise `AppContext.BaseDirectory`. The same content root is published on
@@ -562,7 +567,7 @@ root: `WebApplicationOptions.WebRootPath` when set (a relative path is combined 
 root, and the value is kept even before the directory exists), otherwise `wwwroot` under the
 content root when that directory exists, otherwise none. It is published on
 `IWebApplicationContext.WebRootPath`. The content root itself is never a web root, because it
-holds `appsettings*.json` and the application's binaries. A gateway supplies settings as
+holds `appconfig*.json` and the application's binaries. A gateway supplies settings as
 `COHESION_CONFIG__` variables: out of process in the process environment, and in process
 through the `AppEnvironmentScope` (Core) the in-process gateway enters for each program, which the
 environment-variable source reads instead of mutating process-wide variables. Those settings sit
@@ -707,7 +712,10 @@ The binding is deliberately **not** reflection-based:
 - **Body size.** `"unbounded"` / `"none"` bind to `null` (no cap); otherwise a
   non-negative integer.
 - **Timeouts.** A `TimeSpan` string (`"00:00:30"`), a bare whole number of
-  seconds, or `"infinite"` / `"-1"` for `Timeout.InfiniteTimeSpan`.
+  seconds, or `"infinite"` / `"-1"` for `Timeout.InfiniteTimeSpan`. The whole number is read
+  before the `TimeSpan` forms, because `TimeSpan.TryParse` reads `"130"` as 130 days; until
+  2026-12-13 the limits' timeouts did exactly that, and only the endpoint handshake timeout read
+  seconds. A whole number too large for a `TimeSpan` fails with the key's path.
 - **Endpoint handshake timeout.** `Http:Endpoints:<name>:HandshakeTimeout` applies to
   `Https`, `Http1s`, `Http2s`, and `Http3` and defaults to 10 seconds (#1311). It accepts a
   `TimeSpan` string or whole seconds (a bare `"3"` means three seconds), with `"infinite"`,
@@ -756,7 +764,7 @@ The binding is deliberately **not** reflection-based:
   endpoint and the path. A PEM key is re-imported through PKCS#12 because Windows Schannel
   rejects an ephemeral key for server authentication. The host owns and disposes the loaded
   certificates. A `Password` in a checked-in
-  `appsettings.json` is plaintext; supply it through `COHESION_CONFIG__…` or the command line.
+  `appconfig.json` is plaintext; supply it through `COHESION_CONFIG__…` or the command line.
 - **Client certificates.** A TLS endpoint's `ClientCertificateMode` is `NoCertificate` (the
   default), `AllowCertificate`, or `RequireCertificate` — Kestrel's names — and maps to
   `TlsServerOptions.AllowClientCertificate()` / `RequireClientCertificate()` (see "Client
@@ -774,12 +782,34 @@ Not bound: the HTTP/3
 validation callback. The minimum request-body and response data rates are bound
 (`Limits:MinRequestBodyDataRate`, `Limits:MinResponseDataRate`; #1383, #1384).
 
+### Published schema
+
+`assets/schemas/appconfig.web.schema.json` describes every key this binder reads, so an editor can
+validate and complete the `Http` section of `appconfig*.json`. `.github/workflows/schemas.yml`
+publishes it at `https://raw.githubusercontent.com/assimalign/cohesion/schemas/appconfig.web.schema.json`
+(see `assets/schemas/README.md`). The section is the whole of what a Web application configures
+through `appconfig.json` today: the feature packages take their options in code, through their
+registration verbs, and bind no configuration (`web-area.md`, "Builder verbs ship with their
+feature").
+
+`tests/AppConfigSchemaTests.cs` holds the two to each other, in both directions:
+
+- It binds a configuration that sets every key, through a recorder that notes every path the
+  binder reads, and fails when the schema does not describe one, or describes one the binder never
+  reads. A key added to the binder without the schema fails the build of this project's tests.
+- Documents the binder accepts must be valid against the schema, and documents it refuses must
+  not be. The schema states the documented spellings in the documented case, and JSON values in
+  their JSON type: the binder also accepts other casings and quoted numbers, which an editor flags.
+- No other file in `src/` reads configuration, so the binder is the only place a key can be added.
+
+The schema allows every key outside `Http`, because the rest of the file is the application's own.
+
 ### Entry-point defaults (#1047)
 
 A **plain entry-point application** — `WebApplication.CreateBuilder(args)` — that configured no listener of its own gets one when it is built:
 
 - the endpoints under `Http:Endpoints`, bound exactly as `UseConfiguration` binds them, from every
-  configuration source the entry point composes (appsettings, `COHESION_CONFIG__*`, command line);
+  configuration source the entry point composes (`appconfig*.json`, `COHESION_CONFIG__*`, command line);
 - otherwise HTTP/1.1 on the **platform's endpoint**: the runtime contract's `http` endpoint
   (`COHESION_ENDPOINT_HTTP_HOST`, `_PORT`, and `_SCHEME` `http`), when the application's platform
   assigned one. Core's `AppEnvironment` reads the values from the program's scope. The application

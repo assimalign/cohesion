@@ -294,7 +294,7 @@ public sealed partial class SqlSortSpillConformanceTests
         SqlHashSpillMetrics.For(b.LastStatementMetrics!).ShouldBeNull(); TempBytes(engine.TempSpace!).ShouldBe(0);
     }
 
-    [Theory(DisplayName = "Cohesion Test [Sql] - Hash partition fault hook stays within its async test context (#1789)")]
+    [Theory(DisplayName = "Cohesion Test [Sql] - Hash partition and spill hooks stay within their async test context (#1789, #1858)")]
     [InlineData(false)]
     [InlineData(true)]
     public async Task ExecuteAsync_HashPartitionHook_ShouldNotAffectConcurrentStatement(bool distinct)
@@ -308,17 +308,22 @@ public sealed partial class SqlSortSpillConformanceTests
         await Seed(a, 20000);
         var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int observedInputs = 0;
         string sql = distinct ? "SELECT DISTINCT id FROM t" : "SELECT id,COUNT(*) FROM t GROUP BY id";
         var hooked = Task.Run(async () =>
         {
             SqlPlanExecutor.HashSpillPartitionHash = _ => 0;
+            SqlPlanExecutor.ObserveHashSpill = (phase, _) =>
+            {
+                if (phase == "input") { Interlocked.Increment(ref observedInputs); }
+            };
             try
             {
                 ready.SetResult(); await release.Task.WaitAsync(ceiling.Token);
                 var error = await Should.ThrowAsync<DatabaseException>(async () => await a.ExecuteAsync(sql, cancellationToken: ceiling.Token));
                 error.Message.ShouldContain("8-pass", Case.Sensitive);
             }
-            finally { SqlPlanExecutor.HashSpillPartitionHash = null; }
+            finally { SqlPlanExecutor.ObserveHashSpill = null; SqlPlanExecutor.HashSpillPartitionHash = null; }
         }, ceiling.Token);
         await ready.Task.WaitAsync(ceiling.Token);
         try
@@ -328,8 +333,10 @@ public sealed partial class SqlSortSpillConformanceTests
 
             // Assert
             (await Rows(result, ceiling.Token)).Length.ShouldBe(20000);
+            observedInputs.ShouldBe(0);
         }
         finally { release.TrySetResult(); await hooked; SqlPlanExecutor.HashSpillPartitionHash = null; }
+        observedInputs.ShouldBeGreaterThan(0);
         TempBytes(engine.TempSpace!).ShouldBe(0);
     }
 

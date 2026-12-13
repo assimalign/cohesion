@@ -10,6 +10,7 @@ using Xunit;
 
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Sql.Internal;
+using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Types;
 using Assimalign.Cohesion.Testing;
 
@@ -119,6 +120,13 @@ public sealed partial class SqlSortSpillConformanceTests
     [InlineData(4194304L, 0, 1)]
     public async Task ExecuteAsync_SeededHashHeapCorpus_ShouldMatchWithinGrant(long grant, int shard, int shards)
     {
+        if (!SqlHeapProcess.IsChild)
+        {
+            await SqlHeapProcess.RunAsync(_output, ExecuteAsync_SeededHashHeapCorpus_ShouldMatchWithinGrant,
+                grant, shard, shards);
+            return;
+        }
+
         // Arrange: the review's recorded seed and generation order. The larger run is opt-in.
         const int corpusSeed = 17890507;
         int statements = int.TryParse(Environment.GetEnvironmentVariable("SQL_HASH_CORPUS_STATEMENTS"), out int requested) ? requested : 256;

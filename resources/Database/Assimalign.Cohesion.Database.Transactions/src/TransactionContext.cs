@@ -70,7 +70,9 @@ public sealed class TransactionContext
     // Share the existing pin-kind byte: another boolean grows this hot context by eight
     // bytes after alignment, including every auto-commit context and statement pin.
     private readonly byte _kind;
-    private readonly object _endSync;
+    // A one-reference object occupies the same minimum object size as the original
+    // monitor on x64. Lifecycle views already share this monitor.
+    private readonly TransactionEndLatch _endSync;
     private TransactionState _state;
     private int _applying;
     private const int streamUnit = 1 << 16;
@@ -94,7 +96,7 @@ public sealed class TransactionContext
         bool isSnapshotPin)
     {
         _manager = manager;
-        _endSync = new object();
+        _endSync = new TransactionEndLatch();
         Id = id;
         Sequence = sequence;
         IsolationLevel = isolationLevel;
@@ -291,7 +293,11 @@ public sealed class TransactionContext
         get => _transaction is null ? _state : _transaction.State;
         internal set
         {
-            if (_transaction is null) { _state = value; }
+            if (_transaction is null)
+            {
+                _state = value;
+                if (value != TransactionState.Active) { _endSync.BeforeCommit = null; }
+            }
             else { _transaction.State = value; }
         }
     }
@@ -306,6 +312,24 @@ public sealed class TransactionContext
         !IsStatementView && IsolationLevel == IsolationLevel.ReadCommitted && State == TransactionState.Active
             ? _manager.CaptureSnapshot(Sequence)
             : _beginSnapshot;
+
+    /// <summary>Gets or sets the model validation run by the transaction owner before kernel commit.</summary>
+    /// <remarks>The owner serializes registration and statements with its commit admission. A failure
+    /// rolls back the transaction. Validation may acquire transaction-duration locks and observes the
+    /// caller's cancellation token until the kernel commit starts. An isolation replacement shares
+    /// the registration and transaction end releases it.</remarks>
+    public Func<CancellationToken, ValueTask>? BeforeCommit
+    {
+        get => _endSync.BeforeCommit;
+        set => _endSync.BeforeCommit = value;
+    }
+
+    /// <summary>
+    /// Captures current committed visibility plus this transaction's own writes for a
+    /// lock-protected integrity check, independently of ordinary statement isolation.
+    /// </summary>
+    /// <returns>The current committed snapshot owned by this transaction.</returns>
+    public TransactionSnapshot CaptureCommittedSnapshot() => _manager.CaptureSnapshot(Sequence);
 
     /// <summary>
     /// Pins the transaction's current snapshot for one statement: returns a view that shares

@@ -56,6 +56,7 @@ internal sealed partial class SqlExpressionEvaluator
 
     private void RecordViewCall(SqlFunctionCallExpression call, SqlFunction function)
     {
+        if (function is SqlExpressionFunction sql) { sql.Nesting.ValidateCall(call); }
         if (_functions.ViewCalls is SqlViewCallCapture capture) { capture[call] = SqlDefinitionBinder.Key(function); }
     }
 
@@ -370,6 +371,12 @@ internal sealed partial class SqlExpressionEvaluator
 
         return ResolvedCallType(call, scalarOnly);
     }
+
+    // Only application functions can supply untagged JSONB bytes. Native MIN/MAX
+    // retain the original input and the scalar built-ins produce their own typed values.
+    internal bool ReturnsApplicationJsonbElement(SqlFunction function, SqlFunctionCallExpression call)
+        => function.ReturnType == SqlType.AnyElement && function is not (SqlExtremumFunction or SqlAbsFunction or SqlBuiltinScalarFunction)
+            && StaticCallType(call) == DatabaseType.JsonBinary;
 
     /// <summary>Whether a call's result type depends on its arguments, using non-throwing binder resolution.</summary>
     internal bool CallResultDependsOnArguments(SqlFunctionCallExpression call)

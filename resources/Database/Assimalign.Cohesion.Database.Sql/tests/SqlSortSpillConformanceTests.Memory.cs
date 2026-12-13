@@ -11,6 +11,7 @@ using Xunit;
 
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Sql.Internal;
+using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Types;
 using Assimalign.Cohesion.Testing;
 
@@ -24,6 +25,12 @@ public sealed partial class SqlSortSpillConformanceTests
     [Fact(DisplayName = "Cohesion Test [Sql] - Spill memory: forced GC proves the handoff releases drained identities and delivery stays bounded (#1789)")]
     public async Task ExecuteAsync_LiveObjects_ShouldFitGrantAcrossHandoffAndDelivery()
     {
+        if (!SqlHeapProcess.IsChild)
+        {
+            await SqlHeapProcess.RunAsync(_output, ExecuteAsync_LiveObjects_ShouldFitGrantAcrossHandoffAndDelivery);
+            return;
+        }
+
         // Arrange: only the first 200 objects have weak observers; the test keeps no output list.
         const long grant = 1048576, constant = 524288;
         var weak = new List<WeakReference>();

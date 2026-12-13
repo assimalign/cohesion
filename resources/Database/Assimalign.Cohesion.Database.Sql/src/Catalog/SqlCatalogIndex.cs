@@ -96,6 +96,49 @@ public sealed class SqlCatalogIndex
     /// </summary>
     public IReadOnlyList<string> ColumnNames { get; }
 
+    internal const int MaxCoveringIndexColumns = 32;
+
+    internal IReadOnlyList<string> IncludedColumns
+    {
+        get;
+        init
+        {
+            if (value.Count == 0) { return; }
+            ValidateIncludedColumns(ColumnNames, value, IsPrimaryKey);
+            field = Array.AsReadOnly(value.ToArray());
+        }
+    } = Array.Empty<string>();
+
+    internal static void ValidateIncludedColumns(IReadOnlyList<string> keys, IReadOnlyList<string> included, bool isPrimaryKey)
+    {
+        if (isPrimaryKey || included.Count > MaxCoveringIndexColumns - keys.Count)
+        { throw new SqlCatalogException("CS03086", ErrorMessages.InvalidIndexInclude); }
+        var seen = new HashSet<string>(keys, StringComparer.OrdinalIgnoreCase);
+        foreach (string column in included)
+        {
+            if (string.IsNullOrWhiteSpace(column) || !seen.Add(column))
+            { throw new SqlCatalogException("CS03086", ErrorMessages.InvalidIndexInclude); }
+        }
+    }
+
+    internal IEnumerable<string> Dependencies
+    {
+        get
+        {
+            var keysAndPredicate = ColumnNames.Concat(PredicateColumns);
+            return IncludedColumns.Count == 0 ? keysAndPredicate : keysAndPredicate.Concat(IncludedColumns);
+        }
+    }
+
+    internal SqlCatalogIndex WithTableObjectId(ulong tableObjectId)
+        => new SqlCatalogIndex(tableObjectId, Name, ColumnNames, IsUnique, Owner, OwningSchema, IsPrimaryKey,
+            Predicate, PredicateColumns, PredicateFunctionCalls, KeyOrders) { IncludedColumns = IncludedColumns };
+
+    internal bool RetiresOnColumnDrop(string columnName)
+        => IncludedColumns.Count != 0 && IncludedColumns.Contains(columnName, StringComparer.OrdinalIgnoreCase) ||
+            Predicate is not null && (PredicateColumns.Contains(columnName, StringComparer.OrdinalIgnoreCase) ||
+                ColumnNames.Contains(columnName, StringComparer.OrdinalIgnoreCase));
+
     /// <summary>Gets the effective order of each key column, in column order.</summary>
     public IReadOnlyList<SqlCatalogIndexKeyOrder> KeyOrders { get; }
 

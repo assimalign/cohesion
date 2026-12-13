@@ -9,6 +9,30 @@ namespace Assimalign.Cohesion.Database.Sql.Client.Tests;
 
 public sealed class SqlJsonWireTests
 {
+    [Theory(DisplayName = "Cohesion Test [Sql.Client] - SQL types normalize text parameters over each transport")]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task QueryAsync_JsonbTextParameter_ShouldReturnCanonicalUtf8(bool tcp, bool assignment)
+    {
+        const string raw = """ {"b": 1,"long":-0.0, "b":1.50e+0} """;
+        const string expected = """{"b": 1.50, "long": 0.0}""";
+        await using var harness = await SqlClientTestHarness.StartAsync(tcp: tcp);
+        await using var connection = await harness.Client.ConnectAsync(SqlClientTestHarness.Timeout());
+        var command = new SqlCommand(assignment ? "INSERT INTO t VALUES(@doc)" : "SELECT CAST(@doc AS JSONB)");
+        command.Parameters.Add("doc", raw);
+        if (assignment)
+        {
+            await connection.ExecuteAsync("CREATE TABLE t(j JSONB)", cancellationToken: SqlClientTestHarness.Timeout());
+            await connection.ExecuteAsync(command, SqlClientTestHarness.Timeout());
+            command = new SqlCommand("SELECT j FROM t");
+        }
+        var result = await connection.QueryAsync(command, SqlClientTestHarness.Timeout());
+        result.Columns[0].Type.ShouldBe(Types.DatabaseType.JsonBinary);
+        Encoding.UTF8.GetString(result.ShouldHaveSingleItem()[0].ShouldBeOfType<byte[]>()).ShouldBe(expected);
+    }
+
     [Theory(DisplayName = "Cohesion Test [Sql.Client] - SQL/JSON: statement budget refusal preserves InMemory/TCP connections (#1722)")]
     [InlineData(false)]
     [InlineData(true)]

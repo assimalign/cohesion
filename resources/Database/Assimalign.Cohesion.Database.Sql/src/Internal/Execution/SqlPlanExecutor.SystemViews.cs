@@ -146,7 +146,8 @@ internal sealed partial class SqlPlanExecutor
                         yield return
                         [
                             database, table.Schema, constraint.Name, database, table.Schema, table.Name,
-                            constraint.Kind == SqlCatalogConstraintKind.Reference ? "FOREIGN KEY" : "CHECK", "NO", "NO",
+                            constraint.Kind == SqlCatalogConstraintKind.Reference ? "FOREIGN KEY" : "CHECK",
+                            constraint.IsDeferrable ? "YES" : "NO", constraint.InitiallyDeferred ? "YES" : "NO",
                         ];
                     }
                     break;
@@ -215,6 +216,15 @@ internal sealed partial class SqlPlanExecutor
                                 ((int)index.KeyOrders[ordinal] & 2) != 0 ? "DESC" : null,
                                 index.KeyOrders[ordinal] == SqlCatalogIndexKeyOrder.AscendingNullsLast ? "LAST" :
                                     index.KeyOrders[ordinal] == SqlCatalogIndexKeyOrder.DescendingNullsFirst ? "FIRST" : null,
+                            ];
+                        }
+                        for (int ordinal = 0; ordinal < index.IncludedColumns.Count; ordinal++)
+                        {
+                            yield return
+                            [
+                                database, table.Schema, table.Name, index.Name, index.IncludedColumns[ordinal],
+                                (long)index.ColumnNames.Count + ordinal + 1, index.IsUnique ? "YES" : "NO", "NO",
+                                index.Predicate, "INCLUDE", null,
                             ];
                         }
                     }
@@ -306,7 +316,7 @@ internal sealed partial class SqlPlanExecutor
         }
     }
 
-    private static IEnumerable<(string Name, IReadOnlyList<string> Columns, bool IsPrimaryKey)> SystemKeyConstraints(
+    internal static IEnumerable<(string Name, IReadOnlyList<string> Columns, bool IsPrimaryKey)> SystemKeyConstraints(
         SqlCatalogSnapshot catalog, SqlCatalogTable table)
     {
         var indexes = catalog.GetIndexes(table.ObjectId);

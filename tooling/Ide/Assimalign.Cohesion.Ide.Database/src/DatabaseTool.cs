@@ -1,0 +1,273 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Channels;
+using System.Threading.Tasks;
+
+using Assimalign.Cohesion.Database.Client;
+using Assimalign.Cohesion.Database.Hosting.Internal;
+using Assimalign.Cohesion.Ide.Database.Internal;
+
+namespace Assimalign.Cohesion.Ide.Database;
+
+/// <summary>
+/// Presents local programs and manual Database connections with wire-backed query, key and blob workspaces.
+/// </summary>
+public sealed class DatabaseTool : IQueryTool
+{
+    private static readonly ToolNode _root = new("connections", "Connections", "folder", true, "connections",
+        [new("database.connection.add", "Add connection", "connection", true)]);
+
+    private readonly Lock _gate = new();
+    private readonly LocalDatabaseTree _local;
+    private Dictionary<string, DatabaseWorkspace> _connections = new(StringComparer.Ordinal);
+    private readonly Channel<ToolNodeId?> _changes = Channel.CreateUnbounded<ToolNodeId?>();
+    private bool _disposed;
+
+    /// <summary>
+    /// Creates a tool that starts looking for local programs on the first tree request.
+    /// </summary>
+    public DatabaseTool() : this(ConnectionFile.DefaultDirectory, TimeSpan.FromSeconds(2))
+    {
+    }
+
+    internal DatabaseTool(string? directory, TimeSpan scanInterval)
+    {
+        _local = new LocalDatabaseTree(directory, scanInterval, Languages, node => _changes.Writer.TryWrite(node));
+    }
+
+    /// <inheritdoc />
+    public ToolDescriptor Descriptor { get; } = new("cohesion.database", "Database", "database");
+
+    /// <inheritdoc />
+    public IReadOnlyList<QueryLanguage> Languages { get; } =
+        [new("sql", "SQL", "Sql"), new("oql", "OQL", "Documents"), new("gql", "GQL", "Graph")];
+
+    /// <inheritdoc />
+    /// <exception cref="ObjectDisposedException">The tool has been disposed.</exception>
+    public void Configure(JsonElement settings)
+    {
+        if (settings.ValueKind == JsonValueKind.Undefined)
+        {
+            return;
+        }
+
+        if (settings.ValueKind != JsonValueKind.Object)
+        {
+            throw ToolException.Create(ToolErrorCode.InvalidParams, ErrorMessages.SettingsInvalid);
+        }
+
+        if (!settings.TryGetProperty("connections", out JsonElement saved))
+        {
+            return;
+        }
+
+        if (saved.ValueKind != JsonValueKind.Array)
+        {
+            throw ToolException.Create(ToolErrorCode.InvalidParams, ErrorMessages.SettingsInvalid);
+        }
+
+        // Publish only a complete batch. A refused initialize may be retried.
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            var pending = new Dictionary<string, DatabaseWorkspace>(_connections, StringComparer.Ordinal);
+            foreach (JsonElement item in saved.EnumerateArray())
+            {
+                Add(pending, new CommandArguments(item));
+            }
+
+            _connections = pending;
+        }
+    }
+
+    /// <inheritdoc />
+    /// <exception cref="ObjectDisposedException">The tool has been disposed.</exception>
+    public async ValueTask<IReadOnlyList<ToolNode>> GetChildrenAsync(ToolNodeId? parent, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            if (parent == _root.Id)
+            {
+                return [.. _connections.Values.Select(item => item.Parent)];
+            }
+        }
+
+        if (parent is null)
+        {
+            await _local.ScanAsync(startPolling: true, cancellationToken).ConfigureAwait(false);
+            return [LocalDatabaseTree.Root, _root];
+        }
+
+        if (_local.Children(parent.Value) is { } children)
+        {
+            return children;
+        }
+
+        DatabaseWorkspace workspace = Find(parent.Value);
+        return await workspace.RunAsync(() => workspace.GetChildrenAsync(parent.Value, cancellationToken), cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    /// <inheritdoc />
+    /// <exception cref="ObjectDisposedException">The tool has been disposed.</exception>
+    public ValueTask<ToolPanel> OpenPanelAsync(ToolNodeId node, ToolActionId action, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (action == default || node == _root.Id && action.Value != "database.connection.add")
+        {
+            throw ToolException.Create(ToolErrorCode.InvalidParams, ErrorMessages.ActionInvalid);
+        }
+
+        if (node == _root.Id)
+        {
+            var form = new FormView("connection", "Add connection",
+                [
+                    new("name", "Name", FormFieldKind.Text, true),
+                    new("endpoint", "Endpoint", FormFieldKind.Text, true, $"localhost:{DatabaseConnectionSettings.DefaultPort}"),
+                    new("model", "Model", FormFieldKind.Choice, true, "Sql", ["Sql", "Documents", "Graph", "KeyValue", "Blob"]),
+                    new("database", "Database", FormFieldKind.Text, true),
+                    new("principal", "Principal", FormFieldKind.Text, false, "anonymous"),
+                ], action, "Add");
+            return ValueTask.FromResult(new ToolPanel(Guid.NewGuid().ToString("N"), form.Title, [form]));
+        }
+
+        DatabaseWorkspace workspace = Find(node);
+        return workspace.RunAsync(() => workspace.OpenPanelAsync(node, action, cancellationToken), cancellationToken);
+    }
+
+    /// <inheritdoc />
+    /// <exception cref="ArgumentNullException">The command is null.</exception>
+    /// <exception cref="ObjectDisposedException">The tool has been disposed.</exception>
+    public async ValueTask<ToolCommandResult> InvokeAsync(ToolCommand command, IProgress<ToolProgress>? progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(command);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (command.ToolId != Descriptor.Id || command.CommandId == default)
+        {
+            throw ToolException.Create(ToolErrorCode.InvalidParams, ErrorMessages.ActionInvalid);
+        }
+
+        var fields = new CommandArguments(command.Arguments);
+        if (command.CommandId.Value == "database.local.refresh" && command.NodeId == LocalDatabaseTree.Root.Id)
+        {
+            lock (_gate)
+            {
+                ObjectDisposedException.ThrowIf(_disposed, this);
+            }
+
+            await _local.ScanAsync(startPolling: false, cancellationToken).ConfigureAwait(false);
+            return new ToolCommandResult(ChangedNodes: [LocalDatabaseTree.Root.Id]);
+        }
+
+        if (command.CommandId.Value == "database.connection.add" && (command.NodeId is null || command.NodeId == _root.Id))
+        {
+            lock (_gate)
+            {
+                ObjectDisposedException.ThrowIf(_disposed, this);
+                Add(_connections, fields);
+            }
+
+            return new ToolCommandResult(ChangedNodes: [_root.Id]);
+        }
+
+        ToolNodeId node = command.NodeId ?? throw ToolException.Create(ToolErrorCode.InvalidParams, ErrorMessages.NodeUnknown);
+        if (command.CommandId.Value == "database.connection.remove")
+        {
+            DatabaseWorkspace? removed;
+            lock (_gate)
+            {
+                if (node == default || !_connections.Remove(node.Value, out removed))
+                {
+                    throw ToolException.Create(ToolErrorCode.UnknownNode, ErrorMessages.NodeUnknown);
+                }
+            }
+
+            await removed.DisposeAsync().ConfigureAwait(false);
+            return new ToolCommandResult(ChangedNodes: [_root.Id]);
+        }
+
+        DatabaseWorkspace workspace = Find(node);
+        return await workspace.RunAsync(() => workspace.InvokeAsync(node, command, fields, progress, cancellationToken),
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc />
+    /// <exception cref="ArgumentNullException">The request or its text is null.</exception>
+    /// <exception cref="ObjectDisposedException">The tool has been disposed.</exception>
+    public ValueTask<ToolPanel> ExecuteAsync(QueryRequest request, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(request.Text);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (request.TargetNodeId == _root.Id || request.TargetNodeId == LocalDatabaseTree.Root.Id)
+        {
+            throw ToolException.Create(ToolErrorCode.InvalidParams, ErrorMessages.QueryTargetInvalid);
+        }
+
+        DatabaseWorkspace workspace = Find(request.TargetNodeId);
+        return workspace.RunAsync(() => workspace.ExecuteAsync(request, cancellationToken), cancellationToken);
+    }
+
+    /// <inheritdoc />
+    public IAsyncEnumerable<ToolNodeId?> WatchChangesAsync(CancellationToken cancellationToken = default)
+        => _changes.Reader.ReadAllAsync(cancellationToken);
+
+    /// <summary>
+    /// Stops local scans, completes the change stream and closes all remaining rentals and clients.
+    /// </summary>
+    /// <returns>The completion of all connection teardowns.</returns>
+    public async ValueTask DisposeAsync()
+    {
+        DatabaseWorkspace[] connections;
+        lock (_gate)
+        {
+            _disposed = true;
+            connections = [.. _connections.Values];
+            _connections.Clear();
+        }
+
+        _changes.Writer.TryComplete();
+        await Task.WhenAll(connections.Select(item => item.DisposeAsync().AsTask()).Append(_local.DisposeAsync().AsTask()))
+            .ConfigureAwait(false);
+    }
+
+    private void Add(Dictionary<string, DatabaseWorkspace> connections, CommandArguments fields)
+    {
+        string name = fields.Required("name").Trim();
+        var session = new WireSession(fields);
+        var connection = new ToolNode($"connection:{Uri.EscapeDataString(name)}", name, "connection", true, "connection",
+            [new("database.connection.remove", "Remove connection", "connection", InvokesCommand: true)], session.Model.ToString());
+        // Reusing a connection name with another endpoint or principal must not rebind old documents.
+        var workspace = new DatabaseWorkspace(connection, $"{connection.Id}/{session.TargetId}", session,
+            Languages, node => _changes.Writer.TryWrite(node));
+        if (!connections.TryAdd(connection.Id.Value, workspace))
+        {
+            throw ToolException.Create(ToolErrorCode.InvalidParams, ErrorMessages.ConnectionExists);
+        }
+    }
+
+    private DatabaseWorkspace Find(ToolNodeId node)
+    {
+        if (node != default)
+        {
+            int separator = node.Value.IndexOf('/');
+            string key = separator < 0 ? node.Value : node.Value[..separator];
+            lock (_gate)
+            {
+                ObjectDisposedException.ThrowIf(_disposed, this);
+                if ((_connections.GetValueOrDefault(key) ?? _local.Find(key)) is { } workspace)
+                {
+                    return workspace;
+                }
+            }
+        }
+
+        throw ToolException.Create(ToolErrorCode.UnknownNode, ErrorMessages.NodeUnknown);
+    }
+}

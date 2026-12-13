@@ -14,7 +14,8 @@ namespace Assimalign.Cohesion.Database.Indexing;
 
 /// <summary>
 /// A physical term dictionary over compressed, independently versioned postings.
-/// The model supplies one complete sorted set of terms per document operation.
+/// The model supplies one complete sorted set of terms per document update.
+/// An initial bulk build accepts document lengths and a term-ordered posting stream.
 /// </summary>
 [DebuggerDisplay("{Name,nq}")]
 [DebuggerTypeProxy(typeof(DebugView))]
@@ -42,6 +43,7 @@ public sealed partial class PostingIndex
     private readonly BTreeIndexManagerOptions _options;
     private readonly BTreeIndex _dictionary;
     private readonly PostingTree _tree;
+    private readonly PostingQueryGuard _queryGuard;
     private Storage.Storage Storage => _options.Storage;
     internal StoragePageLatch Latch => _dictionary.Latch;
     internal PostingIndexRegistration Registration { get; }
@@ -49,6 +51,14 @@ public sealed partial class PostingIndex
     {
         get => _tree.PageVisited;
         set => _tree.PageVisited = value;
+    }
+    internal Action<int>? BranchSearchedForTest
+    {
+        set => _tree.BranchSearchedForTest = value;
+    }
+    internal Action<long, int, int, int>? BatchDecodedForTest
+    {
+        set => _tree.BatchDecodedForTest = value;
     }
     internal bool SkipPostingPageLatchForTest
     {
@@ -66,6 +76,7 @@ public sealed partial class PostingIndex
         _options = options;
         Registration = registration;
         var latch = BTreeLatches.Get(Storage, registration.RootPageId);
+        _queryGuard = PostingQueryGuard.For(latch);
         _dictionary = new BTreeIndex(Storage, options.TransactionSource, null, registration.OwnerId,
             new IndexDefinition(registration.Name), dictionaryRoot, structureLatch: latch);
         _tree = new PostingTree(Storage, latch, registration.OwnerId, registration.Name);
@@ -91,7 +102,10 @@ public sealed partial class PostingIndex
             body[4] = (byte)FormatVersion;
             BinaryPrimitives.WriteInt64LittleEndian(body[8..], (long)dictionary.Id);
             metadata.MarkDirty();
-            return new PostingIndex(options, new PostingIndexRegistration(owner, name, root), (long)dictionary.Id);
+            return new PostingIndex(options, new PostingIndexRegistration(owner, name, root), (long)dictionary.Id)
+            {
+                _bulkBuildAvailable = true
+            };
         }
         finally { latch.ExitWrite(); }
     }
@@ -217,6 +231,7 @@ public sealed partial class PostingIndex
         {
             token.ThrowIfCancellationRequested();
             var term = i == 0 ? default : terms[i - 1];
+            bool editing = false;
             Latch.EnterWrite();
             try
             {
@@ -233,6 +248,7 @@ public sealed partial class PostingIndex
                     if (found && (latest.Deleter == 0 || !snapshot.IsVisible(new(latest.Deleter))))
                     { throw new IndexException(ErrorMessages.PostingConflict); }
                     order = found ? Math.Max(deleteOrder, checked(latest.Order + 1)) : deleteOrder;
+                    editing = true;
                     next = _tree.Insert(bracket, state, reference, order, writer, i == 0 ? document : term.Payload.Span);
                     if (i == 0) { AdjustCounters(bracket, 1, length.Value); }
                 }
@@ -242,10 +258,16 @@ public sealed partial class PostingIndex
                     { throw new IndexException(ErrorMessages.PostingConflict); }
                     order = latest.Order;
                     writer = latest.Writer;
+                    editing = true;
                     next = _tree.SetDeleter(bracket, state, reference, order, writer, 0, snapshot.Owner.Value, deleteOrder, out _);
                 }
                 _dictionary.WriteDictionaryValue(bracket, term.Term, state, next);
                 undo[i] = new PostingUndo.Entry(new IndexKey(term.Term.Encoded.ToArray()), order, writer, deleteOrder);
+            }
+            catch
+            {
+                if (editing) { _queryGuard.MarkFailed(bracket); }
+                throw;
             }
             finally { Latch.ExitWrite(); }
         }
@@ -270,12 +292,14 @@ public sealed partial class PostingIndex
         {
             cancellationToken.ThrowIfCancellationRequested();
             var entry = undo.Entries[i];
+            bool editing = false;
             Latch.EnterWrite();
             try
             {
                 if (i == undo.Entries.Length - 1) { ClaimMetadata(bracket); }
                 var state = _dictionary.ReadDictionaryValue(entry.Term, bracket);
                 bool changed;
+                editing = true;
                 var next = undo.Inserted
                     ? _tree.Erase(bracket, state, undo.Reference, entry.Order, entry.Writer, out changed)
                     : _tree.SetDeleter(bracket, state, undo.Reference, entry.Order, entry.Writer, undo.Sequence, 0, entry.DeleteOrder, out changed);
@@ -284,6 +308,11 @@ public sealed partial class PostingIndex
                     _dictionary.WriteDictionaryValue(bracket, entry.Term, state, next);
                     if (undo.Inserted && i == 0) { AdjustCounters(bracket, -1, -undo.DocumentLength); }
                 }
+            }
+            catch
+            {
+                if (editing) { _queryGuard.MarkFailed(bracket); }
+                throw;
             }
             finally { Latch.ExitWrite(); }
         }

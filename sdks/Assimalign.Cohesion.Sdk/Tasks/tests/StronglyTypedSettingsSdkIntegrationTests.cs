@@ -76,13 +76,14 @@ public sealed class StronglyTypedSettingsSdkIntegrationTests
         source.ShouldContain("configuration.GetEntry(\"Tags:0\")");
         source.ShouldContain("configuration.GetEntry(\"Replicas:1:Enabled\")");
         source.ShouldContain("new List<string?>(this.Tags)");
+        source.ShouldNotContain("$schema");
         source.ShouldNotContain("System.Reflection");
         source.ShouldNotContain("ConfigurationBinder");
         source.ShouldNotContain("GetValue<");
         source.ShouldNotContain("Activator");
 
         // Arrange
-        string settingsPath = Path.Combine(projectDirectory, "appsettings.json");
+        string settingsPath = Path.Combine(projectDirectory, "appconfig.json");
         string settings = File.ReadAllText(settingsPath).Replace(
             "  \"Ratio\": 1.5,",
             "  \"Ratio\": 1.5," + Environment.NewLine + "  \"AddedAfterBuild\": \"yes\",",

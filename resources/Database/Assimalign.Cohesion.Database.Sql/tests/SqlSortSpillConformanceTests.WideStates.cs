@@ -7,6 +7,8 @@ using System.Threading.Tasks;
 using Shouldly;
 using Xunit;
 
+using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
+
 using static Assimalign.Cohesion.Database.Sql.Tests.TestObjects.SqlHeapPool;
 using static Assimalign.Cohesion.Database.Sql.Tests.TestObjects.SqlHeapAcceptance;
 
@@ -38,6 +40,13 @@ public sealed partial class SqlSortSpillConformanceTests
     [MemberData(nameof(WideHashStates))]
     public async Task ExecuteAsync_WideNativeStates_ShouldStayWithinGrant(long grant, string function, string type, int shard)
     {
+        if (!SqlHeapProcess.IsChild)
+        {
+            await SqlHeapProcess.RunAsync(_output, ExecuteAsync_WideNativeStates_ShouldStayWithinGrant,
+                grant, function, type, shard);
+            return;
+        }
+
         // Arrange: BOOL_AND receives a predicate over each input family; SUM/AVG over
         // DATE are language errors, and floating sums have no static spill magnitude proof.
         await using var run = await CreateCorpusEngineAsync(grant, true, 12000);

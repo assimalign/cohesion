@@ -491,6 +491,7 @@ $script:CohesionNonMatrixWorkflow = @(
     'credential-guard.yml'
     'ci-packages.yml'
     'ci-packages-prune.yml'
+    'schemas.yml'
 )
 
 # ---------------------------------------------------------------------------------------------

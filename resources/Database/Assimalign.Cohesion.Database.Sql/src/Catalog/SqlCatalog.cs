@@ -85,11 +85,12 @@ public sealed partial class SqlCatalog
     private const int schemaStateChunkSize = 3 * 1024;
 
     // The version of a table record's trailing extension this catalog writes; it reads
-    // only the current version. Version 8 adds each constraint's ON UPDATE action;
+    // only the current version. Version 9 records foreign-key check timing.
+    // Version 8 adds each constraint's ON UPDATE action;
     // version 7 adds TYPE default assignment coercion;
     // version 6 adds frozen missing values; version 5 adds identity facets; version 3 adds the dropped columns' physical ordinals (#1241),
     // version 4 (data-storage format 7, phase E3) each column's domain name.
-    private const int tableExtensionVersion = 8;
+    private const int tableExtensionVersion = 9;
 
     private static readonly Encoding _strictUtf8 = new UTF8Encoding(
         encoderShouldEmitUTF8Identifier: false,
@@ -834,6 +835,8 @@ public sealed partial class SqlCatalog
                 throw new SqlCatalogException("CS03056", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.CatalogDropColumnCoreAsyncSqlCatalog, columnName, schema, name));
             }
 
+            var droppedIndexes = _indexes.Values.Where(index => index.Index.TableObjectId == slot.Table.ObjectId &&
+                index.Index.RetiresOnColumnDrop(columnName)).ToArray();
             foreach (var dependent in _tables.Values)
             {
                 foreach (var constraint in dependent.Table.Constraints)
@@ -843,7 +846,10 @@ public sealed partial class SqlCatalog
                     bool referenced = constraint.Kind == SqlCatalogConstraintKind.Reference &&
                         string.Equals(constraint.ReferencedSchema, schema, StringComparison.OrdinalIgnoreCase) &&
                         string.Equals(constraint.ReferencedTable, name, StringComparison.OrdinalIgnoreCase) &&
-                        constraint.ReferencedColumns.Any(column => string.Equals(column, columnName, StringComparison.OrdinalIgnoreCase));
+                        (constraint.ReferencedColumns.Contains(columnName, StringComparer.OrdinalIgnoreCase) ||
+                        droppedIndexes.Any(index => index.Index.IsUnique && index.Index.Predicate is null &&
+                            index.Index.ColumnNames.Count == constraint.ReferencedColumns.Count &&
+                            index.Index.ColumnNames.All(key => constraint.ReferencedColumns.Contains(key, StringComparer.OrdinalIgnoreCase))));
                     if (local || referenced)
                     {
                         throw new SqlCatalogException("CS03056", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.CatalogDropColumnCoreAsyncSqlCatalog2, columnName, constraint.Name));
@@ -879,9 +885,6 @@ public sealed partial class SqlCatalog
             int[] dropped = [.. slot.Table.DroppedColumnOrdinals, slot.Table.GetPhysicalOrdinal(ordinal)];
             var updated = new SqlCatalogTable(slot.Table.ObjectId, schema, name, columns, slot.Table.PrimaryKeyColumns,
                 slot.Table.Owner, slot.Table.OwningSchema, slot.Table.Constraints, dropped);
-            var droppedIndexes = _indexes.Values.Where(index => index.Index.TableObjectId == slot.Table.ObjectId &&
-                index.Index.Predicate is not null && (index.Index.PredicateColumns.Contains(columnName, StringComparer.OrdinalIgnoreCase) ||
-                index.Index.ColumnNames.Contains(columnName, StringComparer.OrdinalIgnoreCase))).ToArray();
             ReplaceTable(slot, updated, publication, droppedIndexes, cancellationToken);
             return new ValueTask<SqlCatalogTable>(updated);
         }
@@ -1025,7 +1028,7 @@ public sealed partial class SqlCatalog
                     ErrorMessages.ConstraintNameExists, index.Name, table.Name));
             }
 
-            foreach (string column in index.ColumnNames.Concat(index.PredicateColumns))
+            foreach (string column in index.Dependencies)
             {
                 if (table.FindColumn(column) is null)
                 {
@@ -1861,6 +1864,7 @@ public sealed partial class SqlCatalog
             }
             AppendOptionalString(ref writer, constraint.CheckExpression);
             writer.AppendInt8((sbyte)constraint.OnDelete).AppendInt8((sbyte)constraint.OnUpdate);
+            writer.AppendInt8((sbyte)((constraint.IsDeferrable ? 1 : 0) | (constraint.InitiallyDeferred ? 2 : 0)));
         }
         foreach (var column in table.Columns)
         {
@@ -2018,9 +2022,14 @@ public sealed partial class SqlCatalog
                 string? expression = ReadOptionalString(ref reader);
                 var onDelete = (SqlCatalogReferentialAction)reader.ReadInt8();
                 var onUpdate = (SqlCatalogReferentialAction)reader.ReadInt8();
+                var timing = reader.ReadInt8();
+                if (timing is not (0 or 1 or 3))
+                {
+                    throw new SqlCatalogException("CS06059", ErrorMessages.ConstraintTimingInvalid);
+                }
                 try
                 {
-                    constraints.Add(new SqlCatalogConstraint(constraintName, kind, localColumns,
+                    constraints.Add(new SqlCatalogConstraint(constraintName, kind, localColumns, timing != 0, timing == 3,
                         referencedSchema, referencedTable, referencedColumns, expression, onDelete, onUpdate: onUpdate));
                 }
                 catch (ArgumentException exception)
@@ -2091,7 +2100,7 @@ public sealed partial class SqlCatalog
             }
             var constraint = constraints[index];
             constraints[index] = new SqlCatalogConstraint(constraint.Name, constraint.Kind, constraint.Columns,
-                constraint.ReferencedSchema, constraint.ReferencedTable, constraint.ReferencedColumns,
+                constraint.IsDeferrable, constraint.InitiallyDeferred, constraint.ReferencedSchema, constraint.ReferencedTable, constraint.ReferencedColumns,
                 constraint.CheckExpression, constraint.OnDelete, ReadFunctionCalls(ref reader, constraint.CheckExpression?.Length ?? 0), constraint.OnUpdate);
         }
         for (int index = 0; index < columns.Count; index++)
@@ -2154,13 +2163,18 @@ public sealed partial class SqlCatalog
         }
 
         AppendOwnership(ref writer, index.Owner, index.OwningSchema);
-        writer.AppendInt32(3).AppendBoolean(index.IsPrimaryKey);
+        writer.AppendInt32(index.IncludedColumns.Count == 0 ? 3 : 4).AppendBoolean(index.IsPrimaryKey);
         AppendOptionalString(ref writer, index.Predicate);
         writer.AppendInt32(index.PredicateColumns.Count);
         foreach (string column in index.PredicateColumns) { writer.AppendString(column, Collation.Binary); }
         writer.AppendInt32(index.PredicateFunctionCalls.Count);
         foreach (string call in index.PredicateFunctionCalls) { writer.AppendString(call, Collation.Binary); }
         foreach (var order in index.KeyOrders) { writer.AppendInt8((sbyte)order); }
+        if (index.IncludedColumns.Count != 0)
+        {
+            writer.AppendInt32(index.IncludedColumns.Count);
+            foreach (string column in index.IncludedColumns) { writer.AppendString(column, Collation.Binary); }
+        }
         return writer.ToArray();
     }
 
@@ -2179,7 +2193,7 @@ public sealed partial class SqlCatalog
 
         var (owner, owningSchema) = ReadOwnership(ref reader, allowTrailing: true);
         int version = reader.ReadInt32();
-        if (version != 3)
+        if (version is not (3 or 4))
         {
             throw new SqlCatalogException("CS06060", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SqlCatalogDecodeIndexSqlCatalog, version));
         }
@@ -2193,14 +2207,30 @@ public sealed partial class SqlCatalog
         for (int i = 0; i < calls; i++) { functionCalls.Add(reader.ReadString(out _)); }
         var keyOrders = new SqlCatalogIndexKeyOrder[columnCount];
         for (int i = 0; i < columnCount; i++) { keyOrders[i] = (SqlCatalogIndexKeyOrder)reader.ReadInt8(); }
+        string[] includedColumns = [];
+        if (version == 4)
+        {
+            int count = reader.ReadInt32();
+            if (count <= 0 || count > SqlCatalogIndex.MaxCoveringIndexColumns - columnCount)
+            { throw new SqlCatalogException("CS06059", ErrorMessages.InvalidIndexInclude); }
+            includedColumns = new string[count];
+            for (int i = 0; i < count; i++) { includedColumns[i] = reader.ReadString(out _); }
+        }
         if (keyOrders.Any(order => (uint)order > 3 || isPrimaryKey && order != SqlCatalogIndexKeyOrder.AscendingNullsFirst) ||
             !reader.IsAtEnd || dependencies < 0 || calls < 0 || (isPrimaryKey && (!isUnique || predicate is not null)) ||
             predicate is null && (dependencies != 0 || calls != 0) || predicate is not null && string.IsNullOrWhiteSpace(predicate))
         {
             throw new SqlCatalogException("CS06059", ErrorMessages.SqlCatalogDecodeIndexSqlCatalog2);
         }
-        return new SqlCatalogIndex(tableObjectId, name, columns, isUnique, owner, owningSchema, isPrimaryKey,
-            predicate, predicateColumns, functionCalls, keyOrders);
+        try
+        {
+            return new SqlCatalogIndex(tableObjectId, name, columns, isUnique, owner, owningSchema, isPrimaryKey,
+                predicate, predicateColumns, functionCalls, keyOrders) { IncludedColumns = includedColumns };
+        }
+        catch (SqlCatalogException failure) when (failure.Diagnostics.Any(diagnostic => diagnostic.Code == "CS03086"))
+        {
+            throw new SqlCatalogException("CS06059", ErrorMessages.InvalidIndexInclude, failure);
+        }
     }
 
     private static void ValidateConstraints(SqlCatalogTable table)
@@ -2515,7 +2545,7 @@ public sealed partial class SqlCatalog
             var names = new HashSet<string>(table.Constraints.Select(constraint => constraint.Name), StringComparer.OrdinalIgnoreCase);
             foreach (SqlCatalogIndex index in GetIndexes(table.ObjectId))
             {
-                if (!names.Add(index.Name) || index.ColumnNames.Concat(index.PredicateColumns).Any(column => table.FindColumn(column) is null))
+                if (!names.Add(index.Name) || index.Dependencies.Any(column => table.FindColumn(column) is null))
                 {
                     throw new SqlCatalogException("CS05060", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.PublishTableCoreAsyncSqlCatalog3, index.Name));
                 }
@@ -2523,7 +2553,7 @@ public sealed partial class SqlCatalog
             foreach (SqlCatalogIndex index in indexes)
             {
                 if (index.TableObjectId != table.ObjectId || !names.Add(index.Name) ||
-                    index.ColumnNames.Concat(index.PredicateColumns).Any(column => table.FindColumn(column) is null))
+                    index.Dependencies.Any(column => table.FindColumn(column) is null))
                 {
                     throw new SqlCatalogException("CS05060", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.PublishTableCoreAsyncSqlCatalog4, index.Name, table.Schema, table.Name));
                 }

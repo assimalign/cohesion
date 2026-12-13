@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <RootNamespace>Assimalign.Cohesion.Ide</RootNamespace>
+        <!-- Deviates from the repo net11.0 rule per design decision: share the wire contract with the .NET 10 VS shell. -->
+        <TargetFramework />
+        <TargetFrameworks>$(TargetFrameworkForTooling);$(TargetFrameworkForIdeClient)</TargetFrameworks>
+        <IsPackable>false</IsPackable>
+    </PropertyGroup>
+    <!-- The version 1 wire contract compares opaque identifiers by exact spelling. -->
+    <ItemGroup>
+        <CohesionValueType Include="ValueObjects\ToolNodeId.cs" ObjectRuntimeType="String"
+            ObjectNamespace="$(RootNamespace)" ObjectComparison="Ordinal"
+            ObjectHasIsValidMethod="true" ObjectHasImplicitOperators="true" />
+        <CohesionValueType Include="ValueObjects\ToolActionId.cs" ObjectRuntimeType="String"
+            ObjectNamespace="$(RootNamespace)" ObjectComparison="Ordinal"
+            ObjectHasIsValidMethod="true" ObjectHasImplicitOperators="true" />
+    </ItemGroup>
+</Project>

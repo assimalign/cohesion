@@ -510,7 +510,7 @@ internal sealed partial class SqlPlanExecutor
                     nextInputs[index] = Math.Max(first, last);
                     previousStarts[index] = first;
                     previousEnds[index] = last;
-                    completed = NormalizeGroupValue((incremental ? accumulator.ReadWindowResult(cancellationToken) : accumulator.Finish(cancellationToken)).ToObject(), function.Type);
+                    completed = NormalizeGroupValue(incremental ? accumulator.ReadWindowResult(cancellationToken).ToObject() : aggregate.Finish(accumulator, cancellationToken), function.Type);
                     // The finished cell overlaps input/sort buffers and the native builder.
                     // Admit that peak before releasing scratch; the caller retains its cell.
                     if (completed is not null) { memory.RetainValue(completed); }

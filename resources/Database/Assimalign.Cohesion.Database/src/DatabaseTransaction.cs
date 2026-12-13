@@ -21,8 +21,9 @@ namespace Assimalign.Cohesion.Database;
 /// the outcome of the one before it.
 /// </para>
 /// <para>
-/// <b>Cancellation is observed only before an end starts.</b> A token canceled by then leaves the
-/// transaction as it was. A commit or rollback that started runs to completion: the leaf's cores
+/// <b>Cancellation before end admission leaves the transaction open.</b> Optional pre-commit
+/// validation runs under the end gate and rolls the transaction back if canceled. A kernel
+/// commit or rollback that started runs to completion. The leaf's cores
 /// take no token, because a rollback stopped half way would leave the transaction holding its
 /// locks, and a canceled commit could only turn into an abort of work the caller asked to keep
 /// (PostgreSQL holds interrupts through <c>AbortTransaction</c> for the same reason,
@@ -369,9 +370,10 @@ public abstract class DatabaseTransaction : IAsyncDisposable
     /// caller, completes its rollback and fails with the model's coded error. A commit ends the
     /// transaction once the commit starts, whatever its outcome.
     /// </summary>
-    /// <param name="cancellationToken">Observed only until the commit starts.</param>
+    /// <param name="cancellationToken">Observed through admitted model validation, until kernel commit starts.</param>
     /// <returns>A task that completes once the commit ended.</returns>
-    /// <exception cref="OperationCanceledException">The token was canceled before the commit started.</exception>
+    /// <exception cref="OperationCanceledException">The token was canceled before kernel commit. Cancellation
+    /// before admission leaves the transaction open. Cancellation during validation rolls it back.</exception>
     /// <exception cref="ObjectDisposedException">The database is disposed while a live undo fence remains.</exception>
     /// <exception cref="DatabaseException">
     /// The transaction was aborted or already ended (nothing was committed), or an operation of the
@@ -426,6 +428,10 @@ public abstract class DatabaseTransaction : IAsyncDisposable
 
                 if (!aborted)
                 {
+                    if (_savepointContext?.BeforeCommit is { } validate)
+                    {
+                        await ValidateCommitAsync(validate, cancellationToken).ConfigureAwait(false);
+                    }
                     await CommitCoreAsync().ConfigureAwait(false);
                     DatabaseEventSource.Log.TransactionCommitted(this, started);
                     return;
@@ -756,6 +762,20 @@ public abstract class DatabaseTransaction : IAsyncDisposable
         if (GetOfflineRefusal() is { } refusal)
         {
             throw refusal;
+        }
+    }
+
+    private async ValueTask ValidateCommitAsync(Func<CancellationToken, ValueTask> validate, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await validate(cancellationToken).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+        }
+        catch
+        {
+            await RollbackKernelAsync().ConfigureAwait(false);
+            throw;
         }
     }
 

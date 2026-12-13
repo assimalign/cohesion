@@ -131,6 +131,7 @@ internal sealed partial class SqlPlanExecutor
                     Visit(recursive.Anchor.Query);
                     Visit(recursive.Recursive.Query);
                     break;
+                case SqlDistinctOnPlan distinct: Visit(distinct.Input); break;
                 case SqlWindowAggregatePlan window: Visit(window.Input); break;
                 case SqlGroupPlan group: Visit(group.Input); break;
             }

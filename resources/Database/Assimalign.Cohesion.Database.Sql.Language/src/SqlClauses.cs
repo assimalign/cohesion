@@ -6,6 +6,9 @@ namespace Assimalign.Cohesion.Database.Sql.Language;
 /// </summary>
 public static class SqlClauses
 {
+    /// <summary>The SIMILAR TO string-pattern predicate.</summary>
+    public const string SimilarTo = "SIMILAR TO";
+
     /// <summary>A <c>SELECT</c> statement.</summary>
     public const string Select = "SELECT";
 
@@ -78,6 +81,9 @@ public static class SqlClauses
     /// <summary>Per-column index directions and NULL placement.</summary>
     public const string IndexKeyOrder = "CREATE INDEX KEY ORDER";
 
+    /// <summary>Non-key columns stored in index leaf entries.</summary>
+    public const string IndexInclude = "CREATE INDEX INCLUDE";
+
     /// <summary>A partial index with an immutable row predicate.</summary>
     public const string PartialIndex = "CREATE INDEX WHERE";
 
@@ -89,7 +95,7 @@ public static class SqlClauses
 
     /// <summary>Empty one or more tables, with identity and foreign-key policies.</summary>
     public const string Truncate = "TRUNCATE";
-    /// <summary>Table export through a caller-owned stream.</summary>
+    /// <summary>Table or query export through a caller-owned stream.</summary>
     public const string CopyTo = "COPY TO STDOUT";
 
     /// <summary>A <c>DROP SCHEMA</c> SQL namespace removal.</summary>
@@ -254,7 +260,13 @@ public static class SqlClauses
     /// <summary>Assigns defaults through a foreign-key action.</summary>
     public const string SetDefault = "SET DEFAULT";
 
-    /// <summary>Checks foreign-key references at statement end.</summary>
+    /// <summary>Declares a foreign key's constraint timing.</summary>
+    public const string DeferrableForeignKey = "DEFERRABLE FOREIGN KEY";
+
+    /// <summary>Sets the checking mode of transaction-deferrable foreign keys.</summary>
+    public const string SetConstraints = "SET CONSTRAINTS";
+
+    /// <summary>Checks foreign-key references at the selected constraint time.</summary>
     public const string NoAction = "NO ACTION";
 
     /// <summary>A <c>BEGIN</c> transaction-control statement.</summary>

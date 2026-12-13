@@ -14,7 +14,7 @@ namespace Assimalign.Cohesion.Database.Sql.Tests;
 
 /// <summary>
 /// Measures parse strictness (#1101) against the live engine: a statement with a character
-/// outside the dialect, or with infix regex <c>~</c>, never executes on either session seam, over an empty
+/// outside the dialect, or with a PostgreSQL <c>~~</c> alias, never executes on either session seam, over an empty
 /// table as over a populated one.
 /// </summary>
 public sealed class SqlParseStrictnessExecutionTests
@@ -33,8 +33,8 @@ public sealed class SqlParseStrictnessExecutionTests
     [InlineData("SELECT * FROM t ?;")]
     [InlineData("SELECT * FROM t #;")]
     [InlineData("# DELETE FROM t;")]
-    [InlineData("SELECT * FROM t ^;", "CK00001")]
-    [InlineData("SELECT a ^ b FROM t;", "CK00001")]
+    [InlineData("SELECT * FROM t ^;")]
+    [InlineData("^ DELETE FROM t;")]
     [InlineData("SELECT a FROM t WHERE b = ?;")]
     [InlineData("SELECT ? FROM t;")]
     [InlineData("DELETE FROM t ?;")]
@@ -57,18 +57,17 @@ public sealed class SqlParseStrictnessExecutionTests
         => await AssertRejectedAsync(sql, code);
 
     /// <summary>
-    /// Infix ~ remains deferred regular-expression matching and reports CK00001 even
-    /// over empty inputs. Prefix bitwise NOT executes under #1721.
+    /// The PostgreSQL infix LIKE operator aliases report CK00001 even over empty inputs.
     /// </summary>
     /// <param name="sql">A statement using ~.</param>
-    [Theory(DisplayName = "Cohesion Test [SqlEngine] - Strictness: ~ reports CK00001 and nothing executes, whatever the rows")]
-    [InlineData("SELECT a FROM t WHERE a ~ 'x';")]
-    [InlineData("DELETE FROM t WHERE a ~ '1';")]
-    [InlineData("DELETE FROM t WHERE a IS NOT NULL ~ '1';")]
-    [InlineData("DELETE FROM t WHERE a IN (10, 20) ~ '1';")]
-    [InlineData("DELETE FROM t WHERE a !~ '1';")]
-    [InlineData("UPDATE t SET a = 1 WHERE b ~* 'x';")]
-    public async Task ExecuteAsync_Tilde_ShouldReportUnsupportedOperatorWithoutExecuting(string sql)
+    [Theory(DisplayName = "Cohesion Test [SqlEngine] - Strictness: the LIKE aliases report CK00001 and nothing executes, whatever the rows")]
+    [InlineData("SELECT a FROM t WHERE a ~~ 'x';")]
+    [InlineData("DELETE FROM t WHERE a ~~ '1';")]
+    [InlineData("DELETE FROM t WHERE a IS NOT NULL ~~ '1';")]
+    [InlineData("DELETE FROM t WHERE a IN (10, 20) ~~ '1';")]
+    [InlineData("DELETE FROM t WHERE a !~~ '1';")]
+    [InlineData("UPDATE t SET a = 1 WHERE b ~~* 'x';")]
+    public async Task ExecuteAsync_LikeOperatorAlias_ShouldReportUnsupportedOperatorWithoutExecuting(string sql)
         => await AssertRejectedAsync(sql, "CK00001");
 
     private static async Task AssertRejectedAsync(string sql, string code)

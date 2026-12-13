@@ -72,7 +72,7 @@ public sealed class SqlDmlSourceParserTests
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql.Language] - DML sources: existing exclusions remain capability refusals (#1714)")]
-    [InlineData("UPDATE t SET v = (SELECT v FROM s) FROM s")]
+    [InlineData("UPDATE t SET v = EXISTS (SELECT v FROM s) FROM s")]
     [InlineData("UPDATE t SET v = s.v FROM s RETURNING (SELECT s.v)")]
     [InlineData("DELETE FROM t USING s RETURNING (SELECT s.id)")]
     public void Parse_ExcludedSources_ShouldReportUnsupported(string sql)

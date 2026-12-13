@@ -13,7 +13,7 @@
         Visual Studio would display.
     -->
     <ItemGroup Condition="'$(CohesionAppSettingsClass)' != ''">
-        <_AppSettings Include="$(MSBuildProjectDirectory)\appsettings*.json" />
+        <_AppSettings Include="$(MSBuildProjectDirectory)\appconfig*.json" />
     </ItemGroup>
 
     <Target Name="_CollectStronglyTypedSettingsInputs"

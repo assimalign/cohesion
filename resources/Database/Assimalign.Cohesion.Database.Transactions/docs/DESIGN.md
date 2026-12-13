@@ -370,7 +370,14 @@ at their own boundary. The short-record rule is tracked separately by #1372.
 
 Note the deliberate simplification: a version whose writer *aborted* below `minimum` must never be consulted, so the version store — not the snapshot — is responsible for unlinking aborted versions during rollback/recovery. That keeps the snapshot a pure value object with no commit-log lookup. This duty is a contract member: `VersionStore.PurgeWriterAsync(writer)`, called by the manager on rollback/abort and by recovery for every sequence the journal cannot prove committed.
 
-`ReadCommitted` refreshes the snapshot per statement; `Snapshot` (the default) and `Serializable` fix it at begin. The refresh mechanism: the context's `Snapshot` property re-captures from the manager's live active table on every access while the transaction is active — each statement reads it once. `Serializable` layers conflict detection on top and is a post-MVP feature — the enum member exists so the surface doesn't churn.
+`ReadCommitted` refreshes the snapshot per statement; `Snapshot` (the default) and `Serializable` fix it at begin. The refresh mechanism: the context's `Snapshot` property re-captures from the manager's live active table on every access while the transaction is active — each statement reads it once. `Serializable` layers conflict detection on top and is a post-MVP feature — the enum member exists so the surface doesn't churn. A lock-protected integrity check can call `TransactionContext.CaptureCommittedSnapshot()` to include committed writers and its own changes under either isolation level.
+
+The model can register a cancellable `TransactionContext.BeforeCommit` validation on the shared
+end latch. Explicit commit runs it under the root end gate, after active operations have drained
+or been refused. Automatic commit runs it after statement execution. Failure rolls the context
+back before its commit record can be written. A successful check holds any acquired transaction
+locks into kernel commit. Ending the context clears the registration. Replacing the isolation
+handle shares the latch and registration. The ordinary unregistered latch keeps its allocation size.
 
 ## The manager implementation
 

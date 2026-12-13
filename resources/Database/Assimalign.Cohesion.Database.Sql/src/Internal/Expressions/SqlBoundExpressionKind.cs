@@ -96,4 +96,7 @@ internal enum SqlBoundExpressionKind : byte
 
     /// <summary>A JSON validity and kind predicate.</summary>
     IsJson,
+
+    /// <summary>An ARE or SIMILAR TO predicate.</summary>
+    Regex,
 }

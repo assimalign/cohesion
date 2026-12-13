@@ -9,6 +9,7 @@ using Shouldly;
 using Xunit;
 
 using Assimalign.Cohesion.Database.Sql.Internal;
+using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Types;
 using Assimalign.Cohesion.Testing;
@@ -25,6 +26,12 @@ public sealed partial class SqlSortSpillConformanceTests
     [InlineData(5800)]
     public async Task Read_HashOrdinalSource_ShouldBoundMarginalReaders(int width)
     {
+        if (!SqlHeapProcess.IsChild)
+        {
+            await SqlHeapProcess.RunAsync(_output, Read_HashOrdinalSource_ShouldBoundMarginalReaders, width);
+            return;
+        }
+
         // Arrange: the actual hash iterator over a shared sealed run. Only cursor-local
         // objects grow between the two populations; statement/run ownership is shared.
         await using var engine = await Create("ordinal-reader-charge", 262144);

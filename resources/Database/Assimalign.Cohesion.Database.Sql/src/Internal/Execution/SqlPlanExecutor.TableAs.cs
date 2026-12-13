@@ -89,7 +89,7 @@ internal sealed partial class SqlPlanExecutor
                             var values = new object?[table.Columns.Count];
                             for (int ordinal = 0; ordinal < values.Length; ordinal++)
                             {
-                                values[ordinal] = CoerceForColumn(SqlCharacter.Input(row.GetValue(ordinal), source.Columns[ordinal].Type),
+                                values[ordinal] = CoerceForColumn(SqlMaterializedRow.ReadValue(row, ordinal, source.Columns[ordinal].Type),
                                     table.Columns[ordinal]);
                             }
                             if (domains is not null) { CheckDomains(bound, values, domains); }

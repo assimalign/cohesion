@@ -5,7 +5,7 @@ using System.Runtime.Intrinsics;
 
 namespace Assimalign.Cohesion.Database.Indexing.Internal;
 
-internal static class VectorDistanceKernel
+internal static partial class VectorDistanceKernel
 {
     internal static void ValidateMetric(VectorMetric metric)
     {

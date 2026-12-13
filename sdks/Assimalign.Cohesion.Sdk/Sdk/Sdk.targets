@@ -25,7 +25,7 @@
 	</PropertyGroup>
 
 	<!--
-		The resource SDK props mark default None items for copy (appsettings*.json; wwwroot/** in
+		The resource SDK props mark default None items for copy (appconfig*.json; wwwroot/** in
 		Sdk.Web). A project that also adds those files as Content, the ASP.NET habit
 		(<Content Include="wwwroot\**" />), would then copy each file twice, and publish rejects
 		duplicate output paths (NETSDK1152). The project's own Content item wins. This runs after
