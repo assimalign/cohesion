@@ -75,8 +75,8 @@ There is no public managed API, runtime type discovery or reflection JSON serial
 Source-generated JSON metadata and fixed assembly informational-version metadata are
 compatible with trimming/NativeAOT. The tool package itself is framework-dependent.
 
-The test project has the explicitly sanctioned raw relative `ProjectReference`, documented
-at its point of use: the Cohesion name resolver indexes only `libraries/` and `resources/`.
+The test project references the tool by name with `CohesionProjectReference`, since the
+Cohesion name resolver indexes `tooling/` as well as `libraries/`, `fabric/` and `resources/`.
 Production code has no project references. Tests use a fake process runner, fake HTTP,
 deterministic polling time and in-repository filesystem fixtures. DPAPI tests execute on
 Windows and POSIX mode checks execute on the other CI hosts.

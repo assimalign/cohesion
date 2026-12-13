@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <RootNamespace>Assimalign.Cohesion.Ide.Host</RootNamespace>
+        <OutputType>Exe</OutputType>
+        <PublishAot>true</PublishAot>
+        <IsPackable>false</IsPackable>
+    </PropertyGroup>
+    <ItemGroup>
+        <CohesionProjectReference Include="Assimalign.Cohesion.Ide" />
+        <CohesionProjectReference Include="Assimalign.Cohesion.Ide.Database" />
+    </ItemGroup>
+</Project>

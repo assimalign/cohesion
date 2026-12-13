@@ -1,13 +1,34 @@
 # Cohesion developer tooling
 
-This L1 area contains the application CLI and installable .NET templates.
+This L1 area contains the application CLI, IDE tools and installable .NET templates.
 Repository maintenance scripts live in [root scripts](../scripts/README.md).
 
 | Project | Purpose |
 | --- | --- |
 | [CLI](Cli/Assimalign.Cohesion.Cli/docs/OVERVIEW.md) | `Assimalign.Cohesion.Cli`: the `cohesion` .NET tool. |
+| [IDE contract](Ide/Assimalign.Cohesion.Ide/docs/OVERVIEW.md) | Tool interfaces, views and framed JSON-RPC messages for IDE windows. |
+| [IDE host](Ide/Assimalign.Cohesion.Ide.Host/docs/OVERVIEW.md) | NativeAOT executable that owns a window's tools and serves requests over standard streams. |
+| [IDE Database tool](Ide/Assimalign.Cohesion.Ide.Database/docs/OVERVIEW.md) | SQL, OQL and GQL query documents, key scans and blob transfers over TCP. |
 | [Templates](templates/README.md) | `Assimalign.Cohesion.Templates`: `dotnet new` applications and standalone resources. |
 | [Database Studio](Assimalign.Cohesion.Database.Studio/README.md) | Throw-away, Windows-only MAUI editor for exercising the Database engines as a consumer. Not shipped: `IsPackable=false`, in no solution or CI matrix. |
+
+## IDE tools
+
+The [IDE solution](Ide/Assimalign.Cohesion.Ide.slnx) builds the three projects and their tests.
+The arrows show assembly references in the IDE family and its approved L1 to L3 client dependency.
+
+```mermaid
+flowchart LR
+    Host["Ide.Host"] --> Contract["Ide"]
+    Host --> Database["Ide.Database"]
+    Database --> Contract
+    Database --> Clients["Database clients, protocol and language packages"]
+```
+
+The host composes the Database tool directly. Both depend on the contract. Only the Database
+tool references resource packages for parsing and client access. The integration tests start
+engines on loopback. The [IDE workflow](../.github/workflows/tooling-ide.yml) builds and tests
+all three projects together. They have no NuGet or framework release entries.
 
 ## The cohesion tool
 

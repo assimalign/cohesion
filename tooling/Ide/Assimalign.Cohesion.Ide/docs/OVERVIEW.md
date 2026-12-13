@@ -1,0 +1,22 @@
+# Assimalign.Cohesion.Ide
+
+An IDE window talks to a separate [tool host](../../Assimalign.Cohesion.Ide.Host/docs/OVERVIEW.md).
+This library defines the contract both sides use to describe a resource tree, display
+panels, run commands and execute queries. It targets the tooling runtime and depends
+only on the BCL. The IDE can implement the JSON contract without loading this assembly.
+
+A tool implements `ITool` and optionally `IQueryTool`. Its descriptor identifies it in
+the sidebar. It returns data for the shell to render, including form fields and the
+commands they submit. The [Database tool](../../Assimalign.Cohesion.Ide.Database/docs/OVERVIEW.md)
+is the first implementation.
+
+Use `IdeJsonContext.Default` for serialization and `RpcFraming` for streams. Send
+`cohesion/initialize` with contract version 1 before making tool requests. The
+[design](DESIGN.md) explains the message shapes, view kinds and ownership rules.
+
+From the repository root, run the contract tests after building the repository tasks.
+
+```sh
+dotnet build build/Tasks/Assimalign.Cohesion.Build.Tasks.csproj -c Debug
+dotnet test tooling/Ide/Assimalign.Cohesion.Ide/tests/Assimalign.Cohesion.Ide.Tests.csproj -c Debug
+```

@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <RootNamespace>Assimalign.Cohesion.Ide.Database.Tests</RootNamespace>
+        <IsPackable>false</IsPackable>
+    </PropertyGroup>
+    <ItemGroup>
+        <CohesionProjectReference Include="Assimalign.Cohesion.Ide.Database" />
+        <CohesionProjectReference Include="Assimalign.Cohesion.Ide" />
+        <CohesionProjectReference Include="Assimalign.Cohesion.Ide.Host" />
+        <CohesionProjectReference Include="Assimalign.Cohesion.Connections.Tcp" />
+        <!-- Deviates from the repo L1/L2/L3 layering rule per design decision: integration tests run the five Database engines on loopback (owner, 2026-12-12). -->
+        <CohesionProjectReference Include="Assimalign.Cohesion.Database" />
+        <CohesionProjectReference Include="Assimalign.Cohesion.Database.Tcp" />
+        <CohesionProjectReference Include="Assimalign.Cohesion.Database.Sql" />
+        <CohesionProjectReference Include="Assimalign.Cohesion.Database.Documents" />
+        <CohesionProjectReference Include="Assimalign.Cohesion.Database.Graph" />
+        <CohesionProjectReference Include="Assimalign.Cohesion.Database.KeyValuePair" />
+        <CohesionProjectReference Include="Assimalign.Cohesion.Database.Blob" />
+    </ItemGroup>
+</Project>
