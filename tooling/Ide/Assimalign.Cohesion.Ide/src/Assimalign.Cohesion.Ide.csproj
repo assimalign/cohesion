@@ -1,6 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk">
     <PropertyGroup>
         <RootNamespace>Assimalign.Cohesion.Ide</RootNamespace>
+        <!-- Deviates from the repo net11.0 rule per design decision: share the wire contract with the .NET 10 VS shell. -->
+        <TargetFramework />
+        <TargetFrameworks>$(TargetFrameworkForTooling);$(TargetFrameworkForIdeClient)</TargetFrameworks>
         <IsPackable>false</IsPackable>
     </PropertyGroup>
     <!-- The version 1 wire contract compares opaque identifiers by exact spelling. -->

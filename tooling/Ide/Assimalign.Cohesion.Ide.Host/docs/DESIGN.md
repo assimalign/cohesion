@@ -109,6 +109,7 @@ no response.
 The Database tool supplies **Running locally** and **Connections** through the same
 tree requests. It owns [connection file discovery](../../Assimalign.Cohesion.Ide.Database/docs/DESIGN.md#running-locally)
 and sends changes for `local` through the window's existing subscription.
-Visual Studio and VS Code bring their credential stores in phases 3 and
-4 respectively. The language server and additional wire listing verbs belong to
+The [Visual Studio shell](../../../../extensions/VisualStudio/Assimalign.Cohesion.VisualStudio/docs/DESIGN.md)
+selects a native host by OS architecture and forwards settings once per session.
+Credential storage remains deferred. The language server and additional wire listing verbs belong to
 phase 5. The tool host does not claim file extensions.

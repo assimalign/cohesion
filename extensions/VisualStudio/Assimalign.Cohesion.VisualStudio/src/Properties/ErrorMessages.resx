@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
+  <data name="UnsupportedArchitecture" xml:space="preserve"><value>The Cohesion host requires x64 or Arm64 Windows.</value></data>
+  <data name="HostStartFailed" xml:space="preserve"><value>Could not start the Cohesion host.</value></data>
+  <data name="HostDisconnected" xml:space="preserve"><value>The Cohesion host disconnected.</value></data>
+  <data name="HostResponseInvalid" xml:space="preserve"><value>The Cohesion host sent an invalid response.</value></data>
+  <data name="ContractVersionMismatch" xml:space="preserve"><value>The Cohesion host uses an incompatible contract version.</value></data>
+  <data name="InvalidSettings" xml:space="preserve"><value>Expected a JSON object keyed by tool id in ide-settings.json.</value></data>
+</root>

@@ -63,7 +63,7 @@ Developer tooling lives under `tooling/` — the `cohesion` CLI, repository dev 
 
 ## Extensions
 
-IDE and platform integrations live under `extensions/` — the Visual Studio extension. The `dotnet new` project templates live under [`tooling/templates/`](tooling/templates/).
+The [Visual Studio extension](extensions/VisualStudio/README.md) browses Cohesion tools and runs queries in Visual Studio 2026. The `dotnet new` project templates live under [`tooling/templates/`](tooling/templates/).
 
 # Repository Structure
 
