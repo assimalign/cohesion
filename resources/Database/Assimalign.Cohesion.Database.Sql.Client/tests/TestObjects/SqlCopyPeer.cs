@@ -35,8 +35,8 @@ internal sealed class SqlCopyPeer : IAsyncDisposable
             _ = await channel.Reader.ReadFrameAsync(_lifetime.Token);
             await Send(ProtocolMessageType.Ready, channel.Negotiate(response == "legacy" ? new ProtocolVersion(2, 0) : ProtocolVersion.Current,
                 response == "legacy" ? [] : response == "bad-ready"
-                    ? [SqlProtocol.OutboundStream.Name, ProtocolCapability.TransactionStatus.Name]
-                    : [SqlProtocol.OutboundStream.Name]).Encode());
+                    ? [SqlProtocol.OutboundWindow.Name, ProtocolCapability.TransactionStatus.Name]
+                    : [SqlProtocol.OutboundWindow.Name]).Encode());
             while (await channel.Reader.ReadFrameAsync(_lifetime.Token) is { } request)
             {
                 if (request.Type == ProtocolMessageType.Terminate) { return; }
@@ -47,18 +47,23 @@ internal sealed class SqlCopyPeer : IAsyncDisposable
                     continue;
                 }
                 if (response == "bad-start") { await Send((ProtocolMessageType)81, new byte[] {1}); return; }
-                await Send((ProtocolMessageType)81, ReadOnlyMemory<byte>.Empty);
-                if (response == "unexpected-ack") { await Send((ProtocolMessageType)84, ReadOnlyMemory<byte>.Empty); return; }
+                if (response == "empty-start") { await Send((ProtocolMessageType)81, ReadOnlyMemory<byte>.Empty); return; }
+                if (response == "zero-window") { await Send((ProtocolMessageType)81, new byte[4]); return; }
+                // A different window makes the client follow CopyStart even on the late-error path.
+                await Send((ProtocolMessageType)81, new ProtocolCopyStartMessage(2).Encode());
+                if (response == "unexpected-ack") { await Send((ProtocolMessageType)84, new ProtocolCopyAcknowledgedMessage(0).Encode()); return; }
                 if (response == "oversize") { await Send((ProtocolMessageType)82, new byte[16385]); return; }
                 if (response == "empty") { await Send((ProtocolMessageType)82, ReadOnlyMemory<byte>.Empty); return; }
                 if (response == "truncated") { return; }
-                await Send((ProtocolMessageType)82, new byte[] {(byte)'1', (byte)'\n'});
+                await Send((ProtocolMessageType)82, new byte[] {(byte)'1'});
+                await Send((ProtocolMessageType)82, new byte[] {(byte)'\n'});
                 if (response == "error-before-ack")
                 {
                     await Send(ProtocolMessageType.Error, new ProtocolErrorMessage(ProtocolErrorCode.ExecutionFailure, "CS05007: injected cast failure.").Encode());
                 }
                 var acknowledged = await channel.Reader.ReadFrameAsync(_lifetime.Token);
-                if (acknowledged is not { } ack || ack.Type != (ProtocolMessageType)SqlProtocolMessageType.CopyAcknowledged || !ack.Payload.IsEmpty)
+                if (acknowledged is not { } ack || ack.Type != (ProtocolMessageType)SqlProtocolMessageType.CopyAcknowledged ||
+                    ProtocolCopyAcknowledgedMessage.Decode(ack.Payload.Span).FrameCount != 2)
                 { throw new InvalidOperationException("Expected COPY delivery acknowledgment."); }
                 if (response == "error-before-ack") { return; }
                 if (response is "error" or "bad-ready")

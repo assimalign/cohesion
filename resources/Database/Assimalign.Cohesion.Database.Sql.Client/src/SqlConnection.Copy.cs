@@ -14,8 +14,10 @@ namespace Assimalign.Cohesion.Database.Sql.Client;
 
 public sealed partial class SqlConnection
 {
-    /// <summary>Streams a snapshot-consistent table export into a caller-owned destination.</summary>
-    /// <param name="statement">A COPY table TO STDOUT statement selecting text or CSV options.</param>
+    /// <summary>
+    /// Streams a snapshot-consistent table or query export into a caller-owned destination.
+    /// </summary>
+    /// <param name="statement">A COPY TO STDOUT statement selecting text or CSV options.</param>
     /// <param name="destination">The writable destination; it remains open on every outcome.</param>
     /// <param name="cancellationToken">Cancellation token for the complete exchange and destination writes.</param>
     /// <returns>The verified number of exported data rows, excluding an optional header.</returns>
@@ -47,7 +49,7 @@ public sealed partial class SqlConnection
         SqlCopyExchange? exchange = null;
         try
         {
-            if (!_connection.Capabilities.Contains(SqlProtocol.OutboundStream.Name))
+            if (!_connection.Capabilities.Contains(SqlProtocol.OutboundWindow.Name))
             {
                 throw new DatabaseClientException(ProtocolErrorCode.ExecutionFailure, ErrorMessages.CopyCapabilityRequired,
                     [new ProtocolDiagnostic(ProtocolDiagnosticSeverity.Error, "CS05096", ErrorMessages.CopyCapabilityRequired, null, null, 1)], null);

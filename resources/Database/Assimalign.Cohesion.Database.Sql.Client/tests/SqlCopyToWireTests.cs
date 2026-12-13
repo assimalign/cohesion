@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.Tracing;
 using System.IO;
 using System.Linq;
 using System.Runtime.CompilerServices;
@@ -17,6 +18,7 @@ using Assimalign.Cohesion.Database.Client;
 using Assimalign.Cohesion.Database.Protocol;
 using Assimalign.Cohesion.Database.Sql.Protocol;
 using Assimalign.Cohesion.Database.Transactions;
+using Assimalign.Cohesion.Testing;
 
 namespace Assimalign.Cohesion.Database.Sql.Client.Tests;
 
@@ -37,12 +39,18 @@ public sealed class SqlCopyToWireTests
         await using var connection = await harness.Client.ConnectAsync(timeout.Token);
         using var csv = new MemoryStream();
         using var text = new MemoryStream();
+        using var queryCsv = new MemoryStream();
+        using var queryText = new MemoryStream();
         // Act
         (await connection.CopyToAsync("COPY users(name,id) TO STDOUT (FORMAT csv, HEADER, FORCE_QUOTE *)", csv, timeout.Token)).ShouldBe(2);
         (await connection.CopyToAsync("COPY users TO STDOUT", text, timeout.Token)).ShouldBe(2);
+        (await connection.CopyToAsync("COPY (SELECT name,id FROM users ORDER BY id) TO STDOUT (FORMAT csv, HEADER, FORCE_QUOTE *)", queryCsv, timeout.Token)).ShouldBe(2);
+        (await connection.CopyToAsync("COPY (SELECT * FROM users ORDER BY id) TO STDOUT", queryText, timeout.Token)).ShouldBe(2);
         // Assert
         Encoding.UTF8.GetString(csv.ToArray()).ShouldBe("name,id\n\"ada\",\"1\"\n\"grace\",\"2\"\n");
         Encoding.UTF8.GetString(text.ToArray()).ShouldBe("1\tada\t100\n2\tgrace\t200\n");
+        queryCsv.ToArray().ShouldBe(csv.ToArray());
+        queryText.ToArray().ShouldBe(text.ToArray());
         (await connection.ExecuteScalarAsync<long>(new SqlCommand("SELECT COUNT(*) FROM users"), cancellationToken: timeout.Token)).ShouldBe(2);
         connection.IsOpen.ShouldBeTrue();
         csv.CanWrite.ShouldBeTrue();
@@ -79,6 +87,45 @@ public sealed class SqlCopyToWireTests
         connection.IsOpen.ShouldBeTrue();
         (await connection.ExecuteScalarAsync<long>(new SqlCommand("SELECT COUNT(*) FROM users"), cancellationToken: timeout.Token)).ShouldBe(code == "CS04075" ? 3 : 2);
         if (code == "CS04075") { await connection.ExecuteAsync("ROLLBACK", cancellationToken: timeout.Token); }
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Sql.Client] - COPY waits for the eighth destination write before acknowledging")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CopyToAsync_BlockedWindow_ShouldWithholdCreditUntilDelivered(bool tcp)
+    {
+        // Arrange
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        await using var harness = await SqlClientTestHarness.StartAsync(tcp: tcp);
+        await using var connection = await harness.Client.ConnectAsync(timeout.Token);
+        using var destination = new SqlCopyWireGate { BlockAt = 8 };
+        var source = EventSource.GetSources().Single(item => item.Name == "Assimalign.Cohesion.Database.Protocol");
+        using var events = new EventSourceRecorder(source, EventLevel.Verbose);
+        int[] Written(string tag) => events.Events
+            .Where(item => item.EventName == "FrameWritten" && Equals(item.Payload![0], tag))
+            .Select(item => (int)item.Payload![1]!).ToArray();
+
+        // Act
+        var copying = connection.CopyToAsync(SqlCopyWireProbe.WindowQuery, destination, timeout.Token).AsTask();
+        try
+        {
+            await destination.Entered.Task.WaitAsync(timeout.Token);
+            // A reader can resume before the server publishes FrameWritten. The client's
+            // own write events are synchronous and already visible at destination entry.
+            while (Written("82").Length < 8) { timeout.Token.ThrowIfCancellationRequested(); await Task.Yield(); }
+            destination.Length.ShouldBe(7L * 16384);
+            Written("82").ShouldBe(Enumerable.Repeat(16384, 8));
+            Written("84").ShouldBeEmpty();
+        }
+        finally { destination.Release.TrySetResult(); }
+
+        // Assert
+        (await copying).ShouldBe(2);
+        Written("82").ShouldBe(Enumerable.Repeat(16384, 16).Append(2));
+        Written("84").ShouldBe(new[] { 8, 8 });
+        string row = new string('x', 8 * 16384) + "\n";
+        destination.ToArray().ShouldBe(Encoding.UTF8.GetBytes(row + row));
+        connection.IsOpen.ShouldBeTrue();
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql.Client] - COPY: large export uses a snapshot while concurrent writes complete")]
@@ -239,6 +286,8 @@ public sealed class SqlCopyToWireTests
 
     [Theory(DisplayName = "Cohesion Test [Sql.Client] - COPY: malformed or incomplete streams never certify success")]
     [InlineData("bad-start")]
+    [InlineData("empty-start")]
+    [InlineData("zero-window")]
     [InlineData("unexpected-ack")]
     [InlineData("oversize")]
     [InlineData("empty")]
@@ -314,7 +363,7 @@ public sealed class SqlCopyToWireTests
             await core.ExecuteAsync(new BadAcknowledgment(wrongType), timeout.Token));
         // Assert
         error.Code.ShouldBe(ProtocolErrorCode.ProtocolViolation);
-        error.Message.ShouldContain("CK07005", Case.Sensitive);
+        error.Message.ShouldContain("CS07002", Case.Sensitive);
         while (harness.Server.Sessions.Count != 0) { await Task.Delay(1, timeout.Token); }
         harness.Engine.TryGetDatabase("app", out var database).ShouldBeTrue();
         Coordinator(database!).GetOpenContexts().ShouldBeEmpty();
@@ -327,12 +376,15 @@ public sealed class SqlCopyToWireTests
         protected override async ValueTask<string> ExecuteCoreAsync(ProtocolFrameReader reader, ProtocolFrameWriter writer, CancellationToken cancellationToken)
         {
             await writer.WriteFrameAsync(new ProtocolFrame((ProtocolMessageType)SqlProtocolMessageType.CopyTo,
-                new ProtocolCopyToMessage("COPY users TO STDOUT").Encode()), cancellationToken);
+                new ProtocolCopyToMessage(SqlCopyWireProbe.WindowQuery).Encode()), cancellationToken);
             await writer.FlushAsync(cancellationToken);
             (await reader.ReadFrameAsync(cancellationToken))!.Value.Type.ShouldBe((ProtocolMessageType)SqlProtocolMessageType.CopyStart);
-            (await reader.ReadFrameAsync(cancellationToken))!.Value.Type.ShouldBe((ProtocolMessageType)SqlProtocolMessageType.CopyData);
+            for (int i = 0; i < 8; i++)
+            {
+                (await reader.ReadFrameAsync(cancellationToken))!.Value.Type.ShouldBe((ProtocolMessageType)SqlProtocolMessageType.CopyData);
+            }
             await writer.WriteFrameAsync(new ProtocolFrame((ProtocolMessageType)(_wrongType ? SqlProtocolMessageType.CopyStart : SqlProtocolMessageType.CopyAcknowledged),
-                _wrongType ? ReadOnlyMemory<byte>.Empty : new byte[] { 1 }), cancellationToken);
+                _wrongType ? new ProtocolCopyStartMessage(8).Encode() : new byte[] { 1 }), cancellationToken);
             await writer.FlushAsync(cancellationToken);
             var frame = await reader.ReadFrameAsync(cancellationToken) ?? throw new IOException("Missing protocol refusal.");
             frame.Type.ShouldBe(ProtocolMessageType.Error);

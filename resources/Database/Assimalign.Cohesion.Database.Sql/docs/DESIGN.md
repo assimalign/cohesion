@@ -1049,13 +1049,38 @@ reservations before the enclosing statement releases its snapshot and admission.
 The encoder uses its existing 16 KiB UTF-8 buffer and space for the current rendered
 row. A registered cast determines the length of its rendered value.
 
-The server's separately negotiated sql.outbound-stream exchange uses Sql.Protocol frames 80-84
-and Database.Client's existing framed exchange admission. The client copies bounded frames
-directly to its supplied destination.
-Each data frame has an empty delivery acknowledgment; the one-frame window bounds queued bytes
-even on transports without backpressure. Success certifies row/byte counts; terminal statement
-Errors before CopyStart preserve the connection/transaction. Late Errors retain their diagnostic
-and partial destination bytes, but discard the transfer to avoid racing a pending acknowledgment.
+Remote COPY uses the separately negotiated `sql.outbound-window` capability and
+[Sql.Protocol frames 80–84](../../Assimalign.Cohesion.Database.Sql.Protocol/docs/DESIGN.md).
+The streaming API requires this capability before sending a request. Without it,
+the server refuses a CopyTo request with CS05096 before CopyStart and accepts the
+next request. Ordinary Execute has no export destination and also returns CS05096
+for COPY. The same Ready status rules apply to both refusals.
+
+CopyStart advertises eight frames. The client writes each CopyData directly to its
+destination and sends the cumulative number delivered after every eight successful writes.
+Before sending another data frame, the server compares frames sent with frames acknowledged.
+A difference of eight blocks the next send. Thus at most eight frames (131,072 payload bytes)
+can await delivery on any transport. The encoder can fill its one reusable buffer while the
+window is full. The server sends CopyComplete with the row and byte totals as soon as the
+encoder finishes, even at an exact window boundary.
+
+The session pump lends its reader to COPY only while waiting for credit. Acknowledgments
+must stay between the previous count and the number sent. Repeating the previous count
+grants no credit and leaves the same 30-second deadline running. Progress ends the wait.
+Only the next full-window wait starts a new deadline. Expiry (CS07001) and invalid
+acknowledgments (CS07002) are terminal protocol errors. A canceled read may have consumed
+part of a frame, so the session cannot resume. Delivery unwinds the spool, charges,
+snapshot and admission before the server tries to write a terminal error.
+
+When an export ends and the session stays open, the ready loop allows one final
+acknowledgment if the number of frames sent is a positive multiple of eight and exceeds
+the acknowledged count. It accepts the exact number sent as the next inbound frame. This
+lets an acknowledgment in transit cross CopyComplete or the statement Error for a failed
+export. Every other acknowledgment outside COPY ends the session with CS07002.
+
+Statement errors before CopyStart preserve the connection and transaction. For a later statement
+error, the SQL client surfaces the diagnostic, leaves partial destination bytes in place and discards
+the rental.
 Incomplete responses, cancellation and destination failures discard the rental. COPY drains the
 existing negotiated Ready postamble; ordinary Execute framing, protocol version and disk formats
 remain unchanged. EOF or peer-close cancellation while awaiting a delivery acknowledgment closes as PeerClosed; malformed
@@ -1076,14 +1101,16 @@ See Sql.Language DIALECT for defaults, PostgreSQL references and representation 
 | CS05045 | Malformed Unicode in rendered text (existing result-encoding condition) |
 | CS05095 | Streaming API received another statement kind |
 | CS05096 | Missing export sink or negotiated capability |
-| CK07005 | Invalid export envelope/order/counters |
+| CS07001 | No progress for 30 seconds waiting for credit at a full COPY window |
+| CS07002 | Invalid, out-of-order or unexpected COPY acknowledgment |
+| CK07005 | Invalid export request or response envelope, order or counters |
 
 The conformance corpus covers every storage scalar, independent PostgreSQL field escaping,
 selected/default columns, early failures, bounded byte progress, both wire transports and
 counter-driven non-parallel writer overlap. Frame/acknowledgment counts scale with encoded bytes,
 and visited-page counts and minimum-of-three allocation ceilings exclude unrelated-table growth.
-Existing SQL Release guards continue to cover ordinary requests. Acknowledgment waits have no
-independent deadline, as with ordinary SELECT delivery; a delivery deadline remains a follow-up.
+Existing SQL Release guards continue to cover ordinary requests. The delivery deadline applies
+only to COPY. Ordinary SELECT delivery is unchanged.
 
 ## Named savepoint integration (#1726, XT-4)
 

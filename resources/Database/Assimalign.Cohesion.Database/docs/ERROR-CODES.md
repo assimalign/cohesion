@@ -387,7 +387,7 @@ structured-carrier messages remain unprefixed.
 | New (#1722, SQ-N2) | CS05093 | SQL/JSON result cardinality or scalar-kind violation (22034/2203B) |
 | New (#1722) | CS05094 | SQL/JSON path size, statement work, transient result memory or per-value JSONB normalization budget exceeded (54000) |
 | New (#1724, SQ-C1) | CS05095 | A streaming COPY consumer was given another statement kind |
-| New (#1724, SQ-C1) | CS05096 | COPY TO requires its SQL outbound-stream capability and consumer API |
+| New (#1724) | CS05096 | COPY TO requires the `sql.outbound-window` capability and consumer API |
 | New (#1792, SQ-J3 fix) | CS05097 | Syntactic or expanded target list exceeds 1,664 entries (54011); reports limit and attempted count |
 | New | CS05098 | Deferred foreign-key checks and their rollback records exceed the transaction memory budget |
 | New | CS05099 | The deterministic work charge for one regular-expression evaluation exceeds its limit |
@@ -679,10 +679,12 @@ and invariant exceptions and lower child-root typed failures retain their docume
 | CK06006 | Write admission paused for a pending journal checkpoint; persistent failures retain the offline window (#1283) | — |
 | CK07003 | Session operations overlap | — |
 | CK07004 | Session is closed | — |
-| CK07005 | SQL outbound stream has invalid request parameters, ordering, payload size or terminal counters | — |
+| CK07005 | SQL export has invalid request parameters, response ordering, payload size or terminal counters | — |
 | CS06059 | Persisted SQL catalog metadata is malformed | XX001 |
 | CS06060 | SQL catalog metadata format/version is unsupported | 0A000 |
 | CS06061 | Sequence catalog definition, reservation or ownership is malformed | XX001 |
+| CS07001 | A full COPY window waited 30 seconds without delivery progress | — |
+| CS07002 | A COPY acknowledgment is malformed, decreases, exceeds the frames sent or arrives out of order | — |
 | CD04102 | Catalog snapshot conflict | — |
 | CD04103 | Expected document version differs | — |
 | CD04104 | No explicit document transaction is open for COMMIT or ROLLBACK (#1725) | — |

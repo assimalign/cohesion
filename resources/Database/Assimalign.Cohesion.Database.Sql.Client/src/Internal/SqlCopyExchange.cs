@@ -30,10 +30,12 @@ internal sealed class SqlCopyExchange : DatabaseProtocolExchange<long>
             new ProtocolCopyToMessage(_statement).Encode()), cancellationToken).ConfigureAwait(false);
         await writer.FlushAsync(cancellationToken).ConfigureAwait(false);
         var frame = await ReadAsync(reader, cancellationToken).ConfigureAwait(false);
-        if (_diagnostics || frame.Type != (ProtocolMessageType)SqlProtocolMessageType.CopyStart || !frame.Payload.IsEmpty)
+        if (_diagnostics || frame.Type != (ProtocolMessageType)SqlProtocolMessageType.CopyStart)
         { throw new ProtocolException(ErrorMessages.CopyStreamInvalid); }
+        int window = ProtocolCopyStartMessage.Decode(frame.Payload.Span).WindowSize;
         Started = true;
         long bytes = 0;
+        long delivered = 0;
         while (true)
         {
             frame = await ReadAsync(reader, cancellationToken).ConfigureAwait(false);
@@ -53,9 +55,15 @@ internal sealed class SqlCopyExchange : DatabaseProtocolExchange<long>
             try { await _destination.WriteAsync(frame.Payload, cancellationToken).ConfigureAwait(false); }
             catch (Exception exception) when (exception is not (OperationCanceledException or OutOfMemoryException))
             { throw new SqlCopyDeliveryException(exception); }
-            await writer.WriteFrameAsync(new ProtocolFrame((ProtocolMessageType)SqlProtocolMessageType.CopyAcknowledged,
-                ReadOnlyMemory<byte>.Empty), cancellationToken).ConfigureAwait(false);
-            await writer.FlushAsync(cancellationToken).ConfigureAwait(false);
+
+            // Only completed writes return credit. A partial final window needs no acknowledgment.
+            delivered++;
+            if (delivered % window == 0)
+            {
+                await writer.WriteFrameAsync(new ProtocolFrame((ProtocolMessageType)SqlProtocolMessageType.CopyAcknowledged,
+                    new ProtocolCopyAcknowledgedMessage(delivered).Encode()), cancellationToken).ConfigureAwait(false);
+                await writer.FlushAsync(cancellationToken).ConfigureAwait(false);
+            }
         }
     }
 

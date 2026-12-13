@@ -24,7 +24,7 @@ public sealed class SqlCopyToFixWireTests
     private readonly ITestOutputHelper _output;
     public SqlCopyToFixWireTests(ITestOutputHelper output) { _output = output; }
 
-    [Theory(DisplayName = "Cohesion Test [Sql.Client] - COPY: frames and acknowledgement round trips scale with bytes")]
+    [Theory(DisplayName = "Cohesion Test [Sql.Client] - COPY batches short rows by bytes and acknowledges whole windows")]
     [InlineData(false)]
     [InlineData(true)]
     public async Task CopyToAsync_ShortRows_ShouldBatchFramesByBytes(bool tcp)
@@ -46,7 +46,10 @@ public sealed class SqlCopyToFixWireTests
             int frames = 0, acknowledgments = 0;
             // Act
             await probe.SendAsync((ProtocolMessageType)SqlProtocolMessageType.CopyTo, new ProtocolCopyToMessage("COPY t" + size + " TO STDOUT").Encode(), timeout.Token);
-            (await probe.ReadAsync(timeout.Token)).Type.ShouldBe((ProtocolMessageType)SqlProtocolMessageType.CopyStart);
+            var start = await probe.ReadAsync(timeout.Token);
+            start.Type.ShouldBe((ProtocolMessageType)SqlProtocolMessageType.CopyStart);
+            int window = ProtocolCopyStartMessage.Decode(start.Payload.Span).WindowSize;
+            window.ShouldBe(8);
             ProtocolCopyCompleteMessage complete;
             while (true)
             {
@@ -60,15 +63,19 @@ public sealed class SqlCopyToFixWireTests
                 frame.Payload.Length.ShouldBeInRange(1, 16 * 1024);
                 frames++;
                 await output.WriteAsync(frame.Payload, timeout.Token);
-                await probe.SendAsync((ProtocolMessageType)SqlProtocolMessageType.CopyAcknowledged, ReadOnlyMemory<byte>.Empty, timeout.Token);
-                acknowledgments++;
+                if (frames % window == 0)
+                {
+                    await probe.SendAsync((ProtocolMessageType)SqlProtocolMessageType.CopyAcknowledged,
+                        new ProtocolCopyAcknowledgedMessage(frames).Encode(), timeout.Token);
+                    acknowledgments++;
+                }
             }
-            _output.WriteLine($"{(tcp ? "TCP" : "InMemory")} rows={size}, bytes={output.Length}, data frames={frames}, acknowledgement round trips={acknowledgments}, total server frames={frames + 2}.");
+            _output.WriteLine($"{(tcp ? "TCP" : "InMemory")} rows={size}, bytes={output.Length}, data frames={frames}, acknowledgements={acknowledgments}, total server frames={frames + 2}.");
             // Assert
             output.ToArray().ShouldBe(expected);
             complete.RowCount.ShouldBe(size);
             complete.ByteCount.ShouldBe(expected.Length);
-            acknowledgments.ShouldBe(frames);
+            acknowledgments.ShouldBe(frames / window);
             measurements.Add((frames, (expected.Length + 16383) / 16384));
         }
         foreach (var measurement in measurements) { measurement.Frames.ShouldBe(measurement.Expected); }
@@ -110,9 +117,12 @@ public sealed class SqlCopyToFixWireTests
         await using var probe = await SqlCopyWireProbe.OpenAsync(harness, tcp, timeout.Token);
         var session = harness.Server.Sessions.ShouldHaveSingleItem();
         using var events = new EventSourceRecorder(EventSource.GetSources().Single(source => source.Name == "Assimalign.Cohesion.Database.Sql"), EventLevel.Verbose);
-        await probe.SendAsync((ProtocolMessageType)SqlProtocolMessageType.CopyTo, new ProtocolCopyToMessage("COPY users TO STDOUT").Encode(), timeout.Token);
+        await probe.SendAsync((ProtocolMessageType)SqlProtocolMessageType.CopyTo, new ProtocolCopyToMessage(SqlCopyWireProbe.WindowQuery).Encode(), timeout.Token);
         (await probe.ReadAsync(timeout.Token)).Type.ShouldBe((ProtocolMessageType)SqlProtocolMessageType.CopyStart);
-        (await probe.ReadAsync(timeout.Token)).Type.ShouldBe((ProtocolMessageType)SqlProtocolMessageType.CopyData);
+        for (int i = 0; i < 8; i++)
+        {
+            (await probe.ReadAsync(timeout.Token)).Type.ShouldBe((ProtocolMessageType)SqlProtocolMessageType.CopyData);
+        }
         // Act: half close at a frame boundary, without cancelling the server lifetime.
         await probe.CloseOutputAsync();
         while (!events.Events.Any(entry => entry.EventName == "SessionClosed" && Equals(entry.Payload![0], session.Id)))

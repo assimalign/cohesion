@@ -4,7 +4,7 @@
 <resheader name="version"><value>2.0</value></resheader>
 <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
 <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
-  <data name="CopyCapabilityRequired" xml:space="preserve"><value>COPY TO requires the negotiated sql.outbound-stream capability.</value></data>
+  <data name="CopyCapabilityRequired" xml:space="preserve"><value>COPY TO requires the negotiated sql.outbound-window capability.</value></data>
   <data name="CopyDeliveryFailed" xml:space="preserve"><value>COPY destination delivery failed.</value></data>
   <data name="CopyDestinationInvalid" xml:space="preserve"><value>The COPY destination must be writable.</value></data>
   <data name="CopyStreamInvalid" xml:space="preserve"><value>CK07005: The SQL export stream order, payload or terminal counters are invalid.</value></data>
