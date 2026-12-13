@@ -1,9 +1,12 @@
 <Project Sdk="Microsoft.NET.Sdk">
 	<PropertyGroup>
 		<RootNamespace>Assimalign.Cohesion.Logging</RootNamespace>
-		<Description>Debug sink for Cohesion logging. Emits structured log entries via System.Diagnostics.Debug, gated on whether a debugger is attached.</Description>
+		<Description>Debugger sink for Cohesion logging. Writes compact text via System.Diagnostics.Debugger.Log in Debug and Release builds, with an optional structured entry callback.</Description>
 	</PropertyGroup>
 	<ItemGroup>
 		<CohesionProjectReference Include="Assimalign.Cohesion.Logging" />
+	</ItemGroup>
+	<ItemGroup>
+		<CohesionSharedSource Include="Assimalign.Cohesion.Logging" Module="Formatting" />
 	</ItemGroup>
 </Project>

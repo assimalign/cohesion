@@ -1,6 +1,6 @@
 # Assimalign.Cohesion.Logging.Debug
 
-Debug-stream sink for Cohesion logging. Emits structured entries via
-`System.Diagnostics.Debug.WriteLine`, gated on whether a debugger is attached.
+Debugger sink for Cohesion logging. Sends compact text through `System.Diagnostics.Debugger.Log`
+when debugger logging is enabled. A custom callback can receive structured entries directly.
 
 See `docs/OVERVIEW.md` and `docs/DESIGN.md` for details.

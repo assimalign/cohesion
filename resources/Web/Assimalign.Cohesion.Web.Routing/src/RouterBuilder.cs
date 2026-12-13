@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.Tracing;
 using System.Globalization;
 using System.Threading;
 
@@ -61,28 +62,40 @@ public sealed class RouterBuilder : IRouterBuilder
 
         lock (_lock)
         {
-            _isClosed = true;
-
             router = _router;
-            if (router is null)
+            if (router is not null)
             {
-                // Compose the metadata attached through route and group convention builders now, so
-                // every route's final metadata is fixed before the router reads it (host constraints,
-                // route names) and later WithMetadata calls fail instead of silently not applying.
-                foreach (IRouterRoute route in _routes)
-                {
-                    if (route.Metadata is DeferredRouteMetadata deferred)
-                    {
-                        deferred.Resolve();
-                    }
-                }
-
-                router = new Router(_routes);
-                Volatile.Write(ref _router, router);
+                return router;
             }
 
-            return router;
+            _isClosed = true;
+
+            // Compose the metadata attached through route and group convention builders now, so
+            // every route's final metadata is fixed before the router reads it (host constraints,
+            // route names) and later WithMetadata calls fail instead of silently not applying.
+            foreach (IRouterRoute route in _routes)
+            {
+                if (route.Metadata is DeferredRouteMetadata deferred)
+                {
+                    deferred.Resolve();
+                }
+            }
+
+            router = new Router(_routes);
+            Volatile.Write(ref _router, router);
         }
+
+        // Event listeners run synchronously. The published router already owns the fixed table.
+        WebRoutingEventSource diagnostics = WebRoutingEventSource.Log;
+        if (diagnostics.IsEnabled(EventLevel.Verbose, EventKeywords.None))
+        {
+            foreach (IRouterRoute route in router.Routes)
+            {
+                diagnostics.RouteMapped(route);
+            }
+        }
+
+        return router;
     }
 
     /// <summary>

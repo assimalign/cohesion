@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Threading;
+
 using Assimalign.Cohesion.Logging.Internal;
 
 namespace Assimalign.Cohesion.Logging;
@@ -88,7 +89,7 @@ public sealed class ConsoleLoggerProvider : LoggerProvider
             }
             else
             {
-                ConsoleLogFormatter.Write(entry, writer, _options);
+                LogEntryTextFormatter.Write(entry, writer, _options.IncludeAttributes, _options.IncludeException, _options.IncludeParentId);
             }
 
             writer.Flush();

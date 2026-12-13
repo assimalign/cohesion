@@ -21,20 +21,20 @@ public sealed class ConsoleLoggerOptions
     public TextWriter? ErrorOutput { get; set; }
 
     /// <summary>
-    /// When <see langword="true"/>, the provider includes the entry's structured attributes in
-    /// the rendered output. Defaults to <see langword="true"/>.
+    /// When <see langword="true"/>, the built-in formatter writes structured attributes on
+    /// an indented continuation line. Defaults to <see langword="false"/>.
     /// </summary>
-    public bool IncludeAttributes { get; set; } = true;
+    public bool IncludeAttributes { get; set; }
 
     /// <summary>
-    /// When <see langword="true"/>, the provider includes the entry's exception (if any) in the
-    /// rendered output. Defaults to <see langword="true"/>.
+    /// When <see langword="true"/>, the built-in formatter writes the entry's exception on
+    /// indented continuation lines. Defaults to <see langword="true"/>.
     /// </summary>
     public bool IncludeException { get; set; } = true;
 
     /// <summary>
-    /// When <see langword="true"/>, the provider includes the parent log id in the rendered
-    /// output. Defaults to <see langword="false"/>.
+    /// When <see langword="true"/>, the built-in formatter writes the parent log id on the
+    /// indented details line, alongside any displayed attributes. Defaults to <see langword="false"/>.
     /// </summary>
     public bool IncludeParentId { get; set; }
 

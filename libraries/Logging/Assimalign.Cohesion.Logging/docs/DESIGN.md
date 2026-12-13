@@ -7,6 +7,11 @@ log event looks like, how loggers are created and cached, how scopes nest, how e
 contribute attributes, and how an optional per-entry filter gates fan-out. Transports
 (console, debug, file, structured collectors) live in sibling packages.
 
+The console and debugger providers compile the stateless `Formatting` module from
+`shared/Formatting/` for their default text output. The renderer shortens Cohesion category
+names for display. Filtering and structured entry consumers use the full category. Attribute
+output is opt-in because forwarded attributes often repeat information in the message.
+
 ## Architecture
 
 ```text
@@ -204,12 +209,10 @@ The factory owns its forwarders:
 
 There is deliberately no start or stop. Forwarding is active for the forwarder's whole lifetime.
 
-`ILoggerFactoryBuilder.HasForwarders` lets a hosting composition preserve an application's own
-forwarding before adding a default. It reports whether any registration exists, without invoking
-the registration or building the factory. `LoggerFactoryBuilder` reads its registration count.
-The interface supplies a default `false` implementation so existing custom builders remain source
-compatible; a custom builder that supports forwarders should override the probe. This additive
-surface follows owner decision 49 (#1399), rather than exposing the builder's mutable registrations.
+`LoggerFactoryBuilder.HasForwarders` and `LoggerFactoryBuilder.HasProviders` read their respective
+registration counts so hosting can preserve application registrations before adding defaults and
+building the factory. The properties live only on the concrete builder because hosting composes
+that type and an interface default would report `false` even when another builder has registrations.
 
 An asynchronous `StartAsync`/`StopAsync` contract was considered and rejected (#1036), for four reasons:
 

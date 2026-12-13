@@ -8,28 +8,34 @@ namespace Assimalign.Cohesion.Logging;
 public sealed class DebugLoggerOptions
 {
     /// <summary>
-    /// When <see langword="true"/>, the provider emits entries only while a debugger is
-    /// attached. When <see langword="false"/>, the provider always emits (useful for tests).
-    /// Defaults to <see langword="true"/>.
+    /// When <see langword="true"/>, the provider checks for an attached debugger when deciding
+    /// whether an entry is enabled. Defaults to <see langword="true"/>.
     /// </summary>
+    /// <remarks>
+    /// This option applies to the default debugger path, which writes when debugger logging is
+    /// available. A configured <see cref="Writer"/> receives enabled entries regardless of debugger attachment.
+    /// </remarks>
     public bool EmitOnlyWhenDebuggerAttached { get; set; } = true;
 
     /// <summary>
-    /// When <see langword="true"/>, the provider includes the entry's structured attributes in
-    /// the rendered output. Defaults to <see langword="true"/>.
+    /// When <see langword="true"/>, the built-in formatter writes structured attributes on
+    /// an indented continuation line. Defaults to <see langword="false"/>.
     /// </summary>
-    public bool IncludeAttributes { get; set; } = true;
+    public bool IncludeAttributes { get; set; }
 
     /// <summary>
-    /// When <see langword="true"/>, the provider includes the entry's exception (if any) in the
-    /// rendered output. Defaults to <see langword="true"/>.
+    /// When <see langword="true"/>, the built-in formatter writes the entry's exception on
+    /// indented continuation lines. Defaults to <see langword="true"/>.
     /// </summary>
     public bool IncludeException { get; set; } = true;
 
     /// <summary>
-    /// Optional callback that receives the rendered line. When set, the provider uses it instead
-    /// of <c>System.Diagnostics.Debug.WriteLine</c>. Use this for tests, or to redirect to a
-    /// captured debug listener.
+    /// Optional callback that receives each enabled <see cref="ILoggerEntry"/> directly.
     /// </summary>
-    public Action<string>? Writer { get; set; }
+    /// <remarks>
+    /// The callback receives the original entry and controls how to render it.
+    /// <see cref="IncludeAttributes"/> and <see cref="IncludeException"/> apply only to text
+    /// sent to the debugger.
+    /// </remarks>
+    public Action<ILoggerEntry>? Writer { get; set; }
 }

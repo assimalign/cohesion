@@ -32,7 +32,7 @@ and the scope lifecycle. Concrete sinks live in sibling packages.
 | --- | --- |
 | `Assimalign.Cohesion.Logging` | Foundation contracts + factory composition. |
 | `Assimalign.Cohesion.Logging.Console` | Console sink. |
-| `Assimalign.Cohesion.Logging.Debug` | `System.Diagnostics.Debug` sink. |
+| `Assimalign.Cohesion.Logging.Debug` | `System.Diagnostics.Debugger.Log` sink with a structured writer option. |
 | `Assimalign.Cohesion.Logging.EventSource` | Bridge: forwards `System.Diagnostics.Tracing` events (every Cohesion library's internal event source by default) into a factory. |
 
 Future providers (file rolling, structured collectors, OpenTelemetry bridge) live in their
@@ -57,8 +57,10 @@ own packages and depend on the foundation.
 - `ILoggerFactory` / `LoggerFactory` - root cache + fan-out with per-provider rule gating. Exposes
   its composition as read-only views: `Providers`, `Enrichers`, `Rules`, `Forwarders`.
   `LoggerFactory.Create(string)` returns the concrete `Logger` via covariant return.
-- `ILoggerFactoryBuilder` / `LoggerFactoryBuilder` - fluent registration; `HasForwarders` reports
-  whether an application already registered forwarding so hosting defaults can preserve it.
+- `ILoggerFactoryBuilder` / `LoggerFactoryBuilder` - fluent registration.
+  `LoggerFactoryBuilder.HasForwarders` and `LoggerFactoryBuilder.HasProviders` live only on the
+  concrete builder because hosting composes it and an interface default would report `false` even
+  when another builder has registrations.
 - `LoggerFactoryOptions` - mutable configuration shape consumed by the factory.
 - `ILoggerEnricher` - attribute pipeline.
 - `ILoggerForwarder` - a component that writes entries into the factory from an outside source

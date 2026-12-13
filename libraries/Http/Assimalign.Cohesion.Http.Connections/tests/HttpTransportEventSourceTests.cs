@@ -2,6 +2,12 @@ using System;
 using System.Diagnostics.CodeAnalysis;
 using System.Diagnostics.Tracing;
 using System.Linq;
+using System.Net;
+using System.Net.Quic;
+using System.Net.Security;
+using System.Net.Sockets;
+using System.Runtime.Versioning;
+using System.Security.Cryptography.X509Certificates;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -9,7 +15,11 @@ using Shouldly;
 using Xunit;
 
 using Assimalign.Cohesion.Connections;
+using Assimalign.Cohesion.Connections.Quic;
+using Assimalign.Cohesion.Connections.Security;
+using Assimalign.Cohesion.Connections.Tcp;
 using Assimalign.Cohesion.Http.Connections.Internal;
+using Assimalign.Cohesion.Http.Connections.Tests.TestObjects;
 using Assimalign.Cohesion.Testing;
 
 namespace Assimalign.Cohesion.Http.Connections.Tests;
@@ -48,6 +58,129 @@ public class HttpTransportEventSourceTests
         // Assert
         manifest.ShouldNotBeNull();
         manifest.ShouldContain("Assimalign.Cohesion.Http.Connections", Case.Sensitive);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Http.Connections] - Transport EventSource: Should report the bound HTTP/1.1 TCP address")]
+    public async Task BindAsync_WithCleartextTcp_ShouldReportTheBoundAddressAsync()
+    {
+        // Arrange
+        using EventSourceRecorder events = new(HttpTransportEventSource.Log, EventLevel.Informational);
+        TcpConnectionListener transport = CreateTcpListener();
+        await using HttpConnectionListener listener = HttpConnectionListener.Create(options => options.UseHttp1(transport));
+
+        // Act
+        await listener.BindAsync(CancellationToken.None);
+
+        // Assert
+        ((IPEndPoint)transport.EndPoint).Port.ShouldBeGreaterThan(0);
+        AssertEndPointBound(GetBoundEvents(events, listener.Id).ShouldHaveSingleItem(), listener.Id, "http", transport.EndPoint, "1.1");
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Http.Connections] - Transport EventSource: Should report TLS addresses and their configured protocols in registration order")]
+    public async Task BindAsync_WithTlsListeners_ShouldReportHttpsAndTheirProtocolsAsync()
+    {
+        // Arrange
+        using EventSourceRecorder events = new(HttpTransportEventSource.Log, EventLevel.Informational);
+        using X509Certificate2 certificate = SelfSignedCertificateFactory.CreateServerCertificate();
+        IDuplexConnectionListener http2 = CreateTlsListener(certificate, SslApplicationProtocol.Http2);
+        IDuplexConnectionListener http1 = CreateTlsListener(certificate, SslApplicationProtocol.Http11);
+        IDuplexConnectionListener combined = CreateTlsListener(certificate, SslApplicationProtocol.Http2, SslApplicationProtocol.Http11);
+        await using HttpConnectionListener listener = HttpConnectionListener.Create(options =>
+        {
+            options.UseHttp2(http2);
+            options.UseHttp1(http1);
+            options.UseHttp1AndHttp2(combined);
+        });
+
+        // Act
+        await listener.BindAsync(CancellationToken.None);
+
+        // Assert
+        EventWrittenEventArgs[] bound = GetBoundEvents(events, listener.Id);
+        bound.Length.ShouldBe(3);
+        AssertEndPointBound(bound[0], listener.Id, "https", http2.EndPoint, "2");
+        AssertEndPointBound(bound[1], listener.Id, "https", http1.EndPoint, "1.1");
+        AssertEndPointBound(bound[2], listener.Id, "https", combined.EndPoint, "1.1, 2");
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Http.Connections] - Transport EventSource: Should emit no bound events when a later transport fails to bind")]
+    public async Task BindAsync_WithAnOccupiedPort_ShouldEmitNoBoundEventsAsync()
+    {
+        // Arrange
+        using EventSourceRecorder events = new(HttpTransportEventSource.Log, EventLevel.Informational);
+        await using TcpConnectionListener occupied = CreateTcpListener();
+        await occupied.BindAsync(CancellationToken.None);
+        TcpConnectionListener first = CreateTcpListener();
+        await using HttpConnectionListener listener = HttpConnectionListener.Create(options =>
+        {
+            options.UseHttp1(first);
+            options.UseHttp1(CreateTcpListener((IPEndPoint)occupied.EndPoint));
+        });
+
+        // Act
+        await Should.ThrowAsync<SocketException>(() => listener.BindAsync(CancellationToken.None).AsTask());
+
+        // Assert
+        ((IPEndPoint)first.EndPoint).Port.ShouldBeGreaterThan(0);
+        GetBoundEvents(events, listener.Id).ShouldBeEmpty();
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Http.Connections] - Transport EventSource: Should report an endpoint only once across repeated binds")]
+    public async Task BindAsync_WhenAlreadyBound_ShouldEmitNoFurtherEventsAsync()
+    {
+        // Arrange
+        using EventSourceRecorder events = new(HttpTransportEventSource.Log, EventLevel.Informational);
+        await using HttpConnectionListener listener = HttpConnectionListener.Create(options => options.UseHttp1(CreateTcpListener()));
+        await listener.BindAsync(CancellationToken.None);
+        EventWrittenEventArgs initial = GetBoundEvents(events, listener.Id).ShouldHaveSingleItem();
+
+        // Act
+        await listener.BindAsync(CancellationToken.None);
+
+        // Assert
+        GetBoundEvents(events, listener.Id).ShouldHaveSingleItem().ShouldBeSameAs(initial);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Http.Connections] - Transport EventSource: Should report an HTTPS QUIC address after stream addresses")]
+    [SupportedOSPlatform("windows")]
+    [SupportedOSPlatform("linux")]
+    [SupportedOSPlatform("macos")]
+    public async Task BindAsync_WithQuicAndTcp_ShouldReportStreamsBeforeQuicAsync()
+    {
+        if (!QuicListener.IsSupported)
+        {
+            return;
+        }
+
+        // Arrange
+        using CancellationTokenSource timeout = new(TimeSpan.FromSeconds(10));
+        using EventSourceRecorder events = new(HttpTransportEventSource.Log, EventLevel.Informational);
+        using X509Certificate2 certificate = SelfSignedCertificateFactory.CreateServerCertificate();
+        QuicConnectionListener quic = new(new QuicConnectionListenerOptions
+        {
+            EndPoint = new IPEndPoint(IPAddress.Loopback, 0),
+            ServerAuthenticationOptions = new SslServerAuthenticationOptions
+            {
+                ServerCertificate = certificate,
+                ApplicationProtocols = [SslApplicationProtocol.Http3],
+            },
+        });
+        TcpConnectionListener tcp = CreateTcpListener();
+        await using HttpConnectionListener listener = HttpConnectionListener.Create(options =>
+        {
+            options.UseHttp3(quic);
+            options.UseHttp1(tcp);
+        });
+
+        // Act
+        await listener.BindAsync(timeout.Token);
+
+        // Assert
+        ((IPEndPoint)quic.EndPoint).Port.ShouldBeGreaterThan(0);
+        EventWrittenEventArgs[] bound = GetBoundEvents(events, listener.Id);
+        bound.Length.ShouldBe(2);
+        AssertEndPointBound(bound[0], listener.Id, "http", tcp.EndPoint, "1.1");
+        AssertEndPointBound(bound[1], listener.Id, "https", quic.EndPoint, "3");
     }
 
     [Fact(DisplayName = "Cohesion Test [Http.Connections] - Transport EventSource: Should deliver every counter after a listener attaches")]
@@ -204,6 +337,36 @@ public class HttpTransportEventSourceTests
         source.StreamResets.ShouldBe(streamsBefore + 10_000);
         source.ResponseRateAborts.ShouldBe(ratesBefore + 10_000);
         source.ResponseAborts.ShouldBe(responsesBefore + 10_000);
+    }
+
+    private static TcpConnectionListener CreateTcpListener(IPEndPoint? endPoint = null)
+        => new(new TcpConnectionListenerOptions { EndPoint = endPoint ?? new IPEndPoint(IPAddress.Loopback, 0) });
+
+    private static IDuplexConnectionListener CreateTlsListener(X509Certificate2 certificate, params SslApplicationProtocol[] protocols)
+        => CreateTcpListener().UseTls(new TlsServerOptions
+        {
+            AuthenticationOptions = new SslServerAuthenticationOptions
+            {
+                ServerCertificate = certificate,
+                ApplicationProtocols = [.. protocols],
+            },
+        });
+
+    private static EventWrittenEventArgs[] GetBoundEvents(EventSourceRecorder recorder, ListenerId listenerId)
+    {
+        var events = recorder.Events;
+        events.ShouldNotContain(item => item.EventId == 0);
+        string id = listenerId.ToString();
+        return events.Where(item => item.EventId == 6 && Equals(item.Payload![0], id)).ToArray();
+    }
+
+    private static void AssertEndPointBound(EventWrittenEventArgs entry, ListenerId listenerId, string scheme, EndPoint endPoint, string protocol)
+    {
+        entry.EventId.ShouldBe(6);
+        entry.EventName.ShouldBe("EndPointBound");
+        entry.Level.ShouldBe(EventLevel.Informational);
+        entry.PayloadNames.ShouldBe(["listenerId", "scheme", "endPoint", "protocol"]);
+        entry.Payload.ShouldBe(new object?[] { listenerId.ToString(), scheme, endPoint.ToString(), protocol });
     }
 
     private static void AssertEvent(EventWrittenEventArgs[] outcomes, int eventId, string name, string[] payloadNames, object[] values)

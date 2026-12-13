@@ -1,6 +1,7 @@
 using System;
-using System.Globalization;
 using System.Collections.Generic;
+using System.Diagnostics.Tracing;
+using System.Globalization;
 using System.Net;
 using System.Runtime.ExceptionServices;
 using System.Threading;
@@ -27,7 +28,7 @@ namespace Assimalign.Cohesion.Http.Connections;
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(DebugView))]
 public sealed class HttpConnectionListener : ConnectionListener<IHttpConnection>, IHttpConnectionListener
 {
-    private readonly List<(HttpConnectionFactory Factory, IDuplexConnectionListener Listener)> _streamListeners;
+    private readonly List<(HttpConnectionFactory Factory, IDuplexConnectionListener Listener, HttpProtocol Protocol)> _streamListeners;
     private readonly List<(HttpMultiplexedConnectionFactory Factory, IMultiplexedConnectionListener Listener)> _multiplexedListeners;
     private readonly List<Task> _acceptLoops;
     private readonly Channel<HttpConnection> _acceptedConnections;
@@ -78,7 +79,7 @@ public sealed class HttpConnectionListener : ConnectionListener<IHttpConnection>
     {
         ArgumentNullException.ThrowIfNull(options);
 
-        _streamListeners = new List<(HttpConnectionFactory, IDuplexConnectionListener)>();
+        _streamListeners = new List<(HttpConnectionFactory, IDuplexConnectionListener, HttpProtocol)>();
         _multiplexedListeners = new List<(HttpMultiplexedConnectionFactory, IMultiplexedConnectionListener)>();
 
         // Snapshot the single interceptor list once (registrations after this point must not race
@@ -110,7 +111,7 @@ public sealed class HttpConnectionListener : ConnectionListener<IHttpConnection>
             }
             else
             {
-                _streamListeners.Add((registration.CreateStreamConnectionFactory(interceptors, responseInterceptors, featureCapacity), registration.CreateStreamListener()));
+                _streamListeners.Add((registration.CreateStreamConnectionFactory(interceptors, responseInterceptors, featureCapacity), registration.CreateStreamListener(), registration.Protocol));
             }
 
             protocols |= registration.Protocol;
@@ -119,7 +120,7 @@ public sealed class HttpConnectionListener : ConnectionListener<IHttpConnection>
         HttpResponseHeaderPolicy responseHeaderPolicy = options.AddDateHeader
             ? new HttpResponseHeaderPolicy(HttpResponseDateCache.For(options.DateTimeProvider))
             : HttpResponseHeaderPolicy.Disabled;
-        foreach ((HttpConnectionFactory factory, IDuplexConnectionListener _) in _streamListeners)
+        foreach (var (factory, _, _) in _streamListeners)
         {
             factory.ResponseHeaderPolicy = responseHeaderPolicy;
         }
@@ -175,7 +176,7 @@ public sealed class HttpConnectionListener : ConnectionListener<IHttpConnection>
 
             try
             {
-                foreach ((HttpConnectionFactory _, IDuplexConnectionListener listener) in _streamListeners)
+                foreach (var (_, listener, _) in _streamListeners)
                 {
                     await listener.BindAsync(cancellationToken).ConfigureAwait(false);
                 }
@@ -204,6 +205,20 @@ public sealed class HttpConnectionListener : ConnectionListener<IHttpConnection>
                 }
 
                 throw;
+            }
+
+            HttpTransportEventSource diagnostics = HttpTransportEventSource.Log;
+            if (diagnostics.IsEnabled(EventLevel.Informational, EventKeywords.None))
+            {
+                foreach (var (_, listener, protocol) in _streamListeners)
+                {
+                    diagnostics.EndPointBound(Id, listener.Capabilities.Security, listener.EndPoint, protocol);
+                }
+
+                foreach (var (_, listener) in _multiplexedListeners)
+                {
+                    diagnostics.EndPointBound(Id, ConnectionSecurity.Tls, listener.EndPoint, HttpProtocol.Http30);
+                }
             }
         }
         finally
@@ -384,7 +399,7 @@ public sealed class HttpConnectionListener : ConnectionListener<IHttpConnection>
             (disposalFailures ??= new List<Exception>()).Add(exception);
         }
 
-        foreach ((HttpConnectionFactory _, IDuplexConnectionListener listener) in _streamListeners)
+        foreach (var (_, listener, _) in _streamListeners)
         {
             try
             {
@@ -489,7 +504,7 @@ public sealed class HttpConnectionListener : ConnectionListener<IHttpConnection>
             return;
         }
 
-        foreach ((HttpConnectionFactory factory, IDuplexConnectionListener _) in _streamListeners)
+        foreach (var (factory, _, _) in _streamListeners)
         {
             factory.AltSvcHeaderValue = altSvcHeaderValue;
         }
@@ -504,7 +519,7 @@ public sealed class HttpConnectionListener : ConnectionListener<IHttpConnection>
                 return;
             }
 
-            foreach ((HttpConnectionFactory factory, IDuplexConnectionListener listener) in _streamListeners)
+            foreach (var (factory, listener, _) in _streamListeners)
             {
                 _acceptLoops.Add(RunStreamAcceptLoopAsync(factory, listener));
             }

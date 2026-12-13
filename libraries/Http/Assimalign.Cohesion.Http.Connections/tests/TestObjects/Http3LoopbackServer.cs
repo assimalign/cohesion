@@ -4,7 +4,6 @@ using System.Net;
 using System.Net.Security;
 using System.Net.Sockets;
 using System.Runtime.Versioning;
-using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Threading;
 using System.Threading.Tasks;
@@ -95,7 +94,7 @@ internal sealed class Http3LoopbackServer : IAsyncDisposable
         Action<QuicConnectionListenerOptions>? configureTransport = null)
     {
         int port = AllocateUdpPort();
-        X509Certificate2 certificate = CreateCertificate();
+        X509Certificate2 certificate = SelfSignedCertificateFactory.CreateServerCertificate();
 
         QuicConnectionListener quicListener = await QuicConnectionListener.CreateAsync(transport =>
         {
@@ -186,32 +185,5 @@ internal sealed class Http3LoopbackServer : IAsyncDisposable
         probe.Bind(new IPEndPoint(IPAddress.Loopback, 0));
 
         return ((IPEndPoint)probe.LocalEndPoint!).Port;
-    }
-
-    private static X509Certificate2 CreateCertificate()
-    {
-        using RSA rsa = RSA.Create(2048);
-        CertificateRequest request = new("CN=localhost", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
-
-        SubjectAlternativeNameBuilder subjectAlternativeNames = new();
-        subjectAlternativeNames.AddDnsName("localhost");
-        subjectAlternativeNames.AddIpAddress(IPAddress.Loopback);
-
-        request.CertificateExtensions.Add(subjectAlternativeNames.Build());
-        request.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature, critical: false));
-        request.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension(
-            new OidCollection { new Oid("1.3.6.1.5.5.7.3.1") }, // id-kp-serverAuth
-            critical: false));
-
-        using X509Certificate2 ephemeral = request.CreateSelfSigned(
-            DateTimeOffset.UtcNow.AddDays(-1),
-            DateTimeOffset.UtcNow.AddDays(10));
-
-        // Round-trip through PKCS#12 so the private key is persisted in a form the platform TLS
-        // stack (Schannel / MsQuic) accepts; a certificate with an ephemeral key is rejected on Windows.
-        return X509CertificateLoader.LoadPkcs12(
-            ephemeral.Export(X509ContentType.Pfx),
-            password: null,
-            X509KeyStorageFlags.Exportable);
     }
 }
