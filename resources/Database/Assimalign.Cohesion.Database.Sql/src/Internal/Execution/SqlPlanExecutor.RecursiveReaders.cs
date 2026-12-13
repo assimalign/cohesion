@@ -35,6 +35,7 @@ internal sealed partial class SqlPlanExecutor
                     Visit(with.Input, rescan);
                     break;
                 case SqlDistinctOnPlan distinct: Visit(distinct.Input, rescan); break;
+                case SqlLockRowsPlan locking: Visit(locking.Input, rescan); break;
                 case SqlSequenceScopePlan sequence: Visit(sequence.Input, rescan); break;
                 case SqlSubqueryPlan subquery:
                     Visit(subquery.Input, rescan);

@@ -773,6 +773,16 @@ public static partial class SqlExpressionRenderer
                 Identifier(window.Name) + " AS (" + WindowSpecification(window.Specification) + ")")));
         }
         AppendQueryTail(builder, select);
+        if (select.Locking is { } locking)
+        {
+            builder.Append(locking.IsUpdate ? " FOR UPDATE" : " FOR SHARE");
+            if (locking.Tables.Count > 0)
+            {
+                builder.Append(" OF ").Append(string.Join(", ", locking.Tables.Select(Identifier)));
+            }
+            if (locking.WaitPolicy == SqlLockWaitPolicy.NoWait) { builder.Append(" NOWAIT"); }
+            else if (locking.WaitPolicy == SqlLockWaitPolicy.SkipLocked) { builder.Append(" SKIP LOCKED"); }
+        }
         return builder.ToString();
     }
 

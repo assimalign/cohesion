@@ -54,8 +54,9 @@ internal sealed partial class SqlPlanExecutor
                     foreach (var input in readInput(node.Binding))
                     {
                         if (ReferenceEquals(node, plan.Tree) && statement.Metrics.Analysis(plan) is { } work) { work.Candidates++; }
-                        var frame = new object?[plan.Columns.Count + (dmlTarget is null ? 0 : 2)];
-                        input.CopyTo(frame, binding.Offset);
+                        var frame = new object?[(plan as SqlLockJoinPlan)?.Width ?? (plan.Columns.Count + (dmlTarget is null ? 0 : 2))];
+                        if (plan is SqlLockJoinPlan locking) { locking.CopyInput(input, node.Binding, frame); }
+                        else { input.CopyTo(frame, binding.Offset); }
                         if (node.Binding == dmlTarget) { frame[^2] = input; }
                         if ((mode & SqlJoinRowMode.StreamRoot) != 0 && ReferenceEquals(node, plan.Tree)) { yield return frame; }
                         else { Retain(node, frame, rows, dmlTarget); }
@@ -131,6 +132,7 @@ internal sealed partial class SqlPlanExecutor
                                 }
                             }
                             else { right.AsSpan(seek ? 0 : inner.Start, inner.End - inner.Start).CopyTo(joined.AsSpan(inner.Start)); }
+                            (plan as SqlLockJoinPlan)?.MergeMarks(joined, right);
                             // A seek bypasses ReadInput. Apply its local restriction once in
                             // the full ordinal frame, just as the flat seek reader does.
                             if (seek && plan is SqlSearchedJoinPlan &&

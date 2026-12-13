@@ -158,12 +158,14 @@ internal sealed partial class SqlPlanExecutor
             System.Runtime.CompilerServices.RuntimeHelpers.EnsureSufficientExecutionStack();
             ContainsLike |= plan.ContainsLike;
             _metrics = statement.Metrics;
-            if (RecursiveState is not null && StatementInput(plan) is SqlRelationPlan)
+            if (RecursiveState is not null && StatementInput(plan) is SqlRelationPlan and not SqlLockRowsPlan)
             { return await ExecuteRecursiveQueryAsync(plan, statement, cancellationToken).ConfigureAwait(false); }
             // Keep the static plan as the eligibility key; LIMIT/OFFSET initialization may
             // create a fresh execution copy on every correlated invocation.
             switch (InitializeWindow(plan, cancellationToken))
             {
+                case SqlLockRowsPlan locking:
+                    return await ExecuteLockRowsAsync(locking, statement, cancellationToken).ConfigureAwait(false);
                 case SqlWindowAggregatePlan window:
                     return await ExecuteWindowAggregateAsync(window, statement, cancellationToken).ConfigureAwait(false);
                 case SqlDistinctOnPlan distinctOn:
@@ -2096,7 +2098,7 @@ internal sealed partial class SqlPlanExecutor
         if (access is SqlIndexSeekPath seek && TryResolveSeekTree(table, seek.Index, out var index))
         {
             // DML's IX object lock stabilizes these lookups against DDL's X lock.
-            // SELECT takes no object lock: DROP removes catalog metadata before detaching
+            // An ordinary single-table SELECT takes no object lock. DROP removes catalog metadata before detaching
             // the tree. A reused name must never apply old bounds to a replacement's keys.
             // The manager and catalog directory locks are taken and released separately.
             statement.Metrics.AccessPath = $"seek:{seek.Index.Name}";

@@ -64,15 +64,11 @@ public sealed class SqlCteParserReviewRegressionTests
         error.Message!.ShouldContain("WITH RECURSIVE for MERGE", Case.Sensitive);
     }
 
-    [Theory(DisplayName = "Cohesion Test [Sql.Language] - Conformance: complete SELECT locking strengths retain CK00001")]
-    [InlineData("SELECT id FROM t FOR UPDATE;")]
+    [Theory(DisplayName = "Cohesion Test [Sql.Language] - Conformance: key-specific SELECT locking strengths retain CK00001")]
     [InlineData("SELECT id FROM t FOR NO KEY UPDATE;")]
-    [InlineData("SELECT id FROM t FOR SHARE;")]
     [InlineData("SELECT id FROM t FOR KEY SHARE;")]
-    [InlineData("SELECT id FROM t ORDER BY id LIMIT 1 FOR /* strength */ UPDATE OF t NOWAIT;")]
-    [InlineData("SELECT (SELECT id FROM t FOR UPDATE);")]
-    [InlineData("WITH r AS (SELECT id FROM t FOR UPDATE) SELECT id FROM r;")]
-    [InlineData("WITH RECURSIVE r(n) AS (SELECT 1 UNION ALL SELECT n FROM r FOR UPDATE) SELECT n FROM r;")]
+    [InlineData("SELECT id FROM t ORDER BY id LIMIT 1 FOR /* strength */ NO KEY UPDATE OF t NOWAIT;")]
+    [InlineData("SELECT (SELECT id FROM t FOR KEY SHARE);")]
     public void Parse_SelectLockingClause_ShouldReportCapability(string sql)
     {
         // Arrange / Act

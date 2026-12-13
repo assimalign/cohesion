@@ -68,6 +68,7 @@ internal sealed partial class SqlPlanExecutor
     private static (SqlRowCount? Limit, SqlRowCount? Offset) RowCounts(SqlPlan plan)
         => plan switch
         {
+            SqlLockRowsPlan p => RowCounts(p.Input),
             SqlConstantPlan p => (p.Limit, p.Offset), SqlSelectPlan p => (p.Limit, p.Offset),
             SqlSystemViewPlan p => (p.Limit, p.Offset), SqlJoinPlan p => (p.Limit, p.Offset),
             SqlDistinctOnPlan p => (p.Limit, p.Offset),
