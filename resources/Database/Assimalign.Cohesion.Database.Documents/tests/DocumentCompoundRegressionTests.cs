@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -25,16 +26,23 @@ public sealed class DocumentCompoundRegressionTests
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         var request = DocumentQueryRequest.FromOql(string.Join(" UNION ALL ", Enumerable.Repeat("SELECT RAW 1 FROM [0] AS z", 129)));
         Exception? failure = null;
+        bool completedSynchronously = false;
         using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-        var thread = new Thread(() =>
+        var thread = new Thread(() => RunWithLimitedStack(() =>
         {
-            try { session.ExecuteAsync(request, cancellation.Token).AsTask().GetAwaiter().GetResult(); }
+            try
+            {
+                var execution = session.ExecuteAsync(request, cancellation.Token);
+                completedSynchronously = execution.IsCompleted;
+                execution.AsTask().GetAwaiter().GetResult();
+            }
             catch (Exception error) { failure = error; } // Record the exact public failure from the worker.
-        }, 256 * 1024) { IsBackground = true };
+        }), 256 * 1024) { IsBackground = true };
         // Act
         thread.Start();
         thread.Join(TimeSpan.FromSeconds(30)).ShouldBeTrue();
         // Assert
+        completedSynchronously.ShouldBeTrue();
         var error = failure.ShouldBeOfType<DatabaseException>();
         error.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CD05021");
         error.InnerException.ShouldBeOfType<InsufficientExecutionStackException>();
@@ -263,6 +271,23 @@ public sealed class DocumentCompoundRegressionTests
         // Assert
         parents.ShouldBe(new[] { "shape=Columns; order_keys=1; limit=3; offset=2" });
         session.LastQueryDocumentsRead.ShouldBe(0);
+    }
+
+    // A 256 KiB request can reuse a cached 1 MiB stack. Find the runtime guard on this
+    // worker, then unwind 24 frames (about 96 KiB) before executing the statement once.
+    // In Release on Linux x64 that reached about 47 of the 128 set operators.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static int RunWithLimitedStack(Action execute)
+    {
+        const int headroomFrames = 24;
+        Span<byte> padding = stackalloc byte[4 * 1024];
+        padding[^1] = 1;
+        if (!RuntimeHelpers.TryEnsureSufficientExecutionStack()) { return 0; }
+
+        // Read the padding after recursion to keep it live across the call.
+        int frames = RunWithLimitedStack(execute) + padding[^1];
+        if (frames == headroomFrames) { execute(); }
+        return frames;
     }
 
     private static async Task<List<string>> ValuesAsync(DocumentDatabaseSession session, string query)
