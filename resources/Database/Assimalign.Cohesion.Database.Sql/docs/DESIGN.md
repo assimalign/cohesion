@@ -5673,9 +5673,8 @@ binding error and retries with fresh scopes, CTE state and subquery slots before
 Stable planning allocates no catalog capture, preserving the stored-query allocation budget.
 The system views retain their separate transaction-time snapshot. A lock-free SELECT racing
 a rename therefore uses one generation of table and index metadata. DEFAULTs bind without
-column scope and function bodies bind only parameters; persisted row expressions exclude table
-subqueries, so this base has no dependent canonical FROM text. Future views add their guard in
-#1124. SQL format 17 / table extension 6 persist the default/missing split without a legacy reader.
+column scope. Persisted row expressions exclude subqueries. Stored views and SQL functions
+with a query body protect their referenced tables and columns against rename. SQL format 17 / table extension 6 persist the default/missing split without a legacy reader.
 
 Crash-point tests reopen every recorded storage write/flush around parent and column renames
 and require complete old or new FK metadata. Ordered lock-wait tests prove stale writers refuse
@@ -6268,7 +6267,7 @@ project reference or InternalsVisibleTo change is required.
   fails if any current row exists; historical deleted versions can still read
   NULL under an older snapshot after an addition to a currently empty table.
   `DROP COLUMN` marks the column dropped in the catalog and rewrites no row
-  (#1241), described in the next item. DDL is self-committing and refused in explicit
+  (#1241), described in the next item. Table DDL is self-committing and refused in explicit
   transactions. Schema-owned tables retain their existing live-session DDL guard.
   The persisted default is the canonical SQL text of its literal (`'it''s'`, `5`,
   `TRUE`), and the value every read and INSERT coerces comes from the table
@@ -9648,7 +9647,8 @@ One immutable per-database environment merges native and SQL definitions, rebuil
 on open and definition DDL. Namespace collisions, recursive dependencies and declarations weaker
 than their called functions are refused before publication. SQL functions default to Volatile
 and CALLED ON NULL INPUT, while native shorthand keeps its strict default.
-column DEFAULT calls may be Immutable, Stable or Volatile; CHECK calls must be Immutable. SQL domain columns use E3's existing
+Column DEFAULT calls may be Immutable, Stable or Volatile if they cannot reach a query
+body. CHECK calls must be Immutable. SQL domain columns use E3's existing
 bounds and check path. Function metadata preserves domain names for parameters and results.
 SQL functions accept the parser's delimited names; native registrations retain their identifier
 name rule. Both paths retain the same reserved-name and overload admission checks.
@@ -9681,6 +9681,89 @@ Each SQL function caches a bound body per effective collation; a fixed-collation
 its variant, including domain argument/result checks, during binding. Deferred collations use
 the same cache, compiling each variant once and reusing it across rows and statements. PostgreSQL
 sets parameter collation from the invocation in `src/backend/executor/functions.c:496-505`.
+
+### Scalar query bodies
+
+A single `RETURN (SELECT ...)` uses the same one-column subplan as a scalar subquery.
+`LANGUAGE SQL` and the single-RETURN `BEGIN ATOMIC` spelling normalize to the same
+declaration. The parameter frame is the query's outer scope. Local columns win a name
+collision. CREATE expands stars and qualifies bound columns and parameters, then binds
+the rendered query again to capture its exact call vector. A caller's CTEs, aliases and
+parameters cannot enter this scope. The invoker supplies access to tables, views and
+system relations under the same rules as a stored view. No separate definer identity
+or privilege grant is stored.
+
+The function retains its parsed query and signature pins. Each statement binds a physical
+subplan per invoked body and input collation against its own catalog image. That keeps
+TRUNCATE, view replacement and the transaction's system metadata visible at the right
+boundary. The synchronous scalar entry point runs the child to completion in a private
+subquery frame. An async-local execution scope passes the original statement context
+through nested calls and restores its predecessor on exit. The child inherits the
+statement's snapshot, transaction instant, memory accounting and cancellation token.
+INSERT VALUES evaluates its rows before applying them. UPDATE SET stages every replacement
+against original values before writing. Earlier writes in the transaction remain visible.
+The scalar cardinality contract gives NULL on no rows and CS02046 on a second row.
+
+Query bodies admit STABLE and VOLATILE. Omitting the option preserves PostgreSQL's
+VOLATILE default. The engine conservatively treats the entire scalar-query form as a
+read, even when its SELECT has no FROM. Declaring it IMMUTABLE fails with CS03307.
+The same snapshot rule applies to both supported volatility levels. Built-in aggregates
+operate on that snapshot. A scalar callee must meet the caller's volatility promise.
+The read flag propagates along resolved function signatures. CHECK and partial predicates
+require immutable calls. DEFAULT additionally excludes any call reaching a query body
+(CS01076). Direct subqueries in CHECK and DEFAULT retain CS01075 and CS01076.
+Index keys are column names.
+
+A reached STABLE call executes for each row even with constant arguments. STRICT bypasses
+the child on NULL after argument checks. There is no inlining or result memoization.
+EXPLAIN keeps the ordinary enclosing scalar expression and its relational operators.
+EXPLAIN ANALYZE executes the call. Expression and subquery depth measurements combine
+the path to each resolved call with the stored body's longest paths. The configured
+expression limit and 32 subquery levels apply across wrappers and warmed view plans.
+
+PostgreSQL 16.0 at `c372fbbd8e911f2412b80a8c39d7079366565d67` supplies the references.
+See `src/backend/commands/functioncmds.c` for SQL bodies and attribute defaults,
+`executor/functions.c` for the surrounding snapshot of a read-only function,
+`optimizer/util/clauses.c` for the sublink exclusion in `inline_function`, and
+`catalog/pg_proc.c` and `catalog/dependency.c` for replacement identity and dependency
+recording. PostgreSQL trusts a declared IMMUTABLE table read. This engine rejects it
+to preserve its persisted-expression rules.
+
+### Function replacement and publication
+
+The SQL catalog stays at format 42. Record kind 10 already stores canonical body text,
+resolved calls and dependency keys. Its signature combines the normalized name with
+input storage types. A new signature adds an overload. An existing signature retains
+its identity and owner. Changing its return type, a named input or an input type within
+that signature reports CS03304, CS03305 or CS03306. Unquoted parameter names fold to
+lower case. Delimited names preserve case. The new declaration supplies the body,
+volatility and null behavior.
+
+Function bodies record table and view names and qualified column names alongside
+function and domain identities. Names survive physical table replacement. DROP TABLE,
+DROP VIEW, DROP FUNCTION, table and column renames, DROP COLUMN and ALTER COLUMN TYPE
+refuse a referenced target and name a dependent (CS03302). Cascading through a view
+cannot orphan a function. The dependency walk rejects cycles through functions,
+domains and views.
+
+Under definition admission, replacement builds a private binding environment in dependency
+order. It rechecks transitive callers, view outputs, CHECKs, DEFAULTs and partial predicates
+before any catalog write. Partial-index validation holds a shared table grant and compares
+old and proposed membership on live rows. CS03308 rejects changed membership. A conflicting
+writer or stale predicate generation requires retry (CS04064). The catalog updates the
+single record and any script receipt in one storage transaction. Only after commit does
+it publish the prepared environment and notify internal invalidation subscribers once per
+replaced or dropped signature. Readers retain their captured environment. View plan storage
+is partitioned by function catalog, so an older or private environment cannot seed a new one.
+
+An explicit transaction may stage one replacement of an existing function alongside reads.
+The transaction's memory undo entry restores the old bindings on rollback to a preceding
+savepoint. Full rollback discards the private environment. COMMIT checks the catalog
+generation again under definition admission. A competing publication fails with CS04064.
+Mixing the replacement with data writes, SET CONSTRAINTS or a second replacement reports
+CS04003, keeping the catalog as the only durable participant.
+
+### Persisted definitions and scripts
 
 Format 10 extends 9 with record kinds 10-13. Bodies, checks and defaults follow the canonical
 persisted-expression rule and carry their resolved call vectors. Function/domain metadata retains

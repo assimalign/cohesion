@@ -1616,7 +1616,9 @@ src/backend/commands/tablecmds.c:2033-2090 and src/backend/catalog/heap.c:3701-3
 ## Statement matrix
 
 With INSERT ... ON CONFLICT (#1118), DML RETURNING (#1117), persisted CREATE/DROP VIEW (#1124), CREATE/DROP SCHEMA (#1030), set operations (#1114), quantified comparisons (#1718), UPDATE ... FROM / DELETE ... USING (#1714), TRUNCATE and CREATE TABLE AS (#1716), table COPY TO STDOUT (#1724, +1 clause), SQL/JSON path functions JSON_VALUE, JSON_QUERY and JSON_EXISTS (#1722, +3 clauses), MERGE (#1715), aggregate FILTER (#1720), grouping sets (#1720), and sequence DDL, NEXT VALUE FOR and DISCARD ALL (#1717), window functions, frame modes, exclusion and NULL treatment (#1526) and identity, SERIAL and OVERRIDING forms (#1717), and foreign-key ON UPDATE declarations (#1723, SQ-F1), plus isolation options and SET TRANSACTION (#1012) and named savepoints (+3 clauses, #1726), and partial index predicates (#1630, SQ-P1), plus per-column index ordering (#1631, SQ-K1), NATURAL joins and LATERAL subqueries (#1792, one clause each), and two clauses for foreign-key timing and SET CONSTRAINTS (#1794), explicit SELECT ALL, SIMILAR TO and CREATE INDEX INCLUDE bring the profile to **98 of 98 declared clauses** measured against the live SQL engine, including MERGE actions and RETURNING. WITH RECURSIVE (#1719, SQ-R1/SQ-R2) includes one measured clause with demand-driven recursive fixpoints.
-Scalar subqueries in assignments, VALUES rows and row counts reuse the measured SUBQUERY clause.
+Scalar subqueries in assignments, VALUES rows, row counts and SQL function bodies reuse the
+measured SUBQUERY clause. CREATE OR REPLACE FUNCTION, LANGUAGE SQL and BEGIN ATOMIC add
+no named clause or reserved word.
 Table and query exports share the COPY TO STDOUT clause. The profile remains **98/98**.
 The UNIQUE KEYS modifier of IS JSON uses existing expression syntax (+0 declared clauses).
 Phase 22 measured 33 of 49.
@@ -1687,6 +1689,7 @@ All declared clauses have execution coverage. The boundaries below describe each
 | `FOR NO KEY UPDATE` / `FOR KEY SHARE` | Recognized, unsupported | CK00001. The lock manager has no key-specific strength. |
 | Window functions / `OVER` / `WINDOW` | Ranking, navigation, aggregate and value functions execute | See Window stage; ROWS, RANGE offsets, GROUPS, EXCLUDE and NULL treatment execute, including the peer-based default |
 | `CREATE [OR REPLACE] VIEW` / `DROP VIEW` | Yes | Persisted read-only views; DROP defaults to RESTRICT and supports CASCADE |
+| `CREATE [OR REPLACE] FUNCTION` / `DROP FUNCTION` | Supported subset | Named parameters, a scalar result, optional LANGUAGE SQL and one RETURN, optionally wrapped in BEGIN ATOMIC. A whole-body scalar query can read tables and views. DROP takes a type signature. See [SQL definitions](#sql-definitions-and-declared-scripts-e4). |
 | `CONSTRAINT` / `FOREIGN KEY` / `REFERENCES` / `CHECK` / `UNIQUE` constraints | Supported subset, measured | Column and table declarations normalize into constraint definitions; UNIQUE lowers to a unique catalog index. NULL is an equal index key: a second NULL violates a single-column UNIQUE constraint. Foreign-key NULL values are allowed; CHECK accepts UNKNOWN and rejects FALSE. CHECK expressions must be deterministic Boolean row expressions with the engine's scalar functions (built-in or registered, `IMMUTABLE` only), each called with arguments its signature accepts (`CS01006` otherwise); parameters and aggregates are excluded. CHECK predicates and DEFAULT expressions are stored as canonical text and parsed once per table version; see [Persisted definitions are canonical](#persisted-definitions-are-canonical). |
 | `ON DELETE CASCADE` / `RESTRICT` / `NO ACTION` / `SET NULL` / `SET DEFAULT` | Supported | omitted deletion action defaults to `NO ACTION`; a cascade deletes its whole transitive closure with no depth limit, so a self-referencing chain deletes however long it is (#1164), and a cycle deletes each row once; `DROP TABLE ... CASCADE` is not supported |
 | `ON UPDATE` | Supported | CASCADE, SET NULL, SET DEFAULT, RESTRICT and NO ACTION; defaults to NO ACTION. Either order beside ON DELETE, once each. UPDATE_RULE reports the stored action. Actions execute on UPDATE, UPDATE FROM, ON CONFLICT DO UPDATE and MERGE, including self-references and mixed delete/update chains. Stored key representation changes fire actions even under an equality collation; NULL keys use MATCH SIMPLE. RESTRICT checks existing children immediately and rejects parent substitution; NO ACTION accepts another final parent and checks at the selected constraint time. SET DEFAULT evaluates per row, including sequence/identity defaults; absent defaults assign NULL. Conflicting cascade assignments fail with CS05085 (27000); the whole statement rolls back. |
@@ -1851,7 +1854,8 @@ precision and scale changes on those columns (CS03302). RENAME TABLE also refuse
 because canonical bodies retain textual relation names. DROP SCHEMA RESTRICT
 counts views. DROP SCHEMA CASCADE removes contained views and external views
 that depend on its tables or views. DROP VIEW [IF EXISTS] defaults to RESTRICT;
-CASCADE removes dependent views. Dependency failures name the view (CS03302).
+CASCADE removes dependent views. A function that reads a view in either drop set blocks
+the operation, including CASCADE. Dependency failures name the view or function (CS03302).
 View-specific declaration/replacement failures and oversized records carry structured CS03033
 diagnostics in process and over the wire; ordinary query binding diagnostics still apply,
 including CS05013 for a column-list count mismatch.
@@ -2589,8 +2593,9 @@ CHECK rewriting parses stored text in the WHERE carrier at the persisted-definit
 including definitions created under a raised nesting limit. It replaces only column-reference
 identifier tokens in its single-table scope;
 strings, function names, type names and collations retain their meaning. Persisted DEFAULTs
-have no column scope; SQL function bodies bind their own parameters and cannot contain table
-subqueries. They therefore require no table-name rewrite. Renaming a table or a referenced column is refused while a persisted view reads it, naming the dependent view (#1124). INFORMATION_SCHEMA and COHESION_SCHEMA expose
+have no column scope. A SQL function can read table columns inside a scalar query.
+Renaming a table or a referenced column is refused while a persisted view or function reads
+it. The diagnostic names the dependent object (CS03302). INFORMATION_SCHEMA and COHESION_SCHEMA expose
 the published names and facets immediately. A query using an old name reports an unknown object.
 
 SET DEFAULT accepts the same literal and variable-free expression forms as
@@ -2690,8 +2695,8 @@ resolve consistently from that statement's definition. Ordinary table schemas
 are not pinned to BEGIN. The separate INFORMATION_SCHEMA snapshot contract below
 is unchanged.
 
-DDL remains self-committing and is rejected inside an explicit transaction with
-`CS04003`; it cannot be undone by a later ROLLBACK. ALTER against a code-owned
+Table DDL remains self-committing and is rejected inside an explicit transaction with
+`CS04003`. A later ROLLBACK cannot undo it. ALTER against a code-owned
 table (`DatabaseObjectOwner.Schema`) remains refused unless performed by its
 owning schema deployment.
 
@@ -4049,7 +4054,9 @@ A later change to a table read by a subquery would never revalidate that CHECK. 
 CHECK in CREATE TABLE, ADD CONSTRAINT, a column definition in ALTER TABLE, and a domain CHECK
 report `CS01075` (`cannot use subquery in check constraint`). Column and domain DEFAULTs,
 including ADD COLUMN and ALTER COLUMN SET DEFAULT, report `CS01076`
-(`cannot use subquery in DEFAULT expression`). These diagnostics match the expression kinds
+(`cannot use subquery in DEFAULT expression`). A column DEFAULT that calls a table-reading
+function, even through a wrapper, also reports `CS01076`. A CHECK admits only IMMUTABLE
+functions and refuses such calls with `CS03059`. The direct subquery diagnostics match the expression kinds
 in PostgreSQL 16.15. [PostgreSQL parser source](https://github.com/postgres/postgres/blob/7d3e000c5961a544302072058a1184e9a588837b/src/backend/parser/parse_expr.c#L1710-L1772)
 
 CREATE INDEX WHERE requires an immutable row predicate and refuses subqueries with CS05091.
@@ -4316,6 +4323,11 @@ literal or comment, a character outside the dialect, and an unsupported clause.
 Before #1151 nothing bounded nesting: a 200,000-term expression overflowed the
 stack, which .NET cannot catch, so one statement ended the process, and over the
 wire every session of the server with it.
+
+**Calls to SQL functions** include the depth of the resolved body along the path to
+each call. A sibling expression does not add to this depth. For example, with a limit
+of 32, a chain of 32 nested calls ending in a one-level body exceeds the limit.
+The scalar query in a function body also counts toward the 32-level subquery limit.
 
 **The engine's limit holds on every seam.** The engine parses statement text with
 its own limit, which covers every statement a wire client sends. A typed request was
@@ -4794,7 +4806,7 @@ they also charge for input a previous match could have inspected beyond the next
 start. For each processed nonterminal replacement escape they charge one extra
 unit. Cancellation is checked between matches. The executable surface comprises
 81 measured function names. The lexical profile lists 76 function tokens, 115
-keywords and 97 clauses. These five functions parse as ordinary identifiers
+keywords and 98 clauses. These five functions parse as ordinary identifiers
 followed by parentheses, preserving the canonical spelling of existing identifiers.
 
 ## Distinct predicates, Boolean tests and LIKE ESCAPE (#1111)
@@ -6099,7 +6111,7 @@ pin in the same change.
 | `CS01016` | Error | Unknown function, absent from executable and recognized-unsupported vocabulary (SQLSTATE 42883, undefined_function) |
 | `CS05017` | Error | Invalid aggregate placement or grouping expression |
 | `CS01075` | Error | Subquery in a CHECK constraint (permanent refusal, SQLSTATE 0A000) |
-| `CS01076` | Error | Subquery in a DEFAULT expression (permanent refusal, SQLSTATE 0A000) |
+| `CS01076` | Error | Subquery in a DEFAULT expression, including a table read through a SQL function (permanent refusal, SQLSTATE 0A000) |
 | `CS01077` | Error | SELECT INTO in a COPY source (permanent refusal, SQLSTATE 0A000) |
 | `CS01078` | Error | Utility command in a COPY source (permanent refusal, SQLSTATE 0A000) |
 | `CS01079` to `CS01092` | Error | Disallowed [SELECT locking clauses](#select-locking-clauses), query shapes and targets |
@@ -6295,18 +6307,72 @@ sticky. Build-time inline jobs have no user sessions. Sql DESIGN lists each step
 
 ~~~sql
 CREATE FUNCTION increment(p INT) RETURNS INT IMMUTABLE STRICT RETURN p + 1;
+CREATE OR REPLACE FUNCTION increment(p INT) RETURNS INT LANGUAGE SQL
+  IMMUTABLE STRICT BEGIN ATOMIC RETURN p + 2; END;
 DROP FUNCTION increment(INT);
+CREATE TABLE prices (id INT PRIMARY KEY, amount INT);
+CREATE FUNCTION price_for(p INT) RETURNS INT STABLE LANGUAGE SQL STRICT
+  RETURN (SELECT amount FROM prices WHERE id = p);
+SELECT price_for(1);
+DROP FUNCTION price_for(INT);
+DROP TABLE prices;
 CREATE DOMAIN positive AS INT DEFAULT 1 NOT NULL CONSTRAINT positive_value CHECK (VALUE > 0);
 DROP DOMAIN positive;
 ~~~
 
-Functions have one expression body. Parameters are named; tables, subqueries, aggregates,
-external parameters and recursion are refused. Defaults are VOLATILE and CALLED ON NULL INPUT,
-as in PostgreSQL src/backend/commands/functioncmds.c:1095-1098. Domain arguments are coerced
+**CREATE FUNCTION** accepts named parameters, a scalar RETURNS type and one expression.
+Write `RETURN expression` or `BEGIN ATOMIC RETURN expression; END`. The inner semicolon
+is required. Place `LANGUAGE SQL` anywhere among the options after the result type and
+before the body. It can precede, follow or separate the volatility and null options.
+Omitting it selects SQL. Other languages report `CK00001`. Repeating an option, putting
+LANGUAGE after the body or including a second RETURN reports `CS00003`. Procedural and
+string bodies, SETOF, TABLE returns, qualified function names and external parameters
+are outside this grammar.
+
+**Replacement** looks up the normalized name and input storage types. A different storage
+signature creates a distinct overload. For an existing signature, OR REPLACE keeps its
+identity, input names, parameter types and return type. Unquoted input names fold to
+lower case. Delimited input names preserve case. Older records kept the written name
+without recording whether it was delimited. For a stored input named `P`, use `"P"`
+when replacing that function. The body, volatility and null behavior come from the
+new declaration, including defaults for omitted options.
+Direct and mutual recursion are refused, including cycles introduced by replacement.
+Before publication the engine revalidates the affected functions, views, CHECKs, DEFAULTs
+and partial index predicates. If a predicate would include or exclude a different set of
+live rows, replacement fails with `CS03308`. A failed validation leaves the prior
+definitions in effect. An executing statement retains the definitions it started with.
+See the PostgreSQL 16 [function grammar](https://github.com/postgres/postgres/blob/c372fbbd8e911f2412b80a8c39d7079366565d67/src/backend/parser/gram.y#L8107-L8121)
+and [replacement checks](https://github.com/postgres/postgres/blob/c372fbbd8e911f2412b80a8c39d7079366565d67/src/backend/catalog/pg_proc.c#L375-L497).
+
+An explicit transaction may stage one replacement of an existing SQL function. Queries
+in that transaction see the staged body. COMMIT publishes it to other sessions.
+ROLLBACK or ROLLBACK TO a savepoint preceding the replacement discards it.
+Data changes, SET CONSTRAINTS and other definition changes must run separately
+(`CS04003`). A conflicting catalog change reports `CS04064`. Retry the replacement
+in a new transaction.
+
+**Scalar queries** use `RETURN (SELECT ...)` as the complete body. CREATE binds the
+query to its relations and columns and resolves calls to specific overloads. An aggregate
+can appear in the query. The ordinary [scalar subquery rules](#subqueries-and-query-source-inserts-1021)
+apply. The query supplies one column. Zero rows yield NULL and multiple rows report
+`CS02046`. Like a view, the body reads with the invoking statement's access to stored
+tables, views and system relations. The statement's snapshot includes earlier writes
+in the same transaction and excludes the calling statement's own writes. The query
+counts toward both the 32-level subquery limit and the statement expression limit.
+
+**Volatility and nulls** default to VOLATILE and CALLED ON NULL INPUT, including for
+query bodies, following the PostgreSQL 16 [declaration defaults](https://github.com/postgres/postgres/blob/c372fbbd8e911f2412b80a8c39d7079366565d67/src/backend/commands/functioncmds.c#L1067-L1097).
+The engine does not infer a stability promise. A function that reads tables may be
+STABLE or VOLATILE. Declaring that read IMMUTABLE fails at CREATE. The engine
+conservatively applies that restriction to a scalar query even without FROM. A STABLE call
+with constant arguments still runs for each row that evaluates it. STRICT skips the
+body for a NULL argument, including any query in that body. Domain arguments are coerced
 and checked before STRICT bypasses a body on NULL. Thus a bad domain value still fails
 when another argument is NULL; a NOT NULL domain rejects NULL before strict dispatch.
-A function may call only functions whose volatility is at least its own; CHECK, including a
-domain CHECK, admits Immutable functions only. Functions share the engine namespace and E2's
+A function cannot promise greater stability than any function it calls. Table and domain
+CHECKs and partial index predicates require immutable calls. Neither they nor DEFAULTs
+admit table reads through another function. Index keys accept column names only.
+Functions share the engine namespace and E2's
 storage-type overload identity. Domain names in SQL function signatures persist, and their
 bounds and checks apply to arguments before dispatch and results after body execution.
 Parameters keep their domain identity inside the body: a domain-specific cast is selected for
@@ -6317,8 +6383,7 @@ checks receive it, and a NOT NULL result domain still rejects it.
 The invocation collation becomes the parameter collation inside the body: a case-insensitive
 column or explicit COLLATE affects comparisons and LIKE, and string results use it for ordering
 and grouping. A call without an input collation uses the database default. Body variants are
-bound once per collation and reused. Iteration 1 has no CREATE OR REPLACE, procedural body, LANGUAGE,
-CASCADE, qualified function name or domain-over-domain, unlike PostgreSQL's broader facilities.
+bound once per collation and reused. Domain-over-domain remains excluded.
 
 Every persisted function call in table/domain CHECKs, column/domain DEFAULTs and SQL bodies
 records its normalized name and resolved parameter signature beside canonical SQL. A later
@@ -6330,7 +6395,9 @@ wrappers and domain CHECKs, including domains in casts and function parameter/re
 Reopening with the original compatible registration restores use.
 New declarations still reject incompatible volatility. CHECK rechecks Immutable-only admission
 on every bind. Domain defaults remain literal-only
-and carry an empty call list. Call vectors were introduced in format 10; the current record-space format is 42, with no compatibility reader.
+and carry an empty call list. Call vectors were introduced in format 10. Table, view
+and column identities use the existing dependency list in the function record.
+The current record-space format is 42, with no compatibility reader.
 Format 28 adds the internal sequence definition and reservation records (#1717). Relation-name
 collisions involving an existing sequence use CS03070 (42P07), as sequence creation does for any
 occupied relation name; the diagnostic names the existing kind. Table-on-table collisions retain
@@ -6339,19 +6406,32 @@ CS03049. Standalone sequence SQL syntax is delivered by SQ-S2; identity integrat
 Domains share E3's type namespace and coercion/check path. Columns inherit their domain's
 literal default unless they supply one; explicit DEFAULT NULL overrides inheritance. Domain
 bounds and NOT NULL apply on writes and CAST. SQL definitions persist as canonical expressions.
-DROP refuses dependencies in other function/domain bodies, CHECK, DEFAULT, casts and domain
-columns. Ordinary DDL cannot drop Schema-owned objects. Engine registrations cannot be dropped.
-DROP FUNCTION checks the requested normalized signature: an engine-registered overload is
+**DROP FUNCTION** takes an explicit parameter-type list, including `()` for a zero-argument
+function. A dependent function or domain, view, CHECK, DEFAULT or partial index predicate
+blocks DROP. DROP FUNCTION CASCADE is outside the dialect. DROP TABLE, DROP VIEW and
+DROP FUNCTION each refuse an object read or called by a function and name one dependent
+(CS03302). The same guard covers DROP COLUMN, RENAME TABLE, RENAME COLUMN and changes
+to the type or modifiers of a column the body reads. DROP DOMAIN also checks casts and
+domain columns. Ordinary DDL cannot drop Schema-owned objects. Engine registrations cannot be dropped.
+DROP FUNCTION checks the requested normalized signature. An engine-registered overload is
 CS03303; an absent overload is CS01009 (42883) even when the engine registers another overload
 with the same name. Type aliases and function-name casing do not change that identity.
 
-Column defaults admit variable-free scalar expressions with Immutable, Stable or Volatile calls. Domain, typed DefaultSql and SDK defaults remain literal-only. ADD COLUMN freezes a nonvolatile expression once into the independent missing-value literal; volatile defaults on live rows report CS03027 naming the column because table rewrites are tracked by #1447. SET/DROP DEFAULT changes only the insert default. Canonical expression text and resolved call identities survive reopen through the persisted-definition ceiling parser.
+Column defaults admit variable-free scalar expressions with Immutable, Stable or Volatile calls that do not reach a query body. Domain, typed DefaultSql and SDK defaults remain literal-only. ADD COLUMN freezes a nonvolatile expression once into the independent missing-value literal; volatile defaults on live rows report CS03027 naming the column because table rewrites are tracked by #1447. SET/DROP DEFAULT changes only the insert default. Canonical expression text and resolved call identities survive reopen through the persisted-definition ceiling parser.
 
 | Code | Meaning |
 | --- | --- |
 | CS03301 | Invalid, recursive or volatility-incompatible SQL definition; absent domain requested by DROP. Duplicate functions use CS03065 (42723); missing/unresolved functions use CS01009 (42883). |
-| CS03302 | A persisted definition or column depends on the object being dropped. |
+| CS03302 | A persisted definition or column depends on the object being dropped or changed. The error names a dependent. |
 | CS03303 | SQL attempted to drop an engine-registered function/type. |
+| CS03304 | OR REPLACE would change the return type of an existing function. |
+| CS03305 | OR REPLACE would change an existing input parameter's name. |
+| CS03306 | OR REPLACE would change a parameter type within the same storage signature. |
+| CS03307 | A function declared IMMUTABLE reads a relation. |
+| CS03308 | Replacing a function would change which live rows a partial index includes. |
+| CS04003 | A transaction tries to combine a function replacement with other changes or to create a new signature. |
+| CS04064 | The catalog changed before a pending replacement could commit. |
+| CK00001 | The declaration specifies a language other than SQL. |
 | CS03201 | A script checksum, identity, completed target or object claim is inconsistent, or publication does not match the actual mutation and exact preceding receipt/generation. |
 | CS03202 | Verify requires a complete receipt with the declared checksum. |
 | CS03203 | Transaction control inside a declared script; the runner owns transactions. |

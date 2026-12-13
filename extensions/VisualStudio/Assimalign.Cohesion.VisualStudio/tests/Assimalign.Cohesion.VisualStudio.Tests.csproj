@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <RootNamespace>Assimalign.Cohesion.VisualStudio.Tests</RootNamespace>
+        <IsPackable>false</IsPackable>
+    </PropertyGroup>
+    <ItemGroup>
+        <CohesionProjectReference Include="Assimalign.Cohesion.VisualStudio" />
+    </ItemGroup>
+    <!-- Use the runtime without the SDK generator that requires a contribution in every assembly. -->
+    <ItemGroup>
+        <CohesionPackageReference Include="Microsoft.VisualStudio.Extensibility" />
+    </ItemGroup>
+</Project>

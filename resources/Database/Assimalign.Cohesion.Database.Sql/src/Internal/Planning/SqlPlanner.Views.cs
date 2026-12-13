@@ -137,16 +137,25 @@ internal sealed partial class SqlPlanner
                     var planner = new SqlPlanner(catalog, null, functions.WithViewCalls(pins), token);
                     planner.ViewImageState = image;
                     planner.ViewDefinitionBinding = new ViewBinding { Owner = view };
+                    // A warmed view survives the planning scope that built it. Keep its
+                    // SQL call depths and apply the caller's limit on every use.
+                    using var nesting = new SqlFunctionNesting.PlanningScope(SqlQueryParserOptions.MaximumExpressionNestingLimit);
                     var child = planner.PlanOnce(query);
                     var columns = planner.BindDerivedOutput(child, view.Name, view.Columns.Select(column => column.Name).ToArray(), query, storedNames: true).Columns;
                     if (columns.Count != view.Columns.Count || columns.Where((column, index) => !SameViewOutput(column, view.Columns[index])).Any())
                     { throw new SqlPlanningException("CS01009", ErrorMessages.ViewContractChanged); }
-                    return new ViewPlan(child, columns, planner.ViewDefinitionBinding.SystemRelations, planner._commonTableState?.HasRecursion == true);
+                    return new ViewPlan(child, columns, planner.ViewDefinitionBinding.SystemRelations, planner._commonTableState?.HasRecursion == true,
+                        planner.UsesSqlFunctions, nesting.Measured);
                 });
                 plans.Entries.Add(view, entry);
             }
         }
         var bound = entry.Get(_cancellationToken);
+        if (bound.UsesSqlFunctions)
+        {
+            UsesSqlFunctions = true;
+            bound.FunctionNesting.ChargeView(_subqueryDepth);
+        }
         if (bound.HasRecursion)
         {
             (_commonTableState ??= new CommonTableState(new(ReferenceEqualityComparer.Instance))).HasRecursion = true;
@@ -295,6 +304,8 @@ internal sealed partial class SqlPlanner
             int ordinal;
             try { ordinal = outer.Local.ResolveLocalColumn(reference); }
             catch (SqlPlanningException) { continue; }
+            if (outer.Parent is null && outer.Local.Relation is SqlTableReference parameter && ViewDefinitionBinding?.Parameters == parameter)
+            { return SqlObjectIdentity.Quote(parameter.TableName) + "." + SqlObjectIdentity.Quote(outer.Local.Columns[ordinal].Name); }
             var bindings = outer.Bindings ?? outer.Local.RelationBindings;
             return RenderViewColumn(ordinal, outer.Local.Columns, bindings, outer.Local.Relation ?? bindings![0].Reference, outer.Local,
                 reference.TableAlias is null && reference.SchemaName is null);
@@ -335,7 +346,8 @@ internal sealed partial class SqlPlanner
 
     private static SqlPlanningException ViewError(string message) => new("CS03033", message);
     private sealed record ParsedView(SqlQueryBodyExpression Query);
-    internal sealed record ViewPlan(SqlPlan Query, IReadOnlyList<SqlCatalogColumn> Columns, IReadOnlyList<SqlTableReference> SystemRelations, bool HasRecursion);
+    internal sealed record ViewPlan(SqlPlan Query, IReadOnlyList<SqlCatalogColumn> Columns, IReadOnlyList<SqlTableReference> SystemRelations,
+        bool HasRecursion, bool UsesSqlFunctions, SqlFunctionNesting FunctionNesting);
     [global::System.Diagnostics.DebuggerDisplay("ViewPlans")]
     [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Sql.Internal.SqlPlanner.ViewPlans.DebugView))]
     internal sealed class ViewPlans
@@ -355,6 +367,7 @@ internal sealed partial class SqlPlanner
     [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Sql.Internal.SqlPlanner.ViewBinding.DebugView))]
     internal sealed class ViewBinding
     {
+        internal SqlTableReference? Parameters { get; set; }
         internal SqlCatalogView? Owner { get; init; }
         internal bool NeedsOutputNames { get; set; }
         internal HashSet<ulong> Tables { get; } = new();

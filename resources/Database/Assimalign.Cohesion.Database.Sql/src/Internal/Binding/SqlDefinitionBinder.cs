@@ -67,14 +67,16 @@ internal static class SqlDefinitionBinder
         => environment.Types.Resolve(name, out string? error) is { } type && error is null
             ? type : throw Refuse(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.BinderResolveTypeSqlPlanning, name, error ?? ErrorMessages.UnknownTypeDetail), location ?? FragmentLocation(name));
 
-    internal static SqlCatalogFunction Declare(SqlCreateFunctionExpression create, SqlFunctionEnvironment environment, Collation collation, string? schema)
+    internal static SqlCatalogFunction Declare(SqlCreateFunctionExpression create, SqlFunctionEnvironment environment, Collation collation,
+        string? schema, SqlCatalog? catalog = null, SqlCatalogFunction? previous = null, CancellationToken cancellationToken = default)
     {
-        try { return DeclareFunction(create, environment, collation, schema); }
+        try { return DeclareFunction(create, environment, collation, schema, catalog, previous, cancellationToken); }
         catch (ArgumentException failure) { throw Refuse(failure.Message, create.Location); }
         catch (SqlPlanningException failure) { throw failure.At(create.Location); }
     }
 
-    private static SqlCatalogFunction DeclareFunction(SqlCreateFunctionExpression create, SqlFunctionEnvironment environment, Collation collation, string? schema)
+    private static SqlCatalogFunction DeclareFunction(SqlCreateFunctionExpression create, SqlFunctionEnvironment environment, Collation collation,
+        string? schema, SqlCatalog? catalog, SqlCatalogFunction? previous, CancellationToken cancellationToken)
     {
         var types = create.Parameters.Select(parameter => ResolveType(parameter.DataType, environment, create.Location)).ToArray();
         var result = ResolveType(create.ReturnType, environment, create.Location);
@@ -84,17 +86,42 @@ internal static class SqlDefinitionBinder
             throw Refuse(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.BinderDeclareFunctionSqlPlanning, create.Name), create.Location);
         }
         SqlFunctionVolatility volatility = Volatility(create.Volatility, create.Location);
+        if (previous is not null)
+        {
+            if (!previous.ReturnType.Equals(TypeName(result), StringComparison.OrdinalIgnoreCase))
+            { throw new SqlPlanningException("CS03304", string.Format(CultureInfo.CurrentCulture, ErrorMessages.FunctionReturnChanged, create.Name), create.Location); }
+            if (!previous.ParameterTypes.SequenceEqual(types.Select(TypeName), StringComparer.OrdinalIgnoreCase))
+            { throw new SqlPlanningException("CS03306", string.Format(CultureInfo.CurrentCulture, ErrorMessages.FunctionParameterTypeChanged, create.Name), create.Location); }
+            for (int i = 0; i < types.Length; i++)
+            {
+                if (!previous.ParameterNames[i].Equals(create.Parameters[i].Name, StringComparison.Ordinal))
+                { throw new SqlPlanningException("CS03305", string.Format(CultureInfo.CurrentCulture, ErrorMessages.FunctionParameterChanged, previous.ParameterNames[i]), create.Location); }
+            }
+        }
         var placeholder = new SqlExpressionFunction(create.Name, types, result, volatility, create.IsStrict, new SqlBoundConstant(null));
-        var collection = MergeFunctions(environment.Catalog, placeholder, create.Location);
+        var collection = MergeFunctions(environment.Catalog, placeholder, create.Location, previous);
         var scopeEnvironment = new SqlFunctionEnvironment(collection, environment.Database, environment.Types);
         var columns = create.Parameters.Select((parameter, index) => new SqlCatalogColumn(parameter.Name, types[index].Storage,
             domainName: types[index].IsDomain ? types[index].Name : null)).ToArray();
-        var scope = new SqlExpressionEvaluator(columns, null, defaultCollation: collation, functions: scopeEnvironment,
-            bindingContext: SqlBindingContext.Function, foldConstants: false);
-        SqlPersistedExpression.Bind(create.Body, scope, declaring: true);
-        SqlPlanner.ValidateExpression(create.Body, scope);
-        _ = scope.Bind(create.Body);
-        var dependencies = Dependencies(create.Body, scope, volatility);
+        HashSet<string> dependencies;
+        IReadOnlyList<string> calls;
+        string body;
+        if (create.Body is SqlSubqueryExpression scalar && catalog is not null)
+        {
+            (body, calls, dependencies) = SqlPlanner.DeclareFunctionQuery(catalog, scopeEnvironment, create.Name, columns,
+                scalar, volatility, cancellationToken);
+        }
+        else
+        {
+            var scope = new SqlExpressionEvaluator(columns, null, defaultCollation: collation, functions: scopeEnvironment,
+                bindingContext: SqlBindingContext.Function, foldConstants: false);
+            SqlPersistedExpression.Bind(create.Body, scope, declaring: true);
+            SqlPlanner.ValidateExpression(create.Body, scope);
+            _ = scope.Bind(create.Body);
+            dependencies = Dependencies(create.Body, scope, volatility);
+            calls = FunctionCalls(create.Body, scope);
+            body = SqlPersistedExpression.Canonicalize(create.Body, string.Format(CultureInfo.CurrentCulture, ErrorMessages.FunctionSubject, create.Name));
+        }
         foreach (var type in types.Append(result).Where(type => type.IsDomain))
         {
             if (UnresolvedDomainReason(type) is { } reason)
@@ -107,11 +134,10 @@ internal static class SqlDefinitionBinder
         {
             throw Refuse(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.BinderDeclareFunctionSqlPlanning2, create.Name), create.Body.Location ?? create.Location);
         }
-        string body = SqlPersistedExpression.Canonicalize(create.Body, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.FunctionSubject, create.Name));
-        return new SqlCatalogFunction(create.Name, signature, create.Parameters.Select(parameter => parameter.Name).ToArray(),
+        return new SqlCatalogFunction(previous?.Name ?? create.Name, previous?.Signature ?? signature, create.Parameters.Select(parameter => parameter.Name).ToArray(),
             types.Select(TypeName).ToArray(), TypeName(result),
             create.Volatility, create.IsStrict, body, dependencies.Order(StringComparer.Ordinal).ToArray(),
-            schema is null ? DatabaseObjectOwner.Adhoc : DatabaseObjectOwner.Schema, schema, FunctionCalls(create.Body, scope));
+            schema is null ? DatabaseObjectOwner.Adhoc : DatabaseObjectOwner.Schema, schema, calls);
     }
 
     internal static SqlCatalogDomain Declare(SqlCreateDomainExpression create, SqlFunctionEnvironment environment, Collation collation, string? schema)
@@ -167,16 +193,18 @@ internal static class SqlDefinitionBinder
     }
 
     internal static SqlFunctionEnvironment Load(SqlCatalog catalog, SqlFunctionEnvironment native, CancellationToken cancellationToken)
-        => Load(catalog.Functions, catalog.Domains, catalog.DefaultCollation, native, cancellationToken);
+        => Load(catalog.Functions, catalog.Domains, catalog.DefaultCollation, native, cancellationToken, catalog);
 
     internal static SqlFunctionEnvironment Load(SqlCatalogSnapshot catalog, SqlFunctionEnvironment native, CancellationToken cancellationToken)
         => Load(catalog.Functions, catalog.Domains, catalog.DefaultCollation, native, cancellationToken);
 
-    private static SqlFunctionEnvironment Load(IReadOnlyList<SqlCatalogFunction> storedFunctions, IReadOnlyList<SqlCatalogDomain> storedDomains,
-        Collation collation, SqlFunctionEnvironment native, CancellationToken cancellationToken)
+    internal static SqlFunctionEnvironment Load(IReadOnlyList<SqlCatalogFunction> storedFunctions, IReadOnlyList<SqlCatalogDomain> storedDomains,
+        Collation collation, SqlFunctionEnvironment native, CancellationToken cancellationToken, SqlCatalog? catalog = null,
+        HashSet<string>? revalidate = null)
     {
         var functions = storedFunctions.ToDictionary(function => "F:" + function.Signature, StringComparer.OrdinalIgnoreCase);
         var domains = storedDomains.ToDictionary(domain => DomainKey(domain.Name), StringComparer.OrdinalIgnoreCase);
+        var views = catalog?.Views.ToDictionary(view => SqlObjectIdentity.View(view.Schema, view.Name), StringComparer.OrdinalIgnoreCase);
         var done = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var active = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var environment = native;
@@ -190,14 +218,22 @@ internal static class SqlDefinitionBinder
         {
             cancellationToken.ThrowIfCancellationRequested();
             RuntimeHelpers.EnsureSufficientExecutionStack();
-            if (done.Contains(key) || !functions.ContainsKey(key) && !domains.ContainsKey(key))
+            if (done.Contains(key) || !functions.ContainsKey(key) && !domains.ContainsKey(key) && views?.ContainsKey(key) != true)
             {
                 return;
             }
             if (!active.Add(key))
             {
                 throw Refuse(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SqlDefinitionBinderLoadSqlPlanning, key), functions.TryGetValue(key, out var recursive)
-                    ? FragmentLocation(recursive.Body) : FragmentLocation(domains[key].CheckExpression ?? domains[key].BaseType));
+                    ? FragmentLocation(recursive.Body) : domains.TryGetValue(key, out var recursiveDomain)
+                    ? FragmentLocation(recursiveDomain.CheckExpression ?? recursiveDomain.BaseType) : null);
+            }
+            if (views is not null && views.TryGetValue(key, out var view))
+            {
+                foreach (var dependency in view.Dependencies) { Visit(dependency); }
+                active.Remove(key);
+                done.Add(key);
+                return;
             }
             functions.TryGetValue(key, out var function);
             foreach (string dependency in function is not null ? DefinitionDependencies(function) : DefinitionDependencies(domains[key]))
@@ -206,7 +242,8 @@ internal static class SqlDefinitionBinder
             }
             if (function is not null)
             {
-                var bound = Bind(function, environment, collation, cancellationToken);
+                var bound = Bind(function, environment, collation, cancellationToken, catalog: catalog,
+                    revalidate: revalidate?.Contains(key) == true);
                 environment = new SqlFunctionEnvironment(MergeFunctions(environment.Catalog, bound), native.Database, environment.Types);
             }
             else
@@ -217,6 +254,8 @@ internal static class SqlDefinitionBinder
                     throw Refuse(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SqlDefinitionBinderLoadSqlPlanning2, domain.Name), FragmentLocation(domain.CheckExpression ?? domain.BaseType));
                 }
                 var type = Bind(domain, environment, collation, cancellationToken);
+                if (revalidate?.Contains(key) == true && type.Check is SqlExpressionFunction { Unresolved: { } reason })
+                { throw Refuse(reason); }
                 environment = new SqlFunctionEnvironment(environment.Catalog, native.Database,
                     new SqlTypeCatalog(environment.Types.Append(type), environment.Types.Casts));
             }
@@ -226,7 +265,8 @@ internal static class SqlDefinitionBinder
     }
 
     internal static SqlExpressionFunction Bind(SqlCatalogFunction function, SqlFunctionEnvironment environment, Collation collation,
-        CancellationToken cancellationToken, bool notNullCheck = false, SqlBindingContext bindingContext = SqlBindingContext.Function)
+        CancellationToken cancellationToken, bool notNullCheck = false, SqlBindingContext bindingContext = SqlBindingContext.Function,
+        SqlCatalog? catalog = null, bool revalidate = false)
     {
         var location = FragmentLocation(function.Body);
         var types = function.ParameterTypes.Select(type => ResolveType(type, environment, location)).ToArray();
@@ -236,6 +276,28 @@ internal static class SqlDefinitionBinder
             throw Refuse(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SqlDefinitionBinderBindSqlPlanning, function.Name), location);
         }
         var expression = SqlPersistedExpression.Load(function.Body, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.FunctionSubject, function.Name));
+        if (expression is SqlSubqueryExpression scalar && catalog is not null)
+        {
+            var volatility = Volatility(function.Volatility, location);
+            // On reopen an application registration may be absent or weaker than
+            // its stored contract. Defer only that failure, never a DDL validation.
+            if (!revalidate && SqlPlanner.UnavailableQueryCall(environment, volatility, function.BodyFunctionCalls,
+                function.Dependencies, catalog.Views) is { } missing)
+            {
+                string reason = string.Format(CultureInfo.CurrentCulture, ErrorMessages.BinderDependenciesSqlPlanning, missing, volatility);
+                var unavailable = new SqlUnresolvedDefinition("SQL function", function.Name, reason);
+                return new SqlExpressionFunction(function.Name, types, result, volatility, function.IsStrict,
+                    new SqlBoundFailure(() => throw SqlEvaluationException.UnregisteredFunction(unavailable)), reason)
+                { ReadsRelation = true };
+            }
+            var query = SqlPlanner.BindFunctionQuery(catalog, environment, function, types, scalar, cancellationToken);
+            return new SqlExpressionFunction(function.Name, types, result, volatility, function.IsStrict,
+                new SqlBoundConstant(null))
+            {
+                Query = query, ReadsRelation = true,
+                Nesting = SqlFunctionNesting.Measure(expression, function.BodyFunctionCalls, environment.Catalog).Max(query.ViewNesting),
+            };
+        }
         string? unavailableDomain = types.Append(result).Select(UnresolvedDomainReason).FirstOrDefault(reason => reason is not null);
         string? unresolved = null;
         SqlBoundExpression? body = null;
@@ -250,9 +312,9 @@ internal static class SqlDefinitionBinder
             SqlPlanner.ValidateExpression(expression, scope, validateBooleanPositions: false);
             _ = Dependencies(expression, scope, Volatility(function.Volatility, location));
         }
-        catch (DatabaseException failure) when (unavailableDomain is not null || failure is SqlFunctionResultMismatchException ||
+        catch (DatabaseException failure) when (!revalidate && (unavailableDomain is not null || failure is SqlFunctionResultMismatchException ||
             failure is SqlEvaluationException { IsBooleanRequired: true } ||
-            HasUnavailableCall(expression, scope, Volatility(function.Volatility, location)))
+            HasUnavailableCall(expression, scope, Volatility(function.Volatility, location))))
         {
             if (failure is SqlEvaluationException { IsBooleanRequired: true } booleanFailure)
             {
@@ -266,7 +328,12 @@ internal static class SqlDefinitionBinder
             }
         }
         return new SqlExpressionFunction(function.Name, types, result, Volatility(function.Volatility, location), function.IsStrict,
-            body, unresolved, notNullCheck, bodyCollation: collation, bindBody: body is null ? BindBody : null);
+            body, unresolved, notNullCheck, bodyCollation: collation, bindBody: body is null ? BindBody : null)
+        {
+            ReadsRelation = function.BodyFunctionCalls.Any(identity => environment.Catalog.OfType<SqlExpressionFunction>()
+                .Any(callee => callee.ReadsRelation && Key(callee).Equals(identity, StringComparison.OrdinalIgnoreCase))),
+            Nesting = SqlFunctionNesting.Measure(expression, function.BodyFunctionCalls, environment.Catalog),
+        };
 
         SqlBoundExpression BindBody(Collation inputCollation, CancellationToken bindingToken)
             => bindingContext == SqlBindingContext.Domain
@@ -343,7 +410,7 @@ internal static class SqlDefinitionBinder
     }
 
     internal static IEnumerable<string> DefinitionDependencies(SqlCatalogFunction function)
-        => function.BodyFunctionCalls.Concat(function.Dependencies.Where(IsDomainDependency));
+        => function.BodyFunctionCalls.Concat(function.Dependencies.Where(key => IsDomainDependency(key) || key.StartsWith("V:", StringComparison.Ordinal)));
 
     internal static IEnumerable<string> DefinitionDependencies(SqlCatalogDomain domain)
         => domain.CheckFunctionCalls.Concat(domain.DefaultFunctionCalls).Concat(domain.Dependencies.Where(IsDomainDependency));
@@ -427,7 +494,7 @@ internal static class SqlDefinitionBinder
         => type.Check is SqlExpressionFunction { Unresolved: { } reason }
             ? string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.UnresolvedDomainCheck, type.Name, reason) : null;
 
-    private static SqlFunctionVolatility Volatility(string value, Location? location = null) => value switch
+    internal static SqlFunctionVolatility Volatility(string value, Location? location = null) => value switch
     {
         "IMMUTABLE" => SqlFunctionVolatility.Immutable,
         "STABLE" => SqlFunctionVolatility.Stable,
@@ -435,13 +502,15 @@ internal static class SqlDefinitionBinder
         _ => throw Refuse(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.DefinitionBinderVolatilitySqlPlanning, value), location ?? FragmentLocation(value)),
     };
 
-    private static SqlFunctionCatalog MergeFunctions(SqlFunctionCatalog existing, SqlFunction function, Location? location = null)
+    private static SqlFunctionCatalog MergeFunctions(SqlFunctionCatalog existing, SqlFunction function, Location? location = null, SqlCatalogFunction? previous = null)
     {
         try
         {
             var collection = new SqlFunctionCollection(null);
             foreach (var native in existing.Where(candidate => !SqlStandardLibrary.Contains(candidate)))
             {
+                if (previous is not null && native is SqlExpressionFunction &&
+                    Key(native).Equals("F:" + previous.Signature, StringComparison.OrdinalIgnoreCase)) { continue; }
                 collection.Add(native);
             }
             collection.Add(function);

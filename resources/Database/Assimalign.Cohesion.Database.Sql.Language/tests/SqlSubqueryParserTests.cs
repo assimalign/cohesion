@@ -137,6 +137,8 @@ public sealed class SqlSubqueryParserTests
     [InlineData("UPDATE t SET x = ", "")]
     [InlineData("INSERT INTO t VALUES (", ")")]
     [InlineData("SELECT id FROM t LIMIT ", "")]
+    [InlineData("CREATE FUNCTION f() RETURNS INT RETURN ", "")]
+    [InlineData("CREATE OR REPLACE FUNCTION f() RETURNS INT LANGUAGE SQL BEGIN ATOMIC RETURN ", "; END")]
     public void Parse_ScalarChildren_ShouldEnforceBothLimits(string prefix, string suffix)
     {
         // Arrange

@@ -94,6 +94,7 @@
 	<Folder Name="/cohesion/assets/schemas/">
 		<File Path="assets/schemas/README.md" />
 		<File Path="assets/schemas/appconfig.web.schema.json" />
+		<File Path="assets/schemas/cohesion.run.json" />
 	</Folder>
 	<Folder Name="/cohesion/build/" />
 	<Folder Name="/cohesion/fixtures/IntegrationCheck/">
@@ -138,13 +139,19 @@
 		<File Path="docs/versioning/VERSIONING.md" />
 	</Folder>
 	<Folder Name="/cohesion/extensions/" />
-	<Folder Name="/cohesion/extensions/VisualStudio/" />
-	<Folder Name="/cohesion/extensions/VisualStudio/src/" />
-	<Folder Name="/cohesion/extensions/VisualStudio/src/Assimalign.Cohesion/">
-		<!-- Owned by the VisualStudio extension program: this legacy VSIX project uses non-SDK MSBuild,
-		     ToolsVersion 15.0, TargetFrameworkVersion v4.7.2, Microsoft.VisualStudio.SDK, and
-		     Microsoft.VsSDK.targets. It requires a Visual Studio install and is excluded from the
-		     root solution; tracked by #985. -->
+	<Folder Name="/cohesion/extensions/VisualStudio/">
+		<File Path="extensions/VisualStudio/Directory.Build.props" />
+		<File Path="extensions/VisualStudio/README.md" />
+	</Folder>
+	<Folder Name="/cohesion/extensions/VisualStudio/Assimalign.Cohesion.VisualStudio/docs/">
+		<File Path="extensions/VisualStudio/Assimalign.Cohesion.VisualStudio/docs/OVERVIEW.md" />
+		<File Path="extensions/VisualStudio/Assimalign.Cohesion.VisualStudio/docs/DESIGN.md" />
+	</Folder>
+	<Folder Name="/cohesion/extensions/VisualStudio/Assimalign.Cohesion.VisualStudio/src/">
+		<Project Path="extensions/VisualStudio/Assimalign.Cohesion.VisualStudio/src/Assimalign.Cohesion.VisualStudio.csproj" />
+	</Folder>
+	<Folder Name="/cohesion/extensions/VisualStudio/Assimalign.Cohesion.VisualStudio/tests/">
+		<Project Path="extensions/VisualStudio/Assimalign.Cohesion.VisualStudio/tests/Assimalign.Cohesion.VisualStudio.Tests.csproj" />
 	</Folder>
 	<Folder Name="/cohesion/fabric/">
 		<File Path="fabric/Directory.Build.props" />

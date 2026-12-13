@@ -44,6 +44,9 @@ internal sealed class SqlExpressionFunction : SqlScalarFunction
     }
 
     internal string? Unresolved { get; }
+    internal SqlFunctionNesting Nesting { get; init; }
+    internal SqlFunctionQuery? Query { get; init; }
+    internal bool ReadsRelation { get; init; }
 
     // Scope discovery must never compile a second collation or wait for a callback.
     internal SqlBoundExpression? PreparedBody(Collation collation)
@@ -87,8 +90,10 @@ internal sealed class SqlExpressionFunction : SqlScalarFunction
         object? result;
         try
         {
-            result = SqlExpressionEvaluator.ForExecution(null, arguments.Context.CancellationToken, transactionStart: arguments.Context.TransactionStart)
-                .Evaluate(PrepareBody(arguments.Context.Collation, arguments.Context.CancellationToken), frame);
+            result = Query is { } query
+                ? SqlPlanExecutor.InvokeFunctionQuery(query, frame, arguments.Context.Collation, arguments.Context.CancellationToken)
+                : SqlExpressionEvaluator.ForExecution(null, arguments.Context.CancellationToken, transactionStart: arguments.Context.TransactionStart)
+                    .Evaluate(PrepareBody(arguments.Context.Collation, arguments.Context.CancellationToken), frame);
         }
         catch (DatabaseException failure) { throw SqlExecutionException.FromPersisted(failure); }
         result = SqlPlanExecutor.CoerceForColumn(result, _result);

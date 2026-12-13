@@ -77,15 +77,18 @@ internal sealed partial class SqlQueryExecutor
                 ?? throw new SqlExecutionException("CS05096", ErrorMessages.CopyStreamRequired);
             if (copy.Query is null) { return ExecuteCopyAsync(copy, statement, destination, cancellationToken); }
         }
+        var definitions = session?.CurrentTransaction?.ReplacementDefinitions ?? _definitions;
+        if (request.Statement.SqlExpression is SqlQueryBodyExpression or SqlInsertExpression or SqlUpdateExpression or SqlDeleteExpression or SqlMergeExpression or SqlCopyToExpression)
+        { definitions = definitions.ForStatement(); }
+        var functions = definitions.CaptureFunctions(out var valueSpillMode);
         BeforePlan?.Invoke(request);
-        var functions = _definitions.CaptureFunctions(out var valueSpillMode);
         var planner = new SqlPlanner(_catalog, parameters, functions, cancellationToken, statement);
         SqlPlan plan;
         SqlProjection[]? copyCasts;
         try
         {
             using var jsonPlanning = SqlJsonPathExecution.BeginPlanning(statement.Metrics, _definitions.StatementMemoryBudget, cancellationToken);
-            plan = planner.Plan(request.Statement.SqlExpression, statement.Snapshot, out copyCasts);
+            plan = planner.Plan(request.Statement.SqlExpression, statement.Snapshot, out copyCasts, definitions.ExpressionNestingLimit);
         }
         catch (SqlUnsupportedQueryException exception) when (copy is null)
         {
@@ -95,7 +98,7 @@ internal sealed partial class SqlQueryExecutor
 
         AfterPlan?.Invoke(request, plan);
         statement.Metrics.IsPlanned = true;
-        var executor = new SqlPlanExecutor(_storage, _catalog, _indexManager, _definitions, valueSpillMode);
+        var executor = new SqlPlanExecutor(_storage, _catalog, _indexManager, definitions, valueSpillMode, planner.UsesSqlFunctions && definitions.HasQueryFunctions);
         return copyCasts is null
             ? ExecutePlanAsync(executor, plan, request.Statement.SqlExpression, statement, session, cancellationToken)
             : ExecuteCopyQueryAsync(executor, plan, copy!, copyCasts, destination!, statement, session!, cancellationToken);

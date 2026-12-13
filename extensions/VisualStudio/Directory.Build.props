@@ -1,0 +1,22 @@
+<Project>
+    <Import Project="../../Directory.Build.props" />
+    <PropertyGroup>
+        <!-- Deviates from the repo net11.0 rule per design decision: match the VS extension host's LTS runtime. -->
+        <TargetFramework>$(TargetFrameworkForVisualStudio)</TargetFramework>
+        <EnableWindowsTargeting>true</EnableWindowsTargeting>
+        <!-- Deviates from the repo AOT rule per design decision: VS activates the managed Remote UI extension. -->
+        <IsAotCompatible>false</IsAotCompatible>
+    </PropertyGroup>
+    <ItemGroup>
+        <!-- Visual Studio provides MessagePack at runtime. The VSIX ships no copy.
+             Remove this suppression when the Extensibility packages use a patched MessagePack. -->
+        <NuGetAuditSuppress Include="https://github.com/advisories/GHSA-qhrr-8q5h-9q3h" />
+    </ItemGroup>
+    <ItemGroup Condition="$(MSBuildProjectName.EndsWith('.Tests'))">
+        <CohesionPackageReference Include="coverlet.collector" />
+        <CohesionPackageReference Include="Microsoft.NET.Test.Sdk" />
+        <CohesionPackageReference Include="xunit" />
+        <CohesionPackageReference Include="xunit.runner.visualstudio" />
+        <CohesionPackageReference Include="Shouldly" />
+    </ItemGroup>
+</Project>

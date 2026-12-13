@@ -6,6 +6,7 @@ using System.Threading;
 using System.Threading.Channels;
 using System.Threading.Tasks;
 
+using Assimalign.Cohesion.Database.Client;
 using Assimalign.Cohesion.Database.Hosting.Internal;
 using Assimalign.Cohesion.Ide.Database.Internal;
 
@@ -127,7 +128,7 @@ public sealed class DatabaseTool : IQueryTool
             var form = new FormView("connection", "Add connection",
                 [
                     new("name", "Name", FormFieldKind.Text, true),
-                    new("endpoint", "Endpoint", FormFieldKind.Text, true, "localhost:5740"),
+                    new("endpoint", "Endpoint", FormFieldKind.Text, true, $"localhost:{DatabaseConnectionSettings.DefaultPort}"),
                     new("model", "Model", FormFieldKind.Choice, true, "Sql", ["Sql", "Documents", "Graph", "KeyValue", "Blob"]),
                     new("database", "Database", FormFieldKind.Text, true),
                     new("principal", "Principal", FormFieldKind.Text, false, "anonymous"),

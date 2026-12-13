@@ -17,7 +17,11 @@ internal sealed partial class SqlPlanExecutor
     {
         var view = plan.View;
         if (_catalog.TryGetView(view.Schema, view.Name, out var existing))
-        { EnsureCanChange(existing.Owner, existing.Name, existing.OwningSchema, "CREATE OR REPLACE VIEW", statement); }
+        {
+            EnsureCanChange(existing.Owner, existing.Name, existing.OwningSchema, "CREATE OR REPLACE VIEW", statement);
+            if (_definitions.HasQueryFunctions)
+            { SqlPlanner.ValidateViewReplacement(_catalog, view, _definitions.Functions); }
+        }
         if (statement.ProvisioningSchema is { } schema)
         { view = new SqlCatalogView(view.Schema, view.Name, view.Definition, view.Columns, view.TableDependencies, view.Dependencies, view.FunctionCalls, DatabaseObjectOwner.Schema, schema); }
         await SelfCommitAsync(statement, statement.ScriptReceipt is { } receipt
@@ -38,6 +42,10 @@ internal sealed partial class SqlPlanExecutor
         }
         var views = DependentViews(_catalog.CaptureSnapshot(), [view], []);
         foreach (var dependent in views) { EnsureCanChange(dependent.Owner, dependent.Name, dependent.OwningSchema, "DROP VIEW", statement); }
+        foreach (var dependent in views)
+        {
+            if (plan.Cascade || ReferenceEquals(dependent, view)) { _catalog.EnsureNoFunctionReads(dependent); }
+        }
         await SelfCommitAsync(statement, statement.ScriptReceipt is { } receipt
             ? _catalog.DropViewAsync(view.Schema, view.Name, plan.Cascade, receipt, cancellationToken)
             : _catalog.DropViewAsync(view.Schema, view.Name, plan.Cascade, cancellationToken)).ConfigureAwait(false);
@@ -51,6 +59,7 @@ internal sealed partial class SqlPlanExecutor
         if (dependent is not null)
         { throw new SqlPlanningException("CS03302", rename ? string.Format(CultureInfo.CurrentCulture, ErrorMessages.EngineViewDependent, dependent.Schema, dependent.Name)
             : string.Format(CultureInfo.CurrentCulture, ErrorMessages.EngineViewDropDependent, table.Schema + "." + table.Name + (column is null ? "" : "." + column), dependent.Schema, dependent.Name)); }
+        _catalog.EnsureNoFunctionReads(table, column, rename);
     }
 
     private static SqlCatalogView[] DependentViews(SqlCatalogSnapshot snapshot, IEnumerable<SqlCatalogView> roots, IEnumerable<ulong> tables)

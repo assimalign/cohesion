@@ -61,7 +61,8 @@ public sealed class SqlDatabaseTransaction : DatabaseTransaction
     private static readonly string _failureCause = ErrorMessages.TransactionFailureCause;
 
     private TransactionContext? _configurationPin;
-    private bool _dataStatementStarted;
+    private enum StatementState : byte { None, Read, Write }
+    private StatementState _statementState;
 
     // The database whose offline state (#1243) refuses the transaction's commit and rollback and
     // makes its disposal touch nothing.
@@ -94,7 +95,21 @@ public sealed class SqlDatabaseTransaction : DatabaseTransaction
     /// which every system-view statement of the transaction reads; null for
     /// <see cref="IsolationLevel.ReadCommitted"/>, whose statements capture at their start.
     /// </summary>
-    internal SqlCatalogSnapshot? CatalogSnapshot => IsolationLevel == IsolationLevel.Snapshot ? _catalogSnapshot : null;
+    internal SqlCatalogSnapshot? CatalogSnapshot => Replacement?.Snapshot ??
+        (IsolationLevel == IsolationLevel.Snapshot ? _catalogSnapshot : null);
+
+    // A read-only kernel transaction needs no data commit record. That leaves the
+    // catalog as the sole durable participant in a transactional replacement.
+    private SqlFunctionReplacement? Replacement => Context.BeforeCommit?.Target as SqlFunctionReplacement;
+    internal SqlBoundTableCache? ReplacementDefinitions => Replacement?.Candidate;
+    internal bool CanStageReplacement => _statementState != StatementState.Write && Context.BeforeCommit is null;
+
+    internal bool TryStartWrite()
+    {
+        if (Replacement is not null) { return false; }
+        _statementState = StatementState.Write;
+        return true;
+    }
 
     internal int PendingForeignKeyCount => (Context.BeforeCommit?.Target as SqlDeferredForeignKeys)?.PendingKeyCount ?? 0;
 
@@ -107,10 +122,10 @@ public sealed class SqlDatabaseTransaction : DatabaseTransaction
 
     internal bool TrySetIsolationLevel(IsolationLevel isolationLevel)
     {
-        if (_dataStatementStarted) { return false; }
+        if (_statementState != StatementState.None) { return false; }
         return TryConfigureIsolationLevel(isolationLevel, () =>
         {
-            if (_dataStatementStarted) { return false; }
+            if (_statementState != StatementState.None) { return false; }
             var previous = KernelContext;
             var replacement = KernelCoordinator.ReplaceIsolationLevel(previous, isolationLevel);
             UpdateSavepointContext(replacement);
@@ -123,7 +138,7 @@ public sealed class SqlDatabaseTransaction : DatabaseTransaction
     {
         // Admission is already held: configuration sees RunningOperations, including the
         // interval before this flag is published. Even a failing data statement closes SET.
-        _dataStatementStarted = true;
+        if (_statementState == StatementState.None) { _statementState = StatementState.Read; }
         if (IsolationLevel == IsolationLevel.ReadCommitted) { _catalogSnapshot = null; }
         await ReleaseConfigurationPinAsync().ConfigureAwait(false);
     }
@@ -212,7 +227,13 @@ public sealed class SqlDatabaseTransaction : DatabaseTransaction
     {
         try
         {
-            try { await KernelCoordinator.CommitAsync(KernelContext).ConfigureAwait(false); }
+            try
+            {
+                if (Replacement is { } pending)
+                { await pending.CommitAsync(KernelCoordinator).ConfigureAwait(false); }
+                else
+                { await KernelCoordinator.CommitAsync(KernelContext).ConfigureAwait(false); }
+            }
             finally { await ReleaseConfigurationPinAsync().ConfigureAwait(false); }
         }
         catch (Exception error)
