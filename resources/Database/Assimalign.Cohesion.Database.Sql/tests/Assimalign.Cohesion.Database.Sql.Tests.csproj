@@ -37,6 +37,9 @@
 		<Compile Include="$(CohesionRepositoryDirectory)resources\Database\Assimalign.Cohesion.Database.Sql.Language\tests\TestObjects\SqlTypeModifierCases.cs" Link="TestObjects\SqlTypeModifierCases.cs" />
 	</ItemGroup>
 	<ItemGroup>
+		<Compile Include="..\..\Assimalign.Cohesion.Database.Sql.Client\tests\TestObjects\SqlClientTestHarness.cs" Link="TestObjects\SqlClientTestHarness.cs" />
+		<Compile Include="..\..\Assimalign.Cohesion.Database.Sql.Client\tests\TestObjects\SqlCopyWireProbe.cs" Link="TestObjects\SqlCopyWireProbe.cs" />
+		<Compile Include="..\..\Assimalign.Cohesion.Database.Sql.Client\tests\TestObjects\SqlCopyWireGate.cs" Link="TestObjects\SqlCopyWireGate.cs" />
 		<CohesionPackageReference Include="Microsoft.NET.Test.Sdk" />
 		<CohesionPackageReference Include="xunit" />
 		<CohesionPackageReference Include="xunit.runner.visualstudio" />

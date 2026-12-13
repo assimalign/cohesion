@@ -606,7 +606,7 @@ observers override the hooks as `protected internal`, which the project's test-o
 
 ## COPY stream consumer (#1724)
 
-SqlConnection.CopyToAsync copies a negotiated table export to a caller-owned Stream and returns
+SqlConnection.CopyToAsync copies a negotiated table or query export to a caller-owned Stream and returns
 the verified data-row count. The API accepts a destination, so DatabaseProtocolExchange owns
 one admitted transfer and hands it bounded frames directly, without an independent download
 queue. Each frame is acknowledged only after destination delivery, bounding the server's

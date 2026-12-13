@@ -7,8 +7,8 @@ EXPLAIN reports the chosen
 order and search work; legality barriers and zero additional retained execution memory govern
 both paths (#1629).
 
-SqlDatabaseSession.CopyToAsync and its negotiated SQL outbound stream export physical tables as
-snapshot-consistent UTF-8 text/CSV (#1724).
+SqlDatabaseSession.CopyToAsync and its negotiated SQL outbound stream export a physical table or query result as
+snapshot-consistent UTF-8 text or CSV.
 
 Typed migrations containing TYPE rewrites prepare the entire target unpublished and publish
 it in one catalog commit. Failed preparation leaves the old schema online and available to

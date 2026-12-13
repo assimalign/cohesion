@@ -1011,7 +1011,7 @@ statement, catalog, reclamation and checkpoint-contention counters progress, wit
 
 SqlDatabaseSession.CopyToAsync owns a caller-supplied Stream through ordinary session admission,
 timeout, reclamation and auto-commit snapshot lifetime. Inside BEGIN it refuses with CS04075.
-The dedicated executor binds a physical table and actual CAST(column AS TEXT) projections,
+For the table form the executor binds a physical table and actual CAST(column AS TEXT) projections,
 then encodes one visible row at a time. It never invokes SELECT result materialization. Lock
 order is session admission, snapshot, binding's short catalog monitor, then page read pins;
 no writer/row/object lock or page latch spans destination backpressure. The root snapshot and
@@ -1020,7 +1020,7 @@ An internal delivery exception stores the original destination failure outside I
 during cleanup, preventing generic IOException storage classification; the public seam rethrows
 that exact failure after releasing the snapshot. The destination always remains open.
 
-COPY uses SELECT's owner-scoped physical iterator: it visits only the table's data pages and
+Table COPY uses SELECT's owner-scoped physical iterator: it visits only the table's data pages and
 copies no unrelated rows or index pages. The iterator verifies ownership while copying each row;
 no later page-header lookup can race reclamation of an unrelated retired owner. It retains an
 8-byte entry per table page, one decoded row, row text, one nonlocking iterator pin and 16 KiB
@@ -1028,10 +1028,26 @@ encoded bytes. The byte buffer fills across rows before delivery; rows wider aft
 still encode in fixed chunks. No public storage seam or shared streaming change is needed.
 Ordinary query/DML allocations and planning are unchanged.
 
-Deferred migration admission includes the COPY target before snapshot capture and binding, so
+Deferred migration admission includes the table or query dependencies before snapshot capture and binding, so
 headers and missing values come from the published layout. Embedded ordinary execution and COPY
 share the root session hold; the export's own internal request passes through that admission.
 An overlapping statement, BEGIN or SAVEPOINT control is refused while the export holds it.
+
+For a parenthesized query the ordinary query planner binds the body against the statement
+snapshot and applies SELECT's access rules to each referenced relation, including views.
+The SELECT executor produces the result once and preserves its output order,
+names and SQL types. Query COPY holds a fitting result against the statement memory
+budget. Eligible oversized results use ordinary SELECT result spooling. The first
+spool reader reserves its workspace before delivery. A query that exceeds the grant
+and lacks temporary headroom reports CS05067 before the encoder writes even the HEADER.
+Temporary I/O and integrity errors retain their own diagnostics.
+
+The table and query forms use the same row encoder. It applies the SQL cast to text
+and writes the configured text or CSV representation. The retained result or spool
+reader lives through delivery. Leaving delivery releases the reader, result and
+reservations before the enclosing statement releases its snapshot and admission.
+The encoder uses its existing 16 KiB UTF-8 buffer and space for the current rendered
+row. A registered cast determines the length of its rendered value.
 
 The server's separately negotiated sql.outbound-stream exchange uses Sql.Protocol frames 80-84
 and Database.Client's existing framed exchange admission. The client copies bounded frames
@@ -1053,7 +1069,10 @@ See Sql.Language DIALECT for defaults, PostgreSQL references and representation 
 |---|---|
 | CS01070 | Invalid, repeated or incompatible option |
 | CS01071 | Repeated output column or FORCE_QUOTE outside output |
+| CS01077 | SELECT INTO inside query COPY |
+| CS01078 | Utility command inside query COPY |
 | CS04075 | COPY inside BEGIN |
+| CS05067 | Query result or its reader exceeds the statement grant and available spill headroom |
 | CS05045 | Malformed Unicode in rendered text (existing result-encoding condition) |
 | CS05095 | Streaming API received another statement kind |
 | CS05096 | Missing export sink or negotiated capability |

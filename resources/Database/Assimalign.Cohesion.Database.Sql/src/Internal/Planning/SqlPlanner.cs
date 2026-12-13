@@ -90,7 +90,13 @@ internal sealed partial class SqlPlanner
     }
 
     internal SqlPlan Plan(SqlQueryExpression expression, TransactionSnapshot? snapshot = null)
+        => Plan(expression, snapshot, out _);
+
+    internal SqlPlan Plan(SqlQueryExpression expression, TransactionSnapshot? snapshot, out SqlProjection[]? copyCasts)
     {
+        copyCasts = null;
+        var copyQuery = (expression as SqlCopyToExpression)?.Query;
+        if (copyQuery is not null) { expression = copyQuery; }
         var planner = this;
         while (true)
         {
@@ -106,7 +112,7 @@ internal sealed partial class SqlPlanner
                 {
                     planner.UseTruncateSnapshot(snapshot);
                 }
-                var plan = planner.PlanOnce(expression);
+                var plan = copyQuery is null ? planner.PlanOnce(expression) : planner.PlanCopyQuery(copyQuery, out copyCasts);
                 if (_catalog.BindingGeneration == generation) { return plan; }
             }
             catch (DatabaseException) when (_catalog.BindingGeneration != generation)
