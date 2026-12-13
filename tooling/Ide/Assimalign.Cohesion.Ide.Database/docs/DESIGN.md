@@ -205,7 +205,8 @@ A new model needs its client and DTO references, connection factory branch, data
 wire integration tests. A query model also registers its language, parser and result conversion.
 The shared view vocabulary lets a shell render these actions without model-specific controls.
 
-Current clients send a principal without credential evidence. Credentials come with the Visual
-Studio and VS Code secret stores in phases 3 and 4 respectively. Phase 5 brings the language
+Current clients send a principal without credential evidence. The Visual Studio shell reads
+connection settings on startup and keeps form additions in the host session. Integration with
+IDE secret stores remains deferred. Phase 5 brings the language
 server and additional wire listing verbs, including the support needed to discover databases
 and blob containers. Database Studio remains separate until then.

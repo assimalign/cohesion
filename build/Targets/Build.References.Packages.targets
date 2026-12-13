@@ -35,6 +35,15 @@
         <_CohesionPackage Include="Microsoft.CodeAnalysis.CSharp.SourceGenerators.Testing" Version="1.1.4" />
     </ItemGroup>
 
+    <!-- Deviates from the repo Microsoft.Extensions.* rule per design decision: the VS SDK
+         brings Microsoft.Extensions.DependencyInjection for extension-scoped services. -->
+    <ItemGroup>
+        <_CohesionPackage Include="Microsoft.VisualStudio.Extensibility.Sdk" Version="18.11.1034" />
+        <_CohesionPackage Include="Microsoft.VisualStudio.Extensibility" Version="18.11.1034" />
+        <_CohesionPackage Include="Microsoft.VisualStudio.Extensibility.Build" Version="18.13.1091" />
+        <_CohesionPackage Include="Microsoft.VSSDK.BuildTools" Version="18.13.1091" />
+    </ItemGroup>
+
     <!-- XUnit Test Dependencies-->
     <ItemGroup>
         <_CohesionPackage Include="Shouldly" Version="4.3.0" />
