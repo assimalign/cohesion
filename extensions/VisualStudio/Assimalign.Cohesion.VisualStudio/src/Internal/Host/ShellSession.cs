@@ -29,7 +29,8 @@ internal sealed class ShellSession : IDisposable
     private readonly CancellationTokenRegistration _shutdown;
     private HostClient? _client;
     private IDisposable? _subscription;
-    private bool _connecting;
+    private TaskCompletionSource? _connecting;
+    private string? _languageEndpoint;
     private bool _disposed;
 
     public ShellSession(VisualStudioExtensibility extensibility, CancellationToken shutdown)
@@ -44,6 +45,7 @@ internal sealed class ShellSession : IDisposable
             InvokeActionAsync, RestartAsync, Cancel, RunAsync);
         Results = new ResultsViewModel((request, token) => Client.GetRowsAsync(request, token),
             (request, token) => Client.ClosePanelAsync(request, token), RunAsync);
+        _documents.Changed += request => _ = _client?.NotifyDocumentAsync(request);
         _shutdown = shutdown.Register(Dispose);
     }
 
@@ -55,10 +57,29 @@ internal sealed class ShellSession : IDisposable
 
     private HostClient Client => _client ?? throw new IOException(ErrorMessages.HostDisconnected);
 
+    internal event Action<bool>? LanguageAvailabilityChanged;
+
+    internal void SetLanguageEndpoint(string? endpoint)
+    {
+        _languageEndpoint = endpoint;
+        LanguageAvailabilityChanged?.Invoke(endpoint is not null);
+    }
+
+    internal async Task<string?> GetLanguageEndpointAsync(CancellationToken cancellationToken = default)
+    {
+        await ConnectAsync(cancellationToken);
+        await _scheduler.SwitchTo();
+        return _disposed || Tree.CanRestart ? null : _languageEndpoint;
+    }
+
     internal async Task ConnectAsync(CancellationToken cancellationToken = default)
     {
         await _scheduler.SwitchTo();
-        if (_client is null && !Tree.CanRestart)
+        if (_connecting is { } startup)
+        {
+            await startup.Task.WaitAsync(cancellationToken);
+        }
+        else if (_client is null && !Tree.CanRestart)
         {
             await RestartAsync(cancellationToken);
         }
@@ -66,20 +87,24 @@ internal sealed class ShellSession : IDisposable
 
     private async Task RestartAsync(CancellationToken cancellationToken = default)
     {
-        if (_connecting || _disposed)
+        if (_connecting is not null || _disposed)
         {
             return;
         }
 
-        _connecting = true;
-        Tree.CanRestart = false;
-        Tree.Status = "Starting Cohesion…";
-        Cancel();
-        Results.Clear();
-        _documents.Clear();
-        await Tree.InitializeAsync([], cancellationToken);
+        _connecting = new(TaskCreationOptions.RunContinuationsAsynchronously);
         try
         {
+            if (_client is not null)
+            {
+                SetLanguageEndpoint(null);
+            }
+            Tree.CanRestart = false;
+            Tree.Status = "Starting Cohesion…";
+            Cancel();
+            Results.Clear();
+            _documents.Clear();
+            await Tree.InitializeAsync([], cancellationToken);
             if (_client is { } previous)
             {
                 await previous.DisposeAsync();
@@ -99,6 +124,7 @@ internal sealed class ShellSession : IDisposable
                 if (client == _client && !_disposed)
                 {
                     Cancel();
+                    SetLanguageEndpoint(null);
                     Tree.Status = reason;
                     Tree.CanRestart = true;
                 }
@@ -119,19 +145,22 @@ internal sealed class ShellSession : IDisposable
             if (!Tree.CanRestart)
             {
                 Tree.Status = string.Empty;
+                SetLanguageEndpoint(session.LanguageServer);
             }
         }
         catch (Exception error) when (IsSessionError(error) || error is OperationCanceledException)
         {
             if (!Tree.CanRestart)
             {
+                SetLanguageEndpoint(null);
                 Tree.Status = error.Message;
                 Tree.CanRestart = true;
             }
         }
         finally
         {
-            _connecting = false;
+            _connecting.TrySetResult();
+            _connecting = null;
         }
     }
 
@@ -166,7 +195,7 @@ internal sealed class ShellSession : IDisposable
 
     private async Task RunAsync(Func<CancellationToken, Task> action, CancellationToken cancellationToken = default)
     {
-        if (_disposed || Tree.CanRestart || _connecting)
+        if (_disposed || Tree.CanRestart || _connecting is not null)
         {
             return;
         }
@@ -181,7 +210,7 @@ internal sealed class ShellSession : IDisposable
         }
         catch (OperationCanceledException)
         {
-            if (!Tree.CanRestart && !_connecting)
+            if (!Tree.CanRestart && _connecting is null)
             {
                 Tree.Status = "Cancelled.";
             }
@@ -378,6 +407,7 @@ internal sealed class ShellSession : IDisposable
         }
         // The provider disposes synchronously. HostClient bounds shutdown and never resumes on the UI context.
         _shutdown.Unregister();
+        _documents.Clear();
         if (client is not null)
         {
             using var context = JoinableTaskContext.CreateNoOpContext();

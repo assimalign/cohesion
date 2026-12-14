@@ -7,6 +7,8 @@ using System.Threading.Tasks;
 
 using Shouldly;
 
+using Assimalign.Cohesion.Ide.Host.Internal;
+
 namespace Assimalign.Cohesion.Ide.Host.Tests;
 
 internal sealed class HostClient : IAsyncDisposable
@@ -16,13 +18,22 @@ internal sealed class HostClient : IAsyncDisposable
     private readonly CancellationTokenSource _timeout = new(TimeSpan.FromSeconds(20));
     private int _nextId;
 
-    internal FakeTool Tool { get; } = new();
+    internal FakeTool Tool { get; }
     internal Task Server { get; }
     internal CancellationToken Token => _timeout.Token;
 
-    internal HostClient()
+    internal HostClient(FakeTool? tool = null, bool languageServer = false,
+        Func<LanguageBindings, LanguageEndpoint>? createEndpoint = null)
     {
-        Server = ToolServer.RunAsync(_requests.Reader.AsStream(), _responses.Writer.AsStream(), [Tool], Token);
+        Tool = tool ?? new FakeTool();
+        if (createEndpoint is not null)
+        {
+            Server = ToolServer.RunAsync(_requests.Reader.AsStream(), _responses.Writer.AsStream(), [Tool], createEndpoint, Token);
+            return;
+        }
+        Server = languageServer
+            ? new LanguageServer(new LanguageBindings([Tool]), _responses.Writer.AsStream()).RunAsync(_requests.Reader.AsStream(), Token)
+            : ToolServer.RunAsync(_requests.Reader.AsStream(), _responses.Writer.AsStream(), [Tool], Token);
     }
 
     internal Task<JsonElement> InitializeAsync(CancellationToken cancellationToken = default) =>

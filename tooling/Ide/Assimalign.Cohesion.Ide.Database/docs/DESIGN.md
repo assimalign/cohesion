@@ -3,8 +3,8 @@
 ## Intent and family map
 
 Each IDE window has its own `DatabaseTool`. The implementation lives in the host so both
-shells use identical clients, parsers and value formatting. Only display data and command
-arguments cross the IDE boundary. The tool speaks the same Database protocol as an application
+shells use identical clients, parsers and value formatting. Shells send editor snapshots
+and commands to the host. The tool speaks the same Database protocol as an application
 running outside the IDE.
 
 The host references the tool and the contract. The tool references the contract and its wire
@@ -24,7 +24,7 @@ flowchart LR
 | Project | Role |
 | --- | --- |
 | `Assimalign.Cohesion.Ide.Host` | Owns the tool, routes requests and retains panel rows. |
-| `Assimalign.Cohesion.Ide` | Owns `IQueryTool`, the views and the JSON wire shapes. |
+| `Assimalign.Cohesion.Ide` | Owns `IQueryTool`, `ILanguageTool`, the views and the JSON wire shapes. |
 | `Assimalign.Cohesion.Ide.Database` | Binds tree actions and editor requests to typed clients. |
 | `Assimalign.Cohesion.Database.Client` and the five model clients | Own connection settings, pooling, handshakes and exchanges. |
 | `Assimalign.Cohesion.Database.Language` and SQL, Documents and Graph language packages | Supply the shared lexer and local parsers. |
@@ -43,6 +43,7 @@ metadata.
 - `src/` holds the `DatabaseTool.cs` entry point.
 - `src/Internal/Workspace/` manages database workspaces, the local database tree, and model icons.
 - `src/Internal/Metadata/` reads SQL and Graph catalog rows and keeps per-connection records keyed by catalog identity.
+- `src/Internal/Language/` provides syntax analysis, completion and hover for query documents.
 - `src/Internal/Query/` runs queries, splits scripts, and formats result values.
 - `src/Internal/Blob/` implements blob browsing and reports transfer progress.
 - `src/Internal/KeyValue/` implements key-value browsing and commands.
@@ -201,6 +202,36 @@ key scans may already occupy more memory in their clients. Paths and blob lists 
 their true counts and clean exchange completion. The host pages the retained rows, reports
 truncation and releases them when the shell closes the panel or the host evicts it.
 
+## Editing query documents
+
+`DatabaseTool` implements `ILanguageTool`. Analysis splits the entire snapshot with
+`ScriptSplitter` and shares Run Query's parser factory and diagnostic range mapping.
+It returns parser errors without executing statements or looking up names. An unbound
+document also gets keywords. It needs no database session.
+
+The public `TokenLexer` and each language's `QueryLanguageProfile` handle incomplete
+text, quoting, comments and statement boundaries. The vocabulary uses profile keywords
+plus contextual OQL verbs and GQL EXPLAIN. SQL also uses profile function names and
+the catalog's SQL-defined functions. Completion scans the rest of the statement for
+FROM and JOIN aliases. With multiple sources it requires a qualifier for columns.
+Top-level commas in FROM lists introduce another relation. SQL identifiers, including
+quoted names, use ordinal case-insensitive comparisons. Column queries and cache keys
+use the matched catalog spelling. Graph labels and relationship types remain case-sensitive.
+Non-default SQL schemas qualify inserts unless the user has already supplied the
+schema. Identifier insertion preserves case and doubles embedded quotes.
+
+The tree and the editor share a column cache for tables and views. A first column
+request can read just the columns, leaving constraints and indexes for tree expansion.
+Table hover lists up to 30 columns with the same summaries used by the tree. Graph
+patterns select label or relationship definitions, and a declared variable limits
+property keys to its definition. The source is `SHOW PROPERTY KEYS`. The Documents
+client supplies collection names. No document fields are inferred.
+
+Only a holder of the workspace gate loads or invalidates metadata. If the gate is busy
+for 1.5 seconds, the editor reads already published results without using the wire.
+Completion includes keywords and marks this list incomplete. Cancellation interrupts
+the wait. Refresh and successful catalog-changing statements clear all these entries.
+
 ## Browser commands
 
 Each form advertises its command id. The shell sends the original target node, the panel id
@@ -235,6 +266,5 @@ The shared view vocabulary lets a shell render these actions without model-speci
 
 Current clients send a principal without credential evidence. The Visual Studio shell reads
 connection settings on startup and keeps form additions in the host session. Integration with
-IDE secret stores remains deferred. Phase 5 brings the language
-server and additional wire listing verbs, including the support needed to discover databases
-and blob containers. Database Studio remains separate until then.
+IDE secret stores and additional wire listing verbs to discover databases and blob containers
+remain deferred. Database Studio remains separate.

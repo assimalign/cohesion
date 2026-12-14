@@ -95,3 +95,23 @@ test("Locations_WithoutStrictlyContainedDiagnostic_ShouldKeepStatementFailure", 
     assert.deepEqual(diagnostics.map(item => item.text), ["Statement failed", "Same range", "Overlapping range"]);
     assert.equal(diagnostics[0].range.start.line, 1);
 });
+
+test("Documents_BindMoveCloseAndClear_ShouldNotifyHostInOrderWithoutLabels", () => {
+    const messages: unknown[] = [];
+    const docs = new Documents((method, params) => messages.push([method, params]));
+    const binding = { toolId: "tool", language: "sql", targetNodeId: "id:1" };
+    docs.bind("untitled:a", target);
+    docs.move("untitled:a", "file:///a%20b.csql");
+    docs.close("untitled:a");
+    docs.bind("untitled:b", { ...target });
+    docs.close("untitled:b");
+    docs.clear();
+    assert.deepEqual(messages, [
+        ["cohesion/document/bind", { uri: "untitled:a", ...binding }],
+        ["cohesion/document/unbind", { uri: "untitled:a" }],
+        ["cohesion/document/bind", { uri: "file:///a%20b.csql", ...binding }],
+        ["cohesion/document/bind", { uri: "untitled:b", ...binding }],
+        ["cohesion/document/unbind", { uri: "untitled:b" }],
+        ["cohesion/document/unbind", { uri: "file:///a%20b.csql" }]
+    ]);
+});

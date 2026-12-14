@@ -1,21 +1,39 @@
 import { homedir } from "node:os";
 import * as vscode from "vscode";
 import type { OpenDocumentView, QueryRequest, ToolPanel } from "../host/protocol";
-import { Documents, languages, Locations, queryName, queryRequest, type Target } from "./query";
+import { Documents, languages, Locations, queryName, queryRequest, type Target, type DocumentNotification } from "./query";
 
 const unbound = "Open a query from the Cohesion sidebar to choose its target.";
 
 export class Editors implements vscode.CodeLensProvider {
-    private readonly documents = new Documents();
+    private readonly documents: Documents;
     private readonly diagnostics = vscode.languages.createDiagnosticCollection("Cohesion");
     private readonly changed = new vscode.EventEmitter<void>();
     readonly onDidChangeCodeLenses = this.changed.event;
     private readonly runs = new WeakMap<Target, Locations>();
     private counter = 0;
 
-    constructor(context: vscode.ExtensionContext) {
+    constructor(context: vscode.ExtensionContext, notify: DocumentNotification) {
+        this.documents = new Documents(notify);
         context.subscriptions.push(
             this.changed, this.diagnostics, vscode.languages.registerCodeLensProvider(languages, this),
+            vscode.workspace.onDidChangeTextDocument(event => {
+                if (event.contentChanges.length) {
+                    this.diagnostics.delete(event.document.uri);
+                }
+            }),
+            vscode.languages.onDidChangeDiagnostics(event => {
+                // Either Run Query or the debounced parser can finish first.
+                for (const uri of event.uris) {
+                    const run = this.diagnostics.get(uri);
+                    if (run?.length) {
+                        const remaining = this.withoutSyntaxDuplicates(uri, run);
+                        if (remaining.length !== run.length) {
+                            this.diagnostics.set(uri, remaining);
+                        }
+                    }
+                }
+            }),
             vscode.workspace.onDidCloseTextDocument(doc => {
                 this.documents.close(doc.uri.toString());
                 this.diagnostics.delete(doc.uri);
@@ -126,13 +144,21 @@ export class Editors implements vscode.CodeLensProvider {
     report(panel: ToolPanel, { target, locations }: QuerySource): void {
         const source = this.documents.source(target);
         if (source && this.runs.get(target) === locations) {
-            this.diagnostics.set(vscode.Uri.parse(source), locations.diagnostics(panel).map(message => {
+            const uri = vscode.Uri.parse(source);
+            const run = locations.diagnostics(panel).map(message => {
                 const severity = message.severity === "error" ? vscode.DiagnosticSeverity.Error : vscode.DiagnosticSeverity.Warning;
                 const diagnostic = new vscode.Diagnostic(toRange(message.range), message.text, severity);
                 diagnostic.source = "Cohesion";
                 return diagnostic;
-            }));
+            });
+            this.diagnostics.set(uri, this.withoutSyntaxDuplicates(uri, run));
         }
+    }
+
+    private withoutSyntaxDuplicates(uri: vscode.Uri, run: readonly vscode.Diagnostic[]): vscode.Diagnostic[] {
+        const syntax = vscode.languages.getDiagnostics(uri).filter(item => item.source === "Cohesion Language Server");
+        return run.filter(item => !syntax.some(error => item.range.isEqual(error.range) &&
+            (item.message === error.message || item.message === error.code + " " + error.message)));
     }
 
     async navigate(target: Target, range: ReturnType<Locations["range"]>): Promise<void> {

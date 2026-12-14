@@ -7,7 +7,6 @@ using System.Net;
 using System.Threading;
 using System.Threading.Tasks;
 
-using Assimalign.Cohesion.Database.Documents.Client;
 using Assimalign.Cohesion.Database.Documents.Language;
 using Assimalign.Cohesion.Database.Graph.Language;
 using Assimalign.Cohesion.Database.Language;
@@ -109,7 +108,7 @@ internal sealed partial class DatabaseWorkspace : IAsyncDisposable
 
             if (_views.TryGetValue(node, out var view))
             {
-                var columns = await _catalog.GetViewColumnsAsync(view, cancellationToken).ConfigureAwait(false);
+                var columns = await _catalog.GetColumnsAsync(view, cancellationToken).ConfigureAwait(false);
                 return [ColumnFolder(node, columns, [])];
             }
 
@@ -271,8 +270,7 @@ internal sealed partial class DatabaseWorkspace : IAsyncDisposable
 
     private async ValueTask<IReadOnlyList<ToolNode>> GetCollectionsAsync(CancellationToken cancellationToken = default)
     {
-        DocumentConnection connection = await _session.ConnectAsync<DocumentConnection>(cancellationToken).ConfigureAwait(false);
-        IReadOnlyList<string> collections = await connection.GetCollectionsAsync(cancellationToken).ConfigureAwait(false);
+        var collections = await _catalog.GetCollectionsAsync(cancellationToken).ConfigureAwait(false);
         _previews.Clear();
         var children = new List<ToolNode>();
         foreach (string name in collections)

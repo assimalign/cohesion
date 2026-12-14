@@ -22,11 +22,17 @@ internal static class ScriptSplitter
             throw ToolException.Create(ToolErrorCode.InvalidParams, ErrorMessages.SelectionInvalid);
         }
 
+        return Split(request.Language, request.Text, start, end, cancellationToken);
+    }
+
+    internal static List<ScriptStatement> Split(string language, string text, int start, int end,
+        CancellationToken cancellationToken = default)
+    {
         var statements = new List<ScriptStatement>();
-        var lexer = new TokenLexer(request.Text.AsSpan(start, end - start), new TokenLexerOptions
+        var lexer = new TokenLexer(text.AsSpan(start, end - start), new TokenLexerOptions
         {
             Keywords = ReadOnlySpan<string>.Empty,
-            RecognizeLeftArrow = request.Language == "gql",
+            RecognizeLeftArrow = language == "gql",
         });
         int segment = start;
         bool hasContent = false;
@@ -39,7 +45,7 @@ internal static class ScriptSplitter
                 int next = start + token.Position + token.Value.Length;
                 if (hasContent)
                 {
-                    Add(statements, request.Text, segment, next);
+                    Add(statements, text, segment, next);
                 }
 
                 segment = next;
@@ -53,7 +59,7 @@ internal static class ScriptSplitter
 
         if (hasContent)
         {
-            Add(statements, request.Text, segment, end);
+            Add(statements, text, segment, end);
         }
 
         return statements;

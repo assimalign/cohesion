@@ -25,6 +25,8 @@ namespace Assimalign.Cohesion.Ide;
 [JsonSerializable(typeof(RpcError))]
 [JsonSerializable(typeof(InitializeRequest))]
 [JsonSerializable(typeof(InitializeResult))]
+[JsonSerializable(typeof(DocumentBind))]
+[JsonSerializable(typeof(DocumentUnbind))]
 [JsonSerializable(typeof(TreeChildren))]
 [JsonSerializable(typeof(TreeChanged))]
 [JsonSerializable(typeof(ProgressNotification))]

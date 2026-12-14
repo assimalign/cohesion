@@ -9,7 +9,7 @@ using System.Threading.Tasks;
 
 namespace Assimalign.Cohesion.Ide.Host.Tests;
 
-internal sealed class FakeTool : IQueryTool
+internal class FakeTool : IQueryTool
 {
     private readonly Channel<ToolNodeId?> _changes = Channel.CreateUnbounded<ToolNodeId?>();
 
@@ -21,7 +21,7 @@ internal sealed class FakeTool : IQueryTool
     internal IProgress<ToolProgress>? Reporter { get; private set; }
 
     public ToolDescriptor Descriptor { get; } = new("fake", "Fake", "folder");
-    public IReadOnlyList<QueryLanguage> Languages { get; } = [new QueryLanguage("fake", "Test", "Sample")];
+    public virtual IReadOnlyList<QueryLanguage> Languages { get; } = [new QueryLanguage("fake", "Test", "Sample")];
 
     public void Configure(JsonElement settings) => Settings = settings;
 

@@ -5,6 +5,10 @@
         <!-- Extensibility.Build supplies the VSIX defaults and imports Microsoft.VSSDK.targets.
              Turning on BuildTools auto-setup here would import the same targets twice. -->
         <VSSDKBuildToolsAutoSetup>false</VSSDKBuildToolsAutoSetup>
+        <!-- Both VSSDK packages default DeployExtension to false, so F5 built the VSIX but left the
+             Experimental instance with whatever copy it had. Deploy Debug builds made inside VS only;
+             CI and dotnet build never deploy. -->
+        <DeployExtension Condition="'$(DeployExtension)' == '' and '$(BuildingInsideVisualStudio)' == 'true' and '$(Configuration)' == 'Debug'">true</DeployExtension>
         <CohesionIdeHostRids Condition="'$(CohesionIdeHostRids)' == '' and '$(Configuration)' == 'Debug' and '$(OS)' == 'Windows_NT'">$(NETCoreSdkPortableRuntimeIdentifier)</CohesionIdeHostRids>
         <CohesionIdeHostRids Condition="'$(CohesionIdeHostRids)' == ''">win-x64;win-arm64</CohesionIdeHostRids>
         <!-- The generated manifest must track the published set. Changing it also invalidates

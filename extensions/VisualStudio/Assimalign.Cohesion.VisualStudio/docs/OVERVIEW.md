@@ -29,6 +29,14 @@ retarget a query. Run Query is available only on the three Cohesion extensions.
 Empty scratch files are deleted at shutdown. Startup removes inactive session folders older
 than seven days, including their contents. Use **Save As** outside this folder to keep a query.
 
+## IntelliSense
+
+Open a query from the tree for suggestions from its database. In SQL, request
+completion after `FROM` or type a table alias followed by a dot. Hover over a
+table or column to inspect types. In GQL, try `MATCH (n:` for labels and `n.`
+for property keys. OQL suggests collections after `FROM`. Files opened without
+a target still get keywords and syntax errors as you type.
+
 ## Connections and settings
 
 Choose **Connections → Add connection** to open a dialog. **Connections added from the form last

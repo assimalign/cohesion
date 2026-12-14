@@ -104,7 +104,8 @@ internal sealed partial class DatabaseWorkspace
         return CatalogFolder(id, "Columns", "columns", [.. columns.Select(column => ColumnNode(id, column, keysByColumn[column.Name]))]);
     }
 
-    private static ToolNode ColumnNode(ToolNodeId folder, SqlColumnMetadata column, IEnumerable<SqlKeyMetadata> keys)
+    internal static (string DataType, long? Length, long? Precision, long? Scale, long? DatetimePrecision, string Summary)
+        DescribeColumn(SqlColumnMetadata column)
     {
         string dataType = column.DataType switch
         {
@@ -129,6 +130,12 @@ internal sealed partial class DatabaseWorkspace
         }
 
         summary += column.Identity is not null ? ", identity" : column.Nullable ? "" : ", not null";
+        return (dataType, length, precision, scale, datetimePrecision, summary);
+    }
+
+    private static ToolNode ColumnNode(ToolNodeId folder, SqlColumnMetadata column, IEnumerable<SqlKeyMetadata> keys)
+    {
+        var (dataType, length, precision, scale, datetimePrecision, summary) = DescribeColumn(column);
         var identity = column.Identity;
         var properties = new List<ToolProperty>(Properties(
             ("Position", Number(column.Position)), ("Data type", dataType), ("Length", Number(length)),

@@ -24,6 +24,10 @@ the server opens the network session.
 | KeyValue | Scan by prefix, inspect a full value, put or delete a key, and check ETags. |
 | Blob | Open an existing container by name, list blobs by prefix, inspect, transfer or delete a blob. |
 
+The editor checks syntax and offers keywords in SQL, OQL and GQL. Open a query from
+the tree to get suggestions from that connection's catalog. Hover over a SQL table or
+column for types, or a graph label or relationship type for its property keys.
+
 Run a selection or an entire query document. Results include tables and messages with ranges
 in the original document. Statements share the connection's session and run in order.
 Execution stops after the first error unless the request enables continuation.
