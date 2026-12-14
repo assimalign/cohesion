@@ -41,15 +41,16 @@ internal static class SqlSystemViews
             Text("COLUMN_NAME"), Number("ORDINAL_POSITION"), Text("IS_UNIQUE"), Text("IS_PRIMARY_KEY"), Text("PREDICATE", true), Text("DIRECTION", true), Text("NULL_PLACEMENT", true)),
         Cohesion("INDEXES", Text("TABLE_CATALOG"), Text("TABLE_SCHEMA"), Text("TABLE_NAME"), Text("INDEX_NAME"),
             Text("COLUMN_NAME"), Number("ORDINAL_POSITION"), Text("IS_UNIQUE"), Text("IS_PRIMARY_KEY"), Text("PREDICATE", true), Text("DIRECTION", true), Text("NULL_PLACEMENT", true)),
-        Cohesion("OBJECT_OWNERSHIP", Text("TABLE_CATALOG"), Text("TABLE_SCHEMA"), Text("TABLE_NAME"),
+        Cohesion("OBJECT_OWNERSHIP", Text("TABLE_CATALOG"), Text("TABLE_SCHEMA", true), Text("TABLE_NAME", true),
             Text("OBJECT_TYPE"), Text("OBJECT_NAME"), Text("OWNER"), Text("OWNING_SCHEMA", true)),
-        // The engine's function catalog, one row per overload, then the special forms (owner
-        // decision 66): engine-wide, so every database of the engine lists the same rows.
+        // Native overloads, database-local SQL overloads, then the special forms.
         Cohesion(FunctionsView, Text("FUNCTION_NAME"), Text("FUNCTION_KIND"), Text("PARAMETER_TYPES", true),
             Number("PARAMETER_COUNT", true), Text("RETURN_TYPE", true), Text("VOLATILITY", true), Text("NULL_BEHAVIOR", true),
-            Text("IS_BUILT_IN"), Text("IS_SQL_DEFINED")),
-        Cohesion("TYPES", Text("TYPE_NAME"), Text("BASE_TYPE"), Text("IS_DOMAIN"), Text("IS_SQL_DEFINED")),
-        Cohesion("DOMAINS", Text("DOMAIN_NAME"), Text("BASE_TYPE"), Text("IS_SQL_DEFINED")),
+            Text("IS_BUILT_IN"), Text("IS_SQL_DEFINED"), Text("OWNER", true), Text("OWNING_SCHEMA", true)),
+        Cohesion("TYPES", Text("TYPE_NAME"), Text("BASE_TYPE"), Text("IS_DOMAIN"), Text("IS_SQL_DEFINED"),
+            Text("OWNER", true), Text("OWNING_SCHEMA", true)),
+        Cohesion("DOMAINS", Text("DOMAIN_NAME"), Text("BASE_TYPE"), Text("IS_SQL_DEFINED"),
+            Text("OWNER", true), Text("OWNING_SCHEMA", true)),
     ];
 
     /// <summary>The name of <c>COHESION_SCHEMA.FUNCTIONS</c>, the engine's function catalog as rows.</summary>

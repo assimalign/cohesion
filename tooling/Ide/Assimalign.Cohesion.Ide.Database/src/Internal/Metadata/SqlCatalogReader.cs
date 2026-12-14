@@ -42,7 +42,8 @@ internal static class SqlCatalogReader
             """, cancellationToken: cancellationToken).ConfigureAwait(false);
         var owners = await connection.QueryAsync("""
             SELECT TABLE_SCHEMA, TABLE_NAME, OBJECT_TYPE, OBJECT_NAME, OWNER, OWNING_SCHEMA
-            FROM COHESION_SCHEMA.OBJECT_OWNERSHIP;
+            FROM COHESION_SCHEMA.OBJECT_OWNERSHIP
+            WHERE OBJECT_TYPE IN ('TABLE', 'VIEW', 'INDEX');
             """, cancellationToken: cancellationToken).ConfigureAwait(false);
 
         var ownership = new Dictionary<(SqlObjectName, string, string), SqlOwnership>();

@@ -473,25 +473,23 @@ public sealed partial class SqlFunctionExtensibilityTests
         await using var session = await SessionAsync(engine);
 
         // Act
-        var rows = await RowsAsync(session,
-            "SELECT FUNCTION_NAME, FUNCTION_KIND, PARAMETER_TYPES, PARAMETER_COUNT, RETURN_TYPE, VOLATILITY, NULL_BEHAVIOR, IS_BUILT_IN " +
-            "FROM COHESION_SCHEMA.FUNCTIONS");
+        var rows = await RowsAsync(session, "SELECT * FROM COHESION_SCHEMA.FUNCTIONS");
         var registered = await RowsAsync(session, "SELECT FUNCTION_NAME FROM COHESION_SCHEMA.FUNCTIONS WHERE IS_BUILT_IN = 'NO' ORDER BY FUNCTION_NAME");
         var readOnly = await Should.ThrowAsync<DatabaseException>(() =>
             ExecuteAsync(session, "INSERT INTO COHESION_SCHEMA.FUNCTIONS (FUNCTION_NAME) VALUES ('x')"));
 
         // Assert
         rows.Select(row => (string)row[0]!).ShouldBe(engine.Functions.Select(function => function.Name).Concat(new[] { "COALESCE", "NULLIF", "GROUPING", "GROUPING_ID", "CASE", "CAST", "EXTRACT" }));
-        rows.Single(row => Equals(row[0], "UPPER")).ShouldBe(["UPPER", "SCALAR", "TEXT", 1L, "TEXT", "IMMUTABLE", "RETURNS NULL ON NULL INPUT", "YES"]);
-        rows.Single(row => Equals(row[0], "COUNT") && Equals(row[2], "*")).ShouldBe(["COUNT", "AGGREGATE", "*", 0L, "BIGINT", null, "RETURNS NULL ON NULL INPUT", "YES"]);
-        rows.Single(row => Equals(row[0], "COUNT") && Equals(row[2], "ANY")).ShouldBe(["COUNT", "AGGREGATE", "ANY", 1L, "BIGINT", null, "RETURNS NULL ON NULL INPUT", "YES"]);
-        rows.Single(row => Equals(row[0], "SUM")).ShouldBe(["SUM", "AGGREGATE", "ANYNUMERIC", 1L, "NUMERIC", null, "RETURNS NULL ON NULL INPUT", "YES"]);
-        rows.Single(row => Equals(row[0], "clamp")).ShouldBe(["clamp", "SCALAR", "BIGINT, BIGINT, BIGINT", 3L, "BIGINT", "IMMUTABLE", "RETURNS NULL ON NULL INPUT", "NO"]);
-        rows.Single(row => Equals(row[0], "is_missing")).ShouldBe(["is_missing", "SCALAR", "ANY", 1L, "BOOLEAN", "IMMUTABLE", "CALLED ON NULL INPUT", "NO"]);
-        rows.Single(row => Equals(row[0], "median")).ShouldBe(["median", "AGGREGATE", "DOUBLE", 1L, "DOUBLE", null, "RETURNS NULL ON NULL INPUT", "NO"]);
-        rows.Single(row => Equals(row[0], "COALESCE")).ShouldBe(["COALESCE", "SPECIAL FORM", null, null, null, null, null, "YES"]);
-        rows.Single(row => Equals(row[0], "GROUPING")).ShouldBe(["GROUPING", "SPECIAL FORM", null, null, null, null, null, "YES"]);
-        rows.Single(row => Equals(row[0], "GROUPING_ID")).ShouldBe(["GROUPING_ID", "SPECIAL FORM", null, null, null, null, null, "YES"]);
+        rows.Single(row => Equals(row[0], "UPPER")).ShouldBe(["UPPER", "SCALAR", "TEXT", 1L, "TEXT", "IMMUTABLE", "RETURNS NULL ON NULL INPUT", "YES", "NO", null, null]);
+        rows.Single(row => Equals(row[0], "COUNT") && Equals(row[2], "*")).ShouldBe(["COUNT", "AGGREGATE", "*", 0L, "BIGINT", null, "RETURNS NULL ON NULL INPUT", "YES", "NO", null, null]);
+        rows.Single(row => Equals(row[0], "COUNT") && Equals(row[2], "ANY")).ShouldBe(["COUNT", "AGGREGATE", "ANY", 1L, "BIGINT", null, "RETURNS NULL ON NULL INPUT", "YES", "NO", null, null]);
+        rows.Single(row => Equals(row[0], "SUM")).ShouldBe(["SUM", "AGGREGATE", "ANYNUMERIC", 1L, "NUMERIC", null, "RETURNS NULL ON NULL INPUT", "YES", "NO", null, null]);
+        rows.Single(row => Equals(row[0], "clamp")).ShouldBe(["clamp", "SCALAR", "BIGINT, BIGINT, BIGINT", 3L, "BIGINT", "IMMUTABLE", "RETURNS NULL ON NULL INPUT", "NO", "NO", null, null]);
+        rows.Single(row => Equals(row[0], "is_missing")).ShouldBe(["is_missing", "SCALAR", "ANY", 1L, "BOOLEAN", "IMMUTABLE", "CALLED ON NULL INPUT", "NO", "NO", null, null]);
+        rows.Single(row => Equals(row[0], "median")).ShouldBe(["median", "AGGREGATE", "DOUBLE", 1L, "DOUBLE", null, "RETURNS NULL ON NULL INPUT", "NO", "NO", null, null]);
+        rows.Single(row => Equals(row[0], "COALESCE")).ShouldBe(["COALESCE", "SPECIAL FORM", null, null, null, null, null, "YES", "NO", null, null]);
+        rows.Single(row => Equals(row[0], "GROUPING")).ShouldBe(["GROUPING", "SPECIAL FORM", null, null, null, null, null, "YES", "NO", null, null]);
+        rows.Single(row => Equals(row[0], "GROUPING_ID")).ShouldBe(["GROUPING_ID", "SPECIAL FORM", null, null, null, null, null, "YES", "NO", null, null]);
         registered.ShouldBe([["clamp"], ["is_missing"], ["median"]]);
         readOnly.Message.ShouldBe("System view 'COHESION_SCHEMA.FUNCTIONS' is read-only.");
     }
