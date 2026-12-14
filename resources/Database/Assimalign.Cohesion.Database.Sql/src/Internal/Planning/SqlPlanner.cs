@@ -134,10 +134,27 @@ internal sealed partial class SqlPlanner
         }
     }
 
-    private SqlPlan PlanOnce(SqlQueryExpression expression)
+    internal SqlPlan? TryBindCached(SqlSelectExpression select, SqlPlanCache.Binding source,
+        (ulong Definition, ulong Storage) generation, int expressionNestingLimit)
+    {
+        // Match Plan's retry boundary, including failures due to a table and
+        // its index directory coming from different generations.
+        using var nesting = new SqlFunctionNesting.PlanningScope(expressionNestingLimit);
+        try
+        {
+            var result = PlanOnce(select, source);
+            return _catalog.BindingGeneration == generation ? result : null;
+        }
+        catch (DatabaseException) when (_catalog.BindingGeneration != generation) { return null; }
+    }
+
+    private SqlPlan PlanOnce(SqlQueryExpression expression, SqlPlanCache.Binding? source = null)
     {
         try
         {
+            // Admission excludes sequence, LIKE, JSON, window and subquery
+            // state. Syntax and function signatures were validated on the miss.
+            if (source is not null) { return PlanSelectCore((SqlSelectExpression)expression, source); }
             var referenced = FindReferencedCommonTables(expression);
             _commonTableState = referenced is null ? null : new CommonTableState(referenced);
             var plan = PlanCore(expression);
@@ -207,7 +224,7 @@ internal sealed partial class SqlPlanner
     }
 
     /// <summary>Binds a SELECT whose subqueries have already been lowered to value slots.</summary>
-    private SqlPlan PlanSelectCore(SqlSelectExpression select)
+    private SqlPlan PlanSelectCore(SqlSelectExpression select, SqlPlanCache.Binding? cached = null)
     {
         CheckTargetList(0, select.Columns.Count, select.Location);
         ValidateNamedWindows(select);
@@ -220,7 +237,7 @@ internal sealed partial class SqlPlanner
             return PlanConstantSelect(select);
         }
 
-        var source = ResolveRelation(select.From[0].Table, select);
+        var source = cached is null ? ResolveRelation(select.From[0].Table, select) : new SqlRelationSource(cached.First!);
         var table = source.Table;
         var systemView = source.View;
         IReadOnlyList<SqlRelationBinding>? bindings = null;
@@ -228,7 +245,13 @@ internal sealed partial class SqlPlanner
         IReadOnlyList<SqlJoinStep> steps = [];
         IReadOnlyList<int>? outputOrdinals = null;
         SqlJoinTree? tree = null;
-        if (select.From.Count > 1 || select.From[0].Joins.Count > 0 || source.Derived is not null || select.From[0].Table is SqlJoinedTableReference)
+        if (cached?.Relations is { } relations)
+        {
+            bindings = relations;
+            columns = cached.Columns;
+            steps = BindStoredSteps(select, relations, columns);
+        }
+        else if (select.From.Count > 1 || select.From[0].Joins.Count > 0 || source.Derived is not null || select.From[0].Table is SqlJoinedTableReference)
         {
             bindings = BindJoin(select, source, out columns, out steps, out outputOrdinals, out tree);
         }
@@ -244,10 +267,11 @@ internal sealed partial class SqlPlanner
 
         ValidateWindowDefinitions(select, evaluator);
         if (HasWindows(select)) { return PlanWindowSelect(select, table, systemView, columns, bindings, evaluator, steps, outputOrdinals, tree); }
-        var projections = BindProjections(select.Columns, columns, evaluator, outputOrdinals);
+        var projections = cached?.Projections ?? BindProjections(select.Columns, columns, evaluator, outputOrdinals);
 
-        SqlBoundExpression? where = null;
-        if (select.Where is not null)
+        var where = cached?.Comparisons is { } comparisons
+            ? SqlPlanCache.BindComparisons(select.Where, comparisons, _parameters) : null;
+        if (where is null && select.Where is not null)
         {
             ValidatePredicate(select.Where, evaluator, "WHERE", _subqueryTypes);
             where = evaluator.BindPredicate(select.Where);

@@ -12708,6 +12708,162 @@ counts remain unchanged; no scan bound is widened (#1420).
 
 ## Transient probe costing and bounded hash builds (#1522, D3)
 
+### Bounded SELECT plan cache (#1780)
+
+Each open `SqlDatabase` owns one internal `SqlPlanCache` shared by its sessions.
+The client sends statement text and encoded parameters in a single
+`ProtocolExecuteMessage`. The server decodes the values and calls
+`SqlDatabaseSession.ExecuteAsync`, the same text entry point used by embedded
+callers. The protocol has no separate Parse or Bind messages or connection-local
+prepared statement identifier. Parsing, depth checks, parameter normalization,
+transaction admission, snapshot pins, metrics and reclamation fences still run
+for every execution.
+
+#### Key and visibility
+
+| Input | Reuse rule |
+| --- | --- |
+| Database and configuration | One open instance fixes the dialect, nesting limit, default collation and native registrations. Reopening or recreating a database creates an empty cache. The planner fixes the default schema. |
+| Statement | Ordinal equality of the entire session-parsed text, including whitespace, comments, literals, aliases and case. The hash selects a bucket only. |
+| Bindings | Compare the length and every element of the ordered vector of normalized bare names and exact `DatabaseType` values. `ParameterBindings.Normalize` snapshots the supplied enumeration with ordinal matching and removes a leading sigil. The vector includes surplus bindings. `SqlPlanner.GroupValueType` gives a supplied null the type `Null`. An absent binding contributes no element. Missing references and unsupported CLR values cannot seed a template. |
+| Definitions | `BindingGeneration.Definition` advances even for unrelated logical DDL. This includes new indexes, columns, generated expressions, views, functions and domains. `BindingGeneration.Storage` covers TRUNCATE, rewrites and joint migration even without logical drift. |
+| Functions and casts | The captured base `SqlFunctionEnvironment` must be the same instance. Refreshing it invalidates old entries. The execution captures its own transaction instant and spill mode. |
+
+Auto-commit and explicit transactions use the same entries. A clean transaction
+can publish and read under a savepoint and after DML. The executor always uses
+the statement's own snapshot, including the transaction's writes. The transaction
+sets `HasPrivateBindings` before definition work. This covers staged
+`CREATE OR REPLACE FUNCTION` and conservatively fences even a refused DDL or
+TRUNCATE attempt. The flag lasts until the transaction ends. RELEASE and ROLLBACK
+TO cannot clear it. Other schema changes and rewrites cannot install a private
+table owner through the explicit SQL path.
+
+`NeedsRetiredBindings` excludes both lookup and publication when the statement
+cannot see the latest serialized replacement marker. The fresh planner can then
+bind the appropriate retired image. For Snapshot (the default and REPEATABLE
+READ), reuse additionally requires the BEGIN catalog capture to remain the
+catalog's shared image. Logical DDL clears that image under the publication
+lock, including changes with no retirement marker. This restriction on reuse
+leaves fresh binding semantics unchanged. Read Committed (also READ UNCOMMITTED)
+uses the new statement snapshot and has no fixed catalog image. A SET before
+the first data statement uses the resulting isolation level. Serializable is
+rejected by transaction admission.
+
+#### Two kinds of entry
+
+Admission checks the original syntax and the bound source. A fold or an index
+seek can hide a parameter in a finished plan. The cache admits constant SELECTs
+and flat SELECTs over stored tables, including comma, INNER, CROSS and LEFT joins
+of at most 64 inputs. It supports stars, columns, literals, parameters, comparisons,
+logical predicates, BETWEEN, value-list IN, IS NULL, IS DISTINCT FROM, arithmetic,
+concatenation, ordinary DISTINCT, ORDER BY and row counts. Plain column grouping,
+standard aggregates and HAVING share the stored input bindings. Stored generated
+values are ordinary columns. Virtual columns and partial indexes use the second
+form below.
+
+- **Bound plan.** For simple statements whose predicates and ordering have no
+  parameter dependency, retain the pre-cost plan. Direct parameter outputs with
+  no ordering are the only value slots in this form. Replace each with an empty
+  named leaf on publication and copy the projection vector and affected leaves
+  with the current values on reuse. Type metadata is fixed by the signature.
+- **Stored input binding.** Keep the resolved tables, aliases, column offsets,
+  nullability and any projection consisting entirely of pass-through columns.
+  For a single comparison or a flat logical list of comparisons,
+  `BindComparisons` can also keep the WHERE operators, ordinals, collations and
+  literal leaves. It checks syntax and bound nodes together and replaces every
+  bare parameter with an empty slot. A hit copies the affected comparison nodes
+  with current values. CHAR conversions, virtual references, folded calls and
+  more complex predicates go back to the expression binder. The entry holds no
+  executable plan, access alternatives, input filters, estimates or chosen order.
+  `TryBindCached` resumes at `PlanSelectCore`, skipping name resolution of the
+  FROM sources and the completed syntax, overload-availability and subquery walks.
+  Constant queries without a source skip those walks too.
+
+The following decisions run for each use of the stored input binding.
+
+| Inputs | Decision |
+| --- | --- |
+| Current values, column types, overloads, projection and grouping expressions | Rebind computed projections, arithmetic, virtual programs, grouping keys, aggregate arguments, HAVING, output slots and ORDER BY. Immutable standard calls such as ABS, LOWER, UPPER, LENGTH and TRIM fold afresh, including deferred failures. No folded parameter or transaction instant survives publication. |
+| Current LIMIT and OFFSET | `BindCount` supplies fresh expressions. Ordered costing reads known integer windows. `SqlRowCount.Initialize` validates counts at execution, including NULL and negative values. |
+| Comparand, column range, collation, direction and key order | `TryAddPredicate` and `TryBuildSeek` re-evaluate conversions, losslessness, NULL, signed zero, equality prefixes and the tightest inclusive or exclusive range bounds. The complete residual remains in force. |
+| Original local restrictions and partial predicates | Re-run `ProvePartialIndex` and `PlanPartialJoinAccess`. The current implication rules exclude parameters and parameter-derived constants as literal witnesses. A separate literal can prove membership while a parameter changes the usable range. |
+| ON, WHERE, nullable sides, coercibility and equality edges | `BindStoredSteps` binds each ON in its comma item's visibility prefix. `PushJoinPredicates` rebuilds local filters, transitive equalities, input seeks and unique first-driver choices. LEFT keeps the preserved side and its null-extension boundary. |
+| Ordering keys, equality prefixes, NULL placement, alternatives and coverage | `SelectOrderedAccessPath` rebuilds ordered candidates. `Cost` resolves coverage and the session's heap override. `Choose` and `ChooseOrdered` probe current candidates and totals, recompute residual selectivity, top-N and sort work, and choose the index or scan again. |
+| Input probes, unique bounds, comparison safety, cardinalities and memory | `CostJoin` reconsiders driver, probe and hash paths. Exact or greedy search runs again when eligible, including retention checks. A different value can produce a different physical order on a hit. |
+
+Bound plans also repeat costing, except for a searched join whose original
+inputs were all scans. Such a search observes exactly one full-range count per
+binding. There is no persisted statistics epoch. For this exception the ordered
+vector of nullable `BTreeRangeCount` observations forms the statistics component
+of the key. `MatchesStatistics` reopens each `FullRangeIndex` by owner and name,
+repeats the bounded probe under the current snapshot, checks attachment and
+compares completeness, count, entries examined and pages visited. No index means
+an unknown observation. A difference or detachment forces a new bind and search.
+A seek's losing alternatives can have different bounds, so a seek never qualifies
+for this exception.
+
+#### Bypasses
+
+- Public typed requests expose caller-owned syntax collections. Text cannot
+  certify those trees. Provisioning and scripts have private definition or
+  receipt scopes. Private and old catalog images follow the rules above.
+- Transaction control, DISCARD, DDL including CTAS, DML including MERGE, COPY,
+  locking reads and EXPLAIN keep their own state, mutation, delivery or inspection
+  paths. Failed bindings are never published.
+- Views and system relations require definition or statement snapshots. VALUES,
+  table functions, derived and lateral sources, CTEs, recursion, set operations
+  and subqueries carry additional scopes, slots or materialization identities.
+- RIGHT, FULL, nested, NATURAL and USING joins can swap inputs, introduce join
+  trees or merge columns. Larger joins exceed the binding limit. Grouping sets,
+  expression grouping keys, aggregate FILTER or local ordering, windows and
+  DISTINCT ON require extra slot or ordering rules.
+- User-defined functions, non-immutable scalars, clocks, sequences, regex and
+  JSON programs, casts and other expression forms outside the allowlist can
+  require execution state, application code or separate validation. A call name
+  must resolve exclusively to admitted standard overloads. The join-search test
+  override disables reuse.
+
+#### Publication and bounds
+
+The final generation comparison follows specialization or statistics validation.
+A racing publication discards even a failed mixed-generation binding and retries
+the normal planner under the original statement snapshot. Misses publish after
+costing and a further generation check. A late publisher can lose space or a race,
+but every reader validates independently. Each execution owns its executor,
+cursors, grants, buffers, cancellation, counters and spill handles. Entries
+retain no index tree, session, transaction or result set.
+
+Eight buckets of up to sixteen entries cap each open database at 128 plans.
+A reader takes one immutable array. Admission prepends to a replacement array,
+keeping the newest prefix that fits both limits. A single compare-exchange
+publishes it. A losing writer stops. A change in either generation or the
+function environment can replace the directory in one operation.
+
+Each bucket holds at most 2 MiB of estimated weight, 16 MiB in total. Text over
+40,960 UTF-16 characters bypasses lookup and publication. Charge 1,024 units
+plus four per text character, 48 per binding plus two per name character, 256
+per projected or ordered item, 1,024 per relation plus 64 per column and 512
+per index plus 128 per key column. Expression charges include 512 per binary
+operation or call and 64 per logical operand. Catalog descriptors are shared.
+
+#### Planning ceilings
+
+`SqlPlanCacheAllocationTests` measures the synchronous interval from captured
+definitions through physical planning, including executor creation and cache
+work. Parsing, transaction setup and row delivery are outside the interval.
+Release uses the minimum of three warmed samples, clearing before each cold
+sample. Bytes below are for .NET 11 Linux x64.
+
+| Graph | Cold bytes | Warm ceiling | Probes per execution | Warm search states | Warm partitions or cost evaluations |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Eight-way chain | 1,002,296 | 464 | 8 | 0 | 0 |
+| Eight-way clique | 2,267,096 | 464 | 8 | 0 | 0 |
+| 64-way clique | 5,730,528 | 3,152 | 64 | 0 | 0 |
+| Eight-way chain with `r0.id=@id` | 1,002,576 | 980,488 | 7 | 255 | 6,050 |
+
+The last case has one complete unique lookup. The remaining seven inputs are
+probed. Its parameter-dependent search dominates the warm allocation.
+
 ### Exact join-order search (#1629, SQ-Z1)
 
 Three through eight eligible stored-table relations use subset dynamic programming over
@@ -12899,7 +13055,8 @@ seek counts, join direction and hash selection, retaining the original bound acc
 Readers keep the shape they bound; mutation execution retains its mandatory CS04006 checks.
 A detached or replaced index yields an unknown estimate. Costing does not enter the database-wide lock
 manager or add grants to an MVCC reader.
-Counts are neither cached across statements nor persisted. Unique complete equalities need no probe.
+Counts are transient. A cached scan-input join retains its old vector solely for comparison
+with fresh probes (#1780). Unique complete equalities need no probe.
 A selected range of at most 16 candidates skips the base-table probe. Join estimates are lazy,
 reuse input access-path counts, and run only for hash keys or competing indexed directions;
 a complete unique first-step probe skips pair costing, and later unique/indexed steps need none.

@@ -14,6 +14,7 @@ internal sealed partial class SqlPlanExecutor
 {
     // Optional test observation; ordinary statements retain no additional counters.
     internal static Action<BTreeRangeCount>? CostProbeCompleted { get; set; }
+    internal static Action<SqlSearchedJoinPlan>? JoinSearchCompleted { get; set; }
 
     // Costing follows binding, so ordinary unique lookups allocate neither a cost context nor
     // a probe. All counts are statement-local observations, never catalog statistics.
@@ -230,9 +231,7 @@ internal sealed partial class SqlPlanExecutor
             // the observation instead. A changed definition invalidates only the estimate;
             // readers can still use their bound shape, and writes recheck during execution.
             if (!HasCurrentDefinition(table)) { return null; }
-            var description = seek?.Index ?? _catalog.GetIndexes(table.ObjectId)
-                .OrderBy(index => index.IsPrimaryKey ? 0 : index.IsUnique ? 1 : 2)
-                .ThenBy(index => index.Name, StringComparer.OrdinalIgnoreCase).FirstOrDefault(index => index.Predicate is null);
+            var description = seek?.Index ?? FullRangeIndex(_catalog.GetIndexes(table.ObjectId));
             if (description is null || !TryResolveSeekTree(table, description, out var tree)) { return null; }
             var range = seek is null ? IndexKeyRange.All : BuildSeekRange(table, seek,
                 _definitions.Get(table, cancellationToken).GetKey(description.ColumnNames).Ordinals);
@@ -301,6 +300,7 @@ internal sealed partial class SqlPlanExecutor
             if (join.InputEstimates is null && join.Bindings.Count >= 3 &&
                 TrySearchJoin(join, pinFirst) is { } searched)
             {
+                if (searched is SqlSearchedJoinPlan search) { JoinSearchCompleted?.Invoke(search); }
                 // An earlier input can change while a later input's count is observed.
                 // Invalidate the entire optional rewrite, including all memoized subplans.
                 foreach (var binding in join.Bindings)
@@ -407,6 +407,34 @@ internal sealed partial class SqlPlanExecutor
             bool UniqueInput(int binding) => inputs[binding].Access is SqlIndexSeekPath seek &&
                 seek.Index.IsUnique && seek.EqualityValues.Count == seek.Index.ColumnNames.Count;
         }
+    }
+
+    internal static SqlCatalogIndex? FullRangeIndex(IReadOnlyList<SqlCatalogIndex> indexes)
+        => indexes.OrderBy(index => index.IsPrimaryKey ? 0 : index.IsUnique ? 1 : 2)
+            .ThenBy(index => index.Name, StringComparer.OrdinalIgnoreCase).FirstOrDefault(index => index.Predicate is null);
+
+    // Search saw one full-range observation per scan. The key fixes the table
+    // and index descriptions, including the absence of any index. Re-open by
+    // name for this statement, recheck attachment and let the caller check both
+    // generations after the last probe. No catalog lock or retained tree handle.
+    internal bool MatchesStatistics(SqlSearchedJoinPlan plan, string?[] probes, SqlStatementContext statement, CancellationToken token)
+    {
+        for (int i = 0; i < probes.Length; i++)
+        {
+            token.ThrowIfCancellationRequested();
+            BTreeRangeCount? observed = null;
+            if (probes[i] is { } name)
+            {
+                ulong owner = plan.Bindings[i].Source.Table!.ObjectId;
+                if (!_indexManager.TryGetIndex(owner, name, out var tree)) { return false; }
+                var count = tree.CountRange(statement.Snapshot, IndexKeyRange.All, cancellationToken: token);
+                CostProbeCompleted?.Invoke(count);
+                if (!_indexManager.TryGetIndex(owner, name, out var current) || !ReferenceEquals(tree, current)) { return false; }
+                observed = count;
+            }
+            if (observed != plan.InputEstimates![i]) { return false; }
+        }
+        return true;
     }
 
     private static double InputRows(SqlJoinPlan plan, int index, BTreeRangeCount? count)

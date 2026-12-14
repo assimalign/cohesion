@@ -62,7 +62,8 @@ internal sealed partial class SqlQueryExecutor
     /// context (write stamps, visibility snapshot) and the paired storage bracket
     /// the mutations ride.
     /// </summary>
-    internal Task<DatabaseResult> ExecuteAsync(SqlQueryRequest request, SqlStatementContext statement, CancellationToken cancellationToken = default, SqlDatabaseSession? session = null)
+    internal Task<DatabaseResult> ExecuteAsync(SqlQueryRequest request, SqlStatementContext statement, CancellationToken cancellationToken = default,
+        SqlDatabaseSession? session = null, SqlPlanCache? cache = null)
     {
         ArgumentNullException.ThrowIfNull(request);
         cancellationToken.ThrowIfCancellationRequested();
@@ -82,13 +83,48 @@ internal sealed partial class SqlQueryExecutor
         { definitions = definitions.ForStatement(); }
         var functions = definitions.CaptureFunctions(out var valueSpillMode);
         BeforePlan?.Invoke(request);
+        SqlPlanCache.Key key = default;
+        SqlPlanCache.Binding? binding = null;
+        if (cache is not null && request.Statement.SqlExpression is SqlSelectExpression select &&
+            cache.TryKey(select, parameters, _catalog, functions, statement, out key))
+        {
+            if (cache.Find(key) is { } entry && _catalog.BindingGeneration == key.Generation)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (entry.Plan is { } template)
+                {
+                    var reader = new SqlPlanExecutor(_storage, _catalog, _indexManager, definitions, valueSpillMode);
+                    if ((template is not SqlSearchedJoinPlan searched || reader.MatchesStatistics(searched, entry.Probes!, statement, cancellationToken)) &&
+                        _catalog.BindingGeneration == key.Generation)
+                    {
+                        var ready = key.Parameters.Length == 0 ? template : SqlPlanCache.BindProjection(template, parameters);
+                        AfterPlan?.Invoke(request, ready);
+                        statement.Metrics.IsPlanned = true;
+                        return ExecutePlanAsync(reader, ready, select, statement, session, cancellationToken, cache, key, hit: true);
+                    }
+                }
+                else { binding = entry.Source; }
+            }
+        }
+        else { cache = null; }
         var planner = new SqlPlanner(_catalog, parameters, functions, cancellationToken, statement);
         SqlPlan plan;
-        SqlProjection[]? copyCasts;
+        SqlProjection[]? copyCasts = null;
+        bool hit = false;
         try
         {
             using var jsonPlanning = SqlJsonPathExecution.BeginPlanning(statement.Metrics, _definitions.StatementMemoryBudget, cancellationToken);
-            plan = planner.Plan(request.Statement.SqlExpression, statement.Snapshot, out copyCasts, definitions.ExpressionNestingLimit);
+            if (binding is not null && planner.TryBindCached((SqlSelectExpression)request.Statement.SqlExpression,
+                binding, key.Generation, definitions.ExpressionNestingLimit) is { } specialized)
+            {
+                plan = specialized;
+                hit = true;
+            }
+            else
+            {
+                if (binding is not null) { planner = new SqlPlanner(_catalog, parameters, functions, cancellationToken, statement); }
+                plan = planner.Plan(request.Statement.SqlExpression, statement.Snapshot, out copyCasts, definitions.ExpressionNestingLimit);
+            }
         }
         catch (SqlUnsupportedQueryException exception) when (copy is null)
         {
@@ -100,17 +136,28 @@ internal sealed partial class SqlQueryExecutor
         statement.Metrics.IsPlanned = true;
         var executor = new SqlPlanExecutor(_storage, _catalog, _indexManager, definitions, valueSpillMode, planner.UsesSqlFunctions && definitions.HasQueryFunctions);
         return copyCasts is null
-            ? ExecutePlanAsync(executor, plan, request.Statement.SqlExpression, statement, session, cancellationToken)
+            ? ExecutePlanAsync(executor, plan, request.Statement.SqlExpression, statement, session, cancellationToken, cache, key, hit)
             : ExecuteCopyQueryAsync(executor, plan, copy!, copyCasts, destination!, statement, session!, cancellationToken);
     }
 
     private Task<DatabaseResult> ExecutePlanAsync(SqlPlanExecutor executor, SqlPlan plan, SqlQueryExpression expression,
-        SqlStatementContext statement, SqlDatabaseSession? session, CancellationToken cancellationToken)
+        SqlStatementContext statement, SqlDatabaseSession? session, CancellationToken cancellationToken,
+        SqlPlanCache? cache = null, in SqlPlanCache.Key key = default, bool hit = false)
     {
+        var bound = plan;
         var sequenceUsage = plan.SequenceUsage;
         if (plan is SqlSequenceScopePlan sequenceScope) { plan = sequenceScope.Input; }
-        using (SqlJsonPathExecution.BeginPlanning(statement.Metrics, _definitions.StatementMemoryBudget, cancellationToken))
-        { plan = executor.Cost(plan, statement, cancellationToken, session?.ForceHeapForCoveredReads == true); }
+        if (hit && plan is SqlSearchedJoinPlan) { statement.Metrics.MeasureSelectReads(); }
+        else
+        {
+            using var planning = SqlJsonPathExecution.BeginPlanning(statement.Metrics, _definitions.StatementMemoryBudget, cancellationToken);
+            plan = executor.Cost(plan, statement, cancellationToken, session?.ForceHeapForCoveredReads == true);
+        }
+        if (cache is not null)
+        {
+            if (!hit) { cache.Publish(key, _catalog, (SqlSelectExpression)expression, bound, plan); }
+            cache.Planned?.Invoke(plan, hit);
+        }
         return sequenceUsage is not null ? ExecuteSequencesAsync(executor, plan, statement, session, cancellationToken, sequenceUsage, expression.CommandType is not (SqlQueryCommandType.Create or SqlQueryCommandType.Alter or SqlQueryCommandType.Drop or SqlQueryCommandType.Truncate), expression.Location)
             : executor.ExecuteRootAsync(plan, statement, cancellationToken, session, expression.Location);
     }

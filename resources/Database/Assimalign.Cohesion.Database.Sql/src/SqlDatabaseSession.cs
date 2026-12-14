@@ -652,6 +652,9 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
             try
             {
                 await transaction.StartDataStatementAsync().ConfigureAwait(false);
+                // Fence the transaction before any definition work, including
+                // staged function replacements and refused DDL attempts.
+                if (IsSelfCommitting(request)) { transaction.HasPrivateBindings = true; }
                 using var metadata = IsSelfCommitting(request)
                     ? await EnterMetadataStatementAsync(request, cancellationToken).ConfigureAwait(false) : null;
                 SqlSystemViews.EnsureReadOnly(request.Statement.SqlExpression);
@@ -693,7 +696,9 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
                     {
                         return await StageReplacementAsync(transaction, request, replacement, scope, lockMark, cancellationToken).ConfigureAwait(false);
                     }
-                    var result = await ExecuteDataOrExplainAsync(request, scope, cancellationToken).ConfigureAwait(false);
+                    var result = await ExecuteDataOrExplainAsync(request, scope, cancellationToken,
+                        !transaction.HasPrivateBindings && request.IsSessionText && _provisioningSchema is null && scriptReceipt is null
+                            ? _database.PlanCache : null).ConfigureAwait(false);
                     // A host can end this transaction directly while a leaf batch is being read.
                     // Publish the materialized result only while its owner's stamps still apply.
                     if (_lastStatementMetrics!.UsedCoveredAccess && !transaction.CanPublishRead)
@@ -765,7 +770,9 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
                 IsSelfCommitting(request)
                     ? LockTimeout ?? _database.Engine.EngineOptions.LockTimeout : TimeSpan.Zero);
             _lastStatementMetrics = scope.Metrics;
-            var result = await ExecuteDataOrExplainAsync(request, scope, cancellationToken).ConfigureAwait(false);
+            var cache = request.IsSessionText && _provisioningSchema is null && scriptReceipt is null
+                ? _database.PlanCache : null;
+            var result = await ExecuteDataOrExplainAsync(request, scope, cancellationToken, cache).ConfigureAwait(false);
             if (result is SqlSpilledResultSet spilled)
             { return await CompleteSpilledStatementAsync(spilled, request, context, scriptReceipt, cancellationToken).ConfigureAwait(false); }
             if (scriptReceipt is { } receipt && !IsSelfCommitting(request) && result.Status == DatabaseResultStatus.Success)
@@ -863,11 +870,12 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
         }
     }
 
-    private Task<DatabaseResult> ExecuteDataOrExplainAsync(SqlQueryRequest request, SqlStatementContext scope, CancellationToken cancellationToken)
+    private Task<DatabaseResult> ExecuteDataOrExplainAsync(SqlQueryRequest request, SqlStatementContext scope, CancellationToken cancellationToken,
+        SqlPlanCache? cache = null)
         => request.Statement.SqlExpression is SqlSelectExpression { Locking: not null }
             or SqlExplainExpression { Analyze: true, Statement: SqlSelectExpression { Locking: not null } }
             ? ExecuteLockingReadAsync(request, scope, cancellationToken)
-            : ExecuteDataOrExplainCoreAsync(request, scope, cancellationToken);
+            : ExecuteDataOrExplainCoreAsync(request, scope, cancellationToken, cache);
 
     // A statement mark cannot downgrade a pre-existing shared grant. Keep the
     // kernel scope through EXPLAIN ANALYZE and wire encoding, both of which
@@ -904,7 +912,8 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
         }
     }
 
-    private Task<DatabaseResult> ExecuteDataOrExplainCoreAsync(SqlQueryRequest request, SqlStatementContext scope, CancellationToken cancellationToken)
+    private Task<DatabaseResult> ExecuteDataOrExplainCoreAsync(SqlQueryRequest request, SqlStatementContext scope, CancellationToken cancellationToken,
+        SqlPlanCache? cache = null)
     {
         if (request.Statement.SqlExpression is not SqlExplainExpression explain)
         {
@@ -912,7 +921,7 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
             {
                 return ExecuteSelfCommittingResultAsync(request, scope, cancellationToken);
             }
-            var execution = _executor.ExecuteAsync(request, scope, cancellationToken, this);
+            var execution = _executor.ExecuteAsync(request, scope, cancellationToken, this, cache);
             // Reads encode during delivery. Embedded execution keeps its direct task path.
             return ResultPreparation is not null && request.Statement.SqlExpression.CommandType is
                 SqlQueryCommandType.Insert or SqlQueryCommandType.Update or SqlQueryCommandType.Delete or SqlQueryCommandType.Merge
