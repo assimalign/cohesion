@@ -65,18 +65,25 @@ internal sealed partial class SqlPlanner
     {
         RuntimeHelpers.EnsureSufficientExecutionStack();
         var queries = new List<SqlSubqueryBinding>();
-        List<SqlFunctionCallExpression>? filteredCalls = null;
+        List<SqlExpression>? deferredRoots = null;
         foreach (var expression in sources)
         {
-            // Sources visits each parent before its children. Retain ancestry candidates
-            // only for FILTER, keeping ordinary subquery binding allocation-neutral.
+            // Parents precede their children. FILTER and PASSING need their
+            // child queries to wait until the owning operand is reached.
             if (expression is SqlFunctionCallExpression { Filter: not null } filtered)
             {
-                (filteredCalls ??= new()).Add(filtered);
+                (deferredRoots ??= new()).Add(filtered);
             }
             if (expression is SqlWindowExpression { Function.Filter: not null } window)
-            { (filteredCalls ??= new()).Add(window.Function); }
-            bool deferred = deferValues || IsFilteredSource(filteredCalls, expression);
+            { (deferredRoots ??= new()).Add(window.Function); }
+            if (expression is SqlJsonFunctionExpression json && json.Passing.Count != 0)
+            {
+                deferredRoots ??= new();
+                for (int index = 0; index < json.Passing.Count; index++) { deferredRoots.Add(json.Passing[index].Value); }
+            }
+            if (expression is not (SqlSubqueryExpression or SqlExistsExpression or SqlQuantifiedComparisonExpression or SqlInExpression { Subquery: not null }))
+            { continue; }
+            bool deferred = deferValues || IsDeferredSource(deferredRoots, expression);
             switch (expression)
             {
                 case SqlSubqueryExpression scalar:
@@ -196,12 +203,12 @@ internal sealed partial class SqlPlanner
         return false;
     }
 
-    private static bool IsFilteredSource(List<SqlFunctionCallExpression>? calls, SqlExpression source)
+    private static bool IsDeferredSource(List<SqlExpression>? roots, SqlExpression source)
     {
-        if (calls is null) { return false; }
-        foreach (var call in calls)
+        if (roots is null) { return false; }
+        foreach (var root in roots)
         {
-            if (ContainsNode(call, source)) { return true; }
+            if (ContainsNode(root, source)) { return true; }
         }
         return false;
     }

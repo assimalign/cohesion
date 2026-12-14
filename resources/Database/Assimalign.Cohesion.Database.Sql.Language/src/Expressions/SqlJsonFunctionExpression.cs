@@ -12,14 +12,17 @@ namespace Assimalign.Cohesion.Database.Sql.Language;
 public sealed class SqlJsonFunctionExpression : SqlExpression
 {
     internal SqlJsonFunctionExpression(SqlJsonFunctionKind kind, SqlExpression context, SqlExpression path,
+        IReadOnlyList<(string Name, SqlExpression Value)> passing,
         string? returning, DatabaseTypeInfo? returningType, SqlJsonWrapper wrapper, bool omitQuotes,
         SqlJsonBehavior onEmpty, SqlExpression? emptyDefault, SqlJsonBehavior onError, SqlExpression? errorDefault,
         Location? location) : base(location)
     {
-        Kind = kind; Context = context; Path = path; Returning = returning; ReturningType = returningType;
+        Kind = kind; Context = context; Path = path; Passing = passing; Returning = returning; ReturningType = returningType;
         Wrapper = wrapper; OmitQuotes = omitQuotes; OnEmpty = onEmpty; EmptyDefault = emptyDefault;
         OnError = onError; ErrorDefault = errorDefault;
-        Depth = 1 + Math.Max(Math.Max(context.Depth, path.Depth), Math.Max(DepthOf(emptyDefault), DepthOf(errorDefault)));
+        int depth = Math.Max(Math.Max(context.Depth, path.Depth), Math.Max(DepthOf(emptyDefault), DepthOf(errorDefault)));
+        for (int index = 0; index < passing.Count; index++) { depth = Math.Max(depth, passing[index].Value.Depth); }
+        Depth = 1 + depth;
     }
 
     /// <summary>Gets the query operation.</summary>
@@ -28,6 +31,8 @@ public sealed class SqlJsonFunctionExpression : SqlExpression
     public SqlExpression Context { get; }
     /// <summary>Gets the constant or parameter path.</summary>
     public SqlExpression Path { get; }
+    /// <summary>Gets the named PASSING expressions in source order, including repeated names.</summary>
+    public IReadOnlyList<(string Name, SqlExpression Value)> Passing { get; }
     /// <summary>Gets the explicit RETURNING declaration, or null for the operation's default.</summary>
     public string? Returning { get; }
     /// <summary>Gets a resolved built-in RETURNING type, if specified.</summary>
@@ -46,10 +51,11 @@ public sealed class SqlJsonFunctionExpression : SqlExpression
     public SqlExpression? ErrorDefault { get; }
 
     /// <summary>Enumerates the expression's operands in source order.</summary>
-    /// <returns>The context, path and any default expressions.</returns>
+    /// <returns>The context, path, PASSING expressions and any default expressions.</returns>
     public IEnumerable<SqlExpression> GetOperands()
     {
         yield return Context; yield return Path;
+        for (int index = 0; index < Passing.Count; index++) { yield return Passing[index].Value; }
         if (EmptyDefault is not null) { yield return EmptyDefault; }
         if (ErrorDefault is not null) { yield return ErrorDefault; }
     }

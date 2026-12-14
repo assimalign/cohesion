@@ -77,7 +77,6 @@ public sealed class SqlJsonWireTests
             ("SELECT JSON_VALUE('[1,2]','$[*]' ERROR ON ERROR)", "CS05093"),
             ("SELECT JSON_VALUE('{}','$.type()')", "CS02081"),
             ("SELECT JSON_QUERY('{}','$'||'.a')", "CS01068"),
-            ("SELECT JSON_QUERY('{}','$' PASSING 1 AS x)", "CS02081"),
         })
         {
             var failure = await Should.ThrowAsync<SqlClientException>(async () => await connection.QueryAsync(sql, cancellationToken: SqlClientTestHarness.Timeout()));
@@ -85,6 +84,7 @@ public sealed class SqlJsonWireTests
             failure.ConnectionUsable.ShouldBeTrue();
         }
         (await connection.QueryAsync("SELECT JSON_VALUE('42','$' RETURNING INT)", cancellationToken: SqlClientTestHarness.Timeout())).ShouldHaveSingleItem()[0].ShouldBe(42);
+        (await connection.QueryAsync("SELECT JSON_VALUE('{\"a\":[1,2,3]}','$.a[*]?(@ == $x)' PASSING 2 AS x RETURNING INT)", cancellationToken: SqlClientTestHarness.Timeout())).ShouldHaveSingleItem()[0].ShouldBe(2);
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql.Client] - JSON: extraction, predicates, scalar casts and refusals cross InMemory and TCP (#1722)")]

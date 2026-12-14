@@ -45,6 +45,8 @@ internal static class SqlJsonSerialization
     private static int Unit(ReadOnlySpan<char> text, ReadOnlySpan<byte> bytes, int index)
         => text.IsEmpty ? bytes[index] : text[index];
 
+    internal static void CheckNumber(ReadOnlySpan<char> text) => CheckNumber(text, [], 0, text.Length);
+
     private static void CheckNumber(ReadOnlySpan<char> text, ReadOnlySpan<byte> bytes, int first, int end)
     {
         if (Unit(text, bytes, first) == '-') { first++; }
@@ -200,14 +202,16 @@ internal static class SqlJsonSerialization
     private sealed class Utf8Comparer : IComparer<string>
     {
         internal static readonly Utf8Comparer Instance = new();
-        public int Compare(string? x, string? y)
-        {
-            // UTF-8's scalar order differs from UTF-16 only across supplementary
-            // characters; enumerate runes rather than allocating key byte arrays.
-            var left = x!.EnumerateRunes(); var right = y!.EnumerateRunes();
-            while (left.MoveNext() && right.MoveNext())
-            { int order = left.Current.Value.CompareTo(right.Current.Value); if (order != 0) { return order; } }
-            return x.Length.CompareTo(y.Length);
-        }
+        public int Compare(string? x, string? y) => CompareCodePoints(x!, y!);
+    }
+
+    internal static int CompareCodePoints(string x, string y)
+    {
+        // UTF-8 byte order is scalar order. UTF-16 ordinal order differs
+        // across supplementary characters, so enumerate Unicode scalars.
+        var left = x.EnumerateRunes(); var right = y.EnumerateRunes();
+        while (left.MoveNext() && right.MoveNext())
+        { int order = left.Current.Value.CompareTo(right.Current.Value); if (order != 0) { return order; } }
+        return x.Length.CompareTo(y.Length);
     }
 }

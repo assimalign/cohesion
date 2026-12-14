@@ -12,9 +12,23 @@ internal readonly record struct SqlRegexOptions
     internal bool Expanded { get; private init; }
     internal bool Quoted { get; private init; }
     internal bool Global { get; init; }
+    internal bool JsonPath { get; private init; }
 
     internal int CompilationKey => 1 | (IgnoreCase ? 2 : 0) | (LineAnchors ? 4 : 0) |
-        (ExcludeNewline ? 8 : 0) | (Expanded ? 16 : 0) | (Quoted ? 32 : 0);
+        (ExcludeNewline ? 8 : 0) | (Expanded ? 16 : 0) | (Quoted ? 32 : 0) | (JsonPath ? 128 : 0);
+
+    internal static SqlRegexOptions ForJsonPath(string flags)
+    {
+        bool quote = flags.Contains('q');
+        return new SqlRegexOptions
+        {
+            IgnoreCase = flags.Contains('i'),
+            Quoted = quote,
+            LineAnchors = !quote && flags.Contains('m'),
+            ExcludeNewline = !quote && !flags.Contains('s'),
+            JsonPath = true,
+        };
+    }
 
     internal static SqlRegexOptions Parse(string flags, string functionName)
     {

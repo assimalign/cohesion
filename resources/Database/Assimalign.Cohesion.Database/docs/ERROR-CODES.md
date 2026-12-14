@@ -177,7 +177,7 @@ structured-carrier messages remain unprefixed.
 | COHSQLE026 | CS01026 | Binding/names |
 | COHSQLE028 | CS01028 | Binding/names |
 | COHSQLE051 | CS01051 | Binding/names |
-| COHSQLE052 | CS01052 | A referenced object is undefined, including a SET CONSTRAINTS name absent from its schema (42704) |
+| COHSQLE052 | CS01052 | A referenced object is undefined, including a SET CONSTRAINTS name absent from its schema or an unsupplied SQL/JSON path variable (42704) |
 | New (#1715, SQ-M1) | CS01053 | Binding/names — merge_action() outside MERGE RETURNING |
 | New (#1719, SQ-R1) | CS01054 | Binding/names — Recursive definition lacks a top-level anchor UNION [ALL] recursive term (42P19) |
 | New (#1719, SQ-R1) | CS01055 | Binding/names — Recursive reference in the anchor (42P19) |
@@ -221,7 +221,7 @@ structured-carrier messages remain unprefixed.
 | New | CS01093 | Missing, misplaced, redundant or incompatible column-definition list on a table function |
 | New | CS01094 | A set-returning function appears in a scalar expression, including a SELECT target or WHERE predicate |
 | New | CS01095 | No unique supported generate_series signature matches the supplied arguments (42883 or 42725) |
-| COHSQLE001 | CS02001 | Values/types |
+| COHSQLE001 | CS02001 | Division or remainder by zero, including SQL/JSON path arithmetic outside a predicate (22012) |
 | COHSQLE002 | CS02002 | Values/types — identity or standalone sequence range exhaustion (#1717) |
 | COHSQLE003 | CS02003 | Values/types |
 | COHSQLE010 | CS02010 | Values/types |
@@ -254,17 +254,18 @@ structured-carrier messages remain unprefixed.
 | New (#1722, SQ-N1) | CS02079 | JSON kind cannot convert to the requested numeric or Boolean scalar (22023) |
 | New (#1722, #1788) | CS02080 | Incompatible declared CASE/COALESCE alternatives, incompatible types in a VALUES source column or an unresolved polymorphic/unsupported parameter alternative (42804/42846) |
 | New (#1722, SQ-N2) | CS02081 | Invalid or unsupported SQL/JSON path, refused before rows (42601/0A000) |
-| New (#1722, SQ-N2) | CS02082 | Strict SQL/JSON accessor structural error (2203A) |
+| New (#1722, SQ-N2) | CS02082 | Strict SQL/JSON accessor structural error or subscript outside INTEGER range (22033/22039/2203A) |
 | New (#1722, SQ-N2) | CS02083 | Empty SQL/JSON sequence with ERROR ON EMPTY (2203F) |
-| New (#1722) | CS02084 | JSONB input or SQL/JSON context number exceeds the exponent, precision or scale bounds (22003) |
-| New | CS02085 | An ARE or SIMILAR TO pattern has invalid syntax or uses an unsupported construct |
+| New (#1722) | CS02084 | JSONB input or SQL/JSON context, literal or arithmetic result exceeds numeric exponent, precision or scale bounds (22003) |
+| New | CS02085 | An ARE, SIMILAR TO or SQL/JSON like_regex pattern has invalid syntax or uses an unsupported construct |
 | New | CS02086 | A pattern exceeds a syntax or automaton admission limit |
 | New | CS02087 | A regex operand, SIMILAR TO pattern or escape has a non-text type |
 | New | CS02088 | The effective collation of a regular-expression operator or scalar function is nondeterministic |
-| New | CS02089 | A scalar regex flag is unknown, requests an unsupported syntax mode or requests global matching outside REGEXP_REPLACE |
+| New | CS02089 | A scalar regex or SQL/JSON like_regex flag is unknown, requests an unsupported syntax mode or requests global matching outside REGEXP_REPLACE |
 | New | CS02090 | A scalar regex start, N, endoption or subexpr value is outside its allowed range (PostgreSQL 22023) |
 | New | CS02091 | A generate_series step is zero (22023) |
 | New | CS02092 | A requested series value cannot be represented exactly or a series count or ordinal exceeds BIGINT |
+| New (#1798) | CS02093 | A referenced SQL/JSON PASSING value cannot be mapped to a path item (22023) |
 | COHSQLE024 | CS03024 | Schema/constraints |
 | COHSQLE025 | CS03025 | Schema/constraints |
 | COHSQLE027 | CS03027 | Schema/constraints |
@@ -393,7 +394,7 @@ structured-carrier messages remain unprefixed.
 | New (#1719, SQ-R2 reader fix) | CS05090 | Execution/internal invariant — a CTE opens more readers than its plan counted (XX000) |
 | New (#1630, SQ-P1) | CS05091 | Prohibited expression or non-immutable function in a partial-index predicate (42P17) |
 | New (#1630, SQ-P2) | CS05092 | Non-row-local ON CONFLICT inference predicate |
-| New (#1722, SQ-N2) | CS05093 | SQL/JSON result cardinality or scalar-kind violation (22034/2203B) |
+| New (#1722, SQ-N2) | CS05093 | SQL/JSON result cardinality or scalar-kind violation, or a path arithmetic or subscript operand of the wrong cardinality or kind (22033/22034/22038/2203B) |
 | New (#1722) | CS05094 | SQL/JSON path size, statement work, transient result memory or per-value JSONB normalization budget exceeded (54000) |
 | New (#1724, SQ-C1) | CS05095 | A streaming COPY consumer was given another statement kind |
 | New (#1724) | CS05096 | COPY TO requires the `sql.outbound-window` capability and consumer API |
