@@ -11,6 +11,7 @@ internal sealed class SqlRegexParser
 {
     private readonly string _source;
     private readonly bool _skipAdmission;
+    private readonly bool _jsonPath;
     private int _at;
     private int _nodes;
     private bool _ignoreCase;
@@ -24,6 +25,7 @@ internal sealed class SqlRegexParser
         _source = source;
         _ignoreCase = ignoreCase;
         _skipAdmission = skipAdmission;
+        _jsonPath = options.JsonPath;
         _expanded = options.Expanded;
         _quoted = options.Quoted;
         _lineAnchors = options.LineAnchors;
@@ -211,6 +213,7 @@ internal sealed class SqlRegexParser
         do
         {
             if (End) { throw SqlRegexPattern.Invalid(); }
+            if (_jsonPath && _source.AsSpan(_at).StartsWith("-[", StringComparison.Ordinal)) { throw SqlRegexPattern.Invalid(); }
             bool startsWithDash = Current == '-';
             var first = BracketElement();
             if (startsWithDash && afterRange && Current != ']') { throw SqlRegexPattern.Invalid(); }
@@ -218,6 +221,7 @@ internal sealed class SqlRegexParser
             if (afterRange)
             {
                 _at++;
+                if (_jsonPath && Current == '[') { throw SqlRegexPattern.Invalid(); }
                 var last = BracketElement();
                 if (first.Rune < 0 || last.Rune < first.Rune) { throw SqlRegexPattern.Invalid(); }
                 size += last.Rune - first.Rune + 1;

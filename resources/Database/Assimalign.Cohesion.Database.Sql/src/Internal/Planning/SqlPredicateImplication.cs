@@ -163,6 +163,8 @@ internal static class SqlPredicateImplication
             (SqlBoundJsonFunction q, SqlBoundJsonFunction p) => SqlPersistedExpression.SameJsonFunction(q.Syntax, p.Syntax) &&
                 q.Syntax.Path is SqlLiteralExpression && p.Syntax.Path is SqlLiteralExpression &&
                 SqlPersistedExpression.AreEquivalent(q.Syntax.Path, p.Syntax.Path) && Same(q.Context, p.Context, offset) &&
+                q.Passing.Zip(p.Passing).All(pair => pair.First.Type == pair.Second.Type && pair.First.DecimalScale == pair.Second.DecimalScale &&
+                    Same(pair.First.Value, pair.Second.Value, offset)) &&
                 Same(q.Conversion, p.Conversion, offset) && SameOptional(q.EmptyDefault, p.EmptyDefault, offset) && SameOptional(q.ErrorDefault, p.ErrorDefault, offset),
             (SqlBoundIsJson q, SqlBoundIsJson p) => q.Source == p.Source && q.JsonKind == p.JsonKind && q.IsNegated == p.IsNegated && q.WithUniqueKeys == p.WithUniqueKeys &&
                 Same(q.Operand, p.Operand, offset),
@@ -279,6 +281,7 @@ internal static class SqlPredicateImplication
             SqlBoundBinary binary => Local(binary.Left) && Local(binary.Right),
             SqlBoundJsonAccess json => Local(json.Operand) && json.Steps.All(step => Local(step.Selector)),
             SqlBoundJsonFunction json => json.Syntax.Path is SqlLiteralExpression && Local(json.Context) && Local(json.Conversion) &&
+                json.Passing.All(argument => Local(argument.Value)) &&
                 (json.EmptyDefault is null || Local(json.EmptyDefault)) && (json.ErrorDefault is null || Local(json.ErrorDefault)),
             SqlBoundIsJson json => Local(json.Operand),
             SqlBoundIsNull test => Local(test.Operand),

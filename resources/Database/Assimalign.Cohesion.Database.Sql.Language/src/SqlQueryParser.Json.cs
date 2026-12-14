@@ -1,3 +1,6 @@
+using System;
+using System.Collections.Generic;
+
 using Assimalign.Cohesion.Database.Language;
 using Assimalign.Cohesion.Database.Types;
 
@@ -13,24 +16,37 @@ public sealed partial class SqlQueryParser
         var context = ParseOperand(ref lexer, OperandRule.Expression);
         Expect(ref lexer, TokenType.Comma, ",");
         var path = ParseOperand(ref lexer, OperandRule.Expression);
+        List<(string Name, SqlExpression Value)>? passing = null;
         if (IsWord(ref lexer, "PASSING"))
         {
-            _parseDiagnostics.Add(new Diagnostic
+            Advance(ref lexer);
+            passing = new();
+            while (true)
             {
-                Code = "CS02081", Message = ErrorMessages.JsonPassingUnsupported,
-                Start = lexer.Current.Position, End = CurrentTokenEnd(ref lexer),
-                Severity = DiagnosticSeverity.Error, Location = DiagnosticLocation.Absolute,
-            });
-            int nested = 0;
-            while (!IsAtEnd(ref lexer))
-            {
-                if (lexer.Current.Type == TokenType.RightParen && nested == 0) { Advance(ref lexer); break; }
-                if (lexer.Current.Type == TokenType.Semicolon && nested == 0) { break; }
-                if (lexer.Current.Type == TokenType.LeftParen) { nested++; }
-                else if (lexer.Current.Type == TokenType.RightParen) { nested--; }
+                var value = ParseOperand(ref lexer, OperandRule.Expression);
+                ExpectWord(ref lexer, "AS");
+                if (!IsIdentifierOrKeyword(ref lexer))
+                {
+                    AddExpectedDiagnostic(ref lexer, "PASSING variable name");
+                    break;
+                }
+                string alias = CurrentIdentifierText(ref lexer);
+                if (lexer.Current.Type != TokenType.QuotedIdentifier && alias.AsSpan().ContainsAnyInRange('A', 'Z'))
+                {
+                    alias = string.Create(alias.Length, alias, static (output, input) =>
+                    {
+                        for (int index = 0; index < input.Length; index++)
+                        {
+                            char character = input[index];
+                            output[index] = character is >= 'A' and <= 'Z' ? (char)(character + 'a' - 'A') : character;
+                        }
+                    });
+                }
+                passing.Add((alias, value));
+                Advance(ref lexer);
+                if (lexer.Current.Type != TokenType.Comma) { break; }
                 Advance(ref lexer);
             }
-            return new SqlLiteralExpression("NULL", SqlLiteralType.Null, Location.Create(1, 1, start, _lastTokenEnd));
         }
         string? returning = null;
         DatabaseTypeInfo? returningType = null;
@@ -80,7 +96,7 @@ public sealed partial class SqlQueryParser
         }
         if (omit && wrapper != SqlJsonWrapper.Without) { AddSyntaxDiagnostic(ref lexer, ErrorMessages.JsonBehaviorInvalid); }
         Expect(ref lexer, TokenType.RightParen, ")");
-        return Nest(ref lexer, new SqlJsonFunctionExpression(kind, context, path, returning, returningType,
+        return Nest(ref lexer, new SqlJsonFunctionExpression(kind, context, path, passing is null ? [] : passing.AsReadOnly(), returning, returningType,
             wrapper, omit, empty, emptyDefault, error, errorDefault, Location.Create(1, 1, start, _lastTokenEnd)));
     }
 

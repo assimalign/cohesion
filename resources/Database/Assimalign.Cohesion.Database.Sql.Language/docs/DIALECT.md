@@ -1747,7 +1747,7 @@ All declared clauses have execution coverage. The boundaries below describe each
 | `CASE` | Supported, measured | Simple and searched forms, multiple branches, `ELSE`, implicit null result, and row expressions; alternatives resolve one common type, with ELSE considered first. Incompatible declared alternatives refuse with CS02080 (42804/42846), including skipped branches; see the common-type contract below (#1788). |
 | `ORDER BY` | Supported subset, measured | Multiple source-column/scalar-expression keys, projection aliases (bare or nested in expressions), and one-based select-list ordinals execute with ASC/DESC. Unqualified aliases take precedence over same-named source columns; qualified references bind to the source. Composes with DISTINCT, LIMIT/OFFSET, supported joins, grouped/aggregate queries, and system relations. Zero, negative, out-of-range, and non-integer numeric ordinals error; `1 + 1` remains a constant expression. Explicit NULLS FIRST/LAST and derived-table output ordering execute; GROUP BY ordinals report `CK00001`. See the ordering contract below (#1024). |
 | `IS [NOT] JSON` | Supported predicate (+0 clauses) | VALUE, ARRAY, OBJECT and SCALAR accept WITH or WITHOUT UNIQUE KEYS. JSONB input already has unique keys. |
-| `JSON_VALUE` / `JSON_QUERY` / `JSON_EXISTS` | Supported accessor subset, measured (+3 clauses) | Lax/strict paths, RETURNING, wrappers, quotes, empty/error behavior and statement budgets; see SQL/JSON path functions below. |
+| `JSON_VALUE` / `JSON_QUERY` / `JSON_EXISTS` | Supported, measured (+3 clauses) | Lax and strict paths, predicates, PASSING, RETURNING, wrappers, quotes, behavior clauses and statement budgets. |
 | `CAST` | Supported subset, measured | Built-in conversions across all 19 shared types according to the [conversion matrix](#explicit-conversion-cast-1022-e3), plus application-registered casts (E3's cast registry), in projections, predicates, ordering, and DML expressions, including the SQL server/client. See the exact pair and error contract below. CAST executes in DEFAULT; CHECK still rejects CAST. |
 | Scalar regular-expression calls | Supported subset, measured | Five ordinary function names use the admitted ARE grammar. See [scalar regular-expression functions](#scalar-regular-expression-functions). |
 | `[NOT] SIMILAR TO` | Supported subset, measured | Whole-string match with an optional scalar ESCAPE expression. See [regular expressions](#regular-expressions). |
@@ -5335,17 +5335,19 @@ PostgreSQL references (local clone): src/backend/utils/adt/jsonfuncs.c:886-1005,
 src/backend/executor/execExprInterp.c:4811-4892; src/backend/parser/gram.y:904,
 15368-15371,15753-15787. The [PostgreSQL JSON operator documentation](https://www.postgresql.org/docs/18/functions-json.html)
 also records extraction NULL and negative-index behavior.
-### SQL/JSON path functions (#1722, SQ-N2)
+### SQL/JSON path functions (#1722, #1798)
 
-SQL format 33 fences the new contextual function names and quoted ordinary-call
-rendering. Format 32 and earlier files are refused before expression loading; compiled
-schema v11 and JSONB storage bytes were unchanged. Quoted names such as `"json_value"`
+SQL format 33 introduced the contextual function names and quoted ordinary-call
+rendering. Format 32 and earlier files were refused before expression loading.
+Compiled schema v11 and JSONB storage bytes were unchanged. Current format 43
+also stores paths with predicates and PASSING in the existing canonical SQL
+fields. Quoted names such as `"json_value"`
 remain ordinary function calls (PostgreSQL gram.y:16017-16027,16576-16633).
 
 The three contextual functions are measured profile clauses. Their names and clause
 words add no lexical reservation, preserving older identifiers and canonical expressions.
 
-- `JSON_VALUE(context, path [RETURNING type] [behavior ON EMPTY] [behavior ON ERROR])`
+- `JSON_VALUE(context, path [PASSING expr AS name [, …]] [RETURNING type] [behavior ON EMPTY] [behavior ON ERROR])`
   returns one scalar. Its default type is TEXT, strings are unquoted, Boolean text is
   PostgreSQL's `t`/`f`, and JSON null becomes SQL NULL. Objects, arrays and multiple
   items are errors. A numeric JSON string can convert through the RETURNING type's
@@ -5358,7 +5360,7 @@ words add no lexical reservation, preserving older identifiers and canonical exp
   including domains without CHECKs, use scalar input coercion: the unquoted `hello`
   from `JSON_VALUE('"hello"', '$' RETURNING json_domain)` is invalid JSON and reaches
   the default NULL ON ERROR (parse_expr.c:4727-4733; execExprInterp.c:4977-4990,5016-5035).
-- `JSON_QUERY(context, path [RETURNING type] [WITHOUT [ARRAY] WRAPPER |
+- `JSON_QUERY(context, path [PASSING expr AS name [, …]] [RETURNING type] [WITHOUT [ARRAY] WRAPPER |
   WITH [CONDITIONAL | UNCONDITIONAL] [ARRAY] WRAPPER] [{KEEP | OMIT} QUOTES
   [ON SCALAR STRING]] [behavior ON EMPTY] [behavior ON ERROR])` defaults to JSONB,
   WITHOUT WRAPPER and KEEP QUOTES. One scalar (including JSON null), object or array
@@ -5366,7 +5368,7 @@ words add no lexical reservation, preserving older identifiers and canonical exp
   wraps every nonempty sequence. Empty sequences reach ON EMPTY even WITH WRAPPER.
   OMIT QUOTES requires WITHOUT WRAPPER. With a JSON/JSONB target it reparses the
   unquoted string: `"12"` becomes JSON number 12; `"x"` is a conversion error.
-- `JSON_EXISTS(context, path [{TRUE | FALSE | UNKNOWN | ERROR} ON ERROR])` returns
+- `JSON_EXISTS(context, path [PASSING expr AS name [, …]] [{TRUE | FALSE | UNKNOWN | ERROR} ON ERROR])` returns
   BOOLEAN, defaults to FALSE ON ERROR, and treats JSON null as an existing item.
 
 VALUE and QUERY default to NULL ON EMPTY and NULL ON ERROR. Both accept ERROR, NULL
@@ -5387,50 +5389,127 @@ conversion/domain errors. ERROR ON EMPTY and errors evaluating or converting a b
 value escape; budgets and cancellation always escape. RETURNING character bounds use
 input conversion checks; existing domain checks also run on SQL NULL results.
 
-The owner-selected path subset defaults to lax, with optional `lax` or
-`strict`: `$`, `.name`, `."quoted name"`, `.*`, `[n]`, `[n, m]`, `[n to m]`, `last`,
-`last - k`, and `[*]`. Names use Unicode letters, underscores and subsequent
-letters/digits/underscores; other names require quotes, which use JSON string escapes.
-Mode, `last` and `to` keywords ignore case (jsonpath_scan.l:398-492); member names retain case.
-Indexes are signed INTEGER constants; k is nonnegative. Lax member access unwraps
-one array level; array access wraps a non-array as a singleton. Missing members,
-incompatible containers and out-of-range indexes disappear in lax mode; ranges clip
-to valid indexes. Strict mode raises structural errors and checks the entire path
-even for EXISTS after a prior match. Arrays are never implicitly flattened at the
-final result. Duplicates resolve to the last member; transient query results use
-JSONB key ordering and numeric spelling. JSONB arrows and paths read the canonical value. Context conversion validates numeric values even
-in overwritten duplicate members (jsonb.c:391-401, jsonb_util.c:2070-2125); exponent
-magnitudes are limited to INT32_MAX / 2 before normalization (numeric.c:6889-6945).
+The path defaults to lax. A leading `lax` or `strict` selects the mode. The path
+grammar follows PostgreSQL 17.11. Paths may produce sequences, scalar items or
+predicate results. A top-level unknown predicate produces the JSON null item.
 
-Paths must be string constants or ordinary $name, @name or $1 parameters, resolved by
-their bare binding name and parsed before rows even in a skipped CASE
-branch or an empty input. Every other path construct reports CS02081: filters, methods,
-arithmetic/comparison/Boolean expressions, regex/prefix tests, exists/is unknown, @,
-variables, recursive .**, and malformed accessors. PASSING is a coded syntax refusal.
-Nonconstant paths report CS01068; invalid function/default signatures report CS01069.
-CS02082 reports structural errors; CS02083 reports ERROR ON EMPTY; CS02084 reports
-context numbers outside jsonb input bounds; CS05093 reports
-cardinality/scalar-kind errors. CS05094 bounds paths at 65,536 UTF-16 code units and 256
-accessors, and path execution and window-frame recomputation share a 1,000,000-visit
-statement cap. Transient DOM, wildcard result references and selected-result
-serialization share StatementMemoryBudget. Complete input admission validates Unicode
-and all numbers once; paths walk the original DOM and normalize only selected results,
-so narrow-path allocation stays flat in unselected padding. Scope activation follows the
-plan and its current definition versions, including indirect views and write definitions;
-unrelated JSON CHECKs and dropped definitions add no ordinary-query scope.
-All temporary grants unwind after the expression. Wildcard access streams matches rather
-than retaining intermediate sequences. Existing wire text, bytes and scalar cells suffice.
+| Path construct | Evaluation |
+| --- | --- |
+| `$`, `@`, `$name`, `$"quoted name"` | Document root, current filter item and named PASSING bindings. `@` is scoped to its innermost filter. |
+| `.name`, `."quoted name"`, `.*` | One member or every member. Duplicate object keys resolve to the last value. Wildcards emit members in JSONB key order. |
+| `[i]`, `[i, j]`, `[i to j]`, `[*]`, `last` | Zero-based selection. Index expressions require one number, truncated toward zero and checked against INTEGER range. `last` denotes the last index of the enclosing subscript. Ranges are inclusive. |
+| `?(predicate)` | Keeps each item for which the predicate is true. False and unknown discard the item. |
+| `==`, `!=`, `<>`, `<`, `<=`, `>`, `>=` | Compare item pairs. A true pair suffices in lax mode. In strict mode any unknown pair makes the predicate unknown. |
+| Unary `+` and `-`, binary `+`, `-`, `*`, `/`, `%` | Unary operators map over numeric items. Binary operators require one number on each side. Multiplication, division and remainder bind before addition and subtraction. |
+| `exists(path)`, `(predicate) is unknown` | Test for any item, or the unknown truth value. Strict existence checks the entire sequence for errors. |
+| `!`, `&&`, `||` | Three-valued negation, conjunction and disjunction. `!` takes a parenthesized predicate or `exists(...)`. `&&` binds before `||`. False short-circuits AND and true short-circuits OR. |
+| `starts with "prefix"`, `starts with $name` | Case-sensitive string prefix test with a string literal or variable. |
+| `like_regex "pattern" [flag "flags"]` | Boolean substring match using the admitted ARE grammar and SQL/JSON flag rules below. |
 
-Reference rules from the local PostgreSQL clone: parser/parse_expr.c:4444-4452
-(OMIT/wrapper), 4598-4612 (context conversion), 4639-4747 (defaults), 4855-4895
-(DEFAULT restrictions); executor/execExpr.c:4762-4789 (NULL ordering),
-executor/execExprInterp.c:4909-5304 (path/coercion and behavior boundaries),
-utils/adt/jsonpath_exec.c:270-273,740-741 (lax), 885-1005,1056-1100 (accessors),
-4214-4395 (existence, wrapping, cardinality); utils/adt/jsonfuncs.c:3124-3207,
-3344-3400 (RETURNING); utils/adt/bool.c:158-165 (Boolean text).
+JSON strings and quoted keys use double quotes, the backslash escapes from
+PostgreSQL's path scanner, including `\xHH`, `\uHHHH` and `\u{H…}`, and
+Unicode scalar validation. Path keywords ignore ASCII case except `true`,
+`false` and `null`. Names retain case. Decimal and exponent literals, binary,
+octal and hexadecimal integers, digit separators and block comments are
+accepted. SQL path constants and ordinary $name, @name and $1 SQL parameters
+are resolved before rows, including skipped CASE branches and empty sources.
 
+Lax access skips missing members, incompatible containers and out-of-bounds
+indexes. A member accessor or filter can unwrap one array level per operation.
+Array access treats a non-array as a singleton. Predicate and arithmetic
+operands unwrap one result-array level where required. The right operand of
+`starts with` retains its kind. Strict access raises structural errors and
+each primitive predicate turns its data errors into unknown. Arithmetic
+type, cardinality, overflow and zero-divisor errors outside a predicate
+reach ON ERROR in either mode. A lax existence probe skips nonnumeric items
+when testing a terminal unary sign. Strict JSON_EXISTS finishes traversal
+after a match. The final result keeps array items intact.
 
-JSON_TABLE, containment and question-mark operators, path predicates, constructors and JSON aggregates remain unsupported.
+Numbers compare exactly using JSONB decimal values. Strings compare by Unicode
+code point independently of SQL collation. Booleans order false before true.
+Mixed non-null kinds, objects and remaining arrays give unknown.
+JSON null equals JSON null, is unequal to every non-null item, and every
+ordering test between JSON null and a non-null item is false.
+
+#### PASSING
+
+All three functions accept ordered `expr AS name` arguments before RETURNING
+or the behavior clauses. Each SQL expression is evaluated once after a
+non-null context and path, even when its name is unused or repeated. Path
+lookup is case-sensitive and uses the first matching argument. Unquoted SQL
+aliases fold ASCII uppercase to lowercase. Quoted aliases retain their
+spelling. A reached but unsupplied variable raises CS01052 in both modes
+and escapes ON ERROR. Argument evaluation errors also escape ON ERROR.
+Use a SQL cast to JSON or JSONB when a binding should be parsed as JSON.
+PostgreSQL's per-argument FORMAT JSON clause is outside the supported
+PASSING grammar.
+
+PASSING maps SQL NULL to JSON null, Boolean and finite numeric types to their
+JSON kinds, TEXT and VARCHAR to JSON strings, and JSON and JSONB to their
+values. DECIMAL preserves the declared display scale and uses the available
+SQL numeric value for unconstrained expressions. REAL and DOUBLE use
+PostgreSQL's six and fifteen significant decimal digits. DATE, TIME,
+TIMESTAMP and TIMESTAMP WITH TIME ZONE stay typed within
+the path. Time-only values compare to time-only values. Dates compare to
+timestamps at midnight. Offset timestamps compare as instants, using UTC for
+offset-free input to a cross-type comparison. JSON output renders temporal
+values as ISO strings and VALUE uses SQL temporal text. UUID, INTERVAL and
+BYTEA use their PostgreSQL JSON string forms. A reached CHAR, vector, nonfinite
+number or otherwise unmappable value raises CS02093. The engine has no
+TIME WITH TIME ZONE type. PostgreSQL's session timezone and DateStyle have no
+counterpart in the path evaluator. SQL's existing identifier limits apply.
+
+#### Path regular expressions
+
+PostgreSQL uses ARE for SQL/JSON and maps the XQuery flags to its regular-expression
+engine. Cohesion uses the existing [ARE subset](#regular-expressions) and compiles
+each pattern during path binding. Matching is case-sensitive by default.
+`i` requests invariant simple case variants. `s` lets dot and negated
+classes match LF. `m` makes LF a line boundary and composes with `s`.
+`q` makes the entire pattern literal and ignores `s`, `m` and `x`.
+Repeated flags are accepted. `x` without `q` raises CS02089 because XQuery
+whitespace rules differ from expanded ARE syntax. Unsupported flag letters
+also raise CS02089.
+
+The ARE operators and escapes in the section above also apply to paths.
+They include POSIX classes, ARE directors and leading options, word and
+absolute anchors, lazy quantifiers, and ARE meanings for escapes such as
+`\b` and `\B`. XQuery's XML name classes, Unicode property escapes and class
+subtraction raise CS02085. Backreferences, lookaround, unsupported group
+extensions, BRE/ERE modes, collating elements, equivalence classes and
+numeric regex escapes raise the same code. Character classes and case
+mappings use the runtime's invariant Unicode data, characterized against
+C.UTF-8 PostgreSQL. XQuery class membership and PostgreSQL locale-specific
+answers can differ. Anchors and dot use PostgreSQL's LF rules. Matching is
+existential and exposes neither match positions nor subexpression selection.
+CS02086 reports the existing pattern length, depth, repetition, class and
+automaton limits.
+
+Paths and window-frame recomputation share a 1,000,000-visit statement cap.
+Each predicate, pair, inspected item and regex work estimate is charged.
+Transient sequences, PASSING values and encoded regex subjects use
+StatementMemoryBudget. CS05094 reports those limits and the 65,536 UTF-16-unit
+path and 256-level path grammar limits. The regex compiler shares the statement
+memory grant (CS05067). Budgets and cancellation always escape ON ERROR.
+Narrow paths continue to read the admitted DOM and normalize only selected
+results. Persisted definitions use canonical SQL text and the existing
+volatility and placement rules.
+
+CS01068 reports a nonconstant path and CS01069 an invalid SQL/JSON function
+signature. CS02081 reports malformed paths and the deferred item methods and
+`.**` recursive descent. CS02082 reports structural and subscript range
+errors, CS02083 reports ERROR ON EMPTY, CS02084 reports JSON numeric range
+errors and CS05093 reports scalar-kind or cardinality errors. A path division
+or remainder by zero outside a predicate reports CS02001.
+
+The reference is PostgreSQL 17.11's
+[grammar](https://github.com/postgres/postgres/blob/REL_17_11/src/backend/utils/adt/jsonpath_gram.y),
+[scanner](https://github.com/postgres/postgres/blob/REL_17_11/src/backend/utils/adt/jsonpath_scan.l),
+[path executor](https://github.com/postgres/postgres/blob/REL_17_11/src/backend/utils/adt/jsonpath_exec.c)
+and [SQL expression evaluator](https://github.com/postgres/postgres/blob/REL_17_11/src/backend/executor/execExprInterp.c).
+Item methods, recursive descent, JSON_TABLE, containment and question-mark
+operators, constructors and JSON aggregates are separate work.
+
 
 ## Integer bitwise operators (#1721, SQ-O2)
 

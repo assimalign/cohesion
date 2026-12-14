@@ -29,9 +29,6 @@
   <data name="JsonBehaviorInvalid" xml:space="preserve">
     <value>Invalid SQL/JSON behavior clause.</value>
   </data>
-  <data name="JsonPassingUnsupported" xml:space="preserve">
-    <value>SQL/JSON PASSING variables are outside the supported path subset.</value>
-  </data>
   <data name="SqlQueryParserParseCastVoid" xml:space="preserve"><value>Expected '(' after CAST.</value></data>
   <data name="SqlQueryParserParseCastVoid2" xml:space="preserve"><value>Expected AS before the CAST target type.</value></data>
   <data name="SqlQueryParserParseCastVoid3" xml:space="preserve"><value>Expected a CAST target type name.</value></data>

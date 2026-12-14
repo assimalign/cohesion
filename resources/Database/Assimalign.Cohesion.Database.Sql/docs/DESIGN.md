@@ -10164,59 +10164,82 @@ A key-only projection cannot recover the original scale. Heap and INCLUDE payloa
 retain it, as do spilled hash groups and sort rows. The dialect specifies how to
 apply the count, type, member and number comparisons in order.
 
-## SQL/JSON path execution (#1722, SQ-N2)
+## SQL/JSON path execution (#1722, #1798)
 
-SqlJsonFunctionExpression retains context, path, RETURNING, wrapper, quotes and both
-behavior/default operands. Canonical rendering emits effective wrapper, quotes and
-behavior defaults, while preserving older vocabulary and expression spelling. Three
-contextual profile clauses and parser/live conformance cases cover the functions.
-The closed internal SqlJsonPath parser accepts only the owner's accessor subset and
-parses constants/parameters before rows, including skipped branches. Bound nodes retain
-path and output conversion; context CASE/COALESCE uses the N1 common-type resolver.
-The DIALECT records every effective default and the exact PostgreSQL source anchors.
-An expanded audit of 32,652 accepted statements/scalar wrappers from the batch-base
-Database corpus found zero canonical text changes. Additional quoted ordinary-call probes
-require quoted function names in canonical text; SQL format 33 fences that grammar change. New views,
-DEFAULTs, CHECKs and partial predicates round-trip; format 32 and earlier files are refused.
+`SqlJsonFunctionExpression.Passing` holds ordered pairs of names and SQL
+operands. Depth checking, query binding, aggregate and subquery discovery,
+immutability checks, dependency discovery and expression equivalence
+visit the PASSING operands. Bound partial-index implication also compares
+the ordinal names and the bound values. The compiled path is immutable.
+Each call evaluates the SQL arguments once in order and keeps the first
+binding per name. It maps a binding on first lookup and retains its item
+until that call finishes. NULL context or path skips the arguments.
+Missing names and failed variable conversions escape filter and ON ERROR
+processing. RETURNING conversion continues through the local cast registry.
+When a PASSING argument needs deferred subquery preparation, the executor
+admits the JSON context before materializing that query. Both this admission
+and the synchronous call's later admission charge statement work.
 
-Context conversion uses the validated N1 reader over pooled input, validating Unicode
-escapes without materializing unselected strings. Accessors walk the admitted DOM,
-apply last-duplicate membership and UTF-8 length/binary wildcard order, and serialize
-only selected results with jsonb numeric spelling. Narrow-path allocation therefore
-stays flat in unselected padding. JSONB storage and arrow results share the canonical spelling. Input conversion precedes error handling;
-ON ERROR covers path/cardinality and result coercion only. ERROR ON EMPTY, behavior
-failures, cancellation and budget failures escape. Result conversions reuse the local
-cast registry, modifiers and domain checks without a new assembly boundary. Path
-parameters use the ordinary binder's bare names for $name, @name and $1. Boolean
-DEFAULTs execute their bound application cast before considering PostgreSQL's fallback.
-JSON_VALUE distinguishes exact built-in JSON/JSONB targets from every domain, including
-domains without CHECKs (parse_expr.c:4727-4733; execExprInterp.c:4977-4990,5016-5035).
+Canonical rendering inserts PASSING after the path expression and preserves
+case-sensitive aliases. View, CHECK, DEFAULT, generation, partial-index
+and SQL function definitions continue using their existing canonical SQL
+fields. The SQL text can now contain a PASSING clause and a path literal
+with predicates. The catalog record layout, format 43, schema payloads,
+JSONB cells and wire representation require no changes. Current-format
+files with earlier expressions still load. A binary from before this change
+has the former grammar for definitions written with these features.
 
-A JSON-only execution scope shares SqlStatementMetrics' existing retained-memory ledger
-and the database StatementMemoryBudget. Path visits and window-frame recomputation share
-the existing 1,000,000-visit statement cap; each inspected member, array item and serialized item is
-charged. Parsed paths are limited to 65,536 UTF-16 units and 256 accessors. Wildcard
-access recursively pushes one match at a time, retaining only final results; strict
-EXISTS completes the walk to detect later errors while retaining one result reference.
-Synchronous planning uses a stack-owned budget scope; JSON-only weak statement state
-keeps one work counter through binding, costing and execution. Direct wildcard proofs show
-n+1 visits and 32n result-reference bytes; lax EXISTS stops at two visits. Cached
-table versions retain separate read/write JSON usage. Execution follows the current
-plan's sources, SQL calls, domain checks, partial predicates and referential write paths;
-unrelated definitions and dropped versions add no scope to ordinary statements.
-Deferred row counts, join-tree conditions and schema admission follow the same usage walk.
-Nested statements retain separate work and memory ledgers.
+The path parser builds scalar, accessor, arithmetic and predicate nodes
+from PostgreSQL 17.11's grammar. Accessors push one match at a time into
+the next step. Lax filters and member access unwrap one array level per
+step. Scalar and sequence requirements are applied at each operand.
+Predicate comparison retains operand sequences long enough to form pairs.
+It uses ordinal Unicode scalar order for strings, exact decimal JSONB
+values for numbers and typed temporal values for PASSING dates and times.
+Strict evaluation scans for unknown pairs and later structural errors.
+Errors from a primitive predicate become unknown so the surrounding
+logical expression can apply three-valued truth and short-circuit rules.
+The existing JSON reader validates input and admits a DOM before path
+execution. Transient member traversal and result output preserve JSONB
+ordering, duplicate-key and numeric spelling rules.
 
-| Code | Condition |
-| --- | --- |
-| CS01068 | Path must be a string constant or parameter (42804) |
-| CS01069 | Invalid SQL/JSON operand/default/RETURNING signature (42804) |
-| CS02081 | Invalid or unsupported path before rows (42601/0A000) |
-| CS02082 | Strict accessor structural error (2203A) |
-| CS02083 | ERROR ON EMPTY (2203F) |
-| CS02084 | JSONB input or path context number exceeds exponent, precision or scale bounds (22003) |
-| CS05093 | Result cardinality or scalar-kind error (22034/2203B) |
-| CS05094 | Path size, statement work or memory budget, or JSONB normalization budget (54000) |
+The existing `SqlRegexPattern` parses each `like_regex` pattern during
+path binding. The path node holds the compiled matcher. Statements reuse
+compilation through `SqlRegexCache` when a bound path is checked again.
+The JSON/regex grant charges the compiled pattern, the decoded subject
+and encoded match buffer. Matching charges the product of the subject
+size and the engine's conservative matcher work estimate against the
+JSON/window visit cap. The pattern grammar, flags and refusal limits
+are in the [SQL dialect](../../Assimalign.Cohesion.Database.Sql.Language/docs/DIALECT.md#path-regular-expressions).
+
+The statement execution scope shares the existing 1,000,000-visit cap
+with window-frame recomputation. Operator evaluation, input admission,
+array unwrapping, predicate pairs, numeric work and final serialization
+all charge this scope. Predicate temporary memory is released after each
+primitive predicate or pair. A mapped variable's memory charge survives
+predicate frames and is released on exit from the owning SQL/JSON call.
+Plain wildcard traversal still uses one visit per examined item and 32
+bytes per retained result reference. A lax existence probe stops at its
+first match. Strict existence completes traversal and retains one result
+reference. Unrelated plans and definitions continue to avoid JSON scope
+activation.
+
+The PostgreSQL 16.15 fixture under `tests/TestObjects` uses
+`jsonb_path_query` with `jsonb_agg` for nonempty unconditional wrappers and
+the empty-array behavior for an empty sequence. It uses
+`jsonb_path_query_first` for known singleton VALUE cases,
+`jsonb_path_exists` for EXISTS with ERROR ON ERROR, and `jsonb_path_match`
+to compare a top-level predicate's true, false or unknown result. The
+fixture captures the SQLSTATE for path errors. PostgreSQL 17.11
+`JsonPathQuery` applies wrapping only to nonempty results,
+`JsonPathValue` requires a single scalar and converts JSON null to SQL
+NULL, and `JsonPathExists` tests whether a result exists. SQL behavior
+clauses and RETURNING run around those path functions in
+`ExecEvalJsonExprPath`. PostgreSQL 16's JSONB vars encode temporal
+values as strings and cannot reproduce typed comparisons or SQL PASSING
+argument order. The engine tests cover both. See
+[PostgreSQL 17.11 path execution](https://github.com/postgres/postgres/blob/REL_17_11/src/backend/utils/adt/jsonpath_exec.c)
+and [SQL behavior evaluation](https://github.com/postgres/postgres/blob/REL_17_11/src/backend/executor/execExprInterp.c).
 
 
 ## JSON access (#1722, SQ-N1)

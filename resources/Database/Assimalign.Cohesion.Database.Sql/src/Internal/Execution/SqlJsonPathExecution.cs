@@ -24,6 +24,7 @@ internal sealed class SqlJsonPathExecution : IDisposable
     private readonly long _budget;
     private readonly CancellationToken _cancellationToken;
     private long _reserved;
+    private long _retained;
     private long _visits;
 
     internal static SqlRegexCache? ActiveRegexCache
@@ -61,18 +62,21 @@ internal sealed class SqlJsonPathExecution : IDisposable
         => new(metrics, budget, token);
     internal long Visits => _visits;
     internal long Reserved => _reserved;
+    internal long Retained => _retained;
     internal void Enter() { _previous = Current; _current.Value = this; }
-    internal void Visit()
+    internal void CheckCancellation() => _cancellationToken.ThrowIfCancellationRequested();
+    internal void Visit() => Visit(1);
+    internal void Visit(long units)
     {
-        _cancellationToken.ThrowIfCancellationRequested();
+        CheckCancellation();
         // Like window recomputation, path work has one statement-wide cap.
-        if (_visits >= SqlStatementMetrics.StatementWorkVisitLimit - (Metrics?.WindowFrameWorkVisits ?? 0))
+        if (units > SqlStatementMetrics.StatementWorkVisitLimit - (Metrics?.WindowFrameWorkVisits ?? 0) - _visits)
         { throw new SqlExecutionException("CS05094", ErrorMessages.JsonPathBudget); }
-        _visits++;
+        _visits += units;
     }
     internal void Reserve(long bytes)
     {
-        if (bytes < 0 || bytes > _budget - (Metrics is { } metrics ? metrics.HashMemoryBytes - metrics.PlainSelectMemoryBytes : _reserved))
+        if (bytes < 0 || bytes > _budget - (Metrics is { } metrics ? metrics.HashMemoryBytes - metrics.PlainSelectMemoryBytes : _reserved + _retained))
         { throw new SqlExecutionException("CS05094", ErrorMessages.JsonPathBudget); }
         Metrics?.ReserveHashMemory(bytes, _budget); _reserved += bytes;
     }
@@ -88,10 +92,16 @@ internal sealed class SqlJsonPathExecution : IDisposable
     }
     internal void ReleaseTo(long reserved)
     { Metrics?.ReleaseHashMemory(_reserved - reserved); _reserved = reserved; }
+    // Values cached on first variable lookup outlive individual predicate frames.
+    internal void RetainSince(long reserved)
+    { _retained += _reserved - reserved; _reserved = reserved; }
+    internal void ReleaseRetainedTo(long retained)
+    { Metrics?.ReleaseHashMemory(_retained - retained); _retained = retained; }
     public void Dispose()
     {
         (_ledger as SqlRegexCache)?.Dispose();
         ReleaseTo(0);
+        ReleaseRetainedTo(0);
         if (ReferenceEquals(Current, this)) { _current.Value = _previous; }
     }
     [System.Diagnostics.DebuggerDisplay("SQL/JSON planning scope")]

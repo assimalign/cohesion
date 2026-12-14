@@ -33,6 +33,9 @@ public sealed class SqlJsonFunctionParserTests
     [InlineData("JSON_QUERY(doc, '$' WITHOUT WRAPPER OMIT QUOTES ON SCALAR STRING)")]
     [InlineData("JSON_QUERY(doc, '$' KEEP QUOTES DEFAULT '{}'::JSONB ON EMPTY)")]
     [InlineData("JSON_EXISTS(doc, '$.a' UNKNOWN ON ERROR)")]
+    [InlineData("JSON_VALUE(doc, '$.a?(@ == $min)' PASSING COALESCE(1, 2) AS MIN RETURNING INT DEFAULT 0 ON EMPTY)")]
+    [InlineData("JSON_QUERY(doc, '$x' PASSING 1 AS x, 2 AS x, 3 AS \"X Y\" WITH ARRAY WRAPPER)")]
+    [InlineData("JSON_EXISTS(doc, '$\"A\"' PASSING a + 2 AS \"A\" ERROR ON ERROR)")]
     public void Render_JsonClauses_ShouldPreserveStructure(string source)
     {
         // Arrange
@@ -52,7 +55,9 @@ public sealed class SqlJsonFunctionParserTests
     [InlineData("JSON_EXISTS(doc, '$' NULL ON ERROR)")]
     [InlineData("JSON_EXISTS(doc, '$' TRUE ON EMPTY)")]
     [InlineData("JSON_EXISTS(doc, '$' RETURNING INT)")]
-    [InlineData("JSON_QUERY(doc, '$' PASSING 1 AS x)")]
+    [InlineData("JSON_QUERY(doc, '$' PASSING 1 x)")]
+    [InlineData("JSON_QUERY(doc, '$' PASSING 1 AS )")]
+    [InlineData("JSON_QUERY(doc, '$' PASSING 1 AS x, )")]
     public void Parse_InvalidJsonClauses_ShouldRefuse(string source)
     {
         // Arrange / Act
@@ -61,13 +66,30 @@ public sealed class SqlJsonFunctionParserTests
         statement.Diagnostics.Any(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error).ShouldBeTrue();
     }
 
-    [Fact(DisplayName = "Cohesion Test [Sql.Language] - SQL/JSON: PASSING produces one located capability refusal (#1722)")]
-    public void Parse_Passing_ShouldRefuseOnce()
+    [Fact(DisplayName = "Cohesion Test [Sql.Language] - SQL/JSON: PASSING retains names, argument order and expression locations")]
+    public void Parse_Passing_ShouldRetainNamesAndOrder()
     {
-        // Arrange / Act
-        var statement = new SqlQueryParser().Parse("SELECT JSON_QUERY(doc,'$' PASSING COALESCE(1,2) AS x);");
-        // Assert
-        statement.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS02081");
+        var json = Parse("JSON_QUERY(doc, '$' PASSING COALESCE(1,2) AS X, 3 AS \"X\", 4 AS x)")
+            .ShouldBeOfType<SqlJsonFunctionExpression>();
+
+        json.Passing.Select(argument => argument.Name).ShouldBe(new[] { "x", "X", "x" });
+        json.GetOperands().Skip(2).ShouldBe(json.Passing.Select(argument => argument.Value));
+        json.Passing[0].Value.Location!.Start.ShouldBe(35);
+        SqlExpressionRenderer.Render(json).ShouldContain(" AS x, 3 AS \"X\", 4 AS x", Case.Sensitive);
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Sql.Language] - SQL/JSON: incomplete PASSING arguments locate the expected token")]
+    [InlineData("SELECT JSON_QUERY(doc, '$' PASSING 1 alias);", "alias")]
+    [InlineData("SELECT JSON_QUERY(doc, '$' PASSING 1 AS );", ")")]
+    [InlineData("SELECT JSON_QUERY(doc, '$' PASSING 1 AS alias, );", ")")]
+    public void Parse_InvalidPassingArguments_ShouldPositionTheDiagnostic(string source, string token)
+    {
+        var statement = new SqlQueryParser().Parse(source);
+        var diagnostic = statement.Diagnostics.First(value => value.Severity == DiagnosticSeverity.Error);
+        int position = source.LastIndexOf(token, System.StringComparison.Ordinal);
+        diagnostic.Code.ShouldBe("CS00003");
+        diagnostic.Start.ShouldBe(position);
+        diagnostic.End.ShouldBe(position + token.Length);
     }
 
     private static SqlExpression Parse(string source)
