@@ -11,7 +11,7 @@ const icons = new Map(Object.entries({
     "model.sql": "server", "model.documents": "file-code", "model.graph": "git-merge",
     "model.keyvalue": "key", "model.blob": "archive",
     local: "device-desktop", running: "server-process",
-    refresh: "refresh", info: "info", lock: "lock", upload: "cloud-upload"
+    refresh: "refresh", info: "info", lock: "lock", system: "gear", upload: "cloud-upload"
 }));
 
 export function icon(id: string): string {
@@ -46,6 +46,13 @@ export class Branches {
 
     find(id: string): ToolNode | undefined {
         return this.nodes.get(id);
+    }
+
+    modelIcon(node?: ToolNode): string | undefined {
+        while (node && !node.icon.startsWith("model.")) {
+            node = this.getParent(node);
+        }
+        return node?.icon;
     }
 
     getParent(node: ToolNode): ToolNode | undefined {

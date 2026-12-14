@@ -51,7 +51,7 @@ public sealed class QueryTests
         var rollback = await ide.ExecuteAsync(new("sql",
             "ROLLBACK; SELECT id, name FROM users WHERE id <-- ;\r 3 ORDER BY id; SELECT COUNT(*) FROM users;",
             database.Id), token);
-        var schema = (await ide.ChildrenAsync(database, token)).ShouldHaveSingleItem();
+        var schema = (await ide.ChildrenAsync(database, token)).Single(node => node.Label == "dbo");
         schema.Label.ShouldBe("dbo");
         var folders = await ide.ChildrenAsync(schema, token);
         var tables = await ide.ChildrenAsync(folders.Single(node => node.Label == "Tables"), token);
@@ -61,6 +61,9 @@ public sealed class QueryTests
         await ide.WaitForChangesAsync(2, token);
 
         // Assert
+        results.ModelIcon.ShouldBe("model.sql");
+        var nulls = await ide.ExecuteAsync(new("sql", "SELECT CAST(NULL AS TEXT), 'NULL'", database.Id), token);
+        nulls.Views.OfType<TableView>().Single().NullCells.ShouldNotBeNull().ShouldBe([0]);
         var catalog = new TreeChanged("cohesion.database", database.Id);
         ide.Changes.ShouldBe([catalog, catalog]);
         var statuses = results.Views.OfType<MessagesView>().Single().Items;
@@ -108,9 +111,11 @@ public sealed class QueryTests
         results.Views.OfType<MessagesView>().Single().Items.ShouldNotContain(item => item.Severity == ToolMessageSeverity.Error);
 
         // Act
-        var schemas = await ide.ChildrenAsync(database, token);
+        var children = await ide.ChildrenAsync(database, token);
+        var schemas = children.SkipLast(1);
 
         // Assert
+        children.Last().Label.ShouldBe("System");
         schemas.Select(node => node.Label).ShouldBe(["dbo", "empty_space", "sales"]);
         foreach (var schema in schemas)
         {

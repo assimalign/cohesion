@@ -73,8 +73,9 @@ and the document binding notifications are optional in version 1.
 | `cohesion/command/invoke` | `toolId`, `commandId`, `arguments`, optional `nodeId` and `panelId` | Optional panel, message, changed nodes and document instruction |
 | `cohesion/document/bind` | `uri`, `toolId`, `language`, `targetNodeId` | Notification that adds or replaces a binding |
 | `cohesion/document/unbind` | `uri` | Notification that removes a binding |
+| `cohesion/language/classify` | `language`, `text`, optional `targetNodeId` | Ordered array of spans with `start`, `length` and `kind` |
 | `cohesion/query/execute` | `language`, `text`, `targetNodeId`, optional `selectionStart`, `selectionEnd` and `continueOnError` | Panel |
-| `cohesion/panel/rows` | `panelId`, `tableId`, `offset`, `count` | Rows, total count and `hasMore` |
+| `cohesion/panel/rows` | `panelId`, `tableId`, `offset`, `count` | Rows, total count, `hasMore` and optional `nullCells` |
 | `cohesion/panel/close` | `panelId` | Notification |
 | `$/cancelRequest` | `id` | Notification |
 | `cohesion/tree/changed` | `toolId`, `nodeId` | Host notification |
@@ -98,6 +99,14 @@ offsets. A `TextRange` has an exclusive end. Tools return diagnostics, a complet
 list that can indicate missing items, or a Markdown description and its range.
 A null hover means there is no description. LSP types stay inside the host.
 
+The optional `ILanguageTool.ClassifyAsync` accepts the same snapshot and defaults to
+an empty list. Each `LanguageToken` has a zero-based UTF-16 start and a positive
+UTF-16 length. Spans are ordered, non-overlapping and may cross lines. Leave gaps
+for unknown identifiers and punctuation. The ten `LanguageTokenKind` values serialize
+as `keyword`, `function`, `type`, `property`, `parameter`, `variable`, `string`, `number`,
+`comment` and `operator`. Shells choose colors. A tool can use cached names from
+the bound target and should return lexical spans immediately for an unbound file.
+
 Send binding notifications over the original tool stream whenever the editor map
 changes. On a move, unbind the old URI and bind the new one. Closing a document
 or clearing a session removes its binding. A language client can reconnect to the
@@ -105,6 +114,12 @@ same endpoint and reopen its documents while the host retains the bindings. A ho
 restart starts an empty map. Execution still supplies its own explicit target.
 
 ## Presentation and ownership
+
+The optional `ToolPanel.ModelIcon` carries a model icon id for the panel heading
+and tab. A table or row page can include `nullCells` to identify actual database
+nulls among the display strings. Each zero-based index is the row within that page
+times the column count plus the column index. Omit both fields when absent. These
+additions and the classification request keep the contract at version 1.
 
 `ToolView` declares the `kind` discriminator. The concrete node and open-document
 contracts register their own discriminator too, since they also travel in typed
@@ -130,7 +145,7 @@ Reusing an id replaces that panel's contents.
   `blob`, `connection`, `local`, `running`, `refresh`, `info`, `lock`, `model.sql`,
   `model.documents`, `model.graph`, `model.keyvalue`, `model.blob`, `column`, `column.key`,
   `key.primary`, `key.foreign`, `key.unique`, `index`, `constraint`, `sequence`,
-  `function`, `type`, `label`, `relationship` and `upload` to local artwork.
+  `function`, `type`, `label`, `relationship`, `system` and `upload` to local artwork.
   Icon ids are open strings so the shell can choose a fallback for an unfamiliar icon.
 - `table` uses display strings and ordered columns with `left`, `center` or `right`
   alignment. A tool can stop formatting after 10,000 rows and report the original

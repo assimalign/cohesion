@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Threading;
 
 namespace Assimalign.Cohesion.Ide.Host.Internal;
 
@@ -38,6 +39,53 @@ internal sealed class DocumentLines
     }
 
     internal LspRange Range(TextRange range) => new(Position(range.Start), Position(range.End));
+
+    // LSP deltas are relative to the preceding token's start, even for a range
+    // request. Split multiline tokens so clients need no multiline capability.
+    internal LspTokens Encode(IReadOnlyList<LanguageToken> tokens, TextRange? span,
+        CancellationToken cancellationToken = default)
+    {
+        var data = new List<int>(span is null ? tokens.Count * 5 : 0);
+        int line = 0;
+        int lastLine = 0;
+        int lastColumn = 0;
+        foreach (var token in tokens)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            int start = token.Start;
+            int end = start + token.Length;
+            if (span is not null)
+            {
+                if (start >= span.End)
+                {
+                    break;
+                }
+                start = Math.Max(start, span.Start);
+                end = Math.Min(end, span.End);
+            }
+            while (start < end)
+            {
+                while (line + 1 < _starts.Count && _starts[line + 1] <= start)
+                {
+                    line++;
+                }
+                int length = Math.Min(end, End(line)) - start;
+                if (length > 0)
+                {
+                    int column = start - _starts[line];
+                    data.Add(line - lastLine);
+                    data.Add(line == lastLine ? column - lastColumn : column);
+                    data.Add(length);
+                    data.Add((int)token.Kind);
+                    data.Add(0);
+                    lastLine = line;
+                    lastColumn = column;
+                }
+                start = line + 1 < _starts.Count ? _starts[line + 1] : end;
+            }
+        }
+        return new(data.ToArray());
+    }
 
     private LspPosition Position(int offset)
     {

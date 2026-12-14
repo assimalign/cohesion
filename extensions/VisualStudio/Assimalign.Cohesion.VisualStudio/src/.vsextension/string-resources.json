@@ -2,5 +2,10 @@
   "Cohesion.Open": "Cohesion",
   "Cohesion.Toolbar": "Cohesion",
   "Cohesion.LanguageServer": "Cohesion Language Server",
+  "Cohesion.Classification.Function": "Cohesion query function",
+  "Cohesion.Classification.Type": "Cohesion query type",
+  "Cohesion.Classification.Property": "Cohesion query property",
+  "Cohesion.Classification.Parameter": "Cohesion query parameter",
+  "Cohesion.Classification.Variable": "Cohesion query variable",
   "Cohesion.RunQuery": "Run Query"
 }

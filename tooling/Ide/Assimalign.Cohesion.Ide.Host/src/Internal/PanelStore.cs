@@ -26,7 +26,7 @@ internal sealed class PanelStore
             // A tool can cap display-string allocation itself and still report the true count.
             string[][] rows = [.. table.Rows.Take(TableView.MaxRetainedRows)];
             int total = Math.Max(table.TotalRowCount, table.Rows.Count);
-            tables.Add(table.Id, table with { Rows = rows, TotalRowCount = total });
+            tables.Add(table.Id, table with { Rows = rows, TotalRowCount = total, NullCells = NullCells(table, 0, rows.Length) });
             if (total > rows.Length)
             {
                 warnings.Add(new ToolMessage(ToolMessageSeverity.Warning,
@@ -35,6 +35,7 @@ internal sealed class PanelStore
             views[index] = table with
             {
                 Rows = rows[..Math.Min(rows.Length, TableView.FirstPageSize)],
+                NullCells = NullCells(table, 0, TableView.FirstPageSize),
                 TotalRowCount = total,
                 HasMore = rows.Length > TableView.FirstPageSize
             };
@@ -87,7 +88,22 @@ internal sealed class PanelStore
         }
 
         string[][] rows = [.. table.Rows.Skip(page.Offset).Take(page.Count)];
-        return new RowPage(rows, table.TotalRowCount, page.Offset + rows.Length < table.Rows.Count);
+        return new RowPage(rows, table.TotalRowCount, page.Offset + rows.Length < table.Rows.Count)
+        {
+            NullCells = NullCells(table, page.Offset, rows.Length)
+        };
+    }
+
+    private static IReadOnlyList<int>? NullCells(TableView table, int offset, int count)
+    {
+        if (table.NullCells is null || count == 0)
+        {
+            return null;
+        }
+        int first = offset * table.Columns.Count;
+        int end = first + count * table.Columns.Count;
+        var indices = table.NullCells.Where(i => i >= first && i < end).Select(i => i - first).ToArray();
+        return indices.Length == 0 ? null : indices;
     }
 
     internal void Close(string panelId)

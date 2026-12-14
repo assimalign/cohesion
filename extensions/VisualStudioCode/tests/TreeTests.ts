@@ -41,6 +41,22 @@ test("Item_DatabaseModelIcon_ShouldUseItsCodicon", () => {
     }
 });
 
+test("ModelIcon_Column_ShouldInheritTheDatabaseModelThroughFolders", async () => {
+    const database = { ...root, icon: "model.sql" };
+    const folder = { ...root, id: "tables" };
+    const column = { ...root, id: "id", icon: "column", hasChildren: false };
+    const tree = new Branches("test", async request => request.parent === undefined ? [database]
+        : request.parent === database.id ? [folder] : [column]);
+
+    await tree.getChildren();
+    await tree.getChildren(database);
+    await tree.getChildren(folder);
+
+    assert.equal(tree.modelIcon(column), "model.sql");
+    assert.equal(tree.modelIcon(database), "model.sql");
+    assert.equal(tree.modelIcon(root), undefined);
+});
+
 test("Item_CatalogIcon_ShouldUseItsCodicon", () => {
     const catalogIcons = {
         column: "symbol-field", "column.key": "key",

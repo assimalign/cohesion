@@ -1,0 +1,662 @@
+lax-abs-array-mixed	!22036
+lax-abs-array-null	!22036
+lax-abs-array-number	[1, 1.2]
+lax-abs-bad-string	!22036
+lax-abs-bigint-above-max	[9223372036854775808]
+lax-abs-bigint-max	[9223372036854775807]
+lax-abs-date-string	!22036
+lax-abs-empty-array	[]
+lax-abs-empty-object	!22036
+lax-abs-empty-string	!22036
+lax-abs-false	!22036
+lax-abs-float-precision	[9007199254740993.00]
+lax-abs-fraction	[0.20]
+lax-abs-int-below-min	[2147483649]
+lax-abs-int-max	[2147483647]
+lax-abs-negative	[12.3400]
+lax-abs-nested-array	!22036
+lax-abs-null	!22036
+lax-abs-numeric-string	!22036
+lax-abs-object	!22036
+lax-abs-positive	[12.3400]
+lax-abs-true	!22036
+lax-abs-zero	[0.00]
+lax-after-arithmetic	["number"]
+lax-after-filter	[2, 3]
+lax-ceiling-array-mixed	!22036
+lax-ceiling-array-null	!22036
+lax-ceiling-array-number	[1, -1]
+lax-ceiling-bad-string	!22036
+lax-ceiling-bigint-above-max	[9223372036854775808]
+lax-ceiling-bigint-max	[9223372036854775807]
+lax-ceiling-date-string	!22036
+lax-ceiling-empty-array	[]
+lax-ceiling-empty-object	!22036
+lax-ceiling-empty-string	!22036
+lax-ceiling-false	!22036
+lax-ceiling-float-precision	[9007199254740993]
+lax-ceiling-fraction	[0]
+lax-ceiling-int-below-min	[-2147483649]
+lax-ceiling-int-max	[2147483647]
+lax-ceiling-negative	[-12]
+lax-ceiling-nested-array	!22036
+lax-ceiling-null	!22036
+lax-ceiling-numeric-string	!22036
+lax-ceiling-object	!22036
+lax-ceiling-positive	[13]
+lax-ceiling-true	!22036
+lax-ceiling-zero	[0]
+lax-datetime-array-mixed	!22031
+lax-datetime-array-null	!22031
+lax-datetime-array-number	!22031
+lax-datetime-array-times	["2024-02-29", "01:02:03-00:30"]
+lax-datetime-bad-string	!22031
+lax-datetime-bigint-above-max	!22031
+lax-datetime-bigint-max	!22031
+lax-datetime-compact-offset	!22031
+lax-datetime-date-bc	["0002-04-03 BC"]
+lax-datetime-date-compact	!22031
+lax-datetime-date-extended	["10000-01-01"]
+lax-datetime-date-invalid	!22031
+lax-datetime-date-max	["5874897-12-31"]
+lax-datetime-date-overflow	!22031
+lax-datetime-date-slashes	!22031
+lax-datetime-date-stamp	["string"]
+lax-datetime-date-string	["2024-02-29"]
+lax-datetime-date-width	["0024-02-09"]
+lax-datetime-empty-array	[]
+lax-datetime-empty-object	!22031
+lax-datetime-empty-string	!22031
+lax-datetime-false	!22031
+lax-datetime-filter-unknown	["bad"]
+lax-datetime-float-precision	!22031
+lax-datetime-fraction	!22031
+lax-datetime-fraction-leading-zero	["12:34:56.000001"]
+lax-datetime-fraction-overflow	!22031
+lax-datetime-int-below-min	!22031
+lax-datetime-int-max	!22031
+lax-datetime-midnight-overflow	!22031
+lax-datetime-negative	!22031
+lax-datetime-nested-array	!22031
+lax-datetime-null	!22031
+lax-datetime-numeric-string	!22031
+lax-datetime-object	!22031
+lax-datetime-offset-seconds	!22031
+lax-datetime-offset-too-big	!22031
+lax-datetime-positive	!22031
+lax-datetime-second-overflow	!22031
+lax-datetime-time	["01:02:03"]
+lax-datetime-time-fraction	["01:02:03.01234"]
+lax-datetime-time-no-seconds	!22031
+lax-datetime-time-offset	["01:02:03-00:30"]
+lax-datetime-time-offset-integral	["01:02:03+07:00"]
+lax-datetime-time-offset-limit	["01:02:03+15:59"]
+lax-datetime-time-with-z	!22031
+lax-datetime-timestamp-max	["294276-12-31T23:59:59.999999"]
+lax-datetime-timestamp-offset	["2024-02-29T01:02:03.001-12:15"]
+lax-datetime-timestamp-overflow	!22031
+lax-datetime-timestamp-space	["2024-02-29T01:02:03.1"]
+lax-datetime-timestamp-spaces-offset	["2024-02-29T01:02:03+09:15"]
+lax-datetime-timestamp-t	["2024-02-29T01:02:03"]
+lax-datetime-timezone-comparison-refusal	!0A000
+lax-datetime-timezone-order	["03:00:00+03"]
+lax-datetime-true	!22031
+lax-datetime-type-date-bc	["date"]
+lax-datetime-type-date-extended	["date"]
+lax-datetime-type-time	["time without time zone"]
+lax-datetime-type-time-fraction	["time without time zone"]
+lax-datetime-type-time-offset	["time with time zone"]
+lax-datetime-type-time-offset-integral	["time with time zone"]
+lax-datetime-type-timestamp-offset	["timestamp with time zone"]
+lax-datetime-type-timestamp-space	["timestamp without time zone"]
+lax-datetime-type-timestamp-spaces-offset	["timestamp with time zone"]
+lax-datetime-type-timestamp-t	["timestamp without time zone"]
+lax-datetime-utc-equality	["2024-02-29T01:30:00+01:30", "2024-02-28T19:00:00-05"]
+lax-datetime-value-date-bc	0002-04-03 BC
+lax-datetime-value-date-extended	10000-01-01
+lax-datetime-value-time	01:02:03
+lax-datetime-value-time-fraction	01:02:03.01234
+lax-datetime-value-time-offset	01:02:03-00:30
+lax-datetime-value-time-offset-integral	01:02:03+07
+lax-datetime-value-timestamp-offset	2024-02-29 13:17:03.001+00
+lax-datetime-value-timestamp-space	2024-02-29 01:02:03.1
+lax-datetime-value-timestamp-spaces-offset	2024-02-28 15:47:03+00
+lax-datetime-value-timestamp-t	2024-02-29 01:02:03
+lax-datetime-zero	!22031
+lax-descend-after-filter	[{"a": 1}, 1]
+lax-descend-array-all	[[{"a": [{"a": 1}, false]}, [{"a": 3, "b": 2}], null, {"a": 4}], {"a": [{"a": 1}, false]}, [{"a": 1}, false], {"a": 1}, 1, false, [{"a": 3, "b": 2}], {"a": 3, "b": 2}, 3, 2, null, {"a": 4}, 4]
+lax-descend-array-all-filter	[3, 2, 4]
+lax-descend-array-all-member	[[{"a": 1}, false], 4, [{"a": 1}, false], 1, 1, 3, 3, 4]
+lax-descend-array-leaves	[1, false, 3, 2, null, 4]
+lax-descend-array-leaves-filter	[3, 2, 4]
+lax-descend-array-leaves-member	[]
+lax-descend-array-one	[{"a": [{"a": 1}, false]}, [{"a": 3, "b": 2}], null, {"a": 4}]
+lax-descend-array-one-filter	[]
+lax-descend-array-one-member	[[{"a": 1}, false], 3, 4]
+lax-descend-array-open	[[{"a": 1}, false], {"a": 1}, 1, false, {"a": 3, "b": 2}, 3, 2, 4]
+lax-descend-array-open-filter	[3, 2, 4]
+lax-descend-array-open-member	[1, 1, 3]
+lax-descend-array-range	[{"a": [{"a": 1}, false]}, [{"a": 1}, false], [{"a": 3, "b": 2}], {"a": 3, "b": 2}, null, {"a": 4}, 4]
+lax-descend-array-range-filter	[4]
+lax-descend-array-range-member	[[{"a": 1}, false], 1, 3, 3, 4]
+lax-descend-array-three	[{"a": 1}, false, 3, 2]
+lax-descend-array-three-filter	[3, 2]
+lax-descend-array-three-member	[1]
+lax-descend-array-zero	[[{"a": [{"a": 1}, false]}, [{"a": 3, "b": 2}], null, {"a": 4}]]
+lax-descend-array-zero-filter	[]
+lax-descend-array-zero-member	[[{"a": 1}, false], 4]
+lax-descend-array-zero-to-one	[[{"a": [{"a": 1}, false]}, [{"a": 3, "b": 2}], null, {"a": 4}], {"a": [{"a": 1}, false]}, [{"a": 3, "b": 2}], null, {"a": 4}]
+lax-descend-array-zero-to-one-filter	[]
+lax-descend-array-zero-to-one-member	[[{"a": 1}, false], 4, [{"a": 1}, false], 3, 4]
+lax-descend-duplicate-members	[{"a": 3, "b": {"x": 2}}, 3, {"x": 2}, 2]
+lax-descend-empty-containers-leaves	[]
+lax-descend-hex-level	[1, [2], 2]
+lax-descend-keyvalue-error	!2203C
+lax-descend-keyvalue-objects	[{"key": "a", "value": 7}, {"key": "z", "value": [1, {"a": [5]}]}, {"key": "a", "value": [5]}, {"key": "a", "value": [5]}]
+lax-descend-keyvalue-probe	true
+lax-descend-last-to-last	[1, 2]
+lax-descend-level-boundary	[]
+lax-descend-missing-probe	false
+lax-descend-object-all	[{"a": {"a": 0, "b": null}, "z": [{"a": 1}, {"a": 2, "m": [3]}, []], "aa": [true, "x"]}, {"a": 0, "b": null}, 0, null, [{"a": 1}, {"a": 2, "m": [3]}, []], {"a": 1}, 1, {"a": 2, "m": [3]}, 2, [3], 3, [], [true, "x"], true, "x"]
+lax-descend-object-all-filter	[2, 3, 3]
+lax-descend-object-all-member	[{"a": 0, "b": null}, 0, 1, 2, 1, 2]
+lax-descend-object-leaves	[0, null, 1, 2, 3, true, "x"]
+lax-descend-object-leaves-filter	[2, 3]
+lax-descend-object-leaves-member	[]
+lax-descend-object-one	[{"a": 0, "b": null}, [{"a": 1}, {"a": 2, "m": [3]}, []], [true, "x"]]
+lax-descend-object-one-filter	[]
+lax-descend-object-one-member	[0, 1, 2]
+lax-descend-object-open	[0, null, {"a": 1}, 1, {"a": 2, "m": [3]}, 2, [3], 3, [], true, "x"]
+lax-descend-object-open-filter	[2, 3, 3]
+lax-descend-object-open-member	[1, 2]
+lax-descend-object-range	[{"a": 0, "b": null}, 0, null, [{"a": 1}, {"a": 2, "m": [3]}, []], {"a": 1}, {"a": 2, "m": [3]}, [], [true, "x"], true, "x"]
+lax-descend-object-range-filter	[]
+lax-descend-object-range-member	[0, 1, 2, 1, 2]
+lax-descend-object-three	[1, 2, [3]]
+lax-descend-object-three-filter	[2, 3]
+lax-descend-object-three-member	[]
+lax-descend-object-zero	[{"a": {"a": 0, "b": null}, "z": [{"a": 1}, {"a": 2, "m": [3]}, []], "aa": [true, "x"]}]
+lax-descend-object-zero-filter	[]
+lax-descend-object-zero-member	[{"a": 0, "b": null}]
+lax-descend-object-zero-to-one	[{"a": {"a": 0, "b": null}, "z": [{"a": 1}, {"a": 2, "m": [3]}, []], "aa": [true, "x"]}, {"a": 0, "b": null}, [{"a": 1}, {"a": 2, "m": [3]}, []], [true, "x"]]
+lax-descend-object-zero-to-one-filter	[]
+lax-descend-object-zero-to-one-member	[{"a": 0, "b": null}, 0, 1, 2]
+lax-descend-out-of-bounds	[[2]]
+lax-descend-reversed	[]
+lax-descend-root-scalar	["x"]
+lax-descend-scalar-leaf	[]
+lax-descend-size	[3, 1, 2, 1, 1, 1, 1]
+lax-descend-wildcard	[7, [1, {"a": [5]}], [5], [5]]
+lax-double-array-mixed	!22036
+lax-double-array-null	!22036
+lax-double-array-number	[1, -1.2]
+lax-double-bad-string	!22036
+lax-double-bigint-above-max	[9223372036854775808]
+lax-double-bigint-max	[9223372036854775807]
+lax-double-comma	!22036
+lax-double-date-string	!22036
+lax-double-empty-array	[]
+lax-double-empty-object	!22036
+lax-double-empty-string	!22036
+lax-double-false	!22036
+lax-double-float-precision	[9007199254740993.00]
+lax-double-float-string-precision	[9007199254740990]
+lax-double-fraction	[-0.20]
+lax-double-hex	[3]
+lax-double-hex-no-exponent	[-1.5]
+lax-double-infinity	!22036
+lax-double-int-below-min	[-2147483649]
+lax-double-int-max	[2147483647]
+lax-double-invalid-suffix	!22036
+lax-double-maximum-double	[179769313486232000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000]
+lax-double-nan	!22036
+lax-double-nan-payload	!22036
+lax-double-neg-infinity	!22036
+lax-double-negative	[-12.3400]
+lax-double-nested-array	!22036
+lax-double-null	!22036
+lax-double-numeric-string	[125]
+lax-double-object	!22036
+lax-double-overflow-number	!22036
+lax-double-overflow-string	!22036
+lax-double-positive	[12.3400]
+lax-double-separator	!22036
+lax-double-spaces	[-5]
+lax-double-subnormal-number	[0.000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000005]
+lax-double-subnormal-string	[0.00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000494065645841247]
+lax-double-true	!22036
+lax-double-underflow-number	!22036
+lax-double-underflow-string	!22036
+lax-double-zero	[0.00]
+lax-double-zero-exponent	[0]
+lax-floor-array-mixed	!22036
+lax-floor-array-null	!22036
+lax-floor-array-number	[1, -2]
+lax-floor-bad-string	!22036
+lax-floor-bigint-above-max	[9223372036854775808]
+lax-floor-bigint-max	[9223372036854775807]
+lax-floor-date-string	!22036
+lax-floor-empty-array	[]
+lax-floor-empty-object	!22036
+lax-floor-empty-string	!22036
+lax-floor-false	!22036
+lax-floor-float-precision	[9007199254740993]
+lax-floor-fraction	[-1]
+lax-floor-int-below-min	[-2147483649]
+lax-floor-int-max	[2147483647]
+lax-floor-negative	[-13]
+lax-floor-nested-array	!22036
+lax-floor-null	!22036
+lax-floor-numeric-string	!22036
+lax-floor-object	!22036
+lax-floor-positive	[12]
+lax-floor-true	!22036
+lax-floor-zero	[0]
+lax-keyvalue-array-mixed	!2203C
+lax-keyvalue-array-null	!2203C
+lax-keyvalue-array-number	!2203C
+lax-keyvalue-array-objects	[{"key": "a", "value": 1}, {"key": "b", "value": 2}, {"key": "x", "value": 3}]
+lax-keyvalue-bad-string	!2203C
+lax-keyvalue-bigint-above-max	!2203C
+lax-keyvalue-bigint-max	!2203C
+lax-keyvalue-chained	["number"]
+lax-keyvalue-date-string	!2203C
+lax-keyvalue-empty-array	[]
+lax-keyvalue-empty-object	[]
+lax-keyvalue-empty-string	!2203C
+lax-keyvalue-false	!2203C
+lax-keyvalue-float-precision	!2203C
+lax-keyvalue-fraction	!2203C
+lax-keyvalue-int-below-min	!2203C
+lax-keyvalue-int-max	!2203C
+lax-keyvalue-member-filter	["a"]
+lax-keyvalue-negative	!2203C
+lax-keyvalue-nested-array	!2203C
+lax-keyvalue-null	!2203C
+lax-keyvalue-numeric-string	!2203C
+lax-keyvalue-object	[{"key": "a", "value": 3}, {"key": "z", "value": null}, {"key": "å", "value": [2]}]
+lax-keyvalue-pairs	["a", "b", "zz"]
+lax-keyvalue-positive	!2203C
+lax-keyvalue-true	!2203C
+lax-keyvalue-zero	!2203C
+lax-method-filter-unknown	["bad", "2024-02-29"]
+lax-passing-descend	[1, 1, 2, 2]
+lax-passing-size	["number"]
+lax-size-array-mixed	[4]
+lax-size-array-null	[1]
+lax-size-array-number	[2]
+lax-size-bad-string	[1]
+lax-size-bigint-above-max	[1]
+lax-size-bigint-max	[1]
+lax-size-date-string	[1]
+lax-size-empty-array	[0]
+lax-size-empty-object	[1]
+lax-size-empty-string	[1]
+lax-size-false	[1]
+lax-size-float-precision	[1]
+lax-size-fraction	[1]
+lax-size-int-below-min	[1]
+lax-size-int-max	[1]
+lax-size-negative	[1]
+lax-size-nested-array	[2]
+lax-size-null	[1]
+lax-size-numeric-string	[1]
+lax-size-object	[1]
+lax-size-positive	[1]
+lax-size-true	[1]
+lax-size-type-chain	["number"]
+lax-size-zero	[1]
+lax-type-array-mixed	["array"]
+lax-type-array-null	["array"]
+lax-type-array-number	["array"]
+lax-type-bad-string	["string"]
+lax-type-bigint-above-max	["number"]
+lax-type-bigint-max	["number"]
+lax-type-date-string	["string"]
+lax-type-empty-array	["array"]
+lax-type-empty-object	["object"]
+lax-type-empty-string	["string"]
+lax-type-false	["boolean"]
+lax-type-float-precision	["number"]
+lax-type-fraction	["number"]
+lax-type-int-below-min	["number"]
+lax-type-int-max	["number"]
+lax-type-negative	["number"]
+lax-type-nested-array	["array"]
+lax-type-null	["null"]
+lax-type-numeric-string	["string"]
+lax-type-object	["object"]
+lax-type-positive	["number"]
+lax-type-true	["boolean"]
+lax-type-zero	["number"]
+strict-abs-array-mixed	!22036
+strict-abs-array-null	!22036
+strict-abs-array-number	!22036
+strict-abs-bad-string	!22036
+strict-abs-bigint-above-max	[9223372036854775808]
+strict-abs-bigint-max	[9223372036854775807]
+strict-abs-date-string	!22036
+strict-abs-empty-array	!22036
+strict-abs-empty-object	!22036
+strict-abs-empty-string	!22036
+strict-abs-false	!22036
+strict-abs-float-precision	[9007199254740993.00]
+strict-abs-fraction	[0.20]
+strict-abs-int-below-min	[2147483649]
+strict-abs-int-max	[2147483647]
+strict-abs-negative	[12.3400]
+strict-abs-nested-array	!22036
+strict-abs-null	!22036
+strict-abs-numeric-string	!22036
+strict-abs-object	!22036
+strict-abs-positive	[12.3400]
+strict-abs-true	!22036
+strict-abs-zero	[0.00]
+strict-after-arithmetic	["number"]
+strict-after-filter	[]
+strict-ceiling-array-mixed	!22036
+strict-ceiling-array-null	!22036
+strict-ceiling-array-number	!22036
+strict-ceiling-bad-string	!22036
+strict-ceiling-bigint-above-max	[9223372036854775808]
+strict-ceiling-bigint-max	[9223372036854775807]
+strict-ceiling-date-string	!22036
+strict-ceiling-empty-array	!22036
+strict-ceiling-empty-object	!22036
+strict-ceiling-empty-string	!22036
+strict-ceiling-false	!22036
+strict-ceiling-float-precision	[9007199254740993]
+strict-ceiling-fraction	[0]
+strict-ceiling-int-below-min	[-2147483649]
+strict-ceiling-int-max	[2147483647]
+strict-ceiling-negative	[-12]
+strict-ceiling-nested-array	!22036
+strict-ceiling-null	!22036
+strict-ceiling-numeric-string	!22036
+strict-ceiling-object	!22036
+strict-ceiling-positive	[13]
+strict-ceiling-true	!22036
+strict-ceiling-zero	[0]
+strict-datetime-array-mixed	!22031
+strict-datetime-array-null	!22031
+strict-datetime-array-number	!22031
+strict-datetime-array-times	!22031
+strict-datetime-bad-string	!22031
+strict-datetime-bigint-above-max	!22031
+strict-datetime-bigint-max	!22031
+strict-datetime-compact-offset	!22031
+strict-datetime-date-bc	["0002-04-03 BC"]
+strict-datetime-date-compact	!22031
+strict-datetime-date-extended	["10000-01-01"]
+strict-datetime-date-invalid	!22031
+strict-datetime-date-max	["5874897-12-31"]
+strict-datetime-date-overflow	!22031
+strict-datetime-date-slashes	!22031
+strict-datetime-date-stamp	["string"]
+strict-datetime-date-string	["2024-02-29"]
+strict-datetime-date-width	["0024-02-09"]
+strict-datetime-empty-array	!22031
+strict-datetime-empty-object	!22031
+strict-datetime-empty-string	!22031
+strict-datetime-false	!22031
+strict-datetime-filter-unknown	["bad"]
+strict-datetime-float-precision	!22031
+strict-datetime-fraction	!22031
+strict-datetime-fraction-leading-zero	["12:34:56.000001"]
+strict-datetime-fraction-overflow	!22031
+strict-datetime-int-below-min	!22031
+strict-datetime-int-max	!22031
+strict-datetime-midnight-overflow	!22031
+strict-datetime-negative	!22031
+strict-datetime-nested-array	!22031
+strict-datetime-null	!22031
+strict-datetime-numeric-string	!22031
+strict-datetime-object	!22031
+strict-datetime-offset-seconds	!22031
+strict-datetime-offset-too-big	!22031
+strict-datetime-positive	!22031
+strict-datetime-second-overflow	!22031
+strict-datetime-time	["01:02:03"]
+strict-datetime-time-fraction	["01:02:03.01234"]
+strict-datetime-time-no-seconds	!22031
+strict-datetime-time-offset	["01:02:03-00:30"]
+strict-datetime-time-offset-integral	["01:02:03+07:00"]
+strict-datetime-time-offset-limit	["01:02:03+15:59"]
+strict-datetime-time-with-z	!22031
+strict-datetime-timestamp-max	["294276-12-31T23:59:59.999999"]
+strict-datetime-timestamp-offset	["2024-02-29T01:02:03.001-12:15"]
+strict-datetime-timestamp-overflow	!22031
+strict-datetime-timestamp-space	["2024-02-29T01:02:03.1"]
+strict-datetime-timestamp-spaces-offset	["2024-02-29T01:02:03+09:15"]
+strict-datetime-timestamp-t	["2024-02-29T01:02:03"]
+strict-datetime-timezone-comparison-refusal	!0A000
+strict-datetime-timezone-order	["03:00:00+03"]
+strict-datetime-true	!22031
+strict-datetime-type-date-bc	["date"]
+strict-datetime-type-date-extended	["date"]
+strict-datetime-type-time	["time without time zone"]
+strict-datetime-type-time-fraction	["time without time zone"]
+strict-datetime-type-time-offset	["time with time zone"]
+strict-datetime-type-time-offset-integral	["time with time zone"]
+strict-datetime-type-timestamp-offset	["timestamp with time zone"]
+strict-datetime-type-timestamp-space	["timestamp without time zone"]
+strict-datetime-type-timestamp-spaces-offset	["timestamp with time zone"]
+strict-datetime-type-timestamp-t	["timestamp without time zone"]
+strict-datetime-utc-equality	["2024-02-29T01:30:00+01:30", "2024-02-28T19:00:00-05"]
+strict-datetime-value-date-bc	0002-04-03 BC
+strict-datetime-value-date-extended	10000-01-01
+strict-datetime-value-time	01:02:03
+strict-datetime-value-time-fraction	01:02:03.01234
+strict-datetime-value-time-offset	01:02:03-00:30
+strict-datetime-value-time-offset-integral	01:02:03+07
+strict-datetime-value-timestamp-offset	2024-02-29 13:17:03.001+00
+strict-datetime-value-timestamp-space	2024-02-29 01:02:03.1
+strict-datetime-value-timestamp-spaces-offset	2024-02-28 15:47:03+00
+strict-datetime-value-timestamp-t	2024-02-29 01:02:03
+strict-datetime-zero	!22031
+strict-descend-after-filter	[[{"a": 1}], {"a": 1}]
+strict-descend-array-all	[[{"a": [{"a": 1}, false]}, [{"a": 3, "b": 2}], null, {"a": 4}], {"a": [{"a": 1}, false]}, [{"a": 1}, false], {"a": 1}, 1, false, [{"a": 3, "b": 2}], {"a": 3, "b": 2}, 3, 2, null, {"a": 4}, 4]
+strict-descend-array-all-filter	[3, 2, 4]
+strict-descend-array-all-member	[[{"a": 1}, false], 1, 3, 4]
+strict-descend-array-leaves	[1, false, 3, 2, null, 4]
+strict-descend-array-leaves-filter	[3, 2, 4]
+strict-descend-array-leaves-member	[]
+strict-descend-array-one	[{"a": [{"a": 1}, false]}, [{"a": 3, "b": 2}], null, {"a": 4}]
+strict-descend-array-one-filter	[]
+strict-descend-array-one-member	[[{"a": 1}, false], 4]
+strict-descend-array-open	[[{"a": 1}, false], {"a": 1}, 1, false, {"a": 3, "b": 2}, 3, 2, 4]
+strict-descend-array-open-filter	[3, 2, 4]
+strict-descend-array-open-member	[1, 3]
+strict-descend-array-range	[{"a": [{"a": 1}, false]}, [{"a": 1}, false], [{"a": 3, "b": 2}], {"a": 3, "b": 2}, null, {"a": 4}, 4]
+strict-descend-array-range-filter	[4]
+strict-descend-array-range-member	[[{"a": 1}, false], 3, 4]
+strict-descend-array-three	[{"a": 1}, false, 3, 2]
+strict-descend-array-three-filter	[3, 2]
+strict-descend-array-three-member	[1]
+strict-descend-array-zero	[[{"a": [{"a": 1}, false]}, [{"a": 3, "b": 2}], null, {"a": 4}]]
+strict-descend-array-zero-filter	[]
+strict-descend-array-zero-member	[]
+strict-descend-array-zero-to-one	[[{"a": [{"a": 1}, false]}, [{"a": 3, "b": 2}], null, {"a": 4}], {"a": [{"a": 1}, false]}, [{"a": 3, "b": 2}], null, {"a": 4}]
+strict-descend-array-zero-to-one-filter	[]
+strict-descend-array-zero-to-one-member	[[{"a": 1}, false], 4]
+strict-descend-duplicate-members	[{"a": 3, "b": {"x": 2}}, 3, {"x": 2}, 2]
+strict-descend-empty-containers-leaves	[]
+strict-descend-hex-level	[1, [2], 2]
+strict-descend-keyvalue-error	!2203C
+strict-descend-keyvalue-objects	[{"key": "a", "value": 7}, {"key": "z", "value": [1, {"a": [5]}]}, {"key": "a", "value": [5]}]
+strict-descend-keyvalue-probe	!2203C
+strict-descend-last-to-last	[1, 2]
+strict-descend-level-boundary	[]
+strict-descend-missing-probe	false
+strict-descend-object-all	[{"a": {"a": 0, "b": null}, "z": [{"a": 1}, {"a": 2, "m": [3]}, []], "aa": [true, "x"]}, {"a": 0, "b": null}, 0, null, [{"a": 1}, {"a": 2, "m": [3]}, []], {"a": 1}, 1, {"a": 2, "m": [3]}, 2, [3], 3, [], [true, "x"], true, "x"]
+strict-descend-object-all-filter	[2, 3]
+strict-descend-object-all-member	[{"a": 0, "b": null}, 0, 1, 2]
+strict-descend-object-leaves	[0, null, 1, 2, 3, true, "x"]
+strict-descend-object-leaves-filter	[2, 3]
+strict-descend-object-leaves-member	[]
+strict-descend-object-one	[{"a": 0, "b": null}, [{"a": 1}, {"a": 2, "m": [3]}, []], [true, "x"]]
+strict-descend-object-one-filter	[]
+strict-descend-object-one-member	[0]
+strict-descend-object-open	[0, null, {"a": 1}, 1, {"a": 2, "m": [3]}, 2, [3], 3, [], true, "x"]
+strict-descend-object-open-filter	[2, 3]
+strict-descend-object-open-member	[1, 2]
+strict-descend-object-range	[{"a": 0, "b": null}, 0, null, [{"a": 1}, {"a": 2, "m": [3]}, []], {"a": 1}, {"a": 2, "m": [3]}, [], [true, "x"], true, "x"]
+strict-descend-object-range-filter	[]
+strict-descend-object-range-member	[0, 1, 2]
+strict-descend-object-three	[1, 2, [3]]
+strict-descend-object-three-filter	[2]
+strict-descend-object-three-member	[]
+strict-descend-object-zero	[{"a": {"a": 0, "b": null}, "z": [{"a": 1}, {"a": 2, "m": [3]}, []], "aa": [true, "x"]}]
+strict-descend-object-zero-filter	[]
+strict-descend-object-zero-member	[{"a": 0, "b": null}]
+strict-descend-object-zero-to-one	[{"a": {"a": 0, "b": null}, "z": [{"a": 1}, {"a": 2, "m": [3]}, []], "aa": [true, "x"]}, {"a": 0, "b": null}, [{"a": 1}, {"a": 2, "m": [3]}, []], [true, "x"]]
+strict-descend-object-zero-to-one-filter	[]
+strict-descend-object-zero-to-one-member	[{"a": 0, "b": null}, 0]
+strict-descend-out-of-bounds	[[2]]
+strict-descend-reversed	[]
+strict-descend-root-scalar	["x"]
+strict-descend-scalar-leaf	[]
+strict-descend-size	[3, 2]
+strict-descend-wildcard	[7, [1, {"a": [5]}], [5]]
+strict-double-array-mixed	!22036
+strict-double-array-null	!22036
+strict-double-array-number	!22036
+strict-double-bad-string	!22036
+strict-double-bigint-above-max	[9223372036854775808]
+strict-double-bigint-max	[9223372036854775807]
+strict-double-comma	!22036
+strict-double-date-string	!22036
+strict-double-empty-array	!22036
+strict-double-empty-object	!22036
+strict-double-empty-string	!22036
+strict-double-false	!22036
+strict-double-float-precision	[9007199254740993.00]
+strict-double-float-string-precision	[9007199254740990]
+strict-double-fraction	[-0.20]
+strict-double-hex	[3]
+strict-double-hex-no-exponent	[-1.5]
+strict-double-infinity	!22036
+strict-double-int-below-min	[-2147483649]
+strict-double-int-max	[2147483647]
+strict-double-invalid-suffix	!22036
+strict-double-maximum-double	[179769313486232000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000]
+strict-double-nan	!22036
+strict-double-nan-payload	!22036
+strict-double-neg-infinity	!22036
+strict-double-negative	[-12.3400]
+strict-double-nested-array	!22036
+strict-double-null	!22036
+strict-double-numeric-string	[125]
+strict-double-object	!22036
+strict-double-overflow-number	!22036
+strict-double-overflow-string	!22036
+strict-double-positive	[12.3400]
+strict-double-separator	!22036
+strict-double-spaces	[-5]
+strict-double-subnormal-number	[0.000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000005]
+strict-double-subnormal-string	[0.00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000494065645841247]
+strict-double-true	!22036
+strict-double-underflow-number	!22036
+strict-double-underflow-string	!22036
+strict-double-zero	[0.00]
+strict-double-zero-exponent	[0]
+strict-floor-array-mixed	!22036
+strict-floor-array-null	!22036
+strict-floor-array-number	!22036
+strict-floor-bad-string	!22036
+strict-floor-bigint-above-max	[9223372036854775808]
+strict-floor-bigint-max	[9223372036854775807]
+strict-floor-date-string	!22036
+strict-floor-empty-array	!22036
+strict-floor-empty-object	!22036
+strict-floor-empty-string	!22036
+strict-floor-false	!22036
+strict-floor-float-precision	[9007199254740993]
+strict-floor-fraction	[-1]
+strict-floor-int-below-min	[-2147483649]
+strict-floor-int-max	[2147483647]
+strict-floor-negative	[-13]
+strict-floor-nested-array	!22036
+strict-floor-null	!22036
+strict-floor-numeric-string	!22036
+strict-floor-object	!22036
+strict-floor-positive	[12]
+strict-floor-true	!22036
+strict-floor-zero	[0]
+strict-keyvalue-array-mixed	!2203C
+strict-keyvalue-array-null	!2203C
+strict-keyvalue-array-number	!2203C
+strict-keyvalue-array-objects	!2203C
+strict-keyvalue-bad-string	!2203C
+strict-keyvalue-bigint-above-max	!2203C
+strict-keyvalue-bigint-max	!2203C
+strict-keyvalue-chained	["number"]
+strict-keyvalue-date-string	!2203C
+strict-keyvalue-empty-array	!2203C
+strict-keyvalue-empty-object	[]
+strict-keyvalue-empty-string	!2203C
+strict-keyvalue-false	!2203C
+strict-keyvalue-float-precision	!2203C
+strict-keyvalue-fraction	!2203C
+strict-keyvalue-int-below-min	!2203C
+strict-keyvalue-int-max	!2203C
+strict-keyvalue-member-filter	["a"]
+strict-keyvalue-negative	!2203C
+strict-keyvalue-nested-array	!2203C
+strict-keyvalue-null	!2203C
+strict-keyvalue-numeric-string	!2203C
+strict-keyvalue-object	[{"key": "a", "value": 3}, {"key": "z", "value": null}, {"key": "å", "value": [2]}]
+strict-keyvalue-pairs	["a", "b", "zz"]
+strict-keyvalue-positive	!2203C
+strict-keyvalue-true	!2203C
+strict-keyvalue-zero	!2203C
+strict-method-filter-unknown	["bad", "2024-02-29"]
+strict-passing-descend	[1, 2]
+strict-passing-size	["number"]
+strict-size-array-mixed	[4]
+strict-size-array-null	[1]
+strict-size-array-number	[2]
+strict-size-bad-string	!22039
+strict-size-bigint-above-max	!22039
+strict-size-bigint-max	!22039
+strict-size-date-string	!22039
+strict-size-empty-array	[0]
+strict-size-empty-object	!22039
+strict-size-empty-string	!22039
+strict-size-false	!22039
+strict-size-float-precision	!22039
+strict-size-fraction	!22039
+strict-size-int-below-min	!22039
+strict-size-int-max	!22039
+strict-size-negative	!22039
+strict-size-nested-array	[2]
+strict-size-null	!22039
+strict-size-numeric-string	!22039
+strict-size-object	!22039
+strict-size-positive	!22039
+strict-size-true	!22039
+strict-size-type-chain	["number"]
+strict-size-zero	!22039
+strict-type-array-mixed	["array"]
+strict-type-array-null	["array"]
+strict-type-array-number	["array"]
+strict-type-bad-string	["string"]
+strict-type-bigint-above-max	["number"]
+strict-type-bigint-max	["number"]
+strict-type-date-string	["string"]
+strict-type-empty-array	["array"]
+strict-type-empty-object	["object"]
+strict-type-empty-string	["string"]
+strict-type-false	["boolean"]
+strict-type-float-precision	["number"]
+strict-type-fraction	["number"]
+strict-type-int-below-min	["number"]
+strict-type-int-max	["number"]
+strict-type-negative	["number"]
+strict-type-nested-array	["array"]
+strict-type-null	["null"]
+strict-type-numeric-string	["string"]
+strict-type-object	["object"]
+strict-type-positive	["number"]
+strict-type-true	["boolean"]
+strict-type-zero	["number"]

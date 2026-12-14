@@ -15,6 +15,23 @@ namespace Assimalign.Cohesion.Ide.Database.Internal;
 
 internal static class DocumentsCatalogReader
 {
+    internal const string SystemSchema = "COHESION_SCHEMA";
+    internal const string Fields = "FIELDS";
+
+    internal static ImmutableArray<(string Name, string Description)> SystemCollections { get; } =
+    [
+        ("COLLECTIONS", "Lists visible collections and their owners and index counts."),
+        (Fields, "Describes field paths and JSON types sampled from visible documents."),
+        ("INDEXES", "Lists index definitions for visible collections."),
+        ("OBJECT_OWNERSHIP", "Lists the owner and owning schema of each visible collection."),
+    ];
+
+    internal static ImmutableDictionary<string, ImmutableArray<string>> SystemTypes { get; } =
+        ImmutableDictionary.Create<string, ImmutableArray<string>>(StringComparer.OrdinalIgnoreCase)
+            .Add(SystemSchema, [.. SystemCollections.Select(collection => collection.Name)]);
+
+    internal static bool IsSystemSchema(string? schema) => string.Equals(schema, SystemSchema, StringComparison.OrdinalIgnoreCase);
+
     internal static async ValueTask<DocumentsCatalog> ReadAsync(DocumentConnection connection,
         CancellationToken cancellationToken = default)
     {

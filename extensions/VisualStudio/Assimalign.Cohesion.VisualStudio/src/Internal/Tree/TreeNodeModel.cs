@@ -18,11 +18,12 @@ internal sealed class TreeNodeModel : NotifyPropertyChangedObject
     // The hidden root and transient loading rows have no host id or executable actions.
     internal TreeNodeModel() { }
 
-    public TreeNodeModel(TreeModel tree, TreeTool tool, ToolNode node, bool expanded)
+    public TreeNodeModel(TreeModel tree, TreeTool tool, ToolNode node, bool expanded, ModelAccent? parentAccent = null)
     {
         Id = node.Id;
         Label = node.Label;
         Icon = node.Icon;
+        Accent = ModelAccent.FromIcon(node.Icon) ?? parentAccent;
         ReloadOnExpand = node.ReloadOnExpand;
         UpdateDetails(node);
         Actions = node.Actions.Select(action => new TreeAction(action.Title, action.Icon, action.IsDefault,
@@ -59,6 +60,9 @@ internal sealed class TreeNodeModel : NotifyPropertyChangedObject
 
     [DataMember]
     public string Icon { get; } = "info";
+
+    [DataMember]
+    public ModelAccent? Accent { get; }
 
     [DataMember]
     public bool Expanded

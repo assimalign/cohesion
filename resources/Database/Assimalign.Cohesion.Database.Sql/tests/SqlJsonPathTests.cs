@@ -171,16 +171,16 @@ public sealed class SqlJsonPathTests
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql] - SQL/JSON: unsupported paths refuse before an empty source reads rows (#1722)")]
-    [InlineData("$.type()")]
-    [InlineData("$.size()")]
-    [InlineData("$.double()")]
-    [InlineData("$.keyvalue()")]
-    [InlineData("$.datetime()")]
+    [InlineData("$.type(1)")]
+    [InlineData("$.size(1)")]
+    [InlineData("$.double(1)")]
+    [InlineData("$.undefined()")]
+    [InlineData("$.datetime(\"YYYY-MM-DD\")")]
     [InlineData("$ && true")]
     [InlineData("$ is unknown")]
     [InlineData("@")]
     [InlineData("$.a$b")]
-    [InlineData("$.**")]
+    [InlineData("$.**{1 to}")]
     [InlineData("$[0,]")]
     public async Task Execute_UnsupportedPaths_ShouldRefuseBeforeRowsAsync(string path)
     {

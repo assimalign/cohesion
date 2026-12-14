@@ -32,13 +32,25 @@ the query text. Normal Save keeps the live binding. If a new path cannot be asso
 with the original editor, or the document has closed, open a fresh query from the
 tree and copy in the text. Selecting another node never redirects an open query.
 
-## IntelliSense
+## Query colors and IntelliSense
 
 Open a query from the tree for suggestions from its database. In SQL, request
 completion after `FROM` or type a table alias followed by a dot. Hover over a
 table or column to inspect types. In GQL, try `MATCH (n:` for labels and `n.`
 for property keys. OQL suggests collections after `FROM`. Files opened without
 a target still get keywords and syntax errors as you type.
+
+SQL, OQL and GQL have syntax colors even without a connection. On a bound
+query, names such as tables and columns gain colors on the next edit after
+browsing or IntelliSense loads the catalog.
+
+The active color theme controls query colors. With semantic highlighting enabled,
+VS Code adds catalog names and variables to the initial syntax colors. Themes
+can assign the same color to more than one kind of name.
+
+Results and Details show the database model beside the title. The selected
+results tab has an accent bar. Hover over a row to follow it across the grid.
+Database nulls appear in italics, while the text `NULL` stays in regular type.
 
 ## Upload files to a Blob container
 

@@ -4,6 +4,8 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
+using Assimalign.Cohesion.Database.Sql.Client;
+
 namespace Assimalign.Cohesion.Ide.Database.Internal;
 
 internal sealed partial class DatabaseWorkspace
@@ -35,23 +37,14 @@ internal sealed partial class DatabaseWorkspace
             children.Add(new ToolNode(id, schema.Name, "folder", true, "schema", []));
         }
 
-        ToolNodeId functions = $"{_database.Id}/functions";
         if (catalog.Functions.Count > 0)
         {
-            children.Add(CatalogFolder(functions, "Functions", "functions", [.. catalog.Functions.Select(function =>
-                new ToolNode($"{functions}/{Uri.EscapeDataString(function.Name)}/{Uri.EscapeDataString(function.ParameterTypes)}",
-                    function.Name, "function", false, "function", [],
-                    $"{function.Name}({DisplayTypes(function.ParameterTypes)}) -> {DisplayTypes(function.ReturnType)}", Properties(
-                        ("Kind", function.Kind), ("Parameter types", function.ParameterTypes), ("Return type", function.ReturnType),
-                        ("Volatility", function.Volatility), ("Null behavior", function.NullBehavior))))]));
+            children.Add(SqlFunctionsFolder($"{_database.Id}/functions", "Functions", catalog.Functions));
         }
 
-        ToolNodeId types = $"{_database.Id}/types";
         if (catalog.Types.Count > 0)
         {
-            children.Add(CatalogFolder(types, "Types", "types", [.. catalog.Types.Select(type =>
-                new ToolNode($"{types}/{Uri.EscapeDataString(type.Name)}", type.Name, "type", false,
-                    "type", [], Properties: Properties(("Base type", type.BaseType))))]));
+            children.Add(SqlTypesFolder($"{_database.Id}/types", "Types", catalog.Types));
         }
 
         ToolNodeId domains = $"{_database.Id}/domains";
@@ -65,15 +58,55 @@ internal sealed partial class DatabaseWorkspace
         return children;
     }
 
+    private async ValueTask<IReadOnlyList<ToolNode>> GetSqlSystemChildrenAsync(ToolNodeId folder, CancellationToken cancellationToken)
+    {
+        var views = _catalog.LoadSystemTypes();
+        var connection = await _session.ConnectAsync<SqlConnection>(cancellationToken).ConfigureAwait(false);
+        var builtIns = await SqlCatalogReader.ReadBuiltInsAsync(connection, cancellationToken).ConfigureAwait(false);
+
+        return
+        [
+            SchemaFolder(SqlCatalogReader.InformationSchema),
+            SchemaFolder(SqlCatalogReader.CohesionSchema),
+            SqlFunctionsFolder($"{folder}/functions", "Built-in functions", builtIns.Functions),
+            SqlTypesFolder($"{folder}/types", "Built-in types", builtIns.Types),
+        ];
+
+        ToolNode SchemaFolder(string schema)
+        {
+            ToolNodeId id = $"{folder}/{schema}";
+            return CatalogFolder(id, schema, "schema", [.. views[schema].Select(name => SqlRelation(id,
+                new SqlObjectName(schema, name), "view", _views, Properties(("Schema", schema), ("Updatable", "No")),
+                PreviewMode.QueryAndResults))]);
+        }
+    }
+
+    private ToolNode SqlFunctionsFolder(ToolNodeId id, string label, IReadOnlyList<SqlFunctionMetadata> functions)
+        => CatalogFolder(id, label, "functions", [.. functions.Select(function =>
+        {
+            var summary = function is { ParameterTypes: { } parameters, ReturnType: { } returnType }
+                ? $"{function.Name}({DisplayTypes(parameters)}) -> {DisplayTypes(returnType)}" : null;
+            return new ToolNode($"{id}/{Uri.EscapeDataString(function.Name)}/{Uri.EscapeDataString(function.ParameterTypes ?? function.Kind)}",
+                function.Name, "function", false, "function", [], summary, Properties(
+                    ("Kind", function.Kind), ("Parameter types", function.ParameterTypes), ("Return type", function.ReturnType),
+                    ("Volatility", function.Volatility), ("Null behavior", function.NullBehavior)));
+        })]);
+
+    private ToolNode SqlTypesFolder(ToolNodeId id, string label, IReadOnlyList<SqlTypeMetadata> types)
+        => CatalogFolder(id, label, "types", [.. types.Select(type =>
+            new ToolNode($"{id}/{Uri.EscapeDataString(type.Name)}", type.Name, "type", false,
+                "type", [], Properties: Properties(("Base type", type.BaseType))))]);
+
     private static string DisplayTypes(string types) => types.Contains('"') ? types : types.ToLowerInvariant();
 
     private ToolNode SqlRelation(ToolNodeId folder, SqlObjectName name, string kind,
-        Dictionary<ToolNodeId, SqlObjectName> relations, IReadOnlyList<ToolProperty>? properties)
+        Dictionary<ToolNodeId, SqlObjectName> relations, IReadOnlyList<ToolProperty>? properties,
+        PreviewMode preview = PreviewMode.Results)
     {
         ToolNodeId id = $"{folder}/{Uri.EscapeDataString(name.Name)}";
         var action = new ToolAction("database.query.select", "Select first 100 rows", kind, true);
         relations.Add(id, name);
-        _previews[id] = (action.Id, $"SELECT * FROM {Quote(name.Schema)}.{Quote(name.Name)} LIMIT 100;");
+        _previews[id] = new(action.Id, $"SELECT * FROM {name.QuotedName} LIMIT 100;", preview);
         return new ToolNode(id, name.Name, kind, true, kind, [action], Properties: properties);
     }
 
@@ -129,7 +162,7 @@ internal sealed partial class DatabaseWorkspace
             summary += $"({Number(precision)},{Number(scale)})";
         }
 
-        summary += column.Identity is not null ? ", identity" : column.Nullable ? "" : ", not null";
+        summary += column.Identity is not null ? ", identity" : column.Nullable == false ? ", not null" : "";
         return (dataType, length, precision, scale, datetimePrecision, summary);
     }
 
@@ -140,7 +173,8 @@ internal sealed partial class DatabaseWorkspace
         var properties = new List<ToolProperty>(Properties(
             ("Position", Number(column.Position)), ("Data type", dataType), ("Length", Number(length)),
             ("Precision", Number(precision)), ("Scale", Number(scale)), ("Datetime precision", Number(datetimePrecision)),
-            ("Nullable", YesNo(column.Nullable)), ("Default", column.Default ?? "None"), ("Identity", YesNo(identity is not null)),
+            ("Nullable", column.Nullable is bool nullable ? YesNo(nullable) : "Unknown"),
+            ("Default", column.Default ?? "None"), ("Identity", YesNo(identity is not null)),
             ("Identity generation", identity?.Generation), ("Identity start", identity?.Start), ("Identity increment", identity?.Increment),
             ("Identity minimum", identity?.Minimum), ("Identity maximum", identity?.Maximum),
             ("Identity cycle", identity?.Cycle is bool cycle ? YesNo(cycle) : null)));

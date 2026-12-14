@@ -54,6 +54,20 @@ test("More_OverlappingAndLateRequests_ShouldAppendEachOffsetOnce", async () => {
     assert.deepEqual(JSON.parse(tableJson(table)), [{ count: 1 }, { count: 2 }]);
 });
 
+test("More_NullCells_ShouldPreserveLiteralNullAndRebasePageIndices", async () => {
+    const results = new Results();
+    const table = sampleTable();
+    table.columns = [{ name: "item", typeName: "String", alignment: "left" }];
+    table.rows = [["NULL"]];
+    results.show({ id: "a", title: "sample", views: [table] }, actions);
+    const page = await results.more(results.tabs[0], table, 1, async () =>
+        ({ rows: [["text"], ["NULL"]], nullCells: [1], totalRowCount: 3, hasMore: false }));
+    assert.ok(page && "page" in page);
+    assert.deepEqual(page.page.nullCells, [1]);
+    assert.deepEqual(table.nullCells, [2]);
+    assert.deepEqual(JSON.parse(tableJson(table)), [{ item: "NULL" }, { item: "text" }, { item: null }]);
+});
+
 test("More_ReplacedPanel_ShouldDiscardInFlightPage", async () => {
     const results = new Results();
     const original = sampleTable();

@@ -7,6 +7,10 @@ namespace Assimalign.Cohesion.Ide.Database.Internal;
 
 internal sealed class SqlContext
 {
+    internal static bool EndsFrom(string symbol) => symbol is "SELECT" or "WHERE" or "GROUP" or "ORDER"
+        or "HAVING" or "SET" or "RETURNING" or "VALUES" or "LIMIT" or "OFFSET" or "UNION" or "INTERSECT"
+        or "EXCEPT" or "WINDOW";
+
     private sealed record Source(SqlObjectName Name, string? Alias, int Index);
 
     internal string? Schema { get; }
@@ -48,8 +52,7 @@ internal sealed class SqlContext
             {
                 inFrom = true;
             }
-            else if (symbol is "SELECT" or "WHERE" or "GROUP" or "ORDER" or "HAVING" or "SET" or "RETURNING"
-                or "VALUES" or "LIMIT" or "OFFSET" or "UNION" or "INTERSECT" or "EXCEPT" or "WINDOW")
+            else if (EndsFrom(symbol))
             {
                 inFrom = false;
             }

@@ -135,7 +135,14 @@
   <data name="JsonPathInvalid" xml:space="preserve">
     <value>Invalid SQL/JSON path syntax.</value>
   </data>
-  <data name="JsonPathDeferred" xml:space="preserve"><value>SQL/JSON item methods and recursive descent are outside the supported path grammar.</value></data>
+  <data name="JsonPathDateTimeTemplate" xml:space="preserve"><value>SQL/JSON datetime templates are outside the supported path grammar.</value></data>
+  <data name="JsonPathDateTimeInput" xml:space="preserve"><value>The SQL/JSON datetime method requires a string in a supported ISO datetime format and a compatible result type and precision.</value></data>
+  <data name="JsonPathDateTimeOutput" xml:space="preserve"><value>The SQL/JSON datetime cannot be rendered in the supplied offset because its local date is out of range.</value></data>
+  <data name="JsonPathDateTimeZone" xml:space="preserve"><value>This SQL/JSON datetime operation requires a session time zone.</value></data>
+  <data name="JsonPathKeyValueObject" xml:space="preserve"><value>The SQL/JSON keyvalue method requires an object.</value></data>
+  <data name="JsonPathLevelRange" xml:space="preserve"><value>The SQL/JSON recursive descent level exceeds the INTEGER range.</value></data>
+  <data name="JsonPathMethodOperand" xml:space="preserve"><value>The SQL/JSON item method cannot convert the supplied value.</value></data>
+  <data name="JsonPathMethodRange" xml:space="preserve"><value>A SQL/JSON item method argument or result exceeds its numeric range or precision.</value></data>
   <data name="JsonPathPosition" xml:space="preserve"><value>{0} Path offset {1}.</value></data>
   <data name="JsonPathRegexExpanded" xml:space="preserve"><value>The SQL/JSON like_regex flag 'x' requires XQuery whitespace rules.</value></data>
   <data name="JsonPathNumericOperand" xml:space="preserve"><value>SQL/JSON path arithmetic or subscript requires numeric items of the expected cardinality.</value></data>

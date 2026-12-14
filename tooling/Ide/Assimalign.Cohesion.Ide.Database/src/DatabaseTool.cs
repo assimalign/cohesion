@@ -120,7 +120,7 @@ public sealed class DatabaseTool : ILanguageTool
 
     /// <inheritdoc />
     /// <exception cref="ObjectDisposedException">The tool has been disposed.</exception>
-    public ValueTask<ToolPanel> OpenPanelAsync(ToolNodeId node, ToolActionId action, CancellationToken cancellationToken = default)
+    public async ValueTask<ToolPanel> OpenPanelAsync(ToolNodeId node, ToolActionId action, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (action == default || node == _root.Id && action.Value != "database.connection.add")
@@ -138,11 +138,13 @@ public sealed class DatabaseTool : ILanguageTool
                     new("database", "Database", FormFieldKind.Text, true),
                     new("principal", "Principal", FormFieldKind.Text, false, "anonymous"),
                 ], action, "Add");
-            return ValueTask.FromResult(new ToolPanel(Guid.NewGuid().ToString("N"), form.Title, [form]));
+            return new ToolPanel(Guid.NewGuid().ToString("N"), form.Title, [form]);
         }
 
         DatabaseWorkspace workspace = Find(node);
-        return workspace.RunAsync(() => workspace.OpenPanelAsync(node, action, cancellationToken), cancellationToken);
+        var panel = await workspace.RunAsync(() => workspace.OpenPanelAsync(node, action, cancellationToken), cancellationToken)
+            .ConfigureAwait(false);
+        return panel with { ModelIcon = workspace.ModelIcon };
     }
 
     /// <inheritdoc />
@@ -198,14 +200,15 @@ public sealed class DatabaseTool : ILanguageTool
         }
 
         DatabaseWorkspace workspace = Find(node);
-        return await workspace.RunAsync(() => workspace.InvokeAsync(node, command, fields, progress, cancellationToken),
+        var result = await workspace.RunAsync(() => workspace.InvokeAsync(node, command, fields, progress, cancellationToken),
             cancellationToken).ConfigureAwait(false);
+        return result.Panel is null ? result : result with { Panel = result.Panel with { ModelIcon = workspace.ModelIcon } };
     }
 
     /// <inheritdoc />
     /// <exception cref="ArgumentNullException">The request or its text is null.</exception>
     /// <exception cref="ObjectDisposedException">The tool has been disposed.</exception>
-    public ValueTask<ToolPanel> ExecuteAsync(QueryRequest request, CancellationToken cancellationToken = default)
+    public async ValueTask<ToolPanel> ExecuteAsync(QueryRequest request, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(request.Text);
@@ -216,8 +219,16 @@ public sealed class DatabaseTool : ILanguageTool
         }
 
         DatabaseWorkspace workspace = Find(request.TargetNodeId);
-        return workspace.RunAsync(() => workspace.ExecuteAsync(request, cancellationToken), cancellationToken);
+        var panel = await workspace.RunAsync(() => workspace.ExecuteAsync(request, cancellationToken), cancellationToken)
+            .ConfigureAwait(false);
+        return panel with { ModelIcon = workspace.ModelIcon };
     }
+
+    /// <inheritdoc />
+    public ValueTask<IReadOnlyList<LanguageToken>> ClassifyAsync(LanguageDocument document,
+        CancellationToken cancellationToken = default)
+        => ValueTask.FromResult(QueryClassifier.Classify(document, Target(document)?.CachedNames(document.Language),
+            cancellationToken));
 
     /// <inheritdoc />
     public ValueTask<IReadOnlyList<LanguageDiagnostic>> AnalyzeAsync(LanguageDocument document,

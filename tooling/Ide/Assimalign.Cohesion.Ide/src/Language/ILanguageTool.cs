@@ -11,6 +11,17 @@ namespace Assimalign.Cohesion.Ide;
 /// </summary>
 public interface ILanguageTool : IQueryTool
 {
+    /// <summary>
+    /// Classifies a complete snapshot using local language and cached symbol information.
+    /// </summary>
+    /// <param name="document">The snapshot being colored, with an optional bound target.</param>
+    /// <param name="cancellationToken">Cancels classification.</param>
+    /// <returns>Ordered, non-overlapping spans of positive length. The default returns no spans.</returns>
+    /// <exception cref="OperationCanceledException">The operation was cancelled.</exception>
+    ValueTask<IReadOnlyList<LanguageToken>> ClassifyAsync(LanguageDocument document,
+        CancellationToken cancellationToken = default)
+        => ValueTask.FromResult<IReadOnlyList<LanguageToken>>([]);
+
     /// <summary>Checks the syntax of every statement without executing the document.</summary>
     /// <param name="document">The snapshot to check.</param>
     /// <param name="cancellationToken">Cancels analysis.</param>

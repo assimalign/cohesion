@@ -146,7 +146,7 @@ in the workspace.
 ## Tree and execution
 
 Local and manual databases share the same workspace actions and catalog queries. SQL reads
-`INFORMATION_SCHEMA.SCHEMATA` in name order and hides the two reserved virtual namespaces.
+`INFORMATION_SCHEMA.SCHEMATA` in name order and lists user schemas in the main tree.
 Each schema has **Tables**, **Views** and **Sequences**. Database-level **Functions**, **Types**
 and **Domains** appear when their SQL-defined rows exist. The Types folder filters for
 non-domain rows. Folders show their count beside the label and expand only when they have
@@ -173,6 +173,45 @@ relationship type can preview its first 100 matches. SQL and GQL previews double
 quotes in each server-provided identifier, and their node ids escape each segment. An
 incoming node id selects a registered preview.
 An unavailable catalog produces **Catalog unavailable** under the requested node.
+
+### System catalog
+
+SQL, Documents and Graph append one **System** folder after the database's ordinary children.
+It starts collapsed. Opening the database performs its usual catalog queries. The System branch
+loads its own metadata on expansion and waits for a preview action to run a query for rows.
+**Running locally** uses the same workspace and folder as a saved connection.
+
+SQL lists virtual views in name order under **INFORMATION_SCHEMA** and **COHESION_SCHEMA**.
+`INFORMATION_SCHEMA.TABLES`, `VIEWS` and `COLUMNS` enumerate stored objects. The IDE keeps the
+virtual view names in `SqlCatalogReader`. A test compares the tree with the real engine's
+registered views and runs a zero-row query against each listed name over TCP. Expanding a view
+loads and caches its result header from `SELECT * ... LIMIT 0`. The header gives names, order
+and data types. The wire omits nullability, so the view's columns show **Unknown** for that
+property. The view is read-only. **Select first 100 rows** opens a SQL document with the
+preview statement and shows its results.
+
+SQL also lists **Built-in functions** and **Built-in types**. Expansion reads the function rows
+whose `IS_BUILT_IN` is `YES`, and the type rows whose `IS_SQL_DEFINED` and `IS_DOMAIN` are both
+`NO`. The type filter selects the native types and excludes engine-registered domains.
+Function details use the returned signature, volatility and null behavior where supplied.
+
+The Documents branch lists **COHESION_SCHEMA.COLLECTIONS**, **COHESION_SCHEMA.FIELDS**,
+**COHESION_SCHEMA.INDEXES** and **COHESION_SCHEMA.OBJECT_OWNERSHIP**. Each is a leaf with
+a description in Details and a **Select first 100 documents** action. A `FIELDS` query can
+sample up to 1,000 documents, at depth 16, and return up to 4,096 path-and-kind rows per
+collection. An unfiltered query can do that work for every visible collection before applying
+`LIMIT`. The `FIELDS` action opens a query with a `WHERE COLLECTION_NAME = ...` filter set to the
+first listed collection, or an empty string when the database has no collections. Edit the
+filter in the query document, then use **Run Query**. The other three actions run their previews
+directly. Expanding the folder performs no sampling.
+
+The Graph branch lists **Labels**, **Relationship types**, **Property keys**, **Indexes**,
+**Constraints**, **Current graph type** and **Object ownership**. Each is a leaf with the
+corresponding `SHOW` statement in Details. **Run** opens a GQL document and shows the statement's
+result table. Expanding the folder uses the statement names already known to the tool.
+
+Key-Value exposes key scans and item operations. Blob exposes container listing and ownership.
+Their System folders depend on the pending engine catalog calls.
 
 ### Documents catalog
 
@@ -273,6 +312,10 @@ key scans may already occupy more memory in their clients. Paths and blob lists 
 their true counts and clean exchange completion. The host pages the retained rows, reports
 truncation and releases them when the shell closes the panel or the host evicts it.
 
+The tool attaches the workspace's tree model icon to query, command and browser
+panels. Query tables record the row-major indices of database nulls before formatting
+the display strings. Literal `NULL` text and OQL `MISSING` keep their own meaning.
+
 ## Editing query documents
 
 `DatabaseTool` implements `ILanguageTool`. Analysis splits the entire snapshot with
@@ -282,7 +325,7 @@ document also gets keywords. It needs no database session.
 
 The public `TokenLexer` and each language's `QueryLanguageProfile` handle incomplete
 text, quoting, comments and statement boundaries. The vocabulary uses profile keywords
-plus contextual OQL verbs and GQL EXPLAIN. SQL also uses profile function names and
+plus contextual SQL SCHEMA, OQL verbs and GQL EXPLAIN. SQL also uses profile function names and
 the catalog's SQL-defined functions. Completion scans the rest of the statement for
 FROM and JOIN aliases. With multiple sources it requires a qualifier for columns.
 Top-level commas in FROM lists introduce another relation. SQL identifiers, including
@@ -290,6 +333,33 @@ quoted names, use ordinal case-insensitive comparisons. Column queries and cache
 use the matched catalog spelling. Graph labels and relationship types remain case-sensitive.
 Non-default SQL schemas qualify inserts unless the user has already supplied the
 schema. Identifier insertion preserves case and doubles embedded quotes.
+
+SQL and OQL offer system views and collections after their schema qualifier. A bare `FROM`
+suggests the ordinary catalog. SQL can complete a system view's columns after its name or alias.
+The first System expansion or qualified editor request publishes the system names for that
+connection. Column reads are cached by view. SQL reads built-in function and type details on
+System expansion. Normal catalog loads perform no extra reads for these names, and refresh
+and catalog-changing queries clear them along with the rest of the cache.
+
+`QueryClassifier` runs the same lexer once over a complete snapshot. Frozen sets
+index each profile's functions and the shared `StatementTokens` vocabulary so the
+lexer can skip linear word searches. A pass over each statement finds aliases,
+iteration variables and graph bindings before classifying their uses, including
+uses that precede a declaration. The classifier recognizes function calls even
+where a name doubles as a keyword. GQL catalog words become keywords after a
+statement-leading `SHOW`. Elsewhere, `labels(n)` keeps its function kind.
+Cancellation is checked throughout the scan. Grammar tests compare all three VS Code
+keyword and function patterns to the base vocabulary.
+
+Each connection publishes immutable name sets as catalog reads finish. Tables,
+views, collections, labels and relationship types map to `type`. A qualified system view or
+collection maps to `type` once its name is cached. Columns, sampled
+fields and property keys map to `property`. SQL-defined functions supplement
+the built-ins. This is a name match within a connection, with syntactic hints
+for ambiguous names. Classification reads the published reference without taking
+the workspace gate or starting a catalog request. Uncached names stay plain.
+A later request sees any names loaded by browsing, completion or hover. Cache
+invalidation also clears the affected names.
 
 The tree and the editor share a column cache for tables and views. A first column
 request can read just the columns, leaving constraints and indexes for tree expansion.
@@ -305,7 +375,7 @@ offers fields that have valid member names. Names compare by exact ordinal spell
 and use OQL identifier quoting on insertion.
 
 Only a holder of the workspace gate loads or invalidates metadata. If the gate is busy
-for 1.5 seconds, the editor reads already published results without using the wire.
+for 1.5 seconds, completion and hover read already published results without using the wire.
 Completion includes keywords and marks this list incomplete. Cancellation interrupts
 the wait. Refresh and successful catalog-changing statements clear all these entries.
 

@@ -15,6 +15,18 @@
                 <Setter Property="Padding" Value="5,2" />
                 <Setter Property="Margin" Value="0,0,4,0" />
             </Style>
+            <Style x:Key="ToolPickerStyle" TargetType="ComboBox" BasedOn="{StaticResource {x:Static shell:VsResourceKeys.ComboBoxStyleKey}}">
+                <Setter Property="Background" Value="{DynamicResource {x:Static colors:EnvironmentColors.ComboBoxBackgroundBrushKey}}" />
+                <Setter Property="Foreground" Value="{DynamicResource {x:Static colors:EnvironmentColors.ComboBoxTextBrushKey}}" />
+                <Setter Property="BorderBrush" Value="{DynamicResource {x:Static colors:EnvironmentColors.ComboBoxBorderBrushKey}}" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Style.Triggers>
+                    <Trigger Property="IsKeyboardFocusWithin" Value="True">
+                        <Setter Property="BorderBrush" Value="{DynamicResource {x:Static colors:EnvironmentColors.ComboBoxFocusedBorderBrushKey}}" />
+                        <Setter Property="BorderThickness" Value="2" />
+                    </Trigger>
+                </Style.Triggers>
+            </Style>
             <Style x:Key="DetailsValue" TargetType="TextBox">
                 <Setter Property="IsReadOnly" Value="True" />
                 <Setter Property="TextWrapping" Value="Wrap" />
@@ -45,6 +57,9 @@
                     </DataTrigger>
                     <DataTrigger Binding="{Binding Icon}" Value="folder">
                         <Setter Property="Moniker" Value="{x:Static catalog:KnownMonikers.FolderClosed}" />
+                    </DataTrigger>
+                    <DataTrigger Binding="{Binding Icon}" Value="system">
+                        <Setter Property="Moniker" Value="{x:Static catalog:KnownMonikers.Settings}" />
                     </DataTrigger>
                     <DataTrigger Binding="{Binding Icon}" Value="collection">
                         <Setter Property="Moniker" Value="{x:Static catalog:KnownMonikers.DocumentCollection}" />
@@ -151,7 +166,7 @@
 
         <StackPanel x:Name="Toolbar" Margin="6">
             <ComboBox x:Name="ToolPicker" AutomationProperties.Name="Tool"
-                      Style="{StaticResource {x:Static shell:VsResourceKeys.ComboBoxStyleKey}}"
+                      Style="{StaticResource ToolPickerStyle}"
                       ItemsSource="{Binding Tools}" SelectedItem="{Binding SelectedTool, Mode=OneWay}"
                       ItemTemplate="{StaticResource ActionLabel}">
                 <vs:ExtensibilityUICommands.EventHandlers>
@@ -265,7 +280,12 @@
         <Border Grid.Row="2" Padding="8" BorderThickness="0,1,0,0"
                 BorderBrush="{DynamicResource {x:Static colors:EnvironmentColors.ToolWindowBorderBrushKey}}">
             <StackPanel DataContext="{Binding SelectedItem, ElementName=Nodes}">
-                <TextBlock Text="Properties" FontWeight="SemiBold" Margin="0,0,0,5" />
+                <StackPanel Style="{DynamicResource ModelHeading}" Margin="0,0,0,8">
+                    <ContentControl Width="4" Content="{Binding}" ContentTemplate="{DynamicResource ModelBar}"
+                                    HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" />
+                    <TextBlock Text="{Binding Accent.Label}" Margin="8,5,0,5" />
+                    <TextBlock Text="Properties" Margin="8,5" />
+                </StackPanel>
                 <TextBlock x:Name="Hint" Text="Select a node to see its properties." TextWrapping="Wrap"
                            Opacity="0.8" Visibility="Collapsed" />
                 <ScrollViewer x:Name="Details" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" MaxHeight="240">

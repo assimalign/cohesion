@@ -17,6 +17,9 @@ namespace Assimalign.Cohesion.Ide.Database.Internal;
 internal sealed class DatabaseCatalogCache
 {
     private readonly WireSession _session;
+    // The gate holder publishes a complete index after each load. An edit only takes a reference.
+    private volatile CatalogNames _names = CatalogNames.Empty;
+    internal CatalogNames Names => _names;
     private readonly Dictionary<SqlObjectName, SqlTableDetails> _tables = [];
     private readonly ConcurrentDictionary<SqlObjectName, IReadOnlyList<SqlColumnMetadata>> _columns = new();
     private readonly ConcurrentDictionary<string, DocumentFieldSample> _fields = new(StringComparer.Ordinal);
@@ -27,23 +30,52 @@ internal sealed class DatabaseCatalogCache
 
     public DatabaseCatalogCache(WireSession session) => _session = session;
 
-    public bool HasSqlCatalog => _sql is not null;
+    public bool HasSqlCatalog => _sql is not null || _names.SystemTypes.Count != 0;
+
+    public string? FirstCollection => _collections?.FirstOrDefault();
+
+    internal ImmutableDictionary<string, ImmutableArray<string>> LoadSystemTypes()
+    {
+        if (_names.SystemTypes.Count == 0)
+        {
+            _names = _names with
+            {
+                SystemTypes = _session.Model switch
+                {
+                    DatabaseModel.Sql => SqlCatalogReader.SystemViews,
+                    DatabaseModel.Documents => DocumentsCatalogReader.SystemTypes,
+                    _ => _names.SystemTypes,
+                },
+            };
+        }
+
+        return _names.SystemTypes;
+    }
 
     internal LanguageCatalog Snapshot(SqlObjectName? relation, string? collection, bool incomplete)
     {
         var sql = _sql;
+        var systemTypes = _names.SystemTypes;
         SqlObjectName? resolved = null;
-        if (relation is { } name && sql is not null)
+        if (relation is { } name)
         {
             // Even quoted names match without case. Use the catalog spelling for both
             // INFORMATION_SCHEMA filters and cache keys, including on a busy session.
             var comparer = StringComparer.OrdinalIgnoreCase;
-            var schema = sql.Schemas.FirstOrDefault(item => comparer.Equals(item.Name, name.Schema));
-            resolved = schema?.Tables.FirstOrDefault(table => comparer.Equals(table.Name.Name, name.Name))?.Name
-                ?? schema?.Views.FirstOrDefault(view => comparer.Equals(view.Name.Name, name.Name))?.Name;
+            if (systemTypes.TryGetKey(name.Schema, out var systemSchema)
+                && systemTypes[systemSchema].FirstOrDefault(view => comparer.Equals(view, name.Name)) is { } systemView)
+            {
+                resolved = new SqlObjectName(systemSchema, systemView);
+            }
+            else
+            {
+                var schema = sql?.Schemas.FirstOrDefault(item => comparer.Equals(item.Name, name.Schema));
+                resolved = schema?.Tables.FirstOrDefault(table => comparer.Equals(table.Name.Name, name.Name))?.Name
+                    ?? schema?.Views.FirstOrDefault(view => comparer.Equals(view.Name.Name, name.Name))?.Name;
+            }
         }
         return new(sql, resolved is { } key ? _columns.GetValueOrDefault(key) : null, _graph, _collections, incomplete,
-            resolved, collection is null ? null : FindDocumentFields(collection));
+            resolved, collection is null ? null : FindDocumentFields(collection), systemTypes);
     }
 
     public async ValueTask<DocumentsCatalog> GetDocumentsAsync(CancellationToken cancellationToken = default)
@@ -53,6 +85,7 @@ internal sealed class DatabaseCatalogCache
             var connection = await _session.ConnectAsync<DocumentConnection>(cancellationToken).ConfigureAwait(false);
             var catalog = await DocumentsCatalogReader.ReadAsync(connection, cancellationToken).ConfigureAwait(false);
             _collections = catalog.Collections.Select(collection => collection.Name).ToImmutableArray();
+            _names = _names with { Types = _collections.ToImmutableHashSet(StringComparer.Ordinal) };
             _documents = catalog;
         }
         return _documents;
@@ -67,15 +100,35 @@ internal sealed class DatabaseCatalogCache
             var connection = await _session.ConnectAsync<DocumentConnection>(cancellationToken).ConfigureAwait(false);
             fields = await DocumentsCatalogReader.ReadFieldsAsync(connection, collection, cancellationToken).ConfigureAwait(false);
             _fields[collection] = fields;
+            var names = fields.Children.Values.SelectMany(children => children).Select(field => field.Name).OfType<string>();
+            _names = _names with { Properties = _names.Properties.Union(names) };
         }
         return fields;
     }
 
-    public void ClearDocumentFields() => _fields.Clear();
+    public void ClearDocumentFields()
+    {
+        _fields.Clear();
+        _names = _names with { Properties = _names.Properties.Clear() };
+    }
 
     public async ValueTask<SqlCatalog> GetSqlAsync(CancellationToken cancellationToken = default)
-        => _sql ??= await SqlCatalogReader.ReadAsync(
-            await _session.ConnectAsync<SqlConnection>(cancellationToken).ConfigureAwait(false), cancellationToken).ConfigureAwait(false);
+    {
+        if (_sql is null)
+        {
+            var connection = await _session.ConnectAsync<SqlConnection>(cancellationToken).ConfigureAwait(false);
+            var sql = await SqlCatalogReader.ReadAsync(connection, cancellationToken).ConfigureAwait(false);
+            var comparer = StringComparer.OrdinalIgnoreCase;
+            _names = _names with
+            {
+                Types = sql.Schemas.SelectMany(schema => schema.Tables.Select(table => table.Name.Name)
+                    .Concat(schema.Views.Select(view => view.Name.Name))).ToImmutableHashSet(comparer),
+                Functions = sql.Functions.Select(f => f.Name).ToImmutableHashSet(comparer),
+            };
+            _sql = sql;
+        }
+        return _sql;
+    }
 
     public async ValueTask<SqlTableDetails> GetTableAsync(SqlObjectName name, CancellationToken cancellationToken = default)
     {
@@ -98,16 +151,33 @@ internal sealed class DatabaseCatalogCache
         if (!_columns.TryGetValue(name, out var columns))
         {
             var connection = await _session.ConnectAsync<SqlConnection>(cancellationToken).ConfigureAwait(false);
-            columns = await SqlCatalogReader.ReadColumnsAsync(connection, name, cancellationToken).ConfigureAwait(false);
+            columns = SqlCatalogReader.IsSystemSchema(name.Schema)
+                ? await SqlCatalogReader.ReadSystemColumnsAsync(connection, name, cancellationToken).ConfigureAwait(false)
+                : await SqlCatalogReader.ReadColumnsAsync(connection, name, cancellationToken).ConfigureAwait(false);
             _columns[name] = columns;
+            _names = _names with
+            {
+                Properties = _names.Properties.WithComparer(StringComparer.OrdinalIgnoreCase).Union(columns.Select(column => column.Name)),
+            };
         }
 
         return columns;
     }
 
     public async ValueTask<GraphCatalog> GetGraphAsync(CancellationToken cancellationToken = default)
-        => _graph ??= await GraphCatalogReader.ReadAsync(
-            await _session.ConnectAsync<GraphConnection>(cancellationToken).ConfigureAwait(false), cancellationToken).ConfigureAwait(false);
+    {
+        if (_graph is null)
+        {
+            var connection = await _session.ConnectAsync<GraphConnection>(cancellationToken).ConfigureAwait(false);
+            var graph = await GraphCatalogReader.ReadAsync(connection, cancellationToken).ConfigureAwait(false);
+            var definitions = graph.Labels.Concat(graph.RelationshipTypes);
+            _names = new CatalogNames(definitions.Select(item => item.Name).ToImmutableHashSet(StringComparer.Ordinal),
+                definitions.SelectMany(item => item.Properties).Select(key => key.Name).ToImmutableHashSet(StringComparer.Ordinal),
+                []);
+            _graph = graph;
+        }
+        return _graph;
+    }
 
     public void Clear()
     {
@@ -117,6 +187,7 @@ internal sealed class DatabaseCatalogCache
         _graph = null;
         _documents = null;
         _collections = null;
-        ClearDocumentFields();
+        _fields.Clear();
+        _names = CatalogNames.Empty;
     }
 }

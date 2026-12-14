@@ -190,9 +190,13 @@ public sealed class LocalDatabaseTests
         database.HasChildren.ShouldBeTrue();
         database.Properties.ShouldBeNull();
         engine.Servers.Single().Sessions.ShouldBeEmpty();
-        var graphType = (await tool.GetChildrenAsync(database.Id, token))[0];
+        var children = await tool.GetChildrenAsync(database.Id, token);
+        var graphType = children[0];
         graphType.Label.ShouldBe("Graph type");
         graphType.Properties.ShouldNotBeNull().ShouldContain(new ToolProperty("Mode", "OPEN"));
+        var system = children.Last();
+        system.Label.ShouldBe("System");
+        (await tool.GetChildrenAsync(system.Id, token)).ShouldContain(node => node.Label == "Object ownership");
         engine.Servers.Single().Sessions.ShouldHaveSingleItem();
     }
 

@@ -1,5 +1,5 @@
 import type { RowPage, TableView } from "../host/protocol";
-import { expiredResultMessage, tableJson } from "../views/results";
+import { appendPage, expiredResultMessage, tableJson } from "../views/results";
 import { button, element, vscode } from "./dom";
 import type { DisplayTable, Update } from "./messages";
 
@@ -91,12 +91,16 @@ export function resultTable(parent: HTMLElement, table: DisplayTable, key: numbe
     }
 
     function append(page: RowPage) {
-        for (const values of page.rows) {
+        const nulls = new Set(page.nullCells);
+        for (const [index, values] of page.rows.entries()) {
             const row = data.tBodies[0].insertRow();
             table.columns.forEach(({ alignment }, i) => {
                 const cell = row.insertCell();
                 cell.role = "gridcell";
                 cell.className = alignment;
+                if (nulls.has(index * table.columns.length + i)) {
+                    cell.classList.add("null");
+                }
                 cell.title = cell.textContent = values[i] ?? "";
                 cell.tabIndex = -1;
             });
@@ -128,7 +132,7 @@ export function resultTable(parent: HTMLElement, table: DisplayTable, key: numbe
             return;
         }
         if ("page" in message) {
-            table.rows.push(...message.page.rows);
+            appendPage(table, message.page);
             append(message.page);
         } else if ("expired" in message) {
             expire();

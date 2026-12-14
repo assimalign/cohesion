@@ -88,6 +88,16 @@ to the Cohesion output channel. Stop and restart dispose the old client. A new h
 provides a fresh endpoint. The editor map sends tool-channel bind and unbind
 notifications with the exact `Uri.toString()` value, including moves and clears.
 
+The TextMate grammars provide initial colors for literals, comments, parameters,
+operators, functions and keywords. Database tool tests compare the keyword and
+function patterns with the lexer profiles and contextual vocabulary. Once the
+client connects, VS Code requests full or range semantic tokens for the same
+three languages. The standard ten token types let the active theme choose colors
+for aliases, catalog names and lexical spans. Language-specific TextMate fallbacks
+distinguish query bindings and input parameters from properties when a theme
+has no explicit semantic rule. The extension does not override
+the user's semantic highlighting preference.
+
 Syntax errors come from the language server. Run Query retains its separate
 diagnostic collection for execution errors and warnings. When either producer
 finishes, matching ranges and messages (including a parser code prefix) leave
@@ -100,6 +110,8 @@ All Run Query messages remain available in Results.
   `changedNodes` invalidates the affected descendants. A null parent invalidates
   the whole tree. Stable item IDs let VS Code preserve expansion. Selection feeds
   Details, which shows Name and Type, ordered properties and the description.
+  The `system` icon uses the gear codicon for Graph catalog statements. System
+  folders use the standard folder codicon.
   Values wrap and can be selected and copied. Collapsing a reloadable item clears its
   branch cache. The next expansion can update the item's description and Details.
   A static context command opens a
@@ -129,9 +141,16 @@ All Run Query messages remain available in Results.
   An `InvalidParams` reply to a valid page request marks the table expired. Other
   failures leave paging available for retry. Closing a tab sends `cohesion/panel/close`.
   JSON uses column types to emit numbers without rounding, Boolean literals, nulls,
-  and valid embedded JSON objects and arrays. The wire carries display strings, so
-  `NULL` stays literal in String and Character columns and JSON scalar text stays
-  quoted. Repeated column names get distinct keys.
+  and valid embedded JSON objects and arrays. Page-relative `nullCells` indices
+  distinguish nulls from literal `NULL` strings. Appending a page offsets its
+  indices for the combined table. JSON scalar text stays quoted. Repeated column
+  names get distinct keys.
+- Details inherits the nearest model icon from the cached branch. Results uses
+  the panel's `modelIcon`. Headings and the active tab bar use chart blue for SQL,
+  green for Documents, purple for Graph, orange for Key-Value and yellow for Blob.
+  The tab strip, grid header, alternating rows, hover, dropdowns, text fields and
+  focus outlines use theme variables. Database nulls use muted italics. Both
+  high-contrast variants use theme foregrounds and borders in place of tints.
 - Webviews load only nonce-authorized local scripts and CSS from `dist/`.
   Host values become DOM text or control values. Webview events refer back to
   current models by key and index. Keyboard controls use a single tab stop per
