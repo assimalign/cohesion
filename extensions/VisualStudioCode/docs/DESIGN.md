@@ -1,0 +1,158 @@
+# VS Code shell design
+
+## Boundary
+
+The extension process owns VS Code state. Each window launches one copy of the
+[native host](../../../tooling/Ide/Assimalign.Cohesion.Ide.Host/docs/DESIGN.md).
+A workspace extension runs beside that host, including under SSH, WSL and containers.
+Only the host discovers programs, connects to services and interprets commands.
+
+The shell consumes the contract's wire vocabulary and starts the host that implements it.
+
+```mermaid
+flowchart LR
+    Shell["cohesion-vscode"] -->|"stdio"| Host["Assimalign.Cohesion.Ide.Host"]
+    Shell -->|"wire types"| Contract["Assimalign.Cohesion.Ide"]
+    Host --> Contract
+    Host --> Tool["Assimalign.Cohesion.Ide.Database"]
+    Tool --> Contract
+```
+
+| Component | Responsibility |
+| --- | --- |
+| `cohesion-vscode` | Editor bindings, UI, file pickers, process lifetime and tool settings. |
+| `Assimalign.Cohesion.Ide` | [Version 1 protocol](../../../tooling/Ide/Assimalign.Cohesion.Ide/docs/DESIGN.md), with framing in `src/host/framing.ts` and view shapes in `src/host/protocol.ts`. |
+| `Assimalign.Cohesion.Ide.Host` | Tool composition, routing, cancellation and retained rows. |
+| `Assimalign.Cohesion.Ide.Database` | [Database discovery, sessions and queries](../../../tooling/Ide/Assimalign.Cohesion.Ide.Database/docs/DESIGN.md). |
+
+Register a tool using the existing views in the host. Title, actions, form submissions,
+node IDs and language routing all come from the session. Adding a view kind requires
+coordinating both shells with the contract. VS Code also needs static contributions
+for new editor languages.
+
+## Source layout
+
+- `src/` holds extension activation, session coordination, and file pickers.
+- `src/host/` holds the RPC client, message framing, and protocol types.
+- `src/tree/` shapes tree items, maps actions, and tracks branches.
+- `src/query/` handles query editors, document targets, and submitted ranges.
+- `src/views/` coordinates webviews, form validation, and result panels.
+- `src/web/` renders webview content and holds its styles and message types.
+
+## Lifetime and transport
+
+Opening the tree or running **Start Host** starts the child. Loading a query file
+alone only activates editor support. Concurrent users await the same initialization.
+The extension reads `cohesion.toolSettings` once per start and sends the object in
+`cohesion/initialize`. A trusted F5 window can use the machine's absolute
+`cohesion.hostPath`. An installed extension always loads the bundled executable.
+Restricted Mode also excludes workspace overrides for tool settings.
+
+The session waits for version negotiation before it accepts UI commands.
+
+```mermaid
+stateDiagram-v2
+    [*] --> Idle
+    Idle --> Starting : show tree
+    Starting --> Active : contract version 1
+    Starting --> Failed : startup error
+    Active --> Failed : disconnect
+    Failed --> Starting : restart
+    Active --> Stopping : restart or deactivate
+    Stopping --> Starting : restart
+    Stopping --> [*] : exit or timeout
+```
+
+Each request gets a numeric ID. A complete UTF-8 frame is written in one stream
+operation, so cancellation queues `$/cancelRequest` after the request. A cancelled
+caller leaves the pending map immediately. Late responses cannot complete another
+call. The reader limits headers to 8 KiB and bodies to 64 MiB, checks UTF-8 and
+accepts split or coalesced frames. Progress belongs to the original request and
+converts cumulative counts to VS Code percentage increments when a total exists.
+
+The Cohesion output channel receives stderr. An unexpected disconnect rejects
+outstanding requests and offers Restart with the last 50 lines. Restart clears
+results, forms, bindings and diagnostics and waits for the old process to stop.
+Shutdown requests `cohesion/shutdown`, sends `cohesion/exit` after the reply and
+kills a surviving child after three seconds. Each asynchronous callback checks its
+session or model before applying a response.
+
+## Presentation
+
+- A native tree caches requested branches by opaque ID. A host change or a command's
+  `changedNodes` invalidates the affected descendants. A null parent invalidates
+  the whole tree. Stable item IDs let VS Code preserve expansion. Selection feeds
+  Details. A static context command opens a Quick Pick of host actions. The inline
+  button uses `isDefault` and `invokesCommand` selects the RPC method.
+- A named untitled document uses a sanitized label and a window counter. The
+  extension checks for conflicting files and editors. Its in-memory target includes
+  tool, language and node. Ordinary Save matches the associated file URI while the
+  untitled editor is still open. Rename events can move a binding. An arbitrary
+  Save As destination cannot be reliably paired through VS Code's document events.
+  Unbound files prompt the user to open a query from the tree. Closing a document
+  removes its association.
+- Run Query sends the complete text and optional half-open primary selection.
+  UTF-16 line starts from the submitted snapshot translate positions for result
+  links and Problems. Clicking a position uses the original binding. Positioned
+  errors and warnings belong to the latest run for that document. Problems omits
+  ranges that strictly contain a more precise diagnostic in the same result.
+  Results still shows every message. The next run clears Problems entries before
+  sending its request.
+- A new panel ID creates a tab. Repeated titles get a session counter. Reusing
+  an ID replaces the content and invalidates outstanding page callbacks. Loading
+  more starts at the displayed count and requests at most 200 rows, stopping at
+  `hasMore: false` or 10,000 rows. The host retains up to 32 table panels.
+  An `InvalidParams` reply to a valid page request marks the table expired. Other
+  failures leave paging available for retry. Closing a tab sends `cohesion/panel/close`.
+  JSON uses column types to emit numbers without rounding, Boolean literals, nulls,
+  and valid embedded JSON objects and arrays. The wire carries display strings, so
+  `NULL` stays literal in String and Character columns and JSON scalar text stays
+  quoted. Repeated column names get distinct keys.
+- Webviews load only nonce-authorized local scripts and CSS from `dist/`.
+  Host values become DOM text or control values. Webview events refer back to
+  current models by key and index. Keyboard controls use a single tab stop per
+  grid and per tab list. Form values are validated against the original fields
+  in the extension process. The submitted command retains the originating node
+  and panel. Host errors leave the form open. File transfers repeat the advertised
+  command with the original arguments and the picked path. Downloads default to
+  the first workspace folder. The local home directory is the fallback in an empty
+  local window. The same picker check rejects URIs outside the host filesystem
+  for uploads, downloads and form browsing. Cancelling progress aborts the
+  corresponding RPC.
+
+No telemetry or credential storage is included. There is no `jsonValidation`
+contribution. The only appconfig schema is for Web, and a file match cannot
+distinguish Web from Database projects.
+
+## Build and approved exceptions
+
+The npm and TypeScript exception is confined to this folder. The build entry
+point is [scripts/build.mjs](../scripts/build.mjs). Strict TypeScript checks the
+extension, webviews and tests. esbuild bundles the runtime with VS Code external.
+The [compiler configuration](../tsconfig.json) also records the Node test runner
+and strict assertions in place of xUnit and Shouldly, and the independent package
+version. The extension uses `0.1.0` and `preview: true` because vsce rejects the
+Cohesion prerelease suffix. The host keeps its central version and NativeAOT build.
+
+The engine floor is 1.148.0 for the 1.148–1.150 releases. The published
+`@types/vscode` versions jump from 1.146.0 to 1.150.0. Pinning 1.146.0 avoids using
+APIs newer than the minimum. The lockfile pins the build tools. The vsce override
+uses the same patched minimatch as ESLint.
+
+The [workflow](../../../.github/workflows/extension-visualstudiocode.yml) runs native Linux
+x64 and Arm64 builds on pull requests. Main and manual all-OS runs add both Windows
+and macOS architectures. Each leg prepares the existing SDK fixture feed, exercises
+the real host in VS Code and uploads one VSIX for seven days. The workflow and
+test launcher read the default `VSCODE_TEST_VERSION` from
+[`tests/vscode-test.env`](../tests/vscode-test.env). CI caches `.vscode-test` by
+runner OS, architecture and VS Code version. A matching stable install skips
+the update server. Requests have a 60-second idle timeout. `test-electron` handles
+archive retries. The launcher retries network errors and timeouts it receives
+from `test-electron` after one second, then two seconds, and reports the final
+error if the third attempt fails.
+On macOS, the launcher passes `--use-mock-keychain` to avoid blocking on
+Keychain prompts during unattended tests.
+
+RID-specific .NET outputs under `_out/ide/vscode/` keep restores separate from the solution.
+The package script republishes the selected RID before copying its executable into
+`bin/`. The VSIX allowlist excludes tests, dependencies, source maps and debug symbols.
