@@ -9,6 +9,7 @@ using System.Threading.Tasks;
 using Shouldly;
 using Xunit;
 
+using Assimalign.Cohesion.Database.Graph;
 using Assimalign.Cohesion.Database.Hosting.Internal;
 using Assimalign.Cohesion.Database.Sql;
 using Assimalign.Cohesion.Ide.Database.Internal;
@@ -151,6 +152,47 @@ public sealed class LocalDatabaseTests
 
         // Assert
         tree.Children(LocalDatabaseTree.Root.Id).ShouldNotBeNull().ShouldContain(node => node.Label == "New program");
+    }
+
+    /// <summary>
+    /// Listing a discovered Graph database leaves the server idle until expansion.
+    /// </summary>
+    /// <returns>The local Graph discovery check.</returns>
+    [Fact(DisplayName = "Cohesion Test [Tooling.Ide.Database] - Scan: Should list a local graph before opening a server session")]
+    public async Task GetChildren_LocalGraphDatabase_ShouldConnectOnlyOnExpansionAsync()
+    {
+        // Arrange
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        var token = timeout.Token;
+        using var program = new DatabaseProgram();
+        var builder = GraphDatabaseEngine.CreateBuilder("local-graph");
+        builder.Options.RootPath = program.RootPath;
+        await using var engine = await builder.AddDatabase("smoke").AddServer(program.Configure).BuildAsync(token);
+        string endpoint = await program.StartAsync(engine, token);
+        await using (var session = await (await engine.OpenDatabaseAsync("smoke", token)).CreateSessionAsync(token))
+        {
+            await session.ExecuteAsync("ALTER CURRENT GRAPH TYPE SET {} OPEN;", cancellationToken: token);
+        }
+
+        Publish(program.RootPath, LocalFile(new ConnectionResource("database", "local-graph", "Graph",
+            [$"cohesion-db://{endpoint}"], ["smoke"])));
+        await using var tool = new DatabaseTool(program.RootPath, TimeSpan.FromMinutes(1));
+        var local = (await tool.GetChildrenAsync(null, token))[0];
+        var application = (await tool.GetChildrenAsync(local.Id, token)).ShouldHaveSingleItem();
+        var server = (await tool.GetChildrenAsync(application.Id, token)).ShouldHaveSingleItem();
+
+        // Act
+        var database = (await tool.GetChildrenAsync(server.Id, token)).ShouldHaveSingleItem();
+
+        // Assert
+        database.Label.ShouldBe("smoke");
+        database.HasChildren.ShouldBeTrue();
+        database.Properties.ShouldBeNull();
+        engine.Servers.Single().Sessions.ShouldBeEmpty();
+        var graphType = (await tool.GetChildrenAsync(database.Id, token))[0];
+        graphType.Label.ShouldBe("Graph type");
+        graphType.Properties.ShouldNotBeNull().ShouldContain(new ToolProperty("Mode", "OPEN"));
+        engine.Servers.Single().Sessions.ShouldHaveSingleItem();
     }
 
     /// <summary>

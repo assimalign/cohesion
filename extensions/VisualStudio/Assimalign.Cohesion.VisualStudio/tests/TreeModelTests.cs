@@ -30,7 +30,8 @@ public sealed class TreeModelTests
         ToolNode[] roots =
         [
             new("one", "Running locally", "local", true, "group", [refresh]),
-            new("two", "Connections", "new-icon", true, "folder", [open], "Manual"),
+            new("two", "Connections", "new-icon", true, "folder", [open], "Manual",
+                [new("Owner", "Adhoc"), new("Definition", "SELECT *\nFROM dbo.orders")]),
         ];
         var calls = new List<(string Tool, string Node, ToolAction Action)>();
         TreeModel tree = CreateModel(_ => Task.FromResult<IReadOnlyList<ToolNode>>(roots),
@@ -45,7 +46,8 @@ public sealed class TreeModelTests
         tree.SelectedTool!.Title.ShouldBe("Database");
         tree.Roots.Select(node => node.Label).ShouldBe(["Running locally", "Connections"]);
         tree.Roots[1].Description.ShouldBe("Manual");
-        tree.Roots[1].Context.ShouldBe("folder");
+        tree.Roots[1].Details.ShouldBe([new TreeProperty("Name", "Connections"), new("Type", "folder"),
+            new("Owner", "Adhoc"), new("Definition", "SELECT *\nFROM dbo.orders")]);
         tree.Roots[1].Icon.ShouldBe("new-icon");
         tree.Roots[0].DefaultAction.ShouldBeNull();
         tree.RootActions[1].ShouldBeSameAs(tree.Roots[1].Actions.Single());

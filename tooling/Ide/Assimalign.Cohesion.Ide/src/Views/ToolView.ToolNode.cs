@@ -13,6 +13,7 @@ namespace Assimalign.Cohesion.Ide;
 /// <param name="Context">Value used to select context menus.</param>
 /// <param name="Actions">Available actions in display order.</param>
 /// <param name="Description">Muted text beside the label.</param>
+/// <param name="Properties">Ordered name and value pairs for the selected item's details.</param>
 [JsonPolymorphic(TypeDiscriminatorPropertyName = "kind")]
 [JsonDerivedType(typeof(ToolNode), "node")]
 public record ToolNode(
@@ -22,4 +23,5 @@ public record ToolNode(
     bool HasChildren,
     string Context,
     IReadOnlyList<ToolAction> Actions,
-    string? Description = null) : ToolView;
+    string? Description = null,
+    IReadOnlyList<ToolProperty>? Properties = null) : ToolView;

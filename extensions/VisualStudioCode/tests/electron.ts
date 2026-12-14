@@ -41,6 +41,24 @@ export async function run(): Promise<void> {
         assert.equal(vscode.window.activeTextEditor, before);
         console.log("PASS Activate_WithSampleHost_ShouldDiscoverDatabase");
 
+        await step("expand SampleHost orders and read its Columns folder", async () => {
+            const [schema] = await shell.getChildren(database);
+            assert.equal(schema.label, "dbo");
+            const tables = (await shell.getChildren(schema)).find(node => node.label === "Tables");
+            assert.ok(tables);
+            const orders = (await shell.getChildren(tables)).find(node => node.label === "orders");
+            assert.ok(orders?.hasChildren);
+            await shell.tree.reveal(orders, { expand: true });
+            const columns = (await shell.getChildren(orders)).find(node => node.label === "Columns");
+            assert.ok(columns?.hasChildren);
+            assert.equal(columns.description, "2");
+            const fields = await shell.getChildren(columns);
+            assert.equal(fields.length, 2);
+            assert.equal(fields[0].icon, "column.key");
+            assert.deepEqual(fields[0].properties?.[0], { name: "Position", value: "1" });
+        });
+        console.log("PASS Expand_SampleTable_ShouldShowColumns");
+
         await step("open the default SQL editor", () => execute("cohesion.defaultAction", database));
         const editor = vscode.window.activeTextEditor;
         assert.ok(editor);

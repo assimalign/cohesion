@@ -1,7 +1,7 @@
 namespace Assimalign.Cohesion.Ide;
 
 /// <summary>
-/// Describes a single item in a properties view.
+/// Describes a single property in a properties view or tree item.
 /// </summary>
 /// <param name="Name">Property label.</param>
 /// <param name="Value">Display value.</param>

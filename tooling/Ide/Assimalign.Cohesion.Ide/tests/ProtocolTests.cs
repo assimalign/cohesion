@@ -83,6 +83,27 @@ public sealed class ProtocolTests
     }
 
     /// <summary>
+    /// Verifies that version 1 nodes can omit properties or carry them in display order.
+    /// </summary>
+    [Fact(DisplayName = "Cohesion Test [Tooling.Ide] - Nodes: Should round trip optional ordered properties")]
+    public void Serialize_NodesWithAndWithoutProperties_ShouldRoundTrip()
+    {
+        var table = new ToolNode("table", "Table", "table", true, "table", []);
+        ToolProperty[] properties = [new("Position", "1"), new("Data type", "INTEGER")];
+        var column = new ToolNode("column", "id", "column", false, "column", [], "integer", properties);
+        IReadOnlyList<ToolNode> nodes = [table, column];
+
+        var copy = RoundTrip(nodes, _json.ToolNodeList);
+        var json = JsonSerializer.SerializeToElement(nodes, _json.ToolNodeList);
+
+        json[0].TryGetProperty("description", out _).ShouldBeFalse();
+        json[0].TryGetProperty("properties", out _).ShouldBeFalse();
+        copy[0].Properties.ShouldBeNull();
+        copy[1].Description.ShouldBe("integer");
+        copy[1].Properties.ShouldNotBeNull().ShouldBe(properties);
+    }
+
+    /// <summary>
     /// Exercises the parameter and result metadata used during request dispatch.
     /// </summary>
     [Fact(DisplayName = "Cohesion Test [Tooling.Ide] - Messages: Should round trip all method payloads with generated metadata")]

@@ -1,0 +1,218 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+
+using Assimalign.Cohesion.Database.Sql.Client;
+
+namespace Assimalign.Cohesion.Ide.Database.Internal;
+
+internal static class SqlCatalogReader
+{
+    public static async ValueTask<SqlCatalog> ReadAsync(SqlConnection connection,
+        CancellationToken cancellationToken = default)
+    {
+        var schemas = await connection.QueryAsync(
+            "SELECT SCHEMA_NAME FROM INFORMATION_SCHEMA.SCHEMATA ORDER BY SCHEMA_NAME;", cancellationToken: cancellationToken).ConfigureAwait(false);
+        var tables = await connection.QueryAsync("""
+            SELECT TABLE_SCHEMA, TABLE_NAME FROM INFORMATION_SCHEMA.TABLES
+            WHERE TABLE_TYPE = 'BASE TABLE' ORDER BY TABLE_NAME;
+            """, cancellationToken: cancellationToken).ConfigureAwait(false);
+        var views = await connection.QueryAsync("""
+            SELECT TABLE_SCHEMA, TABLE_NAME, VIEW_DEFINITION, CHECK_OPTION, IS_UPDATABLE
+            FROM INFORMATION_SCHEMA.VIEWS ORDER BY TABLE_NAME;
+            """, cancellationToken: cancellationToken).ConfigureAwait(false);
+        var sequences = await connection.QueryAsync("""
+            SELECT SEQUENCE_SCHEMA, SEQUENCE_NAME, DATA_TYPE, NUMERIC_PRECISION, START_VALUE,
+                   INCREMENT, MINIMUM_VALUE, MAXIMUM_VALUE, CYCLE_OPTION
+            FROM INFORMATION_SCHEMA.SEQUENCES ORDER BY SEQUENCE_NAME;
+            """, cancellationToken: cancellationToken).ConfigureAwait(false);
+        var functions = await connection.QueryAsync("""
+            SELECT FUNCTION_NAME, FUNCTION_KIND, PARAMETER_TYPES, RETURN_TYPE, VOLATILITY, NULL_BEHAVIOR
+            FROM COHESION_SCHEMA.FUNCTIONS WHERE IS_BUILT_IN = 'NO' AND IS_SQL_DEFINED = 'YES'
+            ORDER BY FUNCTION_NAME, PARAMETER_TYPES;
+            """, cancellationToken: cancellationToken).ConfigureAwait(false);
+        var types = await connection.QueryAsync("""
+            SELECT TYPE_NAME, BASE_TYPE FROM COHESION_SCHEMA.TYPES
+            WHERE IS_SQL_DEFINED = 'YES' AND IS_DOMAIN = 'NO' ORDER BY TYPE_NAME;
+            """, cancellationToken: cancellationToken).ConfigureAwait(false);
+        var domains = await connection.QueryAsync("""
+            SELECT DOMAIN_NAME, BASE_TYPE FROM COHESION_SCHEMA.DOMAINS WHERE IS_SQL_DEFINED = 'YES' ORDER BY DOMAIN_NAME;
+            """, cancellationToken: cancellationToken).ConfigureAwait(false);
+        var owners = await connection.QueryAsync("""
+            SELECT TABLE_SCHEMA, TABLE_NAME, OBJECT_TYPE, OBJECT_NAME, OWNER, OWNING_SCHEMA
+            FROM COHESION_SCHEMA.OBJECT_OWNERSHIP;
+            """, cancellationToken: cancellationToken).ConfigureAwait(false);
+
+        var ownership = new Dictionary<(SqlObjectName, string, string), SqlOwnership>();
+        foreach (SqlRow row in owners)
+        {
+            ownership[(RelationName(row), row.GetString("OBJECT_TYPE"), row.GetString("OBJECT_NAME"))] =
+                new SqlOwnership(row.GetString("OWNER"), row["OWNING_SCHEMA"] as string);
+        }
+
+        var tablesBySchema = tables.Select(row =>
+        {
+            var name = RelationName(row);
+            return new SqlTableMetadata(name, ownership.GetValueOrDefault((name, "TABLE", name.Name)));
+        }).ToLookup(table => table.Name.Schema);
+        var viewsBySchema = views.Select(row =>
+        {
+            var name = RelationName(row);
+            return new SqlViewMetadata(name, row.GetString("VIEW_DEFINITION"), row.GetString("CHECK_OPTION"),
+                IsYes(row, "IS_UPDATABLE"), ownership.GetValueOrDefault((name, "VIEW", name.Name)));
+        }).ToLookup(view => view.Name.Schema);
+        var sequencesBySchema = sequences.ToLookup(row => row.GetString("SEQUENCE_SCHEMA"), row =>
+            new SqlSequenceMetadata(row.GetString("SEQUENCE_NAME"), row.GetString("DATA_TYPE"),
+                row.GetInt64("NUMERIC_PRECISION"), row.GetString("START_VALUE"), row.GetString("INCREMENT"),
+                row.GetString("MINIMUM_VALUE"), row.GetString("MAXIMUM_VALUE"), IsYes(row, "CYCLE_OPTION")));
+
+        return new SqlCatalog(
+            [.. schemas.Select(row => row.GetString("SCHEMA_NAME"))
+                .Where(schema => !schema.Equals("INFORMATION_SCHEMA", StringComparison.OrdinalIgnoreCase)
+                    && !schema.Equals("COHESION_SCHEMA", StringComparison.OrdinalIgnoreCase))
+                .Select(schema => new SqlSchemaMetadata(schema, [.. tablesBySchema[schema]], [.. viewsBySchema[schema]],
+                    [.. sequencesBySchema[schema]]))],
+            [.. functions.Select(row => new SqlFunctionMetadata(row.GetString("FUNCTION_NAME"), row.GetString("FUNCTION_KIND"),
+                row.GetString("PARAMETER_TYPES"), row.GetString("RETURN_TYPE"), row["VOLATILITY"] as string,
+                row["NULL_BEHAVIOR"] as string))],
+            [.. types.Select(row => new SqlTypeMetadata(row.GetString("TYPE_NAME"), row.GetString("BASE_TYPE")))],
+            [.. domains.Select(row => new SqlDomainMetadata(row.GetString("DOMAIN_NAME"), row.GetString("BASE_TYPE")))],
+            ownership);
+    }
+
+    public static async ValueTask<IReadOnlyList<SqlColumnMetadata>> ReadColumnsAsync(SqlConnection connection, SqlObjectName name,
+        CancellationToken cancellationToken = default)
+    {
+        var rows = await connection.QueryAsync("""
+            SELECT COLUMN_NAME, ORDINAL_POSITION, DATA_TYPE, CHARACTER_MAXIMUM_LENGTH, NUMERIC_PRECISION,
+                   NUMERIC_SCALE, DATETIME_PRECISION, IS_NULLABLE, COLUMN_DEFAULT, IS_IDENTITY,
+                   IDENTITY_GENERATION, IDENTITY_START, IDENTITY_INCREMENT, IDENTITY_MINIMUM, IDENTITY_MAXIMUM, IDENTITY_CYCLE
+            FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = @schema AND TABLE_NAME = @table
+            ORDER BY ORDINAL_POSITION;
+            """, Parameters(name), cancellationToken).ConfigureAwait(false);
+
+        return [.. rows.Select(row => new SqlColumnMetadata(row.GetString("COLUMN_NAME"), row.GetInt64("ORDINAL_POSITION"),
+            row.GetString("DATA_TYPE"), (long?)row["CHARACTER_MAXIMUM_LENGTH"], (long?)row["NUMERIC_PRECISION"],
+            (long?)row["NUMERIC_SCALE"], (long?)row["DATETIME_PRECISION"],
+            IsYes(row, "IS_NULLABLE"), row["COLUMN_DEFAULT"] as string, IsYes(row, "IS_IDENTITY")
+                ? new SqlIdentityMetadata(row["IDENTITY_GENERATION"] as string, row["IDENTITY_START"] as string,
+                    row["IDENTITY_INCREMENT"] as string, row["IDENTITY_MINIMUM"] as string,
+                    row["IDENTITY_MAXIMUM"] as string, (row["IDENTITY_CYCLE"] as string) switch
+                    {
+                        "YES" => true,
+                        "NO" => false,
+                        _ => null,
+                    })
+                : null))];
+    }
+
+    public static async ValueTask<SqlTableDetails> ReadTableAsync(SqlConnection connection, SqlObjectName name,
+        IReadOnlyDictionary<(SqlObjectName Table, string Kind, string Name), SqlOwnership> ownership,
+        CancellationToken cancellationToken = default)
+    {
+        var parameters = Parameters(name);
+        var columns = await ReadColumnsAsync(connection, name, cancellationToken).ConfigureAwait(false);
+        var constraints = await connection.QueryAsync("""
+            SELECT CONSTRAINT_NAME, CONSTRAINT_TYPE, IS_DEFERRABLE, INITIALLY_DEFERRED
+            FROM INFORMATION_SCHEMA.TABLE_CONSTRAINTS WHERE TABLE_SCHEMA = @schema AND TABLE_NAME = @table
+            ORDER BY CONSTRAINT_NAME;
+            """, parameters, cancellationToken).ConfigureAwait(false);
+        var keyColumns = await connection.QueryAsync("""
+            SELECT CONSTRAINT_NAME, COLUMN_NAME FROM INFORMATION_SCHEMA.KEY_COLUMN_USAGE
+            WHERE TABLE_SCHEMA = @schema AND TABLE_NAME = @table ORDER BY ORDINAL_POSITION;
+            """, parameters, cancellationToken).ConfigureAwait(false);
+        var references = await connection.QueryAsync("""
+            SELECT DISTINCT r.CONSTRAINT_NAME, r.MATCH_OPTION, r.UPDATE_RULE, r.DELETE_RULE,
+                   target.TABLE_SCHEMA AS REFERENCED_SCHEMA, target.TABLE_NAME AS REFERENCED_TABLE,
+                   k.COLUMN_NAME, k.ORDINAL_POSITION
+            FROM INFORMATION_SCHEMA.TABLE_CONSTRAINTS AS source
+            JOIN INFORMATION_SCHEMA.REFERENTIAL_CONSTRAINTS AS r
+              ON r.CONSTRAINT_CATALOG = source.CONSTRAINT_CATALOG AND r.CONSTRAINT_SCHEMA = source.CONSTRAINT_SCHEMA
+             AND r.CONSTRAINT_NAME = source.CONSTRAINT_NAME
+            LEFT JOIN INFORMATION_SCHEMA.TABLE_CONSTRAINTS AS target
+              ON target.CONSTRAINT_CATALOG = r.UNIQUE_CONSTRAINT_CATALOG AND target.CONSTRAINT_SCHEMA = r.UNIQUE_CONSTRAINT_SCHEMA
+             AND target.CONSTRAINT_NAME = r.UNIQUE_CONSTRAINT_NAME AND target.CONSTRAINT_TYPE IN ('PRIMARY KEY', 'UNIQUE')
+            LEFT JOIN INFORMATION_SCHEMA.KEY_COLUMN_USAGE AS k
+              ON k.CONSTRAINT_CATALOG = target.CONSTRAINT_CATALOG AND k.CONSTRAINT_SCHEMA = target.CONSTRAINT_SCHEMA
+             AND k.CONSTRAINT_NAME = target.CONSTRAINT_NAME AND k.TABLE_CATALOG = target.TABLE_CATALOG
+             AND k.TABLE_SCHEMA = target.TABLE_SCHEMA AND k.TABLE_NAME = target.TABLE_NAME
+            WHERE source.TABLE_SCHEMA = @schema AND source.TABLE_NAME = @table AND source.CONSTRAINT_TYPE = 'FOREIGN KEY'
+            ORDER BY k.ORDINAL_POSITION;
+            """, parameters, cancellationToken).ConfigureAwait(false);
+        var checks = await connection.QueryAsync("""
+            SELECT c.CONSTRAINT_NAME, c.CHECK_CLAUSE FROM INFORMATION_SCHEMA.CHECK_CONSTRAINTS AS c
+            JOIN INFORMATION_SCHEMA.TABLE_CONSTRAINTS AS t
+              ON c.CONSTRAINT_CATALOG = t.CONSTRAINT_CATALOG AND c.CONSTRAINT_SCHEMA = t.CONSTRAINT_SCHEMA
+             AND c.CONSTRAINT_NAME = t.CONSTRAINT_NAME
+            WHERE t.TABLE_SCHEMA = @schema AND t.TABLE_NAME = @table AND t.CONSTRAINT_TYPE = 'CHECK';
+            """, parameters, cancellationToken).ConfigureAwait(false);
+        var indexes = await connection.QueryAsync("""
+            SELECT INDEX_NAME, COLUMN_NAME, IS_UNIQUE, IS_PRIMARY_KEY, PREDICATE, DIRECTION, NULL_PLACEMENT
+            FROM COHESION_SCHEMA.INDEXES WHERE TABLE_SCHEMA = @schema AND TABLE_NAME = @table
+            ORDER BY INDEX_NAME, ORDINAL_POSITION;
+            """, parameters, cancellationToken).ConfigureAwait(false);
+
+        var columnsByKey = keyColumns.ToLookup(row => row.GetString("CONSTRAINT_NAME"), row => row.GetString("COLUMN_NAME"));
+        var referencesByKey = references.ToLookup(row => row.GetString("CONSTRAINT_NAME"));
+        var clausesByName = checks.ToLookup(row => row.GetString("CONSTRAINT_NAME"));
+        var keys = new List<SqlKeyMetadata>();
+        var checkConstraints = new List<SqlCheckMetadata>();
+        foreach (SqlRow constraint in constraints)
+        {
+            string constraintName = constraint.GetString("CONSTRAINT_NAME");
+            string kind = constraint.GetString("CONSTRAINT_TYPE");
+            bool deferrable = IsYes(constraint, "IS_DEFERRABLE");
+            bool deferred = IsYes(constraint, "INITIALLY_DEFERRED");
+            if (kind == "CHECK")
+            {
+                checkConstraints.Add(new SqlCheckMetadata(constraintName,
+                    SingleValue(clausesByName[constraintName], "CHECK_CLAUSE"), deferrable, deferred));
+            }
+            else if (kind is "PRIMARY KEY" or "UNIQUE" or "FOREIGN KEY")
+            {
+                keys.Add(new SqlKeyMetadata(constraintName, kind, [.. columnsByKey[constraintName]], deferrable, deferred,
+                    kind == "FOREIGN KEY" ? ReadReference(referencesByKey[constraintName]) : null));
+            }
+        }
+
+        return new SqlTableDetails(columns, keys, [.. indexes.GroupBy(row => row.GetString("INDEX_NAME")).Select(group =>
+        {
+            SqlRow first = group.First();
+            return new SqlIndexMetadata(group.Key,
+                [.. group.Where(row => row["DIRECTION"] is not "INCLUDE").Select(row => new SqlIndexColumn(
+                    row.GetString("COLUMN_NAME"), row["DIRECTION"] is "DESC", row["NULL_PLACEMENT"] as string))],
+                [.. group.Where(row => row["DIRECTION"] is "INCLUDE").Select(row => row.GetString("COLUMN_NAME"))],
+                IsYes(first, "IS_UNIQUE"), IsYes(first, "IS_PRIMARY_KEY"), first["PREDICATE"] as string,
+                ownership.GetValueOrDefault((name, "INDEX", group.Key)));
+        })], checkConstraints);
+    }
+
+    private static SqlForeignReference ReadReference(IEnumerable<SqlRow> rows)
+    {
+        var candidates = rows.ToArray();
+        // Constraint names can repeat across tables. The catalog supplies only the schema and
+        // constraint names here, so show a target only when the join resolves it unambiguously.
+        var targets = candidates.Select(row => (row["REFERENCED_SCHEMA"] as string, row["REFERENCED_TABLE"] as string))
+            .Distinct().ToArray();
+        SqlObjectName? table = targets is [(string schema, string name)] ? new SqlObjectName(schema, name) : null;
+        var columns = candidates.GroupBy(row => row["ORDINAL_POSITION"]).Select(group => SingleValue(group, "COLUMN_NAME")).ToArray();
+        return new SqlForeignReference(table,
+            table.HasValue && columns.All(column => column is not null) ? [.. columns.OfType<string>()] : [],
+            SingleValue(candidates, "MATCH_OPTION"), SingleValue(candidates, "UPDATE_RULE"), SingleValue(candidates, "DELETE_RULE"));
+    }
+
+    private static string? SingleValue(IEnumerable<SqlRow> rows, string column)
+        => rows.Select(row => row[column] as string).Distinct().ToArray() is [var value] ? value : null;
+
+    private static bool IsYes(SqlRow row, string column) => row.GetString(column) == "YES";
+
+    private static SqlObjectName RelationName(SqlRow row) => new(row.GetString("TABLE_SCHEMA"), row.GetString("TABLE_NAME"));
+
+    private static Dictionary<string, object?> Parameters(SqlObjectName name) => new()
+    {
+        ["schema"] = name.Schema,
+        ["table"] = name.Name,
+    };
+}
