@@ -27,5 +27,10 @@ builds and tests Release on Windows for x64. Each successful run keeps the insta
 an installer that also supports Arm64.
 
 To debug, open the area solution, set the extension as the startup project and press F5.
+F5 installs the extension in the experimental instance through the solution's Deploy step, which
+both solutions turn on for this project (`<Deploy />` in its `.slnx` entry). Do not set
+`DeployExtension`: that older VSSDK deployment cannot find an out-of-process extension and fails
+with VSSDK1031. If the Deploy step reports "Skipped Deploy", tick Deploy for this project in
+Configuration Manager.
 In the experimental instance, follow the [query walkthrough](docs/OVERVIEW.md).
 See [Design](docs/DESIGN.md) for packaging, lifetime and known limitations.

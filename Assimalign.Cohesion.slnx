@@ -147,7 +147,9 @@
 		<File Path="extensions/VisualStudio/Assimalign.Cohesion.VisualStudio/docs/DESIGN.md" />
 	</Folder>
 	<Folder Name="/cohesion/extensions/VisualStudio/Assimalign.Cohesion.VisualStudio/src/">
-		<Project Path="extensions/VisualStudio/Assimalign.Cohesion.VisualStudio/src/Assimalign.Cohesion.VisualStudio.csproj" />
+		<Project Path="extensions/VisualStudio/Assimalign.Cohesion.VisualStudio/src/Assimalign.Cohesion.VisualStudio.csproj">
+			<Deploy />
+		</Project>
 	</Folder>
 	<Folder Name="/cohesion/extensions/VisualStudio/Assimalign.Cohesion.VisualStudio/tests/">
 		<Project Path="extensions/VisualStudio/Assimalign.Cohesion.VisualStudio/tests/Assimalign.Cohesion.VisualStudio.Tests.csproj" />
