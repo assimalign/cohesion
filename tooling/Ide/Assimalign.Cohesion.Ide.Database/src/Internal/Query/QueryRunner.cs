@@ -23,16 +23,9 @@ namespace Assimalign.Cohesion.Ide.Database.Internal;
 internal static class QueryRunner
 {
     public static async ValueTask<ToolPanel> ExecuteAsync(
-        WireSession session, QueryRequest request, Action catalogChanged, CancellationToken cancellationToken = default)
+        WireSession session, QueryRequest request, Action<QueryExpression> statementSucceeded, CancellationToken cancellationToken = default)
     {
-        QueryParser parser = session.Model switch
-        {
-            DatabaseModel.Sql => new SqlQueryParser(),
-            DatabaseModel.Documents => new OqlQueryParser(),
-            DatabaseModel.Graph => new GqlQueryParser(),
-            _ => throw ToolException.Create(ToolErrorCode.InvalidParams, ErrorMessages.QueryTargetInvalid),
-        };
-
+        QueryParser parser = CreateParser(request.Language);
         var views = new List<ToolView>();
         var messages = new List<ToolMessage>();
         bool stopped = false;
@@ -74,12 +67,7 @@ internal static class QueryRunner
                         diagnostic.Code, diagnostic.Message, diagnostic.Start, diagnostic.End));
                 }
 
-                if (parsed.Expression is SqlQueryExpression
-                    { CommandType: SqlQueryCommandType.Create or SqlQueryCommandType.Alter or SqlQueryCommandType.Drop }
-                    or OqlCreateCollectionExpression or OqlDropCollectionExpression)
-                {
-                    catalogChanged();
-                }
+                statementSucceeded(parsed.Expression);
             }
             catch (Exception exception) when (WireSession.IsFailure(exception)
                 || exception is ArgumentException or InvalidOperationException or FormatException
@@ -112,7 +100,24 @@ internal static class QueryRunner
         return new ToolPanel(Guid.NewGuid().ToString("N"), $"{session.Database} results", views);
     }
 
+    internal static QueryParser CreateParser(string language) => language switch
+    {
+        "sql" => new SqlQueryParser(),
+        "oql" => new OqlQueryParser(),
+        "gql" => new GqlQueryParser(),
+        _ => throw ToolException.Create(ToolErrorCode.InvalidParams, ErrorMessages.QueryTargetInvalid),
+    };
+
     private static void AddDiagnostics(List<ToolMessage> items, ScriptStatement statement, IEnumerable<Diagnostic> diagnostics)
+    {
+        foreach (var diagnostic in Diagnostics(statement, diagnostics))
+        {
+            string text = diagnostic.Code is null ? diagnostic.Text : $"{diagnostic.Code} {diagnostic.Text}";
+            items.Add(new ToolMessage(diagnostic.Severity, text, Range: diagnostic.Range));
+        }
+    }
+
+    internal static IEnumerable<LanguageDiagnostic> Diagnostics(ScriptStatement statement, IEnumerable<Diagnostic> diagnostics)
     {
         foreach (Diagnostic diagnostic in diagnostics)
         {
@@ -122,12 +127,18 @@ internal static class QueryRunner
                 DiagnosticSeverity.Warning => ToolMessageSeverity.Warning,
                 _ => ToolMessageSeverity.Info,
             };
-            items.Add(Message(statement, severity, diagnostic.Code, diagnostic.Message, diagnostic.Start, diagnostic.End));
+            yield return new LanguageDiagnostic(Range(statement, diagnostic.Start, diagnostic.End),
+                severity, diagnostic.Message ?? "", diagnostic.Code);
         }
     }
 
     private static ToolMessage Message(ScriptStatement statement, ToolMessageSeverity severity,
         string? code, string? message, int? start, int? end)
+    {
+        return new ToolMessage(severity, code is null ? message ?? "" : $"{code} {message}", Range: Range(statement, start, end));
+    }
+
+    private static TextRange Range(ScriptStatement statement, int? start, int? end)
     {
         TextRange range = statement.Range;
         if (start.HasValue)
@@ -137,7 +148,7 @@ internal static class QueryRunner
             range = new TextRange(range.Start + first, range.Start + last);
         }
 
-        return new ToolMessage(severity, code is null ? message ?? "" : $"{code} {message}", Range: range);
+        return range;
     }
 
     private static async ValueTask<StatementResult> RunStatementAsync(WireSession session, string text,

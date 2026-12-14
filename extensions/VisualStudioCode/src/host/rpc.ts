@@ -184,7 +184,7 @@ export class RpcClient {
         }
     }
 
-    private notify(method: string, params?: unknown): void {
+    notify(method: string, params?: unknown): void {
         if (!this.failure) {
             this.host.stdin.write(frame({ jsonrpc: "2.0", method, params }));
         }

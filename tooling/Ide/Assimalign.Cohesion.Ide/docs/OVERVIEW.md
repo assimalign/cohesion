@@ -6,8 +6,10 @@ panels, run commands and execute queries. It depends only on the BCL. The host u
 the .NET 11 build. The [Visual Studio shell](../../../../extensions/VisualStudio/README.md)
 uses the same sources targeting .NET 10. Other clients can implement the JSON protocol directly.
 
-A tool implements `ITool` and optionally `IQueryTool`. Its descriptor identifies it in
-the sidebar. It returns data for the shell to render, including form fields and the
+A tool implements `ITool`. Query tools implement `IQueryTool` and can also implement
+`ILanguageTool` to provide completions, hover descriptions and syntax diagnostics.
+Each tool's descriptor identifies it in the sidebar. The tool returns data for
+the shell to render, including form fields and the
 commands they submit. The [Database tool](../../Assimalign.Cohesion.Ide.Database/docs/OVERVIEW.md)
 is the first implementation.
 

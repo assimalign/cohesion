@@ -1,5 +1,6 @@
 {
   "Cohesion.Open": "Cohesion",
   "Cohesion.Toolbar": "Cohesion",
+  "Cohesion.LanguageServer": "Cohesion Language Server",
   "Cohesion.RunQuery": "Run Query"
 }

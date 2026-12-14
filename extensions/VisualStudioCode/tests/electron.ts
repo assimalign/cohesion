@@ -1,4 +1,5 @@
 import * as assert from "node:assert/strict";
+import { setTimeout as delay } from "node:timers/promises";
 import * as vscode from "vscode";
 import type { activate } from "../src/extension";
 
@@ -41,6 +42,24 @@ export async function run(): Promise<void> {
         assert.equal(vscode.window.activeTextEditor, before);
         console.log("PASS Activate_WithSampleHost_ShouldDiscoverDatabase");
 
+        await step("expand SampleHost orders and read its Columns folder", async () => {
+            const [schema] = await shell.getChildren(database);
+            assert.equal(schema.label, "dbo");
+            const tables = (await shell.getChildren(schema)).find(node => node.label === "Tables");
+            assert.ok(tables);
+            const orders = (await shell.getChildren(tables)).find(node => node.label === "orders");
+            assert.ok(orders?.hasChildren);
+            await shell.tree.reveal(orders, { expand: true });
+            const columns = (await shell.getChildren(orders)).find(node => node.label === "Columns");
+            assert.ok(columns?.hasChildren);
+            assert.equal(columns.description, "2");
+            const fields = await shell.getChildren(columns);
+            assert.equal(fields.length, 2);
+            assert.equal(fields[0].icon, "column.key");
+            assert.deepEqual(fields[0].properties?.[0], { name: "Position", value: "1" });
+        });
+        console.log("PASS Expand_SampleTable_ShouldShowColumns");
+
         await step("open the default SQL editor", () => execute("cohesion.defaultAction", database));
         const editor = vscode.window.activeTextEditor;
         assert.ok(editor);
@@ -51,6 +70,61 @@ export async function run(): Promise<void> {
         const bound = await step("load CodeLens for the bound document", () => lenses(editor.document.uri));
         assert.ok(bound.some(lens => lens.range.start.line === 0 && lens.command?.command === "cohesion.runQuery"));
         assert.ok(bound.some(lens => lens.command?.title === database.label));
+        const document = editor.document;
+        const replace = async (text: string) => {
+            const end = document.positionAt(document.getText().length);
+            assert.ok(await editor.edit(edit => edit.replace(new vscode.Range(new vscode.Position(0, 0), end), text)));
+        };
+        const complete = async (text: string, offset: number) => {
+            await replace(text);
+            const result = await execute<vscode.CompletionList>("vscode.executeCompletionItemProvider",
+                document.uri, document.positionAt(offset));
+            return result.items.map(item => (typeof item.label === "string" ? item.label : item.label.label).toLowerCase());
+        };
+        await step("complete a table in the bound SQL editor", async () => {
+            const from = "SELECT * FROM ";
+            assert.ok((await complete(from, from.length)).includes("orders"));
+        });
+        console.log("PASS Completion_AfterFrom_ShouldOfferOrders");
+
+        await step("complete columns before the alias declaration", async () => {
+            const columns = await complete("SELECT o. FROM orders o", "SELECT o.".length);
+            assert.ok(columns.includes("id") && columns.includes("item"), columns.join(", "));
+        });
+        console.log("PASS Completion_AfterAlias_ShouldOfferOrderColumns");
+
+        const syntax = (uri = document.uri) => vscode.languages.getDiagnostics(uri)
+            .filter(problem => problem.source === "Cohesion Language Server");
+        const waitForSyntax = async (expected?: vscode.Range, uri = document.uri) => {
+            const ready = () => expected ? syntax(uri).length === 1 && syntax(uri)[0].range.isEqual(expected) : !syntax(uri).length;
+            const deadline = Date.now() + 10_000;
+            while (!ready() && Date.now() < deadline) {
+                await delay(50);
+            }
+            assert.ok(ready(), JSON.stringify(syntax(uri)));
+        };
+        await step("check syntax diagnostics and clearing after edits", async () => {
+            await replace("SELECT * FROM;");
+            await waitForSyntax(new vscode.Range(0, 13, 0, 14));
+            const [problem] = syntax();
+            assert.equal(problem.severity, vscode.DiagnosticSeverity.Error);
+            assert.ok(problem.range.isEqual(new vscode.Range(0, 13, 0, 14)), problem.message);
+            await replace("SELECT * FROM orders;");
+            await waitForSyntax();
+        });
+        console.log("PASS Diagnostics_InvalidSql_ShouldUnderlineMissingTableAndClearAfterFix");
+
+        await step("hover over the orders table", async () => {
+            const hovers = await execute<vscode.Hover[]>("vscode.executeHoverProvider",
+                document.uri, document.positionAt(document.getText().indexOf("orders") + 1));
+            const content = hovers.flatMap(hover => hover.contents)
+                .map(value => typeof value === "string" ? value : value.value).join(" ");
+            assert.match(content, /\bid\b/i);
+            assert.match(content, /\bitem\b/i);
+            await replace("");
+        });
+        console.log("PASS Hover_Orders_ShouldDescribeColumns");
+
         const sql = "SELECT 42 AS answer, 'x' AS label";
         assert.ok(await step("insert the SELECT query",
             () => editor.edit(edit => edit.insert(new vscode.Position(0, 0), sql))));
@@ -89,6 +163,23 @@ export async function run(): Promise<void> {
         assert.equal(shell.views.tabs.length, 4);
         console.log("PASS Save_BoundQuery_ShouldKeepTarget");
 
+        await step("verify saved document binding and duplicate suppression", async () => {
+            await vscode.window.showTextDocument(saved.document);
+            const text = "SELECT * FROM orders ORDER item;";
+            assert.ok(await saved.edit(edit => edit.replace(new vscode.Range(
+                new vscode.Position(0, 0), saved.document.positionAt(saved.document.getText().length)), text)));
+            const position = new vscode.Position(0, "SELECT * FROM ".length);
+            saved.selection = new vscode.Selection(position, position);
+            const tables = await execute<vscode.CompletionList>("vscode.executeCompletionItemProvider", uri, position);
+            assert.ok(tables.items.some(item => item.label === "orders"));
+            await waitForSyntax(new vscode.Range(0, 27, 0, 31), uri);
+            await execute("cohesion.runQuery");
+            const problems = vscode.languages.getDiagnostics(uri).filter(item => item.source?.startsWith("Cohesion"));
+            assert.equal(problems.length, 1, JSON.stringify(problems));
+            assert.equal(problems[0].source, "Cohesion Language Server");
+        });
+        console.log("PASS RunQuery_SavedSyntaxError_ShouldAppearOnce");
+
         // Only the isolated test profile receives these settings.
         await step("update saved connection settings", () => vscode.workspace.getConfiguration("cohesion").update("toolSettings", {
             "cohesion.database": {
@@ -102,6 +193,12 @@ export async function run(): Promise<void> {
         assert.deepEqual(savedConnections.map(node => node.label), ["Saved"]);
         const restartedLenses = await step("load CodeLens after restart", () => lenses(uri));
         assert.ok(restartedLenses.some(lens => lens.command?.command === "cohesion.tree.focus"));
+        await step("complete an unbound document after host restart", async () => {
+            const result = await execute<vscode.CompletionList>("vscode.executeCompletionItemProvider", uri,
+                new vscode.Position(0, "SELECT * FROM ".length));
+            assert.ok(result.items.some(item => item.label === "SELECT" && item.kind === vscode.CompletionItemKind.Keyword));
+            assert.ok(!result.items.some(item => item.label === "orders" && item.kind === vscode.CompletionItemKind.Struct));
+        });
         console.log("PASS Restart_NewSettings_ShouldReloadConnectionsAndClearBindings");
     } catch (error) {
         const diagnostics = activatedShell?.hostDiagnostics;

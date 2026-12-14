@@ -21,7 +21,7 @@ machine. See [Build and debug](../README.md) for prerequisites.
    page, or **JSON** to inspect the loaded rows. Use the arrow keys in a grid or on
    the tab strip. **Delete** on a tab releases the result. Click a message's line
    and column to select the range in the open source. The next run clears that
-   document's Problems entries.
+   document's execution diagnostics.
 5. Use the default action on **Connections** to add a connection. The form opens
    in an editor. Correct any highlighted field and submit again. File transfers use
    VS Code file pickers and cancellable progress notifications.
@@ -31,6 +31,14 @@ in an empty window. Use **Save As** for another location. A saved file contains 
 the query text. Normal Save keeps the live binding. If a new path cannot be associated
 with the original editor, or the document has closed, open a fresh query from the
 tree and copy in the text. Selecting another node never redirects an open query.
+
+## IntelliSense
+
+Open a query from the tree for suggestions from its database. In SQL, request
+completion after `FROM` or type a table alias followed by a dot. Hover over a
+table or column to inspect types. In GQL, try `MATCH (n:` for labels and `n.`
+for property keys. OQL suggests collections after `FROM`. Files opened without
+a target still get keywords and syntax errors as you type.
 
 ## Settings and recovery
 

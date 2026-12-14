@@ -35,13 +35,14 @@ query routing from node labels.
 - `src/Internal/Tree/` holds the Cohesion window, tree models, and command that opens the window.
 - `src/Internal/Results/` holds the Results window and its panel, form, and table models.
 - `src/Internal/Forms/` holds the modal form control and its XAML.
+- `src/Internal/Language/` connects Visual Studio's language client to the window's host.
 - `src/Internal/Documents/` defines query document types, stores document targets, and runs editor queries.
 - `src/Properties/` holds assembly attributes and error message resources.
 - `src/.vsextension/` holds the extension's string resources.
 
 ## Session lifetime
 
-Showing Cohesion starts the host lazily. The shell negotiates version 1 and refreshes only
+Showing Cohesion or activating a query document starts the host lazily. The shell negotiates version 1 and refreshes only
 the indicated branches. A manual restart disposes the prior client before starting another.
 
 ```mermaid
@@ -90,7 +91,7 @@ so that stale results cannot overwrite newer data. Theme resources and KnownMoni
 | --- | --- |
 | Node | The picker uses advertised tool order. Expansion loads a branch once. Root buttons and node menus use host actions. Double-click runs the default action. A command requests either a panel or command invocation according to its flag. Changes reload cached branches and restore expanded paths by id. Unknown icons get a fallback. |
 | Table | Each table builds a `XamlFragment` with an explicit themed header row. Header and cell grids share widths, alignment and horizontal scrolling. Names, types and values stay in bindings. Load more requests the next offset while `hasMore` is true. |
-| Properties and messages | The selected node supplies the details area. Panels show ordered name/value pairs and messages with severity, elapsed time and affected rows. Query ranges use the full submitted snapshot, including the text before a selection. The shell displays one-based lines and columns and selects the range on double-click for errors and warnings while the document is open. |
+| Properties and messages | The selected node's details start with Name and Type, followed by its ordered properties and description. Values wrap and can be selected and copied. Panels show ordered name/value pairs and messages with severity, elapsed time and affected rows. Query ranges use the full submitted snapshot, including the text before a selection. The shell displays one-based lines and columns and selects the range on double-click for errors and warnings while the document is open. |
 | Form | A [modal Remote UI dialog](https://learn.microsoft.com/visualstudio/extensibility/visualstudio-extensibility/recipes/prompts/dialogs) uses the host's submit label as its default action. Validation and host errors stay in the dialog. Numeric and Boolean inputs stay typed. File paths can use Browse. Mixed panels expose actions that open the same dialog with the original panel and node. |
 | File transfer | The [open or save dialog](https://learn.microsoft.com/visualstudio/extensibility/visualstudio-extensibility/recipes/prompts/file-directory-pickers) supplies an absolute path. The shell repeats the advertised command with the original arguments plus `path`. Cancel sends no follow-up. |
 | Open document | The shell writes initial text to a unique scratch file and calls `OpenTextDocumentAsync`. The target map stores language, tool and node independently of the file suffix. |
@@ -102,9 +103,21 @@ need no result tab. Automation names use node and field labels, action and tab t
 The host can evict retained data, in which case a paging error appears in the Cohesion window.
 
 The [editor document types](https://learn.microsoft.com/visualstudio/extensibility/visualstudio-extensibility/recipes/editor/editor)
-`Cohesion.SQL`, `Cohesion.OQL` and `Cohesion.GQL` derive from Code. Their `.csql`, `.coql` and
-`.cgql` extensions avoid SSDT's separate execution and connection UI. Phase 3 uses plain text.
-The phase 5 language server can attach to these types for coloring and completion.
+`Cohesion.SQL`, `Cohesion.OQL` and `Cohesion.GQL` derive from the VS 18.11 LSP base
+`code-languageserver-preview`. Their `.csql`, `.coql` and `.cgql` extensions avoid SSDT's
+separate execution and connection UI. The provider filters on all three document types.
+Run Query continues to use the active file name. No semantic coloring is registered.
+
+`QueryLanguageServerProvider` and the window share `ShellSession`. Both await the same
+initialization. The provider opens the local named pipe and returns an `IDuplexPipe`
+using the SDK's pipeline references. A disconnect or restart sets `Enabled` to false.
+Returning a null connection or receiving `ServerInitializationResult.Failed` also
+disables activation so Visual Studio does not repeatedly try the same endpoint.
+After the replacement host advertises an endpoint, the provider enables activation
+again. The SDK serializes these changes through its private `StartStopAsync` and
+`SetEnabledStateAsync` path. Visual Studio decides when to request the next connection.
+The document listener sends bind and unbind notifications in map mutation order,
+including both sides of a rename and all removals on restart.
 
 The Cohesion window and **View → Toolbars → Cohesion** share one toolbar with a single command,
 **Run Query**. **View → Other Windows → Cohesion** opens the window, and VS can restore it

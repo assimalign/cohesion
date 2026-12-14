@@ -59,13 +59,18 @@ versions. An illustrative request body for a client with no saved settings follo
 
 The host passes each tool its entry from `settings`, or an undefined element when
 absent. Its response advertises the contract, host version and descriptors, including
-each query tool's language list. The following payloads use the same envelope.
+each query tool's language list. The optional trailing `InitializeResult.LanguageServer`
+member is a local endpoint path. Only hosts with an `ILanguageTool` advertise it.
+The host omits the path from JSON when it has no language tool. The endpoint
+and the document binding notifications are optional in version 1.
 
 | Method | Parameters | Success |
 | --- | --- | --- |
 | `cohesion/tree/children` | `toolId`, optional `parent` | Ordered nodes |
 | `cohesion/panel/open` | `toolId`, `nodeId`, `actionId` | Panel |
 | `cohesion/command/invoke` | `toolId`, `commandId`, `arguments`, optional `nodeId` and `panelId` | Optional panel, message, changed nodes and document instruction |
+| `cohesion/document/bind` | `uri`, `toolId`, `language`, `targetNodeId` | Notification that adds or replaces a binding |
+| `cohesion/document/unbind` | `uri` | Notification that removes a binding |
 | `cohesion/query/execute` | `language`, `text`, `targetNodeId`, optional `selectionStart`, `selectionEnd` and `continueOnError` | Panel |
 | `cohesion/panel/rows` | `panelId`, `tableId`, `offset`, `count` | Rows, total count and `hasMore` |
 | `cohesion/panel/close` | `panelId` | Notification |
@@ -82,6 +87,21 @@ its original JSON type. A shell can display the short `text` beside a bar showin
 completed amount with an indeterminate indicator. The host sends at most one update
 per 100 ms per request and delivers the last distinct update before the response.
 
+## Query editor support
+
+An `ILanguageTool` extends `IQueryTool`. Its `AnalyzeAsync`, `CompleteAsync` and
+`HoverAsync` receive a `LanguageDocument` with the language id, complete text and
+optional bound node. The host translates editor positions into zero-based UTF-16
+offsets. A `TextRange` has an exclusive end. Tools return diagnostics, a completion
+list that can indicate missing items, or a Markdown description and its range.
+A null hover means there is no description. LSP types stay inside the host.
+
+Send binding notifications over the original tool stream whenever the editor map
+changes. On a move, unbind the old URI and bind the new one. Closing a document
+or clearing a session removes its binding. A language client can reconnect to the
+same endpoint and reopen its documents while the host retains the bindings. A host
+restart starts an empty map. Execution still supplies its own explicit target.
+
 ## Presentation and ownership
 
 `ToolView` declares the `kind` discriminator. The concrete node and open-document
@@ -92,12 +112,18 @@ requests identify the panel without a tool id. The Database tool generates GUIDs
 Reusing an id replaces that panel's contents.
 
 - `node` supplies a stable opaque identifier, label, optional description, context,
-  expandability and actions. Use `isDefault` on double-click. An action with
+  expandability, actions and optional ordered `properties`. The details area shows
+  Name, Type and the properties in order, followed by the description. The description
+  also supplies the short text beside the tree label. Omit null descriptions and
+  properties from JSON. This optional member uses contract version 1. Use `isDefault`
+  for the default action. An action with
   `invokesCommand` calls the command method with an arguments object, empty when
   appropriate. Other actions request a panel. The shell maps the semantic icons
   `database`, `table`, `view`, `folder`, `collection`, `graph`, `key`, `container`,
   `blob`, `connection`, `local`, `running`, `refresh`, `info`, `lock`, `model.sql`,
-  `model.documents`, `model.graph`, `model.keyvalue` and `model.blob` to local artwork.
+  `model.documents`, `model.graph`, `model.keyvalue`, `model.blob`, `column`, `column.key`,
+  `key.primary`, `key.foreign`, `key.unique`, `index`, `constraint`, `sequence`,
+  `function`, `type`, `label` and `relationship` to local artwork.
   Icon ids are open strings so the shell can choose a fallback for an unfamiliar icon.
 - `table` uses display strings and ordered columns with `left`, `center` or `right`
   alignment. A tool can stop formatting after 10,000 rows and report the original
@@ -146,4 +172,4 @@ The Database tool uses the same contract for **Running locally** and manual **Co
 Changes to [local connection files](../../Assimalign.Cohesion.Ide.Database/docs/DESIGN.md#running-locally)
 refresh the `local` node. The Visual Studio shell reads tool settings at initialization.
 Interactive connections last until shutdown. Credential storage remains outside this contract.
-Phase 5 adds the language server and wire listing verbs.
+Additional wire listing verbs remain deferred.

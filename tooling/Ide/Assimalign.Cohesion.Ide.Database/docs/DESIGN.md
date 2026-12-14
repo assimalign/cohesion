@@ -3,8 +3,8 @@
 ## Intent and family map
 
 Each IDE window has its own `DatabaseTool`. The implementation lives in the host so both
-shells use identical clients, parsers and value formatting. Only display data and command
-arguments cross the IDE boundary. The tool speaks the same Database protocol as an application
+shells use identical clients, parsers and value formatting. Shells send editor snapshots
+and commands to the host. The tool speaks the same Database protocol as an application
 running outside the IDE.
 
 The host references the tool and the contract. The tool references the contract and its wire
@@ -24,7 +24,7 @@ flowchart LR
 | Project | Role |
 | --- | --- |
 | `Assimalign.Cohesion.Ide.Host` | Owns the tool, routes requests and retains panel rows. |
-| `Assimalign.Cohesion.Ide` | Owns `IQueryTool`, the views and the JSON wire shapes. |
+| `Assimalign.Cohesion.Ide` | Owns `IQueryTool`, `ILanguageTool`, the views and the JSON wire shapes. |
 | `Assimalign.Cohesion.Ide.Database` | Binds tree actions and editor requests to typed clients. |
 | `Assimalign.Cohesion.Database.Client` and the five model clients | Own connection settings, pooling, handshakes and exchanges. |
 | `Assimalign.Cohesion.Database.Language` and SQL, Documents and Graph language packages | Supply the shared lexer and local parsers. |
@@ -42,6 +42,8 @@ metadata.
 
 - `src/` holds the `DatabaseTool.cs` entry point.
 - `src/Internal/Workspace/` manages database workspaces, the local database tree, and model icons.
+- `src/Internal/Metadata/` reads SQL and Graph catalog rows and keeps per-connection records keyed by catalog identity.
+- `src/Internal/Language/` provides syntax analysis, completion and hover for query documents.
 - `src/Internal/Query/` runs queries, splits scripts, and formats result values.
 - `src/Internal/Blob/` implements blob browsing and reports transfer progress.
 - `src/Internal/KeyValue/` implements key-value browsing and commands.
@@ -135,24 +137,41 @@ writes are never replayed. A lost connection can lose transaction state.
 the rental and client. Shutdown completes the change stream and disposes every remaining
 workspace. Adding or removing a connection returns the Connections node in `changedNodes`.
 Opening a container returns its database node there. These commands send no separate tree
-notification. Successful catalog DDL in a query reports the database node through
-`WatchChangesAsync`, the same stream that reports changes to **Running locally**.
+notification. A query that can change the catalog clears the workspace's cache and reports
+the database node through `WatchChangesAsync`, the same stream that reports changes to
+**Running locally**. Listing a saved or local database uses connection information already
+in the workspace.
 
 ## Tree and execution
 
 Local and manual databases share the same workspace actions and catalog queries. SQL reads
-`INFORMATION_SCHEMA.SCHEMATA` in name order so even an empty schema appears. It hides the
-reserved `INFORMATION_SCHEMA` and `COHESION_SCHEMA` namespaces. Each schema has **Tables**
-and **Views** folders. Expanding one queries `INFORMATION_SCHEMA.TABLES` with the schema
-name and relation type bound as parameters. The results show only the relation names.
-An unavailable catalog produces **Catalog unavailable** under the requested node.
+`INFORMATION_SCHEMA.SCHEMATA` in name order and hides the two reserved virtual namespaces.
+Each schema has **Tables**, **Views** and **Sequences**. Database-level **Functions**, **Types**
+and **Domains** appear when their SQL-defined rows exist. The Types folder filters for
+non-domain rows. Folders show their count beside the label and expand only when they have
+children.
 
-The schema id is `{database}/schema/{escaped schema}`. A folder adds `/tables` or `/views`
-and a relation adds `/{escaped name}`. Escaping each segment keeps slashes in names
-distinct from path separators. **Select first 100 rows** runs a schema-qualified query.
-Preview queries quote each server-provided identifier separately, double embedded quotes
-and use `LIMIT 100`. An incoming node id can select a known preview but cannot supply
-statement text. Documents uses `GetCollectionsAsync`.
+Expanding a table loads its columns, keys, checks and indexes in one series of queries
+filtered to the table. The reader resolves referenced keys through the constraint and key
+column views. When a constraint name identifies multiple tables in the catalog, it shows
+details only where those rows agree. Indexes use `COHESION_SCHEMA.INDEXES` and its key and
+included column ordinals. Column details show length for character and binary types,
+precision and scale for NUMERIC and DECIMAL, and datetime precision for time and timestamp
+types when the catalog supplies those values. Views show their definition in details and
+load their columns on expansion. The workspace maps cached records to node properties.
+The next fetch of a database's children clears the cache before reading again. Catalog
+reads use the same serial session gate as Run Query.
+
+The schema id is `{database}/schema/{escaped schema}`. A relation keeps its id under
+`/tables` or `/views` and its **Select first 100 rows** action. Graph groups the results of
+`SHOW` under **Labels**, **Relationship types**, **Indexes** and **Constraints**. The
+workspace attaches property keys to their definitions by identity. On database expansion,
+`SHOW CURRENT GRAPH TYPE` supplies the **Graph type** leaf before the folders when the
+database has set a type. Its details show the mode and canonical definition. A label or
+relationship type can preview its first 100 matches. SQL and GQL previews double embedded
+quotes in each server-provided identifier, and their node ids escape each segment. An
+incoming node id selects a registered preview. Documents uses `GetCollectionsAsync`.
+An unavailable catalog produces **Catalog unavailable** under the requested node.
 
 `database.query.new` opens a document with the database id and `sql`, `oql` or `gql`. File names
 and extensions play no role. Selection offsets form a half-open UTF-16 range. The shared
@@ -182,6 +201,36 @@ Display conversion stops allocating rows at 10,000 per table. Materialized query
 key scans may already occupy more memory in their clients. Paths and blob lists are drained for
 their true counts and clean exchange completion. The host pages the retained rows, reports
 truncation and releases them when the shell closes the panel or the host evicts it.
+
+## Editing query documents
+
+`DatabaseTool` implements `ILanguageTool`. Analysis splits the entire snapshot with
+`ScriptSplitter` and shares Run Query's parser factory and diagnostic range mapping.
+It returns parser errors without executing statements or looking up names. An unbound
+document also gets keywords. It needs no database session.
+
+The public `TokenLexer` and each language's `QueryLanguageProfile` handle incomplete
+text, quoting, comments and statement boundaries. The vocabulary uses profile keywords
+plus contextual OQL verbs and GQL EXPLAIN. SQL also uses profile function names and
+the catalog's SQL-defined functions. Completion scans the rest of the statement for
+FROM and JOIN aliases. With multiple sources it requires a qualifier for columns.
+Top-level commas in FROM lists introduce another relation. SQL identifiers, including
+quoted names, use ordinal case-insensitive comparisons. Column queries and cache keys
+use the matched catalog spelling. Graph labels and relationship types remain case-sensitive.
+Non-default SQL schemas qualify inserts unless the user has already supplied the
+schema. Identifier insertion preserves case and doubles embedded quotes.
+
+The tree and the editor share a column cache for tables and views. A first column
+request can read just the columns, leaving constraints and indexes for tree expansion.
+Table hover lists up to 30 columns with the same summaries used by the tree. Graph
+patterns select label or relationship definitions, and a declared variable limits
+property keys to its definition. The source is `SHOW PROPERTY KEYS`. The Documents
+client supplies collection names. No document fields are inferred.
+
+Only a holder of the workspace gate loads or invalidates metadata. If the gate is busy
+for 1.5 seconds, the editor reads already published results without using the wire.
+Completion includes keywords and marks this list incomplete. Cancellation interrupts
+the wait. Refresh and successful catalog-changing statements clear all these entries.
 
 ## Browser commands
 
@@ -217,6 +266,5 @@ The shared view vocabulary lets a shell render these actions without model-speci
 
 Current clients send a principal without credential evidence. The Visual Studio shell reads
 connection settings on startup and keeps form additions in the host session. Integration with
-IDE secret stores remains deferred. Phase 5 brings the language
-server and additional wire listing verbs, including the support needed to discover databases
-and blob containers. Database Studio remains separate until then.
+IDE secret stores and additional wire listing verbs to discover databases and blob containers
+remain deferred. Database Studio remains separate.

@@ -2,6 +2,7 @@ import * as assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ToolNode } from "../src/host/protocol";
 import { actions, Branches, item } from "../src/tree/tree";
+import { detailRows } from "../src/web/details";
 
 const root: ToolNode = {
     kind: "node", id: "abc:/root", context: "schema", label: "Root", icon: "folder",
@@ -38,6 +39,26 @@ test("Item_DatabaseModelIcon_ShouldUseItsCodicon", () => {
     for (const [id, codicon] of Object.entries(modelIcons)) {
         assert.equal(item({ ...root, icon: id }).icon, codicon, id);
     }
+});
+
+test("Item_CatalogIcon_ShouldUseItsCodicon", () => {
+    const catalogIcons = {
+        column: "symbol-field", "column.key": "key",
+        "key.primary": "key", "key.foreign": "link", "key.unique": "verified",
+        index: "list-tree", constraint: "checklist", sequence: "list-ordered",
+        function: "symbol-function", type: "symbol-type-parameter", label: "tag", relationship: "arrow-right"
+    };
+    for (const [id, codicon] of Object.entries(catalogIcons)) {
+        assert.equal(item({ ...root, icon: id }).icon, codicon, id);
+    }
+});
+
+test("DetailRows_WithCatalogProperties_ShouldKeepTheirOrderAndText", () => {
+    const fields = [{ name: "Name", value: "Root" }, { name: "Type", value: "schema" }];
+    const properties = [{ name: "Definition", value: 'SELECT "<title>"\nFROM t' }, { name: "Updatable", value: "No" }];
+
+    assert.deepEqual(detailRows(root), fields);
+    assert.deepEqual(detailRows({ ...root, properties }), [...fields, ...properties]);
 });
 
 test("Refresh_ChangedParent_ShouldDropOnlyCachedDescendants", async () => {

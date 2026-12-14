@@ -23,8 +23,9 @@ internal sealed class TreeNodeModel : NotifyPropertyChangedObject
         Id = node.Id;
         Label = node.Label;
         Description = node.Description;
-        Context = node.Context;
         Icon = node.Icon;
+        Details = [new("Name", node.Label), new("Type", node.Context),
+            .. (node.Properties ?? []).Select(property => new TreeProperty(property.Name, property.Value))];
         Actions = node.Actions.Select(action => new TreeAction(action.Title, action.Icon, action.IsDefault,
             new AsyncCommand((_, _, token) => tree.InvokeAsync(tool, this, action, token)))).ToArray();
         DefaultAction = Actions.FirstOrDefault(action => action.IsDefault)?.Command;
@@ -53,7 +54,7 @@ internal sealed class TreeNodeModel : NotifyPropertyChangedObject
     public string? Description { get; }
 
     [DataMember]
-    public string Context { get; } = string.Empty;
+    public TreeProperty[] Details { get; } = [];
 
     [DataMember]
     public string Icon { get; } = "info";
@@ -99,6 +100,11 @@ internal sealed class TreeNodeModel : NotifyPropertyChangedObject
         }
     }
 }
+
+[DataContract]
+internal sealed record TreeProperty(
+    [property: DataMember] string Name,
+    [property: DataMember] string Value);
 
 [DataContract]
 internal sealed record TreeAction(

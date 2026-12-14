@@ -20,6 +20,7 @@ export interface InitializeRequest {
 export interface InitializeResult {
     contractVersion: number;
     hostVersion: string;
+    languageServer?: string;
     tools: ToolDescriptor[];
 }
 
@@ -114,6 +115,7 @@ export interface ToolNode {
     context: string;
     actions: ToolAction[];
     description?: string;
+    properties?: ToolProperty[];
 }
 
 export interface ToolAction {

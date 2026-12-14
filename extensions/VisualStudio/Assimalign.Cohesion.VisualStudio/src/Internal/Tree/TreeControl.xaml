@@ -15,6 +15,14 @@
                 <Setter Property="Padding" Value="5,2" />
                 <Setter Property="Margin" Value="0,0,4,0" />
             </Style>
+            <Style x:Key="DetailsValue" TargetType="TextBox">
+                <Setter Property="IsReadOnly" Value="True" />
+                <Setter Property="TextWrapping" Value="Wrap" />
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="Foreground" Value="{DynamicResource {x:Static colors:EnvironmentColors.ToolWindowTextBrushKey}}" />
+                <Setter Property="BorderThickness" Value="0" />
+                <Setter Property="Padding" Value="0" />
+            </Style>
             <Style x:Key="NodeStyle" TargetType="TreeViewItem"
                    BasedOn="{StaticResource {x:Static shell:VsResourceKeys.ThemedDialogTreeViewItemStyleKey}}">
                 <Setter Property="IsExpanded" Value="{Binding Expanded, Mode=TwoWay}" />
@@ -46,6 +54,42 @@
                     </DataTrigger>
                     <DataTrigger Binding="{Binding Icon}" Value="key">
                         <Setter Property="Moniker" Value="{x:Static catalog:KnownMonikers.Key}" />
+                    </DataTrigger>
+                    <DataTrigger Binding="{Binding Icon}" Value="column">
+                        <Setter Property="Moniker" Value="{x:Static catalog:KnownMonikers.DatabaseColumn}" />
+                    </DataTrigger>
+                    <DataTrigger Binding="{Binding Icon}" Value="column.key">
+                        <Setter Property="Moniker" Value="{x:Static catalog:KnownMonikers.KeyColumn}" />
+                    </DataTrigger>
+                    <DataTrigger Binding="{Binding Icon}" Value="key.primary">
+                        <Setter Property="Moniker" Value="{x:Static catalog:KnownMonikers.Key}" />
+                    </DataTrigger>
+                    <DataTrigger Binding="{Binding Icon}" Value="key.foreign">
+                        <Setter Property="Moniker" Value="{x:Static catalog:KnownMonikers.ForeignKey}" />
+                    </DataTrigger>
+                    <DataTrigger Binding="{Binding Icon}" Value="key.unique">
+                        <Setter Property="Moniker" Value="{x:Static catalog:KnownMonikers.UniqueKey}" />
+                    </DataTrigger>
+                    <DataTrigger Binding="{Binding Icon}" Value="index">
+                        <Setter Property="Moniker" Value="{x:Static catalog:KnownMonikers.ClusteredIndex}" />
+                    </DataTrigger>
+                    <DataTrigger Binding="{Binding Icon}" Value="constraint">
+                        <Setter Property="Moniker" Value="{x:Static catalog:KnownMonikers.CheckConstraint}" />
+                    </DataTrigger>
+                    <DataTrigger Binding="{Binding Icon}" Value="sequence">
+                        <Setter Property="Moniker" Value="{x:Static catalog:KnownMonikers.Sequence}" />
+                    </DataTrigger>
+                    <DataTrigger Binding="{Binding Icon}" Value="function">
+                        <Setter Property="Moniker" Value="{x:Static catalog:KnownMonikers.UserFunction}" />
+                    </DataTrigger>
+                    <DataTrigger Binding="{Binding Icon}" Value="type">
+                        <Setter Property="Moniker" Value="{x:Static catalog:KnownMonikers.UserDefinedDataType}" />
+                    </DataTrigger>
+                    <DataTrigger Binding="{Binding Icon}" Value="label">
+                        <Setter Property="Moniker" Value="{x:Static catalog:KnownMonikers.Tag}" />
+                    </DataTrigger>
+                    <DataTrigger Binding="{Binding Icon}" Value="relationship">
+                        <Setter Property="Moniker" Value="{x:Static catalog:KnownMonikers.Relationship}" />
                     </DataTrigger>
                     <DataTrigger Binding="{Binding Icon}" Value="container">
                         <Setter Property="Moniker" Value="{x:Static catalog:KnownMonikers.Container}" />
@@ -221,21 +265,36 @@
                 <TextBlock Text="Properties" FontWeight="SemiBold" Margin="0,0,0,5" />
                 <TextBlock x:Name="Hint" Text="Select a node to see its properties." TextWrapping="Wrap"
                            Opacity="0.8" Visibility="Collapsed" />
-                <Grid x:Name="Details">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="*" />
-                    </Grid.ColumnDefinitions>
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                    </Grid.RowDefinitions>
-                    <TextBlock Text="Name" Margin="0,0,14,3" Opacity="0.8" />
-                    <TextBlock Grid.Column="1" Text="{Binding Label}" TextWrapping="Wrap" />
-                    <TextBlock Grid.Row="1" Text="Type" Opacity="0.8" />
-                    <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding Context}" TextWrapping="Wrap" />
-                </Grid>
-                <TextBlock Text="{Binding Description}" TextWrapping="Wrap" />
+                <ScrollViewer x:Name="Details" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" MaxHeight="240">
+                    <StackPanel>
+                        <ItemsControl ItemsSource="{Binding Details}" Grid.IsSharedSizeScope="True">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Grid Margin="0,0,0,3">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" MaxWidth="130" SharedSizeGroup="DetailLabels" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="{Binding Name}" TextWrapping="Wrap" Margin="0,0,14,0" Opacity="0.8" />
+                                        <TextBox Grid.Column="1" Text="{Binding Value, Mode=OneWay}" AutomationProperties.Name="{Binding Name}"
+                                                 Style="{StaticResource DetailsValue}" />
+                                    </Grid>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                        <TextBox Text="{Binding Description, Mode=OneWay}" AutomationProperties.Name="Description">
+                            <TextBox.Style>
+                                <Style TargetType="TextBox" BasedOn="{StaticResource DetailsValue}">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding Description}" Value="{x:Null}">
+                                            <Setter Property="Visibility" Value="Collapsed" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBox.Style>
+                        </TextBox>
+                    </StackPanel>
+                </ScrollViewer>
             </StackPanel>
         </Border>
 

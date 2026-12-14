@@ -66,6 +66,59 @@ further requests. The `cohesion/exit` notification or end of stdin terminates th
 The same teardown runs once on an abrupt disconnect. Tools must observe cancellation
 because cleanup waits for them to finish before disposing shared resources.
 
+## Language server
+
+After tool configuration, a host with a language tool opens a second stream endpoint
+and includes its path in the initialize reply. If creation fails, the host logs one
+line to stderr and omits the endpoint. The tree and Run Query remain available.
+Standard streams continue to carry only the tool protocol. The LSP connection uses the same byte-counted `RpcFraming`
+and JSON-RPC envelopes with a private, source-generated `LanguageJsonContext`.
+
+The shell sends bindings over stdio. The language server looks up the binding
+for each request and uses the tool instance that also handles Run Query.
+
+```mermaid
+sequenceDiagram
+    participant Shell
+    participant Host
+    participant Tool
+    Shell->>Host: cohesion/initialize on stdio
+    Host-->>Shell: Tools and local endpoint
+    Shell->>Host: LSP initialize on the local stream
+    Host-->>Shell: Capabilities
+    Shell->>Host: cohesion/document/bind on stdio
+    Shell->>Host: LSP didOpen and completion
+    Host->>Tool: CompleteAsync with snapshot and target
+    Tool-->>Host: Candidates from the shared catalog
+    Host-->>Shell: LSP completion list
+```
+
+Windows uses one asynchronous named pipe instance with `CurrentUserOnly`. Unix uses
+a socket in a private directory created with mode 0700 under `/tmp`. The short path
+fits the macOS socket address limit. Each pipe or socket name has 128 random bits.
+Another ordinary user cannot traverse the directory or open the pipe. The boundary
+is the OS account, so another process running as that account could use an idle
+endpoint if it learned the path. The Unix listener closes on accept and binds again
+after disconnect. Windows disconnects the instance before accepting another client.
+If disconnect fails, the host disposes that instance and recreates the same named pipe.
+Shutdown, EOF and process exit release the endpoint. Unix also handles SIGINT, SIGHUP
+and SIGTERM because a native host can terminate without a managed exit event.
+
+The host keeps document bindings across language client restarts. File keys use
+normalized local paths and ignore case on Windows. Other URI schemes compare exactly.
+A binding selects the tool, language and target. Without one the host checks the
+`.csql`, `.coql` and `.cgql` suffixes before trying the client language id.
+
+An LSP session negotiates UTF-16 positions, full synchronization with open and close,
+completion triggered by `.` or `:`, and hover. Open and change replace an immutable
+snapshot and start a 300 ms delay. Another edit cancels the old work. Analysis
+publishes the current version's complete diagnostic list. Close clears that URI.
+The request loop keeps reading cancellations while completion and hover run, and a
+single writer serializes frames. Unknown requests receive MethodNotFound. Save,
+initialized and unknown notifications need no reply. Shutdown drains workers before
+replying and exit ends only this client connection. A malformed length also closes
+only this stream, leaving a fresh client free to reconnect.
+
 ## Transport and results
 
 After opening the raw standard output stream, `Program` redirects `Console.Out` to
@@ -111,5 +164,4 @@ tree requests. It owns [connection file discovery](../../Assimalign.Cohesion.Ide
 and sends changes for `local` through the window's existing subscription.
 The [Visual Studio shell](../../../../extensions/VisualStudio/Assimalign.Cohesion.VisualStudio/docs/DESIGN.md)
 selects a native host by OS architecture and forwards settings once per session.
-Credential storage remains deferred. The language server and additional wire listing verbs belong to
-phase 5. The tool host does not claim file extensions.
+Credential storage and additional wire listing verbs remain deferred. The shells register file extensions.

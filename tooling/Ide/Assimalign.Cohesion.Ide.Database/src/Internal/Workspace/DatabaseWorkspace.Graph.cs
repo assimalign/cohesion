@@ -1,0 +1,69 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace Assimalign.Cohesion.Ide.Database.Internal;
+
+internal sealed partial class DatabaseWorkspace
+{
+    private async ValueTask<IReadOnlyList<ToolNode>> GetGraphChildrenAsync(CancellationToken cancellationToken = default)
+    {
+        var graph = await _catalog.GetGraphAsync(cancellationToken).ConfigureAwait(false);
+        var children = new List<ToolNode>();
+        if (graph.Type is { } type)
+        {
+            ToolNodeId graphType = $"{_database.Id}/graph-type";
+            _catalogChildren[graphType] = [];
+            children.Add(new ToolNode(graphType, "Graph type", "type", false, "graph-type", [],
+                Properties: Properties(("Mode", type.Mode), ("Definition", type.Definition))));
+        }
+
+        ToolNodeId labels = $"{_database.Id}/labels";
+        ToolNodeId relationships = $"{_database.Id}/relationships";
+        ToolNodeId indexes = $"{_database.Id}/indexes";
+        ToolNodeId constraints = $"{_database.Id}/constraints";
+        children.AddRange(
+        [
+            CatalogFolder(labels, "Labels", "labels", [.. graph.Labels.Select(label => GraphDefinitionNode(labels, label, false))]),
+            CatalogFolder(relationships, "Relationship types", "relationships",
+                [.. graph.RelationshipTypes.Select(relationship => GraphDefinitionNode(relationships, relationship, true))]),
+            CatalogFolder(indexes, "Indexes", "indexes", [.. graph.Indexes.Select(index =>
+                new ToolNode($"{indexes}/{Uri.EscapeDataString(index.Name)}", index.Name, "index", false, "index", [],
+                    $"{index.Label} ({index.Property})", Properties(("Database name", index.Database), ("Label ID", index.LabelId.ToString()),
+                        ("Label name", index.Label), ("Index name", index.Name), ("Property key", index.Property), ("Unique", YesNo(index.Unique)))))]),
+            CatalogFolder(constraints, "Constraints", "constraints", [.. graph.Constraints.Select(constraint =>
+                new ToolNode($"{constraints}/{Uri.EscapeDataString(constraint.Name)}", constraint.Name, "constraint", false, "constraint", [],
+                    $"{constraint.DefinitionName} ({constraint.Property})", Properties(("Database name", constraint.Database),
+                        ("Definition type", constraint.DefinitionType), ("Definition ID", constraint.DefinitionId.ToString()),
+                        ("Definition name", constraint.DefinitionName), ("Constraint name", constraint.Name), ("Property key", constraint.Property),
+                        ("Data type", constraint.DataType ?? "Untyped"), ("Required", YesNo(constraint.Required)))))]),
+        ]);
+        return children;
+    }
+
+    private ToolNode GraphDefinitionNode(ToolNodeId folder, GraphDefinitionMetadata definition, bool relationship)
+    {
+        ToolNodeId id = $"{folder}/{Uri.EscapeDataString(definition.Name)}";
+        string icon = relationship ? "relationship" : "label";
+        var action = relationship
+            ? new ToolAction("database.query.matchRelationships", "Match first 100 relationships", icon, true)
+            : new ToolAction("database.query.matchNodes", "Match first 100 nodes", icon, true);
+        string name = Quote(definition.Name);
+        _previews[id] = (action.Id, relationship
+            ? $"MATCH ()-[r:{name}]->() RETURN r LIMIT 100;"
+            : $"MATCH (n:{name}) RETURN n LIMIT 100;");
+        _catalogChildren[id] = [.. definition.Properties.Select(property =>
+        {
+            ToolNodeId key = $"{id}/{Uri.EscapeDataString(property.Name)}";
+            _catalogChildren[key] = [];
+            string dataType = property.DataType ?? "Untyped";
+            return new ToolNode(key, property.Name, "column", false, "property", [],
+                dataType.ToLowerInvariant() + (property.Required ? ", required" : ""),
+                Properties(("Data type", dataType), ("Required", YesNo(property.Required))));
+        })];
+        return new ToolNode(id, definition.Name, icon, definition.Properties.Count != 0, icon, [action],
+            Number(definition.Properties.Count), Properties(("Database name", definition.Database), ("ID", definition.Id.ToString())));
+    }
+}

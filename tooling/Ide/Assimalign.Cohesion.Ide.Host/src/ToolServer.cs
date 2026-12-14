@@ -26,7 +26,12 @@ public static class ToolServer
     /// <exception cref="ArgumentNullException">A stream or the tool list is null.</exception>
     /// <exception cref="IOException">A transport operation failed.</exception>
     /// <exception cref="OperationCanceledException">The caller cancelled the transport.</exception>
-    public static async Task RunAsync(Stream input, Stream output, IReadOnlyList<ITool> tools,
+    public static Task RunAsync(Stream input, Stream output, IReadOnlyList<ITool> tools,
+        CancellationToken cancellationToken = default)
+        => RunAsync(input, output, tools, static bindings => new LanguageEndpoint(bindings), cancellationToken);
+
+    internal static async Task RunAsync(Stream input, Stream output, IReadOnlyList<ITool> tools,
+        Func<LanguageBindings, LanguageEndpoint> createEndpoint,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(input);
@@ -36,7 +41,7 @@ public static class ToolServer
         // Only this reader writes frames. Backpressure applies to tool notifications too.
         Channel<byte[]> frames = Channel.CreateBounded<byte[]>(new BoundedChannelOptions(16) { SingleReader = true });
         using var transport = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        var session = new ToolSession(tools, frames.Writer, transport.Token);
+        var session = new ToolSession(tools, frames.Writer, createEndpoint, transport.Token);
         Task receive = Task.Run(() => session.ReceiveAsync(input, transport.Token));
         try
         {

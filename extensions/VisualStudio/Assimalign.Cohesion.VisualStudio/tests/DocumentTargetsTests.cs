@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -19,6 +21,35 @@ namespace Assimalign.Cohesion.VisualStudio.Tests;
 /// </summary>
 public sealed class DocumentTargetsTests
 {
+    /// <summary>Binding notifications keep escaped file URIs and follow document lifetime in order.</summary>
+    /// <returns>The notification check.</returns>
+    [Fact(DisplayName = "Cohesion Test [VisualStudio] - Targets: Should notify the host on bind, rename, close and clear")]
+    public async Task Remember_WithDocumentEvents_ShouldNotifyUsingEscapedUrisAsync()
+    {
+        // Arrange
+        using var targets = new DocumentTargets();
+        var before = new Uri(Path.Combine(Path.GetTempPath(), "before #1.csql"));
+        var after = new Uri(Path.Combine(Path.GetTempPath(), "after %.cgql"));
+        var events = new List<RpcRequest>();
+        targets.Changed += events.Add;
+
+        // Act
+        targets.Remember(before, "db", new("sql", "target"));
+        await targets.RenamedAsync(new RenamedDocumentEventArgs(after, before), CancellationToken.None);
+        await targets.ClosedAsync(new DocumentEventArgs(after), CancellationToken.None);
+        targets.Remember(before, "db", new("sql", "next"));
+        targets.Clear();
+
+        // Assert
+        events.Select(item => item.Method).ShouldBe(["cohesion/document/bind", "cohesion/document/unbind",
+            "cohesion/document/bind", "cohesion/document/unbind", "cohesion/document/bind", "cohesion/document/unbind"]);
+        events.Select(item => item.Params.GetProperty("uri").GetString()).ShouldBe([before.AbsoluteUri, before.AbsoluteUri,
+            after.AbsoluteUri, after.AbsoluteUri, before.AbsoluteUri, before.AbsoluteUri]);
+        events[2].Params.Deserialize(IdeJsonContext.Default.DocumentBind).ShouldBe(new DocumentBind(after.AbsoluteUri, "db", "sql", "target"));
+        events[0].Params.GetProperty("uri").GetString().ShouldNotBeNull().ShouldContain("%20%231");
+        events[5].Params.Deserialize(IdeJsonContext.Default.DocumentUnbind).ShouldBe(new DocumentUnbind(before.AbsoluteUri));
+    }
+
     /// <summary>
     /// Save As keeps the original target, while closing and reopening the path loses it.
     /// </summary>

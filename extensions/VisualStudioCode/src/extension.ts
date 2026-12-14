@@ -1,5 +1,6 @@
 import { isAbsolute } from "node:path";
 import * as vscode from "vscode";
+import { documentSelector, languageClient } from "./language/client";
 import { Editors } from "./query/editors";
 import type { RowPage, ToolDescriptor, ToolNode, TreeChanged } from "./host/protocol";
 import { RpcClient } from "./host/rpc";
@@ -30,8 +31,9 @@ class Shell implements vscode.TreeDataProvider<ToolNode> {
     readonly tree: vscode.TreeView<ToolNode>;
     readonly views: Views;
     private readonly editors: Editors;
-    private readonly output = vscode.window.createOutputChannel("Cohesion");
+    private readonly output = vscode.window.createOutputChannel("Cohesion", { log: true });
     private client?: RpcClient;
+    private language?: ReturnType<typeof languageClient>;
     private session?: Session;
     private branches?: Branches;
     private tools: ToolDescriptor[] = [];
@@ -42,7 +44,7 @@ class Shell implements vscode.TreeDataProvider<ToolNode> {
 
     constructor(private readonly context: vscode.ExtensionContext) {
         this.tree = vscode.window.createTreeView("cohesion.tree", { treeDataProvider: this });
-        this.editors = new Editors(context);
+        this.editors = new Editors(context, (method, params) => this.client?.notify(method, params));
         this.views = new Views(context, {
             rows: async request => {
                 if (!this.session) {
@@ -53,7 +55,13 @@ class Shell implements vscode.TreeDataProvider<ToolNode> {
             close: id => this.session?.client.closePanel(id)
         });
         const command = vscode.commands.registerCommand;
+        const open = (document: vscode.TextDocument) => {
+            if (vscode.languages.match(documentSelector, document)) {
+                void this.start();
+            }
+        };
         context.subscriptions.push(
+            vscode.workspace.onDidOpenTextDocument(open),
             this.tree, this.output, this.changed,
             this.tree.onDidChangeSelection(event => this.views.details(event.selection[0])),
             this.tree.onDidChangeVisibility(event => {
@@ -75,6 +83,7 @@ class Shell implements vscode.TreeDataProvider<ToolNode> {
                 }
             })
         );
+        vscode.workspace.textDocuments.forEach(open);
     }
 
     get hostDiagnostics() {
@@ -169,6 +178,7 @@ class Shell implements vscode.TreeDataProvider<ToolNode> {
         this.state("starting");
         this.editors.clear();
         this.views.clear();
+        await this.stopLanguage();
         await previous?.stop();
         if (this.stopped) {
             return;
@@ -199,6 +209,17 @@ class Shell implements vscode.TreeDataProvider<ToolNode> {
             if (this.stopped) {
                 return;
             }
+            if (result.languageServer) {
+                this.language = languageClient(result.languageServer, this.output);
+                try {
+                    await this.language.start();
+                } catch (error) {
+                    this.output.appendLine("Language server startup failed. " + String(error));
+                }
+                if (this.stopped || this.hasFailed) {
+                    return;
+                }
+            }
             this.tools = result.tools;
             this.session = new Session(client, this.views, this.editors,
                 () => this.session?.client === client && !this.stopped,
@@ -217,6 +238,7 @@ class Shell implements vscode.TreeDataProvider<ToolNode> {
 
     private failed(reason: string): void {
         this.hasFailed = true;
+        void this.stopLanguage();
         void this.client?.stop();
         this.editors.clear();
         this.views.details();
@@ -235,8 +257,22 @@ class Shell implements vscode.TreeDataProvider<ToolNode> {
         });
     }
 
+    private async stopLanguage(): Promise<void> {
+        const language = this.language;
+        this.language = undefined;
+        try {
+            await language?.dispose();
+        } catch (error) {
+            if (!this.stopped) {
+                this.output.appendLine(String(error));
+            }
+        }
+    }
+
     async stop(): Promise<void> {
         this.stopped = true;
+        this.editors.clear();
+        await this.stopLanguage();
         await this.client?.stop();
     }
 }

@@ -1,27 +1,32 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Net;
 using System.Threading;
 using System.Threading.Tasks;
 
-using Assimalign.Cohesion.Database.Documents.Client;
-using Assimalign.Cohesion.Database.Sql.Client;
+using Assimalign.Cohesion.Database.Documents.Language;
+using Assimalign.Cohesion.Database.Graph.Language;
+using Assimalign.Cohesion.Database.Language;
+using Assimalign.Cohesion.Database.Sql.Language;
 
 namespace Assimalign.Cohesion.Ide.Database.Internal;
 
 // Each connection owns its mutable catalog and exactly one serial wire session.
-internal sealed class DatabaseWorkspace : IAsyncDisposable
+internal sealed partial class DatabaseWorkspace : IAsyncDisposable
 {
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly WireSession _session;
     private readonly Action<ToolNodeId> _catalogChanged;
     private readonly QueryLanguage? _language;
     private readonly ToolNode _database;
-    private readonly Dictionary<ToolNodeId, ToolNode[]> _schemas = [];
-    private readonly Dictionary<ToolNodeId, (string Schema, string Type)> _folders = [];
-    private readonly Dictionary<ToolNodeId, string> _previews = [];
+    private readonly DatabaseCatalogCache _catalog;
+    private readonly Dictionary<ToolNodeId, IReadOnlyList<ToolNode>> _catalogChildren = [];
+    private readonly Dictionary<ToolNodeId, SqlObjectName> _tables = [];
+    private readonly Dictionary<ToolNodeId, SqlObjectName> _views = [];
+    private readonly Dictionary<ToolNodeId, (ToolActionId Action, string Query)> _previews = [];
     private readonly Dictionary<ToolNodeId, ToolNode> _containers = [];
     private bool _disposed;
 
@@ -30,6 +35,7 @@ internal sealed class DatabaseWorkspace : IAsyncDisposable
     {
         Parent = parent;
         _session = session;
+        _catalog = new DatabaseCatalogCache(session);
         _catalogChanged = catalogChanged;
         _language = languages.SingleOrDefault(item => item.Model == _session.Model.ToString());
 
@@ -39,7 +45,7 @@ internal sealed class DatabaseWorkspace : IAsyncDisposable
             DatabaseModel.KeyValue => new("database.key.browse", "Browse keys", "key", true),
             _ => new("database.query.new", $"New {_language!.Title} query", "database", true, InvokesCommand: true),
         };
-        bool expandable = _session.Model is DatabaseModel.Sql or DatabaseModel.Documents or DatabaseModel.Blob;
+        bool expandable = _session.Model is DatabaseModel.Sql or DatabaseModel.Graph or DatabaseModel.Documents or DatabaseModel.Blob;
         _database = new ToolNode(id, _session.Database, "database", expandable, "database", [action]);
     }
 
@@ -79,23 +85,31 @@ internal sealed class DatabaseWorkspace : IAsyncDisposable
 
             if (node == _database.Id)
             {
+                ClearCatalog();
                 return _session.Model switch
                 {
-                    DatabaseModel.Sql => await GetSchemasAsync(cancellationToken).ConfigureAwait(false),
+                    DatabaseModel.Sql => await GetSqlChildrenAsync(cancellationToken).ConfigureAwait(false),
+                    DatabaseModel.Graph => await GetGraphChildrenAsync(cancellationToken).ConfigureAwait(false),
                     DatabaseModel.Documents => await GetCollectionsAsync(cancellationToken).ConfigureAwait(false),
                     DatabaseModel.Blob => [.. _containers.Values],
                     _ => [],
                 };
             }
 
-            if (_schemas.TryGetValue(node, out ToolNode[]? folders))
+            if (_catalogChildren.TryGetValue(node, out var children))
             {
-                return folders;
+                return children;
             }
 
-            if (_folders.TryGetValue(node, out var folder))
+            if (_tables.TryGetValue(node, out var table))
             {
-                return await GetRelationsAsync(node, folder.Schema, folder.Type, cancellationToken).ConfigureAwait(false);
+                return await GetTableChildrenAsync(node, table, cancellationToken).ConfigureAwait(false);
+            }
+
+            if (_views.TryGetValue(node, out var view))
+            {
+                var columns = await _catalog.GetColumnsAsync(view, cancellationToken).ConfigureAwait(false);
+                return [ColumnFolder(node, columns, [])];
             }
 
             if (_previews.ContainsKey(node) || _containers.ContainsKey(node))
@@ -116,10 +130,14 @@ internal sealed class DatabaseWorkspace : IAsyncDisposable
         string id = Guid.NewGuid().ToString("N");
         try
         {
+            if (_previews.TryGetValue(node, out var preview) && action == preview.Action)
+            {
+                return await ExecuteAsync(new QueryRequest(_language!.Id, preview.Query, _database.Id), cancellationToken)
+                    .ConfigureAwait(false);
+            }
+
             switch (action.Value)
             {
-                case "database.query.select" when _previews.TryGetValue(node, out string? query):
-                    return await ExecuteAsync(new QueryRequest(_language!.Id, query, _database.Id), cancellationToken).ConfigureAwait(false);
                 case "database.container.open" when node == _database.Id && _session.Model == DatabaseModel.Blob:
                     return new ToolPanel(id, "Open a container by name",
                         [new FormView("container", "Open a container by name",
@@ -191,7 +209,7 @@ internal sealed class DatabaseWorkspace : IAsyncDisposable
                 [new MessagesView([new(ToolMessageSeverity.Error, ErrorMessages.QueryTargetInvalid)])]));
         }
 
-        return QueryRunner.ExecuteAsync(_session, request, () => _catalogChanged(_database.Id), cancellationToken);
+        return QueryRunner.ExecuteAsync(_session, request, OnStatementSucceeded, cancellationToken);
     }
 
     public async ValueTask DisposeAsync()
@@ -213,88 +231,79 @@ internal sealed class DatabaseWorkspace : IAsyncDisposable
     private void ValidateNode(ToolNodeId node)
     {
         if (node != Parent.Id && node != _database.Id && !_previews.ContainsKey(node)
-            && !_containers.ContainsKey(node) && !_schemas.ContainsKey(node) && !_folders.ContainsKey(node))
+            && !_containers.ContainsKey(node) && !_catalogChildren.ContainsKey(node)
+            && !_tables.ContainsKey(node) && !_views.ContainsKey(node))
         {
             throw ToolException.Create(ToolErrorCode.UnknownNode, ErrorMessages.NodeUnknown);
         }
     }
 
-    private async ValueTask<IReadOnlyList<ToolNode>> GetSchemasAsync(CancellationToken cancellationToken = default)
+    private void ClearCatalog()
     {
-        const string catalog = "SELECT SCHEMA_NAME FROM INFORMATION_SCHEMA.SCHEMATA ORDER BY SCHEMA_NAME;";
-        SqlConnection connection = await _session.ConnectAsync<SqlConnection>(cancellationToken).ConfigureAwait(false);
-        SqlResultSet schemas = await connection.QueryAsync(catalog, cancellationToken: cancellationToken).ConfigureAwait(false);
-        _schemas.Clear();
-        _folders.Clear();
+        _catalog.Clear();
+        _catalogChildren.Clear();
+        _tables.Clear();
+        _views.Clear();
         _previews.Clear();
-        var children = new List<ToolNode>();
-        foreach (SqlRow row in schemas)
-        {
-            string schema = row.GetString(0);
-            if (schema.Equals("INFORMATION_SCHEMA", StringComparison.OrdinalIgnoreCase)
-                || schema.Equals("COHESION_SCHEMA", StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-
-            ToolNodeId id = $"{_database.Id}/schema/{Uri.EscapeDataString(schema)}";
-            var tables = new ToolNode($"{id}/tables", "Tables", "folder", true, "tables", []);
-            var views = new ToolNode($"{id}/views", "Views", "folder", true, "views", []);
-            _schemas[id] = [tables, views];
-            _folders[tables.Id] = (schema, "BASE TABLE");
-            _folders[views.Id] = (schema, "VIEW");
-            children.Add(new ToolNode(id, schema, "folder", true, "schema", []));
-        }
-
-        return children;
     }
 
-    private async ValueTask<IReadOnlyList<ToolNode>> GetRelationsAsync(ToolNodeId folder, string schema, string type,
-        CancellationToken cancellationToken = default)
+    private void OnStatementSucceeded(QueryExpression expression)
     {
-        const string catalog = "SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES "
-            + "WHERE TABLE_SCHEMA = @schema AND TABLE_TYPE = @type ORDER BY TABLE_NAME;";
-        var parameters = new Dictionary<string, object?> { ["schema"] = schema, ["type"] = type };
-        SqlConnection connection = await _session.ConnectAsync<SqlConnection>(cancellationToken).ConfigureAwait(false);
-        SqlResultSet relations = await connection.QueryAsync(catalog, parameters, cancellationToken).ConfigureAwait(false);
-
-        // Refresh only this folder. Objects in other expanded folders keep their preview actions.
-        string prefix = $"{folder}/";
-        foreach (ToolNodeId previous in _previews.Keys.Where(key => key.Value.StartsWith(prefix, StringComparison.Ordinal)))
+        bool catalogChanged = expression switch
         {
-            _previews.Remove(previous);
-        }
-
-        string kind = type == "VIEW" ? "view" : "table";
-        var children = new List<ToolNode>();
-        foreach (SqlRow row in relations)
+            SqlQueryExpression sql => sql.CommandType is SqlQueryCommandType.Create or SqlQueryCommandType.Alter or SqlQueryCommandType.Drop
+                || _catalog.HasSqlCatalog && sql.CommandType is SqlQueryCommandType.Begin or SqlQueryCommandType.Commit
+                    or SqlQueryCommandType.Rollback or SqlQueryCommandType.RollbackToSavepoint,
+            OqlCreateCollectionExpression or OqlDropCollectionExpression => true,
+            GqlQueryExpression { IsExplain: false } graph => graph.SchemaCommand is not null
+                || graph.TransactionCommand is GqlTransactionCommand.Rollback or GqlTransactionCommand.RollbackToSavepoint
+                || (graph.Composite is { } composite ? new GqlCompositeStage(composite).ContainsWrites()
+                    : graph.Stages.Any(stage => stage.ContainsWrites())),
+            _ => false,
+        };
+        if (catalogChanged)
         {
-            string name = row.GetString(0);
-            ToolNodeId id = prefix + Uri.EscapeDataString(name);
-            _previews[id] = $"SELECT * FROM {Quote(schema)}.{Quote(name)} LIMIT 100;";
-            children.Add(new ToolNode(id, name, kind, false, kind,
-                [new("database.query.select", "Select first 100 rows", kind, true)]));
+            ClearCatalog();
+            _catalogChanged(_database.Id);
         }
-
-        return children;
     }
 
     private async ValueTask<IReadOnlyList<ToolNode>> GetCollectionsAsync(CancellationToken cancellationToken = default)
     {
-        DocumentConnection connection = await _session.ConnectAsync<DocumentConnection>(cancellationToken).ConfigureAwait(false);
-        IReadOnlyList<string> collections = await connection.GetCollectionsAsync(cancellationToken).ConfigureAwait(false);
+        var collections = await _catalog.GetCollectionsAsync(cancellationToken).ConfigureAwait(false);
         _previews.Clear();
         var children = new List<ToolNode>();
         foreach (string name in collections)
         {
             ToolNodeId id = $"{_database.Id}/collections/{Uri.EscapeDataString(name)}";
-            _previews[id] = $"SELECT * FROM {Quote(name)} LIMIT 100;";
-            children.Add(new ToolNode(id, name, "collection", false, "collection",
-                [new("database.query.select", "Select first 100 documents", "collection", true)]));
+            var action = new ToolAction("database.query.select", "Select first 100 documents", "collection", true);
+            _previews[id] = (action.Id, $"SELECT * FROM {Quote(name)} LIMIT 100;");
+            children.Add(new ToolNode(id, name, "collection", false, "collection", [action]));
         }
 
         return children;
     }
+
+    private ToolNode CatalogFolder(ToolNodeId id, string label, string context, IReadOnlyList<ToolNode> children)
+    {
+        _catalogChildren[id] = children;
+        foreach (ToolNode child in children)
+        {
+            if (!child.HasChildren)
+            {
+                _catalogChildren.TryAdd(child.Id, []);
+            }
+        }
+
+        return new ToolNode(id, label, "folder", children.Count != 0, context, [], Number(children.Count));
+    }
+
+    private static IReadOnlyList<ToolProperty> Properties(params (string Name, string? Value)[] items)
+        => [.. items.Where(item => item.Value is not null).Select(item => new ToolProperty(item.Name, item.Value!))];
+
+    private static string? Number(long? number) => number?.ToString(CultureInfo.InvariantCulture);
+
+    private static string YesNo(bool value) => value ? "Yes" : "No";
 
     private static string Quote(string identifier) => "\"" + identifier.Replace("\"", "\"\"", StringComparison.Ordinal) + "\"";
 }
