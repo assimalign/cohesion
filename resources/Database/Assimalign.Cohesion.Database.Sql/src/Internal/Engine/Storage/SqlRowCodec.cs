@@ -15,7 +15,8 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 /// header — the writer and deleter <see cref="TransactionSequence"/> stamps, the
 /// B+Tree leaf-entry design adopted for the record space — followed by the
 /// owning table's object id and one self-describing component per physical
-/// column, live or dropped, in physical-ordinal order, up to the last live column.
+/// column in physical-ordinal order, up to the last live stored column.
+    /// An interior virtual position contains NULL and a trailing one has no bytes.
 /// The object-id prefix names the table the record belongs to: each table keeps its
 /// records in its own page chain, so a decode checks the prefix rather than filtering
 /// by it, and a mismatch is a damaged record (#1362); the fixed-width stamp header is what
@@ -57,7 +58,8 @@ internal static class SqlRowCodec
     /// The format version of the database's data storage (rows and the index
     /// trees that share its file set) this engine reads and writes, persisted in
     /// the catalog. Format 41 records ordered INCLUDE columns and their leaf payload tuple.
-    /// Format 42 stores canonical JSONB text and indexes its structural comparison key.
+    /// Format 43 stores generation kinds, expressions and resolved calls in table extension 10.
+    /// Format 42 introduced canonical JSONB text and indexes its structural comparison key.
     /// Format 40 stores foreign-key timing in table extension 9.
     /// Format 39 added physical index owners. Format 38 added hash-only applied-schema history (kind 20, #1779);
     /// 37 requires joint publication for every deferred migration (#1778);
@@ -99,7 +101,7 @@ internal static class SqlRowCodec
     /// There is no upgrade path (owner decisions of 2026-10-01 and 2026-10-02;
     /// upgrades are #1152).
     /// </summary>
-    internal const int RecordSpaceFormatVersion = 42;
+    internal const int RecordSpaceFormatVersion = 43;
 
     /// <summary>
     /// The size of the fixed version-stamp header preceding the tuple payload.
@@ -108,8 +110,7 @@ internal static class SqlRowCodec
 
     /// <summary>
     /// Encodes a row version under a table definition: one component per physical column up
-    /// to the last live one, the value of each live column and NULL at each dropped ordinal
-    /// ahead of it.
+    /// to the last stored one. Earlier dropped and virtual ordinals contain only NULL.
     /// </summary>
     /// <param name="table">The definition the version is written under.</param>
     /// <param name="values">The live columns' values, by position in <see cref="SqlCatalogTable.Columns"/>.</param>
@@ -120,8 +121,14 @@ internal static class SqlRowCodec
         var writerCodec = new DatabaseKeyWriter();
         writerCodec.AppendInt64((long)table.ObjectId);
 
-        // Dropped ordinals behind the last live column store nothing (see the remarks).
-        int stored = table.GetPhysicalOrdinal(table.Columns.Count - 1) + 1;
+        // A virtual slot has no payload. Omit the entire absent tail and
+        // keep a NULL marker only when a later stored column needs its offset.
+        int last = table.Columns.Count - 1;
+        if (table.HasVirtualColumns)
+        {
+            while (last >= 0 && table.Columns[last].IsVirtual) { last--; }
+        }
+        int stored = last < 0 ? 0 : table.GetPhysicalOrdinal(last) + 1;
         var dropped = table.DroppedColumnOrdinals;
         for (int physical = 0, column = 0, next = 0; physical < stored; physical++)
         {
@@ -132,7 +139,8 @@ internal static class SqlRowCodec
                 continue;
             }
 
-            AppendValue(writerCodec, table.Columns[column].Type.Type, values[column]);
+            if (table.Columns[column].IsVirtual) { writerCodec.AppendNull(); }
+            else { AppendValue(writerCodec, table.Columns[column].Type.Type, values[column]); }
             column++;
         }
 

@@ -147,7 +147,9 @@
 		<File Path="extensions/VisualStudio/Assimalign.Cohesion.VisualStudio/docs/DESIGN.md" />
 	</Folder>
 	<Folder Name="/cohesion/extensions/VisualStudio/Assimalign.Cohesion.VisualStudio/src/">
-		<Project Path="extensions/VisualStudio/Assimalign.Cohesion.VisualStudio/src/Assimalign.Cohesion.VisualStudio.csproj" />
+		<Project Path="extensions/VisualStudio/Assimalign.Cohesion.VisualStudio/src/Assimalign.Cohesion.VisualStudio.csproj">
+			<Deploy />
+		</Project>
 	</Folder>
 	<Folder Name="/cohesion/extensions/VisualStudio/Assimalign.Cohesion.VisualStudio/tests/">
 		<Project Path="extensions/VisualStudio/Assimalign.Cohesion.VisualStudio/tests/Assimalign.Cohesion.VisualStudio.Tests.csproj" />
@@ -2834,6 +2836,9 @@
 	</Folder>
 	<Folder Name="/cohesion/tooling/Ide/Assimalign.Cohesion.Ide.Database/tests/">
 		<Project Path="tooling/Ide/Assimalign.Cohesion.Ide.Database/tests/Assimalign.Cohesion.Ide.Database.Tests.csproj" />
+	</Folder>
+	<Folder Name="/cohesion/tooling/Ide/Assimalign.Cohesion.Ide.Database/fixtures/">
+		<Project Path="tooling/Ide/Assimalign.Cohesion.Ide.Database/fixtures/Assimalign.Cohesion.Ide.Database.BlobFixture/Assimalign.Cohesion.Ide.Database.BlobFixture.csproj" />
 	</Folder>
 	<Folder Name="/cohesion/tooling/Ide/Assimalign.Cohesion.Ide.Host/docs/">
 		<File Path="tooling/Ide/Assimalign.Cohesion.Ide.Host/docs/OVERVIEW.md" />

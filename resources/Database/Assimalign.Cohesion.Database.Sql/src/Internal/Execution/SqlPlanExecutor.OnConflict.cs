@@ -166,6 +166,7 @@ internal sealed partial class SqlPlanExecutor
                             ? ResolveColumnDefault(table, ordinal, bound.DefaultValues[ordinal], statement, cancellationToken, upsert: true)
                             : CoerceUpsertColumn(table, ordinal, evaluator.Evaluate(expression, scope, copySharedBinary: true));
                     }
+                    if (bound.Generated is not null) { ComputeGenerated(bound, updated, evaluator); }
                     if (assigned is not null) { CheckDomains(bound, updated, evaluator, assigned); }
                     ValidateRows(table, [updated], statement, cancellationToken, checksOnly: true);
                     affected.Add(reference);
@@ -407,6 +408,7 @@ internal sealed partial class SqlPlanExecutor
     private static object? CoerceUpsertColumn(SqlCatalogTable table, int ordinal, object? value)
     {
         var column = table.Columns[ordinal];
+        if (value is null && table.HasGeneratedColumns) { return null; }
         if (value is null && !column.IsNullable)
         { throw new SqlConstraintViolationException(column.Name, $"{table.Schema}.{table.Name}", "NOT NULL"); }
         return CoerceForColumn(value, column);

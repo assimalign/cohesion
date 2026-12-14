@@ -22,7 +22,12 @@ the server opens the network session.
 | Documents | Open an OQL document, list collections or select the first 100 documents. |
 | Graph | Open a GQL document and inspect values or paths. |
 | KeyValue | Scan by prefix, inspect a full value, put or delete a key, and check ETags. |
-| Blob | Open an existing container by name, list blobs by prefix, inspect, transfer or delete a blob. |
+| Blob | Open a container by name, upload several files, list blobs by prefix, and inspect, download or delete a blob. |
+
+On a Blob container, choose **Upload files...** to open the file picker. In **Browse blobs**,
+use **Upload files** to set an optional name prefix and content type before choosing files.
+The tool asks once when the batch includes existing names. You can replace all, skip existing
+blobs or cancel the batch. The list refreshes after an upload started there.
 
 The editor checks syntax and offers keywords in SQL, OQL and GQL. Open a query from
 the tree to get suggestions from that connection's catalog. Hover over a SQL table or

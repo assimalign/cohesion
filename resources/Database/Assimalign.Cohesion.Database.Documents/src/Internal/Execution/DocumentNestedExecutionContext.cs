@@ -37,12 +37,15 @@ internal sealed class DocumentNestedExecutionContext : IDisposable
     internal bool SkipWindowCharge(DocumentWindowCharge charge) => _database.SkipWindowCharge?.Invoke(charge) == true;
 
     internal void ConsumeWork(CancellationToken cancellationToken)
+        => ConsumeWork(_operation, _database.Engine.EngineOptions.StatementWorkBudget, ref _work, cancellationToken);
+
+    internal static void ConsumeWork(DocumentOperation operation, long limit, ref long work, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        _operation.EnsureActive();
-        if (_work == _database.Engine.EngineOptions.StatementWorkBudget)
+        operation.EnsureActive();
+        if (work == limit)
         { throw new DocumentPlanningException("CD05020", ErrorMessages.NestedWorkExceeded); }
-        _work++;
+        work++;
     }
 
     internal DocumentEvaluationContext? Lookup(Guid collection, string id,

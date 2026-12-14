@@ -15,10 +15,14 @@ internal sealed partial class SqlPlanner
     /// no rows. Value-dependent conversions are checked by the shared insert path.
     /// </summary>
     private SqlInsertSelectPlan PlanInsertSelect(SqlCatalogTable table, IReadOnlyList<int> targetOrdinals,
-        SqlQueryBodyExpression source, SqlIdentityOverride overriding = SqlIdentityOverride.None)
+        SqlQueryBodyExpression source, SqlIdentityOverride overriding, bool implicitList)
     {
         var plan = PlanQuery(source);
         var projections = InsertSourceProjections(plan);
+        if (table.HasGeneratedColumns && implicitList && projections.Count < targetOrdinals.Count)
+        {
+            targetOrdinals = Enumerable.Range(0, projections.Count).ToArray();
+        }
         if (projections.Count != targetOrdinals.Count)
         {
             throw new SqlPlanningException("CS05013",
@@ -27,6 +31,11 @@ internal sealed partial class SqlPlanner
         for (int i = 0; i < projections.Count; i++)
         {
             var target = table.Columns[targetOrdinals[i]];
+            ValidateGeneratedWrite(target, null);
+            if (table.HasGeneratedColumns && target.Identity is { IsAlways: true } && overriding == SqlIdentityOverride.None)
+            {
+                throw SqlPlanningException.IdentityViolation(target.Name, ErrorMessages.IdentityInsertForbidden);
+            }
             var sourceType = projections[i].Type;
             if (!CanAssignInsertType(sourceType, target.Type.Type))
             {

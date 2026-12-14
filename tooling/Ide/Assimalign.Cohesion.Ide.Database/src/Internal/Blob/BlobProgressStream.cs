@@ -11,14 +11,19 @@ internal sealed class BlobProgressStream : Stream
     private readonly Stream _input;
     private readonly IProgress<ToolProgress>? _progress;
     private readonly long? _total;
+    private readonly long? _progressTotal;
+    private readonly long _offset;
     private readonly string _text;
     private long _completed;
 
-    public BlobProgressStream(Stream input, IProgress<ToolProgress>? progress, long? total, string text)
+    public BlobProgressStream(Stream input, IProgress<ToolProgress>? progress, long? total, string text,
+        long offset = 0, long? batchTotal = null)
     {
         _input = input;
         _progress = progress;
         _total = total;
+        _progressTotal = batchTotal ?? total;
+        _offset = offset;
         _text = text;
     }
 
@@ -34,7 +39,7 @@ internal sealed class BlobProgressStream : Stream
 
     public override int Read(byte[] buffer, int offset, int count)
     {
-        _progress?.Report(new ToolProgress(_completed, _total, _text));
+        _progress?.Report(new ToolProgress(_offset + _completed, _progressTotal, _text));
         int read = _input.Read(buffer, offset, count);
         _completed += read;
         return read;
@@ -44,7 +49,7 @@ internal sealed class BlobProgressStream : Stream
     {
         // At the next read the previous chunk has been acknowledged on upload or written on download.
         // The read that reaches EOF reports the final count, including zero for an empty blob.
-        _progress?.Report(new ToolProgress(_completed, _total, _text));
+        _progress?.Report(new ToolProgress(_offset + _completed, _progressTotal, _text));
         int read = await _input.ReadAsync(buffer, cancellationToken).ConfigureAwait(false);
         _completed += read;
         return read;

@@ -174,6 +174,8 @@ internal sealed partial class SqlPlanner
                     var merged = new List<int>();
                     var predicates = new List<SqlBoundExpression>();
                     var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    List<string>? comparisons = ViewDefinitionBinding?.Rename?.ColumnName is { } renamed &&
+                        usingColumns.Contains(renamed, StringComparer.OrdinalIgnoreCase) ? [] : null;
                     foreach (string name in usingColumns)
                     {
                         if (!names.Add(name))
@@ -189,6 +191,11 @@ internal sealed partial class SqlPlanner
                             var rightSource = bindings.Last(binding => binding.Offset <= rightOrdinal);
                             RecordViewColumn(rightSource.Source, rightOrdinal - rightSource.Offset);
                         }
+                        if (comparisons is not null)
+                        {
+                            comparisons.Add(RenderViewColumn(leftOrdinal, allColumns, bindings, bindings[start].Reference, scope, merged: true) +
+                                " = " + RenderViewColumn(rightOrdinal, allColumns, bindings, bindings[rightIndex].Reference, scope, merged: true));
+                        }
                         var previous = scope.MergedColumn(leftOrdinal);
                         var leftColumn = previous?.Column ?? allColumns[leftOrdinal];
                         var previousRight = scope.MergedColumn(rightOrdinal);
@@ -196,8 +203,8 @@ internal sealed partial class SqlPlanner
                         var common = UsingType(leftColumn.Type, rightColumn.Type, name, statement);
                         bool sameDomain = string.Equals(leftColumn.DomainName, rightColumn.DomainName, StringComparison.OrdinalIgnoreCase);
                         if (!sameDomain) { common = new DatabaseTypeInfo(common.Type); }
-                        var leftValue = previous?.Value ?? new SqlBoundColumn(leftOrdinal);
-                        var rightValue = previousRight?.Value ?? new SqlBoundColumn(rightOrdinal);
+                        var leftValue = previous?.Value ?? scope.BindSourceColumn(leftOrdinal);
+                        var rightValue = previousRight?.Value ?? scope.BindSourceColumn(rightOrdinal);
                         // PostgreSQL parse_clause.c:1676-1709,1718-1733: choose a common type,
                         // coerce inputs, prefer an unchanged INNER input, and preserve the outer side.
                         // RIGHT reads the coerced right value (parse_clause.c:1735-1738).
@@ -222,7 +229,7 @@ internal sealed partial class SqlPlanner
                             new SqlCollationCandidate(rightColumn.Collation ?? _catalog.DefaultCollation, rightColumn.Collation is null ? 1 : 2),
                             _catalog.DefaultCollation);
                         predicates.Add(new SqlBoundBinary(SqlBinaryOperator.Equal, leftValue, rightValue, collation));
-                        if (leftValue is SqlBoundColumn physical)
+                        if (leftValue is SqlBoundColumn physical && !allColumns[rightOrdinal].IsVirtual)
                         {
                             equalities.Add((physical.Ordinal, rightOrdinal, collation.Resolve(null)));
                         }
@@ -243,6 +250,7 @@ internal sealed partial class SqlPlanner
                         hiddenOwner.HiddenColumns.Add(rightOrdinal - hiddenOwner.Offset);
                     }
                     condition = predicates.Count == 1 ? predicates[0] : new SqlBoundLogical(false, predicates.ToArray());
+                    if (comparisons is not null) { RewriteUsing(ViewDefinitionBinding!, join, comparisons); }
                     visible = merged.Concat(visible.Except(merged)).ToList();
                 }
                 if (!metadataOnly && (!SqlLanguageProfile.SupportsJoin(kind) ||
@@ -272,7 +280,8 @@ internal sealed partial class SqlPlanner
                 var step = new SqlJoinStep(rightIndex, kind, condition, access);
                 if (!metadataOnly && kind == SqlJoinType.FullOuter)
                 {
-                    var keys = HashKeys(condition, bindings, allColumns, rightIndex, bindings.Count - 1, fullFrame: true);
+                    var keys = HashKeys(condition, bindings, allColumns, rightIndex, bindings.Count - 1, fullFrame: true)
+                        ?? FullVirtualKey(condition, bindings, allColumns, rightIndex);
                     if (keys is null)
                     {
                         throw new SqlPlanningException("CS05070", ErrorMessages.FullJoinCondition, join.Condition?.Location ?? statement.Location);
@@ -335,7 +344,7 @@ internal sealed partial class SqlPlanner
 
         static SqlCatalogColumn Nullable(SqlCatalogColumn column) => column.IsNullable ? column
             : new SqlCatalogColumn(column.Name, column.Type, true, column.DefaultLiteral,
-                column.Collation, column.DomainName, column.DefaultFunctionCalls) { HasSynthesizedName = column.HasSynthesizedName };
+                column.Collation, column.DomainName, column.DefaultFunctionCalls) { HasSynthesizedName = column.HasSynthesizedName, Generation = column.Generation };
 
         void Add(SqlRelationReference reference, bool nullable, HashSet<int>? inaccessible)
         {
@@ -356,7 +365,7 @@ internal sealed partial class SqlPlanner
             bindings.Add(new SqlRelationBinding(source, reference, allColumns.Count));
             allColumns.AddRange(source.Columns.Select(column => nullable && !column.IsNullable
                 ? new SqlCatalogColumn(column.Name, column.Type, true, column.DefaultLiteral, column.Collation, column.DomainName, column.DefaultFunctionCalls)
-                    { HasSynthesizedName = column.HasSynthesizedName }
+                    { HasSynthesizedName = column.HasSynthesizedName, Generation = column.Generation }
                 : column));
         }
     }

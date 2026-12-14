@@ -20,10 +20,13 @@ internal sealed partial class SqlPlanExecutor
         int ordinal = FindColumnOrdinal(plan.Table, plan.Column.Name);
         SqlCatalogColumn previous = plan.Table.Columns[ordinal];
         var column = plan.Column;
+        // Guarded DROP EXPRESSION on an ordinary column reuses the same descriptor.
+        if (ReferenceEquals(previous, column)) { return new SqlQueryResult(DatabaseResultStatus.Success, 0); }
         if (plan.TypeChange || previous.Type != column.Type ||
             !string.Equals(previous.DomainName, column.DomainName, StringComparison.OrdinalIgnoreCase) ||
             (previous.Collation ?? _catalog.DefaultCollation).Id != (column.Collation ?? _catalog.DefaultCollation).Id)
         {
+            EnsureGenerationIndependent(plan.Table, previous.Name, cancellationToken);
             foreach (var index in _catalog.GetIndexes(plan.Table.ObjectId))
             {
                 if (index.PredicateColumns.Contains(column.Name, StringComparer.OrdinalIgnoreCase))
@@ -92,10 +95,18 @@ internal sealed partial class SqlPlanExecutor
             var snapshot = ConstraintCurrentSnapshot(statement);
             long total = statement.ProvisioningProgress is null ? 0 : Scan(plan.Table, statement, cancellationToken, snapshot).LongCount();
             statement.ProvisioningProgress?.Invoke(0, total);
+            var virtualCheck = column.IsVirtual ? _definitions.Get(plan.Table, cancellationToken).GenerationAt(ordinal) : null;
+            var evaluator = virtualCheck is null ? null : ExecutionEvaluator(null, cancellationToken);
             long processed = 0;
             foreach (var row in Scan(plan.Table, statement, cancellationToken, snapshot))
             {
                 cancellationToken.ThrowIfCancellationRequested();
+                if (virtualCheck is not null)
+                {
+                    ValidateVirtualNotNull(column, virtualCheck, row.Values, evaluator!);
+                    statement.ProvisioningProgress?.Invoke(++processed, total);
+                    continue;
+                }
                 object? value = row.Values[ordinal];
                 object? converted = CoerceForColumn(value, column);
                 // This is physical equality: even SQL-equal CHAR values need a rewrite if

@@ -346,6 +346,8 @@ internal sealed partial class SqlPlanner
         if (TryReadTable(named.SchemaName ?? DefaultSchema, named.TableName, out var readTable))
         {
             ViewDefinitionBinding?.Tables.Add(readTable.ObjectId);
+            if (ViewDefinitionBinding is { Rename: { ColumnName: null } rename } binding && rename.Table.ObjectId == readTable.ObjectId)
+            { binding.RenamedSources!.Add(named); }
             return new SqlRelationSource(ResolveTable(named));
         }
         if (TryReadView(named.SchemaName ?? DefaultSchema, named.TableName, out var storedView)) { return BindCatalogView(storedView); }
@@ -371,9 +373,10 @@ internal sealed partial class SqlPlanner
         // Older frozen stars emitted AS source_name. Their same-name decoration cannot
         // be distinguished from an authored re-alias, so retain provenance conservatively.
         bool ambiguousStoredAlias = ViewDefinitionBinding?.Owner is not null && name == column.Name;
-        return new(name, output is null ? ordinal : null, null, column.Type.Type)
+        var value = output?.Value ?? (column.IsVirtual ? scope.BindSourceColumn(ordinal) : null);
+        return new(name, value is null ? ordinal : null, null, column.Type.Type)
         {
-            Value = output?.Value, Collation = new SqlBoundCollation(output is null ? scope.ResolveColumnCollation(ordinal) : column.Collation ?? _catalog.DefaultCollation),
+            Value = value, Collation = new SqlBoundCollation(output is null ? scope.ResolveColumnCollation(ordinal) : column.Collation ?? _catalog.DefaultCollation),
             Metadata = CaptureProjectionMetadata(new SqlCollationCandidate(column.Collation, column.Collation is null ? 0 : 2), column),
             MaxLength = column.Type.MaxLength, IsNullable = column.IsNullable,
             HasSynthesizedName = (!explicitName || ambiguousStoredAlias) && column.HasSynthesizedName,
@@ -835,7 +838,11 @@ internal sealed partial class SqlPlanner
 
         if (insert.Columns is null)
         {
-            targetOrdinals = Enumerable.Range(0, table.Columns.Count).ToList();
+            // PostgreSQL's implicit list is the first N live attributes. A generated
+            // attribute within that prefix still consumes a DEFAULT position.
+            int width = table.HasGeneratedColumns && insert.Values is { Count: > 0 }
+                ? Math.Min(table.Columns.Count, insert.Values[0].Count) : table.Columns.Count;
+            targetOrdinals = Enumerable.Range(0, width).ToList();
         }
         else
         {
@@ -855,6 +862,14 @@ internal sealed partial class SqlPlanner
         for (int index = 0; index < targetOrdinals.Count && !insert.IsDefaultValues; index++)
         {
             var column = table.Columns[targetOrdinals[index]];
+            if (table.HasGeneratedColumns && insert.SelectSource is not null) { continue; }
+            if (column.Generation is not null)
+            {
+                foreach (var row in insert.Values!)
+                {
+                    if (index < row.Count) { ValidateGeneratedWrite(column, row[index]); }
+                }
+            }
             if (column.Identity is not { IsAlways: true } || insert.Overriding != SqlIdentityOverride.None) { continue; }
             if (insert.SelectSource is not null)
             {
@@ -872,7 +887,7 @@ internal sealed partial class SqlPlanner
         var onConflict = BindOnConflict(insert, table);
         if (insert.SelectSource is not null)
         {
-            var plan = PlanInsertSelect(table, targetOrdinals, insert.SelectSource, insert.Overriding);
+            var plan = PlanInsertSelect(table, targetOrdinals, insert.SelectSource, insert.Overriding, insert.Columns is null);
             return plan with { Returning = returning, OnConflict = onConflict };
         }
 
@@ -1039,6 +1054,7 @@ internal sealed partial class SqlPlanner
                 throw new SqlPlanningException("CS01019", string.Format(CultureInfo.CurrentCulture,
                     ErrorMessages.DuplicateAssignment, assignment.ColumnName), assignment.Value.Location);
             }
+            ValidateGeneratedWrite(table.Columns[ordinal], assignment.Value);
             if (table.Columns[ordinal].Identity is { IsAlways: true } && assignment.Value is not SqlDefaultExpression)
             {
                 throw SqlPlanningException.IdentityViolation(assignment.ColumnName, ErrorMessages.IdentityUpdateForbidden);
@@ -1121,6 +1137,7 @@ internal sealed partial class SqlPlanner
         var columns = new List<SqlCatalogColumn>(create.Columns.Count);
         var primaryKey = new List<string>();
         bool hasIdentity = false;
+        bool generated = false;
         foreach (var definition in create.Columns)
         {
             var type = ResolveColumnType(definition);
@@ -1128,7 +1145,8 @@ internal sealed partial class SqlPlanner
 
             var identity = ResolveIdentity(definition, typeInfo, hasIdentity);
             hasIdentity |= identity is not null;
-            string? defaultLiteral = identity is null ? ResolveDefaultLiteral(definition, $"{schema}.{create.Table.TableName}") : null;
+            generated |= definition.GenerationExpression is not null;
+            string? defaultLiteral = identity is null && definition.GenerationExpression is null ? ResolveDefaultLiteral(definition, $"{schema}.{create.Table.TableName}") : null;
 
             // PRIMARY KEY columns are implicitly NOT NULL.
             bool nullable = definition.IsNullable && !definition.IsPrimaryKey && identity is null;
@@ -1157,6 +1175,17 @@ internal sealed partial class SqlPlanner
             if (primaryKey.Contains(column.Name, StringComparer.OrdinalIgnoreCase))
             {
                 columns[i] = new SqlCatalogColumn(column.Name, column.Type, false, column.DefaultLiteral, column.Collation, column.DomainName, column.DefaultFunctionCalls, column.Identity, column.MissingValueLiteral) { RecastDefault = column.RecastDefault };
+            }
+        }
+        if (generated)
+        {
+            var provisional = new SqlCatalogTable(0, schema, create.Table.TableName, columns, primaryKey);
+            for (int i = 0; i < columns.Count; i++)
+            {
+                if (create.Columns[i].GenerationExpression is { } expression)
+                {
+                    columns[i] = PlanGeneration(provisional, i, expression, create.Columns[i].IsVirtual, create.Columns);
+                }
             }
         }
         return new SqlCreateTablePlan(schema, create.Table.TableName, columns, primaryKey, create.IfNotExists, create.Constraints);
@@ -1318,6 +1347,7 @@ internal sealed partial class SqlPlanner
         foreach (string column in create.Columns)
         {
             int ordinal = FindColumnOrdinal(table, column);
+            RequireStoredKey(table.Columns[ordinal]);
             if (table.Columns[ordinal].Type.Type is DatabaseType.String or DatabaseType.Character or DatabaseType.Json
                 && !(table.Columns[ordinal].Collation ?? _catalog.DefaultCollation).IsIndexBacked)
             {
@@ -1332,7 +1362,9 @@ internal sealed partial class SqlPlanner
             included = new string[create.IncludedColumns.Count];
             for (int i = 0; i < included.Length; i++)
             {
-                included[i] = table.Columns[FindColumnOrdinal(table, create.IncludedColumns[i])].Name;
+                var column = table.Columns[FindColumnOrdinal(table, create.IncludedColumns[i])];
+                RequireStoredKey(column);
+                included[i] = column.Name;
             }
         }
 
@@ -1367,6 +1399,7 @@ internal sealed partial class SqlPlanner
             SqlAlterDropColumnAction drop => new SqlDropColumnPlan(schema, alter.Table.TableName, drop.ColumnName),
             SqlAlterAddConstraintAction add => new SqlAddConstraintPlan(ResolveTable(alter.Table), add.Constraint),
             SqlAlterDropConstraintAction drop => new SqlDropConstraintPlan(ResolveTable(alter.Table), drop.ConstraintName),
+            SqlAlterDropExpressionAction change => PlanDropExpression(alter.Table, change),
             SqlAlterIdentityAction change => new SqlAlterIdentityPlan(ResolveTable(alter.Table), change),
             SqlAlterColumnAction change => PlanAlterColumn(alter.Table, change),
             SqlAlterColumnTypeAction change => PlanAlterColumnType(alter.Table, change),
@@ -1384,6 +1417,7 @@ internal sealed partial class SqlPlanner
     {
         var table = ResolveTable(reference);
         var previous = table.Columns[FindColumnOrdinal(table, name)];
+        if (previous.Generation is not null && (value is not null || dropDefault)) { throw GeneratedAlter(name); }
         if (previous.Identity is not null && (value is not null || dropDefault || nullable == true))
         {
             throw SqlPlanningException.IdentityViolation(name, ErrorMessages.IdentityAlterForbidden);
@@ -1409,7 +1443,7 @@ internal sealed partial class SqlPlanner
         return new SqlAlterColumnPlan(table, new SqlCatalogColumn(previous.Name, previous.Type, nullable ?? previous.IsNullable,
             text, previous.Collation, previous.DomainName, value is not null ? DefaultCalls(text) : dropDefault ? [] : previous.DefaultFunctionCalls,
             previous.Identity, previous.MissingValueLiteral)
-            { RecastDefault = value is null && !dropDefault && previous.RecastDefault }, AllowDefaultChange: value is not null || dropDefault);
+            { RecastDefault = value is null && !dropDefault && previous.RecastDefault, Generation = previous.Generation }, AllowDefaultChange: value is not null || dropDefault);
     }
 
     private SqlAlterColumnPlan PlanAlterColumn(SqlTableReference reference, SqlAlterColumnAction change)
@@ -1420,6 +1454,7 @@ internal sealed partial class SqlPlanner
             throw new SqlPlanningException("CS05013", ErrorMessages.SqlPlannerPlanAlterColumnSqlPlanning);
         }
         var previous = table.Columns[FindColumnOrdinal(table, change.Column.ColumnName)];
+        if (change.Column.GenerationExpression is not null || previous.Generation is not null) { throw GeneratedAlter(previous.Name); }
         if (change.Column.Identity is not null || previous.Identity is not null &&
             (change.Column.IsNullable || change.Column.DefaultValue is not null))
         {
@@ -1470,18 +1505,17 @@ internal sealed partial class SqlPlanner
         }
         var identity = ResolveIdentity(add.Column, type.Storage, current.Columns.Any(column => column.Identity is not null));
         if (identity is not null) { SequenceUsage ??= new(); }
-        string? defaultLiteral = identity is null ? ResolveDefaultLiteral(add.Column, $"{schema}.{table}") : null;
-        return new SqlAddColumnPlan(
-            schema,
-            table,
-            new SqlCatalogColumn(
-                add.Column.ColumnName,
-                type.Storage,
-                add.Column.IsNullable && !add.Column.IsPrimaryKey && identity is null,
-                defaultLiteral,
-                ResolveColumnCollation(add.Column, type.Storage),
-                type.IsDomain ? type.Name : null, DefaultCalls(defaultLiteral), identity: identity),
-            add.Column.Constraints);
+        string? defaultLiteral = identity is null && add.Column.GenerationExpression is null
+            ? ResolveDefaultLiteral(add.Column, $"{schema}.{table}") : null;
+        var column = new SqlCatalogColumn(add.Column.ColumnName, type.Storage,
+            add.Column.IsNullable && !add.Column.IsPrimaryKey && identity is null, defaultLiteral,
+            ResolveColumnCollation(add.Column, type.Storage), type.IsDomain ? type.Name : null, DefaultCalls(defaultLiteral), identity);
+        if (add.Column.GenerationExpression is { } expression)
+        {
+            var provisional = new SqlCatalogTable(current.ObjectId, schema, table, [.. current.Columns, column]);
+            column = PlanGeneration(provisional, current.Columns.Count, expression, add.Column.IsVirtual);
+        }
+        return new SqlAddColumnPlan(schema, table, column, add.Column.Constraints);
     }
 
     private SqlCatalogTable ResolveTable(SqlTableReference reference)

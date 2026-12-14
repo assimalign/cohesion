@@ -312,8 +312,8 @@ internal sealed partial class SqlPlanExecutor
                                 string name = child.Columns[ordinal].Name;
                                 object? value = constraint.OnDelete == SqlCatalogReferentialAction.SetNull ? null
                                     : ResolveColumnDefault(child, ordinal, bound.DefaultValues[ordinal], statement, cancellationToken);
-                                if (value is null && !child.Columns[ordinal].IsNullable) { throw Violation(child, constraint, keys); }
-                                value = CoerceForColumn(value, child.Columns[ordinal]);
+                                if (value is null && !child.HasGeneratedColumns && !child.Columns[ordinal].IsNullable) { throw Violation(child, constraint, keys); }
+                                value = CoerceInput(value, child, ordinal);
                                 if (actionState is not null)
                                 {
                                     RecordActionProposal(actionState, key, ordinal,
@@ -323,6 +323,10 @@ internal sealed partial class SqlPlanExecutor
                                 changed |= !Equals(update.NewValues[ordinal], value);
                                 update.NewValues[ordinal] = value;
                                 update.Assigned.Add(ordinal);
+                            }
+                            if (bound.Generated is not null)
+                            {
+                                ComputeGenerated(bound, update.NewValues, ExecutionEvaluator(null, cancellationToken, transactionTimestamp: statement.TransactionStart));
                             }
                             update.SequenceValues = SqlSequenceExecution.Current?.CaptureRow();
                             statement.Metrics.DmlMemory(_definitions.StatementMemoryBudget)?.Retain(update.NewValues);

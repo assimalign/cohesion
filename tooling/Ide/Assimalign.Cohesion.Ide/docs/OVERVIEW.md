@@ -9,8 +9,9 @@ uses the same sources targeting .NET 10. Other clients can implement the JSON pr
 A tool implements `ITool`. Query tools implement `IQueryTool` and can also implement
 `ILanguageTool` to provide completions, hover descriptions and syntax diagnostics.
 Each tool's descriptor identifies it in the sidebar. The tool returns data for
-the shell to render, including form fields and the
-commands they submit. The [Database tool](../../Assimalign.Cohesion.Ide.Database/docs/OVERVIEW.md)
+the shell to render, including forms, file pickers, and modal questions. A tool can open a
+multi-file picker, advertise file drops on a tree action, or resume a command with the
+answer to a question. The [Database tool](../../Assimalign.Cohesion.Ide.Database/docs/OVERVIEW.md)
 is the first implementation.
 
 Use `IdeJsonContext.Default` for serialization and `RpcFraming` for streams. Send

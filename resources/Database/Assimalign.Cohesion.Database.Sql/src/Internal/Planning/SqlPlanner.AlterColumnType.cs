@@ -23,6 +23,7 @@ internal sealed partial class SqlPlanner
     {
         var table = ResolveTable(reference);
         var previous = table.Columns[FindColumnOrdinal(table, change.Column.ColumnName)];
+        if (previous.Generation is not null) { throw GeneratedAlter(previous.Name); }
         var type = ResolveColumnType(change.Column);
         // PostgreSQL tablecmds.c:15263: the target declaration selects its collation.
         var column = new SqlCatalogColumn(previous.Name, type.Storage, previous.IsNullable,
@@ -131,17 +132,23 @@ internal sealed partial class SqlPlanner
     private SqlBoundCast BindAlterAssignment(SqlBoundExpression operand, DatabaseType source, SqlType? domain,
         SqlType target, string column, bool unknownLiteral)
     {
-        var casts = _functions.Types.ResolveCasts(domain, target);
+        return BindAssignment(operand, source, domain, target, column, unknownLiteral, _functions, _catalog.DefaultCollation);
+    }
+
+    internal static SqlBoundCast BindAssignment(SqlBoundExpression operand, DatabaseType source, SqlType? domain,
+        SqlType target, string column, bool unknownLiteral, SqlFunctionEnvironment functions, Collation collation, bool generated = false)
+    {
+        var casts = functions.Types.ResolveCasts(domain, target);
         var cast = casts[(int)source];
         if (source != DatabaseType.Null && !unknownLiteral &&
             (cast?.Context == SqlCastContext.Explicit || cast is null && source != target.Storage.Type))
         {
             throw new SqlPlanningException("CS02064", string.Format(CultureInfo.CurrentCulture,
-                ErrorMessages.AlterTypeAssignmentRequired, column, SqlType.NameOf(source), target.Name));
+                generated ? ErrorMessages.GenerationAssignment : ErrorMessages.AlterTypeAssignmentRequired, column, SqlType.NameOf(source), target.Name));
         }
         // Domain validation runs with all converted columns through the shared write
         // checker, rather than invoking the target domain twice for each row.
         return new SqlBoundCast(operand, target.Name, SqlType.ForStorage(target.Storage), casts,
-            _functions.Database, _catalog.DefaultCollation, sourceType: source, assignment: true);
+            functions.Database, collation, sourceType: source, assignment: true);
     }
 }

@@ -273,7 +273,7 @@ internal static partial class DocumentPlanExecutor
         }
         if (plan is DocumentSystemCollectionPlan system)
         {
-            foreach (var row in DocumentSystemCollections.Enumerate(database, operation.Context.Snapshot, system.Name, cancellationToken))
+            foreach (var row in DocumentSystemCollections.Enumerate(database, operation, system, cancellationToken, nested))
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 operation.EnsureActive();

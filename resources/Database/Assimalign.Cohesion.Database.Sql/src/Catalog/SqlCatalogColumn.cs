@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 
+using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql.Catalog;
@@ -13,6 +14,11 @@ namespace Assimalign.Cohesion.Database.Sql.Catalog;
 /// </summary>
 public sealed class SqlCatalogColumn
 {
+    // DEFAULT and generation are mutually exclusive. Share their slot so even
+    // transient columns built for joins retain their ordinary allocation size.
+    [System.Diagnostics.DebuggerBrowsable(System.Diagnostics.DebuggerBrowsableState.Never)]
+    private readonly object? _defaultOrGeneration;
+
     /// <summary>
     /// Initializes a new column description.
     /// </summary>
@@ -60,7 +66,7 @@ public sealed class SqlCatalogColumn
         Name = name;
         Type = type;
         IsNullable = isNullable && identity is null;
-        DefaultLiteral = defaultLiteral;
+        _defaultOrGeneration = defaultLiteral;
         MissingValueLiteral = missingValueLiteral;
         Collation = collation;
         DomainName = domainName;
@@ -70,6 +76,29 @@ public sealed class SqlCatalogColumn
             throw new ArgumentException(ErrorMessages.SqlCatalogColumnArgument3, nameof(defaultFunctionCalls));
         }
     }
+
+    /// <summary>
+    /// Gets whether this column has a generation expression evaluated on read.
+    /// </summary>
+    public bool IsVirtual => Generation is { IsVirtual: true };
+
+    /// <summary>
+    /// Gets the canonical SQL expression for a generated column, or null otherwise.
+    /// </summary>
+    public string? GenerationExpression => Generation?.Text;
+
+    [System.Diagnostics.DebuggerBrowsable(System.Diagnostics.DebuggerBrowsableState.Never)]
+    internal SqlStoredGeneration? Generation
+    {
+        get => _defaultOrGeneration as SqlStoredGeneration;
+        init
+        {
+            if (value is not null) { _defaultOrGeneration = value; }
+        }
+    }
+
+    internal SqlCatalogColumn WithGeneration(SqlStoredGeneration? generation)
+        => new(Name, Type, IsNullable, null, Collation, DomainName) { Generation = generation };
 
     /// <summary>Gets the identity facet, or null for an ordinary column.</summary>
     public SqlCatalogIdentity? Identity { get; }
@@ -94,7 +123,7 @@ public sealed class SqlCatalogColumn
     /// engine rendered from the declaration (a string default keeps its quotes, so
     /// <c>DEFAULT 'it''s'</c> is <c>'it''s'</c>), never the text as written.
     /// </summary>
-    public string? DefaultLiteral { get; }
+    public string? DefaultLiteral => _defaultOrGeneration as string;
 
     // TYPE keeps non-immutable expression text and pins, but rebinds its assignment
     // cast on load. Ordinary declarations retain their original evaluation contract.

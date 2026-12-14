@@ -153,6 +153,9 @@ internal sealed class ResultField : NotifyPropertyChangedObject
     public string Label => _field.Label;
 
     [DataMember]
+    public string? Hint => _field.Hint;
+
+    [DataMember]
     public string DisplayLabel => _field.Required ? Label + " *" : Label;
 
     [DataMember]

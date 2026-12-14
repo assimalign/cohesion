@@ -103,6 +103,7 @@ internal sealed class SqlLateralScope : SqlCorrelationScope
         RuntimeHelpers.EnsureSufficientExecutionStack();
         switch (value)
         {
+            case SqlBoundVirtualColumn generated: _columns.Add(generated.Ordinal); break;
             case SqlBoundColumn column: _columns.Add(column.Ordinal); break;
             case SqlBoundCast cast: Collect(cast.Operand); break;
             case SqlBoundCoalesce coalesce:

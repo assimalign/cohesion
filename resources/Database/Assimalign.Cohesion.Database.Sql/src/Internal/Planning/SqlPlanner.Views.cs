@@ -186,7 +186,8 @@ internal sealed partial class SqlPlanner
         {
             if (column.Expression is SqlColumnReferenceExpression projected && column.Alias is null &&
                 binding.Edits.TryGetValue(projected.Location!.Start, out var rendered) &&
-                (rendered.Text.StartsWith("CAST(", StringComparison.Ordinal) || rendered.Text.StartsWith("CASE ", StringComparison.Ordinal) ||
+                (binding.Rename?.ColumnName?.Equals(projected.ColumnName, StringComparison.OrdinalIgnoreCase) == true ||
+                    rendered.Text.StartsWith("CAST(", StringComparison.Ordinal) || rendered.Text.StartsWith("CASE ", StringComparison.Ordinal) ||
                     rendered.Text.StartsWith("COALESCE(", StringComparison.Ordinal)))
             { binding.Edits[projected.Location.Start] = (rendered.Length, rendered.Text + " AS " + SqlObjectIdentity.Quote(projected.ColumnName)); }
             if (column.Expression is not (SqlStarExpression or SqlQualifiedStarExpression) || column.Expression.Location is null)
@@ -266,7 +267,13 @@ internal sealed partial class SqlPlanner
         if (table is not null) { RecordViewColumn(new SqlRelationSource(table), ordinal - (source?.Offset ?? 0)); }
         if (relation is SqlValuesReference { Alias: null }) { return SqlObjectIdentity.Quote(columns[ordinal].Name); }
         string qualifier = relation.Alias ?? source?.Source.Name ?? ((SqlTableReference)relation).TableName;
-        string result = SqlObjectIdentity.Quote(qualifier) + "." + SqlObjectIdentity.Quote(columns[ordinal].Name);
+        string name = columns[ordinal].Name;
+        if (ViewDefinitionBinding?.Rename is { } rename && table?.ObjectId == rename.Table.ObjectId)
+        {
+            if (rename.ColumnName is null && relation.Alias is null) { qualifier = rename.NewName; }
+            else if (name.Equals(rename.ColumnName, StringComparison.OrdinalIgnoreCase)) { name = rename.NewName; }
+        }
+        string result = SqlObjectIdentity.Quote(qualifier) + "." + SqlObjectIdentity.Quote(name);
         return relation is SqlTableReference { Alias: null, SchemaName: { } schema }
             ? SqlObjectIdentity.Quote(schema) + "." + result : result;
 
@@ -275,6 +282,7 @@ internal sealed partial class SqlPlanner
             RuntimeHelpers.EnsureSufficientExecutionStack();
             return value switch
             {
+                SqlBoundVirtualColumn generated => RenderViewColumn(generated.Ordinal, columns, bindings, relation, scope, merged: false),
                 SqlBoundColumn column => RenderViewColumn(column.Ordinal, columns, bindings, relation, scope, merged: false),
                 // A CHAR typmod relabel must keep every character. Bare CAST AS CHAR
                 // means CHAR(1); this equivalent CASE clears only the output modifier.
@@ -370,6 +378,9 @@ internal sealed partial class SqlPlanner
     {
         internal SqlTableReference? Parameters { get; set; }
         internal SqlCatalogView? Owner { get; init; }
+        internal SqlRenamePlan? Rename { get; init; }
+        internal string? RenameText { get; init; }
+        internal HashSet<SqlTableReference>? RenamedSources { get; init; }
         internal bool NeedsOutputNames { get; set; }
         internal HashSet<ulong> Tables { get; } = new();
         internal HashSet<string> Dependencies { get; } = new(StringComparer.OrdinalIgnoreCase);

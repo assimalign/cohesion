@@ -321,6 +321,8 @@ public sealed partial class SqlQueryParser
         bool isPrimaryKey = false;
         SqlExpression? defaultValue = null;
         string? collationName = null;
+        SqlExpression? generation = null;
+        bool isVirtual = false;
         SqlIdentityDefinition? identity = serial ? new SqlIdentityDefinition(false, 1, 1) : null;
         var constraints = new List<SqlConstraintDefinition>();
 
@@ -331,8 +333,15 @@ public sealed partial class SqlQueryParser
         {
             if (IsWord(ref lexer, "GENERATED") || IsWord(ref lexer, "IDENTITY"))
             {
-                if (identity is not null) { AddSyntaxDiagnostic(ref lexer, ErrorMessages.QueryParserParseColumnDefinitionVoid); }
-                identity = ParseIdentity(ref lexer);
+                bool duplicate = identity is not null || generation is not null;
+                var parsed = ParseGeneration(ref lexer, out var expression, out isVirtual);
+                if (duplicate)
+                {
+                    AddSyntaxDiagnostic(columnStart, _lastTokenEnd, generation is not null || expression is not null
+                        ? ErrorMessages.GenerationConflict : ErrorMessages.QueryParserParseColumnDefinitionVoid);
+                }
+                identity ??= parsed;
+                generation ??= expression;
             }
             else if (IsKeyword(ref lexer, "COLLATE"))
             {
@@ -389,12 +398,16 @@ public sealed partial class SqlQueryParser
             }
         }
 
+        if (generation is not null && defaultValue is not null)
+        {
+            AddSyntaxDiagnostic(columnStart, _lastTokenEnd, ErrorMessages.GenerationDefaultConflict);
+        }
         // PostgreSQL parse_utilcmd.c:873: explicit NULL conflicts with every NOT NULL implication.
         if (sawNull && (sawNotNull || isPrimaryKey || identity is not null))
         {
             AddSyntaxDiagnostic(columnStart, _lastTokenEnd, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SqlQueryParserParseCreateTableVoid, columnName));
         }
-        return new SqlColumnDefinition(columnName, dataType, isNullable && identity is null, isPrimaryKey, defaultValue, constraints, collationName, resolvedType, identity, sawNull);
+        return new SqlColumnDefinition(columnName, dataType, isNullable && identity is null, isPrimaryKey, defaultValue, constraints, collationName, resolvedType, identity, sawNull, generationExpression: generation, isVirtual: isVirtual);
     }
 
     /// <summary>
@@ -603,7 +616,7 @@ public sealed partial class SqlQueryParser
             Location.Create(1, 1, pos, _lastTokenEnd));
     }
 
-    private enum DeclarationExpressionKind : byte { None, Check, ColumnDefault, DomainDefault }
+    private enum DeclarationExpressionKind : byte { None, Check, ColumnDefault, DomainDefault, Generation }
 
     private DeclarationExpressionKind _declarationExpression;
     private bool _columnDefault;
@@ -615,7 +628,7 @@ public sealed partial class SqlQueryParser
         {
             return kind switch
             {
-                DeclarationExpressionKind.Check => ParseExpression(ref lexer),
+                DeclarationExpressionKind.Check or DeclarationExpressionKind.Generation => ParseExpression(ref lexer),
                 DeclarationExpressionKind.DomainDefault => ParseUnary(ref lexer),
                 _ => ParseColumnDefault(ref lexer),
             };
@@ -673,6 +686,16 @@ public sealed partial class SqlQueryParser
         if (set || drop)
         {
             Advance(ref lexer);
+            if (IsWord(ref lexer, "EXPRESSION"))
+            {
+                if (set)
+                {
+                    RejectAlterForm(ref lexer, "SET EXPRESSION");
+                    return null;
+                }
+                Advance(ref lexer);
+                return new SqlAlterDropExpressionAction(column, ParseExistenceGuard(ref lexer, notExists: false));
+            }
             if (IsWord(ref lexer, "DEFAULT"))
             {
                 Advance(ref lexer);

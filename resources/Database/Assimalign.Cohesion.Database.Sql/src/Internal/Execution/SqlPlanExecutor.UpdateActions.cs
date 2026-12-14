@@ -19,6 +19,13 @@ internal sealed partial class SqlPlanExecutor
         bool changingOnly = true)
     {
         if (_catalog.ReferencedUpdateColumns(table, changingOnly) is not { Count: > 0 } columns) { return false; }
+        if (table.HasGeneratedColumns)
+        {
+            for (int i = 0; i < table.Columns.Count; i++)
+            {
+                if (table.Columns[i].Generation is not null && columns.Contains(table.Columns[i].Name)) { return true; }
+            }
+        }
         for (int index = 0; index < assignments.Count; index++)
         { if (columns.Contains(table.Columns[assignments[index].Ordinal].Name)) { return true; } }
         return false;
@@ -169,12 +176,16 @@ internal sealed partial class SqlPlanExecutor
                                 SqlCatalogReferentialAction.SetNull => null,
                                 _ => ResolveColumnDefault(child, ordinal, bound.DefaultValues[ordinal], statement, cancellationToken),
                             };
-                            value = CoerceForColumn(value, child.Columns[ordinal]);
+                            value = CoerceInput(value, child, ordinal);
                             bool equal = StoredAssignmentEqual(child.Columns[ordinal], childUpdate.NewValues[ordinal], value);
                             RecordActionProposal(state, key, ordinal, visit, child, childUpdate.NewValues[ordinal], value, memory);
                             changed |= !equal;
                             childUpdate.NewValues[ordinal] = value;
                             if (!equal) { childUpdate.Assigned.Add(ordinal); }
+                        }
+                        if (bound.Generated is not null)
+                        {
+                            ComputeGenerated(bound, childUpdate.NewValues, ExecutionEvaluator(null, cancellationToken, transactionTimestamp: statement.TransactionStart));
                         }
                         childUpdate.SequenceValues = SqlSequenceExecution.Current?.CaptureRow();
                         memory?.Retain(childUpdate.NewValues);
@@ -302,8 +313,9 @@ internal sealed partial class SqlPlanExecutor
                                 }
                                 values[ordinal] = expression.Kind == SqlBoundExpressionKind.DefaultItem
                                     ? ResolveColumnDefault(plan.Table, ordinal, bound.DefaultValues[ordinal], statement, cancellationToken)
-                                    : CoerceForColumn(evaluator.Evaluate(expression, input, copySharedBinary: true), plan.Table.Columns[ordinal]);
+                                    : CoerceInput(evaluator.Evaluate(expression, input, copySharedBinary: true), plan.Table, ordinal);
                             }
+                            if (bound.Generated is not null) { ComputeGenerated(bound, values, evaluator); }
                             var update = new SqlConstraintUpdate(plan.Table, target.Location, target.Values, values,
                                 plan.Assignments.Select(assignment => assignment.Ordinal).ToHashSet()) { SequenceValues = SqlSequenceExecution.Current?.CaptureRow() };
                             CheckDomains(bound, values, evaluator, update.Assigned.ToArray());

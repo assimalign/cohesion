@@ -80,7 +80,7 @@ internal sealed partial class SqlPlanner
 
     internal static SqlFunctionQuery BindFunctionQuery(SqlCatalog catalog, SqlFunctionEnvironment environment,
         SqlCatalogFunction function, SqlType[] types, SqlSubqueryExpression body, CancellationToken token,
-        SqlFunctionResultSet? resultSet)
+        SqlFunctionResultSet? resultSet, SqlCatalogSnapshot? snapshot = null)
     {
         var nodes = FunctionNodes(body.Select).ToArray();
         if (nodes.Length != function.BodyFunctionCalls.Count)
@@ -88,7 +88,7 @@ internal sealed partial class SqlPlanner
         var pins = nodes.Select((call, i) => (call, key: function.BodyFunctionCalls[i])).ToDictionary(pair => pair.call, pair => pair.key);
         var query = new SqlFunctionQuery(body, ParameterRelation(function.Name), function.ParameterNames, types, pins, default);
         var binding = new ViewBinding();
-        var image = new ViewImage(catalog.CaptureSnapshot(), new SqlBindingEntry<SqlFunctionEnvironment>(environment));
+        var image = new ViewImage(snapshot ?? catalog.CaptureSnapshot(), new SqlBindingEntry<SqlFunctionEnvironment>(environment));
         using var nesting = new SqlFunctionNesting.PlanningScope(SqlQueryParserOptions.MaximumExpressionNestingLimit);
         var plan = PlanFunctionQuery(catalog, image, query, catalog.DefaultCollation, binding, token, resultSet is not null);
         if (resultSet is { IsRecord: false })

@@ -188,7 +188,7 @@ internal sealed partial class SqlPlanExecutor
         constraints = BindConstraints(plan.Table, [plan.Constraint]);
         var primary = plan.Constraint.Kind == SqlConstraintKind.PrimaryKey ? plan.Constraint.Columns : plan.Table.PrimaryKeyColumns;
         var columns = plan.Table.Columns.Select(column => primary.Contains(column.Name, StringComparer.OrdinalIgnoreCase)
-            ? new SqlCatalogColumn(column.Name, column.Type, false, column.DefaultLiteral, column.Collation, column.DomainName, column.DefaultFunctionCalls, column.Identity, column.MissingValueLiteral) { RecastDefault = column.RecastDefault } : column).ToArray();
+            ? new SqlCatalogColumn(column.Name, column.Type, false, column.DefaultLiteral, column.Collation, column.DomainName, column.DefaultFunctionCalls, column.Identity, column.MissingValueLiteral) { RecastDefault = column.RecastDefault, Generation = column.Generation } : column).ToArray();
         var replacement = new SqlCatalogTable(plan.Table.ObjectId, plan.Table.Schema, plan.Table.Name, columns,
             primary, plan.Table.Owner, plan.Table.OwningSchema, plan.Table.Constraints.Concat(constraints).ToArray(),
             plan.Table.DroppedColumnOrdinals);
@@ -202,7 +202,7 @@ internal sealed partial class SqlPlanExecutor
             cancellationToken.ThrowIfCancellationRequested();
             for (int i = 0; i < columns.Length; i++)
             {
-                CoerceForColumn(row[i], columns[i]);
+                if (!columns[i].IsVirtual) { CoerceForColumn(row[i], columns[i]); }
             }
             ValidateRows(replacement, [row], statement, cancellationToken, current: true);
             statement.ProvisioningProgress?.Invoke(++processed, total);
@@ -278,8 +278,8 @@ internal sealed partial class SqlPlanExecutor
         constraints = BindConstraints(provisional, plan.Constraints);
         var replacement = new SqlCatalogTable(table.ObjectId, table.Schema, table.Name, columns, primary, table.Owner, table.OwningSchema,
             table.Constraints.Concat(constraints).ToArray(), table.DroppedColumnOrdinals);
-        _definitions.GetDeclared(replacement, [.. _definitions.Get(table, cancellationToken).DefaultValues, boundDefault], cancellationToken);
-        if (plan.Column.IsNullable && plan.Constraints.Count == 0)
+        var declared = _definitions.GetDeclared(replacement, [.. _definitions.Get(table, cancellationToken).DefaultValues, boundDefault], cancellationToken);
+        if ((column.Generation is null || column.IsVirtual) && plan.Column.IsNullable && plan.Constraints.Count == 0)
         {
             // Existing columns and constraints are unchanged. A nullable field's missing
             // value is one immutable literal, so validate it once instead of scanning rows.
@@ -288,7 +288,12 @@ internal sealed partial class SqlPlanExecutor
             row[^1] = definition.MissingValues[^1] is { } literal ? DefaultValue(literal, cancellationToken) : null;
             try
             {
-                CheckDomains(definition, row, ExecutionEvaluator(null, cancellationToken, transactionTimestamp: statement.TransactionStart), [columns.Length - 1]);
+                // This synthetic row has only the new column. No existing generation
+                // or domain is assigned when freezing the missing value.
+                if (definition.DomainAt(columns.Length - 1) is { } domain)
+                {
+                    CheckDomain(replacement, domain, row, ExecutionEvaluator(null, cancellationToken, transactionTimestamp: statement.TransactionStart));
+                }
             }
             catch (SqlConstraintViolationException)
             {
@@ -303,8 +308,9 @@ internal sealed partial class SqlPlanExecutor
                 (statement.ScriptReceipt is null ? _catalog.AddColumnAsync(plan.Schema, plan.Name, column, cancellationToken) : _catalog.AddColumnAsync(plan.Schema, plan.Name, column, statement.ScriptReceipt, cancellationToken))).ConfigureAwait(false), replacement, CancellationToken.None);
             return new SqlQueryResult(DatabaseResultStatus.Success, affectedCount: 0);
         }
-        if (column.Identity is not null)
+        if (column.Identity is not null || column.Generation is { IsVirtual: false })
         {
+            var generationEvaluator = column.Generation is null ? null : ExecutionEvaluator(null, cancellationToken, transactionTimestamp: statement.TransactionStart);
             var extraIndexes = plan.Constraints.Select((definition, index) => (definition, index))
                 .Where(item => item.definition.Kind is SqlConstraintKind.Unique or SqlConstraintKind.PrimaryKey)
                 .Select(item => new SqlCatalogIndex(table.ObjectId, ConstraintName(replacement, item.definition, item.index),
@@ -317,7 +323,18 @@ internal sealed partial class SqlPlanExecutor
                 {
                     var converted = new object?[columns.Length];
                     values.CopyTo(converted, 0);
-                    converted[^1] = CoerceForColumn(SqlSequenceExecution.Current!.AllocatePreparedIdentity(_catalog.IdentitySequence(prepared!.ObjectId, column.Name)), column);
+                    if (generationEvaluator is not null)
+                    {
+                        ComputeGenerated(declared, converted, generationEvaluator, columns.Length - 1);
+                        if (declared.DomainAt(columns.Length - 1) is { } domain)
+                        {
+                            CheckDomain(replacement, domain, converted, generationEvaluator);
+                        }
+                    }
+                    else
+                    {
+                        converted[^1] = CoerceForColumn(SqlSequenceExecution.Current!.AllocatePreparedIdentity(_catalog.IdentitySequence(prepared!.ObjectId, column.Name)), column);
+                    }
                     ValidateRows(replacement, [converted], statement, cancellationToken, checksOnly: true);
                     return converted;
                 }, (built, indexes) => ValidateRewriteReferences(built, indexes, parents.Values, column.Name, statement, cancellationToken),
@@ -330,7 +347,8 @@ internal sealed partial class SqlPlanExecutor
         var snapshot = ConstraintCurrentSnapshot(statement);
         long total = statement.ProvisioningProgress is null ? 0 : Scan(replacement, statement, cancellationToken, snapshot).LongCount();
         var bound = plan.Column.DomainName is null ? null : _definitions.Get(replacement, cancellationToken);
-        var evaluator = bound is null ? null : ExecutionEvaluator(null, cancellationToken, transactionTimestamp: statement.TransactionStart);
+        var virtualCheck = column.IsVirtual && !column.IsNullable ? declared.GenerationAt(columns.Length - 1) : null;
+        var evaluator = bound is null && virtualCheck is null ? null : ExecutionEvaluator(null, cancellationToken, transactionTimestamp: statement.TransactionStart);
 
         // Each existing row is assigned the new column's default, or NULL, of its domain (phase E3).
         int[]? added = bound is null ? null : [columns.Length - 1];
@@ -339,7 +357,8 @@ internal sealed partial class SqlPlanExecutor
         foreach (var (_, row) in Scan(replacement, statement, cancellationToken, snapshot))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            row[^1] = CoerceForColumn(row[^1], column);
+            if (virtualCheck is not null) { ValidateVirtualNotNull(column, virtualCheck, row, evaluator!); }
+            else if (!column.IsVirtual) { row[^1] = CoerceForColumn(row[^1], column); }
             if (added is not null)
             {
                 CheckDomains(bound!, row, evaluator!, added);

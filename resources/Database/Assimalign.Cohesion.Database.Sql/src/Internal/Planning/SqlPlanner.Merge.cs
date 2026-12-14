@@ -57,6 +57,7 @@ internal sealed partial class SqlPlanner
             foreach (var assignment in clause.Assignments)
             {
                 int ordinal = TargetOrdinal(assignment.ColumnName, assignment.Value);
+                ValidateGeneratedWrite(table.Columns[ordinal], assignment.Value);
                 ValidateIdentity(ordinal, assignment.Value, update: true);
                 assignments.Add((ordinal, BindValue(ordinal, assignment.Value, scope)));
             }
@@ -65,6 +66,10 @@ internal sealed partial class SqlPlanner
             {
                 foreach (string name in clause.Columns ?? table.Columns.Select(column => column.Name).ToArray())
                 { ordinals.Add(TargetOrdinal(name, merge.Condition)); }
+                if (table.HasGeneratedColumns && clause.Columns is null && clause.Values is { } supplied && supplied.Count < ordinals.Count)
+                {
+                    ordinals.RemoveRange(supplied.Count, ordinals.Count - supplied.Count);
+                }
                 if (!clause.IsDefaultValues && (clause.Values is null || clause.Values.Count != ordinals.Count))
                 { throw new SqlPlanningException("CS05013", string.Format(CultureInfo.CurrentCulture,
                     ErrorMessages.InsertRowWidth, clause.Values?.Count ?? 0, ordinals.Count), merge.Location); }
@@ -74,6 +79,7 @@ internal sealed partial class SqlPlanner
             {
                 for (int i = 0; i < insertValues.Count; i++)
                 {
+                    ValidateGeneratedWrite(table.Columns[ordinals[i]], insertValues[i]);
                     if (clause.Overriding == SqlIdentityOverride.None) { ValidateIdentity(ordinals[i], insertValues[i], update: false); }
                     bool ignored = clause.Overriding == SqlIdentityOverride.User && table.Columns[ordinals[i]].Identity is not null && insertValues[i] is not SqlDefaultExpression;
                     var value = BindValue(ordinals[i], insertValues[i], scope, ignored);
@@ -140,7 +146,7 @@ internal sealed partial class SqlPlanner
 
         static SqlCatalogColumn NullableColumn(SqlCatalogColumn column) => column.IsNullable ? column
             : new SqlCatalogColumn(column.Name, column.Type, true, column.DefaultLiteral,
-                column.Collation, column.DomainName, column.DefaultFunctionCalls);
+                column.Collation, column.DomainName, column.DefaultFunctionCalls) { Generation = column.Generation };
 
         void ValidateIdentity(int ordinal, SqlExpression expression, bool update)
         {

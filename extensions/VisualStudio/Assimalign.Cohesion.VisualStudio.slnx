@@ -8,7 +8,9 @@
     <File Path="Assimalign.Cohesion.VisualStudio/docs/DESIGN.md" />
   </Folder>
   <Folder Name="/VisualStudio/Assimalign.Cohesion.VisualStudio/src/">
-    <Project Path="Assimalign.Cohesion.VisualStudio/src/Assimalign.Cohesion.VisualStudio.csproj" />
+    <Project Path="Assimalign.Cohesion.VisualStudio/src/Assimalign.Cohesion.VisualStudio.csproj">
+      <Deploy />
+    </Project>
   </Folder>
   <Folder Name="/VisualStudio/Assimalign.Cohesion.VisualStudio/tests/">
     <Project Path="Assimalign.Cohesion.VisualStudio/tests/Assimalign.Cohesion.VisualStudio.Tests.csproj" />

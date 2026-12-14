@@ -242,7 +242,7 @@ internal sealed class ShellSession : IDisposable
     {
         if (action.InvokesCommand)
         {
-            await InvokeAsync(new ToolCommand(toolId, action.Id, JsonElement.Parse("{}"), node), cancellationToken);
+            await InvokeAsync(new ToolCommand(toolId, action.Id, JsonElement.Parse("{}"), node), cancellationToken: cancellationToken);
             return;
         }
 
@@ -250,9 +250,22 @@ internal sealed class ShellSession : IDisposable
         await PresentAsync(panel, toolId, node, cancellationToken: cancellationToken);
     }
 
-    private async Task InvokeAsync(ToolCommand command, CancellationToken cancellationToken = default)
+    private async Task InvokeAsync(ToolCommand command, bool waitForCancellationResult = false,
+        CancellationToken cancellationToken = default)
     {
-        ToolCommandResult result = await Client.InvokeAsync(command, cancellationToken);
+        HostClient client = Client;
+        ToolCommandResult result = waitForCancellationResult
+            ? await client.InvokeWithCancellationResultAsync(command, cancellationToken)
+            : await client.InvokeAsync(command, cancellationToken);
+        if (client != _client || _disposed || _connecting is not null || Tree.CanRestart)
+        {
+            return;
+        }
+        if (waitForCancellationResult && cancellationToken.IsCancellationRequested && result.Message is not null)
+        {
+            // A completed batch may report a partial count and refreshed rows after Cancel.
+            cancellationToken = CancellationToken.None;
+        }
         await ApplyCommandResultAsync(command, result, cancellationToken);
     }
 
@@ -316,16 +329,10 @@ internal sealed class ShellSession : IDisposable
                     await OpenAsync(toolId, document, cancellationToken);
                     break;
                 case FileTransferView transfer:
-                    string? path = transfer.Direction == FileTransferDirection.Upload
-                        ? await PickFileAsync(cancellationToken)
-                        : await _vs.Shell().ShowSaveAsFileDialogAsync(
-                            new FileDialogOptions { InitialFileName = Path.GetFileName(transfer.SuggestedFileName) },
-                            cancellationToken);
-                    if (!string.IsNullOrEmpty(path))
-                    {
-                        var command = origin ?? new ToolCommand(toolId, transfer.CommandId, JsonElement.Parse("{}"), node, panel.Id);
-                        await InvokeAsync(WithPath(command, transfer.CommandId, path), cancellationToken);
-                    }
+                    await TransferAsync(transfer, Origin(transfer.CommandId), cancellationToken);
+                    break;
+                case ChoiceView choice:
+                    await ChooseAsync(choice, Origin(choice.CommandId), cancellationToken);
                     break;
                 default:
                     display = true;
@@ -345,14 +352,64 @@ internal sealed class ShellSession : IDisposable
                 } : null);
             await _vs.Shell().ShowToolWindowAsync<ResultsWindow>(activate: true, cancellationToken);
         }
+
+        ToolCommand Origin(ToolActionId action) => origin
+            ?? new ToolCommand(toolId, action, JsonElement.Parse("{}"), node, panel.Id);
+    }
+
+    private async Task TransferAsync(FileTransferView transfer, ToolCommand command, CancellationToken cancellationToken = default)
+    {
+        bool upload = transfer.Direction == FileTransferDirection.Upload;
+        if (upload && transfer.Multiple)
+        {
+            var paths = await _vs.Shell().ShowOpenMultipleFilesDialogAsync(new FileDialogOptions(), cancellationToken);
+            if (paths is { Count: > 0 })
+            {
+                var value = JsonSerializer.SerializeToElement([.. paths], IdeJsonContext.Default.StringArray);
+                await InvokeAsync(WithArgument(command, transfer.CommandId, "paths", value),
+                    waitForCancellationResult: true, cancellationToken);
+            }
+            return;
+        }
+
+        string? path = upload ? await PickFileAsync(cancellationToken) : await _vs.Shell().ShowSaveAsFileDialogAsync(
+            new FileDialogOptions { InitialFileName = Path.GetFileName(transfer.SuggestedFileName) }, cancellationToken);
+        if (!string.IsNullOrEmpty(path))
+        {
+            await InvokeAsync(WithPath(command, transfer.CommandId, path), cancellationToken: cancellationToken);
+        }
+    }
+
+    private async Task ChooseAsync(ChoiceView view, ToolCommand command, CancellationToken cancellationToken = default)
+    {
+        const int cancel = -1;
+        var choices = new ChoiceResultCollection<int>();
+        for (int index = 0; index < view.Choices.Count; index++)
+        {
+            choices.Add(new ChoiceDescription(view.Choices[index].Label), index);
+        }
+        var options = new PromptOptions<int>(choices, defaultChoiceIndex: 0, dismissedReturns: cancel)
+        {
+            Icon = PromptOptions.WarningConfirm.Icon,
+        };
+        int selected = await _vs.Shell().ShowPromptAsync(view.Message, options.WithCancel(cancel, cancelIsDefault: true), cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (selected != cancel)
+        {
+            var value = JsonSerializer.SerializeToElement(view.Choices[selected].Value, IdeJsonContext.Default.String);
+            await InvokeAsync(WithArgument(command, view.CommandId, view.Field, value), waitForCancellationResult: true, cancellationToken);
+        }
     }
 
     internal static ToolCommand WithPath(ToolCommand command, ToolActionId commandId, string path)
+        => WithArgument(command, commandId, "path", JsonSerializer.SerializeToElement(path, IdeJsonContext.Default.String));
+
+    private static ToolCommand WithArgument(ToolCommand command, ToolActionId commandId, string field, JsonElement value)
     {
         var fields = command.Arguments.Deserialize(IdeJsonContext.Default.IReadOnlyDictionaryStringJsonElement)!;
         var arguments = new Dictionary<string, JsonElement>(fields)
         {
-            ["path"] = JsonSerializer.SerializeToElement(path, IdeJsonContext.Default.String)
+            [field] = value
         };
         return command with
         {

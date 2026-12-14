@@ -45,6 +45,7 @@ internal static class SqlJsonUsage
                 return false;
             case SqlBoundCast cast: return Function(cast.Target.Check, cast.Collation) || Child(cast.Operand);
             case SqlBoundDomainArgument domain: return Function(domain.Check, domain.FixedCollation ?? collation) || Child(domain.Operand);
+            case SqlBoundVirtualColumn generated: return Child(generated.Value);
             case SqlBoundDefault value: return Child(value.Value);
             default: return false;
         }

@@ -36,6 +36,16 @@ internal readonly struct CommandArguments
         return value.ValueKind == JsonValueKind.String ? value.GetString() : throw Invalid(field);
     }
 
+    public JsonElement? Array(string field)
+    {
+        if (!_fields.TryGetProperty(field, out JsonElement value))
+        {
+            return null;
+        }
+
+        return value.ValueKind == JsonValueKind.Array ? value : throw Invalid(field);
+    }
+
     public long? Number(string field)
     {
         if (!_fields.TryGetProperty(field, out JsonElement value) || value.ValueKind == JsonValueKind.Null)

@@ -65,9 +65,10 @@ stateDiagram-v2
 ```
 
 Each request gets a numeric ID. A complete UTF-8 frame is written in one stream
-operation, so cancellation queues `$/cancelRequest` after the request. A cancelled
-caller leaves the pending map immediately. Late responses cannot complete another
-call. The reader limits headers to 8 KiB and bodies to 64 MiB, checks UTF-8 and
+operation, so cancellation queues `$/cancelRequest` after the request. A caller that
+abandons a request removes it from the pending map immediately. Cancelling command progress keeps the
+command entry until the response so the shell can show the final message and replace
+the list. The reader limits headers to 8 KiB and bodies to 64 MiB, checks UTF-8 and
 accepts split or coalesced frames. Progress belongs to the original request and
 converts cumulative counts to VS Code percentage increments when a total exists.
 
@@ -102,6 +103,9 @@ All Run Query messages remain available in Results.
   Values wrap and can be selected and copied. A static context command opens a
   Quick Pick of host actions. The inline
   button uses `isDefault` and `invokesCommand` selects the RPC method.
+  The tree drop controller accepts `text/uri-list` and OS file items. In a local
+  window it invokes the target's `acceptsFiles` action with the absolute paths
+  from local `file:` URIs. The tool validates the whole set, including folders.
 - A named untitled document uses a sanitized label and a window counter. The
   extension checks for conflicting files and editors. Its in-memory target includes
   tool, language and node. Ordinary Save matches the associated file URI while the
@@ -131,12 +135,17 @@ All Run Query messages remain available in Results.
   current models by key and index. Keyboard controls use a single tab stop per
   grid and per tab list. Form values are validated against the original fields
   in the extension process. The submitted command retains the originating node
-  and panel. Host errors leave the form open. File transfers repeat the advertised
-  command with the original arguments and the picked path. Downloads default to
+  and panel. Host errors leave the form open. Text fields use optional hints as
+  placeholders. A transfer repeats the advertised command with the original arguments
+  and the picked `path`, or with `paths` from a multi-select upload picker. Downloads default to
   the first workspace folder. The local home directory is the fallback in an empty
   local window. The same picker check rejects URIs outside the host filesystem
-  for uploads, downloads and form browsing. Cancelling progress aborts the
-  corresponding RPC.
+  for uploads, downloads and form browsing. A choice view displays a modal warning
+  with the advertised buttons and Cancel. The first advertised button is the
+  default. Selection repeats the command with the chosen value in the advertised
+  field. Dismissing a choice or picker sends no command. The shell opens a
+  cancellable notification at the first progress update or after 500 ms if the
+  command is still pending.
 
 No telemetry or credential storage is included. There is no `jsonValidation`
 contribution. The only appconfig schema is for Web, and a file match cannot
@@ -161,7 +170,9 @@ uses the same patched minimatch as ESLint.
 The [workflow](../../../.github/workflows/extension-visualstudiocode.yml) runs native Linux
 x64 and Arm64 builds on pull requests. Main and manual all-OS runs add both Windows
 and macOS architectures. Each leg prepares the existing SDK fixture feed, exercises
-the real host in VS Code and uploads one VSIX for seven days. The workflow and
+the real host in VS Code and uploads one VSIX for seven days. The Electron suite
+starts a loopback Blob fixture alongside the SQL SampleHost to exercise multi-file
+pickers, conflict decisions, panel refresh and file drops. The workflow and
 test launcher read the default `VSCODE_TEST_VERSION` from
 [`tests/vscode-test.env`](../tests/vscode-test.env). CI caches `.vscode-test` by
 runner OS, architecture and VS Code version. A matching stable install skips

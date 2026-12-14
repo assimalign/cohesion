@@ -14,6 +14,8 @@ namespace Assimalign.Cohesion.Ide;
     GenerationMode = JsonSourceGenerationMode.Metadata)]
 [JsonSerializable(typeof(IReadOnlyList<ToolNode>), TypeInfoPropertyName = "ToolNodeList")]
 [JsonSerializable(typeof(ToolView))]
+[JsonSerializable(typeof(ChoiceView))]
+[JsonSerializable(typeof(ToolChoice))]
 [JsonSerializable(typeof(ToolDescriptor))]
 [JsonSerializable(typeof(ToolPanel))]
 [JsonSerializable(typeof(ToolCommandResult))]

@@ -10,6 +10,11 @@ line, use the editor play button, or press **Ctrl+K Ctrl+Alt+Q** (**Cmd+K Cmd+Al
 on macOS). Select text first to run only that portion. Open a query from the tree to
 choose its target. See [Using Cohesion](docs/OVERVIEW.md) for results and settings.
 
+For a Blob database, open a container by name and choose **Upload files...** from
+its actions. Use **Browse blobs → Upload files** for an optional name prefix or
+content type. In a local window you can also drop files onto the container.
+Existing names trigger one question for the batch. [Upload files to a Blob container](docs/OVERVIEW.md#upload-files-to-a-blob-container).
+
 ## Build and debug
 
 Use VS Code 1.148 or later, Node.js 22.13+ on the 22.x line, npm, the .NET SDK selected
@@ -52,8 +57,9 @@ xvfb-run -a npm run test:e2e
 
 With a desktop display, run `npm run test:e2e` directly. The test uses the VS Code
 version in [`tests/vscode-test.env`](tests/vscode-test.env) by default. Set
-`VSCODE_TEST_VERSION` to exercise another release. It builds the fixture, checks
-discovery and runs queries in an isolated workspace. On Windows,
+`VSCODE_TEST_VERSION` to exercise another release. It builds the SQL and Blob fixtures,
+checks discovery, runs queries, and verifies picker uploads, conflict handling and drops
+in an isolated workspace. On Windows,
 run this suite on a fresh GitHub Actions runner because .NET uses the Windows account's
 profile for discovery. The plain Node tests need neither a display nor the host.
 

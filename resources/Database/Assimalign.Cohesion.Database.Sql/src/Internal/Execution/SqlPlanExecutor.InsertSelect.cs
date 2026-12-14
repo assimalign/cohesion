@@ -98,7 +98,7 @@ internal sealed partial class SqlPlanExecutor
                 { var assignment = onConflict.Assignments[i]; orderedDefaults = assignment.Ordinal == ordinal && assignment.Value.Kind == SqlBoundExpressionKind.DefaultItem; }
             }
         }
-        var domainEvaluator = bound.Domains.Count == 0 ? null : ExecutionEvaluator(null, cancellationToken, transactionTimestamp: statement.TransactionStart);
+        var domainEvaluator = bound.Domains.Count == 0 && bound.Generated is null ? null : ExecutionEvaluator(null, cancellationToken, transactionTimestamp: statement.TransactionStart);
         var rows = new List<(byte[] Record, object?[] Values)>(sourceRows.Count);
         int identityOrdinal = -1;
         int identityTargetIndex = -1;
@@ -155,7 +155,7 @@ internal sealed partial class SqlPlanExecutor
                     {
                         throw SqlPlanningException.IdentityViolation(table.Columns[ordinal].Name, ErrorMessages.IdentityInsertForbidden);
                     }
-                    values[ordinal] = onConflict is null ? CoerceForColumn(sourceRow[i], table.Columns[ordinal])
+                    values[ordinal] = onConflict is null ? CoerceInput(sourceRow[i], table, ordinal)
                         : CoerceUpsertColumn(table, ordinal, sourceRow[i]);
                     assigned[ordinal] = true;
                 }
@@ -167,6 +167,8 @@ internal sealed partial class SqlPlanExecutor
                         values[ordinal] = ResolveColumnDefault(table, ordinal, defaults[ordinal], statement, cancellationToken, onConflict is not null);
                     }
                 }
+
+                if (bound.Generated is not null) { ComputeGenerated(bound, values, domainEvaluator!); }
 
                 // Every column of a domain is assigned by an INSERT, its default included (phase E3).
                 if (domainEvaluator is not null)
@@ -242,11 +244,13 @@ internal sealed partial class SqlPlanExecutor
         }
         if (boundDefault is null)
         {
+            if (table.HasGeneratedColumns) { return null; }
             if (upsert) { return CoerceUpsertColumn(table, ordinal, null); }
             return ResolveDefault(column, null);
         }
-        object? value = DefaultValue(upsert && boundDefault is SqlBoundDefault expression ? expression.Value : boundDefault,
+        object? value = DefaultValue((upsert || table.HasGeneratedColumns) && boundDefault is SqlBoundDefault expression ? expression.Value : boundDefault,
             cancellationToken, statement.TransactionStart);
+        if (table.HasGeneratedColumns) { return CoerceInput(value, table, ordinal); }
         if (upsert) { return CoerceUpsertColumn(table, ordinal, value); }
         return value is null ? CoerceForColumn(null, column) : value;
     }

@@ -314,7 +314,7 @@ public sealed class DocumentClientWireTests
         (await connection.QueryAsync("SELECT name FROM items WHERE nested = @object", new Dictionary<string, object?> { ["object"] = parameter.RootElement }, harness.Token))
             .ShouldHaveSingleItem()[0].ShouldBe("Ada");
 
-        // CREATE INDEX, DROP INDEX and both virtual catalog collections use the same wire path.
+        // Index DDL, index introspection and ownership queries use the same wire path.
         (await connection.ExecuteAsync("CREATE INDEX by_score ON items (score)", cancellationToken: harness.Token)).ShouldBe(0);
         var explained = await connection.QueryAsync("EXPLAIN SELECT name FROM items WHERE score >= 2", cancellationToken: harness.Token);
         explained.IsDocumentQuery.ShouldBeTrue();

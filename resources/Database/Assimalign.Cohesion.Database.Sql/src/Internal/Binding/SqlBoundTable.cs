@@ -35,8 +35,9 @@ internal sealed class SqlBoundTable
     /// <param name="defaultCollation">The database collation used by key columns without an explicit collation.</param>
     /// <param name="domains">The bound domains of the columns that have one, in column order; empty when none has.</param>
     /// <param name="missingValues">Frozen defaults for stored rows that predate an appended column.</param>
+    /// <param name="generated">Stored assignments, absent on ordinary tables.</param>
     internal SqlBoundTable(SqlCatalogTable table, IReadOnlyList<SqlBoundCheck> checks, IReadOnlyList<SqlBoundExpression?> defaultValues, Collation defaultCollation,
-        IReadOnlyList<SqlBoundDomain>? domains = null, IReadOnlyList<SqlBoundExpression?>? missingValues = null)
+        IReadOnlyList<SqlBoundDomain>? domains = null, IReadOnlyList<SqlBoundExpression?>? missingValues = null, SqlBoundGeneration[]? generated = null)
     {
         Table = table;
         _defaultCollation = defaultCollation;
@@ -47,6 +48,11 @@ internal sealed class SqlBoundTable
         Domains = domains ?? [];
         foreach (var value in MissingValues) { ReadsJsonPath |= SqlJsonUsage.Contains(value, defaultCollation, default); }
         WritesJsonPath = ReadsJsonPath;
+        Generated = generated;
+        if (generated is not null)
+        {
+            foreach (var item in generated) { WritesJsonPath |= SqlJsonUsage.Contains(item.Value, defaultCollation, default); }
+        }
         foreach (var value in DefaultValues) { DefaultsUseJsonPath |= SqlJsonUsage.Contains(value, defaultCollation, default); }
         foreach (var check in checks) { WritesJsonPath |= SqlJsonUsage.Contains(check.Bound, defaultCollation, default); }
         foreach (var domain in Domains) { WritesJsonPath |= SqlJsonUsage.Contains(domain.Check, defaultCollation, default); }
@@ -128,6 +134,16 @@ internal sealed class SqlBoundTable
     internal IReadOnlyList<SqlBoundCheck> Checks => _checks;
 
     internal bool ChecksContainLike { get; }
+    internal SqlBoundGeneration[]? Generated { get; }
+
+    internal SqlBoundGeneration GenerationAt(int ordinal)
+    {
+        foreach (var item in Generated!)
+        {
+            if (item.Ordinal == ordinal) { return item; }
+        }
+        throw new InvalidOperationException(ErrorMessages.GeneratedMetadataInvalid);
+    }
 
     // Usage belongs to this immutable table version. DROP/replacement cannot leave
     // a database-wide sticky bit, and reads do not inherit write-only CHECK work.

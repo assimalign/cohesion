@@ -10,9 +10,13 @@ using Assimalign.Cohesion.Database.Blob.Protocol;
 
 namespace Assimalign.Cohesion.Ide.Database.Internal;
 
-internal static class BlobBrowser
+internal sealed partial class BlobBrowser
 {
     private const string defaultContentType = "application/octet-stream";
+    private const int maxListFilters = 32;
+    internal const string UploadFilesCommand = "database.blob.uploadFiles";
+
+    private readonly OrderedDictionary<string, string> _listFilters = new(StringComparer.Ordinal);
 
     public static async ValueTask<ToolPanel> ListAsync(WireSession session, string container, string panelId,
         string prefix = "", CancellationToken cancellationToken = default)
@@ -35,14 +39,14 @@ internal static class BlobBrowser
         [
             new FormView("list", "Browse blobs", [new("prefix", "Name prefix", FormFieldKind.Text, false, prefix)],
                 "database.blob.list", "List"),
+            new FormView("upload", Resources.UploadFilesTitle,
+                [new("prefix", "Name prefix", FormFieldKind.Text, Hint: "images/"),
+                    new("contentType", "Content type", FormFieldKind.Text)],
+                UploadFilesCommand, "Choose files"),
             new TableView("blobs", [new("Name", "String"), new("Size", "Int64", TableColumnAlignment.Right),
                 new("Content type", "String"), new("Modified", "DateTimeOffset"),
                 new("ETag", "UInt64", TableColumnAlignment.Right)], rows, total),
             new FormView("properties", "Blob properties", [name], "database.blob.properties", "Inspect"),
-            new FormView("upload", "Upload blob",
-                [name, new("contentType", "Content type", FormFieldKind.Text, false, defaultContentType),
-                    new("overwrite", "Replace existing blob", FormFieldKind.Boolean, false, "false")],
-                "database.blob.upload", "Choose file"),
             new FormView("download", "Download blob",
                 [name, new("overwrite", "Replace existing file", FormFieldKind.Boolean, false, "false")],
                 "database.blob.download", "Choose destination"),
@@ -50,15 +54,22 @@ internal static class BlobBrowser
         ]);
     }
 
-    public static async ValueTask<ToolCommandResult> InvokeAsync(WireSession session, string container,
+    public async ValueTask<ToolCommandResult> InvokeAsync(WireSession session, string container,
         ToolCommand command, CommandArguments fields, IProgress<ToolProgress>? progress, CancellationToken cancellationToken = default)
     {
         string action = command.CommandId.Value;
         if (action == "database.blob.list")
         {
+            string prefix = fields.Text("prefix") ?? "";
             ToolPanel panel = await ListAsync(session, container, command.PanelId ?? Guid.NewGuid().ToString("N"),
-                fields.Text("prefix") ?? "", cancellationToken).ConfigureAwait(false);
+                prefix, cancellationToken).ConfigureAwait(false);
+            RememberListFilter(panel.Id, prefix);
             return new ToolCommandResult(Panel: panel);
+        }
+
+        if (action == UploadFilesCommand)
+        {
+            return await UploadBatchAsync(session, container, command, fields, progress, cancellationToken).ConfigureAwait(false);
         }
 
         string name = fields.Required("name");
@@ -125,6 +136,20 @@ internal static class BlobBrowser
                     ? new(ToolMessageSeverity.Info, "Blob deleted.") : new(ToolMessageSeverity.Warning, "Blob not found."));
             default:
                 throw ToolException.Create(ToolErrorCode.InvalidParams, ErrorMessages.ActionInvalid);
+        }
+    }
+
+    private void RememberListFilter(string panelId, string prefix)
+    {
+        // Only filtered lists need state. Bound it like the host's retained table panels.
+        _listFilters.Remove(panelId);
+        if (prefix.Length != 0)
+        {
+            if (_listFilters.Count == maxListFilters)
+            {
+                _listFilters.RemoveAt(0);
+            }
+            _listFilters.Add(panelId, prefix);
         }
     }
 

@@ -62,7 +62,7 @@ internal sealed partial class SqlPlanner
             var projection = PassThrough(column.Name, ordinal, source.Columns, source);
             if (sibling is not null)
             {
-                var reference = new SqlOuterReference(sibling.Id, new SqlBoundColumn(ordinal), column);
+                var reference = new SqlOuterReference(sibling.Id, projection.Value ?? new SqlBoundColumn(ordinal), column);
                 projection = projection with { ColumnOrdinal = null, Value = new SqlBoundOuterColumn(reference) };
             }
             projections.Add(projection);

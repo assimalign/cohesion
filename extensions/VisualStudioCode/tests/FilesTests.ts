@@ -1,6 +1,6 @@
 import * as assert from "node:assert/strict";
 import { test } from "node:test";
-import { pickHostFile, type FileDialogs } from "../src/files";
+import { pickHostFile, pickHostFiles, type FileDialogs } from "../src/files";
 
 function uri(scheme: string, fsPath: string, authority = "") {
     return { scheme, authority, fsPath };
@@ -33,6 +33,17 @@ test("PickHostFile_LocalWindow_ShouldAcceptFileOnly", async () => {
     assert.equal(await pickHostFile(selected.dialogs), "/tmp/data");
     assert.equal(await pickHostFile(remote.dialogs), undefined);
     assert.deepEqual(remote.errors, ["Choose a file on this machine."]);
+});
+
+test("PickHostFiles_MixedLocations_ShouldRefuseTheEntireSelection", async () => {
+    const selected = picker();
+    const first = uri("file", "/tmp/one.txt");
+    const second = uri("file", "/tmp/two.txt");
+
+    assert.deepEqual(await pickHostFiles(async () => [first, second], selected.dialogs), [first.fsPath, second.fsPath]);
+    assert.equal(await pickHostFiles(async () => [first, uri("vscode-remote", "/tmp/data")], selected.dialogs), undefined);
+    assert.equal(await pickHostFiles(async () => [], selected.dialogs), undefined);
+    assert.deepEqual(selected.errors, ["Choose a file on this machine."]);
 });
 
 test("PickHostFile_LocalSave_ShouldDefaultToWorkspaceOrHome", async () => {

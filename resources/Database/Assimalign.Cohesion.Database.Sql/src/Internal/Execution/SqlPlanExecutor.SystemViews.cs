@@ -93,7 +93,7 @@ internal sealed partial class SqlPlanExecutor
                         yield return [database, stored.Schema, stored.Name, column.Name, (long)i + 1, null, "YES", SystemDataType(column.Type.Type),
                             column.Type.Type is DatabaseType.String or DatabaseType.Character ? (long?)column.Type.MaxLength : null,
                             null, SystemNumericPrecision(column.Type), SystemNumericRadix(column.Type.Type), SystemNumericScale(column.Type),
-                            SystemDateTimePrecision(column.Type.Type), "NO", null, null, null, null, null, null];
+                            SystemDateTimePrecision(column.Type.Type), "NO", null, null, null, null, null, null, "NEVER", null];
                     }
                     break;
             }
@@ -128,6 +128,7 @@ internal sealed partial class SqlPlanExecutor
                             sequence?.Options.Maximum.ToString(System.Globalization.CultureInfo.InvariantCulture),
                             sequence?.Options.Minimum.ToString(System.Globalization.CultureInfo.InvariantCulture),
                             sequence is null ? null : sequence.Options.Cycle ? "YES" : "NO",
+                            column.Generation is null ? "NEVER" : "ALWAYS", column.GenerationExpression,
                         ];
                     }
                     break;
