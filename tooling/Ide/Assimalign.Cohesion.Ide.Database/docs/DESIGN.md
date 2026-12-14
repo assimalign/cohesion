@@ -244,19 +244,49 @@ one item opens a separate properties panel.
 | `database.key.get`, `database.key.put`, `database.key.delete` | `key` and `encoding`. Put adds `value` and a condition of `always`, `ifAbsent` or `ifETagMatches`. The last requires `etag`. Delete accepts an optional `etag`. A conditional miss yields a warning. |
 | `database.container.open` | `name` adds a session child. Browsing it contacts the server and reveals an unavailable container. |
 | `database.blob.list`, `database.blob.properties`, `database.blob.delete` | List accepts an optional `prefix`. Properties and delete use the full blob `name`. |
-| `database.blob.upload`, `database.blob.download` | Both take `name` and optional `overwrite` (default false). Upload also accepts `contentType`. |
+| `database.blob.uploadFiles` | Accepts optional `prefix` and `contentType`, then `paths` from the picker or a drop and optional `conflict` from the question. |
+| `database.blob.download`, `database.blob.upload` | Take `name`, `path` and optional `overwrite` (false by default). The single-file upload command also accepts `contentType` and remains available to callers. |
 
-With no `path` a transfer returns a file picker instruction. The shell keeps the submitted fields
-and calls the advertised command again with the chosen absolute local `path`. Uploads stream
-from disk. Downloads stream to a newly created temporary file beside the destination. The final
-move enforces the overwrite flag after the transfer completes, protecting existing files on
-failure or cancellation.
+### BlobBrowser uploads and downloads
 
-Both transfers report completed bytes through `cohesion/progress` on the command that supplies
-the path. Uploads use the local file length as the total and count chunks acknowledged by the
-server. Downloads count bytes written to the temporary file and include a total only when the
-download stream exposes its length. The current client does not expose it. The command result
-confirms that the upload was published or the downloaded file moved into place.
+**Upload files...** opens a multi-file picker from a container node. VS Code can also run that
+action with dropped local files. Both entry points use the file basenames. The **Upload files**
+form in a blob list adds an optional name prefix and content type. The tool appends `/` to a
+nonempty prefix that lacks it. A blank content type picks the media type by extension or uses
+`application/octet-stream`. Before connecting, the tool checks all paths, ordinal blob names
+and the 1,000-file limit.
+
+The tool checks each name with `GetPropertiesAsync`. Conflicts produce one modal question
+with up to five names and the remaining count. **Skip existing** comes first, followed by
+**Replace all**. Dismissing the question ends the batch before any writes.
+The shell repeats the command with `conflict=replace` or `conflict=skip`. Each invocation
+checks the current names. Replace enables overwrite for every file. Skip leaves out names
+found by the check and disables overwrite for the remaining files, so a blob created between
+the check and its upload fails the batch. A batch without conflicts starts with overwrite disabled.
+
+The workspace streams one file at a time on its session connection and stops on the first
+error or cancellation. Progress counts acknowledged bytes and advances past skipped files
+using their selected sizes. The final message gives the acknowledged upload count and, on
+success, the uploaded bytes and skipped count. A list-origin command re-reads the container
+under the same panel id after completion, failure or cancellation. The browser remembers recent
+list filters separately from upload prefixes. After cancellation the read can reconnect and
+has its own ten-second deadline. The tree action returns the message alone.
+
+A cancelled or failed upload leaves no **partially visible blob**. The client waits for the
+server's publication acknowledgement and discards an incomplete exchange. The server
+verifies the transfer length, finalizes the staged stream and commits before acknowledging.
+A pre-commit failure aborts the stream and rolls back the owned transaction, preserving any
+previous version of the blob. If the acknowledgement is lost after commit, the newly committed
+whole blob can be visible even though the client reports cancellation or failure. Earlier
+committed files remain visible. See
+[BlobConnection.cs, lines 76–88](../../../../resources/Database/Assimalign.Cohesion.Database.Blob.Client/src/BlobConnection.cs#L76-L88),
+[lines 329–349](../../../../resources/Database/Assimalign.Cohesion.Database.Blob.Client/src/BlobConnection.cs#L329-L349),
+and [BlobDatabaseServerSession.cs, lines 567–598](../../../../resources/Database/Assimalign.Cohesion.Database.Blob/src/Internal/BlobDatabaseServerSession.cs#L567-L598).
+
+With no `path`, the download and the single-file upload commands return a single-file
+picker instruction. Downloads stream to a temporary file beside the destination. The final
+move enforces overwrite after the transfer completes. Download progress counts bytes written
+to the temporary file and includes a total when the stream exposes its length.
 
 ## Extension points and deferred work
 

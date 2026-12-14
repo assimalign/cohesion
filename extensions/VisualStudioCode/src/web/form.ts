@@ -16,6 +16,7 @@ function control(field: FormField) {
     if (field.kind === "multiline") {
         const area = element("textarea");
         area.value = field.defaultValue ?? "";
+        area.placeholder = field.hint ?? "";
         return area;
     }
 
@@ -30,6 +31,7 @@ function control(field: FormField) {
             input.inputMode = "decimal";
         }
         input.value = field.defaultValue ?? "";
+        input.placeholder = field.hint ?? "";
     }
     return input;
 }

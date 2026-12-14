@@ -69,7 +69,9 @@ The client buffers reads, serializes complete `RpcFraming` writes and uses `IdeJ
 for payloads. Numeric request ids correlate concurrent replies. Once a frame starts, the client
 finishes writing it before sending `$/cancelRequest`. A late reply cannot satisfy another
 caller. The Cancel button cancels current user operations. Progress shows the completed amount
-and, when supplied, a total. A disconnect fails outstanding requests and offers Restart.
+and, when supplied, a total. The multi-file transfer and choice callbacks keep the command
+reply pending after Cancel so the results window can show the refreshed list and the
+Cohesion window can show the batch outcome. A disconnect fails outstanding requests and offers Restart.
 Restart clears the tree, result tabs and editor associations.
 
 The extension shutdown token and service disposal share an idempotent cleanup path. The client
@@ -92,13 +94,14 @@ so that stale results cannot overwrite newer data. Theme resources and KnownMoni
 | Node | The picker uses advertised tool order. Expansion loads a branch once. Root buttons and node menus use host actions. Double-click runs the default action. A command requests either a panel or command invocation according to its flag. Changes reload cached branches and restore expanded paths by id. Unknown icons get a fallback. |
 | Table | Each table builds a `XamlFragment` with an explicit themed header row. Header and cell grids share widths, alignment and horizontal scrolling. Names, types and values stay in bindings. Load more requests the next offset while `hasMore` is true. |
 | Properties and messages | The selected node's details start with Name and Type, followed by its ordered properties and description. Values wrap and can be selected and copied. Panels show ordered name/value pairs and messages with severity, elapsed time and affected rows. Query ranges use the full submitted snapshot, including the text before a selection. The shell displays one-based lines and columns and selects the range on double-click for errors and warnings while the document is open. |
-| Form | A [modal Remote UI dialog](https://learn.microsoft.com/visualstudio/extensibility/visualstudio-extensibility/recipes/prompts/dialogs) uses the host's submit label as its default action. Validation and host errors stay in the dialog. Numeric and Boolean inputs stay typed. File paths can use Browse. Mixed panels expose actions that open the same dialog with the original panel and node. |
-| File transfer | The [open or save dialog](https://learn.microsoft.com/visualstudio/extensibility/visualstudio-extensibility/recipes/prompts/file-directory-pickers) supplies an absolute path. The shell repeats the advertised command with the original arguments plus `path`. Cancel sends no follow-up. |
+| Form | A [modal Remote UI dialog](https://learn.microsoft.com/visualstudio/extensibility/visualstudio-extensibility/recipes/prompts/dialogs) uses the host's submit label as its default action. Validation and host errors stay in the dialog. Numeric and Boolean inputs stay typed. File paths can use Browse. Text fields display optional hints while empty. Mixed panels expose actions that open the same dialog with the original panel and node. |
+| File transfer | Native open and save dialogs supply absolute paths. An upload with `multiple` uses `ShowOpenMultipleFilesDialogAsync` and repeats the command with the original arguments plus `paths`. A single-file transfer supplies `path`. [File and directory pickers](https://learn.microsoft.com/visualstudio/extensibility/visualstudio-extensibility/recipes/prompts/file-directory-pickers). |
+| Choice | `ShowPromptAsync<int>` displays the supplied button labels. Each button maps to a choice by index. The shell appends Cancel as the default and resumes the command with the chosen value in the advertised field. Dismissed prompts and pickers send no follow-up. |
 | Open document | The shell writes initial text to a unique scratch file and calls `OpenTextDocumentAsync`. The target map stores language, tool and node independently of the file suffix. |
 
 Results selects a new tab for a new panel id and replaces the existing tab on reuse. A per-title
 counter keeps the first title and adds ` (2)`, ` (3)` and so on for subsequent runs in the session.
-Closing a tab sends `cohesion/panel/close`. Standalone forms, open-document and transfer instructions
+Closing a tab sends `cohesion/panel/close`. Standalone forms, open-document, choice and transfer instructions
 need no result tab. Automation names use node and field labels, action and tab titles and joined row values.
 The host can evict retained data, in which case a paging error appears in the Cohesion window.
 

@@ -14,4 +14,12 @@
   <data name="SelectionInvalid" xml:space="preserve"><value>Provide both selection offsets in ascending order within the document.</value></data>
   <data name="QueryTargetInvalid" xml:space="preserve"><value>Select a database with the model matching the query language.</value></data>
   <data name="ModelInvalid" xml:space="preserve"><value>Choose Sql, Documents, Graph, KeyValue or Blob.</value></data>
+  <data name="UploadFilesRequired" xml:space="preserve"><value>Choose at least one file to upload.</value></data>
+  <data name="UploadFileLimit" xml:space="preserve"><value>Choose up to {0:N0} files per upload.</value></data>
+  <data name="UploadPathInvalid" xml:space="preserve"><value>Each upload path must be fully qualified and contain no NUL characters.</value></data>
+  <data name="UploadFolder" xml:space="preserve"><value>Cannot upload the folder '{0}'. Choose files instead.</value></data>
+  <data name="UploadFileMissing" xml:space="preserve"><value>The upload path '{0}' does not identify an existing file.</value></data>
+  <data name="UploadNameDuplicate" xml:space="preserve"><value>More than one file would be uploaded as '{0}'.</value></data>
+  <data name="UploadSizeOverflow" xml:space="preserve"><value>The combined file size exceeds the upload size limit.</value></data>
+  <data name="UploadFileChanged" xml:space="preserve"><value>The file size changed after the batch was checked.</value></data>
 </root>

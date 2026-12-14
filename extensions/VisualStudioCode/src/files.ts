@@ -3,14 +3,17 @@ import type { Uri } from "vscode";
 
 type FileUri = Pick<Uri, "scheme" | "authority" | "fsPath">;
 
-export interface FileDialogs<T extends FileUri> {
+interface FileLocation<T extends FileUri> {
     remoteName: string | undefined;
     workspaceFolder?: T;
+    showError(message: string): void;
+}
+
+export interface FileDialogs<T extends FileUri> extends FileLocation<T> {
     homeFolder(): T;
     joinPath(folder: T, name: string): T;
     open(): Thenable<T | undefined>;
     save(defaultUri?: T): Thenable<T | undefined>;
-    showError(message: string): void;
 }
 
 export async function pickHostFile<T extends FileUri>(dialogs: FileDialogs<T>, suggestedName?: string): Promise<string | undefined> {
@@ -24,9 +27,27 @@ export async function pickHostFile<T extends FileUri>(dialogs: FileDialogs<T>, s
         file = await dialogs.save(folder && dialogs.joinPath(folder, basename(suggestedName)));
     }
 
-    if (!file) {
-        return;
+    return file && hostPath(file, dialogs);
+}
+
+export async function pickHostFiles<T extends FileUri>(open: () => Thenable<readonly T[] | undefined>,
+    location: FileLocation<T>): Promise<string[] | undefined> {
+    const files = await open();
+    if (files?.length) {
+        const paths: string[] = [];
+        for (const file of files) {
+            const path = hostPath(file, location);
+            if (path === undefined) {
+                return;
+            }
+            paths.push(path);
+        }
+        return paths;
     }
+}
+
+function hostPath<T extends FileUri>(file: T, { remoteName, workspaceFolder, showError }: FileLocation<T>) {
+    const remote = remoteName !== undefined;
     if (!remote && file.scheme === "file") {
         return file.fsPath;
     }
@@ -40,5 +61,5 @@ export async function pickHostFile<T extends FileUri>(dialogs: FileDialogs<T>, s
             return file.fsPath;
         }
     }
-    dialogs.showError(remote ? "Choose a file on the remote machine." : "Choose a file on this machine.");
+    showError(remote ? "Choose a file on the remote machine." : "Choose a file on this machine.");
 }

@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <RootNamespace>Assimalign.Cohesion.Ide.Database.BlobFixture</RootNamespace>
+        <OutputType>Exe</OutputType>
+        <IsPackable>false</IsPackable>
+    </PropertyGroup>
+    <ItemGroup>
+        <CohesionProjectReference Include="Assimalign.Cohesion.Connections.Tcp" />
+        <CohesionProjectReference Include="Assimalign.Cohesion.Database" />
+        <CohesionProjectReference Include="Assimalign.Cohesion.Database.Blob" />
+    </ItemGroup>
+</Project>

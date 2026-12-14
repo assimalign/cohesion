@@ -148,6 +148,32 @@ public sealed class HostClientTests
     }
 
     /// <summary>
+    /// A cancelled transfer can return a status and refreshed rows for the original panel.
+    /// </summary>
+    /// <returns>The file batch cancellation check.</returns>
+    [Fact(DisplayName = "Cohesion Test [VisualStudio] - Cancel upload: Should keep the batch reply and refreshed panel")]
+    public async Task Cancel_WithPendingFileBatch_ShouldReturnCompletionAsync()
+    {
+        await using var peer = new HostPeer();
+        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(peer.Token);
+        var upload = peer.Client.InvokeWithCancellationResultAsync(
+            new("sample", "transfer", JsonElement.Parse("{}"), "target", "list"), cancel.Token);
+        RpcRequest request = await peer.ReadAsync(peer.Token);
+
+        await cancel.CancelAsync();
+        RpcRequest notification = await peer.ReadAsync(peer.Token);
+        await peer.ReplyAsync(request, """
+            {"panel":{"id":"list","title":"Files","views":[]},"message":{"severity":"warning","text":"Cancelled after 1 of 3 blobs."}}
+            """, peer.Token);
+        var result = await upload.WaitAsync(peer.Token);
+
+        notification.Method.ShouldBe("$/cancelRequest");
+        notification.Params.GetProperty("id").GetInt64().ShouldBe(request.Id.GetInt64());
+        result.Message.ShouldNotBeNull().Severity.ShouldBe(ToolMessageSeverity.Warning);
+        result.Panel.ShouldNotBeNull().Id.ShouldBe("list");
+    }
+
+    /// <summary>
     /// A missing peer must release every caller and tell the window to offer a restart.
     /// </summary>
     /// <returns>The disconnect check.</returns>

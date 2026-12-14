@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
+  <data name="UploadFilesTitle" xml:space="preserve"><value>Upload files</value></data>
+  <data name="UploadConflicts" xml:space="preserve"><value>{0} of {1} blobs already exist in {2}: {3}</value></data>
+  <data name="UploadMoreConflicts" xml:space="preserve"><value>{0} and {1} more</value></data>
+  <data name="UploadSkipExisting" xml:space="preserve"><value>Skip existing</value></data>
+  <data name="UploadReplaceAll" xml:space="preserve"><value>Replace all</value></data>
+  <data name="UploadProgress" xml:space="preserve"><value>Uploading {0} of {1}: {2}</value></data>
+  <data name="UploadSkippedProgress" xml:space="preserve"><value>Skipped {0} of {1}: {2}</value></data>
+  <data name="UploadCompletedSingle" xml:space="preserve"><value>Uploaded {0} blob ({1}).</value></data>
+  <data name="UploadCompleted" xml:space="preserve"><value>Uploaded {0} blobs ({1}).</value></data>
+  <data name="UploadSkippedSummary" xml:space="preserve"><value>Skipped {0} that already exist.</value></data>
+  <data name="UploadCancelled" xml:space="preserve"><value>Cancelled after {0} of {1} blobs.</value></data>
+  <data name="UploadStopped" xml:space="preserve"><value>Stopped at {0}: {1}. {2} of {3} uploaded.</value></data>
+  <data name="UploadListRefreshFailed" xml:space="preserve"><value>{0} Could not refresh the blob list: {1}</value></data>
+</root>

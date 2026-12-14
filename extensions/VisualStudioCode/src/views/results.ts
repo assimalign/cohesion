@@ -2,7 +2,7 @@ import { invalidParams, RpcError } from "../host/protocol";
 import type { FormView, PanelRows, RowPage, TableView, TextRange, ToolNode, ToolPanel } from "../host/protocol";
 
 export interface PanelActions {
-    form(view: FormView): void;
+    form(view: FormView): void | Promise<void>;
     node?(node: ToolNode): void;
     location?(range: TextRange): string | undefined;
     navigate?(range: TextRange): void;

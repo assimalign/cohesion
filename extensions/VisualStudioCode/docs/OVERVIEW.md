@@ -40,6 +40,16 @@ table or column to inspect types. In GQL, try `MATCH (n:` for labels and `n.`
 for property keys. OQL suggests collections after `FROM`. Files opened without
 a target still get keywords and syntax errors as you type.
 
+## Upload files to a Blob container
+
+Open a container by name from a Blob database. Right-click the container, choose
+**Run Action... → Upload files...**, then select one or more files. In a local
+window you can also drop files from the Explorer or desktop onto the container.
+Use **Browse blobs → Upload files** to enter an optional name prefix or content
+type before choosing files. Existing names trigger one question with **Skip existing**
+as the default and **Replace all** as the other option. The notification reports byte progress
+and supports **Cancel**. An upload started from the list refreshes its tab.
+
 ## Settings and recovery
 
 Connections added interactively last until the host stops. For a connection available

@@ -43,7 +43,8 @@ body because the declared bytes have already been consumed. Buffer the input
 stream across reads and serialize access to each output stream across whole frames.
 
 `IdeJsonContext` generates System.Text.Json metadata for the full graph. Member names
-are camel case. Optional nulls are omitted. A shutdown result, the id of an error that
+are camel case. Optional nulls and the false defaults for `multiple` and `acceptsFiles`
+are omitted. A shutdown result, the id of an error that
 cannot be attributed to a request and a root change carry explicit nulls. An absent
 request id denotes a notification. The envelope keeps ids and parameters as
 `JsonElement` so the host can echo the original id and select typed parameters by
@@ -118,12 +119,14 @@ Reusing an id replaces that panel's contents.
   properties from JSON. This optional member uses contract version 1. Use `isDefault`
   for the default action. An action with
   `invokesCommand` calls the command method with an arguments object, empty when
-  appropriate. Other actions request a panel. The shell maps the semantic icons
+  appropriate. Other actions request a panel. When an action advertises
+  `acceptsFiles`, a shell with file drop support invokes it with `paths` containing
+  the dropped absolute local paths. The shell maps the semantic icons
   `database`, `table`, `view`, `folder`, `collection`, `graph`, `key`, `container`,
   `blob`, `connection`, `local`, `running`, `refresh`, `info`, `lock`, `model.sql`,
   `model.documents`, `model.graph`, `model.keyvalue`, `model.blob`, `column`, `column.key`,
   `key.primary`, `key.foreign`, `key.unique`, `index`, `constraint`, `sequence`,
-  `function`, `type`, `label` and `relationship` to local artwork.
+  `function`, `type`, `label`, `relationship` and `upload` to local artwork.
   Icon ids are open strings so the shell can choose a fallback for an unfamiliar icon.
 - `table` uses display strings and ordered columns with `left`, `center` or `right`
   alignment. A tool can stop formatting after 10,000 rows and report the original
@@ -133,10 +136,18 @@ Reusing an id replaces that panel's contents.
 - `properties` supplies ordered name and value pairs.
 - `form` supplies `text`, `multiline`, `password`, `number`, `boolean`, `choice` or `filePath`
   controls. The shell submits the values under their field ids to the advertised
-  command, preserving the originating node and panel.
+  command, preserving the originating node and panel. A field's optional `hint`
+  provides input guidance and stays out of the submitted values.
 - `fileTransfer` asks the shell to pick an `upload` source or `download` destination.
-  Repeat the command with the original arguments plus the selected local `path`.
-  Cancelling the picker requires no command.
+  Repeat `commandId` with the original arguments and the selected absolute local
+  `path`. For an upload with `multiple: true`, enable multi-select and send a JSON
+  array of absolute paths under `paths`. Preserve the original node id and optional panel id.
+- `choice` asks the shell to show `message` in a modal question. Each of the ordered
+  `choices` supplies a `label` for the button and a `value` to send. A shell may
+  make the first choice the default, so tools list the safest answer first. On selection,
+  repeat `commandId` with the original arguments and put the selected value under
+  the supplied `field`. The shell adds a Cancel button. Dismissing a picker or a
+  question ends that interaction without a follow-up command.
 - `openDocument` binds initial text to a language and target node. The shell assigns
   the language on open. The contract claims no file extension.
 - `messages` carries status, timings, affected counts and diagnostic locations.

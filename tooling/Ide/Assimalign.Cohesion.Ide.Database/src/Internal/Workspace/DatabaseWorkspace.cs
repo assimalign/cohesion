@@ -23,6 +23,7 @@ internal sealed partial class DatabaseWorkspace : IAsyncDisposable
     private readonly QueryLanguage? _language;
     private readonly ToolNode _database;
     private readonly DatabaseCatalogCache _catalog;
+    private readonly BlobBrowser _blobs = new();
     private readonly Dictionary<ToolNodeId, IReadOnlyList<ToolNode>> _catalogChildren = [];
     private readonly Dictionary<ToolNodeId, SqlObjectName> _tables = [];
     private readonly Dictionary<ToolNodeId, SqlObjectName> _views = [];
@@ -175,7 +176,8 @@ internal sealed partial class DatabaseWorkspace : IAsyncDisposable
                     string name = fields.Required("name");
                     ToolNodeId id = $"{node}/containers/{Uri.EscapeDataString(name)}";
                     _containers[id] = new ToolNode(id, name, "container", false, "container",
-                        [new("database.blob.browse", "Browse blobs", "blob", true)]);
+                        [new("database.blob.browse", "Browse blobs", "blob", true),
+                            new(BlobBrowser.UploadFilesCommand, "Upload files...", "upload", InvokesCommand: true, AcceptsFiles: true)]);
                     return new ToolCommandResult(ChangedNodes: [node]);
                 }
 
@@ -187,7 +189,7 @@ internal sealed partial class DatabaseWorkspace : IAsyncDisposable
 
             if (_containers.TryGetValue(node, out ToolNode? container))
             {
-                return await BlobBrowser.InvokeAsync(_session, container.Label, command, fields, progress, cancellationToken)
+                return await _blobs.InvokeAsync(_session, container.Label, command, fields, progress, cancellationToken)
                     .ConfigureAwait(false);
             }
 

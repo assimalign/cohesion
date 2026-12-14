@@ -35,10 +35,16 @@ if (windows && (process.env.GITHUB_ACTIONS !== "true" || existsSync(join(process
     throw new Error("Run the Windows integration test on a fresh GitHub Actions runner.");
 }
 
-const name = "Assimalign.Cohesion.Database.SampleHost";
-const project = resolve("../../resources/Database/Assimalign.Cohesion.Database.Testing/fixtures", name);
-execFileSync("dotnet", ["build", join(project, name + ".csproj"), "-c", "Release"], { stdio: "inherit" });
-const bin = join(project, "bin", "Release", "net11.0");
+function buildFixture(directory, name) {
+    const project = resolve(directory, name);
+    execFileSync("dotnet", ["build", join(project, name + ".csproj"), "-c", "Release"], { stdio: "inherit" });
+    return join(project, "bin", "Release", "net11.0", name + (windows ? ".exe" : ""));
+}
+
+const sqlFixture = buildFixture("../../resources/Database/Assimalign.Cohesion.Database.Testing/fixtures",
+    "Assimalign.Cohesion.Database.SampleHost");
+const blobFixture = buildFixture("../../tooling/Ide/Assimalign.Cohesion.Ide.Database/fixtures",
+    "Assimalign.Cohesion.Ide.Database.BlobFixture");
 process.loadEnvFile(new URL("./vscode-test.env", import.meta.url));
 const vscodeExecutablePath = await downloadVSCode(process.env.VSCODE_TEST_VERSION);
 const home = await mkdtemp(join(tmpdir(), "cohesion-vscode-"));
@@ -46,19 +52,20 @@ const workspace = join(home, "workspace");
 await mkdir(workspace);
 const profile = join(home, "profile");
 await mkdir(join(profile, "User"), { recursive: true });
-await writeFile(join(profile, "User", "settings.json"), JSON.stringify({
-    "workbench.startupEditor": "none", "chat.disableAIFeatures": true
-}));
 const env = windows ? { HOME: home } : { HOME: home, USERPROFILE: home };
-const sample = spawn(join(bin, name + (windows ? ".exe" : "")),
-    ["--Sample:TestHandshake=true", "--Sample:DataPath=" + join(home, "data")], {
-        cwd: bin, stdio: ["pipe", "pipe", "inherit"],
+function startFixture(executable, args) {
+    const child = spawn(executable, args, {
+        cwd: resolve(executable, ".."), stdio: ["pipe", "pipe", "inherit"],
         env: { ...process.env, ...env, COHESION_ENVIRONMENT: "Local" }
     });
-const closed = once(sample, "close");
-const lines = createInterface({ input: sample.stdout });
+    return { child, closed: once(child, "close"), lines: createInterface({ input: child.stdout }) };
+}
+
+const sample = startFixture(sqlFixture, ["--Sample:TestHandshake=true", "--Sample:DataPath=" + join(home, "data")]);
+const blobs = startFixture(blobFixture, [join(home, "blobs")]);
+
 async function ready() {
-    for await (const line of lines) {
+    for await (const line of sample.lines) {
         if (line.startsWith("READY|")) {
             if (!/^READY\|\d+\|\|$/.test(line)) {
                 throw new Error("SampleHost provisioning failed.");
@@ -69,7 +76,7 @@ async function ready() {
                     if (error.code !== "ENOENT") throw error;
                     return [];
                 });
-                if (files.some(file => file.startsWith(sample.pid + "-") && file.endsWith(".json"))) {
+                if (files.some(file => file.startsWith(sample.child.pid + "-") && file.endsWith(".json"))) {
                     return;
                 }
                 await delay(100);
@@ -80,19 +87,52 @@ async function ready() {
     throw new Error("SampleHost exited before READY.");
 }
 
+async function blobPort() {
+    for await (const line of blobs.lines) {
+        const match = /^READY\|(\d+)$/.exec(line);
+        if (match) {
+            return Number(match[1]);
+        }
+    }
+    throw new Error("Blob fixture exited before READY.");
+}
+
+async function stopFixture({ child, lines, closed }) {
+    lines.close();
+    child.stdin.end("STOP\n");
+    const kill = setTimeout(() => child.kill("SIGKILL"), 10000);
+    try {
+        await closed;
+    } finally {
+        clearTimeout(kill);
+    }
+}
+
 try {
     // Close the iterator even if the child is unresponsive.
-    const timeout = setTimeout(() => lines.close(), 45000);
+    const timeout = setTimeout(() => {
+        sample.lines.close();
+        blobs.lines.close();
+    }, 45000);
+    let port;
     try {
-        await ready();
+        [port] = await Promise.all([blobPort(), ready()]);
     } finally {
         clearTimeout(timeout);
     }
+    await writeFile(join(profile, "User", "settings.json"), JSON.stringify({
+        "workbench.startupEditor": "none", "chat.disableAIFeatures": true,
+        "cohesion.toolSettings": {
+            "cohesion.database": {
+                connections: [{ name: "Blob fixture", endpoint: "127.0.0.1:" + port, model: "Blob", database: "uploads" }]
+            }
+        }
+    }));
     await runTests({
         vscodeExecutablePath,
         extensionDevelopmentPath: process.cwd(),
         extensionTestsPath: resolve("out/tests/electron.js"),
-        extensionTestsEnv: { ...env, SAMPLE_PID: String(sample.pid) },
+        extensionTestsEnv: { ...env, SAMPLE_PID: String(sample.child.pid) },
         launchArgs: [
             workspace, "--disable-extensions", "--disable-gpu", "--disable-telemetry",
             "--user-data-dir=" + profile, "--extensions-dir=" + join(home, "extensions"),
@@ -101,13 +141,9 @@ try {
         ]
     });
 } finally {
-    lines.close();
-    sample.stdin.end("STOP\n");
-    const kill = setTimeout(() => sample.kill("SIGKILL"), 10000);
     try {
-        await closed;
+        await Promise.all([stopFixture(sample), stopFixture(blobs)]);
     } finally {
-        clearTimeout(kill);
         await rm(home, { recursive: true, force: true, maxRetries: 5 });
     }
 }

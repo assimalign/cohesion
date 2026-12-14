@@ -5,6 +5,7 @@ import { Editors } from "./query/editors";
 import type { RowPage, ToolDescriptor, ToolNode, TreeChanged } from "./host/protocol";
 import { RpcClient } from "./host/rpc";
 import { Session } from "./session";
+import { droppedFilePaths } from "./tree/drop";
 import { Branches, item } from "./tree/tree";
 import { Views } from "./views/views";
 
@@ -29,6 +30,11 @@ class Shell implements vscode.TreeDataProvider<ToolNode> {
     private readonly changed = new vscode.EventEmitter<ToolNode | undefined>();
     readonly onDidChangeTreeData = this.changed.event;
     readonly tree: vscode.TreeView<ToolNode>;
+    readonly dropController: vscode.TreeDragAndDropController<ToolNode> = {
+        dragMimeTypes: [],
+        dropMimeTypes: ["text/uri-list", "files"],
+        handleDrop: (node, data, token) => this.drop(node, data, token)
+    };
     readonly views: Views;
     private readonly editors: Editors;
     private readonly output = vscode.window.createOutputChannel("Cohesion", { log: true });
@@ -43,7 +49,9 @@ class Shell implements vscode.TreeDataProvider<ToolNode> {
     private stopped = false;
 
     constructor(private readonly context: vscode.ExtensionContext) {
-        this.tree = vscode.window.createTreeView("cohesion.tree", { treeDataProvider: this });
+        this.tree = vscode.window.createTreeView("cohesion.tree", {
+            treeDataProvider: this, dragAndDropController: this.dropController
+        });
         this.editors = new Editors(context, (method, params) => this.client?.notify(method, params));
         this.views = new Views(context, {
             rows: async request => {
@@ -127,6 +135,20 @@ class Shell implements vscode.TreeDataProvider<ToolNode> {
         const branches = this.branches;
         if (session && branches && node && branches.find(node.id) === node) {
             return session.run(() => session.choose(branches.toolId, node, useDefault));
+        }
+    }
+
+    private async drop(node: ToolNode | undefined, data: vscode.DataTransfer, token: vscode.CancellationToken): Promise<void> {
+        const session = this.session;
+        const branches = this.branches;
+        const action = node?.actions.find(candidate => candidate.acceptsFiles);
+        if (session && branches && node && action && branches.find(node.id) === node && !token.isCancellationRequested) {
+            await session.run(async () => {
+                const paths = await droppedFilePaths(data);
+                if (paths.length && !token.isCancellationRequested && this.branches === branches && branches.find(node.id) === node) {
+                    await session.drop(branches.toolId, node, action, paths);
+                }
+            });
         }
     }
 

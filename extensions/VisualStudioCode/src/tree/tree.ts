@@ -11,7 +11,7 @@ const icons = new Map(Object.entries({
     "model.sql": "server", "model.documents": "file-code", "model.graph": "git-merge",
     "model.keyvalue": "key", "model.blob": "archive",
     local: "device-desktop", running: "server-process",
-    refresh: "refresh", info: "info", lock: "lock"
+    refresh: "refresh", info: "info", lock: "lock", upload: "cloud-upload"
 }));
 
 export function icon(id: string): string {

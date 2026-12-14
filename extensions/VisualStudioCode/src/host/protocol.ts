@@ -104,7 +104,7 @@ export interface ToolPanel {
 }
 
 export type ToolView = ToolNode | TableView | PropertiesView | MessagesView
-    | FormView | OpenDocumentView | FileTransferView;
+    | FormView | OpenDocumentView | FileTransferView | ChoiceView;
 
 export interface ToolNode {
     kind: "node";
@@ -124,6 +124,7 @@ export interface ToolAction {
     icon: string;
     isDefault: boolean;
     invokesCommand: boolean;
+    acceptsFiles?: boolean;
 }
 
 export interface TableView extends RowPage {
@@ -189,6 +190,7 @@ export interface FormField {
     required: boolean;
     defaultValue?: string;
     choices?: string[];
+    hint?: string;
 }
 
 export interface OpenDocumentView {
@@ -205,4 +207,18 @@ export interface FileTransferView {
     direction: FileTransferDirection;
     suggestedFileName: string;
     commandId: string;
+    multiple?: boolean;
+}
+
+export interface ChoiceView {
+    kind: "choice";
+    message: string;
+    field: string;
+    choices: ToolChoice[];
+    commandId: string;
+}
+
+export interface ToolChoice {
+    value: string;
+    label: string;
 }

@@ -4,7 +4,7 @@ import { PassThrough } from "node:stream";
 import { test } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import { frame, FrameReader } from "../src/host/framing";
-import type { ProgressNotification, TreeChanged } from "../src/host/protocol";
+import type { ProgressNotification, ToolCommandResult, TreeChanged } from "../src/host/protocol";
 import { isCancellation, RpcClient } from "../src/host/rpc";
 
 class Peer extends EventEmitter {
@@ -111,6 +111,24 @@ test("Cancel_PendingQuery_ShouldIgnoreLateReplyAndPreserveNextRequest", async ()
         { jsonrpc: "2.0", id: 2, method: "cohesion/panel/rows", params: {} },
         { jsonrpc: "2.0", method: "cohesion/panel/close", params: { panelId: "panel" } }
     ]);
+});
+
+test("Cancel_FileBatch_ShouldPreserveCompletionMessageAndRefreshedPanel", async () => {
+    const peer = new Peer();
+    const progress = new AbortController();
+    const lifetime = new AbortController();
+    const response = peer.client.request<ToolCommandResult>("cohesion/command/invoke", {}, lifetime.signal,
+        undefined, progress.signal);
+    const result: ToolCommandResult = {
+        panel: { id: "list", title: "Files", views: [] },
+        message: { severity: "warning", text: "Cancelled after 1 of 3 blobs." }
+    };
+
+    progress.abort();
+    assert.deepEqual(peer.requests.at(-1), { jsonrpc: "2.0", method: "$/cancelRequest", params: { id: 1 } });
+    peer.send({ id: 1, result });
+
+    assert.deepEqual(await response, result);
 });
 
 test("Disconnect_WithStderr_ShouldRejectAllCallsWithFinalFiftyLines", async () => {

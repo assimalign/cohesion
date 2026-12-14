@@ -12,6 +12,7 @@ namespace Assimalign.Cohesion.Ide;
 [JsonDerivedType(typeof(FormView), "form")]
 [JsonDerivedType(typeof(MessagesView), "messages")]
 [JsonDerivedType(typeof(FileTransferView), "fileTransfer")]
+[JsonDerivedType(typeof(ChoiceView), "choice")]
 [JsonDerivedType(typeof(OpenDocumentView), "openDocument")]
 public abstract record ToolView
 {

@@ -22,6 +22,9 @@
   <Folder Name="/Ide/Assimalign.Cohesion.Ide.Database/tests/">
     <Project Path="Assimalign.Cohesion.Ide.Database/tests/Assimalign.Cohesion.Ide.Database.Tests.csproj" />
   </Folder>
+  <Folder Name="/Ide/Assimalign.Cohesion.Ide.Database/fixtures/">
+    <Project Path="Assimalign.Cohesion.Ide.Database/fixtures/Assimalign.Cohesion.Ide.Database.BlobFixture/Assimalign.Cohesion.Ide.Database.BlobFixture.csproj" />
+  </Folder>
   <Folder Name="/Ide/Assimalign.Cohesion.Ide.Host/docs/">
     <File Path="Assimalign.Cohesion.Ide.Host/docs/OVERVIEW.md" />
     <File Path="Assimalign.Cohesion.Ide.Host/docs/DESIGN.md" />
