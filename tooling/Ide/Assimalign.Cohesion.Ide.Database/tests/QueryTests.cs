@@ -116,7 +116,7 @@ public sealed class QueryTests
         {
             schema.Id.Value.ShouldBe($"{database.Id}/schema/{schema.Label}");
             var folders = await ide.ChildrenAsync(schema, token);
-            folders.Select(node => node.Label).ShouldBe(["Tables", "Views"]);
+            folders.Select(node => node.Label).ShouldBe(["Tables", "Views", "Sequences"]);
             var tables = await ide.ChildrenAsync(folders[0], token);
             var views = await ide.ChildrenAsync(folders[1], token);
             if (schema.Label == "empty_space")

@@ -1,4 +1,5 @@
 import type { ToolNode, ToolProperty } from "../host/protocol";
+import { detailRows } from "./details";
 import { button, element, vscode } from "./dom";
 import { renderForm } from "./form";
 import type { ResultState, Update } from "./messages";
@@ -21,12 +22,9 @@ function details(node?: ToolNode) {
         root.replaceChildren(element("p", "muted", "Select a node to see its properties."));
         return;
     }
-    root.replaceChildren(properties([
-        { name: "Name", value: node.label },
-        { name: "Type", value: node.context }
-    ]));
+    root.replaceChildren(properties(detailRows(node)));
     if (node.description) {
-        root.append(element("p", "", node.description));
+        root.append(element("p", "detail-description", node.description));
     }
 }
 

@@ -23,7 +23,7 @@ namespace Assimalign.Cohesion.Ide.Database.Internal;
 internal static class QueryRunner
 {
     public static async ValueTask<ToolPanel> ExecuteAsync(
-        WireSession session, QueryRequest request, Action catalogChanged, CancellationToken cancellationToken = default)
+        WireSession session, QueryRequest request, Action<QueryExpression> statementSucceeded, CancellationToken cancellationToken = default)
     {
         QueryParser parser = session.Model switch
         {
@@ -74,12 +74,7 @@ internal static class QueryRunner
                         diagnostic.Code, diagnostic.Message, diagnostic.Start, diagnostic.End));
                 }
 
-                if (parsed.Expression is SqlQueryExpression
-                    { CommandType: SqlQueryCommandType.Create or SqlQueryCommandType.Alter or SqlQueryCommandType.Drop }
-                    or OqlCreateCollectionExpression or OqlDropCollectionExpression)
-                {
-                    catalogChanged();
-                }
+                statementSucceeded(parsed.Expression);
             }
             catch (Exception exception) when (WireSession.IsFailure(exception)
                 || exception is ArgumentException or InvalidOperationException or FormatException

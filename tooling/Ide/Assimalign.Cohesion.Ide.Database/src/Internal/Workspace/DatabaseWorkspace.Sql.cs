@@ -1,0 +1,205 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace Assimalign.Cohesion.Ide.Database.Internal;
+
+internal sealed partial class DatabaseWorkspace
+{
+    private async ValueTask<IReadOnlyList<ToolNode>> GetSqlChildrenAsync(CancellationToken cancellationToken = default)
+    {
+        var catalog = await _catalog.GetSqlAsync(cancellationToken).ConfigureAwait(false);
+        var children = new List<ToolNode>();
+        foreach (SqlSchemaMetadata schema in catalog.Schemas)
+        {
+            ToolNodeId id = $"{_database.Id}/schema/{Uri.EscapeDataString(schema.Name)}";
+            ToolNodeId tables = $"{id}/tables";
+            ToolNodeId views = $"{id}/views";
+            ToolNodeId sequences = $"{id}/sequences";
+            _catalogChildren[id] =
+            [
+                CatalogFolder(tables, "Tables", "tables", [.. schema.Tables.Select(table =>
+                    SqlRelation(tables, table.Name, "table", _tables, WithOwner([], table.Ownership)))]),
+                CatalogFolder(views, "Views", "views", [.. schema.Views.Select(view =>
+                    SqlRelation(views, view.Name, "view", _views, WithOwner(Properties(
+                        ("Definition", view.Definition), ("Check option", view.CheckOption), ("Updatable", YesNo(view.Updatable))),
+                        view.Ownership)))]),
+                CatalogFolder(sequences, "Sequences", "sequences", [.. schema.Sequences.Select(sequence =>
+                    new ToolNode($"{sequences}/{Uri.EscapeDataString(sequence.Name)}", sequence.Name, "sequence", false,
+                        "sequence", [], sequence.DataType.ToLowerInvariant(), Properties(("Data type", sequence.DataType),
+                            ("Precision", Number(sequence.Precision)), ("Start", sequence.Start), ("Increment", sequence.Increment),
+                            ("Minimum", sequence.Minimum), ("Maximum", sequence.Maximum), ("Cycle", YesNo(sequence.Cycle)))))]),
+            ];
+            children.Add(new ToolNode(id, schema.Name, "folder", true, "schema", []));
+        }
+
+        ToolNodeId functions = $"{_database.Id}/functions";
+        if (catalog.Functions.Count > 0)
+        {
+            children.Add(CatalogFolder(functions, "Functions", "functions", [.. catalog.Functions.Select(function =>
+                new ToolNode($"{functions}/{Uri.EscapeDataString(function.Name)}/{Uri.EscapeDataString(function.ParameterTypes)}",
+                    function.Name, "function", false, "function", [],
+                    $"{function.Name}({DisplayTypes(function.ParameterTypes)}) -> {DisplayTypes(function.ReturnType)}", Properties(
+                        ("Kind", function.Kind), ("Parameter types", function.ParameterTypes), ("Return type", function.ReturnType),
+                        ("Volatility", function.Volatility), ("Null behavior", function.NullBehavior))))]));
+        }
+
+        ToolNodeId types = $"{_database.Id}/types";
+        if (catalog.Types.Count > 0)
+        {
+            children.Add(CatalogFolder(types, "Types", "types", [.. catalog.Types.Select(type =>
+                new ToolNode($"{types}/{Uri.EscapeDataString(type.Name)}", type.Name, "type", false,
+                    "type", [], Properties: Properties(("Base type", type.BaseType))))]));
+        }
+
+        ToolNodeId domains = $"{_database.Id}/domains";
+        if (catalog.Domains.Count > 0)
+        {
+            children.Add(CatalogFolder(domains, "Domains", "domains", [.. catalog.Domains.Select(domain =>
+                new ToolNode($"{domains}/{Uri.EscapeDataString(domain.Name)}", domain.Name, "type", false,
+                    "domain", [], Properties: Properties(("Base type", domain.BaseType))))]));
+        }
+
+        return children;
+    }
+
+    private static string DisplayTypes(string types) => types.Contains('"') ? types : types.ToLowerInvariant();
+
+    private ToolNode SqlRelation(ToolNodeId folder, SqlObjectName name, string kind,
+        Dictionary<ToolNodeId, SqlObjectName> relations, IReadOnlyList<ToolProperty>? properties)
+    {
+        ToolNodeId id = $"{folder}/{Uri.EscapeDataString(name.Name)}";
+        var action = new ToolAction("database.query.select", "Select first 100 rows", kind, true);
+        relations.Add(id, name);
+        _previews[id] = (action.Id, $"SELECT * FROM {Quote(name.Schema)}.{Quote(name.Name)} LIMIT 100;");
+        return new ToolNode(id, name.Name, kind, true, kind, [action], Properties: properties);
+    }
+
+    private async ValueTask<IReadOnlyList<ToolNode>> GetTableChildrenAsync(ToolNodeId node, SqlObjectName name,
+        CancellationToken cancellationToken = default)
+    {
+        var table = await _catalog.GetTableAsync(name, cancellationToken).ConfigureAwait(false);
+        ToolNodeId keys = $"{node}/keys";
+        ToolNodeId indexes = $"{node}/indexes";
+        ToolNodeId checks = $"{node}/constraints";
+        return
+        [
+            ColumnFolder(node, table.Columns, table.Keys),
+            CatalogFolder(keys, "Keys", "keys", [.. table.Keys.Select(key => KeyNode(keys, key))]),
+            CatalogFolder(indexes, "Indexes", "indexes", [.. table.Indexes.Select(index => IndexNode(indexes, index))]),
+            CatalogFolder(checks, "Constraints", "constraints", [.. table.Checks.Select(check =>
+                new ToolNode($"{checks}/{Uri.EscapeDataString(check.Name)}", check.Name, "constraint", false,
+                    "constraint", [], check.Clause, Properties(("Clause", check.Clause), ("Deferrable", YesNo(check.Deferrable)),
+                        ("Initially deferred", YesNo(check.InitiallyDeferred)))))]),
+        ];
+    }
+
+    private ToolNode ColumnFolder(ToolNodeId parent, IReadOnlyList<SqlColumnMetadata> columns, IReadOnlyList<SqlKeyMetadata> keys)
+    {
+        ToolNodeId id = $"{parent}/columns";
+        var keysByColumn = keys.SelectMany(key => key.Columns.Select(column => (Column: column, Key: key)))
+            .ToLookup(entry => entry.Column, entry => entry.Key, StringComparer.OrdinalIgnoreCase);
+        return CatalogFolder(id, "Columns", "columns", [.. columns.Select(column => ColumnNode(id, column, keysByColumn[column.Name]))]);
+    }
+
+    private static ToolNode ColumnNode(ToolNodeId folder, SqlColumnMetadata column, IEnumerable<SqlKeyMetadata> keys)
+    {
+        string dataType = column.DataType switch
+        {
+            "CHARACTER VARYING" => "varchar",
+            "CHARACTER" => "char",
+            "BINARY VARYING" => "varbinary",
+            _ => column.DataType.ToLowerInvariant(),
+        };
+        long? length = dataType is "char" or "varchar" or "varbinary" ? column.Length : null;
+        bool exactNumeric = dataType is "numeric" or "decimal";
+        long? precision = exactNumeric ? column.Precision : null;
+        long? scale = exactNumeric ? column.Scale : null;
+        long? datetimePrecision = dataType is "time" or "timestamp" or "timestamp with time zone" ? column.DateTimePrecision : null;
+        string summary = dataType;
+        if (length is > 0)
+        {
+            summary += $"({Number(length)})";
+        }
+        else if (precision.HasValue && scale.HasValue)
+        {
+            summary += $"({Number(precision)},{Number(scale)})";
+        }
+
+        summary += column.Identity is not null ? ", identity" : column.Nullable ? "" : ", not null";
+        var identity = column.Identity;
+        var properties = new List<ToolProperty>(Properties(
+            ("Position", Number(column.Position)), ("Data type", dataType), ("Length", Number(length)),
+            ("Precision", Number(precision)), ("Scale", Number(scale)), ("Datetime precision", Number(datetimePrecision)),
+            ("Nullable", YesNo(column.Nullable)), ("Default", column.Default ?? "None"), ("Identity", YesNo(identity is not null)),
+            ("Identity generation", identity?.Generation), ("Identity start", identity?.Start), ("Identity increment", identity?.Increment),
+            ("Identity minimum", identity?.Minimum), ("Identity maximum", identity?.Maximum),
+            ("Identity cycle", identity?.Cycle is bool cycle ? YesNo(cycle) : null)));
+        var membership = keys.ToLookup(key => key.Kind, key => key.Name);
+        foreach (var (kind, label) in new[] { ("PRIMARY KEY", "Primary key"), ("UNIQUE", "Unique key"), ("FOREIGN KEY", "Foreign key") })
+        {
+            if (membership.Contains(kind))
+            {
+                properties.Add(new ToolProperty(label, string.Join(", ", membership[kind])));
+            }
+        }
+
+        return new ToolNode($"{folder}/{Uri.EscapeDataString(column.Name)}", column.Name,
+            membership.Contains("PRIMARY KEY") ? "column.key" : "column", false, "column", [], summary, properties);
+    }
+
+    private static ToolNode KeyNode(ToolNodeId folder, SqlKeyMetadata key)
+    {
+        string icon = key.Kind switch
+        {
+            "PRIMARY KEY" => "key.primary",
+            "FOREIGN KEY" => "key.foreign",
+            _ => "key.unique",
+        };
+        string columns = string.Join(", ", key.Columns);
+        string summary = $"{key.Kind.ToLowerInvariant()} ({columns})";
+        var reference = key.Reference;
+        string? target = reference?.Table is { } table ? $"{table.Schema}.{table.Name}" : null;
+        string? targetColumns = reference is { Columns.Count: > 0 } ? string.Join(", ", reference.Columns) : null;
+        if (target is not null)
+        {
+            summary += targetColumns is null ? $" -> {target}" : $" -> {target} ({targetColumns})";
+        }
+
+        return new ToolNode($"{folder}/{Uri.EscapeDataString(key.Name)}", key.Name, icon, false, "key", [], summary,
+            Properties(("Kind", key.Kind), ("Columns", columns), ("Referenced table", target), ("Referenced columns", targetColumns),
+                ("Match option", reference?.MatchOption), ("Update rule", reference?.UpdateRule), ("Delete rule", reference?.DeleteRule),
+                ("Deferrable", YesNo(key.Deferrable)), ("Initially deferred", YesNo(key.InitiallyDeferred))));
+    }
+
+    private static ToolNode IndexNode(ToolNodeId folder, SqlIndexMetadata index)
+    {
+        string keys = string.Join(", ", index.Keys.Select(column => column.Name
+            + (column.Descending ? " desc" : "")
+            + (column.NullPlacement is { } placement ? $" nulls {placement.ToLowerInvariant()}" : "")));
+        string included = string.Join(", ", index.Included);
+        string prefix = index.PrimaryKey ? "primary key " : index.Unique ? "unique " : "";
+        string summary = $"{prefix}({keys})";
+        if (index.Included.Count > 0)
+        {
+            summary += $" include ({included})";
+        }
+        if (index.Predicate is not null)
+        {
+            summary += $" where {index.Predicate}";
+        }
+
+        string keyOrders = string.Join(", ", index.Keys.Select(column =>
+            $"{column.Name} {(column.Descending ? "desc" : "asc")} nulls "
+            + (column.NullPlacement?.ToLowerInvariant() ?? (column.Descending ? "last" : "first"))));
+        return new ToolNode($"{folder}/{Uri.EscapeDataString(index.Name)}", index.Name, "index", false, "index", [], summary,
+            WithOwner(Properties(("Key columns", keyOrders), ("Included columns", index.Included.Count > 0 ? included : null),
+                ("Unique", YesNo(index.Unique)), ("Primary key", YesNo(index.PrimaryKey)), ("Predicate", index.Predicate)), index.Ownership));
+    }
+
+    private static IReadOnlyList<ToolProperty>? WithOwner(IReadOnlyList<ToolProperty> properties, SqlOwnership? ownership)
+        => ownership is null ? properties.Count == 0 ? null : properties
+            : [.. properties, .. Properties(("Owner", ownership.Owner), ("Owning schema", ownership.OwningSchema))];
+}

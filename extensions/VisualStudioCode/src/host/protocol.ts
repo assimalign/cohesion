@@ -114,6 +114,7 @@ export interface ToolNode {
     context: string;
     actions: ToolAction[];
     description?: string;
+    properties?: ToolProperty[];
 }
 
 export interface ToolAction {

@@ -82,7 +82,9 @@ session or model before applying a response.
 - A native tree caches requested branches by opaque ID. A host change or a command's
   `changedNodes` invalidates the affected descendants. A null parent invalidates
   the whole tree. Stable item IDs let VS Code preserve expansion. Selection feeds
-  Details. A static context command opens a Quick Pick of host actions. The inline
+  Details, which shows Name and Type, ordered properties and the description.
+  Values wrap and can be selected and copied. A static context command opens a
+  Quick Pick of host actions. The inline
   button uses `isDefault` and `invokesCommand` selects the RPC method.
 - A named untitled document uses a sanitized label and a window counter. The
   extension checks for conflicting files and editors. Its in-memory target includes

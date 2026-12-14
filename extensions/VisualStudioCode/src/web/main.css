@@ -8,7 +8,9 @@ body { margin: 0; padding: 0; color: var(--vscode-foreground); }
 p, dl { margin: 12px 16px; overflow-wrap: anywhere; }
 dl { display: grid; grid-template-columns: fit-content(40%) 1fr; gap: 6px 16px; }
 dt, .muted { color: var(--muted); }
-dd { margin: 0; white-space: pre-wrap; }
+dd { margin: 0; min-width: 0; white-space: pre-wrap; }
+dl, .detail-description { user-select: text; }
+.detail-description { white-space: pre-wrap; }
 
 button, input, textarea, select {
     font: inherit;
