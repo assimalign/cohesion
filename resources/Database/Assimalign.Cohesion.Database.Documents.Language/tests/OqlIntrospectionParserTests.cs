@@ -11,6 +11,8 @@ public sealed class OqlIntrospectionParserTests
     [InlineData("cohesion_schema.object_ownership")]
     [InlineData("\"COHESION_SCHEMA\".\"INDEXES\"")]
     [InlineData("\"COHESION_SCHEMA.INDEXES\"")]
+    [InlineData("COHESION_SCHEMA.COLLECTIONS")]
+    [InlineData("\"cohesion_schema.fields\"")]
     public void Reserved_system_sources_parse_in_queries_and_index_ddl(string source)
     {
         foreach (string text in new[] { $"SELECT * FROM {source}", $"CREATE INDEX ix ON {source} (PATH)", $"DROP INDEX ix ON {source}" })

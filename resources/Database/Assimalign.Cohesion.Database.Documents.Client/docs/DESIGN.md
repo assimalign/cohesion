@@ -309,7 +309,8 @@ CRUD uses `DocumentId`, `DocumentVersion` and `Document` from the model assembly
 null when absent; Put returns the new stored version; Delete returns whether it removed a document.
 Expected-version failures retain engine semantics. Collection operations return names, because
 a server-side `DocumentCollection` is bound to an engine session and cannot cross the wire.
-Catalog queries use `COHESION_SCHEMA.INDEXES` and `COHESION_SCHEMA.OBJECT_OWNERSHIP`.
+Catalog queries read `COHESION_SCHEMA.INDEXES`, `COHESION_SCHEMA.OBJECT_OWNERSHIP`,
+`COHESION_SCHEMA.COLLECTIONS` and `COHESION_SCHEMA.FIELDS` through the ordinary query exchange.
 
 Composite and UNIQUE index DDL and IF modifiers use Execute without new frames. Duplicate Put
 and CREATE UNIQUE INDEX over duplicates return ExecutionFailure (6), preserve CD03020 and

@@ -469,7 +469,7 @@ ordering violation.
 
 OqlMergeExpression.ToString renders canonical syntax that reparses to the same tree shape.
 Array-form IN keeps its precedence-four operand distinct from an IN value list, including
-arithmetic, prefixes and IS tests. Only the two reserved system collection names render with
+arithmetic, prefixes and IS tests. The reserved system collection names render with
 qualification; a user name such as "COHESION_SCHEMA." remains one quoted identifier.
 The MERGE constructors reject null required members and null mutation-list elements and take
 read-only snapshots of the SET/UNSET lists. Parse recovery returns a renderable empty expression
@@ -1213,6 +1213,76 @@ No new sorting bound or budget diagnostic is introduced; retained sorting still 
 | ASC NULLS LAST | values ascending, MISSING, NULL |
 | DESC / DESC NULLS LAST | values descending, NULL, MISSING |
 | DESC NULLS FIRST | NULL, MISSING, values descending |
+
+## System collections
+
+`COHESION_SCHEMA` identifies system sources in the current database. Qualified source
+names compare case-insensitively. An unaliased source binds the final segment as written.
+System sources can be read through ordinary SELECT, including subqueries, the FROM
+input of key JOIN or NEST, and UNNEST of a value from the source. A write or DDL that
+targets a system source receives CD04004.
+
+The catalog sources are `INDEXES`, `OBJECT_OWNERSHIP`, `COLLECTIONS` and `FIELDS`.
+They read the statement snapshot, including the transaction's own changes.
+`COHESION_SCHEMA.COLLECTIONS` emits one document per visible collection in ordinal
+collection name order.
+
+| Column | Value |
+| --- | --- |
+| `COLLECTION_CATALOG` | Database name |
+| `COLLECTION_NAME` | Collection name |
+| `OWNER` | `Adhoc` or `Schema`, as in `OBJECT_OWNERSHIP` |
+| `OWNING_SCHEMA` | Owning schema name or JSON null, as in `OBJECT_OWNERSHIP` |
+| `INDEX_COUNT` | Number of index definitions visible for the collection |
+
+`COHESION_SCHEMA.FIELDS` emits one document per collection, field path and kind
+observed in the sample. The default order is ordinal by collection name, then
+path, then kind.
+
+| Column | Value |
+| --- | --- |
+| `COLLECTION_CATALOG` | Database name |
+| `COLLECTION_NAME` | Collection name |
+| `FIELD_PATH` | Document-relative path |
+| `FIELD_DEPTH` | Path steps, starting at 1 for a top-level property |
+| `DATA_TYPE` | `array`, `boolean`, `null`, `number`, `object` or `string` |
+| `DOCUMENT_COUNT` | Sampled documents that contain the path and kind at least once |
+| `SAMPLED_DOCUMENTS` | Number of documents examined for this collection |
+| `IS_SAMPLE_COMPLETE` | True if the sample includes every visible document in the collection |
+| `IS_PATH_LIST_COMPLETE` | True if every observed path-and-kind pair within the depth limit was recorded |
+
+Paths preserve the exact case and Unicode characters of field names. An identifier
+that OQL accepts in its position is written bare. A segment that needs quoting uses
+double quotes with any embedded double quote doubled, as in `"a.b"."has space"` or
+`"a""b"`. Keywords require quotes at the root and can appear bare after a dot.
+An empty name uses `['']`. For an empty root name, append that spelling to a
+source alias as in `SELECT d[''] FROM items d`. Qualifying a path with a distinct
+source alias also resolves collisions between field names and query bindings.
+
+An array contributes its own path and kind. Its elements share an extra path step
+written `[*]`, as in `tags[*]`, `contacts[*].name` or `matrix[*][*]`. This marker
+describes all elements. OQL field access uses a concrete index such as `tags[0]`
+or expands the array with UNNEST. A root array begins with `[*]`. Empty containers
+contribute their container kind and scalar roots have no field paths.
+Missing properties contribute no row. Integral and fractional JSON values both
+use `number`.
+
+The sample covers the first `SampleDocumentLimit` (1,000) visible documents in
+ordinal document ID order per collection. This gives each collection a fixed
+document read ceiling. At `SampleDepthLimit` (16), a container contributes only
+its own kind. `SampleRowLimit` (4,096) bounds distinct path-and-kind pairs in
+each collection. Pairs are admitted in document scan and JSON encounter order.
+When a new pair would exceed the cap, already admitted pairs keep counting and
+`IS_PATH_LIST_COMPLETE` becomes false. Sampling uses the existing statement
+memory and work budgets, with CD05018 and CD05020 on exhaustion.
+
+A top-level WHERE conjunct comparing the source field `COLLECTION_NAME` by
+equality to a literal or parameter restricts sampling to the matching name.
+`COLLECTION_NAME IN (...)` with string literals can select several collections.
+Name values compare ordinally and case-sensitively. Top-level conjunctions
+intersect their eligible collection names. The full predicate still runs on the
+rows. OR, NOT and join conditions supply no collection filter. EXPLAIN displays
+`SystemCollection` with a `collection_filter` detail when a filter is pushed.
 
 ## Index DDL (#1135)
 

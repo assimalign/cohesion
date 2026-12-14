@@ -63,9 +63,9 @@ public sealed partial class DocumentStorage
     public ReadOnlyMemory<byte> ReadContent(DocumentContentReference content)
         => ReadContentCore(content, validate: true);
 
-    // Writes already validated this immutable content. Index extraction parses it
-    // again under its own DOM grant; the stream still verifies the content checksum.
-    internal ReadOnlyMemory<byte> ReadIndexBuildContent(DocumentContentReference content)
+    // The stream verifies the checksum of the immutable content. Callers that
+    // traverse it directly cover their parser's memory in their own reservation.
+    internal ReadOnlyMemory<byte> ReadContentForTraversal(DocumentContentReference content)
         => ReadContentCore(content, validate: false);
 
     private ReadOnlyMemory<byte> ReadContentCore(DocumentContentReference content, bool validate)

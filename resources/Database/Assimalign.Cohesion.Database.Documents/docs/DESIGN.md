@@ -748,14 +748,15 @@ carry their diagnostics through the exception used by the terminal Failure path.
 
 ### Catalog introspection
 
-Collections are already discoverable through `GetCollectionsAsync` and
-`GetCollectionAsync`. OQL adds only the catalog facts those handles do not expose,
-through two virtual document collections:
+Collections are discoverable through `GetCollectionsAsync`, `GetCollectionAsync`,
+and these virtual OQL sources.
 
 | Source | Document properties | Cardinality |
 | --- | --- | --- |
 | `COHESION_SCHEMA.INDEXES` | `COLLECTION_CATALOG`, `COLLECTION_NAME`, `INDEX_NAME`, `PATH`, `PATHS`, `IS_UNIQUE`, `INCLUDE_MISSING` | One document per visible definition; PATHS is the rendered key array, PATH its leading element, and both flags are the actual values |
 | `COHESION_SCHEMA.OBJECT_OWNERSHIP` | `COLLECTION_CATALOG`, `COLLECTION_NAME`, `OBJECT_TYPE`, `OBJECT_NAME`, `OWNER`, `OWNING_SCHEMA` | One document per visible collection; `OBJECT_TYPE` is `COLLECTION` |
+| `COHESION_SCHEMA.COLLECTIONS` | `COLLECTION_CATALOG`, `COLLECTION_NAME`, `OWNER`, `OWNING_SCHEMA`, `INDEX_COUNT` | One document per visible collection. The count includes its visible index definitions |
+| `COHESION_SCHEMA.FIELDS` | `COLLECTION_CATALOG`, `COLLECTION_NAME`, `FIELD_PATH`, `FIELD_DEPTH`, `DATA_TYPE`, `DOCUMENT_COUNT`, `SAMPLED_DOCUMENTS`, `IS_SAMPLE_COMPLETE`, `IS_PATH_LIST_COMPLETE` | One document per sampled collection, field path and JSON kind |
 
 `COLLECTION_CATALOG` is the bound database name. `OWNER` preserves SQL's `Adhoc`
 and `Schema` values; `OWNING_SCHEMA` is the schema name or JSON null. Documents
@@ -765,7 +766,30 @@ collections and does not invent an index owner. Index paths retain the catalog's
 canonical document-path spelling; physical generation IDs and B+Tree pages remain
 internal. PATH/PATHS preserve document-relative keys, including leading fields named after the
 collection, so CREATE INDEX replay and the typed catalog API retain the same meaning.
-There is no collection schema or inferred document-field catalog.
+`FIELDS` infers a bounded field catalog when queried. Collections have no enforced
+field schema, and writes record no inferred field metadata.
+
+The `FIELDS` bounds are `SampleDocumentLimit` (1,000 documents per collection),
+`SampleDepthLimit` (16 path steps) and `SampleRowLimit` (4,096 path-and-kind
+pairs per collection). A thousand documents gives the sample a fixed read ceiling
+per collection. The depth and row bounds cap traversal of nested values and retained
+path state. The catalog selects the first visible identities in ordinal primary scan
+order with a bounded heap. One pass over their content builds all rows for the
+collection. The row cap admits pairs in scan and JSON encounter order. An unseen
+pair beyond the cap clears `IS_PATH_LIST_COMPLETE`. Already recorded pairs continue
+counting at most once per document. `IS_SAMPLE_COMPLETE` reports whether the scan
+covered all visible documents. The
+[OQL dialect](../../Assimalign.Cohesion.Database.Documents.Language/docs/DIALECT.md#system-collections)
+defines the path spelling and kind names.
+
+Direct `COLLECTION_NAME` equality conjuncts in WHERE, and IN conjuncts with string
+literals, restrict collection lookups before sampling. The ordinary predicate still
+runs against each emitted row. The statement memory budget covers catalog sample
+staging, each input's UTF-8 buffer, path scratch, retained counts and row construction.
+Reservations precede those allocations and release as the corresponding state expires.
+Each sampled document consumes statement work, shared with nested execution when
+present. The sampler checks cancellation between documents. Memory and work
+exhaustion fail with CD05018 and CD05020 respectively.
 
 The sources are document shaped: `SELECT *` returns one JSON document per entry,
 and ordinary projection, aliases, parameters, filtering, grouping, aggregates,
@@ -792,9 +816,10 @@ uncommitted catalog writes are visible. Subsequent statements observe committed
 catalog changes according to their isolation level. No metadata copy, content record,
 or synthetic collection is stored, and existing collection listing stays unchanged.
 
-The sources are read-only. `INSERT`, `UPSERT`, `UPDATE`, `DELETE`, `CREATE COLLECTION`, `DROP COLLECTION`, `CREATE INDEX`, and `DROP INDEX` targeting either source,
-and `CreateCollectionAsync` or `DropCollectionAsync` using either reserved name,
-throw `DatabaseException` with `System collection '<canonical source>' is read-only.`
+The sources are read-only. `INSERT`, `UPSERT`, `UPDATE`, `DELETE`, `MERGE`, `CREATE COLLECTION`,
+`DROP COLLECTION`, `CREATE INDEX`, and `DROP INDEX` targeting a system source, and
+`CreateCollectionAsync` or `DropCollectionAsync` using a reserved system name,
+throw CD04004 with `System collection '<canonical source>' is read-only.`
 before ordinary catalog lookup or mutation. Virtual sources do not provide mutable `DocumentCollection` handles.
 
 ### Nested SELECT execution context (#1731, OQ-Q1)
@@ -1363,7 +1388,8 @@ count is the number of frames after paging. INSERT and UPSERT SELECT write only 
 No catalog, storage or wire layout changes are involved; no format bump or migration is needed.
 
 Scan and seek pages follow ordinal document-ID order before filtering; groups use group-key
-order. System-source catalog enumeration is ordinal by collection name, then index name.
+order. System sources enumerate by ordinal collection name. Within a collection,
+`INDEXES` uses ordinal index name and `FIELDS` uses ordinal path, then data type.
 ORDER BY ties preserve baseline ordinal order, so pages concatenate without gaps on unchanged
 data. Writes between separate statements may shift pages; use a shared snapshot for repeatability.
 EXPLAIN's select detail includes resolved limit (none when absent) and offset (zero when absent).
@@ -1930,7 +1956,7 @@ It changes no documents or catalog entries, including when its explicit transact
 | `Update` | Snapshot-filtered partial update; detail names its IndexSeek, IndexIntersection or CollectionScan child |
 | `Insert`, `InsertSelect` | Document creation from VALUES or a fully materialized query; SELECT children describe the source access |
 | `Upsert`, `UpsertSelect` | Whole-document insert-or-replace from the same staged inputs; SELECT children describe the source access |
-| `SystemCollection` | A virtual `COHESION_SCHEMA` collection without stored-document access |
+| `SystemCollection` | A virtual `COHESION_SCHEMA` collection. `FIELDS` samples visible documents and includes any pushed collection filter in its plan detail |
 | `SystemCollectionScan` | Virtual-source input below UNNEST; ordinary system queries retain their compact SystemCollection description |
 | `CreateCollection`, `DropCollection`, `CreateIndex`, `DropIndex` | Internal DDL mappings; EXPLAIN DDL is refused by the parser |
 
