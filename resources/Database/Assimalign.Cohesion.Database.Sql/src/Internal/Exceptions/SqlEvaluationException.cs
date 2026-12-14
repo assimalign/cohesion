@@ -51,9 +51,9 @@ internal sealed class SqlEvaluationException : DatabaseException
     internal const string StatementTooComplexCode = "CS05004";
 
     /// <summary>
-    /// A column reference appears in a clause that has no columns in scope (ISO SQLSTATE class 42,
-    /// syntax error or access rule violation): a row of <c>INSERT ... VALUES</c>, or a
-    /// <c>LIMIT</c> or <c>OFFSET</c> count. Raised while planning, so nothing executes (#1165).
+    /// A column reference is not allowed in this position (ISO SQLSTATE class 42).
+    /// This includes clauses without a column scope (#1165) and a generated column
+    /// in a table-form COPY list (PostgreSQL 42P10). Raised during planning.
     /// </summary>
     internal const string ColumnReferenceNotAllowedCode = "CS01005";
 

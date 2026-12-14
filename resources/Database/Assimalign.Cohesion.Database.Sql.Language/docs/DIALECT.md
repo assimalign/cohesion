@@ -214,8 +214,11 @@ SqlSortSpillConformanceTests is the executable differential, lifetime, memory an
 ## COPY TO STDOUT
 
 `COPY table [(column, ...)] TO STDOUT [WITH] [(option, ...)]` exports a physical table
-in written column order, or every live column in catalog order. Row order is unspecified.
-Column binding is case-insensitive and HEADER uses the catalog spelling.
+in written column order. With no list, COPY exports live columns in catalog order
+and omits all stored generated columns. Naming a generated column in the list
+fails during planning with CS01005 (SQLSTATE 42P10), before any output. Use
+`COPY (SELECT g FROM t) TO STDOUT` to export a generated value. Row order is
+unspecified. Column binding is case-insensitive and HEADER uses the catalog spelling.
 
 `COPY (query) TO STDOUT [WITH] [(option, ...)]` exports the ordinary SELECT result,
 including its output names, aliases, row order and access to views. The source accepts
@@ -362,7 +365,7 @@ Canonical SQL omits ASC, ASC's NULLS FIRST and DESC's NULLS LAST. PRIMARY KEY an
 constraint column lists reject these options with CS00003. Index expressions remain excluded. The profile adds CREATE INDEX KEY ORDER (+1 declared clause).
 
 Format 36 introduced ASC NULLS FIRST as the default key order (#1787). Current
-catalog/record-space format 42 stores each key’s effective order in index extension 3 or 4;
+catalog/record-space format 43 stores each key’s effective order in index extension 3 or 4;
 compiled-schema v12 carries KeyOrders. The language, catalog and compiled enums use zero for
 ASC NULLS FIRST; an omitted or zero-filled KeyOrders vector has that default. PRIMARY KEY and
 UNIQUE-constraint indexes also take it. Format 41 and earlier databases and v11 and earlier
@@ -549,7 +552,7 @@ NULL-containing partial keys neither conflict nor take uniqueness locks, includi
 COHESION_SCHEMA.INDEXES and its nonstandard INFORMATION_SCHEMA.INDEXES alias expose nullable
 canonical PREDICATE text per key column. Views over these relations retain that text. Partial
 unique indexes are excluded from TABLE_CONSTRAINTS because their uniqueness is conditional.
-Current SQL record-space format is 42 and compiled-schema format is v12; earlier files and
+Current SQL record-space format is 43 and compiled-schema format is v12; earlier files and
 artifacts are refused with the existing coded format gates and no upgrade reader.
 
 
@@ -620,7 +623,7 @@ ON DELETE and ON UPDATE can appear in either order, once each; omitted actions i
 mean NO ACTION. Canonical constraint SQL renders ON DELETE before ON UPDATE. Duplicate actions
 and incomplete actions report CS00003. Action column lists remain CK00001.
 
-Catalog format 42 and compiled-schema v12 retain OnUpdate; INFORMATION_SCHEMA.REFERENTIAL_CONSTRAINTS
+Catalog format 43 and compiled-schema v12 retain OnUpdate; INFORMATION_SCHEMA.REFERENTIAL_CONSTRAINTS
 and views over it report the stored UPDATE_RULE. CompiledSchemaConstraint exposes the action;
 the typed References builder keeps its existing declaration and defaults update metadata to NO ACTION.
 Declared provisioning scripts may carry the SQL clause and persistent views over its metadata.
@@ -1157,6 +1160,58 @@ assigns a distinct value to each row while sharing repeated standard occurrences
 RETURNING lists containing sequence calls evaluate before the global apply gate, keeping
 durable reservation and setval commits outside that gate. Sequence effects remain nontransactional.
 
+## Stored generated columns
+
+`CREATE TABLE t (n INT, g INT GENERATED ALWAYS AS (n * 2) STORED)`
+and `ALTER TABLE t ADD COLUMN h INT GENERATED ALWAYS AS (n + 1) STORED`
+store the assignment-converted result with each row. Inputs may be ordinary columns
+declared anywhere in the row, including identity columns. The expression must be
+immutable under the CHECK function rules. The binder checks every branch and the
+assignment type at declaration. Conversion errors depending on data fail the write
+or backfill with the ordinary evaluation code.
+
+* Bare `AS (expression)` after GENERATED ALWAYS, explicit VIRTUAL and ALTER COLUMN
+  SET EXPRESSION report CK00001. BY DEFAULT, duplicate generation, DEFAULT (including
+  DEFAULT NULL), identity and serial combinations report CS00003. Table partitioning
+  is outside the grammar (CS00003).
+* A self-reference, another generated column, a foreign qualifier, parameter,
+  subquery, aggregate or nonimmutable function reports CS03087. No system column
+  is available (CS01015), including PostgreSQL's tableoid exception. Window calls
+  report CS05076 and sequence access CS03074. Unresolved functions, including
+  unsupported PostgreSQL built-ins, report CS01016. A known set-returning function
+  in scalar position reports CS01094. Incompatible assignment types
+  report CS02064.
+* An explicit assignment reports CS03088 even with OVERRIDING or an empty source.
+  DEFAULT in a VALUES or UPDATE assignment requests computation. With no target
+  list, an INSERT into a generated table maps its N values to the first N live
+  columns in declaration order, as in PostgreSQL 16. A generated position within
+  that prefix requires DEFAULT. Omitted trailing positions are filled automatically.
+  Name the input columns to skip a generated position in the middle. INSERT SELECT
+  has no DEFAULT placeholder.
+* Defaults and identity run before generation. Each UPDATE, including an action
+  of MERGE, ON CONFLICT or a foreign key, recomputes all generated columns from
+  the final assignments. EXCLUDED sees the generated insert proposal. RETURNING,
+  NOT NULL, CHECK, indexes, primary, unique and foreign keys see computed values.
+  On a generated referencing column, ON UPDATE CASCADE and either event's SET NULL
+  or SET DEFAULT report CS03054. ON DELETE CASCADE may remove the row.
+* ADD COLUMN backfills by atomic rewrite. RENAME COLUMN and RENAME TO preserve
+  references. DROP COLUMN and ALTER TYPE on an input report CS03056. Changing a
+  generated column's type, installing an identity or changing its default reports
+  CS03087. Use `ALTER TABLE t ALTER COLUMN g DROP EXPRESSION [IF EXISTS]` to keep
+  all values and make g ordinary. Without IF EXISTS an ordinary target reports
+  CS03089. Dropping a referenced function or domain reports CS03302. Function replacement
+  must preserve the signature (CS03304) and immutability (CS03087) and leaves existing rows intact.
+* INFORMATION_SCHEMA.COLUMNS exposes IS_GENERATED (ALWAYS or NEVER) and the canonical
+  GENERATION_EXPRESSION, with COLUMN_DEFAULT null for generated columns. Table-form
+  COPY TO omits generated columns and rejects them in explicit lists (CS01005).
+  COPY of a SELECT can export them. COPY FROM retains CK00001.
+
+PostgreSQL 16 requires STORED and also accepts DROP EXPRESSION. Differences include
+the engine's diagnostics, type and function set, absence of system columns and
+partitioning, refusal of generated-target type changes and DROP COLUMN CASCADE,
+and recomputation even for unrelated assignments. PostgreSQL 16 supports COPY FROM.
+MERGE RETURNING is an engine extension relative to version 16.
+
 ## Identity columns and owned sequences (#1123, #1717 SQ-S3)
 
 CREATE TABLE and ALTER TABLE ADD [COLUMN] accept built-in integer columns declared
@@ -1251,7 +1306,7 @@ backfill refusal (CS03027); populated identity additions use the rewrite describ
 INFORMATION_SCHEMA.COLUMNS retains existing ordinals and reports effective owned-sequence
 START, INCREMENT, MINIMUM, MAXIMUM and CYCLE options; COLUMN_DEFAULT remains NULL for an
 identity. Nonidentity columns have NULL identity option fields. SCOPE_IDENTITY and
-pg_get_serial_sequence remain excluded, as do generated stored expressions.
+pg_get_serial_sequence remain excluded.
 
 PostgreSQL references: sequence.c:1598-1694 (ownership), tablecmds.c:8322-8680 (ALTER identity),
 rewriteHandler.c:930-972,1015-1027 (overrides and UPDATE DEFAULT), and tablecmds.c:2016-2093
@@ -1664,11 +1719,11 @@ All declared clauses have execution coverage. The boundaries below describe each
 | `UPDATE` | Supported | multi-column `SET`, including `c = DEFAULT` and scalar query results, and `WHERE` (including correlated and uncorrelated subqueries); qualified references in both use the target name or its alias, which hides the base name (PostgreSQL `parse_relation.c:3759`); hidden/unknown qualifiers fail with located `CS01015` before any write and leave an explicit transaction active; aggregates execute inside SET or WHERE child queries and are rejected directly in either clause (see [Grouping and aggregate functions](#grouping-and-aggregate-functions-1020)) |
 | `UPDATE ... FROM` / `DELETE ... USING` | Supported | Collected source associations feed SET, its scalar subqueries, WHERE and RETURNING; UPDATE rejects multiple matches with CS05068 before writes, DELETE deduplicates physical targets. EXPLAIN shows sources. |
 | `DELETE` | Supported | optional `WHERE`, including correlated and uncorrelated subqueries; aggregates outside a child query are rejected; qualified references use the target name or its alias, which hides the base name (PostgreSQL `parse_relation.c:3759`); hidden/unknown qualifiers fail with located `CS01015` before any write and leave an explicit transaction active |
-| `CREATE TABLE` | Supported | Identity columns use GENERATED ALWAYS/BY DEFAULT AS IDENTITY or the SQL Server IDENTITY alias (see identity contract above). `IF NOT EXISTS`, column definitions with parameterized types, `COLLATE <name>`, `NOT NULL`/`NULL`, `DEFAULT <expression>`, column and table `PRIMARY KEY`, `REFERENCES`/`FOREIGN KEY`, `CHECK`, and `UNIQUE`; optional `CONSTRAINT <name>` |
+| `CREATE TABLE` | Supported | `GENERATED ALWAYS AS (expression) STORED` follows the stored generated column contract above. Identity columns use GENERATED ALWAYS/BY DEFAULT AS IDENTITY or the SQL Server IDENTITY alias (see identity contract above). `IF NOT EXISTS`, column definitions with parameterized types, `COLLATE <name>`, `NOT NULL`/`NULL`, `DEFAULT <expression>`, column and table `PRIMARY KEY`, `REFERENCES`/`FOREIGN KEY`, `CHECK`, and `UNIQUE`; optional `CONSTRAINT <name>` |
 | `CREATE TABLE AS` | Supported | Optional complete output names and WITH [NO] DATA; unpublished durable build and atomic publication. See the CTAS contract above. |
-| `ALTER TABLE` | Supported subset, measured | ADD/DROP COLUMN and ADD/DROP CONSTRAINT execute. Full-definition `ALTER COLUMN c <type> [NULL | NOT NULL] [DEFAULT expression]` retains the validation-only path for nullability, length and precision when storage type, scale, collation and domain stay unchanged; DEFAULT changes on that path use SET/DROP DEFAULT. Tightening and every CHAR length change validate existing values and refuse repadding through that path. Storage-type, scale, domain and collation changes use the shared rewrite; full-definition identity-type changes retain their refusal. RENAME TO, RENAME [COLUMN], ALTER [COLUMN] SET/DROP DEFAULT and SET/DROP NOT NULL also execute (#1122). PostgreSQL TYPE/SET DATA TYPE with optional COLLATE/USING execute through the exclusive rewrite (#1447); see the ALTER TYPE contract below. ADD COLUMN nonvolatile defaults backfill old-row reads and apply to subsequent inserts that omit the column; explicit NULL follows nullability. Nullable additions without a default read NULL. NOT NULL additions to populated tables require a non-null default. Invalid defaults reject before mutation; expression defaults follow the fast-default contract below. Column COLLATE persists and governs default comparisons. See the default, atomicity and MVCC contract below (#1023). DROP COLUMN changes only the catalog: it rewrites no row, survives a crash at any point on one definition, and SELECTs running beside it read every value in its own column; see the DROP COLUMN contract below (#1241). |
+| `ALTER TABLE` | Supported subset, measured | ADD/DROP COLUMN and ADD/DROP CONSTRAINT execute. ADD COLUMN supports `GENERATED ALWAYS AS (expression) STORED`. `ALTER COLUMN c DROP EXPRESSION [IF EXISTS]` keeps the values. Full-definition `ALTER COLUMN c <type> [NULL | NOT NULL] [DEFAULT expression]` retains the validation-only path for nullability, length and precision when storage type, scale, collation and domain stay unchanged; DEFAULT changes on that path use SET/DROP DEFAULT. Tightening and every CHAR length change validate existing values and refuse repadding through that path. Storage-type, scale, domain and collation changes use the shared rewrite; full-definition identity-type changes retain their refusal. RENAME TO, RENAME [COLUMN], ALTER [COLUMN] SET/DROP DEFAULT and SET/DROP NOT NULL also execute (#1122). PostgreSQL TYPE/SET DATA TYPE with optional COLLATE/USING execute through the exclusive rewrite (#1447); see the ALTER TYPE contract below. ADD COLUMN nonvolatile defaults backfill old-row reads and apply to subsequent inserts that omit the column; explicit NULL follows nullability. For ordinary columns, nullable additions without a default read NULL and NOT NULL additions to populated tables require a non-null default. Invalid defaults reject before mutation; expression defaults follow the fast-default contract below. Column COLLATE persists and governs default comparisons. See the default, atomicity and MVCC contract below (#1023). DROP COLUMN changes only the catalog: it rewrites no row, survives a crash at any point on one definition, and SELECTs running beside it read every value in its own column; see the DROP COLUMN contract below (#1241). |
 | `TRUNCATE` | Supported | Table lists, per-table ONLY, CONTINUE/RESTART IDENTITY and CASCADE/RESTRICT; auto-commit only; old snapshots retain their rows and defer storage reclamation. See the contract below. |
-| `COPY table [(columns)] TO STDOUT` or `COPY (query) TO STDOUT` | Supported | Snapshot-consistent UTF-8 text/CSV with PostgreSQL options. Query exports use the SELECT result and its output names. Explicit transactions, files, PROGRAM and binary refuse with codes. See COPY TO STDOUT above. |
+| `COPY table [(columns)] TO STDOUT` or `COPY (query) TO STDOUT` | Supported | Snapshot-consistent UTF-8 text/CSV with PostgreSQL options. Table exports omit generated columns. Query exports use the SELECT result and its output names. Explicit transactions, files, PROGRAM and binary refuse with codes. See COPY TO STDOUT above. |
 | `DROP TABLE` | Supported | `IF EXISTS`; returns after catalog unpublication, with page reclamation asynchronous after older readers finish; the name may be recreated immediately |
 | `CREATE SCHEMA` | Supported subset, measured | `CREATE SCHEMA [IF NOT EXISTS] name` persists an empty SQL namespace; AUTHORIZATION and nested schema elements report named `CK00001` errors. Namespace names compare without case and keep their stored spelling. |
 | `DROP SCHEMA` | Supported subset, measured | `DROP SCHEMA [IF EXISTS] name [RESTRICT \| CASCADE]`; omission means RESTRICT. CASCADE removes contained tables/indexes and incoming foreign keys atomically, retaining external child tables. Compiled ownership blocks the operation. `dbo` cannot be dropped. |
@@ -2580,7 +2635,7 @@ conformance corpus covers owner retention, constraint failures, mixed publicatio
 SQL format 35 introduced separate tree ownership and durable per-table classification; format 34
 introduced the Joint/ kind-9 meaning. Format 37 introduced mandatory joint publication for every deferred
 job and fenced all per-step 49a intents. Format 38 introduced chunked hash-only applied-schema history
-(kind 20), atomically with every kind-6 publication, and never shipped on its own. Format 39 added physical per-index owners (registration kind 21). Format 40 added constraint timing in table extension 9. Format 41 added included index columns. Current format 42 stores canonical JSONB values and structural index keys.
+(kind 20), atomically with every kind-6 publication, and never shipped on its own. Format 39 added physical per-index owners (registration kind 21). Format 40 added constraint timing in table extension 9. Format 41 added included index columns. Format 42 introduced canonical JSONB values and structural index keys. Current format 43 adds stored generation metadata in table extension 10.
 Opening any earlier format, including 41, reports CS06041 before any write. Compiled-schema v12 and wire messages are unchanged.
 SQL format 27 introduced the per-column TYPE default-assignment flag in table extension 7; older files
 refuse without an upgrade reader. Compiled-schema v8 was unchanged by SQ-A.
@@ -2962,7 +3017,7 @@ column1 is an authored identifier and remains valid. Existing wire-visible colum
 are unchanged. Stored, derived, persisted-view and system inputs all participate.
 In stored views, a same-name AS alias over a synthesized source can also have come from
 older frozen star expansion. That ambiguous stored shape conservatively requires a fresh alias;
-current format 42 has no record of which spelling was authored.
+current format 43 has no record of which spelling was authored.
 The same ambiguity affects an older explicit view column list whose name matches
 an unnamed expression's generated name: CREATE VIEW legacy(column1) AS SELECT CAST(1 AS BIGINT)
 stored only SELECT CAST(1 AS BIGINT) and the catalog name column1. NATURAL conservatively
@@ -3384,7 +3439,7 @@ database is refused too. Format 6 (#1241) keeps format 5's rows and index trees
 but records each table's dropped-column positions in the catalog and decodes
 rows through them, so a format-5 database is refused too. The engine has no
 upgrade path (#1152). It refuses to
-open a database on any format except 42 with an error that names
+open a database on any format except 43 with an error that names
 the database, the format it found and the format it supports. The check reads
 only the database's catalog and runs before the engine opens the data files, so
 a refused open never touches them. If either journal needs replay, catalog and data format checks use Storage's
@@ -3396,7 +3451,7 @@ its data with the engine that wrote it (which can still open it), drop the
 database (`DropDatabaseAsync`), create it again and reload the data. A database
 whose creation was interrupted before its format was recorded reads as format 1
 and needs only the drop and create. Upgrading databases across format versions
-is tracked by #1152. Format 29 added owned-sequence metadata to format 28's shared sequence records and retained TYPE default assignment coercion. Format 30 added foreign-key ON UPDATE metadata; new databases use format 42, storing canonical JSONB values, structural index keys, foreign-key timing and per-index owners and retaining partial predicates and directed keys and fencing SQL/JSON function spelling; earlier files are refused. Recoverable table rewrite and dropped-ordinal compaction (#1265) reuse its existing records and TRUNCATE publication contract. SqlDatabase.RewriteTableAsync is a C# maintenance operation on the provisioning worker; it adds no SQL statement. Read-only snapshots retain the original layout until they end. Writers bound to a retired table, including old snapshot transactions reading it inside DML, abort retryably with CS04006; retry the entire transaction. FK probes against a replacement their probe snapshot cannot see also abort with CS04006, including after a parent rename. Empty DML input, MATCH SIMPLE null keys and self-keys satisfied by the same input do not probe a parent and do not trigger this refusal. Read-committed ON CONFLICT checks its refreshed probe snapshot after arbitration. Format 26 fenced changed temporal DEFAULT and frozen missing-value text (#1422). Format 25 admits distinct predicates, Boolean tests and LIKE ESCAPE in persisted expressions and views; format 24 admits explicit NULL placement in
+is tracked by #1152. Format 29 added owned-sequence metadata to format 28's shared sequence records and retained TYPE default assignment coercion. Format 30 added foreign-key ON UPDATE metadata; new databases use format 43, storing canonical JSONB values, structural index keys, foreign-key timing and per-index owners and retaining partial predicates and directed keys and fencing SQL/JSON function spelling; earlier files are refused. Recoverable table rewrite and dropped-ordinal compaction (#1265) reuse its existing records and TRUNCATE publication contract. SqlDatabase.RewriteTableAsync is a C# maintenance operation on the provisioning worker; it adds no SQL statement. Read-only snapshots retain the original layout until they end. Writers bound to a retired table, including old snapshot transactions reading it inside DML, abort retryably with CS04006; retry the entire transaction. FK probes against a replacement their probe snapshot cannot see also abort with CS04006, including after a parent rename. Empty DML input, MATCH SIMPLE null keys and self-keys satisfied by the same input do not probe a parent and do not trigger this refusal. Read-committed ON CONFLICT checks its refreshed probe snapshot after arbitration. Format 26 fenced changed temporal DEFAULT and frozen missing-value text (#1422). Format 25 admits distinct predicates, Boolean tests and LIKE ESCAPE in persisted expressions and views; format 24 admits explicit NULL placement in
 stored view bodies; earlier formats are refused at open, with no upgrade reader.
 
 From format 4 on, the catalog stores the format marker in a record that engines
@@ -4159,7 +4214,7 @@ in PostgreSQL 16.15. [PostgreSQL parser source](https://github.com/postgres/post
 
 CREATE INDEX WHERE requires an immutable row predicate and refuses subqueries with CS05091.
 ON CONFLICT index inference predicates retain CS05092. Index keys accept column names only.
-Generated expression columns report CK00001. CREATE DOMAIN accepts a literal DEFAULT and a
+Stored generation allows immutable expressions. CREATE DOMAIN accepts a literal DEFAULT and a
 CHECK over VALUE. ALTER DOMAIN has no executable grammar. The code-first Default and
 DefaultSql entry points accept literal values only. A code-first CHECK uses a SQL predicate.
 Its existing persisted sequence dependency check (CS03074) precedes expression validation.
@@ -4546,7 +4601,7 @@ conventions, not the complete ISO view layouts. Columns below are listed in
 | `INFORMATION_SCHEMA.TABLES` | `TABLE_CATALOG`, `TABLE_SCHEMA`, `TABLE_NAME`, `TABLE_TYPE` | Stored tables (`BASE TABLE`) and persisted user views (`VIEW`) in the current database |
 | `INFORMATION_SCHEMA.VIEWS` | `TABLE_CATALOG`, `TABLE_SCHEMA`, `TABLE_NAME`, `VIEW_DEFINITION`, `CHECK_OPTION`, `IS_UPDATABLE` | Persisted canonical body; `NONE`, `NO` for every read-only view |
 | `INFORMATION_SCHEMA.SCHEMATA` | `CATALOG_NAME`, `SCHEMA_NAME`, `SCHEMA_OWNER`, `DEFAULT_CHARACTER_SET_CATALOG`, `DEFAULT_CHARACTER_SET_SCHEMA`, `DEFAULT_CHARACTER_SET_NAME`, `SQL_PATH` | Persisted namespaces, including empty namespaces and dbo, from the statement's captured catalog. Owner principal, default character set and SQL path are NULL because those SQL facilities are not implemented. |
-| `INFORMATION_SCHEMA.COLUMNS` | `TABLE_CATALOG`, `TABLE_SCHEMA`, `TABLE_NAME`, `COLUMN_NAME`, `ORDINAL_POSITION`, `COLUMN_DEFAULT`, `IS_NULLABLE`, `DATA_TYPE`, `CHARACTER_MAXIMUM_LENGTH`, `CHARACTER_OCTET_LENGTH`, `NUMERIC_PRECISION`, `NUMERIC_PRECISION_RADIX`, `NUMERIC_SCALE`, `DATETIME_PRECISION`, `IS_IDENTITY`, `IDENTITY_GENERATION`, `IDENTITY_START`, `IDENTITY_INCREMENT`, `IDENTITY_MAXIMUM`, `IDENTITY_MINIMUM`, `IDENTITY_CYCLE` | One row per live table or view column; view names, types, domains and collations are frozen, and every view column reports IS_NULLABLE = YES without body binding. Ordinals start at one and have no gap where a table column was dropped. All 19 DATA_TYPE names parse in DDL and CAST; aliases report canonical identity and modifiers. COLUMN_DEFAULT renders resolved temporal and binary literal values with typed prefixes, including defaults declared as plain strings; other defaults retain canonical SQL |
+| `INFORMATION_SCHEMA.COLUMNS` | `TABLE_CATALOG`, `TABLE_SCHEMA`, `TABLE_NAME`, `COLUMN_NAME`, `ORDINAL_POSITION`, `COLUMN_DEFAULT`, `IS_NULLABLE`, `DATA_TYPE`, `CHARACTER_MAXIMUM_LENGTH`, `CHARACTER_OCTET_LENGTH`, `NUMERIC_PRECISION`, `NUMERIC_PRECISION_RADIX`, `NUMERIC_SCALE`, `DATETIME_PRECISION`, `IS_IDENTITY`, `IDENTITY_GENERATION`, `IDENTITY_START`, `IDENTITY_INCREMENT`, `IDENTITY_MAXIMUM`, `IDENTITY_MINIMUM`, `IDENTITY_CYCLE`, `IS_GENERATED`, `GENERATION_EXPRESSION` | One row per live table or view column; view names, types, domains and collations are frozen, and every view column reports IS_NULLABLE = YES without body binding. Ordinals start at one and have no gap where a table column was dropped. All 19 DATA_TYPE names parse in DDL and CAST; aliases report canonical identity and modifiers. COLUMN_DEFAULT renders resolved temporal and binary literal values with typed prefixes, including defaults declared as plain strings; other defaults retain canonical SQL |
 | `INFORMATION_SCHEMA.TABLE_CONSTRAINTS` | `CONSTRAINT_CATALOG`, `CONSTRAINT_SCHEMA`, `CONSTRAINT_NAME`, `TABLE_CATALOG`, `TABLE_SCHEMA`, `TABLE_NAME`, `CONSTRAINT_TYPE`, `IS_DEFERRABLE`, `INITIALLY_DEFERRED` | Primary keys, unique indexes/constraints, foreign keys, and explicit checks; the two timing fields report the declared foreign-key flags as `YES` or `NO`. Both are `NO` for every other constraint |
 | `INFORMATION_SCHEMA.KEY_COLUMN_USAGE` | `CONSTRAINT_CATALOG`, `CONSTRAINT_SCHEMA`, `CONSTRAINT_NAME`, `TABLE_CATALOG`, `TABLE_SCHEMA`, `TABLE_NAME`, `COLUMN_NAME`, `ORDINAL_POSITION` | One row per primary, unique, or foreign-key column, in constraint order |
 | `INFORMATION_SCHEMA.REFERENTIAL_CONSTRAINTS` | `CONSTRAINT_CATALOG`, `CONSTRAINT_SCHEMA`, `CONSTRAINT_NAME`, `UNIQUE_CONSTRAINT_CATALOG`, `UNIQUE_CONSTRAINT_SCHEMA`, `UNIQUE_CONSTRAINT_NAME`, `MATCH_OPTION`, `UPDATE_RULE`, `DELETE_RULE` | Foreign keys with the referenced key identity; `MATCH_OPTION = 'NONE'`; update and delete rules report the stored `RESTRICT`, `CASCADE`, `NO ACTION`, `SET NULL` or `SET DEFAULT` action. Omitted SQL actions default to `NO ACTION` |
@@ -4989,7 +5044,7 @@ and `parse_expr.c:2541-2560,3085-3105`.
 
 These forms are storable in CHECK, parenthesized DEFAULT, domain definitions,
 SQL function bodies and views. Canonical CHECK text is exposed by
-INFORMATION_SCHEMA.CHECK_CONSTRAINTS. SQL record-space format 42 refuses older files;
+INFORMATION_SCHEMA.CHECK_CONSTRAINTS. SQL record-space format 43 refuses older files;
 there is no upgrade reader. No named clause is added; the profile count does not change.
 ESCAPE and UNKNOWN stay contextual. ISNULL and NOTNULL are recognized in
 postfix position and refused with one CK00001; explicit AS aliases and ordinary
@@ -5094,8 +5149,8 @@ Creation binds column DEFAULTs, table/domain CHECKs, view bodies, SQL function b
 partial-index predicates before publication. Thus CREATE TABLE defaulted
 (n INT DEFAULT (COALESCE(1, 'x'))) and CHECK (COALESCE(n, 'x') > 0) refuse with CS02022;
 PostgreSQL 17 observes 22P02 for both. Domain DEFAULTs remain literal-only (CS03301);
-ALTER DOMAIN, function replacement, expression indexes and generated columns retain
-their existing refusals. ALTER COLUMN TYPE rebinds affected CHECKs/defaults, dependency
+Stored generated expressions admit immutable CASE arms. ALTER DOMAIN, function
+replacement and expression indexes retain their existing restrictions. ALTER COLUMN TYPE rebinds affected CHECKs/defaults, dependency
 checks refuse dropping a called function, and view replacement preserves existing column
 signatures. Valid mixed alternatives retain values, metadata and constraint refusals across
 file reopen. Persisted view columns are not migrated: this change shipped in format 39,
@@ -5207,7 +5262,7 @@ seeks use this structural order. GROUP BY and DISTINCT can return a stored spell
 their input equivalence class. They keep the first representative encountered by the
 execution plan. PostgreSQL also permits an input representative, with its choice depending
 on its plan. WHERE equality and range bounds can use a JSONB index regardless of the scale
-in the search value. The structural key cannot reconstruct display scale. SQL format 42
+in the search value. The structural key cannot reconstruct display scale. SQL format 43
 stores the normalized text and the new index key bytes. Older files, including format 41,
 are refused with CS06041. InMemory and TCP deliver JSONB as canonical UTF-8 in the existing
 binary cell. JSON keeps its raw text and its engine-defined text comparison with the
@@ -6194,7 +6249,7 @@ and an update to any existing refusal test for that spelling.
 | `CS02002` | Error | Numeric value out of range during evaluation, store assignment, DEFAULT conversion or built-in NUMERIC CAST, including an inexact Decimal representation after any declared-scale rounding (ISO SQLSTATE 22003) |
 | `CS02003` | Error | Datatype mismatch, including non-numeric signs, non-Boolean search conditions (WHERE, JOIN ON, HAVING, ON CONFLICT DO UPDATE WHERE, searched CASE WHEN and AND/OR/NOT operands), non-Boolean IS TRUE/FALSE/UNKNOWN operands, and incompatible set-operation column types; set errors name both types and the one-based position (ISO SQLSTATE 42804) |
 | `CS05004` | Error | Statement too complex: parsing it or a walk over it needs more stack than the executing thread has left, which a statement within a high configured nesting limit or a thread created with a small stack can reach (ISO SQLSTATE 54001, #1151) |
-| `CS01005` | Error | Column reference in a clause with no columns in scope: an `INSERT ... VALUES` row or a LIMIT/OFFSET/FETCH/TOP count, including a count child referring to its owner or an ancestor, raised while planning (ISO SQLSTATE class 42, #1165) |
+| `CS01005` | Error | A column reference is invalid here. This includes an `INSERT ... VALUES` row or a LIMIT/OFFSET/FETCH/TOP count, including a count child referring to its owner or an ancestor (ISO SQLSTATE class 42, #1165), and a generated column in a COPY table list (42P10). Planning refuses the statement. |
 | `CS01006` | Error | Function call whose arguments no overload of its function accepts: a count outside every overload's (`ABS(1, 2)`, `UPPER()`, `COALESCE()`, `COUNT(a, b)`, `SUM()`), `*` for a function other than a parameterless aggregate such as `COUNT`, or argument types no overload takes (`SUM(name)` over text). Raised while planning, in every expression position, `CHECK` and `DEFAULT` included; by the evaluator for a call that reaches it unplanned; and by opening a database whose catalog stores a CHECK holding `COALESCE` with no operand (ISO SQLSTATE class 42; PostgreSQL's 42883, undefined function, #1189) |
 | `CS05007` | Error | A function threw while the statement ran: anything but a `DatabaseException`, cancellation of the statement itself or an exhausted stack or memory, which is the inner exception; or a `CAST`'s registered cast threw anything but those and a value's fault (`FormatException`, `OverflowException`, `InvalidCastException`), a cancellation the statement did not ask for included (`Cast TEXT AS cents failed: ...`, E3); or a function returned a value of another type than it declares (one that widens to the declared type is converted), or NULL when it declares it never returns NULL. The message names the function (ISO SQLSTATE 38000, external routine exception; E2) |
 | `CS01008` | Error | A function call that more than one overload accepts equally well, such as an overloaded function over a NULL literal. Raised while planning; a `CAST` on an argument chooses (ISO SQLSTATE 42725, ambiguous function; E2) |
@@ -6535,7 +6590,7 @@ and carry an empty call list. Call vectors were introduced in format 10. Table, 
 and column identities use the existing dependency list in the function record.
 Set-returning definitions keep the canonical TABLE or SETOF declaration in the
 function's existing return type field and the SELECT in the body field.
-The current record-space format is 42, with no compatibility reader.
+The current record-space format is 43, with no compatibility reader.
 Format 28 adds the internal sequence definition and reservation records (#1717). Relation-name
 collisions involving an existing sequence use CS03070 (42P07), as sequence creation does for any
 occupied relation name; the diagnostic names the existing kind. Table-on-table collisions retain
@@ -6714,7 +6769,7 @@ SQL does not infer it from a CLR exception type. This follows PostgreSQL datetim
 REAL and DOUBLE text retain CS02022 / 22P02 for malformed input and CS02002 / 22003
 for overflow/underflow. Floating assignment rejects 1,000 and overflowing 1e400, as CAST does.
 
-Catalog format 42 and compiled-schema v12 refuse earlier definitions rather than reinterpret
+Catalog format 43 and compiled-schema v12 refuse earlier definitions rather than reinterpret
 retained default text. Format-25 INTERVAL defaults such as '12' (formerly days) and
 '2.03:04:05.1234567' are never rebound by this engine. A catalog refusal carries CS06041;
 a schema refusal uses InvalidDocument at schema.format. Export with the writing engine,

@@ -234,7 +234,7 @@ public sealed partial class SqlQueryParser : QueryParser
                 var diagnostic = syntaxDiagnostics[index];
                 // The declaration grammar owns the entire refused child. A lexical capability
                 // hit inside it would report the same subquery a second time as CK00001.
-                if (hasUnsupportedClause && diagnostic.Code is "CS01075" or "CS01076" &&
+                if (hasUnsupportedClause && diagnostic.Code is "CS01075" or "CS01076" or "CS03087" &&
                     diagnostic.Start <= preflightClauseStart && preflightClauseStart < diagnostic.End)
                 {
                     hasUnsupportedClause = false;

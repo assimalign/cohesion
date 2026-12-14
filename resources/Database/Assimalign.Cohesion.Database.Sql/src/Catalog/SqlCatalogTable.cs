@@ -118,6 +118,7 @@ public sealed class SqlCatalogTable
                 continue;
             }
 
+            HasGeneratedColumns |= columns[live].Generation is not null;
             _physicalOrdinals[live++] = physical;
         }
     }
@@ -128,6 +129,8 @@ public sealed class SqlCatalogTable
     /// TRUNCATE and table rewrite replace this owner identity atomically; older snapshots retain this description.
     /// </summary>
     public ulong ObjectId { get; }
+
+    internal bool HasGeneratedColumns { get; }
 
     /// <summary>
     /// Gets the SQL namespace the table belongs to, for example <c>dbo</c>.

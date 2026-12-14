@@ -152,6 +152,7 @@ internal sealed partial class SqlPlanExecutor
             }
             foreach (var column in table.Columns)
             {
+                if (column.Generation is { } generated && generated.Calls.Any(changed.Contains)) { affected = true; }
                 if (column.DefaultLiteral is null || !column.DefaultFunctionCalls.Any(changed.Contains)) { continue; }
                 BindDefaultExpression(column, column.Name, environment, _catalog.DefaultCollation, cancellationToken);
                 affected = true;
@@ -234,6 +235,10 @@ internal sealed partial class SqlPlanExecutor
                 if (column.DomainName is { } name && key.Equals(SqlDefinitionBinder.DomainKey(name), StringComparison.OrdinalIgnoreCase))
                 {
                     Dependent($"column '{table.Schema}.{table.Name}.{column.Name}'");
+                }
+                if (column.Generation is { } generated)
+                {
+                    Check(generated.Text, generated.Calls, $"generated column '{table.Schema}.{table.Name}.{column.Name}'");
                 }
                 if (column.DefaultLiteral is { } text)
                 {

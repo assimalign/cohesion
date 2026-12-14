@@ -481,11 +481,11 @@ public sealed class SqlIdentityTests
         result.Columns.Select(column => column.Name).ShouldBe(new[] { "TABLE_CATALOG", "TABLE_SCHEMA", "TABLE_NAME", "COLUMN_NAME",
             "ORDINAL_POSITION", "COLUMN_DEFAULT", "IS_NULLABLE", "DATA_TYPE", "CHARACTER_MAXIMUM_LENGTH", "CHARACTER_OCTET_LENGTH",
             "NUMERIC_PRECISION", "NUMERIC_PRECISION_RADIX", "NUMERIC_SCALE", "DATETIME_PRECISION", "IS_IDENTITY", "IDENTITY_GENERATION",
-            "IDENTITY_START", "IDENTITY_INCREMENT", "IDENTITY_MAXIMUM", "IDENTITY_MINIMUM", "IDENTITY_CYCLE" });
+            "IDENTITY_START", "IDENTITY_INCREMENT", "IDENTITY_MAXIMUM", "IDENTITY_MINIMUM", "IDENTITY_CYCLE", "IS_GENERATED", "GENERATION_EXPRESSION" });
         rows.Count.ShouldBe(2);
         rows[0][5].ShouldBeNull();
-        rows[0].Skip(14).ShouldBe(new object?[] { "YES", "ALWAYS", increment.ToString(), increment.ToString(), maximum, minimum, "NO" });
-        rows[1].Skip(14).ShouldBe(new object?[] { "NO", null, null, null, null, null, null });
+        rows[0].Skip(14).ShouldBe(new object?[] { "YES", "ALWAYS", increment.ToString(), increment.ToString(), maximum, minimum, "NO", "NEVER", null });
+        rows[1].Skip(14).ShouldBe(new object?[] { "NO", null, null, null, null, null, null, "NEVER", null });
     }
 
     private static async Task ExecAsync(SqlDatabaseSession session, string sql)

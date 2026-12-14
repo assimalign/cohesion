@@ -33,9 +33,9 @@ namespace Assimalign.Cohesion.Database.Sql.Language;
 /// </remarks>
 public static partial class SqlExpressionRenderer
 {
-    /// <summary>Renders an ALTER COLUMN TYPE, identity or ADD CONSTRAINT operation as canonical SQL without a terminator.</summary>
+    /// <summary>Renders an ALTER COLUMN TYPE, generation, identity or ADD CONSTRAINT operation as canonical SQL without a terminator.</summary>
     /// <param name="query">The parsed statement.</param>
-    /// <returns>The canonical type alteration, identity or ADD CONSTRAINT operation.</returns>
+    /// <returns>The canonical alteration.</returns>
     /// <exception cref="ArgumentNullException">The query is null.</exception>
     /// <exception cref="NotSupportedException">The action is not a supported alteration.</exception>
     /// <exception cref="InsufficientExecutionStackException">The thread has insufficient stack.</exception>
@@ -45,6 +45,18 @@ public static partial class SqlExpressionRenderer
         if (query.Action is SqlAlterAddConstraintAction addConstraint)
         {
             return "ALTER TABLE " + SequenceName(query.Table) + " ADD " + Render(addConstraint.Constraint);
+        }
+        if (query.Action is SqlAlterDropExpressionAction drop)
+        {
+            return "ALTER TABLE " + SequenceName(query.Table) + " ALTER COLUMN " + Identifier(drop.ColumnName) +
+                " DROP EXPRESSION" + (drop.IfExists ? " IF EXISTS" : "");
+        }
+        if (query.Action is SqlAlterAddColumnAction { Column: { GenerationExpression: { } expression } column })
+        {
+            return "ALTER TABLE " + SequenceName(query.Table) + " ADD COLUMN " + Identifier(column.ColumnName) + " " +
+                AlterTypeTarget(column) + (column.CollationName is { } name ? " COLLATE " + Identifier(name) : "") +
+                " GENERATED ALWAYS AS (" + Render(expression) + ") STORED" + (column.IsNullable ? "" : " NOT NULL") +
+                string.Concat(column.Constraints.Select(constraint => " " + RenderConstraint(constraint, inline: true)));
         }
         if (query.Action is SqlAlterIdentityAction identity)
         {

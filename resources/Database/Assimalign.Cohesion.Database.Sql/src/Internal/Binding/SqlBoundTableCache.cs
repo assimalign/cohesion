@@ -308,7 +308,7 @@ internal sealed class SqlBoundTableCache
             }
         }
 
-        var adopted = new SqlBindingEntry<SqlBoundTable>(new SqlBoundTable(published, checks.ToArray(), bound.DefaultValues, _catalog.DefaultCollation, bound.Domains, bound.MissingValues));
+        var adopted = new SqlBindingEntry<SqlBoundTable>(new SqlBoundTable(published, checks.ToArray(), bound.DefaultValues, _catalog.DefaultCollation, bound.Domains, bound.MissingValues, bound.Generated));
         return state.Bound.GetValue(published, _ => adopted).Get(cancellationToken);
     }
 
@@ -489,10 +489,16 @@ internal sealed class SqlBoundTableCache
 
         var defaults = new SqlBoundExpression?[table.Columns.Count];
         var missing = new SqlBoundExpression?[table.Columns.Count];
+        List<SqlBoundGeneration>? generated = null;
         List<SqlBoundDomain>? domains = null;
         for (int ordinal = 0; ordinal < defaults.Length; ordinal++)
         {
             var column = table.Columns[ordinal];
+            if (column.Generation is not null)
+            {
+                (generated ??= []).Add(SqlPlanExecutor.BindGeneration(table, ordinal, _catalog.DefaultCollation,
+                    functions, cancellationToken, out _));
+            }
             if (column.DefaultLiteral is not null)
             {
                 // Converted to the column's type once, here: no decoded row and no INSERT converts it again.
@@ -525,7 +531,7 @@ internal sealed class SqlBoundTableCache
             }
         }
 
-        return new SqlBoundTable(table, checks.ToArray(), defaults, _catalog.DefaultCollation, domains?.ToArray(), missing);
+        return new SqlBoundTable(table, checks.ToArray(), defaults, _catalog.DefaultCollation, domains?.ToArray(), missing, generated?.ToArray());
     }
 
     /// <summary>
@@ -743,7 +749,7 @@ internal sealed class SqlBoundTableCache
     internal SqlUnresolvedDefinition? FindUnresolved(CancellationToken cancellationToken = default)
         => GetValidation(cancellationToken).Definition;
 
-    private static int[] ColumnOrdinals(SqlCatalogTable table, SqlExpression predicate)
+    internal static int[] ColumnOrdinals(SqlCatalogTable table, SqlExpression predicate)
     {
         var ordinals = new List<int>();
         Collect(predicate);

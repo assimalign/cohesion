@@ -101,13 +101,13 @@ public sealed class SqlCatalogDroppedColumnTests
         // Arrange: the dropped count, then the ordinals, after two live columns.
         using var storage = SqlStorage.Create(new MemoryStream(), new MemoryStream(), new MemoryStream(), "damaged");
         var record = TableRecordPrefix(1, "dbo", "damaged", ("id", false), ("note", true))
-            .AppendInt32(9).AppendInt32(0).AppendInt32(-1).AppendInt32(-1);
+            .AppendInt32(10).AppendInt32(0).AppendInt32(-1).AppendInt32(-1);
         foreach (int value in persisted)
         {
             record.AppendInt32(value);
         }
         // Complete the current format: no column domains and no function calls in either default.
-        record.AppendNull().AppendNull().AppendInt32(0).AppendInt32(0).AppendBoolean(false).AppendBoolean(false)
+        record.AppendNull().AppendNull().AppendInt32(0).AppendInt32(0).AppendInt8(0).AppendInt8(0)
             .AppendNull().AppendBoolean(false).AppendNull().AppendBoolean(false);
 
         Insert(storage, record.ToArray());
@@ -205,6 +205,44 @@ public sealed class SqlCatalogDroppedColumnTests
         SqlCatalog.Open(reopenedStorage).TryGetTable("dbo", "t", out var persisted).ShouldBeTrue();
         persisted.Columns.Select(column => column.Name).ShouldBe(["id", "note"]);
         persisted.DroppedColumnOrdinals.ShouldBe(Enumerable.Range(0, cycles).Select(cycle => cycle + 2));
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Sql.Catalog] - Table extension 9 with a Boolean identity flag is refused")]
+    public void Open_PreviousTableExtension_ShouldRefuse()
+    {
+        // Arrange
+        using var storage = SqlStorage.Create(new MemoryStream(), new MemoryStream(), new MemoryStream(), "legacy");
+        var record = TableRecordPrefix(1, "dbo", "legacy", ("id", true))
+            .AppendInt32(9).AppendInt32(0).AppendInt32(-1).AppendInt32(0)
+            .AppendNull().AppendInt32(0).AppendBoolean(false).AppendNull().AppendBoolean(false);
+        Insert(storage, record.ToArray());
+
+        // Act
+        var failure = Should.Throw<SqlCatalogException>(() => SqlCatalog.Open(storage));
+
+        // Assert
+        failure.Diagnostics[0].Code.ShouldBe("CS06060");
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Sql.Catalog] - Invalid column generation metadata fails closed")]
+    [InlineData(3, "1")]
+    [InlineData(2, "")]
+    [InlineData(2, "1")]
+    public void Open_InvalidGenerationRecord_ShouldRefuse(int kind, string text)
+    {
+        // Arrange an unknown kind, an empty expression or an incompatible frozen missing value.
+        using var storage = SqlStorage.Create(new MemoryStream(), new MemoryStream(), new MemoryStream(), "damaged");
+        var record = TableRecordPrefix(1, "dbo", "damaged", ("g", true))
+            .AppendInt32(10).AppendInt32(0).AppendInt32(-1).AppendInt32(0).AppendNull().AppendInt32(0)
+            .AppendInt8((sbyte)kind).AppendString(text, Collation.Binary).AppendInt32(0)
+            .AppendString("2", Collation.Binary).AppendBoolean(false);
+        Insert(storage, record.ToArray());
+
+        // Act
+        var failure = Should.Throw<SqlCatalogException>(() => SqlCatalog.Open(storage));
+
+        // Assert
+        failure.Diagnostics[0].Code.ShouldBe("CS06059");
     }
 
     /// <summary>The fields of a table record before its versioned extension.</summary>

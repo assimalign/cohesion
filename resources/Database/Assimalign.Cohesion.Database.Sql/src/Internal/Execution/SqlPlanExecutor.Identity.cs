@@ -85,6 +85,7 @@ internal sealed partial class SqlPlanExecutor
         var action = plan.Action;
         if (action.Operation == "ADD")
         {
+            if (column.Generation is not null) { throw SqlPlanner.GeneratedAlter(column.Name); }
             if (column.Identity is not null) { throw SqlPlanningException.IdentityViolation(column.Name, ErrorMessages.IdentityAlreadyDeclared); }
             if (column.IsNullable) { throw new SqlPlanningException("CS03078", ErrorMessages.IdentityNotNullRequired); }
             if (column.DefaultLiteral is not null) { throw SqlPlanningException.IdentityViolation(column.Name, ErrorMessages.IdentityDefaultConflict); }

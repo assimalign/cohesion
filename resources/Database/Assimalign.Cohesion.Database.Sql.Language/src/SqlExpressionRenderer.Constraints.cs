@@ -14,14 +14,19 @@ public static partial class SqlExpressionRenderer
     public static string Render(SqlConstraintDefinition constraint)
     {
         ArgumentNullException.ThrowIfNull(constraint);
+        return RenderConstraint(constraint, inline: false);
+    }
+
+    private static string RenderConstraint(SqlConstraintDefinition constraint, bool inline)
+    {
         string prefix = constraint.Name is { } name ? "CONSTRAINT " + Identifier(name) + " " : "";
-        string columns = " (" + string.Join(", ", constraint.Columns.Select(Identifier)) + ")";
+        string columns = inline ? "" : " (" + string.Join(", ", constraint.Columns.Select(Identifier)) + ")";
         return prefix + (constraint.Kind switch
         {
             SqlConstraintKind.PrimaryKey => "PRIMARY KEY" + columns,
             SqlConstraintKind.Unique => "UNIQUE" + columns,
             SqlConstraintKind.Check => "CHECK (" + Render(constraint.CheckExpression!) + ")",
-            SqlConstraintKind.ForeignKey => "FOREIGN KEY" + columns + " REFERENCES " +
+            SqlConstraintKind.ForeignKey => (inline ? "REFERENCES " : "FOREIGN KEY" + columns + " REFERENCES ") +
                 SequenceName(constraint.ReferencedTable!) + " (" + string.Join(", ", constraint.ReferencedColumns.Select(Identifier)) +
                 ") ON DELETE " + ReferentialAction(constraint.OnDelete) + " ON UPDATE " + ReferentialAction(constraint.OnUpdate) +
                 (constraint.IsDeferrable ? (constraint.InitiallyDeferred ? " DEFERRABLE INITIALLY DEFERRED" : " DEFERRABLE INITIALLY IMMEDIATE") : ""),

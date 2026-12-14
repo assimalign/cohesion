@@ -8,8 +8,9 @@ namespace Assimalign.Cohesion.Database.Sql.Language;
 
 public sealed partial class SqlQueryParser
 {
-    private SqlIdentityDefinition ParseIdentity(ref TokenLexer lexer)
+    private SqlIdentityDefinition? ParseGeneration(ref TokenLexer lexer, out SqlExpression? expression, bool identityOnly = false)
     {
+        expression = null;
         bool alias = IsWord(ref lexer, "IDENTITY");
         bool always = true;
         Advance(ref lexer);
@@ -25,10 +26,21 @@ public sealed partial class SqlQueryParser
             ExpectKeyword(ref lexer, "AS", "AS after the identity generation mode");
             if (lexer.Current.Type == TokenType.LeftParen)
             {
-                RequireSkippedConstruct(lexer.Current.Position, lexer.Current.Position + 1, "GENERATED ALWAYS AS (expr) STORED");
-                SkipParenthesized(ref lexer);
-                if (IsWord(ref lexer, "STORED")) { Advance(ref lexer); }
-                return new SqlIdentityDefinition(always, 1, 1);
+                int expressionStart = lexer.Current.Position;
+                if (identityOnly || !always)
+                {
+                    AddSyntaxDiagnostic(ref lexer, ErrorMessages.GenerationModeInvalid);
+                }
+                Advance(ref lexer);
+                expression = ParseDeclarationExpression(ref lexer, DeclarationExpressionKind.Generation);
+                Expect(ref lexer, TokenType.RightParen, "')' after generation expression");
+                if (!IsWord(ref lexer, "STORED"))
+                {
+                    if (IsWord(ref lexer, "VIRTUAL")) { Advance(ref lexer); }
+                    RequireSkippedConstruct(expressionStart, _lastTokenEnd, "generated column without STORED (VIRTUAL)");
+                }
+                else { Advance(ref lexer); }
+                return null;
             }
             ExpectIdentityWord(ref lexer, "IDENTITY");
         }
@@ -68,7 +80,7 @@ public sealed partial class SqlQueryParser
     private SqlAlterIdentityAction? ParseIdentityAlter(ref TokenLexer lexer, string column)
     {
         if (IsWord(ref lexer, "ADD"))
-        { RequireSchemaClause(ref lexer, SqlClauses.AlterIdentity); Advance(ref lexer); if (!IsWord(ref lexer, "GENERATED")) { AddExpectedDiagnostic(ref lexer, "GENERATED after ADD"); } return new(column, "ADD", ParseIdentity(ref lexer)); }
+        { RequireSchemaClause(ref lexer, SqlClauses.AlterIdentity); Advance(ref lexer); if (!IsWord(ref lexer, "GENERATED")) { AddExpectedDiagnostic(ref lexer, "GENERATED after ADD"); } return new(column, "ADD", ParseGeneration(ref lexer, out _, identityOnly: true)); }
         if (IsWord(ref lexer, "RESTART"))
         { RequireSchemaClause(ref lexer, SqlClauses.AlterIdentity); return IdentityAlterOptions(column, ParseSequenceOptions(ref lexer, alter: true, identity: true)); }
         var scan = lexer;
