@@ -63,7 +63,7 @@ internal sealed class ResultsViewModel : NotifyPropertyChangedObject
     {
         ResultPanel? current = Panels.FirstOrDefault(item => item.Id == panel.Id);
         string title = current is not null && current.SourceTitle == panel.Title ? current.Title : NextTitle(panel.Title);
-        var tab = new ResultPanel(panel.Id, panel.Title, title);
+        var tab = new ResultPanel(panel.Id, panel.Title, title, panel.ModelIcon);
         var locations = queryText is null ? null : new QueryLocations(queryText);
 
         AsyncCommand Bind(Func<CancellationToken, Task> action)

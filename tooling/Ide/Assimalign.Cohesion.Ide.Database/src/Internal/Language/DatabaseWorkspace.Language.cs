@@ -12,6 +12,8 @@ internal sealed record LanguageCatalog(SqlCatalog? Sql, IReadOnlyList<SqlColumnM
 
 internal sealed partial class DatabaseWorkspace
 {
+    internal CatalogNames? CachedNames(string language) => _language?.Id == language ? _catalog.Names : null;
+
     internal async ValueTask<LanguageCatalog> ReadLanguageCatalogAsync(string language, SqlObjectName? relation,
         string? collection = null, CancellationToken cancellationToken = default)
     {

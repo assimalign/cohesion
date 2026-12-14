@@ -104,7 +104,9 @@ internal sealed class LanguageServer
         if (request.Method == "initialize")
         {
             var result = new LspInitialize(new LspCapabilities("utf-16", new LspSync(true, 1),
-                new LspCompletionOptions([".", ":"]), true));
+                new LspCompletionOptions([".", ":"]), true, new LspSemanticOptions(
+                    new LspLegend([.. Enum.GetNames<LanguageTokenKind>().Select(JsonNamingPolicy.CamelCase.ConvertName)], []),
+                    Full: true, Range: true)));
             await ReplyAsync(request.Id, JsonSerializer.SerializeToElement(result, _json.LspInitialize)).ConfigureAwait(false);
             _initialized = true;
             return;
@@ -121,19 +123,37 @@ internal sealed class LanguageServer
             await ReplyAsync(request.Id, null).ConfigureAwait(false);
             return;
         }
-        if (request.Method is not ("textDocument/completion" or "textDocument/hover"))
+        LspPosition? position = null;
+        LspRange? range = null;
+        string uri;
+        if (request.Method is "textDocument/semanticTokens/full" or "textDocument/semanticTokens/range")
+        {
+            var tokens = ToolRegistry.Read(request, _json.LspTokenRequest);
+            uri = tokens.TextDocument.Uri;
+            if (request.Method == "textDocument/semanticTokens/range")
+            {
+                range = tokens.Range ?? throw ToolRegistry.InvalidParameters(request);
+            }
+        }
+        else if (request.Method is "textDocument/completion" or "textDocument/hover")
+        {
+            var location = ToolRegistry.Read(request, _json.LspLocation);
+            uri = location.TextDocument.Uri;
+            position = location.Position;
+        }
+        else
         {
             await ErrorAsync(request.Id, ToolErrorCode.MethodNotFound, "Method not found").ConfigureAwait(false);
             return;
         }
 
-        var location = ToolRegistry.Read(request, _json.LspLocation);
-        if (!_documents.TryGetValue(LanguageBindings.Key(location.TextDocument.Uri), out var snapshot))
+        if (!_documents.TryGetValue(LanguageBindings.Key(uri), out var snapshot))
         {
             await ReplyAsync(request.Id, null).ConfigureAwait(false);
             return;
         }
-        int offset = snapshot.Lines.Offset(location.Position);
+        int offset = position is null ? 0 : snapshot.Lines.Offset(position);
+        var span = range is null ? null : new TextRange(snapshot.Lines.Offset(range.Start), snapshot.Lines.Offset(range.End));
         var target = _bindings.Resolve(snapshot.Document);
         lock (_requests)
         {
@@ -142,7 +162,7 @@ internal sealed class LanguageServer
                 var cancellation = CancellationTokenSource.CreateLinkedTokenSource(_connection.Token, snapshot.Changed.Token);
                 _requests.Add(key, cancellation);
                 // The reader must stay available for cancellation even when a tool works synchronously.
-                _workers.Add(Task.Run(() => RespondAsync(request, key, target, offset, snapshot.Lines, cancellation)));
+                _workers.Add(Task.Run(() => RespondAsync(request, key, target, offset, span, snapshot.Lines, cancellation)));
                 return;
             }
         }
@@ -150,13 +170,13 @@ internal sealed class LanguageServer
     }
 
     private async Task RespondAsync(RpcRequest request, string key, (ILanguageTool Tool, LanguageDocument Document)? target,
-        int offset, DocumentLines lines, CancellationTokenSource cancellation)
+        int offset, TextRange? span, DocumentLines lines, CancellationTokenSource cancellation)
     {
         byte[] response;
         try
         {
             var result = target is { } resolved
-                ? await DispatchAsync(request.Method, resolved.Tool, resolved.Document, offset,
+                ? await DispatchAsync(request.Method, resolved.Tool, resolved.Document, offset, span,
                     lines, cancellation.Token).ConfigureAwait(false) : null;
             cancellation.Token.ThrowIfCancellationRequested();
             response = Response(request.Id, result);
@@ -189,9 +209,14 @@ internal sealed class LanguageServer
     }
 
     private static async Task<JsonElement?> DispatchAsync(string method, ILanguageTool tool, LanguageDocument document,
-        int offset, DocumentLines lines, CancellationToken cancellationToken = default)
+        int offset, TextRange? span, DocumentLines lines, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        if (method is "textDocument/semanticTokens/full" or "textDocument/semanticTokens/range")
+        {
+            var tokens = await tool.ClassifyAsync(document, cancellationToken).ConfigureAwait(false);
+            return JsonSerializer.SerializeToElement(lines.Encode(tokens, span, cancellationToken), _json.LspTokens);
+        }
         if (method == "textDocument/hover")
         {
             var hover = await tool.HoverAsync(document, offset, cancellationToken).ConfigureAwait(false);

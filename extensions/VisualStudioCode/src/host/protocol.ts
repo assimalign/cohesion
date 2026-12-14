@@ -97,12 +97,14 @@ export interface PanelRows {
 }
 
 export interface RowPage {
+    nullCells?: number[];
     rows: string[][];
     totalRowCount: number;
     hasMore: boolean;
 }
 
 export interface ToolPanel {
+    modelIcon?: string;
     id: string;
     title: string;
     views: ToolView[];

@@ -17,6 +17,9 @@ namespace Assimalign.Cohesion.Ide.Database.Internal;
 internal sealed class DatabaseCatalogCache
 {
     private readonly WireSession _session;
+    // The gate holder publishes a complete index after each load. An edit only takes a reference.
+    private volatile CatalogNames _names = CatalogNames.Empty;
+    internal CatalogNames Names => _names;
     private readonly Dictionary<SqlObjectName, SqlTableDetails> _tables = [];
     private readonly ConcurrentDictionary<SqlObjectName, IReadOnlyList<SqlColumnMetadata>> _columns = new();
     private readonly ConcurrentDictionary<string, DocumentFieldSample> _fields = new(StringComparer.Ordinal);
@@ -53,6 +56,7 @@ internal sealed class DatabaseCatalogCache
             var connection = await _session.ConnectAsync<DocumentConnection>(cancellationToken).ConfigureAwait(false);
             var catalog = await DocumentsCatalogReader.ReadAsync(connection, cancellationToken).ConfigureAwait(false);
             _collections = catalog.Collections.Select(collection => collection.Name).ToImmutableArray();
+            _names = _names with { Types = _collections.ToImmutableHashSet(StringComparer.Ordinal) };
             _documents = catalog;
         }
         return _documents;
@@ -67,15 +71,32 @@ internal sealed class DatabaseCatalogCache
             var connection = await _session.ConnectAsync<DocumentConnection>(cancellationToken).ConfigureAwait(false);
             fields = await DocumentsCatalogReader.ReadFieldsAsync(connection, collection, cancellationToken).ConfigureAwait(false);
             _fields[collection] = fields;
+            var names = fields.Children.Values.SelectMany(children => children).Select(field => field.Name).OfType<string>();
+            _names = _names with { Properties = _names.Properties.Union(names) };
         }
         return fields;
     }
 
-    public void ClearDocumentFields() => _fields.Clear();
+    public void ClearDocumentFields()
+    {
+        _fields.Clear();
+        _names = _names with { Properties = _names.Properties.Clear() };
+    }
 
     public async ValueTask<SqlCatalog> GetSqlAsync(CancellationToken cancellationToken = default)
-        => _sql ??= await SqlCatalogReader.ReadAsync(
-            await _session.ConnectAsync<SqlConnection>(cancellationToken).ConfigureAwait(false), cancellationToken).ConfigureAwait(false);
+    {
+        if (_sql is null)
+        {
+            var connection = await _session.ConnectAsync<SqlConnection>(cancellationToken).ConfigureAwait(false);
+            var sql = await SqlCatalogReader.ReadAsync(connection, cancellationToken).ConfigureAwait(false);
+            var comparer = StringComparer.OrdinalIgnoreCase;
+            _names = new CatalogNames(sql.Schemas.SelectMany(schema => schema.Tables.Select(table => table.Name.Name)
+                    .Concat(schema.Views.Select(view => view.Name.Name))).ToImmutableHashSet(comparer),
+                ImmutableHashSet.Create<string>(comparer), sql.Functions.Select(f => f.Name).ToImmutableHashSet(comparer));
+            _sql = sql;
+        }
+        return _sql;
+    }
 
     public async ValueTask<SqlTableDetails> GetTableAsync(SqlObjectName name, CancellationToken cancellationToken = default)
     {
@@ -100,14 +121,26 @@ internal sealed class DatabaseCatalogCache
             var connection = await _session.ConnectAsync<SqlConnection>(cancellationToken).ConfigureAwait(false);
             columns = await SqlCatalogReader.ReadColumnsAsync(connection, name, cancellationToken).ConfigureAwait(false);
             _columns[name] = columns;
+            _names = _names with { Properties = _names.Properties.Union(columns.Select(column => column.Name)) };
         }
 
         return columns;
     }
 
     public async ValueTask<GraphCatalog> GetGraphAsync(CancellationToken cancellationToken = default)
-        => _graph ??= await GraphCatalogReader.ReadAsync(
-            await _session.ConnectAsync<GraphConnection>(cancellationToken).ConfigureAwait(false), cancellationToken).ConfigureAwait(false);
+    {
+        if (_graph is null)
+        {
+            var connection = await _session.ConnectAsync<GraphConnection>(cancellationToken).ConfigureAwait(false);
+            var graph = await GraphCatalogReader.ReadAsync(connection, cancellationToken).ConfigureAwait(false);
+            var definitions = graph.Labels.Concat(graph.RelationshipTypes);
+            _names = new CatalogNames(definitions.Select(item => item.Name).ToImmutableHashSet(StringComparer.Ordinal),
+                definitions.SelectMany(item => item.Properties).Select(key => key.Name).ToImmutableHashSet(StringComparer.Ordinal),
+                []);
+            _graph = graph;
+        }
+        return _graph;
+    }
 
     public void Clear()
     {
@@ -117,6 +150,7 @@ internal sealed class DatabaseCatalogCache
         _graph = null;
         _documents = null;
         _collections = null;
-        ClearDocumentFields();
+        _fields.Clear();
+        _names = CatalogNames.Empty;
     }
 }

@@ -44,6 +44,7 @@ internal sealed class ResultForm : NotifyPropertyChangedObject
             }
         });
 
+        Title = form.Title;
         SubmitLabel = form.SubmitLabel;
         Fields = form.Fields.Select(field => new ResultField(field, Bind, pickFile)).ToArray();
         Submit = Bind(SubmitAsync);
@@ -87,6 +88,9 @@ internal sealed class ResultForm : NotifyPropertyChangedObject
     }
 
     internal (ToolCommand Command, ToolCommandResult Result)? Submission { get; private set; }
+
+    [DataMember]
+    public string Title { get; }
 
     [DataMember]
     public string SubmitLabel { get; }

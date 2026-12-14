@@ -16,6 +16,31 @@ public sealed class ProtocolTests
     private static readonly IdeJsonContext _json = IdeJsonContext.Default;
 
     /// <summary>
+    /// Existing panels and unbound snapshots omit the new optional metadata.
+    /// </summary>
+    [Fact(DisplayName = "Cohesion Test [Tooling.Ide] - Language: Should preserve optional version one wire shapes")]
+    public void Serialize_OptionalColorMetadata_ShouldOmitAbsentValues()
+    {
+        // Arrange
+        var table = new TableView("t", [], [], 0);
+        var panel = new ToolPanel("p", "Title", [table]);
+        IReadOnlyList<LanguageToken> tokens = [new(0, 4, LanguageTokenKind.Property)];
+
+        // Act
+        var data = JsonSerializer.SerializeToElement(panel, _json.ToolPanel);
+        var page = JsonSerializer.SerializeToElement(new RowPage([], 0, false), _json.RowPage);
+        var snapshot = JsonSerializer.SerializeToElement(new LanguageDocument("sql", ""), _json.LanguageDocument);
+        var decoded = RoundTrip(tokens, _json.LanguageTokenList);
+
+        // Assert
+        data.TryGetProperty("modelIcon", out _).ShouldBeFalse();
+        data.GetProperty("views")[0].TryGetProperty("nullCells", out _).ShouldBeFalse();
+        page.TryGetProperty("nullCells", out _).ShouldBeFalse();
+        snapshot.TryGetProperty("targetNodeId", out _).ShouldBeFalse();
+        decoded.ShouldBe(tokens);
+    }
+
+    /// <summary>
     /// Preserves the order, discriminators and payloads of all eight view types.
     /// </summary>
     [Fact(DisplayName = "Cohesion Test [Tooling.Ide] - Panel: Should preserve all view kinds and their display data")]

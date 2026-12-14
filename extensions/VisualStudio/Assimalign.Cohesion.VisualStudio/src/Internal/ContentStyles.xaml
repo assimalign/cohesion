@@ -1,0 +1,30 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:colors="clr-namespace:Microsoft.VisualStudio.PlatformUI;assembly=Microsoft.VisualStudio.Shell.15.0">
+    <!-- Remote UI cannot run an extension converter inside VS. Blend the two accents
+         using the linear green component of VS's neutral text brush (0 black to 1 white).
+         The dynamic resources follow theme changes, including the system contrast switch. -->
+    <DataTemplate x:Key="ModelBar">
+        <Grid x:Name="Bar" IsHitTestVisible="False" Tag="{DynamicResource {x:Static SystemParameters.HighContrastKey}}"
+              Background="{DynamicResource {x:Static colors:EnvironmentColors.ToolWindowTextBrushKey}}">
+            <Border x:Name="Palette" Background="{Binding Accent.Light}">
+                <Border Background="{Binding Accent.Dark}" Opacity="{Binding Background.Color.ScG, ElementName=Bar}" />
+            </Border>
+        </Grid>
+        <DataTemplate.Triggers>
+            <DataTrigger Binding="{Binding Tag, ElementName=Bar}" Value="True">
+                <Setter TargetName="Palette" Property="Visibility" Value="Collapsed" />
+            </DataTrigger>
+            <DataTrigger Binding="{Binding Accent}" Value="{x:Null}">
+                <Setter TargetName="Palette" Property="Visibility" Value="Collapsed" />
+            </DataTrigger>
+        </DataTemplate.Triggers>
+    </DataTemplate>
+
+    <Style x:Key="ModelHeading" TargetType="StackPanel">
+        <Setter Property="Background" Value="{DynamicResource {x:Static colors:ThemedDialogColors.GridHeadingBackgroundBrushKey}}" />
+        <Setter Property="TextElement.Foreground" Value="{DynamicResource {x:Static colors:ThemedDialogColors.GridHeadingTextBrushKey}}" />
+        <Setter Property="TextElement.FontWeight" Value="SemiBold" />
+        <Setter Property="Orientation" Value="Horizontal" />
+    </Style>
+</ResourceDictionary>

@@ -110,14 +110,27 @@ A binding selects the tool, language and target. Without one the host checks the
 `.csql`, `.coql` and `.cgql` suffixes before trying the client language id.
 
 An LSP session negotiates UTF-16 positions, full synchronization with open and close,
-completion triggered by `.` or `:`, and hover. Open and change replace an immutable
+completion triggered by `.` or `:`, hover and semantic tokens. Open and change replace an immutable
 snapshot and start a 300 ms delay. Another edit cancels the old work. Analysis
 publishes the current version's complete diagnostic list. Close clears that URI.
-The request loop keeps reading cancellations while completion and hover run, and a
+The request loop keeps reading cancellations while language requests run, and a
 single writer serializes frames. Unknown requests receive MethodNotFound. Save,
 initialized and unknown notifications need no reply. Shutdown drains workers before
 replying and exit ends only this client connection. A malformed length also closes
 only this stream, leaving a fresh client free to reconnect.
+
+Both `textDocument/semanticTokens/full` and `textDocument/semanticTokens/range`
+use the same snapshot, binding and cancellation path as hover. The legend lists
+the standard token names in `LanguageTokenKind` order with no modifiers.
+`DocumentLines.Encode` clips to a requested range, splits multiline tokens at CR,
+LF or CRLF and skips empty pieces. Each five-integer record holds the line delta,
+start delta on the same line or absolute column on a new line, UTF-16 length,
+legend index and zero modifier bits. The first delta starts at the document origin.
+
+The stdio request `cohesion/language/classify` calls the same `ClassifyAsync` by
+language id. The caller supplies the text and optional target node directly and
+receives absolute spans. This lets a Visual Studio tagger classify a specific
+editor snapshot independently of the LSP connection.
 
 ## Transport and results
 
@@ -145,7 +158,9 @@ panel replaces its full table set. Tool implementations choose session-unique pa
 and unique table ids within a panel. Each table contributes at most 10,000 rows to the
 store. The initial reply includes at most 200 rows, and a warning joins the messages
 when the total exceeds the retained count. The total reports the original result size.
-`hasMore` refers to the rows still available to page through.
+`hasMore` refers to the rows still available to page through. The store filters
+optional `nullCells` indices to each retained slice and rebases them to the first
+cell of the page, omitting the field on pages without nulls.
 
 `cohesion/panel/rows` takes a zero-based offset and positive count. A request past the
 retained end returns no rows. `cohesion/panel/close` forgets the panel. The store

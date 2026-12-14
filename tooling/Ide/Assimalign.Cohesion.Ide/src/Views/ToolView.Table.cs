@@ -26,4 +26,10 @@ public sealed record TableView(
     /// Maximum number of rows sent with the initial panel.
     /// </summary>
     public const int FirstPageSize = 200;
+
+    /// <summary>
+    /// Gets the zero-based, row-major cell indices of database nulls in these rows.
+    /// Omitted when there are none. Literal strings equal to "NULL" are not marked.
+    /// </summary>
+    public IReadOnlyList<int>? NullCells { get; init; }
 }

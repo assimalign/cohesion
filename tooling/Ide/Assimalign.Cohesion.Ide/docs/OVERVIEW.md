@@ -7,7 +7,10 @@ the .NET 11 build. The [Visual Studio shell](../../../../extensions/VisualStudio
 uses the same sources targeting .NET 10. Other clients can implement the JSON protocol directly.
 
 A tool implements `ITool`. Query tools implement `IQueryTool` and can also implement
-`ILanguageTool` to provide completions, hover descriptions and syntax diagnostics.
+`ILanguageTool` to provide completions, hover descriptions, syntax diagnostics
+and optional syntax coloring. Implement `ClassifyAsync` to return UTF-16 spans and
+token kinds. Existing tools inherit an empty result. Panels can identify the database
+model and tables can distinguish database nulls from literal text.
 Each tool's descriptor identifies it in the sidebar. The tool returns data for
 the shell to render, including forms, file pickers, and modal questions. A tool can open a
 multi-file picker, advertise file drops on a tree action, or resume a command with the
