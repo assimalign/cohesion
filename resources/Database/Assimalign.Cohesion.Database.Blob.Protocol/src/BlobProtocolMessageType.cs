@@ -35,4 +35,14 @@ public enum BlobProtocolMessageType : byte
 
     /// <summary>Completes a metadata operation with its result count.</summary>
     OperationComplete = 74,
+
+    /// <summary>
+    /// Requests the containers of the handshake database in ordinal name order.
+    /// </summary>
+    ListContainers = 75,
+
+    /// <summary>
+    /// Carries the name and ownership of one container.
+    /// </summary>
+    ContainerProperties = 76,
 }

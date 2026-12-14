@@ -2,7 +2,7 @@
 
 ## Wire contract ownership
 
-`Assimalign.Cohesion.Database.Blob.Protocol` owns this model's wire messages, codecs, family singleton and transferred value shapes (15 public types). Both engine and remote client reference that one assembly. Its public namespace and RootNamespace equal its project name. Engine requests, planning, catalog, storage and server lifecycle stay in `Assimalign.Cohesion.Database.Blob`. This extraction preserves wire bytes and validation; moved public types intentionally change namespace and assembly identity with no forwarders.
+`Assimalign.Cohesion.Database.Blob.Protocol` owns this model's wire messages, codecs, family singleton and transferred value shapes. Both engine and remote client reference that one assembly. Its public namespace and RootNamespace equal its project name. Engine requests, planning, catalog, storage and server lifecycle stay in `Assimalign.Cohesion.Database.Blob`. This extraction preserves wire bytes and validation; moved public types intentionally change namespace and assembly identity with no forwarders.
 
 
 `Assimalign.Cohesion.Database.Blob` implements named databases, containers, and streamed
@@ -10,10 +10,26 @@ objects. Create an engine with `BlobDatabaseEngine.Create(name, options)`; a nul
 and a path selects durable files. `AddBlob(name, engine => ...)` captures
 construction through the root `IDatabaseApplicationBuilder` and returns that builder.
 At Build the callback configures the sealed `BlobDatabaseEngineBuilder`: its `Options` (copied at
-build), the databases it declares (`AddDatabase(name)`: opened or created by the build, never
-dropped while declared), a server from options (`AddServer(options => ...)`), and deferred
+build), the databases and containers it declares with `AddDatabase(name, configure)`, a server
+from options (`AddServer(options => ...)`), and deferred
 nested worker and server factories typed over `BlobDatabaseEngine`. The application owns the
 resulting engine and its nested components. The feature has no Hosting reference.
+
+```csharp
+builder.Services.AddBlob("BookstoreBlobEngine", engine =>
+{
+    engine.AddDatabase("OrdersBlob", database =>
+    {
+        database.AddContainer("OrdersBlobContainer1");
+        database.AddContainer("OrdersBlobContainer2");
+    });
+});
+```
+
+The build opens or creates each declared database and provisions its containers before the server
+starts. Declared containers belong to the database's schema and are locked against runtime drop.
+An existing container keeps its blobs when adopted. Removing a declaration releases its container
+to ad hoc ownership and preserves its data.
 
 ```csharp
 await using var engine = BlobDatabaseEngine.Create("media-blob", new() { RootPath = "data" });
@@ -33,9 +49,9 @@ chunks but does not publish the object. Failed or cancelled uploads abort. Reade
 selected version until their streams close. Listings use catalog metadata and optional ordinal
 name prefixes. Empty objects, replacements, checksums, and persisted timestamps are supported.
 
-Container operations exist only on the session (`session.CreateContainerAsync`,
-`GetContainerAsync`, `DropContainerAsync`, `GetContainersAsync`; owner decision 32), and the
-containers they return stay bound to that session. Disposing a database, directly or through
+In-process container operations run on the session (`session.CreateContainerAsync`,
+`GetContainerAsync`, `DropContainerAsync`, `GetContainersAsync`), and the containers they return
+stay bound to that session. Disposing a database, directly or through
 `session.Database`, closes it for every session; once the close ends the engine forgets it, and
 `OpenDatabaseAsync` opens it again with its blobs, in memory as on disk (owner decision 33).
 
@@ -92,7 +108,7 @@ accept non-seekable streams and unknown lengths. The caller supplies the shared 
 request dispatch, authentication, and upload publication when using the helpers directly.
 The server supplies those responsibilities. The separate
 [Blob.Client](../../Assimalign.Cohesion.Database.Blob.Client/docs/OVERVIEW.md) package provides
-stream upload/download and typed delete, property, and prefix-listing operations over the shared
+stream upload/download, typed delete and property operations, and blob and container listings over the shared
 Database.Client connection. After validating the complete upload, the server acknowledges commit
 of its own transaction or completion of the write in the host's open transaction. Cancellation,
 disconnect, malformed completion, or engine failure before commit rolls back, preserving the

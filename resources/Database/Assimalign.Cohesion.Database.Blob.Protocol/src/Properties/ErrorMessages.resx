@@ -30,4 +30,6 @@
   <data name="BlobProtocolPayloadReadStringProtocol3" xml:space="preserve"><value>A Blob metadata string contains invalid UTF-8.</value></data>
   <data name="BlobProtocolPayloadReadInt64Protocol" xml:space="preserve"><value>Truncated Blob transfer length.</value></data>
   <data name="BlobProtocolPayloadRequireEndProtocol" xml:space="preserve"><value>Unexpected trailing bytes in a Blob payload.</value></data>
+  <data name="ContainerPropertiesRequired" xml:space="preserve"><value>Container properties are required.</value></data>
+  <data name="ContainerOwnerInvalid" xml:space="preserve"><value>The Blob container owner or owning schema is invalid.</value></data>
 </root>

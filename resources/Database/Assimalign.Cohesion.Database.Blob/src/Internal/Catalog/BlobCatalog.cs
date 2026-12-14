@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -35,7 +36,7 @@ internal sealed partial class BlobCatalog
     private readonly LinkedList<Versions> _maintenance = new();
     private LinkedListNode<Versions>? _maintenanceCursor;
 
-    private readonly Dictionary<string, Versions> _containers = new(StringComparer.Ordinal);
+    private ImmutableSortedDictionary<string, Versions> _containers = ImmutableSortedDictionary.Create<string, Versions>(StringComparer.Ordinal);
     private readonly Dictionary<(Guid ContainerId, string Name), Versions> _blobs = new();
 
     // Deterministic lookup-work observability for this assembly's tests.
@@ -132,7 +133,7 @@ internal sealed partial class BlobCatalog
         lock (_sync)
         {
             var result = new List<BlobContainerMetadata>();
-            foreach (string name in _containers.Keys.Order(StringComparer.Ordinal).ToArray())
+            foreach (string name in _containers.Keys)
             {
                 if (FindContainerVersion(name, snapshot) is { } found)
                 {
@@ -140,6 +141,26 @@ internal sealed partial class BlobCatalog
                 }
             }
             return result;
+        }
+    }
+
+    // Capture the immutable name directory while the caller holds a snapshot pin. Look up each
+    // name under the catalog monitor so no monitor is held while a wire write awaits the peer.
+    internal IEnumerable<BlobContainerMetadata> EnumerateContainers(TransactionSnapshot snapshot, CancellationToken cancellationToken = default)
+    {
+        ImmutableSortedDictionary<string, Versions> directory;
+        lock (_sync)
+        {
+            directory = _containers;
+        }
+
+        foreach (var entry in directory)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (FindContainer(entry.Key, snapshot) is { } container)
+            {
+                yield return container;
+            }
         }
     }
 
@@ -195,7 +216,7 @@ internal sealed partial class BlobCatalog
         Found? previous = null;
         lock (_sync)
         {
-            foreach (string name in _containers.Keys.ToArray())
+            foreach (string name in _containers.Keys)
             {
                 var found = FindContainerVersion(name, context.Snapshot);
                 if (found?.Record.Container?.Id == containerId)
@@ -356,8 +377,9 @@ internal sealed partial class BlobCatalog
         {
             if (!_containers.TryGetValue(container.Name, out versions))
             {
-                _containers[container.Name] = versions = new Versions();
-                Track(versions, value => value.Container?.Name == container.Name, () => _containers.Remove(container.Name));
+                versions = new Versions();
+                _containers = _containers.Add(container.Name, versions);
+                Track(versions, value => value.Container?.Name == container.Name, () => _containers = _containers.Remove(container.Name));
             }
         }
         else

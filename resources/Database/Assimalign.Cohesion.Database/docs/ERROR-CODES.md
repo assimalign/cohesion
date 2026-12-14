@@ -625,6 +625,10 @@ transaction-state diagnostics; it allocates no new identity. These changes add n
 | COHDBB005 | CB06005 | Storage/durability |
 | COHDBB006 | CB06006 | Storage/durability |
 
+| Code | Condition | Client behavior |
+|---|---|---|
+| CB07001 | The Blob connection did not negotiate `blob.container-list` | `GetContainersAsync` raises `BlobClientException` with `ExecutionFailure` before sending the request. The connection remains usable. |
+
 ## KeyValuePair migration
 
 | Previous code | Code | Category |
