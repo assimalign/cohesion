@@ -110,6 +110,8 @@ internal static class QueryRunner
         return new ToolPanel(Guid.NewGuid().ToString("N"), $"{session.Database} results", views);
     }
 
+    internal static string QuoteIdentifier(string identifier) => "\"" + identifier.Replace("\"", "\"\"", StringComparison.Ordinal) + "\"";
+
     internal static QueryParser CreateParser(string language) => language switch
     {
         "sql" => new SqlQueryParser(),

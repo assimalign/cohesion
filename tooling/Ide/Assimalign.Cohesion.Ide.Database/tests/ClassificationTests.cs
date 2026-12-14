@@ -91,6 +91,61 @@ public sealed class ClassificationTests
     }
 
     /// <summary>
+    /// Quoted SQL preview targets and projected columns use their cached catalog kinds.
+    /// </summary>
+    /// <param name="text">The preview or projection statement.</param>
+    /// <param name="relation">The catalog relation.</param>
+    /// <param name="column">The projected column, when present.</param>
+    [Theory(DisplayName = "Cohesion Test [Tooling.Ide.Database] - Classify: Should color quoted SQL preview targets and columns")]
+    [InlineData("""SELECT * FROM "INFORMATION_SCHEMA"."TABLES" LIMIT 100;""", "TABLES", null)]
+    [InlineData("""SELECT * FROM "dbo"."orders" LIMIT 100;""", "orders", null)]
+    [InlineData("""SELECT t."TABLE_NAME" FROM "INFORMATION_SCHEMA"."TABLES" t""", "TABLES", "TABLE_NAME")]
+    public void Classify_QuotedSqlNames_ShouldKeepCatalogKinds(string text, string relation, string? column)
+    {
+        // Arrange
+        var names = new CatalogNames(["orders"], ["TABLE_NAME"], []) { SystemTypes = SqlCatalogReader.SystemViews };
+        (string Text, LanguageTokenKind Kind)[] expected = column is null
+            ? [($"\"{relation}\"", LanguageTokenKind.Type)]
+            : [($"\"{column}\"", LanguageTokenKind.Property), ($"\"{relation}\"", LanguageTokenKind.Type)];
+
+        // Act
+        var tokens = QueryClassifier.Classify(new("sql", text), names);
+
+        // Assert
+        tokens.Where(token => token.Kind is LanguageTokenKind.Type or LanguageTokenKind.Property)
+            .Select(token => (text.Substring(token.Start, token.Length), token.Kind)).ShouldBe(expected);
+    }
+
+    /// <summary>
+    /// Catalog vocabulary is contextual to the GQL SHOW statement.
+    /// </summary>
+    /// <param name="statement">A SHOW statement published by the Graph System folder.</param>
+    [Theory(DisplayName = "Cohesion Test [Tooling.Ide.Database] - Classify: Should color the Graph SHOW vocabulary in context")]
+    [InlineData("SHOW LABELS")]
+    [InlineData("SHOW RELATIONSHIP TYPES")]
+    [InlineData("SHOW PROPERTY KEYS")]
+    [InlineData("SHOW INDEXES")]
+    [InlineData("SHOW CONSTRAINTS")]
+    [InlineData("SHOW CURRENT GRAPH TYPE")]
+    [InlineData("SHOW OBJECT OWNERSHIP")]
+    public void Classify_GraphShow_ShouldColorCatalogKeywordsInContext(string statement)
+    {
+        // Arrange
+        string text = $"/* Catalog */ {statement}; RETURN labels(n), ownership";
+
+        // Act
+        var tokens = QueryClassifier.Classify(new("gql", text), null);
+
+        // Assert
+        var names = tokens.Where(token => token.Kind != LanguageTokenKind.Comment)
+            .Select(token => (Text: text.Substring(token.Start, token.Length), token.Kind)).ToArray();
+        names.Where(token => token.Kind == LanguageTokenKind.Keyword).Select(token => token.Text)
+            .ShouldBe([.. statement.Split(' '), "RETURN"]);
+        names.ShouldContain(("labels", LanguageTokenKind.Function));
+        names.ShouldNotContain(token => token.Text == "ownership");
+    }
+
+    /// <summary>
     /// Checks both keyword and function patterns against the vocabulary used by the editor.
     /// </summary>
     /// <param name="language">The query language.</param>

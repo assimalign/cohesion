@@ -145,7 +145,7 @@ Reusing an id replaces that panel's contents.
   `blob`, `connection`, `local`, `running`, `refresh`, `info`, `lock`, `model.sql`,
   `model.documents`, `model.graph`, `model.keyvalue`, `model.blob`, `column`, `column.key`,
   `key.primary`, `key.foreign`, `key.unique`, `index`, `constraint`, `sequence`,
-  `function`, `type`, `label`, `relationship` and `upload` to local artwork.
+  `function`, `type`, `label`, `relationship`, `system` and `upload` to local artwork.
   Icon ids are open strings so the shell can choose a fallback for an unfamiliar icon.
 - `table` uses display strings and ordered columns with `left`, `center` or `right`
   alignment. A tool can stop formatting after 10,000 rows and report the original

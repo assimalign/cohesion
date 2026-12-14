@@ -58,6 +58,9 @@
                     <DataTrigger Binding="{Binding Icon}" Value="folder">
                         <Setter Property="Moniker" Value="{x:Static catalog:KnownMonikers.FolderClosed}" />
                     </DataTrigger>
+                    <DataTrigger Binding="{Binding Icon}" Value="system">
+                        <Setter Property="Moniker" Value="{x:Static catalog:KnownMonikers.Settings}" />
+                    </DataTrigger>
                     <DataTrigger Binding="{Binding Icon}" Value="collection">
                         <Setter Property="Moniker" Value="{x:Static catalog:KnownMonikers.DocumentCollection}" />
                     </DataTrigger>
