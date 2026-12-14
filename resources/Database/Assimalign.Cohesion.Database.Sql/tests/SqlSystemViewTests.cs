@@ -240,7 +240,8 @@ public sealed class SqlSystemViewTests
         await session.ExecuteAsync("DROP TABLE parent");
         (await RowsAsync(session, "SELECT * FROM INFORMATION_SCHEMA.TABLES")).ShouldBeEmpty();
         (await RowsAsync(session, "SELECT * FROM COHESION_SCHEMA.INDEXES")).ShouldBeEmpty();
-        (await RowsAsync(session, "SELECT * FROM COHESION_SCHEMA.OBJECT_OWNERSHIP")).ShouldBeEmpty();
+        (await RowsAsync(session, "SELECT * FROM COHESION_SCHEMA.OBJECT_OWNERSHIP"))
+            .ShouldHaveSingleItem().ShouldBe(["app", "dbo", null, "SCHEMA", "dbo", "Adhoc", null]);
     }
 
     /// <summary>All system-view names reject DML, DDL, and collision attempts with the same stable diagnostic.</summary>
@@ -261,6 +262,7 @@ public sealed class SqlSystemViewTests
         await using var engine = CreateEngine();
         var database = await engine.CreateDatabaseAsync("app");
         await using var session = await database.CreateSessionAsync();
+        var originalRows = await RowsAsync(session, $"SELECT * FROM {view}");
         // Act / Assert
         foreach (string sql in new[]
         {
@@ -284,7 +286,7 @@ public sealed class SqlSystemViewTests
             exception.Message.ShouldBe($"System view '{view}' is read-only.");
         }
 
-        (await RowsAsync(session, $"SELECT * FROM {view}")).ShouldBeEmpty();
+        (await RowsAsync(session, $"SELECT * FROM {view}")).ShouldBe(originalRows);
         var collision = await Should.ThrowAsync<DatabaseException>(async () =>
             await session.ExecuteAsync($"CREATE TABLE {view.ToLowerInvariant()} (id INT)"));
         collision.Message.ShouldBe($"System view '{view}' is read-only.");

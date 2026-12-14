@@ -4594,6 +4594,7 @@ The binder requests one immutable catalog image when it first resolves a system 
 Every child query and INSERT source shares that image; no outer-AST prediction is needed.
 Snapshot transactions supply their BEGIN-time image; ReadCommitted and automatic statements
 capture on first system-relation binding. A stored-only statement needs no catalog capture.
+A transactional `CREATE OR REPLACE FUNCTION` appears in that transaction's catalog image.
 Derived tables, CTE bodies and UPDATE/DELETE subqueries use this capture; future set operands and view bodies inherit
 this binding rule when their syntax becomes executable. Their current admission boundaries
 remain as stated above.
@@ -4616,26 +4617,63 @@ conventions, not the complete ISO view layouts. Columns below are listed in
 |---|---|---|
 | `INFORMATION_SCHEMA.TABLES` | `TABLE_CATALOG`, `TABLE_SCHEMA`, `TABLE_NAME`, `TABLE_TYPE` | Stored tables (`BASE TABLE`) and persisted user views (`VIEW`) in the current database |
 | `INFORMATION_SCHEMA.VIEWS` | `TABLE_CATALOG`, `TABLE_SCHEMA`, `TABLE_NAME`, `VIEW_DEFINITION`, `CHECK_OPTION`, `IS_UPDATABLE` | Persisted canonical body; `NONE`, `NO` for every read-only view |
-| `INFORMATION_SCHEMA.SCHEMATA` | `CATALOG_NAME`, `SCHEMA_NAME`, `SCHEMA_OWNER`, `DEFAULT_CHARACTER_SET_CATALOG`, `DEFAULT_CHARACTER_SET_SCHEMA`, `DEFAULT_CHARACTER_SET_NAME`, `SQL_PATH` | Persisted namespaces, including empty namespaces and dbo, from the statement's captured catalog. Owner principal, default character set and SQL path are NULL because those SQL facilities are not implemented. |
+| `INFORMATION_SCHEMA.SCHEMATA` | `CATALOG_NAME`, `SCHEMA_NAME`, `SCHEMA_OWNER`, `DEFAULT_CHARACTER_SET_CATALOG`, `DEFAULT_CHARACTER_SET_SCHEMA`, `DEFAULT_CHARACTER_SET_NAME`, `SQL_PATH` | Persisted namespaces, including empty namespaces and dbo, from the statement's captured catalog. The SQL standard's `SCHEMA_OWNER` names a principal. The engine has no such principal, so the column is NULL. The default character set and SQL path are also NULL. |
 | `INFORMATION_SCHEMA.COLUMNS` | `TABLE_CATALOG`, `TABLE_SCHEMA`, `TABLE_NAME`, `COLUMN_NAME`, `ORDINAL_POSITION`, `COLUMN_DEFAULT`, `IS_NULLABLE`, `DATA_TYPE`, `CHARACTER_MAXIMUM_LENGTH`, `CHARACTER_OCTET_LENGTH`, `NUMERIC_PRECISION`, `NUMERIC_PRECISION_RADIX`, `NUMERIC_SCALE`, `DATETIME_PRECISION`, `IS_IDENTITY`, `IDENTITY_GENERATION`, `IDENTITY_START`, `IDENTITY_INCREMENT`, `IDENTITY_MAXIMUM`, `IDENTITY_MINIMUM`, `IDENTITY_CYCLE`, `IS_GENERATED`, `GENERATION_EXPRESSION` | One row per live table or view column; view names, types, domains and collations are frozen, and every view column reports IS_NULLABLE = YES without body binding. Ordinals start at one and have no gap where a table column was dropped. All 19 DATA_TYPE names parse in DDL and CAST; aliases report canonical identity and modifiers. COLUMN_DEFAULT renders resolved temporal and binary literal values with typed prefixes, including defaults declared as plain strings; other defaults retain canonical SQL |
 | `INFORMATION_SCHEMA.TABLE_CONSTRAINTS` | `CONSTRAINT_CATALOG`, `CONSTRAINT_SCHEMA`, `CONSTRAINT_NAME`, `TABLE_CATALOG`, `TABLE_SCHEMA`, `TABLE_NAME`, `CONSTRAINT_TYPE`, `IS_DEFERRABLE`, `INITIALLY_DEFERRED` | Primary keys, unique indexes/constraints, foreign keys, and explicit checks; the two timing fields report the declared foreign-key flags as `YES` or `NO`. Both are `NO` for every other constraint |
 | `INFORMATION_SCHEMA.KEY_COLUMN_USAGE` | `CONSTRAINT_CATALOG`, `CONSTRAINT_SCHEMA`, `CONSTRAINT_NAME`, `TABLE_CATALOG`, `TABLE_SCHEMA`, `TABLE_NAME`, `COLUMN_NAME`, `ORDINAL_POSITION` | One row per primary, unique, or foreign-key column, in constraint order |
 | `INFORMATION_SCHEMA.REFERENTIAL_CONSTRAINTS` | `CONSTRAINT_CATALOG`, `CONSTRAINT_SCHEMA`, `CONSTRAINT_NAME`, `UNIQUE_CONSTRAINT_CATALOG`, `UNIQUE_CONSTRAINT_SCHEMA`, `UNIQUE_CONSTRAINT_NAME`, `MATCH_OPTION`, `UPDATE_RULE`, `DELETE_RULE` | Foreign keys with the referenced key identity; `MATCH_OPTION = 'NONE'`; update and delete rules report the stored `RESTRICT`, `CASCADE`, `NO ACTION`, `SET NULL` or `SET DEFAULT` action. Omitted SQL actions default to `NO ACTION` |
 | `INFORMATION_SCHEMA.CHECK_CONSTRAINTS` | `CONSTRAINT_CATALOG`, `CONSTRAINT_SCHEMA`, `CONSTRAINT_NAME`, `CHECK_CLAUSE` | Explicit checks; `CHECK_CLAUSE` is the persisted canonical predicate (see [Persisted definitions are canonical](#persisted-definitions-are-canonical)) |
 | `COHESION_SCHEMA.INDEXES` | `TABLE_CATALOG`, `TABLE_SCHEMA`, `TABLE_NAME`, `INDEX_NAME`, `COLUMN_NAME`, `ORDINAL_POSITION`, `IS_UNIQUE`, `IS_PRIMARY_KEY`, `PREDICATE`, `DIRECTION`, `NULL_PLACEMENT` | One row per key followed by one row per included column in declaration order. DIRECTION is INCLUDE for a payload column and DESC or NULL for a key. NULL_PLACEMENT is LAST for ASC NULLS LAST, FIRST for DESC NULLS FIRST and NULL otherwise |
-| `COHESION_SCHEMA.OBJECT_OWNERSHIP` | `TABLE_CATALOG`, `TABLE_SCHEMA`, `TABLE_NAME`, `OBJECT_TYPE`, `OBJECT_NAME`, `OWNER`, `OWNING_SCHEMA` | Cohesion extension: one row per table, view or index; `OWNER` is `Adhoc` or `Schema` |
-| `COHESION_SCHEMA.FUNCTIONS` | `FUNCTION_NAME`, `FUNCTION_KIND`, `PARAMETER_TYPES`, `PARAMETER_COUNT`, `RETURN_TYPE`, `VOLATILITY`, `NULL_BEHAVIOR`, `IS_BUILT_IN`, `IS_SQL_DEFINED` | This Cohesion extension lists one row per function overload in the engine's catalog and one per special form. Built-ins come first in registration order. `FUNCTION_KIND` is `SCALAR`, `TABLE`, `AGGREGATE` or `SPECIAL FORM`. A SQL-defined set-returning function has kind TABLE and its canonical TABLE or SETOF declaration in `RETURN_TYPE`. The separate built-in table function registry has no rows here. `PARAMETER_TYPES` lists the parameter types (`TEXT ...` for a variadic tail, `*` for an aggregate called as `name(*)`, empty for none). `VOLATILITY` is `IMMUTABLE`, `STABLE` or `VOLATILE` for a scalar or SQL table function and NULL for an aggregate, which is never folded or admitted in a CHECK. `NULL_BEHAVIOR` is `RETURNS NULL ON NULL INPUT` or `CALLED ON NULL INPUT`. A special form's type, count, volatility and NULL-behavior columns are NULL. Native rows are frozen at engine build. SQL-defined rows come from the statement catalog image. |
-| `COHESION_SCHEMA.TYPES` | `TYPE_NAME`, `BASE_TYPE`, `IS_DOMAIN`, `IS_SQL_DEFINED` | Native types and domains plus SQL domains in the catalog image |
-| `COHESION_SCHEMA.DOMAINS` | `DOMAIN_NAME`, `BASE_TYPE`, `IS_SQL_DEFINED` | Native domains and SQL domains in the catalog image |
+| `COHESION_SCHEMA.OBJECT_OWNERSHIP` | `TABLE_CATALOG`, `TABLE_SCHEMA`, `TABLE_NAME`, `OBJECT_TYPE`, `OBJECT_NAME`, `OWNER`, `OWNING_SCHEMA` | One row per table, view, index, SQL namespace, SQL-defined function overload, SQL-defined domain, and sequence. |
+| `COHESION_SCHEMA.FUNCTIONS` | `FUNCTION_NAME`, `FUNCTION_KIND`, `PARAMETER_TYPES`, `PARAMETER_COUNT`, `RETURN_TYPE`, `VOLATILITY`, `NULL_BEHAVIOR`, `IS_BUILT_IN`, `IS_SQL_DEFINED`, `OWNER`, `OWNING_SCHEMA` | This Cohesion extension lists one row per function overload in the engine's catalog and one per special form. Built-ins come first in registration order. `FUNCTION_KIND` is `SCALAR`, `TABLE`, `AGGREGATE` or `SPECIAL FORM`. A SQL-defined set-returning function has kind TABLE and its canonical TABLE or SETOF declaration in `RETURN_TYPE`. The separate built-in table function registry has no rows here. `PARAMETER_TYPES` lists the parameter types (`TEXT ...` for a variadic tail, `*` for an aggregate called as `name(*)`, empty for none). `VOLATILITY` is `IMMUTABLE`, `STABLE` or `VOLATILE` for a scalar or SQL table function and NULL for an aggregate, which is never folded or admitted in a CHECK. `NULL_BEHAVIOR` is `RETURNS NULL ON NULL INPUT` or `CALLED ON NULL INPUT`. A special form's type, count, volatility and NULL-behavior columns are NULL. Native rows are frozen at engine build. SQL-defined rows come from the statement catalog image. |
+| `COHESION_SCHEMA.TYPES` | `TYPE_NAME`, `BASE_TYPE`, `IS_DOMAIN`, `IS_SQL_DEFINED`, `OWNER`, `OWNING_SCHEMA` | Native types and domains plus SQL domains in the catalog image |
+| `COHESION_SCHEMA.DOMAINS` | `DOMAIN_NAME`, `BASE_TYPE`, `IS_SQL_DEFINED`, `OWNER`, `OWNING_SCHEMA` | Native domains and SQL domains in the catalog image |
 
 Identifier, descriptive, expression, and `YES`/`NO` columns have shared type
 `String`. Ordinals, lengths, precision, radix, and scale have shared type `Int64`;
 their values are nonnegative, with one-based ordinals. `IS_NULLABLE`,
 `IS_DEFERRABLE`, `INITIALLY_DEFERRED`, `IS_UNIQUE`, and `IS_PRIMARY_KEY` use
-strings `YES`/`NO`. `OBJECT_TYPE` is `TABLE` or `INDEX`; `OWNING_SCHEMA` is the
-compiled schema name, distinct from the SQL namespace in `TABLE_SCHEMA`, and is
-null for ad-hoc objects. Every non-null catalog-name column names the current
-database.
+strings `YES`/`NO`. Every non-null catalog-name column names the current database.
+
+In `OBJECT_OWNERSHIP`, `TABLE_SCHEMA` and `TABLE_NAME` are nullable strings.
+The row source emits views first, then each table followed by its indexes, then
+namespaces, function overloads, domains, and sequences. Each group follows the
+captured catalog's order. Use `ORDER BY` for a particular sort across catalog images.
+
+| `OBJECT_TYPE` | `TABLE_SCHEMA` | `TABLE_NAME` | `OBJECT_NAME` |
+|---|---|---|---|
+| `TABLE` | Table namespace | Table name | Table name |
+| `VIEW` | View namespace | View name | View name |
+| `INDEX` | Table namespace | Table name | Index name |
+| `SCHEMA` | Namespace | NULL | Namespace |
+| `FUNCTION` | NULL | NULL | Function name followed by its parenthesized `FUNCTIONS.PARAMETER_TYPES`, such as `adjust(INTEGER, CHAR(3))` |
+| `DOMAIN` | NULL | NULL | Domain name |
+| `SEQUENCE` | Sequence namespace | Owning table name or NULL for a standalone sequence | Sequence name |
+
+`OWNER` is `Schema` for objects provisioned by a typed schema or a script declared
+on the database builder, and `Adhoc` for objects created by ordinary SQL.
+`OWNING_SCHEMA` names the provisioning schema, which can differ from the object's
+SQL namespace, and is NULL for `Adhoc`. A sequence attached to a column through
+identity, `SERIAL`, or `OWNED BY` inherits these values from its table. A standalone
+sequence is `Adhoc`. Built-in functions and engine registrations have no ownership
+row. Constraints are part of their table's definition and share its lock. Their
+physical indexes, where present, have index rows.
+
+`FUNCTIONS`, `DOMAINS`, and `TYPES` report the same ownership for SQL-defined objects.
+Both trailing columns are nullable strings and are NULL for built-ins, engine
+registrations, and special forms.
+
+Ad hoc DDL that tries to change a schema-owned definition is subject to the
+ownership check (`CS03066`). A secondary index created ad hoc on a schema-owned
+table has its own `Adhoc` ownership and can be dropped ad hoc. A schema-owned
+index refuses a direct ad hoc drop. On an ad hoc table, renaming an indexed
+column rewrites a schema-owned index, and dropping the table removes it.
+`INSERT`, `UPDATE`, `DELETE`, `MERGE`,
+`TRUNCATE`, and `COPY TO STDOUT` can operate on schema-owned tables under their
+ordinary statement rules. `ALTER SEQUENCE` checks the table's ownership for an
+identity or serial sequence. Direct `DROP SEQUENCE` of either generator is refused
+as a dependency (`CS03080`). `OWNED BY` checks ownership of the target table.
+Dependency checks and the protection against dropping `dbo` also apply to ad hoc DDL.
 
 `DATA_TYPE` uses canonical names for catalog type identities; it does not retain
 the original alias spelling. For example, `INT`/`INTEGER` report `INTEGER`,

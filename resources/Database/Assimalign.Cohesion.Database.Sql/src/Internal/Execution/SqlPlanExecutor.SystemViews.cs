@@ -40,6 +40,7 @@ internal sealed partial class SqlPlanExecutor
         var snapshot = statement.RequireCatalogSnapshot();
         return view.Schema == "COHESION_SCHEMA" ? view.Name switch
         {
+            "OBJECT_OWNERSHIP" => EnumerateOwnershipRows(snapshot, statement.DatabaseName, cancellationToken),
             SqlSystemViews.FunctionsView => EnumerateFunctionRows(_definitions.Functions.Catalog, snapshot),
             "TYPES" => EnumerateTypeRows(false, snapshot),
             "DOMAINS" => EnumerateTypeRows(true, snapshot),
@@ -84,7 +85,6 @@ internal sealed partial class SqlPlanExecutor
             {
                 case "TABLES": yield return [database, stored.Schema, stored.Name, "VIEW"]; break;
                 case "VIEWS": yield return [database, stored.Schema, stored.Name, stored.Definition, "NONE", "NO"]; break;
-                case "OBJECT_OWNERSHIP": yield return [database, stored.Schema, stored.Name, "VIEW", stored.Name, SystemOwner(stored.Owner), stored.OwningSchema]; break;
                 case "COLUMNS":
                     for (int i = 0; i < stored.Columns.Count; i++)
                     {
@@ -231,17 +231,56 @@ internal sealed partial class SqlPlanExecutor
                     }
                     break;
 
-                case "OBJECT_OWNERSHIP":
-                    yield return [database, table.Schema, table.Name, "TABLE", table.Name, SystemOwner(table.Owner), table.OwningSchema];
-                    foreach (var index in catalog.GetIndexes(table.ObjectId))
-                    {
-                        yield return [database, table.Schema, table.Name, "INDEX", index.Name, SystemOwner(index.Owner), index.OwningSchema];
-                    }
-                    break;
-
                 default:
                     throw new SqlExecutionException(SqlExecutionException.InternalErrorCode, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SystemViewNotExecutable, view.Schema, view.Name));
             }
+        }
+    }
+
+    private static IEnumerable<object?[]> EnumerateOwnershipRows(
+        SqlCatalogSnapshot catalog, string database, CancellationToken cancellationToken)
+    {
+        foreach (var view in catalog.Views)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            yield return [database, view.Schema, view.Name, "VIEW", view.Name, SystemOwner(view.Owner), view.OwningSchema];
+        }
+        foreach (var table in catalog.Tables)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            yield return [database, table.Schema, table.Name, "TABLE", table.Name, SystemOwner(table.Owner), table.OwningSchema];
+            foreach (var index in catalog.GetIndexes(table.ObjectId))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                yield return [database, table.Schema, table.Name, "INDEX", index.Name, SystemOwner(index.Owner), index.OwningSchema];
+            }
+        }
+        foreach (var schema in catalog.Namespaces)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            yield return [database, schema.Name, null, "SCHEMA", schema.Name, SystemOwner(schema.Owner), schema.OwningSchema];
+        }
+        foreach (var function in catalog.Functions)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            string name = $"{function.Name}({SystemFunctionParameterTypes(function)})";
+            yield return [database, null, null, "FUNCTION", name, SystemOwner(function.Owner), function.OwningSchema];
+        }
+        foreach (var domain in catalog.Domains)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            yield return [database, null, null, "DOMAIN", domain.Name, SystemOwner(domain.Owner), domain.OwningSchema];
+        }
+
+        Dictionary<ulong, SqlCatalogTable>? tablesById = null;
+        foreach (var sequence in catalog.Sequences)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var owner = sequence.OwnerTableId == 0
+                ? null
+                : (tablesById ??= catalog.Tables.ToDictionary(table => table.ObjectId)).GetValueOrDefault(sequence.OwnerTableId);
+            yield return [database, sequence.Schema, owner?.Name, "SEQUENCE", sequence.Name,
+                SystemOwner(owner?.Owner ?? DatabaseObjectOwner.Adhoc), owner?.OwningSchema];
         }
     }
 
@@ -252,13 +291,16 @@ internal sealed partial class SqlPlanExecutor
             if (type.IsSqlDefined) { continue; }
             if (domainsOnly)
             {
-                if (type.IsDomain) { yield return [type.Name, type.BaseType!.Name, "NO"]; }
+                if (type.IsDomain) { yield return [type.Name, type.BaseType!.Name, "NO", null, null]; }
             }
-            else { yield return [type.Name, type.BaseType?.Name ?? type.Name, type.IsDomain ? "YES" : "NO", "NO"]; }
+            else { yield return [type.Name, type.BaseType?.Name ?? type.Name, type.IsDomain ? "YES" : "NO", "NO", null, null]; }
         }
         foreach (var domain in snapshot.Domains)
         {
-            yield return domainsOnly ? [domain.Name, domain.BaseType, "YES"] : [domain.Name, domain.BaseType, "YES", "YES"];
+            string owner = SystemOwner(domain.Owner);
+            yield return domainsOnly
+                ? [domain.Name, domain.BaseType, "YES", owner, domain.OwningSchema]
+                : [domain.Name, domain.BaseType, "YES", "YES", owner, domain.OwningSchema];
         }
     }
 
@@ -301,21 +343,27 @@ internal sealed partial class SqlPlanExecutor
                 function.NullBehavior == SqlNullBehavior.ReturnsNullOnNullInput ? "RETURNS NULL ON NULL INPUT" : "CALLED ON NULL INPUT",
                 SqlStandardLibrary.Contains(function) ? "YES" : "NO",
                 "NO",
+                null,
+                null,
             ];
         }
 
         foreach (var function in snapshot.Functions)
         {
-            yield return [function.Name, SqlFunctionResultSet.IsSet(function.ReturnType) ? "TABLE" : "SCALAR", string.Join(", ", function.ParameterTypes),
+            yield return [function.Name, SqlFunctionResultSet.IsSet(function.ReturnType) ? "TABLE" : "SCALAR", SystemFunctionParameterTypes(function),
                 (long)function.ParameterTypes.Count, function.ReturnType, function.Volatility,
-                function.IsStrict ? "RETURNS NULL ON NULL INPUT" : "CALLED ON NULL INPUT", "NO", "YES"];
+                function.IsStrict ? "RETURNS NULL ON NULL INPUT" : "CALLED ON NULL INPUT", "NO", "YES",
+                SystemOwner(function.Owner), function.OwningSchema];
         }
 
         foreach (string form in SqlStandardLibrary.SpecialForms)
         {
-            yield return [form, "SPECIAL FORM", null, null, null, null, null, "YES", "NO"];
+            yield return [form, "SPECIAL FORM", null, null, null, null, null, "YES", "NO", null, null];
         }
     }
+
+    private static string SystemFunctionParameterTypes(SqlCatalogFunction function)
+        => string.Join(", ", function.ParameterTypes);
 
     internal static IEnumerable<(string Name, IReadOnlyList<string> Columns, bool IsPrimaryKey)> SystemKeyConstraints(
         SqlCatalogSnapshot catalog, SqlCatalogTable table)
