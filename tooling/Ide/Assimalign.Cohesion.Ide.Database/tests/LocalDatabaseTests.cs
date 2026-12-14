@@ -297,17 +297,18 @@ public sealed class LocalDatabaseTests
     }
 
     /// <summary>
-    /// Repeated root requests and a refresh of unchanged content should not queue duplicate notifications.
+    /// Initial discovery and rescans of the same file leave the change stream empty.
     /// </summary>
     /// <returns>The scanner lifetime check.</returns>
-    [Fact(DisplayName = "Cohesion Test [Tooling.Ide.Database] - Dispose: Should finish polling and complete the stream with one change")]
-    public async Task Dispose_UnchangedProgram_ShouldCompleteAfterOneChangeAsync()
+    [Fact(DisplayName = "Cohesion Test [Tooling.Ide.Database] - Dispose: Should complete the stream without changes for an unchanged program")]
+    public async Task Dispose_UnchangedProgram_ShouldCompleteWithoutChangesAsync()
     {
         // Arrange
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         var token = timeout.Token;
         using var program = new DatabaseProgram();
-        Publish(program.RootPath, LocalFile(new ConnectionResource("database", "orders", "Sql", ["cohesion-db://localhost:5740"], ["smoke"])));
+        var file = LocalFile(new ConnectionResource("database", "orders", "Sql", ["cohesion-db://localhost:5740"], ["smoke"]));
+        Publish(program.RootPath, file);
         var tool = new DatabaseTool(program.RootPath, TimeSpan.FromMilliseconds(10));
         await using var changes = tool.WatchChangesAsync(token).GetAsyncEnumerator();
 
@@ -316,13 +317,12 @@ public sealed class LocalDatabaseTests
         {
             (await tool.GetChildrenAsync("local", token)).ShouldBeEmpty();
             var local = (await tool.GetChildrenAsync(null, token))[0];
+            (await tool.GetChildrenAsync(local.Id, token)).ShouldHaveSingleItem().Label.ShouldBe(file.Application);
             await tool.GetChildrenAsync(null, token);
             await tool.InvokeAsync(Command(local), cancellationToken: token);
         }
 
         // Assert
-        (await changes.MoveNextAsync()).ShouldBeTrue();
-        changes.Current.ShouldBe(new ToolNodeId("local"));
         (await changes.MoveNextAsync()).ShouldBeFalse();
     }
 

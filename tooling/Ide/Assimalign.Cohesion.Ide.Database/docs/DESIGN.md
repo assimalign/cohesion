@@ -94,8 +94,9 @@ workspace while the model and endpoint match. Restarting the program changes its
 so an old query document cannot run against the replacement. Scans and refreshes run
 one at a time. The tool skips a database whose workspace cannot be created and adds
 each program's nodes to the snapshot together. A change in program membership or
-content replaces the snapshot, sends one `local` change and disposes workspaces that
-dropped out. Polling continues on the next tick after a failed scan.
+content replaces the snapshot and disposes workspaces that dropped out, and a timer
+tick or **Refresh** that detects such a change also sends one `local` notification.
+Polling continues on the next tick after a failed scan.
 
 ## Manual connections and workspace lifetime
 

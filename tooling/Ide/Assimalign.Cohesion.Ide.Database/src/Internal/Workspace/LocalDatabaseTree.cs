@@ -83,7 +83,11 @@ internal sealed class LocalDatabaseTree : IAsyncDisposable
             _current = next;
             try
             {
-                _changed(Root.Id);
+                // The first roots request loads the snapshot before the shell can expand this branch.
+                if (!startPolling)
+                {
+                    _changed(Root.Id);
+                }
             }
             finally
             {
