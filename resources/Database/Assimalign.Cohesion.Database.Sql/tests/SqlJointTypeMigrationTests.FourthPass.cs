@@ -19,10 +19,12 @@ namespace Assimalign.Cohesion.Database.Sql.Tests;
 
 public sealed partial class SqlJointTypeMigrationTests
 {
-    private static async Task DrainReclamationAsync(SqlDatabase database, CancellationToken token)
+    internal static async Task DrainReclamationAsync(SqlDatabase database, CancellationToken token, Action? afterRunningRead = null)
     {
         database.TableReclamation.Request();
-        while (database.TableReclamation.HasWork)
+        // Discovery can consume the request between reads. A retired owner
+        // stays visible in the catalog until its pages are durably reclaimed.
+        while (database.TableReclamation.SampleWork(afterRunningRead) || database.Catalog.GetPendingTableReclamations().Count != 0)
         {
             token.ThrowIfCancellationRequested();
             database.TableReclamation.RunBatch(token);

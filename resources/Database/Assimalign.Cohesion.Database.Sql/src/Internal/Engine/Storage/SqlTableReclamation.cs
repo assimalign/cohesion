@@ -43,7 +43,18 @@ internal sealed class SqlTableReclamation
             return checked(pages.PageCount - pages.FreePageCount + _reclaimedPages);
         }
     }
-    internal bool HasWork => Volatile.Read(ref _running) != 0 || Volatile.Read(ref _discover) != 0 || Volatile.Read(ref _pendingCount) != 0;
+
+    // Scheduling hint. Discovery can consume a request between reads, before
+    // it publishes the pending count. Tests can pause the observer at that point.
+    internal bool HasWork => SampleWork(null);
+
+    internal bool SampleWork(Action? afterRunningRead)
+    {
+        if (Volatile.Read(ref _running) != 0) { return true; }
+        afterRunningRead?.Invoke();
+        return Volatile.Read(ref _discover) != 0 || Volatile.Read(ref _pendingCount) != 0;
+    }
+
     internal Action<ulong, CancellationToken>? BeforeBatch { get; set; }
     internal Action<ulong, CancellationToken>? AfterAdmission { get; set; }
     internal Action<ulong, CancellationToken>? BeforeBatchCommit { get; set; }

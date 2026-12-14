@@ -5156,9 +5156,13 @@ reuses freed pages, and compares both FSMs with a full page-header walk. Synchro
 durability model power loss; None models only its documented process-crash guarantee, retaining OS
 writes without promising that unflushed bytes survive power loss. Client tests additionally
 check exact FSM accounting and physical file-length stability when the freed pages are reused.
-Reclamation test completion waits also require the catalog's committed retirement-intent snapshot
-to be empty (#1809). HasWork samples three fields independently and can transiently report idle
-as discovery starts; the intent remains until durable data frees and catalog retirement finish.
+The purge worker uses `HasWork` as a scheduling hint. A test drain can read an idle worker
+just before discovery consumes its request, then read zero pending owners before discovery
+publishes the first fence. After publication, `DrainReclamationAsync` therefore checks
+`GetPendingTableReclamations()` whenever the hint says idle. Committed retirements stay visible
+until the pages are durably freed and the catalog transaction finishes. Prepared owners that
+can still go live do not count. This lets the test take a direct catalog checkpoint after
+the drain. A later publication can request more work.
 The Release/NativeAOT `Q8D` benchmark records both full Build (including open/recovery) and its
 provisioning DROP phase.
 
