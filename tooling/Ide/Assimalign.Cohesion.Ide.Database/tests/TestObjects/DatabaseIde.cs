@@ -90,6 +90,10 @@ internal sealed class DatabaseIde : IAsyncDisposable
         => CallAsync("cohesion/tree/children", new TreeChildren(toolId, parent?.Id),
             _json.TreeChildren, _json.ToolNodeList, cancellationToken);
 
+    internal Task<TreeBranch> BranchAsync(ToolNode parent, CancellationToken cancellationToken = default)
+        => CallAsync("cohesion/tree/branch", new TreeChildren(toolId, parent.Id),
+            _json.TreeChildren, _json.TreeBranch, cancellationToken);
+
     internal Task<ToolPanel> OpenAsync(ToolNode node, string actionTitle, CancellationToken cancellationToken = default)
         => CallAsync("cohesion/panel/open",
             new PanelOpen(toolId, node.Id, node.Actions.Single(action => action.Title == actionTitle).Id),

@@ -22,4 +22,5 @@
   <data name="UploadNameDuplicate" xml:space="preserve"><value>More than one file would be uploaded as '{0}'.</value></data>
   <data name="UploadSizeOverflow" xml:space="preserve"><value>The combined file size exceeds the upload size limit.</value></data>
   <data name="UploadFileChanged" xml:space="preserve"><value>The file size changed after the batch was checked.</value></data>
+  <data name="DocumentFieldPathInvalid" xml:space="preserve"><value>The Documents catalog returned an invalid field path or depth.</value></data>
 </root>

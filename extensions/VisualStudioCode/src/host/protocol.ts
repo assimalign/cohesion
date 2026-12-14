@@ -51,6 +51,11 @@ export interface TreeChildren {
     parent?: string;
 }
 
+export interface TreeBranch {
+    children: ToolNode[];
+    parent?: ToolNode;
+}
+
 export interface TreeChanged {
     toolId: string;
     nodeId: string | null;
@@ -116,6 +121,7 @@ export interface ToolNode {
     actions: ToolAction[];
     description?: string;
     properties?: ToolProperty[];
+    reloadOnExpand?: boolean;
 }
 
 export interface ToolAction {

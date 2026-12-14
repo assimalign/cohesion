@@ -72,6 +72,7 @@ class Shell implements vscode.TreeDataProvider<ToolNode> {
             vscode.workspace.onDidOpenTextDocument(open),
             this.tree, this.output, this.changed,
             this.tree.onDidChangeSelection(event => this.views.details(event.selection[0])),
+            this.tree.onDidCollapseElement(event => this.branches?.collapse(event.element, node => this.changed.fire(node))),
             this.tree.onDidChangeVisibility(event => {
                 if (event.visible && !this.client) {
                     void this.start();
@@ -120,8 +121,21 @@ class Shell implements vscode.TreeDataProvider<ToolNode> {
             return [];
         }
         try {
+            const description = parent?.description;
+            const properties = parent?.properties;
             const children = await branches.getChildren(parent);
-            return this.branches === branches ? children : [];
+            if (this.branches !== branches) {
+                return [];
+            }
+            if (parent && branches.find(parent.id) === parent) {
+                if (description !== parent.description) {
+                    this.changed.fire(parent);
+                }
+                if (this.tree.selection[0] === parent && (description !== parent.description || properties !== parent.properties)) {
+                    this.views.details(parent);
+                }
+            }
+            return children;
         } catch (error) {
             if (this.branches === branches) {
                 void vscode.window.showErrorMessage(String(error));
@@ -170,7 +184,8 @@ class Shell implements vscode.TreeDataProvider<ToolNode> {
     private select(client: RpcClient, tool: ToolDescriptor): void {
         this.views.details();
         this.tree.title = tool.title;
-        this.branches = new Branches(tool.id, params => client.request("cohesion/tree/children", params));
+        this.branches = new Branches(tool.id, params => client.request("cohesion/tree/children", params),
+            params => client.request("cohesion/tree/branch", params));
         this.changed.fire(undefined);
     }
 

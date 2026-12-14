@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -18,15 +19,17 @@ internal sealed class DatabaseCatalogCache
     private readonly WireSession _session;
     private readonly Dictionary<SqlObjectName, SqlTableDetails> _tables = [];
     private readonly ConcurrentDictionary<SqlObjectName, IReadOnlyList<SqlColumnMetadata>> _columns = new();
+    private readonly ConcurrentDictionary<string, DocumentFieldSample> _fields = new(StringComparer.Ordinal);
     private volatile SqlCatalog? _sql;
     private volatile GraphCatalog? _graph;
+    private volatile DocumentsCatalog? _documents;
     private volatile IReadOnlyList<string>? _collections;
 
     public DatabaseCatalogCache(WireSession session) => _session = session;
 
     public bool HasSqlCatalog => _sql is not null;
 
-    internal LanguageCatalog Snapshot(SqlObjectName? relation, bool incomplete)
+    internal LanguageCatalog Snapshot(SqlObjectName? relation, string? collection, bool incomplete)
     {
         var sql = _sql;
         SqlObjectName? resolved = null;
@@ -39,18 +42,36 @@ internal sealed class DatabaseCatalogCache
             resolved = schema?.Tables.FirstOrDefault(table => comparer.Equals(table.Name.Name, name.Name))?.Name
                 ?? schema?.Views.FirstOrDefault(view => comparer.Equals(view.Name.Name, name.Name))?.Name;
         }
-        return new(sql, resolved is { } key ? _columns.GetValueOrDefault(key) : null, _graph, _collections, incomplete, resolved);
+        return new(sql, resolved is { } key ? _columns.GetValueOrDefault(key) : null, _graph, _collections, incomplete,
+            resolved, collection is null ? null : FindDocumentFields(collection));
     }
 
-    public async ValueTask<IReadOnlyList<string>> GetCollectionsAsync(CancellationToken cancellationToken = default)
+    public async ValueTask<DocumentsCatalog> GetDocumentsAsync(CancellationToken cancellationToken = default)
     {
-        if (_collections is null)
+        if (_documents is null)
         {
             var connection = await _session.ConnectAsync<DocumentConnection>(cancellationToken).ConfigureAwait(false);
-            _collections = await connection.GetCollectionsAsync(cancellationToken).ConfigureAwait(false);
+            var catalog = await DocumentsCatalogReader.ReadAsync(connection, cancellationToken).ConfigureAwait(false);
+            _collections = catalog.Collections.Select(collection => collection.Name).ToImmutableArray();
+            _documents = catalog;
         }
-        return _collections;
+        return _documents;
     }
+
+    public DocumentFieldSample? FindDocumentFields(string collection) => _fields.GetValueOrDefault(collection);
+
+    public async ValueTask<DocumentFieldSample> GetDocumentFieldsAsync(string collection, CancellationToken cancellationToken = default)
+    {
+        if (!_fields.TryGetValue(collection, out var fields))
+        {
+            var connection = await _session.ConnectAsync<DocumentConnection>(cancellationToken).ConfigureAwait(false);
+            fields = await DocumentsCatalogReader.ReadFieldsAsync(connection, collection, cancellationToken).ConfigureAwait(false);
+            _fields[collection] = fields;
+        }
+        return fields;
+    }
+
+    public void ClearDocumentFields() => _fields.Clear();
 
     public async ValueTask<SqlCatalog> GetSqlAsync(CancellationToken cancellationToken = default)
         => _sql ??= await SqlCatalogReader.ReadAsync(
@@ -94,6 +115,8 @@ internal sealed class DatabaseCatalogCache
         _tables.Clear();
         _columns.Clear();
         _graph = null;
+        _documents = null;
         _collections = null;
+        ClearDocumentFields();
     }
 }

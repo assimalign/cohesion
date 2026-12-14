@@ -75,19 +75,19 @@ internal sealed partial class DatabaseWorkspace : IAsyncDisposable
         }
     }
 
-    public async ValueTask<IReadOnlyList<ToolNode>> GetChildrenAsync(ToolNodeId node, CancellationToken cancellationToken = default)
+    public async ValueTask<TreeBranch> GetBranchAsync(ToolNodeId node, CancellationToken cancellationToken = default)
     {
         try
         {
             if (node == Parent.Id)
             {
-                return [_database];
+                return new([_database]);
             }
 
             if (node == _database.Id)
             {
                 ClearCatalog();
-                return _session.Model switch
+                IReadOnlyList<ToolNode> databaseChildren = _session.Model switch
                 {
                     DatabaseModel.Sql => await GetSqlChildrenAsync(cancellationToken).ConfigureAwait(false),
                     DatabaseModel.Graph => await GetGraphChildrenAsync(cancellationToken).ConfigureAwait(false),
@@ -95,34 +95,47 @@ internal sealed partial class DatabaseWorkspace : IAsyncDisposable
                     DatabaseModel.Blob => [.. _containers.Values],
                     _ => [],
                 };
+                return new(databaseChildren);
             }
 
             if (_catalogChildren.TryGetValue(node, out var children))
             {
-                return children;
+                return new(children);
+            }
+
+            if (_documentCollections.TryGetValue(node, out var collection))
+            {
+                ToolNodeId folder = $"{node}/fields";
+                return new([FieldsFolder(folder, _catalog.FindDocumentFields(collection.Name)), collection.Indexes]);
+            }
+
+            if (FindDocumentFieldNode(node) is { } target)
+            {
+                return await GetDocumentFieldBranchAsync(target.Folder, target.Collection, target.Path, cancellationToken)
+                    .ConfigureAwait(false);
             }
 
             if (_tables.TryGetValue(node, out var table))
             {
-                return await GetTableChildrenAsync(node, table, cancellationToken).ConfigureAwait(false);
+                return new(await GetTableChildrenAsync(node, table, cancellationToken).ConfigureAwait(false));
             }
 
             if (_views.TryGetValue(node, out var view))
             {
                 var columns = await _catalog.GetColumnsAsync(view, cancellationToken).ConfigureAwait(false);
-                return [ColumnFolder(node, columns, [])];
+                return new([ColumnFolder(node, columns, [])]);
             }
 
             if (_previews.ContainsKey(node) || _containers.ContainsKey(node))
             {
-                return [];
+                return new([]);
             }
 
             throw ToolException.Create(ToolErrorCode.UnknownNode, ErrorMessages.NodeUnknown);
         }
-        catch (Exception exception) when (WireSession.IsFailure(exception))
+        catch (Exception exception) when (WireSession.IsFailure(exception) || _session.Model == DatabaseModel.Documents && exception is FormatException)
         {
-            return [new ToolNode($"{node}/error", "Catalog unavailable", "lock", false, "error", [], WireSession.Describe(exception))];
+            return new([new ToolNode($"{node}/error", "Catalog unavailable", "lock", false, "error", [], WireSession.Describe(exception))]);
         }
     }
 
@@ -211,7 +224,7 @@ internal sealed partial class DatabaseWorkspace : IAsyncDisposable
                 [new MessagesView([new(ToolMessageSeverity.Error, ErrorMessages.QueryTargetInvalid)])]));
         }
 
-        return QueryRunner.ExecuteAsync(_session, request, OnStatementSucceeded, cancellationToken);
+        return QueryRunner.ExecuteAsync(_session, request, OnStatementCompleted, cancellationToken);
     }
 
     public async ValueTask DisposeAsync()
@@ -234,7 +247,8 @@ internal sealed partial class DatabaseWorkspace : IAsyncDisposable
     {
         if (node != Parent.Id && node != _database.Id && !_previews.ContainsKey(node)
             && !_containers.ContainsKey(node) && !_catalogChildren.ContainsKey(node)
-            && !_tables.ContainsKey(node) && !_views.ContainsKey(node))
+            && !_tables.ContainsKey(node) && !_views.ContainsKey(node) && !_documentCollections.ContainsKey(node)
+            && FindDocumentFieldNode(node) is null)
         {
             throw ToolException.Create(ToolErrorCode.UnknownNode, ErrorMessages.NodeUnknown);
         }
@@ -246,17 +260,19 @@ internal sealed partial class DatabaseWorkspace : IAsyncDisposable
         _catalogChildren.Clear();
         _tables.Clear();
         _views.Clear();
+        _documentCollections.Clear();
+        _documentFieldFolders.Clear();
         _previews.Clear();
     }
 
-    private void OnStatementSucceeded(QueryExpression expression)
+    private void OnStatementCompleted(QueryExpression expression, bool succeeded)
     {
-        bool catalogChanged = expression switch
+        bool catalogChanged = succeeded && expression switch
         {
             SqlQueryExpression sql => sql.CommandType is SqlQueryCommandType.Create or SqlQueryCommandType.Alter or SqlQueryCommandType.Drop
                 || _catalog.HasSqlCatalog && sql.CommandType is SqlQueryCommandType.Begin or SqlQueryCommandType.Commit
                     or SqlQueryCommandType.Rollback or SqlQueryCommandType.RollbackToSavepoint,
-            OqlCreateCollectionExpression or OqlDropCollectionExpression => true,
+            OqlCreateCollectionExpression or OqlDropCollectionExpression or OqlCreateIndexExpression or OqlDropIndexExpression => true,
             GqlQueryExpression { IsExplain: false } graph => graph.SchemaCommand is not null
                 || graph.TransactionCommand is GqlTransactionCommand.Rollback or GqlTransactionCommand.RollbackToSavepoint
                 || (graph.Composite is { } composite ? new GqlCompositeStage(composite).ContainsWrites()
@@ -268,22 +284,13 @@ internal sealed partial class DatabaseWorkspace : IAsyncDisposable
             ClearCatalog();
             _catalogChanged(_database.Id);
         }
-    }
-
-    private async ValueTask<IReadOnlyList<ToolNode>> GetCollectionsAsync(CancellationToken cancellationToken = default)
-    {
-        var collections = await _catalog.GetCollectionsAsync(cancellationToken).ConfigureAwait(false);
-        _previews.Clear();
-        var children = new List<ToolNode>();
-        foreach (string name in collections)
+        else if (expression is OqlInsertExpression or OqlUpsertExpression or OqlUpdateExpression or OqlDeleteExpression or OqlMergeExpression
+            or OqlTransactionExpression { Command: OqlTransactionCommand.Begin or OqlTransactionCommand.Commit
+                or OqlTransactionCommand.Rollback or OqlTransactionCommand.RollbackToSavepoint })
         {
-            ToolNodeId id = $"{_database.Id}/collections/{Uri.EscapeDataString(name)}";
-            var action = new ToolAction("database.query.select", "Select first 100 documents", "collection", true);
-            _previews[id] = (action.Id, $"SELECT * FROM {Quote(name)} LIMIT 100;");
-            children.Add(new ToolNode(id, name, "collection", false, "collection", [action]));
+            // An interrupted exchange can lose the acknowledgement of committed work.
+            _catalog.ClearDocumentFields();
         }
-
-        return children;
     }
 
     private ToolNode CatalogFolder(ToolNodeId id, string label, string context, IReadOnlyList<ToolNode> children)

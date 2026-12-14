@@ -42,7 +42,7 @@ internal sealed class ShellSession : IDisposable
         }
 
         Tree = new TreeModel((request, token) => Client.GetChildrenAsync(request, token),
-            InvokeActionAsync, RestartAsync, Cancel, RunAsync);
+            InvokeActionAsync, RestartAsync, Cancel, RunAsync, (request, token) => Client.GetBranchAsync(request, token));
         Results = new ResultsViewModel((request, token) => Client.GetRowsAsync(request, token),
             (request, token) => Client.ClosePanelAsync(request, token), RunAsync);
         _documents.Changed += request => _ = _client?.NotifyDocumentAsync(request);

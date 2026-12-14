@@ -65,6 +65,11 @@ internal sealed class ToolRegistry
                 var children = await Find(tree.ToolId).GetChildrenAsync(tree.Parent, cancellationToken).ConfigureAwait(false);
                 return JsonSerializer.SerializeToElement(children, json.ToolNodeList);
 
+            case "cohesion/tree/branch":
+                TreeChildren expansion = Read(request, json.TreeChildren);
+                var branch = await Find(expansion.ToolId).GetBranchAsync(expansion.Parent, cancellationToken).ConfigureAwait(false);
+                return JsonSerializer.SerializeToElement(branch, json.TreeBranch);
+
             case "cohesion/panel/open":
                 PanelOpen open = Read(request, json.PanelOpen);
                 if (open.NodeId.Value is null || open.ActionId.Value is null)

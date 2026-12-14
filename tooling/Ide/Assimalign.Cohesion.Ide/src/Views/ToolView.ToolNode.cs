@@ -14,6 +14,7 @@ namespace Assimalign.Cohesion.Ide;
 /// <param name="Actions">Available actions in display order.</param>
 /// <param name="Description">Muted text beside the label.</param>
 /// <param name="Properties">Ordered name and value pairs for the selected item's details.</param>
+/// <param name="ReloadOnExpand">Whether reopening this item requests a fresh branch, which may update its details.</param>
 [JsonPolymorphic(TypeDiscriminatorPropertyName = "kind")]
 [JsonDerivedType(typeof(ToolNode), "node")]
 public record ToolNode(
@@ -24,4 +25,5 @@ public record ToolNode(
     string Context,
     IReadOnlyList<ToolAction> Actions,
     string? Description = null,
-    IReadOnlyList<ToolProperty>? Properties = null) : ToolView;
+    IReadOnlyList<ToolProperty>? Properties = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool ReloadOnExpand = false) : ToolView;

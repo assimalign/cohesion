@@ -1,12 +1,16 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
+using System.Text;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 
 using Shouldly;
 using Xunit;
 
+using Assimalign.Cohesion.Database.Documents;
 using Assimalign.Cohesion.Database.Graph;
 using Assimalign.Cohesion.Database.Sql;
 
@@ -344,6 +348,173 @@ public sealed class MetadataTests
         var refreshedType = (await ide.ChildrenAsync(database, token))[0];
         refreshedType.Id.ShouldBe(graphType.Id);
         Property(refreshedType, "Mode").ShouldBe("OPEN");
+    }
+
+    /// <summary>Checks lazy Documents sampling, nested paths and distinct DML and DDL invalidation.</summary>
+    /// <returns>The Documents metadata check.</returns>
+    [Fact(DisplayName = "Cohesion Test [Tooling.Ide.Database] - Catalog: Should sample document fields only on expansion and reload after writes")]
+    public async Task GetChildren_DocumentsCatalog_ShouldLoadIndexesAndSampleFieldsLazilyAsync()
+    {
+        // Arrange
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        var token = timeout.Token;
+        using var program = new DatabaseProgram();
+        var builder = DocumentDatabaseEngine.CreateBuilder("ide-documents-metadata");
+        builder.Options.RootPath = program.RootPath;
+        await using var engine = await builder.AddDatabase("smoke").AddServer(program.Configure).BuildAsync(token);
+        await using var ide = new DatabaseIde(token);
+        var database = await ide.ConnectAsync("Documents", await program.StartAsync(engine, token), token);
+        var document = await ide.NewQueryAsync(database, "oql", token);
+        const string setup = """
+            CREATE COLLECTION archive;
+            CREATE COLLECTION "orders'live";
+            CREATE UNIQUE INDEX order_number ON "orders'live" (orderNumber);
+            CREATE INDEX by_city ON "orders'live" (shipping.city INCLUDE MISSING, orderNumber);
+            INSERT INTO "orders'live" (KEY, VALUE) VALUES
+              ('a', {orderNumber: 100, shipping: {city: 'Seattle', 'a.b': {'': true}}, status: 'open', items: [{sku: 'M1'}, 'bonus']}),
+              ('b', {orderNumber: 101, shipping: {city: 'Bend'}, status: NULL});
+            INSERT INTO archive (KEY, VALUE) VALUES ('a', 42);
+            """;
+        ShouldSucceed(await ide.ExecuteAsync(new("oql", setup, document.TargetNodeId), token));
+        await ide.WaitForChangesAsync(4, token);
+        int changes = ide.Changes.Count;
+
+        // Act
+        var collections = await ide.ChildrenAsync(database, token);
+        var archiveFolders = await ide.ChildrenAsync(collections[0], token);
+        var folders = await ide.ChildrenAsync(collections[1], token);
+        var archiveFields = archiveFolders[0];
+        var fields = folders[0];
+        var indexes = await ide.ChildrenAsync(folders[1], token);
+
+        // Make a write outside the IDE between listing the folders and reading the first sample.
+        await using var external = await (await engine.OpenDatabaseAsync("smoke", token)).CreateSessionAsync(token);
+        await external.ExecuteAsync("""
+            INSERT INTO "orders'live" (KEY, VALUE) VALUES ('c', {orderNumber: 102, afterListing: true})
+            """, cancellationToken: token);
+        var branch = await ide.BranchAsync(fields, token);
+        var shipping = branch.Children.Single(node => node.Label == "shipping");
+        var shippingFields = await ide.ChildrenAsync(shipping, token);
+        var quoted = shippingFields.Single(node => node.Label == "\"a.b\"");
+        var emptyName = (await ide.ChildrenAsync(quoted, token)).ShouldHaveSingleItem();
+        var items = branch.Children.Single(node => node.Label == "items");
+        var elements = (await ide.ChildrenAsync(items, token)).ShouldHaveSingleItem();
+        var sku = (await ide.ChildrenAsync(elements, token)).ShouldHaveSingleItem();
+        var archiveSample = await ide.BranchAsync(archiveFields, token);
+
+        // Assert
+        collections.Select(node => node.Label).ShouldBe(["archive", "orders'live"]);
+        collections.ShouldAllBe(node => node.HasChildren);
+        collections[1].Properties.ShouldNotBeNull().ShouldBe(
+            [new ToolProperty("Catalog", "smoke"), new("Owner", "Adhoc"), new("Owning schema", "None"), new("Indexes", "2")]);
+        collections[1].Actions.ShouldHaveSingleItem().Title.ShouldBe("Select first 100 documents");
+        var preview = await ide.OpenAsync(collections[1], "Select first 100 documents", token);
+        ShouldSucceed(preview);
+        preview.Views.OfType<TableView>().ShouldHaveSingleItem().Rows.Count.ShouldBe(3);
+        folders.Select(node => node.Label).ShouldBe(["Fields", "Indexes"]);
+        archiveFolders.Select(node => node.Label).ShouldBe(["Fields", "Indexes"]);
+        archiveFolders[1].HasChildren.ShouldBeFalse();
+        archiveFolders[1].Description.ShouldBe("0");
+        archiveSample.Children.ShouldBeEmpty();
+        archiveSample.Parent.ShouldNotBeNull().Description.ShouldBe("0");
+        archiveSample.Parent.HasChildren.ShouldBeTrue();
+        folders[1].Description.ShouldBe("2");
+        folders[1].HasChildren.ShouldBeTrue();
+        indexes.ShouldAllBe(node => node.Icon == "index" && !node.HasChildren);
+        indexes.Select(node => node.Description).ShouldBe(["shipping.city INCLUDE MISSING, orderNumber", "orderNumber, unique"]);
+        indexes[0].Properties.ShouldNotBeNull().ShouldBe([new ToolProperty("Index name", "by_city"),
+            new("Paths", "shipping.city INCLUDE MISSING, orderNumber"), new("Unique", "No"), new("Include missing", "Yes")]);
+        Property(indexes[1], "Unique").ShouldBe("Yes");
+        Property(indexes[1], "Include missing").ShouldBe("No");
+        fields.HasChildren.ShouldBeTrue();
+        fields.ReloadOnExpand.ShouldBeTrue();
+        fields.Description.ShouldBeNull();
+        fields.Properties.ShouldBeNull();
+        branch.Parent.ShouldNotBeNull().Description.ShouldBe("5");
+        branch.Parent.Properties.ShouldNotBeNull().ShouldBe([new ToolProperty("Sampled documents", "3"),
+            new("All documents sampled", "Yes"), new("All paths listed", "Yes")]);
+        branch.Children.Select(node => node.Label).ShouldBe(["afterListing", "items", "orderNumber", "shipping", "status"]);
+        var status = branch.Children.Single(node => node.Label == "status");
+        status.Description.ShouldBe("null, string, 2 of 3");
+        Property(status, "Documents").ShouldBe("2");
+        status.HasChildren.ShouldBeFalse();
+        shipping.HasChildren.ShouldBeTrue();
+        shippingFields.Select(node => node.Label).ShouldBe(["\"a.b\"", "city"]);
+        var city = shippingFields[1];
+        city.Description.ShouldBe("string, 2 of 3");
+        city.HasChildren.ShouldBeFalse();
+        city.Icon.ShouldBe("column");
+        city.Properties.ShouldNotBeNull().ShouldBe([new ToolProperty("Path", "shipping.city"), new("Data types", "string"),
+            new("Documents", "2"), new("Sampled documents", "3")]);
+        quoted.HasChildren.ShouldBeTrue();
+        emptyName.Label.ShouldBe("['']");
+        emptyName.HasChildren.ShouldBeFalse();
+        Property(emptyName, "Path").ShouldBe("shipping.\"a.b\"['']");
+        items.HasChildren.ShouldBeTrue();
+        elements.Label.ShouldBe("[*]");
+        elements.HasChildren.ShouldBeTrue();
+        elements.Description.ShouldBe("object, string");
+        Property(elements, "Documents").ShouldBe("object: 1, string: 1");
+        sku.Label.ShouldBe("sku");
+        Property(sku, "Path").ShouldBe("items[*].sku");
+        sku.HasChildren.ShouldBeFalse();
+
+        await external.ExecuteAsync("INSERT INTO archive (KEY, VALUE) VALUES ('b', {archived: true})", cancellationToken: token);
+        (await ide.BranchAsync(archiveFields, token)).Children.ShouldBeEmpty();
+        ShouldSucceed(await ide.ExecuteAsync(new("oql", """
+            INSERT INTO "orders'live" (KEY, VALUE) VALUES ('d', {orderNumber: 103, newPath: true})
+            """, document.TargetNodeId), token));
+        (await ide.BranchAsync(fields, token)).Children.ShouldContain(node => node.Label == "newPath");
+        (await ide.BranchAsync(archiveFields, token)).Children.ShouldHaveSingleItem().Label.ShouldBe("archived");
+        ide.Changes.Count.ShouldBe(changes);
+
+        ShouldSucceed(await ide.ExecuteAsync(new("oql", "CREATE INDEX by_status ON \"orders'live\" (status);", document.TargetNodeId), token));
+        await ide.WaitForChangesAsync(changes + 1, token);
+        ide.Changes.Last().NodeId.ShouldBe(database.Id);
+        var refreshed = (await ide.ChildrenAsync(database, token))[1];
+        refreshed.Id.ShouldBe(collections[1].Id);
+        Property(refreshed, "Indexes").ShouldBe("3");
+        var refreshedFolders = await ide.ChildrenAsync(refreshed, token);
+        refreshedFolders.Select(node => node.Label).ShouldBe(["Fields", "Indexes"]);
+        (await ide.ChildrenAsync(refreshedFolders[1], token)).ShouldContain(node => node.Label == "by_status");
+    }
+
+    /// <summary>Reports the sample limit and formats presence within that sample.</summary>
+    /// <returns>The bounded field sample check.</returns>
+    [Fact(DisplayName = "Cohesion Test [Tooling.Ide.Database] - Fields: Should identify a partial Documents sample")]
+    public async Task GetChildren_DocumentsSampleLimit_ShouldShowPartialSampleAsync()
+    {
+        // Arrange
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        var token = timeout.Token;
+        using var program = new DatabaseProgram();
+        var builder = DocumentDatabaseEngine.CreateBuilder("ide-sample-limit");
+        builder.Options.RootPath = program.RootPath;
+        await using var engine = await builder.AddDatabase("smoke").AddServer(program.Configure).BuildAsync(token);
+        await using var ide = new DatabaseIde(token);
+        var database = await ide.ConnectAsync("Documents", await program.StartAsync(engine, token), token);
+        await using var session = await (await engine.OpenDatabaseAsync("smoke", token)).CreateSessionAsync(token);
+        await session.ExecuteAsync("CREATE COLLECTION sampled", cancellationToken: token);
+        var documents = new StringBuilder("""[{"id":"z","value":{"outsideSample":true}},{"id":"a0000","value":{"amount":1}}""");
+        for (int index = 1; index < 1000; index++)
+        {
+            documents.Append(CultureInfo.InvariantCulture, $",{{\"id\":\"a{index:D4}\",\"value\":0}}");
+        }
+        using var parameter = JsonDocument.Parse(documents.Append(']').ToString());
+        await session.ExecuteAsync("INSERT INTO sampled (KEY k, VALUE v) SELECT d.id AS k, d.value AS v FROM @rows AS d",
+            new Dictionary<string, object?> { ["rows"] = parameter.RootElement }, token);
+
+        // Act
+        var collection = (await ide.ChildrenAsync(database, token)).ShouldHaveSingleItem();
+        var folders = await ide.ChildrenAsync(collection, token);
+        var fields = await ide.BranchAsync(folders.Single(node => node.Label == "Fields"), token);
+
+        // Assert
+        fields.Parent.ShouldNotBeNull().Properties.ShouldNotBeNull().ShouldBe([new ToolProperty("Sampled documents", "1000"),
+            new("All documents sampled", "No"), new("All paths listed", "Yes"), new("Note", "Sampled from the first 1,000 documents.")]);
+        var field = fields.Children.ShouldHaveSingleItem();
+        field.Label.ShouldBe("amount");
+        field.Description.ShouldBe("number, 1 of 1,000");
     }
 
     private static string Property(ToolNode node, string name)

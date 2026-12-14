@@ -119,8 +119,12 @@ internal sealed class StatementTokens
     internal bool ExpectsCollection()
     {
         string previous = this[Cursor - 1].Symbol;
-        return previous is "FROM" or "JOIN" or "NEST" or "INTO" or "UPDATE" or "USING" or "COLLECTION"
+        return this[Cursor - 2].Type != TokenType.Dot && (previous is "JOIN" or "NEST" or "INTO" or "UPDATE" or "USING" or "COLLECTION"
+            || previous == "FROM" && !IsDistinctFrom(Cursor - 1)
             || previous == "EXISTS" && (this[Cursor - 3].Symbol == "COLLECTION" || this[Cursor - 4].Symbol == "COLLECTION")
-            || previous == "ON" && _words.Exists(word => word.Symbol == "INDEX");
+            || previous == "ON" && _words.Exists(word => word.Symbol == "INDEX"));
     }
+
+    internal bool IsDistinctFrom(int index) => this[index - 1].Symbol == "DISTINCT"
+        && (this[index - 2].Symbol == "IS" || this[index - 2].Symbol == "NOT" && this[index - 3].Symbol == "IS");
 }

@@ -1,4 +1,4 @@
-import type { ToolAction, ToolNode, TreeChanged, TreeChildren } from "../host/protocol";
+import type { ToolAction, ToolNode, TreeBranch, TreeChanged, TreeChildren } from "../host/protocol";
 
 const icons = new Map(Object.entries({
     database: "database", table: "table", view: "eye", folder: "folder",
@@ -41,7 +41,8 @@ export class Branches {
     private readonly children = new Map<ToolNode | undefined, ToolNode[]>();
     private readonly pending = new Map<ToolNode | undefined, Promise<ToolNode[]>>();
 
-    constructor(readonly toolId: string, private readonly load: (query: TreeChildren) => Promise<ToolNode[]>) {}
+    constructor(readonly toolId: string, private readonly load: (query: TreeChildren) => Promise<ToolNode[]>,
+        private readonly expand?: (query: TreeChildren) => Promise<TreeBranch>) {}
 
     find(id: string): ToolNode | undefined {
         return this.nodes.get(id);
@@ -59,18 +60,25 @@ export class Branches {
         if (existing) {
             return existing;
         }
-        const request = this.load({ toolId: this.toolId, parent: parent?.id }).then(nodes => {
+        const query = { toolId: this.toolId, parent: parent?.id };
+        const branch: Promise<TreeBranch> = parent?.reloadOnExpand && this.expand
+            ? this.expand(query) : this.load(query).then(children => ({ children }));
+        const request = branch.then(({ children, parent: updated }) => {
             if (this.pending.get(parent) !== request) {
                 // Discovery can invalidate an expansion before its first reply.
                 // Join the new load, or stop if the parent itself disappeared.
                 return this.getChildren(parent);
             }
-            for (const node of nodes) {
+            if (parent && updated?.id === parent.id) {
+                parent.description = updated.description;
+                parent.properties = updated.properties;
+            }
+            for (const node of children) {
                 this.parents.set(node, parent);
                 this.nodes.set(node.id, node);
             }
-            this.children.set(parent, nodes);
-            return nodes;
+            this.children.set(parent, children);
+            return children;
         }).finally(() => {
             if (this.pending.get(parent) === request) {
                 this.pending.delete(parent);
@@ -78,6 +86,13 @@ export class Branches {
         });
         this.pending.set(parent, request);
         return request;
+    }
+
+    collapse(parent: ToolNode, fire: (node: ToolNode) => void): void {
+        if (parent.reloadOnExpand && this.find(parent.id) === parent) {
+            this.forget(parent);
+            fire(parent);
+        }
     }
 
     refresh(change: TreeChanged, fire: (node?: ToolNode) => void): void {
