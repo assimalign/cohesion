@@ -241,6 +241,74 @@ public sealed class LanguageTests
         }
     }
 
+    /// <summary>Uses the sampled fields of the first FROM collection when completing OQL expressions.</summary>
+    /// <returns>The Documents field completion check.</returns>
+    [Fact(DisplayName = "Cohesion Test [Tooling.Ide.Database] - Complete: Should offer sampled OQL field paths and honor scope")]
+    public async Task Complete_DocumentExpressions_ShouldOfferFieldsForTheFirstSourceAsync()
+    {
+        // Arrange
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        var token = timeout.Token;
+        using var program = new DatabaseProgram();
+        var builder = DocumentDatabaseEngine.CreateBuilder("ide-oql-fields");
+        builder.Options.RootPath = program.RootPath;
+        await using var engine = await builder.AddDatabase("smoke").AddServer(program.Configure).BuildAsync(token);
+        await using var ide = new DatabaseIde(token);
+        var db = await ide.ConnectAsync("Documents", await program.StartAsync(engine, token), token);
+        Success(await ide.ExecuteAsync(new("oql", """
+            CREATE COLLECTION orders;
+            CREATE COLLECTION other;
+            INSERT INTO orders (KEY, VALUE) VALUES ('a', {total: 20, 'select': true, '': 2,
+              shipping: {city: 'Seattle', 'a.b': {'a"b': true}}, items: [{sku: 'M1'}]});
+            INSERT INTO other (KEY, VALUE) VALUES ('a', {unrelated: true});
+            """, db.Id), token));
+        var orders = (await ide.ChildrenAsync(db, token)).Single(node => node.Label == "orders");
+        var folder = (await ide.ChildrenAsync(orders, token)).Single(node => node.Label == "Fields");
+
+        // Act and assert
+        var top = await CompleteAtMarkerAsync(ide, db, "oql", "SELECT | FROM orders o", token);
+        top.IsIncomplete.ShouldBeFalse();
+        var topFields = top.Items.Where(item => item.Kind == LanguageCompletionKind.Field).ToArray();
+        topFields.Select(item => item.Label).ShouldBe(["select", "['']", "items", "shipping", "total"]);
+        topFields[0].InsertText.ShouldBe("\"select\"");
+        topFields[1].InsertText.ShouldBe("o['']");
+        topFields[4].Detail.ShouldBe("number");
+        await using var external = await (await engine.OpenDatabaseAsync("smoke", token)).CreateSessionAsync(token);
+        await external.ExecuteAsync("INSERT INTO orders (KEY, VALUE) VALUES ('outside', {externalOnly: true})", cancellationToken: token);
+        (await ide.BranchAsync(folder, token)).Children.ShouldNotContain(node => node.Label == "externalOnly");
+        foreach (string text in new[] { "SELECT * FROM orders WHERE |", "SELECT * FROM orders ORDER BY |",
+            "SELECT total FROM orders GROUP BY |", "SELECT * FROM orders WHERE total IS NOT DISTINCT FROM |",
+            "SELECT o.| FROM orders AS o", "SELECT o.t| FROM orders o JOIN other ON KEY o.id" })
+        {
+            var result = await CompleteAtMarkerAsync(ide, db, "oql", text, token);
+            result.Items.ShouldContain(item => item.Kind == LanguageCompletionKind.Field && item.Label == "total");
+            result.Items.ShouldNotContain(item => item.Kind == LanguageCompletionKind.Field && item.Label == "unrelated");
+        }
+
+        var nested = await CompleteAtMarkerAsync(ide, db, "oql", "SELECT shipping.| FROM orders", token);
+        nested.Items.Select(item => item.Label).ShouldBe(["a.b", "city"]);
+        nested.Items[0].InsertText.ShouldBe("\"a.b\"");
+        var quoted = await CompleteAtMarkerAsync(ide, db, "oql", "SELECT * FROM orders o WHERE o.shipping['a.b'].|", token);
+        quoted.Items.ShouldHaveSingleItem().InsertText.ShouldBe("\"a\"\"b\"");
+        var array = await CompleteAtMarkerAsync(ide, db, "oql", "SELECT items.| FROM orders", token);
+        array.Items.ShouldBeEmpty();
+        var element = await CompleteAtMarkerAsync(ide, db, "oql", "SELECT o.items[0].| FROM orders o", token);
+        element.Items.ShouldHaveSingleItem().Label.ShouldBe("sku");
+        foreach (string text in new[] { "SELECT | FROM unknown", "SELECT | FROM Orders", "SELECT | FROM (SELECT * FROM orders) o" })
+        {
+            var result = await CompleteAtMarkerAsync(ide, db, "oql", text, token);
+            result.IsIncomplete.ShouldBeFalse();
+            result.Items.ShouldAllBe(item => item.Kind == LanguageCompletionKind.Keyword);
+        }
+
+        // Rolling back to the savepoint removes the uncommitted field from completion.
+        Success(await ide.ExecuteAsync(new("oql", "BEGIN; SAVEPOINT before_write; INSERT INTO orders (KEY, VALUE) VALUES ('b', {temporary: true});", db.Id), token));
+        (await CompleteAtMarkerAsync(ide, db, "oql", "SELECT | FROM orders", token)).Items.ShouldContain(item => item.Label == "temporary");
+        Success(await ide.ExecuteAsync(new("oql", "ROLLBACK TO SAVEPOINT before_write;", db.Id), token));
+        (await CompleteAtMarkerAsync(ide, db, "oql", "SELECT | FROM orders", token)).Items.ShouldNotContain(item => item.Label == "temporary");
+        Success(await ide.ExecuteAsync(new("oql", "ROLLBACK;", db.Id), token));
+    }
+
     /// <summary>An unbound document needs no server to analyze syntax or offer keywords.</summary>
     /// <returns>The local editing check.</returns>
     [Fact(DisplayName = "Cohesion Test [Tooling.Ide.Database] - Analyze: Should report only syntax with whole document UTF-16 ranges")]

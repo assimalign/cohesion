@@ -86,6 +86,11 @@ public sealed class DatabaseTool : ILanguageTool
     /// <inheritdoc />
     /// <exception cref="ObjectDisposedException">The tool has been disposed.</exception>
     public async ValueTask<IReadOnlyList<ToolNode>> GetChildrenAsync(ToolNodeId? parent, CancellationToken cancellationToken = default)
+        => (await GetBranchAsync(parent, cancellationToken).ConfigureAwait(false)).Children;
+
+    /// <inheritdoc />
+    /// <exception cref="ObjectDisposedException">The tool has been disposed.</exception>
+    public async ValueTask<TreeBranch> GetBranchAsync(ToolNodeId? parent, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
         lock (_gate)
@@ -93,23 +98,23 @@ public sealed class DatabaseTool : ILanguageTool
             ObjectDisposedException.ThrowIf(_disposed, this);
             if (parent == _root.Id)
             {
-                return [.. _connections.Values.Select(item => item.Parent)];
+                return new([.. _connections.Values.Select(item => item.Parent)]);
             }
         }
 
         if (parent is null)
         {
             await _local.ScanAsync(startPolling: true, cancellationToken).ConfigureAwait(false);
-            return [LocalDatabaseTree.Root, _root];
+            return new([LocalDatabaseTree.Root, _root]);
         }
 
         if (_local.Children(parent.Value) is { } children)
         {
-            return children;
+            return new(children);
         }
 
         DatabaseWorkspace workspace = Find(parent.Value);
-        return await workspace.RunAsync(() => workspace.GetChildrenAsync(parent.Value, cancellationToken), cancellationToken)
+        return await workspace.RunAsync(() => workspace.GetBranchAsync(parent.Value, cancellationToken), cancellationToken)
             .ConfigureAwait(false);
     }
 

@@ -68,6 +68,7 @@ and the document binding notifications are optional in version 1.
 | Method | Parameters | Success |
 | --- | --- | --- |
 | `cohesion/tree/children` | `toolId`, optional `parent` | Ordered nodes |
+| `cohesion/tree/branch` | `toolId`, optional `parent` | Ordered `children` and optional updated `parent` descriptor |
 | `cohesion/panel/open` | `toolId`, `nodeId`, `actionId` | Panel |
 | `cohesion/command/invoke` | `toolId`, `commandId`, `arguments`, optional `nodeId` and `panelId` | Optional panel, message, changed nodes and document instruction |
 | `cohesion/document/bind` | `uri`, `toolId`, `language`, `targetNodeId` | Notification that adds or replaces a binding |
@@ -116,7 +117,10 @@ Reusing an id replaces that panel's contents.
   expandability, actions and optional ordered `properties`. The details area shows
   Name, Type and the properties in order, followed by the description. The description
   also supplies the short text beside the tree label. Omit null descriptions and
-  properties from JSON. This optional member uses contract version 1. Use `isDefault`
+  properties from JSON. An item with `reloadOnExpand` uses `cohesion/tree/branch`
+  on each expansion. A matching parent in that response can update its description
+  and properties. The optional flag and branch method use contract version 1.
+  Use `isDefault`
   for the default action. An action with
   `invokesCommand` calls the command method with an arguments object, empty when
   appropriate. Other actions request a panel. When an action advertises

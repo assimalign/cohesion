@@ -42,7 +42,7 @@ metadata.
 
 - `src/` holds the `DatabaseTool.cs` entry point.
 - `src/Internal/Workspace/` manages database workspaces, the local database tree, and model icons.
-- `src/Internal/Metadata/` reads SQL and Graph catalog rows and keeps per-connection records keyed by catalog identity.
+- `src/Internal/Metadata/` reads SQL, Graph and Documents catalog rows and keeps per-connection records keyed by catalog identity.
 - `src/Internal/Language/` provides syntax analysis, completion and hover for query documents.
 - `src/Internal/Query/` runs queries, splits scripts, and formats result values.
 - `src/Internal/Blob/` implements blob browsing and reports transfer progress.
@@ -171,8 +171,55 @@ workspace attaches property keys to their definitions by identity. On database e
 database has set a type. Its details show the mode and canonical definition. A label or
 relationship type can preview its first 100 matches. SQL and GQL previews double embedded
 quotes in each server-provided identifier, and their node ids escape each segment. An
-incoming node id selects a registered preview. Documents uses `GetCollectionsAsync`.
+incoming node id selects a registered preview.
 An unavailable catalog produces **Catalog unavailable** under the requested node.
+
+### Documents catalog
+
+Each catalog load reads `COHESION_SCHEMA.COLLECTIONS` and `COHESION_SCHEMA.INDEXES`
+once through `DocumentConnection.QueryAsync`. A collection keeps its **Select first 100
+documents** action and displays its catalog, owner, owning schema and index count.
+It lists **Fields** first, followed by **Indexes**.
+
+Expanding **Fields** reads `COHESION_SCHEMA.FIELDS WHERE COLLECTION_NAME = @name`.
+The engine pushes that equality into sampling for one collection. A folder starts
+with no count. Its expansion response includes the folder's updated details and
+the count of top-level paths. The field sample covers the first 1,000 visible documents
+in ordinal ID order, with a maximum depth of 16 and at most 4,096 path-and-kind rows
+per collection. Folder details report the sample size and completeness flags. The
+path list flag applies within the depth limit. A sample with zero path rows supplies
+no size or completeness flags. The folder records that the sample returned no paths
+and can be opened again after a write.
+
+The tree groups each rendered path's rows by path and shows its kinds and sampled
+document counts. The parent is the longest sampled prefix at an actual path step.
+Bare and double-quoted object names use `.` between them. Doubled `""` represents
+one quote in a name. Array elements and empty names use the attached steps `[*]`
+and `['']`. The reader checks the step count against `FIELD_DEPTH`. A path through an
+array can have overlapping counts for different kinds, and a capped path list can
+omit kinds. When the rows cannot yield an exact path total, the **Documents** property
+reports each returned kind's count.
+
+The **Indexes** folder lists the ordered key paths and shows the unique and include
+missing flags. An empty **Indexes** folder has no children.
+
+An `ExecutionFailure` with the single `CD01002` diagnostic from the `COLLECTIONS`
+query identifies an older server that cannot resolve that source. That catalog load
+uses `GetCollectionsAsync` and displays collection leaves with their preview action.
+Other wire errors follow the usual catalog failure path.
+
+The workspace shares a cached catalog and per-collection samples between the tree
+and OQL completion. Opening a database branch anew and successful collection or
+index DDL clear the catalog, collection names and every field sample. DDL also
+reports the database node through `WatchChangesAsync`. OQL INSERT, UPSERT, UPDATE,
+DELETE and MERGE invalidate all field samples, including when a lost acknowledgement
+leaves the outcome of a write unknown. BEGIN, COMMIT, ROLLBACK and ROLLBACK
+TO invalidate samples when the visible snapshot can change. A data invalidation leaves
+open branches in place. Reopening a Fields folder or requesting completion uses the
+new sample. Both shells use the reloadable branch response to apply updated folder
+details at expansion time.
+
+### Query execution
 
 `database.query.new` opens a document with the database id and `sql`, `oql` or `gql`. File names
 and extensions play no role. Selection offsets form a half-open UTF-16 range. The shared
@@ -225,8 +272,14 @@ The tree and the editor share a column cache for tables and views. A first colum
 request can read just the columns, leaving constraints and indexes for tree expansion.
 Table hover lists up to 30 columns with the same summaries used by the tree. Graph
 patterns select label or relationship definitions, and a declared variable limits
-property keys to its definition. The source is `SHOW PROPERTY KEYS`. The Documents
-client supplies collection names. No document fields are inferred.
+property keys to its definition. The source is `SHOW PROPERTY KEYS`. OQL uses the
+first FROM collection's sample for projections, predicates, grouping and ordering.
+A dot following the source alias offers the root fields. A dot following an object
+path offers its direct fields. A concrete array index resolves through the sampled
+element step. The `[*]` sample notation has no OQL expression syntax. An empty root
+property is inserted as an alias-qualified bracket access. After a dot the editor
+offers fields that have valid member names. Names compare by exact ordinal spelling
+and use OQL identifier quoting on insertion.
 
 Only a holder of the workspace gate loads or invalidates metadata. If the gate is busy
 for 1.5 seconds, the editor reads already published results without using the wire.

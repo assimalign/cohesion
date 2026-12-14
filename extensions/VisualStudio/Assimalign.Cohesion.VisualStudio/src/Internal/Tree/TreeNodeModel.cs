@@ -22,10 +22,9 @@ internal sealed class TreeNodeModel : NotifyPropertyChangedObject
     {
         Id = node.Id;
         Label = node.Label;
-        Description = node.Description;
         Icon = node.Icon;
-        Details = [new("Name", node.Label), new("Type", node.Context),
-            .. (node.Properties ?? []).Select(property => new TreeProperty(property.Name, property.Value))];
+        ReloadOnExpand = node.ReloadOnExpand;
+        UpdateDetails(node);
         Actions = node.Actions.Select(action => new TreeAction(action.Title, action.Icon, action.IsDefault,
             new AsyncCommand((_, _, token) => tree.InvokeAsync(tool, this, action, token)))).ToArray();
         DefaultAction = Actions.FirstOrDefault(action => action.IsDefault)?.Command;
@@ -47,14 +46,16 @@ internal sealed class TreeNodeModel : NotifyPropertyChangedObject
 
     internal bool NeedsLoad => !Loaded && Pending is null;
 
-    [DataMember]
-    public string Label { get; } = "Loading…";
+    internal bool ReloadOnExpand { get; }
 
     [DataMember]
-    public string? Description { get; }
+    public string Label { get; init; } = "Loading…";
 
     [DataMember]
-    public TreeProperty[] Details { get; } = [];
+    public string? Description { get; private set => SetProperty(ref field, value); }
+
+    [DataMember]
+    public TreeProperty[] Details { get; private set => SetProperty(ref field, value); } = [];
 
     [DataMember]
     public string Icon { get; } = "info";
@@ -84,6 +85,13 @@ internal sealed class TreeNodeModel : NotifyPropertyChangedObject
 
     [DataMember]
     public AsyncCommand? DefaultAction { get; }
+
+    internal void UpdateDetails(ToolNode node)
+    {
+        Description = node.Description;
+        Details = [new("Name", node.Label), new("Type", node.Context),
+            .. (node.Properties ?? []).Select(property => new TreeProperty(property.Name, property.Value))];
+    }
 
     internal IEnumerable<TreeNodeModel> Descendants()
     {

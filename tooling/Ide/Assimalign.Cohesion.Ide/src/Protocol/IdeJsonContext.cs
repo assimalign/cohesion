@@ -30,6 +30,7 @@ namespace Assimalign.Cohesion.Ide;
 [JsonSerializable(typeof(DocumentBind))]
 [JsonSerializable(typeof(DocumentUnbind))]
 [JsonSerializable(typeof(TreeChildren))]
+[JsonSerializable(typeof(TreeBranch))]
 [JsonSerializable(typeof(TreeChanged))]
 [JsonSerializable(typeof(ProgressNotification))]
 [JsonSerializable(typeof(PanelOpen))]

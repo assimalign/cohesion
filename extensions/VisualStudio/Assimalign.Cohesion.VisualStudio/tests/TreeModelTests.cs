@@ -87,6 +87,36 @@ public sealed class TreeModelTests
         tree.GetLabel("other", "child").ShouldBeNull();
     }
 
+    /// <summary>Reopening a reloadable branch updates its children and its own details.</summary>
+    /// <returns>The expansion check.</returns>
+    [Fact(DisplayName = "Cohesion Test [VisualStudio] - Expand: Should update a reloadable branch after reopening")]
+    public async Task Expand_WithReloadableChildren_ShouldRefreshOnReopenAsync()
+    {
+        // Arrange
+        int reads = 0;
+        var descriptor = new ToolNode("fields", "Fields", "folder", true, "fields", [], ReloadOnExpand: true);
+        TreeModel tree = CreateModel(_ => Task.FromResult<IReadOnlyList<ToolNode>>([descriptor]), branch: request =>
+        {
+            request.Parent.ShouldBe(descriptor.Id);
+            var updated = descriptor with { Description = reads.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                Properties = [new("Sampled documents", "1")] };
+            return Task.FromResult(new TreeBranch(++reads == 1 ? [] : [new("field", "city", "column", false, "field", [])], updated));
+        });
+        await tree.InitializeAsync([new("tool", "Tool", "database")], CancellationToken.None);
+        var folder = tree.Roots.Single();
+
+        // Act and assert
+        folder.Expanded = true;
+        folder.Description.ShouldBe("0");
+        folder.Children.Single().Id.ShouldBeNull();
+        folder.Expanded = false;
+        folder.Expanded = true;
+        reads.ShouldBe(2);
+        folder.Description.ShouldBe("1");
+        folder.Details.Last().ShouldBe(new("Sampled documents", "1"));
+        folder.Children.Single().Label.ShouldBe("city");
+    }
+
     /// <summary>
     /// Cancelling a refresh must retain both cached data and the subscription to later changes.
     /// </summary>
@@ -197,12 +227,13 @@ public sealed class TreeModelTests
     }
 
     private static TreeModel CreateModel(Func<TreeChildren, Task<IReadOnlyList<ToolNode>>> children,
-        Action<string, ToolNodeId, ToolAction>? invoke = null)
+        Action<string, ToolNodeId, ToolAction>? invoke = null, Func<TreeChildren, Task<TreeBranch>>? branch = null)
         => new((request, _) => children(request),
             (tool, id, action, _) =>
             {
                 invoke?.Invoke(tool, id, action);
                 return Task.CompletedTask;
             },
-            _ => Task.CompletedTask, () => { }, (run, token) => run(token));
+            _ => Task.CompletedTask, () => { }, (run, token) => run(token),
+            async (request, _) => branch is null ? new(await children(request)) : await branch(request));
 }

@@ -133,6 +133,9 @@ internal sealed class HostClient : IAsyncDisposable
     internal Task<IReadOnlyList<ToolNode>> GetChildrenAsync(TreeChildren request, CancellationToken cancellationToken = default) =>
         CallAsync("cohesion/tree/children", request, _json.TreeChildren, _json.ToolNodeList, cancellationToken);
 
+    internal Task<TreeBranch> GetBranchAsync(TreeChildren request, CancellationToken cancellationToken = default) =>
+        CallAsync("cohesion/tree/branch", request, _json.TreeChildren, _json.TreeBranch, cancellationToken);
+
     internal Task<ToolPanel> OpenPanelAsync(PanelOpen request, CancellationToken cancellationToken = default) =>
         CallAsync("cohesion/panel/open", request, _json.PanelOpen, _json.ToolPanel, cancellationToken);
 
