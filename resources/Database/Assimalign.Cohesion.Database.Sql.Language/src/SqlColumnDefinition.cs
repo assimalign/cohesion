@@ -25,10 +25,12 @@ public sealed class SqlColumnDefinition
     /// <param name="resolvedType">The resolved built-in type, or null for an engine-resolved domain.</param>
     /// <param name="isExplicitlyNullable">Whether a NULL declaration was written, for table-constraint conflict checking.</param>
     /// <param name="typeName">The decoded type name retained by the parser.</param>
+    /// <param name="generationExpression">The stored generation expression, when present.</param>
     internal SqlColumnDefinition(string columnName, string dataType, bool isNullable, bool isPrimaryKey, SqlExpression? defaultValue,
         IReadOnlyList<SqlConstraintDefinition>? constraints = null, string? collationName = null, DatabaseTypeInfo? resolvedType = null, SqlIdentityDefinition? identity = null,
-        bool isExplicitlyNullable = false, string? typeName = null)
+        bool isExplicitlyNullable = false, string? typeName = null, SqlExpression? generationExpression = null)
     {
+        GenerationExpression = generationExpression;
         Identity = identity;
         ColumnName = columnName;
         DataType = dataType;
@@ -77,6 +79,9 @@ public sealed class SqlColumnDefinition
     /// </summary>
     public SqlExpression? DefaultValue { get; }
 
+    /// <summary>Gets the expression in GENERATED ALWAYS AS (...) STORED, or null for other columns.</summary>
+    public SqlExpression? GenerationExpression { get; }
+
     /// <summary>Gets the identity facet, or null for an ordinary column.</summary>
     public SqlIdentityDefinition? Identity { get; }
 
@@ -95,6 +100,7 @@ public sealed class SqlColumnDefinition
             _target = value;
         }
 
+        public SqlExpression? GenerationExpression => _target.GenerationExpression;
         public string ColumnName => _target.ColumnName;
         public string DataType => _target.DataType;
         public global::Assimalign.Cohesion.Database.Types.DatabaseTypeInfo? ResolvedType => _target.ResolvedType;

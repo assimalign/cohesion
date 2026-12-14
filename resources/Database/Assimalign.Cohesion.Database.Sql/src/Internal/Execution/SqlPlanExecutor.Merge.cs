@@ -140,8 +140,9 @@ internal sealed partial class SqlPlanExecutor
                             await PrepareSubqueriesAsync(expression, candidate.Values, statement, cancellationToken).ConfigureAwait(false);
                             values[ordinal] = expression.Kind == SqlBoundExpressionKind.DefaultItem
                                 ? ResolveColumnDefault(plan.Table, ordinal, bound.DefaultValues[ordinal], statement, cancellationToken)
-                                : CoerceForColumn(evaluator.Evaluate(expression, candidate.Values, copySharedBinary: true), plan.Table.Columns[ordinal]);
+                                : CoerceInput(evaluator.Evaluate(expression, candidate.Values, copySharedBinary: true), plan.Table, ordinal);
                         }
+                        if (bound.Generated is not null) { ComputeGenerated(bound, values, evaluator); }
                         CheckDomains(bound, values, evaluator, action.Assignments.Select(assignment => assignment.Ordinal).ToArray());
                     }
                     else if (action.Action == SqlMergeAction.Insert)
@@ -174,13 +175,14 @@ internal sealed partial class SqlPlanExecutor
                             var expression = action.InsertValues[index];
                             if (expression.Kind == SqlBoundExpressionKind.DefaultItem) { continue; }
                             int ordinal = action.InsertOrdinals[index];
-                            values[ordinal] = CoerceForColumn(proposed[index], plan.Table.Columns[ordinal]);
+                            values[ordinal] = CoerceInput(proposed[index], plan.Table, ordinal);
                             assigned[ordinal] = true;
                         }
                         for (int ordinal = 0; ordinal < values.Length; ordinal++)
                         {
                             if (!assigned[ordinal]) { values[ordinal] = ResolveColumnDefault(plan.Table, ordinal, bound.DefaultValues[ordinal], statement, cancellationToken); }
                         }
+                        if (bound.Generated is not null) { ComputeGenerated(bound, values, evaluator); }
                         CheckDomains(bound, values, evaluator);
                     }
                     var memory = statement.Metrics.DmlMemory(_definitions.StatementMemoryBudget)!;

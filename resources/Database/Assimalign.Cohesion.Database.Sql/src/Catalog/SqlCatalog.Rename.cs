@@ -110,8 +110,9 @@ public sealed partial class SqlCatalog
         return RenameCoreAsync(expected, columnName, newName, checkExpressions, publication, cancellationToken);
     }
 
-    private ValueTask<SqlCatalogTable> RenameCoreAsync(SqlCatalogTable expected, string? columnName, string newName,
-        IReadOnlyDictionary<string, string> checkExpressions, SqlCatalogScriptPublication? publication, CancellationToken cancellationToken)
+    internal ValueTask<SqlCatalogTable> RenameCoreAsync(SqlCatalogTable expected, string? columnName, string newName,
+        IReadOnlyDictionary<string, string> checkExpressions, SqlCatalogScriptPublication? publication, CancellationToken cancellationToken,
+        IReadOnlyList<SqlCatalogColumn>? rewrittenColumns = null)
     {
         ArgumentNullException.ThrowIfNull(expected);
         ArgumentNullException.ThrowIfNull(checkExpressions);
@@ -146,7 +147,8 @@ public sealed partial class SqlCatalog
             }
             var checks = expected.Constraints.Where(constraint => constraint.Kind == SqlCatalogConstraintKind.Check).ToArray();
             var partials = _indexes.Values.Where(slot => slot.Index.TableObjectId == expected.ObjectId && slot.Index.Predicate is not null).Select(slot => slot.Index).ToArray();
-            if (checks.Length + partials.Length != checkExpressions.Count || checks.Select(check => check.Name).Concat(partials.Select(index => index.Name))
+            if (expected.HasGeneratedColumns && rewrittenColumns is null ||
+                checks.Length + partials.Length != checkExpressions.Count || checks.Select(check => check.Name).Concat(partials.Select(index => index.Name))
                 .Any(name => !checkExpressions.TryGetValue(name, out var text) || string.IsNullOrWhiteSpace(text)))
             {
                 throw new SqlCatalogException("CS05060", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SqlCatalogRenameCoreAsyncSqlCatalog2, expected.Name));
@@ -169,7 +171,8 @@ public sealed partial class SqlCatalog
                     References(constraint) ? constraint.ReferencedColumns.Select(RenameColumn).ToArray() : constraint.ReferencedColumns,
                     own && constraint.Kind == SqlCatalogConstraintKind.Check ? checkExpressions[constraint.Name] : constraint.CheckExpression,
                     constraint.OnDelete, constraint.CheckFunctionCalls, constraint.OnUpdate)).ToArray();
-                var columns = own && columnName is not null ? table.Columns.Select(column => new SqlCatalogColumn(
+                var columns = own && rewrittenColumns is not null ? rewrittenColumns :
+                    own && columnName is not null ? table.Columns.Select(column => new SqlCatalogColumn(
                     RenameColumn(column.Name), column.Type, column.IsNullable, column.DefaultLiteral, column.Collation,
                     column.DomainName, column.DefaultFunctionCalls, column.Identity, column.MissingValueLiteral) { RecastDefault = column.RecastDefault }).ToArray() : table.Columns;
                 var replacement = new SqlCatalogTable(table.ObjectId, table.Schema, own && columnName is null ? newName : table.Name,

@@ -37,6 +37,11 @@ public sealed partial class SqlQueryParser
             SkipQueryRemainder(ref lexer);
             bool check = _declarationExpression == DeclarationExpressionKind.Check;
             int end = IsAtEnd(ref lexer) ? _lastTokenEnd : lexer.Current.Position;
+            if (_declarationExpression == DeclarationExpressionKind.Generation)
+            {
+                AddSyntaxDiagnostic(start, end, ErrorMessages.GenerationSubquery, "CS03087");
+                return EmptyWithQuery();
+            }
             AddSyntaxDiagnostic(start, end, check ? ErrorMessages.CheckSubquery : ErrorMessages.DefaultSubquery,
                 check ? "CS01075" : "CS01076");
             return EmptyWithQuery();

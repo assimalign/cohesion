@@ -267,7 +267,7 @@ internal sealed partial class SqlPlanExecutor
     private static bool AssignsReferenceColumn(SqlCatalogTable table, SqlCatalogConstraint constraint,
         IReadOnlyList<(int Ordinal, SqlBoundExpression Value)>? assignments)
     {
-        if (assignments is null) { return true; }
+        if (assignments is null || table.HasGeneratedColumns) { return true; }
         for (int i = 0; i < assignments.Count; i++)
         {
             if (constraint.ReferencedColumns!.Contains(table.Columns[assignments[i].Ordinal].Name,
@@ -611,11 +611,14 @@ internal sealed partial class SqlPlanExecutor
             return;
         }
 
-        if (ordinals is null)
+        if (ordinals is null || bound.Generated is not null)
         {
             foreach (var domain in bound.Domains)
             {
-                CheckDomain(bound.Table, domain, values, evaluator);
+                if (ordinals is null || bound.Table.Columns[domain.Ordinal].Generation is not null || Array.IndexOf(ordinals, domain.Ordinal) >= 0)
+                {
+                    CheckDomain(bound.Table, domain, values, evaluator);
+                }
             }
 
             return;
@@ -1324,6 +1327,13 @@ internal sealed partial class SqlPlanExecutor
             for (int column = 0; column < definition.Columns.Count; column++)
             {
                 int childOrdinal = FindColumnOrdinal(table, definition.Columns[column]);
+                if (table.Columns[childOrdinal].Generation is not null &&
+                    (definition.OnDelete is SqlReferentialAction.SetNull or SqlReferentialAction.SetDefault ||
+                     definition.OnUpdate is SqlReferentialAction.Cascade or SqlReferentialAction.SetNull or SqlReferentialAction.SetDefault))
+                {
+                    throw new SqlExecutionException(SqlExecutionException.InvalidForeignKeyCode, string.Format(
+                        System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.GeneratedReference, name, definition.Columns[column]));
+                }
                 int parentOrdinal = FindColumnOrdinal(parent, definition.ReferencedColumns[column]);
                 if (table.Columns[childOrdinal].Type.Type != parent.Columns[parentOrdinal].Type.Type)
                 {
@@ -1442,7 +1452,7 @@ internal sealed partial class SqlPlanExecutor
 
             // A call's arguments were matched against its overloads when the statement was planned
             // (DDL) or the persisted predicate was bound (open); here only its function is checked.
-            var called = expression is SqlFunctionCallExpression function ? CheckFunction(function) : null;
+            var called = expression is SqlFunctionCallExpression function ? CheckFunction(_scope, function) : null;
 
             // Each child is visited once, with the requirement its position puts on it: the operands
             // of AND, OR and NOT are Boolean, and so are COALESCE's arguments and a CASE's results
@@ -1662,19 +1672,21 @@ internal sealed partial class SqlPlanExecutor
         /// function that is not immutable.
         /// </exception>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private SqlScalarFunction? CheckFunction(SqlFunctionCallExpression call)
+        internal static SqlScalarFunction? CheckFunction(SqlExpressionEvaluator scope, SqlFunctionCallExpression call, string? generatedColumn = null)
         {
             if (SqlStandardLibrary.IsEvaluatorForm(call.FunctionName))
             {
                 return null;
             }
 
-            if (_scope.ResolveFunction(call) is not SqlScalarFunction function)
+            if (scope.ResolveFunction(call) is not SqlScalarFunction function)
             {
+                if (generatedColumn is not null) { throw InvalidGeneration(generatedColumn); }
                 throw new SqlExecutionException(SqlExecutionException.UnsupportedCode, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.CheckFunctionUnsupported, call.FunctionName));
             }
             if (function.Volatility != SqlFunctionVolatility.Immutable)
             {
+                if (generatedColumn is not null) { throw InvalidGeneration(generatedColumn); }
                 throw new SqlExecutionException(SqlExecutionException.InvalidDefinitionCode,
                     string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.CheckFunctionVolatility, call.FunctionName, (function.Volatility == SqlFunctionVolatility.Stable ? "STABLE" : "VOLATILE")));
             }

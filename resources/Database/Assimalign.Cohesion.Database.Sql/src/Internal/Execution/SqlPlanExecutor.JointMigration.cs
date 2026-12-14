@@ -33,13 +33,21 @@ internal sealed partial class SqlPlanExecutor
             (Declaration: table, Plan: (SqlCreateTablePlan)planner.Plan(
                 SqlQueryRequest.FromSql(SqlSchemaStatementRenderer.CreateTable(table), null,
                     SqlQueryRequest.CeilingParserOptions).Statement.SqlExpression))).ToArray();
-        var shapes = plans.Select((pair, index) => new SqlCatalogTable(
-            image.TryGetTable(SqlPlanner.DefaultSchema, pair.Plan.Name, out var previous) ? previous.ObjectId : (ulong)long.MaxValue - (ulong)index,
-            pair.Plan.Schema, pair.Plan.Name, pair.Plan.Columns, pair.Plan.PrimaryKey,
-            DatabaseObjectOwner.Schema, schema.Name)).ToArray();
+        var shapes = plans.Select((pair, index) =>
+        {
+            bool exists = image.TryGetTable(SqlPlanner.DefaultSchema, pair.Plan.Name, out var previous);
+            var columns = exists && previous.HasGeneratedColumns
+                ? PreserveJointGeneration(previous, pair.Plan.Columns, cancellationToken) : pair.Plan.Columns;
+            return new SqlCatalogTable(exists ? previous.ObjectId : (ulong)long.MaxValue - (ulong)index,
+                pair.Plan.Schema, pair.Plan.Name, columns, pair.Plan.PrimaryKey, DatabaseObjectOwner.Schema, schema.Name);
+        }).ToArray();
         var dropped = image.Tables.Where(table => IsTarget(table) &&
             !schema.Tables.Any(target => target.Name.Equals(table.Name, StringComparison.OrdinalIgnoreCase))).ToArray();
-        foreach (var table in dropped) { EnsureNoViewReads(table); }
+        foreach (var table in dropped)
+        {
+            RefuseGeneratedReplacement(table);
+            EnsureNoViewReads(table);
+        }
         var all = image.Tables.Where(table => !IsTarget(table)).Concat(shapes).ToArray();
         var indexes = new List<SqlCatalogIndex>();
         var scripted = _catalog.Scripts.SelectMany(receipt => receipt.Objects).ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -111,9 +119,7 @@ internal sealed partial class SqlPlanExecutor
                 var column = table.Columns[ordinal];
                 if (old?.FindColumn(column.Name) is { } previous)
                 {
-                    bool changed = previous.Type.Type != column.Type.Type || previous.Type.MaxLength != column.Type.MaxLength ||
-                        previous.Type.Precision != column.Type.Precision || previous.Type.Scale != column.Type.Scale ||
-                        !string.Equals(previous.DomainName, column.DomainName, StringComparison.OrdinalIgnoreCase) || previous.Collation != column.Collation;
+                    bool changed = JointTypeChanged(previous, column);
                     if (changed) { EnsureNoViewReads(old, column.Name, rename: true); }
                     values[ordinal] = changed ? planner.PlanMigrationConversion(old, column) : new SqlBoundColumn(FindColumnOrdinal(old, column.Name));
                 }
@@ -167,6 +173,7 @@ internal sealed partial class SqlPlanExecutor
                     return !SqlMigrationScriptGenerator.RequiresTypeRewrite(previous.Type, previous.DomainName, column.Type, column.DomainName) &&
                         previous.Collation == column.Collation && previous.Identity == column.Identity;
                 });
+            if (!keepsOwner && old is not null) { RefuseGeneratedReplacement(old); }
             if (keepsOwner)
             {
                 var columns = table.Columns.Select(column =>
@@ -176,7 +183,7 @@ internal sealed partial class SqlPlanExecutor
                     return new SqlCatalogColumn(column.Name, column.Type, column.IsNullable, column.DefaultLiteral,
                         column.Collation, column.DomainName, sameDefault ? previous!.DefaultFunctionCalls : column.DefaultFunctionCalls,
                         previous?.Identity ?? column.Identity, previous is null ? column.DefaultLiteral : previous.MissingValueLiteral)
-                        { RecastDefault = sameDefault && previous!.RecastDefault };
+                        { RecastDefault = sameDefault && previous!.RecastDefault, Generation = column.Generation };
                 }).ToArray();
                 var droppedOrdinals = old!.DroppedColumnOrdinals.Concat(old.Columns.Select((column, ordinal) => (column, ordinal))
                     .Where(item => table.FindColumn(item.column.Name) is null).Select(item => old.GetPhysicalOrdinal(item.ordinal))).ToArray();
@@ -527,6 +534,54 @@ internal sealed partial class SqlPlanExecutor
             if (failures.Count != before) { throw new AggregateException(failures); }
         }
     }
+
+    // A typed column describes the storage shape only. Restore the SQL facet
+    // before binding constraints, including foreign keys with assignment actions.
+    private SqlCatalogColumn[] PreserveJointGeneration(SqlCatalogTable previous, IReadOnlyList<SqlCatalogColumn> target,
+        CancellationToken cancellationToken)
+    {
+        var columns = target.ToArray();
+        var ordinals = columns.Select((column, ordinal) => (column.Name, ordinal))
+            .ToDictionary(pair => pair.Name, pair => pair.ordinal, StringComparer.OrdinalIgnoreCase);
+        foreach (var assignment in _definitions.Get(previous, cancellationToken).Generated!)
+        {
+            var generated = previous.Columns[assignment.Ordinal];
+            int ordinal = RequireSameType(generated);
+            foreach (int input in assignment.Inputs) { RequireSameType(previous.Columns[input]); }
+            if (columns[ordinal].DefaultLiteral is not null || columns[ordinal].Identity is not null)
+            {
+                throw JointGenerationDependency(previous, generated.Name);
+            }
+            columns[ordinal] = columns[ordinal].WithGeneration(generated.Generation);
+        }
+        return columns;
+
+        int RequireSameType(SqlCatalogColumn column)
+        {
+            if (!ordinals.TryGetValue(column.Name, out int ordinal) || JointTypeChanged(column, columns[ordinal]))
+            {
+                throw JointGenerationDependency(previous, column.Name);
+            }
+            return ordinal;
+        }
+    }
+
+    private static bool JointTypeChanged(SqlCatalogColumn previous, SqlCatalogColumn column)
+        => previous.Type.Type != column.Type.Type || previous.Type.MaxLength != column.Type.MaxLength ||
+            previous.Type.Precision != column.Type.Precision || previous.Type.Scale != column.Type.Scale ||
+            !string.Equals(previous.DomainName, column.DomainName, StringComparison.OrdinalIgnoreCase) || previous.Collation != column.Collation;
+
+    private static void RefuseGeneratedReplacement(SqlCatalogTable table)
+    {
+        if (table.HasGeneratedColumns)
+        {
+            throw JointGenerationDependency(table, table.Columns.First(column => column.Generation is not null).Name);
+        }
+    }
+
+    private static SqlPlanningException JointGenerationDependency(SqlCatalogTable table, string column)
+        => new(SqlExecutionException.DependentObjectsCode, string.Format(CultureInfo.CurrentCulture,
+            ErrorMessages.JointGeneratedDependency, table.Schema, table.Name, column));
 
     private static bool NeedsJointRowValidation(SqlCatalogTable previous, SqlCatalogTable target)
         => target.Columns.Any(column => NeedsJointColumnValidation(previous, column)) ||

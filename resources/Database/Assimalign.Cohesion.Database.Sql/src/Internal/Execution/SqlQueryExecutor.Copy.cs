@@ -29,25 +29,35 @@ internal sealed partial class SqlQueryExecutor
         }
         if (Bind("*") is not SqlSelectPlan source)
         { throw new SqlExecutionException("CK00001", ErrorMessages.CopyPhysicalTableRequired); }
-        var columns = copy.Columns.Count == 0 ? source.Table.Columns.Select(column => column.Name).ToArray() : copy.Columns.ToArray();
-        var available = source.Table.Columns.ToDictionary(column => column.Name, column => column.Name, StringComparer.OrdinalIgnoreCase);
+        // PostgreSQL CopyGetAttnums omits generated attributes only in the
+        // implicit list. Keep them in the lookup for the explicit-list diagnostic.
+        var columns = copy.Columns.Count == 0
+            ? source.Table.Columns.Where(column => column.Generation is null).Select(column => column.Name).ToArray()
+            : copy.Columns.ToArray();
+        var available = source.Table.Columns.ToDictionary(column => column.Name, StringComparer.OrdinalIgnoreCase);
         var unique = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         for (int i = 0; i < columns.Length; i++)
         {
-            if (!available.TryGetValue(columns[i], out string? column))
+            if (!available.TryGetValue(columns[i], out var column))
             {
                 throw new SqlPlanningException("CS01015", string.Format(System.Globalization.CultureInfo.CurrentCulture,
                     ErrorMessages.ColumnNameMissing, source.Table.Schema, source.Table.Name, columns[i]), copy.Location);
             }
-            if (!unique.Add(column)) { throw new SqlExecutionException("CS01071", ErrorMessages.CopyColumnInvalid, location: copy.Location); }
-            columns[i] = column;
+            if (column.Generation is not null)
+            {
+                throw new SqlPlanningException(SqlEvaluationException.ColumnReferenceNotAllowedCode,
+                    string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.CopyGeneratedColumn, column.Name), copy.Location);
+            }
+            if (!unique.Add(column.Name)) { throw new SqlExecutionException("CS01071", ErrorMessages.CopyColumnInvalid, location: copy.Location); }
+            columns[i] = column.Name;
         }
         var forced = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (string column in copy.Options.ForceQuote)
         {
             if (!unique.Contains(column) || !forced.Add(column)) { throw new SqlExecutionException("CS01071", ErrorMessages.CopyColumnInvalid); }
         }
-        var projections = BindCopyCasts(source.Table.Columns, columns, columns, collation, functions, cancellationToken);
+        // An all-generated table still exports one empty record per visible row.
+        SqlProjection[] projections = columns.Length == 0 ? [] : BindCopyCasts(source.Table.Columns, columns, columns, collation, functions, cancellationToken);
         var plan = source with { Projections = projections };
         var executor = new SqlPlanExecutor(_storage, _catalog, _indexManager, _definitions);
         return executor.CopyToAsync(plan, copy.Options, destination, statement, cancellationToken);

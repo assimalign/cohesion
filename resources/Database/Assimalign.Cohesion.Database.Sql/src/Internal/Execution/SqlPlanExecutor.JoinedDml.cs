@@ -51,9 +51,10 @@ internal sealed partial class SqlPlanExecutor
                 // Assignments evaluate against the ORIGINAL row (SQL semantics).
                 updated[ordinal] = expression.Kind == SqlBoundExpressionKind.DefaultItem
                     ? ResolveColumnDefault(plan.Table, ordinal, bound.DefaultValues[ordinal], statement, cancellationToken)
-                    : CoerceForColumn(evaluator.Evaluate(expression, input, copySharedBinary: true), plan.Table.Columns[ordinal]);
+                    : CoerceInput(evaluator.Evaluate(expression, input, copySharedBinary: true), plan.Table, ordinal);
             }
 
+            if (bound.Generated is not null) { ComputeGenerated(bound, updated, evaluator); }
             if (assigned is not null)
             {
                 CheckDomains(bound, updated, evaluator, assigned);

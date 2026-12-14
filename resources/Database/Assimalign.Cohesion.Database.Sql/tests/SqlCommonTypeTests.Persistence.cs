@@ -127,7 +127,7 @@ public sealed partial class SqlCommonTypeTests
     [InlineData("CREATE DOMAIN d AS INT DEFAULT COALESCE(1, 'x')", "CS03301")]
     [InlineData("ALTER DOMAIN d SET DEFAULT COALESCE(1, 'x')", "CS00003")]
     [InlineData("CREATE INDEX ix_expr ON t((COALESCE(n,1)))", "CS00003")]
-    [InlineData("CREATE TABLE generated(n INT, g DECIMAL GENERATED ALWAYS AS (CASE WHEN n > 0 THEN n ELSE 2.5 END) STORED)", "CK00001")]
+    [InlineData("CREATE TABLE generated(n INT, g DECIMAL GENERATED ALWAYS AS (CASE WHEN n > 0 THEN n ELSE 2.5 END) VIRTUAL)", "CK00001")]
     public async Task Declare_UnsupportedForms_ShouldRetainRefusals(string sql, string code)
     {
         // Arrange

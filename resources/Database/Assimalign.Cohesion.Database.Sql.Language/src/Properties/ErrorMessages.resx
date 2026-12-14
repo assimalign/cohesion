@@ -221,4 +221,8 @@
   <data name="HavingSelectLock" xml:space="preserve"><value>FOR UPDATE and FOR SHARE cannot lock a SELECT with HAVING.</value></data>
   <data name="LockTargetExpected" xml:space="preserve"><value>an unqualified table name or alias in the OF list</value></data>
   <data name="LockedExpected" xml:space="preserve"><value>LOCKED after SKIP</value></data>
+  <data name="GenerationModeInvalid" xml:space="preserve"><value>A generation expression requires GENERATED ALWAYS AS in CREATE TABLE or ADD COLUMN.</value></data>
+  <data name="GenerationConflict" xml:space="preserve"><value>A generated column cannot specify an identity or a second generation expression.</value></data>
+  <data name="GenerationDefaultConflict" xml:space="preserve"><value>A generated column cannot specify a DEFAULT.</value></data>
+  <data name="GenerationSubquery" xml:space="preserve"><value>A generation expression cannot contain a subquery.</value></data>
 </root>
