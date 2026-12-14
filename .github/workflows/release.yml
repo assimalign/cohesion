@@ -2,7 +2,7 @@
 #
 # A published GitHub Release stages packages in GitHub Packages and ships both editor previews.
 # For just the extensions, dispatch on main with extensions_only=true and no tag. The default
-# dry run builds and uploads all seven VSIX files without entering the Marketplace environments.
+# dry run tests the IDE host and builds, tests and uploads all seven VSIX files.
 # Public promotion is a separate manual dispatch from the default branch, naming the published
 # release tag and explicitly enabling the `promote` input. The release tag must match the complete
 # centrally declared CohesionVersion, including any prerelease suffix. Each path validates and
@@ -629,9 +629,17 @@ jobs:
       commit: ${{ needs.prepare.outputs.commit }}
       marketplace_version: ${{ needs.resolve-marketplace.outputs.vscode }}
 
+  test-ide:
+    name: test the IDE host
+    needs: prepare
+    if: github.event_name == 'release' || inputs.extensions_only
+    uses: ./.github/workflows/tooling-ide.yml
+    with:
+      commit: ${{ needs.prepare.outputs.commit }}
+
   publish-visual-studio-preview:
     name: publish Visual Studio preview
-    needs: [prepare, resolve-marketplace, build-visual-studio]
+    needs: [prepare, resolve-marketplace, build-visual-studio, test-ide]
     if: github.event_name == 'release' || (inputs.extensions_only && !inputs.dry_run)
     runs-on: windows-latest
     permissions:
@@ -707,7 +715,7 @@ jobs:
 
   publish-visual-studio-code:
     name: publish VS Code pre-release (${{ matrix.target }})
-    needs: [prepare, resolve-marketplace, build-visual-studio-code]
+    needs: [prepare, resolve-marketplace, build-visual-studio-code, test-ide]
     if: github.event_name == 'release' || (inputs.extensions_only && !inputs.dry_run)
     runs-on: ubuntu-24.04
     permissions:

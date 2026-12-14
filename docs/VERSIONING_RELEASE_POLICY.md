@@ -71,14 +71,17 @@ until a configured required reviewer approves it. See GitHub's
 ## Editor previews
 
 Publishing a GitHub Release also starts both Marketplace previews at the verified tag commit.
+Each publisher waits for its extension build and tests and for the IDE host tests on Ubuntu,
+Windows and macOS to pass.
 Each listing keeps Cohesion's major and minor and increments the highest patch for that pair,
 starting at zero. For example, `11.0.0-preview.1` gives a new listing `11.0.0`. All six VS Code
 targets share one version. A manual package promotion leaves both listings alone.
 
 To ship between releases, run [release.yml](../.github/workflows/release.yml) on `main` with
 `extensions_only=true`, an empty `release_tag` and `promote=false`. The default `dry_run=true`
-builds and tests the dispatched commit and uploads seven VSIX files. Set `dry_run=false`
-on a new dispatch to request publication. This path skips package staging and promotion.
+builds both extensions, runs the same tests at the dispatched commit and uploads seven VSIX files.
+Set `dry_run=false` on a new dispatch to request publication. This path skips package staging and
+promotion.
 
 Before the first publication, create `visual-studio-marketplace` and
 `visual-studio-code-marketplace` with required reviewers. Allow `main` and release tags if

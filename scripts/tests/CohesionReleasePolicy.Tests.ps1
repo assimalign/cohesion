@@ -250,11 +250,25 @@ Describe 'Cohesion release policy wiring' {
         }
     }
 
+    It 'tests the IDE host at the verified commit for releases and extension dispatches' {
+        $testJob = Get-WorkflowJobBody $releaseWorkflow 'test-ide:'
+        $testJob | Should -Match '(?m)^    needs: prepare\r?$'
+        $testJob | Should -Match "(?m)^    if: github\.event_name == 'release' \|\| inputs\.extensions_only\r?$"
+        $testJob | Should -Match '(?m)^    uses: \./\.github/workflows/tooling-ide\.yml\r?$'
+        $testJob | Should -Match '(?m)^    with:\r?\n      commit: \$\{\{ needs\.prepare\.outputs\.commit \}\}\r?$'
+        $testJob | Should -Not -Match '(?m)^    secrets:'
+
+        $ide = Get-Content -LiteralPath (Join-Path $repositoryDirectory '.github/workflows/tooling-ide.yml') -Raw
+        $ide | Should -Match '(?m)^  workflow_call:\r?\n    inputs:\r?\n      commit:\r?\n        required: true\r?\n        type: string\r?$'
+        $ide | Should -Match '(?m)^          persist-credentials: false\r?\n          ref: \$\{\{ inputs\.commit \|\| github\.sha \}\}\r?$'
+        $ide | Should -Not -Match '\bsecrets\s*[:.\[]|VSCE_PAT|VS_MARKETPLACE_TOKEN'
+    }
+
     It 'publishes only downloaded previews with protected, step-scoped Marketplace credentials' {
         $vs = Get-WorkflowJobBody $releaseWorkflow 'publish-visual-studio-preview:'
         $code = Get-WorkflowJobBody $releaseWorkflow 'publish-visual-studio-code:'
-        $vs | Should -Match 'needs: \[prepare, resolve-marketplace, build-visual-studio\]'
-        $code | Should -Match 'needs: \[prepare, resolve-marketplace, build-visual-studio-code\]'
+        $vs | Should -Match 'needs: \[prepare, resolve-marketplace, build-visual-studio, test-ide\]'
+        $code | Should -Match 'needs: \[prepare, resolve-marketplace, build-visual-studio-code, test-ide\]'
         foreach ($job in $vs, $code) {
             $job | Should -Match "(?m)^    if: github\.event_name == 'release' \|\| \(inputs\.extensions_only && !inputs\.dry_run\)\r?$"
             $job | Should -Match '(?m)^    permissions:\r?\n      contents: read\r?\n    environment:'
@@ -275,8 +289,8 @@ Describe 'Cohesion release policy wiring' {
         $code | Should -Match 'node_modules/@vscode/vsce/vsce publish --packagePath \$env:VSIX_PATH --pre-release'
     }
 
-    It 'pins all external actions in the release workflow and both reusable builds' {
-        foreach ($workflow in 'release', 'extension-visualstudio', 'extension-visualstudiocode') {
+    It 'pins all external actions in the release workflow and its reusable workflows' {
+        foreach ($workflow in 'release', 'extension-visualstudio', 'extension-visualstudiocode', 'tooling-ide') {
             $path = Join-Path $repositoryDirectory ".github/workflows/$workflow.yml"
             $external = Select-String -LiteralPath $path -Pattern '^\s+(?:- )?uses: (?!\./)'
             $external.Count | Should -BeGreaterThan 0

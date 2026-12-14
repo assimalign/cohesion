@@ -413,8 +413,8 @@ runs-on: ${{ fromJSON(vars.CI_RUNNERS || '{}')['ubuntu-24.04'] || 'ubuntu-24.04'
 A label the variable omits, or an unset variable, runs on the GitHub-hosted runner. So the runner
 provider (Blacksmith since 2026-11) changes in the variable, per OS, without editing a workflow,
 and `matrix.os` keeps the hosted label, so job names and required-check names do not change.
-`release.yml` and the two extension workflows it calls stay on GitHub-hosted runners for
-release builds. Standalone extension CI still uses `CI_RUNNERS`.
+`release.yml` and the extension and IDE workflows it calls use GitHub-hosted runners for
+releases. Standalone extension and IDE CI use `CI_RUNNERS`.
 `sdk-smoke.yml` joins once PR #1869 merges. `resource-database.yml` also widens its OS list
 (below) when the variable carries `macos-latest`.
 
@@ -523,6 +523,12 @@ comment explaining the missing evidence. The SDK sample (`38567999606`, `3856799
 (beta.1), including every page of matrix jobs, give `validate-release` 11m34s and `validate-consumer`
 1m17s (45-minute limits). SDK task builds and package-feed preparation do not run tests.
 
+The IDE workflow's latest five successful runs on any branch were Linux-only and peaked at 254s
+(`49409504213`, `49409492298`, `49403969375`, `49403962088`, `49402319853`). The latest five
+successful `main` runs covered all three OSes and peaked at 335s on macOS (`49150025334`,
+with the other runs `49190633450`, `49184425008`, `49179425211`, `49149868537`). The rule gives
+called IDE test jobs a 45-minute limit. Standalone runs keep 30 minutes.
+
 ### Release — `.github/workflows/release.yml`
 
 **Choose the entry path in the release workflow.** The `release` event listens for `published`.
@@ -531,8 +537,8 @@ to `false`. The `dry_run` switch defaults to `true` and applies only to extensio
 
 | Entry | Packages | Editor previews |
 | --- | --- | --- |
-| Publish a GitHub Release tagged `v$(CohesionVersion)`, including the suffix | Validate and stage in GitHub Packages | Publish both from the verified release commit |
-| Dispatch on `main` with `extensions_only=true`, `release_tag` empty and `promote=false` | Skip the entire package pipeline | Resolve, build, test and upload all seven VSIX files. Set `dry_run=false` to publish them too. |
+| Publish a GitHub Release tagged `v$(CohesionVersion)`, including the suffix | Validate and stage in GitHub Packages | Publish each preview from the verified release commit after its extension build and the IDE host tests pass |
+| Dispatch on `main` with `extensions_only=true`, `release_tag` empty and `promote=false` | Skip the entire package pipeline | Resolve versions, run the IDE host tests and build, test and upload all seven VSIX files. Set `dry_run=false` to publish them too. |
 | Dispatch from the default branch with a published `release_tag` and `extensions_only=false` | Revalidate and restage. Set `promote=true` for eligible nuget.org promotion. | Skip |
 
 `release_tag` is optional in the form so the owner can ship editor previews between releases.
@@ -558,11 +564,13 @@ numbers. A failed query stops the run. Real Marketplace runs share a concurrency
 resolution through publication.
 
 `build-visual-studio` and `build-visual-studio-code` call the existing extension workflows
-with that commit and the respective version. They keep their static `projects` matrices and
-run on GitHub-hosted runners for releases. `scripts/Test-CohesionVsix.ps1` checks identity,
-version, preview flags and bundled hosts. A dry run ends with the seven artifacts, without
-environment approvals. The two publishers download and recheck those archives and query
-availability again after approval.
+with that commit and the respective version. `test-ide` calls `tooling-ide.yml` at the same
+commit to build and test the three IDE projects on Ubuntu, Windows and macOS. All three
+workflows keep their static `projects` matrices and run on GitHub-hosted runners for releases.
+`scripts/Test-CohesionVsix.ps1` checks identity, version, preview flags and bundled hosts.
+Dry runs include the same tests and upload the seven artifacts. Each publisher waits for its
+extension build and `test-ide` to pass. After approval, it downloads and rechecks its archives
+and queries availability again.
 
 - `publish-visual-studio-preview` sends one Windows x64 and Arm64 VSIX to the Visual Studio
   Marketplace with the pinned, hash- and signature-verified `VsixPublisher.exe`.
@@ -598,7 +606,11 @@ Well over a third of the `src` csprojs under `libraries/` and `resources/` are s
 
 Only per-area release-library matrices participate in the inventory equality check. The exact non-matrix workflow set is `release.yml`, `release-inventory.yml`, `analyzers.yml`, `sdk-smoke.yml`, `credential-guard.yml`, `ci-packages.yml`, `ci-packages-prune.yml`, and `schemas.yml`. Static project matrices in any workflow, including non-matrix workflows such as `analyzers.yml` and `sdk-smoke.yml`, still count for the repository-wide blind-spot check.
 
-Every external `uses:` in `release.yml`, `extension-visualstudio.yml`, `extension-visualstudiocode.yml`, `ci-packages.yml`, `ci-packages-prune.yml`, `schemas.yml`, `sdk-smoke.yml`, and `.github/actions/build/action.yml` is pinned to a commit SHA with a **trailing** version comment. A mutable tag could run attacker-controlled code with a publishing identity. Dependabot rewrites the trailing comment when it bumps a SHA, and `.github/dependabot.yml` carries an entry for both directories.
+Every external `uses:` in `release.yml`, `extension-visualstudio.yml`, `extension-visualstudiocode.yml`,
+`tooling-ide.yml`, `ci-packages.yml`, `ci-packages-prune.yml`, `schemas.yml`, `sdk-smoke.yml`, and
+`.github/actions/build/action.yml` is pinned to a commit SHA with a **trailing** version comment.
+A mutable tag could run attacker-controlled code with a publishing identity. Dependabot rewrites
+the trailing comment when it bumps a SHA, and `.github/dependabot.yml` carries an entry for both directories.
 
 ### SDK consumer smoke — `.github/workflows/sdk-smoke.yml`
 

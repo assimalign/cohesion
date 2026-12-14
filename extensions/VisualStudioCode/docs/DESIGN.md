@@ -224,8 +224,10 @@ the VSIX and leaves the checkout unchanged. The package includes the repository'
 128 px branding PNG. `preview: true` sets the gallery label. `preRelease: true`
 also writes the `Microsoft.VisualStudio.Code.PreRelease` property required by vsce.
 
-An extensions-only dispatch defaults to `dry_run=true` and stops with the tested artifacts.
-After `visual-studio-code-marketplace` approval, real runs recheck each downloaded archive
-and publish serially with `vsce publish --packagePath … --pre-release`. The target comes
+An extensions-only dispatch defaults to `dry_run=true`, runs the IDE host tests on Ubuntu,
+Windows and macOS and uploads the tested artifacts. Publishing requires all six extension builds
+and the IDE host tests to pass.
+After `visual-studio-code-marketplace` approval, the publisher rechecks each downloaded archive
+and publishes serially with `vsce publish --packagePath … --pre-release`. The target comes
 from each VSIX. The publisher installs locked dependencies with scripts disabled before
 the step that receives `VSCE_PAT`. A retry skips an already published target.

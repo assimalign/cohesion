@@ -25,6 +25,7 @@ The [Cohesion Visual Studio Extension workflow](../../../.github/workflows/exten
 builds and tests Release on Windows for x64. Each successful run keeps the installable
 `Cohesion-VisualStudio-win-x64` artifact for seven days. A [release workflow](../../../.github/workflows/release.yml)
 call uses the default dual-architecture Release build and uploads `Cohesion-VisualStudio`.
+Publishing also requires passing IDE host tests on Ubuntu, Windows and macOS.
 To exercise the preview stamp locally, add `-p:CohesionMarketplaceVersion=11.0.2` to the build.
 
 To debug, open the area solution, set the extension as the startup project and press F5.

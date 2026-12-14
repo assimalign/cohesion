@@ -212,8 +212,10 @@ The host and the contract keep their ordinary versions.
 Standalone CI requests `win-x64`. A release call uses the Release defaults on `windows-latest`,
 where the MSVC Arm64 tools cross-compile the second host. Both executables and both installation
 targets must be present in one VSIX. The .NET 10 Windows Desktop tests run on x64. The workflow
-checks the archive and keeps it for seven days. An extensions-only dry run ends there.
+checks the archive and keeps it for seven days.
 
+The release also runs the IDE host tests on Ubuntu, Windows and macOS, including on dry runs.
+Publishing requires the extension build and the IDE host tests to pass.
 After `visual-studio-marketplace` approval, the publisher rechecks the downloaded VSIX and
 version and runs the verified `VsixPublisher.exe` with [vs-publish.json](../../vs-publish.json)
 and the [Marketplace overview](../../MARKETPLACE.md).
