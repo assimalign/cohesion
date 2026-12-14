@@ -146,6 +146,7 @@ public sealed class StorageTempRegressionTests : IDisposable
         {
             using var alien = statement.CreateRun(); alien.Append(new byte[20000]); alien.Seal();
             RandomAccess.Read(RunFile(alien).SafeFileHandle, page, 0).ShouldBe(8192);
+            if (alien.RunId == run.RunId) { page[20] ^= 1; }
         }
         else if (damage == 2) { BinaryPrimitives.WriteInt32LittleEndian(page.AsSpan(16), 9000); }
         else { BinaryPrimitives.WriteInt32LittleEndian(page.AsSpan(32), -1); }
