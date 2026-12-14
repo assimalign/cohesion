@@ -85,12 +85,13 @@ public sealed partial class SqlCatalog
     private const int schemaStateChunkSize = 3 * 1024;
 
     // The version of a table record's trailing extension this catalog writes; it reads
-    // only the current version. Version 9 records foreign-key check timing.
+    // only the current version. Version 10 stores generation kind, expression and calls.
+    // Version 9 records foreign-key check timing.
     // Version 8 adds each constraint's ON UPDATE action;
     // version 7 adds TYPE default assignment coercion;
     // version 6 adds frozen missing values; version 5 adds identity facets; version 3 adds the dropped columns' physical ordinals (#1241),
     // version 4 (data-storage format 7, phase E3) each column's domain name.
-    private const int tableExtensionVersion = 9;
+    private const int tableExtensionVersion = 10;
 
     private static readonly Encoding _strictUtf8 = new UTF8Encoding(
         encoderShouldEmitUTF8Identifier: false,
@@ -1889,7 +1890,13 @@ public sealed partial class SqlCatalog
         }
         foreach (var column in table.Columns)
         {
-            writer.AppendBoolean(column.Identity is not null);
+            // Extension 10 replaces the identity flag with a generation kind.
+            writer.AppendInt8(column.Generation is not null ? (sbyte)2 : column.Identity is not null ? (sbyte)1 : (sbyte)0);
+            if (column.Generation is { } generated)
+            {
+                writer.AppendString(generated.Text, Collation.Binary);
+                AppendFunctionCalls(ref writer, generated.Calls, generated.Text.Length);
+            }
             if (column.Identity is { } identity)
             {
                 writer.AppendBoolean(identity.IsAlways).AppendInt64(identity.Start).AppendInt64(identity.Increment);
@@ -2105,7 +2112,21 @@ public sealed partial class SqlCatalog
         }
         for (int index = 0; index < columns.Count; index++)
         {
-            if (reader.ReadBoolean())
+            sbyte kind = reader.ReadInt8();
+            if (kind == 2)
+            {
+                var source = columns[index];
+                string text = reader.ReadString(out _);
+                if (string.IsNullOrWhiteSpace(text) || source.DefaultLiteral is not null)
+                {
+                    throw new SqlCatalogException("CS06059", ErrorMessages.GeneratedMetadataInvalid);
+                }
+                columns[index] = new SqlCatalogColumn(source.Name, source.Type, source.IsNullable, null, source.Collation, source.DomainName)
+                {
+                    Generation = new SqlStoredGeneration(text, ReadFunctionCalls(ref reader, text.Length)),
+                };
+            }
+            else if (kind == 1)
             {
                 bool always = reader.ReadBoolean();
                 long start = reader.ReadInt64();
@@ -2119,13 +2140,21 @@ public sealed partial class SqlCatalog
                 columns[index] = new SqlCatalogColumn(column.Name, column.Type, column.IsNullable,
                     column.DefaultLiteral, column.Collation, column.DomainName, column.DefaultFunctionCalls, identity);
             }
+            else if (kind != 0)
+            {
+                throw new SqlCatalogException("CS06059", ErrorMessages.GeneratedMetadataInvalid);
+            }
         }
         for (int index = 0; index < columns.Count; index++)
         {
             var column = columns[index];
             columns[index] = new SqlCatalogColumn(column.Name, column.Type, column.IsNullable,
                 column.DefaultLiteral, column.Collation, column.DomainName, column.DefaultFunctionCalls, column.Identity,
-                ReadOptionalString(ref reader)) { RecastDefault = reader.ReadBoolean() };
+                ReadOptionalString(ref reader)) { RecastDefault = reader.ReadBoolean(), Generation = column.Generation };
+            if (column.Generation is not null && (columns[index].MissingValueLiteral is not null || columns[index].RecastDefault))
+            {
+                throw new SqlCatalogException("CS06059", ErrorMessages.GeneratedMetadataInvalid);
+            }
         }
         ValidateColumns(schema, name, columns, primaryKey);
         if (!reader.IsAtEnd)

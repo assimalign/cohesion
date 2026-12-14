@@ -164,7 +164,7 @@ structured-carrier messages remain unprefixed.
 | New (#1526, SQ-W1) | CS00011 | Window function argument count or call modifier (42601) |
 | New (#1012, SQ-I1) | CS00012 | Malformed or incomplete transaction isolation mode (42601) |
 | New (#1792) | CS00013 | LATERAL introduces an invalid source, such as a bare table name or a parenthesized join |
-| COHSQLE005 | CS01005 | Column reference in INSERT VALUES or a row count, including a count subquery referencing its owner or an ancestor |
+| COHSQLE005 | CS01005 | Invalid column reference in INSERT VALUES or a row count, including a count subquery referencing its owner or an ancestor. Also used for a generated column in a COPY table list (42P10). |
 | COHSQLE006 | CS01006 | Binding/names |
 | COHSQLE008 | CS01008 | Binding/names |
 | COHSQLE009 | CS01009 | Binding/names |
@@ -236,7 +236,7 @@ structured-carrier messages remain unprefixed.
 | COHSQLE055 | CS02055 | Values/types |
 | COHSQLE062 | CS02062 | Values/types |
 | COHSQLE063 | CS02063 | Values/types |
-| New (#1447) | CS02064 | Values/types — ALTER COLUMN TYPE old value, USING result or dependent DEFAULT has no assignment cast (42804) |
+| New (#1447) | CS02064 | Values/types — ALTER COLUMN TYPE old value, USING result, dependent DEFAULT or stored generation expression has no assignment cast (42804) |
 | New (#1719, SQ-R1) | CS02065 | Values/types — Recursive anchor, recursive output or declared column-list width mismatch (42601) |
 | New (#1719, SQ-R1) | CS02066 | Values/types — Recursive UNION changes the anchor type, domain or type modifiers; cast hint (42804) |
 | New (#1719, SQ-R1) | CS02067 | Values/types — Recursive UNION changes or conflicts with the anchor collation; COLLATE hint (42P21) |
@@ -279,8 +279,8 @@ structured-carrier messages remain unprefixed.
 | COHSQLE049 | CS03049 | Schema/constraints |
 | COHSQLE050 | CS03050 | Schema/constraints |
 | COHSQLE053 | CS03053 | Schema/constraints |
-| COHSQLE054 | CS03054 | Schema/constraints |
-| COHSQLE056 | CS03056 | A dependent schema object prevents the requested column change. This includes a joint migration removing a column from a retained INCLUDE index and a SQL column drop retiring a unique index required by a foreign key. |
+| COHSQLE054 | CS03054 | Invalid foreign-key definition, including actions that would assign a generated referencing column. |
+| COHSQLE056 | CS03056 | A dependent schema object prevents the requested column change, including DROP or TYPE on a stored generation input. A joint migration that would remove or retype a generated column or its inputs, or rewrite their table, reports this dependency under CS03105. This includes a joint migration removing a column from a retained INCLUDE index and a SQL column drop retiring a unique index required by a foreign key. |
 | COHSQLE059 | CS03059 | Schema/constraints |
 | COHSQLE061 | CS03061 | Schema/constraints |
 | COHSQLE065 | CS03065 | Schema/constraints |
@@ -305,6 +305,9 @@ structured-carrier messages remain unprefixed.
 | New (#1630, SQ-P1) | CS03084 | Inconsistent index predicate text/dependency metadata (42P17) |
 | New (#1631, SQ-K1) | CS03085 | Invalid per-column index key orders or directed primary-key metadata (42P17) |
 | New | CS03086 | An INCLUDE list repeats a key or included column, or the index exceeds 32 key and included columns together. The repetition rule also applies to a key whose collation or encoding loses its original representation. |
+| New | CS03087 | Invalid stored generation expression or incompatible ALTER of a generated column. |
+| New | CS03088 | An explicit write targets a generated column. Use DEFAULT or omit the target. |
+| New | CS03089 | DROP EXPRESSION targets an ordinary column without IF EXISTS. |
 | COHSQLP001 | CS03101 | Schema/constraints |
 | COHSQLP002 | CS03102 | Schema/constraints |
 | COHSQLP003 | CS03103 | Schema/constraints |
@@ -321,7 +324,7 @@ structured-carrier messages remain unprefixed.
 | COHSQLS004 | CS03204 | Schema/constraints |
 | COHSQLS005 | CS03205 | Schema/constraints |
 | COHSQLD001 | CS03301 | Invalid SQL definition, including recursive calls, incompatible volatility or a SELECT result incompatible with a declared set result |
-| COHSQLD002 | CS03302 | A dependent object blocks DROP or ALTER, including a query in a SQL function (2BP01) |
+| COHSQLD002 | CS03302 | A dependent object blocks DROP or ALTER, including a query in a SQL function or a function or domain used in stored generation (2BP01) |
 | COHSQLD003 | CS03303 | Schema/constraints |
 | New | CS03304 | CREATE OR REPLACE FUNCTION changes the existing return type or declared output shape (42P13) |
 | New | CS03305 | Replacement renames an existing input parameter (42P13) |
@@ -396,7 +399,7 @@ structured-carrier messages remain unprefixed.
 | New (#1792, SQ-J3 fix) | CS05097 | Syntactic or expanded target list exceeds 1,664 entries (54011); reports limit and attempted count |
 | New | CS05098 | Deferred foreign-key checks and their rollback records exceed the transaction memory budget |
 | New | CS05099 | The deterministic work charge for one regular-expression evaluation exceeds its limit |
-| COHSQLE041 | CS06041 | A SQL storage or durability operation fails, including when the database record-space marker differs from the supported format 42. The marker check precedes any file write |
+| COHSQLE041 | CS06041 | A SQL storage or durability operation fails, including when the database record-space marker differs from the supported format 43. The marker check precedes any file write |
 | COHSQLE058 | CS06058 | Storage/durability |
 
 SQLSTATE meanings remain those in [the SQL dialect](../../Assimalign.Cohesion.Database.Sql.Language/docs/DIALECT.md); the Cohesion identities changed, not ISO/PostgreSQL SQLSTATE values.

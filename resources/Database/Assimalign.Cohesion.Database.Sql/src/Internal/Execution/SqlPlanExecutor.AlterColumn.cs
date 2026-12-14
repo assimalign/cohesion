@@ -20,10 +20,13 @@ internal sealed partial class SqlPlanExecutor
         int ordinal = FindColumnOrdinal(plan.Table, plan.Column.Name);
         SqlCatalogColumn previous = plan.Table.Columns[ordinal];
         var column = plan.Column;
+        // Guarded DROP EXPRESSION on an ordinary column reuses the same descriptor.
+        if (ReferenceEquals(previous, column)) { return new SqlQueryResult(DatabaseResultStatus.Success, 0); }
         if (plan.TypeChange || previous.Type != column.Type ||
             !string.Equals(previous.DomainName, column.DomainName, StringComparison.OrdinalIgnoreCase) ||
             (previous.Collation ?? _catalog.DefaultCollation).Id != (column.Collation ?? _catalog.DefaultCollation).Id)
         {
+            EnsureGenerationIndependent(plan.Table, previous.Name, cancellationToken);
             foreach (var index in _catalog.GetIndexes(plan.Table.ObjectId))
             {
                 if (index.PredicateColumns.Contains(column.Name, StringComparer.OrdinalIgnoreCase))

@@ -57,7 +57,8 @@ internal static class SqlRowCodec
     /// The format version of the database's data storage (rows and the index
     /// trees that share its file set) this engine reads and writes, persisted in
     /// the catalog. Format 41 records ordered INCLUDE columns and their leaf payload tuple.
-    /// Format 42 stores canonical JSONB text and indexes its structural comparison key.
+    /// Format 43 stores generation kinds, expressions and resolved calls in table extension 10.
+    /// Format 42 introduced canonical JSONB text and indexes its structural comparison key.
     /// Format 40 stores foreign-key timing in table extension 9.
     /// Format 39 added physical index owners. Format 38 added hash-only applied-schema history (kind 20, #1779);
     /// 37 requires joint publication for every deferred migration (#1778);
@@ -99,7 +100,7 @@ internal static class SqlRowCodec
     /// There is no upgrade path (owner decisions of 2026-10-01 and 2026-10-02;
     /// upgrades are #1152).
     /// </summary>
-    internal const int RecordSpaceFormatVersion = 42;
+    internal const int RecordSpaceFormatVersion = 43;
 
     /// <summary>
     /// The size of the fixed version-stamp header preceding the tuple payload.

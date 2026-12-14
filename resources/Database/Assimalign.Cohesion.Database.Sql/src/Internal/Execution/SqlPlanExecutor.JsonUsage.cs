@@ -190,7 +190,7 @@ internal sealed partial class SqlPlanExecutor
 
     private bool JsonColumn(SqlCatalogColumn column, CancellationToken token)
         => column.DomainName is { } name && SqlJsonUsage.FunctionContains(_definitions.Functions.Types.Find(name)?.Check, _catalog.DefaultCollation, token) ||
-            JsonFunctionKeys(column.DefaultFunctionCalls, token);
+            JsonFunctionKeys(column.Generation?.Calls ?? column.DefaultFunctionCalls, token);
 
     private bool JsonFunctionKeys(IReadOnlyList<string> keys, CancellationToken token)
     {

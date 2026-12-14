@@ -67,7 +67,7 @@ public sealed class SqlIdentityParserTests
     [InlineData("CREATE DOMAIN serial4 AS INT", "SERIAL4")]
     [InlineData("CREATE DOMAIN serial8 AS INT", "SERIAL8")]
     [InlineData("CREATE DOMAIN \"serial\" AS INT", "SERIAL")]
-    [InlineData("CREATE TABLE t (id INT GENERATED ALWAYS AS (1) STORED)", "STORED")]
+    [InlineData("CREATE TABLE t (id INT GENERATED ALWAYS AS (1))", "STORED")]
     public void Parse_ExcludedIdentityForm_ShouldReportNamedUnsupported(string sql, string form)
     {
         // Arrange / Act

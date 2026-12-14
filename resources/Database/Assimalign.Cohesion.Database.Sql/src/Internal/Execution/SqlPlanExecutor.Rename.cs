@@ -82,23 +82,31 @@ internal sealed partial class SqlPlanExecutor
         { checks.Add(index.Name, RewriteRenameExpression(plan, index.Predicate!, index.Name)); }
         string RenameColumn(string name) => plan.ColumnName is not null && string.Equals(name, plan.ColumnName, StringComparison.OrdinalIgnoreCase) ? plan.NewName : name;
         var columns = plan.Table.Columns.Select(column => new SqlCatalogColumn(RenameColumn(column.Name), column.Type,
-            column.IsNullable, column.DefaultLiteral, column.Collation, column.DomainName, column.DefaultFunctionCalls, column.Identity, column.MissingValueLiteral) { RecastDefault = column.RecastDefault }).ToArray();
+            column.IsNullable, column.DefaultLiteral, column.Collation, column.DomainName, column.DefaultFunctionCalls, column.Identity, column.MissingValueLiteral)
+        {
+            RecastDefault = column.RecastDefault,
+            Generation = column.Generation is { } generated
+                ? generated with { Text = RewriteRenameExpression(plan, generated.Text, column.Name) } : null,
+        }).ToArray();
         // Bind rewritten definitions before any mutation. Renaming never re-resolves a recorded call.
+        var provisional = new SqlCatalogTable(plan.Table.ObjectId, plan.Table.Schema,
+            plan.ColumnName is null ? plan.NewName : plan.Table.Name, columns,
+            plan.Table.PrimaryKeyColumns.Select(RenameColumn).ToArray(), plan.Table.Owner, plan.Table.OwningSchema,
+            droppedColumnOrdinals: plan.Table.DroppedColumnOrdinals);
+        for (int i = 0; i < columns.Length; i++)
+        {
+            if (columns[i].Generation is not null)
+            {
+                BindGeneration(provisional, i, _catalog.DefaultCollation, _definitions.Functions, cancellationToken, out _);
+            }
+        }
         foreach (var constraint in plan.Table.Constraints.Where(constraint => constraint.Kind == SqlCatalogConstraintKind.Check))
         {
             var predicate = SqlPersistedExpression.Load(checks[constraint.Name], $"CHECK '{constraint.Name}'");
-            var provisional = new SqlCatalogTable(plan.Table.ObjectId, plan.Table.Schema,
-                plan.ColumnName is null ? plan.NewName : plan.Table.Name, columns,
-                plan.Table.PrimaryKeyColumns.Select(RenameColumn).ToArray(), plan.Table.Owner, plan.Table.OwningSchema,
-                droppedColumnOrdinals: plan.Table.DroppedColumnOrdinals);
             BindPersistedCheck(predicate, provisional, _catalog.DefaultCollation, _definitions.Functions, constraint.CheckFunctionCalls, cancellationToken);
         }
-        var publication = statement.ScriptReceipt;
-        var updated = await SelfCommitAsync(statement, plan.ColumnName is null
-            ? publication is null ? _catalog.RenameTableAsync(plan.Table, plan.NewName, checks, cancellationToken)
-                : _catalog.RenameTableAsync(plan.Table, plan.NewName, checks, publication, cancellationToken)
-            : publication is null ? _catalog.RenameColumnAsync(plan.Table, plan.ColumnName, plan.NewName, checks, cancellationToken)
-                : _catalog.RenameColumnAsync(plan.Table, plan.ColumnName, plan.NewName, checks, publication, cancellationToken)).ConfigureAwait(false);
+        var updated = await SelfCommitAsync(statement, _catalog.RenameCoreAsync(plan.Table, plan.ColumnName, plan.NewName,
+            checks, statement.ScriptReceipt, cancellationToken, columns)).ConfigureAwait(false);
         List<Exception>? failures = null;
         foreach (var table in children.Prepend(updated))
         {
