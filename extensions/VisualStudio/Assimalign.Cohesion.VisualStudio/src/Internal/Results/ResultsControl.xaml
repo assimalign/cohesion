@@ -30,12 +30,35 @@
             </DataTemplate.Triggers>
         </DataTemplate>
 
-        <Style x:Key="ResultGrid" TargetType="ListView" BasedOn="{StaticResource {x:Static styles:VsResourceKeys.ThemedDialogListViewStyleKey}}" />
+        <Style x:Key="ResultGrid" TargetType="ListView" BasedOn="{StaticResource {x:Static styles:VsResourceKeys.ThemedDialogListViewStyleKey}}">
+            <Setter Property="Tag" Value="{DynamicResource {x:Static SystemParameters.HighContrastKey}}" />
+        </Style>
         <Style x:Key="ResultRow" TargetType="ListViewItem" BasedOn="{StaticResource {x:Static styles:VsResourceKeys.ThemedDialogListViewItemStyleKey}}">
             <Setter Property="AutomationProperties.Name" Value="{Binding Name}" />
             <Setter Property="Padding" Value="0" />
             <Setter Property="BorderThickness" Value="0" />
             <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Style.Triggers>
+                <MultiTrigger>
+                    <MultiTrigger.Conditions>
+                        <Condition Property="IsSelected" Value="False" />
+                        <Condition Property="IsMouseOver" Value="True" />
+                    </MultiTrigger.Conditions>
+                    <Setter Property="Background" Value="{DynamicResource {x:Static colors:ThemedDialogColors.ListItemMouseOverBrushKey}}" />
+                    <Setter Property="Foreground" Value="{DynamicResource {x:Static colors:ThemedDialogColors.ListItemMouseOverTextBrushKey}}" />
+                </MultiTrigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="ResultCell" TargetType="TextBlock">
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding Tag, RelativeSource={RelativeSource Self}}" Value="True">
+                    <Setter Property="FontStyle" Value="Italic" />
+                    <Setter Property="Opacity" Value="0.75" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Tag, RelativeSource={RelativeSource AncestorType=ListView}}" Value="True">
+                    <Setter Property="Opacity" Value="1" />
+                </DataTrigger>
+            </Style.Triggers>
         </Style>
         <!-- Continue the VS header template's rules without adding a UI Automation header. -->
         <Style x:Key="ResultHeaderBackground" TargetType="Border">
@@ -46,6 +69,8 @@
         <Style x:Key="ResultHeader" TargetType="GridViewColumnHeader" BasedOn="{StaticResource {x:Static styles:VsResourceKeys.ThemedDialogGridViewColumnHeaderStyleKey}}">
             <Setter Property="HorizontalContentAlignment" Value="Stretch" />
             <Setter Property="Padding" Value="0,3" />
+            <Setter Property="Background" Value="{DynamicResource {x:Static colors:ThemedDialogColors.GridHeadingBackgroundBrushKey}}" />
+            <Setter Property="Foreground" Value="{DynamicResource {x:Static colors:ThemedDialogColors.GridHeadingTextBrushKey}}" />
             <Setter Property="FontWeight" Value="SemiBold" />
             <Setter Property="Focusable" Value="False" />
         </Style>
@@ -72,9 +97,15 @@
                 <Setter Property="Template">
                     <Setter.Value>
                         <ControlTemplate TargetType="TabItem">
-                            <Border x:Name="Header" Padding="8,3" Background="Transparent"
-                                    BorderThickness="0,0,0,2" BorderBrush="Transparent">
-                                <ContentPresenter ContentSource="Header" />
+                            <Border x:Name="Header" BorderThickness="0,0,1,0"
+                                    Background="{DynamicResource {x:Static colors:EnvironmentColors.ToolWindowTabGradientBrushKey}}"
+                                    BorderBrush="{DynamicResource {x:Static colors:EnvironmentColors.ToolWindowTabSeparatorBrushKey}}">
+                                <Grid>
+                                    <ContentControl x:Name="AccentBar" Height="3" VerticalAlignment="Top" Visibility="Hidden"
+                                                    Content="{Binding}" ContentTemplate="{DynamicResource ModelBar}"
+                                                    HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" />
+                                    <ContentPresenter ContentSource="Header" Margin="10,6,8,5" />
+                                </Grid>
                             </Border>
                             <ControlTemplate.Triggers>
                                 <Trigger Property="IsMouseOver" Value="True">
@@ -82,14 +113,16 @@
                                     <Setter Property="Foreground" Value="{DynamicResource {x:Static colors:EnvironmentColors.ToolWindowTabMouseOverTextBrushKey}}" />
                                 </Trigger>
                                 <Trigger Property="IsSelected" Value="True">
-                                    <Setter TargetName="Header" Property="BorderBrush" Value="{DynamicResource {x:Static colors:EnvironmentColors.AccentBorderBrushKey}}" />
+                                    <Setter TargetName="Header" Property="Background" Value="{DynamicResource {x:Static colors:EnvironmentColors.ToolWindowTabSelectedTabBrushKey}}" />
+                                    <Setter Property="Foreground" Value="{DynamicResource {x:Static colors:EnvironmentColors.ToolWindowTabSelectedTextBrushKey}}" />
+                                    <Setter TargetName="AccentBar" Property="Visibility" Value="Visible" />
                                     <Setter Property="FontWeight" Value="SemiBold" />
                                 </Trigger>
                             </ControlTemplate.Triggers>
                         </ControlTemplate>
                     </Setter.Value>
                 </Setter>
-                <Setter Property="Foreground" Value="{DynamicResource {x:Static colors:EnvironmentColors.ToolWindowTextBrushKey}}" />
+                <Setter Property="Foreground" Value="{DynamicResource {x:Static colors:EnvironmentColors.ToolWindowTabTextBrushKey}}" />
             </Style>
         </TabControl.ItemContainerStyle>
         <TabControl.ItemTemplate>
@@ -107,6 +140,12 @@
         <TabControl.ContentTemplate>
             <DataTemplate>
                 <DockPanel>
+                    <StackPanel DockPanel.Dock="Top" Style="{DynamicResource ModelHeading}" Margin="0,2,0,6">
+                        <ContentControl Width="4" Content="{Binding}" ContentTemplate="{DynamicResource ModelBar}"
+                                        HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" />
+                        <TextBlock Text="{Binding Accent.Label}" Margin="8,5,0,5" />
+                        <TextBlock Text="{Binding Title}" Margin="8,5" />
+                    </StackPanel>
                     <ItemsControl DockPanel.Dock="Top" ItemsSource="{Binding Actions}">
                         <ItemsControl.ItemsPanel>
                             <ItemsPanelTemplate>

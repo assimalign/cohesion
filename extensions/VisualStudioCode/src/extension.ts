@@ -71,7 +71,7 @@ class Shell implements vscode.TreeDataProvider<ToolNode> {
         context.subscriptions.push(
             vscode.workspace.onDidOpenTextDocument(open),
             this.tree, this.output, this.changed,
-            this.tree.onDidChangeSelection(event => this.views.details(event.selection[0])),
+            this.tree.onDidChangeSelection(event => this.views.details(event.selection[0], this.branches?.modelIcon(event.selection[0]))),
             this.tree.onDidCollapseElement(event => this.branches?.collapse(event.element, node => this.changed.fire(node))),
             this.tree.onDidChangeVisibility(event => {
                 if (event.visible && !this.client) {
@@ -132,7 +132,7 @@ class Shell implements vscode.TreeDataProvider<ToolNode> {
                     this.changed.fire(parent);
                 }
                 if (this.tree.selection[0] === parent && (description !== parent.description || properties !== parent.properties)) {
-                    this.views.details(parent);
+                    this.views.details(parent, this.branches?.modelIcon(parent));
                 }
             }
             return children;

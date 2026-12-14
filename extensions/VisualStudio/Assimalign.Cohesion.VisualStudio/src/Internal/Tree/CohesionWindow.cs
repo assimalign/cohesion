@@ -36,5 +36,8 @@ internal sealed class CohesionWindow : ToolWindow
 internal sealed class TreeControl : RemoteUserControl
 {
     public TreeControl(ShellSession session)
-        : base(session.Tree, session.Context) { }
+        : base(session.Tree, session.Context)
+    {
+        ResourceDictionaries.AddEmbeddedResource(ModelAccent.Resources);
+    }
 }

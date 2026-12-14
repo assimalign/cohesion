@@ -4,10 +4,13 @@
         {"name": "comment.line.double-dash.cohesion.sql", "match": "--.*$"},
         {"include": "#block"},
         {"name": "string.quoted.single.cohesion.sql", "begin": "'", "end": "'", "patterns": [{"name": "constant.character.escape.cohesion.sql", "match": "''"}]},
-        {"name": "string.quoted.double.cohesion.sql", "begin": "\"", "end": "\"", "patterns": [{"name": "constant.character.escape.cohesion.sql", "match": "\"\""}]},
+        {"name": "variable.other.quoted.cohesion.sql", "begin": "\"", "end": "\"", "patterns": [{"name": "constant.character.escape.cohesion.sql", "match": "\"\""}]},
         {"name": "constant.numeric.cohesion.sql", "match": "(?<![\\w.])(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?\\b"},
         {"name": "constant.language.cohesion.sql", "match": "(?i)\\b(?:true|false|null)\\b"},
-        {"name": "keyword.control.cohesion.sql", "match": "(?i)\\b(?:select|from|where|join|on|left|right|inner|outer|cross|distinct|all|having|group|by|order|asc|desc|union|limit|offset|as|and|or|not|between|in|like|is|case|when|then|else|end|insert|into|values|update|set|delete|returning|create|alter|drop|schema|table|view|index|primary|key|explain|begin|commit|rollback)\\b"}
+        {"name": "variable.parameter.cohesion.sql", "match": "[$@][\\p{L}\\p{Nd}_]*"},
+        {"name": "support.function.cohesion.sql", "match": "(?i)\\b(?:abs|avg|bool_and|bool_or|cast|ceil|ceiling|char_length|character_length|coalesce|concat|concat_ws|count|cume_dist|current_date|current_time|current_timestamp|currval|date_trunc|dense_rank|every|exp|extract|first_value|floor|gen_random_uuid|grouping|grouping_id|lag|last_value|lastval|lead|left|length|listagg|ln|localtime|localtimestamp|log10|lower|lpad|ltrim|max|min|mod|nextval|now|nth_value|ntile|nullif|percent_rank|position|power|rank|replace|reverse|right|round|row_number|rpad|rtrim|setval|sign|sqrt|stddev|stddev_pop|stddev_samp|string_agg|strpos|substring|sum|trim|upper|var_pop|var_samp|variance)\\b(?=\\s*\\()"},
+        {"name": "keyword.control.cohesion.sql", "match": "(?i)\\b(?:add|all|alter|and|as|asc|begin|between|bigserial|by|cache|called|cascade|case|check|collate|column|commit|constraint|create|cross|current|cycle|default|delete|desc|distinct|domain|drop|else|end|except|exists|explain|false|fetch|filter|following|foreign|from|full|function|group|having|if|immutable|in|index|inner|input|insert|intersect|into|is|join|key|lateral|left|like|limit|maxvalue|merge|minvalue|natural|next|not|null|offset|on|only|or|order|outer|over|overriding|partition|preceding|primary|range|recursive|references|restart|restrict|return|returning|returns|right|rollback|row|rows|schema|select|sequence|serial|set|smallserial|stable|strict|table|then|top|transaction|true|truncate|unbounded|union|unique|update|using|values|view|volatile|when|where|window|with)\\b"},
+        {"name": "keyword.operator.cohesion.sql", "match": "->|<>|!=|<=|>=|\\|\\||::|\\.\\.|[+*/%=<>&|!~-]"}
     ],
     "repository": {
         "block": {"name": "comment.block.cohesion.sql", "begin": "/\\*", "end": "\\*/", "patterns": [{"include": "#block"}]}

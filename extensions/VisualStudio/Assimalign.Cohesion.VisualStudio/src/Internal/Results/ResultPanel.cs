@@ -11,11 +11,12 @@ namespace Assimalign.Cohesion.VisualStudio.Internal;
 [DataContract]
 internal sealed class ResultPanel
 {
-    public ResultPanel(string id, string sourceTitle, string title)
+    public ResultPanel(string id, string sourceTitle, string title, string? modelIcon)
     {
         Id = id;
         SourceTitle = sourceTitle;
         Title = title;
+        Accent = ModelAccent.FromIcon(modelIcon);
     }
 
     public string Id { get; }
@@ -24,6 +25,9 @@ internal sealed class ResultPanel
 
     [DataMember]
     public string Title { get; }
+
+    [DataMember]
+    public ModelAccent? Accent { get; }
 
     [DataMember]
     public List<ResultAction> Actions { get; } = [];

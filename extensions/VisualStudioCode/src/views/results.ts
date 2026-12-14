@@ -19,6 +19,18 @@ export type PageResult = { page: RowPage } | { expired: true } | { error: string
 
 export const expiredResultMessage = "This result is no longer available. Run the query again.";
 
+// Pages use local cell indices. Keep the retained model valid across tab switches and JSON toggles.
+export function appendPage(table: TableView, page: RowPage) {
+    const first = table.rows.length * table.columns.length;
+    if (page.nullCells?.length) {
+        const indices = table.nullCells ??= [];
+        for (const index of page.nullCells) {
+            indices.push(first + index);
+        }
+    }
+    table.rows.push(...page.rows);
+}
+
 export class Results {
     readonly tabs: ResultTab[] = [];
     selected?: ResultTab;
@@ -85,10 +97,10 @@ export class Results {
                 return;
             }
             const rows = page.rows.slice(0, count);
-            table.rows.push(...rows);
+            appendPage(table, { ...page, rows });
             table.totalRowCount = page.totalRowCount;
             table.hasMore = page.hasMore && rows.length > 0 && table.rows.length < 10_000;
-            return { page: { rows, totalRowCount: table.totalRowCount, hasMore: table.hasMore } };
+            return { page: { ...page, rows, hasMore: table.hasMore } };
         } catch (error) {
             if (!this.tabs.includes(tab)) {
                 return;
@@ -147,9 +159,10 @@ export function tableJson(table: TableView): string {
     if (!table.rows.length) {
         return "[]";
     }
-    const rows = table.rows.map(row => {
+    const nulls = new Set(table.nullCells);
+    const rows = table.rows.map((row, index) => {
         const fields = columns.flatMap(({ key, typeName }, i) =>
-            row[i] === undefined ? [] : [`    ${key}: ${cellJson(typeName, row[i])}`]);
+            row[i] === undefined ? [] : [`    ${key}: ${nulls.has(index * columns.length + i) ? "null" : cellJson(typeName, row[i])}`]);
         return fields.length ? `  {\n${fields.join(",\n")}\n  }` : "  {}";
     });
     return `[\n${rows.join(",\n")}\n]`;

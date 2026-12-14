@@ -102,6 +102,7 @@ internal sealed class SqlJsonPathExecution : IDisposable
     }
     internal void ReleaseTo(long reserved)
     { Metrics?.ReleaseHashMemory(_reserved - reserved); _reserved = reserved; }
+    internal void Release(long bytes) => ReleaseTo(_reserved - bytes);
     // Values cached on first variable lookup outlive individual predicate frames.
     internal void RetainSince(long reserved)
     { _retained += _reserved - reserved; _reserved = reserved; }

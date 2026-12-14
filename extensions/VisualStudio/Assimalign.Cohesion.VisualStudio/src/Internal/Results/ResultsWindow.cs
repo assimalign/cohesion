@@ -32,5 +32,8 @@ internal sealed class ResultsWindow : ToolWindow
 internal sealed class ResultsControl : RemoteUserControl
 {
     public ResultsControl(ShellSession session)
-        : base(session.Results, session.Context) { }
+        : base(session.Results, session.Context)
+    {
+        ResourceDictionaries.AddEmbeddedResource(ModelAccent.Resources);
+    }
 }

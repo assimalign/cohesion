@@ -17,32 +17,48 @@ internal sealed partial class SqlJsonPath
 {
     private readonly Node _expression;
     private readonly bool _strict;
+    private readonly bool _keyValue;
 
-    private SqlJsonPath(Node expression, bool strict) { _expression = expression; _strict = strict; }
+    private SqlJsonPath(Node expression, bool strict, bool keyValue)
+    { _expression = expression; _strict = strict; _keyValue = keyValue; }
 
     internal List<JsonElement> Evaluate(JsonElement root, SqlJsonPathExecution work, bool exists)
         => Evaluate(root, work, exists, null, out _);
 
     internal List<JsonElement> Evaluate(JsonElement root, SqlJsonPathExecution work, bool exists,
-        Dictionary<string, Variable>? variables, out object? firstTemporal)
+        Dictionary<string, Variable>? variables, out object? firstTemporal, bool renderTemporal = true)
     {
         var result = new List<JsonElement>();
-        var destination = new Destination(result, exists, stop: exists && !_strict);
-        var evaluation = new Evaluation(new Item(root), _strict, work, variables);
+        var destination = new Destination(result, exists, stop: exists && !_strict, renderTemporal: renderTemporal);
+        ObjectOrigins? origins = null;
+        if (_keyValue)
+        {
+            work.Reserve(24);
+            origins = new ObjectOrigins();
+        }
+        var evaluation = new Evaluation(root, _strict, work, variables, origins);
         evaluation.Run(_expression, default, ref destination);
         firstTemporal = destination.FirstTemporal;
         return result;
     }
 
-    private readonly struct Evaluation
+    private readonly partial struct Evaluation
     {
         private readonly Item _root;
         private readonly bool _strict;
         private readonly SqlJsonPathExecution _work;
         private readonly Dictionary<string, Variable>? _variables;
+        private readonly ObjectOrigins? _origins;
 
-        internal Evaluation(Item root, bool strict, SqlJsonPathExecution work, Dictionary<string, Variable>? variables)
-        { _root = root; _strict = strict; _work = work; _variables = variables; }
+        internal Evaluation(JsonElement root, bool strict, SqlJsonPathExecution work,
+            Dictionary<string, Variable>? variables, ObjectOrigins? origins)
+        {
+            _root = origins is null ? new Item(root) : origins.NewBase(root, work);
+            _strict = strict;
+            _work = work;
+            _variables = variables;
+            _origins = origins;
+        }
 
         internal bool Run(Node expression, Context context, ref Destination destination)
         {
@@ -89,7 +105,7 @@ internal sealed partial class SqlJsonPath
             Op.Current => context.Current,
             Op.Last => new Item(JsonElement.Parse((context.Last - 1).ToString(CultureInfo.InvariantCulture))),
             Op.Variable => _variables is not null && _variables.TryGetValue(node.Name!, out var variable)
-                ? variable.GetItem(_work)
+                ? variable.GetItem(_work, _origins)
                 : throw new SqlExecutionException(SqlExecutionException.UndefinedObjectCode,
                     string.Format(CultureInfo.CurrentCulture, ErrorMessages.JsonPathVariableMissing, node.Name)),
             _ => new Item(node.Literal),
@@ -103,15 +119,27 @@ internal sealed partial class SqlJsonPath
 
             var step = steps[index];
             bool array = item.Kind == JsonValueKind.Array;
+            if (step.Kind == StepKind.Descend)
+            {
+                return Descend(item, steps, index + 1, step, context with { IgnoreStructuralErrors = true }, 0, ref destination);
+            }
+            if (step.Kind == StepKind.Method && step.Method is Method.Type or Method.Size)
+            {
+                return ApplyMethod(item, steps, index + 1, step, context, ref destination);
+            }
             if (step.Kind is StepKind.AnyIndex or StepKind.Subscript)
             {
-                if (!array && _strict) { throw Structural(); }
+                if (!array && _strict)
+                {
+                    if (context.IgnoreStructuralErrors) { return false; }
+                    throw Structural();
+                }
                 if (step.Kind == StepKind.AnyIndex)
                 {
                     if (!array) { return Walk(item, steps, index + 1, context, true, ref destination); }
                     foreach (var child in item.Json.EnumerateArray())
                     {
-                        if (Walk(new Item(child), steps, index + 1, context, true, ref destination)) { return true; }
+                        if (Walk(item.Child(child), steps, index + 1, context, true, ref destination)) { return true; }
                     }
                     return false;
                 }
@@ -122,7 +150,7 @@ internal sealed partial class SqlJsonPath
                 {
                     int from = SubscriptIndex(range.From, subscriptContext);
                     int to = range.To is null ? from : SubscriptIndex(range.To, subscriptContext);
-                    if (_strict && (from < 0 || from > to || to >= size)) { throw Structural(); }
+                    if (_strict && !context.IgnoreStructuralErrors && (from < 0 || from > to || to >= size)) { throw Structural(); }
                     from = Math.Max(0, from);
                     to = Math.Min(size - 1, to);
                     if (from > to) { continue; }
@@ -136,7 +164,7 @@ internal sealed partial class SqlJsonPath
                         {
                             if (offset > to) { break; }
                             _work.Visit();
-                            if (offset++ >= from && Walk(new Item(child), steps, index + 1, context, true, ref destination)) { return true; }
+                            if (offset++ >= from && Walk(item.Child(child), steps, index + 1, context, true, ref destination)) { return true; }
                         }
                     }
                 }
@@ -147,10 +175,11 @@ internal sealed partial class SqlJsonPath
             {
                 foreach (var child in item.Json.EnumerateArray())
                 {
-                    if (Walk(new Item(child), steps, index, context, false, ref destination)) { return true; }
+                    if (Walk(item.Child(child), steps, index, context, false, ref destination)) { return true; }
                 }
                 return false;
             }
+            if (step.Kind == StepKind.Method) { return ApplyMethod(item, steps, index + 1, step, context, ref destination); }
             if (step.Kind == StepKind.Filter)
             {
                 return Predicate(step.Predicate!, context with { Current = item }) is true &&
@@ -162,7 +191,7 @@ internal sealed partial class SqlJsonPath
                 {
                     foreach (var property in SqlJsonSerialization.Members(item.Json, _work))
                     {
-                        if (Walk(new Item(property.Value), steps, index + 1, context, true, ref destination)) { return true; }
+                        if (Walk(item.Child(property.Value), steps, index + 1, context, true, ref destination)) { return true; }
                     }
                     return false;
                 }
@@ -173,10 +202,43 @@ internal sealed partial class SqlJsonPath
                     _work.Visit();
                     if (property.NameEquals(step.Name!)) { found = property.Value; }
                 }
-                if (found is { } value) { return Walk(new Item(value), steps, index + 1, context, true, ref destination); }
+                if (found is { } value) { return Walk(item.Child(value), steps, index + 1, context, true, ref destination); }
             }
-            if (_strict) { throw Structural(); }
+            if (_strict && !context.IgnoreStructuralErrors) { throw Structural(); }
             return false;
+        }
+
+        private bool Descend(Item item, Step[] steps, int next, Step step, Context context, uint level, ref Destination destination)
+        {
+            RuntimeHelpers.EnsureSufficientExecutionStack();
+            _work.Visit();
+            bool container = item.Kind is JsonValueKind.Array or JsonValueKind.Object;
+            bool leaves = step.Lower == uint.MaxValue && step.Upper == uint.MaxValue;
+            if ((level >= step.Lower || leaves && level != 0 && !container) &&
+                Walk(item, steps, next, context, true, ref destination)) { return true; }
+            if (!container || level >= step.Upper) { return false; }
+
+            if (item.Kind == JsonValueKind.Array)
+            {
+                foreach (var child in item.Json.EnumerateArray())
+                {
+                    if (Descend(item.Child(child), steps, next, step, context, level + 1, ref destination)) { return true; }
+                }
+                return false;
+            }
+
+            long mark = _work.Reserved;
+            var members = SqlJsonSerialization.Members(item.Json, _work);
+            long memberBytes = _work.Reserved - mark;
+            try
+            {
+                foreach (var property in members)
+                {
+                    if (Descend(item.Child(property.Value), steps, next, step, context, level + 1, ref destination)) { return true; }
+                }
+                return false;
+            }
+            finally { _work.Release(memberBytes); }
         }
 
         private int SubscriptIndex(Node expression, Context context)
@@ -328,6 +390,10 @@ internal sealed partial class SqlJsonPath
 
         private static int? CompareTemporal(object first, object second)
         {
+            if (first is SqlJsonPathDateTime || second is SqlJsonPathDateTime)
+            {
+                return SqlJsonPathDateTime.FromItem(first).Compare(SqlJsonPathDateTime.FromItem(second));
+            }
             if (first is TimeOnly || second is TimeOnly)
             {
                 return first is TimeOnly left && second is TimeOnly right ? left.CompareTo(right) : null;
@@ -346,21 +412,26 @@ internal sealed partial class SqlJsonPath
     }
 
     private static bool IsPredicateError(DatabaseException failure) => failure.Diagnostics[0].Code is
-        "CS02082" or "CS02084" or "CS05093" or SqlEvaluationException.DivisionByZeroCode or SqlEvaluationException.NumericValueOutOfRangeCode;
+        "CS02082" or "CS02084" or "CS02094" or "CS05093" or SqlEvaluationException.DivisionByZeroCode or SqlEvaluationException.NumericValueOutOfRangeCode;
 
     private static SqlExecutionException Structural() => new("CS02082", ErrorMessages.JsonPathStructural);
     private static SqlExecutionException Cardinality() => new("CS05093", ErrorMessages.JsonPathNumericOperand);
     internal static SqlExecutionException Budget() => new("CS05094", ErrorMessages.JsonPathBudget);
 
     private static JsonElement StringItem(string value)
-        => JsonElement.Parse("\"" + JsonEncodedText.Encode(value, JavaScriptEncoder.UnsafeRelaxedJsonEscaping) + "\"");
+        => JsonElement.Parse(StringLiteral(value));
 
-    internal readonly record struct Item(JsonElement Json, object? Temporal = null)
+    private static string StringLiteral(string value)
+        => "\"" + JsonEncodedText.Encode(value, JavaScriptEncoder.UnsafeRelaxedJsonEscaping) + "\"";
+
+    internal readonly record struct Item(JsonElement Json, object? Metadata = null)
     {
+        internal object? Temporal => Metadata is ObjectOrigin ? null : Metadata;
         internal JsonValueKind Kind => Temporal is null ? Json.ValueKind : JsonValueKind.Undefined;
+        internal Item Child(JsonElement value) => new(value, Metadata);
     }
 
-    private readonly record struct Context(Item Current, int Last);
+    private readonly record struct Context(Item Current, int Last, bool IgnoreStructuralErrors = false);
 
     private struct Destination
     {
@@ -369,9 +440,10 @@ internal sealed partial class SqlJsonPath
         private readonly bool _stop;
         private readonly bool _exists;
         private readonly bool _unwrap;
+        private readonly bool _renderTemporal;
 
-        internal Destination(List<JsonElement> result, bool exists, bool stop) : this()
-        { _result = result; _exists = exists; _stop = stop; }
+        internal Destination(List<JsonElement> result, bool exists, bool stop, bool renderTemporal) : this()
+        { _result = result; _exists = exists; _stop = stop; _renderTemporal = renderTemporal; }
 
         internal Destination(List<Item> items, bool unwrap) : this()
         { _items = items; _unwrap = unwrap; }
@@ -392,7 +464,7 @@ internal sealed partial class SqlJsonPath
                     {
                         work.Visit();
                         work.Reserve(64);
-                        _items.Add(new Item(child));
+                        _items.Add(item.Child(child));
                     }
                 }
                 else { work.Reserve(64); _items.Add(item); }
@@ -401,7 +473,12 @@ internal sealed partial class SqlJsonPath
             {
                 work.Reserve(32);
                 if (!Found) { FirstTemporal = item.Temporal; }
-                _result.Add(item.Json);
+                if (_renderTemporal && !_exists && item.Temporal is SqlJsonPathDateTime datetime)
+                {
+                    work.Reserve(384);
+                    _result.Add(StringItem(datetime.FormatJson()));
+                }
+                else { _result.Add(item.Json); }
             }
             Found = true;
             return _stop;
@@ -414,8 +491,9 @@ internal sealed partial class SqlJsonPath
         Equal, NotEqual, Less, LessEqual, Greater, GreaterEqual, And, Or, Not, Exists, IsUnknown, StartsWith, LikeRegex,
     }
 
-    private enum StepKind { Member, AnyMember, AnyIndex, Subscript, Filter }
-    private sealed record Step(StepKind Kind, string? Name = null, Subscript[]? Indices = null, Node? Predicate = null);
+    private enum StepKind { Member, AnyMember, AnyIndex, Subscript, Filter, Descend, Method }
+    private sealed record Step(StepKind Kind, string? Name = null, Subscript[]? Indices = null, Node? Predicate = null,
+        uint Lower = 0, uint Upper = 0, Method Method = default, long? Precision = null, long Scale = 0);
     private readonly record struct Subscript(Node From, Node? To);
 
     private sealed class Node

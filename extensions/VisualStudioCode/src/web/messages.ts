@@ -21,14 +21,14 @@ type DisplayView = Exclude<ToolView, { kind: "messages" | "form" | "table" }>
 
 export interface ResultState {
     type: "results";
-    tabs: { key: number; title: string }[];
+    tabs: { key: number; title: string; modelIcon?: string }[];
     selected?: number;
     views: DisplayView[];
 }
 
 export type Update = ResultState
     | ({ type: "page"; key: number; index: number; offset: number } & PageResult)
-    | { type: "details"; node?: ToolNode }
+    | { type: "details"; node?: ToolNode; modelIcon?: string }
     | { type: "form"; form: FormView }
     | { type: "validation"; index?: number; error: string }
     | { type: "path"; index: number; path: string };

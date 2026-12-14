@@ -29,13 +29,26 @@ retarget a query. Run Query is available only on the three Cohesion extensions.
 Empty scratch files are deleted at shutdown. Startup removes inactive session folders older
 than seven days, including their contents. Use **Save As** outside this folder to keep a query.
 
-## IntelliSense
+## Query colors and IntelliSense
 
 Open a query from the tree for suggestions from its database. In SQL, request
 completion after `FROM` or type a table alias followed by a dot. Hover over a
 table or column to inspect types. In GQL, try `MATCH (n:` for labels and `n.`
 for property keys. OQL suggests collections after `FROM`. Files opened without
 a target still get keywords and syntax errors as you type.
+
+SQL, OQL and GQL have syntax colors even without a connection. On a bound
+query, names such as tables and columns gain colors on the next edit after
+browsing or IntelliSense loads the catalog.
+
+In **Tools → Options → Environment → Fonts and Colors**, select **Text Editor**.
+The five **Cohesion query** entries control functions, types, properties, parameters
+and variables. Keywords, strings, numbers, operators and comments follow the
+built-in editor settings.
+
+Results and Details show the database model beside the title. The selected
+results tab has an accent bar. Hover over a row to follow it across the grid.
+Database nulls appear in italics, while the text `NULL` stays in regular type.
 
 ## Upload files to a Blob container
 

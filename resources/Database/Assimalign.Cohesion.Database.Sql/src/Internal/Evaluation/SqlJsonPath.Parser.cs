@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
-using System.Numerics;
 using System.Text;
 using System.Text.Json;
 
@@ -22,7 +21,7 @@ internal sealed partial class SqlJsonPath
     private enum TokenKind
     {
         End, Name, String, Number, Variable, Root, Current, Dot, Recursive, Question,
-        LeftParen, RightParen, LeftBracket, RightBracket, Comma,
+        LeftParen, RightParen, LeftBracket, RightBracket, LeftBrace, RightBrace, Comma,
         Add, Subtract, Multiply, Divide, Modulo, Not, And, Or,
         Equal, NotEqual, Less, LessEqual, Greater, GreaterEqual,
     }
@@ -38,6 +37,7 @@ internal sealed partial class SqlJsonPath
         private int _depth;
         private bool _inFilter;
         private bool _inSubscript;
+        private bool _keyValue;
 
         internal Parser(string text, Location? source, bool literal)
         {
@@ -54,7 +54,7 @@ internal sealed partial class SqlJsonPath
             if (!strict) { TakeWord("lax"); }
             var expression = ReadExpression().Node;
             Require(TokenKind.End);
-            return new SqlJsonPath(expression, strict);
+            return new SqlJsonPath(expression, strict, _keyValue);
         }
 
         private Parsed ReadExpression(int minimum = 1)
@@ -151,14 +151,15 @@ internal sealed partial class SqlJsonPath
                 {
                     int at = _token.Start;
                     if (Take(TokenKind.Multiply)) { steps.Add(new Step(StepKind.AnyMember)); }
-                    else if (_token.Kind == TokenKind.Recursive) { throw Unsupported(at); }
+                    else if (Take(TokenKind.Recursive)) { steps.Add(ReadDescent()); }
                     else if (_token.Kind is TokenKind.Name or TokenKind.String)
                     {
                         bool method = _token.Kind == TokenKind.Name;
                         string name = _token.Text!;
                         Advance();
-                        if (method && _token.Kind == TokenKind.LeftParen) { throw Unsupported(at); }
-                        steps.Add(new Step(StepKind.Member, Name: name));
+                        steps.Add(method && Take(TokenKind.LeftParen)
+                            ? ReadMethod(name, at)
+                            : new Step(StepKind.Member, Name: name));
                     }
                     else { throw Invalid(at); }
                 }
@@ -198,6 +199,96 @@ internal sealed partial class SqlJsonPath
                 { depth = Math.Max(depth, index + 1 + Math.Max(range.From.Depth, range.To?.Depth ?? 0)); }
             }
             return new(new Node(Op.Access, left: primary, steps: steps.ToArray(), depth: depth));
+        }
+
+        private Step ReadDescent()
+        {
+            if (!Take(TokenKind.LeftBrace)) { return new(StepKind.Descend, Lower: 0, Upper: uint.MaxValue); }
+            uint lower = ReadLevel();
+            uint upper = TakeWord("to") ? ReadLevel() : lower;
+            Require(TokenKind.RightBrace);
+            return new(StepKind.Descend, Lower: lower, Upper: upper);
+        }
+
+        private uint ReadLevel()
+        {
+            if (TakeWord("last")) { return uint.MaxValue; }
+            int at = _token.Start;
+            long value = ReadInteger();
+            if (value > int.MaxValue) { throw Failure("CS02084", ErrorMessages.JsonPathLevelRange, at); }
+            return (uint)value;
+        }
+
+        private Step ReadMethod(string name, int at)
+        {
+            if (name.AsSpan().ContainsAnyInRange('\u0080', '\uffff')) { throw Invalid(at); }
+            Method method = name.ToLowerInvariant() switch
+            {
+                "type" => Method.Type,
+                "size" => Method.Size,
+                "double" => Method.Double,
+                "ceiling" => Method.Ceiling,
+                "floor" => Method.Floor,
+                "abs" => Method.Abs,
+                "keyvalue" => Method.KeyValue,
+                "bigint" => Method.Bigint,
+                "boolean" => Method.Boolean,
+                "decimal" => Method.Decimal,
+                "integer" => Method.Integer,
+                "number" => Method.Number,
+                "string" => Method.String,
+                "datetime" => Method.DateTime,
+                "date" => Method.Date,
+                "time" => Method.Time,
+                "time_tz" => Method.TimeTz,
+                "timestamp" => Method.Timestamp,
+                "timestamp_tz" => Method.TimestampTz,
+                _ => throw Invalid(at),
+            };
+            long? precision = null;
+            long scale = 0;
+            if (_token.Kind != TokenKind.RightParen)
+            {
+                switch (method)
+                {
+                    case Method.Decimal:
+                        precision = ReadSignedInteger();
+                        if (Take(TokenKind.Comma)) { scale = ReadSignedInteger(); }
+                        break;
+                    case Method.Time or Method.TimeTz or Method.Timestamp or Method.TimestampTz:
+                        precision = ReadInteger();
+                        break;
+                    case Method.DateTime:
+                        Require(TokenKind.String);
+                        Require(TokenKind.RightParen);
+                        throw Failure("CS02081", ErrorMessages.JsonPathDateTimeTemplate, at);
+                }
+            }
+            Require(TokenKind.RightParen);
+            _keyValue |= method == Method.KeyValue;
+            return new(StepKind.Method, Method: method, Precision: precision, Scale: scale);
+        }
+
+        private long ReadSignedInteger()
+        {
+            bool negative = Take(TokenKind.Subtract);
+            if (!negative) { Take(TokenKind.Add); }
+            long value = ReadInteger();
+            return negative ? -value : value;
+        }
+
+        private long ReadInteger()
+        {
+            var token = _token;
+            Require(TokenKind.Number);
+            var spelling = token.Text.AsSpan();
+            if (spelling.Length >= 2 && spelling[0] == '0' && spelling[1] is 'x' or 'X' or 'o' or 'O' or 'b' or 'B')
+            {
+                return ParseNumber(token).TryGetInt64(out long number) ? number : long.MaxValue;
+            }
+            if (spelling.ContainsAny('.', 'e', 'E')) { throw Invalid(token.Start); }
+            return long.TryParse(token.Text!.Replace("_", "", StringComparison.Ordinal), CultureInfo.InvariantCulture, out long value)
+                ? value : long.MaxValue;
         }
 
         private Subscript[] ReadSubscripts()
@@ -369,6 +460,8 @@ internal sealed partial class SqlJsonPath
                 case ')': kind = TokenKind.RightParen; break;
                 case '[': kind = TokenKind.LeftBracket; break;
                 case ']': kind = TokenKind.RightBracket; break;
+                case '{': kind = TokenKind.LeftBrace; break;
+                case '}': kind = TokenKind.RightBrace; break;
                 case ',': kind = TokenKind.Comma; break;
                 case '+': kind = TokenKind.Add; break;
                 case '-': kind = TokenKind.Subtract; break;
@@ -452,14 +545,7 @@ internal sealed partial class SqlJsonPath
             {
                 // Bases 2, 8 and 16 can be decoded directly into the magnitude.
                 int width = radix == 16 ? 4 : radix == 8 ? 3 : 1;
-                var magnitude = new byte[((raw.Length - 2) * width + 7) / 8];
-                for (int index = raw.Length - 1, bit = 0; index >= 2; index--, bit += width)
-                {
-                    int shift = bit % 8, offset = bit / 8, digit = Digit(raw[index]);
-                    magnitude[offset] |= (byte)(digit << shift);
-                    if (shift + width > 8) { magnitude[offset + 1] |= (byte)(digit >> (8 - shift)); }
-                }
-                raw = new BigInteger(magnitude, isUnsigned: true).ToString(CultureInfo.InvariantCulture);
+                raw = SqlJsonPathNumber.BinaryMagnitude(raw.AsSpan(2), width).ToString(CultureInfo.InvariantCulture);
             }
             if (raw[0] == '.') { raw = "0" + raw; }
             int dot = raw.IndexOf('.');
@@ -586,7 +672,6 @@ internal sealed partial class SqlJsonPath
         };
 
         private SqlExecutionException Invalid(int offset) => Failure("CS02081", ErrorMessages.JsonPathInvalid, offset);
-        private SqlExecutionException Unsupported(int offset) => Failure("CS02081", ErrorMessages.JsonPathDeferred, offset);
 
         private SqlExecutionException Failure(string code, string message, int offset)
         {

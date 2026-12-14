@@ -5434,7 +5434,9 @@ predicate results. A top-level unknown predicate produces the JSON null item.
 | --- | --- |
 | `$`, `@`, `$name`, `$"quoted name"` | Document root, current filter item and named PASSING bindings. `@` is scoped to its innermost filter. |
 | `.name`, `."quoted name"`, `.*` | One member or every member. Duplicate object keys resolve to the last value. Wildcards emit members in JSONB key order. |
+| `.**`, `.**{n}`, `.**{m to n}`, `.**{m to last}` | Recursive descent in pre-order. The starting item is level 0. Finite bounds are inclusive. |
 | `[i]`, `[i, j]`, `[i to j]`, `[*]`, `last` | Zero-based selection. Index expressions require one number, truncated toward zero and checked against INTEGER range. `last` denotes the last index of the enclosing subscript. Ranges are inclusive. |
+| `.method()` | Converts or inspects the current item. Methods can appear in predicate operands, after filters, on variables and on parenthesized arithmetic results. |
 | `?(predicate)` | Keeps each item for which the predicate is true. False and unknown discard the item. |
 | `==`, `!=`, `<>`, `<`, `<=`, `>`, `>=` | Compare item pairs. A true pair suffices in lax mode. In strict mode any unknown pair makes the predicate unknown. |
 | Unary `+` and `-`, binary `+`, `-`, `*`, `/`, `%` | Unary operators map over numeric items. Binary operators require one number on each side. Multiplication, division and remainder bind before addition and subtraction. |
@@ -5467,6 +5469,91 @@ code point independently of SQL collation. Booleans order false before true.
 Mixed non-null kinds, objects and remaining arrays give unknown.
 JSON null equals JSON null, is unequal to every non-null item, and every
 ordering test between JSON null and a non-null item is false.
+
+#### Item methods
+
+Method names are ASCII case-insensitive. Lax mode unwraps one array level for
+each method except `.type()` and `.size()`. Wrong input kinds cause a path
+error in either mode after unwrapping. Primitive predicates turn suppressible
+method data errors into unknown.
+
+| Method | PostgreSQL version | Result |
+| --- | --- | --- |
+| `.type()` | 16 and 17 | The JSON kind name or the SQL datetime type name. |
+| `.size()` | 16 and 17 | The array length. Other items give 1 in lax mode or a structural error in strict mode. |
+| `.double()` | 16 and 17 | Validates a number against the finite binary64 range and keeps its JSON numeric value. A string is converted through binary64 and emitted with 15 significant decimal digits. |
+| `.ceiling()`, `.floor()`, `.abs()` | 16 and 17 | Numeric input only. Ceiling and floor return an integer. Absolute value keeps display scale. |
+| `.keyvalue()` | 16 and 17 | One object with `key`, `value` and `id` per member in JSONB key order. An empty object produces an empty sequence. |
+| `.datetime()` | 16 and 17 | Parses an ISO datetime string into a typed date, time or timestamp, with an offset when present. |
+| `.integer()`, `.bigint()` | 17 | Round numeric items to the nearest integer with ties away from zero, then check the signed 32-bit or 64-bit range. Strings use integer input syntax. |
+| `.boolean()` | 17 | Preserves a Boolean. A number must have display scale zero and fit in INTEGER. Zero is false and other integers are true. Strings use the case-insensitive PostgreSQL Boolean prefixes and 1/0, with whitespace significant. |
+| `.number()`, `.decimal()`, `.decimal(p[,s])` | 17 | Use exact finite JSONB decimal values. A precision and scale round with ties away from zero and check the resulting width. Precision is 1–1000 and scale is −1000–1000, defaulting to 0 when precision is supplied. |
+| `.string()` | 17 | Preserves a string. Numbers keep display scale, Booleans become `"true"` or `"false"`, and datetime items use their ISO JSON spelling. |
+| `.date()` | 17 | Accepts a date or takes the calendar date of an offset-free timestamp. |
+| `.time([p])`, `.time_tz([p])` | 17 | Accept a time or an offset-free timestamp for `.time()`, and an explicit-offset time for `.time_tz()`. |
+| `.timestamp([p])`, `.timestamp_tz([p])` | 17 | Accept a date at midnight or an offset-free timestamp for `.timestamp()`, and an explicit-offset timestamp for `.timestamp_tz()`. |
+
+Numeric strings for `.number()` and `.decimal()` accept leading signs,
+exponents, digit separators and binary, octal and hexadecimal integer input.
+Integer strings accept signs, digit separators and the same alternate integer
+bases. For `.double()`, decimal and hexadecimal floating-point input follows
+the PostgreSQL Linux reference under invariant numeric syntax. These conversions
+refuse NaN and infinity. Nonzero values that round to zero in binary64 and values
+that overflow binary64 raise CS02084. Exact values admit up to 131,072 integral
+digits and 16,383 fractional places. An absolute exponent above 1,073,741,823
+or an expanded value beyond either numeric bound raises CS02084. The largest
+magnitude is `10^131072 − 10^−16383`, subject to the statement's work and
+memory grants.
+
+The `.keyvalue()` ID is the base ordinal times 2³² plus the object's UTF-8
+byte offset in that base. The context starts at ordinal zero. Mapped JSON
+container variables and generated key/value objects get subsequent ordinals
+when reached. Repeated references to one object share an ID within the call.
+PostgreSQL computes its IDs from its own binary JSONB layout.
+
+Datetime methods accept Gregorian dates, clocks with seconds and optional
+fractional microseconds, and timestamps separated by a space or an uppercase
+`T`. Offsets are numeric, or the adjacent fixed UTC spellings `Z`, `UT`,
+`UTC` and `GMT`. PostgreSQL 16 uses numeric offset templates. PostgreSQL 17
+uses `TZ`, which also accepts abbreviations supplied by its time-zone
+configuration. Additional abbreviations are outside the supported ISO input
+and raise CS02094. `.datetime("template")` is refused during binding with
+CS02081. Clock and timestamp precision above six is reduced to six without
+PostgreSQL's warning.
+
+`.type()` reports `date`, `time without time zone`, `time with time zone`,
+`timestamp without time zone` or `timestamp with time zone`. Offset timestamps
+compare as instants. Offset times compare by their offset-adjusted clock, with
+the offset breaking ties. Dates compare to offset-free timestamps at midnight.
+Clocks and calendar values are incomparable. Comparisons involving a method's
+datetime result and conversions between types that need a session time zone
+raise CS02095. This includes taking a zoned clock from a zoned timestamp with
+`.time_tz()`, which PostgreSQL allows using its session zone. Like PostgreSQL's
+immutable path functions, these refusals escape predicates and ON ERROR. The
+SQL/JSON functions use ISO DateStyle and UTC for SQL text output. JSON_QUERY
+and JSON-targeted JSON_VALUE preserve explicit offsets in ISO JSON strings.
+An otherwise valid UTC instant whose local date falls before Julian day zero
+raises CS02094 on ISO JSON rendering. Cohesion routes that rendering failure
+through the function's path data error handling.
+
+#### Recursive descent
+
+`.**` visits the starting item and all descendants. `.**{n}` visits exactly
+level `n`, `.**{m to n}` visits the inclusive level range, and
+`.**{m to last}` visits from level `m` through the bottom of each branch.
+`.**{last}` and `.**{last to last}` visit only non-container descendants.
+They omit a scalar starting item and empty containers. Level bounds are
+nonnegative INTEGER literals in the path grammar or `last`. Reversed bounds
+produce an empty sequence.
+
+Traversal emits a matching parent before its children, retaining array order
+and JSONB member order. In either mode the continuation skips structural
+misses within a descent, such as a missing member or an incompatible
+container for an accessor. Other method errors still apply. Lax unwrapping
+may select an item both from a parent and from a descendant. For example,
+`lax $.**.a` on `[{"a":1}]` produces two copies of 1. Each inspected item
+counts toward the statement visit cap, including items outside the requested
+levels.
 
 #### PASSING
 
@@ -5533,19 +5620,21 @@ results. Persisted definitions use canonical SQL text and the existing
 volatility and placement rules.
 
 CS01068 reports a nonconstant path and CS01069 an invalid SQL/JSON function
-signature. CS02081 reports malformed paths and the deferred item methods and
-`.**` recursive descent. CS02082 reports structural and subscript range
-errors, CS02083 reports ERROR ON EMPTY, CS02084 reports JSON numeric range
-errors and CS05093 reports scalar-kind or cardinality errors. A path division
-or remainder by zero outside a predicate reports CS02001.
+signature. CS02081 reports malformed paths or datetime templates. CS02082
+reports structural and subscript range errors, CS02083 reports ERROR ON EMPTY,
+and CS02084 reports numeric, typmod or descent level range errors. CS02094
+reports invalid datetime input, type or precision, and CS02095 reports an
+operation requiring a session time zone. CS05093 reports scalar-kind,
+cardinality or item method conversion errors. A path division or remainder
+by zero outside a predicate reports CS02001.
 
 The reference is PostgreSQL 17.11's
 [grammar](https://github.com/postgres/postgres/blob/REL_17_11/src/backend/utils/adt/jsonpath_gram.y),
 [scanner](https://github.com/postgres/postgres/blob/REL_17_11/src/backend/utils/adt/jsonpath_scan.l),
 [path executor](https://github.com/postgres/postgres/blob/REL_17_11/src/backend/utils/adt/jsonpath_exec.c)
 and [SQL expression evaluator](https://github.com/postgres/postgres/blob/REL_17_11/src/backend/executor/execExprInterp.c).
-Item methods, recursive descent, JSON_TABLE, containment and question-mark
-operators, constructors and JSON aggregates are separate work.
+JSON_TABLE, containment and question-mark operators, constructors and JSON
+aggregates are separate work.
 
 
 ## Integer bitwise operators (#1721, SQ-O2)

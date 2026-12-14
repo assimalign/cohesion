@@ -5,7 +5,7 @@ using System.Threading.Tasks;
 
 namespace Assimalign.Cohesion.Ide.Host.Tests;
 
-internal sealed class FakeLanguageTool : FakeTool, ILanguageTool
+internal class FakeLanguageTool : FakeTool, ILanguageTool
 {
     public override IReadOnlyList<QueryLanguage> Languages { get; } =
         [new("sql", "SQL", "Sql"), new("gql", "GQL", "Graph"), new("oql", "OQL", "Documents")];

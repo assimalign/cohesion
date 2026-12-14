@@ -4,10 +4,13 @@
         {"name": "comment.line.double-dash.cohesion.gql", "match": "--.*$"},
         {"include": "#block"},
         {"name": "string.quoted.single.cohesion.gql", "begin": "'", "end": "'", "patterns": [{"name": "constant.character.escape.cohesion.gql", "match": "''"}]},
-        {"name": "string.quoted.double.cohesion.gql", "begin": "\"", "end": "\"", "patterns": [{"name": "constant.character.escape.cohesion.gql", "match": "\"\""}]},
+        {"name": "variable.other.quoted.cohesion.gql", "begin": "\"", "end": "\"", "patterns": [{"name": "constant.character.escape.cohesion.gql", "match": "\"\""}]},
         {"name": "constant.numeric.cohesion.gql", "match": "(?<![\\w.])(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?\\b"},
         {"name": "constant.language.cohesion.gql", "match": "(?i)\\b(?:true|false|null)\\b"},
-        {"name": "keyword.control.cohesion.gql", "match": "(?i)\\b(?:match|optional|return|where|create|merge|delete|detach|with|set|remove|as|and|or|not|in|is|order|by|asc|desc|limit|skip|distinct|union|unwind)\\b"}
+        {"name": "variable.parameter.cohesion.gql", "match": "[$@][\\p{L}\\p{Nd}_]*"},
+        {"name": "support.function.cohesion.gql", "match": "(?i)\\b(?:abs|avg|cast|ceil|ceiling|char_length|character_length|collect|collect_list|count|current_date|current_timestamp|edges|element_id|elementid|endnode|floor|keys|labels|length|ln|log|lower|max|min|mod|nodes|path_length|properties|reduce|relationships|replace|round|size|sqrt|startnode|substring|sum|toboolean|tofloat|tointeger|tolower|tostring|toupper|trim|type|upper)\\b(?=\\s*\\()"},
+        {"name": "keyword.control.cohesion.gql", "match": "(?i)\\b(?:all|and|any|as|asc|ascending|by|call|case|coalesce|contains|create|delete|desc|descending|detach|distinct|edge|else|end|ends|exists|explain|false|filter|for|foreach|graph|group|in|insert|is|label|let|limit|mandatory|match|merge|next|node|none|not|null|nullif|offset|optional|or|order|path|property|relationship|remove|return|set|shortest|show|single|skip|starts|then|true|union|unknown|unwind|when|where|with|xor|yield)\\b"},
+        {"name": "keyword.operator.cohesion.gql", "match": "->|<-|<>|!=|<=|>=|\\|\\||::|\\.\\.|[+*/%=<>&|!~-]"}
     ],
     "repository": {
         "block": {"name": "comment.block.cohesion.gql", "begin": "/\\*", "end": "\\*/", "patterns": [{"include": "#block"}]}

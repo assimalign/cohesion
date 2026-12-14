@@ -22,13 +22,13 @@ internal sealed partial class SqlJsonPath
         internal Variable(object? value, DatabaseType type, int? decimalScale, Location? location)
         { _value = value; _type = type; _decimalScale = decimalScale; _location = location; }
 
-        internal Item GetItem(SqlJsonPathExecution work)
+        internal Item GetItem(SqlJsonPathExecution work, ObjectOrigins? origins)
         {
             if (_item is { } item) { return item; }
             long mark = work.Reserved;
             try
             {
-                item = Convert(work);
+                item = Convert(work, origins);
                 _item = item;
                 work.RetainSince(mark);
                 return item;
@@ -38,7 +38,7 @@ internal sealed partial class SqlJsonPath
             finally { work.ReleaseTo(mark); }
         }
 
-        private Item Convert(SqlJsonPathExecution work)
+        private Item Convert(SqlJsonPathExecution work, ObjectOrigins? origins)
         {
             if (_value is null) { return new Item(Node.Null.Literal); }
             if (_value is bool flag) { return new Item(flag ? Node.True.Literal : Node.False.Literal); }
@@ -48,7 +48,8 @@ internal sealed partial class SqlJsonPath
                 work.Reserve(input is byte[] bytes ? 8L * bytes.Length + 256 : 16L * ((string)input).Length + 256);
                 using var document = SqlJsonAccess.ReadExtraction(input);
                 SqlJsonSerialization.ValidateInput(input, document.RootElement, work);
-                return new Item(document.RootElement.Clone());
+                var value = document.RootElement.Clone();
+                return origins is null ? new Item(value) : origins.NewBase(value, work);
             }
             work.Reserve(128);
             switch (_value)
@@ -95,6 +96,7 @@ internal sealed partial class SqlJsonPath
 
     internal static string TemporalOutput(object value, DatabaseType target)
     {
+        if (value is SqlJsonPathDateTime pathValue) { return pathValue.FormatForValue(target); }
         if (value is DateTimeOffset instant)
         {
             // SQL text uses PostgreSQL's short UTC offset. The engine's

@@ -4,7 +4,11 @@ namespace Assimalign.Cohesion.Ide.Host.Internal;
 
 internal sealed record LspInitialize(LspCapabilities Capabilities);
 internal sealed record LspCapabilities(string PositionEncoding, LspSync TextDocumentSync,
-    LspCompletionOptions CompletionProvider, bool HoverProvider);
+    LspCompletionOptions CompletionProvider, bool HoverProvider, LspSemanticOptions SemanticTokensProvider);
+internal sealed record LspSemanticOptions(LspLegend Legend, bool Full, bool Range);
+internal sealed record LspLegend(string[] TokenTypes, string[] TokenModifiers);
+internal sealed record LspTokenRequest(LspIdentifier TextDocument, LspRange? Range = null);
+internal sealed record LspTokens(int[] Data);
 internal sealed record LspSync(bool OpenClose, int Change);
 internal sealed record LspCompletionOptions(string[] TriggerCharacters);
 internal sealed record LspOpen(LspDocument TextDocument);
@@ -32,6 +36,8 @@ internal sealed record LspDiagnostic(LspRange Range, int Severity, string Messag
 [JsonSerializable(typeof(LspChange))]
 [JsonSerializable(typeof(LspClose))]
 [JsonSerializable(typeof(LspLocation))]
+[JsonSerializable(typeof(LspTokenRequest))]
+[JsonSerializable(typeof(LspTokens))]
 [JsonSerializable(typeof(LspCompletions))]
 [JsonSerializable(typeof(LspHover))]
 [JsonSerializable(typeof(LspDiagnostics))]

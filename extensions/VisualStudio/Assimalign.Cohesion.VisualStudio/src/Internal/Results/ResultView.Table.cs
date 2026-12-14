@@ -31,7 +31,7 @@ internal sealed class ResultTable : ResultView
         Headers = table.Columns.Select(column => column.Name).ToArray();
         Types = table.Columns.Select(column => column.TypeName).ToArray();
         Layout = CreateGrid(table.Columns);
-        Rows = new ObservableList<ResultRow>(table.Rows.Select(row => new ResultRow(row)));
+        Rows = new ObservableList<ResultRow>(CreateRows(table.Rows, table.NullCells));
         LoadMore = bind(LoadMoreAsync);
         LoadMore.CanExecute = HasMore;
     }
@@ -71,13 +71,30 @@ internal sealed class ResultTable : ResultView
         {
             var request = new PanelRows(_panelId, _tableId, Rows.Count, TableView.FirstPageSize);
             RowPage page = await _rows(request, cancellationToken);
-            Rows.AddRange(page.Rows.Select(row => new ResultRow(row)));
+            Rows.AddRange(CreateRows(page.Rows, page.NullCells));
             Caption = $"{Rows.Count:N0} of {page.TotalRowCount:N0} rows";
             HasMore = page.HasMore;
         }
         finally
         {
             LoadMore.CanExecute = HasMore;
+        }
+    }
+
+    private IEnumerable<ResultRow> CreateRows(IReadOnlyList<string[]> rows, IReadOnlyList<int>? nullCells)
+    {
+        var indices = nullCells?.ToHashSet();
+        for (int row = 0; row < rows.Count; row++)
+        {
+            var flags = new bool[Headers.Length];
+            if (indices is not null)
+            {
+                for (int column = 0; column < flags.Length; column++)
+                {
+                    flags[column] = indices.Contains(row * flags.Length + column);
+                }
+            }
+            yield return new ResultRow(rows[row], flags);
         }
     }
 
@@ -103,7 +120,8 @@ internal sealed class ResultTable : ResultView
                 """);
             cells.Append($$"""
                 <TextBlock Grid.Column="{{index}}" Text="{Binding Cells[{{index}}]}" ToolTip="{Binding Cells[{{index}}]}"
-                           TextAlignment="{{alignment}}" TextTrimming="CharacterEllipsis" Padding="6,2" />
+                           TextAlignment="{{alignment}}" TextTrimming="CharacterEllipsis" Padding="6,2"
+                           Tag="{Binding Nulls[{{index}}]}" Style="{DynamicResource ResultCell}" />
                 """);
         }
 
@@ -141,7 +159,7 @@ internal sealed class ResultTable : ResultView
 }
 
 [DataContract]
-internal sealed record ResultRow([property: DataMember] string[] Cells)
+internal sealed record ResultRow([property: DataMember] string[] Cells, [property: DataMember] bool[] Nulls)
 {
     [DataMember]
     public string Name => string.Join(", ", Cells);
