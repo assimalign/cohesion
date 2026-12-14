@@ -157,7 +157,11 @@ internal sealed partial class SqlExpressionEvaluator
             object? result;
             try
             {
-                items = bound.Path.Evaluate(source.RootElement, work, json.Kind == SqlJsonFunctionKind.Exists, variables, out var firstTemporal);
+                var target = bound.Conversion.Target;
+                bool renderTemporal = json.Kind == SqlJsonFunctionKind.Query || json.Kind == SqlJsonFunctionKind.Value &&
+                    (target.Storage.Type is DatabaseType.Json or DatabaseType.JsonBinary) && !target.IsDomain;
+                items = bound.Path.Evaluate(source.RootElement, work, json.Kind == SqlJsonFunctionKind.Exists, variables,
+                    out var firstTemporal, renderTemporal);
                 if (json.Kind == SqlJsonFunctionKind.Exists) { return Box(items.Count != 0); }
                 if (items.Count == 0) { result = null; }
                 else
@@ -272,7 +276,7 @@ internal sealed partial class SqlExpressionEvaluator
         {
             foreach (var diagnostic in failure.Diagnostics)
             {
-                if (diagnostic.Code == "CS02093") { return false; }
+                if (diagnostic.Code is "CS02093" or "CS02095") { return false; }
                 if (diagnostic.Code == "CS05093") { return true; }
                 if (diagnostic.Code?.StartsWith("CS02", StringComparison.Ordinal) == true || diagnostic.Code == "CS03038") { return true; }
             }
@@ -320,14 +324,11 @@ internal sealed partial class SqlExpressionEvaluator
             cast.Casts[(int)(value is SqlCharacter ? DatabaseType.Character : DatabaseType.String)] is { } conversion && SqlStandardCasts.Contains(conversion))
         {
             string text = value is SqlCharacter character ? character.Text : (string)value;
-            string input = text.Trim(' ', '\t', '\r', '\n', '\v', '\f');
-            bool yes = input == "1" || Prefix("true") || Prefix("yes") || input.Equals("on", StringComparison.OrdinalIgnoreCase);
-            bool no = input == "0" || Prefix("false") || Prefix("no") || input.Length >= 2 && Prefix("off");
-            if (!yes && !no)
+            var input = text.AsSpan().Trim(" \t\r\n\v\f");
+            if (!SqlJsonPathNumber.TryParseBoolean(input, out bool yes))
             { throw InvalidJsonInput(cast); }
             string normalized = yes ? "true" : "false";
             value = value is SqlCharacter ? new SqlCharacter(normalized) : normalized;
-            bool Prefix(string word) => input.Length > 0 && word.StartsWith(input, StringComparison.OrdinalIgnoreCase);
         }
         return SqlCastConverter.Convert(value, cast, token);
     }

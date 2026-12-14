@@ -61,8 +61,8 @@ public sealed class SqlJsonPathPredicateTests
     [InlineData("$ == 1e+", "CS02081", 8)]
     [InlineData("$ == 0xQ", "CS02081", 7)]
     [InlineData("$ == 1e131072", "CS02084", 5)]
-    [InlineData("$.**", "CS02081", 2)]
-    [InlineData("$.size()", "CS02081", 2)]
+    [InlineData("$.**{-1}", "CS02081", 5)]
+    [InlineData("$.datetime(\"YYYY-MM-DD\")", "CS02081", 2)]
     public void Parse_InvalidPath_ShouldReportCodeAndPosition(string path, string code, int position)
     {
         var diagnostic = Should.Throw<SqlExecutionException>(() => SqlJsonPath.Parse(path)).Diagnostics.ShouldHaveSingleItem();
@@ -114,8 +114,8 @@ public sealed class SqlJsonPathPredicateTests
     [InlineData("JSON_EXISTS('{}', '$x' PASSING 'x'::CHAR(3) AS x TRUE ON ERROR)", "CS02093")]
     [InlineData("JSON_EXISTS('{}', '$x' PASSING 'Infinity'::DOUBLE PRECISION AS x TRUE ON ERROR)", "CS02093")]
     [InlineData("JSON_EXISTS('{}', '$x' PASSING (1 / 0) AS x TRUE ON ERROR)", "CS02001")]
-    [InlineData("JSON_VALUE('{}', '$.type()' NULL ON ERROR)", "CS02081")]
-    [InlineData("JSON_QUERY('{}', '$.**' NULL ON ERROR)", "CS02081")]
+    [InlineData("JSON_VALUE('{}', '$.type(0)' NULL ON ERROR)", "CS02081")]
+    [InlineData("JSON_QUERY('{}', '$.**{}' NULL ON ERROR)", "CS02081")]
     public void Evaluate_RefusedPathOrValue_ShouldRetainItsCode(string expression, string code)
         => Should.Throw<DatabaseException>(() => Evaluate(expression)).Diagnostics[0].Code.ShouldBe(code);
 
