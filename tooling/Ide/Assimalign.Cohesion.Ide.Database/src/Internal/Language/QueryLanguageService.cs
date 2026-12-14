@@ -39,22 +39,36 @@ internal static class QueryLanguageService
         var items = new List<LanguageCompletion>();
         bool incomplete = false;
         bool keywords = true;
+        bool keywordsIfEmpty = true;
         switch (document.Language)
         {
             case "sql" when workspace is not null:
                 var context = new SqlContext(words, words.Cursor);
-                var sql = await workspace.ReadLanguageCatalogAsync("sql", context.Relation, cancellationToken).ConfigureAwait(false);
+                var sql = await workspace.ReadLanguageCatalogAsync("sql", context.Relation, cancellationToken: cancellationToken).ConfigureAwait(false);
                 incomplete = sql.Incomplete;
                 keywords = !context.Qualified && !context.ExpectsRelation;
                 CompleteSql(items, words, context, sql);
                 break;
             case "oql" when workspace is not null && words.ExpectsCollection():
-                var documents = await workspace.ReadLanguageCatalogAsync("oql", null, cancellationToken).ConfigureAwait(false);
+                var documents = await workspace.ReadLanguageCatalogAsync("oql", null, cancellationToken: cancellationToken).ConfigureAwait(false);
                 incomplete = documents.Incomplete;
                 keywords = false;
                 foreach (string name in documents.Collections ?? [])
                 {
                     items.Add(new(name, LanguageCompletionKind.Relation, "Collection", words.Quote(name)));
+                }
+                break;
+            case "oql" when workspace is not null:
+                var oql = new OqlContext(words);
+                keywords = keywordsIfEmpty = !oql.Qualified;
+                if (oql.Collection is { } collection)
+                {
+                    var catalog = await workspace.ReadLanguageCatalogAsync("oql", null, collection, cancellationToken).ConfigureAwait(false);
+                    incomplete = catalog.Incomplete;
+                    if (catalog.Fields is { } fields)
+                    {
+                        CompleteDocumentFields(items, words, oql, fields);
+                    }
                 }
                 break;
             case "gql" when workspace is not null:
@@ -63,7 +77,7 @@ internal static class QueryLanguageService
                 if (pattern is "(" or "[" || property)
                 {
                     keywords = false;
-                    var catalog = await workspace.ReadLanguageCatalogAsync("gql", null, cancellationToken).ConfigureAwait(false);
+                    var catalog = await workspace.ReadLanguageCatalogAsync("gql", null, cancellationToken: cancellationToken).ConfigureAwait(false);
                     incomplete = catalog.Incomplete;
                     if (catalog.Graph is { } graph)
                     {
@@ -72,7 +86,7 @@ internal static class QueryLanguageService
                 }
                 break;
         }
-        if (keywords || incomplete || items.Count == 0)
+        if (keywords || incomplete || keywordsIfEmpty && items.Count == 0)
         {
             foreach (string keyword in words.Keywords)
             {
@@ -80,6 +94,39 @@ internal static class QueryLanguageService
             }
         }
         return new(items, incomplete);
+    }
+
+    private static void CompleteDocumentFields(List<LanguageCompletion> items, StatementTokens words, OqlContext context,
+        DocumentFieldSample fields)
+    {
+        DocumentFieldMetadata? parent = null;
+        foreach (string? segment in context.Path)
+        {
+            parent = fields.ChildrenOf(parent?.Path).FirstOrDefault(field => field.Name == segment);
+            if (parent is null)
+            {
+                return;
+            }
+        }
+
+        if (parent is not null && parent.Kinds.Any(kind => kind.Type == "array"))
+        {
+            return;
+        }
+        foreach (var field in fields.ChildrenOf(parent?.Path))
+        {
+            if (field.Name is null || context.Qualified && field.Name.Length == 0)
+            {
+                continue;
+            }
+            string label = field.Name.Length == 0 ? field.Label : field.Name;
+            string insert = field.Name.Length == 0 ? words.Quote(context.Alias!) + field.Label : words.Quote(field.Name);
+            if (!context.Qualified && field.Name == context.Alias)
+            {
+                insert = words.Quote(field.Name) + "." + insert;
+            }
+            items.Add(new(label, LanguageCompletionKind.Field, field.DataTypes, insert));
+        }
     }
 
     private static void CompleteGraph(List<LanguageCompletion> items, StatementTokens words, GraphCatalog graph,
@@ -172,7 +219,7 @@ internal static class QueryLanguageService
             string pattern = GraphContext.Pattern(words, words.Hover);
             if (pattern is "(" or "[")
             {
-                var catalog = await workspace.ReadLanguageCatalogAsync("gql", null, cancellationToken).ConfigureAwait(false);
+                var catalog = await workspace.ReadLanguageCatalogAsync("gql", null, cancellationToken: cancellationToken).ConfigureAwait(false);
                 var definition = catalog.Graph is { } graph
                     ? GraphContext.Definitions(graph, pattern).FirstOrDefault(item => item.Name == word.Name) : null;
                 if (definition is not null)
@@ -189,7 +236,7 @@ internal static class QueryLanguageService
         {
             return null;
         }
-        var sql = await workspace.ReadLanguageCatalogAsync("sql", relation, cancellationToken).ConfigureAwait(false);
+        var sql = await workspace.ReadLanguageCatalogAsync("sql", relation, cancellationToken: cancellationToken).ConfigureAwait(false);
         if (sql is not { Columns: { } columns, Relation: { } resolved })
         {
             return null;

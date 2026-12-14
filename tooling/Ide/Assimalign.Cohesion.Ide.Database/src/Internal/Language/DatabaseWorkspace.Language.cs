@@ -1,17 +1,19 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
 namespace Assimalign.Cohesion.Ide.Database.Internal;
 
 internal sealed record LanguageCatalog(SqlCatalog? Sql, IReadOnlyList<SqlColumnMetadata>? Columns,
-    GraphCatalog? Graph, IReadOnlyList<string>? Collections, bool Incomplete, SqlObjectName? Relation = null);
+    GraphCatalog? Graph, IReadOnlyList<string>? Collections, bool Incomplete, SqlObjectName? Relation = null,
+    DocumentFieldSample? Fields = null);
 
 internal sealed partial class DatabaseWorkspace
 {
     internal async ValueTask<LanguageCatalog> ReadLanguageCatalogAsync(string language, SqlObjectName? relation,
-        CancellationToken cancellationToken = default)
+        string? collection = null, CancellationToken cancellationToken = default)
     {
         if (_language?.Id != language)
         {
@@ -19,7 +21,7 @@ internal sealed partial class DatabaseWorkspace
         }
         if (!await _gate.WaitAsync(1500, cancellationToken).ConfigureAwait(false))
         {
-            return _catalog.Snapshot(relation, incomplete: true);
+            return _catalog.Snapshot(relation, collection, incomplete: true);
         }
 
         try
@@ -37,10 +39,14 @@ internal sealed partial class DatabaseWorkspace
                     await _catalog.GetGraphAsync(cancellationToken).ConfigureAwait(false);
                     break;
                 case "oql":
-                    await _catalog.GetCollectionsAsync(cancellationToken).ConfigureAwait(false);
+                    var documents = await _catalog.GetDocumentsAsync(cancellationToken).ConfigureAwait(false);
+                    if (documents.HasMetadata && collection is not null && documents.Collections.Any(item => item.Name == collection))
+                    {
+                        await _catalog.GetDocumentFieldsAsync(collection, cancellationToken).ConfigureAwait(false);
+                    }
                     break;
             }
-            var catalog = _catalog.Snapshot(relation, incomplete: false);
+            var catalog = _catalog.Snapshot(relation, collection, incomplete: false);
             if (catalog is { Relation: { } name, Columns: null })
             {
                 var columns = await _catalog.GetColumnsAsync(name, cancellationToken).ConfigureAwait(false);
@@ -48,10 +54,10 @@ internal sealed partial class DatabaseWorkspace
             }
             return catalog;
         }
-        catch (Exception error) when (WireSession.IsFailure(error))
+        catch (Exception error) when (WireSession.IsFailure(error) || language == "oql" && error is FormatException)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            return _catalog.Snapshot(relation, incomplete: true);
+            return _catalog.Snapshot(relation, collection, incomplete: true);
         }
         finally
         {

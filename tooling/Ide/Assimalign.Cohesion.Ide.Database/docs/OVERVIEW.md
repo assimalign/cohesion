@@ -19,7 +19,7 @@ the server opens the network session.
 | Model | Available operations |
 | --- | --- |
 | Sql | Open a SQL document, browse Tables and Views under each schema, or select the first 100 rows. |
-| Documents | Open an OQL document, list collections or select the first 100 documents. |
+| Documents | Open an OQL document, browse collections with sampled fields and indexes, or select the first 100 documents. |
 | Graph | Open a GQL document and inspect values or paths. |
 | KeyValue | Scan by prefix, inspect a full value, put or delete a key, and check ETags. |
 | Blob | Open a container by name, upload several files, list blobs by prefix, and inspect, download or delete a blob. |
@@ -30,7 +30,8 @@ The tool asks once when the batch includes existing names. You can replace all, 
 blobs or cancel the batch. The list refreshes after an upload started there.
 
 The editor checks syntax and offers keywords in SQL, OQL and GQL. Open a query from
-the tree to get suggestions from that connection's catalog. Hover over a SQL table or
+the tree to get suggestions from that connection's catalog. OQL suggests fields and
+nested members from the first FROM collection. Hover over a SQL table or
 column for types, or a graph label or relationship type for its property keys.
 
 Run a selection or an entire query document. Results include tables and messages with ranges

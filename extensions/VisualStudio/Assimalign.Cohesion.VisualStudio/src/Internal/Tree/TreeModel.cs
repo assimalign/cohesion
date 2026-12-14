@@ -17,6 +17,7 @@ namespace Assimalign.Cohesion.VisualStudio.Internal;
 internal sealed class TreeModel : NotifyPropertyChangedObject
 {
     private readonly Func<TreeChildren, CancellationToken, Task<IReadOnlyList<ToolNode>>> _children;
+    private readonly Func<TreeChildren, CancellationToken, Task<TreeBranch>> _branch;
     private readonly Func<string, ToolNodeId, ToolAction, CancellationToken, Task> _invoke;
     private readonly Func<Func<CancellationToken, Task>, CancellationToken, Task> _run;
     private readonly TreeNodeModel _root = new();
@@ -26,9 +27,11 @@ internal sealed class TreeModel : NotifyPropertyChangedObject
         Func<string, ToolNodeId, ToolAction, CancellationToken, Task> invoke,
         Func<CancellationToken, Task> restart,
         Action cancel,
-        Func<Func<CancellationToken, Task>, CancellationToken, Task> run)
+        Func<Func<CancellationToken, Task>, CancellationToken, Task> run,
+        Func<TreeChildren, CancellationToken, Task<TreeBranch>> branch)
     {
         _children = children;
+        _branch = branch;
         _invoke = invoke;
         _run = run;
         Restart = new((_, _, token) => restart(token));
@@ -111,7 +114,7 @@ internal sealed class TreeModel : NotifyPropertyChangedObject
         : null;
 
     internal Task ExpandAsync(TreeTool tool, TreeNodeModel node, CancellationToken cancellationToken = default)
-        => tool == SelectedTool && node.NeedsLoad && _root.Descendants().Contains(node)
+        => tool == SelectedTool && node.Pending is null && (!node.Loaded || node.ReloadOnExpand) && _root.Descendants().Contains(node)
             ? _run(ct => LoadAsync(tool, node, null, ct), cancellationToken)
             : Task.CompletedTask;
 
@@ -137,18 +140,30 @@ internal sealed class TreeModel : NotifyPropertyChangedObject
         parent.Pending = request;
         try
         {
-            var items = await _children(new TreeChildren(tool.Id, parent.Id), cancellationToken);
+            var query = new TreeChildren(tool.Id, parent.Id);
+            TreeBranch branch = parent.ReloadOnExpand ? await _branch(query, cancellationToken)
+                : new(await _children(query, cancellationToken));
             cancellationToken.ThrowIfCancellationRequested();
             if (tool != SelectedTool || parent.Pending != request)
             {
                 return;
             }
 
+            if (branch.Parent is { } updated && updated.Id == parent.Id)
+            {
+                parent.UpdateDetails(updated);
+            }
+
             // The host may invalidate a database above an open folder. Restore only open paths, by opaque id.
             expanded ??= parent.Descendants().Where(node => node.Expanded).Select(node => node.Id!.Value).ToHashSet();
-            var nodes = items.Select(item => new TreeNodeModel(this, tool, item, expanded.Contains(item.Id))).ToArray();
+            var nodes = branch.Children.Select(item => new TreeNodeModel(this, tool, item, expanded.Contains(item.Id))).ToArray();
             parent.Children.Clear();
             parent.Children.AddRange(nodes);
+            if (parent.ReloadOnExpand && nodes.Length == 0)
+            {
+                // Give an empty lazy branch a way to collapse and reopen after data changes.
+                parent.Children.Add(new TreeNodeModel { Label = "No items" });
+            }
             if (parent == _root)
             {
                 RootActions.Clear();

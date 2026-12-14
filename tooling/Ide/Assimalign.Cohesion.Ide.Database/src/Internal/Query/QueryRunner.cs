@@ -23,7 +23,7 @@ namespace Assimalign.Cohesion.Ide.Database.Internal;
 internal static class QueryRunner
 {
     public static async ValueTask<ToolPanel> ExecuteAsync(
-        WireSession session, QueryRequest request, Action<QueryExpression> statementSucceeded, CancellationToken cancellationToken = default)
+        WireSession session, QueryRequest request, Action<QueryExpression, bool> statementCompleted, CancellationToken cancellationToken = default)
     {
         QueryParser parser = CreateParser(request.Language);
         var views = new List<ToolView>();
@@ -44,14 +44,17 @@ internal static class QueryRunner
             var diagnostics = new List<ToolMessage>();
             long? affected = null;
             string? error = null;
+            QueryExpression? expression = null;
+            bool succeeded = false;
             try
             {
                 QueryStatement parsed = parser.Parse(statement.Text);
+                expression = parsed.Expression;
                 AddDiagnostics(diagnostics, statement, parsed.Diagnostics);
 
                 // The server decides whether to accept the statement. Its diagnostics may
                 // include binder errors the local parser cannot see, or omit source offsets.
-                StatementResult result = await RunStatementAsync(session, statement.Text, parsed.Expression,
+                StatementResult result = await RunStatementAsync(session, statement.Text, expression,
                     $"statement-{number}", cancellationToken).ConfigureAwait(false);
                 affected = result.AffectedCount >= 0 ? result.AffectedCount : null;
                 if (result.Table is not null)
@@ -67,7 +70,7 @@ internal static class QueryRunner
                         diagnostic.Code, diagnostic.Message, diagnostic.Start, diagnostic.End));
                 }
 
-                statementSucceeded(parsed.Expression);
+                succeeded = true;
             }
             catch (Exception exception) when (WireSession.IsFailure(exception)
                 || exception is ArgumentException or InvalidOperationException or FormatException
@@ -83,6 +86,13 @@ internal static class QueryRunner
                     _ => [],
                 });
                 stopped = !request.ContinueOnError;
+            }
+            finally
+            {
+                if (expression is not null)
+                {
+                    statementCompleted(expression, succeeded);
+                }
             }
 
             string status = error is null ? $"Statement {number} succeeded" : $"Statement {number} failed. {error}";

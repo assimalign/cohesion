@@ -107,3 +107,25 @@ test("Refresh_RemovedAncestor_ShouldDiscardLateDescendants", async () => {
     assert.deepEqual(await pending, []);
     assert.equal(tree.find(child.id), undefined);
 });
+
+test("Collapse_ReloadableBranch_ShouldRefreshChildrenAndParentDetailsOnReopen", async () => {
+    const folder = { ...root, description: undefined, reloadOnExpand: true };
+    const leaf = { ...root, id: "field", hasChildren: false };
+    let expansions = 0;
+    const tree = new Branches("test", async request => {
+        assert.equal(request.parent, undefined);
+        return [folder];
+    }, async request => {
+        assert.equal(request.parent, folder.id);
+        const count = expansions++;
+        return { children: count ? [leaf] : [], parent: { ...folder, description: String(count),
+            properties: [{ name: "Sampled documents", value: String(count) }] } };
+    });
+    await tree.getChildren();
+    assert.deepEqual(await tree.getChildren(folder), []);
+    assert.equal(tree.find(folder.id)?.description, "0");
+    tree.collapse(folder, node => assert.equal(node, folder));
+    assert.deepEqual(await tree.getChildren(folder), [leaf]);
+    assert.equal(expansions, 2);
+    assert.deepEqual(tree.find(folder.id)?.properties, [{ name: "Sampled documents", value: "1" }]);
+});
