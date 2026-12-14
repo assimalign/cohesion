@@ -105,11 +105,41 @@ Closing a tab sends `cohesion/panel/close`. Standalone forms, open-document, cho
 need no result tab. Automation names use node and field labels, action and tab titles and joined row values.
 The host can evict retained data, in which case a paging error appears in the Cohesion window.
 
+`ContentStyles.xaml` is a shared Remote UI resource dictionary for Results and
+Details. `ModelAccent` maps the five tree model icons to display labels and explicit
+light and dark palettes. A child inherits its nearest model icon. A panel carries
+its own `modelIcon`. The bar blends the palette using the linear green component
+of the neutral VS text brush, which follows light and dark themes without an
+extension converter. System high contrast hides the palette and exposes the
+theme foreground. Headers, tab backgrounds, hover, separators, grid lines,
+field borders and keyboard focus use VS resources. Row hover preserves selection.
+A page's `nullCells` indices drive italic cell styling with full opacity in high
+contrast. Data remains in bindings and the shell keeps its own chrome.
+
+## Query editors
+
 The [editor document types](https://learn.microsoft.com/visualstudio/extensibility/visualstudio-extensibility/recipes/editor/editor)
 `Cohesion.SQL`, `Cohesion.OQL` and `Cohesion.GQL` derive from the VS 18.11 LSP base
 `code-languageserver-preview`. Their `.csql`, `.coql` and `.cgql` extensions avoid SSDT's
 separate execution and connection UI. The provider filters on all three document types.
-Run Query continues to use the active file name. No semantic coloring is registered.
+Run Query continues to use the active file name.
+
+The SDK does not document LSP semantic coloring for these derived document
+types. `QueryTaggerProvider` registers a [classification tagger](https://learn.microsoft.com/visualstudio/extensibility/visualstudio-extensibility/recipes/editor/syntax-highlighting)
+for the same three filters. `QueryTagger` requests initial tags immediately,
+debounces edits for 120 ms and cancels superseded requests. `ShellSession` uses
+the current target map or file suffix to send the full text over the existing
+`cohesion/language/classify` tool channel. Unbound files get lexical spans.
+The tagger tracks untouched prefixes and suffixes across coalesced edits and
+checks the corresponding token kinds and shifted positions. It replaces
+affected requested ranges, including names whose role changed
+elsewhere and ranges that lost their last tag.
+
+`QueryClassifications` maps keywords, strings, numbers, comments and operators
+to built-in styles. Functions, types, properties, parameters and variables have
+Cohesion styles with distinct light and dark foregrounds and the system text
+color in high contrast. The styles set `IsUserVisible` for customization under
+**Fonts and Colors**. The SDK reads the inline configurations at build time.
 
 `QueryLanguageServerProvider` and the window share `ShellSession`. Both await the same
 initialization. The provider opens the local named pipe and returns an `IDuplexPipe`

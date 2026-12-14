@@ -56,11 +56,21 @@ public sealed class LanguageTests
         const string hoverText = "SELECT o.item FROM orders o";
         var document = new LanguageDocument("sql", hoverText, database.Id);
         var table = await ide.Tool.HoverAsync(document, hoverText.IndexOf("orders", StringComparison.Ordinal), token);
+        const string queryText = """SELECT o."Item", mystery, billable(o.id) FROM "Orders" AS o JOIN active ON true""";
+        var classified = await ide.Tool.ClassifyAsync(document with { Text = queryText }, token);
         var field = await ide.Tool.HoverAsync(document, hoverText.IndexOf("item", StringComparison.Ordinal), token);
         Success(await ide.ExecuteAsync(new("sql", "ALTER TABLE orders ADD COLUMN shipped BOOLEAN;", database.Id), token));
+        var cleared = await ide.Tool.ClassifyAsync(document, token);
         var updated = await CompleteAsync("SELECT * FROM orders WHERE |");
 
         // Assert
+        var names = classified.Select(t => (queryText.Substring(t.Start, t.Length), t.Kind)).ToArray();
+        names.ShouldContain(("\"Orders\"", LanguageTokenKind.Type));
+        names.ShouldContain(("active", LanguageTokenKind.Type));
+        names.ShouldContain(("\"Item\"", LanguageTokenKind.Property));
+        names.ShouldContain(("billable", LanguageTokenKind.Function));
+        names.ShouldNotContain(t => t.Item1 == "mystery");
+        cleared.ShouldNotContain(t => t.Kind == LanguageTokenKind.Type || t.Kind == LanguageTokenKind.Property);
         foreach (string label in new[] { "sales", "orders", "active" })
         {
             from.ShouldContain(item => item.Label == label);
@@ -203,6 +213,12 @@ public sealed class LanguageTests
         var document = new LanguageDocument("gql", "MATCH (n:Person)-[:MEMBER]->() RETURN n", db.Id);
 
         // Assert
+        const string match = "MATCH (n:Person)-[r:MEMBER]->() RETURN n.name, r.since, n.unknownKey";
+        var colored = await ide.Tool.ClassifyAsync(document with { Text = match }, token);
+        colored.Where(t => t.Kind == LanguageTokenKind.Type).Select(t => match.Substring(t.Start, t.Length))
+            .ShouldBe(["Person", "MEMBER"]);
+        colored.Where(t => t.Kind == LanguageTokenKind.Property).Select(t => match.Substring(t.Start, t.Length))
+            .ShouldBe(["name", "since"]);
         labels.Items.ShouldContain(item => item.Label == "Person");
         types.Items.ShouldHaveSingleItem().Label.ShouldBe("MEMBER");
         keys.Items.ShouldHaveSingleItem().Label.ShouldBe("name");
@@ -267,6 +283,11 @@ public sealed class LanguageTests
 
         // Act and assert
         var top = await CompleteAtMarkerAsync(ide, db, "oql", "SELECT | FROM orders o", token);
+        const string select = "SELECT o.total, o.shipping.city, o.unknownKey FROM orders AS o";
+        var colored = await ide.Tool.ClassifyAsync(new("oql", select, db.Id), token);
+        colored.Where(t => t.Kind == LanguageTokenKind.Property).Select(t => select.Substring(t.Start, t.Length))
+            .ShouldBe(["total", "shipping", "city"]);
+        colored.ShouldContain(new LanguageToken(select.IndexOf("orders", StringComparison.Ordinal), 6, LanguageTokenKind.Type));
         top.IsIncomplete.ShouldBeFalse();
         var topFields = top.Items.Where(item => item.Kind == LanguageCompletionKind.Field).ToArray();
         topFields.Select(item => item.Label).ShouldBe(["select", "['']", "items", "shipping", "total"]);
@@ -356,6 +377,9 @@ public sealed class LanguageTests
         using var client = await listener.AcceptTcpClientAsync(token);
 
         // Act
+        var classification = ide.Tool.ClassifyAsync(new("sql", "SELECT id FROM orders", db.Id), token);
+        classification.IsCompletedSuccessfully.ShouldBeTrue();
+        (await classification).Select(t => t.Kind).ShouldBe([LanguageTokenKind.Keyword, LanguageTokenKind.Keyword]);
         var watch = Stopwatch.StartNew();
         var result = await CompleteAtMarkerAsync(ide, db, "sql", "SELECT * FROM |", token);
         watch.Stop();

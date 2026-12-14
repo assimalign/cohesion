@@ -94,6 +94,23 @@ export async function run(): Promise<void> {
         });
         console.log("PASS Completion_AfterAlias_ShouldOfferOrderColumns");
 
+        await step("request semantic tokens for a bound SQL document", async () => {
+            await replace("SELECT item FROM orders");
+            const legend = await execute<vscode.SemanticTokensLegend>("vscode.provideDocumentSemanticTokensLegend", document.uri);
+            const { data } = await execute<vscode.SemanticTokens>("vscode.provideDocumentSemanticTokens", document.uri);
+            const colors = new Map<string, string>();
+            let column = 0;
+            for (let i = 0; i < data.length; i += 5) {
+                assert.equal(data[i], 0);
+                column += data[i + 1];
+                colors.set(document.getText().slice(column, column + data[i + 2]), legend.tokenTypes[data[i + 3]]);
+            }
+            assert.equal(colors.get("SELECT"), "keyword");
+            assert.equal(colors.get("orders"), "type");
+            assert.equal(colors.get("item"), "property");
+        });
+        console.log("PASS SemanticTokens_BoundSql_ShouldClassifyKeywordTableAndColumn");
+
         const syntax = (uri = document.uri) => vscode.languages.getDiagnostics(uri)
             .filter(problem => problem.source === "Cohesion Language Server");
         const waitForSyntax = async (expected?: vscode.Range, uri = document.uri) => {

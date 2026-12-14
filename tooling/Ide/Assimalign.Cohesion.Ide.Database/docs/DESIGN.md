@@ -273,6 +273,10 @@ key scans may already occupy more memory in their clients. Paths and blob lists 
 their true counts and clean exchange completion. The host pages the retained rows, reports
 truncation and releases them when the shell closes the panel or the host evicts it.
 
+The tool attaches the workspace's tree model icon to query, command and browser
+panels. Query tables record the row-major indices of database nulls before formatting
+the display strings. Literal `NULL` text and OQL `MISSING` keep their own meaning.
+
 ## Editing query documents
 
 `DatabaseTool` implements `ILanguageTool`. Analysis splits the entire snapshot with
@@ -282,7 +286,7 @@ document also gets keywords. It needs no database session.
 
 The public `TokenLexer` and each language's `QueryLanguageProfile` handle incomplete
 text, quoting, comments and statement boundaries. The vocabulary uses profile keywords
-plus contextual OQL verbs and GQL EXPLAIN. SQL also uses profile function names and
+plus contextual SQL SCHEMA, OQL verbs and GQL EXPLAIN. SQL also uses profile function names and
 the catalog's SQL-defined functions. Completion scans the rest of the statement for
 FROM and JOIN aliases. With multiple sources it requires a qualifier for columns.
 Top-level commas in FROM lists introduce another relation. SQL identifiers, including
@@ -290,6 +294,23 @@ quoted names, use ordinal case-insensitive comparisons. Column queries and cache
 use the matched catalog spelling. Graph labels and relationship types remain case-sensitive.
 Non-default SQL schemas qualify inserts unless the user has already supplied the
 schema. Identifier insertion preserves case and doubles embedded quotes.
+
+`QueryClassifier` runs the same lexer once over a complete snapshot. Frozen sets
+index each profile's functions and the shared `StatementTokens` vocabulary so the
+lexer can skip linear word searches. A pass over each statement finds aliases,
+iteration variables and graph bindings before classifying their uses, including
+uses that precede a declaration. The classifier recognizes function calls even
+where a name doubles as a keyword. Cancellation is checked throughout the scan.
+Grammar tests compare all three VS Code keyword and function patterns to these sets.
+
+Each connection publishes immutable name sets as catalog reads finish. Tables,
+views, collections, labels and relationship types map to `type`. Columns, sampled
+fields and property keys map to `property`. SQL-defined functions supplement
+the built-ins. This is a name match within a connection, with syntactic hints
+for ambiguous names. Classification reads the published reference without taking
+the workspace gate or starting a catalog request. Uncached names stay plain.
+A later request sees any names loaded by browsing, completion or hover. Cache
+invalidation also clears the affected names.
 
 The tree and the editor share a column cache for tables and views. A first column
 request can read just the columns, leaving constraints and indexes for tree expansion.
@@ -305,7 +326,7 @@ offers fields that have valid member names. Names compare by exact ordinal spell
 and use OQL identifier quoting on insertion.
 
 Only a holder of the workspace gate loads or invalidates metadata. If the gate is busy
-for 1.5 seconds, the editor reads already published results without using the wire.
+for 1.5 seconds, completion and hover read already published results without using the wire.
 Completion includes keywords and marks this list incomplete. Cancellation interrupts
 the wait. Refresh and successful catalog-changing statements clear all these entries.
 

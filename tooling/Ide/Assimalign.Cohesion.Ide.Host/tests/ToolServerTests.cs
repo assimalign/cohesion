@@ -7,6 +7,8 @@ using System.Threading.Tasks;
 using Shouldly;
 using Xunit;
 
+using Assimalign.Cohesion.Ide.Host.Internal;
+
 namespace Assimalign.Cohesion.Ide.Host.Tests;
 
 /// <summary>
@@ -17,6 +19,30 @@ public sealed class ToolServerTests
     private const string slowRequest = """
         {"jsonrpc":"2.0","id":"2","method":"cohesion/tree/children","params":{"toolId":"fake","parent":"slow"}}
         """;
+
+    /// <summary>
+    /// Row-major null indices always refer to the rows returned on this page.
+    /// </summary>
+    [Fact(DisplayName = "Cohesion Test [Tooling.Ide.Host] - Rows: Should rebase null cells for each page")]
+    public void Read_NullCells_ShouldRebaseIndices()
+    {
+        // Arrange
+        var store = new PanelStore();
+        var rows = Enumerable.Repeat(new[] { "NULL", "NULL" }, TableView.FirstPageSize + 1).ToArray();
+        var table = new TableView("t", [new("a", "Text"), new("b", "Text")], rows, rows.Length)
+        {
+            NullCells = [1, TableView.FirstPageSize * 2]
+        };
+
+        // Act
+        var panel = store.Retain(new ToolPanel("p", "Data", [table]));
+        var page = store.Read(new PanelRows("p", "t", TableView.FirstPageSize, 1));
+
+        // Assert
+        panel.Views.Single().ShouldBeOfType<TableView>().NullCells.ShouldBe([1]);
+        page.NullCells.ShouldBe([0]);
+        store.Read(new PanelRows("p", "t", 1, 1)).NullCells.ShouldBeNull();
+    }
 
     /// <summary>
     /// Initialization must succeed before tools are accessible.

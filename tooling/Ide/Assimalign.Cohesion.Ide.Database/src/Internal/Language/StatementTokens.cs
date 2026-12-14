@@ -26,6 +26,8 @@ internal sealed class StatementTokens
 {
     private static readonly HashSet<string> _sqlReserved = new(SqlLanguageProfile.RecognizedUnsupportedVocabulary,
         StringComparer.OrdinalIgnoreCase);
+    // The SQL parser accepts SCHEMA contextually in CREATE and DROP.
+    private static readonly string[] _sqlKeywords = [.. SqlLanguageProfile.Instance.Keywords, "SCHEMA"];
     // The OQL parser recognizes DML and join verbs contextually, outside Profile.Keywords.
     private static readonly string[] _oqlKeywords =
     [
@@ -36,8 +38,20 @@ internal sealed class StatementTokens
     ];
     private static readonly string[] _gqlKeywords = [.. GqlLanguageProfile.Instance.Keywords, GqlClauses.Explain];
 
-    internal ReadOnlySpan<string> Keywords => Profile == OqlLanguageProfile.Instance ? _oqlKeywords
-        : Profile == GqlLanguageProfile.Instance ? _gqlKeywords : Profile.Keywords;
+    internal ReadOnlySpan<string> Keywords => KeywordsFor(Profile);
+
+    internal static ReadOnlySpan<string> KeywordsFor(QueryLanguageProfile profile) =>
+        profile == SqlLanguageProfile.Instance ? _sqlKeywords
+        : profile == OqlLanguageProfile.Instance ? _oqlKeywords
+        : profile == GqlLanguageProfile.Instance ? _gqlKeywords : profile.Keywords;
+
+    internal static QueryLanguageProfile ProfileFor(string language) => language switch
+    {
+        "sql" => SqlLanguageProfile.Instance,
+        "oql" => OqlLanguageProfile.Instance,
+        "gql" => GqlLanguageProfile.Instance,
+        _ => throw ToolException.Create(ToolErrorCode.InvalidParams, ErrorMessages.QueryTargetInvalid),
+    };
 
     private readonly List<Word> _words = [];
     internal QueryLanguageProfile Profile { get; }
@@ -52,13 +66,7 @@ internal sealed class StatementTokens
         cancellationToken.ThrowIfCancellationRequested();
         ArgumentOutOfRangeException.ThrowIfNegative(offset);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(offset, document.Text.Length);
-        Profile = document.Language switch
-        {
-            "sql" => SqlLanguageProfile.Instance,
-            "oql" => OqlLanguageProfile.Instance,
-            "gql" => GqlLanguageProfile.Instance,
-            _ => throw ToolException.Create(ToolErrorCode.InvalidParams, ErrorMessages.QueryTargetInvalid),
-        };
+        Profile = ProfileFor(document.Language);
 
         // A trailing space lets the lexer distinguish a closed literal/comment from one
         // that consumes the caret at EOF (including escaped quotes and nested comments).

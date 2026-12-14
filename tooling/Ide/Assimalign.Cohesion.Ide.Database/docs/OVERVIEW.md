@@ -29,8 +29,10 @@ use **Upload files** to set an optional name prefix and content type before choo
 The tool asks once when the batch includes existing names. You can replace all, skip existing
 blobs or cancel the batch. The list refreshes after an upload started there.
 
-The editor checks syntax and offers keywords in SQL, OQL and GQL. Open a query from
-the tree to get suggestions from that connection's catalog. OQL suggests fields and
+The editor checks syntax, colors query text and offers keywords in SQL, OQL and GQL.
+Colors for built-in functions, aliases and literals work offline. Catalog names gain
+colors on the next classification after browsing or IntelliSense loads them.
+Open a query from the tree to get suggestions from that connection's catalog. OQL suggests fields and
 nested members from the first FROM collection. Hover over a SQL table or
 column for types, or a graph label or relationship type for its property keys.
 

@@ -179,7 +179,7 @@ internal static class QueryRunner
 
             SqlResultSet rows = await sql.QueryAsync(text, cancellationToken: cancellationToken).ConfigureAwait(false);
             TableView? table = ReadTable(tableId, rows.Columns.Select(c => Column(c.Name, c.Type)), rows,
-                static (row, index) => ValueFormatter.Format(row[index]), cancellationToken);
+                static (row, index) => row[index] is { } value ? ValueFormatter.Format(value) : null, cancellationToken);
             return new StatementResult(table, rows.AffectedCount, rows.Diagnostics);
         }
 
@@ -191,7 +191,7 @@ internal static class QueryRunner
                 ? ReadTable(tableId, [new TableColumn("Document", "Json")], rows.Documents,
                     static (item, _) => ValueFormatter.Pretty(item), cancellationToken)
                 : ReadTable(tableId, rows.Columns.Select(c => Column(c.Name, c.Type)), rows,
-                    static (row, index) => row.IsMissing(index) ? "MISSING" : ValueFormatter.Format(row[index]), cancellationToken);
+                    static (row, index) => row.IsMissing(index) ? "MISSING" : row[index] is { } value ? ValueFormatter.Format(value) : null, cancellationToken);
             return new StatementResult(table, rows.AffectedCount, []);
         }
 
@@ -220,7 +220,7 @@ internal static class QueryRunner
 
         GraphResultSet result = await graph.QueryAsync(text, cancellationToken: cancellationToken).ConfigureAwait(false);
         TableView? resultTable = ReadTable(tableId, result.Columns.Select(c => Column(c.Name, c.Type)), result,
-            static (row, index) => ValueFormatter.Format(row[index]), cancellationToken);
+            static (row, index) => row[index] is { } value ? ValueFormatter.Format(value) : null, cancellationToken);
         return new StatementResult(resultTable, result.AffectedCount, result.Diagnostics);
     }
 
@@ -229,7 +229,7 @@ internal static class QueryRunner
             ? TableColumnAlignment.Right : TableColumnAlignment.Left);
 
     private static TableView? ReadTable<T>(string id, IEnumerable<TableColumn> columns, IReadOnlyList<T> source,
-        Func<T, int, string> format, CancellationToken cancellationToken)
+        Func<T, int, string?> format, CancellationToken cancellationToken)
     {
         TableColumn[] metadata = [.. columns];
         if (metadata.Length == 0)
@@ -237,6 +237,7 @@ internal static class QueryRunner
             return null;
         }
 
+        List<int>? nullCells = null;
         var rows = new string[Math.Min(source.Count, TableView.MaxRetainedRows)][];
         for (int index = 0; index < rows.Length; index++)
         {
@@ -244,13 +245,18 @@ internal static class QueryRunner
             var row = new string[metadata.Length];
             for (int column = 0; column < metadata.Length; column++)
             {
-                row[column] = format(source[index], column);
+                string? value = format(source[index], column);
+                if (value is null)
+                {
+                    (nullCells ??= []).Add(index * metadata.Length + column);
+                }
+                row[column] = value ?? ValueFormatter.Format(null);
             }
 
             rows[index] = row;
         }
 
-        return new TableView(id, metadata, rows, source.Count);
+        return new TableView(id, metadata, rows, source.Count) { NullCells = nullCells };
     }
 
     private sealed record StatementResult(TableView? Table, long AffectedCount, IReadOnlyList<ProtocolDiagnostic> Diagnostics);

@@ -17,12 +17,28 @@ function properties(items: ToolProperty[]) {
     return list;
 }
 
-function details(node?: ToolNode) {
+const models = new Map([
+    ["model.sql", "SQL"], ["model.documents", "Documents"], ["model.graph", "Graph"],
+    ["model.keyvalue", "Key-Value"], ["model.blob", "Blob"]
+]);
+
+function heading(title: string, icon?: string) {
+    const header = element("h2", "heading");
+    const model = icon && models.get(icon);
+    if (model) {
+        header.dataset.model = icon;
+        header.append(element("span", "model", model));
+    }
+    header.append(element("span", "", title));
+    return header;
+}
+
+function details(node?: ToolNode, modelIcon?: string) {
     if (!node) {
         root.replaceChildren(element("p", "muted", "Select a node to see its properties."));
         return;
     }
-    root.replaceChildren(properties(detailRows(node)));
+    root.replaceChildren(heading("Properties", modelIcon), properties(detailRows(node)));
     if (node.description) {
         root.append(element("p", "detail-description", node.description));
     }
@@ -32,9 +48,10 @@ function tabBar(state: ResultState) {
     const bar = element("div", "tabs");
     bar.role = "tablist";
     bar.ariaLabel = "Results";
-    state.tabs.forEach(({ key, title }, index) => {
+    state.tabs.forEach(({ key, title, modelIcon }, index) => {
         const active = key === state.selected;
         const entry = element("div", "entry");
+        entry.dataset.model = modelIcon ?? "";
         const tab = button(title, () => vscode.postMessage({ type: "select", key }));
         tab.role = "tab";
         tab.id = "tab-" + key;
@@ -80,6 +97,11 @@ function results(state: ResultState) {
     panel.id = "panel";
     panel.tabIndex = 0;
     panel.setAttribute("aria-labelledby", "tab-" + key);
+
+    const current = state.tabs.find(tab => tab.key === key);
+    if (current) {
+        panel.append(heading(current.title, current.modelIcon));
+    }
 
     state.views.forEach((view, index) => {
         switch (view.kind) {
@@ -131,7 +153,7 @@ function results(state: ResultState) {
 
 window.addEventListener("message", ({ data }: MessageEvent<Update>) => {
     switch (data.type) {
-        case "details": details(data.node); break;
+        case "details": details(data.node, data.modelIcon); break;
         case "results": results(data); break;
         case "page": tables.get(data.index)?.(data); break;
         case "form": form = renderForm(root, data.form); break;

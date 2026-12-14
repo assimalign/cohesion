@@ -156,7 +156,7 @@ internal sealed class TreeModel : NotifyPropertyChangedObject
 
             // The host may invalidate a database above an open folder. Restore only open paths, by opaque id.
             expanded ??= parent.Descendants().Where(node => node.Expanded).Select(node => node.Id!.Value).ToHashSet();
-            var nodes = branch.Children.Select(item => new TreeNodeModel(this, tool, item, expanded.Contains(item.Id))).ToArray();
+            var nodes = branch.Children.Select(item => new TreeNodeModel(this, tool, item, expanded.Contains(item.Id), parent.Accent)).ToArray();
             parent.Children.Clear();
             parent.Children.AddRange(nodes);
             if (parent.ReloadOnExpand && nodes.Length == 0)

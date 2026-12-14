@@ -20,6 +20,29 @@ namespace Assimalign.Cohesion.VisualStudio.Tests;
 public sealed class ResultsViewModelTests
 {
     /// <summary>
+    /// Only cells explicitly marked as database nulls use the muted italic style.
+    /// </summary>
+    [Fact(DisplayName = "Cohesion Test [VisualStudio] - Show: Should preserve model and null metadata")]
+    public void Show_DatabasePanel_ShouldMarkOnlyRealNulls()
+    {
+        // Arrange
+        var table = new TableView("t", [new("a", "Text"), new("b", "Text")], [["NULL", "NULL"]], 1)
+        {
+            NullCells = [1]
+        };
+        var results = CreateModel();
+
+        // Act
+        results.Show(new ToolPanel("p", "Data", [table]) { ModelIcon = "model.sql" }, IgnoreFormAsync);
+        var model = results.Selected!.Views.Single().ShouldBeOfType<ResultTable>();
+
+        // Assert
+        results.Selected.Accent.ShouldNotBeNull().Label.ShouldBe("SQL");
+        model.Rows.Single().Nulls.ShouldBe([false, true]);
+        model.Layout.Xaml.ShouldContain("{Binding Nulls[1]}");
+    }
+
+    /// <summary>
     /// Column names, type names and values cannot inject markup into a table template.
     /// </summary>
     [Fact(DisplayName = "Cohesion Test [VisualStudio] - Show: Should bind dynamic columns by ordinal")]
