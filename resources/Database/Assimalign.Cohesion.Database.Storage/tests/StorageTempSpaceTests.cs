@@ -235,7 +235,14 @@ public sealed class StorageTempSpaceTests : IDisposable
         using var run = statement.CreateRun(); run.Append(new byte[20000]); run.Seal();
         var file = RunFile(run);
         if (offset < 0) { file.SetLength(100); }
-        else { file.Position = offset; file.WriteByte(0xA5); }
+        else
+        {
+            Span<byte> stored = stackalloc byte[1];
+            file.Position = offset;
+            file.ReadExactly(stored);
+            file.Position = offset;
+            file.WriteByte((byte)(stored[0] ^ 0xFF));
+        }
         using var reader = run.OpenReader(8192);
 
         // Act
