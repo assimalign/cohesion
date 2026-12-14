@@ -242,6 +242,29 @@
         "configuration": "./language-configuration.json"
       }
     ],
+    "semanticTokenScopes": [
+      {
+        "language": "cohesion-sql",
+        "scopes": {
+          "variable": ["variable.language.binding.cohesion.sql"],
+          "parameter": ["variable.other.constant.parameter.cohesion.sql"]
+        }
+      },
+      {
+        "language": "cohesion-oql",
+        "scopes": {
+          "variable": ["variable.language.binding.cohesion.oql"],
+          "parameter": ["variable.other.constant.parameter.cohesion.oql"]
+        }
+      },
+      {
+        "language": "cohesion-gql",
+        "scopes": {
+          "variable": ["variable.language.binding.cohesion.gql"],
+          "parameter": ["variable.other.constant.parameter.cohesion.gql"]
+        }
+      }
+    ],
     "grammars": [
       {
         "language": "cohesion-sql",

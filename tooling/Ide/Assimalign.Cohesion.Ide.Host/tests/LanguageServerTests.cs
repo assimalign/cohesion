@@ -20,6 +20,80 @@ public sealed class LanguageServerTests
 {
     private const string location = """{"textDocument":{"uri":"file:///tmp/a.csql"},"position":{"line":1,"character":3}}""";
 
+    /// <summary>
+    /// Checks the standard legend, relative deltas, range clipping and split lines.
+    /// </summary>
+    /// <returns>The semantic token request checks.</returns>
+    [Fact(DisplayName = "Cohesion Test [Tooling.Ide.Host] - Semantic tokens: Should encode UTF-16 spans relative to token starts")]
+    public async Task Run_SemanticTokens_ShouldSplitLinesAndEncodeRangeFromOriginAsync()
+    {
+        // Arrange
+        await using var client = new HostClient(new ClassifyingLanguageTool(), languageServer: true);
+        var token = client.Token;
+        var init = await client.CallAsync("initialize", "{}", token);
+        var options = init.GetProperty("result").GetProperty("capabilities").GetProperty("semanticTokensProvider");
+        await OpenAsync(client, "SET /*📚\\r\\n\\nabc\\rxyz*/", token);
+
+        // Act
+        var full = await client.CallAsync("textDocument/semanticTokens/full",
+            """{"textDocument":{"uri":"file:///tmp/a.csql"}}""", token);
+        var range = await client.CallAsync("textDocument/semanticTokens/range", """
+            {"textDocument":{"uri":"file:///tmp/a.csql"},"range":{"start":{"line":2,"character":1},"end":{"line":3,"character":2}}}
+            """, token);
+
+        // Assert
+        options.GetProperty("full").GetBoolean().ShouldBeTrue();
+        options.GetProperty("range").GetBoolean().ShouldBeTrue();
+        options.GetProperty("legend").GetProperty("tokenTypes").GetRawText().ShouldBe(
+            """["keyword","function","type","property","parameter","variable","string","number","comment","operator"]""");
+        options.GetProperty("legend").GetProperty("tokenModifiers").GetArrayLength().ShouldBe(0);
+        full.GetProperty("result").GetProperty("data").GetRawText().ShouldBe("[0,0,3,0,0,0,4,4,8,0,2,0,3,8,0,1,0,5,8,0]");
+        range.GetProperty("result").GetProperty("data").GetRawText().ShouldBe("[2,1,2,8,0,1,0,2,8,0]");
+    }
+
+    /// <summary>
+    /// Existing language tools that implement only editing support retain the default classification.
+    /// </summary>
+    /// <returns>The compatibility check.</returns>
+    [Fact(DisplayName = "Cohesion Test [Tooling.Ide.Host] - Classify: Should default to no tokens for existing tools")]
+    public async Task Run_ClassifyWithoutImplementation_ShouldReturnEmptyListAsync()
+    {
+        // Arrange
+        await using var client = new HostClient(new FakeLanguageTool());
+        await client.InitializeAsync(client.Token);
+
+        // Act
+        var reply = await client.CallAsync("cohesion/language/classify",
+            """{"language":"sql","text":"SELECT 1"}""", client.Token);
+
+        // Assert
+        reply.GetProperty("result").GetArrayLength().ShouldBe(0);
+    }
+
+    /// <summary>
+    /// The tool channel serves classification directly from a bound or unbound snapshot.
+    /// </summary>
+    /// <returns>The tool request check.</returns>
+    [Fact(DisplayName = "Cohesion Test [Tooling.Ide.Host] - Classify: Should route snapshots independently of LSP")]
+    public async Task Run_Classify_ShouldPassOptionalTargetAndRejectUnknownLanguageAsync()
+    {
+        // Arrange
+        await using var client = new HostClient(new ClassifyingLanguageTool());
+        var token = client.Token;
+        await client.InitializeAsync(token);
+        const string method = "cohesion/language/classify";
+
+        // Act
+        var bound = await client.CallAsync(method, """{"language":"sql","text":"orders","targetNodeId":"db"}""", token);
+        var unbound = await client.CallAsync(method, """{"language":"gql","text":"SET /*"}""", token);
+        var invalid = await client.CallAsync(method, """{"language":"other","text":"x"}""", token);
+
+        // Assert
+        bound.GetProperty("result").GetRawText().ShouldBe("""[{"start":0,"length":6,"kind":"type"}]""");
+        unbound.GetProperty("result")[0].GetProperty("kind").GetString().ShouldBe("keyword");
+        invalid.GetProperty("error").GetProperty("code").GetInt32().ShouldBe(-32602);
+    }
+
     /// <summary>A failed local listener leaves the initialized tool stream available.</summary>
     /// <returns>The initialization and tree check.</returns>
     [Fact(DisplayName = "Cohesion Test [Tooling.Ide.Host] - Initialize: Should serve the tree after endpoint creation fails")]

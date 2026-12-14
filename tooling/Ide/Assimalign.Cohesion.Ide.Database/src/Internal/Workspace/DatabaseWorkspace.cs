@@ -54,6 +54,8 @@ internal sealed partial class DatabaseWorkspace : IAsyncDisposable
 
     public ToolNode Database => _database;
 
+    public string ModelIcon => DatabaseModelIcons.GetIcon(_session.Model);
+
     public bool Matches(DatabaseModel model, DnsEndPoint endpoint)
         => _session.Model == model && _session.EndPoint.Equals(endpoint);
 

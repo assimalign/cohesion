@@ -61,6 +61,9 @@ public sealed class QueryTests
         await ide.WaitForChangesAsync(2, token);
 
         // Assert
+        results.ModelIcon.ShouldBe("model.sql");
+        var nulls = await ide.ExecuteAsync(new("sql", "SELECT CAST(NULL AS TEXT), 'NULL'", database.Id), token);
+        nulls.Views.OfType<TableView>().Single().NullCells.ShouldNotBeNull().ShouldBe([0]);
         var catalog = new TreeChanged("cohesion.database", database.Id);
         ide.Changes.ShouldBe([catalog, catalog]);
         var statuses = results.Views.OfType<MessagesView>().Single().Items;

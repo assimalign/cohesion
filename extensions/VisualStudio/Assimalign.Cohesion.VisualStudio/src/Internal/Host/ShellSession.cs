@@ -431,6 +431,27 @@ internal sealed class ShellSession : IDisposable
         _documents.Remember(snapshot.Uri, toolId, document);
     }
 
+    internal async Task<IReadOnlyList<LanguageToken>> ClassifyAsync(Uri uri, string text,
+        CancellationToken cancellationToken = default)
+    {
+        await ConnectAsync(cancellationToken);
+        await _scheduler.SwitchTo();
+        var target = _documents.Find(uri);
+        string? language = target?.Language ?? Path.GetExtension(uri.AbsolutePath).ToLowerInvariant() switch
+        {
+            ".csql" => "sql",
+            ".coql" => "oql",
+            ".cgql" => "gql",
+            _ => null
+        };
+        if (_disposed || Tree.CanRestart || language is null || _client is not { } client)
+        {
+            return [];
+        }
+        var result = await client.ClassifyAsync(new LanguageDocument(language, text, target?.Node), cancellationToken);
+        return client == _client && target == _documents.Find(uri) ? result : [];
+    }
+
     internal async Task RunQueryAsync(ITextViewSnapshot? view, CancellationToken cancellationToken = default)
     {
         await _scheduler.SwitchTo();

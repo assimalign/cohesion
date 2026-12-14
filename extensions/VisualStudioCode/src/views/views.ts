@@ -23,6 +23,7 @@ export class Views {
     private detailsView?: vscode.WebviewView;
     private resultsView?: vscode.WebviewView;
     private node?: ToolNode;
+    private modelIcon?: string;
 
     constructor(context: vscode.ExtensionContext, private readonly callbacks: Callbacks) {
         this.resources = vscode.Uri.joinPath(context.extensionUri, "dist");
@@ -33,7 +34,7 @@ export class Views {
                     view.onDidDispose(() => this.detailsView = undefined);
                     this.initialize(view.webview, message => {
                         if (message.type === "ready") {
-                            this.details(this.node);
+                            this.details(this.node, this.modelIcon);
                         }
                     });
                 }
@@ -70,9 +71,10 @@ export class Views {
 </html>`;
     }
 
-    details(node?: ToolNode): void {
+    details(node?: ToolNode, modelIcon?: string): void {
+        this.modelIcon = modelIcon;
         this.node = node;
-        post(this.detailsView?.webview, { type: "details", node });
+        post(this.detailsView?.webview, { type: "details", node, modelIcon });
     }
 
     get tabs(): readonly ToolPanel[] {
@@ -102,7 +104,7 @@ export class Views {
         const tab = this.results.selected;
         post(this.resultsView?.webview, {
             type: "results",
-            tabs: this.results.tabs.map(({ key, title }) => ({ key, title })),
+            tabs: this.results.tabs.map(({ key, title, panel }) => ({ key, title, modelIcon: panel.modelIcon })),
             selected: tab?.key,
             views: tab?.panel.views.map(view => {
                 if (view.kind === "form") {

@@ -11,7 +11,9 @@ and progress notifications on stdout. Each message uses the LSP base protocol's
 byte-counted framing. During a batch upload the host forwards byte progress and returns
 the tool's final message and any refreshed panel, including after cancellation.
 A separate local stream in the same process serves LSP
-clients using the window's existing tools and live connections.
+clients using the window's existing tools and live connections. It serves full and
+range semantic tokens for SQL, OQL and GQL. The Visual Studio tagger requests
+the same classifications over stdin with `cohesion/language/classify`.
 Start with `cohesion/initialize` using contract version 1. To close an orderly session,
 request `cohesion/shutdown`, wait for the reply and send `cohesion/exit`.
 

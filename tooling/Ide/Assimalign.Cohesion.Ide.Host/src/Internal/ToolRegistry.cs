@@ -94,6 +94,15 @@ internal sealed class ToolRegistry
                 }
                 return JsonSerializer.SerializeToElement(result, json.ToolCommandResult);
 
+            case "cohesion/language/classify":
+                var document = Read(request, json.LanguageDocument);
+                if (_languages.GetValueOrDefault(document.Language) is not ILanguageTool language)
+                {
+                    throw InvalidParameters(request);
+                }
+                var tokens = await language.ClassifyAsync(document, cancellationToken).ConfigureAwait(false);
+                return JsonSerializer.SerializeToElement(tokens, json.LanguageTokenList);
+
             case "cohesion/query/execute":
                 QueryRequest query = Read(request, json.QueryRequest);
                 if (query.TargetNodeId.Value is null)

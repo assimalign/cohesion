@@ -15,6 +15,25 @@ namespace Assimalign.Cohesion.VisualStudio.Tests;
 public sealed class RemoteControlTests
 {
     /// <summary>
+    /// The shared model palette ships alongside both tool window templates.
+    /// </summary>
+    [Fact(DisplayName = "Cohesion Test [VisualStudio] - Model accent: Should ship shared theme resources")]
+    public void ContentStyles_EmbeddedDictionary_ShouldSupportHighContrast()
+    {
+        // Arrange
+        XNamespace x = "http://schemas.microsoft.com/winfx/2006/xaml";
+        using var stream = typeof(TreeControl).Assembly.GetManifestResourceStream(ModelAccent.Resources);
+
+        // Act
+        var styles = XDocument.Load(stream.ShouldNotBeNull()).Root!.Elements()
+            .ToDictionary(style => style.Attribute(x + "Key")!.Value);
+
+        // Assert
+        styles["ModelBar"].ToString().ShouldContain("SystemParameters.HighContrastKey");
+        styles["ModelHeading"].ToString().ShouldContain("GridHeadingBackgroundBrushKey");
+    }
+
+    /// <summary>
     /// The tree overrides WPF's header highlights locally and gives selection precedence over hover.
     /// </summary>
     [Fact(DisplayName = "Cohesion Test [VisualStudio] - Tree: Should follow VS colors for selection and hover")]

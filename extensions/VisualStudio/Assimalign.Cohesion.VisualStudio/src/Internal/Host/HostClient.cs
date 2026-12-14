@@ -146,6 +146,9 @@ internal sealed class HostClient : IAsyncDisposable
         CallAsync("cohesion/command/invoke", request, _json.ToolCommand, _json.ToolCommandResult, cancellationToken,
             waitForCancellationResult: true);
 
+    internal Task<IReadOnlyList<LanguageToken>> ClassifyAsync(LanguageDocument document, CancellationToken cancellationToken = default) =>
+        CallAsync("cohesion/language/classify", document, _json.LanguageDocument, _json.LanguageTokenList, cancellationToken);
+
     internal Task<ToolPanel> ExecuteQueryAsync(QueryRequest request, CancellationToken cancellationToken = default) =>
         CallAsync("cohesion/query/execute", request, _json.QueryRequest, _json.ToolPanel, cancellationToken);
 

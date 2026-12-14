@@ -48,6 +48,13 @@ export class Branches {
         return this.nodes.get(id);
     }
 
+    modelIcon(node?: ToolNode): string | undefined {
+        while (node && !node.icon.startsWith("model.")) {
+            node = this.getParent(node);
+        }
+        return node?.icon;
+    }
+
     getParent(node: ToolNode): ToolNode | undefined {
         return this.parents.get(node);
     }

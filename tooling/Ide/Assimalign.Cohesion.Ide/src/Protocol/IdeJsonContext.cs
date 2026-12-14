@@ -21,6 +21,8 @@ namespace Assimalign.Cohesion.Ide;
 [JsonSerializable(typeof(ToolCommandResult))]
 [JsonSerializable(typeof(ToolCommand))]
 [JsonSerializable(typeof(QueryRequest))]
+[JsonSerializable(typeof(LanguageDocument))]
+[JsonSerializable(typeof(IReadOnlyList<LanguageToken>), TypeInfoPropertyName = "LanguageTokenList")]
 [JsonSerializable(typeof(RpcRequest))]
 [JsonSerializable(typeof(RpcResponse))]
 [JsonSerializable(typeof(RpcFailure))]
