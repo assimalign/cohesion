@@ -110,6 +110,8 @@ All Run Query messages remain available in Results.
   `changedNodes` invalidates the affected descendants. A null parent invalidates
   the whole tree. Stable item IDs let VS Code preserve expansion. Selection feeds
   Details, which shows Name and Type, ordered properties and the description.
+  The `system` icon uses the gear codicon for Graph catalog statements. System
+  folders use the standard folder codicon.
   Values wrap and can be selected and copied. Collapsing a reloadable item clears its
   branch cache. The next expansion can update the item's description and Details.
   A static context command opens a

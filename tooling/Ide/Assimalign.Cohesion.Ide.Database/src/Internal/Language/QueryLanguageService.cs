@@ -44,18 +44,28 @@ internal static class QueryLanguageService
         {
             case "sql" when workspace is not null:
                 var context = new SqlContext(words, words.Cursor);
-                var sql = await workspace.ReadLanguageCatalogAsync("sql", context.Relation, cancellationToken: cancellationToken).ConfigureAwait(false);
+                var sql = await workspace.ReadLanguageCatalogAsync("sql", context.Relation, schema: context.Schema,
+                    cancellationToken: cancellationToken).ConfigureAwait(false);
                 incomplete = sql.Incomplete;
                 keywords = !context.Qualified && !context.ExpectsRelation;
                 CompleteSql(items, words, context, sql);
                 break;
-            case "oql" when workspace is not null && words.ExpectsCollection():
-                var documents = await workspace.ReadLanguageCatalogAsync("oql", null, cancellationToken: cancellationToken).ConfigureAwait(false);
-                incomplete = documents.Incomplete;
+            case "oql" when workspace is not null && words.ExpectsCollection(out string? schema):
                 keywords = false;
-                foreach (string name in documents.Collections ?? [])
+                if (schema is null || DocumentsCatalogReader.IsSystemSchema(schema))
                 {
-                    items.Add(new(name, LanguageCompletionKind.Relation, "Collection", words.Quote(name)));
+                    var documents = await workspace.ReadLanguageCatalogAsync("oql", null, schema: schema,
+                        cancellationToken: cancellationToken).ConfigureAwait(false);
+                    incomplete = documents.Incomplete;
+                    IReadOnlyList<string> names = documents.Collections ?? [];
+                    if (schema is not null)
+                    {
+                        names = documents.SystemTypes?.TryGetValue(schema, out var systemCollections) == true ? systemCollections : [];
+                    }
+                    foreach (string name in names)
+                    {
+                        items.Add(new(name, LanguageCompletionKind.Relation, "Collection", words.Quote(name)));
+                    }
                 }
                 break;
             case "oql" when workspace is not null:
@@ -63,7 +73,8 @@ internal static class QueryLanguageService
                 keywords = keywordsIfEmpty = !oql.Qualified;
                 if (oql.Collection is { } collection)
                 {
-                    var catalog = await workspace.ReadLanguageCatalogAsync("oql", null, collection, cancellationToken).ConfigureAwait(false);
+                    var catalog = await workspace.ReadLanguageCatalogAsync("oql", null, collection,
+                        cancellationToken: cancellationToken).ConfigureAwait(false);
                     incomplete = catalog.Incomplete;
                     if (catalog.Fields is { } fields)
                     {
@@ -152,6 +163,15 @@ internal static class QueryLanguageService
     {
         if (context.ExpectsRelation)
         {
+            if (context.Schema is { } qualifier && catalog.SystemTypes?.TryGetValue(qualifier, out var views) == true)
+            {
+                foreach (string view in views)
+                {
+                    items.Add(new(view, LanguageCompletionKind.Relation, "System view", words.Quote(view)));
+                }
+                return;
+            }
+
             foreach (var schema in catalog.Sql?.Schemas ?? [])
             {
                 if (context.Schema is null)

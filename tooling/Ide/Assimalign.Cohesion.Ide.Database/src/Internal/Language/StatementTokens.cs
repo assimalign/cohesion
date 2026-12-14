@@ -124,12 +124,19 @@ internal sealed class StatementTokens
         return "\"" + name.Replace("\"", "\"\"", StringComparison.Ordinal) + "\"";
     }
 
-    internal bool ExpectsCollection()
+    internal bool ExpectsCollection(out string? schema)
     {
-        string previous = this[Cursor - 1].Symbol;
-        return this[Cursor - 2].Type != TokenType.Dot && (previous is "JOIN" or "NEST" or "INTO" or "UPDATE" or "USING" or "COLLECTION"
-            || previous == "FROM" && !IsDistinctFrom(Cursor - 1)
-            || previous == "EXISTS" && (this[Cursor - 3].Symbol == "COLLECTION" || this[Cursor - 4].Symbol == "COLLECTION")
+        int index = Cursor - 1;
+        schema = null;
+        if (this[index].Type == TokenType.Dot && this[index - 1].IsName)
+        {
+            schema = this[index - 1].Name;
+            index -= 2;
+        }
+        string previous = this[index].Symbol;
+        return this[index - 1].Type != TokenType.Dot && (previous is "JOIN" or "NEST" or "INTO" or "UPDATE" or "USING" or "COLLECTION"
+            || previous == "FROM" && !IsDistinctFrom(index)
+            || previous == "EXISTS" && (this[index - 2].Symbol == "COLLECTION" || this[index - 3].Symbol == "COLLECTION")
             || previous == "ON" && _words.Exists(word => word.Symbol == "INDEX"));
     }
 

@@ -88,6 +88,8 @@ Output on first use. VS owns subsequent placement. The controls share a sticky
 The client posts notifications to that context and editor commands switch to its scheduler.
 Callbacks can interleave at awaits. Requests and panel callbacks check their originating models
 so that stale results cannot overwrite newer data. Theme resources and KnownMonikers come from VS.
+The `system` icon uses `KnownMonikers.Settings` for Graph catalog statements. The System folders
+use the same folder artwork as other branches.
 
 | View | Behavior |
 | --- | --- |

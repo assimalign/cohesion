@@ -1,15 +1,31 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Sql.Client;
+using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Ide.Database.Internal;
 
 internal static class SqlCatalogReader
 {
+    internal const string InformationSchema = "INFORMATION_SCHEMA";
+    internal const string CohesionSchema = "COHESION_SCHEMA";
+
+    // The INFORMATION_SCHEMA catalog omits virtual relations. The database tests check
+    // this inventory against the engine's registry and bind each view over TCP.
+    internal static ImmutableDictionary<string, ImmutableArray<string>> SystemViews { get; } =
+        ImmutableDictionary.Create<string, ImmutableArray<string>>(StringComparer.OrdinalIgnoreCase)
+            .Add(InformationSchema, ["CHECK_CONSTRAINTS", "COLUMNS", "INDEXES", "KEY_COLUMN_USAGE", "REFERENTIAL_CONSTRAINTS",
+                "SCHEMATA", "SEQUENCES", "TABLES", "TABLE_CONSTRAINTS", "VIEWS"])
+            .Add(CohesionSchema, ["DOMAINS", "FUNCTIONS", "INDEXES", "OBJECT_OWNERSHIP", "TYPES"]);
+
+    internal static bool IsSystemSchema(string? schema) => string.Equals(schema, InformationSchema, StringComparison.OrdinalIgnoreCase)
+        || string.Equals(schema, CohesionSchema, StringComparison.OrdinalIgnoreCase);
+
     public static async ValueTask<SqlCatalog> ReadAsync(SqlConnection connection,
         CancellationToken cancellationToken = default)
     {
@@ -71,16 +87,42 @@ internal static class SqlCatalogReader
 
         return new SqlCatalog(
             [.. schemas.Select(row => row.GetString("SCHEMA_NAME"))
-                .Where(schema => !schema.Equals("INFORMATION_SCHEMA", StringComparison.OrdinalIgnoreCase)
-                    && !schema.Equals("COHESION_SCHEMA", StringComparison.OrdinalIgnoreCase))
+                .Where(schema => !IsSystemSchema(schema))
                 .Select(schema => new SqlSchemaMetadata(schema, [.. tablesBySchema[schema]], [.. viewsBySchema[schema]],
                     [.. sequencesBySchema[schema]]))],
-            [.. functions.Select(row => new SqlFunctionMetadata(row.GetString("FUNCTION_NAME"), row.GetString("FUNCTION_KIND"),
-                row.GetString("PARAMETER_TYPES"), row.GetString("RETURN_TYPE"), row["VOLATILITY"] as string,
-                row["NULL_BEHAVIOR"] as string))],
-            [.. types.Select(row => new SqlTypeMetadata(row.GetString("TYPE_NAME"), row.GetString("BASE_TYPE")))],
+            [.. functions.Select(ReadFunction)],
+            [.. types.Select(ReadType)],
             [.. domains.Select(row => new SqlDomainMetadata(row.GetString("DOMAIN_NAME"), row.GetString("BASE_TYPE")))],
             ownership);
+    }
+
+    internal static async ValueTask<SqlBuiltIns> ReadBuiltInsAsync(SqlConnection connection,
+        CancellationToken cancellationToken = default)
+    {
+        var functions = await connection.QueryAsync("""
+            SELECT FUNCTION_NAME, FUNCTION_KIND, PARAMETER_TYPES, RETURN_TYPE, VOLATILITY, NULL_BEHAVIOR
+            FROM COHESION_SCHEMA.FUNCTIONS WHERE IS_BUILT_IN = 'YES' ORDER BY FUNCTION_NAME, PARAMETER_TYPES;
+            """, cancellationToken: cancellationToken).ConfigureAwait(false);
+        var types = await connection.QueryAsync("""
+            SELECT TYPE_NAME, BASE_TYPE FROM COHESION_SCHEMA.TYPES
+            WHERE IS_SQL_DEFINED = 'NO' AND IS_DOMAIN = 'NO' ORDER BY TYPE_NAME;
+            """, cancellationToken: cancellationToken).ConfigureAwait(false);
+        return new([.. functions.Select(ReadFunction)], [.. types.Select(ReadType)]);
+    }
+
+    internal static async ValueTask<IReadOnlyList<SqlColumnMetadata>> ReadSystemColumnsAsync(SqlConnection connection,
+        SqlObjectName name, CancellationToken cancellationToken = default)
+    {
+        // The result header has names, ordinals and types. It carries no nullability.
+        var result = await connection.QueryAsync($"SELECT * FROM {name.QuotedName} LIMIT 0;",
+            cancellationToken: cancellationToken).ConfigureAwait(false);
+        return [.. result.Columns.Select(column => new SqlColumnMetadata(column.Name, column.Ordinal + 1L,
+            column.Type switch
+            {
+                DatabaseType.String => "CHARACTER VARYING",
+                DatabaseType.Int64 => "BIGINT",
+                _ => column.Type.ToString(),
+            }, column.MaxLength, null, null, null, null, null, null))];
     }
 
     public static async ValueTask<IReadOnlyList<SqlColumnMetadata>> ReadColumnsAsync(SqlConnection connection, SqlObjectName name,
@@ -207,6 +249,12 @@ internal static class SqlCatalogReader
         => rows.Select(row => row[column] as string).Distinct().ToArray() is [var value] ? value : null;
 
     private static bool IsYes(SqlRow row, string column) => row.GetString(column) == "YES";
+
+    private static SqlFunctionMetadata ReadFunction(SqlRow row) => new(row.GetString("FUNCTION_NAME"),
+        row.GetString("FUNCTION_KIND"), row["PARAMETER_TYPES"] as string, row["RETURN_TYPE"] as string,
+        row["VOLATILITY"] as string, row["NULL_BEHAVIOR"] as string);
+
+    private static SqlTypeMetadata ReadType(SqlRow row) => new(row.GetString("TYPE_NAME"), row.GetString("BASE_TYPE"));
 
     private static SqlObjectName RelationName(SqlRow row) => new(row.GetString("TABLE_SCHEMA"), row.GetString("TABLE_NAME"));
 
