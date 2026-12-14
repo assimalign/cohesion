@@ -38,6 +38,16 @@ indexes `tooling/` too. No run-time type discovery is necessary. The tool reads 
 documents with `Utf8JsonWriter` and leaves protocol serialization to the contract's generated
 metadata.
 
+## Source layout
+
+- `src/` holds the `DatabaseTool.cs` entry point.
+- `src/Internal/Workspace/` manages database workspaces, the local database tree, and model icons.
+- `src/Internal/Query/` runs queries, splits scripts, and formats result values.
+- `src/Internal/Blob/` implements blob browsing and reports transfer progress.
+- `src/Internal/KeyValue/` implements key-value browsing and commands.
+- `src/Internal/Wire/` manages client sessions and parses command arguments.
+- `src/Properties/` holds assembly attributes and error message resources.
+
 ## Running locally
 
 The Database tree starts with **Running locally** (`local`), followed by **Connections**.

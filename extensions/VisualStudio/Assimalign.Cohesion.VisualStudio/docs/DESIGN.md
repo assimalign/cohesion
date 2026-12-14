@@ -28,6 +28,17 @@ A new tool that uses the existing view kinds needs only host registration. The s
 opaque ids, tool settings and form fields. It never opens database connections or infers
 query routing from node labels.
 
+## Source layout
+
+- `src/Internal/` holds the `CohesionExtension.cs` entry point.
+- `src/Internal/Host/` launches the native host and manages the shell session.
+- `src/Internal/Tree/` holds the Cohesion window, tree models, and command that opens the window.
+- `src/Internal/Results/` holds the Results window and its panel, form, and table models.
+- `src/Internal/Forms/` holds the modal form control and its XAML.
+- `src/Internal/Documents/` defines query document types, stores document targets, and runs editor queries.
+- `src/Properties/` holds assembly attributes and error message resources.
+- `src/.vsextension/` holds the extension's string resources.
+
 ## Session lifetime
 
 Showing Cohesion starts the host lazily. The shell negotiates version 1 and refreshes only
