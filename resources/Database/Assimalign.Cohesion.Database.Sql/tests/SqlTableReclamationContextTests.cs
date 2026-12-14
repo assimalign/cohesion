@@ -202,7 +202,7 @@ public sealed class SqlTableReclamationContextTests
         }
     }
 
-    [Fact(DisplayName = "Cohesion Test [Sql] - Context barrier: waits for the discovery pin and retains application contexts")]
+    [Fact(DisplayName = "Cohesion Test [Sql] - A discovery pin keeps the drain pending and the context capture waiting")]
     public async Task CaptureOpenContextsForTesting_DiscoveryPinHeld_ShouldWaitAndRetainApplicationContexts()
     {
         // Arrange: hold discovery between opening its fence and taking the reader lock.
@@ -241,16 +241,27 @@ public sealed class SqlTableReclamationContextTests
                 }
             });
             await readersHeld.Task.WaitAsync(timeout.Token);
-            releaseRun.Set();
+            // Start discovery after the drain reads an idle worker. The reader
+            // lock holds the first fence open before any pending count is visible.
             TransactionContext? discovery = null;
-            while (discovery is null)
+            using var stop = new CancellationTokenSource();
+            var drain = SqlJointTypeMigrationTests.DrainReclamationAsync(database, stop.Token, () =>
             {
-                timeout.Token.ThrowIfCancellationRequested();
-                var contexts = database.Coordinator.GetOpenContexts();
-                if (contexts.Count != 0) { discovery = contexts.ShouldHaveSingleItem(); }
-                else { await Task.Yield(); }
-            }
-            discovery.State.ShouldBe(TransactionState.Active);
+                releaseRun.Set();
+                while (discovery is null)
+                {
+                    timeout.Token.ThrowIfCancellationRequested();
+                    var contexts = database.Coordinator.GetOpenContexts();
+                    if (contexts.Count != 0) { discovery = contexts.ShouldHaveSingleItem(); }
+                    else { Thread.Yield(); }
+                }
+                // A continuing drain must observe cancellation before trying to
+                // enter the run lock held by discovery. An early return succeeds.
+                stop.Cancel();
+            });
+            discovery.ShouldNotBeNull().State.ShouldBe(TransactionState.Active);
+            database.Catalog.GetPendingTableReclamations().ShouldHaveSingleItem();
+            await Should.ThrowAsync<OperationCanceledException>(() => drain);
             application = await database.Coordinator.BeginAsync(IsolationLevel.ReadCommitted, timeout.Token);
             statementPin = await database.Coordinator.BeginSnapshotPinAsync(timeout.Token);
             var waiting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

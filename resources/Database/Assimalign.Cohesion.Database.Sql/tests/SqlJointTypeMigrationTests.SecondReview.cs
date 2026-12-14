@@ -463,6 +463,8 @@ public sealed partial class SqlJointTypeMigrationTests
                     db.IsOffline.ShouldBeFalse(); db.Catalog.PendingMigration.ShouldBeNull();
                     results[mode].AddRange(await CaptureDifferentialSnapshotAsync(db, guard.Token, "id"));
                     await writer.ExecuteAsync(kind == "generations" ? "INSERT INTO items(id,v,second) VALUES(1000,1,2)" : kind == "binary" ? "INSERT INTO items(id,v) VALUES(1000,X'01')" : "INSERT INTO items(id,v) VALUES(1000,1)", cancellationToken: guard.Token);
+                    // Intent retirement opens a catalog transaction that a direct checkpoint would refuse.
+                    await DrainReclamationAsync(db, guard.Token);
                     db.Coordinator.Checkpoint(guard.Token); db.CatalogStorage.Checkpoint(); image = image.CaptureDurableImages();
                 }
                 await using var recovered = await Builder(image).BuildAsync(guard.Token);
