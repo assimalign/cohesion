@@ -428,6 +428,8 @@ public sealed partial class SqlDatabase : DatabaseInstance
     /// </summary>
     internal SqlBoundTableCache Definitions => _definitions;
 
+    internal SqlPlanCache PlanCache { get; } = new();
+
     /// <summary>
     /// Gets the database's transaction coordinator (the MVCC composition sessions
     /// bind to), for the engine's background workers and tests.

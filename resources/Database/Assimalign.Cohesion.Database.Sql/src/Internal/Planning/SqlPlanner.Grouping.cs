@@ -692,7 +692,7 @@ internal sealed partial class SqlPlanner
     }
 
     /// <summary>Preserves parameter type metadata without reflection.</summary>
-    private static DatabaseType GroupValueType(object? value) => value switch
+    internal static DatabaseType GroupValueType(object? value) => value switch
     {
         sbyte => DatabaseType.Int8, short => DatabaseType.Int16, int => DatabaseType.Int32, long => DatabaseType.Int64,
         float => DatabaseType.Float32, double => DatabaseType.Float64, decimal => DatabaseType.Decimal,

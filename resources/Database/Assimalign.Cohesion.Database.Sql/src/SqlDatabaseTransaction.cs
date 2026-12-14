@@ -102,6 +102,8 @@ public sealed class SqlDatabaseTransaction : DatabaseTransaction
     // catalog as the sole durable participant in a transactional replacement.
     private SqlFunctionReplacement? Replacement => Context.BeforeCommit?.Target as SqlFunctionReplacement;
     internal SqlBoundTableCache? ReplacementDefinitions => Replacement?.Candidate;
+    // Savepoint undo may discard a replacement. It never resets cache eligibility.
+    internal bool HasPrivateBindings { get; set; }
     internal bool CanStageReplacement => _statementState != StatementState.Write && Context.BeforeCommit is null;
 
     internal bool TryStartWrite()

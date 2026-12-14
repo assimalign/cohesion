@@ -18,6 +18,52 @@ internal sealed partial class SqlPlanner
         out IReadOnlyList<int> outputOrdinals, out SqlJoinTree? tree, bool metadataOnly = false)
         => BindJoinSources(select.From, select, first, out columns, out steps, out outputOrdinals, out tree, metadataOnly, select);
 
+    // A cached flat FROM already has source identities, offsets and nullable
+    // column images. No USING or nested relation can hide or reorder outputs.
+    // Rebuild ON in each comma item's original visibility prefix, before
+    // PushJoinPredicates can infer restrictions or change the first driver.
+    private SqlJoinStep[] BindStoredSteps(SqlSelectExpression select, IReadOnlyList<SqlRelationBinding> bindings,
+        IReadOnlyList<SqlCatalogColumn> columns)
+    {
+        var steps = new SqlJoinStep[bindings.Count - 1];
+        int next = 0;
+        foreach (var item in select.From)
+        {
+            int start = next++;
+            if (start > 0) { steps[start - 1] = new(start, SqlJoinType.Cross, null, null); }
+            foreach (var join in item.Joins)
+            {
+                _cancellationToken.ThrowIfCancellationRequested();
+                int right = next++;
+                SqlBoundExpression? condition = null;
+                SqlJoinIndexPath? access = null;
+                if (join.Condition is { } on)
+                {
+                    var local = new SqlRelationBinding[next - start];
+                    for (int i = start; i < next; i++) { local[i - start] = bindings[i]; }
+                    var scope = new SqlExpressionEvaluator(columns, _parameters, local, defaultCollation: _catalog.DefaultCollation,
+                        subquerySlots: _subquerySlots, functions: _functions, cancellationToken: _cancellationToken, foldConstants: FoldQueryConstants);
+                    var equalities = new List<(int Left, int Right, Collation Collation)>();
+                    condition = BindJoinCondition(on, scope, equalities);
+                    access = SelectJoinAccessPath(bindings, columns, equalities, right,
+                        right == 1 && start == 0 && join.JoinType == SqlJoinType.Inner);
+                }
+                steps[right - 1] = new(right, join.JoinType, condition, access);
+            }
+        }
+        return steps;
+    }
+
+    private SqlBoundExpression BindJoinCondition(SqlExpression on, SqlExpressionEvaluator scope,
+        List<(int Left, int Right, Collation Collation)> equalities)
+    {
+        ValidatePredicate(on, scope, "JOIN ON", _subqueryTypes);
+        var condition = scope.BindPredicate(on);
+        if (ViewDefinitionBinding is not null) { CaptureViewJoin(on, scope.RelationBindings!, scope); }
+        CollectJoinEqualities(on, scope, equalities);
+        return condition;
+    }
+
     private IReadOnlyList<SqlRelationBinding> BindJoinSources(IReadOnlyList<SqlFromItem> from, SqlQueryExpression statement,
         SqlRelationSource first, out IReadOnlyList<SqlCatalogColumn> columns, out IReadOnlyList<SqlJoinStep> steps,
         out IReadOnlyList<int> outputOrdinals, out SqlJoinTree? tree, bool metadataOnly = false, SqlSelectExpression? queryOwner = null,
@@ -163,10 +209,7 @@ internal sealed partial class SqlPlanner
                     }
                     if (!metadataOnly)
                     {
-                        ValidatePredicate(on, scope, "JOIN ON", _subqueryTypes);
-                        condition = scope.BindPredicate(on);
-                        if (ViewDefinitionBinding is not null) { CaptureViewJoin(on, bindings.Skip(start).ToArray(), scope); }
-                        CollectJoinEqualities(on, scope, equalities);
+                        condition = BindJoinCondition(on, scope, equalities);
                     }
                 }
                 else if (usingColumns.Count > 0)
