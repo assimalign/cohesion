@@ -1,7 +1,7 @@
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
@@ -47,6 +47,12 @@ const blobFixture = buildFixture("../../tooling/Ide/Assimalign.Cohesion.Ide.Data
     "Assimalign.Cohesion.Ide.Database.BlobFixture");
 process.loadEnvFile(new URL("./vscode-test.env", import.meta.url));
 const vscodeExecutablePath = await downloadVSCode(process.env.VSCODE_TEST_VERSION);
+const extensionDevelopmentPath = process.env.COHESION_VSCODE_EXTENSION_PATH ?? process.cwd();
+if (process.env.COHESION_VSCODE_EXTENSION_PATH) {
+    // VS Code scopes its API to the extension directory. The file-picker mocks must
+    // see the same vscode.window as the bundle in the unpacked CI preview.
+    await cp("out/tests", join(extensionDevelopmentPath, "out/tests"), { recursive: true });
+}
 const home = await mkdtemp(join(tmpdir(), "cohesion-vscode-"));
 const workspace = join(home, "workspace");
 await mkdir(workspace);
@@ -130,8 +136,8 @@ try {
     }));
     await runTests({
         vscodeExecutablePath,
-        extensionDevelopmentPath: process.cwd(),
-        extensionTestsPath: resolve("out/tests/electron.js"),
+        extensionDevelopmentPath,
+        extensionTestsPath: join(extensionDevelopmentPath, "out/tests/electron.js"),
         extensionTestsEnv: { ...env, SAMPLE_PID: String(sample.child.pid) },
         launchArgs: [
             workspace, "--disable-extensions", "--disable-gpu", "--disable-telemetry",

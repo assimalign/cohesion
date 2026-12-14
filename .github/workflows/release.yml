@@ -1,13 +1,17 @@
 # Official Cohesion release pipeline.
 #
-# A published GitHub Release automatically validates and stages its packages in GitHub Packages.
+# A published GitHub Release stages packages in GitHub Packages and ships both editor previews.
+# For just the extensions, dispatch on main with extensions_only=true and no tag. The default
+# dry run builds and uploads all seven VSIX files without entering the Marketplace environments.
 # Public promotion is a separate manual dispatch from the default branch, naming the published
 # release tag and explicitly enabling the `promote` input. The release tag must match the complete
 # centrally declared CohesionVersion, including any prerelease suffix. Each path validates and
 # checksums its release set; nuget.org promotion is additionally routed through the protected
 # `nuget-org` environment.
 #
-# SETUP REQUIRED before the first tagged release:
+# SETUP REQUIRED before publication:
+#   * Create visual-studio-marketplace and visual-studio-code-marketplace with required reviewers.
+#     Make the organization secret VS_MARKETPLACE_TOKEN available to this repository.
 #   * Create the `nuget-org` repository environment and give it required reviewers. GitHub
 #     auto-creates a referenced environment with NO protection rules, so until reviewers are
 #     configured the nuget.org promotion does not actually pause for anyone.
@@ -15,13 +19,13 @@
 #     and register the trusted-publishing policy for this repository on nuget.org so the OIDC
 #     exchange in publish-nuget succeeds.
 #
-# Everything the release ships and everything it validates comes from one place:
+# The NuGet release inventory comes from one place:
 # scripts/modules/CohesionPackaging.psm1. The prepare job turns that inventory into the
 # validation matrix and Pack-Release.ps1 packs from it, so the set CI proves and the set that
 # reaches nuget.org cannot drift apart. A three-OS consumer gate then builds, publishes, and runs
 # against the exact packed artifact before either package feed can receive it.
 #
-# Every `uses:` is pinned to a commit SHA with a TRAILING version comment. A git tag is mutable -
+# Every external `uses:` is pinned to a commit SHA with a TRAILING version comment. A git tag is mutable -
 # `@v7` can be repointed at new code that then runs with this workflow's packages:write and
 # nuget.org OIDC. The comment is trailing, not on its own line, because that is the form Dependabot
 # rewrites when it bumps a SHA; .github/dependabot.yml keeps both this file and the composite
@@ -34,17 +38,31 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: Published vMAJOR.MINOR.PATCH[-PRERELEASE] tag to promote
-        required: true
+        description: Published release tag for package staging or promotion. Leave empty for extensions only.
+        required: false
         type: string
       promote:
         description: Promote an already-published release tag from staging to nuget.org
         required: true
         type: boolean
         default: false
+      extensions_only:
+        description: Build both editor previews from main without staging or promoting packages
+        type: boolean
+        default: false
+      dry_run:
+        description: Extensions only — upload tested VSIX artifacts without Marketplace publication
+        type: boolean
+        default: true
 
 permissions:
   contents: read
+
+# Serialize real Marketplace runs from version selection through the last target. Dry runs and
+# tag-based package dispatches have no Marketplace writes and keep independent groups.
+concurrency:
+  group: ${{ (github.event_name == 'release' || (inputs.extensions_only && !inputs.dry_run)) && 'cohesion-marketplace' || github.run_id }}
+  cancel-in-progress: false
 
 jobs:
   # Resolves the release version and the validation matrix before anything expensive runs.
@@ -55,14 +73,31 @@ jobs:
   # single derivation is preserved: pack-packages consumes this job's output rather than
   # re-deriving the version.
   prepare:
-    name: resolve release version and matrix
+    name: verify commit and resolve Cohesion version
     runs-on: ubuntu-24.04
+    env:
+      EXTENSIONS_ONLY: ${{ inputs.extensions_only }}
     outputs:
       commit: ${{ steps.commit.outputs.commit }}
       version: ${{ steps.version.outputs.version }}
       matrix: ${{ steps.matrix.outputs.matrix }}
     steps:
+      - name: Validate extensions-only dispatch
+        if: inputs.extensions_only
+        shell: pwsh
+        env:
+          COHESION_RELEASE_TAG: ${{ inputs.release_tag }}
+          COHESION_PROMOTE: ${{ inputs.promote }}
+        run: |
+          if ($env:GITHUB_REF -cne 'refs/heads/main') {
+            throw 'An extensions-only dispatch must run from main.'
+          }
+          if ($env:COHESION_RELEASE_TAG -or $env:COHESION_PROMOTE -eq 'true') {
+            throw 'For extensions_only, leave release_tag empty and promote disabled.'
+          }
+
       - name: Verify the selected release is published
+        if: ${{ !inputs.extensions_only }}
         id: release
         shell: pwsh
         env:
@@ -73,7 +108,7 @@ jobs:
           COHESION_RELEASE_TAG: ${{ github.event_name == 'release' && github.event.release.tag_name || inputs.release_tag }}
         run: |
           if ([string]::IsNullOrWhiteSpace($env:COHESION_RELEASE_TAG)) {
-            throw 'No release tag was selected.'
+            throw 'Package staging and promotion require a published release_tag.'
           }
 
           if ($env:COHESION_RELEASE_TAG -notmatch '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$') {
@@ -103,12 +138,12 @@ jobs:
             Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           Write-Host "Selected published release: $env:COHESION_RELEASE_TAG"
 
-      - name: Checkout release tag
+      - name: Checkout release tag or dispatched commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
-          ref: ${{ steps.release.outputs.tag_ref }}
+          ref: ${{ inputs.extensions_only && github.sha || steps.release.outputs.tag_ref }}
 
       # The tag is resolved to a commit ONCE, here, and every downstream job checks out that
       # commit rather than the tag. A git tag is movable: re-pointing it between the validation
@@ -128,6 +163,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) {
             throw 'Resolving the checked-out commit failed.'
           }
+          if (($env:GITHUB_EVENT_NAME -eq 'release' -or $env:EXTENSIONS_ONLY -eq 'true') -and
+              $releaseCommit -ne $env:GITHUB_SHA) {
+            throw 'The selected commit no longer matches the event SHA.'
+          }
 
           & git merge-base --is-ancestor $releaseCommit origin/main
           if ($LASTEXITCODE -ne 0) {
@@ -138,7 +177,7 @@ jobs:
             Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           Write-Host "Release commit: $releaseCommit"
 
-      - name: Resolve package version
+      - name: Resolve Cohesion version
         id: version
         shell: pwsh
         env:
@@ -154,6 +193,10 @@ jobs:
           $canonicalVersion = $canonicalVersion.Trim()
           if ($canonicalVersion -notmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$') {
             throw "Canonical Cohesion version '$canonicalVersion' is not supported SemVer."
+          }
+          if ($env:EXTENSIONS_ONLY -eq 'true') {
+            "version=$canonicalVersion" >> $env:GITHUB_OUTPUT
+            return
           }
 
           $tagMatch = [System.Text.RegularExpressions.Regex]::Match(
@@ -174,6 +217,7 @@ jobs:
           Write-Host "Release package version: $releaseVersion"
 
       - name: Resolve validation matrix
+        if: ${{ !inputs.extensions_only }}
         id: matrix
         shell: pwsh
         run: |
@@ -202,6 +246,7 @@ jobs:
   # something the branch already proved.
   validate-release:
     name: validate ${{ matrix.project }}
+    if: ${{ !inputs.extensions_only }}
     needs: prepare
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -526,3 +571,204 @@ jobs:
           [nuget.org](https://www.nuget.org/profiles/Assimalign).
           "@ |
             Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+
+  # This branch shares prepare's immutable commit, independent of the NuGet package matrix.
+  resolve-marketplace:
+    name: resolve editor preview versions
+    needs: prepare
+    if: github.event_name == 'release' || inputs.extensions_only
+    runs-on: ubuntu-24.04
+    outputs:
+      vs: ${{ steps.versions.outputs.vs }}
+      vscode: ${{ steps.versions.outputs.vscode }}
+    steps:
+      - name: Checkout verified commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ needs.prepare.outputs.commit }}
+
+      - name: Resolve versions from the public Marketplace
+        id: versions
+        shell: pwsh
+        env:
+          CANONICAL_VERSION: ${{ needs.prepare.outputs.version }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          Import-Module ./scripts/modules/CohesionMarketplace.psm1
+          $vs = Resolve-CohesionMarketplaceVersion -Listing 'Assimalign.cohesion-visualstudio' -CanonicalVersion $env:CANONICAL_VERSION
+          $code = Resolve-CohesionMarketplaceVersion -Listing 'assimalign.cohesion-vscode' -CanonicalVersion $env:CANONICAL_VERSION
+          "vs=$vs" >> $env:GITHUB_OUTPUT
+          "vscode=$code" >> $env:GITHUB_OUTPUT
+          @(
+            '## Marketplace previews'
+            ''
+            "Cohesion $env:CANONICAL_VERSION at $env:GITHUB_SHA"
+            ''
+            "- Assimalign.cohesion-visualstudio — $vs (x64 and Arm64)"
+            "- assimalign.cohesion-vscode — $code (all six targets)"
+            ''
+            if ($env:DRY_RUN -eq 'true') {
+              'Dry run. The tested VSIX files will be available as artifacts only.'
+            } else {
+              'Publication requires Marketplace environment approval.'
+            }
+          ) >> $env:GITHUB_STEP_SUMMARY
+
+  build-visual-studio:
+    needs: [prepare, resolve-marketplace]
+    uses: ./.github/workflows/extension-visualstudio.yml
+    with:
+      commit: ${{ needs.prepare.outputs.commit }}
+      marketplace_version: ${{ needs.resolve-marketplace.outputs.vs }}
+
+  build-visual-studio-code:
+    needs: [prepare, resolve-marketplace]
+    uses: ./.github/workflows/extension-visualstudiocode.yml
+    with:
+      commit: ${{ needs.prepare.outputs.commit }}
+      marketplace_version: ${{ needs.resolve-marketplace.outputs.vscode }}
+
+  publish-visual-studio-preview:
+    name: publish Visual Studio preview
+    needs: [prepare, resolve-marketplace, build-visual-studio]
+    if: github.event_name == 'release' || (inputs.extensions_only && !inputs.dry_run)
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    environment:
+      name: visual-studio-marketplace
+      url: https://marketplace.visualstudio.com/items?itemName=Assimalign.cohesion-visualstudio
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      VSIX_PATH: _release/vs/Assimalign.Cohesion.VisualStudio.vsix
+      VSIX_VERSION: ${{ needs.resolve-marketplace.outputs.vs }}
+    steps:
+      - name: Checkout verified listing metadata and validation scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ needs.prepare.outputs.commit }}
+
+      - name: Download tested Visual Studio VSIX
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: Cohesion-VisualStudio
+          path: _release/vs
+
+      - name: Acquire and verify the pinned Microsoft VSIX publisher
+        id: publisher
+        env:
+          VSSDK_BUILD_TOOLS_VERSION: '18.13.1091'
+          VSSDK_BUILD_TOOLS_SHA256: F6C274341770A5B1AE8AB12122157C37B6DF5D6E03CC44E28E9EFDB7AA737207
+        run: |
+          $version = $env:VSSDK_BUILD_TOOLS_VERSION
+          $name = "microsoft.vssdk.buildtools.$version.nupkg"
+          $package = Join-Path $env:RUNNER_TEMP $name
+          $uri = "https://api.nuget.org/v3-flatcontainer/microsoft.vssdk.buildtools/$version/$name"
+          Invoke-WebRequest -Uri $uri -OutFile $package
+          if ((Get-FileHash -LiteralPath $package -Algorithm SHA256).Hash -ne $env:VSSDK_BUILD_TOOLS_SHA256) {
+            throw 'Microsoft.VSSDK.BuildTools SHA256 verification failed.'
+          }
+          dotnet nuget verify $package --all
+          if ($LASTEXITCODE -ne 0) { throw 'Microsoft.VSSDK.BuildTools signature verification failed.' }
+
+          $tools = Join-Path $env:RUNNER_TEMP 'vsix-publisher'
+          [IO.Compression.ZipFile]::ExtractToDirectory($package, $tools)
+          $publisher = Join-Path $tools 'tools/vssdk/bin/VsixPublisher.exe'
+          if (!(Test-Path -LiteralPath $publisher -PathType Leaf)) {
+            throw 'The pinned BuildTools package is missing VsixPublisher.exe.'
+          }
+          "path=$publisher" >> $env:GITHUB_OUTPUT
+
+      - name: Validate the archive and recheck Marketplace availability
+        run: |
+          ./scripts/Test-CohesionVsix.ps1 -Path $env:VSIX_PATH -Version $env:VSIX_VERSION
+          Import-Module ./scripts/modules/CohesionMarketplace.psm1
+          Test-CohesionMarketplaceAvailability -Listing 'Assimalign.cohesion-visualstudio' -Version $env:VSIX_VERSION
+
+      - name: Publish the Visual Studio preview
+        env:
+          VSIX_PUBLISHER: ${{ steps.publisher.outputs.path }}
+          VS_MARKETPLACE_TOKEN: ${{ secrets.VS_MARKETPLACE_TOKEN }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:VS_MARKETPLACE_TOKEN)) {
+            throw 'Configure the VS_MARKETPLACE_TOKEN organization secret for assimalign/cohesion (Marketplace Manage).'
+          }
+          Write-Host "::add-mask::$env:VS_MARKETPLACE_TOKEN"
+          & $env:VSIX_PUBLISHER publish `
+            -payload $env:VSIX_PATH `
+            -publishManifest 'extensions/VisualStudio/vs-publish.json' `
+            -personalAccessToken $env:VS_MARKETPLACE_TOKEN
+          if ($LASTEXITCODE -ne 0) { throw "Visual Studio publication failed with exit code $LASTEXITCODE." }
+          "Published Visual Studio preview $env:VSIX_VERSION." >> $env:GITHUB_STEP_SUMMARY
+
+  publish-visual-studio-code:
+    name: publish VS Code pre-release (${{ matrix.target }})
+    needs: [prepare, resolve-marketplace, build-visual-studio-code]
+    if: github.event_name == 'release' || (inputs.extensions_only && !inputs.dry_run)
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    environment:
+      name: visual-studio-code-marketplace
+      url: https://marketplace.visualstudio.com/items?itemName=assimalign.cohesion-vscode
+    strategy:
+      # Creating the listing and adding platforms to one version must happen serially.
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        target: [linux-x64, linux-arm64, win32-x64, win32-arm64, darwin-arm64, darwin-x64]
+    env:
+      VSIX_PATH: _release/vscode/cohesion-vscode-${{ matrix.target }}-${{ needs.resolve-marketplace.outputs.vscode }}.vsix
+      VSIX_VERSION: ${{ needs.resolve-marketplace.outputs.vscode }}
+      VSIX_TARGET: ${{ matrix.target }}
+    steps:
+      - name: Checkout verified publisher lockfile and validation scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ needs.prepare.outputs.commit }}
+
+      - name: Download tested platform VSIX
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: Cohesion-VSCode-${{ matrix.target }}
+          path: _release/vscode
+
+      - name: Install Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22.x'
+          package-manager-cache: false
+
+      - name: Install locked vsce without lifecycle scripts
+        working-directory: extensions/VisualStudioCode
+        run: npm ci --ignore-scripts
+
+      - name: Validate the archive and recheck Marketplace availability
+        id: availability
+        shell: pwsh
+        run: |
+          ./scripts/Test-CohesionVsix.ps1 -Path $env:VSIX_PATH -Version $env:VSIX_VERSION -Target $env:VSIX_TARGET
+          Import-Module ./scripts/modules/CohesionMarketplace.psm1
+          $available = Test-CohesionMarketplaceAvailability -Listing 'assimalign.cohesion-vscode' `
+            -Version $env:VSIX_VERSION -Target $env:VSIX_TARGET
+          "publish=$($available.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
+
+      # --packagePath reads TargetPlatform from the VSIX and bypasses npm prepublish.
+      - name: Publish the VS Code pre-release
+        if: steps.availability.outputs.publish == 'true'
+        shell: pwsh
+        env:
+          VSCE_PAT: ${{ secrets.VS_MARKETPLACE_TOKEN }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:VSCE_PAT)) {
+            throw 'Configure the VS_MARKETPLACE_TOKEN organization secret for assimalign/cohesion (Marketplace Manage).'
+          }
+          Write-Host "::add-mask::$env:VSCE_PAT"
+          node extensions/VisualStudioCode/node_modules/@vscode/vsce/vsce publish --packagePath $env:VSIX_PATH --pre-release
+          if ($LASTEXITCODE -ne 0) { throw "Publishing VS Code for $env:VSIX_TARGET failed with exit code $LASTEXITCODE." }
+          "Published VS Code pre-release $env:VSIX_VERSION for $env:VSIX_TARGET." >> $env:GITHUB_STEP_SUMMARY

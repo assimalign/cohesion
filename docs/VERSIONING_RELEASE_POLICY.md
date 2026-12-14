@@ -34,8 +34,9 @@ went from `10.0.0-preview.1` to `11.0.0-preview.1` with no edit to `Build.Versio
 release and the orphaned `10.0.1-preview.2` packages, so the rule of record holds. The `10.0.*`
 line takes no further releases.
 
-Do not add per-project version overrides. Release packaging may pass the resolved version as global
-MSBuild properties, but it must preserve this single synchronized identity.
+Keep the NuGet version synchronized across projects. Release packaging may pass the resolved
+version as global MSBuild properties. The [editor previews](#editor-previews) have separate
+Marketplace versions.
 
 ## Channels
 
@@ -66,6 +67,23 @@ revalidates that tag commit, rebuilds and checksums the release set, attempts st
 `--skip-duplicate`, and only then enters the protected `nuget-org` environment. The job cannot start
 until a configured required reviewer approves it. See GitHub's
 [deployment environment documentation](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments).
+
+## Editor previews
+
+Publishing a GitHub Release also starts both Marketplace previews at the verified tag commit.
+Each listing keeps Cohesion's major and minor and increments the highest patch for that pair,
+starting at zero. For example, `11.0.0-preview.1` gives a new listing `11.0.0`. All six VS Code
+targets share one version. A manual package promotion leaves both listings alone.
+
+To ship between releases, run [release.yml](../.github/workflows/release.yml) on `main` with
+`extensions_only=true`, an empty `release_tag` and `promote=false`. The default `dry_run=true`
+builds and tests the dispatched commit and uploads seven VSIX files. Set `dry_run=false`
+on a new dispatch to request publication. This path skips package staging and promotion.
+
+Before the first publication, create `visual-studio-marketplace` and
+`visual-studio-code-marketplace` with required reviewers. Allow `main` and release tags if
+deployment refs are restricted. Confirm the organization secret `VS_MARKETPLACE_TOKEN` is
+available to this repository. Review the resolved versions in the run summary before approval.
 
 ## Local package identities and pruning
 
@@ -274,7 +292,8 @@ tree and should not be set in normal builds.
 2. Run the repository build, tests, release inventory validation, strict pack, and consumer smoke
    checks required by the release gate.
 3. Publish a GitHub Release whose tag is exactly `v$(CohesionVersion)`. The release workflow
-   validates and stages the immutable package set in GitHub Packages.
+   validates and stages the immutable package set in GitHub Packages. Review the independent
+   [editor preview](#editor-previews) deployments for the same commit.
 4. Before the public preview gate, stop here. At the gate, manually dispatch `release.yml` from
    `main`, set `release_tag` to the published tag, and set `promote=true`; approve the `nuget-org`
    environment only after reviewing the validated version, package count, and checksums.
