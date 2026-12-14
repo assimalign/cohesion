@@ -37,11 +37,11 @@ internal sealed partial class BlobCatalog
     private LinkedListNode<Versions>? _maintenanceCursor;
 
     private ImmutableSortedDictionary<string, Versions> _containers = ImmutableSortedDictionary.Create<string, Versions>(StringComparer.Ordinal);
-    private readonly Dictionary<(Guid ContainerId, string Name), Versions> _blobs = new();
+    private readonly Dictionary<Guid, Dictionary<string, Versions>> _blobsByContainer = new();
 
     // Deterministic lookup-work observability for this assembly's tests.
     internal long RecordReadCount { get { lock (_sync) { return _recordReadCount; } } }
-    internal int CachedReferenceCount { get { lock (_sync) { return _containers.Values.Concat(_blobs.Values).Sum(versions => versions.Count); } } }
+    internal int CachedReferenceCount { get { lock (_sync) { return _containers.Values.Concat(_blobsByContainer.Values.SelectMany(blobs => blobs.Values)).Sum(versions => versions.Count); } } }
 
     private BlobCatalog(BlobStorage storage, TransactionCoordinator coordinator)
     {
@@ -99,7 +99,11 @@ internal sealed partial class BlobCatalog
         {
             Versions? versions;
             if (record.Container is { } container) { _containers.TryGetValue(container.Name, out versions); }
-            else { var blob = record.Blob!.Value; _blobs.TryGetValue((blob.ContainerId, blob.Name), out versions); }
+            else
+            {
+                var blob = record.Blob!.Value;
+                versions = _blobsByContainer.GetValueOrDefault(blob.ContainerId)?.GetValueOrDefault(blob.Name);
+            }
             if (versions is null) { return; }
             versions.RemoveLocation(page, slot, writer);
             if (versions.Count == 0) { Retire(versions); }
@@ -109,16 +113,17 @@ internal sealed partial class BlobCatalog
     /// <summary>Finds a container visible through a snapshot.</summary>
     /// <param name="name">The case-sensitive container name.</param>
     /// <param name="snapshot">The reader's visibility snapshot.</param>
+    /// <param name="cancellationToken">Cancels the catalog lookup.</param>
     /// <returns>The visible container, or null.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="name"/> or <paramref name="snapshot"/> is null.</exception>
     /// <exception cref="BlobCatalogException">A persisted catalog record is malformed.</exception>
-    public BlobContainerMetadata? FindContainer(string name, TransactionSnapshot snapshot)
+    public BlobContainerMetadata? FindContainer(string name, TransactionSnapshot snapshot, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(name);
         ArgumentNullException.ThrowIfNull(snapshot);
         lock (_sync)
         {
-            return FindContainerVersion(name, snapshot)?.Record.Container;
+            return FindContainerVersion(name, snapshot, cancellationToken)?.Record.Container;
         }
     }
 
@@ -157,7 +162,7 @@ internal sealed partial class BlobCatalog
         foreach (var entry in directory)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (FindContainer(entry.Key, snapshot) is { } container)
+            if (FindContainer(entry.Key, snapshot, cancellationToken) is { } container)
             {
                 yield return container;
             }
@@ -258,18 +263,53 @@ internal sealed partial class BlobCatalog
         ArgumentNullException.ThrowIfNull(snapshot);
         lock (_sync)
         {
-            var result = new List<BlobCatalogEntry>();
-            foreach (var key in _blobs.Keys
-                .Where(key => key.ContainerId == containerId && (prefix is null || key.Name.StartsWith(prefix, StringComparison.Ordinal)))
-                .OrderBy(key => key.Name, StringComparer.Ordinal).ToArray())
+            if (!_blobsByContainer.TryGetValue(containerId, out var blobs))
             {
-                if (FindBlobVersion(containerId, key.Name, snapshot) is { } found)
+                return Array.Empty<BlobCatalogEntry>();
+            }
+            var result = new List<BlobCatalogEntry>();
+            foreach (var name in blobs.Keys
+                .Where(name => prefix is null || name.StartsWith(prefix, StringComparison.Ordinal))
+                .Order(StringComparer.Ordinal).ToArray())
+            {
+                if (Find(blobs[name], snapshot) is { } found)
                 {
                     result.Add(found.Record.Blob!.Value);
                 }
             }
             return result;
         }
+    }
+
+    internal (long BlobCount, long TotalBytes, DateTimeOffset? LastModified) GetContainerStatistics(
+        Guid containerId, TransactionSnapshot snapshot, CancellationToken cancellationToken)
+    {
+        long count = 0;
+        long bytes = 0;
+        DateTimeOffset? lastModified = null;
+        lock (_sync)
+        {
+            if (_blobsByContainer.TryGetValue(containerId, out var blobs))
+            {
+                // Selection can retire a name. Removing entries preserves this dictionary's enumerator.
+                foreach (var versions in blobs.Values)
+                {
+                    if (Find(versions, snapshot, cancellationToken)?.Record.Blob is not { } blob)
+                    {
+                        continue;
+                    }
+
+                    count = checked(count + 1);
+                    bytes = checked(bytes + blob.Length);
+                    if (lastModified is null || blob.ModifiedAt > lastModified)
+                    {
+                        lastModified = blob.ModifiedAt;
+                    }
+                }
+            }
+        }
+        cancellationToken.ThrowIfCancellationRequested();
+        return (count, bytes, lastModified);
     }
 
     /// <summary>Creates or replaces blob metadata in the supplied transaction.</summary>
@@ -385,67 +425,61 @@ internal sealed partial class BlobCatalog
         else
         {
             var blob = record.Blob!.Value;
-            var key = (blob.ContainerId, blob.Name);
-            if (!_blobs.TryGetValue(key, out versions))
+            Guid containerId = blob.ContainerId;
+            string name = blob.Name;
+            if (!_blobsByContainer.TryGetValue(containerId, out var blobs))
             {
-                _blobs[key] = versions = new Versions();
-                Track(versions, value => value.Blob is { } blob && blob.ContainerId == key.ContainerId && blob.Name == key.Name, () => _blobs.Remove(key));
+                blobs = new Dictionary<string, Versions>(StringComparer.Ordinal);
+                _blobsByContainer.Add(containerId, blobs);
+            }
+            if (!blobs.TryGetValue(name, out versions))
+            {
+                blobs[name] = versions = new Versions();
+                Track(versions, value => value.Blob is { } entry && entry.ContainerId == containerId && entry.Name == name, () =>
+                {
+                    blobs.Remove(name);
+                    if (blobs.Count == 0) { _blobsByContainer.Remove(containerId); }
+                });
             }
         }
         versions.Add(reference, recoveredDeleter, _markedWriters?.Contains(reference.Writer) == true);
     }
 
-    private Found? FindContainerVersion(string name, TransactionSnapshot snapshot)
-    {
-        if (!_containers.TryGetValue(name, out var versions))
-        {
-            return null;
-        }
-        var result = Find(versions, snapshot, record => record.Container?.Name == name);
-        if (versions.Count == 0)
-        {
-            Retire(versions);
-        }
-        return result;
-    }
+    private Found? FindContainerVersion(string name, TransactionSnapshot snapshot, CancellationToken cancellationToken = default)
+        => _containers.TryGetValue(name, out var versions) ? Find(versions, snapshot, cancellationToken) : null;
 
     private Found? FindBlobVersion(Guid containerId, string name, TransactionSnapshot snapshot)
-    {
-        if (!_blobs.TryGetValue((containerId, name), out var versions))
-        {
-            return null;
-        }
-        var result = Find(versions, snapshot, record => record.Blob is { } blob && blob.ContainerId == containerId && blob.Name == name);
-        if (versions.Count == 0)
-        {
-            Retire(versions);
-        }
-        return result;
-    }
+        => _blobsByContainer.GetValueOrDefault(containerId)?.GetValueOrDefault(name) is { } versions ? Find(versions, snapshot) : null;
 
-    private Found? Find(Versions versions, TransactionSnapshot snapshot, Func<CatalogRecord, bool> matches)
+    private Found? Find(Versions versions, TransactionSnapshot snapshot, CancellationToken cancellationToken = default)
     {
         // Lock order: model writer lock, catalog monitor, storage page latches.
         // Undo closes each storage page latch before entering this monitor; this monitor never spans gate acquisition or a lock wait. Maintenance runs after the purge gate exits.
         long before = _recordReadCount;
-        var result = Select(versions, snapshot, matches);
+        var result = Select(versions, snapshot, cancellationToken);
         // Three reads suffice for a current lookup, including cleanup and an undone head.
         int probes = (int)Math.Min(versions.Count, Math.Max(0L, 3 - (_recordReadCount - before)));
         for (int i = 0; i < probes; i++)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var candidate = versions.NextSweep()!;
-            if (Read(candidate, matches) is null) { versions.Remove(candidate); }
+            if (Read(candidate, versions.Matches) is null) { versions.Remove(candidate); }
+        }
+        if (versions.Count == 0)
+        {
+            Retire(versions);
         }
         return result;
     }
 
-    private Found? Select(Versions versions, TransactionSnapshot snapshot, Func<CatalogRecord, bool> matches)
+    private Found? Select(Versions versions, TransactionSnapshot snapshot, CancellationToken cancellationToken)
     {
         Found? best = null;
         var head = versions.Current;
         bool known = versions.TerminalKnown;
         for (var reference = head; reference is not null;)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var previous = reference.Previous;
             bool predecessorKnown = known && reference.PredecessorKnown;
             // Query existing coordinator state by sequence; no directory reference owns a
@@ -457,7 +491,7 @@ internal sealed partial class BlobCatalog
                 reference = previous;
                 continue;
             }
-            var record = Read(reference, matches);
+            var record = Read(reference, versions.Matches);
             if (record is null)
             {
                 versions.Remove(reference);

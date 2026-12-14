@@ -333,8 +333,29 @@ public sealed class BlobDatabase : DatabaseInstance
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         return RunAsync(session, operation => new ValueTask<BlobContainer>(new BlobContainer(this,
-            Catalog.FindContainer(name, operation.Context.Snapshot) ?? throw DatabaseException.CreateBlobFailure("CB01001", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.BlobDatabaseGetContainerAsyncDatabase, name)), session)), token);
+            RequireContainer(name, operation.Context.Snapshot), session)), token);
     }
+
+    internal ValueTask<BlobContainerStatistics> GetContainerStatisticsAsync(string container, BlobDatabaseSession session, CancellationToken token)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(container);
+        return RunAsync(session, operation =>
+        {
+            var snapshot = operation.Context.Snapshot;
+            var metadata = RequireContainer(container, snapshot, token);
+            var (count, bytes, lastModified) = Catalog.GetContainerStatistics(metadata.Id, snapshot, token);
+            return new ValueTask<BlobContainerStatistics>(new BlobContainerStatistics
+            {
+                BlobCount = count,
+                TotalBytes = bytes,
+                LastModified = lastModified,
+            });
+        }, token);
+    }
+
+    private BlobContainerMetadata RequireContainer(string name, TransactionSnapshot snapshot, CancellationToken cancellationToken = default)
+        => Catalog.FindContainer(name, snapshot, cancellationToken)
+            ?? throw DatabaseException.CreateBlobFailure("CB01001", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.BlobDatabaseGetContainerAsyncDatabase, name));
 
     internal async ValueTask ProvisionContainersAsync(IReadOnlySet<string> declared, CancellationToken cancellationToken = default)
     {
@@ -386,8 +407,7 @@ public sealed class BlobDatabase : DatabaseInstance
         await RunAsync(session, async operation =>
         {
             await LockWriterAsync(operation.Context, token).ConfigureAwait(false);
-            var container = Catalog.FindContainer(name, operation.Context.Snapshot)
-                ?? throw DatabaseException.CreateBlobFailure("CB01001", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.BlobDatabaseGetContainerAsyncDatabase, name));
+            var container = RequireContainer(name, operation.Context.Snapshot);
             if (container != Catalog.FindContainer(name, LatestSnapshot(operation.Context)))
             {
                 DatabaseTransactionAbortedException.ThrowBlobConflict();

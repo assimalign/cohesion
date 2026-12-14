@@ -164,18 +164,29 @@ public sealed class BlobContainerListingClientTests
         connection.IsOpen.ShouldBeFalse();
     }
 
-    [Theory(DisplayName = "Cohesion Test [Blob.Client] - Container listing: Old peers get no request and preserve the connection")]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task GetContainersAsync_OldPeer_ShouldRefuseLocallyAndLeaveOtherExchangesUsable(bool tcp)
+    [Theory(DisplayName = "Cohesion Test [Blob.Client] - Container operations: Old peers receive only negotiated requests")]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task GetContainerMetadata_OldPeer_ShouldRefuseLocallyAndLeaveOtherExchangesUsable(bool tcp, bool listsContainers)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var token = timeout.Token;
         await using var listener = await ListenAsync(tcp, token);
         await using var client = CreateClient(listener, CreateFactory(listener));
-        var oldFamily = new ProtocolMessageFamily("Blob", 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74);
+        var oldFamily = listsContainers
+            ? new ProtocolMessageFamily("Blob", [new ProtocolCapability("blob.container-list", 75, 76)], null,
+                64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76)
+            : new ProtocolMessageFamily("Blob", 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74);
         Task peer = ServeAsync(listener, oldFamily, async channel =>
         {
+            if (listsContainers)
+            {
+                await ExpectListingAsync(channel, token);
+                await WriteAsync(channel, (ProtocolMessageType)BlobProtocolMessageType.OperationComplete,
+                    new BlobOperationCompleteMessage(0).Encode(), token);
+            }
             var request = await ReadAsync(channel, token);
             request.Type.ShouldBe((ProtocolMessageType)BlobProtocolMessageType.GetProperties);
             BlobGetPropertiesMessage.Decode(request.Payload.Span).ShouldBe(new("files", "old-object"));
@@ -184,16 +195,86 @@ public sealed class BlobContainerListingClientTests
         }, token);
         await using var connection = await client.ConnectAsync(token);
 
-        var error = await Should.ThrowAsync<BlobClientException>(async () =>
-        {
-            await foreach (var _ in connection.GetContainersAsync(token)) { }
-        });
+        var statisticsError = await Should.ThrowAsync<BlobClientException>(() => connection.GetContainerStatisticsAsync("files", token).AsTask());
+        statisticsError.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
+        statisticsError.IsCapabilityMissing.ShouldBeTrue();
+        connection.IsOpen.ShouldBeTrue();
 
-        error.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
-        error.Message.ShouldStartWith("CB07001:", Case.Sensitive);
+        if (listsContainers)
+        {
+            await using var rows = connection.GetContainersAsync(token).GetAsyncEnumerator();
+            (await rows.MoveNextAsync()).ShouldBeFalse();
+        }
+        else
+        {
+            var listingError = await Should.ThrowAsync<BlobClientException>(async () =>
+            {
+                await foreach (var _ in connection.GetContainersAsync(token)) { }
+            });
+            listingError.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
+            listingError.IsCapabilityMissing.ShouldBeTrue();
+            listingError.Message.ShouldStartWith("CB07001:", Case.Sensitive);
+        }
+
         connection.IsOpen.ShouldBeTrue();
         (await connection.GetPropertiesAsync("files", "old-object", token)).ShouldBeNull();
         await peer.WaitAsync(token);
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Blob.Client] - Container statistics: Unconfirmed responses discard the connection")]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task GetContainerStatisticsAsync_IncompleteResponse_ShouldFailAndClose(bool tcp, bool cancel)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
+        var token = timeout.Token;
+        await using var listener = await ListenAsync(tcp, token);
+        await using var client = CreateClient(listener, CreateFactory(listener));
+        var responseSent = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releasePeer = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task peer = ServeAsync(listener, BlobProtocol.Family, async channel =>
+        {
+            var request = await ReadAsync(channel, token);
+            request.Type.ShouldBe((ProtocolMessageType)BlobProtocolMessageType.GetContainerStatistics);
+            BlobGetContainerStatisticsMessage.Decode(request.Payload.Span).Container.ShouldBe("files");
+            await WriteAsync(channel, (ProtocolMessageType)BlobProtocolMessageType.ContainerStatistics,
+                new BlobContainerStatisticsMessage(new()).Encode(), token);
+            responseSent.SetResult();
+            if (!cancel)
+            {
+                await WriteAsync(channel, (ProtocolMessageType)BlobProtocolMessageType.OperationComplete,
+                    new BlobOperationCompleteMessage(0).Encode(), token);
+            }
+            await releasePeer.Task.WaitAsync(token);
+        }, token);
+        await using var connection = await client.ConnectAsync(token);
+
+        try
+        {
+            var pending = connection.GetContainerStatisticsAsync("files", cancellation.Token).AsTask();
+            await responseSent.Task.WaitAsync(token);
+            if (cancel)
+            {
+                pending.IsCompleted.ShouldBeFalse();
+                cancellation.Cancel();
+                await Should.ThrowAsync<OperationCanceledException>(() => pending);
+            }
+            else
+            {
+                var error = await Should.ThrowAsync<BlobClientException>(() => pending);
+                error.Code.ShouldBe(ProtocolErrorCode.ProtocolViolation);
+                error.IsCapabilityMissing.ShouldBeFalse();
+            }
+            connection.IsOpen.ShouldBeFalse();
+        }
+        finally
+        {
+            releasePeer.SetResult();
+            await peer.WaitAsync(token);
+        }
     }
 
     [Fact(DisplayName = "Cohesion Test [Blob.Client] - Blob listing: An absent container still fails and closes the connection")]
@@ -292,6 +373,7 @@ public sealed class BlobContainerListingClientTests
         request.Type.ShouldBe(ProtocolMessageType.Startup);
         var startup = ProtocolStartupMessage.Decode(request.Payload.Span);
         startup.Capabilities.ShouldContain("blob.container-list");
+        startup.Capabilities.ShouldContain("blob.container-statistics");
         await WriteAsync(channel, ProtocolMessageType.Authenticate, ReadOnlyMemory<byte>.Empty, token);
         (await ReadAsync(channel, token)).Type.ShouldBe(ProtocolMessageType.AuthenticateResponse);
         var ready = channel.Negotiate(ProtocolVersion.Current, startup.Capabilities);

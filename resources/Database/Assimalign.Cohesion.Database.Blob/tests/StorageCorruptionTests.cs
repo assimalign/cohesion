@@ -53,6 +53,12 @@ public sealed class StorageCorruptionTests
         try
         {
             // Act
+            var properties = (await container.GetPropertiesAsync("one", CancellationToken.None)).ShouldNotBeNull();
+            var statistics = await session.GetContainerStatisticsAsync("files", CancellationToken.None);
+            (statistics.BlobCount, statistics.TotalBytes, statistics.LastModified)
+                .ShouldBe((1L, 1000L, (DateTimeOffset?)properties.ModifiedAt));
+            faults.RottenPageReads.ShouldBe(0);
+
             var failure = await Should.ThrowAsync<DatabaseCorruptionException>(async () =>
             {
                 await using var input = await container.OpenReadAsync("one", CancellationToken.None);

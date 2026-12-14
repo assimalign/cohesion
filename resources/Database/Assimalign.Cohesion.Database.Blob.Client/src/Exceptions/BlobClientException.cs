@@ -23,4 +23,9 @@ public sealed class BlobClientException : Exception
 
     /// <summary>Gets the stable wire error code.</summary>
     public ProtocolErrorCode Code { get; }
+
+    /// <summary>
+    /// Gets whether the client refused the operation before sending it because the server did not negotiate a required capability.
+    /// </summary>
+    public bool IsCapabilityMissing { get; internal init; }
 }
