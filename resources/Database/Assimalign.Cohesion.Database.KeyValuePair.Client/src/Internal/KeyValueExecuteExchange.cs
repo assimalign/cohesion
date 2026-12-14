@@ -15,7 +15,8 @@ namespace Assimalign.Cohesion.Database.KeyValuePair.Client.Internal;
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.KeyValuePair.Client.Internal.KeyValueExecuteExchange.DebugView))]
 internal sealed class KeyValueExecuteExchange : DatabaseProtocolExchange<KeyValueProtocolResult>
 {
-    private readonly ProtocolExecuteMessage _request;
+    private readonly ProtocolExecuteMessage? _command;
+    private readonly ProtocolFrame _request;
 
     internal KeyValueExecuteExchange(string statement, IReadOnlyDictionary<string, object?>? parameters)
         : base(KeyValueProtocol.Family)
@@ -32,12 +33,21 @@ internal sealed class KeyValueExecuteExchange : DatabaseProtocolExchange<KeyValu
                 encoded[name] = parameterWriter.ToArray();
             }
         }
-        _request = new ProtocolExecuteMessage(statement, encoded);
+        _command = new ProtocolExecuteMessage(statement, encoded);
+    }
+
+    internal KeyValueExecuteExchange(ProtocolFrame request)
+        : base(KeyValueProtocol.Family)
+    {
+        _request = request;
     }
 
     protected override async ValueTask<KeyValueProtocolResult> ExecuteCoreAsync(ProtocolFrameReader reader, ProtocolFrameWriter writer, CancellationToken cancellationToken)
     {
-        await writer.WriteFrameAsync(new ProtocolFrame((ProtocolMessageType)KeyValueProtocolMessageType.Execute, _request.Encode()), cancellationToken).ConfigureAwait(false);
+        ProtocolFrame request = _command is null
+            ? _request
+            : new ProtocolFrame((ProtocolMessageType)KeyValueProtocolMessageType.Execute, _command.Encode());
+        await writer.WriteFrameAsync(request, cancellationToken).ConfigureAwait(false);
         await writer.FlushAsync(cancellationToken).ConfigureAwait(false);
 
         IReadOnlyList<KeyValueProtocolColumn> columns = [];

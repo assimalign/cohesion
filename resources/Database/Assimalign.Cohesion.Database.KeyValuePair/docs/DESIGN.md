@@ -651,6 +651,27 @@ diagnostic `The KEYSPACES catalog surface is read-only.` Keys passed as byte
 parameters remain data, including the bytes `KEYSPACES`. Scope, fresh captures,
 unchanged user storage, and client discovery/refusal are covered by
 `KeyValueIntrospectionTests` without replacing existing entry-access tests.
+`KeyValueConnection.GetKeySpacesAsync` uses this existing command over Execute.
+
+## Function catalog introspection
+
+`KeyValueFunctionsRequest` executes through `KeyValueDatabaseSession.ExecuteAsync`.
+The executor takes one row per overload from the engine's immutable
+`KeyValueFunctionCatalog`, which supplies registrations to every database in the engine.
+Registration order, parameter order, return type and the declared NULL behavior are
+preserved. Listing reads registration metadata and requires no function invocation or
+entry access. The builder rejects command names as registrations.
+
+The server dispatches the negotiated `ListFunctions` request to the same typed session
+entry and uses the existing query result frames. The catalog reflects the current
+engine's registrations. Reopening a database under the same registrations produces
+the same signatures.
+
+The index and storage metadata track physical pages and versions. They provide no
+exact live-entry count. The shared recovery pass visits versions without exposing a
+live-version tally to this model. Recovering an exact count within this engine would
+require a separate traversal or a persisted aggregate. Database statistics are therefore
+outside the catalog surface.
 
 ## The key-value server runtime (`KeyValueDatabaseServer`)
 
@@ -1203,7 +1224,8 @@ byte `Q + 4`, a nonnegative signed 32-bit big-endian encoded-value length `V` at
 count at bytes 0–3; each repeated column has the same four-byte name length and UTF-8 name,
 followed immediately by one unsigned `DatabaseType` byte. `ResultRow` (7) concatenates one
 self-describing scalar component per result field from byte 0 through the payload end, with
-no count prefix. `Transaction` (9) is reserved and has no implemented payload; the command
+no count prefix. `ListFunctions` (64) has an empty payload and requires
+`keyvaluepair.function-list`. `Transaction` (9) is reserved and has no implemented payload; the command
 grammar has no transaction verbs, so an explicit transaction exists only in process
 (`KeyValueDatabaseSession.BeginTransactionAsync`); each wire command auto-commits.
 
@@ -1484,7 +1506,12 @@ Model statement, parameter-name and result-header strings use that same shared s
 
 ## Shared startup negotiation (#1105)
 
-The endpoint participates in protocol 2.1: Startup may carry capability names and Ready returns the agreed version with an empty capability list. Negotiated 2.0 still sends empty Ready. Different majors are refused. This model does not register the core Diagnostics capability and its channel rejects that frame in both directions. ParseFailure and ExecutionFailure keep the existing Error layout, with CODE: message text. Parser codes CV00001–018 and fallback CV04019 are published in COMMANDS.md. Structured Diagnostics adoption can register the core capability in a follow-up.
+The endpoint participates in protocol 2.1. Startup may offer `keyvaluepair.function-list`,
+which Ready includes when agreed. A negotiated 2.0 session sends empty Ready. The channel
+rejects `ListFunctions` without the agreement and rejects the core Diagnostics frame in
+both directions. Different majors are refused. ParseFailure and ExecutionFailure keep the
+existing Error layout, with CODE: message text. Parser codes CV00001–019 and fallback
+CV04019 are published in COMMANDS.md.
 
 ## Interrupted drop and missing sidecars (#1158)
 

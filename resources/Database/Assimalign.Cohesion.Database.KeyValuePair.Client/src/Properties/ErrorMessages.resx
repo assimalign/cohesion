@@ -17,4 +17,7 @@
   <data name="FunctionNameRequired" xml:space="preserve"><value>A function name must be initialized.</value></data>
   <data name="FunctionArgumentUnsupported" xml:space="preserve"><value>Function arguments must use supported native primitive CLR values.</value></data>
   <data name="FunctionResultInvalid" xml:space="preserve"><value>A function result must contain one nullable primitive value column and exactly one row.</value></data>
+  <data name="KeySpacesResultInvalid" xml:space="preserve"><value>expected six-column key-space metadata</value></data>
+  <data name="FunctionListResultInvalid" xml:space="preserve"><value>expected registered function signatures with valid primitive type identifiers</value></data>
+  <data name="FunctionListCapabilityRequired" xml:space="preserve"><value>Function listing requires the keyvaluepair.function-list capability.</value></data>
 </root>
