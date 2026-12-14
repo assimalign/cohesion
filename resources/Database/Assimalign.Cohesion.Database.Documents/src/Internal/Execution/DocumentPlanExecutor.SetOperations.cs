@@ -236,7 +236,8 @@ internal static partial class DocumentPlanExecutor
         // Each top-level operand follows standalone SELECT: only its own subqueries,
         // expression sources or key bindings opt it into expression work accounting.
         // Correlated evaluations also need the current outer bindings, as nested SELECT does.
-        var operandContext = nested.Bindings is not null || DocumentPlanner.HasSubquery(logical.Query, cancellationToken) ? nested : null;
+        var operandContext = nested.Bindings is not null || DocumentPlanner.HasSubquery(logical.Query, cancellationToken) ||
+            plan is DocumentFieldSamplePlan ? nested : null;
         var evaluator = SourceEvaluator(database, operation, logical, parameters, cancellationToken, operandContext);
         if (!Streams(logical))
         {

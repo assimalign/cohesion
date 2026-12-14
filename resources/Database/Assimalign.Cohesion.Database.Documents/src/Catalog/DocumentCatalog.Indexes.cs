@@ -544,7 +544,7 @@ public sealed partial class DocumentCatalog
         var reference = new DocumentContentReference(document.HeadLocation, document.Length, document.Checksum);
         try
         {
-            return DocumentIndexKeys.Read(reserve is null ? _storage.ReadContent(reference) : _storage.ReadIndexBuildContent(reference),
+            return DocumentIndexKeys.Read(reserve is null ? _storage.ReadContent(reference) : _storage.ReadContentForTraversal(reference),
                 metadata, out distinct, cancellationToken, reserve);
         }
         catch (Exception error) when (error is System.Text.Json.JsonException or FormatException)

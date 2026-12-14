@@ -114,16 +114,30 @@ public sealed class DocumentIntrospectionTests
     [Theory]
     [InlineData("COHESION_SCHEMA.INDEXES")]
     [InlineData("COHESION_SCHEMA.OBJECT_OWNERSHIP")]
+    [InlineData("COHESION_SCHEMA.COLLECTIONS")]
+    [InlineData("COHESION_SCHEMA.FIELDS")]
     public async Task System_collections_refuse_every_supported_mutation_with_a_stable_diagnostic(string name)
     {
         await using var engine = DocumentDatabaseEngine.Create("document-engine", new());
         var database = await engine.CreateDatabaseAsync("inventory");
         await using var session = await database.CreateSessionAsync();
         string expected = $"System collection '{name}' is read-only.";
-        foreach (string command in new[] { $"INSERT INTO {name} (KEY, VALUE) VALUES ('k', 1)", $"DELETE FROM {name}", $"CREATE INDEX injected ON {name.ToLowerInvariant()} (x)", $"DROP INDEX absent ON \"{name}\"" })
+        foreach (string command in new[]
+        {
+            $"INSERT INTO {name} (KEY, VALUE) VALUES ('k', 1)",
+            $"UPSERT INTO {name} (KEY, VALUE) VALUES ('k', 1)",
+            $"UPDATE {name} SET x = 1",
+            $"DELETE FROM {name}",
+            $"MERGE INTO {name} AS t USING items AS s ON KEY s.k WHEN MATCHED THEN DELETE",
+            $"CREATE COLLECTION IF NOT EXISTS {name}",
+            $"DROP COLLECTION IF EXISTS {name}",
+            $"CREATE INDEX injected ON {name.ToLowerInvariant()} (x)",
+            $"DROP INDEX absent ON \"{name}\"",
+        })
         {
             var error = await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync(command));
             error.Message.ShouldBe(expected);
+            error.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CD04004");
         }
         (await Should.ThrowAsync<DatabaseException>(async () => await session.CreateCollectionAsync(name))).Message.ShouldBe(expected);
         (await Should.ThrowAsync<DatabaseException>(async () => await session.DropCollectionAsync(name))).Message.ShouldBe(expected);

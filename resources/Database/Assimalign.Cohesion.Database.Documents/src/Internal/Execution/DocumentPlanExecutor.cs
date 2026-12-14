@@ -149,7 +149,7 @@ internal static partial class DocumentPlanExecutor
             query.Unnest.Count > 0 ? DocumentSourceName.Of(query) : null, database.Engine.Functions, database.Name, operation: operation);
         var matches = new List<DocumentEvaluationContext>();
         using var sourceMemory = evaluator.Memory.Reserve();
-        foreach (var document in DocumentSystemCollections.Enumerate(database, operation.Context.Snapshot, plan.Name, cancellationToken))
+        foreach (var document in DocumentSystemCollections.Enumerate(database, operation, plan, cancellationToken))
         {
             if (PageComplete(plan.Logical, matches.Count)) { break; }
             operation.EnsureActive();

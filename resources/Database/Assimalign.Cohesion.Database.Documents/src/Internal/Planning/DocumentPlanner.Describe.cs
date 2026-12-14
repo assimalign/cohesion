@@ -174,6 +174,8 @@ internal sealed partial class DocumentPlanner
         if (plan is DocumentSystemCollectionPlan && logical is { Query.Unnest.Count: 0 } &&
             AggregateDetail(logical) is { } aggregates)
         { detail += "; " + aggregates; }
+        if (plan is DocumentSystemCollectionPlan virtualSource)
+        { detail = DescribeCollectionFilter(virtualSource, detail); }
         if (plan is DocumentCreateIndexPlan creation)
         { detail = "include_missing=" + creation.IncludeMissing; }
         Add(DescribeOperator(plan), null, indexName, detail);
@@ -222,7 +224,7 @@ internal sealed partial class DocumentPlanner
             {
                 systemSelect = system;
                 target = system.Name;
-                Add("SystemCollection", 0, detail: SelectDetail(system.Logical));
+                Add("SystemCollection", 0, detail: DescribeCollectionFilter(system, SelectDetail(system.Logical)));
             }
         }
         if (select is not null)
