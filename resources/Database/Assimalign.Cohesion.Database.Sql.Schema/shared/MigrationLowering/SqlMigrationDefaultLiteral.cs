@@ -212,6 +212,7 @@ internal static class SqlMigrationDefaultLiteral
     {
         SqlJsonFunctionExpression json => json.GetOperands(),
         SqlWindowExpression window => WindowChildren(window),
+        SqlArrayExpression array => array.Elements,
         SqlGroupingSetExpression grouping => grouping.Items,
         SqlLogicalExpression logical => logical.Operands,
         SqlFunctionCallExpression { Filter: not null } function => FilterOperands(function),
