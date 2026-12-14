@@ -146,7 +146,7 @@ internal sealed partial class SqlPlanner
 
         static SqlCatalogColumn NullableColumn(SqlCatalogColumn column) => column.IsNullable ? column
             : new SqlCatalogColumn(column.Name, column.Type, true, column.DefaultLiteral,
-                column.Collation, column.DomainName, column.DefaultFunctionCalls);
+                column.Collation, column.DomainName, column.DefaultFunctionCalls) { Generation = column.Generation };
 
         void ValidateIdentity(int ordinal, SqlExpression expression, bool update)
         {

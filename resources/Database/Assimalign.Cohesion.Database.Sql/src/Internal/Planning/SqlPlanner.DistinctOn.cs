@@ -126,7 +126,7 @@ internal sealed partial class SqlPlanner
             int ordinal = scope.ResolveColumn(column);
             if (ordinal < 0) { return scope.Bind(column); }
             return column.TableAlias is null && column.SchemaName is null && scope.MergedColumn(ordinal) is { } merged
-                ? merged.Value : new SqlBoundColumn(ordinal);
+                ? merged.Value : scope.BindSourceColumn(ordinal);
         }
 
         static SqlBoundExpression? ProjectionValue(SqlProjection projection)
@@ -134,6 +134,7 @@ internal sealed partial class SqlPlanner
 
         static bool SameColumnValue(SqlBoundExpression? a, SqlBoundExpression? b) => (a, b) switch
         {
+            (SqlBoundVirtualColumn a1, SqlBoundVirtualColumn b1) => a1.Ordinal == b1.Ordinal,
             (SqlBoundColumn x, SqlBoundColumn y) => x.Ordinal == y.Ordinal,
             (SqlBoundOuterColumn x, SqlBoundOuterColumn y) => x.Reference.Scope == y.Reference.Scope
                 && SameColumnValue(x.Reference.Value, y.Reference.Value),

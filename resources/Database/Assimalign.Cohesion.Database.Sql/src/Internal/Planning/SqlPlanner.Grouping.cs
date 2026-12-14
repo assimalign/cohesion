@@ -458,12 +458,15 @@ internal sealed partial class SqlPlanner
         {
             var first = evaluator.Bind(a);
             var second = evaluator.Bind(b);
+            if (first is SqlBoundVirtualColumn left && second is SqlBoundVirtualColumn right)
+            { return left.Ordinal == right.Ordinal; }
             return first is SqlBoundColumn x && second is SqlBoundColumn y
                 ? x.Ordinal == y.Ordinal && evaluator.ColumnMetadata(a).Type.Type == evaluator.ColumnMetadata(b).Type.Type
                 : first is SqlBoundOuterColumn outerA && second is SqlBoundOuterColumn outerB
                     ? outerA.Reference.Scope == outerB.Reference.Scope &&
                         ((outerA.Reference.Value, outerB.Reference.Value) switch
                         {
+                            (SqlBoundVirtualColumn a1, SqlBoundVirtualColumn b1) => a1.Ordinal == b1.Ordinal,
                             (SqlBoundColumn leftColumn, SqlBoundColumn rightColumn) => leftColumn.Ordinal == rightColumn.Ordinal,
                             (SqlBoundSlot leftSlot, SqlBoundSlot rightSlot) => leftSlot.Ordinal == rightSlot.Ordinal,
                             _ => false,

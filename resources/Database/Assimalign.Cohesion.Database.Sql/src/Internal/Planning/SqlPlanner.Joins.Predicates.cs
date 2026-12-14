@@ -406,6 +406,32 @@ internal sealed partial class SqlPlanner
         }
     }
 
+    // A single column equality is itself the mandatory FULL JOIN key. Compute
+    // each virtual operand in its own input frame. Do not push it through an
+    // arbitrary ON condition, where it could change short-circuit behaviour.
+    private static SqlHashJoinPath? FullVirtualKey(SqlBoundExpression? condition, IReadOnlyList<SqlRelationBinding> bindings,
+        IReadOnlyList<SqlCatalogColumn> columns, int right)
+    {
+        if (condition is not SqlBoundBinary { Operator: SqlBinaryOperator.Equal } equality ||
+            equality.Left is not SqlBoundVirtualColumn && equality.Right is not SqlBoundVirtualColumn) { return null; }
+        int boundary = bindings[right].Offset;
+        int a = Ordinal(equality.Left), b = Ordinal(equality.Right);
+        if (a < 0 || b < 0 || (a < boundary) == (b < boundary)) { return null; }
+        var left = columns[a].Type.Type;
+        var other = columns[b].Type.Type;
+        if (!Comparable(left, other, equality.Collation) || left == DatabaseType.Character || other == DatabaseType.Character ||
+            TextOrNull(left) && bindings.Any(binding => binding.Source.Derived is not null)) { return null; }
+        return new SqlHashJoinPath([-1], [-1], [equality.Collation.Resolve(null)],
+            [a < boundary ? equality.Left : equality.Right], [a < boundary ? equality.Right : equality.Left]);
+
+        static int Ordinal(SqlBoundExpression key) => key switch
+        {
+            SqlBoundColumn physical => physical.Ordinal,
+            SqlBoundVirtualColumn generated => generated.Ordinal,
+            _ => -1,
+        };
+    }
+
     private static bool InsideJoinMask(int ordinal, IReadOnlyList<SqlRelationBinding> bindings, int mask)
     {
         for (int i = bindings.Count - 1; i >= 0; i--)

@@ -77,7 +77,8 @@ public sealed class SqlCatalogTable
         ObjectId = objectId;
         Schema = schema;
         Name = name;
-        Columns = Array.AsReadOnly(columns.ToArray());
+        var liveColumns = columns.ToArray();
+        Columns = Array.AsReadOnly(liveColumns);
         PrimaryKeyColumns = Array.AsReadOnly(primaryKeyColumns?.ToArray() ?? []);
         Owner = owner;
         OwningSchema = owningSchema;
@@ -119,6 +120,11 @@ public sealed class SqlCatalogTable
             }
 
             HasGeneratedColumns |= columns[live].Generation is not null;
+            if (columns[live].Generation is { IsVirtual: true } generation)
+            {
+                HasVirtualColumns = true;
+                liveColumns[live] = columns[live].WithGeneration(generation with { Source = this, Ordinal = live });
+            }
             _physicalOrdinals[live++] = physical;
         }
     }
@@ -131,6 +137,7 @@ public sealed class SqlCatalogTable
     public ulong ObjectId { get; }
 
     internal bool HasGeneratedColumns { get; }
+    internal bool HasVirtualColumns { get; }
 
     /// <summary>
     /// Gets the SQL namespace the table belongs to, for example <c>dbo</c>.

@@ -694,7 +694,7 @@ internal sealed partial class SqlPlanExecutor
                     }
                     if (result is false)
                     {
-                        throw Violation(table, constraint, check.ColumnOrdinals.Select(ordinal => row[ordinal]).ToArray());
+                        throw Violation(table, constraint, check.ColumnOrdinals.Select(ordinal => table.Columns[ordinal].IsVirtual ? null : row[ordinal]).ToArray());
                     }
                 }
                 continue;
@@ -1278,7 +1278,8 @@ internal sealed partial class SqlPlanExecutor
 
             foreach (string column in definition.Columns)
             {
-                FindColumnOrdinal(table, column);
+                int ordinal = FindColumnOrdinal(table, column);
+                if (definition.Kind != SqlConstraintKind.Check) { SqlPlanner.RequireStoredKey(table.Columns[ordinal]); }
             }
 
             if (definition.Kind is SqlConstraintKind.Unique or SqlConstraintKind.PrimaryKey)
@@ -1335,6 +1336,7 @@ internal sealed partial class SqlPlanExecutor
                         System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.GeneratedReference, name, definition.Columns[column]));
                 }
                 int parentOrdinal = FindColumnOrdinal(parent, definition.ReferencedColumns[column]);
+                SqlPlanner.RequireStoredKey(parent.Columns[parentOrdinal]);
                 if (table.Columns[childOrdinal].Type.Type != parent.Columns[parentOrdinal].Type.Type)
                 {
                     throw new SqlExecutionException(SqlExecutionException.DatatypeMismatchCode, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ForeignKeyColumnTypes, name));

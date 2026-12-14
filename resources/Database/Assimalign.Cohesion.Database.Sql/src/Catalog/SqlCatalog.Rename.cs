@@ -1,11 +1,13 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Storage;
+using Assimalign.Cohesion.Database.Storage.Units;
 using Assimalign.Cohesion.Database.Types;
 
 using Assimalign.Cohesion.Database.Transactions;
@@ -112,7 +114,8 @@ public sealed partial class SqlCatalog
 
     internal ValueTask<SqlCatalogTable> RenameCoreAsync(SqlCatalogTable expected, string? columnName, string newName,
         IReadOnlyDictionary<string, string> checkExpressions, SqlCatalogScriptPublication? publication, CancellationToken cancellationToken,
-        IReadOnlyList<SqlCatalogColumn>? rewrittenColumns = null)
+        IReadOnlyList<SqlCatalogColumn>? rewrittenColumns = null, ulong? expectedGeneration = null,
+        SqlCatalogView[]? rewrittenViews = null, SqlCatalogFunction[]? rewrittenFunctions = null)
     {
         ArgumentNullException.ThrowIfNull(expected);
         ArgumentNullException.ThrowIfNull(checkExpressions);
@@ -125,7 +128,9 @@ public sealed partial class SqlCatalog
             {
                 throw new SqlCatalogException("CS04064", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SqlCatalogRenameCoreAsyncSqlCatalog, expected.Schema, expected.Name));
             }
-            EnsureNoViewReads(expected, columnName, rename: true);
+            if (expectedGeneration is null) { EnsureNoViewReads(expected, columnName, rename: true); }
+            else if (expectedGeneration != DdlGeneration)
+            { throw new SqlCatalogException("CS04064", ErrorMessages.FunctionReplacementConflict); }
             if (columnName is null)
             {
                 if (RelationExists(expected.Schema, newName))
@@ -198,10 +203,33 @@ public sealed partial class SqlCatalog
                 }
             }
             // Encode every record before the first write. Cache publication follows the one durable commit.
+            var views = (rewrittenViews ?? []).Select(view =>
+            {
+                string key = SqlObjectIdentity.View(view.Schema, view.Name);
+                byte[] record = new DatabaseKeyWriter().AppendInt32(viewRecordKind)
+                    .AppendString(JsonSerializer.Serialize(SqlViewRecord.From(view), SqlCatalogJsonContext.Default.SqlViewRecord), Collation.Binary).ToArray();
+                if (record.Length > SlottedPage.MaxRecordSize) { throw new SqlCatalogException("CS03033", ErrorMessages.ViewRecordTooLarge); }
+                return (Key: key, View: view, Record: record);
+            }).ToArray();
+            var functions = (rewrittenFunctions ?? []).Select(function =>
+            {
+                byte[] record = new DatabaseKeyWriter().AppendInt32(functionRecordKind)
+                    .AppendString(JsonSerializer.Serialize(function, SqlCatalogJsonContext.Default.SqlCatalogFunction), Collation.Binary).ToArray();
+                if (record.Length > SlottedPage.MaxRecordSize)
+                {
+                    throw new SqlCatalogException("CS05042", string.Format(System.Globalization.CultureInfo.CurrentCulture,
+                        ErrorMessages.CreateDefinitionAsyncSqlCatalog, function.Signature, SlottedPage.MaxRecordSize));
+                }
+                return (Key: function.Signature, Function: function, Record: record);
+            }).ToArray();
             using var checkpointAdmission1 = TransactionCheckpointInterlock.ForStorage(_storage).Enter("SqlCatalog", owner: unchecked((long)expected.ObjectId), cancellationToken: cancellationToken, waitForAdmission: false);
             using var transaction = _storage.BeginTransaction("SqlCatalog", unchecked((long)expected.ObjectId));
             var tableSlots = tables.Select(item => new TableSlot(item.Table, UpsertRecord(transaction, item.Old.Location, item.Record))).ToArray();
             var indexSlots = indexes.Select(item => new IndexSlot(item.Index, UpsertRecord(transaction, item.Old.Location, item.Record))).ToArray();
+            var viewSlots = views.Select(item => (item.Key, Slot: new DefinitionSlot<SqlCatalogView>(item.View,
+                UpsertRecord(transaction, _views[item.Key].Location, item.Record)))).ToArray();
+            var functionSlots = functions.Select(item => (item.Key, Slot: new DefinitionSlot<SqlCatalogFunction>(item.Function,
+                UpsertRecord(transaction, _functions[item.Key].Location, item.Record)))).ToArray();
             ulong next = _nextObjectId;
             var owned = StageOwnedSequences(transaction, expected, tableSlots.Single(slot => slot.Table.ObjectId == expected.ObjectId).Table,
                 ref next, renamedColumn: columnName, newColumn: newName);
@@ -210,6 +238,8 @@ public sealed partial class SqlCatalog
             _tables.Remove((expected.Schema, expected.Name));
             foreach (var slot in tableSlots) { _tables[(slot.Table.Schema, slot.Table.Name)] = slot; }
             foreach (var slot in indexSlots) { SetIndexSlot(slot); }
+            foreach (var slot in viewSlots) { _views[slot.Key] = slot.Slot; }
+            foreach (var slot in functionSlots) { _functions[slot.Key] = slot.Slot; }
             return new ValueTask<SqlCatalogTable>(tableSlots.Single(slot => slot.Table.ObjectId == expected.ObjectId).Table);
         }
     }

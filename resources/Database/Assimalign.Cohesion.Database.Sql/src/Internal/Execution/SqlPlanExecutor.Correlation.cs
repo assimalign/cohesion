@@ -246,6 +246,7 @@ internal sealed partial class SqlPlanExecutor
                 break;
             case SqlBoundCast cast: yield return cast.Operand; break;
             case SqlBoundDomainArgument domain: yield return domain.Operand; break;
+            case SqlBoundVirtualColumn generated: yield return generated.Value; break;
             case SqlBoundDefault value: yield return value.Value; break;
         }
     }

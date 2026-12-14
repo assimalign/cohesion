@@ -73,6 +73,13 @@ internal sealed partial class SqlPlanExecutor
             values[ordinal] = defaults[ordinal] is { } bound ? DefaultValue(bound) : null;
         }
 
+        if (table.HasVirtualColumns)
+        {
+            for (int ordinal = 0; ordinal < values.Length; ordinal++)
+            {
+                if (table.Columns[ordinal].IsVirtual) { values[ordinal] = _virtualRowPresent; }
+            }
+        }
         RowDecoded?.Invoke(values);
         return values;
     }

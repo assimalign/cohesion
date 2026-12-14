@@ -202,7 +202,7 @@ internal sealed partial class SqlPlanExecutor
             cancellationToken.ThrowIfCancellationRequested();
             for (int i = 0; i < columns.Length; i++)
             {
-                CoerceForColumn(row[i], columns[i]);
+                if (!columns[i].IsVirtual) { CoerceForColumn(row[i], columns[i]); }
             }
             ValidateRows(replacement, [row], statement, cancellationToken, current: true);
             statement.ProvisioningProgress?.Invoke(++processed, total);
@@ -279,7 +279,7 @@ internal sealed partial class SqlPlanExecutor
         var replacement = new SqlCatalogTable(table.ObjectId, table.Schema, table.Name, columns, primary, table.Owner, table.OwningSchema,
             table.Constraints.Concat(constraints).ToArray(), table.DroppedColumnOrdinals);
         var declared = _definitions.GetDeclared(replacement, [.. _definitions.Get(table, cancellationToken).DefaultValues, boundDefault], cancellationToken);
-        if (column.Generation is null && plan.Column.IsNullable && plan.Constraints.Count == 0)
+        if ((column.Generation is null || column.IsVirtual) && plan.Column.IsNullable && plan.Constraints.Count == 0)
         {
             // Existing columns and constraints are unchanged. A nullable field's missing
             // value is one immutable literal, so validate it once instead of scanning rows.
@@ -308,7 +308,7 @@ internal sealed partial class SqlPlanExecutor
                 (statement.ScriptReceipt is null ? _catalog.AddColumnAsync(plan.Schema, plan.Name, column, cancellationToken) : _catalog.AddColumnAsync(plan.Schema, plan.Name, column, statement.ScriptReceipt, cancellationToken))).ConfigureAwait(false), replacement, CancellationToken.None);
             return new SqlQueryResult(DatabaseResultStatus.Success, affectedCount: 0);
         }
-        if (column.Identity is not null || column.Generation is not null)
+        if (column.Identity is not null || column.Generation is { IsVirtual: false })
         {
             var generationEvaluator = column.Generation is null ? null : ExecutionEvaluator(null, cancellationToken, transactionTimestamp: statement.TransactionStart);
             var extraIndexes = plan.Constraints.Select((definition, index) => (definition, index))
@@ -347,7 +347,8 @@ internal sealed partial class SqlPlanExecutor
         var snapshot = ConstraintCurrentSnapshot(statement);
         long total = statement.ProvisioningProgress is null ? 0 : Scan(replacement, statement, cancellationToken, snapshot).LongCount();
         var bound = plan.Column.DomainName is null ? null : _definitions.Get(replacement, cancellationToken);
-        var evaluator = bound is null ? null : ExecutionEvaluator(null, cancellationToken, transactionTimestamp: statement.TransactionStart);
+        var virtualCheck = column.IsVirtual && !column.IsNullable ? declared.GenerationAt(columns.Length - 1) : null;
+        var evaluator = bound is null && virtualCheck is null ? null : ExecutionEvaluator(null, cancellationToken, transactionTimestamp: statement.TransactionStart);
 
         // Each existing row is assigned the new column's default, or NULL, of its domain (phase E3).
         int[]? added = bound is null ? null : [columns.Length - 1];
@@ -356,7 +357,8 @@ internal sealed partial class SqlPlanExecutor
         foreach (var (_, row) in Scan(replacement, statement, cancellationToken, snapshot))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            row[^1] = CoerceForColumn(row[^1], column);
+            if (virtualCheck is not null) { ValidateVirtualNotNull(column, virtualCheck, row, evaluator!); }
+            else if (!column.IsVirtual) { row[^1] = CoerceForColumn(row[^1], column); }
             if (added is not null)
             {
                 CheckDomains(bound!, row, evaluator!, added);

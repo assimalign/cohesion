@@ -14,7 +14,7 @@ namespace Assimalign.Cohesion.Database.Sql.Catalog;
 /// </summary>
 public sealed class SqlCatalogColumn
 {
-    // DEFAULT and STORED are mutually exclusive. Share their slot so even
+    // DEFAULT and generation are mutually exclusive. Share their slot so even
     // transient columns built for joins retain their ordinary allocation size.
     [System.Diagnostics.DebuggerBrowsable(System.Diagnostics.DebuggerBrowsableState.Never)]
     private readonly object? _defaultOrGeneration;
@@ -77,7 +77,14 @@ public sealed class SqlCatalogColumn
         }
     }
 
-    /// <summary>Gets the canonical SQL expression for a stored generated column, or null otherwise.</summary>
+    /// <summary>
+    /// Gets whether this column has a generation expression evaluated on read.
+    /// </summary>
+    public bool IsVirtual => Generation is { IsVirtual: true };
+
+    /// <summary>
+    /// Gets the canonical SQL expression for a generated column, or null otherwise.
+    /// </summary>
     public string? GenerationExpression => Generation?.Text;
 
     [System.Diagnostics.DebuggerBrowsable(System.Diagnostics.DebuggerBrowsableState.Never)]

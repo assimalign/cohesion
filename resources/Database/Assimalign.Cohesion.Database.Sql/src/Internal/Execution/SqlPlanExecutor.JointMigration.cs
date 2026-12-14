@@ -54,6 +54,14 @@ internal sealed partial class SqlPlanExecutor
         for (int i = 0; i < shapes.Length; i++)
         {
             var table = shapes[i];
+            if (table.HasVirtualColumns)
+            {
+                foreach (var key in table.PrimaryKeyColumns) { SqlPlanner.RequireStoredKey(table.FindColumn(key)!); }
+                foreach (var index in plans[i].Declaration.Indexes)
+                {
+                    foreach (var key in index.Columns) { SqlPlanner.RequireStoredKey(table.FindColumn(key)!); }
+                }
+            }
             if (table.PrimaryKeyColumns.Count != 0)
             {
                 // The marker and columns identify the key tree. Inherit its generated
@@ -317,6 +325,12 @@ internal sealed partial class SqlPlanExecutor
                     foreach (int ordinal in changedColumns)
                     {
                         var column = item.Shape.Columns[ordinal];
+                        if (column.IsVirtual)
+                        {
+                            if (!column.IsNullable)
+                            { ValidateVirtualNotNull(column, bound.GenerationAt(ordinal), row.Values, evaluator); }
+                            continue;
+                        }
                         object? value = row.Values[ordinal];
                         object? converted = CoerceForColumn(value, column);
                         if (!Equals(SqlCharacter.Output(value), SqlCharacter.Output(converted)))

@@ -797,13 +797,14 @@ The existing FROM, VALUES and LATERAL clauses cover these sources. The spelling
 table would change canonical quoting of existing columns. The execution conformance
 guard includes names from the engine's table function registry.
 
-## Stored generation grammar
+## Generated column grammar
 
 After GENERATED ALWAYS AS, an opening parenthesis selects a scalar generation
-expression and IDENTITY selects the sequence grammar. Only an explicit STORED
-completes the expression. Bare and VIRTUAL spellings return one CK00001.
-`SqlColumnDefinition.GenerationExpression` retains the expression tree for CREATE
-and ADD. The renderer preserves STORED on ADD and the optional IF EXISTS guard
+expression and IDENTITY selects the sequence grammar. As in PostgreSQL 18,
+an omitted kind selects VIRTUAL. `SqlColumnDefinition.GenerationExpression`
+retains the expression tree for CREATE and ADD. `IsVirtual` distinguishes
+virtual expressions from stored ones. The renderer spells out the kind on
+ADD and preserves the optional IF EXISTS guard
 on `SqlAlterDropExpressionAction`. Catalog-aware checks run in the SQL planner.
 
 ## Identity grammar (#1123)

@@ -236,7 +236,7 @@ structured-carrier messages remain unprefixed.
 | COHSQLE055 | CS02055 | Values/types |
 | COHSQLE062 | CS02062 | Values/types |
 | COHSQLE063 | CS02063 | Values/types |
-| New (#1447) | CS02064 | Values/types — ALTER COLUMN TYPE old value, USING result, dependent DEFAULT or stored generation expression has no assignment cast (42804) |
+| New (#1447) | CS02064 | Values/types — ALTER COLUMN TYPE old value, USING result, dependent DEFAULT or generation expression has no assignment cast (42804) |
 | New (#1719, SQ-R1) | CS02065 | Values/types — Recursive anchor, recursive output or declared column-list width mismatch (42601) |
 | New (#1719, SQ-R1) | CS02066 | Values/types — Recursive UNION changes the anchor type, domain or type modifiers; cast hint (42804) |
 | New (#1719, SQ-R1) | CS02067 | Values/types — Recursive UNION changes or conflicts with the anchor collation; COLLATE hint (42P21) |
@@ -280,7 +280,7 @@ structured-carrier messages remain unprefixed.
 | COHSQLE050 | CS03050 | Schema/constraints |
 | COHSQLE053 | CS03053 | Schema/constraints |
 | COHSQLE054 | CS03054 | Invalid foreign-key definition, including actions that would assign a generated referencing column. |
-| COHSQLE056 | CS03056 | A dependent schema object prevents the requested column change, including DROP or TYPE on a stored generation input. A joint migration that would remove or retype a generated column or its inputs, or rewrite their table, reports this dependency under CS03105. This includes a joint migration removing a column from a retained INCLUDE index and a SQL column drop retiring a unique index required by a foreign key. |
+| COHSQLE056 | CS03056 | A dependent schema object prevents the requested column change, including DROP or TYPE on a generation input of either kind. A joint migration that would remove or retype a generated column or its inputs, or rewrite their table, reports this dependency under CS03105. This includes a joint migration removing a column from a retained INCLUDE index and a SQL column drop retiring a unique index required by a foreign key. |
 | COHSQLE059 | CS03059 | Schema/constraints |
 | COHSQLE061 | CS03061 | Schema/constraints |
 | COHSQLE065 | CS03065 | Schema/constraints |
@@ -305,9 +305,10 @@ structured-carrier messages remain unprefixed.
 | New (#1630, SQ-P1) | CS03084 | Inconsistent index predicate text/dependency metadata (42P17) |
 | New (#1631, SQ-K1) | CS03085 | Invalid per-column index key orders or directed primary-key metadata (42P17) |
 | New | CS03086 | An INCLUDE list repeats a key or included column, or the index exceeds 32 key and included columns together. The repetition rule also applies to a key whose collation or encoding loses its original representation. |
-| New | CS03087 | Invalid stored generation expression or incompatible ALTER of a generated column. |
+| New | CS03087 | Invalid generation expression or incompatible ALTER of a generated column. |
 | New | CS03088 | An explicit write targets a generated column. Use DEFAULT or omit the target. |
 | New | CS03089 | DROP EXPRESSION targets an ordinary column without IF EXISTS. |
+| New | CS03090 | A virtual generated column uses a user-defined function, conversion or type, appears in an index key, predicate, INCLUDE, primary key, UNIQUE or foreign key, or is the target of DROP EXPRESSION. |
 | COHSQLP001 | CS03101 | Schema/constraints |
 | COHSQLP002 | CS03102 | Schema/constraints |
 | COHSQLP003 | CS03103 | Schema/constraints |

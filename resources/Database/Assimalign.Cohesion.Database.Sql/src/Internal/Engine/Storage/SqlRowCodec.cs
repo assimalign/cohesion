@@ -15,7 +15,8 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 /// header — the writer and deleter <see cref="TransactionSequence"/> stamps, the
 /// B+Tree leaf-entry design adopted for the record space — followed by the
 /// owning table's object id and one self-describing component per physical
-/// column, live or dropped, in physical-ordinal order, up to the last live column.
+/// column in physical-ordinal order, up to the last live stored column.
+    /// An interior virtual position contains NULL and a trailing one has no bytes.
 /// The object-id prefix names the table the record belongs to: each table keeps its
 /// records in its own page chain, so a decode checks the prefix rather than filtering
 /// by it, and a mismatch is a damaged record (#1362); the fixed-width stamp header is what
@@ -109,8 +110,7 @@ internal static class SqlRowCodec
 
     /// <summary>
     /// Encodes a row version under a table definition: one component per physical column up
-    /// to the last live one, the value of each live column and NULL at each dropped ordinal
-    /// ahead of it.
+    /// to the last stored one. Earlier dropped and virtual ordinals contain only NULL.
     /// </summary>
     /// <param name="table">The definition the version is written under.</param>
     /// <param name="values">The live columns' values, by position in <see cref="SqlCatalogTable.Columns"/>.</param>
@@ -121,8 +121,14 @@ internal static class SqlRowCodec
         var writerCodec = new DatabaseKeyWriter();
         writerCodec.AppendInt64((long)table.ObjectId);
 
-        // Dropped ordinals behind the last live column store nothing (see the remarks).
-        int stored = table.GetPhysicalOrdinal(table.Columns.Count - 1) + 1;
+        // A virtual slot has no payload. Omit the entire absent tail and
+        // keep a NULL marker only when a later stored column needs its offset.
+        int last = table.Columns.Count - 1;
+        if (table.HasVirtualColumns)
+        {
+            while (last >= 0 && table.Columns[last].IsVirtual) { last--; }
+        }
+        int stored = last < 0 ? 0 : table.GetPhysicalOrdinal(last) + 1;
         var dropped = table.DroppedColumnOrdinals;
         for (int physical = 0, column = 0, next = 0; physical < stored; physical++)
         {
@@ -133,7 +139,8 @@ internal static class SqlRowCodec
                 continue;
             }
 
-            AppendValue(writerCodec, table.Columns[column].Type.Type, values[column]);
+            if (table.Columns[column].IsVirtual) { writerCodec.AppendNull(); }
+            else { AppendValue(writerCodec, table.Columns[column].Type.Type, values[column]); }
             column++;
         }
 

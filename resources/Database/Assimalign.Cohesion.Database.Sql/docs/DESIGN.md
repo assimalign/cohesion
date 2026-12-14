@@ -1011,13 +1011,13 @@ statement, catalog, reclamation and checkpoint-contention counters progress, wit
 
 SqlDatabaseSession.CopyToAsync owns a caller-supplied Stream through ordinary session admission,
 timeout, reclamation and auto-commit snapshot lifetime. Inside BEGIN it refuses with CS04075.
-For table-form COPY the executor binds a physical table. As in PostgreSQL 16,
-the implicit projection skips stored generated columns. An explicit list naming
+For table-form COPY the executor binds a physical table. As in PostgreSQL 18,
+the implicit projection skips generated columns of either kind. An explicit list naming
 one fails binding with CS01005 (42P10) before HEADER or data delivery. The executor
 binds CAST(column AS TEXT) for each exported column and encodes one visible row
 at a time without materializing a SELECT result. A table with only generated
 columns produces one empty record per row. Use `COPY (SELECT g FROM t) TO STDOUT`
-to export a stored generated value.
+to export a generated value.
 
 Lock order is session admission, snapshot, binding's short catalog monitor, then page read pins;
 no writer/row/object lock or page latch spans destination backpressure. The root snapshot and
@@ -2457,31 +2457,49 @@ parse_utilcmd.c:202). The live invalid-statement conformance corpus checks both 
 boundaries, statement atomicity, connection usability, existing CS00005 type limits and
 CS05017 aggregate placement. No public API or persisted representation changes.
 
-## Stored generated columns
+## Generated columns
 
-The planner binds the declaration against the complete row with constant folding
-disabled. It checks every input, checks functions using the CHECK immutability
-rule and binds assignment conversion to the declared type. Self-references and
-references to any generated column are invalid, so declaration order is irrelevant.
-The table cache holds the resulting scalar programs, destination ordinals and
-input ordinals only for generated tables. Inputs protect DROP COLUMN and ALTER
-TYPE. ALTER TYPE of the generated column is refused as well. Rename rewrites
-column references and table qualifiers in the parsed expression, then renders
-and rebinds it with the pinned calls. Function and domain dependency checks include
-these expressions. Replacement revalidates the same immutable function signature.
+CREATE and ADD bind the complete row with constant folding disabled, validate
+each branch under the CHECK immutability rule and bind assignment conversion
+to the declared type. Neither kind can read another generated column. A virtual
+expression further excludes domains and user-defined functions and conversions.
+The table cache records the programs and live input and destination ordinals.
+DROP and TYPE guard these inputs. Both kinds refuse ALTER TYPE on the target.
 
-INSERT VALUES, DEFAULT VALUES and query sources converge on the same proposed-row
-builder. Identity and ordinary defaults complete the inputs. The shared
-`ComputeGenerated` evaluates each program against the final row and converts
-the result by assignment before nullability, domain and CHECK validation.
-Conflict handling sees this proposal as EXCLUDED. UPDATE, joined UPDATE, conflict
-updates and both writing MERGE actions finish their assignments before calling the
-same helper. Each SET right-hand side sees the original target row. Cascading
-updates and SET NULL or SET DEFAULT actions regenerate affected child rows before
-propagating their keys. Index changes, foreign-key probes and RETURNING use the
-finished row. Every update recomputes all stored expressions, avoiding per-row
-input-set tracking. Ordinary tables skip the helper and allocate no generation
-programs or row buffers.
+Each virtual column reserves an ordinary physical ordinal. The row encoder
+omits trailing virtual slots and writes only the NULL marker for a gap before
+a stored field. This preserves dropped positions and the encoded prefix used
+by fast ADD. After resolving frozen missing values the decoder marks each
+virtual slot as present in the execution frame. A shared Boolean survives
+temporary row serialization. It never reaches a heap value. Outer joins leave
+the absent side null, so even a constant expression returns null on that side.
+
+`BindSourceColumn` substitutes a `SqlBoundVirtualColumn` at each source read.
+It binds the canonical expression with pinned built-ins in its own table
+scope and offsets ordinary inputs into the caller's row. The bound scalar
+tests presence, evaluates the program and applies the same assignment and
+column coercion as STORED. Stars and direct projections use that scalar in
+place of the ordinal shortcut. Ordering, grouping, windows, joins, correlated
+reads and expanded view and SQL function bodies use the same binder. The
+planner cannot treat this scalar as a key or claim coverage of it by an input
+index. Ordinary predicates remain eligible for their own access paths.
+
+Defaults and identity complete an insert proposal before `ComputeGenerated`.
+That helper evaluates stored assignments and marks virtual slots. It evaluates
+virtual NOT NULL on writes. CHECK binds virtual references through the read
+path. Conflict handling sees the proposal as EXCLUDED. UPDATE, joined UPDATE,
+conflict updates, writing MERGE actions and referential updates use the final
+assignments before validation. SET expressions see the old row and RETURNING
+reads the action row. Tables without generated columns skip this work.
+
+Renaming rewrites generation, CHECK and partial predicates and preserves
+pinned calls. For a table with virtual columns the planner also rebinds
+dependent views and query functions in their original scopes. It rewrites
+resolved references, preserves output names and remaps column dependencies
+and function table identities. The catalog checks the observed DDL generation
+and commits all affected records with the table. Concurrent changes invalidate
+the prepared edits. Function and domain replacement checks still cover stored
+generation. Replacing a function leaves existing stored values intact.
 
 ## Identity execution (#1123, #1717)
 
@@ -5752,7 +5770,9 @@ survive CASE, COALESCE and sets, including scalar-subquery and function outputs 
 `src/backend/parser/parse_coerce.c:1360-1363,1658-1660` and
 `src/backend/nodes/nodeFuncs.c:327-336,389-480`, `src/backend/parser/parse_coerce.c:1648-1678`).
 OR REPLACE compares that full contract and may append columns only, following PostgreSQL `src/backend/commands/view.c:266-325`.
-Table/column renames refuse dependencies because this engine stores textual relation names.
+Table and column renames guard textual relation names. Tables with virtual columns
+rewrite dependent bodies and rebind them against a proposed catalog snapshot.
+Other tables refuse dependent reads.
 Dependency collection retains stored table identities and referenced input columns, including
 predicates and nested queries, along with direct view/function/domain identities. ORDER BY
 output aliases contribute only their projection's dependencies (PostgreSQL
@@ -5809,7 +5829,8 @@ Stable planning allocates no catalog capture, preserving the stored-query alloca
 The system views retain their separate transaction-time snapshot. A lock-free SELECT racing
 a rename therefore uses one generation of table and index metadata. DEFAULTs bind without
 column scope. Persisted row expressions exclude subqueries. Stored views and SQL functions
-with a query body protect their referenced tables and columns against rename. SQL format 17 / table extension 6 persist the default/missing split without a legacy reader.
+with a query body protect their referenced tables and columns against rename unless
+the virtual column rename path updates their bodies. SQL format 17 / table extension 6 persist the default/missing split without a legacy reader.
 
 Crash-point tests reopen every recorded storage write/flush around parent and column renames
 and require complete old or new FK metadata. Ordered lock-wait tests prove stale writers refuse
@@ -9923,8 +9944,9 @@ volatility and null behavior.
 
 Function bodies record table and view names and qualified column names alongside
 function and domain identities. Names survive physical table replacement. DROP TABLE,
-DROP VIEW, DROP FUNCTION, table and column renames, DROP COLUMN and ALTER COLUMN TYPE
-refuse a referenced target and name a dependent (CS03302). Cascading through a view
+DROP VIEW, DROP FUNCTION, DROP COLUMN and ALTER COLUMN TYPE refuse a referenced
+target and name a dependent (CS03302). Renames also refuse dependencies except
+on tables with virtual columns, where the rename transaction updates the references. Cascading through a view
 cannot orphan a function. The dependency walk rejects cycles through functions,
 domains and views.
 
@@ -11239,10 +11261,11 @@ Within every joint migration, classification is per table. Additive indexes and 
 changes (CHECK, NOT NULL, UNIQUE and either end of a foreign key) can keep the heap owner.
 A typed declaration can describe a generated column's storage shape but cannot
 declare its expression. When a joint migration keeps the heap, the planner restores
-the live expression text and resolved calls before binding constraints. An index-only
+the live generation kind, expression text and resolved calls before binding constraints. An index-only
 change therefore keeps generation across publication and reopen. The target must
 include the generated column and its inputs with unchanged types, modifiers, domains
 and collations. A competing default, removal, table drop or rewrite of that heap
+(including a heap with only virtual generation)
 also fails planning with CS03105 (dependency CS03056), before intent creation,
 lock reservation or tree allocation. Ordinary sessions and deployment scripts
 retain their existing ownership restrictions on typed tables.
@@ -11500,6 +11523,8 @@ read-only drift diagnostic, without an extra post-commit traversal or debug-only
 
 #### Catalog: Recoverable table rewrite and ordinal compaction (#1265)
 
+Adding an unconstrained nullable virtual column changes only metadata. NOT NULL
+or a new CHECK can require scanning existing rows without a backfill.
 ADD COLUMN with stored generation uses the same rewrite as an identity backfill.
 The converter copies existing values, evaluates only the new ordinal and validates
 the complete row in the replacement owner. The rewrite builds replacement indexes
@@ -12102,8 +12127,11 @@ Table records append a versioned extension after ownership: its current version 
 `10`, followed by constraint count and each immutable foreign-key/check definition.
 Later fields retain collations, physical layout, domains and call vectors. SQL
 format 43 replaces the per-column identity flag with a kind byte. Zero denotes an
-ordinary column, one precedes identity facets, and two precedes the canonical
-STORED expression and its resolved function-call vector. SQL format 42 and older
+ordinary column and one precedes identity facets. Two denotes STORED and
+three denotes VIRTUAL. Both precede the same canonical expression and resolved
+function-call vector. The layout stays unchanged. A format 43 reader predating
+virtual generation rejects kind three as invalid metadata (CS06059).
+SQL format 42 and older
 markers fail with CS06041 before recovery. Older table extensions fail with CS06060. A reference
 stores its ordered local and target columns, target SQL namespace/table, and
 one of five delete actions in its action byte: `RESTRICT` (0), `CASCADE` (1),
@@ -12153,7 +12181,7 @@ Format 19 likewise gates canonical quoting for PERCENT and TIES (#1107),
 without changing catalog tuple layouts or adding an upgrade reader.
 
 Every SQL expression this catalog stores — table CHECKs, column literal and expression
-DEFAULTs, stored generation expressions, domain CHECKs and literal DEFAULTs, and SQL function bodies — is
+DEFAULTs, generation expressions, domain CHECKs and literal DEFAULTs, and SQL function bodies — is
 **canonical SQL that the engine rendered from the parsed
 tree** (`SqlExpressionRenderer`, Sql.Language), never the text a user wrote. A check
 declared as `QTY>0   and qty<100` is stored as `QTY > 0 AND qty < 100`; a default
@@ -12365,7 +12393,8 @@ records its target claim when run by a declared script. DropViewAsync commits
 RESTRICT or dependent-view CASCADE and optional absence receipts atomically.
 Table create/reserve/publish/rename share the view relation namespace. Table/column
 drops, textual renames and changes to type/length/precision/scale independently enforce
-view dependencies at publication (CS03302; PostgreSQL `src/backend/commands/tablecmds.c:15612-15624`).
+view dependencies at publication. The catalog refuses unhandled dependencies
+(CS03302, PostgreSQL `src/backend/commands/tablecmds.c:15612-15624`).
 DROP SCHEMA includes contained and external dependent views in its one atomic
 transaction. Engine ownership and DDL admission precede these invariant guards.
 

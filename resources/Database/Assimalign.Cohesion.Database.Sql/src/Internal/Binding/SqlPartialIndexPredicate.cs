@@ -154,7 +154,9 @@ internal static class SqlPartialIndexPredicate
         for (int slot = 0; slot < conversions.Length; slot++)
         {
             if ((slots & (1u << slot)) != 0 && conversions[slot] is { } conversion && !SqlStandardCasts.Contains(conversion))
-            { throw new SqlPartialIndexRegistrationException(conversion.Source.Name + " -> " + conversion.Target.Name,
+            {
+                if (scope.IsVirtualGeneration) { throw SqlPlanExecutor.VirtualExpression(); }
+                throw new SqlPartialIndexRegistrationException(conversion.Source.Name + " -> " + conversion.Target.Name,
                 string.Format(CultureInfo.CurrentCulture, ErrorMessages.PartialPredicateCastInvalid, conversion.Source.Name, conversion.Target.Name),
                 string.Format(CultureInfo.CurrentCulture, ErrorMessages.PartialPredicateCastUnavailable, conversion.Source.Name, conversion.Target.Name), location); }
         }
@@ -233,7 +235,7 @@ internal static class SqlPartialIndexPredicate
                 throw new SqlPlanningException("CS01015", string.Format(System.Globalization.CultureInfo.CurrentCulture,
                     ErrorMessages.MissingFromClauseEntry, column.TableAlias), column.Location);
             }
-            scope.ResolveColumn(column);
+            SqlPlanner.RequireStoredKey(table.Columns[scope.ResolveColumn(column)]);
         }
         if (expression is SqlFunctionCallExpression call && !SqlStandardLibrary.SpecialForms.Contains(call.FunctionName, StringComparer.OrdinalIgnoreCase))
         {

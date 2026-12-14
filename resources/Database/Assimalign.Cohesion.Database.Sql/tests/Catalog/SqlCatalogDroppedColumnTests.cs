@@ -225,7 +225,9 @@ public sealed class SqlCatalogDroppedColumnTests
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql.Catalog] - Invalid column generation metadata fails closed")]
+    [InlineData(4, "1")]
     [InlineData(3, "1")]
+    [InlineData(3, "")]
     [InlineData(2, "")]
     [InlineData(2, "1")]
     public void Open_InvalidGenerationRecord_ShouldRefuse(int kind, string text)

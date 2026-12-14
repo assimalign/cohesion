@@ -9,11 +9,11 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 
 internal sealed partial class SqlPlanner
 {
-    private SqlCatalogColumn PlanGeneration(SqlCatalogTable table, int ordinal, SqlExpression expression,
+    private SqlCatalogColumn PlanGeneration(SqlCatalogTable table, int ordinal, SqlExpression expression, bool isVirtual,
         IReadOnlyList<SqlColumnDefinition>? declarations = null)
     {
         SqlPlanExecutor.BindGeneration(table, ordinal, _catalog.DefaultCollation, _functions, _cancellationToken,
-            out var generation, expression, declarations);
+            out var generation, expression, declarations, isVirtual);
         return table.Columns[ordinal].WithGeneration(generation);
     }
 
@@ -21,11 +21,23 @@ internal sealed partial class SqlPlanner
     {
         var table = ResolveTable(reference);
         var column = table.Columns[FindColumnOrdinal(table, action.ColumnName)];
+        if (column.IsVirtual)
+        {
+            throw new SqlPlanningException("CS03090", string.Format(CultureInfo.CurrentCulture, ErrorMessages.VirtualDropExpression, column.Name));
+        }
         if (column.Generation is null && !action.IfExists)
         {
             throw new SqlPlanningException("CS03089", string.Format(CultureInfo.CurrentCulture, ErrorMessages.GeneratedRequired, column.Name));
         }
         return new SqlAlterColumnPlan(table, column.Generation is null ? column : column.WithGeneration(null));
+    }
+
+    internal static void RequireStoredKey(SqlCatalogColumn column)
+    {
+        if (column.IsVirtual)
+        {
+            throw new SqlPlanningException("CS03090", string.Format(CultureInfo.CurrentCulture, ErrorMessages.VirtualKey, column.Name));
+        }
     }
 
     internal static SqlPlanningException GeneratedAlter(string name)

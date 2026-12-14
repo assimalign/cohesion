@@ -346,6 +346,8 @@ internal sealed partial class SqlPlanner
         if (TryReadTable(named.SchemaName ?? DefaultSchema, named.TableName, out var readTable))
         {
             ViewDefinitionBinding?.Tables.Add(readTable.ObjectId);
+            if (ViewDefinitionBinding is { Rename: { ColumnName: null } rename } binding && rename.Table.ObjectId == readTable.ObjectId)
+            { binding.RenamedSources!.Add(named); }
             return new SqlRelationSource(ResolveTable(named));
         }
         if (TryReadView(named.SchemaName ?? DefaultSchema, named.TableName, out var storedView)) { return BindCatalogView(storedView); }
@@ -371,9 +373,10 @@ internal sealed partial class SqlPlanner
         // Older frozen stars emitted AS source_name. Their same-name decoration cannot
         // be distinguished from an authored re-alias, so retain provenance conservatively.
         bool ambiguousStoredAlias = ViewDefinitionBinding?.Owner is not null && name == column.Name;
-        return new(name, output is null ? ordinal : null, null, column.Type.Type)
+        var value = output?.Value ?? (column.IsVirtual ? scope.BindSourceColumn(ordinal) : null);
+        return new(name, value is null ? ordinal : null, null, column.Type.Type)
         {
-            Value = output?.Value, Collation = new SqlBoundCollation(output is null ? scope.ResolveColumnCollation(ordinal) : column.Collation ?? _catalog.DefaultCollation),
+            Value = value, Collation = new SqlBoundCollation(output is null ? scope.ResolveColumnCollation(ordinal) : column.Collation ?? _catalog.DefaultCollation),
             Metadata = CaptureProjectionMetadata(new SqlCollationCandidate(column.Collation, column.Collation is null ? 0 : 2), column),
             MaxLength = column.Type.MaxLength, IsNullable = column.IsNullable,
             HasSynthesizedName = (!explicitName || ambiguousStoredAlias) && column.HasSynthesizedName,
@@ -1181,7 +1184,7 @@ internal sealed partial class SqlPlanner
             {
                 if (create.Columns[i].GenerationExpression is { } expression)
                 {
-                    columns[i] = PlanGeneration(provisional, i, expression, create.Columns);
+                    columns[i] = PlanGeneration(provisional, i, expression, create.Columns[i].IsVirtual, create.Columns);
                 }
             }
         }
@@ -1344,6 +1347,7 @@ internal sealed partial class SqlPlanner
         foreach (string column in create.Columns)
         {
             int ordinal = FindColumnOrdinal(table, column);
+            RequireStoredKey(table.Columns[ordinal]);
             if (table.Columns[ordinal].Type.Type is DatabaseType.String or DatabaseType.Character or DatabaseType.Json
                 && !(table.Columns[ordinal].Collation ?? _catalog.DefaultCollation).IsIndexBacked)
             {
@@ -1358,7 +1362,9 @@ internal sealed partial class SqlPlanner
             included = new string[create.IncludedColumns.Count];
             for (int i = 0; i < included.Length; i++)
             {
-                included[i] = table.Columns[FindColumnOrdinal(table, create.IncludedColumns[i])].Name;
+                var column = table.Columns[FindColumnOrdinal(table, create.IncludedColumns[i])];
+                RequireStoredKey(column);
+                included[i] = column.Name;
             }
         }
 
@@ -1507,7 +1513,7 @@ internal sealed partial class SqlPlanner
         if (add.Column.GenerationExpression is { } expression)
         {
             var provisional = new SqlCatalogTable(current.ObjectId, schema, table, [.. current.Columns, column]);
-            column = PlanGeneration(provisional, current.Columns.Count, expression);
+            column = PlanGeneration(provisional, current.Columns.Count, expression, add.Column.IsVirtual);
         }
         return new SqlAddColumnPlan(schema, table, column, add.Column.Constraints);
     }
