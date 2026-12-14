@@ -60,6 +60,7 @@ internal class SqlCorrelationScope
                 // USING may select the other input or coerce the merged name. Physical lookup
                 // ordinals alone do not identify the bound grouping value (parse_clause.c:1722).
                 if ((value is SqlBoundColumn a && grouped is SqlBoundColumn b && a.Ordinal == b.Ordinal ||
+                    value is SqlBoundVirtualColumn left && grouped is SqlBoundVirtualColumn right && left.Ordinal == right.Ordinal ||
                     ReferenceEquals(value, grouped)) && Local.ColumnMetadata(column).Type.Type == Local.ColumnMetadata(reference).Type.Type)
                 {
                     key = i;

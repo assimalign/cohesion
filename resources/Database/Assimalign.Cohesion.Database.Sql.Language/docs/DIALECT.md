@@ -215,7 +215,7 @@ SqlSortSpillConformanceTests is the executable differential, lifetime, memory an
 
 `COPY table [(column, ...)] TO STDOUT [WITH] [(option, ...)]` exports a physical table
 in written column order. With no list, COPY exports live columns in catalog order
-and omits all stored generated columns. Naming a generated column in the list
+and omits both kinds of generated column. Naming a generated column in the list
 fails during planning with CS01005 (SQLSTATE 42P10), before any output. Use
 `COPY (SELECT g FROM t) TO STDOUT` to export a generated value. Row order is
 unspecified. Column binding is case-insensitive and HEADER uses the catalog spelling.
@@ -1160,57 +1160,72 @@ assigns a distinct value to each row while sharing repeated standard occurrences
 RETURNING lists containing sequence calls evaluate before the global apply gate, keeping
 durable reservation and setval commits outside that gate. Sequence effects remain nontransactional.
 
-## Stored generated columns
+## Generated columns
 
-`CREATE TABLE t (n INT, g INT GENERATED ALWAYS AS (n * 2) STORED)`
-and `ALTER TABLE t ADD COLUMN h INT GENERATED ALWAYS AS (n + 1) STORED`
-store the assignment-converted result with each row. Inputs may be ordinary columns
-declared anywhere in the row, including identity columns. The expression must be
-immutable under the CHECK function rules. The binder checks every branch and the
-assignment type at declaration. Conversion errors depending on data fail the write
-or backfill with the ordinary evaluation code.
+`CREATE TABLE t (n INT, g INT GENERATED ALWAYS AS (n * 2) VIRTUAL)`
+evaluates g when a statement reads it. Omitting VIRTUAL has the same meaning.
+`ALTER TABLE t ADD COLUMN h INT GENERATED ALWAYS AS (n + 1) STORED`
+writes the assignment-converted result into each row. Both CREATE and ADD
+accept both kinds. For example, a zero divisor in a nullable virtual expression
+can be inserted successfully. Reading that expression fails with CS02001.
+The same STORED expression fails during the write or backfill.
 
-* Bare `AS (expression)` after GENERATED ALWAYS, explicit VIRTUAL and ALTER COLUMN
-  SET EXPRESSION report CK00001. BY DEFAULT, duplicate generation, DEFAULT (including
-  DEFAULT NULL), identity and serial combinations report CS00003. Table partitioning
-  is outside the grammar (CS00003).
-* A self-reference, another generated column, a foreign qualifier, parameter,
-  subquery, aggregate or nonimmutable function reports CS03087. No system column
-  is available (CS01015), including PostgreSQL's tableoid exception. Window calls
-  report CS05076 and sequence access CS03074. Unresolved functions, including
-  unsupported PostgreSQL built-ins, report CS01016. A known set-returning function
-  in scalar position reports CS01094. Incompatible assignment types
-  report CS02064.
-* An explicit assignment reports CS03088 even with OVERRIDING or an empty source.
-  DEFAULT in a VALUES or UPDATE assignment requests computation. With no target
-  list, an INSERT into a generated table maps its N values to the first N live
-  columns in declaration order, as in PostgreSQL 16. A generated position within
-  that prefix requires DEFAULT. Omitted trailing positions are filled automatically.
-  Name the input columns to skip a generated position in the middle. INSERT SELECT
-  has no DEFAULT placeholder.
-* Defaults and identity run before generation. Each UPDATE, including an action
-  of MERGE, ON CONFLICT or a foreign key, recomputes all generated columns from
-  the final assignments. EXCLUDED sees the generated insert proposal. RETURNING,
-  NOT NULL, CHECK, indexes, primary, unique and foreign keys see computed values.
-  On a generated referencing column, ON UPDATE CASCADE and either event's SET NULL
-  or SET DEFAULT report CS03054. ON DELETE CASCADE may remove the row.
-* ADD COLUMN backfills by atomic rewrite. RENAME COLUMN and RENAME TO preserve
-  references. DROP COLUMN and ALTER TYPE on an input report CS03056. Changing a
-  generated column's type, installing an identity or changing its default reports
-  CS03087. Use `ALTER TABLE t ALTER COLUMN g DROP EXPRESSION [IF EXISTS]` to keep
-  all values and make g ordinary. Without IF EXISTS an ordinary target reports
-  CS03089. Dropping a referenced function or domain reports CS03302. Function replacement
-  must preserve the signature (CS03304) and immutability (CS03087) and leaves existing rows intact.
-* INFORMATION_SCHEMA.COLUMNS exposes IS_GENERATED (ALWAYS or NEVER) and the canonical
-  GENERATION_EXPRESSION, with COLUMN_DEFAULT null for generated columns. Table-form
-  COPY TO omits generated columns and rejects them in explicit lists (CS01005).
-  COPY of a SELECT can export them. COPY FROM retains CK00001.
+* Both kinds require an immutable row-local expression. Inputs can occur anywhere
+  in the declaration and may include identity columns. The binder checks every
+  branch and assignment conversion at declaration. A self-reference, either kind
+  of generated input, a foreign qualifier, parameter, subquery, aggregate or
+  nonimmutable function reports CS03087. System columns including tableoid report
+  CS01015. Windows report CS05076, sequence access CS03074, unresolved functions
+  CS01016 and a known set-returning function in scalar position CS01094.
+  Incompatible assignment types report CS02064.
+* VIRTUAL requires built-in types, functions and conversions throughout the
+  expression. Domains on the result, inputs or casts and user-defined functions
+  or conversions report CS03090 even in unchosen branches. STORED can use a
+  domain or immutable user-defined function. Dropping a dependency reports
+  CS03302. Replacement must preserve the signature (CS03304) and immutability
+  (CS03087) and leaves existing stored results intact.
+* BY DEFAULT, duplicate generation, DEFAULT (including DEFAULT NULL), identity
+  and serial combinations report CS00003. An explicit assignment reports CS03088
+  even with OVERRIDING or an empty source. Use DEFAULT in VALUES or UPDATE.
+  With no target list, INSERT maps N values to the first N live columns in
+  declaration order. A generated position within that prefix requires DEFAULT.
+  Omitted trailing positions are filled automatically. Name the input columns
+  to skip a generated position in the middle. INSERT SELECT has no DEFAULT placeholder.
+* Defaults, identity and ordinary assignments supply the inputs. EXCLUDED sees
+  the insert proposal. RETURNING sees the final action row. Each UPDATE, including
+  MERGE, ON CONFLICT and referential actions, recomputes stored expressions.
+  NOT NULL (CS03024) and CHECK (CS03038) evaluate virtual values at write time.
+  Adding those constraints validates existing rows. A nullable virtual ADD with
+  no constraints changes only metadata. A stored ADD rewrites the heap.
+* Index keys, predicates, INCLUDE lists, primary keys, UNIQUE and either side
+  of a foreign key reject virtual columns with CS03090. An ordinary predicate
+  on an input can use its index. A predicate on the virtual result does not
+  imply an index condition on that input. On a stored generated referencing
+  column, ON UPDATE CASCADE and either event's SET NULL or SET DEFAULT report
+  CS03054. ON DELETE CASCADE may remove the row.
+* RENAME COLUMN and RENAME TO preserve generation, CHECK and index predicates.
+  On tables with virtual columns they also update dependent views and SQL query
+  functions, retaining view output names. Ordinary DROP dependency rules apply
+  to both kinds. DROP COLUMN and ALTER TYPE on an input report CS03056. Changing
+  a generated column's type, installing an identity or changing its default
+  reports CS03087. `ALTER TABLE t ALTER COLUMN h DROP EXPRESSION [IF EXISTS]`
+  retains stored values as ordinary data. A virtual target reports CS03090
+  even with IF EXISTS. An ordinary target without IF EXISTS reports CS03089.
+  SET EXPRESSION reports CK00001. There is no conversion between kinds.
+* INFORMATION_SCHEMA.COLUMNS shows IS_GENERATED as ALWAYS for both kinds,
+  GENERATION_EXPRESSION as canonical SQL and COLUMN_DEFAULT as null. Use
+  `SqlCatalogColumn.IsVirtual` with GenerationExpression to distinguish them.
+  Table-form COPY TO omits both kinds and refuses explicit names (CS01005).
+  COPY of a query can export both.
 
-PostgreSQL 16 requires STORED and also accepts DROP EXPRESSION. Differences include
-the engine's diagnostics, type and function set, absence of system columns and
-partitioning, refusal of generated-target type changes and DROP COLUMN CASCADE,
-and recomputation even for unrelated assignments. PostgreSQL 16 supports COPY FROM.
-MERGE RETURNING is an engine extension relative to version 16.
+The default, virtual expression restrictions, NOT NULL, index and key limits,
+DROP EXPRESSION and COPY TO follow [PostgreSQL 18](https://github.com/postgres/postgres/tree/3d6a828938a5fa0444275d3d2f67b64ec3199eb7/src/backend).
+PostgreSQL also supports SET EXPRESSION with restrictions, some ALTER TYPE
+changes, tableoid in generated expressions, partitioning, DROP COLUMN CASCADE
+and COPY FROM. These remain unsupported here. Partition syntax reports CS00003
+and COPY FROM reports CK00001. The SQL engine uses its own diagnostics and
+built-in type and function sets, recomputes stored columns even on unrelated
+updates and has no pg_attribute.attgenerated.
 
 ## Identity columns and owned sequences (#1123, #1717 SQ-S3)
 
@@ -1719,9 +1734,9 @@ All declared clauses have execution coverage. The boundaries below describe each
 | `UPDATE` | Supported | multi-column `SET`, including `c = DEFAULT` and scalar query results, and `WHERE` (including correlated and uncorrelated subqueries); qualified references in both use the target name or its alias, which hides the base name (PostgreSQL `parse_relation.c:3759`); hidden/unknown qualifiers fail with located `CS01015` before any write and leave an explicit transaction active; aggregates execute inside SET or WHERE child queries and are rejected directly in either clause (see [Grouping and aggregate functions](#grouping-and-aggregate-functions-1020)) |
 | `UPDATE ... FROM` / `DELETE ... USING` | Supported | Collected source associations feed SET, its scalar subqueries, WHERE and RETURNING; UPDATE rejects multiple matches with CS05068 before writes, DELETE deduplicates physical targets. EXPLAIN shows sources. |
 | `DELETE` | Supported | optional `WHERE`, including correlated and uncorrelated subqueries; aggregates outside a child query are rejected; qualified references use the target name or its alias, which hides the base name (PostgreSQL `parse_relation.c:3759`); hidden/unknown qualifiers fail with located `CS01015` before any write and leave an explicit transaction active |
-| `CREATE TABLE` | Supported | `GENERATED ALWAYS AS (expression) STORED` follows the stored generated column contract above. Identity columns use GENERATED ALWAYS/BY DEFAULT AS IDENTITY or the SQL Server IDENTITY alias (see identity contract above). `IF NOT EXISTS`, column definitions with parameterized types, `COLLATE <name>`, `NOT NULL`/`NULL`, `DEFAULT <expression>`, column and table `PRIMARY KEY`, `REFERENCES`/`FOREIGN KEY`, `CHECK`, and `UNIQUE`; optional `CONSTRAINT <name>` |
+| `CREATE TABLE` | Supported | `GENERATED ALWAYS AS (expression)` accepts an optional VIRTUAL (default) or STORED. See Generated columns above. Identity columns use GENERATED ALWAYS/BY DEFAULT AS IDENTITY or the SQL Server IDENTITY alias (see identity contract above). `IF NOT EXISTS`, column definitions with parameterized types, `COLLATE <name>`, `NOT NULL`/`NULL`, `DEFAULT <expression>`, column and table `PRIMARY KEY`, `REFERENCES`/`FOREIGN KEY`, `CHECK`, and `UNIQUE`; optional `CONSTRAINT <name>` |
 | `CREATE TABLE AS` | Supported | Optional complete output names and WITH [NO] DATA; unpublished durable build and atomic publication. See the CTAS contract above. |
-| `ALTER TABLE` | Supported subset, measured | ADD/DROP COLUMN and ADD/DROP CONSTRAINT execute. ADD COLUMN supports `GENERATED ALWAYS AS (expression) STORED`. `ALTER COLUMN c DROP EXPRESSION [IF EXISTS]` keeps the values. Full-definition `ALTER COLUMN c <type> [NULL | NOT NULL] [DEFAULT expression]` retains the validation-only path for nullability, length and precision when storage type, scale, collation and domain stay unchanged; DEFAULT changes on that path use SET/DROP DEFAULT. Tightening and every CHAR length change validate existing values and refuse repadding through that path. Storage-type, scale, domain and collation changes use the shared rewrite; full-definition identity-type changes retain their refusal. RENAME TO, RENAME [COLUMN], ALTER [COLUMN] SET/DROP DEFAULT and SET/DROP NOT NULL also execute (#1122). PostgreSQL TYPE/SET DATA TYPE with optional COLLATE/USING execute through the exclusive rewrite (#1447); see the ALTER TYPE contract below. ADD COLUMN nonvolatile defaults backfill old-row reads and apply to subsequent inserts that omit the column; explicit NULL follows nullability. For ordinary columns, nullable additions without a default read NULL and NOT NULL additions to populated tables require a non-null default. Invalid defaults reject before mutation; expression defaults follow the fast-default contract below. Column COLLATE persists and governs default comparisons. See the default, atomicity and MVCC contract below (#1023). DROP COLUMN changes only the catalog: it rewrites no row, survives a crash at any point on one definition, and SELECTs running beside it read every value in its own column; see the DROP COLUMN contract below (#1241). |
+| `ALTER TABLE` | Supported subset, measured | ADD/DROP COLUMN and ADD/DROP CONSTRAINT execute. ADD COLUMN supports `GENERATED ALWAYS AS (expression)` with optional VIRTUAL (default) or STORED. `ALTER COLUMN c DROP EXPRESSION [IF EXISTS]` keeps stored values and refuses virtual columns (CS03090). SET EXPRESSION reports CK00001. Full-definition `ALTER COLUMN c <type> [NULL | NOT NULL] [DEFAULT expression]` retains the validation-only path for nullability, length and precision when storage type, scale, collation and domain stay unchanged; DEFAULT changes on that path use SET/DROP DEFAULT. Tightening and every CHAR length change validate existing values and refuse repadding through that path. Storage-type, scale, domain and collation changes use the shared rewrite; full-definition identity-type changes retain their refusal. RENAME TO, RENAME [COLUMN], ALTER [COLUMN] SET/DROP DEFAULT and SET/DROP NOT NULL also execute (#1122). PostgreSQL TYPE/SET DATA TYPE with optional COLLATE/USING execute through the exclusive rewrite (#1447); see the ALTER TYPE contract below. ADD COLUMN nonvolatile defaults backfill old-row reads and apply to subsequent inserts that omit the column; explicit NULL follows nullability. For ordinary columns, nullable additions without a default read NULL and NOT NULL additions to populated tables require a non-null default. Invalid defaults reject before mutation; expression defaults follow the fast-default contract below. Column COLLATE persists and governs default comparisons. See the default, atomicity and MVCC contract below (#1023). DROP COLUMN changes only the catalog: it rewrites no row, survives a crash at any point on one definition, and SELECTs running beside it read every value in its own column; see the DROP COLUMN contract below (#1241). |
 | `TRUNCATE` | Supported | Table lists, per-table ONLY, CONTINUE/RESTART IDENTITY and CASCADE/RESTRICT; auto-commit only; old snapshots retain their rows and defer storage reclamation. See the contract below. |
 | `COPY table [(columns)] TO STDOUT` or `COPY (query) TO STDOUT` | Supported | Snapshot-consistent UTF-8 text/CSV with PostgreSQL options. Table exports omit generated columns. Query exports use the SELECT result and its output names. Explicit transactions, files, PROGRAM and binary refuse with codes. See COPY TO STDOUT above. |
 | `DROP TABLE` | Supported | `IF EXISTS`; returns after catalog unpublication, with page reclamation asynchronous after older readers finish; the name may be recreated immediately |
@@ -1914,10 +1929,10 @@ exhaustion retains the larger-stack advisory; reads report CS05004 and Statement
 
 INSERT, UPDATE, DELETE, ALTER TABLE, CREATE INDEX and DROP TABLE require a table
 and refuse a view, naming its kind. DROP VIEW refuses a table, including IF EXISTS.
-DROP TABLE and DROP FUNCTION/DOMAIN refuse dependent views; DROP COLUMN and
-RENAME COLUMN refuse columns a view reads. ALTER COLUMN also refuses type, length,
-precision and scale changes on those columns (CS03302). RENAME TABLE also refuses dependents
-because canonical bodies retain textual relation names. DROP SCHEMA RESTRICT
+DROP TABLE and DROP FUNCTION/DOMAIN refuse dependent views. DROP COLUMN
+and changes of type, length, precision or scale refuse columns a view reads
+(CS03302). RENAME TABLE and RENAME COLUMN also refuse dependent reads except
+on tables with virtual columns, where the catalog rewrites the bodies. DROP SCHEMA RESTRICT
 counts views. DROP SCHEMA CASCADE removes contained views and external views
 that depend on its tables or views. DROP VIEW [IF EXISTS] defaults to RESTRICT;
 CASCADE removes dependent views. A function that reads a view in either drop set blocks
@@ -2660,8 +2675,9 @@ including definitions created under a raised nesting limit. It replaces only col
 identifier tokens in its single-table scope;
 strings, function names, type names and collations retain their meaning. Persisted DEFAULTs
 have no column scope. A SQL function can read table columns inside a scalar query.
-Renaming a table or a referenced column is refused while a persisted view or function reads
-it. The diagnostic names the dependent object (CS03302). INFORMATION_SCHEMA and COHESION_SCHEMA expose
+For a table with virtual columns, renaming the table or a column also rewrites
+and rebinds dependent views and SQL query functions. On other tables a persisted
+read still blocks the rename and names the dependent object (CS03302). INFORMATION_SCHEMA and COHESION_SCHEMA expose
 the published names and facets immediately. A query using an old name reports an unknown object.
 
 SET DEFAULT accepts the same literal and variable-free expression forms as
@@ -4214,7 +4230,7 @@ in PostgreSQL 16.15. [PostgreSQL parser source](https://github.com/postgres/post
 
 CREATE INDEX WHERE requires an immutable row predicate and refuses subqueries with CS05091.
 ON CONFLICT index inference predicates retain CS05092. Index keys accept column names only.
-Stored generation allows immutable expressions. CREATE DOMAIN accepts a literal DEFAULT and a
+Both generation kinds allow immutable expressions under the generated column rules. CREATE DOMAIN accepts a literal DEFAULT and a
 CHECK over VALUE. ALTER DOMAIN has no executable grammar. The code-first Default and
 DefaultSql entry points accept literal values only. A code-first CHECK uses a SQL predicate.
 Its existing persisted sequence dependency check (CS03074) precedes expression validation.
@@ -5149,7 +5165,7 @@ Creation binds column DEFAULTs, table/domain CHECKs, view bodies, SQL function b
 partial-index predicates before publication. Thus CREATE TABLE defaulted
 (n INT DEFAULT (COALESCE(1, 'x'))) and CHECK (COALESCE(n, 'x') > 0) refuse with CS02022;
 PostgreSQL 17 observes 22P02 for both. Domain DEFAULTs remain literal-only (CS03301);
-Stored generated expressions admit immutable CASE arms. ALTER DOMAIN, function
+Both generation kinds admit immutable CASE arms. ALTER DOMAIN, function
 replacement and expression indexes retain their existing restrictions. ALTER COLUMN TYPE rebinds affected CHECKs/defaults, dependency
 checks refuse dropping a called function, and view replacement preserves existing column
 signatures. Valid mixed alternatives retain values, metadata and constraint refusals across

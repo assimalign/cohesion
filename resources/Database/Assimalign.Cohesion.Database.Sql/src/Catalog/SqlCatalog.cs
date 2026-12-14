@@ -1031,7 +1031,12 @@ public sealed partial class SqlCatalog
 
             foreach (string column in index.Dependencies)
             {
-                if (table.FindColumn(column) is null)
+                var field = table.FindColumn(column);
+                if (field is { IsVirtual: true })
+                {
+                    throw new SqlCatalogException("CS03090", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.VirtualKey, column));
+                }
+                if (field is null)
                 {
                     throw new SqlCatalogException("CS01015", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.CatalogCreateIndexCoreAsyncSqlCatalog2, index.Name, table.Schema, table.Name, column));
                 }
@@ -1891,7 +1896,7 @@ public sealed partial class SqlCatalog
         foreach (var column in table.Columns)
         {
             // Extension 10 replaces the identity flag with a generation kind.
-            writer.AppendInt8(column.Generation is not null ? (sbyte)2 : column.Identity is not null ? (sbyte)1 : (sbyte)0);
+            writer.AppendInt8(column.IsVirtual ? (sbyte)3 : column.Generation is not null ? (sbyte)2 : column.Identity is not null ? (sbyte)1 : (sbyte)0);
             if (column.Generation is { } generated)
             {
                 writer.AppendString(generated.Text, Collation.Binary);
@@ -2113,17 +2118,17 @@ public sealed partial class SqlCatalog
         for (int index = 0; index < columns.Count; index++)
         {
             sbyte kind = reader.ReadInt8();
-            if (kind == 2)
+            if (kind is 2 or 3)
             {
                 var source = columns[index];
                 string text = reader.ReadString(out _);
-                if (string.IsNullOrWhiteSpace(text) || source.DefaultLiteral is not null)
+                if (string.IsNullOrWhiteSpace(text) || source.DefaultLiteral is not null || kind == 3 && source.DomainName is not null)
                 {
                     throw new SqlCatalogException("CS06059", ErrorMessages.GeneratedMetadataInvalid);
                 }
                 columns[index] = new SqlCatalogColumn(source.Name, source.Type, source.IsNullable, null, source.Collation, source.DomainName)
                 {
-                    Generation = new SqlStoredGeneration(text, ReadFunctionCalls(ref reader, text.Length)),
+                    Generation = new SqlStoredGeneration(text, ReadFunctionCalls(ref reader, text.Length), kind == 3),
                 };
             }
             else if (kind == 1)

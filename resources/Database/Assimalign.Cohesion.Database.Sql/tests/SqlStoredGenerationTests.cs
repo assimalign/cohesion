@@ -217,19 +217,21 @@ public sealed partial class SqlStoredGenerationTests
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql] - COPY table omits generated columns and COPY query exports them over both transports")]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task CopyToAsync_GeneratedColumn_ShouldExportStoredValue(bool tcp)
+    [InlineData(false, "STORED")]
+    [InlineData(true, "STORED")]
+    [InlineData(false, "VIRTUAL")]
+    [InlineData(true, "VIRTUAL")]
+    public async Task CopyToAsync_GeneratedColumn_ShouldExportQueryValue(bool tcp, string kind)
     {
         var cancellationToken = CancellationToken.None;
         await using var harness = await SqlClientTestHarness.StartAsync(tcp: tcp);
         await using var connection = await harness.Client.ConnectAsync(cancellationToken);
-        await connection.ExecuteAsync(Create, cancellationToken: cancellationToken);
+        await connection.ExecuteAsync(Create.Replace("STORED", kind, StringComparison.Ordinal), cancellationToken: cancellationToken);
         await connection.ExecuteAsync("INSERT INTO t VALUES(1)", cancellationToken: cancellationToken);
         await connection.ExecuteAsync("UPDATE t SET a=8", cancellationToken: cancellationToken);
 
-        await connection.ExecuteAsync("ALTER TABLE t ADD h INT GENERATED ALWAYS AS (b+1) STORED", cancellationToken: cancellationToken);
-        await connection.ExecuteAsync("CREATE TABLE only_g (g INT GENERATED ALWAYS AS (1) STORED)", cancellationToken: cancellationToken);
+        await connection.ExecuteAsync($"ALTER TABLE t ADD h INT GENERATED ALWAYS AS (b+1) {kind}", cancellationToken: cancellationToken);
+        await connection.ExecuteAsync($"CREATE TABLE only_g (g INT GENERATED ALWAYS AS (1) {kind})", cancellationToken: cancellationToken);
         await connection.ExecuteAsync("INSERT INTO only_g DEFAULT VALUES", cancellationToken: cancellationToken);
 
         foreach (string sql in new[] { "COPY t(g) TO STDOUT", "COPY t(a,H) TO STDOUT (FORMAT csv, HEADER)" })

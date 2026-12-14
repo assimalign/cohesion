@@ -9,6 +9,9 @@ internal enum SqlBoundExpressionKind : byte
     /// <summary><see cref="SqlBoundColumn"/>: a source column, by ordinal in the row.</summary>
     Column,
 
+    /// <summary>A read-time assignment guarded by the source row's presence.</summary>
+    VirtualColumn,
+
     /// <summary><see cref="SqlBoundOuterColumn"/>: a value in an enclosing query's evaluation frame.</summary>
     OuterColumn,
 

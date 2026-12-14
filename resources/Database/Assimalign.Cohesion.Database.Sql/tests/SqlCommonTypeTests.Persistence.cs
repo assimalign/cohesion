@@ -123,11 +123,23 @@ public sealed partial class SqlCommonTypeTests
         database.Catalog.Functions.Single().Body.ShouldContain("COALESCE");
     }
 
+    [Fact(DisplayName = "Cohesion Test [Sql] - A virtual CASE expression uses its common type and column assignment")]
+    public async Task Declare_VirtualCase_ShouldCoerceBothBranches()
+    {
+        await using var engine = SqlPredicateExecutionTests.CreateEngine();
+        var database = await engine.CreateDatabaseAsync("db");
+        await using var session = await database.CreateSessionAsync();
+        await Execute(session, "CREATE TABLE generated(n INT, g DECIMAL GENERATED ALWAYS AS (CASE WHEN n > 0 THEN n ELSE 2.5 END) VIRTUAL)");
+        await Execute(session, "INSERT INTO generated VALUES (0),(4)");
+
+        var rows = await SqlPredicateExecutionTests.RowsAsync(session, "SELECT g FROM generated ORDER BY n");
+        rows.Select(row => row[0]).ShouldBe(new object?[] { 2.5m, 4m });
+    }
+
     [Theory(DisplayName = "Cohesion Test [Sql] - CASE/COALESCE: unsupported persisted forms retain their existing boundaries (#1788)")]
     [InlineData("CREATE DOMAIN d AS INT DEFAULT COALESCE(1, 'x')", "CS03301")]
     [InlineData("ALTER DOMAIN d SET DEFAULT COALESCE(1, 'x')", "CS00003")]
     [InlineData("CREATE INDEX ix_expr ON t((COALESCE(n,1)))", "CS00003")]
-    [InlineData("CREATE TABLE generated(n INT, g DECIMAL GENERATED ALWAYS AS (CASE WHEN n > 0 THEN n ELSE 2.5 END) VIRTUAL)", "CK00001")]
     public async Task Declare_UnsupportedForms_ShouldRetainRefusals(string sql, string code)
     {
         // Arrange

@@ -8,9 +8,10 @@ namespace Assimalign.Cohesion.Database.Sql.Language;
 
 public sealed partial class SqlQueryParser
 {
-    private SqlIdentityDefinition? ParseGeneration(ref TokenLexer lexer, out SqlExpression? expression, bool identityOnly = false)
+    private SqlIdentityDefinition? ParseGeneration(ref TokenLexer lexer, out SqlExpression? expression, out bool isVirtual, bool identityOnly = false)
     {
         expression = null;
+        isVirtual = false;
         bool alias = IsWord(ref lexer, "IDENTITY");
         bool always = true;
         Advance(ref lexer);
@@ -26,7 +27,6 @@ public sealed partial class SqlQueryParser
             ExpectKeyword(ref lexer, "AS", "AS after the identity generation mode");
             if (lexer.Current.Type == TokenType.LeftParen)
             {
-                int expressionStart = lexer.Current.Position;
                 if (identityOnly || !always)
                 {
                     AddSyntaxDiagnostic(ref lexer, ErrorMessages.GenerationModeInvalid);
@@ -34,12 +34,9 @@ public sealed partial class SqlQueryParser
                 Advance(ref lexer);
                 expression = ParseDeclarationExpression(ref lexer, DeclarationExpressionKind.Generation);
                 Expect(ref lexer, TokenType.RightParen, "')' after generation expression");
-                if (!IsWord(ref lexer, "STORED"))
-                {
-                    if (IsWord(ref lexer, "VIRTUAL")) { Advance(ref lexer); }
-                    RequireSkippedConstruct(expressionStart, _lastTokenEnd, "generated column without STORED (VIRTUAL)");
-                }
-                else { Advance(ref lexer); }
+                // PostgreSQL 18 gram.y makes the omitted kind VIRTUAL.
+                isVirtual = !IsWord(ref lexer, "STORED");
+                if (!isVirtual || IsWord(ref lexer, "VIRTUAL")) { Advance(ref lexer); }
                 return null;
             }
             ExpectIdentityWord(ref lexer, "IDENTITY");
@@ -80,7 +77,7 @@ public sealed partial class SqlQueryParser
     private SqlAlterIdentityAction? ParseIdentityAlter(ref TokenLexer lexer, string column)
     {
         if (IsWord(ref lexer, "ADD"))
-        { RequireSchemaClause(ref lexer, SqlClauses.AlterIdentity); Advance(ref lexer); if (!IsWord(ref lexer, "GENERATED")) { AddExpectedDiagnostic(ref lexer, "GENERATED after ADD"); } return new(column, "ADD", ParseGeneration(ref lexer, out _, identityOnly: true)); }
+        { RequireSchemaClause(ref lexer, SqlClauses.AlterIdentity); Advance(ref lexer); if (!IsWord(ref lexer, "GENERATED")) { AddExpectedDiagnostic(ref lexer, "GENERATED after ADD"); } return new(column, "ADD", ParseGeneration(ref lexer, out _, out _, identityOnly: true)); }
         if (IsWord(ref lexer, "RESTART"))
         { RequireSchemaClause(ref lexer, SqlClauses.AlterIdentity); return IdentityAlterOptions(column, ParseSequenceOptions(ref lexer, alter: true, identity: true)); }
         var scan = lexer;

@@ -115,6 +115,7 @@ internal sealed partial class SqlPlanExecutor
         {
             var type = argument switch
             {
+                SqlBoundVirtualColumn generated => generated.Column.Type.Type,
                 SqlBoundColumn column when HasStoredHashColumn(group, column) => group.SourceColumns[column.Ordinal].Type.Type,
                 SqlBoundCast cast => cast.Target.Storage.Type,
                 SqlBoundCall { Function.ReturnType.IsPseudo: false } call => call.Function.ReturnType.Storage.Type,
@@ -136,6 +137,11 @@ internal sealed partial class SqlPlanExecutor
 
     private static bool TryHashNumericBound(SqlBoundExpression expression, SqlGroupPlan plan, out decimal bound)
     {
+        if (expression is SqlBoundVirtualColumn generated)
+        {
+            var type = generated.Column.Type;
+            return Bound(type.Type, type.Precision, type.Scale, out bound);
+        }
         if (expression is SqlBoundColumn column)
         {
             // Derived metadata is not a runtime value contract: a polymorphic call

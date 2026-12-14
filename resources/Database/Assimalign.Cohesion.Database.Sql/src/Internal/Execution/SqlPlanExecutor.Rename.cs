@@ -28,7 +28,7 @@ internal sealed partial class SqlPlanExecutor
         }
         await AcquireObjectLockAsync(statement, plan.Table.Schema, plan.Table.Name, "ALTER TABLE RENAME", cancellationToken).ConfigureAwait(false);
         EnsureCurrentDefinition(plan.Table);
-        EnsureNoViewReads(plan.Table, plan.ColumnName, rename: true);
+        if (!plan.Table.HasVirtualColumns) { EnsureNoViewReads(plan.Table, plan.ColumnName, rename: true); }
         if (plan.ColumnName is not null)
         {
             FindColumnOrdinal(plan.Table, plan.ColumnName);
@@ -105,8 +105,11 @@ internal sealed partial class SqlPlanExecutor
             var predicate = SqlPersistedExpression.Load(checks[constraint.Name], $"CHECK '{constraint.Name}'");
             BindPersistedCheck(predicate, provisional, _catalog.DefaultCollation, _definitions.Functions, constraint.CheckFunctionCalls, cancellationToken);
         }
+        ulong? generation = plan.Table.HasVirtualColumns ? _catalog.DdlGeneration : null;
+        var dependents = generation.HasValue ? RenameDependents(plan, provisional, statement, cancellationToken) : default;
         var updated = await SelfCommitAsync(statement, _catalog.RenameCoreAsync(plan.Table, plan.ColumnName, plan.NewName,
-            checks, statement.ScriptReceipt, cancellationToken, columns)).ConfigureAwait(false);
+            checks, statement.ScriptReceipt, cancellationToken, columns, generation, dependents.Views, dependents.Functions)).ConfigureAwait(false);
+        if (dependents.Functions is { Length: > 0 }) { _definitions.RefreshDefinitions(CancellationToken.None); }
         List<Exception>? failures = null;
         foreach (var table in children.Prepend(updated))
         {
@@ -124,6 +127,46 @@ internal sealed partial class SqlPlanExecutor
         }
         if (failures is not null) { throw new AggregateException(failures); }
         return new SqlQueryResult(DatabaseResultStatus.Success, affectedCount: 0);
+    }
+
+    private (SqlCatalogView[] Views, SqlCatalogFunction[] Functions) RenameDependents(
+        SqlRenamePlan plan, SqlCatalogTable provisional, SqlStatementContext statement, CancellationToken token)
+    {
+        var table = plan.Table;
+        string schema = table.Schema;
+        string name = plan.ColumnName is null ? plan.NewName : table.Name;
+        string? column = plan.ColumnName;
+        var keys = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (column is null) { keys.Add(SqlObjectIdentity.Table(schema, table.Name), SqlObjectIdentity.Table(schema, name)); }
+        else { keys.Add(SqlObjectIdentity.Column(table.ObjectId, column), SqlObjectIdentity.Column(table.ObjectId, plan.NewName)); }
+        foreach (var item in table.Columns)
+        {
+            if (column is null || column.Equals(item.Name, StringComparison.OrdinalIgnoreCase))
+            {
+                keys.Add(SqlObjectIdentity.FunctionColumn(schema, table.Name, item.Name),
+                    SqlObjectIdentity.FunctionColumn(schema, name, column is null ? item.Name : plan.NewName));
+            }
+        }
+        string Replace(string key) => keys.GetValueOrDefault(key, key);
+        var views = _catalog.Views.Where(view => column is null ? view.TableDependencies.Contains(table.ObjectId)
+            : view.Dependencies.Any(keys.ContainsKey)).Select(view =>
+        {
+            EnsureCanChange(view.Owner, view.Name, view.OwningSchema, "ALTER TABLE RENAME dependency", statement);
+            string text = SqlPlanner.RenameQuery(_catalog, _definitions.Functions, plan, view.Definition, view.FunctionCalls, null, token);
+            return new SqlCatalogView(view.Schema, view.Name, text, view.Columns, view.TableDependencies,
+                view.Dependencies.Select(Replace).ToArray(), view.FunctionCalls, view.Owner, view.OwningSchema);
+        }).ToArray();
+        var functions = _catalog.Functions.Where(function => function.Dependencies.Any(keys.ContainsKey)).Select(function =>
+        {
+            EnsureCanChange(function.Owner, function.Name, function.OwningSchema, "ALTER TABLE RENAME dependency", statement);
+            string text = SqlPlanner.RenameQuery(_catalog, _definitions.Functions, plan, function.Body[1..^1],
+                function.BodyFunctionCalls, function, token);
+            return new SqlCatalogFunction(function.Name, function.Signature, function.ParameterNames, function.ParameterTypes,
+                function.ReturnType, function.Volatility, function.IsStrict, "(" + text + ")", function.Dependencies.Select(Replace).ToArray(),
+                function.Owner, function.OwningSchema, function.BodyFunctionCalls);
+        }).ToArray();
+        SqlPlanner.ValidateRenamedQueries(_catalog, _definitions.Functions, provisional, views, functions, token);
+        return (views, functions);
     }
 
     private static string RewriteRenameExpression(SqlRenamePlan plan, string text, string name)

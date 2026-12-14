@@ -43,7 +43,7 @@ internal sealed partial class SqlExpressionEvaluator
         var context = BindAlternativeOperand(json.Context, out SqlCollationCandidate _, statisticsInput, types, jsonPosition: true);
         var target = JsonReturning(json);
         var casts = _functions.Types.ResolveCasts(null, target);
-        if (_bindingContext == SqlBindingContext.IndexPredicate)
+        if (_bindingContext == SqlBindingContext.IndexPredicate || IsVirtualGeneration)
         { SqlPartialIndexPredicate.ValidateConversions(casts, target, json, this, json.Location, inputType: DatabaseType.String); }
         var conversion = new SqlBoundCast(new SqlBoundConstant(null), target.Name, target,
             casts, _functions.Database, _defaultCollation, json.Location, DatabaseType.String, assignment: true);

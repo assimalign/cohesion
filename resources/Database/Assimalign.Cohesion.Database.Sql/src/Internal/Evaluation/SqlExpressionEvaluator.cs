@@ -93,6 +93,8 @@ internal sealed partial class SqlExpressionEvaluator
     // Catalog DEFAULT binding resolves calls without executing application code.
     private readonly bool _foldConstants;
     private bool _validatingIgnoredIdentityInput;
+    internal int GenerationOffset { get; init; }
+    internal bool IsVirtualGeneration { get; init; }
 
     /// <summary>
     /// What this scope's static typing keeps beyond its binding inputs, created only when a scope
@@ -311,6 +313,12 @@ internal sealed partial class SqlExpressionEvaluator
             case SqlBoundExpressionKind.Column:
                 int columnOrdinal = ((SqlBoundColumn)expression).Ordinal;
                 return copySharedBinary ? DeliverColumn(row, columnOrdinal) : row[columnOrdinal];
+            case SqlBoundExpressionKind.VirtualColumn:
+                var generated = (SqlBoundVirtualColumn)expression;
+                // Null-extension suppresses even a constant or non-strict expression.
+                if (row[generated.Ordinal] is null) { return null; }
+                var virtualValue = EvaluateCore(generated.Value, row, copySharedBinary);
+                return virtualValue is null ? null : SqlPlanExecutor.CoerceForColumn(virtualValue, generated.Column);
             case SqlBoundExpressionKind.Default:
                 var defaultValue = (SqlBoundDefault)expression;
                 try { return SqlPlanExecutor.CoerceForColumn(EvaluateCore(defaultValue.Value, row, copySharedBinary), defaultValue.Column); }
@@ -622,7 +630,9 @@ internal sealed partial class SqlExpressionEvaluator
         if (expression is SqlFunctionCallExpression grouping && SqlStandardLibrary.IsGrouping(grouping.FunctionName)) { return default; }
         if (_projectionSources is not null && _projectionSources.TryGetValue(expression, out var source))
         {
-            return source.ColumnOrdinal is int ordinal ? ColumnCollation(ordinal) : FindCollation(source.Expression, bound);
+            return source.ColumnOrdinal is int ordinal ? ColumnCollation(ordinal)
+                : source.Value is SqlBoundVirtualColumn generated ? ColumnCollation(generated.Ordinal)
+                : FindCollation(source.Expression, bound);
         }
         if (expression is SqlCollateExpression collate)
         {

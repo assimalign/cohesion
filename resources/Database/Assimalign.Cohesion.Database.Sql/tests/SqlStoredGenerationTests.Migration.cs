@@ -34,7 +34,7 @@ public sealed partial class SqlStoredGenerationTests
         return new SqlCompiledSchema(SqlCompiledSchema.CurrentFormat, "typed", true, [], change == "drop table" ? [] : [table], []);
     }
 
-    private static async Task SeedGeneratedAsync(SqlDatabase database)
+    private static async Task SeedGeneratedAsync(SqlDatabase database, bool isVirtual)
     {
         await database.ApplySchemaAsync(MigrationTarget("initial"));
         await using var session = await database.CreateSessionAsync();
@@ -43,10 +43,11 @@ public sealed partial class SqlStoredGenerationTests
         // Session and deployment-script DDL cannot modify a typed table. Use the
         // provisioner's existing owner session to exercise a live generated column.
         await using var owner = database.CreateSchemaSession("typed", default);
-        await ExecuteAsync(owner, "ALTER TABLE items ADD g INT GENERATED ALWAYS AS (bump(n)) STORED");
+        await ExecuteAsync(owner, isVirtual ? "ALTER TABLE items ADD g INT GENERATED ALWAYS AS (n+1) VIRTUAL"
+            : "ALTER TABLE items ADD g INT GENERATED ALWAYS AS (bump(n)) STORED");
     }
 
-    [Theory(DisplayName = "Cohesion Test [Sql] - Joint migration preserves stored generation or refuses before reservation")]
+    [Theory(DisplayName = "Cohesion Test [Sql] - Joint migration preserves generation or refuses before reservation")]
     [InlineData("index only", null)]
     [InlineData("input type", "n")]
     [InlineData("generated type", "g")]
@@ -55,7 +56,15 @@ public sealed partial class SqlStoredGenerationTests
     [InlineData("omit generated", "g")]
     [InlineData("rewrite", "g")]
     [InlineData("drop table", "g")]
-    public async Task ApplySchemaAsync_GeneratedDependency_ShouldSurviveReopen(string change, string? blocked)
+    [InlineData("index only", null, true)]
+    [InlineData("input type", "n", true)]
+    [InlineData("generated type", "g", true)]
+    [InlineData("generated default", "g", true)]
+    [InlineData("drop input", "n", true)]
+    [InlineData("omit generated", "g", true)]
+    [InlineData("rewrite", "g", true)]
+    [InlineData("drop table", "g", true)]
+    public async Task ApplySchemaAsync_GeneratedDependency_ShouldSurviveReopen(string change, string? blocked, bool isVirtual = false)
     {
         string root = Path.Combine(Path.GetTempPath(), "generated-migration-" + Guid.NewGuid().ToString("N"));
         try
@@ -67,14 +76,14 @@ public sealed partial class SqlStoredGenerationTests
             await using (var engine = SqlDatabaseEngine.Create("write", new() { RootPath = root }))
             {
                 var database = await engine.CreateDatabaseAsync("typed");
-                await SeedGeneratedAsync(database);
+                await SeedGeneratedAsync(database, isVirtual);
                 var catalog = database.Catalog;
                 var previous = catalog.Tables.Single();
                 owner = previous.ObjectId;
                 var generated = previous.FindColumn("g")!.Generation.ShouldNotBeNull();
                 text = generated.Text;
                 calls = generated.Calls.ToArray();
-                calls.ShouldHaveSingleItem();
+                if (!isVirtual) { calls.ShouldHaveSingleItem(); }
                 ulong next = catalog.NextReservedIdentity;
                 ulong generation = catalog.DdlGeneration;
                 var phases = new List<string>();
@@ -112,13 +121,14 @@ public sealed partial class SqlStoredGenerationTests
                 table.ObjectId.ShouldBe(owner);
                 database.Catalog.GetIndexes(owner).Count.ShouldBe(blocked is null ? 1 : 0);
                 var generated = table.FindColumn("g")!.Generation.ShouldNotBeNull();
+                table.FindColumn("g")!.IsVirtual.ShouldBe(isVirtual);
                 generated.Text.ShouldBe(text);
                 generated.Calls.ToArray().ShouldBe(calls);
                 await using var session = await database.CreateSessionAsync();
                 (await RowsAsync(session, "SELECT g FROM items")).Single()[0].ShouldBe(before + 1);
                 await ExecuteAsync(session, $"UPDATE items SET n={after}");
                 (await RowsAsync(session, "SELECT g FROM items")).Single()[0].ShouldBe(after + 1);
-                await RefuseAsync(session, "DROP FUNCTION bump(INT)", "CS03302");
+                if (!isVirtual) { await RefuseAsync(session, "DROP FUNCTION bump(INT)", "CS03302"); }
             }
         }
         finally { if (Directory.Exists(root)) { Directory.Delete(root, true); } }

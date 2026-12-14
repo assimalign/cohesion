@@ -55,7 +55,7 @@ public static partial class SqlExpressionRenderer
         {
             return "ALTER TABLE " + SequenceName(query.Table) + " ADD COLUMN " + Identifier(column.ColumnName) + " " +
                 AlterTypeTarget(column) + (column.CollationName is { } name ? " COLLATE " + Identifier(name) : "") +
-                " GENERATED ALWAYS AS (" + Render(expression) + ") STORED" + (column.IsNullable ? "" : " NOT NULL") +
+                " GENERATED ALWAYS AS (" + Render(expression) + (column.IsVirtual ? ") VIRTUAL" : ") STORED") + (column.IsNullable ? "" : " NOT NULL") +
                 string.Concat(column.Constraints.Select(constraint => " " + RenderConstraint(constraint, inline: true)));
         }
         if (query.Action is SqlAlterIdentityAction identity)

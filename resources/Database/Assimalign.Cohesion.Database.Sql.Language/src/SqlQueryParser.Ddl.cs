@@ -322,6 +322,7 @@ public sealed partial class SqlQueryParser
         SqlExpression? defaultValue = null;
         string? collationName = null;
         SqlExpression? generation = null;
+        bool isVirtual = false;
         SqlIdentityDefinition? identity = serial ? new SqlIdentityDefinition(false, 1, 1) : null;
         var constraints = new List<SqlConstraintDefinition>();
 
@@ -333,7 +334,7 @@ public sealed partial class SqlQueryParser
             if (IsWord(ref lexer, "GENERATED") || IsWord(ref lexer, "IDENTITY"))
             {
                 bool duplicate = identity is not null || generation is not null;
-                var parsed = ParseGeneration(ref lexer, out var expression);
+                var parsed = ParseGeneration(ref lexer, out var expression, out isVirtual);
                 if (duplicate)
                 {
                     AddSyntaxDiagnostic(columnStart, _lastTokenEnd, generation is not null || expression is not null
@@ -406,7 +407,7 @@ public sealed partial class SqlQueryParser
         {
             AddSyntaxDiagnostic(columnStart, _lastTokenEnd, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SqlQueryParserParseCreateTableVoid, columnName));
         }
-        return new SqlColumnDefinition(columnName, dataType, isNullable && identity is null, isPrimaryKey, defaultValue, constraints, collationName, resolvedType, identity, sawNull, generationExpression: generation);
+        return new SqlColumnDefinition(columnName, dataType, isNullable && identity is null, isPrimaryKey, defaultValue, constraints, collationName, resolvedType, identity, sawNull, generationExpression: generation, isVirtual: isVirtual);
     }
 
     /// <summary>

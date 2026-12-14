@@ -84,7 +84,7 @@ statement	sqlstate_class	names	types	rows	engine_error
 82	0A	-	-	-	CS01016
 83	42	-	-	-	CS01016
 84	42	-	-	-	CS02064
-85	42	-	-	-	CK00001
-86	42	-	-	-	CK00001
+85	42	-	-	-	-
+86	42	-	-	-	-
 87	42	-	-	-	CS00003
 88	42	-	-	-	CS00003

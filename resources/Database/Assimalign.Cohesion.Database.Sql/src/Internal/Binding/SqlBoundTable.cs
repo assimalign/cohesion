@@ -136,6 +136,15 @@ internal sealed class SqlBoundTable
     internal bool ChecksContainLike { get; }
     internal SqlBoundGeneration[]? Generated { get; }
 
+    internal SqlBoundGeneration GenerationAt(int ordinal)
+    {
+        foreach (var item in Generated!)
+        {
+            if (item.Ordinal == ordinal) { return item; }
+        }
+        throw new InvalidOperationException(ErrorMessages.GeneratedMetadataInvalid);
+    }
+
     // Usage belongs to this immutable table version. DROP/replacement cannot leave
     // a database-wide sticky bit, and reads do not inherit write-only CHECK work.
     internal bool ReadsJsonPath { get; }

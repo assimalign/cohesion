@@ -36,13 +36,20 @@ public sealed partial class SqlStoredGenerationTests
             string sql = statements[i];
             var fields = expected[i];
             fields[0].ShouldBe((i + 1).ToString(CultureInfo.InvariantCulture));
-            if (fields[1] != "00")
+            if (fields[5] != "-")
             {
                 await RefuseAsync(session, sql, fields[5]);
                 continue;
             }
 
             var result = await ExecuteAsync(session, sql);
+            if (fields[1] != "00")
+            {
+                // Keep the PostgreSQL 16 syntax-error class in the fixture.
+                // Both generation spellings now follow PostgreSQL 18.
+                database.Catalog.Tables.Single(table => table.Name == "invalid_g").Columns.Single().IsVirtual.ShouldBeTrue();
+                await ExecuteAsync(session, "DROP TABLE invalid_g");
+            }
             if (fields[2] == "-") { continue; }
             await using var set = result.ShouldBeAssignableTo<DatabaseResultSet>();
             set.Columns.Select(column => column.Name).ShouldBe(fields[2].Split(','), sql);

@@ -469,7 +469,7 @@ internal sealed partial class SqlExpressionEvaluator
     private SqlCast?[] ResolveExpressionCasts(SqlExpression operand, SqlType? source, SqlType target, Location? location = null)
     {
         var conversions = _functions.Types.ResolveCasts(source, target);
-        if (_bindingContext == SqlBindingContext.IndexPredicate)
+        if (_bindingContext == SqlBindingContext.IndexPredicate || IsVirtualGeneration)
         { SqlPartialIndexPredicate.ValidateConversions(conversions, target, operand, this, location); }
         return conversions;
     }
@@ -566,13 +566,28 @@ internal sealed partial class SqlExpressionEvaluator
             int ordinal = ResolveColumn(column);
             if (ordinal < 0) { return new SqlBoundOuterColumn(OuterReference(ordinal)); }
             return column.TableAlias is null && column.SchemaName is null && MergedColumn(ordinal) is { } merged
-                ? merged.Value : new SqlBoundColumn(ordinal);
+                ? merged.Value : BindSourceColumn(ordinal);
         }
         catch (Exception exception) when (IsDeferrable(exception))
         {
             // Planning validates every column first; a scope that did not reports it when evaluated.
             return ColumnFailure(column);
         }
+    }
+
+    internal SqlBoundExpression BindSourceColumn(int ordinal)
+    {
+        if (_columns[ordinal].Generation is not { IsVirtual: true } generation)
+        {
+            return new SqlBoundColumn(ordinal + GenerationOffset);
+        }
+
+        // Rebind the canonical, pinned program in its own namespace, shifting
+        // input slots for joins, EXCLUDED and MERGE. A virtual reference is a
+        // scalar expression, never a physical key or a pass-through ordinal.
+        var bound = SqlPlanExecutor.BindGeneration(generation.Source!, generation.Ordinal, _defaultCollation,
+            SqlFunctionEnvironment.Standard, _cancellationToken, out _, offset: ordinal - generation.Ordinal);
+        return new SqlBoundVirtualColumn(ordinal, _columns[ordinal], bound.Value);
     }
 
     private SqlBoundExpression BindParameter(SqlParameterExpression parameter)
@@ -990,7 +1005,9 @@ internal sealed partial class SqlExpressionEvaluator
     {
         if (_projectionSources is not null && _projectionSources.TryGetValue(expression, out var source))
         {
-            return source.ColumnOrdinal is int ordinal ? ColumnCollation(ordinal) : FindCollation(source.Expression, bound: true);
+            return source.ColumnOrdinal is int ordinal ? ColumnCollation(ordinal)
+                : source.Value is SqlBoundVirtualColumn generated ? ColumnCollation(generated.Ordinal)
+                : FindCollation(source.Expression, bound: true);
         }
         if (expression is SqlCollateExpression collate)
         {

@@ -1196,13 +1196,16 @@
   <data name="SeriesOverflow" xml:space="preserve"><value>The next series value, row count or ordinality exceeds the supported range.</value></data>
   <data name="RowSourceAggregate" xml:space="preserve"><value>An aggregate is not allowed in a VALUES row or a FROM function argument.</value></data>
   <data name="RowSourceStar" xml:space="preserve"><value>A star cannot supply a VALUES cell or table function argument.</value></data>
+  <data name="VirtualDropExpression" xml:space="preserve"><value>Cannot drop the expression of virtual column '{0}' because it has no stored values.</value></data>
+  <data name="VirtualKey" xml:space="preserve"><value>Virtual column '{0}' cannot appear in an index, index predicate, INCLUDE list, primary key, unique constraint or foreign key.</value></data>
+  <data name="VirtualExpression" xml:space="preserve"><value>A virtual generation expression requires built-in types, functions and conversions throughout.</value></data>
   <data name="GeneratedMetadataInvalid" xml:space="preserve"><value>The catalog column has invalid generation metadata.</value></data>
   <data name="GeneratedExpressionInvalid" xml:space="preserve"><value>Generation expression for '{0}' must be an immutable scalar expression over ordinary columns of the same row.</value></data>
   <data name="GeneratedWrite" xml:space="preserve"><value>Column '{0}' is generated and accepts only DEFAULT.</value></data>
-  <data name="GeneratedAlter" xml:space="preserve"><value>Column '{0}' is generated. Drop its expression before changing its definition.</value></data>
+  <data name="GeneratedAlter" xml:space="preserve"><value>Column '{0}' is generated and does not allow this alteration.</value></data>
   <data name="GeneratedRequired" xml:space="preserve"><value>Column '{0}' is not a stored generated column.</value></data>
-  <data name="JointGeneratedDependency" xml:space="preserve"><value>Column '{0}.{1}.{2}' is a stored generated column or one of its inputs. The migration must keep the table's physical storage and preserve the column and its type.</value></data>
-  <data name="GeneratedDependency" xml:space="preserve"><value>Column '{0}' is used by generated column '{1}'. Drop the expression first.</value></data>
+  <data name="JointGeneratedDependency" xml:space="preserve"><value>Column '{0}.{1}.{2}' is a generated column or one of its inputs. The migration must keep the table's physical storage and preserve the column and its type.</value></data>
+  <data name="GeneratedDependency" xml:space="preserve"><value>Column '{0}' is used by generated column '{1}'. Remove the dependent generation first.</value></data>
   <data name="GeneratedReference" xml:space="preserve"><value>Foreign key '{0}' cannot assign generated column '{1}' through a referential action.</value></data>
   <data name="GenerationAssignment" xml:space="preserve"><value>Generated column '{0}' cannot be assigned an expression of type {1} to type {2}.</value></data>
 </root>
