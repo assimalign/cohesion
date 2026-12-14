@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -42,6 +43,23 @@ internal sealed class DocumentTargets : IDocumentEventsListener
         }
     }
 
+    // Queue the notification in the same order as the map mutation, including rename pairs.
+    internal event Action<RpcRequest>? Changed;
+
+    private void Bind(Uri document, QueryTarget target)
+    {
+        _targets[document.LocalPath] = target;
+        var binding = new DocumentBind(document.AbsoluteUri, target.ToolId, target.Language, target.Node);
+        Changed?.Invoke(new RpcRequest("2.0", "cohesion/document/bind",
+            Params: JsonSerializer.SerializeToElement(binding, IdeJsonContext.Default.DocumentBind)));
+    }
+
+    private void Unbind(Uri document)
+    {
+        Changed?.Invoke(new RpcRequest("2.0", "cohesion/document/unbind",
+            Params: JsonSerializer.SerializeToElement(new DocumentUnbind(document.AbsoluteUri), IdeJsonContext.Default.DocumentUnbind)));
+    }
+
     internal string NewPath(string language, string? label)
     {
         // Keep the display label separate from the opaque target id and constrain it to one path component.
@@ -65,7 +83,7 @@ internal sealed class DocumentTargets : IDocumentEventsListener
     {
         lock (_targets)
         {
-            _targets[document.LocalPath] = new QueryTarget(toolId, instruction.Language, instruction.TargetNodeId);
+            Bind(document, new QueryTarget(toolId, instruction.Language, instruction.TargetNodeId));
         }
     }
 
@@ -92,6 +110,10 @@ internal sealed class DocumentTargets : IDocumentEventsListener
     {
         lock (_targets)
         {
+            foreach (string path in _targets.Keys)
+            {
+                Unbind(new Uri(path));
+            }
             _targets.Clear();
         }
     }
@@ -100,9 +122,9 @@ internal sealed class DocumentTargets : IDocumentEventsListener
     {
         lock (_targets)
         {
-            if (e.Moniker.IsFile)
+            if (e.Moniker.IsFile && _targets.Remove(e.Moniker.LocalPath))
             {
-                _targets.Remove(e.Moniker.LocalPath);
+                Unbind(e.Moniker);
             }
         }
         return Task.CompletedTask;
@@ -112,9 +134,13 @@ internal sealed class DocumentTargets : IDocumentEventsListener
     {
         lock (_targets)
         {
-            if (e.OldMoniker.IsFile && _targets.Remove(e.OldMoniker.LocalPath, out var target) && e.Moniker.IsFile)
+            if (e.OldMoniker.IsFile && _targets.Remove(e.OldMoniker.LocalPath, out var target))
             {
-                _targets[e.Moniker.LocalPath] = target;
+                Unbind(e.OldMoniker);
+                if (e.Moniker.IsFile)
+                {
+                    Bind(e.Moniker, target);
+                }
             }
         }
         return Task.CompletedTask;
@@ -134,7 +160,7 @@ internal sealed class DocumentTargets : IDocumentEventsListener
     {
         lock (_targets)
         {
-            _targets.Clear();
+            Clear();
             if (_active is null)
             {
                 return;

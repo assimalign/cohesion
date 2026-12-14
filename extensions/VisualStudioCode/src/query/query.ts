@@ -9,10 +9,17 @@ export interface Target {
     label: string;
 }
 
+export type DocumentNotification = (method: "cohesion/document/bind" | "cohesion/document/unbind",
+    params: { uri: string } | ({ uri: string } & Omit<Target, "label">)) => void;
+
 export class Documents {
     private readonly targets = new Map<string, Target>();
 
+    constructor(private readonly notify?: DocumentNotification) {}
+
     bind(uri: string, target: Target): void {
+        const { toolId, language, targetNodeId } = target;
+        this.notify?.("cohesion/document/bind", { uri, toolId, language, targetNodeId });
         this.targets.set(uri, target);
     }
 
@@ -32,17 +39,21 @@ export class Documents {
     move(from: string, to: string): void {
         const target = this.get(from);
         if (target) {
-            this.targets.delete(from);
-            this.targets.set(to, target);
+            this.close(from);
+            this.bind(to, target);
         }
     }
 
     close(uri: string): void {
-        this.targets.delete(uri);
+        if (this.targets.delete(uri)) {
+            this.notify?.("cohesion/document/unbind", { uri });
+        }
     }
 
     clear(): void {
-        this.targets.clear();
+        for (const uri of this.targets.keys()) {
+            this.close(uri);
+        }
     }
 }
 

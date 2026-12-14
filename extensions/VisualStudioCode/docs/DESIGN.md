@@ -12,6 +12,7 @@ The shell consumes the contract's wire vocabulary and starts the host that imple
 ```mermaid
 flowchart LR
     Shell["cohesion-vscode"] -->|"stdio"| Host["Assimalign.Cohesion.Ide.Host"]
+    Shell -->|"local LSP stream"| Host
     Shell -->|"wire types"| Contract["Assimalign.Cohesion.Ide"]
     Host --> Contract
     Host --> Tool["Assimalign.Cohesion.Ide.Database"]
@@ -35,14 +36,14 @@ for new editor languages.
 - `src/` holds extension activation, session coordination, and file pickers.
 - `src/host/` holds the RPC client, message framing, and protocol types.
 - `src/tree/` shapes tree items, maps actions, and tracks branches.
+- `src/language/` connects the language client to the host's private stream.
 - `src/query/` handles query editors, document targets, and submitted ranges.
 - `src/views/` coordinates webviews, form validation, and result panels.
 - `src/web/` renders webview content and holds its styles and message types.
 
 ## Lifetime and transport
 
-Opening the tree or running **Start Host** starts the child. Loading a query file
-alone only activates editor support. Concurrent users await the same initialization.
+Opening the tree, opening a query document or running **Start Host** starts the child. Concurrent users await the same initialization.
 The extension reads `cohesion.toolSettings` once per start and sends the object in
 `cohesion/initialize`. A trusted F5 window can use the machine's absolute
 `cohesion.hostPath`. An installed extension always loads the bundled executable.
@@ -77,6 +78,21 @@ Shutdown requests `cohesion/shutdown`, sends `cohesion/exit` after the reply and
 kills a surviving child after three seconds. Each asynchronous callback checks its
 session or model before applying a response.
 
+## Language client
+
+When initialization returns `languageServer`, the bundled `vscode-languageclient`
+opens that path with Node's `net.connect`. The socket supplies both streams. The
+client selects Cohesion SQL, OQL and GQL on file and untitled documents and logs
+to the Cohesion output channel. Stop and restart dispose the old client. A new host
+provides a fresh endpoint. The editor map sends tool-channel bind and unbind
+notifications with the exact `Uri.toString()` value, including moves and clears.
+
+Syntax errors come from the language server. Run Query retains its separate
+diagnostic collection for execution errors and warnings. When either producer
+finishes, matching ranges and messages (including a parser code prefix) leave
+only the language server copy in Problems. Edits clear stale execution diagnostics.
+All Run Query messages remain available in Results.
+
 ## Presentation
 
 - A native tree caches requested branches by opaque ID. A host change or a command's
@@ -98,7 +114,7 @@ session or model before applying a response.
   links and Problems. Clicking a position uses the original binding. Positioned
   errors and warnings belong to the latest run for that document. Problems omits
   ranges that strictly contain a more precise diagnostic in the same result.
-  Results still shows every message. The next run clears Problems entries before
+  Results still shows every message. The next run clears its execution diagnostics before
   sending its request.
 - A new panel ID creates a tab. Repeated titles get a session counter. Reusing
   an ID replaces the content and invalidates outstanding page callbacks. Loading
@@ -138,7 +154,8 @@ Cohesion prerelease suffix. The host keeps its central version and NativeAOT bui
 
 The engine floor is 1.148.0 for the 1.148–1.150 releases. The published
 `@types/vscode` versions jump from 1.146.0 to 1.150.0. Pinning 1.146.0 avoids using
-APIs newer than the minimum. The lockfile pins the build tools. The vsce override
+APIs newer than the minimum. esbuild includes the runtime dependency
+`vscode-languageclient` in `dist/extension.js`. The lockfile pins the build tools. The vsce override
 uses the same patched minimatch as ESLint.
 
 The [workflow](../../../.github/workflows/extension-visualstudiocode.yml) runs native Linux

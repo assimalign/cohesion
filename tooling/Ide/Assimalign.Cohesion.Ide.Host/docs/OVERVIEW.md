@@ -8,7 +8,8 @@ x64 and Arm64 executables. The host has no NuGet package.
 
 The shell writes UTF-8 JSON-RPC 2.0 requests on stdin and reads responses, tree changes
 and progress notifications on stdout. Each message uses the LSP base protocol's
-byte-counted framing.
+byte-counted framing. A separate local stream in the same process serves LSP
+clients using the window's existing tools and live connections.
 Start with `cohesion/initialize` using contract version 1. To close an orderly session,
 request `cohesion/shutdown`, wait for the reply and send `cohesion/exit`.
 

@@ -110,10 +110,9 @@ internal static class SqlCatalogReader
 
     public static async ValueTask<SqlTableDetails> ReadTableAsync(SqlConnection connection, SqlObjectName name,
         IReadOnlyDictionary<(SqlObjectName Table, string Kind, string Name), SqlOwnership> ownership,
-        CancellationToken cancellationToken = default)
+        IReadOnlyList<SqlColumnMetadata> columns, CancellationToken cancellationToken = default)
     {
         var parameters = Parameters(name);
-        var columns = await ReadColumnsAsync(connection, name, cancellationToken).ConfigureAwait(false);
         var constraints = await connection.QueryAsync("""
             SELECT CONSTRAINT_NAME, CONSTRAINT_TYPE, IS_DEFERRABLE, INITIALLY_DEFERRED
             FROM INFORMATION_SCHEMA.TABLE_CONSTRAINTS WHERE TABLE_SCHEMA = @schema AND TABLE_NAME = @table

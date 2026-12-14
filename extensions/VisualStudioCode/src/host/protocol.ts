@@ -20,6 +20,7 @@ export interface InitializeRequest {
 export interface InitializeResult {
     contractVersion: number;
     hostVersion: string;
+    languageServer?: string;
     tools: ToolDescriptor[];
 }
 

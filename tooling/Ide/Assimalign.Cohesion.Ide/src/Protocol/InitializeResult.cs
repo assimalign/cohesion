@@ -8,7 +8,9 @@ namespace Assimalign.Cohesion.Ide;
 /// <param name="ContractVersion">Host contract version.</param>
 /// <param name="HostVersion">Host build version.</param>
 /// <param name="Tools">Available tools and query languages.</param>
+/// <param name="LanguageServer">Local LSP endpoint, omitted when no language tool is registered.</param>
 public sealed record InitializeResult(
     int ContractVersion,
     string HostVersion,
-    IReadOnlyList<ToolDescriptor> Tools);
+    IReadOnlyList<ToolDescriptor> Tools,
+    string? LanguageServer = null);

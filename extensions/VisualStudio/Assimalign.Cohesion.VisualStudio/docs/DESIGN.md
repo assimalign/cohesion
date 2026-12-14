@@ -35,13 +35,14 @@ query routing from node labels.
 - `src/Internal/Tree/` holds the Cohesion window, tree models, and command that opens the window.
 - `src/Internal/Results/` holds the Results window and its panel, form, and table models.
 - `src/Internal/Forms/` holds the modal form control and its XAML.
+- `src/Internal/Language/` connects Visual Studio's language client to the window's host.
 - `src/Internal/Documents/` defines query document types, stores document targets, and runs editor queries.
 - `src/Properties/` holds assembly attributes and error message resources.
 - `src/.vsextension/` holds the extension's string resources.
 
 ## Session lifetime
 
-Showing Cohesion starts the host lazily. The shell negotiates version 1 and refreshes only
+Showing Cohesion or activating a query document starts the host lazily. The shell negotiates version 1 and refreshes only
 the indicated branches. A manual restart disposes the prior client before starting another.
 
 ```mermaid
@@ -102,9 +103,21 @@ need no result tab. Automation names use node and field labels, action and tab t
 The host can evict retained data, in which case a paging error appears in the Cohesion window.
 
 The [editor document types](https://learn.microsoft.com/visualstudio/extensibility/visualstudio-extensibility/recipes/editor/editor)
-`Cohesion.SQL`, `Cohesion.OQL` and `Cohesion.GQL` derive from Code. Their `.csql`, `.coql` and
-`.cgql` extensions avoid SSDT's separate execution and connection UI. Phase 3 uses plain text.
-The phase 5 language server can attach to these types for coloring and completion.
+`Cohesion.SQL`, `Cohesion.OQL` and `Cohesion.GQL` derive from the VS 18.11 LSP base
+`code-languageserver-preview`. Their `.csql`, `.coql` and `.cgql` extensions avoid SSDT's
+separate execution and connection UI. The provider filters on all three document types.
+Run Query continues to use the active file name. No semantic coloring is registered.
+
+`QueryLanguageServerProvider` and the window share `ShellSession`. Both await the same
+initialization. The provider opens the local named pipe and returns an `IDuplexPipe`
+using the SDK's pipeline references. A disconnect or restart sets `Enabled` to false.
+Returning a null connection or receiving `ServerInitializationResult.Failed` also
+disables activation so Visual Studio does not repeatedly try the same endpoint.
+After the replacement host advertises an endpoint, the provider enables activation
+again. The SDK serializes these changes through its private `StartStopAsync` and
+`SetEnabledStateAsync` path. Visual Studio decides when to request the next connection.
+The document listener sends bind and unbind notifications in map mutation order,
+including both sides of a rename and all removals on restart.
 
 The Cohesion window and **View → Toolbars → Cohesion** share one toolbar with a single command,
 **Run Query**. **View → Other Windows → Cohesion** opens the window, and VS can restore it

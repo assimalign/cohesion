@@ -41,6 +41,7 @@ public sealed class ToolServerTests
         Error(repeated).ShouldBe(-32600);
         JsonElement result = initialized.GetProperty("result");
         result.GetProperty("contractVersion").GetInt32().ShouldBe(1);
+        result.TryGetProperty("languageServer", out _).ShouldBeFalse();
         result.GetProperty("hostVersion").GetString().ShouldNotBeNullOrWhiteSpace();
         JsonElement descriptor = result.GetProperty("tools").EnumerateArray().Single();
         descriptor.GetProperty("id").GetString().ShouldBe("fake");

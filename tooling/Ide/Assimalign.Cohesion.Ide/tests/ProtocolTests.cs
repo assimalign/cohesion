@@ -118,6 +118,12 @@ public sealed class ProtocolTests
             ["test"] = settings
         }), _json.InitializeRequest);
         var result = RoundTrip(new InitializeResult(1, "3", [tool]), _json.InitializeResult);
+        JsonSerializer.SerializeToElement(result, _json.InitializeResult).TryGetProperty("languageServer", out _).ShouldBeFalse();
+        var listening = result with { LanguageServer = "/tmp/private/lsp" };
+        RoundTrip(listening, _json.InitializeResult).LanguageServer.ShouldBe(listening.LanguageServer);
+        var binding = new DocumentBind("untitled:sample.csql", "test", "sql", "db");
+        RoundTrip(binding, _json.DocumentBind).ShouldBe(binding);
+        RoundTrip(new DocumentUnbind(binding.Uri), _json.DocumentUnbind).Uri.ShouldBe(binding.Uri);
         RoundTrip(new TreeChildren("test", "db"), _json.TreeChildren).Parent!.Value.Value.ShouldBe("db");
         RoundTrip(new TreeChanged("test", "db"), _json.TreeChanged).NodeId!.Value.Value.ShouldBe("db");
         var progress = RoundTrip(new ProgressNotification(JsonElement.Parse("42"), 123, 456, "Uploading"),

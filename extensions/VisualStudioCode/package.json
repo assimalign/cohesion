@@ -280,5 +280,8 @@
     "eslint": "10.17.0",
     "typescript": "5.9.3",
     "typescript-eslint": "8.75.0"
+  },
+  "dependencies": {
+    "vscode-languageclient": "12.0.0"
   }
 }

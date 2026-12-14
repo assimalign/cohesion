@@ -15,7 +15,7 @@ namespace Assimalign.Cohesion.Ide.Database;
 /// <summary>
 /// Presents local programs and manual Database connections with wire-backed query, key and blob workspaces.
 /// </summary>
-public sealed class DatabaseTool : IQueryTool
+public sealed class DatabaseTool : ILanguageTool
 {
     private static readonly ToolNode _root = new("connections", "Connections", "folder", true, "connections",
         [new("database.connection.add", "Add connection", "connection", true)]);
@@ -215,6 +215,32 @@ public sealed class DatabaseTool : IQueryTool
     }
 
     /// <inheritdoc />
+    public ValueTask<IReadOnlyList<LanguageDiagnostic>> AnalyzeAsync(LanguageDocument document,
+        CancellationToken cancellationToken = default)
+        => ValueTask.FromResult(QueryLanguageService.Analyze(document, cancellationToken));
+
+    /// <inheritdoc />
+    public ValueTask<LanguageCompletionList> CompleteAsync(LanguageDocument document, int offset,
+        CancellationToken cancellationToken = default)
+        => QueryLanguageService.CompleteAsync(document, offset, Target(document), cancellationToken);
+
+    /// <inheritdoc />
+    public ValueTask<LanguageHover?> HoverAsync(LanguageDocument document, int offset,
+        CancellationToken cancellationToken = default)
+        => QueryLanguageService.HoverAsync(document, offset, Target(document), cancellationToken);
+
+    private DatabaseWorkspace? Target(LanguageDocument document)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        if (document.TargetNodeId is not { } id)
+        {
+            return null;
+        }
+        var workspace = TryFind(id);
+        return workspace?.Database.Id == id ? workspace : null;
+    }
+
+    /// <inheritdoc />
     public IAsyncEnumerable<ToolNodeId?> WatchChangesAsync(CancellationToken cancellationToken = default)
         => _changes.Reader.ReadAllAsync(cancellationToken);
 
@@ -253,6 +279,9 @@ public sealed class DatabaseTool : IQueryTool
     }
 
     private DatabaseWorkspace Find(ToolNodeId node)
+        => TryFind(node) ?? throw ToolException.Create(ToolErrorCode.UnknownNode, ErrorMessages.NodeUnknown);
+
+    private DatabaseWorkspace? TryFind(ToolNodeId node)
     {
         if (node != default)
         {
@@ -268,6 +297,6 @@ public sealed class DatabaseTool : IQueryTool
             }
         }
 
-        throw ToolException.Create(ToolErrorCode.UnknownNode, ErrorMessages.NodeUnknown);
+        return null;
     }
 }

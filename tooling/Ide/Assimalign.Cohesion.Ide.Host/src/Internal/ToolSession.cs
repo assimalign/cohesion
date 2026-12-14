@@ -14,18 +14,23 @@ internal sealed class ToolSession
 {
     private readonly IReadOnlyList<ITool> _tools;
     private readonly ChannelWriter<byte[]> _frames;
+    private readonly Func<LanguageBindings, LanguageEndpoint> _createEndpoint;
     private readonly CancellationToken _transport;
     private readonly CancellationTokenSource _work;
     private readonly ToolRegistry _registry = new();
     private readonly Dictionary<string, PendingRequest> _pending = new(StringComparer.Ordinal);
     private readonly List<Task> _watchers = [];
+    private LanguageBindings? _bindings;
+    private LanguageEndpoint? _endpoint;
     private bool _initialized;
     private bool _stopped;
 
-    internal ToolSession(IReadOnlyList<ITool> tools, ChannelWriter<byte[]> frames, CancellationToken transport)
+    internal ToolSession(IReadOnlyList<ITool> tools, ChannelWriter<byte[]> frames,
+        Func<LanguageBindings, LanguageEndpoint> createEndpoint, CancellationToken transport)
     {
         _tools = tools;
         _frames = frames;
+        _createEndpoint = createEndpoint;
         _transport = transport;
         _work = CancellationTokenSource.CreateLinkedTokenSource(transport);
     }
@@ -120,7 +125,7 @@ internal sealed class ToolSession
         }
     }
 
-    private static RpcRequest Parse(byte[] body, out string? key)
+    internal static RpcRequest Parse(byte[] body, out string? key)
     {
         using JsonDocument document = JsonDocument.Parse(body);
         try
@@ -141,7 +146,7 @@ internal sealed class ToolSession
     }
 
     // A string id can be escaped differently in $/cancelRequest. Keep strings distinct from numbers.
-    private static string? RequestKey(JsonElement id) => id.ValueKind switch
+    internal static string? RequestKey(JsonElement id) => id.ValueKind switch
     {
         JsonValueKind.String => "s:" + id.GetString(),
         JsonValueKind.Number or JsonValueKind.Null => id.GetRawText(),
@@ -194,12 +199,20 @@ internal sealed class ToolSession
                     await cancellation.WaitAsync(cancellationToken).ConfigureAwait(false);
                 }
             }
+            else if (request.Method == "cohesion/document/bind")
+            {
+                _bindings?.Bind(ToolRegistry.Read(request, IdeJsonContext.Default.DocumentBind));
+            }
+            else if (request.Method == "cohesion/document/unbind")
+            {
+                _bindings?.Unbind(ToolRegistry.Read(request, IdeJsonContext.Default.DocumentUnbind));
+            }
             else if (request.Method == "cohesion/panel/close")
             {
                 _registry.ClosePanel(request);
             }
         }
-        catch (Exception exception) when (exception is ToolException or AggregateException or InvalidOperationException)
+        catch (Exception exception) when (exception is ToolException or AggregateException or InvalidOperationException or ArgumentException or IOException)
         {
             // Notifications never have response frames, including on parameter or callback errors.
             Console.Error.WriteLine(exception.Message);
@@ -220,6 +233,21 @@ internal sealed class ToolSession
                     throw ToolException.Create(ToolErrorCode.InvalidRequest, ErrorMessages.SessionAlreadyInitialized);
                 }
                 InitializeResult initialized = _registry.Initialize(request, _tools);
+                var bindings = new LanguageBindings(_tools);
+                if (bindings.Enabled)
+                {
+                    try
+                    {
+                        _endpoint = _createEndpoint(bindings);
+                        _bindings = bindings;
+                        initialized = initialized with { LanguageServer = _endpoint.Address };
+                    }
+                    catch (Exception error) when (error is not OutOfMemoryException)
+                    {
+                        // The tool stream is usable even when the local LSP transport is unavailable.
+                        Console.Error.WriteLine($"Language server unavailable. {error.Message.ReplaceLineEndings(" ")}");
+                    }
+                }
                 result = JsonSerializer.SerializeToElement(initialized, IdeJsonContext.Default.InitializeResult);
                 _initialized = true;
                 startWatches = true;
@@ -345,6 +373,11 @@ internal sealed class ToolSession
         catch (OperationCanceledException) when (_transport.IsCancellationRequested)
         {
         }
+        if (_endpoint is not null)
+        {
+            await _endpoint.DisposeAsync().ConfigureAwait(false);
+            _bindings = null;
+        }
         _registry.Clear();
         foreach (ITool tool in _tools)
         {
@@ -360,7 +393,7 @@ internal sealed class ToolSession
         }
     }
 
-    private static byte[] Failure(JsonElement? id, ToolErrorCode code, string message) =>
+    internal static byte[] Failure(JsonElement? id, ToolErrorCode code, string message) =>
         JsonSerializer.SerializeToUtf8Bytes(new RpcFailure(id, new RpcError((int)code, message)), IdeJsonContext.Default.RpcFailure);
 
     private sealed record PendingRequest(CancellationTokenSource Cancellation, Task Reply);

@@ -16,8 +16,8 @@ using Assimalign.Cohesion.Ide.Host;
 
 namespace Assimalign.Cohesion.Ide.Database.Tests;
 
-// The test shell only uses framed requests and the public view vocabulary. In particular,
-// all node and panel ids come from responses, even for actions on a just-created object.
+// The test shell gets all node and panel ids from framed responses. Language tests
+// call the same instance through its in-process language API using those target ids.
 internal sealed class DatabaseIde : IAsyncDisposable
 {
     private const string toolId = "cohesion.database";
@@ -35,9 +35,12 @@ internal sealed class DatabaseIde : IAsyncDisposable
     {
         _input = _responses.Reader.AsStream();
         _output = _requests.Writer.AsStream();
+        Tool = new DatabaseTool(_directory.FullName, TimeSpan.FromMilliseconds(50));
         _loop = ToolServer.RunAsync(_requests.Reader.AsStream(), _responses.Writer.AsStream(),
-            [new DatabaseTool(_directory.FullName, TimeSpan.FromMilliseconds(50))], cancellationToken);
+            [Tool], cancellationToken);
     }
+
+    internal DatabaseTool Tool { get; }
 
     internal IReadOnlyList<TreeChanged> Changes => _changes;
 

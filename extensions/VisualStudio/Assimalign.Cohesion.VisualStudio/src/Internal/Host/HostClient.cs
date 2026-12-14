@@ -149,6 +149,18 @@ internal sealed class HostClient : IAsyncDisposable
         SendAsync(new RpcRequest("2.0", "cohesion/panel/close",
             Params: JsonSerializer.SerializeToElement(request, _json.PanelClose)), cancellationToken);
 
+    internal async Task NotifyDocumentAsync(RpcRequest notification, CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            await SendAsync(notification, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception error) when (error is IOException or ObjectDisposedException or OperationCanceledException)
+        {
+            // A disconnect has its own session notification. Never replay a binding to the next host.
+        }
+    }
+
     private async Task<TResult> CallAsync<TRequest, TResult>(string method, TRequest request,
         JsonTypeInfo<TRequest> input, JsonTypeInfo<TResult> output, CancellationToken cancellationToken = default)
         where TResult : class
