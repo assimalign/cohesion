@@ -293,6 +293,66 @@ public sealed partial class DocumentCatalog
         }
     }
 
+    internal (DocumentCatalogEntry[] Entries, bool Complete) GetDocumentSample(Guid collectionId, TransactionSnapshot snapshot,
+        int limit, Action<long> reserve, CancellationToken cancellationToken)
+    {
+        // The directory is unordered. Keep only the first visible identities in scan order.
+        // Once one excess identity is visible, later larger identities need no version lookup.
+        reserve(384);
+        var first = new PriorityQueue<DocumentCatalogEntry, string>(
+            Comparer<string>.Create(static (left, right) => string.CompareOrdinal(right, left)));
+        bool complete = true;
+        int lookupNameLength = 0;
+        lock (_sync)
+        {
+            foreach (var key in _documents.Keys)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (key.CollectionId != collectionId ||
+                    !complete && string.CompareOrdinal(key.Name, first.Peek().Id) > 0) { continue; }
+
+                if (key.Name.Length > lookupNameLength)
+                {
+                    reserve(4L * (key.Name.Length - lookupNameLength));
+                    lookupNameLength = key.Name.Length;
+                }
+                if (FindDocumentVersion(collectionId, key.Name, snapshot)?.Record.Document is not { } visible) { continue; }
+                var entry = visible with { Id = key.Name };
+                if (first.Count < limit)
+                {
+                    // Account for the live and growing heap arrays before Enqueue can allocate.
+                    reserve(320);
+                    first.Enqueue(entry, key.Name);
+                }
+                else
+                {
+                    complete = false;
+                    first.EnqueueDequeue(entry, key.Name);
+                }
+            }
+        }
+
+        reserve(24L + 64L * first.Count);
+        var entries = new DocumentCatalogEntry[first.Count];
+        for (int i = entries.Length - 1; i >= 0; i--) { entries[i] = first.Dequeue(); }
+        return (entries, complete);
+    }
+
+    internal string[] GetCollectionNamesForSampling(Action<long> reserve)
+    {
+        string[] names;
+        lock (_sync)
+        {
+            // Names are borrowed from the directory. Visibility is resolved when
+            // each name is visited, through the same pinned statement snapshot.
+            reserve(96L + 8L * _collections.Count);
+            names = new string[_collections.Count];
+            _collections.Keys.CopyTo(names, 0);
+        }
+        Array.Sort(names, StringComparer.Ordinal);
+        return names;
+    }
+
     /// <summary>Creates or replaces document metadata in the supplied transaction.</summary>
     /// <param name="document">The complete document metadata and chunk head reference.</param>
     /// <param name="context">The logical transaction owning the mutation.</param>

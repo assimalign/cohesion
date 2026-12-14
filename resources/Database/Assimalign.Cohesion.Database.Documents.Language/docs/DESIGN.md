@@ -353,7 +353,7 @@ UPDATE snapshots both lists and rejects null elements. Existing AST conventions 
 Error recovery returns the ordinary empty expression instead of an incomplete MERGE, so every
 parser-returned tree can be rendered even when diagnostics are present. Array-form IN renders
 without leading grouping and preserves the parser's precedence-four operand tree. Collection
-qualification is emitted only for the two reserved system names; other names stay opaque.
+qualification is emitted only for reserved system source names. Stored collection names stay opaque.
 
 ON KEY sees only the source. ANSI ON binds both names but supports only META(target).id = expr,
 where expr can be computed before target lookup; target-dependent keys retain CK00001. Matched
@@ -1028,10 +1028,20 @@ an explicit transaction refuses it with CD04105 and aborts, including conditiona
 An OQL statement cannot name a server or switch databases. `FROM other.collection` is invalid
 syntax; quoted collection names remain a single opaque identifier. The only qualified source
 syntax is the reserved `COHESION_SCHEMA.<name>` namespace in the current database. The engine
-resolves `COHESION_SCHEMA.INDEXES` and `COHESION_SCHEMA.OBJECT_OWNERSHIP` to virtual document
-collections computed from its statement catalog snapshot. Their qualified names are
+resolves `COHESION_SCHEMA.INDEXES`, `COHESION_SCHEMA.OBJECT_OWNERSHIP`,
+`COHESION_SCHEMA.COLLECTIONS` and `COHESION_SCHEMA.FIELDS` to virtual document
+collections computed from the statement snapshot. Their qualified names are
 case-insensitive, including fully quoted names. Their document fields retain ordinary
-case-sensitive OQL path semantics. No catalog or storage dependency is added to this parser.
+case-sensitive OQL path semantics. The parser supplies the source name and binding
+without a catalog or storage dependency.
+
+`COLLECTIONS` reports visible collections and their index counts. `FIELDS` traverses
+a bounded document sample per selected collection at execution time. The engine
+recognizes equality against a literal or parameter and IN with string literals in
+top-level WHERE conjuncts on the source's `COLLECTION_NAME` field. It keeps the full
+WHERE predicate for evaluation. EXPLAIN includes the pushed collection names.
+The [system collections dialect](DIALECT.md#system-collections) defines the row shapes,
+bounds, path spelling and eligible predicates.
 
 The same source syntax is parsed in collection and index DDL so supported mutations receive the engine's
 stable `System collection '<canonical source>' is read-only.` diagnostic instead of an

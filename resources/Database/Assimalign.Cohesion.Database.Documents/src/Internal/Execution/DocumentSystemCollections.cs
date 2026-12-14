@@ -17,10 +17,14 @@ internal static class DocumentSystemCollections
 {
     internal const string Indexes = "COHESION_SCHEMA.INDEXES";
     internal const string Ownership = "COHESION_SCHEMA.OBJECT_OWNERSHIP";
+    internal const string Collections = "COHESION_SCHEMA.COLLECTIONS";
+    internal const string Fields = "COHESION_SCHEMA.FIELDS";
 
     internal static string? Find(string name)
         => string.Equals(name, Indexes, StringComparison.OrdinalIgnoreCase) ? Indexes :
-            string.Equals(name, Ownership, StringComparison.OrdinalIgnoreCase) ? Ownership : null;
+            string.Equals(name, Ownership, StringComparison.OrdinalIgnoreCase) ? Ownership :
+            string.Equals(name, Collections, StringComparison.OrdinalIgnoreCase) ? Collections :
+            string.Equals(name, Fields, StringComparison.OrdinalIgnoreCase) ? Fields : null;
 
     internal static void EnsureReadOnly(string name, Location? location = null)
     {
@@ -30,7 +34,13 @@ internal static class DocumentSystemCollections
         }
     }
 
-    internal static IEnumerable<JsonElement> Enumerate(DocumentDatabase database, TransactionSnapshot snapshot,
+    internal static IEnumerable<JsonElement> Enumerate(DocumentDatabase database, DocumentOperation operation,
+        DocumentSystemCollectionPlan plan, CancellationToken cancellationToken, DocumentNestedExecutionContext? nested = null)
+        => plan is DocumentFieldSamplePlan fields
+            ? DocumentFieldSamples.Enumerate(database, operation, fields.CollectionFilter, nested, cancellationToken)
+            : Enumerate(database, operation.Context.Snapshot, plan.Name, cancellationToken);
+
+    private static IEnumerable<JsonElement> Enumerate(DocumentDatabase database, TransactionSnapshot snapshot,
         string name, CancellationToken cancellationToken)
     {
         // Every lookup uses the same statement snapshot, including a transaction's
@@ -41,6 +51,10 @@ internal static class DocumentSystemCollections
             if (name == Ownership)
             {
                 yield return OwnershipDocument(database.Name.ToString(), collection);
+            }
+            else if (name == Collections)
+            {
+                yield return CollectionDocument(database.Name.ToString(), collection, database.Catalog.GetIndexes(collection.Id, snapshot).Count);
             }
             else
             {
@@ -84,11 +98,32 @@ internal static class DocumentSystemCollections
             writer.WriteString("COLLECTION_NAME", collection.Name);
             writer.WriteString("OBJECT_TYPE", "COLLECTION");
             writer.WriteString("OBJECT_NAME", collection.Name);
-            writer.WriteString("OWNER", collection.Owner == DatabaseObjectOwner.Schema ? "Schema" : "Adhoc");
-            writer.WriteString("OWNING_SCHEMA", collection.OwningSchema);
+            WriteOwner(writer, collection);
             writer.WriteEndObject();
         }
         using var document = JsonDocument.Parse(buffer.WrittenMemory);
         return document.RootElement.Clone();
+    }
+
+    private static JsonElement CollectionDocument(string database, DocumentCollectionMetadata collection, int indexCount)
+    {
+        var buffer = new ArrayBufferWriter<byte>();
+        using (var writer = new Utf8JsonWriter(buffer))
+        {
+            writer.WriteStartObject();
+            writer.WriteString("COLLECTION_CATALOG", database);
+            writer.WriteString("COLLECTION_NAME", collection.Name);
+            WriteOwner(writer, collection);
+            writer.WriteNumber("INDEX_COUNT", indexCount);
+            writer.WriteEndObject();
+        }
+        using var document = JsonDocument.Parse(buffer.WrittenMemory);
+        return document.RootElement.Clone();
+    }
+
+    private static void WriteOwner(Utf8JsonWriter writer, DocumentCollectionMetadata collection)
+    {
+        writer.WriteString("OWNER", collection.Owner == DatabaseObjectOwner.Schema ? "Schema" : "Adhoc");
+        writer.WriteString("OWNING_SCHEMA", collection.OwningSchema);
     }
 }
