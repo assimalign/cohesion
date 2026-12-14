@@ -143,6 +143,24 @@ public sealed class BlobClientEventSourceTests
             .ShouldNotContain(value => value.Contains("secret", StringComparison.Ordinal));
     }
 
+    [Theory(DisplayName = "Cohesion Test [Blob.Client] - Container listing: Emits a database-scoped transfer start and stop")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Transfers_ContainerListing_ShouldReportItsOperation(bool tcp)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        await using var harness = await BlobClientTestHarness.StartAsync(timeout.Token, tcp);
+        using var recorder = new BlobClientEventRecorder();
+        await using var connection = await harness.Client.ConnectAsync(timeout.Token);
+
+        await foreach (var _ in connection.GetContainersAsync(timeout.Token)) { }
+
+        var events = recorder.Events.Where(e => Equals(e.Payload?[0], "app")).ToArray();
+        events.Select(e => e.EventName).ShouldBe(["TransferStart", "TransferStop"]);
+        events[0].Payload.ShouldBe(["app", "ListContainers", ""]);
+        events[1].Payload!.Take(5).ShouldBe(["app", "ListContainers", "", "Success", 0L]);
+    }
+
     [Fact(DisplayName = "Cohesion Test [Database.Blob.Client] - BlobClientEventSource: Should close a download its caller abandoned, and a cancelled transfer, with a Cancelled stop and no failure")]
     public async Task Transfers_AbandonedOrCancelled_ShouldWriteACancelledStop()
     {

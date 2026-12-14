@@ -392,6 +392,7 @@ internal sealed class BlobDatabaseServerSession : DatabaseServerSession
                 case (ProtocolMessageType)BlobProtocolMessageType.Delete:
                 case (ProtocolMessageType)BlobProtocolMessageType.GetProperties:
                 case (ProtocolMessageType)BlobProtocolMessageType.List:
+                case (ProtocolMessageType)BlobProtocolMessageType.ListContainers:
                     // Soft stop permits the entire active exchange to finish, including publication.
                     if (!await ExecuteAsync(frame.Value, _lifetimeSource.Token).ConfigureAwait(false))
                     {
@@ -478,6 +479,10 @@ internal sealed class BlobDatabaseServerSession : DatabaseServerSession
                     await CompleteAsync(count, cancellationToken).ConfigureAwait(false);
                     break;
                 }
+                case BlobProtocolMessageType.ListContainers:
+                    BlobListContainersMessage.Decode(frame.Payload.Span);
+                    await ListContainersAsync(session, cancellationToken).ConfigureAwait(false);
+                    break;
             }
             return true;
         }
@@ -658,6 +663,32 @@ internal sealed class BlobDatabaseServerSession : DatabaseServerSession
         }
         if (total != properties.Length) { throw new ProtocolException(ErrorMessages.DownloadLengthInvalid); }
         return total;
+    }
+
+    private async ValueTask ListContainersAsync(BlobDatabaseSession session, CancellationToken cancellationToken)
+    {
+        var database = session.Database;
+        long count = await database.RunAsync(session, async operation =>
+        {
+            long rows = 0;
+            var snapshot = operation.Context.Snapshot;
+            foreach (var container in database.Catalog.EnumerateContainers(snapshot, cancellationToken))
+            {
+                operation.EnsureActive();
+                bool schemaOwned = container.Owner == DatabaseObjectOwner.Schema;
+                var properties = new BlobContainerProperties
+                {
+                    Name = container.Name,
+                    Owner = schemaOwned ? nameof(DatabaseObjectOwner.Schema) : nameof(DatabaseObjectOwner.Adhoc),
+                    OwningSchema = schemaOwned ? container.OwningSchema : null,
+                };
+                await WriteFrameAsync((ProtocolMessageType)BlobProtocolMessageType.ContainerProperties,
+                    new BlobContainerPropertiesMessage(properties).Encode(), cancellationToken).ConfigureAwait(false);
+                rows = checked(rows + 1);
+            }
+            return rows;
+        }, cancellationToken).ConfigureAwait(false);
+        await CompleteAsync(count, cancellationToken).ConfigureAwait(false);
     }
 
     private ValueTask PropertiesAsync(BlobProperties properties, CancellationToken cancellationToken)

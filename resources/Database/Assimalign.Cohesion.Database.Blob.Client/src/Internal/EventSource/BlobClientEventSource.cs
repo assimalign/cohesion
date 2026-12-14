@@ -20,7 +20,7 @@ namespace Assimalign.Cohesion.Database.Blob.Client.Internal;
 /// </para>
 /// <para>
 /// <c>operation</c> names the public member: <c>Upload</c>, <c>Download</c>, <c>Delete</c>,
-/// <c>GetProperties</c> or <c>List</c>; <c>bytes</c> is the content an upload sent or a download
+/// <c>GetProperties</c>, <c>List</c> or <c>ListContainers</c>; <c>bytes</c> is the content an upload sent or a download
 /// received, and zero for the metadata operations and for a transfer that did not complete. A
 /// download ends when its copy does, which can be after <see cref="BlobConnection.DownloadAsync"/>
 /// returned its stream: <c>Success</c> once its last chunk is verified, <c>Cancelled</c> when its

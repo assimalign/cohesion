@@ -212,18 +212,26 @@ These adapters do not control connection health or intercept errors from caller-
 coordination, content buffering, cancellation, and connection release belong to the shared client.
 
 Delete accepts only an operation completion count of zero or one. Properties accepts a single
-matching item followed by completion(1), or completion(0) for absence. Listings yield metadata
-through another one-slot queue, validating prefix membership and the final item count.
+matching item followed by completion(1), or completion(0) for absence. `GetBlobsAsync`
+validates prefix membership. `GetContainersAsync` sends an empty `ListContainers` request
+and yields `BlobContainerProperties` in ordinal name order. The server supplies `Name`, `Owner`
+(`Adhoc` or `Schema`) and `OwningSchema` (null for `Adhoc`) from the handshake database's session
+snapshot. Both listings yield through a one-slot queue and verify the final item count.
 Early enumeration disposal cancels the producer and invalidates an unfinished exchange. The
 metadata protocol has no per-item acknowledgement; this client bounds its own queue, but a
 transport without backpressure may buffer an entire listing. Blob content retains its explicit
 one-chunk acknowledgement window regardless of transport behavior.
 
-Every server error, including ordinary missing-container or overwrite rejection, closes the
-connection. Rent another connection to continue. Missing blob properties and deletion misses
-are normal null/false results; downloading a missing blob is an error. Local malformed frames,
+Every server error closes the connection. An operation on a missing container returns
+`ExecutionFailure` and closes its connection. Rent another connection to continue. Missing blob
+properties and deletion misses are normal null/false results; downloading a missing blob is an error. Local malformed frames,
 ordering mistakes, and truncation map to `ProtocolViolation`; transport failures map to `Internal`.
 Deadline behavior comes from supplied cancellation tokens and server lifecycle options.
+
+Container listing requires `blob.container-list` in the startup agreement. When an older
+server omits it, the client reports `BlobClientException` with `ExecutionFailure` and message
+code `CB07001` before sending a request. The connection remains available for baseline operations.
+The engine handles container creation through the builder or a session and container drop through a session.
 
 A failed dial is the one transport failure with its own code. It reaches `ConnectAsync` as the
 core's `DatabaseClientException` with `ProtocolErrorCode.ConnectionFailure` (owner decision 39;
@@ -239,7 +247,7 @@ Start and stop carry the `Transfers` keyword (`0x1`).
 
 | Id | Event | Level | Keyword | Payload |
 | --- | --- | --- | --- | --- |
-| 1 | `TransferStart` | Verbose | `Transfers` | `database`, `operation` (`Upload`, `Download`, `Delete`, `GetProperties` or `List`), `container` |
+| 1 | `TransferStart` | Verbose | `Transfers` | `database`, `operation` (`Upload`, `Download`, `Delete`, `GetProperties`, `List` or `ListContainers`), `container` (empty for `ListContainers`) |
 | 2 | `TransferStop` | Verbose | `Transfers` | `database`, `operation`, `container`, `status` (`Success`, `Error` or `Cancelled`), `bytes` (the content an upload sent or a download received; zero otherwise and for a transfer that did not complete), `durationMilliseconds` |
 | 3 | `TransferFailed` | Error | — | `database`, `operation`, `container`, `code` (the wire code; empty for an uncoded failure), `exceptionType`, `durationMilliseconds` |
 | 4 | `ListCleanupFailed` | Warning | — | `database`, `container`, `code`, `exceptionType` |

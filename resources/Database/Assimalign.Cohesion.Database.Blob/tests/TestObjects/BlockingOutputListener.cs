@@ -18,12 +18,14 @@ internal sealed class BlockingOutputListener : DuplexConnectionListener
     private readonly InMemoryConnectionListener _inner = new();
     private readonly int _blockedFlush;
     private readonly bool _holdOutputAfterAbort;
+    private readonly bool _continueAfterRelease;
     private readonly TaskCompletionSource<BlockingConnection> _accepted = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-    internal BlockingOutputListener(int blockedFlush, bool holdOutputAfterAbort = false)
+    internal BlockingOutputListener(int blockedFlush, bool holdOutputAfterAbort = false, bool continueAfterRelease = false)
     {
         _blockedFlush = blockedFlush;
         _holdOutputAfterAbort = holdOutputAfterAbort;
+        _continueAfterRelease = continueAfterRelease;
     }
 
     private readonly TaskCompletionSource<BlockingConnection> _secondAccepted = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -40,7 +42,7 @@ internal sealed class BlockingOutputListener : DuplexConnectionListener
 
     protected override async ValueTask<IDuplexConnection> AcceptCoreAsync(CancellationToken cancellationToken = default)
     {
-        var connection = new BlockingConnection(await _inner.AcceptAsync(cancellationToken), _blockedFlush, _holdOutputAfterAbort);
+        var connection = new BlockingConnection(await _inner.AcceptAsync(cancellationToken), _blockedFlush, _holdOutputAfterAbort, _continueAfterRelease);
         if (Interlocked.Increment(ref _accepts) == 1) { _accepted.TrySetResult(connection); }
         else { _secondAccepted.TrySetResult(connection); }
         return connection;
@@ -61,11 +63,11 @@ internal sealed class BlockingOutputListener : DuplexConnectionListener
         private int _flushes;
         private int _completions;
 
-        internal BlockingConnection(IDuplexConnection inner, int blockedFlush, bool holdOutputAfterAbort)
+        internal BlockingConnection(IDuplexConnection inner, int blockedFlush, bool holdOutputAfterAbort, bool continueAfterRelease)
         {
             _inner = inner;
             _holdOutputAfterAbort = holdOutputAfterAbort;
-            _output = new BlockingWriter(this, inner.Output, blockedFlush);
+            _output = new BlockingWriter(this, inner.Output, blockedFlush, continueAfterRelease);
             _input = new DrainReader(this, inner.Input);
         }
 
@@ -142,12 +144,14 @@ internal sealed class BlockingOutputListener : DuplexConnectionListener
             private readonly BlockingConnection _owner;
             private readonly PipeWriter _inner;
             private readonly int _blockedFlush;
+            private readonly bool _continueAfterRelease;
 
-            internal BlockingWriter(BlockingConnection owner, PipeWriter inner, int blockedFlush)
+            internal BlockingWriter(BlockingConnection owner, PipeWriter inner, int blockedFlush, bool continueAfterRelease)
             {
                 _owner = owner;
                 _inner = inner;
                 _blockedFlush = blockedFlush;
+                _continueAfterRelease = continueAfterRelease;
             }
 
             public override void Advance(int bytes) => _inner.Advance(bytes);
@@ -162,7 +166,10 @@ internal sealed class BlockingOutputListener : DuplexConnectionListener
                 if (Interlocked.Increment(ref _owner._flushes) == Math.Abs(_blockedFlush))
                 {
                     await _owner.BlockAsync(_blockedFlush < 0 ? cancellationToken : CancellationToken.None);
-                    throw new ConnectionAbortedException("The controlled transport was aborted during its flush.");
+                    if (!_continueAfterRelease)
+                    {
+                        throw new ConnectionAbortedException("The controlled transport was aborted during its flush.");
+                    }
                 }
                 return await _inner.FlushAsync(cancellationToken);
             }

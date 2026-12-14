@@ -2,7 +2,8 @@
 
 The Blob.Client process test builds and copies this executable automatically. It
 runs a file-backed Blob engine, generic server and typed client together over
-Connections.InMemory with a 64 MiB managed heap cap. A generated 256 MiB + 123 byte
+Connections.InMemory with a 64 MiB managed heap cap. The client discovers the
+builder-declared container and verifies its schema ownership over the wire. A generated 256 MiB + 123 byte
 nonseekable source uploads through the wire and downloads into incremental SHA-256
 verification; neither direction has a whole-object buffer.
 

@@ -1,4 +1,5 @@
 using System;
+using System.Threading;
 using System.Threading.Tasks;
 
 using Shouldly;
@@ -37,9 +38,12 @@ internal sealed class BlobProtocolClient : IAsyncDisposable
     public Task SendAsync(BlobProtocolMessageType type, ReadOnlyMemory<byte> payload = default)
         => SendAsync((ProtocolMessageType)type, payload);
 
-    public async Task<ProtocolFrame?> ReadAsync(int timeoutSeconds = 10)
+    public Task<ProtocolFrame?> ReadAsync(int timeoutSeconds = 10)
+        => ReadAsync(TestTimeout.Token(timeoutSeconds));
+
+    public async Task<ProtocolFrame?> ReadAsync(CancellationToken token)
     {
-        ProtocolFrame? frame = await _reader.ReadFrameAsync(TestTimeout.Token(timeoutSeconds));
+        ProtocolFrame? frame = await _reader.ReadFrameAsync(token);
         // After observing the server's EOF, close the peer half so terminal drains can join.
         if (frame is null) { await _connection.Output.CompleteAsync(); }
         return frame;
@@ -60,12 +64,22 @@ internal sealed class BlobProtocolClient : IAsyncDisposable
     /// <summary>
     /// Runs the startup → authenticate → ready handshake to completion.
     /// </summary>
-    public async Task HandshakeAsync(string database = BlobServerHarness.DatabaseName, string principal = "tester")
+    public async Task HandshakeAsync(string database = BlobServerHarness.DatabaseName, string principal = "tester",
+        bool containerListing = false)
     {
-        await SendAsync(ProtocolMessageType.Startup, new ProtocolStartupMessage(ProtocolVersion.Current, database, principal).Encode());
+        var startup = new ProtocolStartupMessage(ProtocolVersion.Current, database, principal);
+        if (containerListing)
+        {
+            startup = startup with { Capabilities = ["blob.container-list"] };
+        }
+        await SendAsync(ProtocolMessageType.Startup, startup.Encode());
         await ExpectAsync(ProtocolMessageType.Authenticate);
         await SendAsync(ProtocolMessageType.AuthenticateResponse);
-        await ExpectAsync(ProtocolMessageType.Ready);
+        var ready = await ExpectAsync(ProtocolMessageType.Ready);
+        if (containerListing)
+        {
+            ProtocolReadyMessage.Decode(ready.Payload.Span).Capabilities.ShouldBe(["blob.container-list"]);
+        }
     }
 
     public async ValueTask DisposeAsync()

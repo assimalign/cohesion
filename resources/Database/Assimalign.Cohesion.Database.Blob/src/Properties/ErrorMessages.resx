@@ -102,4 +102,6 @@
   <data name="RootModeChangeFailed" xml:space="preserve">
     <value>This account cannot change the mode of engine root directory '{0}' from {1} to 0700. Use 0700 or 0750, with no group write and no access to others. Point RootPath at a new subdirectory, which the engine creates with mode 0700, or make this account the directory's owner and run chmod 700 "{0}".</value>
   </data>
+  <data name="DatabaseContainerConfigurationEnded" xml:space="preserve"><value>Blob container declarations are frozen after the database configuration callback ends.</value></data>
+  <data name="DatabaseContainerAlreadyDeclared" xml:space="preserve"><value>Blob database '{0}' already declares container '{1}'.</value></data>
 </root>

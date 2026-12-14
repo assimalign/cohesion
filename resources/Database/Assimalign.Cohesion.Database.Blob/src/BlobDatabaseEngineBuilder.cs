@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Frozen;
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -25,8 +27,9 @@ namespace Assimalign.Cohesion.Database.Blob;
 /// <see cref="AddServer(Action{BlobDatabaseServerOptions})"/> and
 /// <see cref="AddServer(Func{BlobDatabaseEngine, DatabaseServer})"/> products (servers are created
 /// stopped), and composition is frozen; (4) each
-/// declared database is opened, or created when it does not exist, in declaration order; (5) the
-/// engine is returned. A failure in phases 2 to 4 disposes the engine, with its servers, workers and
+/// declared database is opened, or created when it does not exist, in declaration order, and its
+/// container declarations are provisioned before the engine is returned. A failure in phases 2 to
+/// 4 disposes the engine, with its servers, workers and
 /// open databases, before the build throws.
 /// </para>
 /// <para>
@@ -58,6 +61,7 @@ public sealed class BlobDatabaseEngineBuilder
 {
     private readonly DatabaseEngineBuilderState<BlobDatabaseEngine> _state;
     private readonly BlobDatabaseEngineOptions _options = new();
+    private readonly Dictionary<DatabaseName, Action<BlobDatabaseBuilder>> _configureDatabases = new();
 
     /// <summary>Initializes a builder for the engine of that name.</summary>
     /// <param name="name">The engine name.</param>
@@ -90,6 +94,7 @@ public sealed class BlobDatabaseEngineBuilder
     /// exist, before the engine is returned.
     /// </summary>
     /// <param name="name">The database name, written once.</param>
+    /// <param name="configure">Declares the database's containers. Invoked once during the build.</param>
     /// <returns>This builder.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="name"/> is null.</exception>
     /// <exception cref="ArgumentException">
@@ -106,9 +111,13 @@ public sealed class BlobDatabaseEngineBuilder
     /// The declaration owns the database: the built engine refuses to drop it
     /// (<see cref="DatabaseObjectLockedException"/>, owner decision 56 of 2026-10-09).
     /// </remarks>
-    public BlobDatabaseEngineBuilder AddDatabase(string name)
+    public BlobDatabaseEngineBuilder AddDatabase(string name, Action<BlobDatabaseBuilder>? configure = null)
     {
         _state.AddDatabase(name);
+        if (configure is not null)
+        {
+            _configureDatabases.Add(new DatabaseName(name), configure);
+        }
         return this;
     }
 
@@ -180,7 +189,7 @@ public sealed class BlobDatabaseEngineBuilder
     }
 
     /// <summary>
-    /// Builds the engine, then opens or creates every declared database: <see cref="BuildAsync"/>,
+    /// Builds the engine, opening or creating every declared database and provisioning its containers. <see cref="BuildAsync"/> is
     /// bridged on the thread pool, so the caller's synchronization context is never captured.
     /// </summary>
     /// <returns>The operational engine, every declared database open and its servers still stopped.</returns>
@@ -194,7 +203,7 @@ public sealed class BlobDatabaseEngineBuilder
 
     /// <summary>
     /// Freezes composition, builds the engine with its workers and servers, and opens or creates
-    /// every declared database before it returns.
+    /// every declared database and provisions its containers before it returns.
     /// </summary>
     /// <param name="cancellationToken">Observed before the engine is created and before each declared database.</param>
     /// <returns>The operational engine, every declared database open and its servers still stopped.</returns>
@@ -231,8 +240,24 @@ public sealed class BlobDatabaseEngineBuilder
 
         // Phase 4: each declared database, in declaration order; a failure disposes the engine.
         await _state.ProvisionDatabasesAsync(engine, engine.Declare, cancellationToken).ConfigureAwait(false);
+        try
+        {
+            foreach (var name in engine.DeclaredDatabases)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var containers = _configureDatabases.TryGetValue(name, out var configure)
+                    ? new BlobDatabaseBuilder(name).Configure(configure)
+                    : FrozenSet<string>.Empty;
+                var database = await engine.OpenDatabaseAsync(name, cancellationToken).ConfigureAwait(false);
+                await database.ProvisionContainersAsync(containers, cancellationToken).ConfigureAwait(false);
+            }
+        }
+        catch (Exception failure) when (failure is not OutOfMemoryException)
+        {
+            await _state.AbortAsync(failure).ConfigureAwait(false);
+            throw;
+        }
 
-        // Phase 5.
         return engine;
     }
 
