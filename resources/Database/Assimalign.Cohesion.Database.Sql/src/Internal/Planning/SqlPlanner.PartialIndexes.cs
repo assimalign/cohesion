@@ -21,9 +21,10 @@ internal sealed partial class SqlPlanner
             : _catalog.ContainsPartialIndex(tableObjectId);
 
     private string? ProvePartialIndex(SqlCatalogTable table, SqlCatalogIndex index,
-        IReadOnlyList<SqlBoundExpression> restrictions, int offset = 0)
+        IReadOnlyList<SqlBoundExpression> restrictions, out bool containsJsonbOperator, int offset = 0)
     {
-        var predicate = SqlPartialIndexPredicate.Bind(table, index, _catalog.DefaultCollation, _functions, _cancellationToken);
+        var predicate = SqlPartialIndexPredicate.Bind(table, index, _catalog.DefaultCollation, _functions, _cancellationToken,
+            out containsJsonbOperator);
         var proof = SqlPredicateImplication.Prove(predicate, restrictions, offset, _cancellationToken);
         return proof is null ? null : SqlPredicateImplication.Describe(proof, table.Columns, offset);
     }

@@ -269,6 +269,17 @@ internal static class SqlDefinitionBinder
         }
     }
 
+    internal static bool CallsJsonbOperator(IReadOnlyList<string> signatures, SqlFunctionEnvironment environment)
+    {
+        if (signatures.Count == 0) { return false; }
+        foreach (var function in environment.Catalog)
+        {
+            if (function is SqlExpressionFunction { UsesJsonbOperators: true } scalar &&
+                signatures.Contains(Key(scalar), StringComparer.OrdinalIgnoreCase)) { return true; }
+        }
+        return false;
+    }
+
     internal static SqlExpressionFunction Bind(SqlCatalogFunction function, SqlFunctionEnvironment environment, Collation collation,
         CancellationToken cancellationToken, bool notNullCheck = false, SqlBindingContext bindingContext = SqlBindingContext.Function,
         SqlCatalog? catalog = null, bool revalidate = false)
@@ -282,6 +293,11 @@ internal static class SqlDefinitionBinder
             throw Refuse(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SqlDefinitionBinderBindSqlPlanning, function.Name), location);
         }
         var expression = SqlPersistedExpression.Load(function.Body, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.FunctionSubject, function.Name));
+        bool usesJsonbOperators = SqlViewQuery.Nodes(expression).Any(static node =>
+            node is SqlBinaryExpression binary && SqlJsonbOperators.IsOperator(binary.Operator)) ||
+            CallsJsonbOperator(function.BodyFunctionCalls, environment) ||
+            result.Check is SqlExpressionFunction { UsesJsonbOperators: true } ||
+            types.Any(static type => type.Check is SqlExpressionFunction { UsesJsonbOperators: true });
         if (expression is SqlSubqueryExpression scalar && catalog is not null)
         {
             var volatility = Volatility(function.Volatility, location);
@@ -301,6 +317,7 @@ internal static class SqlDefinitionBinder
                 new SqlBoundConstant(null))
             {
                 Query = query, ReadsRelation = true, ResultSet = resultSet,
+                UsesJsonbOperators = usesJsonbOperators,
                 Nesting = SqlFunctionNesting.Measure(expression, function.BodyFunctionCalls, environment.Catalog).Max(query.ViewNesting),
             };
         }
@@ -339,6 +356,7 @@ internal static class SqlDefinitionBinder
         {
             ReadsRelation = function.BodyFunctionCalls.Any(identity => environment.Catalog.OfType<SqlExpressionFunction>()
                 .Any(callee => callee.ReadsRelation && Key(callee).Equals(identity, StringComparison.OrdinalIgnoreCase))),
+            UsesJsonbOperators = usesJsonbOperators,
             Nesting = SqlFunctionNesting.Measure(expression, function.BodyFunctionCalls, environment.Catalog),
         };
 

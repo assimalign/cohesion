@@ -9,6 +9,38 @@ namespace Assimalign.Cohesion.Database.Sql.Client.Tests;
 
 public sealed class SqlJsonWireTests
 {
+    [Theory(DisplayName = "Cohesion Test [Sql.Client] - JSONB operators bind both operands over InMemory and TCP")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task QueryAsync_JsonbOperatorParameters_ShouldReturnBooleanResultsAsync(bool tcp)
+    {
+        await using var harness = await SqlClientTestHarness.StartAsync(tcp: tcp);
+        await using var connection = await harness.Client.ConnectAsync(SqlClientTestHarness.Timeout());
+        var command = new SqlCommand("""
+            SELECT @document::JSONB@>@needle::JSONB, @needle::JSONB<@@document::JSONB,
+                   @document::JSONB?@key, @document::JSONB?|@keys::JSONB, @document::JSONB?&@keys::JSONB
+            """);
+        command.Parameters.Add("document", """{"a":[1,2],"b":0}""");
+        command.Parameters.Add("needle", """{"a":[2.0]}""");
+        command.Parameters.Add("key", "a");
+        command.Parameters.Add("keys", """["a","b",null]""");
+
+        var result = await connection.QueryAsync(command, SqlClientTestHarness.Timeout());
+
+        result.Columns.Count.ShouldBe(5);
+        result.Columns.ShouldAllBe(column => column.Type == Types.DatabaseType.Boolean);
+        var first = result.ShouldHaveSingleItem();
+        Enumerable.Range(0, 5).Select(index => first[index]).ShouldBe(new object?[] { true, true, true, true, true });
+
+        command.Parameters["document"] = """{"b":0}""";
+        var second = (await connection.QueryAsync(command, SqlClientTestHarness.Timeout())).ShouldHaveSingleItem();
+        Enumerable.Range(0, 5).Select(index => second[index]).ShouldBe(new object?[] { false, false, false, true, false });
+
+        command.Parameters["document"] = null;
+        var third = (await connection.QueryAsync(command, SqlClientTestHarness.Timeout())).ShouldHaveSingleItem();
+        Enumerable.Range(0, 5).Select(index => third[index]).ShouldAllBe(value => value == null);
+    }
+
     [Theory(DisplayName = "Cohesion Test [Sql.Client] - SQL types normalize text parameters over each transport")]
     [InlineData(false, false)]
     [InlineData(false, true)]

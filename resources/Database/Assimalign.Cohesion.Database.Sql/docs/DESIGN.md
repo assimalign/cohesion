@@ -10164,6 +10164,43 @@ A key-only projection cannot recover the original scale. Heap and INCLUDE payloa
 retain it, as do spilled hash groups and sort rows. The dialect specifies how to
 apply the count, type, member and number comparisons in order.
 
+## JSONB containment and existence
+
+Containment and existence bind to ordinary binary expression nodes and return
+BOOLEAN with strict SQL NULL propagation. Binding checks operand SQL types as
+for JSONB comparisons. Evaluation reads admitted JSONB cells and gets each
+parameter through its existing bound operand. The JSONB key-array signature
+accepts strings and JSON null entries, which correspond to PostgreSQL's text
+array elements and skipped nulls.
+
+Containment compares canonical object members with a merge walk in their
+decoded length and UTF-8 order. It searches arrays for an independent match
+for each required element and descends only through matching containers. The
+root scalar exception searches only the immediate children of a root array.
+Canonical escaping makes byte equality sufficient for two JSONB strings.
+Canonical decimal numbers drop their display scale when matched, the same
+numeric identity used by the structural comparator. Existence checks names
+and string elements with ordinal equality. [PostgreSQL 16.15 `jsonb_op.c`](https://github.com/postgres/postgres/blob/REL_16_15/src/backend/utils/adt/jsonb_op.c#L19-L149) · [PostgreSQL 16.15 `JsonbDeepContains`](https://github.com/postgres/postgres/blob/REL_16_15/src/backend/utils/adt/jsonb_util.c#L1057-L1295).
+
+The statement's SQL/JSON scope reserves document and comparison workspace
+and releases it when the operator returns. Document bytes, visited elements
+and comparison lengths count toward the shared one-million-visit work limit. That limit also
+bounds repeated array searches, and work charging checks cancellation. The
+JSONB reader's 128-level limit bounds recursion through both operands.
+
+The syntax renderer writes the operator with its generic precedence. The same
+canonical SQL fields persist the expression for views, defaults, generation,
+CHECK, partial predicates and SQL function bodies. Partial-index implication
+compares the bound operator and both operands through existing expression
+identity, including representation and parameter provenance. Seek predicates,
+comparison inference and join keys admit only their existing comparison
+operators. A JSONB operator inside an ordinary comparison operand also stays
+in the residual. The function binder retains this information for SQL function
+bodies and propagates it through stored calls, so constant folding and index
+bound evaluation leave those calls to execution. Identical predicate identity can make a partial index eligible
+for a separate seek key. The existing plan cache's operator whitelist routes
+these expressions through ordinary binding and execution.
+
 ## SQL/JSON path execution (#1722, #1798)
 
 `SqlJsonFunctionExpression.Passing` holds ordered pairs of names and SQL

@@ -85,4 +85,29 @@ public enum SqlBinaryOperator
 
     /// <summary>Negated case-insensitive regular-expression match (<c>!~*</c>).</summary>
     RegexNotMatchInsensitive,
+
+    /// <summary>
+    /// JSONB containment (<c>@&gt;</c>).
+    /// </summary>
+    JsonContains,
+
+    /// <summary>
+    /// JSONB inverse containment (<c>&lt;@</c>).
+    /// </summary>
+    JsonContainedBy,
+
+    /// <summary>
+    /// JSONB top-level string or key existence (<c>?</c>).
+    /// </summary>
+    JsonExists,
+
+    /// <summary>
+    /// JSONB existence of any supplied string or key (<c>?|</c>).
+    /// </summary>
+    JsonExistsAny,
+
+    /// <summary>
+    /// JSONB existence of all supplied strings or keys (<c>?&amp;</c>).
+    /// </summary>
+    JsonExistsAll,
 }

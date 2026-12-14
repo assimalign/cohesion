@@ -499,6 +499,8 @@ public static partial class SqlExpressionRenderer
         SqlBinaryExpression { Operator: SqlBinaryOperator.BitwiseAnd or SqlBinaryOperator.BitwiseOr
             or SqlBinaryOperator.BitwiseXor or SqlBinaryOperator.ShiftLeft or SqlBinaryOperator.ShiftRight
             or SqlBinaryOperator.JsonAccess or SqlBinaryOperator.JsonTextAccess or SqlBinaryOperator.RegexMatch
+            or SqlBinaryOperator.JsonContains or SqlBinaryOperator.JsonContainedBy or SqlBinaryOperator.JsonExists
+            or SqlBinaryOperator.JsonExistsAny or SqlBinaryOperator.JsonExistsAll
             or SqlBinaryOperator.RegexMatchInsensitive or SqlBinaryOperator.RegexNotMatch or SqlBinaryOperator.RegexNotMatchInsensitive } => concatLevel,
         SqlBinaryExpression binary => throw new NotSupportedException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ExpressionRendererLevelNotSupported, binary.Operator)),
         SqlUnaryExpression { Operator: SqlUnaryOperator.BitwiseNot } => concatLevel,
@@ -566,6 +568,11 @@ public static partial class SqlExpressionRenderer
         SqlBinaryOperator.RegexNotMatchInsensitive => "!~*",
         SqlBinaryOperator.JsonAccess => "->",
         SqlBinaryOperator.JsonTextAccess => "->>",
+        SqlBinaryOperator.JsonContains => "@>",
+        SqlBinaryOperator.JsonContainedBy => "<@",
+        SqlBinaryOperator.JsonExists => "?",
+        SqlBinaryOperator.JsonExistsAny => "?|",
+        SqlBinaryOperator.JsonExistsAll => "?&",
         SqlBinaryOperator.Equal => "=",
         SqlBinaryOperator.NotEqual => "<>",
         SqlBinaryOperator.LessThan => "<",
