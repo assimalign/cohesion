@@ -10164,59 +10164,82 @@ A key-only projection cannot recover the original scale. Heap and INCLUDE payloa
 retain it, as do spilled hash groups and sort rows. The dialect specifies how to
 apply the count, type, member and number comparisons in order.
 
-## SQL/JSON path execution (#1722, SQ-N2)
+## SQL/JSON path execution (#1722, #1798)
 
-SqlJsonFunctionExpression retains context, path, RETURNING, wrapper, quotes and both
-behavior/default operands. Canonical rendering emits effective wrapper, quotes and
-behavior defaults, while preserving older vocabulary and expression spelling. Three
-contextual profile clauses and parser/live conformance cases cover the functions.
-The closed internal SqlJsonPath parser accepts only the owner's accessor subset and
-parses constants/parameters before rows, including skipped branches. Bound nodes retain
-path and output conversion; context CASE/COALESCE uses the N1 common-type resolver.
-The DIALECT records every effective default and the exact PostgreSQL source anchors.
-An expanded audit of 32,652 accepted statements/scalar wrappers from the batch-base
-Database corpus found zero canonical text changes. Additional quoted ordinary-call probes
-require quoted function names in canonical text; SQL format 33 fences that grammar change. New views,
-DEFAULTs, CHECKs and partial predicates round-trip; format 32 and earlier files are refused.
+`SqlJsonFunctionExpression.Passing` holds ordered pairs of names and SQL
+operands. Depth checking, query binding, aggregate and subquery discovery,
+immutability checks, dependency discovery and expression equivalence
+visit the PASSING operands. Bound partial-index implication also compares
+the ordinal names and the bound values. The compiled path is immutable.
+Each call evaluates the SQL arguments once in order and keeps the first
+binding per name. It maps a binding on first lookup and retains its item
+until that call finishes. NULL context or path skips the arguments.
+Missing names and failed variable conversions escape filter and ON ERROR
+processing. RETURNING conversion continues through the local cast registry.
+When a PASSING argument needs deferred subquery preparation, the executor
+admits the JSON context before materializing that query. Both this admission
+and the synchronous call's later admission charge statement work.
 
-Context conversion uses the validated N1 reader over pooled input, validating Unicode
-escapes without materializing unselected strings. Accessors walk the admitted DOM,
-apply last-duplicate membership and UTF-8 length/binary wildcard order, and serialize
-only selected results with jsonb numeric spelling. Narrow-path allocation therefore
-stays flat in unselected padding. JSONB storage and arrow results share the canonical spelling. Input conversion precedes error handling;
-ON ERROR covers path/cardinality and result coercion only. ERROR ON EMPTY, behavior
-failures, cancellation and budget failures escape. Result conversions reuse the local
-cast registry, modifiers and domain checks without a new assembly boundary. Path
-parameters use the ordinary binder's bare names for $name, @name and $1. Boolean
-DEFAULTs execute their bound application cast before considering PostgreSQL's fallback.
-JSON_VALUE distinguishes exact built-in JSON/JSONB targets from every domain, including
-domains without CHECKs (parse_expr.c:4727-4733; execExprInterp.c:4977-4990,5016-5035).
+Canonical rendering inserts PASSING after the path expression and preserves
+case-sensitive aliases. View, CHECK, DEFAULT, generation, partial-index
+and SQL function definitions continue using their existing canonical SQL
+fields. The SQL text can now contain a PASSING clause and a path literal
+with predicates. The catalog record layout, format 43, schema payloads,
+JSONB cells and wire representation require no changes. Current-format
+files with earlier expressions still load. A binary from before this change
+has the former grammar for definitions written with these features.
 
-A JSON-only execution scope shares SqlStatementMetrics' existing retained-memory ledger
-and the database StatementMemoryBudget. Path visits and window-frame recomputation share
-the existing 1,000,000-visit statement cap; each inspected member, array item and serialized item is
-charged. Parsed paths are limited to 65,536 UTF-16 units and 256 accessors. Wildcard
-access recursively pushes one match at a time, retaining only final results; strict
-EXISTS completes the walk to detect later errors while retaining one result reference.
-Synchronous planning uses a stack-owned budget scope; JSON-only weak statement state
-keeps one work counter through binding, costing and execution. Direct wildcard proofs show
-n+1 visits and 32n result-reference bytes; lax EXISTS stops at two visits. Cached
-table versions retain separate read/write JSON usage. Execution follows the current
-plan's sources, SQL calls, domain checks, partial predicates and referential write paths;
-unrelated definitions and dropped versions add no scope to ordinary statements.
-Deferred row counts, join-tree conditions and schema admission follow the same usage walk.
-Nested statements retain separate work and memory ledgers.
+The path parser builds scalar, accessor, arithmetic and predicate nodes
+from PostgreSQL 17.11's grammar. Accessors push one match at a time into
+the next step. Lax filters and member access unwrap one array level per
+step. Scalar and sequence requirements are applied at each operand.
+Predicate comparison retains operand sequences long enough to form pairs.
+It uses ordinal Unicode scalar order for strings, exact decimal JSONB
+values for numbers and typed temporal values for PASSING dates and times.
+Strict evaluation scans for unknown pairs and later structural errors.
+Errors from a primitive predicate become unknown so the surrounding
+logical expression can apply three-valued truth and short-circuit rules.
+The existing JSON reader validates input and admits a DOM before path
+execution. Transient member traversal and result output preserve JSONB
+ordering, duplicate-key and numeric spelling rules.
 
-| Code | Condition |
-| --- | --- |
-| CS01068 | Path must be a string constant or parameter (42804) |
-| CS01069 | Invalid SQL/JSON operand/default/RETURNING signature (42804) |
-| CS02081 | Invalid or unsupported path before rows (42601/0A000) |
-| CS02082 | Strict accessor structural error (2203A) |
-| CS02083 | ERROR ON EMPTY (2203F) |
-| CS02084 | JSONB input or path context number exceeds exponent, precision or scale bounds (22003) |
-| CS05093 | Result cardinality or scalar-kind error (22034/2203B) |
-| CS05094 | Path size, statement work or memory budget, or JSONB normalization budget (54000) |
+The existing `SqlRegexPattern` parses each `like_regex` pattern during
+path binding. The path node holds the compiled matcher. Statements reuse
+compilation through `SqlRegexCache` when a bound path is checked again.
+The JSON/regex grant charges the compiled pattern, the decoded subject
+and encoded match buffer. Matching charges the product of the subject
+size and the engine's conservative matcher work estimate against the
+JSON/window visit cap. The pattern grammar, flags and refusal limits
+are in the [SQL dialect](../../Assimalign.Cohesion.Database.Sql.Language/docs/DIALECT.md#path-regular-expressions).
+
+The statement execution scope shares the existing 1,000,000-visit cap
+with window-frame recomputation. Operator evaluation, input admission,
+array unwrapping, predicate pairs, numeric work and final serialization
+all charge this scope. Predicate temporary memory is released after each
+primitive predicate or pair. A mapped variable's memory charge survives
+predicate frames and is released on exit from the owning SQL/JSON call.
+Plain wildcard traversal still uses one visit per examined item and 32
+bytes per retained result reference. A lax existence probe stops at its
+first match. Strict existence completes traversal and retains one result
+reference. Unrelated plans and definitions continue to avoid JSON scope
+activation.
+
+The PostgreSQL 16.15 fixture under `tests/TestObjects` uses
+`jsonb_path_query` with `jsonb_agg` for nonempty unconditional wrappers and
+the empty-array behavior for an empty sequence. It uses
+`jsonb_path_query_first` for known singleton VALUE cases,
+`jsonb_path_exists` for EXISTS with ERROR ON ERROR, and `jsonb_path_match`
+to compare a top-level predicate's true, false or unknown result. The
+fixture captures the SQLSTATE for path errors. PostgreSQL 17.11
+`JsonPathQuery` applies wrapping only to nonempty results,
+`JsonPathValue` requires a single scalar and converts JSON null to SQL
+NULL, and `JsonPathExists` tests whether a result exists. SQL behavior
+clauses and RETURNING run around those path functions in
+`ExecEvalJsonExprPath`. PostgreSQL 16's JSONB vars encode temporal
+values as strings and cannot reproduce typed comparisons or SQL PASSING
+argument order. The engine tests cover both. See
+[PostgreSQL 17.11 path execution](https://github.com/postgres/postgres/blob/REL_17_11/src/backend/utils/adt/jsonpath_exec.c)
+and [SQL behavior evaluation](https://github.com/postgres/postgres/blob/REL_17_11/src/backend/executor/execExprInterp.c).
 
 
 ## JSON access (#1722, SQ-N1)
@@ -12708,6 +12731,162 @@ counts remain unchanged; no scan bound is widened (#1420).
 
 ## Transient probe costing and bounded hash builds (#1522, D3)
 
+### Bounded SELECT plan cache (#1780)
+
+Each open `SqlDatabase` owns one internal `SqlPlanCache` shared by its sessions.
+The client sends statement text and encoded parameters in a single
+`ProtocolExecuteMessage`. The server decodes the values and calls
+`SqlDatabaseSession.ExecuteAsync`, the same text entry point used by embedded
+callers. The protocol has no separate Parse or Bind messages or connection-local
+prepared statement identifier. Parsing, depth checks, parameter normalization,
+transaction admission, snapshot pins, metrics and reclamation fences still run
+for every execution.
+
+#### Key and visibility
+
+| Input | Reuse rule |
+| --- | --- |
+| Database and configuration | One open instance fixes the dialect, nesting limit, default collation and native registrations. Reopening or recreating a database creates an empty cache. The planner fixes the default schema. |
+| Statement | Ordinal equality of the entire session-parsed text, including whitespace, comments, literals, aliases and case. The hash selects a bucket only. |
+| Bindings | Compare the length and every element of the ordered vector of normalized bare names and exact `DatabaseType` values. `ParameterBindings.Normalize` snapshots the supplied enumeration with ordinal matching and removes a leading sigil. The vector includes surplus bindings. `SqlPlanner.GroupValueType` gives a supplied null the type `Null`. An absent binding contributes no element. Missing references and unsupported CLR values cannot seed a template. |
+| Definitions | `BindingGeneration.Definition` advances even for unrelated logical DDL. This includes new indexes, columns, generated expressions, views, functions and domains. `BindingGeneration.Storage` covers TRUNCATE, rewrites and joint migration even without logical drift. |
+| Functions and casts | The captured base `SqlFunctionEnvironment` must be the same instance. Refreshing it invalidates old entries. The execution captures its own transaction instant and spill mode. |
+
+Auto-commit and explicit transactions use the same entries. A clean transaction
+can publish and read under a savepoint and after DML. The executor always uses
+the statement's own snapshot, including the transaction's writes. The transaction
+sets `HasPrivateBindings` before definition work. This covers staged
+`CREATE OR REPLACE FUNCTION` and conservatively fences even a refused DDL or
+TRUNCATE attempt. The flag lasts until the transaction ends. RELEASE and ROLLBACK
+TO cannot clear it. Other schema changes and rewrites cannot install a private
+table owner through the explicit SQL path.
+
+`NeedsRetiredBindings` excludes both lookup and publication when the statement
+cannot see the latest serialized replacement marker. The fresh planner can then
+bind the appropriate retired image. For Snapshot (the default and REPEATABLE
+READ), reuse additionally requires the BEGIN catalog capture to remain the
+catalog's shared image. Logical DDL clears that image under the publication
+lock, including changes with no retirement marker. This restriction on reuse
+leaves fresh binding semantics unchanged. Read Committed (also READ UNCOMMITTED)
+uses the new statement snapshot and has no fixed catalog image. A SET before
+the first data statement uses the resulting isolation level. Serializable is
+rejected by transaction admission.
+
+#### Two kinds of entry
+
+Admission checks the original syntax and the bound source. A fold or an index
+seek can hide a parameter in a finished plan. The cache admits constant SELECTs
+and flat SELECTs over stored tables, including comma, INNER, CROSS and LEFT joins
+of at most 64 inputs. It supports stars, columns, literals, parameters, comparisons,
+logical predicates, BETWEEN, value-list IN, IS NULL, IS DISTINCT FROM, arithmetic,
+concatenation, ordinary DISTINCT, ORDER BY and row counts. Plain column grouping,
+standard aggregates and HAVING share the stored input bindings. Stored generated
+values are ordinary columns. Virtual columns and partial indexes use the second
+form below.
+
+- **Bound plan.** For simple statements whose predicates and ordering have no
+  parameter dependency, retain the pre-cost plan. Direct parameter outputs with
+  no ordering are the only value slots in this form. Replace each with an empty
+  named leaf on publication and copy the projection vector and affected leaves
+  with the current values on reuse. Type metadata is fixed by the signature.
+- **Stored input binding.** Keep the resolved tables, aliases, column offsets,
+  nullability and any projection consisting entirely of pass-through columns.
+  For a single comparison or a flat logical list of comparisons,
+  `BindComparisons` can also keep the WHERE operators, ordinals, collations and
+  literal leaves. It checks syntax and bound nodes together and replaces every
+  bare parameter with an empty slot. A hit copies the affected comparison nodes
+  with current values. CHAR conversions, virtual references, folded calls and
+  more complex predicates go back to the expression binder. The entry holds no
+  executable plan, access alternatives, input filters, estimates or chosen order.
+  `TryBindCached` resumes at `PlanSelectCore`, skipping name resolution of the
+  FROM sources and the completed syntax, overload-availability and subquery walks.
+  Constant queries without a source skip those walks too.
+
+The following decisions run for each use of the stored input binding.
+
+| Inputs | Decision |
+| --- | --- |
+| Current values, column types, overloads, projection and grouping expressions | Rebind computed projections, arithmetic, virtual programs, grouping keys, aggregate arguments, HAVING, output slots and ORDER BY. Immutable standard calls such as ABS, LOWER, UPPER, LENGTH and TRIM fold afresh, including deferred failures. No folded parameter or transaction instant survives publication. |
+| Current LIMIT and OFFSET | `BindCount` supplies fresh expressions. Ordered costing reads known integer windows. `SqlRowCount.Initialize` validates counts at execution, including NULL and negative values. |
+| Comparand, column range, collation, direction and key order | `TryAddPredicate` and `TryBuildSeek` re-evaluate conversions, losslessness, NULL, signed zero, equality prefixes and the tightest inclusive or exclusive range bounds. The complete residual remains in force. |
+| Original local restrictions and partial predicates | Re-run `ProvePartialIndex` and `PlanPartialJoinAccess`. The current implication rules exclude parameters and parameter-derived constants as literal witnesses. A separate literal can prove membership while a parameter changes the usable range. |
+| ON, WHERE, nullable sides, coercibility and equality edges | `BindStoredSteps` binds each ON in its comma item's visibility prefix. `PushJoinPredicates` rebuilds local filters, transitive equalities, input seeks and unique first-driver choices. LEFT keeps the preserved side and its null-extension boundary. |
+| Ordering keys, equality prefixes, NULL placement, alternatives and coverage | `SelectOrderedAccessPath` rebuilds ordered candidates. `Cost` resolves coverage and the session's heap override. `Choose` and `ChooseOrdered` probe current candidates and totals, recompute residual selectivity, top-N and sort work, and choose the index or scan again. |
+| Input probes, unique bounds, comparison safety, cardinalities and memory | `CostJoin` reconsiders driver, probe and hash paths. Exact or greedy search runs again when eligible, including retention checks. A different value can produce a different physical order on a hit. |
+
+Bound plans also repeat costing, except for a searched join whose original
+inputs were all scans. Such a search observes exactly one full-range count per
+binding. There is no persisted statistics epoch. For this exception the ordered
+vector of nullable `BTreeRangeCount` observations forms the statistics component
+of the key. `MatchesStatistics` reopens each `FullRangeIndex` by owner and name,
+repeats the bounded probe under the current snapshot, checks attachment and
+compares completeness, count, entries examined and pages visited. No index means
+an unknown observation. A difference or detachment forces a new bind and search.
+A seek's losing alternatives can have different bounds, so a seek never qualifies
+for this exception.
+
+#### Bypasses
+
+- Public typed requests expose caller-owned syntax collections. Text cannot
+  certify those trees. Provisioning and scripts have private definition or
+  receipt scopes. Private and old catalog images follow the rules above.
+- Transaction control, DISCARD, DDL including CTAS, DML including MERGE, COPY,
+  locking reads and EXPLAIN keep their own state, mutation, delivery or inspection
+  paths. Failed bindings are never published.
+- Views and system relations require definition or statement snapshots. VALUES,
+  table functions, derived and lateral sources, CTEs, recursion, set operations
+  and subqueries carry additional scopes, slots or materialization identities.
+- RIGHT, FULL, nested, NATURAL and USING joins can swap inputs, introduce join
+  trees or merge columns. Larger joins exceed the binding limit. Grouping sets,
+  expression grouping keys, aggregate FILTER or local ordering, windows and
+  DISTINCT ON require extra slot or ordering rules.
+- User-defined functions, non-immutable scalars, clocks, sequences, regex and
+  JSON programs, casts and other expression forms outside the allowlist can
+  require execution state, application code or separate validation. A call name
+  must resolve exclusively to admitted standard overloads. The join-search test
+  override disables reuse.
+
+#### Publication and bounds
+
+The final generation comparison follows specialization or statistics validation.
+A racing publication discards even a failed mixed-generation binding and retries
+the normal planner under the original statement snapshot. Misses publish after
+costing and a further generation check. A late publisher can lose space or a race,
+but every reader validates independently. Each execution owns its executor,
+cursors, grants, buffers, cancellation, counters and spill handles. Entries
+retain no index tree, session, transaction or result set.
+
+Eight buckets of up to sixteen entries cap each open database at 128 plans.
+A reader takes one immutable array. Admission prepends to a replacement array,
+keeping the newest prefix that fits both limits. A single compare-exchange
+publishes it. A losing writer stops. A change in either generation or the
+function environment can replace the directory in one operation.
+
+Each bucket holds at most 2 MiB of estimated weight, 16 MiB in total. Text over
+40,960 UTF-16 characters bypasses lookup and publication. Charge 1,024 units
+plus four per text character, 48 per binding plus two per name character, 256
+per projected or ordered item, 1,024 per relation plus 64 per column and 512
+per index plus 128 per key column. Expression charges include 512 per binary
+operation or call and 64 per logical operand. Catalog descriptors are shared.
+
+#### Planning ceilings
+
+`SqlPlanCacheAllocationTests` measures the synchronous interval from captured
+definitions through physical planning, including executor creation and cache
+work. Parsing, transaction setup and row delivery are outside the interval.
+Release uses the minimum of three warmed samples, clearing before each cold
+sample. Bytes below are for .NET 11 Linux x64.
+
+| Graph | Cold bytes | Warm ceiling | Probes per execution | Warm search states | Warm partitions or cost evaluations |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Eight-way chain | 1,002,296 | 464 | 8 | 0 | 0 |
+| Eight-way clique | 2,267,096 | 464 | 8 | 0 | 0 |
+| 64-way clique | 5,730,528 | 3,152 | 64 | 0 | 0 |
+| Eight-way chain with `r0.id=@id` | 1,002,576 | 980,488 | 7 | 255 | 6,050 |
+
+The last case has one complete unique lookup. The remaining seven inputs are
+probed. Its parameter-dependent search dominates the warm allocation.
+
 ### Exact join-order search (#1629, SQ-Z1)
 
 Three through eight eligible stored-table relations use subset dynamic programming over
@@ -12899,7 +13078,8 @@ seek counts, join direction and hash selection, retaining the original bound acc
 Readers keep the shape they bound; mutation execution retains its mandatory CS04006 checks.
 A detached or replaced index yields an unknown estimate. Costing does not enter the database-wide lock
 manager or add grants to an MVCC reader.
-Counts are neither cached across statements nor persisted. Unique complete equalities need no probe.
+Counts are transient. A cached scan-input join retains its old vector solely for comparison
+with fresh probes (#1780). Unique complete equalities need no probe.
 A selected range of at most 16 candidates skips the base-table probe. Join estimates are lazy,
 reuse input access-path counts, and run only for hash keys or competing indexed directions;
 a complete unique first-step probe skips pair costing, and later unique/indexed steps need none.

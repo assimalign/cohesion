@@ -1,7 +1,7 @@
 # Blob wire client
 
 `Assimalign.Cohesion.Database.Blob.Client` provides typed uploads, downloads, deletion,
-properties, and prefix listing over the Blob wire family. It targets .NET 11 and NativeAOT,
+properties, blob prefix listing, and container discovery over the Blob wire family. It targets .NET 11 and NativeAOT,
 uses explicit binary codecs, and requires neither reflection nor Microsoft.Extensions.
 
 `BlobClient.Create` composes `DatabaseConnectionSettings` and an `IDuplexConnectionFactory`.
@@ -17,6 +17,10 @@ await using var client = BlobClient.Create(new BlobClientOptions
 });
 await using var connection = await client.ConnectAsync(cancellationToken);
 
+await foreach (BlobContainerProperties container in connection.GetContainersAsync(cancellationToken))
+{
+    Console.WriteLine(container.Name);
+}
 long committed = await connection.UploadAsync("images", "cover", source,
     contentType: "image/png", cancellationToken: cancellationToken);
 await using (Stream download = await connection.DownloadAsync("images", "cover", cancellationToken))
@@ -30,6 +34,10 @@ await foreach (BlobProperties item in connection.GetBlobsAsync("images", "covers
 }
 bool deleted = await connection.DeleteAsync("images", "cover", cancellationToken);
 ```
+
+`GetContainersAsync` streams the names and ownership of containers in the connection's database,
+in ordinal name order and from the server session's snapshot. `Owner` is `Adhoc` or `Schema`.
+`OwningSchema` is null for ad hoc containers. Container creation and drop are in-process engine operations.
 
 Uploads read from the source's current position and leave it open. The source need not seek
 or expose a length; use `length: -1` when the remaining length is unknown. A nonnegative
@@ -52,6 +60,8 @@ or malformed frames map to `ProtocolViolation`, a failed dial in `ConnectAsync` 
 `ConnectionFailure` (the transport's exception stays inside), and other transport failures map
 to `Internal`.
 Every failed Blob exchange closes its connection, including rejected metadata operations.
+For older servers, `GetContainersAsync` reports `ExecutionFailure` with message code `CB07001`
+before sending an exchange and keeps the connection usable.
 Rent a fresh connection after failure. Missing metadata returns null and deletion of a
 missing object returns false; downloading a missing object throws.
 

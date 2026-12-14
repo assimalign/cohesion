@@ -4,7 +4,7 @@ using Assimalign.Cohesion.Database.Protocol;
 namespace Assimalign.Cohesion.Database.Blob.Protocol;
 
 /// <summary>Completes a metadata operation with a nonnegative result count.</summary>
-/// <param name="Count">Zero or one for delete/property read, or the number of listed objects.</param>
+/// <param name="Count">Zero or one for delete/property read, or the number of listed blobs or containers.</param>
 public readonly record struct BlobOperationCompleteMessage(long Count)
 {
     /// <summary>Encodes the result count.</summary>

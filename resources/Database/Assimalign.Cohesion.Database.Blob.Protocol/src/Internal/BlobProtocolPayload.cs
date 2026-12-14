@@ -13,6 +13,15 @@ internal static class BlobProtocolPayload
 
     internal static void WriteString(List<byte> buffer, string value, bool allowEmpty)
     {
+        int length = GetStringByteCount(value, allowEmpty);
+        Span<byte> prefix = stackalloc byte[sizeof(int)];
+        BinaryPrimitives.WriteInt32BigEndian(prefix, length);
+        buffer.AddRange(prefix.ToArray());
+        buffer.AddRange(_utf8.GetBytes(value));
+    }
+
+    internal static int GetStringByteCount(string value, bool allowEmpty)
+    {
         if (value is null || (!allowEmpty && value.Length == 0))
         {
             throw new ProtocolException(ErrorMessages.ProtocolPayloadWriteStringProtocol);
@@ -24,15 +33,18 @@ internal static class BlobProtocolPayload
             {
                 throw new ProtocolException(ErrorMessages.ProtocolPayloadWriteStringProtocol2);
             }
-            Span<byte> prefix = stackalloc byte[sizeof(int)];
-            BinaryPrimitives.WriteInt32BigEndian(prefix, length);
-            buffer.AddRange(prefix.ToArray());
-            buffer.AddRange(_utf8.GetBytes(value));
+            return length;
         }
         catch (EncoderFallbackException exception)
         {
             throw new ProtocolException(ErrorMessages.ProtocolPayloadWriteStringProtocol3, exception);
         }
+    }
+
+    internal static int WriteString(Span<byte> buffer, string value, int byteCount)
+    {
+        BinaryPrimitives.WriteInt32BigEndian(buffer, byteCount);
+        return sizeof(int) + _utf8.GetBytes(value, buffer[sizeof(int)..]);
     }
 
     internal static string ReadString(ReadOnlySpan<byte> payload, ref int position, bool allowEmpty)

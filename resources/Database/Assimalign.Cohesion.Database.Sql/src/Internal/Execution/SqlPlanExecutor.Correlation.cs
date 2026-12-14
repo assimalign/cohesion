@@ -84,6 +84,16 @@ internal sealed partial class SqlPlanExecutor
             // DEFAULT disallows subqueries. Preparing its CASE/COALESCE branches
             // could run volatile predicates even when no behavior is selected.
             await PrepareExpressionAsync(json.Context, row, statement, cancellationToken).ConfigureAwait(false);
+            if (json.Path is not null && Array.Exists(json.Passing, static argument => HasRetentionSubquery(argument.Value)) &&
+                EvaluatePrepared(json.Context, evaluator, row) is { } input)
+            {
+                SqlExpressionEvaluator.ValidateJsonPassingContext(input, json, cancellationToken);
+                foreach (var argument in json.Passing)
+                {
+                    await PrepareExpressionAsync(argument.Value, row, statement, cancellationToken).ConfigureAwait(false);
+                    EvaluatePrepared(argument.Value, evaluator, row);
+                }
+            }
             return;
         }
         if (expression is SqlBoundLogical logical)
@@ -195,7 +205,21 @@ internal sealed partial class SqlPlanExecutor
         return value;
     }
 
+    // The PASSING loop has its own iterator state so ordinary binary and join
+    // expressions keep the existing allocation for child discovery.
     internal static IEnumerable<SqlBoundExpression> BoundChildren(SqlBoundExpression expression)
+        => expression is SqlBoundJsonFunction { Passing.Length: > 0 } json
+            ? BoundJsonChildren(json) : EnumerateBoundChildren(expression);
+
+    private static IEnumerable<SqlBoundExpression> BoundJsonChildren(SqlBoundJsonFunction json)
+    {
+        yield return json.Context;
+        foreach (var argument in json.Passing) { yield return argument.Value; }
+        if (json.EmptyDefault is not null) { yield return json.EmptyDefault; }
+        if (json.ErrorDefault is not null) { yield return json.ErrorDefault; }
+    }
+
+    private static IEnumerable<SqlBoundExpression> EnumerateBoundChildren(SqlBoundExpression expression)
     {
         switch (expression)
         {

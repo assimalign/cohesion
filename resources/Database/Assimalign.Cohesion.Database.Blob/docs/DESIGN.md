@@ -314,7 +314,7 @@ when the message does not already contain that prefix.
 
 ## Wire contract ownership
 
-`Assimalign.Cohesion.Database.Blob.Protocol` owns this model's wire messages, codecs, family singleton and transferred value shapes (15 public types). Both engine and remote client reference that one assembly. Its public namespace and RootNamespace equal its project name. Engine requests, planning, catalog, storage and server lifecycle stay in `Assimalign.Cohesion.Database.Blob`. This extraction preserves wire bytes and validation; moved public types intentionally change namespace and assembly identity with no forwarders.
+`Assimalign.Cohesion.Database.Blob.Protocol` owns this model's wire messages, codecs, family singleton and transferred value shapes. Both engine and remote client reference that one assembly. Its public namespace and RootNamespace equal its project name. Engine requests, planning, catalog, storage and server lifecycle stay in `Assimalign.Cohesion.Database.Blob`. This extraction preserves wire bytes and validation; moved public types intentionally change namespace and assembly identity with no forwarders.
 
 
 ## Model component boundaries
@@ -776,7 +776,7 @@ schema provisioner; tests directly save a Schema marker through the catalog.
 `BlobContainer.GetPropertiesAsync` already provide object discovery. Ownership is the only
 additional surface: `BlobContainer.GetOwnershipAsync()` reads a read-only property
 bag containing `OWNER` (`DatabaseObjectOwner.Adhoc` or `DatabaseObjectOwner.Schema`) and
-`OWNING_SCHEMA` (the compiled schema name, or null). These names and meanings match SQL's
+`OWNING_SCHEMA` (the owning schema name, or null). These names and meanings match SQL's
 `COHESION_SCHEMA.OBJECT_OWNERSHIP`; the existing container handle supplies the object identity.
 No replacement listing API or Blob statement language is introduced. Until phase 4 of the
 concrete-types plan the member was an extension over the former `IBlobContainer` interface that
@@ -788,8 +788,8 @@ as blob reads. Explicit Snapshot transactions retain their visibility; ReadCommi
 read fresh metadata. Automatic operations read current committed metadata. Results are detached
 read-only dictionaries, never stored metadata copies that require synchronization. Mutation
 through `IDictionary` (assignment, add, remove, or clear) throws the documented BCL diagnostic
-`NotSupportedException`; its explanatory message is localized by the runtime. There is no
-ownership write operation.
+`NotSupportedException`. Its explanatory message is localized by the runtime. The engine
+builder sets and releases ownership in its provisioning transaction.
 
 Ownership remains scoped to the handle's database and session. The stable container id is
 checked before reading, so a dropped and recreated container cannot be inspected through a
@@ -844,6 +844,8 @@ be nonempty and compare ordinally, case-sensitively. No Unicode normalization is
 | 72 | `List` | Client → server | `text container`, `text prefix` (empty selects every object) |
 | 73 | `Properties` | Server → client | `text name`, Int64 nonnegative length, UInt8 content-type presence (0 or 1), optional `text contentType`, UInt64 ETag, Int64 creation UTC ticks, Int64 modification UTC ticks, UInt32 CRC-32 |
 | 74 | `OperationComplete` | Server → client | Int64 nonnegative result count |
+| 75 | `ListContainers` | Client → server | Empty |
+| 76 | `ContainerProperties` | Server → client | `text name`, UInt8 owner (`0` ad hoc, `1` schema), `text owningSchema` only for owner `1` |
 
 Payload offsets restart at byte 0 after the shared five-byte frame header. `TransferStart` type 66
 uses payload bytes 0–7 for a signed big-endian Int64 declared length (`-1` for unknown or a
@@ -871,6 +873,14 @@ Delete returns completion count 0 (absent) or 1 (deleted). Property reads return
 count 0, or one Properties frame followed by completion count 1. Listings emit one Properties
 frame per object in ordinal name order, then completion with the exact object count. An error
 replaces completion; no partial listing is a successfully completed result.
+
+`ListContainers` dispatches through the authenticated Blob session. It pins one operation
+snapshot and iterates the catalog's ordinal container directory, including the session's own
+changes when the host has opened a transaction. The server reads each visible container version
+under the catalog monitor and releases the monitor before writing its frame. It sends one
+`ContainerProperties` per row and releases the operation before `OperationComplete`. The
+row count is zero for an empty catalog. The listing reads only container metadata, including
+builder-owned containers.
 
 `Read` returns `TransferStart`, zero or more chunks, and `TransferComplete`. A `Write` request
 is immediately followed by that transfer in the opposite direction. The sender waits for a
@@ -932,7 +942,10 @@ the server uses it to open storage with the declared content type before accepti
 The caller must retain exclusive access throughout and discard the exchange after failure.
 No concrete transport is referenced here.
 Public codecs use explicit binary operations and strict UTF-8, with no reflection or object
-serialization. The shared startup version is 2.1 with #1105 capability negotiation; Blob advertises no capabilities. Blob message identifiers and payloads retain the 2.0 baseline.
+serialization. The shared startup version is 2.1. `blob.container-list` gates identifiers 75
+and 76. The 2.0 baseline frames remain usable without the capability. See the
+[Blob.Protocol design](../../Assimalign.Cohesion.Database.Blob.Protocol/docs/DESIGN.md#message-identifiers-and-protocol-version)
+for negotiation and frame examples.
 
 `BlobProtocolTests` use `Connections.InMemory` for authenticated request/transfer exchanges in
 both directions. A generated non-seekable source and validating non-seekable destination move
@@ -1217,12 +1230,23 @@ engine-level shape:
 - `Options` is values only. `Build` copies it before anything is created and checks the copy, so a
   change made after the build began never reaches the engine; the properties that mirrored the
   options on the builder are gone.
-- `AddDatabase(name)` declares a database the engine owns. The build opens it, or creates it when
-  `OpenDatabaseAsync` throws the root's `DatabaseNotFoundException`, in declaration order, after the
-  workers and servers are attached; a failure disposes the engine. A second declaration of the same
-  name (ignoring case) is refused at the call, and the built engine refuses to drop a declared
-  database with `DatabaseObjectLockedException` (owner decision 56 of 2026-10-09), worded as the
+- `AddDatabase(name, configure)` declares a database the engine owns. The build opens it or creates
+  it when `OpenDatabaseAsync` throws the root's `DatabaseNotFoundException`. It opens databases in
+  declaration order after the workers and servers are attached. A failure disposes the engine.
+  A second declaration of the same name (ignoring case) is refused at the call, and the built
+  engine refuses to drop a declared database with `DatabaseObjectLockedException` (owner decision
+  56 of 2026-10-09), worded as the
   SQL engine words it.
+- During the build, each supplied database callback runs once. Its `BlobDatabaseBuilder` accepts
+  container names by the same nonblank-name check as runtime creation. Names compare ordinally,
+  and a duplicate is refused at `AddContainer`.
+- Provisioning takes the database writer lock and reconciles its container declarations in one
+  transaction. It creates missing containers and adopts existing containers by writing a `Schema`
+  ownership version with the database name as `OWNING_SCHEMA`. A container previously owned by
+  this database that is absent from the declarations becomes `Adhoc`. Both ownership changes
+  retain the container identity and its blobs. A failed transaction rolls back the entire set.
+  Opening with identical declarations appends no provisioning records to the catalog or journal.
+  Runtime drop refuses every `Schema`-owned container with `DatabaseObjectLockedException`.
 - `AddServer(Action<BlobDatabaseServerOptions>)` creates a `BlobDatabaseServer` over the
   engine from options the callback configures, and disposes the listener the options carry when
   the server cannot be created. The server keeps its own copy of the options, as the engine does.
@@ -1590,9 +1614,11 @@ and their argument checks are the implementation's, unchanged. The internal meta
 
 #### Catalog: Directory and visibility
 
+The catalog keeps container names in an immutable ordinal directory. A wire listing traverses
+one directory instance and resolves visible versions incrementally under its pinned snapshot.
 Version references follow logical publication predecessors, including a ReadCommitted writer
-that began before the versions it replaced (#1281). Appending a publication and replacing an
-earlier own save take O(1) expected directory work; the balanced writer set is removed. Earlier
+that began before the versions it replaced (#1281). Appending a publication for an existing name
+and replacing an earlier own save take O(1) reference-chain work. Earlier
 own saves have identical writer/deleter stamps and can never be visible, so only that writer's
 terminal reference is retained. The previous publication remains available for rollback and
 for a reader that cannot see the newest writer. Selection visits publications newer than the

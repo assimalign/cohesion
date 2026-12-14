@@ -11,8 +11,53 @@ flowchart LR
     Wire --> Shared["Database.Protocol"]
 ```
 
-Wire bytes, limits, malformed-payload behavior and exception text are preserved. Span-based codecs and explicit value handling remain trimming and NativeAOT compatible; no reflection serializer or dynamic discovery is introduced. The ProtocolMessageFamily is defined exactly once in this assembly. Existing codec tests live in this project's tests; engine/server/client integration tests retain their existing owners.
-BlobProtocolTransfer owns bounded stream/frame transfer and acknowledgements for both peers. BlobProtocolPayload is its private codec support; BlobProperties and chunk/transfer messages have one public type per file. Storage publication, containers, write options and server lifecycle remain in the engine.
+Span-based codecs enforce payload limits and support trimming and NativeAOT. This assembly
+defines the `ProtocolMessageFamily` once. `BlobProtocolTransfer` handles bounded stream and
+frame transfer and acknowledgements for both peers. The engine owns storage publication,
+the container catalog, write options and server lifecycle.
+
+## Message identifiers and protocol version
+
+Blob uses shared protocol 2.1 and accepts the baseline frames from protocol 2.0 peers.
+Startup and Ready negotiate `blob.container-list` for frames 75 and 76. The capability gates
+both frames in `ProtocolChannel`. A peer that omits it can continue to use the baseline
+exchanges. The typed client refuses container listing locally with `ExecutionFailure`
+and `CB07001` when the capability is absent, keeping the connection open. Sending a frame
+outside the agreed family or capabilities produces a terminal `ProtocolViolation` at the server.
+
+| Byte | Message | Payload |
+| --- | --- | --- |
+| 64 | `Read` | Container and blob name |
+| 65 | `Write` | Container, blob name and overwrite byte |
+| 66 | `TransferStart` | Declared byte count and content type |
+| 67 | `Chunk` | 1–65,536 content bytes |
+| 68 | `TransferComplete` | Actual byte count |
+| 69 | `ChunkAcknowledgement` | Cumulative accepted byte count |
+| 70 | `Delete` | Container and blob name |
+| 71 | `GetProperties` | Container and blob name |
+| 72 | `List` | Container and blob name prefix |
+| 73 | `Properties` | One blob's catalog metadata |
+| 74 | `OperationComplete` | Nonnegative big-endian Int64 result count |
+| 75 | `ListContainers` | Empty |
+| 76 | `ContainerProperties` | Container name, UInt8 owner, and owning schema name when the owner is `1` |
+
+`ListContainers` is a client request for the handshake database. The server sends one
+`ContainerProperties` frame per visible container in ordinal name order, followed by
+`OperationComplete` with the number of rows sent. An empty catalog sends completion with zero.
+Names use a positive big-endian Int32 UTF-8 byte length, followed by that many bytes, up to
+65,535 bytes per name. Owner `0` means `Adhoc` and ends the row. Owner `1` means `Schema` and
+requires a nonblank owning schema name. Invalid UTF-8, invalid lengths or owners, truncation
+and trailing bytes are protocol violations.
+
+| Frame example | Hex including the five-byte header |
+| --- | --- |
+| Request | `00 00 00 00 4B` |
+| `é`, `Adhoc` | `00 00 00 07 4C 00 00 00 02 C3 A9 00` |
+| `λ`, `Schema`, `dβ` | `00 00 00 0E 4C 00 00 00 02 CE BB 01 00 00 00 03 64 CE B2` |
+| Two rows complete | `00 00 00 08 4A 00 00 00 00 00 00 00 02` |
+
+See the [Blob wire family](../../Assimalign.Cohesion.Database.Blob/docs/DESIGN.md#blob-wire-family)
+for the baseline payload layouts.
 
 ## Blob diagnostic conventions (#1470)
 

@@ -1,9 +1,10 @@
 # IDE Blob fixture design
 
 The VS Code integration launcher starts one fixture per test run. It passes an
-isolated database directory. The fixture creates the `uploads` database and its
-`files` container using the Blob engine, then binds a Blob server to an ephemeral
-loopback port. The launcher puts that endpoint in the isolated VS Code profile.
+isolated database directory. The Blob builder declares the `uploads` database with
+its Schema-owned `archive` container. A session creates the ad hoc `files` container
+before the fixture binds a Blob server to an ephemeral loopback port. The launcher
+puts that endpoint in the isolated VS Code profile.
 
 ```mermaid
 sequenceDiagram

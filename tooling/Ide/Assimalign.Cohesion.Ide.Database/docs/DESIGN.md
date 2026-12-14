@@ -219,6 +219,29 @@ open branches in place. Reopening a Fields folder or requesting completion uses 
 new sample. Both shells use the reloadable branch response to apply updated folder
 details at expansion time.
 
+### Blob catalog
+
+Expanding a Blob database under **Running locally** or **Connections** calls
+`BlobConnection.GetContainersAsync`. The workspace finishes enumeration under its
+session gate before publishing the new targets. Container nodes keep the server's
+ordinal name order and use `{database}/containers/{escaped name}`. Each listed node
+shows **Owner** (`Adhoc` or `Schema`) and **Owning schema** (`None` for ad hoc
+containers). All container nodes support **Browse blobs** and **Upload files...**.
+
+The database keeps **Open a container by name**. The workspace remembers these names
+for the host session and appends any absent from the catalog with **Opened by name**
+as their description. If a name appears in the catalog, the listed node represents it
+with the same id. Re-expansion clears the listing cache and reloads the server's
+snapshot, so a dropped container disappears unless it was also opened by name.
+
+The client reports a missing `blob.container-list` capability locally as a
+`BlobClientException` with `ExecutionFailure` and a message starting with `CB07001`.
+The workspace checks that prefix because the client exposes neither the negotiated
+capabilities nor a distinct error code. It returns the original opened-only tree,
+with the connection still available for browsing and uploads. Other wire failures
+show **Catalog unavailable** followed by the opened names. An interrupted listing
+publishes no partial results.
+
 ### Query execution
 
 `database.query.new` opens a document with the database id and `sql`, `oql` or `gql`. File names
@@ -296,7 +319,7 @@ one item opens a separate properties panel.
 | --- | --- |
 | `database.key.scan` | Optional `prefix`, positive `limit` (default 100) and `encoding` (`text` or `hex`). The range leaves both nullable memory bounds unset. |
 | `database.key.get`, `database.key.put`, `database.key.delete` | `key` and `encoding`. Put adds `value` and a condition of `always`, `ifAbsent` or `ifETagMatches`. The last requires `etag`. Delete accepts an optional `etag`. A conditional miss yields a warning. |
-| `database.container.open` | `name` adds a session child. Browsing it contacts the server and reveals an unavailable container. |
+| `database.container.open` | `name` remembers a container for the host session and returns the database in `changedNodes`. Re-reading the branch merges the name with the server listing. Browsing an unavailable name reports the server error. |
 | `database.blob.list`, `database.blob.properties`, `database.blob.delete` | List accepts an optional `prefix`. Properties and delete use the full blob `name`. |
 | `database.blob.uploadFiles` | Accepts optional `prefix` and `contentType`, then `paths` from the picker or a drop and optional `conflict` from the question. |
 | `database.blob.download`, `database.blob.upload` | Take `name`, `path` and optional `overwrite` (false by default). The single-file upload command also accepts `contentType` and remains available to callers. |
@@ -350,5 +373,5 @@ The shared view vocabulary lets a shell render these actions without model-speci
 
 Current clients send a principal without credential evidence. The Visual Studio shell reads
 connection settings on startup and keeps form additions in the host session. Integration with
-IDE secret stores and additional wire listing verbs to discover databases and blob containers
-remain deferred. Database Studio remains separate.
+IDE secret stores and wire listing to discover databases remain deferred. Database Studio
+remains separate.

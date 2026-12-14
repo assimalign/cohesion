@@ -422,6 +422,7 @@ internal static class SqlPersistedExpression
 
     internal static bool SameJsonFunction(SqlJsonFunctionExpression a, SqlJsonFunctionExpression b)
         => a.Kind == b.Kind && a.Wrapper == b.Wrapper && a.OmitQuotes == b.OmitQuotes && a.OnEmpty == b.OnEmpty && a.OnError == b.OnError &&
+            SameList(a.Passing, b.Passing, static (x, y) => string.Equals(x.Name, y.Name, StringComparison.Ordinal)) &&
             (a.ReturningType is { } x && b.ReturningType is { } y
                 ? x.Type == y.Type && x.MaxLength == y.MaxLength && x.Precision == y.Precision && x.Scale == y.Scale
                 : a.ReturningType is null && b.ReturningType is null && (a.Returning is null ? b.Returning is null : b.Returning is not null && SqlTypeRules.SameTypeName(a.Returning, b.Returning)));

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Channels;
@@ -30,6 +31,10 @@ public sealed class BlobConnection : IAsyncDisposable
     private const string deleteOperation = "Delete";
     private const string getPropertiesOperation = "GetProperties";
     private const string listOperation = "List";
+    private const string listContainersOperation = "ListContainers";
+
+    private static readonly string _containerListCapability = BlobProtocol.Family.Capabilities
+        .Single(capability => capability.MessageTypes.Contains((byte)BlobProtocolMessageType.ListContainers)).Name;
 
     private readonly DatabaseConnection _connection;
     // Diagnostics finish after a failed stream has returned its shared lease.
@@ -210,23 +215,62 @@ public sealed class BlobConnection : IAsyncDisposable
     public async IAsyncEnumerable<BlobProperties> GetBlobsAsync(string container, string? prefix = null,
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
+        prefix ??= string.Empty;
+        await foreach (var item in ListAsync(listOperation, container,
+            () => new ProtocolFrame((ProtocolMessageType)BlobProtocolMessageType.List, new BlobListMessage(container, prefix).Encode()),
+            BlobProtocolMessageType.Properties, payload =>
+            {
+                BlobProperties properties = BlobPropertiesMessage.Decode(payload.Span).Properties;
+                if (!properties.Name.StartsWith(prefix, StringComparison.Ordinal))
+                {
+                    throw new ProtocolException(ErrorMessages.BlobConnectionListCoreAsyncProtocol3);
+                }
+                return properties;
+            }, cancellationToken).ConfigureAwait(false))
+        {
+            yield return item;
+        }
+    }
+
+    /// <summary>
+    /// Enumerates the containers of the connection's database in ordinal name order, using the server session's snapshot.
+    /// </summary>
+    /// <param name="cancellationToken">Cancellation token for enumeration and the exchange.</param>
+    /// <returns>The name and ownership of each container. Enumeration owns the exchange until completion or disposal.</returns>
+    /// <exception cref="BlobClientException">The server lacks container listing support, rejects the operation, or the exchange fails.</exception>
+    /// <exception cref="OperationCanceledException">The operation is canceled.</exception>
+    /// <exception cref="InvalidOperationException">Another exchange is active.</exception>
+    /// <exception cref="ObjectDisposedException">The connection is disposed or unusable.</exception>
+    /// <remarks>
+    /// Early disposal aborts an unfinished exchange and closes its connection. If the server lacks
+    /// the listing capability, the call fails locally with <c>CB07001</c> and the connection stays usable.
+    /// </remarks>
+    public IAsyncEnumerable<BlobContainerProperties> GetContainersAsync(CancellationToken cancellationToken = default)
+        => ListAsync(listContainersOperation, string.Empty,
+            static () => new ProtocolFrame((ProtocolMessageType)BlobProtocolMessageType.ListContainers, new BlobListContainersMessage().Encode()),
+            BlobProtocolMessageType.ContainerProperties, static payload => BlobContainerPropertiesMessage.Decode(payload.Span).Properties,
+            cancellationToken);
+
+    private async IAsyncEnumerable<T> ListAsync<T>(string operation, string container, Func<ProtocolFrame> createRequest,
+        BlobProtocolMessageType rowType, Func<ReadOnlyMemory<byte>, T> decodeRow, [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
         EnsureOpen();
-        using var operation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        var items = Channel.CreateBounded<BlobProperties>(new BoundedChannelOptions(1)
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var items = Channel.CreateBounded<T>(new BoundedChannelOptions(1)
         {
             SingleReader = true,
             SingleWriter = true,
             FullMode = BoundedChannelFullMode.Wait,
         });
-        Task worker = ListCoreAsync(items.Writer, container, prefix ?? string.Empty, operation.Token);
+        Task worker = ListCoreAsync(items.Writer, operation, container, createRequest, rowType, decodeRow, lifetime.Token);
         bool workerAwaited = false;
         try
         {
-            while (await items.Reader.WaitToReadAsync(operation.Token).ConfigureAwait(false))
+            while (await items.Reader.WaitToReadAsync(lifetime.Token).ConfigureAwait(false))
             {
-                while (items.Reader.TryRead(out BlobProperties properties))
+                while (items.Reader.TryRead(out T? item))
                 {
-                    yield return properties;
+                    yield return item;
                 }
             }
             // Completion is separate from the bounded queue so readers get the original
@@ -236,7 +280,7 @@ public sealed class BlobConnection : IAsyncDisposable
         }
         finally
         {
-            operation.Cancel();
+            lifetime.Cancel();
             try { await worker.ConfigureAwait(false); }
             catch (Exception exception)
             {
@@ -262,14 +306,14 @@ public sealed class BlobConnection : IAsyncDisposable
         }
     }
 
-    private async Task ListCoreAsync(ChannelWriter<BlobProperties> items, string container, string prefix, CancellationToken cancellationToken)
+    private async Task ListCoreAsync<T>(ChannelWriter<T> items, string operation, string container, Func<ProtocolFrame> createRequest,
+        BlobProtocolMessageType rowType, Func<ReadOnlyMemory<byte>, T> decodeRow, CancellationToken cancellationToken)
     {
         try
         {
-            await ExecuteCoreAsync<long>(listOperation, container, async (reader, writer, token) =>
+            await ExecuteCoreAsync<long>(operation, container, async (reader, writer, token) =>
             {
-                await WriteAsync(writer, BlobProtocolMessageType.List,
-                    new BlobListMessage(container, prefix).Encode(), token).ConfigureAwait(false);
+                await WriteAsync(writer, createRequest(), token).ConfigureAwait(false);
                 long count = 0;
                 while (true)
                 {
@@ -282,16 +326,11 @@ public sealed class BlobConnection : IAsyncDisposable
                         }
                         return count;
                     }
-                    if (frame.Type != (ProtocolMessageType)BlobProtocolMessageType.Properties)
+                    if (frame.Type != (ProtocolMessageType)rowType)
                     {
                         throw new ProtocolException(ErrorMessages.BlobConnectionListCoreAsyncProtocol2);
                     }
-                    BlobProperties properties = BlobPropertiesMessage.Decode(frame.Payload.Span).Properties;
-                    if (!properties.Name.StartsWith(prefix, StringComparison.Ordinal))
-                    {
-                        throw new ProtocolException(ErrorMessages.BlobConnectionListCoreAsyncProtocol3);
-                    }
-                    await items.WriteAsync(properties, token).ConfigureAwait(false);
+                    await items.WriteAsync(decodeRow(frame.Payload), token).ConfigureAwait(false);
                     count = checked(count + 1);
                 }
             }, cancellationToken).ConfigureAwait(false);
@@ -324,6 +363,12 @@ public sealed class BlobConnection : IAsyncDisposable
         Exception? failure = null;
         try
         {
+            if (operation == listContainersOperation && !_connection.Capabilities.Contains(_containerListCapability))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                throw new BlobClientException(ProtocolErrorCode.ExecutionFailure, ErrorMessages.ContainerListingCapabilityRequired);
+            }
+
             try
             {
                 TResult result = await _connection.ExecuteAsync(new BlobExchange<TResult>(action), cancellationToken).ConfigureAwait(false);
@@ -396,10 +441,13 @@ public sealed class BlobConnection : IAsyncDisposable
         => await reader.ReadFrameAsync(token).ConfigureAwait(false)
             ?? throw new ProtocolException(ErrorMessages.BlobConnectionExpectAsyncProtocol);
 
-    private static async ValueTask WriteAsync(ProtocolFrameWriter writer, BlobProtocolMessageType type,
+    private static ValueTask WriteAsync(ProtocolFrameWriter writer, BlobProtocolMessageType type,
         ReadOnlyMemory<byte> payload, CancellationToken token)
+        => WriteAsync(writer, new ProtocolFrame((ProtocolMessageType)type, payload), token);
+
+    private static async ValueTask WriteAsync(ProtocolFrameWriter writer, ProtocolFrame frame, CancellationToken token)
     {
-        await writer.WriteFrameAsync(new ProtocolFrame((ProtocolMessageType)type, payload), token).ConfigureAwait(false);
+        await writer.WriteFrameAsync(frame, token).ConfigureAwait(false);
         await writer.FlushAsync(token).ConfigureAwait(false);
     }
 

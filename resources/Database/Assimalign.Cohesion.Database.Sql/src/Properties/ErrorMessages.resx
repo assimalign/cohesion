@@ -133,8 +133,15 @@
     <value>SQL/JSON path work or result exceeds the statement budget.</value>
   </data>
   <data name="JsonPathInvalid" xml:space="preserve">
-    <value>Invalid or unsupported SQL/JSON path; only the documented accessor subset is supported.</value>
+    <value>Invalid SQL/JSON path syntax.</value>
   </data>
+  <data name="JsonPathDeferred" xml:space="preserve"><value>SQL/JSON item methods and recursive descent are outside the supported path grammar.</value></data>
+  <data name="JsonPathPosition" xml:space="preserve"><value>{0} Path offset {1}.</value></data>
+  <data name="JsonPathRegexExpanded" xml:space="preserve"><value>The SQL/JSON like_regex flag 'x' requires XQuery whitespace rules.</value></data>
+  <data name="JsonPathNumericOperand" xml:space="preserve"><value>SQL/JSON path arithmetic or subscript requires numeric items of the expected cardinality.</value></data>
+  <data name="JsonPathSubscriptRange" xml:space="preserve"><value>SQL/JSON path subscript is out of integer range.</value></data>
+  <data name="JsonPathVariableMissing" xml:space="preserve"><value>SQL/JSON path variable '{0}' was not supplied.</value></data>
+  <data name="JsonPathVariableType" xml:space="preserve"><value>SQL/JSON PASSING cannot map this value to a JSON item.</value></data>
   <data name="JsonPathStructural" xml:space="preserve">
     <value>SQL/JSON strict path accessor does not match the context item.</value>
   </data>

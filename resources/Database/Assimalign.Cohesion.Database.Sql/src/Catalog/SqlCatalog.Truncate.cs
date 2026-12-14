@@ -51,14 +51,26 @@ public sealed partial class SqlCatalog
     // snapshot that cannot see it needs the retired owner, even if binding starts later.
     // This covers BEGIN, auto-commit and ReadCommitted without catalog capture on their
     // normal stored-query path. No snapshot survives reopen, so the association is volatile.
-    internal SqlCatalogSnapshot? CaptureTruncateReadSnapshot(TransactionSnapshot snapshot)
+    internal bool NeedsRetiredBindings(TransactionSnapshot snapshot, SqlCatalogSnapshot? fixedCatalog = null)
     {
+        // BEGIN captures the shared image. Logical DDL also clears it under
+        // _sync, even when it leaves no MVCC replacement marker. This extra
+        // restriction is for reuse only. Fresh binding keeps its usual rules.
+        if (fixedCatalog is not null)
+        {
+            lock (_sync)
+            {
+                if (!ReferenceEquals(fixedCatalog, _snapshot)) { return true; }
+            }
+        }
         var retirements = Volatile.Read(ref _orderedTruncations);
         // Publication markers are serialized by TruncateSnapshotGate. Seeing the maximum
         // therefore implies seeing every earlier marker, even with older readers pinned.
-        if (retirements.Length == 0 || snapshot.IsVisible(retirements[^1].Marker)) { return null; }
-        return CaptureRetiredReadSnapshot(snapshot);
+        return retirements.Length != 0 && !snapshot.IsVisible(retirements[^1].Marker);
     }
+
+    internal SqlCatalogSnapshot? CaptureTruncateReadSnapshot(TransactionSnapshot snapshot)
+        => NeedsRetiredBindings(snapshot) ? CaptureRetiredReadSnapshot(snapshot) : null;
 
     // Keep captured predicates out of the common no-retirement check. Adding a
     // visibility filter must not allocate a closure for every ordinary statement.

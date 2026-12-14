@@ -15,8 +15,10 @@ internal static class Program
     {
         using var startup = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var token = startup.Token;
-        await using var engine = BlobDatabaseEngine.Create("ide-blob-fixture", new() { RootPath = args[0] });
-        var database = await engine.CreateDatabaseAsync("uploads", token);
+        var builder = BlobDatabaseEngine.CreateBuilder("ide-blob-fixture");
+        builder.Options.RootPath = args[0];
+        await using var engine = await builder.AddDatabase("uploads", declaration => declaration.AddContainer("archive")).BuildAsync(token);
+        var database = await engine.OpenDatabaseAsync("uploads", token);
         await using (var session = await database.CreateSessionAsync(token))
         {
             await session.CreateContainerAsync("files", token);

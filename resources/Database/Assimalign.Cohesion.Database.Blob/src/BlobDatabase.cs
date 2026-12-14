@@ -336,6 +336,50 @@ public sealed class BlobDatabase : DatabaseInstance
             Catalog.FindContainer(name, operation.Context.Snapshot) ?? throw DatabaseException.CreateBlobFailure("CB01001", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.BlobDatabaseGetContainerAsyncDatabase, name)), session)), token);
     }
 
+    internal async ValueTask ProvisionContainersAsync(IReadOnlySet<string> declared, CancellationToken cancellationToken = default)
+    {
+        await using var session = await CreateSessionAsync(cancellationToken).ConfigureAwait(false);
+        await RunAsync(session, async operation =>
+        {
+            var context = operation.Context;
+            await LockWriterAsync(context, cancellationToken).ConfigureAwait(false);
+            var existing = Catalog.GetContainers(context.Snapshot);
+            if (!existing.SequenceEqual(Catalog.GetContainers(LatestSnapshot(context))))
+            {
+                DatabaseTransactionAbortedException.ThrowBlobConflict();
+            }
+
+            var remaining = new HashSet<string>(declared, StringComparer.Ordinal);
+            string owningSchema = Name;
+            foreach (var container in existing)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (remaining.Remove(container.Name))
+                {
+                    if (container.Owner != DatabaseObjectOwner.Schema || container.OwningSchema != owningSchema)
+                    {
+                        await Catalog.SaveContainerAsync(container with { Owner = DatabaseObjectOwner.Schema, OwningSchema = owningSchema },
+                            context, cancellationToken).ConfigureAwait(false);
+                    }
+                }
+                else if (container.Owner == DatabaseObjectOwner.Schema &&
+                    string.Equals(container.OwningSchema, owningSchema, StringComparison.OrdinalIgnoreCase))
+                {
+                    await Catalog.SaveContainerAsync(container with { Owner = DatabaseObjectOwner.Adhoc, OwningSchema = null },
+                        context, cancellationToken).ConfigureAwait(false);
+                }
+            }
+
+            foreach (string name in remaining.Order(StringComparer.Ordinal))
+            {
+                await Catalog.SaveContainerAsync(new BlobContainerMetadata(Guid.NewGuid(), name, DatabaseObjectOwner.Schema, owningSchema),
+                    context, cancellationToken).ConfigureAwait(false);
+            }
+            cancellationToken.ThrowIfCancellationRequested();
+            return true;
+        }, cancellationToken).ConfigureAwait(false);
+    }
+
     internal async ValueTask DropContainerAsync(string name, BlobDatabaseSession session, CancellationToken token)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
@@ -348,8 +392,7 @@ public sealed class BlobDatabase : DatabaseInstance
             {
                 DatabaseTransactionAbortedException.ThrowBlobConflict();
             }
-            // Same authority rule as SqlPlanExecutor.EnsureCanChange. Blob has
-            // no provisioning authority, so every schema-owned drop is locked.
+            // Builder provisioning owns schema containers. Session operations may drop ad hoc containers.
             if (container.Owner == DatabaseObjectOwner.Schema)
             {
                 throw new DatabaseObjectLockedException(container.Name, container.OwningSchema!, "DROP CONTAINER");

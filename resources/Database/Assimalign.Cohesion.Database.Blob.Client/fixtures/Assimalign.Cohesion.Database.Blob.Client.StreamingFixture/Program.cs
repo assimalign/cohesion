@@ -38,19 +38,14 @@ internal static class Program
 
             using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(8));
             CancellationToken token = timeout.Token;
-            await using var engine = BlobDatabaseEngine.Create("bounded-heap-blob-wire", new BlobDatabaseEngineOptions
-            {
-                RootPath = args[0],
-                CheckpointInterval = TimeSpan.FromHours(1),
-                PageWriteBackInterval = TimeSpan.FromHours(1),
-                MaintenanceInterval = TimeSpan.FromHours(1),
-                PageWriteBackBatchSize = 4096
-            });
-            var database = await engine.CreateDatabaseAsync("large", token);
-            await using (var session = await database.CreateSessionAsync(token))
-            {
-                await session.CreateContainerAsync("objects", token);
-            }
+            var builder = BlobDatabaseEngine.CreateBuilder("bounded-heap-blob-wire");
+            builder.Options.RootPath = args[0];
+            builder.Options.CheckpointInterval = TimeSpan.FromHours(1);
+            builder.Options.PageWriteBackInterval = TimeSpan.FromHours(1);
+            builder.Options.MaintenanceInterval = TimeSpan.FromHours(1);
+            builder.Options.PageWriteBackBatchSize = 4096;
+            builder.AddDatabase("large", database => database.AddContainer("objects"));
+            await using var engine = await builder.BuildAsync(token);
 
             await using var listener = new InMemoryConnectionListener();
             await using var server = BlobDatabaseServer.Create(engine, new BlobDatabaseServerOptions { Listener = listener });
@@ -61,6 +56,19 @@ internal static class Program
                 ConnectionFactory = listener.CreateFactory()
             });
             await using var connection = await client.ConnectAsync(token);
+            int containers = 0;
+            await foreach (var row in connection.GetContainersAsync(token))
+            {
+                if (row.Name != "objects" || row.Owner != "Schema" || row.OwningSchema != "large")
+                {
+                    throw new InvalidDataException("The wire listing returned unexpected container ownership.");
+                }
+                containers++;
+            }
+            if (containers != 1)
+            {
+                throw new InvalidDataException("The wire listing did not return exactly one declared container.");
+            }
 
             // The expected digest is generated independently of the transfer.
             // Both loops have one small buffer and no backing payload array/file.

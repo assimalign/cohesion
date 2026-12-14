@@ -26,6 +26,10 @@ using Assimalign.Cohesion.Database.Types;
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Sql.SqlQueryRequest.DebugView))]
 public sealed class SqlQueryRequest : DatabaseRequest
 {
+    // Only the session owns its parse through execution. Public typed requests
+    // can expose mutable parser lists, so Text alone cannot certify their tree.
+    internal bool IsSessionText { get; private init; }
+
     private readonly SqlQueryStatement _statement;
     private readonly IReadOnlyDictionary<string, object?>? _parameters;
 
@@ -142,8 +146,8 @@ public sealed class SqlQueryRequest : DatabaseRequest
         }
 
         return parameters is null
-            ? new SqlQueryRequest(statement)
-            : new SqlQueryRequest(statement, parameters);
+            ? new SqlQueryRequest(statement) { IsSessionText = database.HasValue }
+            : new SqlQueryRequest(statement, parameters) { IsSessionText = database.HasValue };
     }
 
     // The parser's code for text within the nesting limit that the calling thread has too little
