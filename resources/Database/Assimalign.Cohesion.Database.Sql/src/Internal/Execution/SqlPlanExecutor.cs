@@ -370,6 +370,7 @@ internal sealed partial class SqlPlanExecutor
                 Name = projections[i].Name,
                 Ordinal = i,
                 Type = projections[i].Type,
+                ElementType = projections[i].ElementType,
                 MaxLength = projections[i].MaxLength,
                 IsNullable = projections[i].IsNullable,
             };
@@ -2266,7 +2267,7 @@ internal sealed partial class SqlPlanExecutor
     /// <summary>
     /// Coerces an evaluated value to a column's storage type, enforcing nullability and declared bounds.
     /// </summary>
-    internal static object? CoerceForColumn(object? value, SqlCatalogColumn column)
+    internal static object? CoerceForColumn(object? value, SqlCatalogColumn column, bool explicitCast = false)
     {
         if (value is null)
         {
@@ -2284,6 +2285,8 @@ internal sealed partial class SqlPlanExecutor
             {
                 value = column.Type.Type == DatabaseType.Character ? character.Value : character.Text;
             }
+            if (column.Type.Type == DatabaseType.Array) { return SqlArray.ConvertTo(value, column.Type, explicitCast); }
+            if (value is SqlArray) { throw SqlArray.Invalid(); }
             object converted = column.Type.Type switch
             {
                 DatabaseType.Boolean => Convert.ToBoolean(value, CultureInfo.InvariantCulture),
@@ -2346,7 +2349,7 @@ internal sealed partial class SqlPlanExecutor
                 },
                 _ => throw new SqlExecutionException(SqlExecutionException.UnsupportedCode, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ColumnStorageUnsupported, column.Type.Type)),
             };
-            return SqlCastConverter.ApplyModifiers(converted, column.Type);
+            return SqlCastConverter.ApplyModifiers(converted, column.Type, explicitCast);
         }
         catch (SqlEvaluationException exception)
         {

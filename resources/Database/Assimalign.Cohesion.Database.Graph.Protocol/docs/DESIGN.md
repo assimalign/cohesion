@@ -1,6 +1,10 @@
 # Assimalign.Cohesion.Database.Graph.Protocol design
 
-The existing scalar envelope can carry a shared vector to statement admission, while a vector in a result is a protocol violation.
+The Graph encoder writes `IList` values, including typed CLR arrays, with
+list tag 1. Values assignable to `byte[]` use the binary scalar encoding.
+A peer that sends SQL array tag 21 or a vector in a scalar envelope receives
+`CG03003` at statement admission, even inside a list or map. Either scalar
+type in a result is a protocol violation.
 
 This independently consumable contract library owns Graph framing payloads, validation and transferred values. Its direct contract references are Database.Protocol and Database.Types for scalar and diagnostic values. The engine and client use the same CLR DTO types and family singleton; there are no duplicate DTOs or type forwarders. Model request, planner, executor, catalog, storage and server state remain engine-owned.
 

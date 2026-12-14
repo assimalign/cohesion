@@ -1,5 +1,9 @@
 # Assimalign.Cohesion.Database.Execution — Design
 
+For SQL array results, `DatabaseColumn.Type` is Array and `ElementType`
+identifies the scalar type even when the row is NULL or the array is empty.
+`MaxLength` applies to the elements. Other columns have a null `ElementType`.
+
 The model-neutral request/result vocabulary (area architecture:
 [docs/resources/Database/DESIGN.md](../../../../docs/resources/Database/DESIGN.md) §3.2).
 This package references `Database.Types` only. It has no direct or transitive dependency on

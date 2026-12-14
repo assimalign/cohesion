@@ -2,4 +2,7 @@
 	<PropertyGroup>
 		<RootNamespace>Assimalign.Cohesion.Database.Types</RootNamespace>
 	</PropertyGroup>
+	<ItemGroup>
+		<CohesionSharedSource Include="Assimalign.Cohesion.Database.Types" Module="Arrays" />
+	</ItemGroup>
 </Project>

@@ -12,13 +12,15 @@ namespace Assimalign.Cohesion.Database.Documents.Protocol.Tests;
 
 public sealed class DocumentWireCodecTests
 {
-    [Fact(DisplayName = "Cohesion Test [Documents.Protocol] - A vector result column is invalid on read and write")]
-    public void ResultHeader_VectorType_ShouldRefuseBothDirections()
+    [Theory(DisplayName = "Cohesion Test [Documents.Protocol] - A vector and array result column is invalid on read and write")]
+    [InlineData(DatabaseType.Vector)]
+    [InlineData(DatabaseType.Array)]
+    public void ResultHeader_UnsupportedType_ShouldRefuseBothDirections(DatabaseType type)
     {
-        var header = new DocumentProtocolResultHeaderMessage([("v", (byte)DatabaseType.Vector)], false);
+        var header = new DocumentProtocolResultHeaderMessage([("v", (byte)type)], false);
         Should.Throw<ProtocolException>(() => header.Encode());
         byte[] encoded = new DocumentProtocolResultHeaderMessage([("v", (byte)DatabaseType.String)], false).Encode();
-        encoded[^1] = (byte)DatabaseType.Vector;
+        encoded[^1] = (byte)type;
         Should.Throw<ProtocolException>(() => DocumentProtocolResultHeaderMessage.Decode(encoded));
     }
 

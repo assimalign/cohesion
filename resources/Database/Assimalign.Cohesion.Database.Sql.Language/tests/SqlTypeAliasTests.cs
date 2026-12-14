@@ -10,8 +10,38 @@ namespace Assimalign.Cohesion.Database.Sql.Language.Tests;
 
 public sealed class SqlTypeAliasTests
 {
+    [Theory(DisplayName = "Cohesion Test [Sql.Language] - Array names preserve scalar facets and ignore size")]
+    [InlineData("NUMERIC(8,2)[]")]
+    [InlineData("NUMERIC(8,2)[1]")]
+    [InlineData("NUMERIC(8,2) ARRAY")]
+    [InlineData("NUMERIC(8,2) ARRAY[42]")]
+    public void TryResolve_ArrayType_ShouldDescribeElement(string name)
+    {
+        SqlTypeNames.TryResolve(name, null, null, null, out var result).ShouldBeTrue();
+        result.Type.ShouldBe(DatabaseType.Array);
+        result.ElementType!.Type.ShouldBe(DatabaseType.Decimal);
+        result.ElementType.Precision.ShouldBe(8);
+        result.ElementType.Scale.ShouldBe(2);
+        result.MaxLength.ShouldBeNull();
+        SqlTypeNames.TryResolve(name, out var tag).ShouldBeTrue();
+        tag.ShouldBe(DatabaseType.Array);
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Sql.Language] - Array names reject unsupported element types and nesting")]
+    [InlineData("INT[][]")]
+    [InlineData("INT\tARRAY ARRAY")]
+    [InlineData("INT[2] ARRAY")]
+    [InlineData("VECTOR[]")]
+    [InlineData("NULL[]")]
+    [InlineData("rating[]")]
+    public void TryResolve_UnsupportedArray_ShouldReturnFalse(string name)
+        => SqlTypeNames.TryResolve(name, out _).ShouldBeFalse();
+
     [Theory(DisplayName = "Cohesion Test [Sql.Language] - Type aliases: every declaration and CAST resolves the same built-in")]
     [MemberData(nameof(SqlTypeModifierCases.NationalCharacters), MemberType = typeof(SqlTypeModifierCases))]
+    [InlineData("INT[]", DatabaseType.Array, null)]
+    [InlineData("INTEGER ARRAY", DatabaseType.Array, null)]
+    [InlineData("VARCHAR(4) ARRAY[3]", DatabaseType.Array, 4)]
     [InlineData("DOUBLE PRECISION", DatabaseType.Float64, null)]
     [InlineData("double /*x*/ precision", DatabaseType.Float64, null)]
     [InlineData("CHARACTER VARYING(20)", DatabaseType.String, 20)]
@@ -100,8 +130,8 @@ public sealed class SqlTypeAliasTests
     [InlineData("BIT", "CS00005", "bit strings", "BOOLEAN")]
     [InlineData("BIT(3)", "CS00005", "bit strings", "BOOLEAN")]
     [InlineData("SMALLDATETIME", "CS00005", "minute precision", "TIMESTAMP")]
-    [InlineData("INT[]", "CK00001", "Array types", "scalar")]
-    [InlineData("INTEGER ARRAY", "CK00001", "Array types", "scalar")]
+    [InlineData("INT[][]", "CK00001", "Array types", "scalar")]
+    [InlineData("VECTOR ARRAY", "CK00001", "Array types", "scalar")]
     [InlineData("DATETIME2(7)", "CK00001", "Temporal precision", "modifier")]
     [InlineData("DATETIMEOFFSET(7)", "CK00001", "Temporal precision", "modifier")]
     [InlineData("TIMESTAMP(6) WITH TIME ZONE", "CK00001", "Temporal precision", "modifier")]

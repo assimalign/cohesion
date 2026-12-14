@@ -21,6 +21,16 @@ internal sealed record SqlProjection(string Name, int? ColumnOrdinal, SqlExpress
     /// <summary>Tracks a display-only name through pass-through projections without changing CTAS naming policy.</summary>
     internal bool HasSynthesizedName { get; init; }
 
+    /// <summary>Gets the logical element type for an array projection.</summary>
+    internal DatabaseType? ElementType { get; init; }
+
+    internal DatabaseTypeInfo OutputStorage()
+    {
+        if (Type == DatabaseType.Array && ElementType is null) { throw SqlArray.Invalid(); }
+        return new DatabaseTypeInfo(Type, MaxLength, elementType:
+            ElementType is { } element ? new DatabaseTypeInfo(element, MaxLength) : null);
+    }
+
     internal int? MaxLength { get; init; }
 
     /// <summary>Gets the collation <c>DISTINCT</c> compares and hashes the output's values under.</summary>

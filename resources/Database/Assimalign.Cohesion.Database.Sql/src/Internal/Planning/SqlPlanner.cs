@@ -402,7 +402,7 @@ internal sealed partial class SqlPlanner
         {
             Value = value, Collation = new SqlBoundCollation(output is null ? scope.ResolveColumnCollation(ordinal) : column.Collation ?? _catalog.DefaultCollation),
             Metadata = CaptureProjectionMetadata(new SqlCollationCandidate(column.Collation, column.Collation is null ? 0 : 2), column),
-            MaxLength = column.Type.MaxLength, IsNullable = column.IsNullable,
+            ElementType = column.Type.ElementType?.Type, MaxLength = column.Type.MaxLength, IsNullable = column.IsNullable,
             HasSynthesizedName = (!explicitName || ambiguousStoredAlias) && column.HasSynthesizedName,
         };
     }
@@ -762,7 +762,7 @@ internal sealed partial class SqlPlanner
             ordinal = evaluator.ResolveColumn(column);
             // An enclosing column can filter this child's rows, but cannot narrow its index.
             if (ordinal < 0) { return; }
-            if (table.Columns[ordinal].Type.Type is DatabaseType.String or DatabaseType.Character or DatabaseType.Json)
+            if ((table.Columns[ordinal].Type.ElementType ?? table.Columns[ordinal].Type).Type is DatabaseType.String or DatabaseType.Character or DatabaseType.Json)
             {
                 var indexedCollation = table.Columns[ordinal].Collation ?? _catalog.DefaultCollation;
                 var effectiveCollation = columnOnLeft ? evaluator.ResolveCollation(columnExpression, comparand)
@@ -789,6 +789,7 @@ internal sealed partial class SqlPlanner
                 value = SqlCharacter.Input(value, DatabaseType.Character);
             }
             object? storageValue = SqlPlanExecutor.CoerceForColumn(value, table.Columns[ordinal]);
+            if (value is string && storageValue is SqlArray) { value = storageValue; }
             // A rounded bound can exclude qualifying rows before residual evaluation
             // (e.g. an INT key > CAST('1.5' AS DECIMAL) must still include 2).
             if (value is not null && storageValue is not null &&
@@ -840,7 +841,7 @@ internal sealed partial class SqlPlanner
     /// </summary>
     private static bool IsRangeSargable(DatabaseType type) => type switch
     {
-        DatabaseType.Boolean or DatabaseType.String or DatabaseType.Character
+        DatabaseType.Array or DatabaseType.Boolean or DatabaseType.String or DatabaseType.Character
             or DatabaseType.Int8 or DatabaseType.Int16 or DatabaseType.Int32 or DatabaseType.Int64
             or DatabaseType.Decimal or DatabaseType.JsonBinary
             or DatabaseType.Date or DatabaseType.Time or DatabaseType.DateTime
@@ -1232,8 +1233,30 @@ internal sealed partial class SqlPlanner
         return ResolveDefaultLiteral(definition.DefaultValue, type, definition.ColumnName, table);
     }
 
+    internal static void RefuseStoredArray(SqlExpression expression, IReadOnlyList<SqlCatalogColumn>? columns = null)
+    {
+        RuntimeHelpers.EnsureSufficientExecutionStack();
+        if (expression is SqlArrayExpression or SqlCastExpression { TargetTypeInfo.Type: DatabaseType.Array })
+        {
+            throw new SqlPlanningException("CK00001", ErrorMessages.ArrayUnsupported, expression.Location);
+        }
+        if (expression is SqlColumnReferenceExpression column && columns is not null)
+        {
+            foreach (var item in columns)
+            {
+                if (item.Type.Type == DatabaseType.Array && item.Name.Equals(column.ColumnName, StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new SqlPlanningException("CK00001", ErrorMessages.ArrayUnsupported, expression.Location);
+                }
+            }
+        }
+        foreach (var child in Children(expression)) { RefuseStoredArray(child, columns); }
+    }
+
     private string? ResolveDefaultLiteral(SqlExpression expression, SqlType type, string columnName, string table)
     {
+        if (type.Storage.Type == DatabaseType.Array) { throw new SqlPlanningException("CK00001", ErrorMessages.ArrayUnsupported, expression.Location); }
+        RefuseStoredArray(expression);
         if (SqlSequenceDefault.IsCandidate(expression))
         {
             var sequence = SqlSequenceDefault.Resolve(_catalog, expression);
@@ -1333,7 +1356,7 @@ internal sealed partial class SqlPlanner
         {
             return null;
         }
-        if (type.Type is not (DatabaseType.String or DatabaseType.Character))
+        if ((type.ElementType ?? type).Type is not (DatabaseType.String or DatabaseType.Character))
         {
             throw new SqlPlanningException("CS05013", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ResolveColumnCollationSqlPlanning, definition.ColumnName, type.Type));
         }
@@ -1372,7 +1395,7 @@ internal sealed partial class SqlPlanner
         {
             int ordinal = FindColumnOrdinal(table, column);
             RequireStoredKey(table.Columns[ordinal]);
-            if (table.Columns[ordinal].Type.Type is DatabaseType.String or DatabaseType.Character or DatabaseType.Json
+            if ((table.Columns[ordinal].Type.ElementType ?? table.Columns[ordinal].Type).Type is DatabaseType.String or DatabaseType.Character or DatabaseType.Json
                 && !(table.Columns[ordinal].Collation ?? _catalog.DefaultCollation).IsIndexBacked)
             {
                 throw new SqlPlanningException("CS05013", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ConstraintCollationUnsupported, column), create.Location);
@@ -1490,6 +1513,10 @@ internal sealed partial class SqlPlanner
                 ErrorMessages.ColumnNullabilityConflict, change.Column.ColumnName));
         }
         var type = ResolveColumnType(change.Column);
+        if (previous.Type.Type == DatabaseType.Array || type.Storage.Type == DatabaseType.Array)
+        {
+            throw new SqlPlanningException("CK00001", ErrorMessages.ArrayUnsupported);
+        }
         if (previous.Identity is not null && previous.Type.Type != type.Storage.Type)
         {
             // The existing full-definition identity contract remains validation-only;
@@ -1913,6 +1940,12 @@ internal sealed partial class SqlPlanner
             return;
         }
 
+        if (source == DatabaseType.Array && target.Storage.Type is DatabaseType.String or DatabaseType.Character ||
+            source is DatabaseType.String or DatabaseType.Character && target.Storage.Type == DatabaseType.Array) { return; }
+        if (source == DatabaseType.Array || target.Storage.Type == DatabaseType.Array)
+        {
+            throw SqlEvaluationException.CannotCast(SqlType.NameOf(source), target);
+        }
         var sourceDomain = evaluator.SourceDomain(cast.Operand);
         if (types.ResolveCast(sourceDomain, source, target) is null)
         {
@@ -2146,6 +2179,7 @@ internal sealed partial class SqlPlanner
     {
         SqlJsonFunctionExpression json => json.GetOperands(),
         SqlWindowExpression window => WindowChildren(window),
+        SqlArrayExpression array => array.Elements,
         SqlGroupingSetExpression grouping => grouping.Items,
         SqlLogicalExpression logical => logical.Operands,
         SqlFunctionCallExpression { Filter: not null } function => FilterOperands(function),

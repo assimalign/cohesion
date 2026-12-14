@@ -33,6 +33,39 @@ public sealed class ParameterBindingTests
         await collection.PutAsync(session, "next", "{}"u8.ToArray(), cancellationToken: CancellationToken.None);
     }
 
+    [Fact(DisplayName = "Cohesion Test [Documents] - CLR arrays are checked when an expression evaluates their value")]
+    public async Task Execute_ArrayParameter_ShouldIgnoreUnusedValuesAndRefuseNonJsonInputs()
+    {
+        await using var engine = DocumentDatabaseEngine.Create("parameters", new());
+        var database = await engine.CreateDatabaseAsync("parameters", CancellationToken.None);
+        await using var session = await database.CreateSessionAsync(CancellationToken.None);
+        var collection = await session.CreateCollectionAsync("items", CancellationToken.None);
+        var parameters = new Dictionary<string, object?> { ["v"] = new[] { 1 } };
+        async Task<List<object?>> QueryAsync(string query)
+        {
+            await using var result = (DatabaseResultSet)await session.ExecuteAsync(query, parameters, CancellationToken.None);
+            var values = new List<object?>();
+            await foreach (var row in result.GetRowsAsync(CancellationToken.None)) { values.Add(row.GetValue(0)); }
+            return values;
+        }
+
+        (await QueryAsync("SELECT $v FROM items")).ShouldBeEmpty();
+        await collection.PutAsync(session, "one", "{}"u8.ToArray(), cancellationToken: CancellationToken.None);
+        foreach (object value in new object[] { new[] { 1 }, new[] { "s" }, new object?[] { null }, new List<int> { 1 }, new int?[] { 1, null } })
+        {
+            parameters["v"] = value;
+            var failure = await Should.ThrowAsync<DatabaseException>(() => QueryAsync("SELECT $v FROM items"));
+            failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CD02008");
+            (await QueryAsync("SELECT COUNT(*) FROM items")).ShouldHaveSingleItem().ShouldBe(1L);
+        }
+        await session.ExecuteAsync("BEGIN", parameters, CancellationToken.None);
+        await session.ExecuteAsync("ROLLBACK", parameters, CancellationToken.None);
+        Should.Throw<DatabaseException>(() => new DocumentContextFunction(DatabaseType.Array)).Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CD02008");
+        Should.Throw<DatabaseException>(() => DocumentScalarFunction.Create<int?[], string>("bad", _ => "v")).Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CD02008");
+        Should.Throw<Catalog.DocumentCatalogException>(() => Catalog.DocumentIndexPredicate.Compare("v", Catalog.DocumentIndexComparison.Equal, parameters["v"])).Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CD02008");
+        await collection.PutAsync(session, "next", "{}"u8.ToArray(), cancellationToken: CancellationToken.None);
+    }
+
     [Theory(DisplayName = "Cohesion Test [Documents] - Parameters: Unicode numeric names never bind matching map keys")]
     [InlineData("$\u0661")]
     [InlineData("@\u0661")]

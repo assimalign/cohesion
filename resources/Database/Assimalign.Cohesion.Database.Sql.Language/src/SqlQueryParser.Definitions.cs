@@ -56,17 +56,26 @@ public sealed partial class SqlQueryParser
                 resolvedType = builtIn;
             }
         }
-        if (IsWord(ref lexer, "ARRAY") || CurrentText(ref lexer) == "[")
+        if (IsWord(ref lexer, "ARRAY") || lexer.Current.Type == TokenType.LeftBracket)
         {
             int arrayStart = lexer.Current.Position;
             if (IsWord(ref lexer, "ARRAY")) { Advance(ref lexer); }
-            while (CurrentText(ref lexer) == "[")
+            if (lexer.Current.Type == TokenType.LeftBracket)
             {
                 Advance(ref lexer);
+                if (lexer.Current.Type == TokenType.Integer) { Advance(ref lexer); }
                 Expect(ref lexer, TokenType.RightBracket, _errorArrayTypeClosingExpected);
             }
-            AddTypeModifierDiagnostic(subject, ErrorMessages.SqlQueryParserParseDefinitionTypeVoid, arrayStart, _lastTokenEnd, "CK00001");
-            resolvedType = null;
+            if (resolvedType is null || lexer.Current.Type == TokenType.LeftBracket || IsWord(ref lexer, "ARRAY"))
+            {
+                AddTypeModifierDiagnostic(subject, ErrorMessages.SqlQueryParserParseDefinitionTypeVoid, arrayStart, _lastTokenEnd, "CK00001");
+                resolvedType = null;
+            }
+            else
+            {
+                type += "[]";
+                resolvedType = new DatabaseTypeInfo(DatabaseType.Array, elementType: resolvedType);
+            }
         }
         return type;
     }

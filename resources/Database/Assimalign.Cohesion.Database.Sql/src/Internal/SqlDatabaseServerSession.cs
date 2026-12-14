@@ -440,6 +440,17 @@ internal sealed partial class SqlDatabaseServerSession : DatabaseServerSession
             new ProtocolTransactionStatusMessage(status, _databaseSession!.HasRetainedState).Encode(), _lifetimeSource.Token).ConfigureAwait(false);
     }
 
+    internal static object? DecodeParameter(string name, ReadOnlySpan<byte> encoded)
+    {
+        try { return DatabaseValueCodec.DecodeComponent(encoded); }
+        catch (Exception exception) when (exception is DatabaseTypeException or ArgumentException or OverflowException or FormatException)
+        {
+            throw new ProtocolException(string.Format(System.Globalization.CultureInfo.CurrentCulture,
+                !encoded.IsEmpty && encoded[0] == (byte)DatabaseType.Array
+                    ? "CK02008: " + ErrorMessages.InvalidArrayParameter : ErrorMessages.ServerSessionExecuteAsyncProtocol, name), exception);
+        }
+    }
+
     private async Task ExecuteAsync(ProtocolFrame frame, CancellationToken cancellationToken)
     {
         ProtocolExecuteMessage message = ProtocolExecuteMessage.Decode(frame.Payload.Span);
@@ -451,16 +462,7 @@ internal sealed partial class SqlDatabaseServerSession : DatabaseServerSession
 
             foreach ((string name, byte[] encoded) in message.Parameters)
             {
-                try
-                {
-                    parameters[name] = DatabaseValueCodec.DecodeComponent(encoded);
-                }
-                catch (DatabaseTypeException exception)
-                {
-                    // A malformed parameter component is a wire violation, not a
-                    // statement failure.
-                    throw new ProtocolException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ServerSessionExecuteAsyncProtocol, name), exception);
-                }
+                parameters[name] = DecodeParameter(name, encoded);
             }
         }
 
@@ -576,7 +578,7 @@ internal sealed partial class SqlDatabaseServerSession : DatabaseServerSession
                 await WriteAsync((ProtocolMessageType)SqlProtocolMessageType.ResultHeader, encoder.EncodeHeader(result, cancellationToken)).ConfigureAwait(false);
                 await foreach (DatabaseRow row in result.GetRowsAsync(cancellationToken).ConfigureAwait(false))
                 {
-                    await WriteAsync((ProtocolMessageType)SqlProtocolMessageType.ResultRow, encoder.EncodeRow(row, cancellationToken)).ConfigureAwait(false);
+                    await WriteAsync((ProtocolMessageType)SqlProtocolMessageType.ResultRow, encoder.EncodeRow(row, cancellationToken, result.Columns)).ConfigureAwait(false);
                 }
                 completion = new ProtocolResultCompleteMessage(result.AffectedCount).Encode();
             }

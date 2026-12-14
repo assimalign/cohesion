@@ -266,6 +266,7 @@ structured-carrier messages remain unprefixed.
 | New | CS02091 | A generate_series step is zero (22023) |
 | New | CS02092 | A requested series value cannot be represented exactly or a series count or ordinal exceeds BIGINT |
 | New (#1798) | CS02093 | A referenced SQL/JSON PASSING value cannot be mapped to a path item (22023) |
+| New (#1796) | CS02096 | Malformed one-dimensional array input, incompatible element types, an empty constructor without a cast, or an unsupported CLR array parameter shape |
 | COHSQLE024 | CS03024 | Schema/constraints |
 | COHSQLE025 | CS03025 | Schema/constraints |
 | COHSQLE027 | CS03027 | Schema/constraints |
@@ -401,7 +402,7 @@ structured-carrier messages remain unprefixed.
 | New (#1792, SQ-J3 fix) | CS05097 | Syntactic or expanded target list exceeds 1,664 entries (54011); reports limit and attempted count |
 | New | CS05098 | Deferred foreign-key checks and their rollback records exceed the transaction memory budget |
 | New | CS05099 | The deterministic work charge for one regular-expression evaluation exceeds its limit |
-| COHSQLE041 | CS06041 | A SQL storage or durability operation fails, including when the database record-space marker differs from the supported format 43. The marker check precedes any file write |
+| COHSQLE041 | CS06041 | A SQL storage or durability operation fails, including when the database record-space marker differs from the supported format 44. The marker check precedes any file write |
 | COHSQLE058 | CS06058 | Storage/durability |
 
 SQLSTATE meanings remain those in [the SQL dialect](../../Assimalign.Cohesion.Database.Sql.Language/docs/DIALECT.md); the Cohesion identities changed, not ISO/PostgreSQL SQLSTATE values.
@@ -672,6 +673,9 @@ and invariant exceptions and lower child-root typed failures retain their docume
 | CK02003 | A dense vector has a dimension outside 1 through 16,000 | — |
 | CK02004 | A dense vector component is nonfinite or its encoded zero is noncanonical | — |
 | CK02005 | A distance comparison receives vectors with different dimensions | — |
+| CK02006 | An array descriptor or cell lacks a supported scalar element type | — |
+| CK02007 | An array exceeds 65,535 elements | — |
+| CK02008 | Malformed array header, bitmap, element payload or wire cell boundary | — |
 | CK03001 | Logical database or storage already exists | — |
 | CK03002 | Logical database is absent | — |
 | CK04001 | Requested isolation level is unsupported | — |
@@ -745,7 +749,7 @@ failures use the binding category; return-type failures use the value category.
 | CV01020 | No key-value function overload accepts the exact argument types | — |
 | CV01021 | More than one key-value function overload accepts the NULL-compatible arguments | — |
 | CV02016 | Key-value function result violates its declared return type | — |
-| CV02017 | A key-value command parameter, scalar-function argument or scalar-function declaration uses a dense vector | — |
+| CV02017 | A key-value parameter, function argument or declaration uses a dense vector or SQL array | — |
 | CV05003 | Key-value application function callback failed | — |
 
 ## Text analysis conditions
