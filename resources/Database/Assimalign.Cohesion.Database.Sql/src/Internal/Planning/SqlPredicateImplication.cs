@@ -355,6 +355,7 @@ internal static class SqlPredicateImplication
         SqlBinaryOperator.Equal => "=", SqlBinaryOperator.NotEqual => "<>",
         SqlBinaryOperator.GreaterThan => ">", SqlBinaryOperator.GreaterOrEqual => ">=",
         SqlBinaryOperator.LessThan => "<", SqlBinaryOperator.LessOrEqual => "<=",
+        _ when SqlJsonbOperators.IsOperator(op) => SqlJsonbOperators.Text(op),
         _ => op.ToString(),
     };
 }
