@@ -2,6 +2,7 @@ import * as assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
 import * as vscode from "vscode";
 import type { activate } from "../src/extension";
+import { checkBlobUploads } from "./blobUpload";
 
 const execute = vscode.commands.executeCommand;
 
@@ -179,6 +180,8 @@ export async function run(): Promise<void> {
             assert.equal(problems[0].source, "Cohesion Language Server");
         });
         console.log("PASS RunQuery_SavedSyntaxError_ShouldAppearOnce");
+
+        await step("upload blobs from the picker, list and tree drop", () => checkBlobUploads(shell, roots[1]));
 
         // Only the isolated test profile receives these settings.
         await step("update saved connection settings", () => vscode.workspace.getConfiguration("cohesion").update("toolSettings", {

@@ -139,6 +139,10 @@ internal sealed class HostClient : IAsyncDisposable
     internal Task<ToolCommandResult> InvokeAsync(ToolCommand request, CancellationToken cancellationToken = default) =>
         CallAsync("cohesion/command/invoke", request, _json.ToolCommand, _json.ToolCommandResult, cancellationToken);
 
+    internal Task<ToolCommandResult> InvokeWithCancellationResultAsync(ToolCommand request, CancellationToken cancellationToken = default) =>
+        CallAsync("cohesion/command/invoke", request, _json.ToolCommand, _json.ToolCommandResult, cancellationToken,
+            waitForCancellationResult: true);
+
     internal Task<ToolPanel> ExecuteQueryAsync(QueryRequest request, CancellationToken cancellationToken = default) =>
         CallAsync("cohesion/query/execute", request, _json.QueryRequest, _json.ToolPanel, cancellationToken);
 
@@ -162,16 +166,17 @@ internal sealed class HostClient : IAsyncDisposable
     }
 
     private async Task<TResult> CallAsync<TRequest, TResult>(string method, TRequest request,
-        JsonTypeInfo<TRequest> input, JsonTypeInfo<TResult> output, CancellationToken cancellationToken = default)
+        JsonTypeInfo<TRequest> input, JsonTypeInfo<TResult> output, CancellationToken cancellationToken = default,
+        bool waitForCancellationResult = false)
         where TResult : class
     {
         JsonElement result = await RequestAsync(method, JsonSerializer.SerializeToElement(request, input),
-            cancellationToken).ConfigureAwait(false);
+            cancellationToken, waitForCancellationResult).ConfigureAwait(false);
         return result.Deserialize(output) ?? throw new InvalidDataException(ErrorMessages.HostResponseInvalid);
     }
 
     private async Task<JsonElement> RequestAsync(string method, JsonElement parameters,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, bool waitForCancellationResult = false)
     {
         var completion = new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously);
         long id;
@@ -201,7 +206,11 @@ internal sealed class HostClient : IAsyncDisposable
                 var cancel = new CancelRequest(request.Id);
                 await SendAsync(new RpcRequest("2.0", "$/cancelRequest",
                     Params: JsonSerializer.SerializeToElement(cancel, _json.CancelRequest))).ConfigureAwait(false);
-                throw;
+                if (!waitForCancellationResult)
+                {
+                    throw;
+                }
+                reply = await completion.Task.ConfigureAwait(false);
             }
 
             if (reply.ValueKind == JsonValueKind.Undefined)
@@ -211,6 +220,10 @@ internal sealed class HostClient : IAsyncDisposable
             if (reply.TryGetProperty("error", out JsonElement failure))
             {
                 RpcError error = failure.Deserialize(_json.RpcError) ?? throw new InvalidDataException(ErrorMessages.HostResponseInvalid);
+                if (error.Code == (int)ToolErrorCode.RequestCancelled)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                }
                 throw ToolException.Create((ToolErrorCode)error.Code, error.Message);
             }
             return reply.TryGetProperty("result", out JsonElement result) ? result :

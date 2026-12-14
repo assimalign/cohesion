@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { homedir } from "node:os";
 import * as vscode from "vscode";
-import { pickHostFile } from "../files";
+import { pickHostFile, pickHostFiles } from "../files";
 import { validate } from "./forms";
 import type { FormView, PanelRows, RowPage, ToolNode, ToolPanel } from "../host/protocol";
 import { Results, type PanelActions } from "./results";
@@ -152,7 +152,7 @@ export class Views {
         }
         const view = tab.panel.views[message.index];
         if (message.type === "form" && view?.kind === "form") {
-            tab.actions.form(view);
+            await tab.actions.form(view);
         } else if (message.type === "node" && view?.kind === "node") {
             tab.actions.node?.(view);
         } else if (message.type === "navigate" && view?.kind === "messages") {
@@ -169,16 +169,26 @@ export class Views {
         }
     }
 
-    pickFile(suggestedName?: string): Promise<string | undefined> {
-        return pickHostFile({
+    private fileLocation() {
+        return {
             remoteName: vscode.env.remoteName,
             workspaceFolder: vscode.workspace.workspaceFolders?.[0]?.uri,
+            showError: (message: string) => { void vscode.window.showErrorMessage(message); }
+        };
+    }
+
+    pickFile(suggestedName?: string): Promise<string | undefined> {
+        return pickHostFile({
+            ...this.fileLocation(),
             homeFolder: () => vscode.Uri.file(homedir()),
             joinPath: vscode.Uri.joinPath,
             open: async () => (await vscode.window.showOpenDialog({ canSelectMany: false }))?.[0],
-            save: defaultUri => vscode.window.showSaveDialog({ defaultUri }),
-            showError: message => { void vscode.window.showErrorMessage(message); }
+            save: defaultUri => vscode.window.showSaveDialog({ defaultUri })
         }, suggestedName);
+    }
+
+    pickFiles(): Promise<string[] | undefined> {
+        return pickHostFiles(() => vscode.window.showOpenDialog({ canSelectMany: true }), this.fileLocation());
     }
 
     form(form: FormView, submit: (args: Record<string, unknown>, signal: AbortSignal) => Promise<void>): Promise<void> {

@@ -37,6 +37,15 @@ table or column to inspect types. In GQL, try `MATCH (n:` for labels and `n.`
 for property keys. OQL suggests collections after `FROM`. Files opened without
 a target still get keywords and syntax errors as you type.
 
+## Upload files to a Blob container
+
+Open a container by name from a Blob database. Right-click the container and choose
+**Upload files...** to select one or more files. To set an optional name prefix
+or content type, open **Browse blobs**, choose **Upload files**, then **Choose files**.
+When names already exist, choose **Replace all** or **Skip existing**, or cancel
+the question. The Cohesion window shows byte progress and a **Cancel** button.
+Uploads from **Browse blobs** refresh that results tab after the batch finishes.
+
 ## Connections and settings
 
 Choose **Connections → Add connection** to open a dialog. **Connections added from the form last
@@ -66,5 +75,5 @@ After a host crash, the Cohesion window shows up to 50 lines of host diagnostics
 **Restart** starts a fresh session with empty results.
 
 The [Database tool](../../../../tooling/Ide/Assimalign.Cohesion.Ide.Database/docs/OVERVIEW.md)
-defines the available actions. Upload and download use native file pickers. Cancelling the
-picker skips the transfer. See [Design](DESIGN.md) for the ownership boundary and limitations.
+defines the available actions. Downloads use the native save picker. See [Design](DESIGN.md)
+for the ownership boundary and limitations.

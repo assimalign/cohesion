@@ -97,6 +97,9 @@
                     <DataTrigger Binding="{Binding Icon}" Value="blob">
                         <Setter Property="Moniker" Value="{x:Static catalog:KnownMonikers.CloudBlobs}" />
                     </DataTrigger>
+                    <DataTrigger Binding="{Binding Icon}" Value="upload">
+                        <Setter Property="Moniker" Value="{x:Static catalog:KnownMonikers.Upload}" />
+                    </DataTrigger>
                     <DataTrigger Binding="{Binding Icon}" Value="connection">
                         <Setter Property="Moniker" Value="{x:Static catalog:KnownMonikers.ConnectToDatabase}" />
                     </DataTrigger>

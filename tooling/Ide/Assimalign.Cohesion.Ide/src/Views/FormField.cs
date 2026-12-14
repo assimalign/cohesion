@@ -11,10 +11,12 @@ namespace Assimalign.Cohesion.Ide;
 /// <param name="Required">Whether the user must supply a value.</param>
 /// <param name="DefaultValue">Initial value as display text.</param>
 /// <param name="Choices">Options for a choice control.</param>
+/// <param name="Hint">Optional input guidance that the shell does not submit as a value.</param>
 public sealed record FormField(
     string Id,
     string Label,
     FormFieldKind Kind,
     bool Required = false,
     string? DefaultValue = null,
-    IReadOnlyList<string>? Choices = null);
+    IReadOnlyList<string>? Choices = null,
+    string? Hint = null);

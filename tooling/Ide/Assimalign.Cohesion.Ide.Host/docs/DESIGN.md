@@ -136,6 +136,10 @@ apart. On completion the host closes the reporter and, if the latest value diffe
 from the last one sent, waits out the interval and queues it before the response.
 This ordering also applies to failures and cancellation. Late reports are ignored.
 
+A command can respond to cancellation with an ordinary result, including a message and a
+refreshed panel. The host retains that panel and sends the result with the original request id.
+The same dispatch path carries file-picker and choice instructions as ordinary panel views.
+
 Panel opens, command results and query results all pass through one store. A replacement
 panel replaces its full table set. Tool implementations choose session-unique panel ids
 and unique table ids within a panel. Each table contributes at most 10,000 rows to the

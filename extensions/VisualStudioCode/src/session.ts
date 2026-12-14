@@ -1,7 +1,8 @@
 import * as vscode from "vscode";
+import { withCommandProgress, type ReportProgress } from "./commandProgress";
 import type { Editors, QueryRun, QuerySource } from "./query/editors";
 import type {
-    FileTransferView, FormView, OpenDocumentView, PanelOpen, ToolAction, ToolCommand,
+    ChoiceView, FileTransferView, FormView, OpenDocumentView, PanelOpen, ToolAction, ToolCommand,
     ToolCommandResult, ToolNode, ToolPanel, TreeChanged
 } from "./host/protocol";
 import { isCancellation, type RpcClient } from "./host/rpc";
@@ -37,27 +38,41 @@ export class Session {
         }
     }
 
-    private request<T>(title: string, method: string, params: unknown, signal?: AbortSignal): Thenable<T> {
+    private withProgress<T>(title: string, work: (report: ReportProgress, signal: AbortSignal) => Thenable<T>,
+        cancel = new AbortController()): Thenable<T> {
         return vscode.window.withProgress({
             location: vscode.ProgressLocation.Notification, title, cancellable: true
         }, async (progress, token) => {
-            const cancel = new AbortController();
             const subscription = token.onCancellationRequested(() => cancel.abort());
+            if (token.isCancellationRequested) {
+                cancel.abort();
+            }
             let previous = 0;
             try {
-                return await this.client.request<T>(method, params,
-                    signal ? AbortSignal.any([signal, cancel.signal]) : cancel.signal, update => {
-                        const { completed, total, text } = update;
-                        const percent = total ? Math.min(100, completed * 100 / total) : undefined;
-                        const increment = percent === undefined ? undefined : percent - previous;
-                        previous = percent ?? 0;
-                        const count = total ? `${completed} / ${total}` : String(completed);
-                        progress.report({ message: [text, count].filter(Boolean).join(" "), increment });
-                    });
+                return await work(({ completed, total, text }) => {
+                    const percent = total ? Math.min(100, completed * 100 / total) : undefined;
+                    const increment = percent === undefined ? undefined : percent - previous;
+                    previous = percent ?? 0;
+                    const count = total === undefined ? String(completed) : `${completed} / ${total}`;
+                    progress.report({ message: [text, count].filter(Boolean).join(" "), increment });
+                }, cancel.signal);
             } finally {
                 subscription.dispose();
             }
         });
+    }
+
+    private request<T>(title: string, method: string, params: unknown, signal?: AbortSignal): Thenable<T> {
+        return this.withProgress(title, (report, cancel) => this.client.request<T>(method, params,
+            signal ? AbortSignal.any([signal, cancel]) : cancel, report));
+    }
+
+    private requestCommand(title: string, command: ToolCommand, signal?: AbortSignal): Promise<ToolCommandResult> {
+        return withCommandProgress(
+            (report, cancelAndWait) => this.client.request<ToolCommandResult>(
+                "cohesion/command/invoke", command, signal, report, cancelAndWait),
+            (work, cancel) => { void this.withProgress(title, work, cancel); }
+        );
     }
 
     async choose(toolId: string, node: ToolNode, useDefault: boolean): Promise<void> {
@@ -83,6 +98,10 @@ export class Session {
         }
     }
 
+    async drop(toolId: string, node: ToolNode, action: ToolAction, paths: string[]): Promise<void> {
+        await this.command(action.title, { toolId, nodeId: node.id, commandId: action.id, arguments: { paths } });
+    }
+
     async query({ query, source }: QueryRun): Promise<void> {
         const panel = await this.request<ToolPanel>("Run Query", "cohesion/query/execute", query);
         if (this.current()) {
@@ -97,8 +116,11 @@ export class Session {
         return this.editors.open(toolId, view, label, this.current);
     }
 
-    private async command(title: string, command: ToolCommand & Origin, signal?: AbortSignal): Promise<ToolCommandResult> {
-        const result = await this.request<ToolCommandResult>(title, "cohesion/command/invoke", command, signal);
+    private async command(title: string, command: ToolCommand & Origin, signal?: AbortSignal,
+        singleTransfer = false): Promise<ToolCommandResult> {
+        const result = singleTransfer
+            ? await this.request<ToolCommandResult>(title, "cohesion/command/invoke", command, signal)
+            : await this.requestCommand(title, command, signal);
         if (this.current() && !signal?.aborted) {
             const { message, changedNodes, openDocument, panel } = result;
             const { toolId, nodeId } = command;
@@ -106,9 +128,11 @@ export class Session {
                 this.refresh({ toolId, nodeId: id });
             }
             if (message?.severity === "error") {
-                throw new Error(message.text);
-            }
-            if (message?.severity === "warning") {
+                if (!panel) {
+                    throw new Error(message.text);
+                }
+                void vscode.window.showErrorMessage(message.text);
+            } else if (message?.severity === "warning") {
                 void vscode.window.showWarningMessage(message.text);
             } else if (message) {
                 void vscode.window.showInformationMessage(message.text);
@@ -117,7 +141,7 @@ export class Session {
                 await this.open(toolId, openDocument);
             }
             if (panel) {
-                await this.present({ toolId, nodeId }, panel, command);
+                await this.present({ toolId, nodeId }, panel, command, undefined, signal);
             }
         }
         return result;
@@ -135,19 +159,42 @@ export class Session {
         }
     }
 
-    private async transfer(origin: Origin, panelId: string, view: FileTransferView, command?: ToolCommand) {
+    private followUp(origin: Origin, panelId: string, commandId: string, command: ToolCommand | undefined,
+        args: Record<string, unknown>): ToolCommand & Origin {
+        return { ...origin, panelId: command ? command.panelId : panelId, commandId,
+            arguments: { ...command?.arguments, ...args } };
+    }
+
+    private async transfer(origin: Origin, panelId: string, view: FileTransferView, command?: ToolCommand,
+        signal?: AbortSignal): Promise<void> {
         const upload = view.direction === "upload";
+        if (upload && view.multiple) {
+            const paths = await this.views.pickFiles();
+            if (paths && this.current() && !signal?.aborted) {
+                await this.command("Upload files", this.followUp(origin, panelId, view.commandId, command, { paths }), signal);
+            }
+            return;
+        }
         const path = await this.views.pickFile(upload ? undefined : view.suggestedFileName);
-        if (path && this.current()) {
-            await this.command(upload ? "Upload" : "Download", {
-                ...origin, panelId: command?.panelId ?? panelId, commandId: view.commandId,
-                arguments: { ...command?.arguments, path }
-            });
+        if (path && this.current() && !signal?.aborted) {
+            await this.command(upload ? "Upload" : "Download",
+                this.followUp(origin, panelId, view.commandId, command, { path }), signal, true);
         }
     }
 
-    private async present(origin: Origin, panel: ToolPanel, command?: ToolCommand, source?: QuerySource): Promise<void> {
-        if (!this.current()) {
+    private async ask(origin: Origin, panel: ToolPanel, view: ChoiceView, command?: ToolCommand,
+        signal?: AbortSignal): Promise<void> {
+        const label = await vscode.window.showWarningMessage(view.message, { modal: true }, ...view.choices.map(choice => choice.label));
+        const choice = view.choices.find(item => item.label === label);
+        if (choice && this.current() && !signal?.aborted) {
+            await this.command(panel.title,
+                this.followUp(origin, panel.id, view.commandId, command, { [view.field]: choice.value }), signal);
+        }
+    }
+
+    private async present(origin: Origin, panel: ToolPanel, command?: ToolCommand, source?: QuerySource,
+        signal?: AbortSignal): Promise<void> {
+        if (!this.current() || signal?.aborted) {
             return;
         }
         if (panel.views.length === 1 && panel.views[0].kind === "form") {
@@ -155,18 +202,20 @@ export class Session {
         }
         let display = false;
         for (const view of panel.views) {
-            if (!this.current()) {
+            if (!this.current() || signal?.aborted) {
                 return;
             }
             if (view.kind === "openDocument") {
                 await this.open(origin.toolId, view);
             } else if (view.kind === "fileTransfer") {
-                await this.transfer(origin, panel.id, view, command);
+                await this.transfer(origin, panel.id, view, command, signal);
+            } else if (view.kind === "choice") {
+                await this.ask(origin, panel, view, command, signal);
             } else {
                 display = true;
             }
         }
-        if (display && this.current()) {
+        if (display && this.current() && !signal?.aborted) {
             await this.views.show(panel, {
                 form: form => this.run(() => this.form(origin, panel.id, form, false)),
                 node: node => this.run(() => this.choose(origin.toolId, node, false)),

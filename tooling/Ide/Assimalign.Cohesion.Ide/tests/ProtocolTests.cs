@@ -16,36 +16,71 @@ public sealed class ProtocolTests
     private static readonly IdeJsonContext _json = IdeJsonContext.Default;
 
     /// <summary>
-    /// Preserves the order, discriminators and payloads of all seven view types.
+    /// Preserves the order, discriminators and payloads of all eight view types.
     /// </summary>
     [Fact(DisplayName = "Cohesion Test [Tooling.Ide] - Panel: Should preserve all view kinds and their display data")]
     public void Serialize_MixedViews_ShouldRoundTripEachKind()
     {
-        var action = new ToolAction("browse", "Browse", "table", true);
+        var action = new ToolAction("transfer", "Transfer", "upload", InvokesCommand: true, AcceptsFiles: true);
+        var choice = new ToolChoice("yes", "Yes");
         var panel = new ToolPanel("p", "Panel",
         [
             new ToolNode("db", "Data", "database", true, "database", [action], "Sql"),
             new TableView("t", [new TableColumn("Amount", "Int32", TableColumnAlignment.Right)], [["12"]], 2, true),
             new PropertiesView([new ToolProperty("Owner", "anonymous")]),
             new FormView("f", "Limit", [new FormField("n", "Rows", FormFieldKind.Choice, true, "1", ["1", "2"]),
-                new FormField("file", "File", FormFieldKind.FilePath)], "set", "Apply"),
+                new FormField("file", "File", FormFieldKind.FilePath, Hint: "sample.txt")], "set", "Apply"),
             new MessagesView([new ToolMessage(ToolMessageSeverity.Info, "Inserted", 1.5, 1, new TextRange(3, 8))]),
-            new FileTransferView(FileTransferDirection.Upload, "a.bin", "upload"),
-            new OpenDocumentView("sql", "db", "SELECT 1;")
+            new FileTransferView(FileTransferDirection.Upload, "a.bin", "upload", Multiple: true),
+            new OpenDocumentView("sql", "db", "SELECT 1;"),
+            new ChoiceView("Continue?", "answer", [choice, new("no", "No")], "confirm")
         ]);
 
         ToolPanel copy = RoundTrip(panel, _json.ToolPanel);
         JsonElement views = JsonSerializer.SerializeToElement(copy, _json.ToolPanel).GetProperty("views");
 
         views.EnumerateArray().Select(view => view.GetProperty("kind").GetString()).ShouldBe(
-            new[] { "node", "table", "properties", "form", "messages", "fileTransfer", "openDocument" });
+            new[] { "node", "table", "properties", "form", "messages", "fileTransfer", "openDocument", "choice" });
+        views[0].GetProperty("actions")[0].GetProperty("acceptsFiles").GetBoolean().ShouldBeTrue();
         views[1].GetProperty("columns")[0].GetProperty("alignment").GetString().ShouldBe("right");
         views[3].GetProperty("fields")[1].GetProperty("kind").GetString().ShouldBe("filePath");
         views[4].GetProperty("items")[0].GetProperty("severity").GetString().ShouldBe("info");
         views[5].GetProperty("direction").GetString().ShouldBe("upload");
+        views[5].GetProperty("multiple").GetBoolean().ShouldBeTrue();
+        copy.Views[0].ShouldBeOfType<ToolNode>().Actions.Single().ShouldBe(action);
         copy.Views[1].ShouldBeOfType<TableView>().Rows[0][0].ShouldBe("12");
+        copy.Views[3].ShouldBeOfType<FormView>().Fields[1].Hint.ShouldBe("sample.txt");
         copy.Views[4].ShouldBeOfType<MessagesView>().Items[0].Range.ShouldBe(new TextRange(3, 8));
+        copy.Views[5].ShouldBeOfType<FileTransferView>().Multiple.ShouldBeTrue();
         copy.Views[6].ShouldBeOfType<OpenDocumentView>().TargetNodeId.Value.ShouldBe("db");
+        var question = copy.Views[7].ShouldBeOfType<ChoiceView>();
+        question.Message.ShouldBe("Continue?");
+        question.Field.ShouldBe("answer");
+        question.CommandId.Value.ShouldBe("confirm");
+        question.Choices.ShouldBe([choice, new("no", "No")]);
+        RoundTrip(choice, _json.ToolChoice).ShouldBe(choice);
+    }
+
+    /// <summary>
+    /// Checks that existing version 1 payloads can omit the new optional members.
+    /// </summary>
+    [Fact(DisplayName = "Cohesion Test [Tooling.Ide] - Upload views: Should omit default capabilities and hints")]
+    public void Serialize_DefaultUploadCapabilities_ShouldOmitNewOptionalMembers()
+    {
+        var panel = new ToolPanel("p", "Panel",
+        [
+            new ToolNode("db", "Data", "database", false, "database", [new("browse", "Browse", "table")]),
+            new FileTransferView(FileTransferDirection.Download, "a.bin", "download"),
+            new FormView("f", "Form", [new("name", "Name", FormFieldKind.Text)], "submit", "Submit"),
+        ]);
+        var json = JsonSerializer.SerializeToElement(panel, _json.ToolPanel).GetProperty("views");
+        var copy = RoundTrip(panel, _json.ToolPanel);
+
+        json[0].GetProperty("actions")[0].TryGetProperty("acceptsFiles", out _).ShouldBeFalse();
+        json[1].TryGetProperty("multiple", out _).ShouldBeFalse();
+        json[2].GetProperty("fields")[0].TryGetProperty("hint", out _).ShouldBeFalse();
+        copy.Views[0].ShouldBeOfType<ToolNode>().Actions.Single().AcceptsFiles.ShouldBeFalse();
+        copy.Views[1].ShouldBeOfType<FileTransferView>().Multiple.ShouldBeFalse();
     }
 
     /// <summary>

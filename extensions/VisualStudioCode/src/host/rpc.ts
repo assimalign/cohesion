@@ -122,21 +122,33 @@ export class RpcClient {
     }
 
     async request<T>(method: string, params: unknown, signal?: AbortSignal,
-        progress?: (update: ProgressNotification) => void): Promise<T> {
+        progress?: (update: ProgressNotification) => void, cancelAndWait?: AbortSignal): Promise<T> {
         if (this.failure) {
             throw this.failure;
         }
-        if (this.stopping || signal?.aborted) {
+        if (this.stopping || signal?.aborted || cancelAndWait?.aborted) {
             throw new RpcError(-32800, "Cancelled.");
         }
         const id = ++this.nextId;
         const packet = frame({ jsonrpc: "2.0", id, method, params });
+        let cancellationSent = false;
+        const sendCancel = () => {
+            if (!cancellationSent) {
+                cancellationSent = true;
+                this.notify("$/cancelRequest", { id });
+            }
+        };
+        const cancelOnHost = () => {
+            if (this.pending.has(id)) {
+                sendCancel();
+            }
+        };
         const cancel = () => {
             const call = this.pending.get(id);
             if (call) {
                 this.pending.delete(id);
                 call.reject(new RpcError(-32800, "Cancelled."));
-                this.notify("$/cancelRequest", { id });
+                sendCancel();
             }
         };
 
@@ -144,12 +156,14 @@ export class RpcClient {
             return await new Promise<T>((resolve, reject) => {
                 this.pending.set(id, { resolve: value => resolve(value as T), reject, progress });
                 signal?.addEventListener("abort", cancel);
+                cancelAndWait?.addEventListener("abort", cancelOnHost);
                 // One write per frame keeps cancellation behind the complete request.
                 this.host.stdin.write(packet);
             });
         } finally {
             this.pending.delete(id);
             signal?.removeEventListener("abort", cancel);
+            cancelAndWait?.removeEventListener("abort", cancelOnHost);
         }
     }
 
