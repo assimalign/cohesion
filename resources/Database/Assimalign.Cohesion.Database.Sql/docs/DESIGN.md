@@ -10183,25 +10183,40 @@ and the synchronous call's later admission charge statement work.
 Canonical rendering inserts PASSING after the path expression and preserves
 case-sensitive aliases. View, CHECK, DEFAULT, generation, partial-index
 and SQL function definitions continue using their existing canonical SQL
-fields. The SQL text can now contain a PASSING clause and a path literal
-with predicates. The catalog record layout, format 43, schema payloads,
-JSONB cells and wire representation require no changes. Current-format
-files with earlier expressions still load. A binary from before this change
-has the former grammar for definitions written with these features.
+fields. Their path literals can contain predicates, item methods and recursive
+descent. The catalog record layout, format 43, schema payloads, JSONB cells
+and wire representation carry these definitions as before.
 
-The path parser builds scalar, accessor, arithmetic and predicate nodes
-from PostgreSQL 17.11's grammar. Accessors push one match at a time into
-the next step. Lax filters and member access unwrap one array level per
-step. Scalar and sequence requirements are applied at each operand.
+The engine's path parser builds scalar, accessor, arithmetic and predicate
+nodes from PostgreSQL 17.11's grammar. Method options and inclusive descent
+bounds are part of its internal accessor steps. An accessor pushes one match
+at a time into the next step. Lax member access, filters and item conversions
+unwrap one array level per step where the grammar permits it. Recursive
+descent tests level 0 first and visits children in array or canonical JSONB
+member order. The continuation can skip structural misses without changing
+strict mode's array or comparison rules.
+
 Predicate comparison retains operand sequences long enough to form pairs.
-It uses ordinal Unicode scalar order for strings, exact decimal JSONB
-values for numbers and typed temporal values for PASSING dates and times.
+It uses ordinal Unicode scalar order for strings and exact decimal JSONB
+values for numbers. Datetime methods keep a typed Gregorian day, clock in
+microseconds and numeric offset. The destination renders ISO JSON when needed.
+Comparisons with typed PASSING operands use this representation when a method
+produces either operand. Conversions or comparisons requiring a session time
+zone raise CS02095. JSON_VALUE's SQL text output has the existing ISO DateStyle
+and UTC conventions.
 Strict evaluation scans for unknown pairs and later structural errors.
-Errors from a primitive predicate become unknown so the surrounding
+Suppressible predicate data errors become unknown so the surrounding
 logical expression can apply three-valued truth and short-circuit rules.
 The existing JSON reader validates input and admits a DOM before path
 execution. Transient member traversal and result output preserve JSONB
 ordering, duplicate-key and numeric spelling rules.
+
+Numeric methods share the evaluator's exact coefficient and scale arithmetic.
+Binary64 input checking preserves an original numeric item and converts a
+string through 15 significant digits. For `.keyvalue()` a call tracks base
+ordinals for its context, mapped JSON variable containers and generated
+key/value records. An item's ID uses its base ordinal and its offset within the
+base's UTF-8 buffer. Equal content at different locations remains distinct.
 
 The existing `SqlRegexPattern` parses each `like_regex` pattern during
 path binding. The path node holds the compiled matcher. Statements reuse
@@ -10214,17 +10229,19 @@ are in the [SQL dialect](../../Assimalign.Cohesion.Database.Sql.Language/docs/DI
 
 The statement execution scope shares the existing 1,000,000-visit cap
 with window-frame recomputation. Operator evaluation, input admission,
-array unwrapping, predicate pairs, numeric work and final serialization
-all charge this scope. Predicate temporary memory is released after each
-primitive predicate or pair. A mapped variable's memory charge survives
-predicate frames and is released on exit from the owning SQL/JSON call.
+array unwrapping, descent candidates, predicate pairs, numeric work and final
+serialization all charge this scope. Predicate temporary memory is released
+after each primitive predicate or pair. The descent walker releases the
+temporary sorted member list when it leaves its object. A mapped variable's
+memory charge survives predicate frames and is released on exit from the
+owning SQL/JSON call.
 Plain wildcard traversal still uses one visit per examined item and 32
 bytes per retained result reference. A lax existence probe stops at its
 first match. Strict existence completes traversal and retains one result
 reference. Unrelated plans and definitions continue to avoid JSON scope
 activation.
 
-The PostgreSQL 16.15 fixture under `tests/TestObjects` uses
+The PostgreSQL 16.15 fixtures under `tests/TestObjects` use
 `jsonb_path_query` with `jsonb_agg` for nonempty unconditional wrappers and
 the empty-array behavior for an empty sequence. It uses
 `jsonb_path_query_first` for known singleton VALUE cases,
@@ -10237,7 +10254,10 @@ NULL, and `JsonPathExists` tests whether a result exists. SQL behavior
 clauses and RETURNING run around those path functions in
 `ExecEvalJsonExprPath`. PostgreSQL 16's JSONB vars encode temporal
 values as strings and cannot reproduce typed comparisons or SQL PASSING
-argument order. The engine tests cover both. See
+argument order. The item-method fixture removes `id` from the generated
+records and compares the remaining values in path order. The PostgreSQL 17
+method cases in the engine test suite derive their expectations from
+`src/test/regress/expected/jsonb_jsonpath.out` and the reference executor. See
 [PostgreSQL 17.11 path execution](https://github.com/postgres/postgres/blob/REL_17_11/src/backend/utils/adt/jsonpath_exec.c)
 and [SQL behavior evaluation](https://github.com/postgres/postgres/blob/REL_17_11/src/backend/executor/execExprInterp.c).
 

@@ -7,7 +7,7 @@ using System.Text.Json;
 namespace Assimalign.Cohesion.Database.Sql.Internal;
 
 /// <summary>Arithmetic over the finite decimal values admitted by the JSONB reader.</summary>
-internal static class SqlJsonPathNumber
+internal static partial class SqlJsonPathNumber
 {
     private const int MaxIntegralDigits = 131072;
     private const int MaxScale = 16383;
@@ -87,17 +87,24 @@ internal static class SqlJsonPathNumber
         return Render(result, scale, work);
     }
 
-    private static Number Read(JsonElement element, SqlJsonPathExecution work)
+    internal static string Format(JsonElement element, SqlJsonPathExecution work)
     {
         int rawLength = JsonMarshal.GetRawUtf8Value(element).Length;
         work.Reserve(128L + rawLength * 10L);
         string canonical = SqlJsonSerialization.Number(element.GetRawText(), work);
+        work.Visit(1 + (canonical.Length + 63L) / 64);
+        return canonical;
+    }
+
+    private static Number Read(JsonElement element, SqlJsonPathExecution work) => Read(Format(element, work), work);
+
+    private static Number Read(string canonical, SqlJsonPathExecution work)
+    {
         int dot = canonical.IndexOf('.');
         int scale = dot < 0 ? 0 : canonical.Length - dot - 1;
         string digits = dot < 0 ? canonical : canonical.Remove(dot, 1);
         var absolute = digits.AsSpan().TrimStart('-').TrimStart('0');
         int count = absolute.Length;
-        work.Visit(1 + (canonical.Length + 63L) / 64);
         work.Reserve(64L + digits.Length * 4L);
         if (count == 0) { return new Number(BigInteger.Zero, scale, 1, 0, 0); }
         int decimalWeight = count - scale - 1;

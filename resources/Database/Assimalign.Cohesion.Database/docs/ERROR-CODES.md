@@ -253,10 +253,10 @@ structured-carrier messages remain unprefixed.
 | New (#1722, SQ-N1) | CS02078 | Malformed JSON access or assignment input, invalid Unicode/UTF-8 or depth over 128 (22032) |
 | New (#1722, SQ-N1) | CS02079 | JSON kind cannot convert to the requested numeric or Boolean scalar (22023) |
 | New (#1722, #1788) | CS02080 | Incompatible declared CASE/COALESCE alternatives, incompatible types in a VALUES source column or an unresolved polymorphic/unsupported parameter alternative (42804/42846) |
-| New (#1722, SQ-N2) | CS02081 | Invalid or unsupported SQL/JSON path, refused before rows (42601/0A000) |
-| New (#1722, SQ-N2) | CS02082 | Strict SQL/JSON accessor structural error or subscript outside INTEGER range (22033/22039/2203A) |
+| New (#1722) | CS02081 | Invalid or unsupported SQL/JSON path, including a datetime template, refused before rows (42601/0A000) |
+| New (#1722) | CS02082 | SQL/JSON structural error, including strict size on a scalar, keyvalue on a non-object or subscript outside INTEGER range (22033/22039/2203A/2203C) |
 | New (#1722, SQ-N2) | CS02083 | Empty SQL/JSON sequence with ERROR ON EMPTY (2203F) |
-| New (#1722) | CS02084 | JSONB input or SQL/JSON context, literal or arithmetic result exceeds numeric exponent, precision or scale bounds (22003) |
+| New (#1722) | CS02084 | JSONB input or a SQL/JSON context, literal, arithmetic result, item method or descent level exceeds its numeric bounds (22003/22023/22036) |
 | New | CS02085 | An ARE, SIMILAR TO or SQL/JSON like_regex pattern has invalid syntax or uses an unsupported construct |
 | New | CS02086 | A pattern exceeds a syntax or automaton admission limit |
 | New | CS02087 | A regex operand, SIMILAR TO pattern or escape has a non-text type |
@@ -266,6 +266,8 @@ structured-carrier messages remain unprefixed.
 | New | CS02091 | A generate_series step is zero (22023) |
 | New | CS02092 | A requested series value cannot be represented exactly or a series count or ordinal exceeds BIGINT |
 | New (#1798) | CS02093 | A referenced SQL/JSON PASSING value cannot be mapped to a path item (22023) |
+| New (#1798) | CS02094 | Invalid SQL/JSON datetime method input, source type or time precision, or a datetime outside the JSON rendering range (22031/22008) |
+| New (#1798) | CS02095 | A SQL/JSON datetime conversion or comparison requires a session time zone (0A000) |
 | COHSQLE024 | CS03024 | Schema/constraints |
 | COHSQLE025 | CS03025 | Schema/constraints |
 | COHSQLE027 | CS03027 | Schema/constraints |
@@ -394,7 +396,7 @@ structured-carrier messages remain unprefixed.
 | New (#1719, SQ-R2 reader fix) | CS05090 | Execution/internal invariant — a CTE opens more readers than its plan counted (XX000) |
 | New (#1630, SQ-P1) | CS05091 | Prohibited expression or non-immutable function in a partial-index predicate (42P17) |
 | New (#1630, SQ-P2) | CS05092 | Non-row-local ON CONFLICT inference predicate |
-| New (#1722, SQ-N2) | CS05093 | SQL/JSON result cardinality or scalar-kind violation, or a path arithmetic or subscript operand of the wrong cardinality or kind (22033/22034/22038/2203B) |
+| New (#1722) | CS05093 | SQL/JSON result cardinality or scalar-kind violation, invalid arithmetic or subscript operand, or item method operand that cannot be converted (22033/22034/22036/22038/2203B) |
 | New (#1722) | CS05094 | SQL/JSON path size, statement work, transient result memory or per-value JSONB normalization budget exceeded (54000) |
 | New (#1724, SQ-C1) | CS05095 | A streaming COPY consumer was given another statement kind |
 | New (#1724) | CS05096 | COPY TO requires the `sql.outbound-window` capability and consumer API |

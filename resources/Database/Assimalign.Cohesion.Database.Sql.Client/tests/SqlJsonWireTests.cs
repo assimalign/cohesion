@@ -75,7 +75,7 @@ public sealed class SqlJsonWireTests
             ("SELECT JSON_VALUE('{}','$.a' ERROR ON EMPTY)", "CS02083"),
             ("SELECT JSON_EXISTS('{}','strict $.a' ERROR ON ERROR)", "CS02082"),
             ("SELECT JSON_VALUE('[1,2]','$[*]' ERROR ON ERROR)", "CS05093"),
-            ("SELECT JSON_VALUE('{}','$.type()')", "CS02081"),
+            ("SELECT JSON_VALUE('{}','$.datetime(\"YYYY\")')", "CS02081"),
             ("SELECT JSON_QUERY('{}','$'||'.a')", "CS01068"),
         })
         {
@@ -84,6 +84,8 @@ public sealed class SqlJsonWireTests
             failure.ConnectionUsable.ShouldBeTrue();
         }
         (await connection.QueryAsync("SELECT JSON_VALUE('42','$' RETURNING INT)", cancellationToken: SqlClientTestHarness.Timeout())).ShouldHaveSingleItem()[0].ShouldBe(42);
+        (await connection.QueryAsync("SELECT JSON_VALUE('{}','$.type()')", cancellationToken: SqlClientTestHarness.Timeout())).ShouldHaveSingleItem()[0].ShouldBe("object");
+        (await connection.QueryAsync("SELECT JSON_QUERY('{\"a\":[1,[2]]}','$.**{2}' RETURNING TEXT WITH WRAPPER)", cancellationToken: SqlClientTestHarness.Timeout())).ShouldHaveSingleItem()[0].ShouldBe("[1, [2]]");
         (await connection.QueryAsync("SELECT JSON_VALUE('{\"a\":[1,2,3]}','$.a[*]?(@ == $x)' PASSING 2 AS x RETURNING INT)", cancellationToken: SqlClientTestHarness.Timeout())).ShouldHaveSingleItem()[0].ShouldBe(2);
     }
 
