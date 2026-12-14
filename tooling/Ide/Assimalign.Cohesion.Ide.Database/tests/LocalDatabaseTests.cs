@@ -9,6 +9,7 @@ using System.Threading.Tasks;
 using Shouldly;
 using Xunit;
 
+using Assimalign.Cohesion.Database.Blob;
 using Assimalign.Cohesion.Database.Graph;
 using Assimalign.Cohesion.Database.Hosting.Internal;
 using Assimalign.Cohesion.Database.Sql;
@@ -192,6 +193,44 @@ public sealed class LocalDatabaseTests
         var graphType = (await tool.GetChildrenAsync(database.Id, token))[0];
         graphType.Label.ShouldBe("Graph type");
         graphType.Properties.ShouldNotBeNull().ShouldContain(new ToolProperty("Mode", "OPEN"));
+        engine.Servers.Single().Sessions.ShouldHaveSingleItem();
+    }
+
+    /// <summary>
+    /// A discovered Blob database lists and browses containers through its workspace.
+    /// </summary>
+    /// <returns>The local Blob discovery check.</returns>
+    [Fact(DisplayName = "Cohesion Test [Tooling.Ide.Database] - Scan: Should list containers under a local Blob database")]
+    public async Task GetBranch_LocalBlobDatabase_ShouldListAndBrowseContainersAsync()
+    {
+        // Arrange
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        var token = timeout.Token;
+        using var program = new DatabaseProgram();
+        var builder = BlobDatabaseEngine.CreateBuilder("local-blob");
+        builder.Options.RootPath = program.RootPath;
+        await using var engine = await builder.AddDatabase("smoke", database => database.AddContainer("files"))
+            .AddServer(program.Configure).BuildAsync(token);
+        string endpoint = await program.StartAsync(engine, token);
+        Publish(program.RootPath, LocalFile(new ConnectionResource("database", "local-blob", "Blob",
+            [$"cohesion-db://{endpoint}"], ["smoke"])));
+        await using var tool = new DatabaseTool(program.RootPath, TimeSpan.FromMinutes(1));
+        var local = (await tool.GetChildrenAsync(null, token))[0];
+        var application = (await tool.GetChildrenAsync(local.Id, token)).ShouldHaveSingleItem();
+        var server = (await tool.GetChildrenAsync(application.Id, token)).ShouldHaveSingleItem();
+        var database = (await tool.GetChildrenAsync(server.Id, token)).ShouldHaveSingleItem();
+        engine.Servers.Single().Sessions.ShouldBeEmpty();
+
+        // Act
+        var container = (await tool.GetBranchAsync(database.Id, token)).Children.ShouldHaveSingleItem();
+        var browser = await tool.OpenPanelAsync(container.Id, "database.blob.browse", token);
+
+        // Assert
+        database.ReloadOnExpand.ShouldBeTrue();
+        container.Id.Value.ShouldBe($"{database.Id}/containers/files");
+        container.Label.ShouldBe("files");
+        container.Properties.ShouldBe([new ToolProperty("Owner", "Schema"), new("Owning schema", "smoke")]);
+        browser.Views.OfType<TableView>().ShouldHaveSingleItem().Rows.ShouldBeEmpty();
         engine.Servers.Single().Sessions.ShouldHaveSingleItem();
     }
 

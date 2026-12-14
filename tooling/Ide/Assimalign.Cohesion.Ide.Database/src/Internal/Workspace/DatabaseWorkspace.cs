@@ -28,7 +28,6 @@ internal sealed partial class DatabaseWorkspace : IAsyncDisposable
     private readonly Dictionary<ToolNodeId, SqlObjectName> _tables = [];
     private readonly Dictionary<ToolNodeId, SqlObjectName> _views = [];
     private readonly Dictionary<ToolNodeId, (ToolActionId Action, string Query)> _previews = [];
-    private readonly Dictionary<ToolNodeId, ToolNode> _containers = [];
     private bool _disposed;
 
     public DatabaseWorkspace(ToolNode parent, ToolNodeId id, WireSession session,
@@ -47,7 +46,8 @@ internal sealed partial class DatabaseWorkspace : IAsyncDisposable
             _ => new("database.query.new", $"New {_language!.Title} query", "database", true, InvokesCommand: true),
         };
         bool expandable = _session.Model is DatabaseModel.Sql or DatabaseModel.Graph or DatabaseModel.Documents or DatabaseModel.Blob;
-        _database = new ToolNode(id, _session.Database, "database", expandable, "database", [action]);
+        _database = new ToolNode(id, _session.Database, "database", expandable, "database", [action],
+            ReloadOnExpand: _session.Model == DatabaseModel.Blob);
     }
 
     public ToolNode Parent { get; }
@@ -92,7 +92,7 @@ internal sealed partial class DatabaseWorkspace : IAsyncDisposable
                     DatabaseModel.Sql => await GetSqlChildrenAsync(cancellationToken).ConfigureAwait(false),
                     DatabaseModel.Graph => await GetGraphChildrenAsync(cancellationToken).ConfigureAwait(false),
                     DatabaseModel.Documents => await GetCollectionsAsync(cancellationToken).ConfigureAwait(false),
-                    DatabaseModel.Blob => [.. _containers.Values],
+                    DatabaseModel.Blob => await GetBlobChildrenAsync(cancellationToken).ConfigureAwait(false),
                     _ => [],
                 };
                 return new(databaseChildren);
@@ -126,7 +126,7 @@ internal sealed partial class DatabaseWorkspace : IAsyncDisposable
                 return new([ColumnFolder(node, columns, [])]);
             }
 
-            if (_previews.ContainsKey(node) || _containers.ContainsKey(node))
+            if (_previews.ContainsKey(node) || FindContainer(node) is not null)
             {
                 return new([]);
             }
@@ -135,7 +135,10 @@ internal sealed partial class DatabaseWorkspace : IAsyncDisposable
         }
         catch (Exception exception) when (WireSession.IsFailure(exception) || _session.Model == DatabaseModel.Documents && exception is FormatException)
         {
-            return new([new ToolNode($"{node}/error", "Catalog unavailable", "lock", false, "error", [], WireSession.Describe(exception))]);
+            var error = new ToolNode($"{node}/error", "Catalog unavailable", "lock", false, "error", [], WireSession.Describe(exception));
+            return node == _database.Id && _session.Model == DatabaseModel.Blob
+                ? new([error, .. GetUnlistedOpenedContainers()])
+                : new([error]);
         }
     }
 
@@ -158,7 +161,7 @@ internal sealed partial class DatabaseWorkspace : IAsyncDisposable
                             [new("name", "Container name", FormFieldKind.Text, true)], action, "Open")]);
                 case "database.key.browse" when node == _database.Id && _session.Model == DatabaseModel.KeyValue:
                     return await KeyBrowser.ScanAsync(_session, id, cancellationToken: cancellationToken).ConfigureAwait(false);
-                case "database.blob.browse" when _containers.TryGetValue(node, out ToolNode? container):
+                case "database.blob.browse" when FindContainer(node) is { } container:
                     return await BlobBrowser.ListAsync(_session, container.Label, id, cancellationToken: cancellationToken).ConfigureAwait(false);
                 default:
                     ValidateNode(node);
@@ -186,11 +189,8 @@ internal sealed partial class DatabaseWorkspace : IAsyncDisposable
 
                 if (command.CommandId.Value == "database.container.open" && _session.Model == DatabaseModel.Blob)
                 {
-                    string name = fields.Required("name");
-                    ToolNodeId id = $"{node}/containers/{Uri.EscapeDataString(name)}";
-                    _containers[id] = new ToolNode(id, name, "container", false, "container",
-                        [new("database.blob.browse", "Browse blobs", "blob", true),
-                            new(BlobBrowser.UploadFilesCommand, "Upload files...", "upload", InvokesCommand: true, AcceptsFiles: true)]);
+                    var opened = CreateContainerNode(fields.Required("name"));
+                    _openedContainers.TryAdd(opened.Id, opened);
                     return new ToolCommandResult(ChangedNodes: [node]);
                 }
 
@@ -200,7 +200,7 @@ internal sealed partial class DatabaseWorkspace : IAsyncDisposable
                 }
             }
 
-            if (_containers.TryGetValue(node, out ToolNode? container))
+            if (FindContainer(node) is { } container)
             {
                 return await _blobs.InvokeAsync(_session, container.Label, command, fields, progress, cancellationToken)
                     .ConfigureAwait(false);
@@ -246,7 +246,7 @@ internal sealed partial class DatabaseWorkspace : IAsyncDisposable
     private void ValidateNode(ToolNodeId node)
     {
         if (node != Parent.Id && node != _database.Id && !_previews.ContainsKey(node)
-            && !_containers.ContainsKey(node) && !_catalogChildren.ContainsKey(node)
+            && FindContainer(node) is null && !_catalogChildren.ContainsKey(node)
             && !_tables.ContainsKey(node) && !_views.ContainsKey(node) && !_documentCollections.ContainsKey(node)
             && FindDocumentFieldNode(node) is null)
         {
@@ -263,6 +263,7 @@ internal sealed partial class DatabaseWorkspace : IAsyncDisposable
         _documentCollections.Clear();
         _documentFieldFolders.Clear();
         _previews.Clear();
+        _listedContainers.Clear();
     }
 
     private void OnStatementCompleted(QueryExpression expression, bool succeeded)

@@ -22,7 +22,7 @@ the server opens the network session.
 | Documents | Open an OQL document, browse collections with sampled fields and indexes, or select the first 100 documents. |
 | Graph | Open a GQL document and inspect values or paths. |
 | KeyValue | Scan by prefix, inspect a full value, put or delete a key, and check ETags. |
-| Blob | Open a container by name, upload several files, list blobs by prefix, and inspect, download or delete a blob. |
+| Blob | Expand the database to list containers and view their ownership, or open a container by name. Upload several files, list blobs by prefix, and inspect, download or delete a blob. |
 
 On a Blob container, choose **Upload files...** to open the file picker. In **Browse blobs**,
 use **Upload files** to set an optional name prefix and content type before choosing files.

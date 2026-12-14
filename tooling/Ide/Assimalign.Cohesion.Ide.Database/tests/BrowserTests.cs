@@ -90,8 +90,8 @@ public sealed class BrowserTests
     }
 
     /// <summary>
-    /// A preexisting container appears only after explicit opening. Transfers use local paths
-    /// selected by the shell and preserve an existing destination until overwrite is requested.
+    /// A listed container supports browsing and transfers. Transfers use local paths selected
+    /// by the shell and preserve an existing destination until overwrite is requested.
     /// </summary>
     /// <returns>The end-to-end blob browser check.</returns>
     [Fact(DisplayName = "Cohesion Test [Tooling.Ide.Database] - Browse blobs: Transfers should round trip bytes and respect overwrite")]
@@ -112,11 +112,6 @@ public sealed class BrowserTests
 
         await using var ide = new DatabaseIde(token);
         var database = await ide.ConnectAsync("Blob", await program.StartAsync(engine, token), token);
-        (await ide.ChildrenAsync(database, token)).ShouldBeEmpty();
-        var panel = await ide.OpenAsync(database, "Open a container by name", token);
-        var open = panel.Views.OfType<FormView>().Single().CommandId;
-        var opened = await ide.InvokeAsync(database, open, new JsonObject { ["name"] = "wire" }, panel.Id, token);
-        opened.ChangedNodes.ShouldNotBeNull().ShouldContain(database.Id);
         var container = (await ide.ChildrenAsync(database, token)).ShouldHaveSingleItem();
         container.Label.ShouldBe("wire");
         var browser = await ide.OpenAsync(container, "Browse blobs", token);

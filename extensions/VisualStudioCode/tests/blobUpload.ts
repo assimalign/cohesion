@@ -18,6 +18,17 @@ export async function checkBlobUploads(shell: NonNullable<ReturnType<typeof acti
     assert.equal(connection.label, "Blob fixture");
     const [database] = await shell.getChildren(connection);
     assert.equal(database.label, "uploads");
+    await shell.tree.reveal(database, { expand: true });
+    const containers = await shell.getChildren(database);
+    assert.deepEqual(containers.map(node => node.label), ["archive", "files"]);
+    const archive = containers.find(node => node.label === "archive");
+    const container = containers.find(node => node.label === "files");
+    assert.ok(archive && container);
+    assert.deepEqual(archive.properties, [{ name: "Owner", value: "Schema" }, { name: "Owning schema", value: "uploads" }]);
+    assert.deepEqual(container.properties, [{ name: "Owner", value: "Adhoc" }, { name: "Owning schema", value: "None" }]);
+    assert.ok(container.actions.some(action => action.title === "Upload files..." && action.acceptsFiles));
+    console.log("PASS BlobUpload_ExpandDatabase_ShouldListBothContainerOwners");
+
     const workspace = vscode.workspace.workspaceFolders?.[0]?.uri;
     assert.ok(workspace);
     const write = async (name: string, content: string) => {
@@ -40,9 +51,8 @@ export async function checkBlobUploads(shell: NonNullable<ReturnType<typeof acti
         await show(panel, actions);
     });
     mock.method(shell.views, "form", async (form: FormView, submit: (args: Record<string, string>, signal: AbortSignal) => Promise<void>) => {
-        assert.ok(form.title === "Open a container by name" || form.title === "Upload files");
-        const args: Record<string, string> = form.title === "Upload files" ? { prefix: "images" } : { name: "files" };
-        await submit(args, new AbortController().signal);
+        assert.equal(form.title, "Upload files");
+        await submit({ prefix: "images" }, new AbortController().signal);
     });
     mock.method(vscode.window, "showQuickPick", async (items: vscode.QuickPickItem[]) =>
         items.find(item => item.label === "Upload files..."));
@@ -61,10 +71,6 @@ export async function checkBlobUploads(shell: NonNullable<ReturnType<typeof acti
     mock.method(vscode.window, "showErrorMessage", async (message: string) => { errors.push(message); });
 
     try {
-        await execute("cohesion.defaultAction", database);
-        const [container] = await shell.getChildren(database);
-        assert.equal(container.label, "files");
-        assert.ok(container.actions.some(action => action.title === "Upload files..." && action.acceptsFiles));
         await shell.tree.reveal(container, { select: true });
         const initialTabs = shell.views.tabs.length;
         const initialProgress = progress.mock.callCount();
