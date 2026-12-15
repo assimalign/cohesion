@@ -30,13 +30,13 @@ internal static class SqlValueConverter<T>
 
     /// <summary>Gets the SQL type of <typeparamref name="T"/>.</summary>
     /// <exception cref="NotSupportedException"><typeparamref name="T"/> has no SQL type.</exception>
-    /// <exception cref="DatabaseException"><typeparamref name="T"/> is a dense vector (CS05057).</exception>
+    /// <exception cref="DatabaseException"><typeparamref name="T"/> is a dense vector or a spatial type (CS05057).</exception>
     internal static SqlType Type => _type ?? throw UnsupportedType();
 
     private static Exception UnsupportedType()
     {
         string message = string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SqlValueConverterNotSupported, typeof(T).Name);
-        return typeof(T) == typeof(Types.DatabaseVector)
+        return typeof(T) == typeof(Types.DatabaseVector) || typeof(T) == typeof(Types.DatabaseGeometry) || typeof(T) == typeof(Types.DatabaseGeography)
             ? new SqlExecutionException(SqlExecutionException.UnsupportedCode, message)
             : new NotSupportedException(message);
     }

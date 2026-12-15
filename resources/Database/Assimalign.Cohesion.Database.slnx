@@ -375,6 +375,20 @@
 	<Folder Name="/Database/Core/Assimalign.Cohesion.Database.Types/tests/">
 		<Project Path="Assimalign.Cohesion.Database.Types/tests/Assimalign.Cohesion.Database.Types.Tests.csproj" />
 	</Folder>
+	<Folder Name="/Database/Core/Assimalign.Cohesion.Database.Spatial/" />
+	<Folder Name="/Database/Core/Assimalign.Cohesion.Database.Spatial/docs/">
+		<File Path="Assimalign.Cohesion.Database.Spatial/docs/DESIGN.md" />
+		<File Path="Assimalign.Cohesion.Database.Spatial/docs/OVERVIEW.md" />
+	</Folder>
+	<Folder Name="/Database/Core/Assimalign.Cohesion.Database.Spatial/src/">
+		<Project Path="Assimalign.Cohesion.Database.Spatial/src/Assimalign.Cohesion.Database.Spatial.csproj" />
+	</Folder>
+	<Folder Name="/Database/Core/Assimalign.Cohesion.Database.Spatial/tests/">
+		<Project Path="Assimalign.Cohesion.Database.Spatial/tests/Assimalign.Cohesion.Database.Spatial.Tests.csproj" />
+	</Folder>
+	<Folder Name="/Database/Core/Assimalign.Cohesion.Database.Spatial/samples/">
+		<Project Path="Assimalign.Cohesion.Database.Spatial/samples/Assimalign.Cohesion.Database.Spatial.AotSample/Assimalign.Cohesion.Database.Spatial.AotSample.csproj" />
+	</Folder>
 	<Folder Name="/Database/Core/Assimalign.Cohesion.Database.Types.Text/" />
 	<Folder Name="/Database/Core/Assimalign.Cohesion.Database.Types.Text/docs/">
 		<File Path="Assimalign.Cohesion.Database.Types.Text/docs/DESIGN.md" />

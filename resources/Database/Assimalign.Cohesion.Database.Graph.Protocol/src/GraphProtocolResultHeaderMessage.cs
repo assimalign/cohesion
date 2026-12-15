@@ -71,9 +71,9 @@ public sealed record GraphProtocolResultHeaderMessage(IReadOnlyList<(string Name
         return new GraphProtocolResultHeaderMessage(columns);
     }
 
-    // Tag 21 is reserved for SQL arrays.
+    // Reject SQL array and spatial result columns.
     private static void ValidateType(byte type)
     {
-        if ((DatabaseType)(type & 0x7f) == DatabaseType.Array) { throw new ProtocolException(ErrorMessages.ArrayUnsupported); }
+        if ((DatabaseType)(type & 0x7f) is DatabaseType.Array or DatabaseType.Geometry or DatabaseType.Geography) { throw new ProtocolException(ErrorMessages.ArrayUnsupported); }
     }
 }

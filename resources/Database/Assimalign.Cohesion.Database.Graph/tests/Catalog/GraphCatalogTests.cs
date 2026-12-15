@@ -14,18 +14,21 @@ namespace Assimalign.Cohesion.Database.Graph.Catalog.Tests;
 
 public sealed class GraphCatalogTests
 {
-    [Fact(DisplayName = "Cohesion Test [Graph] - The catalog refuses vector properties and constraints before publication")]
-    public async Task SavePropertyKeyAsync_VectorType_ShouldRefusePropertyAndConstraint()
+    [Theory(DisplayName = "Cohesion Test [Graph] - The catalog refuses vector and spatial properties and constraints before publication")]
+    [InlineData(DatabaseType.Vector)]
+    [InlineData(DatabaseType.Geometry)]
+    [InlineData(DatabaseType.Geography)]
+    public async Task SavePropertyKeyAsync_UnsupportedType_ShouldRefusePropertyAndConstraint(DatabaseType type)
     {
         await using var database = new TestDatabase();
         var context = await database.Coordinator.BeginAsync(IsolationLevel.Snapshot);
         var label = new GraphLabelMetadata(Guid.NewGuid(), "Item");
         await database.Catalog.SaveLabelAsync(label, context);
         var property = await Should.ThrowAsync<GraphCatalogException>(async () => await database.Catalog.SavePropertyKeyAsync(
-            new GraphPropertyKeyMetadata(label.Id, "v", DatabaseType.Vector), context));
+            new GraphPropertyKeyMetadata(label.Id, "v", type), context));
         property.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG03003");
         var constraint = await Should.ThrowAsync<GraphCatalogException>(async () => await database.Catalog.CreateConstraintAsync(
-            new GraphConstraintMetadata(label.Id, "v_type", "v", DatabaseType.Vector), context));
+            new GraphConstraintMetadata(label.Id, "v_type", "v", type), context));
         constraint.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG03003");
         database.Catalog.GetPropertyKeys(label.Id, context.Snapshot).ShouldBeEmpty();
         database.Catalog.GetConstraints(label.Id, context.Snapshot).ShouldBeEmpty();

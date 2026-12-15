@@ -12,9 +12,11 @@ namespace Assimalign.Cohesion.Database.Documents.Protocol.Tests;
 
 public sealed class DocumentWireCodecTests
 {
-    [Theory(DisplayName = "Cohesion Test [Documents.Protocol] - A vector and array result column is invalid on read and write")]
+    [Theory(DisplayName = "Cohesion Test [Documents.Protocol] - Vector, spatial and array columns are invalid on read and write")]
     [InlineData(DatabaseType.Vector)]
     [InlineData(DatabaseType.Array)]
+    [InlineData(DatabaseType.Geometry)]
+    [InlineData(DatabaseType.Geography)]
     public void ResultHeader_UnsupportedType_ShouldRefuseBothDirections(DatabaseType type)
     {
         var header = new DocumentProtocolResultHeaderMessage([("v", (byte)type)], false);

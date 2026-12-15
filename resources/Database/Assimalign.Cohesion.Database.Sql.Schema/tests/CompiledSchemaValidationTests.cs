@@ -11,6 +11,25 @@ namespace Assimalign.Cohesion.Database.Sql.Schema.Tests;
 
 public class CompiledSchemaValidationTests
 {
+    private sealed record SpatialRow(int Id, DatabaseGeometry Location, DatabaseGeography Position);
+
+    [Fact(DisplayName = "Cohesion Test [Database] - Spatial CLR properties cannot become SQL storage columns")]
+    public void Compile_SpatialColumn_ShouldRefuseClrDeclaration()
+    {
+        var failure = Should.Throw<SqlSchemaValidationException>(() => SqlSchema.Compile("shapes", database =>
+            database.Table<SpatialRow>("items", table =>
+            {
+                table.Key(row => row.Id);
+                table.Column(row => row.Location);
+                table.Column(row => row.Position);
+            })));
+        foreach (var name in new[] { "Location", "Position" })
+        {
+            failure.Errors.ShouldContain(error => error.Code == SqlSchemaValidationErrorCode.UnsupportedType &&
+                error.Declaration.Contains(name));
+        }
+    }
+
     private sealed record ArrayRow(int Id, int?[] Values);
 
     [Fact(DisplayName = "Cohesion Test [Database] - Code-first array columns retain the unsupported type diagnostic")]
@@ -26,8 +45,10 @@ public class CompiledSchemaValidationTests
             error.Declaration.Contains("Values"));
     }
 
-    [Theory(DisplayName = "Cohesion Test [Database] - Compiled schema validation rejects vector and array columns and domains")]
+    [Theory(DisplayName = "Cohesion Test [Database] - Compiled schema validation rejects vector, spatial and array columns and domains")]
     [InlineData(DatabaseType.Vector)]
+    [InlineData(DatabaseType.Geometry)]
+    [InlineData(DatabaseType.Geography)]
     [InlineData(DatabaseType.Array)]
     public void Create_UnsupportedColumnAndDomain_ShouldReportUnsupportedTypes(DatabaseType type)
     {

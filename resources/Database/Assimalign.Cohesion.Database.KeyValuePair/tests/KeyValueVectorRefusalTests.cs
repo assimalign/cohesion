@@ -28,6 +28,17 @@ public sealed class KeyValueVectorRefusalTests
         (await database.ExistsAsync(session, new byte[] { 1 }, TestTimeout.Token())).ShouldBeFalse();
     }
 
+    [Theory(DisplayName = "Cohesion Test [Database.KeyValuePair] - Spatial metadata is unsupported for both arguments and results")]
+    [InlineData(DatabaseType.Geometry)]
+    [InlineData(DatabaseType.Geography)]
+    public void Create_SpatialSignature_ShouldRefuse(DatabaseType type)
+    {
+        Should.Throw<DatabaseException>(() => new EchoKeyValueFunction("f", type, DatabaseType.Int64))
+            .Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CV02017");
+        Should.Throw<DatabaseException>(() => new EchoKeyValueFunction("f", DatabaseType.Int64, type))
+            .Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CV02017");
+    }
+
     [Fact(DisplayName = "Cohesion Test [Database.KeyValuePair] - Scalar function declarations refuse vector argument and result types")]
     public void Create_VectorSignature_ShouldReportUnsupportedType()
     {

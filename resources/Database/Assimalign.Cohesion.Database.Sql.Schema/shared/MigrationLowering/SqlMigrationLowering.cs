@@ -337,7 +337,7 @@ internal static partial class SqlMigrationLowering
             DatabaseType.Decimal => "NUMERIC",
             DatabaseType.Character => "CHAR(1)",
             DatabaseType.Binary => "BINARY",
-            DatabaseType.Null or DatabaseType.Vector => "unknown",
+            DatabaseType.Null or DatabaseType.Vector or DatabaseType.Geometry or DatabaseType.Geography => "unknown",
             DatabaseType.Array => "ARRAY",
             _ when !Enum.IsDefined(type) => "unknown",
             _ => TypeName(new CompiledSchemaColumn("type", type, true)),

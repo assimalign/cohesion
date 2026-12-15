@@ -14,22 +14,36 @@ namespace Assimalign.Cohesion.Database.Documents.Tests;
 
 public sealed class ParameterBindingTests
 {
-    [Fact(DisplayName = "Cohesion Test [Documents] - Vector parameters and function result declarations are refused")]
-    public async Task Execute_VectorParameter_ShouldRefuseBeforeProcessingAndKeepSession()
+    [Fact(DisplayName = "Cohesion Test [Documents] - Vector and spatial parameters and function result declarations are refused")]
+    public async Task Execute_UnsupportedParameter_ShouldRefuseBeforeProcessingAndKeepSession()
     {
         await using var engine = DocumentDatabaseEngine.Create("parameters", new());
         var database = await engine.CreateDatabaseAsync("parameters", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         var collection = await session.CreateCollectionAsync("items", CancellationToken.None);
-        var parameters = new Dictionary<string, object?> { ["v"] = DatabaseVector.Create([1f]) };
-        foreach (string query in new[] { "SELECT $v FROM items", "SELECT * FROM items", "BEGIN" })
+        foreach (object value in new object[] { DatabaseVector.Create([1f]),
+            DatabaseGeometry.Parse("POINT(1 2)"), DatabaseGeography.Parse("POINT(1 2)") })
         {
-            var failure = await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync(query, parameters, CancellationToken.None));
-            failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CD02008");
+            var parameters = new Dictionary<string, object?> { ["v"] = value };
+            foreach (string query in new[] { "SELECT $v FROM items", "SELECT * FROM items", "BEGIN" })
+            {
+                var failure = await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync(query, parameters, CancellationToken.None));
+                failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CD02008");
+            }
+            Should.Throw<Catalog.DocumentCatalogException>(() => Catalog.DocumentIndexPredicate.Compare("v", Catalog.DocumentIndexComparison.Equal, parameters["v"])).Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CD02008");
         }
-        Should.Throw<DatabaseException>(() => new DocumentContextFunction(DatabaseType.Vector)).Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CD02008");
-        Should.Throw<DatabaseException>(() => DocumentScalarFunction.Create<DatabaseVector, string>("bad", _ => "v")).Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CD02008");
-        Should.Throw<Catalog.DocumentCatalogException>(() => Catalog.DocumentIndexPredicate.Compare("v", Catalog.DocumentIndexComparison.Equal, parameters["v"])).Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CD02008");
+        foreach (var type in new[] { DatabaseType.Vector, DatabaseType.Geometry, DatabaseType.Geography })
+        {
+            Should.Throw<DatabaseException>(() => new DocumentContextFunction(type))
+                .Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CD02008");
+        }
+        Refuse<DatabaseVector>();
+        Refuse<DatabaseGeometry>();
+        Refuse<DatabaseGeography>();
+
+        static void Refuse<T>() => Should.Throw<DatabaseException>(() => DocumentScalarFunction.Create<T, string>("bad", _ => "v"))
+            .Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CD02008");
+
         await collection.PutAsync(session, "next", "{}"u8.ToArray(), cancellationToken: CancellationToken.None);
     }
 

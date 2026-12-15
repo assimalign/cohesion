@@ -1170,7 +1170,7 @@
   <data name="SetStageRowsRetained" xml:space="preserve">
     <value>A staged set operation still holds resident rows.</value>
   </data>
-  <data name="VectorParameterUnsupported" xml:space="preserve"><value>SQL statements do not accept vector parameters.</value></data>
+  <data name="VectorParameterUnsupported" xml:space="preserve"><value>SQL statements do not accept vector or spatial parameters.</value></data>
   <data name="ConstraintTimingInvalid" xml:space="preserve"><value>Only a deferrable foreign key can have deferred check timing.</value></data>
   <data name="ConstraintNotDeferrable" xml:space="preserve"><value>Constraint '{0}' is not deferrable.</value></data>
   <data name="NamedConstraintMissing" xml:space="preserve"><value>Constraint '{0}' does not exist in schema '{1}'.</value></data>

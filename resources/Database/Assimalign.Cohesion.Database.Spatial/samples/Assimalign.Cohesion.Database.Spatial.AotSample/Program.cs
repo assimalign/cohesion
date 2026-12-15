@@ -1,0 +1,36 @@
+using System;
+
+using Assimalign.Cohesion.Database.Spatial;
+using Assimalign.Cohesion.Database.Types;
+
+var region = DatabaseGeometry.Parse("SRID=4326;POLYGON((0 0,6 0,6 6,0 6,0 0),(1 1,1 3,3 3,3 1,1 1))");
+var point = DatabaseGeometry.FromGeoJson("""{"type":"Point","coordinates":[2,2]}"""u8, 4326);
+var line = DatabaseGeometry.Parse("SRID=4326;LINESTRING(0 0,3 4)");
+var geography = DatabaseGeography.FromWkb(region.ToWkb(true));
+var clockwise = DatabaseGeometry.Parse("POLYGON((0 0,0 1,1 0,0 0))");
+var shapes = DatabaseGeometry.Parse("GEOMETRYCOLLECTION(POINT EMPTY,MULTIPOINT(1 2,3 4),MULTILINESTRING EMPTY,MULTIPOLYGON EMPTY)");
+if (!Planar.IsValid(region, out _) || Planar.Area(region) != 32 || Planar.Length(line) != 5 ||
+    Planar.Distance(region, point) != 1 || !Planar.Disjoint(region, point) ||
+    !Planar.WithinDistance(region, point, 1) || Planar.Within(point, region) ||
+    !Planar.Contains(region, DatabaseGeometry.Parse("SRID=4326;POINT(5 5)")) ||
+    Planar.Intersects(line, point) || !Planar.Intersects(line, region) ||
+    Planar.Envelope(region)?.Max != new DatabaseCoordinate(6, 6) ||
+    !DatabaseGeometry.FromGeoJson(shapes.ToGeoJson()).Equals(shapes) ||
+    !DatabaseGeometry.FromGeoJson(clockwise.ToGeoJson()).Equals(clockwise) ||
+    !DatabaseGeography.FromGeoJson(geography.ToGeoJson()).Equals(geography) ||
+    !DatabaseGeometry.FromWkb(region.ToWkb(true)).Equals(region) ||
+    !geography.Equals(DatabaseValueCodec.DecodeComponent(DatabaseValueCodec.EncodeComponent(geography))) ||
+    !DatabaseGeometry.Parse(region.ToString()).Equals(region))
+{
+    return 1;
+}
+try
+{
+    Planar.Distance(shapes, region);
+    return 1;
+}
+catch (SpatialException error) when (error.Code == SpatialErrorCode.MixedSrid)
+{
+    Console.WriteLine("Database.Spatial NativeAOT: checks passed.");
+    return 0;
+}
