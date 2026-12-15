@@ -29,7 +29,7 @@ internal readonly record struct ExactGrid(int Exponent)
         }
     }
 
-    private static int Unit(double value)
+    internal static int Unit(double value)
     {
         if (value == 0) { return 0; }
         var (significand, power) = Split(value);

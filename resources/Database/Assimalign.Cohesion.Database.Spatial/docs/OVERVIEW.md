@@ -69,4 +69,55 @@ Empty measures are zero.
 of high-precision direction vectors. The [design](DESIGN.md) details precision,
 limits, costs and reference examples. Shape operations accept cancellation
 and leave the immutable inputs unchanged. The package has no model or hosting
-dependency. Model columns, reprojection and spatial indexing are outside its scope.
+dependency. Model columns and reprojection remain outside its scope.
+
+## Cell keys for a B-tree
+
+`SpatialCellIndex` describes a fixed extent and produces candidate keys. A
+model owns the ordinary non-unique B-tree, the row references and the
+snapshot. Spatial depends only on Types. No model currently exposes a spatial
+index or a spatial column.
+
+```csharp
+var index = SpatialCellIndex.CreatePlanar(new(-100, -100), new(100, 100));
+var stored = index.Cover(parcel);
+foreach (var cell in stored)
+{
+    byte[] key = cell.EncodeKey(); // insert this key with the parcel's reference
+}
+var region = index.Ranges(index.Cover(gate));
+var nearby = index.Ranges(index.Cover(gate, distance: 2));
+```
+
+A cell key is an eight-byte unsigned big-endian integer. For each interval
+open a cursor from `IndexKey.FromUInt64(range.Start)` through
+`IndexKey.FromUInt64(range.End)` **including both ends**. Hold one snapshot
+across all seeks. Deduplicate references and run `Planar.Intersects` or
+`Planar.WithinDistance` on the actual shapes. The Hilbert ranges cover
+descendants and the precise keys of coarser ancestors, so either shape
+can have the larger cells. The default budget is 16 cells per shape and
+the maximum is 64. A planar box needs at least one cell and a globe needs
+at least six. At most 31 intervals per covering cell survive before merging.
+
+Use `CreateGeography(radius: Sphere.PostGisRadius)` for spherical distances
+in metres, or `CreateGeography()` for WGS84. Supply the same metric to the
+exact check. `Sphere.Intersects` works with both. Radial projection onto
+six cube faces keeps local stretch ratios at most √3. Great-circle arcs,
+the antimeridian and both poles share the same continuous cube surface.
+Subdivision keeps an enclosing cell whenever splitting would exceed the
+budget. A buffer may extend past a planar extent, but the input shape itself
+must fit.
+
+`NearestAsync` takes the position, SRID, k, entry budget, a streaming range
+scan and an exact distance callback. Return visible unsigned references from
+the scan and use the corresponding `Distance` operation on the pinned value.
+The search expands cell neighbourhoods until every unseen distance must
+exceed the current k-th result. Equal distances sort by ascending reference.
+A true `LimitReached` means the result can be incomplete. Increase the budget
+or use a full scan when a complete answer is required.
+
+Persist the key format version, coordinate system, SRID, planar extent or
+geography radius choice and covering limit. `InvalidExtent`, `OutsideExtent`,
+`InvalidLevel`, `InvalidCoveringLimit` and `MixedSrid` identify definition
+and query errors. See the [cell index design](DESIGN.md#cell-index) for the
+projection, boundary convention, stop proof and storage contract.
