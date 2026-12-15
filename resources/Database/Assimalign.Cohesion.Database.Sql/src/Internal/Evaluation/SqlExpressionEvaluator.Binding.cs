@@ -120,7 +120,7 @@ internal sealed partial class SqlExpressionEvaluator
         if (_valueOrdinals is not null && _valueOrdinals.TryGetValue(expression, out int ordinal))
         {
             collation = FindCollation(expression, bound: true);
-            return new SqlBoundSlot(ordinal);
+            return BindValueSlot(expression, ordinal);
         }
 
         switch (expression)
@@ -145,6 +145,10 @@ internal sealed partial class SqlExpressionEvaluator
                 return BindBetween(between, out collation, statisticsInput);
             case SqlQuantifiedComparisonExpression quantified:
                 return BindQuantifiedComparison(quantified, out collation, statisticsInput);
+            case SqlQuantifiedArrayComparisonExpression quantified:
+                return BindQuantifiedArrayComparison(quantified, out collation);
+            case SqlArraySubscriptExpression subscript:
+                return BindArraySubscript(subscript, out collation);
             case SqlInExpression membership:
                 return BindIn(membership, out collation, statisticsInput);
             case SqlLikeExpression like:
@@ -176,7 +180,7 @@ internal sealed partial class SqlExpressionEvaluator
             case SqlSubqueryExpression or SqlExistsExpression:
                 collation = CollationOf(expression, []);
                 return _subquerySlots is not null && _subquerySlots.TryGetValue(expression, out var slot)
-                    ? new SqlBoundSubquery(slot.Id)
+                    ? SearchInput(slot.SearchValue, new SqlBoundSubquery(slot.Id))
                     : NotMaterialized(expression.Location);
             case SqlNextValueExpression next:
                 collation = default;
@@ -237,11 +241,39 @@ internal sealed partial class SqlExpressionEvaluator
         }
         var left = Bind(binary.Left, out SqlCollationCandidate leftCollation, statisticsInput: statisticsInput);
         var right = Bind(binary.Right, out SqlCollationCandidate rightCollation, statisticsInput: statisticsInput);
-        if (binary.Operator is SqlBinaryOperator.TextMatch or SqlBinaryOperator.QueryAnd or SqlBinaryOperator.QueryPhrase ||
-            binary.Operator == SqlBinaryOperator.Concat && (IsQuery(left) || IsQuery(right)))
+        // A query selects the search signature in either position. Its other
+        // operand must be a query or an unknown literal that can become one.
+        if (binary.Operator is SqlBinaryOperator.TextMatch or SqlBinaryOperator.QueryPhrase ||
+            binary.Operator is SqlBinaryOperator.ArrayOverlap or SqlBinaryOperator.Concat && (IsQuery(left) || IsQuery(right)) ||
+            binary.Operator == SqlBinaryOperator.ArrayOverlap && (IsVector(left) || IsVector(right)))
         {
             collation = default;
             return BindSearchOperator(binary, left, right);
+        }
+        if (binary.Operator == SqlBinaryOperator.ArrayOverlap || ArrayComparison(binary.Operator) &&
+            (StaticTypeOf(binary.Left) == DatabaseType.Array || StaticTypeOf(binary.Right) == DatabaseType.Array))
+        {
+            collation = default;
+            return BindArrayComparison(binary, left, right, leftCollation, rightCollation);
+        }
+        if (SqlJsonbOperators.IsOperator(binary.Operator))
+        {
+            var leftType = StaticTypeOf(binary.Left);
+            var rightType = StaticTypeOf(binary.Right);
+            bool validRight = rightType == DatabaseType.Null || binary.Operator switch
+            {
+                SqlBinaryOperator.JsonExists => rightType is DatabaseType.String or DatabaseType.Character,
+                SqlBinaryOperator.JsonExistsAny or SqlBinaryOperator.JsonExistsAll => rightType == DatabaseType.JsonBinary
+                    || ElementOf(binary.Right)?.Type is DatabaseType.String or DatabaseType.Character,
+                _ => rightType == DatabaseType.JsonBinary,
+            };
+            if (leftType is not (DatabaseType.JsonBinary or DatabaseType.Null) || !validRight ||
+                leftType == DatabaseType.Null && left is SqlBoundParameter { Value: not null } ||
+                rightType == DatabaseType.Null && right is SqlBoundParameter { Value: not null })
+            { throw SqlJsonbOperators.InvalidOperands(binary.Operator, binary.Location); }
+
+            collation = default;
+            return new SqlBoundBinary(binary.Operator, left, right, new SqlBoundCollation(Collation.Binary), binary.Location);
         }
         if (binary.Operator is SqlBinaryOperator.Equal or SqlBinaryOperator.NotEqual or SqlBinaryOperator.LessThan
             or SqlBinaryOperator.LessOrEqual or SqlBinaryOperator.GreaterThan or SqlBinaryOperator.GreaterOrEqual)
@@ -253,7 +285,10 @@ internal sealed partial class SqlExpressionEvaluator
         {
             if (StaticTypeOf(binary.Left) == DatabaseType.Array || StaticTypeOf(binary.Right) == DatabaseType.Array)
             {
-                throw new SqlPlanningException("CK00001", ErrorMessages.ArrayUnsupported, binary.Location);
+                var (name, element) = ArrayConcatType(binary);
+                collation = SqlCollationCandidate.Fold(leftCollation, rightCollation);
+                return BindArrayCall(name, [binary.Left, binary.Right], [left, right], element,
+                    SqlBoundCollation.Of(collation, default, _defaultCollation), binary, concat: true);
             }
             // Concatenation uses the registered JSONB-to-text cast and its canonical spelling.
             left = JsonBinaryToText(binary.Left, left);
@@ -630,12 +665,7 @@ internal sealed partial class SqlExpressionEvaluator
         if (_columns[ordinal].Generation is not { IsVirtual: true } generation)
         {
             var input = new SqlBoundColumn(ordinal + GenerationOffset);
-            return _columns[ordinal].SearchValue switch
-            {
-                SqlSearchValue.Vector => new SqlBoundSpecialForm("TSVECTOR", [input], default),
-                SqlSearchValue.Query => new SqlBoundSpecialForm("TSQUERY", [input], default),
-                _ => input,
-            };
+            return SearchInput(_columns[ordinal].SearchValue, input);
         }
 
         // Rebind the canonical, pinned program in its own namespace, shifting
@@ -896,7 +926,15 @@ internal sealed partial class SqlExpressionEvaluator
 
         collation = resultType is DatabaseType.String or DatabaseType.Character
             ? CollationOf(conditional, results) : default;
-        return new SqlBoundCase(input, whens, elseResult, requireBoolean ? DatabaseType.Boolean : resultType);
+        var bound = new SqlBoundCase(input, whens, elseResult, requireBoolean ? DatabaseType.Boolean : resultType);
+        if (resultType != DatabaseType.String) { return bound; }
+        var kind = SearchOutput(elseResult, null);
+        foreach (var branch in whens)
+        {
+            if (kind != SqlSearchValue.None) { break; }
+            kind = SearchOutput(branch.Result, null);
+        }
+        return SearchInput(kind, bound);
     }
 
     /// <summary>
@@ -942,7 +980,8 @@ internal sealed partial class SqlExpressionEvaluator
             }
             bool firstCharacter = nullIf && !ReferenceEquals(operands[0], BindCharacterComparand(call.Arguments[0], operands[0], call.Arguments[1]));
             bool secondCharacter = nullIf && !ReferenceEquals(operands[1], BindCharacterComparand(call.Arguments[1], operands[1], call.Arguments[0]));
-            return new SqlBoundSpecialForm(call.FunctionName.ToUpperInvariant(), operands, specialCollation, firstCharacter, secondCharacter);
+            var special = new SqlBoundSpecialForm(call.FunctionName.ToUpperInvariant(), operands, specialCollation, firstCharacter, secondCharacter);
+            return nullIf ? SearchInput(SearchOutput(operands[0], null), special) : special;
         }
         SqlFunction? function = null;
         try
@@ -971,6 +1010,15 @@ internal sealed partial class SqlExpressionEvaluator
             return UnsupportedFunction(call.FunctionName, call.Location);
         }
 
+        if (function is SqlJsonScalarFunction json)
+        {
+            var inputs = BindJsonConstructorArguments(call.Arguments);
+            collation = default;
+            // Parameter values must reach the constructor at execution, including a cached plan.
+            return new SqlBoundCall(json, inputs, null, new SqlBoundCollation(_defaultCollation),
+                _functions.Database, _cancellationToken, _functions.TransactionStart);
+        }
+
         if (commonType) { alternativeTypes ??= new(); }
         var arguments = new SqlBoundExpression[call.Arguments.Count];
         var collations = new SqlCollationCandidate[arguments.Length];
@@ -993,10 +1041,12 @@ internal sealed partial class SqlExpressionEvaluator
             if (resultType is not (DatabaseType.String or DatabaseType.Character)) { collation = default; }
             if (SqlStandardLibrary.IsCoalesce(call.FunctionName))
             {
-                return new SqlBoundCoalesce(arguments, requireBoolean ? DatabaseType.Boolean : resultType);
+                var choice = new SqlBoundCoalesce(arguments, requireBoolean ? DatabaseType.Boolean : resultType);
+                return resultType == DatabaseType.String ? SearchAlternative(choice, arguments) : choice;
             }
-            return new SqlBoundSpecialForm(call.FunctionName.ToUpperInvariant(), arguments,
+            var extremum = new SqlBoundSpecialForm(call.FunctionName.ToUpperInvariant(), arguments,
                 SqlBoundCollation.Of(collation, default, _defaultCollation));
+            return resultType == DatabaseType.String ? SearchAlternative(extremum, arguments) : extremum;
         }
 
         if (function is SqlBuiltinScalarFunction { Name: "ENUM_FIRST" or "ENUM_LAST" })
@@ -1025,6 +1075,13 @@ internal sealed partial class SqlExpressionEvaluator
                 }
             }
         }
+        if (scalar is SqlArrayFunction)
+        {
+            var element = ArrayFunctionElement(call, scalar.Name);
+            var arrayCollation = SqlBoundCollation.Of(SqlCollationCandidate.Fold(collations), default, _defaultCollation);
+            collation = scalar.ReturnType.Storage.Type is DatabaseType.Array or DatabaseType.String ? collation : default;
+            return BindArrayCall(scalar.Name, call.Arguments, arguments, element, arrayCollation, call);
+        }
         bool fixedArguments = AreFixed(arguments, out bool parameterDependent);
         var callCollation = SqlBoundCollation.Of(collation, default, _defaultCollation);
         BindParameterCoercions(scalar, arguments, callCollation);
@@ -1036,12 +1093,14 @@ internal sealed partial class SqlExpressionEvaluator
             callCollation, _functions.Database, _cancellationToken, _functions.TransactionStart)
         { ReturnsJsonbElement = ReturnsApplicationJsonbElement(scalar, call) };
         return (_foldConstants || _validatingIgnoredIdentityInput) && scalar.Volatility == SqlFunctionVolatility.Immutable && fixedArguments
+            && scalar is not SqlExpressionFunction { UsesJsonbOperators: true }
             ? Fold(bound, parameterDependent) : bound;
     }
 
     /// <summary>Applies declared CHAR bounds and domain checks before scalar or aggregate STRICT dispatch.</summary>
     internal void BindParameterCoercions(SqlFunction function, SqlBoundExpression[] arguments, SqlBoundCollation collation)
     {
+        if (function is SqlArrayAggregateFunction) { CheckCollectionElement(arguments[0]); }
         for (int index = 0; index < arguments.Length; index++)
         {
             var parameter = function.ParameterAt(index);

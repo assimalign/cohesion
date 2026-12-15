@@ -131,6 +131,7 @@ internal sealed partial class SqlPlanner
             var value = sourceScope.Bind(groupKeys[i], out SqlBoundCollation collation);
             keys[i] = new SqlBoundKey(value, collation);
         }
+        sourceScope.RememberSearchKeys(keys);
 
         var boundAggregates = new SqlGroupAggregate[aggregates.Count];
         for (int i = 0; i < boundAggregates.Length; i++)
@@ -144,6 +145,11 @@ internal sealed partial class SqlPlanner
                 arguments[0] = sourceScope.Bind(call.Arguments[0], out collation);
                 for (int j = 1; j < arguments.Length; j++) { arguments[j] = sourceScope.Bind(call.Arguments[j]); }
             }
+            else if (function is SqlJsonAggregateFunction)
+            {
+                arguments = sourceScope.BindJsonConstructorArguments(call.Arguments);
+                collation = default;
+            }
             else
             {
                 arguments = sourceScope.BindArguments(call.Arguments, out collation,
@@ -151,7 +157,7 @@ internal sealed partial class SqlPlanner
             }
             sourceScope.BindParameterCoercions(function, arguments, collation);
             boundAggregates[i] = new SqlGroupAggregate(call, function, arguments,
-                SqlFunctionResolver.CoercionTargets(function, arguments.Length), collation, _functions.Database, BindOrdering(call.OrderBy, sourceScope),
+                SqlFunctionResolver.CoercionTargets(function, arguments.Length), collation, _functions.Database, BindOrdering(call.OrderBy, sourceScope, collectionAggregate: function is SqlJsonAggregateFunction or SqlArrayAggregateFunction),
                 call.Quantifier == SqlSetQuantifier.Distinct ? call.Arguments.Select(sourceScope.BindCollation).ToArray() : [],
                 call.Filter is null ? null : sourceScope.BindPredicate(call.Filter))
             { ReturnsJsonbElement = evaluator.ReturnsApplicationJsonbElement(function, call) };
@@ -524,6 +530,8 @@ internal sealed partial class SqlPlanner
             case SqlBetweenExpression between: return ContainsGrouping(between.Operand) || ContainsGrouping(between.Low) || ContainsGrouping(between.High);
             case SqlLikeExpression like: return ContainsGrouping(like.Operand) || ContainsGrouping(like.Pattern) || like.Escape is not null && ContainsGrouping(like.Escape);
             case SqlQuantifiedComparisonExpression quantified: return ContainsGrouping(quantified.Operand);
+            case SqlArrayExpression or SqlArraySubscriptExpression or SqlQuantifiedArrayComparisonExpression:
+                return Children(expression).Any(ContainsGrouping);
             case SqlInExpression member:
                 if (ContainsGrouping(member.Operand)) { return true; }
                 for (int i = 0; i < (member.Values?.Count ?? 0); i++) { if (ContainsGrouping(member.Values![i])) { return true; } }

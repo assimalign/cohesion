@@ -59,7 +59,7 @@ error and has no production diagnostic code.
 
 | Previous code | Code | Condition family |
 |---|---|---|
-| COHDBL001 | CK00001 | Unsupported language clause, including JSON_TABLE PLAN or PLAN DEFAULT and a direct LATERAL source item in UPDATE FROM, DELETE USING or MERGE USING |
+| COHDBL001 | CK00001 | Unsupported language clause, including COPY FROM, array use in VIRTUAL generation, JSON_TABLE PLAN or PLAN DEFAULT and a direct LATERAL source item in UPDATE FROM, DELETE USING or MERGE USING |
 | New (#1789, EN-X1) | CK05001 | Engine temporary physical-byte quota exceeded |
 | New (#1789, EN-X1) | CK05002 | Statement temporary physical-byte quota exceeded |
 | New (#1789, EN-X1) | CK05003 | Temporary page would cross the engine free-space reserve |
@@ -165,7 +165,7 @@ structured-carrier messages remain unprefixed.
 | New (#1012, SQ-I1) | CS00012 | Malformed or incomplete transaction isolation mode (42601) |
 | New (#1792) | CS00013 | LATERAL introduces an invalid source, such as a bare table name or a parenthesized join |
 | COHSQLE005 | CS01005 | Invalid column reference in INSERT VALUES or a row count, including a count subquery referencing its owner or an ancestor. Also used for a generated column in a COPY table list (42P10). |
-| COHSQLE006 | CS01006 | Binding/names |
+| COHSQLE006 | CS01006 | Binding/names, including an invalid ARRAY_TO_JSON argument or arity and unresolved polymorphic JSON input, or a missing search signature such as array `&&` query (42883) |
 | COHSQLE008 | CS01008 | Binding/names |
 | COHSQLE009 | CS01009 | Binding/names |
 | COHSQLE014 | CS01014 | Binding/names |
@@ -220,14 +220,15 @@ structured-carrier messages remain unprefixed.
 | New | CS01092 | Missing or ambiguous row lock target in FROM |
 | New | CS01093 | Missing, misplaced, redundant or incompatible column-definition list on a table function |
 | New | CS01094 | A set-returning function appears in a scalar expression, including a SELECT target or WHERE predicate |
-| New | CS01095 | No unique supported generate_series signature matches the supplied arguments (42883 or 42725) |
+| New | CS01095 | No unique supported generate_series or unnest signature matches the supplied arguments (42883 or 42725) |
+| New | CS01096 | FORMAT JSON on a JSON constructor argument, query or output (0A000) |
 | New | CS01097 | Duplicate JSON_TABLE column or path name anywhere in the same source (42712) |
 | New | CS01110 | ALTER TYPE requires an enum and the named type is a domain or built-in type (42809) |
 | COHSQLE001 | CS02001 | Division or remainder by zero, including SQL/JSON path arithmetic outside a predicate (22012) |
 | COHSQLE002 | CS02002 | Values/types — identity or standalone sequence range exhaustion (#1717) |
 | COHSQLE003 | CS02003 | Values/types |
 | COHSQLE010 | CS02010 | Values/types |
-| COHSQLE011 | CS02011 | Values/types |
+| COHSQLE011 | CS02011 | Unsupported cast, including incompatible array elements and direct casts between SQL arrays and JSON or JSONB. The latter include a conversion hint. |
 | COHSQLE012 | CS02012 | Values/types |
 | COHSQLE018 | CS02018 | Invalid ordering ordinal, CAST declaration or row count. A NULL, negative or noninteger count names LIMIT, OFFSET, FETCH or TOP |
 | COHSQLE022 | CS02022 | Invalid text representation, including an unknown enum label (22P02) |
@@ -235,10 +236,10 @@ structured-carrier messages remain unprefixed.
 | COHSQLE046 | CS02046 | Values/types |
 | COHSQLE047 | CS02047 | Values/types |
 | COHSQLE048 | CS02048 | Values/types |
-| COHSQLE055 | CS02055 | Incompatible types, including distinct enums (42804) |
+| COHSQLE055 | CS02055 | Incompatible value types, including distinct enums, JSONB containment and key operands, array operand or element types, and an array index, dimension or start argument of the wrong SQL type (42804) |
 | COHSQLE062 | CS02062 | Values/types |
 | COHSQLE063 | CS02063 | Values/types |
-| New (#1447) | CS02064 | Values/types — ALTER COLUMN TYPE old value, USING result, dependent DEFAULT or generation expression has no assignment cast (42804) |
+| New (#1447) | CS02064 | ALTER COLUMN TYPE old value, USING result, dependent DEFAULT or generation expression lacks an assignment cast, including an array element coercion (42804) |
 | New (#1719, SQ-R1) | CS02065 | Values/types — Recursive anchor, recursive output or declared column-list width mismatch (42601) |
 | New (#1719, SQ-R1) | CS02066 | Values/types — Recursive UNION changes the anchor type, domain or type modifiers; cast hint (42804) |
 | New (#1719, SQ-R1) | CS02067 | Values/types — Recursive UNION changes or conflicts with the anchor collation; COLLATE hint (42P21) |
@@ -262,15 +263,18 @@ structured-carrier messages remain unprefixed.
 | New | CS02085 | An ARE, SIMILAR TO or SQL/JSON like_regex pattern has invalid syntax or uses an unsupported construct |
 | New | CS02086 | A pattern exceeds a syntax or automaton admission limit |
 | New | CS02087 | A regex operand, SIMILAR TO pattern or escape has a non-text type |
-| New | CS02088 | The effective collation of a regular-expression operator or scalar function is nondeterministic |
-| New | CS02089 | A scalar regex or SQL/JSON like_regex flag is unknown, requests an unsupported syntax mode or requests global matching outside REGEXP_REPLACE |
+| New | CS02088 | The effective collation of a regular-expression operator or function is nondeterministic |
+| New | CS02089 | A regex or SQL/JSON like_regex flag is unknown, requests an unsupported syntax mode or requests global matching outside REGEXP_REPLACE and REGEXP_MATCHES |
 | New | CS02090 | A scalar regex start, N, endoption or subexpr value is outside its allowed range (PostgreSQL 22023) |
 | New | CS02091 | A generate_series step is zero (22023) |
 | New | CS02092 | A requested series value cannot be represented exactly or a series count or ordinal exceeds BIGINT |
 | New (#1798) | CS02093 | A referenced SQL/JSON PASSING value cannot be mapped to a path item (22023) |
 | New (#1798) | CS02094 | Invalid SQL/JSON datetime method input, source type or time precision, or a datetime outside the JSON rendering range (22031/22008) |
 | New (#1798) | CS02095 | A SQL/JSON datetime conversion or comparison requires a session time zone (0A000) |
-| New (#1796) | CS02096 | Malformed one-dimensional array input, incompatible element types, an empty constructor without a cast, or an unsupported CLR array parameter shape |
+| New (#1796) | CS02096 | Malformed one-dimensional array input, incompatible element types, an array-valued input to ARRAY(query) or array_agg, an empty constructor without a cast, or an unsupported CLR array parameter shape |
+| New | CS02097 | A JSON object constructor or aggregate received a SQL NULL, array, JSON or JSONB key (22023 or 22004) |
+| New | CS02098 | A JSON object constructor or aggregate with UNIQUE KEYS received a duplicate coerced key (22030) |
+| New | CS02099 | ARRAY_POSITION requires a non-NULL initial position when the search reaches its start argument (22004) |
 | New | CS02110 | An enum label exceeds 63 UTF-8 bytes or contains a zero byte (42602). |
 | New | CS02111 | No enum order key fits between the neighbors within 32 bytes (54000). |
 | New | CS02112 | ALTER TYPE names a missing neighbor or a missing label to rename (22023). |
@@ -281,7 +285,7 @@ structured-carrier messages remain unprefixed.
 | COHSQLE029 | CS03029 | Schema/constraints |
 | COHSQLE030 | CS03030 | Schema/constraints |
 | COHSQLE031 | CS03031 | Schema/constraints |
-| COHSQLE033 | CS03033 | Schema/constraints |
+| COHSQLE033 | CS03033 | Schema/constraints, including a view replacement that changes a declared array element type |
 | COHSQLE035 | CS03035 | Schema/constraints |
 | COHSQLE037 | CS03037 | Schema/constraints |
 | COHSQLE038 | CS03038 | Schema/constraints |
@@ -291,7 +295,7 @@ structured-carrier messages remain unprefixed.
 | COHSQLE053 | CS03053 | Schema/constraints |
 | COHSQLE054 | CS03054 | Invalid foreign-key definition, including actions that would assign a generated referencing column. |
 | COHSQLE056 | CS03056 | A dependent schema object prevents the requested column change, including DROP or TYPE on a generation input of either kind. A joint migration that would remove or retype a generated column or its inputs, or rewrite their table, reports this dependency under CS03105. This includes a joint migration removing a column from a retained INCLUDE index and a SQL column drop retiring a unique index required by a foreign key. |
-| COHSQLE059 | CS03059 | Schema/constraints |
+| COHSQLE059 | CS03059 | Schema/constraints, including a non-immutable call in an array CHECK |
 | COHSQLE061 | CS03061 | Schema/constraints |
 | COHSQLE065 | CS03065 | Schema/constraints |
 | COHSQLE066 | CS03066 | Schema/constraints |
@@ -315,7 +319,7 @@ structured-carrier messages remain unprefixed.
 | New (#1630, SQ-P1) | CS03084 | Inconsistent index predicate text/dependency metadata (42P17) |
 | New (#1631, SQ-K1) | CS03085 | Invalid per-column index key orders or directed primary-key metadata (42P17) |
 | New | CS03086 | An INCLUDE list repeats a key or included column, or the index exceeds 32 key and included columns together. The repetition rule also applies to a key whose collation or encoding loses its original representation. |
-| New | CS03087 | Invalid generation expression or incompatible ALTER of a generated column. |
+| New | CS03087 | Invalid generation expression, including a subquery, aggregate or non-immutable array expression, or incompatible ALTER of a generated column. |
 | New | CS03088 | An explicit write targets a generated column. Use DEFAULT or omit the target. |
 | New | CS03089 | DROP EXPRESSION targets an ordinary column without IF EXISTS. |
 | New | CS03090 | A virtual generated column uses a user-defined function, conversion or type, appears in an index key, predicate, INCLUDE, primary key, UNIQUE or foreign key, or is the target of DROP EXPRESSION. |
@@ -334,7 +338,7 @@ structured-carrier messages remain unprefixed.
 | COHSQLS003 | CS03203 | Schema/constraints |
 | COHSQLS004 | CS03204 | Schema/constraints |
 | COHSQLS005 | CS03205 | Schema/constraints |
-| COHSQLD001 | CS03301 | Invalid SQL definition, including recursive calls, incompatible volatility or a SELECT result incompatible with a declared set result |
+| COHSQLD001 | CS03301 | Invalid SQL definition, including recursive calls, incompatible volatility or a result incompatible with a declared array or set result |
 | COHSQLD002 | CS03302 | A dependent object blocks DROP or ALTER, including a query in a SQL function or a function or domain used in stored generation (2BP01) |
 | COHSQLD003 | CS03303 | Schema/constraints |
 | New | CS03304 | CREATE OR REPLACE FUNCTION changes the existing return type or declared output shape (42P13) |
@@ -368,7 +372,7 @@ structured-carrier messages remain unprefixed.
 | New | CS04078 | A locking SELECT would exceed 10,000 distinct physical row keys (54000) |
 | COHSQLE004 | CS05004 | Statement parsing, planning or execution needs more execution stack than the executing thread has left; the statement fails and the session stays open (SQLSTATE 54001) |
 | COHSQLE007 | CS05007 | Execution/budgets |
-| COHSQLE013 | CS05013 | Execution/budgets, including excess column names in a table function or VALUES alias list |
+| COHSQLE013 | CS05013 | Execution/budgets, including an aggregate in a DEFAULT or excess column names in a table function or VALUES alias list |
 | COHSQLE017 | CS05017 | Execution/budgets |
 | COHSQLE032 | CS05032 | Execution/budgets |
 | COHSQLE036 | CS05036 | Repeated target modification by ON CONFLICT or MERGE |
@@ -376,7 +380,7 @@ structured-carrier messages remain unprefixed.
 | COHSQLE042 | CS05042 | An execution limit is exceeded, including an 8,092-byte catalog definition or script receipt limit or a 1,024-byte encoded index payload limit per row version (54000) |
 | COHSQLE043 | CS05043 | Execution/budgets |
 | COHSQLE045 | CS05045 | Execution/budgets |
-| COHSQLE057 | CS05057 | Execution/budgets |
+| COHSQLE057 | CS05057 | Execution/budgets, including an aggregate in a CHECK |
 | COHSQLE060 | CS05060 | Execution/budgets |
 | COHSQLE067 | CS05067 | Execution/budgets — retained statement memory, including recursive working/intermediate ranges, shared CTE buffers and DISTINCT state (#1719), grouping-set state, index-build chunk workspace (CREATE [UNIQUE] INDEX, UNIQUE/PRIMARY KEY constraints and migration/rollback rebuilds; #1808), rewrite/backfill chunks and plain DELETE CASCADE closures (about 840 B per two-column row; default 64 MiB caps the closure at about 79,900 rows; the 100,000-row chain needs about 84 MB and a larger StatementMemoryBudget); plain SELECT join buffers, matches, groups, aggregate inputs, sorting/top-N, output/DISTINCT, retained results, relation/subquery caches, LATERAL loop frames, retained inner rows and joined output, and set state share the grant; SQL spilled-result reader workspace, retained decoded rows and decoding overlap share the result grant; application-produced binary rows/keys and an undeliverable first reader refuse spilling and a session caps undisposed spilled client results at eight; CTAS admits kept rows, independent of capacity (#1776, #1762); plain hash aggregation/DISTINCT spill eligibility, key/record codec limits, an over-budget single group and eight-level repartition exhaustion retain this code; hash joins retain it for ineligible or oversized build records, decoded records that cannot fit G/4, insufficient minimum working sets, and reservations that optional arenas cannot satisfy (#1789) |
 | New (#1714) | CS05068 | Execution/budgets — UPDATE target matched by multiple source associations (before writes) |
@@ -404,16 +408,16 @@ structured-carrier messages remain unprefixed.
 | New (#1630, SQ-P1) | CS05091 | Prohibited expression or non-immutable function in a partial-index predicate (42P17) |
 | New (#1630, SQ-P2) | CS05092 | Non-row-local ON CONFLICT inference predicate |
 | New (#1722) | CS05093 | SQL/JSON result cardinality or scalar-kind violation, invalid arithmetic or subscript operand, or item method operand that cannot be converted (22033/22034/22036/22038/2203B) |
-| New (#1722) | CS05094 | SQL/JSON path size, statement work, transient result memory or per-value JSONB normalization budget exceeded (54000) |
+| New (#1722) | CS05094 | SQL/JSON path size, statement work, transient result memory, JSONB operator work or memory, array operation work, or per-value JSONB normalization budget exceeded (54000) |
 | New (#1724, SQ-C1) | CS05095 | A streaming COPY consumer was given another statement kind |
 | New (#1724) | CS05096 | COPY TO requires the `sql.outbound-window` capability and consumer API |
 | New (#1792, SQ-J3 fix) | CS05097 | Syntactic or expanded target list exceeds 1,664 entries (54011); reports limit and attempted count |
 | New | CS05098 | Deferred foreign-key checks and their rollback records exceed the transaction memory budget |
 | New | CS05099 | The deterministic work charge for one regular-expression evaluation exceeds its limit |
-| New | CS05100 | Expression-only TSVECTOR or TSQUERY used in a declaration (0A000) |
+| New | CS05100 | Expression-only TSVECTOR or TSQUERY in a declaration, array or JSON constructor, or collection aggregate (0A000) |
 | New | CS05101 | Unknown text search configuration (42704) |
 | New | CS05102 | Nonconstant text search configuration (0A000) |
-| New | CS05103 | FULLTEXT requires 1 to 32 character columns (42804) |
+| New | CS05103 | FULLTEXT requires 1 to 32 distinct character columns. Array, JSONB and enum keys are invalid (42804) |
 | New | CS05104 | Malformed text vector or query (42601) |
 | New | CS05105 | Invalid phrase distance or rank weight (22023) |
 | New | CS05106 | Text vector, query or operand exceeds its representation limit (54000) |

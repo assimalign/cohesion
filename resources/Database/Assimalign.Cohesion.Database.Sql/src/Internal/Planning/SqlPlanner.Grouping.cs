@@ -137,6 +137,7 @@ internal sealed partial class SqlPlanner
             var value = sourceScope.Bind(select.GroupBy[i], out SqlBoundCollation collation);
             keys[i] = new SqlBoundKey(value, collation);
         }
+        sourceScope.RememberSearchKeys(keys);
 
         var boundAggregates = new SqlGroupAggregate[aggregates.Count];
         for (int i = 0; i < boundAggregates.Length; i++)
@@ -150,6 +151,11 @@ internal sealed partial class SqlPlanner
                 arguments[0] = sourceScope.Bind(call.Arguments[0], out collation);
                 for (int j = 1; j < arguments.Length; j++) { arguments[j] = sourceScope.Bind(call.Arguments[j]); }
             }
+            else if (function is SqlJsonAggregateFunction)
+            {
+                arguments = sourceScope.BindJsonConstructorArguments(call.Arguments);
+                collation = default;
+            }
             else
             {
                 arguments = sourceScope.BindArguments(call.Arguments, out collation,
@@ -157,7 +163,7 @@ internal sealed partial class SqlPlanner
             }
             sourceScope.BindParameterCoercions(function, arguments, collation);
             boundAggregates[i] = new SqlGroupAggregate(call, function, arguments,
-                SqlFunctionResolver.CoercionTargets(function, arguments.Length), collation, _functions.Database, BindOrdering(call.OrderBy, sourceScope),
+                SqlFunctionResolver.CoercionTargets(function, arguments.Length), collation, _functions.Database, BindOrdering(call.OrderBy, sourceScope, collectionAggregate: function is SqlJsonAggregateFunction or SqlArrayAggregateFunction),
                 call.Quantifier == SqlSetQuantifier.Distinct ? call.Arguments.Select(sourceScope.BindCollation).ToArray() : [],
                 call.Filter is null ? null : sourceScope.BindPredicate(call.Filter))
             { ReturnsJsonbElement = evaluator.ReturnsApplicationJsonbElement(function, call) };
@@ -416,7 +422,7 @@ internal sealed partial class SqlPlanner
             // Repeated subqueries in one scope share a group key when their complete bodies
             // match structurally. The ordinary child comparison still binds scalar operands.
             (SqlWindowExpression a, SqlWindowExpression b) => SqlPersistedExpression.AreEquivalent(a, b),
-            (SqlSubqueryExpression a, SqlSubqueryExpression b) => SqlPersistedExpression.SameQuery(a.Select, b.Select),
+            (SqlSubqueryExpression a, SqlSubqueryExpression b) => a.IsArray == b.IsArray && SqlPersistedExpression.SameQuery(a.Select, b.Select),
             (SqlExistsExpression a, SqlExistsExpression b) => a.IsNegated == b.IsNegated && SqlPersistedExpression.SameQuery(a.Subquery, b.Subquery),
             (SqlQuantifiedComparisonExpression a, SqlQuantifiedComparisonExpression b) => a.Operator == b.Operator &&
                 a.Quantifier == b.Quantifier && SqlPersistedExpression.SameQuery(a.Subquery, b.Subquery),
@@ -425,13 +431,17 @@ internal sealed partial class SqlPlanner
             (SqlParameterExpression a, SqlParameterExpression b) => ParameterBindings.BareName(a.ParameterName) == ParameterBindings.BareName(b.ParameterName),
             (SqlStarExpression, SqlStarExpression) => true,
             (SqlArrayExpression, SqlArrayExpression) => true,
+            (SqlArraySubscriptExpression a, SqlArraySubscriptExpression b) => a.IsSlice == b.IsSlice &&
+                (a.LowerBound is null) == (b.LowerBound is null) && (a.UpperBound is null) == (b.UpperBound is null),
+            (SqlQuantifiedArrayComparisonExpression a, SqlQuantifiedArrayComparisonExpression b) =>
+                a.Operator == b.Operator && a.Quantifier == b.Quantifier,
             // The child comparison below also requires the same number of terms.
             (SqlLogicalExpression a, SqlLogicalExpression b) => a.Operator == b.Operator,
             (SqlBinaryExpression a, SqlBinaryExpression b) => a.Operator == b.Operator,
             (SqlUnaryExpression a, SqlUnaryExpression b) => a.Operator == b.Operator,
             (SqlFunctionCallExpression a, SqlFunctionCallExpression b) => a.FunctionName.Equals(b.FunctionName, StringComparison.OrdinalIgnoreCase)
                 && (a.Quantifier == SqlSetQuantifier.Distinct) == (b.Quantifier == SqlSetQuantifier.Distinct)
-                && a.HasWithinGroupOrdering == b.HasWithinGroupOrdering
+                && a.HasWithinGroupOrdering == b.HasWithinGroupOrdering && SqlPersistedExpression.SameJsonConstructor(a.JsonConstructor, b.JsonConstructor)
                 && (a.Filter is null) == (b.Filter is null)
                 && a.Arguments.Count == b.Arguments.Count && a.OrderBy.Count == b.OrderBy.Count
                 && a.OrderBy.Select(key => (key.IsDescending, key.NullPlacement)).SequenceEqual(b.OrderBy.Select(key => (key.IsDescending, key.NullPlacement))),
@@ -461,6 +471,12 @@ internal sealed partial class SqlPlanner
         {
             var first = evaluator.Bind(a);
             var second = evaluator.Bind(b);
+            // Derived search columns restore the query or vector around their text slot.
+            if (first is SqlBoundSpecialForm { Name: "TSQUERY" or "TSVECTOR", Arguments: [SqlBoundColumn source] } search)
+            {
+                return second is SqlBoundSpecialForm { Arguments: [SqlBoundColumn other] } candidate
+                    && search.Name == candidate.Name && source.Ordinal == other.Ordinal;
+            }
             if (first is SqlBoundVirtualColumn left && second is SqlBoundVirtualColumn right)
             { return left.Ordinal == right.Ordinal; }
             return first is SqlBoundColumn x && second is SqlBoundColumn y
@@ -550,6 +566,7 @@ internal sealed partial class SqlPlanner
         SqlCollateExpression collate => GroupExpressionType(collate.Operand, columns, evaluator, grouped),
         SqlJsonFunctionExpression json => evaluator.JsonReturning(json).Storage.Type,
         SqlArrayExpression => DatabaseType.Array,
+        SqlArraySubscriptExpression subscript => evaluator.StaticTypeOf(subscript),
         SqlCastExpression cast => cast.TargetTypeInfo?.Type ?? ResolveCastTarget(cast, _functions.Types).Storage.Type,
         SqlParameterExpression parameter => GroupValueType(evaluator.Evaluate(parameter, [])),
         SqlLiteralExpression literal => literal.LiteralType switch
@@ -578,14 +595,14 @@ internal sealed partial class SqlPlanner
         SqlUnaryExpression { Operator: SqlUnaryOperator.Not } => DatabaseType.Boolean,
         // Unary plus returns its operand unchanged; only negation widens exact integers.
         SqlUnaryExpression { Operator: SqlUnaryOperator.Plus } plus => GroupExpressionType(plus.Operand, columns, evaluator, grouped),
-        SqlUnaryExpression { Operator: SqlUnaryOperator.BitwiseNot } bitwise => evaluator.StaticTypeOf(bitwise),
+        SqlUnaryExpression { Operator: SqlUnaryOperator.BitwiseNot or SqlUnaryOperator.QueryNot } unary => evaluator.StaticTypeOf(unary),
         SqlUnaryExpression unary => GroupExpressionType(unary.Operand, columns, evaluator, grouped) switch
         {
             DatabaseType.Int8 or DatabaseType.Int16 or DatabaseType.Int32 or DatabaseType.Int64 => DatabaseType.Int64,
             DatabaseType.Float32 => DatabaseType.Float64,
             var type => type,
         },
-        SqlBinaryExpression binary when binary.Operator is SqlBinaryOperator.Concat or SqlBinaryOperator.QueryAnd or SqlBinaryOperator.QueryPhrase => DatabaseType.String,
+        SqlBinaryExpression binary when binary.Operator is SqlBinaryOperator.Concat or SqlBinaryOperator.ArrayOverlap or SqlBinaryOperator.QueryPhrase => evaluator.StaticTypeOf(binary),
         SqlBinaryExpression binary when binary.Operator is SqlBinaryOperator.Add or SqlBinaryOperator.Subtract
             or SqlBinaryOperator.Multiply or SqlBinaryOperator.Divide or SqlBinaryOperator.Modulo
             => SqlExpressionEvaluator.ArithmeticType(binary.Operator, GroupExpressionType(binary.Left, columns, evaluator, grouped), GroupExpressionType(binary.Right, columns, evaluator, grouped)),
@@ -594,7 +611,7 @@ internal sealed partial class SqlPlanner
         SqlBinaryExpression bitwise when SqlBitwise.IsBinary(bitwise.Operator)
             => evaluator.StaticTypeOf(bitwise),
         SqlLogicalExpression or SqlBinaryExpression or SqlDistinctExpression or SqlBooleanTestExpression or SqlIsJsonExpression or SqlIsNullExpression or SqlBetweenExpression or SqlInExpression or SqlQuantifiedComparisonExpression
-            or SqlLikeExpression => DatabaseType.Boolean,
+            or SqlQuantifiedArrayComparisonExpression or SqlLikeExpression => DatabaseType.Boolean,
         SqlCaseExpression @case => grouped ? CaseGroupType(@case, columns, evaluator) : evaluator.StaticTypeOf(@case),
         _ => DatabaseType.Null,
     };

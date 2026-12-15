@@ -513,7 +513,7 @@ internal sealed partial class SqlPlanner
                 string? proof = null;
                 if (index.Predicate is not null)
                 {
-                    if (restrictions is null || ProvePartialIndex(table, index, restrictions[inner], innerBinding.Offset) is not { } proven) { continue; }
+                    if (restrictions is null || ProvePartialIndex(table, index, restrictions[inner], out _, innerBinding.Offset) is not { } proven) { continue; }
                     proof = proven;
                 }
                 var outerOrdinals = new List<int>();

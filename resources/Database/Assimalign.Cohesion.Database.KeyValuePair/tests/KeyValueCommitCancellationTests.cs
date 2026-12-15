@@ -127,5 +127,6 @@ public sealed class KeyValueCommitCancellationTests
         var entry = await database.GetAsync(session, new byte[] { 1 }, token);
         entry.ShouldNotBeNull();
         entry.Value.Value.ToArray().ShouldBe(new byte[] { 42 });
+        (await KeyValueStatisticsTests.ReadAsync(session, token)).ShouldBe((1L, 2L));
     }
 }

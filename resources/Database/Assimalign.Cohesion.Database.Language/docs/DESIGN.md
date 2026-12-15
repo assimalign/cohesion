@@ -82,6 +82,11 @@ Types; model-neutral execution results can expose diagnostics without depending 
 
 ## Parameter contract (#1102)
 
+The lexer returns `@@` as a single punctuation token of kind `Parameter`
+so SQL can recognize a match even in `v@@q`. Immediately after `<`, the first
+`@` stands alone in `<@@q`. This leaves a complete `@q` parameter after
+SQL inverse containment. A single `@q` always stays together in `v<@q`.
+
 SQL, OQL and GQL share this contract. Sigils are presentation: `$name` and `@name`
 refer to the same bare name. `@name` is a Cohesion extension in every language,
 including GQL; it is not an ISO GQL or openCypher spelling.

@@ -199,7 +199,7 @@ internal sealed partial class SqlPlanExecutor
 
             bool Covered(SqlBoundExpression term, SqlIndexSeekPath path)
             {
-                int? ordinal = term is SqlBoundBinary binary ? ComparisonColumn(binary)
+                int? ordinal = term is SqlBoundBinary binary && !SqlJsonbOperators.IsOperator(binary.Operator) ? ComparisonColumn(binary)
                     : term is SqlBoundBetween { IsNegated: false, LowOperand: SqlBoundColumn low, HighOperand: SqlBoundColumn high } && low.Ordinal == high.Ordinal ? low.Ordinal : null;
                 if (ordinal is null) { return false; }
                 string name = select.Table.Columns[ordinal.Value].Name;

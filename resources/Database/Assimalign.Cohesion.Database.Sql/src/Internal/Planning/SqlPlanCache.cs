@@ -399,7 +399,8 @@ internal sealed class SqlPlanCache
                 case SqlBinaryExpression binary:
                     Size += 512;
                     if (binary.Operator is SqlBinaryOperator.Add or SqlBinaryOperator.Subtract or SqlBinaryOperator.Multiply
-                        or SqlBinaryOperator.Divide or SqlBinaryOperator.Modulo or SqlBinaryOperator.Concat) { Rebind = true; }
+                        or SqlBinaryOperator.Divide or SqlBinaryOperator.Modulo or SqlBinaryOperator.Concat or SqlBinaryOperator.ArrayOverlap
+                        or SqlBinaryOperator.TextMatch or SqlBinaryOperator.QueryPhrase) { Rebind = true; }
                     else if (binary.Operator is not (SqlBinaryOperator.Equal or SqlBinaryOperator.NotEqual or SqlBinaryOperator.LessThan
                         or SqlBinaryOperator.GreaterThan or SqlBinaryOperator.LessOrEqual or SqlBinaryOperator.GreaterOrEqual)) { return false; }
                     return Accept(binary.Left) && Accept(binary.Right);

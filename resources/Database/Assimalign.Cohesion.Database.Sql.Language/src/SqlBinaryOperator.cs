@@ -50,7 +50,9 @@ public enum SqlBinaryOperator
     /// </summary>
     Or,
 
-    /// <summary>String concatenation (<c>||</c>).</summary>
+    /// <summary>
+    /// Concatenation or full-text query disjunction (<c>||</c>), according to the operand types.
+    /// </summary>
     Concat,
 
     /// <summary>Integer bitwise AND (<c>&amp;</c>).</summary>
@@ -87,14 +89,39 @@ public enum SqlBinaryOperator
     RegexNotMatchInsensitive,
 
     /// <summary>
+    /// JSONB or array containment (<c>@&gt;</c>).
+    /// </summary>
+    JsonContains,
+
+    /// <summary>
+    /// JSONB or array inverse containment (<c>&lt;@</c>).
+    /// </summary>
+    JsonContainedBy,
+
+    /// <summary>
+    /// JSONB top-level string or key existence (<c>?</c>).
+    /// </summary>
+    JsonExists,
+
+    /// <summary>
+    /// JSONB existence of any supplied string or key (<c>?|</c>).
+    /// </summary>
+    JsonExistsAny,
+
+    /// <summary>
+    /// JSONB existence of all supplied strings or keys (<c>?&amp;</c>).
+    /// </summary>
+    JsonExistsAll,
+
+    /// <summary>
+    /// Array overlap or full-text query conjunction (<c>&amp;&amp;</c>), according to the operand types.
+    /// </summary>
+    ArrayOverlap,
+
+    /// <summary>
     /// Full-text match (@@).
     /// </summary>
     TextMatch,
-
-    /// <summary>
-    /// Query conjunction (&amp;&amp;).
-    /// </summary>
-    QueryAnd,
 
     /// <summary>
     /// Query phrase (&lt;-&gt;).

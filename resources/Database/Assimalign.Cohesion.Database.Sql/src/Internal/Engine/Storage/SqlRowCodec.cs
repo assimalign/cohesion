@@ -57,13 +57,13 @@ internal static class SqlRowCodec
     /// <summary>
     /// The format version of the database's data storage (rows and the index
     /// trees that share its file set) this engine reads and writes, persisted in
-    /// the catalog. Format 46 stores one ordered registration per physical index.
-    /// Format 47 adds posting roots and analyzer identities to the index catalog.
+    /// the catalog. Format 47 adds posting roots and analyzer identities to the index catalog.
+    /// Format 46 stores one ordered registration per physical index.
     /// Format 45 added enum label IDs and immutable index order keys.
     /// Format 44 adds array descriptors and variable-length array components.
-    /// Format 41 records ordered INCLUDE columns and their leaf payload tuple.
     /// Format 43 stores generation kinds, expressions and resolved calls in table extension 10.
     /// Format 42 introduced canonical JSONB text and indexes its structural comparison key.
+    /// Format 41 records ordered INCLUDE columns and their leaf payload tuple.
     /// Format 40 stores foreign-key timing in table extension 9.
     /// Format 39 added physical index owners. Format 38 added hash-only applied-schema history (kind 20, #1779);
     /// 37 requires joint publication for every deferred migration (#1778);

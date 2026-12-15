@@ -18,6 +18,53 @@ internal sealed partial class SqlExpressionEvaluator
         return SqlSearchValue.None;
     }
 
+    // A projected search value uses the text wire format. Restore its identity
+    // before resolving operators or validating a collection element.
+    private static SqlBoundExpression SearchInput(SqlSearchValue kind, SqlBoundExpression input) => kind switch
+    {
+        SqlSearchValue.Vector => new SqlBoundSpecialForm("TSVECTOR", [input], default),
+        SqlSearchValue.Query => new SqlBoundSpecialForm("TSQUERY", [input], default),
+        _ => input,
+    };
+
+    internal void RememberSearchKeys(SqlBoundKey[] keys)
+    {
+        foreach (var key in keys)
+        {
+            if (IsVector(key.Value) || IsQuery(key.Value))
+            {
+                (_typing ??= new SqlTypingMemory(null)).SearchKeys = keys;
+                return;
+            }
+        }
+    }
+
+    private SqlBoundExpression BindValueSlot(SqlExpression syntax, int ordinal)
+    {
+        var slot = new SqlBoundSlot(ordinal);
+        if (_projectionSources is not null && _projectionSources.TryGetValue(syntax, out var source))
+        { return SearchInput(SearchOutput(source.Value, null), slot); }
+        var keys = _typing?.SlotScope?._typing?.SearchKeys;
+        return keys is not null && (uint)ordinal < (uint)keys.Length
+            ? SearchInput(SearchOutput(keys[ordinal].Value, null), slot) : slot;
+    }
+
+    private static SqlBoundExpression SearchAlternative(SqlBoundExpression result, SqlBoundExpression[] alternatives)
+    {
+        foreach (var operand in alternatives)
+        {
+            var kind = SearchOutput(operand, null);
+            if (kind != SqlSearchValue.None) { return SearchInput(kind, result); }
+        }
+        return result;
+    }
+
+    private static void CheckCollectionElement(SqlBoundExpression value)
+    {
+        if (IsQuery(value) || IsVector(value))
+        { throw new SqlPlanningException("CS05100", ErrorMessages.TextExpressionOnly); }
+    }
+
     private static bool IsSearchFunction(string name) => name is "TO_TSVECTOR" or "TO_TSQUERY" or "PLAINTO_TSQUERY"
         or "PHRASETO_TSQUERY" or "WEBSEARCH_TO_TSQUERY" or "TS_RANK" or "TS_RANK_CD";
 
@@ -32,10 +79,11 @@ internal sealed partial class SqlExpressionEvaluator
 
     private static bool IsVector(SqlBoundExpression operand) => operand is SqlBoundSpecialForm { Name: "TSVECTOR" or "TO_TSVECTOR" };
 
-    private static SqlBoundExpression SearchLiteral(SqlExpression syntax, SqlBoundExpression value, bool query)
+    private SqlBoundExpression SearchLiteral(SqlExpression syntax, SqlBoundExpression value, bool query)
     {
         if (query ? IsQuery(value) : IsVector(value)) { return value; }
-        if (syntax is SqlLiteralExpression { LiteralType: SqlLiteralType.String or SqlLiteralType.Null } or SqlParameterExpression)
+        if (syntax is SqlLiteralExpression { LiteralType: SqlLiteralType.String or SqlLiteralType.Null } ||
+            syntax is SqlParameterExpression && StaticTypeOf(syntax) is DatabaseType.Null or DatabaseType.String or DatabaseType.Character)
         { return new SqlBoundSpecialForm(query ? "TSQUERY" : "TSVECTOR", [value], default); }
         throw new SqlPlanningException("CS01006", ErrorMessages.TextOperandInvalid, syntax.Location);
     }
@@ -49,7 +97,7 @@ internal sealed partial class SqlExpressionEvaluator
             {
                 return new SqlBoundSpecialForm("@@", [SearchLiteral(binary.Right, right, false), SearchLiteral(binary.Left, left, true)], default);
             }
-            if (!IsVector(left) && IsQuery(right) &&
+            if (!IsVector(left) && IsQuery(right) && (!_functions.Types.HasEnums || EnumType(binary.Left) is null) &&
                 StaticTypeOf(binary.Left) is DatabaseType.Null or DatabaseType.Character or DatabaseType.String)
             { left = new SqlBoundSpecialForm("TO_TSVECTOR", [left], default); }
             return new SqlBoundSpecialForm("@@", [SearchLiteral(binary.Left, left, false), SearchLiteral(binary.Right, right, true)], default);
@@ -57,16 +105,26 @@ internal sealed partial class SqlExpressionEvaluator
 
         string op = binary.Operator switch
         {
-            SqlBinaryOperator.QueryAnd => "&&",
+            SqlBinaryOperator.ArrayOverlap => "&&",
             SqlBinaryOperator.QueryPhrase => "<->",
             _ => "||",
         };
         return new SqlBoundSpecialForm(op, [SearchLiteral(binary.Left, left, true), SearchLiteral(binary.Right, right, true)], default);
     }
 
-    private static SqlBoundSpecialForm BindSearchFunction(SqlFunctionCallExpression call, SqlBuiltinScalarFunction function,
+    private SqlBoundSpecialForm BindSearchFunction(SqlFunctionCallExpression call, SqlBuiltinScalarFunction function,
         SqlBoundExpression[] arguments)
     {
+        // Enum labels share TEXT storage. A typed NULL must fail resolution too.
+        if (_functions.Types.HasEnums)
+        {
+            foreach (var argument in call.Arguments)
+            {
+                if (EnumType(argument) is not null)
+                { throw new SqlPlanningException("CS01006", ErrorMessages.TextOperandInvalid, argument.Location); }
+            }
+        }
+
         if (function.Name is "TS_RANK" or "TS_RANK_CD")
         {
             int first = function.ParameterAt(0) == SqlType.RankWeights ? 1 : 0;

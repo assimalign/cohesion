@@ -1,3 +1,4 @@
+using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql.Internal;
@@ -35,6 +36,7 @@ internal sealed class SqlSubquerySlot
     internal DatabaseType Type { get; }
     internal DatabaseTypeInfo? TypeInfo { get; }
     internal string? DomainName { get; }
+    internal SqlSearchValue SearchValue { get; init; }
     internal SqlBoundExpression? Comparison { get; private set; }
 
     // Each subquery expression owns one slot, so binding its sole use site sets the comparison exactly once.

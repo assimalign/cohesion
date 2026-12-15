@@ -61,7 +61,7 @@ internal sealed partial class SqlPlanner
         OrderedPrecheck?.Invoke(true);
         if (!possible) { return original; }
         foreach (var projection in select.Columns)
-        { if (ContainsVolatileCall(projection.Expression)) { return original; } }
+        { if (RequiresRuntimeEvaluation(projection.Expression)) { return original; } }
 
         if (hasNullEquality) { CollectOrderedNullEqualities(where, predicates!); }
         OrderedCandidatesStarted?.Invoke();

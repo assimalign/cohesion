@@ -37,7 +37,7 @@ internal sealed partial class SqlPlanner
                     density = key is SqlBoundSpecialForm { Name: "TS_RANK_CD" };
                     top = key is SqlBoundSpecialForm { Name: "TS_RANK" or "TS_RANK_CD", Arguments: [SqlBoundSpecialForm ranked, var rankedQuery] } &&
                         IndexedColumn(ranked, index, table, out _) && SameQuery(query, rankedQuery) &&
-                        !select.Columns.Any(item => ContainsVolatileCall(item.Expression));
+                        !select.Columns.Any(item => RequiresRuntimeEvaluation(item.Expression));
                 }
                 return new SqlFullTextPath(index, column, query, top, density);
             }

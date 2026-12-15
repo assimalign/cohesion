@@ -25,10 +25,6 @@ internal sealed partial class SqlPlanner
         var previous = table.Columns[FindColumnOrdinal(table, change.Column.ColumnName)];
         if (previous.Generation is not null) { throw GeneratedAlter(previous.Name); }
         var type = ResolveColumnType(change.Column);
-        if (previous.Type.Type == DatabaseType.Array || type.Storage.Type == DatabaseType.Array)
-        {
-            throw new SqlPlanningException("CK00001", ErrorMessages.ArrayUnsupported);
-        }
         // PostgreSQL tablecmds.c:15263: the target declaration selects its collation.
         var column = new SqlCatalogColumn(previous.Name, type.Storage, previous.IsNullable,
             previous.DefaultLiteral ?? type.DefaultLiteral, ResolveColumnCollation(change.Column, type.Storage), type.IsDomain ? type.Name : null,
@@ -39,6 +35,7 @@ internal sealed partial class SqlPlanner
 
     private bool RequiresColumnRewrite(SqlCatalogColumn previous, SqlCatalogColumn column)
         => previous.Type.Type != column.Type.Type || previous.Type.Scale != column.Type.Scale ||
+            previous.Type.ElementType is not null && !SqlExpressionEvaluator.SameOutputTypeInfo(previous.Type, column.Type) ||
             !string.Equals(previous.DomainName, column.DomainName, StringComparison.OrdinalIgnoreCase) ||
             (previous.Collation ?? _catalog.DefaultCollation).Id != (column.Collation ?? _catalog.DefaultCollation).Id;
 
@@ -71,7 +68,8 @@ internal sealed partial class SqlPlanner
         // PostgreSQL tablecmds.c:14949-14998 binds the original row, then requires
         // COERCION_ASSIGNMENT for both an implicit column value and a USING result.
         var conversion = BindAlterAssignment(operand, source, domain, target, column.Name,
-            expression is SqlLiteralExpression { LiteralType: SqlLiteralType.String or SqlLiteralType.Null });
+            expression is SqlLiteralExpression { LiteralType: SqlLiteralType.String or SqlLiteralType.Null },
+            source != DatabaseType.Array ? null : expression is null ? previous.Type.ElementType : scope.ElementOf(expression));
 
         string? text = recastDefault && previous.DefaultLiteral is not null
             ? RecastColumnDefault(previous, target, previousDomain) : column.DefaultLiteral;
@@ -114,7 +112,8 @@ internal sealed partial class SqlPlanner
                 _catalog.DefaultCollation, _cancellationToken, declaring: true)
             : scope.Bind(expression);
         var conversion = BindAlterAssignment(operand, source, domain, target, previous.Name,
-            expression is SqlLiteralExpression { LiteralType: SqlLiteralType.Null });
+            expression is SqlLiteralExpression { LiteralType: SqlLiteralType.Null },
+            source != DatabaseType.Array ? null : resolvedString ? previous.Type.ElementType : scope.ElementOf(expression));
         if (SqlPlanExecutor.DefaultVolatility(expression, scope) != SqlFunctionVolatility.Immutable)
         {
             // The DEFAULT binder supplies assignment coercion on every evaluation.
@@ -137,19 +136,35 @@ internal sealed partial class SqlPlanner
         foreach (var child in Children(expression)) { ValidateAlterUsing(child); }
     }
 
-    private SqlBoundCast BindAlterAssignment(SqlBoundExpression operand, DatabaseType source, SqlType? domain,
-        SqlType target, string column, bool unknownLiteral)
+    // ATPrepAlterColumnType checks assignment coercion before examining any rows.
+    // For two arrays, apply the scalar rule to the element types, even for empty arrays.
+    internal static bool CanAssign(DatabaseType source, DatabaseType? element, DatabaseTypeInfo target, SqlCast?[] casts)
     {
-        return BindAssignment(operand, source, domain, target, column, unknownLiteral, _functions, _catalog.DefaultCollation);
+        if (source == DatabaseType.Array && target.Type is DatabaseType.String or DatabaseType.Character) { return true; }
+        if (target.ElementType is { } destination)
+        {
+            if (source != DatabaseType.Array || element is null) { return false; }
+            source = element.Value;
+            target = destination;
+        }
+        if (source == DatabaseType.Array) { return false; }
+        var cast = casts[(int)source];
+        return cast is null ? source == target.Type : cast.Context != SqlCastContext.Explicit;
+    }
+
+    private SqlBoundCast BindAlterAssignment(SqlBoundExpression operand, DatabaseType source, SqlType? domain,
+        SqlType target, string column, bool unknownLiteral, DatabaseTypeInfo? element)
+    {
+        return BindAssignment(operand, source, domain, target, column, unknownLiteral, _functions, _catalog.DefaultCollation, element);
     }
 
     internal static SqlBoundCast BindAssignment(SqlBoundExpression operand, DatabaseType source, SqlType? domain,
-        SqlType target, string column, bool unknownLiteral, SqlFunctionEnvironment functions, Collation collation, bool generated = false)
+        SqlType target, string column, bool unknownLiteral, SqlFunctionEnvironment functions, Collation collation,
+        DatabaseTypeInfo? element, bool generated = false)
     {
         var casts = functions.Types.ResolveCasts(domain, target);
-        var cast = source == DatabaseType.Array ? null : casts[(int)source];
         if (source != DatabaseType.Null && !unknownLiteral &&
-            (cast?.Context == SqlCastContext.Explicit || cast is null && source != target.Storage.Type))
+            !CanAssign(source, element?.Type, target.Storage, casts))
         {
             throw new SqlPlanningException("CS02064", string.Format(CultureInfo.CurrentCulture,
                 generated ? ErrorMessages.GenerationAssignment : ErrorMessages.AlterTypeAssignmentRequired, column, SqlType.NameOf(source), target.Name));

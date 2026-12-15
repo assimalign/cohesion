@@ -21,6 +21,11 @@ public sealed partial class SqlQueryParser
         return name;
     }
 
+    // SQL function bodies evaluate ordinary expressions. Their declared
+    // parameters and return type still go through the declaration checks.
+    private bool AllowsSearchExpression => _declarationExpression is DeclarationExpressionKind.None
+        or DeclarationExpressionKind.Function or DeclarationExpressionKind.FunctionQuery;
+
     private string ParseDefinitionType(ref TokenLexer lexer, string subject)
         => ParseDefinitionType(ref lexer, subject, out _);
 
@@ -44,7 +49,7 @@ public sealed partial class SqlQueryParser
         // before arguments, so every spelling receives the same modifier diagnostic.
         type = ParseTimeZoneWords(ref lexer, type);
         if ((type.Equals("tsvector", StringComparison.OrdinalIgnoreCase) || type.Equals("tsquery", StringComparison.OrdinalIgnoreCase)) &&
-            (!expressionCast || arguments.Length != 0 || IsWord(ref lexer, "ARRAY") || lexer.Current.Type == TokenType.LeftBracket || _declarationExpression != DeclarationExpressionKind.None))
+            (!expressionCast || arguments.Length != 0 || IsWord(ref lexer, "ARRAY") || lexer.Current.Type == TokenType.LeftBracket || !AllowsSearchExpression))
         {
             AddTypeModifierDiagnostic(subject, ErrorMessages.TextExpressionOnly, start, _lastTokenEnd, "CS05100");
         }
@@ -307,7 +312,7 @@ public sealed partial class SqlQueryParser
         else
         {
             ExpectKeyword(ref lexer, "RETURN", "RETURN and one expression (SQL expression bodies only)");
-            body = ParseExpression(ref lexer);
+            body = ParseDeclarationExpression(ref lexer, DeclarationExpressionKind.Function);
         }
         if (atomic)
         {

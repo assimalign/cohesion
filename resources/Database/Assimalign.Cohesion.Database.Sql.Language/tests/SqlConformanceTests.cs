@@ -372,6 +372,17 @@ public class SqlConformanceTests
     [InlineData("ABS", "SELECT ABS(-5) FROM t;")]
     [InlineData("ROUND", "SELECT ROUND(price, 2) FROM t;")]
     [InlineData("NOW", "SELECT NOW() FROM t;")]
+    [InlineData("CARDINALITY", "SELECT cardinality(ARRAY[1,NULL]);")]
+    [InlineData("ARRAY_LENGTH", "SELECT array_length(ARRAY[1,2],1);")]
+    [InlineData("ARRAY_POSITION", "SELECT array_position(ARRAY[2,1,2],2,2);")]
+    [InlineData("ARRAY_POSITIONS", "SELECT array_positions(ARRAY[2,1,2],2);")]
+    [InlineData("ARRAY_APPEND", "SELECT array_append(ARRAY[1],2);")]
+    [InlineData("ARRAY_PREPEND", "SELECT array_prepend(1,ARRAY[2]);")]
+    [InlineData("ARRAY_CAT", "SELECT array_cat(ARRAY[1],ARRAY[2]);")]
+    [InlineData("ARRAY_REMOVE", "SELECT array_remove(ARRAY[1,NULL,2],NULL);")]
+    [InlineData("ARRAY_REPLACE", "SELECT array_replace(ARRAY[1,NULL],NULL,2);")]
+    [InlineData("ARRAY_TO_STRING", "SELECT array_to_string(ARRAY[1,NULL,2],',','-');")]
+    [InlineData("STRING_TO_ARRAY", "SELECT string_to_array('a,b',',');")]
     public void Parse_DeclaredBuiltins_ShouldParseAsFunctionCalls(string function, string sql)
     {
         var statement = Parse(sql);

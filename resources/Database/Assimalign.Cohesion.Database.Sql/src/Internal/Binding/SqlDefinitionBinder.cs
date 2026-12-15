@@ -48,16 +48,20 @@ internal static class SqlDefinitionBinder
         {
             string token = types[index];
             bool variadic = token.StartsWith("VARIADIC:", StringComparison.Ordinal);
+            bool array = token.EndsWith("[]", StringComparison.Ordinal);
+            if (array) { token = token[..^2]; }
             if (int.TryParse(variadic ? token[9..] : token, NumberStyles.None, CultureInfo.InvariantCulture, out int code))
             {
-                types[index] = (variadic ? "VARIADIC " : string.Empty) + SqlType.NameOf((DatabaseType)code);
+                types[index] = (variadic ? "VARIADIC " : string.Empty) + SqlType.NameOf((DatabaseType)code) + (array ? "[]" : string.Empty);
             }
         }
         return identity[3..(start - 1)].Replace("\"\"", "\"") + "(" + string.Join(", ", types) + ")";
     }
     private static string TypeIdentity(SqlType type)
         => type.Enum is { } definition ? SqlObjectIdentity.Quote(definition.Name.ToUpperInvariant())
-            : type.IsPseudo ? SqlObjectIdentity.Quote(type.Name) : ((int)type.Storage.Type).ToString(CultureInfo.InvariantCulture);
+            : type.IsPseudo ? SqlObjectIdentity.Quote(type.Name)
+            : type.Storage.ElementType is { } element ? ((int)element.Type).ToString(CultureInfo.InvariantCulture) + "[]"
+            : ((int)type.Storage.Type).ToString(CultureInfo.InvariantCulture);
 
     internal static string TypeName(SqlType type)
         => type.IsDomain ? SqlObjectIdentity.Quote(type.Name) : type.Name;
@@ -92,8 +96,6 @@ internal static class SqlDefinitionBinder
         { throw Refuse(string.Format(CultureInfo.CurrentCulture, ErrorMessages.TableFunctionNameReserved, create.Name), create.Location); }
         var resultSet = SqlFunctionResultSet.Declare(create, environment);
         var result = resultSet?.RegistrationType ?? ResolveType(create.ReturnType, environment, create.Location);
-        if (result.Storage.Type == DatabaseType.Array || types.Any(type => type.Storage.Type == DatabaseType.Array))
-        { throw new SqlPlanningException("CK00001", ErrorMessages.ArrayUnsupported, create.Location); }
         string declaration = resultSet?.Declaration ?? TypeName(result);
         string signature = Signature(create.Name, types);
         if (create.Parameters.Select(parameter => parameter.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count() != types.Length)
@@ -133,7 +135,7 @@ internal static class SqlDefinitionBinder
                 bindingContext: SqlBindingContext.Function, foldConstants: false);
             SqlPersistedExpression.Bind(create.Body, scope, declaring: true);
             SqlPlanner.ValidateExpression(create.Body, scope);
-            var bound = scope.Bind(create.Body);
+            var bound = BindResult(create.Name, result, create.Body, scope, scopeEnvironment, collation);
             if (result.Enum is { } type) { _ = scope.BindEnum(create.Body, bound, type); }
             dependencies = Dependencies(create.Body, scope, volatility);
             calls = FunctionCalls(create.Body, scope);
@@ -296,6 +298,17 @@ internal static class SqlDefinitionBinder
         }
     }
 
+    internal static bool CallsJsonbOperator(IReadOnlyList<string> signatures, SqlFunctionEnvironment environment)
+    {
+        if (signatures.Count == 0) { return false; }
+        foreach (var function in environment.Catalog)
+        {
+            if (function is SqlExpressionFunction { UsesJsonbOperators: true } scalar &&
+                signatures.Contains(Key(scalar), StringComparer.OrdinalIgnoreCase)) { return true; }
+        }
+        return false;
+    }
+
     internal static SqlExpressionFunction Bind(SqlCatalogFunction function, SqlFunctionEnvironment environment, Collation collation,
         CancellationToken cancellationToken, bool notNullCheck = false, SqlBindingContext bindingContext = SqlBindingContext.Function,
         SqlCatalog? catalog = null, bool revalidate = false)
@@ -309,6 +322,11 @@ internal static class SqlDefinitionBinder
             throw Refuse(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SqlDefinitionBinderBindSqlPlanning, function.Name), location);
         }
         var expression = SqlPersistedExpression.Load(function.Body, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.FunctionSubject, function.Name));
+        bool usesJsonbOperators = SqlViewQuery.Nodes(expression).Any(static node =>
+            SqlPlanner.UsesArraySyntax(node) || node is SqlBinaryExpression binary && SqlJsonbOperators.IsOperator(binary.Operator)) ||
+            CallsJsonbOperator(function.BodyFunctionCalls, environment) ||
+            result.Check is SqlExpressionFunction { UsesJsonbOperators: true } ||
+            types.Any(static type => type.Check is SqlExpressionFunction { UsesJsonbOperators: true });
         if (expression is SqlSubqueryExpression scalar && catalog is not null)
         {
             var volatility = Volatility(function.Volatility, location);
@@ -328,6 +346,7 @@ internal static class SqlDefinitionBinder
                 new SqlBoundConstant(null))
             {
                 Query = query, ReadsRelation = true, ResultSet = resultSet,
+                UsesJsonbOperators = usesJsonbOperators,
                 Nesting = SqlFunctionNesting.Measure(expression, function.BodyFunctionCalls, environment.Catalog).Max(query.ViewNesting),
             };
         }
@@ -366,26 +385,54 @@ internal static class SqlDefinitionBinder
         {
             ReadsRelation = function.BodyFunctionCalls.Any(identity => environment.Catalog.OfType<SqlExpressionFunction>()
                 .Any(callee => callee.ReadsRelation && Key(callee).Equals(identity, StringComparison.OrdinalIgnoreCase))),
+            UsesJsonbOperators = usesJsonbOperators,
             Nesting = SqlFunctionNesting.Measure(expression, function.BodyFunctionCalls, environment.Catalog),
         };
 
         SqlBoundExpression BindBody(Collation inputCollation, CancellationToken bindingToken)
             => bindingContext == SqlBindingContext.Domain
                 ? CreateScope(inputCollation, bindingToken).BindPredicate(expression)
-                : CreateScope(inputCollation, bindingToken).Bind(expression);
+                : BindResult(function.Name, result, expression, CreateScope(inputCollation, bindingToken), environment, inputCollation);
 
         SqlExpressionEvaluator CreateScope(Collation inputCollation, CancellationToken bindingToken)
         {
             // A parameter inherits the invocation's collation; literals retain the database default.
             // PostgreSQL: src/backend/executor/functions.c:496-505.
             var columns = function.ParameterNames.Select((name, index) => new SqlCatalogColumn(name, types[index].Storage,
-                collation: types[index].Storage.Type is DatabaseType.String or DatabaseType.Character ? inputCollation : null,
+                collation: (types[index].Storage.ElementType ?? types[index].Storage).Type is DatabaseType.String or DatabaseType.Character ? inputCollation : null,
                 domainName: types[index].IsDomain ? types[index].Name : null)).ToArray();
             var bodyScope = new SqlExpressionEvaluator(columns, null, defaultCollation: collation, functions: environment,
                 cancellationToken: bindingToken, bindingContext: bindingContext);
             PinCalls(expression, bodyScope, function.BodyFunctionCalls);
             return bodyScope;
         }
+    }
+
+    private static SqlBoundExpression BindResult(string name, SqlType result, SqlExpression expression,
+        SqlExpressionEvaluator scope, SqlFunctionEnvironment environment, Collation collation)
+    {
+        var value = scope.Bind(expression);
+        var source = scope.StaticTypeOf(expression);
+        return BindArrayResult(name, result, source, source == DatabaseType.Array ? scope.ElementOf(expression)?.Type : null,
+            value, environment, collation, expression.Location) ?? value;
+    }
+
+    internal static SqlBoundCast? BindArrayResult(string name, SqlType result, DatabaseType source, DatabaseType? element,
+        SqlBoundExpression? value, SqlFunctionEnvironment environment, Collation collation, Location? location)
+    {
+        if (source == DatabaseType.Null || source != DatabaseType.Array && result.Storage.ElementType is null) { return null; }
+        if (source == DatabaseType.Array && element is not null && result.Storage.ElementType?.Type == element) { return null; }
+        // InvokeCore checks the return domain after converting the storage value.
+        var target = SqlType.ForStorage(result.Storage);
+        var casts = environment.Types.ResolveCasts(null, target);
+        if (!SqlPlanner.CanAssign(source, element, target.Storage, casts))
+        {
+            string actual = element is { } type ? SqlType.NameOf(type) + "[]" : SqlType.NameOf(source);
+            throw Refuse(string.Format(CultureInfo.CurrentCulture, ErrorMessages.FunctionOutputType,
+                name, 1, actual, result.Name), location);
+        }
+        return new SqlBoundCast(value ?? new SqlBoundColumn(0), target.Name, target, casts, environment.Database,
+            collation, location, source, assignment: true);
     }
 
     internal static SqlType Bind(SqlCatalogDomain domain, SqlFunctionEnvironment environment, Collation collation, CancellationToken cancellationToken)

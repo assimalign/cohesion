@@ -51,7 +51,7 @@ public sealed class KeyValueDiagnosticTests
         error.Message.ShouldStartWith(code + ": ", Case.Sensitive);
         error.Diagnostics.ShouldBeEmpty();
         connection.ServerVersion.ShouldBe(ProtocolVersion.Current);
-        connection.Capabilities.ShouldBe(["keyvaluepair.function-list"]);
+        connection.Capabilities.ShouldBe(["keyvaluepair.function-list", "keyvaluepair.statistics"]);
         await connection.ExecuteAsync(new KeyValueExecuteExchange("KEYSPACES", null), KeyValueClientTestHarness.Timeout());
         harness.Server.Sessions.Count.ShouldBe(1);
     }

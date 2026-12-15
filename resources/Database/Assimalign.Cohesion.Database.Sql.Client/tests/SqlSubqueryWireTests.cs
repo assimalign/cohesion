@@ -351,17 +351,13 @@ public sealed class SqlSubqueryWireTests
         (await QueryAsync(connection, "SELECT id FROM target_rows")).ShouldBeEmpty();
     }
 
-    /// <summary>Excluded forms have the capability diagnostic through the server rather than a late executor rejection.</summary>
-    /// <param name="statement">The unsupported form.</param>
-    [Theory(DisplayName = "Cohesion Test [Database.Sql.Client] - Subquery: excluded forms report CK00001 over the wire")]
-    [InlineData("SELECT id FROM users WHERE id = ANY (1, 2)")]
-    [InlineData("SELECT id FROM users WHERE id = ALL (1, 2)")]
-    [InlineData("SELECT id FROM users WHERE id = SOME (1, 2)")]
-
-    [InlineData("WITH d AS (DELETE FROM users RETURNING *) SELECT * FROM d")]
-
-
-    public async Task QueryAsync_ExcludedForm_ShouldReportCapabilityDiagnosticOverTheWire(string statement)
+    /// <summary>Invalid operands and unsupported subqueries report their parse diagnostics through the server.</summary>
+    [Theory(DisplayName = "Cohesion Test [Database.Sql.Client] - Invalid quantifier and subquery syntax report coded refusals")]
+    [InlineData("SELECT id FROM users WHERE id = ANY (1, 2)", "CS00003")]
+    [InlineData("SELECT id FROM users WHERE id = ALL (1, 2)", "CS00003")]
+    [InlineData("SELECT id FROM users WHERE id = SOME (1, 2)", "CS00003")]
+    [InlineData("WITH d AS (DELETE FROM users RETURNING *) SELECT * FROM d", "CK00001")]
+    public async Task QueryAsync_InvalidOperand_ShouldReportParseDiagnosticOverTheWire(string statement, string code)
     {
         // Arrange
         await using var harness = await SqlClientTestHarness.StartAsync();
@@ -370,7 +366,7 @@ public sealed class SqlSubqueryWireTests
         // Act / Assert
         var error = await Should.ThrowAsync<SqlClientException>(() => QueryAsync(connection, statement));
         error.Kind.ShouldBe(SqlClientErrorKind.ParseFailure);
-        error.Message.ShouldContain("CK00001", Case.Sensitive);
+        error.Message.ShouldContain(code, Case.Sensitive);
         (await QueryAsync(connection, "SELECT id FROM users ORDER BY id")).Select(row => row[0]).ShouldBe(new object?[] { 1, 2 });
     }
 

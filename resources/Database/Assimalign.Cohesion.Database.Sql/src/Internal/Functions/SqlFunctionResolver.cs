@@ -124,14 +124,14 @@ internal static class SqlFunctionResolver
     // eliminated incompatible and more expensive alternatives. Only then can
     // a surviving string-category candidate win an unknown position.
     internal static void PreferStringInputs(SqlFunction[] overloads, IReadOnlyList<SqlExpression> arguments,
-        DatabaseType[] types)
+        DatabaseType[] types, SqlExpressionEvaluator scope)
     {
         int best = int.MaxValue;
         var preferred = new bool[types.Length];
         foreach (var overload in overloads)
         {
             if (!AcceptsShape(overload, arguments)) { continue; }
-            int cost = Cost(overload, types, arguments);
+            int cost = Cost(overload, types, arguments, scope);
             if (cost < 0 || cost > best) { continue; }
             if (cost < best) { Array.Clear(preferred); best = cost; }
             for (int i = 0; i < types.Length; i++)
@@ -153,11 +153,12 @@ internal static class SqlFunctionResolver
     /// The arguments' static types (<see cref="DatabaseType.Null"/> when the plan cannot tell), or
     /// empty when <see cref="NeedsArgumentTypes"/> said none are needed.
     /// </param>
+    /// <param name="scope">Resolves element types for array parameters.</param>
     /// <returns>The overload.</returns>
     /// <exception cref="SqlEvaluationException">
     /// No overload accepts the argument types (<c>CS01006</c>), or several accept them equally well (<c>CS01008</c>).
     /// </exception>
-    internal static SqlFunction Choose(string name, SqlFunction[] overloads, IReadOnlyList<SqlExpression> arguments, ReadOnlySpan<DatabaseType> types)
+    internal static SqlFunction Choose(string name, SqlFunction[] overloads, IReadOnlyList<SqlExpression> arguments, ReadOnlySpan<DatabaseType> types, SqlExpressionEvaluator scope)
     {
         SqlFunction? best = null;
         SqlFunction? tie = null;
@@ -169,7 +170,7 @@ internal static class SqlFunctionResolver
                 continue;
             }
 
-            int cost = Cost(overload, types, arguments);
+            int cost = Cost(overload, types, arguments, scope);
             if (cost < 0)
             {
                 continue;
@@ -289,6 +290,14 @@ internal static class SqlFunctionResolver
     /// <exception cref="DatabaseException">The value's type does not convert to the parameter's.</exception>
     internal static SqlValue Coerce(in SqlValue value, DatabaseType target, SqlFunction function, int index)
     {
+        if (target == DatabaseType.Array && !value.IsNull)
+        {
+            var type = function.ParameterAt(index).Storage;
+            object input = value.ToObject()!;
+            if (input is SqlArray array && SqlExpressionEvaluator.SameOutputTypeInfo(array.Element, type.ElementType))
+            { return value; }
+            return SqlValue.FromObject(SqlArray.ConvertTo(input, type, explicitCast: false));
+        }
         if (target == DatabaseType.Character && value.Type is DatabaseType.String or DatabaseType.Character)
         {
             return SqlValue.FromObject(SqlCastConverter.ApplyModifiers(value.AsString(), function.ParameterAt(index).Storage));
@@ -413,7 +422,7 @@ internal static class SqlFunctionResolver
     /// A candidate's cost for the argument types, or -1 when it does not accept them. A variadic
     /// candidate costs one more, so an overload of exactly the call's count is preferred to it.
     /// </summary>
-    private static int Cost(SqlFunction overload, ReadOnlySpan<DatabaseType> types, IReadOnlyList<SqlExpression> arguments)
+    private static int Cost(SqlFunction overload, ReadOnlySpan<DatabaseType> types, IReadOnlyList<SqlExpression> arguments, SqlExpressionEvaluator scope)
     {
         // PostgreSQL has separate exact and floating statistical overloads. Exact
         // integers stay numeric; an untyped NULL chooses the preferred double overload.
@@ -459,6 +468,20 @@ internal static class SqlFunctionResolver
                 SqlExpressionEvaluator.TrySignedIntegerLiteral(arguments[index], out _)) { continue; }
 
             if (parameter == SqlType.RankWeights && arguments[index] is SqlLiteralExpression { LiteralType: SqlLiteralType.String }) { continue; }
+            if (parameter.Storage.ElementType is { } target)
+            {
+                if (arguments[index] is SqlLiteralExpression { LiteralType: SqlLiteralType.String })
+                { cost++; continue; }
+                if (argument != DatabaseType.Array || scope.ElementOf(arguments[index]) is not { } source)
+                { return -1; }
+                // Rank reads numeric weights as REAL. Keep this conversion local
+                // to the rank signatures so ordinary array overloads still use Distance.
+                if (parameter == SqlType.RankWeights && IsNumeric(source.Type)) { continue; }
+                int widening = Distance(source.Type, target.Type);
+                if (widening < 0) { return -1; }
+                cost += widening;
+                continue;
+            }
             int distance = Distance(argument, parameter.Storage.Type);
             if (distance < 0)
             {

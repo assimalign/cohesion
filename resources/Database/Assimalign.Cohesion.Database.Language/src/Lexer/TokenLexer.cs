@@ -514,9 +514,9 @@ public ref struct TokenLexer
                 return new Token(TokenType.Ampersand, _source[start.._pos], start);
 
             case '@':
-                // A doubled sigil cannot begin a parameter. Keep the following
-                // identifier intact even when there is no intervening whitespace.
-                if (next == '@')
+                // Preserve the parameter in <@@name (SQL <@ followed by @name).
+                // Elsewhere @@ ends before the following identifier, as in v@@q.
+                if (next == '@' && (start == 0 || _source[start - 1] != '<'))
                 {
                     _pos += 2;
                     return new Token(TokenType.Parameter, _source[start.._pos], start);

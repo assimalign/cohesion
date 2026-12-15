@@ -89,7 +89,7 @@ internal static class SqlMigrationDefaultLiteral
     // The migration assembly has no SQL engine reference. Supply the registry
     // predicate locally to the shared walk. DEFAULT still rejects subqueries.
     private static Func<string, bool> IsBuiltinTableFunction =>
-        static name => string.Equals(name, "generate_series", StringComparison.OrdinalIgnoreCase);
+        static name => name.ToUpperInvariant() is "GENERATE_SERIES" or "UNNEST" or "REGEXP_MATCHES" or "REGEXP_SPLIT_TO_TABLE";
 
     // One deterministic traversal for persisted calls, including CTEs, set operands,
     // derived bodies and scalar/set/EXISTS subqueries.
@@ -222,6 +222,14 @@ internal static class SqlMigrationDefaultLiteral
             function.Arguments.Concat(function.OrderBy.Select(key => key.Expression)),
         SqlCollateExpression or SqlBinaryExpression or SqlUnaryExpression or SqlDistinctExpression or SqlBooleanTestExpression or SqlIsJsonExpression or SqlIsNullExpression or SqlBetweenExpression
             or SqlInExpression or SqlQuantifiedComparisonExpression or SqlLikeExpression or SqlCaseExpression or SqlCastExpression => Operands(expression),
+        SqlArraySubscriptExpression subscript => (subscript.LowerBound, subscript.UpperBound) switch
+        {
+            ({ } lower, { } upper) => new[] { subscript.Operand, lower, upper },
+            ({ } lower, null) => new[] { subscript.Operand, lower },
+            (null, { } upper) => new[] { subscript.Operand, upper },
+            _ => new[] { subscript.Operand },
+        },
+        SqlQuantifiedArrayComparisonExpression quantified => new[] { quantified.Operand, quantified.Array },
         _ => [],
     };
 

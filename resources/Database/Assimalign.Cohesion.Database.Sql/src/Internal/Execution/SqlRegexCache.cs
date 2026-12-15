@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Threading;
 
 using Assimalign.Cohesion.Database.Types;
@@ -137,6 +138,29 @@ internal sealed class SqlRegexCache : IDisposable
                 _token, ChargeWork);
         }
         finally { Release(bytes); }
+    }
+
+    internal IEnumerable<object> Scan(SqlRegexPattern compiled, string subject, bool split, bool global)
+    {
+        _token.ThrowIfCancellationRequested();
+        // A scan can suspend while another pattern runs on the same cache.
+        // Each cursor owns its work counter until the consumer disposes it.
+        long units = 0;
+        Charge((subject.Length + 1L) * compiled.WorkSize);
+        long bytes = compiled.PositionBufferBytes(subject.Length);
+        Reserve(bytes);
+        try
+        {
+            foreach (var item in compiled.Scan(subject, split, global, _token, Charge)) { yield return item; }
+        }
+        finally { Release(bytes); }
+
+        void Charge(long additional)
+        {
+            units += additional;
+            LastWork = units;
+            if (units > WorkLimit) { throw new SqlPlanningException("CS05099", ErrorMessages.RegexWorkLimit); }
+        }
     }
 
     private void BeginWork(string subject, SqlRegexPattern compiled)

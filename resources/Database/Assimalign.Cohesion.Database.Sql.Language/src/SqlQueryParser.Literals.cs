@@ -22,7 +22,7 @@ public sealed partial class SqlQueryParser
             RequireSchemaClause(ref lexer, SqlClauses.Cast);
             Advance(ref lexer);
             var operand = ParsePrimary(ref lexer);
-            if (_declarationExpression != DeclarationExpressionKind.None)
+            if (!AllowsSearchExpression)
             { AddTypeModifierDiagnostic(prefix, ErrorMessages.TextExpressionOnly, start, _lastTokenEnd, "CS05100"); }
             literal = Nest(ref lexer, new SqlCastExpression(operand, prefix, null, Location.Create(1, 1, start, _lastTokenEnd)));
             return true;

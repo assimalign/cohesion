@@ -114,10 +114,14 @@ An absent FullTextConfig denotes a conventional index. An omitted config on
 a full-text index becomes english, so a rendered definition is self-contained.
 The type parser accepts TSVECTOR and TSQUERY as expression cast targets and
 rewrites typed literals to the same cast node. Declaration types stay closed.
-The lexer recognizes adjacent at signs before named parameters. The SQL
-parser recognizes the other multi-character operators by adjacency, shares
-the binary concatenation precedence and represents prefix !! separately.
-Query disjunction reuses Concat and dispatches on the bound operands.
+The lexer keeps `@@` together in `v@@q` and splits `<@@q` after the first
+at sign to preserve the parameter. The parser combines adjacent `<` and
+`@` for inverse containment only when the second token is exactly `@`.
+It combines `<` and `->` into a three-character phrase operator. These
+binary operators share concatenation precedence. Prefix `!!` has its own
+unary node. Both array overlap and query conjunction use ArrayOverlap.
+Both concatenation and query disjunction use Concat. The renderer needs
+only the spelling and precedence. Binding determines each result type.
 No search word becomes reserved.
 
 The current record-space format is 47. Sql persists index predicates independently
@@ -749,10 +753,12 @@ The query-operand grammar and SOME alias follow PostgreSQL
 src/backend/parser/gram.y:15677-15688,17022-17024.
 Rendering and tree dumps retain the whole body, including set operations.
 SqlClauses.QuantifiedComparison adds one measured profile clause beside Subquery.
-ANY/SOME remain contextual words in the recognized vocabulary for array refusals;
-their existing canonical identifier quoting stays stable. Row values retain the
-existing syntax refusal. Quantified operands in scalar-only assignment, INSERT VALUES and count positions retain CK00001. DIALECT.md
-specifies truth tables, comparison rules and materialization. No format changes.
+ANY and SOME remain contextual words and keep their canonical identifier quoting.
+SqlQuantifiedArrayComparisonExpression retains an expression operand in place of a query.
+SqlArraySubscriptExpression records an element access or a slice with optional bounds.
+Row values retain the existing syntax refusal. Quantified subqueries in scalar-only
+assignment, INSERT VALUES and count positions retain CK00001. DIALECT.md specifies
+truth tables, comparison rules and materialization.
 
 ## Derived relation AST (#1113, part b)
 
@@ -1618,7 +1624,7 @@ The scalar regular-expression names use the ordinary identifier-call grammar.
 The function catalog supplies their 21 overloads. Keeping the names out of the
 lexical function table lets columns, aliases and migration identifiers with
 these spellings retain their canonical SQL. Including `generate_series`, there are
-93 measured executable function names, 87 lexical function tokens, 115 keywords
+121 measured executable function names, 115 lexical function tokens, 115 keywords
 and 98 declared clauses.
 The existing function-call node and renderer handle views, CHECK constraints,
 defaults and partial-index predicates. SQL record-space format 40 and

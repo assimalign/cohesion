@@ -241,6 +241,16 @@ internal sealed partial class SqlPlanExecutor
         SqlStatementContext statement, CancellationToken cancellationToken)
     {
         var memory = RecursiveState!.Memory;
+        if (query.Kind == SqlSubqueryKind.Array)
+        {
+            using var items = new SqlArrayOperations.Result(query.UseSite.TypeInfo!.ElementType!,
+                SqlJsonPathExecution.ForExpression(cancellationToken), 0);
+            await foreach (var row in ReadRecursiveQueryAsync(query.Query, new SqlSubqueryValues(_subqueryValues), statement, cancellationToken).ConfigureAwait(false))
+            { items.Add(SqlBinaryValue.CopyShared(row[0])); }
+            object?[] array = [items.Complete()];
+            memory.Retain(array);
+            return array;
+        }
         using var rows = new RecursiveRows(memory);
         SqlMembershipVector? spill = null;
         try

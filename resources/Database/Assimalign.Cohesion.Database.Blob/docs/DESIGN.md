@@ -805,6 +805,28 @@ a 64 MiB managed heap and reopens the persisted object. A separate fixture is ki
 unfinished replacement and new-object chains after checkpoint/write-back passes; restart keeps
 the committed object and hides both unfinished writes.
 
+### Container statistics
+
+`BlobConnection.GetContainerStatisticsAsync` dispatches to the session's internal
+`GetContainerStatisticsAsync`, which resolves the container name and its blob versions under one
+operation snapshot. Each visible blob contributes once, including zero-length blobs. The result
+sums content lengths and takes the maximum modification timestamp
+among the visible versions. An empty container returns zero for both totals and a null timestamp.
+Staged chunks have no published catalog entry. A read in another transaction sees committed
+versions according to its snapshot, including across a concurrent replacement or delete.
+
+The catalog groups blob names by container identity in memory when it loads or publishes metadata.
+Statistics walk the requested container's name directory and resolve versions with the catalog's
+existing visibility rules. The work grows with the names in that directory, including retained
+deleted names, and the version references examined for each name. A current snapshot usually
+resolves each name in up to three record reads including cleanup probes. An older snapshot or
+ambiguous recovered publication order can require walking all retained versions for a name.
+Aggregation keeps a count, a byte total and a timestamp while reading catalog records exclusively.
+The walk holds the catalog monitor while selecting versions and checks cancellation between reads.
+It uses the same session admission, connection lifetime and shutdown bounds as listing. A client
+can supply an exchange deadline through its cancellation token. Container listing reads the
+container directory only.
+
 ## Blob wire family
 
 Blob.Protocol owns the Blob message family; `Database.Protocol` supplies framing and the
@@ -846,6 +868,8 @@ be nonempty and compare ordinally, case-sensitively. No Unicode normalization is
 | 74 | `OperationComplete` | Server → client | Int64 nonnegative result count |
 | 75 | `ListContainers` | Client → server | Empty |
 | 76 | `ContainerProperties` | Server → client | `text name`, UInt8 owner (`0` ad hoc, `1` schema), `text owningSchema` only for owner `1` |
+| 77 | `GetContainerStatistics` | Client → server | `text container` |
+| 78 | `ContainerStatistics` | Server → client | Int64 blob count, Int64 total content bytes, Int64 latest UTC modification ticks only for positive count |
 
 Payload offsets restart at byte 0 after the shared five-byte frame header. `TransferStart` type 66
 uses payload bytes 0–7 for a signed big-endian Int64 declared length (`-1` for unknown or a
@@ -881,6 +905,10 @@ under the catalog monitor and releases the monitor before writing its frame. It 
 `ContainerProperties` per row and releases the operation before `OperationComplete`. The
 row count is zero for an empty catalog. The listing reads only container metadata, including
 builder-owned containers.
+
+`GetContainerStatistics` sends one `ContainerStatistics` frame, then `OperationComplete` with count
+one, including when the container is empty. A missing container sends `ExecutionFailure` with
+`CB01001`, the diagnostic used by the other named container operations.
 
 `Read` returns `TransferStart`, zero or more chunks, and `TransferComplete`. A `Write` request
 is immediately followed by that transfer in the opposite direction. The sender waits for a
@@ -943,7 +971,8 @@ The caller must retain exclusive access throughout and discard the exchange afte
 No concrete transport is referenced here.
 Public codecs use explicit binary operations and strict UTF-8, with no reflection or object
 serialization. The shared startup version is 2.1. `blob.container-list` gates identifiers 75
-and 76. The 2.0 baseline frames remain usable without the capability. See the
+and 76, and `blob.container-statistics` gates 77 and 78. The 2.0 baseline frames remain usable
+without either capability. See the
 [Blob.Protocol design](../../Assimalign.Cohesion.Database.Blob.Protocol/docs/DESIGN.md#message-identifiers-and-protocol-version)
 for negotiation and frame examples.
 

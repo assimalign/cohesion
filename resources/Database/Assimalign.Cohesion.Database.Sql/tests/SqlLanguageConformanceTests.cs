@@ -1000,6 +1000,12 @@ public sealed class SqlLanguageConformanceTests
         var cases = new Dictionary<string, FunctionCase>(StringComparer.OrdinalIgnoreCase)
         {
             ["GENERATE_SERIES"] = new("g", 1, Source: "generate_series(1,1) g"),
+            ["UNNEST"] = new("v", 2, Source: "unnest(ARRAY[2]) AS u(v)"),
+            ["ARRAY_AGG"] = new("array_agg(v ORDER BY n)::TEXT", "{2,NULL}", Source: "unnest(ARRAY[2,NULL]) WITH ORDINALITY u(v,n)"),
+            ["REGEXP_MATCH"] = new("regexp_match('Ada','(d)a')::TEXT", "{d}"),
+            ["REGEXP_MATCHES"] = new("v::TEXT", "{d}", Source: "regexp_matches('Ada','(d)a') u(v)"),
+            ["REGEXP_SPLIT_TO_ARRAY"] = new("regexp_split_to_array('Ada','d')::TEXT", "{A,a}"),
+            ["REGEXP_SPLIT_TO_TABLE"] = new("v", "Ada", Source: "regexp_split_to_table('Ada',',') u(v)"),
             ["COUNT"] = new("COUNT(*)", 3L),
             ["SUM"] = new("SUM(age)", 122m),
             ["AVG"] = new("AVG(age)", 122m / 3m),
@@ -1027,6 +1033,17 @@ public sealed class SqlLanguageConformanceTests
             ["TS_RANK_CD"] = new("ts_rank_cd(to_tsvector('cat'),to_tsquery('cat'))", 0.1f),
             ["ENUM_FIRST"] = new("enum_first(NULL::direction)", "north"),
             ["ENUM_LAST"] = new("enum_last(NULL::direction)", "east"),
+            ["TO_JSON"] = new("TO_JSON(7)", "7", DatabaseType.Json),
+            ["ARRAY_TO_JSON"] = new("ARRAY_TO_JSON(ARRAY[1,NULL])", "[1,null]", DatabaseType.Json),
+            ["TO_JSONB"] = new("TO_JSONB(7)", "7"u8.ToArray(), DatabaseType.JsonBinary),
+            ["JSONB_BUILD_OBJECT"] = new("JSONB_BUILD_OBJECT('n', 7)", """{"n": 7}"""u8.ToArray(), DatabaseType.JsonBinary),
+            ["JSONB_BUILD_ARRAY"] = new("JSONB_BUILD_ARRAY(7, NULL)", "[7, null]"u8.ToArray(), DatabaseType.JsonBinary),
+            ["JSON_OBJECT"] = new("JSON_OBJECT('n' VALUE 7)", """{"n" : 7}""", DatabaseType.Json),
+            ["JSON_ARRAY"] = new("JSON_ARRAY(7, NULL)", "[7]", DatabaseType.Json),
+            ["JSONB_AGG"] = new("JSONB_AGG(age ORDER BY id)", "[36, 45, 41]"u8.ToArray(), DatabaseType.JsonBinary),
+            ["JSONB_OBJECT_AGG"] = new("JSONB_OBJECT_AGG(id, age)", """{"1": 36, "2": 45, "3": 41}"""u8.ToArray(), DatabaseType.JsonBinary),
+            ["JSON_OBJECTAGG"] = new("JSON_OBJECTAGG(id : age WITH UNIQUE KEYS RETURNING JSONB)", """{"1": 36, "2": 45, "3": 41}"""u8.ToArray(), DatabaseType.JsonBinary),
+            ["JSON_ARRAYAGG"] = new("JSON_ARRAYAGG(age ORDER BY id)", "[36, 45, 41]", DatabaseType.Json),
             ["NEXTVAL"] = new("nextval('function_sequence')", 100L, DatabaseType.Int64, "scalar_rows"),
             ["CURRVAL"] = new("currval('function_sequence')", 100L, DatabaseType.Int64, "scalar_rows"),
             ["SETVAL"] = new("setval('function_sequence', 200)", 200L, DatabaseType.Int64, "scalar_rows"),
@@ -1054,6 +1071,17 @@ public sealed class SqlLanguageConformanceTests
             ["REGEXP_INSTR"] = new("regexp_instr('Ada', 'd')", 2),
             ["REGEXP_REPLACE"] = new("regexp_replace('Ada', 'a', '!', 'ig')", "!d!"),
             ["REGEXP_SUBSTR"] = new("regexp_substr('Ada', '(d)a', 1, 1, '', 1)", "d"),
+            ["CARDINALITY"] = new("cardinality(ARRAY[1,NULL])", 2),
+            ["ARRAY_LENGTH"] = new("array_length(ARRAY[1,2],1)", 2),
+            ["ARRAY_POSITION"] = new("array_position(ARRAY[2,1,2],2,2)", 3),
+            ["ARRAY_POSITIONS"] = new("array_positions(ARRAY[2,1,2],2)::TEXT", "{1,3}"),
+            ["ARRAY_APPEND"] = new("array_append(ARRAY[1],2)::TEXT", "{1,2}"),
+            ["ARRAY_PREPEND"] = new("array_prepend(1,ARRAY[2])::TEXT", "{1,2}"),
+            ["ARRAY_CAT"] = new("array_cat(ARRAY[1],ARRAY[2])::TEXT", "{1,2}"),
+            ["ARRAY_REMOVE"] = new("array_remove(ARRAY[1,NULL,2],NULL)::TEXT", "{1,2}"),
+            ["ARRAY_REPLACE"] = new("array_replace(ARRAY[1,NULL],NULL,2)::TEXT", "{1,2}"),
+            ["ARRAY_TO_STRING"] = new("array_to_string(ARRAY[1,NULL,2],',','-')", "1,-,2"),
+            ["STRING_TO_ARRAY"] = new("string_to_array('a,b',',')::TEXT", "{a,b}"),
             ["ABS"] = new("ABS(-2)", 2L),
         };
         foreach (var item in SqlT1ScalarTests.Cases())
@@ -1086,7 +1114,11 @@ public sealed class SqlLanguageConformanceTests
             result.Columns[0].Type.ShouldBe(execution.Type ?? SqlValue.FromObject(execution.Expected).Type, name);
             var rows = await ReadRowsAsync(result);
             rows.ShouldNotBeEmpty(name);
-            foreach (var row in rows) { SqlT1ScalarTests.VerifyValue(row[0], execution.Expected); }
+            foreach (var row in rows)
+            {
+                if (execution.Expected is byte[] bytes) { row[0].ShouldBeOfType<byte[]>().ShouldBe(bytes); }
+                else { SqlT1ScalarTests.VerifyValue(row[0], execution.Expected); }
+            }
         }
     }
 

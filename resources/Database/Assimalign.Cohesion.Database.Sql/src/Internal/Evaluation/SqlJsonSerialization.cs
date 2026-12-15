@@ -150,11 +150,7 @@ internal static class SqlJsonSerialization
             text.Append('"');
             foreach (char character in value)
             {
-                string? escaped = character switch
-                {
-                    '"' => "\\\"", '\\' => "\\\\", '\b' => "\\b", '\f' => "\\f",
-                    '\n' => "\\n", '\r' => "\\r", '\t' => "\\t", _ => null,
-                };
+                string? escaped = ShortEscape(character);
                 if (escaped is not null) { work.Reserve(2); text.Append(escaped); }
                 else if (character < ' ')
                 { work.Reserve(10); text.Append("\\u").Append(((int)character).ToString("x4", CultureInfo.InvariantCulture)); }
@@ -163,6 +159,12 @@ internal static class SqlJsonSerialization
             text.Append('"');
         }
     }
+
+    internal static string? ShortEscape(char character) => character switch
+    {
+        '"' => "\\\"", '\\' => "\\\\", '\b' => "\\b", '\f' => "\\f",
+        '\n' => "\\n", '\r' => "\\r", '\t' => "\\t", _ => null,
+    };
 
     internal static string Number(string raw, SqlJsonPathExecution work)
     {
