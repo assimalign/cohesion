@@ -245,7 +245,17 @@ internal sealed partial class SqlPlanner
                         var rightColumn = previousRight?.Column ?? allColumns[rightOrdinal];
                         var common = UsingType(leftColumn.Type, rightColumn.Type, name, statement);
                         bool sameDomain = string.Equals(leftColumn.DomainName, rightColumn.DomainName, StringComparison.OrdinalIgnoreCase);
-                        if (!sameDomain) { common = new DatabaseTypeInfo(common.Type); }
+                        string? domain = leftColumn.DomainName;
+                        if (!sameDomain)
+                        {
+                            common = new DatabaseTypeInfo(common.Type);
+                            // USING strips a domain, but its base can still be
+                            // an enum. Keep that identity on the merged column.
+                            var enumeration = scope.EnumByName(domain);
+                            if (enumeration != scope.EnumByName(rightColumn.DomainName))
+                            { throw SqlEnumOperations.Mismatch().At(statement.Location); }
+                            domain = enumeration?.Name;
+                        }
                         var leftValue = previous?.Value ?? scope.BindSourceColumn(leftOrdinal);
                         var rightValue = previousRight?.Value ?? scope.BindSourceColumn(rightOrdinal);
                         // PostgreSQL parse_clause.c:1676-1709,1718-1733: choose a common type,
@@ -286,7 +296,7 @@ internal sealed partial class SqlPlanner
                                     ? leftColumn.Collation is not null || rightColumn.Collation is not null ? collation.Resolve(null) : null
                                     : kind == SqlJoinType.RightOuter ? rightColumn.Collation : leftColumn.Collation,
                                 // PostgreSQL parse_coerce.c:1360-1387 preserves identical domains.
-                                domainName: sameDomain ? leftColumn.DomainName : null)
+                                domainName: domain)
                             { HasSynthesizedName = leftColumn.HasSynthesizedName || rightColumn.HasSynthesizedName }, value);
                         merged.Add(leftOrdinal);
                         var hiddenOwner = bindings.Last(binding => binding.Offset <= rightOrdinal);

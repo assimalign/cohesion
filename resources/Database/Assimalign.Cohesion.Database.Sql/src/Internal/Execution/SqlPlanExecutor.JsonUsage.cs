@@ -22,8 +22,9 @@ internal sealed partial class SqlPlanExecutor
             case SqlLockRowsPlan locking:
                 return PlanUsesJson(locking.Input, token);
             case SqlRowScanPlan scan:
+                if (scan.Builtin is not null && scan.Name!.StartsWith("REGEXP_", StringComparison.OrdinalIgnoreCase)) { return true; }
                 foreach (var row in scan.Rows) { if (JsonExpressions(row, token)) { return true; } }
-                foreach (var query in scan.Queries) { if (PlanUsesJson(query.Query, token)) { return true; } }
+                foreach (var query in scan.Queries) { if (query.Kind == SqlSubqueryKind.Array || PlanUsesJson(query.Query, token)) { return true; } }
                 return scan.Body is not null && PlanUsesJson(scan.Body.Query, token);
             case SqlSelectPlan select:
                 return _definitions.PreparedTable(select.Table)?.ReadsJsonPath == true ||
@@ -52,7 +53,7 @@ internal sealed partial class SqlPlanExecutor
                 for (int index = 0; index < group.Aggregates.Count; index++)
                 {
                     var aggregate = group.Aggregates[index];
-                    if (aggregate.Function is SqlJsonAggregateFunction || JsonExpressions(aggregate.Arguments, token) || JsonExpression(aggregate.Filter, token) || JsonOrder(aggregate.OrderBy, token)) { return true; }
+                    if (aggregate.Function is SqlJsonAggregateFunction or SqlArrayAggregateFunction || JsonExpressions(aggregate.Arguments, token) || JsonExpression(aggregate.Filter, token) || JsonOrder(aggregate.OrderBy, token)) { return true; }
                 }
                 return JsonExpression(group.Having, token) || JsonOrder(group.OrderBy, token);
             case SqlDistinctOnPlan distinct: return PlanUsesJson(distinct.Input, token);
@@ -66,7 +67,7 @@ internal sealed partial class SqlPlanExecutor
                     {
                         if (JsonExpressions(function.Arguments, token) || JsonExpression(function.Frame?.StartOffset, token) ||
                             JsonExpression(function.Frame?.EndOffset, token) || function.Aggregate is { } aggregate &&
-                            (aggregate.Function is SqlJsonAggregateFunction || JsonExpressions(aggregate.Arguments, token) || JsonExpression(aggregate.Filter, token) || JsonOrder(aggregate.OrderBy, token))) { return true; }
+                            (aggregate.Function is SqlJsonAggregateFunction or SqlArrayAggregateFunction || JsonExpressions(aggregate.Arguments, token) || JsonExpression(aggregate.Filter, token) || JsonOrder(aggregate.OrderBy, token))) { return true; }
                     }
                 }
                 return JsonOrder(window.OrderBy, token);
@@ -276,7 +277,7 @@ internal sealed partial class SqlPlanExecutor
     private bool JsonQueries(IReadOnlyList<SqlSubqueryBinding> queries, CancellationToken token)
     {
         for (int index = 0; index < queries.Count; index++)
-        { if (PlanUsesJson(queries[index].Query, token)) { return true; } }
+        { if (queries[index].Kind == SqlSubqueryKind.Array || PlanUsesJson(queries[index].Query, token)) { return true; } }
         return false;
     }
 

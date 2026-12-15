@@ -57,7 +57,11 @@ internal sealed class SqlGroupAggregate
             var value = accumulator.Finish(token).ToObject();
             return ReturnsJsonbElement ? Function.JsonbElementResult(value) : value;
         }
-        finally { SqlJsonAggregateFunction.ReleaseState(accumulator); }
+        finally
+        {
+            SqlJsonAggregateFunction.ReleaseState(accumulator);
+            SqlArrayAggregateFunction.ReleaseState(accumulator);
+        }
     }
 
     /// <summary>Gets each DISTINCT argument's own comparison collation.</summary>

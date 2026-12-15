@@ -30,7 +30,7 @@ internal enum SqlBoundExpressionKind : byte
     /// <summary><see cref="SqlBoundCoalesce"/>: <c>COALESCE</c>, which evaluates its arguments lazily.</summary>
     Coalesce,
 
-    /// <summary>NULLIF and EXTRACT evaluator forms.</summary>
+    /// <summary>NULLIF, EXTRACT, GREATEST and LEAST evaluator forms.</summary>
     SpecialForm,
 
     /// <summary>A session sequence operation.</summary>

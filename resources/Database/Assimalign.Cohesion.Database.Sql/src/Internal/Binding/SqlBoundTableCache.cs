@@ -159,6 +159,15 @@ internal sealed class SqlBoundTableCache
         return state.StatementBindings!;
     }
 
+    internal SqlBoundTableCache PrepareEnum(SqlCatalogDomain previous, SqlCatalogDomain replacement, CancellationToken token)
+    {
+        var domains = _catalog.Domains.Select(item => ReferenceEquals(item, previous) ? replacement : item).ToArray();
+        var environment = SqlDefinitionBinder.Load(_catalog.Functions, domains, _catalog.DefaultCollation, _native, token, _catalog);
+        var state = new CacheState(this, environment);
+        PrepareDefinitions(state, token);
+        return state.StatementBindings!;
+    }
+
     internal void Publish(SqlBoundTableCache candidate) => Volatile.Write(ref _state, candidate._state);
 
     internal void RefreshDefinitions(CancellationToken cancellationToken)
@@ -512,9 +521,9 @@ internal sealed class SqlBoundTableCache
                 // Numeric/binary values decode independently of today's assignment
                 // bounds; DDL checks visible rows and DML checks new assignments.
                 // Character assignment retains its established trimming/padding.
-                var storageType = new DatabaseTypeInfo(column.Type.Type,
+                var storageType = column.Type.ElementType is not null ? column.Type : new DatabaseTypeInfo(column.Type.Type,
                     column.Type.Type is DatabaseType.String or DatabaseType.Character ? column.Type.MaxLength : null, scale: column.Type.Scale);
-                var frozen = new SqlCatalogColumn(column.Name, storageType, true, text, column.Collation);
+                var frozen = new SqlCatalogColumn(column.Name, storageType, true, text, column.Collation) { Enum = column.Enum };
                 if (!SqlPersistedExpression.IsDefaultLiteral(SqlPersistedExpression.Load(text, "Missing value")))
                 {
                     throw new SqlExecutionException(SqlExecutionException.DamagedDefinitionCode, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.MissingValueNotLiteral, column.Name));
@@ -836,7 +845,7 @@ internal sealed class SqlBoundTableCache
             _owner = owner;
             Functions = functions;
             ValueSpillMode = GetValueSpillMode(functions);
-            if (functions.Catalog.HasApplicationFunctions && functions.Catalog.OfType<SqlExpressionFunction>().Any())
+            if (functions.Types.HasEnums || functions.Catalog.HasApplicationFunctions && functions.Catalog.OfType<SqlExpressionFunction>().Any())
             {
                 HasQueryFunctions = functions.Catalog.OfType<SqlExpressionFunction>().Any(function => function.Query is not null);
                 StatementBindings = new SqlBoundTableCache(owner, this);

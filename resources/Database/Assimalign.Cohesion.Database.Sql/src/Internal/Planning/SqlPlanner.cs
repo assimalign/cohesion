@@ -195,6 +195,7 @@ internal sealed partial class SqlPlanner
         {
             SqlCreateSequenceExpression or SqlAlterSequenceExpression or SqlDropSequenceExpression => new SqlSequencePlan(expression),
             SqlCreateFunctionExpression or SqlDropFunctionExpression or SqlCreateDomainExpression or SqlDropDomainExpression
+                or SqlCreateEnumExpression or SqlAlterEnumExpression or SqlDropTypeExpression
                 => new SqlDefinitionPlan(expression),
             SqlQueryBodyExpression query => PlanQuery(query),
             SqlInsertExpression insert => PlanInsert(insert),
@@ -411,7 +412,7 @@ internal sealed partial class SqlPlanner
     /// <param name="orderBy">The keys.</param>
     /// <param name="scope">The ordering scope (<see cref="SqlExpressionEvaluator.ForOrdering"/>).</param>
     /// <returns>The bound keys.</returns>
-    private static IReadOnlyList<SqlBoundOrdering> BindOrdering(IReadOnlyList<SqlOrderByColumn> orderBy, SqlExpressionEvaluator scope, bool jsonAggregate = false)
+    private static IReadOnlyList<SqlBoundOrdering> BindOrdering(IReadOnlyList<SqlOrderByColumn> orderBy, SqlExpressionEvaluator scope, bool collectionAggregate = false)
     {
         if (orderBy.Count == 0)
         {
@@ -424,9 +425,9 @@ internal sealed partial class SqlPlanner
             if (scope.HasOutputValues) { ValidateOrderingCalls(orderBy[index].Expression, scope); }
             var key = scope.Bind(orderBy[index].Expression, out SqlBoundCollation collation);
             var syntax = orderBy[index];
-            if (jsonAggregate && scope.StaticTypeOf(syntax.Expression) == DatabaseType.Json)
+            if (collectionAggregate && scope.StaticTypeOf(syntax.Expression) == DatabaseType.Json)
             { throw new SqlPlanningException("CS05032", ErrorMessages.JsonAggregateDistinctType, syntax.Expression.Location); }
-            bool nullsFirst = jsonAggregate && syntax.NullPlacement == SqlNullPlacement.Default ? syntax.IsDescending : NullsFirst(syntax);
+            bool nullsFirst = collectionAggregate && syntax.NullPlacement == SqlNullPlacement.Default ? syntax.IsDescending : NullsFirst(syntax);
             ordering[index] = new SqlBoundOrdering(key, syntax.IsDescending, nullsFirst, collation);
         }
 
@@ -497,7 +498,7 @@ internal sealed partial class SqlPlanner
         if (HasPartialIndexes(indexes))
         {
             scope ??= new SqlExpressionEvaluator(table.Columns, _parameters, defaultCollation: _catalog.DefaultCollation,
-                functions: _functions, cancellationToken: _cancellationToken, foldConstants: false);
+                subquerySlots: _subquerySlots, functions: _functions, cancellationToken: _cancellationToken, foldConstants: false);
             restrictions = conjuncts.Select(scope.BindPredicate).ToArray();
         }
         return SelectAccessPath(table, predicates, indexes, restrictions);
@@ -794,7 +795,7 @@ internal sealed partial class SqlPlanner
                 value = SqlCharacter.Input(value, DatabaseType.Character);
             }
             object? storageValue = SqlPlanExecutor.CoerceForColumn(value, table.Columns[ordinal]);
-            if (value is string && storageValue is SqlArray) { value = storageValue; }
+            if (value is string && storageValue is SqlArray or SqlEnumValue) { value = storageValue; }
             // A rounded bound can exclude qualifying rows before residual evaluation
             // (e.g. an INT key > CAST('1.5' AS DECIMAL) must still include 2).
             if (value is not null && storageValue is not null &&
@@ -972,6 +973,10 @@ internal sealed partial class SqlPlanner
                     ValidateIgnoredIdentityInput(table.Columns[targetOrdinals[ordinal]], ScopelessEvaluator.StaticTypeOf(expression), value, expression);
                     value = SqlBoundDefaultItem.Instance;
                 }
+                if (expression is not SqlDefaultExpression && table.Columns[targetOrdinals[ordinal]].Enum is { } type)
+                {
+                    value = ScopelessEvaluator.BindEnum(expression, value, type);
+                }
                 bound[ordinal] = value;
             }
 
@@ -1100,7 +1105,9 @@ internal sealed partial class SqlPlanner
                 throw new SqlPlanningException("CS05017", ErrorMessages.SqlPlannerPlanUpdateSqlPlanning, assignment.Value.Location ?? update.Location);
             }
             ValidateExpression(assignment.Value, evaluator, _subqueryTypes);
-            assignments.Add((ordinal, evaluator.Bind(assignment.Value)));
+            var value = evaluator.Bind(assignment.Value);
+            assignments.Add((ordinal, table.Columns[ordinal].Enum is { } type
+                ? evaluator.BindEnum(assignment.Value, value, type) : value));
         }
 
         SqlBoundExpression? where = null;
@@ -1181,7 +1188,7 @@ internal sealed partial class SqlPlanner
             // PRIMARY KEY columns are implicitly NOT NULL.
             bool nullable = definition.IsNullable && !definition.IsPrimaryKey && identity is null;
             columns.Add(new SqlCatalogColumn(definition.ColumnName, typeInfo, nullable, defaultLiteral,
-                ResolveColumnCollation(definition, typeInfo), type.IsDomain ? type.Name : null, DefaultCalls(defaultLiteral), identity));
+                ResolveColumnCollation(definition, typeInfo), type.IsDomain ? type.Name : null, DefaultCalls(defaultLiteral), identity) { Enum = type.Enum });
 
             if (definition.IsPrimaryKey)
             {
@@ -1204,7 +1211,7 @@ internal sealed partial class SqlPlanner
             var column = columns[i];
             if (primaryKey.Contains(column.Name, StringComparer.OrdinalIgnoreCase))
             {
-                columns[i] = new SqlCatalogColumn(column.Name, column.Type, false, column.DefaultLiteral, column.Collation, column.DomainName, column.DefaultFunctionCalls, column.Identity, column.MissingValueLiteral) { RecastDefault = column.RecastDefault };
+                columns[i] = new SqlCatalogColumn(column.Name, column.Type, false, column.DefaultLiteral, column.Collation, column.DomainName, column.DefaultFunctionCalls, column.Identity, column.MissingValueLiteral) { RecastDefault = column.RecastDefault, Enum = column.Enum };
             }
         }
         if (generated)
@@ -1239,7 +1246,7 @@ internal sealed partial class SqlPlanner
     }
 
     internal static bool UsesArraySyntax(SqlExpression expression) =>
-        expression is SqlArrayExpression or SqlArraySubscriptExpression or SqlQuantifiedArrayComparisonExpression
+        expression is SqlArrayExpression or SqlSubqueryExpression { IsArray: true } or SqlArraySubscriptExpression or SqlQuantifiedArrayComparisonExpression
             or SqlCastExpression { TargetTypeInfo.Type: DatabaseType.Array }
             or SqlBinaryExpression { Operator: SqlBinaryOperator.ArrayOverlap } ||
         expression is SqlFunctionCallExpression call && SqlArrayFunction.IsName(call.FunctionName);
@@ -1266,8 +1273,6 @@ internal sealed partial class SqlPlanner
 
     private string? ResolveDefaultLiteral(SqlExpression expression, SqlType type, string columnName, string table)
     {
-        if (type.Storage.Type == DatabaseType.Array) { throw new SqlPlanningException("CK00001", ErrorMessages.ArrayUnsupported, expression.Location); }
-        RefuseStoredArray(expression);
         if (SqlSequenceDefault.IsCandidate(expression))
         {
             var sequence = SqlSequenceDefault.Resolve(_catalog, expression);
@@ -1524,10 +1529,6 @@ internal sealed partial class SqlPlanner
                 ErrorMessages.ColumnNullabilityConflict, change.Column.ColumnName));
         }
         var type = ResolveColumnType(change.Column);
-        if (previous.Type.Type == DatabaseType.Array || type.Storage.Type == DatabaseType.Array)
-        {
-            throw new SqlPlanningException("CK00001", ErrorMessages.ArrayUnsupported);
-        }
         if (previous.Identity is not null && previous.Type.Type != type.Storage.Type)
         {
             // The existing full-definition identity contract remains validation-only;
@@ -1552,7 +1553,7 @@ internal sealed partial class SqlPlanner
         var column = new SqlCatalogColumn(change.Column.ColumnName, type.Storage,
             change.Column.IsNullable, defaultText,
             collation, type.IsDomain ? type.Name : null,
-            DefaultCalls(defaultText), previous.Identity, previous.MissingValueLiteral) { RecastDefault = previous.RecastDefault };
+            DefaultCalls(defaultText), previous.Identity, previous.MissingValueLiteral) { RecastDefault = previous.RecastDefault, Enum = previous.Enum };
         return RequiresColumnRewrite(previous, column)
             ? PlanColumnRewrite(table, column, type, null, reference, recastDefault: false)
             : new SqlAlterColumnPlan(table, column);
@@ -1571,7 +1572,7 @@ internal sealed partial class SqlPlanner
             ? ResolveDefaultLiteral(add.Column, $"{schema}.{table}") : null;
         var column = new SqlCatalogColumn(add.Column.ColumnName, type.Storage,
             add.Column.IsNullable && !add.Column.IsPrimaryKey && identity is null, defaultLiteral,
-            ResolveColumnCollation(add.Column, type.Storage), type.IsDomain ? type.Name : null, DefaultCalls(defaultLiteral), identity);
+            ResolveColumnCollation(add.Column, type.Storage), type.IsDomain ? type.Name : null, DefaultCalls(defaultLiteral), identity) { Enum = type.Enum };
         if (add.Column.GenerationExpression is { } expression)
         {
             var provisional = new SqlCatalogTable(current.ObjectId, schema, table, [.. current.Columns, column]);
@@ -1892,7 +1893,7 @@ internal sealed partial class SqlPlanner
         {
             switch (expression)
             {
-                case SqlFunctionCallExpression call when SqlStandardLibrary.IsCoalesce(call.FunctionName):
+                case SqlFunctionCallExpression call when SqlStandardLibrary.IsCommonTypeForm(call.FunctionName):
                     foreach (var argument in call.Arguments) { ValidatePair(argument); }
                     return true;
                 case SqlFunctionCallExpression call when call.FunctionName.Equals("NULLIF", StringComparison.OrdinalIgnoreCase):
@@ -1946,6 +1947,10 @@ internal sealed partial class SqlPlanner
         }
 
         var source = declared;
+        if (source == DatabaseType.Array && target.Storage.ElementType is { } destination &&
+            cast.Operand is not SqlArrayExpression && evaluator.ElementOf(cast.Operand) is { } element &&
+            element.Type != destination.Type && types.ResolveElementCast(element.Type, SqlType.ForStorage(destination)) is null)
+        { throw SqlEvaluationException.CannotCast(SqlType.NameOf(element.Type) + "[]", target); }
         if (source == target.Storage.Type)
         {
             return;

@@ -108,7 +108,7 @@ public abstract class SqlAggregateAccumulator
     internal void AddResolved(object? value, DatabaseType target, DatabaseName database, Collation collation,
         CancellationToken cancellationToken, DateTimeOffset? transactionTimestamp)
     {
-        var argument = SqlValue.FromObject(value);
+        var argument = SqlValue.FromArgument(value, _function!, 0);
         if (target != DatabaseType.Null && (target != argument.Type || target == DatabaseType.Character))
         {
             argument = CoerceArgument(argument, target);

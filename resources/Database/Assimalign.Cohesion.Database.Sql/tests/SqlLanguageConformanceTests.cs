@@ -1000,6 +1000,12 @@ public sealed class SqlLanguageConformanceTests
         var cases = new Dictionary<string, FunctionCase>(StringComparer.OrdinalIgnoreCase)
         {
             ["GENERATE_SERIES"] = new("g", 1, Source: "generate_series(1,1) g"),
+            ["UNNEST"] = new("v", 2, Source: "unnest(ARRAY[2]) AS u(v)"),
+            ["ARRAY_AGG"] = new("array_agg(v ORDER BY n)::TEXT", "{2,NULL}", Source: "unnest(ARRAY[2,NULL]) WITH ORDINALITY u(v,n)"),
+            ["REGEXP_MATCH"] = new("regexp_match('Ada','(d)a')::TEXT", "{d}"),
+            ["REGEXP_MATCHES"] = new("v::TEXT", "{d}", Source: "regexp_matches('Ada','(d)a') u(v)"),
+            ["REGEXP_SPLIT_TO_ARRAY"] = new("regexp_split_to_array('Ada','d')::TEXT", "{A,a}"),
+            ["REGEXP_SPLIT_TO_TABLE"] = new("v", "Ada", Source: "regexp_split_to_table('Ada',',') u(v)"),
             ["COUNT"] = new("COUNT(*)", 3L),
             ["SUM"] = new("SUM(age)", 122m),
             ["AVG"] = new("AVG(age)", 122m / 3m),
@@ -1018,6 +1024,10 @@ public sealed class SqlLanguageConformanceTests
             ["MAX"] = new("MAX(age)", 45),
             ["STRING_AGG"] = new("STRING_AGG(name, ',' ORDER BY id)", "Ada,Grace,Alan"),
             ["LISTAGG"] = new("LISTAGG(name, ',') WITHIN GROUP (ORDER BY id)", "Ada,Grace,Alan"),
+            ["ENUM_FIRST"] = new("enum_first(NULL::direction)", "north"),
+            ["ENUM_LAST"] = new("enum_last(NULL::direction)", "east"),
+            ["TO_JSON"] = new("TO_JSON(7)", "7", DatabaseType.Json),
+            ["ARRAY_TO_JSON"] = new("ARRAY_TO_JSON(ARRAY[1,NULL])", "[1,null]", DatabaseType.Json),
             ["TO_JSONB"] = new("TO_JSONB(7)", "7"u8.ToArray(), DatabaseType.JsonBinary),
             ["JSONB_BUILD_OBJECT"] = new("JSONB_BUILD_OBJECT('n', 7)", """{"n": 7}"""u8.ToArray(), DatabaseType.JsonBinary),
             ["JSONB_BUILD_ARRAY"] = new("JSONB_BUILD_ARRAY(7, NULL)", "[7, null]"u8.ToArray(), DatabaseType.JsonBinary),
@@ -1043,6 +1053,8 @@ public sealed class SqlLanguageConformanceTests
             ["LAST_VALUE"] = new("LAST_VALUE(i) OVER()", -2L, DatabaseType.Int64, "scalar_rows"),
             ["NTH_VALUE"] = new("NTH_VALUE(i,1) OVER()", -2L, DatabaseType.Int64, "scalar_rows"),
             ["COALESCE"] = new("COALESCE(NULL, 7)", 7L),
+            ["GREATEST"] = new("GREATEST(NULL, 3, 7)", 7),
+            ["LEAST"] = new("LEAST(3, NULL, 7)", 3),
             ["CAST"] = new("CAST('42' AS INT)", 42),
             ["UPPER"] = new("UPPER('Ada')", "ADA"),
             ["LOWER"] = new("LOWER('Ada')", "ada"),
@@ -1082,6 +1094,7 @@ public sealed class SqlLanguageConformanceTests
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         foreach (string setup in _seed) { await ExecuteAsync(session, setup); }
 
+        await ExecuteAsync(session, "CREATE TYPE direction AS ENUM ('north', 'east');");
         await ExecuteAsync(session, "CREATE SEQUENCE function_sequence START 100;");
         await ExecuteAsync(session, "CREATE TABLE scalar_rows (s TEXT, i BIGINT, n DECIMAL, d DATE);");
         await ExecuteAsync(session, "INSERT INTO scalar_rows VALUES ('A😀b', -2, 2.5, DATE '2024-03-04');");

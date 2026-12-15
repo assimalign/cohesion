@@ -33,6 +33,26 @@ namespace Assimalign.Cohesion.Database.Sql.Language;
 /// </remarks>
 public static partial class SqlExpressionRenderer
 {
+    internal static string Render(SqlCreateEnumExpression query)
+        => "CREATE TYPE " + Identifier(query.Name) + " AS ENUM (" +
+            string.Join(", ", query.Labels.Select(EnumLabel)) + ")";
+
+    private static string EnumLabel(string label) => "'" + label.Replace("'", "''") + "'";
+
+    internal static string Render(SqlAlterEnumExpression query)
+    {
+        string prefix = "ALTER TYPE " + Identifier(query.Name);
+        if (query.OldLabel is { } old)
+        {
+            return prefix + " RENAME VALUE " + EnumLabel(old) + " TO " + EnumLabel(query.NewLabel);
+        }
+        return prefix + " ADD VALUE " + (query.IfNotExists ? "IF NOT EXISTS " : "") + EnumLabel(query.NewLabel) +
+            (query.Neighbor is { } neighbor ? (query.IsAfter ? " AFTER " : " BEFORE ") + EnumLabel(neighbor) : "");
+    }
+
+    internal static string Render(SqlDropTypeExpression query)
+        => "DROP TYPE " + (query.IfExists ? "IF EXISTS " : "") + string.Join(", ", query.Names.Select(Identifier)) + " RESTRICT";
+
     /// <summary>Renders an ALTER COLUMN TYPE, generation, identity or ADD CONSTRAINT operation as canonical SQL without a terminator.</summary>
     /// <param name="query">The parsed statement.</param>
     /// <returns>The canonical alteration.</returns>
@@ -428,7 +448,7 @@ public static partial class SqlExpressionRenderer
             (subscript.UpperBound is null ? "" : Expression(subscript.UpperBound)) + "]",
         SqlCastExpression cast => "CAST(" + Expression(cast.Operand) + " AS " + CastTarget(cast.TargetType) + ")",
         SqlExistsExpression exists => (exists.IsNegated ? "NOT EXISTS (" : "EXISTS (") + Select(exists.Subquery) + ")",
-        SqlSubqueryExpression subquery => "(" + Select(subquery.Select) + ")",
+        SqlSubqueryExpression subquery => (subquery.IsArray ? "ARRAY(" : "(") + Select(subquery.Select) + ")",
         _ => throw new NotSupportedException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SqlExpressionRendererNodeNotSupported, expression.GetType().Name)),
     };
 

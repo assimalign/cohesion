@@ -35,15 +35,36 @@ internal static class SqlCastConverter
         object? converted = null;
         if (value is not null)
         {
+            if (cast.Target.Enum is { } definition)
+            {
+                value = definition.Convert(value);
+            }
+            else if (value is SqlEnumValue label)
+            {
+                if (cast.Target.Storage.Type is not (DatabaseType.String or DatabaseType.Character))
+                {
+                    throw SqlEnumOperations.Mismatch();
+                }
+                value = label.Label.Text;
+            }
             if (cast.Target.Storage.Type == DatabaseType.Array)
             {
-                if (cast.SourceType is DatabaseType.Json or DatabaseType.JsonBinary) { throw SqlArray.Invalid(); }
+                if (cast.SourceType is DatabaseType.Json or DatabaseType.JsonBinary)
+                { throw SqlEvaluationException.CannotCast(SqlType.NameOf(cast.SourceType), cast.Target); }
+                if (value is SqlArray input && cast.Target.Storage.ElementType is { } element && input.Element.Type != element.Type)
+                {
+                    var target = SqlType.ForStorage(element);
+                    var conversion = new SqlBoundCast(cast.Operand, target.Name, target, cast.Casts, cast.Database,
+                        cast.Collation, cast.Location, input.Element.Type, cast.Assignment);
+                    return SqlArray.Create(element, input.Values, !cast.Assignment, conversion, cancellationToken);
+                }
                 return SqlArray.ConvertTo(value, cast.Target.Storage, !cast.Assignment);
             }
             if (value is SqlArray array)
             {
-                if (cast.Target.Storage.Type is not (DatabaseType.String or DatabaseType.Character)) { throw SqlArray.Invalid(); }
-                return ApplyModifiers(array.Format(), cast.Target.Storage, !cast.Assignment);
+                if (cast.Target.Storage.Type is not (DatabaseType.String or DatabaseType.Character))
+                { throw SqlEvaluationException.CannotCast("ARRAY", cast.Target); }
+                value = array.Format();
             }
             var source = DispatchType(cast.SourceType, StorageTypeOf(value));
             SqlCast? registered = source == DatabaseType.Null ? null : cast.Casts[(int)source];
@@ -234,7 +255,7 @@ internal static class SqlCastConverter
     {
         SqlCharacter => DatabaseType.Character,
         SqlJsonbValue => DatabaseType.JsonBinary,
-        string => DatabaseType.String,
+        string or SqlEnumValue => DatabaseType.String,
         long => DatabaseType.Int64,
         int => DatabaseType.Int32,
         decimal => DatabaseType.Decimal,

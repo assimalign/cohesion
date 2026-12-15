@@ -22,8 +22,26 @@ internal static class SqlPartialIndexPredicate
 
     internal static SqlCatalogIndex Declare(SqlCatalogTable table, string name, IReadOnlyList<string> keys, bool unique,
         SqlExpression expression, Collation collation, SqlFunctionEnvironment functions)
+        => Declare(table, name, keys, unique, expression, Scope(table, collation, functions, CancellationToken.None));
+
+    internal static SqlCatalogIndex Rebind(SqlCatalogTable table, SqlCatalogIndex index, Collation collation,
+        SqlFunctionEnvironment functions, CancellationToken cancellationToken)
     {
-        var scope = Scope(table, collation, functions, CancellationToken.None);
+        var expression = SqlPersistedExpression.Load(index.Predicate!, index.Name);
+        var scope = Scope(table, collation, functions, cancellationToken);
+        var binding = Declare(table, index.Name, index.ColumnNames, index.IsUnique, expression, scope);
+        if (UnavailableRegistration(expression, scope) is { } unavailable)
+        {
+            throw SqlEvaluationException.UnregisteredFunction(new SqlUnresolvedDefinition(index.Name, unavailable.Signature, unavailable.Reason));
+        }
+        return new SqlCatalogIndex(table.ObjectId, index.Name, index.ColumnNames, index.IsUnique, index.Owner, index.OwningSchema,
+            predicate: binding.Predicate, predicateColumns: binding.PredicateColumns, predicateFunctionCalls: binding.PredicateFunctionCalls,
+            keyOrders: index.KeyOrders) { IncludedColumns = index.IncludedColumns };
+    }
+
+    private static SqlCatalogIndex Declare(SqlCatalogTable table, string name, IReadOnlyList<string> keys, bool unique,
+        SqlExpression expression, SqlExpressionEvaluator scope)
+    {
         Validate(expression, table, scope);
         SqlPlanner.ValidateExpression(expression, scope);
         RequireBoolean(expression, scope);
@@ -158,6 +176,13 @@ internal static class SqlPartialIndexPredicate
             { slots |= 1u << (int)SqlCastConverter.DispatchType(DatabaseType.Null, (DatabaseType)type); }
         }
         var operandType = scope.StaticTypeOf(operand);
+        if (target.Storage.ElementType is not null)
+        {
+            // Array input consumes text directly. An array conversion dispatches
+            // on the source element, whose conversion must also be immutable.
+            slots = operandType != DatabaseType.Array ? 0 :
+                scope.ElementOf(operand) is { } element ? 1u << (int)element.Type : uint.MaxValue;
+        }
         if (operandType is DatabaseType.Json or DatabaseType.JsonBinary)
         { slots |= 1u << (int)SqlCastConverter.DispatchType(operandType, operandType); }
         for (int slot = 0; slot < conversions.Length; slot++)
@@ -196,7 +221,7 @@ internal static class SqlPartialIndexPredicate
                 uint alternatives = conditional.ElseResult is null ? 1u : RuntimeTypes(conditional.ElseResult, scope);
                 foreach (var clause in conditional.WhenClauses) { alternatives |= RuntimeTypes(clause.Result, scope); }
                 return alternatives;
-            case SqlFunctionCallExpression call when SqlStandardLibrary.IsCoalesce(call.FunctionName) ||
+            case SqlFunctionCallExpression call when SqlStandardLibrary.IsCommonTypeForm(call.FunctionName) ||
                 call.FunctionName.Equals("NULLIF", StringComparison.OrdinalIgnoreCase):
                 uint arguments = 1u;
                 foreach (var argument in call.Arguments) { arguments |= RuntimeTypes(argument, scope); }

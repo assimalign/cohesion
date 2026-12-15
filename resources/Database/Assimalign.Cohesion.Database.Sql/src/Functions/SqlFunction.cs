@@ -204,23 +204,33 @@ public abstract class SqlFunction
     /// <exception cref="DatabaseException">The result does not match (<c>CS05007</c>, naming the function).</exception>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal SqlValue CheckResult(in SqlValue result, scoped in SqlArguments arguments)
-        => HasDeclaredResultType(result.Type, in arguments) ? result : CheckResultSlow(result, in arguments);
+        => HasDeclaredResultType(in result, in arguments) ? result : CheckResultSlow(result, in arguments);
 
     /// <summary>
-    /// The fast test of <see cref="CheckResult"/>, on the result's type alone, so a caller that
+    /// The fast test of <see cref="CheckResult"/> on the result, so a caller that
     /// holds the result checks it where it lies, without copying it: the declared type (NULL too,
     /// unless the function never returns NULL), or for an <see cref="SqlType.AnyElement"/> result,
     /// the type of the call's first <see cref="SqlType.AnyElement"/> argument (<c>UPPER</c> over
     /// text). Anything else goes to <see cref="CheckResultSlow"/>, which converts or refuses it.
     /// </summary>
-    /// <param name="type">The result's storage type.</param>
+    /// <param name="result">The value returned by the function.</param>
     /// <param name="arguments">The call's arguments.</param>
     /// <returns><see langword="true"/> when the result is returned as it is.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal bool HasDeclaredResultType(DatabaseType type, scoped in SqlArguments arguments)
-        => type == _resultType
+    internal bool HasDeclaredResultType(in SqlValue result, scoped in SqlArguments arguments)
+    {
+        // A function can return an ANY argument verbatim. The String tag alone
+        // would let a raw enum escape into an enclosing text expression.
+        var type = result.Type;
+        if (type == DatabaseType.String && result.ToObject() is SqlEnumValue label &&
+            this is not SqlExtremumFunction && !string.Equals(ReturnType.Enum?.Name, label.TypeName, StringComparison.OrdinalIgnoreCase))
+        {
+            throw SqlEnumOperations.UnexpectedResult(Name, label, ReturnType);
+        }
+        return type == _resultType
             ? _resultType != DatabaseType.Character && (_resultType != DatabaseType.Null || !IsNeverNull)
             : (uint)_elementIndex < (uint)arguments.Count && arguments.TypeAt(_elementIndex) == type;
+    }
 
     /// <summary>
     /// The rest of <see cref="CheckResult"/>, for a result the fast test did not pass: NULL from a

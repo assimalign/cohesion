@@ -77,7 +77,10 @@ public sealed class SqlArrayOperatorParserTests
     [Theory(DisplayName = "Cohesion Test [Sql.Language] - Invalid array syntax reports a stable diagnostic")]
     [InlineData("SELECT a[1][2] FROM t", "CK00001", "multidimensional array subscript")]
     [InlineData("UPDATE t SET a[1] = 2", "CK00001", "subscript assignment")]
-    [InlineData("SELECT ARRAY(SELECT 1)", "CK00001", "ARRAY(subquery)")]
+    [InlineData("SELECT * FROM ROWS FROM (unnest(ARRAY[1]))", "CK00001", "ROWS FROM")]
+    [InlineData("SELECT * FROM ROWS FROM (regexp_matches('a','a'))", "CK00001", "ROWS FROM")]
+    [InlineData("SELECT * FROM ROWS FROM (regexp_split_to_table('a',','))", "CK00001", "ROWS FROM")]
+    [InlineData("SELECT ARRAY(SELECT 1", "CS00003", null)]
     [InlineData("SELECT a[] FROM t", "CS00003", null)]
     [InlineData("SELECT ARRAY[1,2][1]", "CS00003", null)]
     [InlineData("SELECT a[1", "CS00003", "after the array subscript")]
@@ -94,6 +97,31 @@ public sealed class SqlArrayOperatorParserTests
         }
         if (code == "CK00001") { errors.Select(diagnostic => diagnostic.Message).ShouldHaveSingleItem(); }
     }
+
+    [Theory(DisplayName = "Cohesion Test [Sql.Language] - Array queries and function scans round-trip")]
+    [InlineData("SELECT ARRAY(SELECT n FROM t ORDER BY n DESC LIMIT 2)")]
+    [InlineData("SELECT ARRAY(VALUES (1),(NULL))")]
+    [InlineData("SELECT ARRAY(SELECT 1 UNION ALL SELECT 2)")]
+    [InlineData("SELECT ARRAY(SELECT array_agg(DISTINCT x ORDER BY x) FILTER (WHERE x > 0) FROM t)")]
+    [InlineData("SELECT ARRAY(SELECT x FROM unnest(a,b) WITH ORDINALITY AS u(x,y,n)) FROM t")]
+    [InlineData("SELECT ARRAY(SELECT v FROM LATERAL regexp_split_to_table(s, ',') r(v)) FROM t")]
+    public void Parse_ArrayQuery_ShouldKeepItsKind(string sql)
+    {
+        var select = Parse(sql);
+        select.Columns[0].Expression.ShouldBeOfType<SqlSubqueryExpression>().IsArray.ShouldBeTrue();
+        SqlExpressionRenderer.Render(select).ShouldContain("ARRAY(", Case.Sensitive);
+        RoundTrip(select);
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Sql.Language] - Persisted array expressions retain their rendered form")]
+    [InlineData("ARRAY[1,NULL,3]::INT[] || '{4}'::INTEGER[]")]
+    [InlineData("(regexp_match(s, '(a)'))[1] = ANY (regexp_split_to_array(s, ','))")]
+    [InlineData("array_to_json(array_append(a[1:], NULL))")]
+    [InlineData("to_json(ARRAY(SELECT v FROM unnest(a) AS u(v) ORDER BY v))")]
+    [InlineData("array_agg(v ORDER BY n) FILTER (WHERE v IS NOT NULL)")]
+    [InlineData("a[:] @> ARRAY[3] AND a[:2] && '{1}'::INT[]")]
+    public void Parse_PersistedArray_ShouldRenderCanonicalSql(string expression)
+        => RoundTrip(Parse("SELECT " + expression + " FROM t"));
 
     private static SqlSelectExpression Parse(string sql)
     {

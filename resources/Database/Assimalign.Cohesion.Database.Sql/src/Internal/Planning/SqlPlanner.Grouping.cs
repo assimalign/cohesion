@@ -142,27 +142,9 @@ internal sealed partial class SqlPlanner
         for (int i = 0; i < boundAggregates.Length; i++)
         {
             var (call, function) = aggregates[i];
-            SqlBoundExpression[] arguments;
-            SqlBoundCollation collation;
-            if (function is SqlStringAggregateFunction)
-            {
-                arguments = new SqlBoundExpression[call.Arguments.Count];
-                arguments[0] = sourceScope.Bind(call.Arguments[0], out collation);
-                for (int j = 1; j < arguments.Length; j++) { arguments[j] = sourceScope.Bind(call.Arguments[j]); }
-            }
-            else if (function is SqlJsonAggregateFunction)
-            {
-                arguments = sourceScope.BindJsonConstructorArguments(call.Arguments);
-                collation = default;
-            }
-            else
-            {
-                arguments = sourceScope.BindArguments(call.Arguments, out collation,
-                    statisticsInput: function is SqlStatisticsFunction);
-            }
-            sourceScope.BindParameterCoercions(function, arguments, collation);
+            var arguments = sourceScope.BindAggregateArguments(call, function, out var collation);
             boundAggregates[i] = new SqlGroupAggregate(call, function, arguments,
-                SqlFunctionResolver.CoercionTargets(function, arguments.Length), collation, _functions.Database, BindOrdering(call.OrderBy, sourceScope, jsonAggregate: function is SqlJsonAggregateFunction),
+                SqlFunctionResolver.CoercionTargets(function, arguments.Length), collation, _functions.Database, BindOrdering(call.OrderBy, sourceScope, collectionAggregate: function is SqlJsonAggregateFunction or SqlArrayAggregateFunction),
                 call.Quantifier == SqlSetQuantifier.Distinct ? call.Arguments.Select(sourceScope.BindCollation).ToArray() : [],
                 call.Filter is null ? null : sourceScope.BindPredicate(call.Filter))
             { ReturnsJsonbElement = evaluator.ReturnsApplicationJsonbElement(function, call) };
@@ -254,11 +236,6 @@ internal sealed partial class SqlPlanner
                     !call.Arguments.Any(argument => SameGroupExpression(argument, key.Expression, evaluator))))
                 {
                     throw new SqlPlanningException("CS05032", ErrorMessages.DistinctOrderingArgument, call.Location);
-                }
-                if (function is SqlStringAggregateFunction && call.Arguments.Count > 1 &&
-                    call.Arguments[1] is not (SqlLiteralExpression { LiteralType: SqlLiteralType.String or SqlLiteralType.Null } or SqlParameterExpression))
-                {
-                    throw new SqlUnsupportedQueryException(ErrorMessages.StringAggregateDelimiter, location: call.Arguments[1].Location);
                 }
                 bool volatileInputs = HasVolatileAggregateInputs(call, evaluator);
                 int index = volatileInputs ? -1 : aggregates.FindIndex(candidate => SameGroupExpression(candidate.Call, call, evaluator));
@@ -421,7 +398,7 @@ internal sealed partial class SqlPlanner
             // Repeated subqueries in one scope share a group key when their complete bodies
             // match structurally. The ordinary child comparison still binds scalar operands.
             (SqlWindowExpression a, SqlWindowExpression b) => SqlPersistedExpression.AreEquivalent(a, b),
-            (SqlSubqueryExpression a, SqlSubqueryExpression b) => SqlPersistedExpression.SameQuery(a.Select, b.Select),
+            (SqlSubqueryExpression a, SqlSubqueryExpression b) => a.IsArray == b.IsArray && SqlPersistedExpression.SameQuery(a.Select, b.Select),
             (SqlExistsExpression a, SqlExistsExpression b) => a.IsNegated == b.IsNegated && SqlPersistedExpression.SameQuery(a.Subquery, b.Subquery),
             (SqlQuantifiedComparisonExpression a, SqlQuantifiedComparisonExpression b) => a.Operator == b.Operator &&
                 a.Quantifier == b.Quantifier && SqlPersistedExpression.SameQuery(a.Subquery, b.Subquery),
@@ -526,7 +503,7 @@ internal sealed partial class SqlPlanner
         {
             case SqlCaseExpression: return true;
             case SqlFunctionCallExpression call:
-                if (SqlStandardLibrary.IsCoalesce(call.FunctionName)) { return true; }
+                if (SqlStandardLibrary.IsCommonTypeForm(call.FunctionName)) { return true; }
                 for (int index = 0; index < call.Arguments.Count; index++)
                 { if (HasAlternativeResult(call.Arguments[index])) { return true; } }
                 return false;
@@ -578,8 +555,8 @@ internal sealed partial class SqlPlanner
         },
         SqlNextValueExpression => DatabaseType.Int64,
         SqlFunctionCallExpression call when SqlSequenceExecution.IsFunction(call.FunctionName) => DatabaseType.Int64,
-        SqlFunctionCallExpression call when SqlStandardLibrary.IsCoalesce(call.FunctionName)
-            => grouped ? CoalesceGroupType(call, columns, evaluator) : evaluator.StaticTypeOf(call),
+        SqlFunctionCallExpression call when SqlStandardLibrary.IsCommonTypeForm(call.FunctionName)
+            => grouped ? CommonArgumentType(call, columns, evaluator) : evaluator.StaticTypeOf(call),
         SqlFunctionCallExpression call when call.FunctionName.Equals("NULLIF", StringComparison.OrdinalIgnoreCase)
             => GroupExpressionType(call.Arguments[0], columns, evaluator, grouped),
         SqlFunctionCallExpression call when SqlStandardLibrary.IsEvaluatorForm(call.FunctionName) => evaluator.StaticCallType(call),
@@ -662,8 +639,8 @@ internal sealed partial class SqlPlanner
         return CommonGroupType(type, elseType);
     }
 
-    /// <summary>Finds the common type of COALESCE's arguments, in order.</summary>
-    private DatabaseType CoalesceGroupType(SqlFunctionCallExpression call, IReadOnlyList<SqlCatalogColumn> columns,
+    /// <summary>Finds the common type of the arguments in order.</summary>
+    private DatabaseType CommonArgumentType(SqlFunctionCallExpression call, IReadOnlyList<SqlCatalogColumn> columns,
         SqlExpressionEvaluator evaluator)
     {
         var resolved = evaluator.StaticTypeOf(call);
@@ -711,7 +688,7 @@ internal sealed partial class SqlPlanner
         SqlArray => DatabaseType.Array,
         sbyte => DatabaseType.Int8, short => DatabaseType.Int16, int => DatabaseType.Int32, long => DatabaseType.Int64,
         float => DatabaseType.Float32, double => DatabaseType.Float64, decimal => DatabaseType.Decimal,
-        string => DatabaseType.String, bool => DatabaseType.Boolean, byte[] => DatabaseType.Binary,
+        string or SqlEnumValue => DatabaseType.String, bool => DatabaseType.Boolean, byte[] => DatabaseType.Binary,
         DateOnly => DatabaseType.Date, TimeOnly => DatabaseType.Time, DateTime => DatabaseType.DateTime,
         DateTimeOffset => DatabaseType.DateTimeOffset, TimeSpan => DatabaseType.TimeSpan, Guid => DatabaseType.Guid,
         _ => DatabaseType.Null,

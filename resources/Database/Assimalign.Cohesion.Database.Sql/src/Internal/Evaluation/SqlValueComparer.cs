@@ -30,6 +30,7 @@ internal static class SqlValueComparer
         byte[] => 4,
         SqlJsonbValue => 14,
         SqlArray => 15,
+        SqlEnumValue => 16,
         bool => 5,
         TimeOnly => 6,
         TimeSpan => 7,
@@ -46,6 +47,11 @@ internal static class SqlValueComparer
     /// <summary>Compares two non-null values using the resolved string collation.</summary>
     internal static int Compare(object left, object right, Collation? collation = null)
     {
+        if (left is SqlEnumValue || right is SqlEnumValue)
+        {
+            return left is SqlEnumValue firstLabel && right is SqlEnumValue secondLabel
+                ? SqlEnumOperations.Compare(firstLabel, secondLabel) : throw SqlEnumOperations.Mismatch();
+        }
         if (left is SqlArray firstArray && right is SqlArray secondArray) { return firstArray.Compare(secondArray, collation); }
         if (left is SqlCharacter firstCharacter) { left = firstCharacter.Text; }
         if (right is SqlCharacter secondCharacter) { right = secondCharacter.Text; }
@@ -131,6 +137,10 @@ internal static class SqlValueComparer
         if (value is null)
         {
             return 0;
+        }
+        if (value is SqlEnumValue label)
+        {
+            return HashCode.Combine(StringComparer.OrdinalIgnoreCase.GetHashCode(label.TypeName), label.Label.Id);
         }
         if (value is SqlArray array) { return array.Hash(collation); }
         if (IsNumber(value))

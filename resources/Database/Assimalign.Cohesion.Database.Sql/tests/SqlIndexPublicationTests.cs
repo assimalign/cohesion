@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -11,6 +12,7 @@ using Assimalign.Cohesion.Database.Indexing;
 using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
+using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Transactions;
 using Assimalign.Cohesion.Database.Types;
 
@@ -79,9 +81,14 @@ public sealed class SqlIndexPublicationTests
         recovered.Catalog.GetIndexRegistrations().Count.ShouldBe(2);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Database.Sql] - Index checkpoint: completed publication survives a crash")]
+    [Fact(DisplayName = "Cohesion Test [Database.Sql] - Index publication and retirement survive every write boundary")]
     public async Task Checkpoint_AfterPublication_ShouldRetainNewRegistrationAfterCrash()
     {
+        await VerifyRegistrationCrashPointsAsync("CREATE INDEX extra ON a(id, v)", 5);
+        await VerifyRegistrationCrashPointsAsync("DROP INDEX ix ON a", 3);
+        await VerifyRegistrationCrashPointsAsync("DROP TABLE a", 2);
+        await VerifyRegistrationCrashPointsAsync("rewrite", 4);
+
         // Arrange: both trees publish before checkpointing their file sets.
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var storage = new CrashCaptureSqlStorageStrategy();
@@ -249,6 +256,106 @@ public sealed class SqlIndexPublicationTests
         recovered.Catalog.GetIndexRegistrations().ShouldBe(current);
         await SqlConstraintAssertions.ThrowAsync(async () =>
             await writer.ExecuteAsync("INSERT INTO a VALUES (30, 20)", cancellationToken: timeout.Token));
+    }
+
+    private static async Task VerifyRegistrationCrashPointsAsync(string operation, int expectedCount)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+        var token = timeout.Token;
+        var storage = new CrashCaptureSqlStorageStrategy();
+        await using var engine = SqlDatabaseEngine.Create("indexes", new() { StorageStrategy = storage });
+        var database = await engine.CreateDatabaseAsync("db", token);
+        await using var session = await database.CreateSessionAsync(token);
+        foreach (string table in new[] { "a", "b" })
+        {
+            await session.ExecuteAsync($"CREATE TABLE {table} (id INT PRIMARY KEY, v INT)", cancellationToken: token);
+            await session.ExecuteAsync($"CREATE INDEX ix ON {table}(v)", cancellationToken: token);
+            await session.ExecuteAsync($"INSERT INTO {table} VALUES (1, 2)", cancellationToken: token);
+        }
+        database.Coordinator.Checkpoint(token);
+        database.CatalogStorage.Checkpoint();
+        var before = database.Catalog.GetIndexRegistrations();
+        before.Count.ShouldBe(4);
+        database.Catalog.TryGetTable("dbo", "a", out var original).ShouldBeTrue();
+        var slots = RegistrationRecords(database);
+        slots.Count.ShouldBe(before.Count);
+
+        using var points = storage.RecordCrashPoints();
+        if (operation == "rewrite") { await database.RewriteTableAsync(original, token); }
+        else { await session.ExecuteAsync(operation, cancellationToken: token); }
+        points.Dispose();
+
+        var after = database.Catalog.GetIndexRegistrations();
+        after.Count.ShouldBe(expectedCount);
+        after.SequenceEqual(before).ShouldBeFalse();
+        var current = RegistrationRecords(database);
+        current.Count.ShouldBe(after.Count);
+        foreach (var tree in before.Intersect(after))
+        {
+            // In particular, neither a relocated description nor slot reuse
+            // should require moving any surviving registration.
+            current[tree.RootPageId].ShouldBe(slots[tree.RootPageId]);
+        }
+
+        int oldImages = 0, newImages = 0;
+        for (int i = 0; i < points.Count; i++)
+        {
+            await using var restart = SqlDatabaseEngine.Create("restart", new() { StorageStrategy = points.Open(i) });
+            var recovered = await restart.OpenDatabaseAsync("db", token);
+            var actual = recovered.Catalog.GetIndexRegistrations();
+            bool previous = actual.SequenceEqual(before);
+            if (previous) { oldImages++; }
+            else
+            {
+                actual.ShouldBe(after, $"{operation} at write {i}");
+                newImages++;
+            }
+            recovered.Catalog.TryGetTable("dbo", "a", out var target).ShouldBe(previous || operation != "DROP TABLE a");
+            if (target is not null)
+            {
+                (target.ObjectId != original.ObjectId).ShouldBe(!previous && operation == "rewrite");
+            }
+            recovered.Catalog.Tables.Sum(table => recovered.Catalog.GetIndexes(table.ObjectId).Count).ShouldBe(actual.Count);
+            var pin = await recovered.Coordinator.BeginSnapshotPinAsync(token);
+            try
+            {
+                foreach (var tree in actual)
+                {
+                    recovered.Catalog.TryGetIndex(tree.ObjectId, tree.Definition.Name, out var description).ShouldBeTrue();
+                    description.IsUnique.ShouldBe(tree.Definition.IsUnique);
+                    using (var root = recovered.DataStorage.PageManager.GetPage((PageId)tree.RootPageId))
+                    {
+                        root.Page.OwnerId.ShouldBe(recovered.Catalog.PhysicalIndexOwner(tree));
+                    }
+                    recovered.IndexManager.TryGetIndex(tree.ObjectId, tree.Definition.Name, out var index).ShouldBeTrue();
+                    await using var cursor = index.OpenCursor(pin.Snapshot, IndexKeyRange.All, cancellationToken: token);
+                    (await cursor.MoveNextAsync(token)).ShouldBeTrue();
+                    (await cursor.MoveNextAsync(token)).ShouldBeFalse();
+                }
+            }
+            finally { await recovered.Coordinator.RollbackAsync(pin, token); }
+        }
+        oldImages.ShouldBeGreaterThan(0);
+        newImages.ShouldBeGreaterThan(0);
+    }
+
+    private static Dictionary<long, (PageId Page, int Slot)> RegistrationRecords(SqlDatabase database)
+    {
+        var records = new Dictionary<long, (PageId, int)>();
+        using var iterator = database.CatalogStorage.GetUnitIterator();
+        while (iterator.MoveNext())
+        {
+            var unit = iterator.Current;
+            var reader = new DatabaseKeyReader(unit.Data.Span);
+            if (reader.ReadInt32() != 22) { continue; }
+            _ = reader.ReadInt64();
+            _ = reader.ReadInt64();
+            _ = reader.ReadString(out _);
+            _ = reader.ReadInt8();
+            _ = reader.ReadBoolean();
+            records.Add(reader.ReadInt64(), (unit.PageId, unit.SlotIndex));
+        }
+        return records;
     }
 
     private static async Task<int> CountRowsAsync(SqlDatabaseSession session, string sql, CancellationToken cancellationToken)

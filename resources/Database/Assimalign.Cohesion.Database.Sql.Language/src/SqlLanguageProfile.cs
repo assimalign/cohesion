@@ -57,10 +57,10 @@ public static class SqlLanguageProfile
         "GROUPING", "GROUPING_ID",
         // Window functions
         "ROW_NUMBER", "RANK", "DENSE_RANK", "PERCENT_RANK", "CUME_DIST", "NTILE", "LAG", "LEAD", "FIRST_VALUE", "LAST_VALUE", "NTH_VALUE",
-        // Null handling
-        "COALESCE", "NULLIF",
+        // Conditional expressions
+        "COALESCE", "NULLIF", "GREATEST", "LEAST",
         // Type
-        "CAST",
+        "CAST", "ENUM_FIRST", "ENUM_LAST",
         // String
         "UPPER", "LOWER", "LENGTH", "CHAR_LENGTH", "CHARACTER_LENGTH",
         "TRIM", "LTRIM", "RTRIM", "SUBSTRING", "REPLACE", "CONCAT", "CONCAT_WS",
@@ -76,9 +76,10 @@ public static class SqlLanguageProfile
         // Array
         "CARDINALITY", "ARRAY_LENGTH", "ARRAY_POSITION", "ARRAY_POSITIONS",
         "ARRAY_APPEND", "ARRAY_PREPEND", "ARRAY_CAT", "ARRAY_REMOVE", "ARRAY_REPLACE",
-        "ARRAY_TO_STRING", "STRING_TO_ARRAY",
+        "ARRAY_TO_STRING", "STRING_TO_ARRAY", "ARRAY_AGG", "UNNEST",
+        "REGEXP_MATCH", "REGEXP_MATCHES", "REGEXP_SPLIT_TO_ARRAY", "REGEXP_SPLIT_TO_TABLE",
         // JSON construction
-        "TO_JSONB", "JSONB_BUILD_OBJECT", "JSONB_BUILD_ARRAY", "JSON_OBJECT", "JSON_ARRAY",
+        "TO_JSON", "ARRAY_TO_JSON", "TO_JSONB", "JSONB_BUILD_OBJECT", "JSONB_BUILD_ARRAY", "JSON_OBJECT", "JSON_ARRAY",
         "JSONB_AGG", "JSONB_OBJECT_AGG", "JSON_OBJECTAGG", "JSON_ARRAYAGG",
     ];
 

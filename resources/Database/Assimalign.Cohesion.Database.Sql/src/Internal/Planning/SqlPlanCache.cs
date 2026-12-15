@@ -366,6 +366,12 @@ internal sealed class SqlPlanCache
                 case SqlParameterExpression parameter:
                     Rebind |= !projection;
                     return _names?.Contains(ParameterBindings.BareName(parameter.ParameterName)) == true;
+                case SqlCastExpression { Operand: SqlLiteralExpression { LiteralType: SqlLiteralType.String } } cast
+                    when _functions.Types.HasEnums && _functions.Types.Resolve(cast.TargetType, out _) is { IsEnum: true }:
+                    // Binding already resolved the constant. The definition
+                    // generation and environment pin this exact label identity.
+                    Size += 256;
+                    return true;
                 case SqlBetweenExpression between:
                     Rebind = true;
                     Size += 768;

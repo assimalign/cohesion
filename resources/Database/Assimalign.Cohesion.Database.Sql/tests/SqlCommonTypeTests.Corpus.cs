@@ -62,7 +62,21 @@ public sealed partial class SqlCommonTypeTests
                     if (actual.Types[0] != distinct.Type || !actual.Rows.Select(row => row[0]).SequenceEqual(distinct.Rows.Select(row => row[0])))
                     { differences.Add(sql + ": GROUP BY must agree with DISTINCT on key values and metadata"); }
                 }
-                if (state is not null || shape == "array-aggregate") { differences.Add(sql + ": unexpected acceptance"); continue; }
+                if (state is not null) { differences.Add(sql + ": unexpected acceptance"); continue; }
+                if (shape == "array-aggregate")
+                {
+                    // The corpus records character arrays as JSON. The mixed CHAR/TEXT
+                    // common type is TEXT here, so those elements lose CHAR padding.
+                    using var array = JsonDocument.Parse(item.GetProperty("vals")[0][0].GetString()!);
+                    bool mixed = sql.Contains("COALESCE(c4,txt)", StringComparison.Ordinal);
+                    var elements = array.RootElement.EnumerateArray().Select(cell =>
+                        mixed ? cell.GetString()?.TrimEnd(' ') : cell.GetString()).ToArray();
+                    actual.Types.ShouldBe([DatabaseType.Array]);
+                    actual.Rows.ShouldHaveSingleItem().ShouldHaveSingleItem().ShouldBeOfType<string[]>().ShouldBe(elements);
+                    if (mixed) { departures++; }
+                    comparisons++;
+                    continue;
+                }
                 var expectedTypes = item.GetProperty("types").EnumerateArray().Select(type => OracleType(type.GetString()!)).ToArray();
                 var expected = item.GetProperty("vals").EnumerateArray().Select(row => row.EnumerateArray()
                     .Select((cell, index) => cell.ValueKind == JsonValueKind.Null ? null : OracleValue(expectedTypes[index], cell.GetString()!)).ToArray()).ToArray();
@@ -134,8 +148,7 @@ public sealed partial class SqlCommonTypeTests
             catch (Exception failure) when (failure is DatabaseException or SqlClientException)
             {
                 string? code = failure is DatabaseException local ? local.Diagnostics[0].Code : ((SqlClientException)failure).Diagnostics[0].Code;
-                if (shape == "array-aggregate" && code == "CS01016") { departures++; }
-                else if (state != "22P02" || code != "CS02022") { differences.Add(sql + ": " + code + " " + failure.Message); }
+                if (state != "22P02" || code != "CS02022") { differences.Add(sql + ": " + code + " " + failure.Message); }
             }
             comparisons++;
         }
@@ -144,7 +157,7 @@ public sealed partial class SqlCommonTypeTests
         foreach (string difference in differences) { _output.WriteLine(difference); }
         _output.WriteLine($"PostgreSQL contexts={comparisons}; recorded departures={departures}; defects={differences.Count}; TCP={tcp}");
         comparisons.ShouldBe(137);
-        departures.ShouldBe(37);
+        departures.ShouldBe(36);
         differences.ShouldBeEmpty();
 
         static string Cells(object?[][] rows) => string.Join(';', rows.Select(row => string.Join('|', row.Select(cell => Convert.ToString(cell, CultureInfo.InvariantCulture) ?? "NULL"))));

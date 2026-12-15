@@ -18,8 +18,9 @@ internal sealed partial class SqlPlanner
     private SqlProjectionMetadata? CaptureProjectionMetadata(SqlCollationCandidate candidate, SqlCatalogColumn? source = null,
         SqlExpression? expression = null, SqlExpressionEvaluator? evaluator = null)
     {
-        bool relationOutput = ViewDefinitionBinding is not null || _inferringTableOutput || InDerivedBody ||
-            _commonTableState?.BindingOperands is not null || _queryScopes?.SetOperandDepth > 0;
+        bool relationOutput = ViewDefinitionBinding is not null || _inferringTableOutput || _inferringEnumAssignment || InDerivedBody ||
+            _commonTableState?.BindingOperands is not null || _queryScopes?.SetOperandDepth > 0 ||
+            _subqueryDepth > 0 && _functions.Types.HasEnums;
         if (!relationOutput && !_inferringCopyOutput) { return null; }
         SqlType? declared = expression is null || !relationOutput ? null : UnwrapCollation(expression) switch
         {
