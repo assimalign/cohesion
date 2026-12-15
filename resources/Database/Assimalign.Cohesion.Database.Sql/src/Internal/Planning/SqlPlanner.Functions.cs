@@ -252,8 +252,8 @@ internal sealed partial class SqlPlanner
         RecordSequenceUsage(expression);
         _containsLike |= expression is SqlLikeExpression;
         if (expression is SqlLikeExpression { IsSimilar: true } or SqlSubqueryExpression { IsArray: true } or SqlArraySubscriptExpression or SqlQuantifiedArrayComparisonExpression ||
-            expression is SqlBinaryExpression binary && (SqlBoundRegex.IsOperator(binary.Operator) || SqlJsonbOperators.IsOperator(binary.Operator) ||
-                binary.Operator == SqlBinaryOperator.ArrayOverlap) ||
+            expression is SqlBinaryExpression binary && (SqlBoundRegex.IsOperator(binary.Operator) ||
+                SqlJsonbOperators.IsContainmentOrExistence(binary.Operator) || binary.Operator == SqlBinaryOperator.DoubleAmpersand) ||
             expression is SqlFunctionCallExpression arrayCall && SqlArrayFunction.IsName(arrayCall.FunctionName))
         { _containsJsonPath = true; }
         if (expression is SqlJsonFunctionExpression json)

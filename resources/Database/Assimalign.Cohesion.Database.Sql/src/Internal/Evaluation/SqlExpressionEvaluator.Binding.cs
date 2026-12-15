@@ -246,19 +246,19 @@ internal sealed partial class SqlExpressionEvaluator
         // A query selects the search signature in either position. Its other
         // operand must be a query or an unknown literal that can become one.
         if (binary.Operator is SqlBinaryOperator.TextMatch or SqlBinaryOperator.QueryPhrase ||
-            binary.Operator is SqlBinaryOperator.ArrayOverlap or SqlBinaryOperator.Concat && (IsQuery(left) || IsQuery(right)) ||
-            binary.Operator == SqlBinaryOperator.ArrayOverlap && (IsVector(left) || IsVector(right)))
+            binary.Operator is SqlBinaryOperator.DoubleAmpersand or SqlBinaryOperator.Concat && (IsQuery(left) || IsQuery(right)) ||
+            binary.Operator == SqlBinaryOperator.DoubleAmpersand && (IsVector(left) || IsVector(right)))
         {
             collation = default;
             return BindSearchOperator(binary, left, right);
         }
-        if (binary.Operator == SqlBinaryOperator.ArrayOverlap || ArrayComparison(binary.Operator) &&
+        if (binary.Operator == SqlBinaryOperator.DoubleAmpersand || IsContainmentOrDoubleAmpersand(binary.Operator) &&
             (StaticTypeOf(binary.Left) == DatabaseType.Array || StaticTypeOf(binary.Right) == DatabaseType.Array))
         {
             collation = default;
             return BindArrayComparison(binary, left, right, leftCollation, rightCollation);
         }
-        if (SqlJsonbOperators.IsOperator(binary.Operator))
+        if (SqlJsonbOperators.IsContainmentOrExistence(binary.Operator))
         {
             var leftType = StaticTypeOf(binary.Left);
             var rightType = StaticTypeOf(binary.Right);
@@ -1090,7 +1090,7 @@ internal sealed partial class SqlExpressionEvaluator
             callCollation, _functions.Database, _cancellationToken, _functions.TransactionStart)
         { ReturnsJsonbElement = ReturnsApplicationJsonbElement(scalar, call) };
         return (_foldConstants || _validatingIgnoredIdentityInput) && scalar.Volatility == SqlFunctionVolatility.Immutable && fixedArguments
-            && scalar is not SqlExpressionFunction { UsesJsonbOperators: true }
+            && scalar is not SqlExpressionFunction { MayUseArrayOrJsonbOperators: true }
             ? Fold(bound, parameterDependent) : bound;
     }
 

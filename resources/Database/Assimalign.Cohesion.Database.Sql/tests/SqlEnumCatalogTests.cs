@@ -346,14 +346,14 @@ public sealed class SqlEnumCatalogTests
             SqlBinaryOperator.RegexNotMatchInsensitive => Pair("!~*", "'sad'", "'S'"),
             SqlBinaryOperator.JsonAccess => Pair("->", json, "'sad'"),
             SqlBinaryOperator.JsonTextAccess => Pair("->>", json, "'sad'"),
-            SqlBinaryOperator.JsonContains => Pair("@>", json, json),
-            SqlBinaryOperator.JsonContainedBy => Pair("<@", json, json),
+            SqlBinaryOperator.Contains => Pair("@>", json, json),
+            SqlBinaryOperator.ContainedBy => Pair("<@", json, json),
             SqlBinaryOperator.JsonExists => Pair("?", json, "'sad'"),
             SqlBinaryOperator.JsonExistsAny => Pair("?|", json, "ARRAY['sad']"),
             SqlBinaryOperator.JsonExistsAll => Pair("?&", json, "ARRAY['sad']"),
             SqlBinaryOperator.TextMatch => Pair("@@", "to_tsvector('sad')", "to_tsquery('sad')"),
             SqlBinaryOperator.QueryPhrase => Pair("<->", "to_tsquery('sad')", "to_tsquery('ok')"),
-            SqlBinaryOperator.ArrayOverlap => Pair("&&", "ARRAY[1]", "ARRAY[2]"),
+            SqlBinaryOperator.DoubleAmpersand => Pair("&&", "ARRAY[1]", "ARRAY[2]"),
             _ => throw new InvalidOperationException(op.ToString()),
         };
 

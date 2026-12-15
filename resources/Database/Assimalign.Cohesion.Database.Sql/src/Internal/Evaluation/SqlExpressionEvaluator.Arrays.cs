@@ -193,8 +193,8 @@ internal sealed partial class SqlExpressionEvaluator
     private SqlBoundExpression BindArrayScalar(SqlExpression syntax, SqlBoundExpression value, DatabaseTypeInfo element, DatabaseType source)
         => source == DatabaseType.Null || source == element.Type ? value : CastArrayArgument(value, syntax, element, source);
 
-    private static bool ArrayComparison(SqlBinaryOperator op) => op is
-        SqlBinaryOperator.JsonContains or SqlBinaryOperator.JsonContainedBy or SqlBinaryOperator.ArrayOverlap;
+    private static bool IsContainmentOrDoubleAmpersand(SqlBinaryOperator op) => op is
+        SqlBinaryOperator.Contains or SqlBinaryOperator.ContainedBy or SqlBinaryOperator.DoubleAmpersand;
 
     private SqlBoundExpression BindArrayComparison(SqlBinaryExpression syntax, SqlBoundExpression left, SqlBoundExpression right,
         SqlCollationCandidate leftCollation, SqlCollationCandidate rightCollation)

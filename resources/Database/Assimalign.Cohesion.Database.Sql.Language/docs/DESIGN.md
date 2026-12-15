@@ -119,9 +119,12 @@ at sign to preserve the parameter. The parser combines adjacent `<` and
 `@` for inverse containment only when the second token is exactly `@`.
 It combines `<` and `->` into a three-character phrase operator. These
 binary operators share concatenation precedence. Prefix `!!` has its own
-unary node. Both array overlap and query conjunction use ArrayOverlap.
-Both concatenation and query disjunction use Concat. The renderer needs
-only the spelling and precedence. Binding determines each result type.
+unary node. The parser uses `DoubleAmpersand` for `&&`, `Contains` for `@>`
+and `ContainedBy` for `<@`. The binder uses operand types to distinguish
+array overlap from query conjunction and array containment from JSONB
+containment in either direction. Likewise, `Concat` represents both
+concatenation and query disjunction. The renderer needs only the spelling
+and precedence.
 No search word becomes reserved.
 
 The current record-space format is 47. Sql persists index predicates independently

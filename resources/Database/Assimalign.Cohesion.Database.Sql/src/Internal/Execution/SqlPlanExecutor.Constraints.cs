@@ -1518,8 +1518,8 @@ internal sealed partial class SqlPlanExecutor
             bool boolean = expression switch
             {
                 SqlLogicalExpression => true,
-                SqlBinaryExpression binary => SqlBoundRegex.IsOperator(binary.Operator) || SqlJsonbOperators.IsOperator(binary.Operator)
-                    || binary.Operator == SqlBinaryOperator.ArrayOverlap && _scope.StaticTypeOf(binary) == DatabaseType.Boolean
+                SqlBinaryExpression binary => SqlBoundRegex.IsOperator(binary.Operator) || SqlJsonbOperators.IsContainmentOrExistence(binary.Operator)
+                    || binary.Operator == SqlBinaryOperator.DoubleAmpersand && _scope.StaticTypeOf(binary) == DatabaseType.Boolean
                     || binary.Operator is SqlBinaryOperator.TextMatch or SqlBinaryOperator.Equal or SqlBinaryOperator.NotEqual or SqlBinaryOperator.LessThan
                         or SqlBinaryOperator.GreaterThan or SqlBinaryOperator.LessOrEqual or SqlBinaryOperator.GreaterOrEqual,
                 SqlUnaryExpression unary => unary.Operator == SqlUnaryOperator.Not,

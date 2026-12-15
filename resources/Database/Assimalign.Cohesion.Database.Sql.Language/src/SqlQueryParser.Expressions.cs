@@ -262,8 +262,8 @@ public sealed partial class SqlQueryParser
                 AdvanceBinaryOperator(ref lexer, arithmeticOperator, extraTokens);
                 var right = ParseOperand(ref lexer, arithmetic.Item2);
                 int end = generic && (IsRegexOperator(arithmeticOperator) || arithmeticOperator is
-                    SqlBinaryOperator.JsonContains or SqlBinaryOperator.JsonContainedBy or SqlBinaryOperator.JsonExists
-                    or SqlBinaryOperator.JsonExistsAny or SqlBinaryOperator.JsonExistsAll or SqlBinaryOperator.ArrayOverlap
+                    SqlBinaryOperator.Contains or SqlBinaryOperator.ContainedBy or SqlBinaryOperator.JsonExists
+                    or SqlBinaryOperator.JsonExistsAny or SqlBinaryOperator.JsonExistsAll or SqlBinaryOperator.DoubleAmpersand
                     or SqlBinaryOperator.TextMatch or SqlBinaryOperator.QueryPhrase)
                     ? pos + operatorWidth + (arithmeticOperator == SqlBinaryOperator.QueryPhrase ? 2 : extraTokens) : pos;
                 left = Nest(ref lexer, new SqlBinaryExpression(left, arithmeticOperator, right, Location.Create(1, 1, pos, end)));
@@ -499,9 +499,10 @@ public sealed partial class SqlQueryParser
                 return true;
             case TokenType.Ampersand:
                 int ampersandEnd = lexer.Current.Position + 1;
-                bool overlap = lexer.MoveNext() && lexer.Current.Type == TokenType.Ampersand && lexer.Current.Position == ampersandEnd;
-                extraTokens = overlap ? 1 : 0;
-                op = overlap ? SqlBinaryOperator.ArrayOverlap : SqlBinaryOperator.BitwiseAnd;
+                bool doubleAmpersand = lexer.MoveNext() && lexer.Current.Type == TokenType.Ampersand
+                    && lexer.Current.Position == ampersandEnd;
+                extraTokens = doubleAmpersand ? 1 : 0;
+                op = doubleAmpersand ? SqlBinaryOperator.DoubleAmpersand : SqlBinaryOperator.BitwiseAnd;
                 return true;
             case TokenType.Pipe: op = SqlBinaryOperator.BitwiseOr; return true;
             case TokenType.Unrecognized when lexer.Current.Value.SequenceEqual("#"):
@@ -529,7 +530,7 @@ public sealed partial class SqlQueryParser
                 int atEnd = lexer.Current.Position + 1;
                 if (lexer.MoveNext() && lexer.Current.Position == atEnd && lexer.Current.Type == TokenType.GreaterThan)
                 {
-                    op = SqlBinaryOperator.JsonContains;
+                    op = SqlBinaryOperator.Contains;
                     extraTokens = 1;
                     return true;
                 }
@@ -554,7 +555,7 @@ public sealed partial class SqlQueryParser
                     // A named parameter remains a whole token, so a<@p still compares a to @p.
                     if (type == TokenType.LessThan && lexer.Current.Type == TokenType.Parameter && lexer.Current.Value.SequenceEqual("@"))
                     {
-                        op = SqlBinaryOperator.JsonContainedBy;
+                        op = SqlBinaryOperator.ContainedBy;
                         extraTokens = 1;
                         return true;
                     }

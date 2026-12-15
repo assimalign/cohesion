@@ -66,12 +66,12 @@ internal static class SqlPartialIndexPredicate
         => Bind(table, index, collation, functions, cancellationToken, out _);
 
     internal static SqlBoundExpression Bind(SqlCatalogTable table, SqlCatalogIndex index,
-        Collation collation, SqlFunctionEnvironment functions, CancellationToken cancellationToken, out bool containsJsonbOperator)
+        Collation collation, SqlFunctionEnvironment functions, CancellationToken cancellationToken, out bool requiresSeparateSeekKey)
     {
         var expression = SqlPersistedExpression.Load(index.Predicate!, index.Name);
         var scope = Scope(table, collation, functions, cancellationToken);
         var columns = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        bool usesJsonb = false;
+        bool mayUseArrayOrJsonbOperators = false;
         try
         {
             SqlDefinitionBinder.PinCalls(expression, scope, index.PredicateFunctionCalls);
@@ -79,7 +79,8 @@ internal static class SqlPartialIndexPredicate
         }
         catch (DatabaseException failure)
         { throw new SqlCatalogException("CS06059", ErrorMessages.PartialPredicateDependencies, failure); }
-        containsJsonbOperator = usesJsonb || SqlDefinitionBinder.CallsJsonbOperator(index.PredicateFunctionCalls, functions);
+        requiresSeparateSeekKey = mayUseArrayOrJsonbOperators ||
+            SqlDefinitionBinder.CallsFunctionWithArrayOrJsonbOperators(index.PredicateFunctionCalls, functions);
         if (!columns.SetEquals(index.PredicateColumns))
         { throw new SqlCatalogException("CS06059", ErrorMessages.PartialPredicateDependencies); }
         try
@@ -120,8 +121,8 @@ internal static class SqlPartialIndexPredicate
         void Collect(SqlExpression node)
         {
             RuntimeHelpers.EnsureSufficientExecutionStack();
-            usesJsonb |= SqlPlanner.UsesArraySyntax(node) || node is SqlBinaryExpression binary &&
-                (SqlJsonbOperators.IsOperator(binary.Operator) || binary.Operator == SqlBinaryOperator.Concat &&
+            mayUseArrayOrJsonbOperators |= SqlPlanner.MayUseArraySyntax(node) || node is SqlBinaryExpression binary &&
+                (SqlJsonbOperators.IsContainmentOrExistence(binary.Operator) || binary.Operator == SqlBinaryOperator.Concat &&
                     scope.StaticTypeOf(binary) == DatabaseType.Array);
             if (node is SqlColumnReferenceExpression column) { columns.Add(table.Columns[scope.ResolveColumn(column)].Name); }
             foreach (var child in SqlPlanner.Children(node)) { Collect(child); }

@@ -627,7 +627,7 @@ internal sealed partial class SqlExpressionEvaluator
         if (expression is SqlJsonFunctionExpression) { return new SqlCollationCandidate(_defaultCollation, 1); }
         if (expression is SqlIsJsonExpression) { return default; }
         if (expression is SqlArraySubscriptExpression subscript) { return FindCollation(subscript.Operand, bound); }
-        if (expression is SqlBinaryExpression array && ArrayComparison(array.Operator)) { return default; }
+        if (expression is SqlBinaryExpression binary && IsContainmentOrDoubleAmpersand(binary.Operator)) { return default; }
         if (expression is SqlFunctionCallExpression arrayCall && SqlArrayFunction.IsName(arrayCall.FunctionName) &&
             StaticCallType(arrayCall) is not (DatabaseType.Array or DatabaseType.String)) { return default; }
         if (expression is SqlBinaryExpression json && SqlJsonAccess.IsOperator(json.Operator))
@@ -959,11 +959,11 @@ internal sealed partial class SqlExpressionEvaluator
 
         try
         {
-            if (ArrayComparison(binary.Operator) && leftValue is SqlArray first && rightValue is SqlArray second)
+            if (IsContainmentOrDoubleAmpersand(binary.Operator) && leftValue is SqlArray first && rightValue is SqlArray second)
             {
-                bool reversed = binary.Operator == SqlBinaryOperator.JsonContainedBy;
+                bool reversed = binary.Operator == SqlBinaryOperator.ContainedBy;
                 return Box(SqlArrayOperations.Contains(reversed ? second : first, reversed ? first : second,
-                    binary.Operator == SqlBinaryOperator.ArrayOverlap, collation, SqlJsonPathExecution.ForExpression(_cancellationToken)));
+                    binary.Operator == SqlBinaryOperator.DoubleAmpersand, collation, SqlJsonPathExecution.ForExpression(_cancellationToken)));
             }
             return binary.Operator switch
             {
@@ -976,7 +976,7 @@ internal sealed partial class SqlExpressionEvaluator
                 SqlBinaryOperator.Add or SqlBinaryOperator.Subtract or SqlBinaryOperator.Multiply
                     or SqlBinaryOperator.Divide or SqlBinaryOperator.Modulo => Arithmetic(binary.Operator, leftValue, rightValue),
                 SqlBinaryOperator.Concat => SqlCastText.Format(leftValue) + SqlCastText.Format(rightValue),
-                SqlBinaryOperator.JsonContains or SqlBinaryOperator.JsonContainedBy or SqlBinaryOperator.JsonExists
+                SqlBinaryOperator.Contains or SqlBinaryOperator.ContainedBy or SqlBinaryOperator.JsonExists
                     or SqlBinaryOperator.JsonExistsAny or SqlBinaryOperator.JsonExistsAll => Box(SqlJsonbOperators.Evaluate(
                         binary.Operator, leftValue, rightValue, binary.Location, SqlJsonPathExecution.ForExpression(_cancellationToken))),
                 _ => throw new SqlPlanningException("CS05013", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.EvaluatorEvaluateBinarySqlPlanning, binary.Operator), binary.Location),

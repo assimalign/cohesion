@@ -89,14 +89,14 @@ public enum SqlBinaryOperator
     RegexNotMatchInsensitive,
 
     /// <summary>
-    /// JSONB or array containment (<c>@&gt;</c>).
+    /// For JSONB values or arrays, <c>@&gt;</c> tests whether the left operand contains the right operand.
     /// </summary>
-    JsonContains,
+    Contains,
 
     /// <summary>
-    /// JSONB or array inverse containment (<c>&lt;@</c>).
+    /// For JSONB values or arrays, <c>&lt;@</c> tests whether the left operand is contained in the right operand.
     /// </summary>
-    JsonContainedBy,
+    ContainedBy,
 
     /// <summary>
     /// JSONB top-level string or key existence (<c>?</c>).
@@ -114,9 +114,9 @@ public enum SqlBinaryOperator
     JsonExistsAll,
 
     /// <summary>
-    /// Array overlap or full-text query conjunction (<c>&amp;&amp;</c>), according to the operand types.
+    /// <c>&amp;&amp;</c> tests two arrays for overlap or forms the conjunction of two full-text queries.
     /// </summary>
-    ArrayOverlap,
+    DoubleAmpersand,
 
     /// <summary>
     /// Full-text match (@@).

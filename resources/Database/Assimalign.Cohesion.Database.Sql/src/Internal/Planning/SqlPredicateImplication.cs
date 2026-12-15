@@ -96,8 +96,9 @@ internal static class SqlPredicateImplication
         }
         return expression switch
         {
-            SqlBoundBinary binary when IsStrictComparison(binary.Operator) || SqlJsonbOperators.IsOperator(binary.Operator) ||
-                binary.Operator == SqlBinaryOperator.ArrayOverlap => IsNull(binary.Left) || IsNull(binary.Right),
+            SqlBoundBinary binary when IsStrictComparison(binary.Operator) ||
+                SqlJsonbOperators.IsContainmentOrExistence(binary.Operator) || binary.Operator == SqlBinaryOperator.DoubleAmpersand
+                => IsNull(binary.Left) || IsNull(binary.Right),
             SqlBoundQuantifiedArrayComparison quantified => IsNull(quantified.Array) ||
                 quantified.Quantifier != SqlComparisonQuantifier.All && IsNull(quantified.Operand),
             SqlBoundIsNull { IsNegated: true } test => IsNull(test.Operand),
@@ -116,7 +117,8 @@ internal static class SqlPredicateImplication
             {
                 SqlBoundArraySubscript slice => IsNull(slice.Operand) || IsNull(slice.LowerBound) || IsNull(slice.UpperBound),
                 SqlBoundArrayCall { IsConcat: true, Name: "ARRAY_CAT" } cat => IsNull(cat.Arguments[0]) && IsNull(cat.Arguments[1]),
-                SqlBoundBinary binary when SqlJsonbOperators.IsOperator(binary.Operator) || binary.Operator == SqlBinaryOperator.ArrayOverlap
+                SqlBoundBinary binary when SqlJsonbOperators.IsContainmentOrExistence(binary.Operator) ||
+                    binary.Operator == SqlBinaryOperator.DoubleAmpersand
                     => IsNull(binary.Left) || IsNull(binary.Right),
                 SqlBoundQuantifiedArrayComparison quantified => IsNull(quantified.Array),
                 _ => operand is not null && IsColumn(operand),
@@ -402,8 +404,8 @@ internal static class SqlPredicateImplication
         SqlBinaryOperator.Equal => "=", SqlBinaryOperator.NotEqual => "<>",
         SqlBinaryOperator.GreaterThan => ">", SqlBinaryOperator.GreaterOrEqual => ">=",
         SqlBinaryOperator.LessThan => "<", SqlBinaryOperator.LessOrEqual => "<=",
-        SqlBinaryOperator.ArrayOverlap => "&&",
-        _ when SqlJsonbOperators.IsOperator(op) => SqlJsonbOperators.Text(op),
+        SqlBinaryOperator.DoubleAmpersand => "&&",
+        _ when SqlJsonbOperators.IsContainmentOrExistence(op) => SqlJsonbOperators.Text(op),
         _ => op.ToString(),
     };
 }

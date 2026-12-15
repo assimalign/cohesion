@@ -365,8 +365,9 @@ internal sealed partial class SqlExpressionEvaluator
                 };
             case SqlBinaryExpression { Operator: SqlBinaryOperator.QueryPhrase }:
                 return DatabaseType.String;
-            case SqlBinaryExpression { Operator: SqlBinaryOperator.ArrayOverlap } overlap:
-                return StaticTypeOf(overlap.Left) == DatabaseType.Array || StaticTypeOf(overlap.Right) == DatabaseType.Array
+            case SqlBinaryExpression { Operator: SqlBinaryOperator.DoubleAmpersand } doubleAmpersand:
+                return StaticTypeOf(doubleAmpersand.Left) == DatabaseType.Array ||
+                    StaticTypeOf(doubleAmpersand.Right) == DatabaseType.Array
                     ? DatabaseType.Boolean : DatabaseType.String;
             case SqlBinaryExpression { Operator: SqlBinaryOperator.Concat } concat:
                 return StaticTypeOf(concat.Left) == DatabaseType.Array || StaticTypeOf(concat.Right) == DatabaseType.Array

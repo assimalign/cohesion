@@ -105,7 +105,7 @@ internal sealed partial class SqlExpressionEvaluator
 
         string op = binary.Operator switch
         {
-            SqlBinaryOperator.ArrayOverlap => "&&",
+            SqlBinaryOperator.DoubleAmpersand => "&&",
             SqlBinaryOperator.QueryPhrase => "<->",
             _ => "||",
         };

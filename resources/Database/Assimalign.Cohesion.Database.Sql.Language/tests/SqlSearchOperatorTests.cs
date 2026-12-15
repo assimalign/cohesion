@@ -20,13 +20,13 @@ public sealed class SqlSearchOperatorTests
     /// <param name="tokens">The expected sequence of token values.</param>
     /// <param name="expected">The operator represented in the syntax tree.</param>
     [Theory(DisplayName = "Cohesion Test [Sql.Language] - Search, array and JSON operators preserve token boundaries")]
-    [InlineData("a&&b", "a & & b", SqlBinaryOperator.ArrayOverlap)]
+    [InlineData("a&&b", "a & & b", SqlBinaryOperator.DoubleAmpersand)]
     [InlineData("a&b", "a & b", SqlBinaryOperator.BitwiseAnd)]
     [InlineData("a@@q", "a @@ q", SqlBinaryOperator.TextMatch)]
     [InlineData("a@@@p", "a @@ @p", SqlBinaryOperator.TextMatch)]
-    [InlineData("a@>b", "a @ > b", SqlBinaryOperator.JsonContains)]
-    [InlineData("a<@ b", "a < @ b", SqlBinaryOperator.JsonContainedBy)]
-    [InlineData("a<@@p", "a < @ @p", SqlBinaryOperator.JsonContainedBy)]
+    [InlineData("a@>b", "a @ > b", SqlBinaryOperator.Contains)]
+    [InlineData("a<@ b", "a < @ b", SqlBinaryOperator.ContainedBy)]
+    [InlineData("a<@@p", "a < @ @p", SqlBinaryOperator.ContainedBy)]
     [InlineData("a<@p", "a < @p", SqlBinaryOperator.LessThan)]
     [InlineData("a<->b", "a < -> b", SqlBinaryOperator.QueryPhrase)]
     [InlineData("a<b", "a < b", SqlBinaryOperator.LessThan)]

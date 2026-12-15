@@ -292,7 +292,7 @@ public sealed class SqlJsonbOperatorTests
         using var work = new SqlJsonPathExecution();
 
         var failure = Should.Throw<DatabaseException>(() =>
-            SqlJsonbOperators.Evaluate(SqlBinaryOperator.JsonContains, invalid, candidate, null, work));
+            SqlJsonbOperators.Evaluate(SqlBinaryOperator.Contains, invalid, candidate, null, work));
 
         failure.Diagnostics[0].Code.ShouldBe("CS02078");
         work.Reserved.ShouldBe(0);
