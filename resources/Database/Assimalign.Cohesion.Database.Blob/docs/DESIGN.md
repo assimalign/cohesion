@@ -1641,7 +1641,8 @@ purge horizon too, so selection can stop without walking that obsolete suffix. I
 prefix remains, the directory value is detached without visiting its obsolete references.
 These rules assume the engine's single-writer handoff and conflict validation.
 
-Each lookup also spends any remainder of its three-read current-reader budget on at most two
+A container lookup with one version checks its only reference during selection and skips the
+cleanup sweep. Other lookups use the remainder of the three-read budget for at most two
 rotating cleanup probes. After every full model worker purge pass, the model-local catalog pass
 takes its monitor outside the coordinator apply gate and checks at most 128 references,
 round-robin across all directory keys. Repeated passes retire idle histories without any lookup

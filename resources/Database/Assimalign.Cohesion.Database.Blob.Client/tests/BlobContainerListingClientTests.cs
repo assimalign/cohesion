@@ -218,7 +218,8 @@ public sealed class BlobContainerListingClientTests
     public async Task GetContainersAsync_ManyContainers_ShouldYieldBeforeCompletionWithinClientAllocationBudget()
     {
         const int count = 5_000;
-        const int bytesPerRow = 1_024;
+        // About 210 bytes per row including the bounded channel. Allow for producer/consumer scheduling.
+        const int bytesPerRow = 352;
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var token = timeout.Token;
         await using var listener = await ListenAsync(tcp: false, token);
@@ -242,7 +243,7 @@ public sealed class BlobContainerListingClientTests
         }, token);
         await using var connection = await client.ConnectAsync(token);
 
-        long start = GC.GetTotalAllocatedBytes(precise: true);
+        long start = 0;
         int rows = 0;
         await foreach (var row in connection.GetContainersAsync(token))
         {
@@ -254,14 +255,18 @@ public sealed class BlobContainerListingClientTests
             if (++rows == 1)
             {
                 firstDelivered.SetResult();
+                // The in-memory pipe can hold the rest of the script. Wait for the writer to
+                // finish before counting both the client worker and the consumer across threads.
+                await peer.WaitAsync(token);
+                start = GC.GetTotalAllocatedBytes(precise: true);
             }
         }
         long allocated = GC.GetTotalAllocatedBytes(precise: true) - start;
-        await peer.WaitAsync(token);
 
         rows.ShouldBe(count);
-        _output.WriteLine($"Client and scripted frame writer allocated {allocated} bytes for {rows} rows.");
-        allocated.ShouldBeLessThanOrEqualTo((long)count * bytesPerRow);
+        const int remainingRows = count - 1;
+        _output.WriteLine($"Client allocated {allocated} bytes while consuming {remainingRows} remaining rows.");
+        allocated.ShouldBeLessThanOrEqualTo((long)remainingRows * bytesPerRow);
     }
 
     private static async Task<IDuplexConnectionListener> ListenAsync(bool tcp, CancellationToken token)
