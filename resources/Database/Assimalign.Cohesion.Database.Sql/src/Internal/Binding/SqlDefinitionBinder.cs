@@ -405,6 +405,8 @@ internal static class SqlDefinitionBinder
     {
         var value = scope.Bind(expression);
         if (result.Enum is { } type) { return scope.BindEnum(expression, value, type); }
+        if (result.Storage.Type is DatabaseType.String or DatabaseType.Character)
+        { value = scope.BindTextArgument(expression, value); }
         var source = scope.StaticTypeOf(expression);
         return BindArrayResult(name, result, source, source == DatabaseType.Array ? scope.ElementOf(expression)?.Type : null,
             value, environment, collation, expression.Location) ?? value;

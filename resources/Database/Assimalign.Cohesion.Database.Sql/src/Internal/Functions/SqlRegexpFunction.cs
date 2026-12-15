@@ -93,6 +93,8 @@ internal sealed class SqlRegexpFunction : SqlScalarFunction
             { throw new SqlPlanningException("CS01006", ErrorMessages.RegexScanArguments, call.Location); }
         }
         var arguments = evaluator.BindArguments(call.Arguments, out var collation);
+        for (int i = 0; i < arguments.Length; i++)
+        { arguments[i] = evaluator.BindTextArgument(call.Arguments[i], arguments[i]); }
         evaluator.ValidateRegexScan(call, name, arguments, collation);
         var type = split ? SqlArrayFunction.TextElement : new DatabaseTypeInfo(DatabaseType.Array, elementType: SqlArrayFunction.TextElement);
         return new SqlTableFunction([new(type)], arguments, Scan);

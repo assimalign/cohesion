@@ -387,6 +387,18 @@ public readonly struct SqlValue : IEquatable<SqlValue>
     private static void ThrowNullCompared(bool leftIsNull)
         => throw new ArgumentException(ErrorMessages.SqlValueThrowNullComparedArgument, leftIsNull ? "left" : "right");
 
+    // Check the evaluated expression before the String tag can make an enum
+    // look like a fully coerced argument. Polymorphic inputs retain the value.
+    internal static SqlValue FromArgument(object? value, SqlFunction function, int index)
+    {
+        if (value is SqlEnumValue label && function.ParameterAt(index) is { IsPseudo: false } target &&
+            !string.Equals(target.Enum?.Name, label.TypeName, StringComparison.OrdinalIgnoreCase))
+        {
+            throw SqlEnumOperations.UnexpectedResult(function.Name, label, target);
+        }
+        return FromObject(value);
+    }
+
     /// <summary>
     /// Converts a value of the engine's row representation: <see langword="null"/> or a boxed value
     /// of a storage CLR type. The box is kept, so <see cref="ToObject"/> hands the same object back

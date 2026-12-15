@@ -13,10 +13,10 @@ internal sealed partial class SqlExpressionEvaluator
     private SqlBoundExpression BindRegex(SqlExpression syntax, SqlExpression operandSyntax, SqlExpression patternSyntax,
         SqlExpression? escapeSyntax, bool similar, bool ignoreCase, bool negated, out SqlCollationCandidate collation, bool statisticsInput)
     {
-        var operand = BindText(operandSyntax, out var operandCollation);
-        var pattern = BindText(patternSyntax, out var patternCollation);
+        var operand = BindRegexText(operandSyntax, out var operandCollation);
+        var pattern = BindRegexText(patternSyntax, out var patternCollation);
         SqlCollationCandidate escapeCollation = default;
-        var escape = escapeSyntax is not null ? BindText(escapeSyntax, out escapeCollation)
+        var escape = escapeSyntax is not null ? BindRegexText(escapeSyntax, out escapeCollation)
             : similar ? new SqlBoundConstant("\\") : null;
         collation = CollationOf(syntax, [operandCollation, patternCollation, escapeCollation]);
         var effective = SqlBoundCollation.Of(operandCollation,
@@ -49,9 +49,9 @@ internal sealed partial class SqlExpressionEvaluator
         catch (SqlExecutionException exception) { throw exception.At(syntax.Location); }
         return new SqlBoundRegex(operand, pattern, escape, ignoreCase, negated, effective, syntax.Location);
 
-        SqlBoundExpression BindText(SqlExpression expression, out SqlCollationCandidate candidate)
+        SqlBoundExpression BindRegexText(SqlExpression expression, out SqlCollationCandidate candidate)
         {
-            var bound = Bind(expression, out candidate, statisticsInput: statisticsInput);
+            var bound = BindText(expression, out candidate, statisticsInput);
             if (StaticTypeOf(expression) is not (DatabaseType.String or DatabaseType.Character or DatabaseType.Null)
                 || bound is SqlBoundParameter { Value: not (null or string or SqlCharacter) })
             { throw new SqlPlanningException("CS02087", ErrorMessages.RegexTextRequired, syntax.Location); }
@@ -105,7 +105,7 @@ internal sealed partial class SqlExpressionEvaluator
             if (deferParameters && HasRegexParameter(arguments[index])) { continue; }
             if (!TryRegexConstant(arguments[index], out var value, scalar: true)) { continue; }
             if (value is null) { return; }
-            fixedValues[index] = deferParameters && value is SqlEnumValue label ? label.Label.Text : value;
+            fixedValues[index] = value;
         }
         if (collation.IsFixed) { SqlRegexCache.ValidateCollation(collation.Resolve(null)); }
         for (int index = 2; index < arguments.Length; index++)

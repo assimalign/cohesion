@@ -451,8 +451,8 @@
     <value>The statistical aggregate result is outside its numeric type range.</value>
   </data>
   <data name="DistinctOrderingArgument" xml:space="preserve"><value>In an aggregate with DISTINCT, ORDER BY expressions must appear in the argument list.</value></data>
-  <data name="StringAggregateTypeHint" xml:space="preserve"><value> Use CAST(... AS TEXT) for non-text inputs; the delimiter must be a string constant or parameter.</value></data>
-  <data name="StringAggregateDelimiter" xml:space="preserve"><value>STRING_AGG/LISTAGG delimiter must be a string constant or parameter known at plan time.</value></data>
+  <data name="StringAggregateTypeHint" xml:space="preserve"><value> Use CAST(... AS TEXT) for non-text inputs. The delimiter must be a string constant, a parameter or an enum label.</value></data>
+  <data name="StringAggregateDelimiter" xml:space="preserve"><value>STRING_AGG/LISTAGG delimiter must be a string constant, a parameter or an enum label.</value></data>
   <data name="ListaggRequiresWithinGroup" xml:space="preserve"><value>LISTAGG requires WITHIN GROUP (ORDER BY keys) and does not accept an inner ORDER BY.</value></data>
   <data name="ViewColumnChanged" xml:space="preserve"><value>View '{0}.{1}' cannot be bound because a recorded column identity changed.</value></data>
   <data name="ReturningAggregate" xml:space="preserve"><value>Aggregate functions are not allowed in RETURNING.</value></data>
@@ -1261,6 +1261,7 @@
   <data name="EnumLabelDuplicate" xml:space="preserve"><value>Duplicate enum label '{0}'.</value></data>
   <data name="EnumOrderLimit" xml:space="preserve"><value>The enum order key would exceed 32 bytes.</value></data>
   <data name="EnumLabelUnknown" xml:space="preserve"><value>Invalid input value for enum {0} (22P02) — '{1}'.</value></data>
+  <data name="UnexpectedEnumResult" xml:space="preserve"><value>Expression '{0}' returned an enum of type '{1}' where {2} was expected.</value></data>
   <data name="EnumMismatch" xml:space="preserve"><value>An enum requires a label or a value of the same enum type.</value></data>
   <data name="EnumTypeMissing" xml:space="preserve"><value>Enum type '{0}' does not exist.</value></data>
   <data name="EnumAlterUnsupported" xml:space="preserve"><value>Changing the type of an enum column or converting a column to an enum is unsupported.</value></data>

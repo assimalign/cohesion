@@ -288,7 +288,7 @@ internal sealed partial class SqlExpressionEvaluator
             {
                 var type = StaticTypeOf(syntax[i]);
                 if (type != DatabaseType.Null && !IsArrayText(type)) { throw ArrayOperandError(syntax[i]); }
-                args[i] = BindArrayScalar(syntax[i], args[i], SqlArrayFunction.TextElement, type);
+                args[i] = BindArrayScalar(syntax[i], BindTextArgument(syntax[i], args[i]), SqlArrayFunction.TextElement, type);
             }
             else if (name == "ARRAY_LENGTH" && i == 1 || name == "ARRAY_POSITION" && i == 2)
             {
