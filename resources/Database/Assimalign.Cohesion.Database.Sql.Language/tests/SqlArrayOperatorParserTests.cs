@@ -113,6 +113,16 @@ public sealed class SqlArrayOperatorParserTests
         RoundTrip(select);
     }
 
+    [Theory(DisplayName = "Cohesion Test [Sql.Language] - Persisted array expressions retain their rendered form")]
+    [InlineData("ARRAY[1,NULL,3]::INT[] || '{4}'::INTEGER[]")]
+    [InlineData("(regexp_match(s, '(a)'))[1] = ANY (regexp_split_to_array(s, ','))")]
+    [InlineData("array_to_json(array_append(a[1:], NULL))")]
+    [InlineData("to_json(ARRAY(SELECT v FROM unnest(a) AS u(v) ORDER BY v))")]
+    [InlineData("array_agg(v ORDER BY n) FILTER (WHERE v IS NOT NULL)")]
+    [InlineData("a[:] @> ARRAY[3] AND a[:2] && '{1}'::INT[]")]
+    public void Parse_PersistedArray_ShouldRenderCanonicalSql(string expression)
+        => RoundTrip(Parse("SELECT " + expression + " FROM t"));
+
     private static SqlSelectExpression Parse(string sql)
     {
         var statement = new SqlQueryParser().Parse(sql.TrimEnd(';') + ";").ShouldBeOfType<SqlQueryStatement>();

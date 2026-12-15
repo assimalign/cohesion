@@ -262,6 +262,29 @@ public sealed class SqlObjectOwnershipTests
         (await RowsAsync(session, indexOwner, token)).ShouldBeEmpty();
     }
 
+    [Fact(DisplayName = "Cohesion Test [Sql] - Script ownership protects array columns, views and overloads")]
+    public async Task ExecuteAsync_ArrayDefinitions_ShouldRequireTheirOwningSchema()
+    {
+        var token = TestTimeout.Token();
+        var builder = SqlDatabaseEngine.CreateBuilder("array-ownership");
+        builder.AddDatabase("app", database => database.Script("arrays", """
+            CREATE TABLE items (a INTEGER[] DEFAULT ARRAY[1]);
+            CREATE VIEW stored_items AS SELECT ARRAY[1] AS a;
+            CREATE FUNCTION retain(a INTEGER[]) RETURNS INTEGER[] IMMUTABLE RETURN a;
+            """));
+        await using var engine = await builder.BuildAsync(token);
+        var database = await engine.OpenDatabaseAsync("app", token);
+        await using var session = await database.CreateSessionAsync(token);
+
+        await AssertLockedAsync(session, "ALTER TABLE items ALTER a TYPE BIGINT[]", "app", token);
+        await AssertLockedAsync(session, "ALTER TABLE items ALTER a SET DEFAULT ARRAY[2]", "app", token);
+        await AssertLockedAsync(session, "CREATE OR REPLACE VIEW stored_items AS SELECT ARRAY[2] AS a", "app", token);
+        await AssertLockedAsync(session, "CREATE OR REPLACE FUNCTION retain(a INTEGER[]) RETURNS INTEGER[] IMMUTABLE RETURN a || 2", "app", token);
+        await ExecuteAsync(session, "CREATE FUNCTION retain(a TEXT[]) RETURNS TEXT[] IMMUTABLE RETURN a", token);
+        await ExecuteAsync(session, "DROP FUNCTION retain(TEXT[])", token);
+        await AssertLockedAsync(session, "DROP FUNCTION retain(INTEGER[])", "app", token);
+    }
+
     private static SqlDatabaseEngineBuilder ProvisionedBuilder(string? root = null)
     {
         var builder = ReopenBuilder(root);

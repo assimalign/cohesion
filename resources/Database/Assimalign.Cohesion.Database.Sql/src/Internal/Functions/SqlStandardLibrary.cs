@@ -120,6 +120,8 @@ internal static class SqlStandardLibrary
         new SqlBuiltinScalarFunction("SETVAL", [SqlType.Any, SqlType.BigInt, SqlType.Boolean], SqlType.BigInt, SqlFunctionVolatility.Volatile),
         new SqlBuiltinScalarFunction("LASTVAL", [], SqlType.BigInt, SqlFunctionVolatility.Volatile),
         new SqlBuiltinScalarFunction("GEN_RANDOM_UUID", [], SqlType.Uuid, SqlFunctionVolatility.Volatile),
+        new SqlJsonScalarFunction(new("TO_JSON", SqlType.Json)),
+        new SqlJsonScalarFunction(new("ARRAY_TO_JSON", SqlType.Json)),
         new SqlJsonScalarFunction(new("TO_JSONB", SqlType.Jsonb)),
         new SqlJsonScalarFunction(new("JSONB_BUILD_OBJECT", SqlType.Jsonb)),
         new SqlJsonScalarFunction(new("JSONB_BUILD_ARRAY", SqlType.Jsonb)),

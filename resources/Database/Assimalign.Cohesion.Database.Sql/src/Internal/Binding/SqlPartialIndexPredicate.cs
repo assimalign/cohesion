@@ -158,6 +158,13 @@ internal static class SqlPartialIndexPredicate
             { slots |= 1u << (int)SqlCastConverter.DispatchType(DatabaseType.Null, (DatabaseType)type); }
         }
         var operandType = scope.StaticTypeOf(operand);
+        if (target.Storage.ElementType is not null)
+        {
+            // Array input consumes text directly. An array conversion dispatches
+            // on the source element, whose conversion must also be immutable.
+            slots = operandType != DatabaseType.Array ? 0 :
+                scope.ElementOf(operand) is { } element ? 1u << (int)element.Type : uint.MaxValue;
+        }
         if (operandType is DatabaseType.Json or DatabaseType.JsonBinary)
         { slots |= 1u << (int)SqlCastConverter.DispatchType(operandType, operandType); }
         for (int slot = 0; slot < conversions.Length; slot++)

@@ -319,7 +319,7 @@
   <data name="ForeignKeyColumnTypes" xml:space="preserve"><value>FOREIGN KEY '{0}' requires matching column types.</value></data>
   <data name="ForeignKeyColumnCollations" xml:space="preserve"><value>FOREIGN KEY '{0}' requires matching column collations.</value></data>
   <data name="ForeignKeyUniqueRequired" xml:space="preserve"><value>FOREIGN KEY '{0}' must reference a primary key or unique index.</value></data>
-  <data name="CheckExpressionInvalid" xml:space="preserve"><value>CHECK requires deterministic row expressions without parameters, subqueries, or casts.</value></data>
+  <data name="CheckExpressionInvalid" xml:space="preserve"><value>CHECK requires deterministic row expressions without parameters or subqueries and permits casts only in array expressions.</value></data>
   <data name="CheckFunctionUnsupported" xml:space="preserve"><value>Function '{0}' is not supported in CHECK.</value></data>
   <data name="CheckFunctionVolatility" xml:space="preserve"><value>Function '{0}' is {1}, and a CHECK admits only IMMUTABLE functions. Register the function as SqlFunctionVolatility.Immutable if its result depends on nothing but its arguments.</value></data>
   <data name="PlanNotExecutable" xml:space="preserve"><value>Plan {0} is not executable.</value></data>
@@ -1236,6 +1236,8 @@
   <data name="UnnestArguments" xml:space="preserve"><value>UNNEST requires one or more typed arrays.</value></data>
   <data name="ArrayCount" xml:space="preserve"><value>An array can contain at most 65,535 elements.</value></data>
   <data name="InvalidArray" xml:space="preserve"><value>Invalid one-dimensional SQL array or incompatible element type.</value></data>
+  <data name="ArrayJsonCast" xml:space="preserve"><value>Cannot cast an array directly to JSON or JSONB. Use array_to_json or to_json for JSON and to_jsonb for JSONB.</value></data>
+  <data name="JsonArrayCast" xml:space="preserve"><value>Cannot cast JSON or JSONB directly to an array. Construct the array from scalar values with ARRAY(SELECT ...). The reverse conversion uses array_to_json or to_jsonb.</value></data>
   <data name="ArrayUnsupported" xml:space="preserve"><value>This operation does not support SQL arrays.</value></data>
   <data name="ArrayOperandTypes" xml:space="preserve"><value>Array operands and elements must have compatible SQL types.</value></data>
   <data name="ArrayIndexType" xml:space="preserve"><value>An array index, dimension or start position must be coercible to INTEGER.</value></data>
