@@ -389,7 +389,8 @@ public sealed class SqlType : IEquatable<SqlType>
     /// <param name="other">The other type.</param>
     /// <returns><see langword="true"/> when a signature cannot tell them apart.</returns>
     internal bool IsSameParameterType(SqlType other)
-        => IsPseudo || other.IsPseudo ? ReferenceEquals(this, other) : Storage.Type == other.Storage.Type;
+        => IsPseudo || other.IsPseudo ? ReferenceEquals(this, other) :
+            Storage.Type == other.Storage.Type && Storage.ElementType?.Type == other.Storage.ElementType?.Type;
 
     /// <summary>Names a storage type the way a diagnostic names a function's argument.</summary>
     /// <param name="type">The storage type; <see cref="DatabaseType.Null"/> for an argument whose type is not known.</param>

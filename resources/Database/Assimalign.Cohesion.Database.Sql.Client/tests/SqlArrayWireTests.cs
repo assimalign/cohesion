@@ -182,4 +182,29 @@ public sealed class SqlArrayWireTests
             row[3].ShouldBe(true);
         }
     }
+
+    [Theory(DisplayName = "Cohesion Test [Sql.Client] - Array views and SQL functions preserve the element type over both transports")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task QueryAsync_ArrayViewAndFunction_ShouldRetainMetadata(bool tcp)
+    {
+        await using var harness = await SqlClientTestHarness.StartAsync(tcp: tcp);
+        var token = SqlClientTestHarness.Timeout(30);
+        await using var connection = await harness.Client.ConnectAsync(token);
+        await connection.ExecuteAsync("CREATE VIEW entries AS SELECT ARRAY[3,NULL,5] AS a", cancellationToken: token);
+        await connection.ExecuteAsync("CREATE FUNCTION add_item(a INT[]) RETURNS INT[] IMMUTABLE RETURN array_append(a,7)", cancellationToken: token);
+
+        var result = await connection.QueryAsync("SELECT a, add_item(a), add_item(@p) FROM entries",
+            new Dictionary<string, object?> { ["p"] = new int?[] { null, 9 } }, token);
+
+        foreach (var column in result.Columns)
+        {
+            column.Type.ShouldBe(DatabaseType.Array);
+            column.ElementType.ShouldBe(DatabaseType.Int32);
+        }
+        var row = result.ShouldHaveSingleItem();
+        row[0].ShouldBeOfType<int?[]>().ShouldBe(new int?[] { 3, null, 5 });
+        row[1].ShouldBeOfType<int?[]>().ShouldBe(new int?[] { 3, null, 5, 7 });
+        row[2].ShouldBeOfType<int?[]>().ShouldBe(new int?[] { null, 9, 7 });
+    }
 }

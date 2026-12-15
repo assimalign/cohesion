@@ -20,9 +20,12 @@ internal sealed partial class SqlPlanExecutor
         bool isVirtual = false, int offset = 0)
     {
         var column = table.Columns[ordinal];
-        if (column.Type.Type == DatabaseType.Array) { throw new SqlPlanningException("CK00001", ErrorMessages.ArrayUnsupported); }
-        if (declaration is not null) { SqlPlanner.RefuseStoredArray(declaration, table.Columns); }
         isVirtual |= column.IsVirtual;
+        if (isVirtual)
+        {
+            if (column.Type.Type == DatabaseType.Array) { throw new SqlPlanningException("CK00001", ErrorMessages.ArrayUnsupported); }
+            if (declaration is not null) { SqlPlanner.RefuseStoredArray(declaration, table.Columns); }
+        }
         if (isVirtual && column.DomainName is not null) { throw VirtualExpression(); }
         var expression = declaration ?? SqlPersistedExpression.Load(column.Generation!.Text, column.Name);
         var scope = new SqlExpressionEvaluator(table.Columns, null, defaultCollation: collation, functions: functions,
@@ -37,7 +40,7 @@ internal sealed partial class SqlPlanExecutor
         var target = (column.DomainName is { } name ? functions.Types.Find(name) : null) ?? SqlType.ForStorage(column.Type);
         var value = SqlPlanner.BindAssignment(scope.Bind(expression), scope.StaticTypeOf(expression), scope.SourceDomain(expression),
             target, column.Name, expression is SqlLiteralExpression { LiteralType: SqlLiteralType.String or SqlLiteralType.Null },
-            functions, collation, generated: true);
+            functions, collation, target.Storage.ElementType is null ? null : scope.ElementOf(expression), generated: true);
         if (isVirtual && functions.Types.HasApplicationCasts)
         {
             SqlPartialIndexPredicate.ValidateConversions(value.Casts, target, expression, scope, expression.Location);

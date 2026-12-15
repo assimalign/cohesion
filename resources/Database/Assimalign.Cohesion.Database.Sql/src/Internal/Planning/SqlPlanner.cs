@@ -1266,8 +1266,6 @@ internal sealed partial class SqlPlanner
 
     private string? ResolveDefaultLiteral(SqlExpression expression, SqlType type, string columnName, string table)
     {
-        if (type.Storage.Type == DatabaseType.Array) { throw new SqlPlanningException("CK00001", ErrorMessages.ArrayUnsupported, expression.Location); }
-        RefuseStoredArray(expression);
         if (SqlSequenceDefault.IsCandidate(expression))
         {
             var sequence = SqlSequenceDefault.Resolve(_catalog, expression);
@@ -1524,10 +1522,6 @@ internal sealed partial class SqlPlanner
                 ErrorMessages.ColumnNullabilityConflict, change.Column.ColumnName));
         }
         var type = ResolveColumnType(change.Column);
-        if (previous.Type.Type == DatabaseType.Array || type.Storage.Type == DatabaseType.Array)
-        {
-            throw new SqlPlanningException("CK00001", ErrorMessages.ArrayUnsupported);
-        }
         if (previous.Identity is not null && previous.Type.Type != type.Storage.Type)
         {
             // The existing full-definition identity contract remains validation-only;
@@ -1946,6 +1940,10 @@ internal sealed partial class SqlPlanner
         }
 
         var source = declared;
+        if (source == DatabaseType.Array && target.Storage.ElementType is { } destination &&
+            cast.Operand is not SqlArrayExpression && evaluator.ElementOf(cast.Operand) is { } element &&
+            element.Type != destination.Type && types.ResolveElementCast(element.Type, SqlType.ForStorage(destination)) is null)
+        { throw SqlEvaluationException.CannotCast(SqlType.NameOf(element.Type) + "[]", target); }
         if (source == target.Storage.Type)
         {
             return;

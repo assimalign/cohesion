@@ -309,20 +309,18 @@ public sealed class SqlArrayAggregateTests
         reader.LastStatementMetrics!.AccessPath.ShouldNotBe("seek:selected");
     }
 
-    [Theory(DisplayName = "Cohesion Test [Sql] - Stored array restrictions cover every scalar array form")]
-    [InlineData("ARRAY(SELECT 'a'::TEXT)", "CS01075", "CS01076", "CS03087")]
-    [InlineData("regexp_match('a','a')", "CK00001", "CK00001", "CK00001")]
-    [InlineData("regexp_split_to_array('a',',')", "CK00001", "CK00001", "CK00001")]
-    public async Task ExecuteAsync_StoredArray_ShouldRespectContext(string expression, string check, string defaultCode, string generated)
+    [Fact(DisplayName = "Cohesion Test [Sql] - Array queries persist only in query contexts")]
+    public async Task ExecuteAsync_StoredArrayQuery_ShouldRespectContext()
     {
         await using var engine = SqlDatabaseEngine.Create("array-context", new());
         var database = await engine.CreateDatabaseAsync("db");
         await using var session = await database.CreateSessionAsync();
-        string length = $"cardinality({expression})";
-        await Refuse($"CREATE VIEW array_view AS SELECT {length} AS n", "CK00001");
-        await Refuse($"CREATE TABLE c(n INT CHECK ({length}>0))", check);
-        await Refuse($"CREATE TABLE d(n INT DEFAULT {length})", defaultCode);
-        await Refuse($"CREATE TABLE g(n INT, m INT GENERATED ALWAYS AS ({length}) STORED)", generated);
+        const string length = "cardinality(ARRAY(SELECT 'a'::TEXT))";
+        await ExecuteAsync(session, $"CREATE VIEW array_view AS SELECT {length} AS n");
+        (await RowsAsync(session, "SELECT n FROM array_view")).ShouldHaveSingleItem()[0].ShouldBe(1);
+        await Refuse($"CREATE TABLE c(n INT CHECK ({length}>0))", "CS01075");
+        await Refuse($"CREATE TABLE d(n INT DEFAULT {length})", "CS01076");
+        await Refuse($"CREATE TABLE g(n INT, m INT GENERATED ALWAYS AS ({length}) STORED)", "CS03087");
         async Task Refuse(string sql, string code)
         {
             var failure = await Should.ThrowAsync<DatabaseException>(() => ExecuteAsync(session, sql));

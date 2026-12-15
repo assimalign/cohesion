@@ -198,11 +198,12 @@ public sealed class SqlArrayOperatorTests
     [InlineData("SELECT array_position(ARRAY[1],1,NULL)", "CS02099")]
     [InlineData("SELECT array_remove(ARRAY[1])", "CS01006")]
     [InlineData("UPDATE items SET a[1] = 3", "CK00001")]
-    [InlineData("CREATE TABLE guarded(a INT[] CHECK (1 = ANY (a)))", "CK00001")]
-    [InlineData("CREATE TABLE guarded(n INT DEFAULT cardinality(string_to_array('a',',')))", "CK00001")]
-    [InlineData("CREATE TABLE guarded(a INT[], n INT GENERATED ALWAYS AS (a[1]) STORED)", "CK00001")]
-    [InlineData("CREATE VIEW array_view AS SELECT string_to_array('a',',') AS a", "CK00001")]
-    [InlineData("CREATE FUNCTION new_array(n INT) RETURNS INT[] IMMUTABLE RETURN ARRAY[n] || 1", "CK00001")]
+    [InlineData("CREATE TABLE guarded(a INT[], n INT GENERATED ALWAYS AS (a[1]) VIRTUAL)", "CK00001")]
+    [InlineData("CREATE TABLE guarded(n INT, a INT[] GENERATED ALWAYS AS (ARRAY[n]) VIRTUAL)", "CK00001")]
+    [InlineData("SELECT array_to_json(ARRAY[1],TRUE)", "CS01006")]
+    [InlineData("SELECT array_to_json(1)", "CS01006")]
+    [InlineData("SELECT to_json(NULL)", "CS01006")]
+    [InlineData("COPY items FROM STDIN", "CK00001")]
     public async Task ExecuteAsync_UnsupportedArrayExpression_ShouldReportExpectedCode(string sql, string code)
     {
         await using var engine = SqlDatabaseEngine.Create("array-refusals", new());

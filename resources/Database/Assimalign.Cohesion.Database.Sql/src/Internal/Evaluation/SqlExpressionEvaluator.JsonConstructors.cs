@@ -24,9 +24,11 @@ internal sealed partial class SqlExpressionEvaluator
         for (int index = 0; index < arguments.Length; index++)
         {
             var argument = call.Arguments[index];
-            if (prototype.Name is "TO_JSONB" or "JSONB_AGG" && argument is SqlLiteralExpression { LiteralType: SqlLiteralType.String or SqlLiteralType.Null })
+            if ((prototype.IsConversion || prototype.Name == "JSONB_AGG") && argument is SqlLiteralExpression { LiteralType: SqlLiteralType.String or SqlLiteralType.Null })
             { throw SqlEvaluationException.FunctionArgumentTypeMismatch(prototype.Name, ErrorMessages.JsonConstructorUnknownArgument, prototype.Name + "(value)"); }
             var type = JsonOperandType(argument, types: types);
+            if (prototype.Name == "ARRAY_TO_JSON" && type != DatabaseType.Array)
+            { throw SqlEvaluationException.FunctionArgumentTypeMismatch(prototype.Name, SqlType.NameOf(type), "ARRAY_TO_JSON(array)"); }
             if (call.Quantifier == SqlSetQuantifier.Distinct && type == DatabaseType.Json)
             { throw new SqlPlanningException("CS05032", ErrorMessages.JsonAggregateDistinctType, argument.Location); }
             arguments[index] = new(type, type == DatabaseType.Decimal ? OutputTypeInfo(argument)?.Scale : null);

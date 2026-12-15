@@ -247,6 +247,8 @@ internal sealed class SqlEvaluationException : DatabaseException
     /// <returns>The coded failure (<c>CS02011</c>).</returns>
     internal static SqlEvaluationException CannotCast(string source, SqlType target)
         => new(CannotCastCode,
+            source == "ARRAY" && target.Storage.Type is DatabaseType.Json or DatabaseType.JsonBinary ? ErrorMessages.ArrayJsonCast :
+            source is "JSON" or "JSONB" && target.Storage.Type == DatabaseType.Array ? ErrorMessages.JsonArrayCast :
             string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ExceptionCannotCastSqlEvaluation, source, target.Name, source, target.Name, (target.IsDomain ? string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.DomainCastAlternative, target.BaseType!.Name) : string.Empty)),
             null);
 

@@ -80,9 +80,9 @@ Both set forms stream through the existing lateral and independent scans.
 No null rejection or partial-index implication is inferred from these forms.
 For immutable index predicates and scalar SQL bodies a row-local
 `ARRAY(SELECT expression)` can use the existing singleton constructor.
-More general array queries use a SQL function's query scope and remain
-forbidden in index definitions. View, CHECK, DEFAULT and generated column
-restrictions still apply. Catalog, storage and wire representations are unchanged.
+More general array queries use the query scope of a view or SQL function
+and remain forbidden in index definitions, CHECK, DEFAULT and generation.
+Catalog, storage and wire representations are unchanged.
 
 ## Array subscripts, predicates and functions
 
@@ -135,9 +135,66 @@ uses CS05067 and excessive scanning work uses CS05094. The builder observes
 cancellation while examining or copying elements, and releases temporary grants
 on completion or failure. The row collector or consumer owns a returned value.
 Storage format 44 and the existing array cell and catalog descriptors carry the
-results. Partial predicates and scalar SQL function bodies persist canonical
-expression text. Table CHECK, DEFAULT, generation and view admission retain
-their array refusals.
+results.
+
+## Persisted array expressions
+
+`SqlPersistedExpression` renders the existing expression nodes and reparses
+their canonical text. The CHECK, DEFAULT and STORED generation binders apply
+their own scope and volatility checks. They bind recorded calls again when
+opening the table. Rebinding a CHECK preserves the distinction between a
+declaration restriction and an invalid stored expression. VIRTUAL generation
+retains its array restriction. The frozen value of an added array column uses
+a quoted array literal with SQL apostrophes doubled. The missing-value binder
+uses the full element descriptor. A later SET DEFAULT affects new rows only.
+
+A view freezes the derived column descriptor, including its element and
+modifiers. Both expansion and replacement compare the complete output type.
+The normal view expansion path supplies column dependencies and plan validity.
+SQL function records use canonical type names. Overload identities append
+`[]` to the numeric element type identity, keeping scalar identities unchanged.
+Widening an array argument considers the element type. Recorded calls select
+the same overload after a closer overload is added. No CHECK feeds predicate
+implication, NULL rejection or the plan cache.
+
+### Type changes and publication
+
+The assignment check in `SqlPlanner` follows PostgreSQL REL_16_15
+[`ATPrepAlterColumnType`](https://github.com/postgres/postgres/blob/REL_16_15/src/backend/commands/tablecmds.c#L12451).
+An array source carries its element descriptor from the old column or the
+bound USING expression. Binding checks the element cast before scanning rows,
+even when the input is empty. A default undergoes its own assignment check.
+The existing scalar cast slots describe the target element. Array binding
+selects the explicit BOOLEAN and INTEGER conversions and distinguishes JSON
+from JSONB extraction according to [pg_cast.dat](https://github.com/postgres/postgres/blob/REL_16_15/src/include/catalog/pg_cast.dat).
+`SqlCastConverter`
+converts non-NULL elements in order and enforces the target modifiers. Array
+input and output to text use the array grammar and formatter.
+
+A changed element descriptor forces the shared table rewrite. The exclusive
+lock, candidate owner, index rebuild, constraint checks, publication and
+reclamation follow the scalar path. Any conversion error abandons the candidate.
+The crash-image test exercises INT[] to BIGINT[] with a default, CHECK and
+unique key across copy checkpoints, cancellation and publication. Each recovered
+image has one complete owner and the corresponding rows, descriptor and keys.
+
+### Output and discovery
+
+COPY TO first renders the whole array using the rules of
+[`array_out`](https://github.com/postgres/postgres/blob/REL_16_15/src/backend/utils/adt/arrayfuncs.c#L1041).
+`SqlCopyEncoder` then escapes the field for
+[text or CSV](https://github.com/postgres/postgres/blob/REL_16_15/src/backend/commands/copyto.c#L995).
+The fixture stores the actual COPY stream as hex, including its last newline.
+The JSON constructor writer visits typed elements directly. Its conversion
+forms share the traversal for [JSON](https://github.com/postgres/postgres/blob/REL_16_15/src/backend/utils/adt/json.c#L712)
+and [JSONB](https://github.com/postgres/postgres/blob/REL_16_15/src/backend/utils/adt/jsonb.c#L1200).
+SQL NULL arrays propagate and NULL elements become JSON null.
+
+The [element_types view](https://github.com/postgres/postgres/blob/REL_16_15/src/backend/catalog/information_schema.sql#L2719)
+supplies the identifier convention. COLUMNS and ELEMENT_TYPES use the same
+captured catalog, live ordinal and scalar metadata functions for both table
+and view rows. No query body needs to execute for discovery. SQL function
+declarations remain visible through COHESION_SCHEMA.FUNCTIONS.
 
 ## Set-operation and nested-loop stage spooling (#1789)
 
@@ -8917,8 +8974,8 @@ and add it again" as the only remedy.
   as a failure that each use raises, as before. No write, read or DML statement parses
   catalog text or reconverts a literal DEFAULT; `BindCount` lets tests prove it.
 - **Binding is not re-validation.** DDL accepts a CHECK through
-  `SqlPlanExecutor.ValidateCheck`: binding, plus the declaration rules (no casts,
-  no sign over an operand the plan types as non-numeric). Loading binds it through
+  `SqlPlanExecutor.ValidateCheck`. It binds the expression, restricts casts to array
+  expressions and requires numeric operands for signs. Loading binds it through
   `BindPersistedCheck`: columns and collations resolve (`SqlPersistedExpression.Bind`),
   every call binds to its recorded identity and is still Immutable, the predicate is a
   row expression (no parameter, subquery, `*` or aggregate) and a

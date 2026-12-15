@@ -68,9 +68,9 @@ internal sealed partial class SqlExpressionEvaluator
                 ? DatabaseType.Null : TableArgumentType(arguments[i]);
         }
         if (overloads.Length > 1 && Array.IndexOf(types, DatabaseType.Null) >= 0)
-        { SqlFunctionResolver.PreferStringInputs(overloads, arguments, types); }
+        { SqlFunctionResolver.PreferStringInputs(overloads, arguments, types, this); }
 
-        if (SqlFunctionResolver.Choose(call.FunctionName, overloads, arguments, types)
+        if (SqlFunctionResolver.Choose(call.FunctionName, overloads, arguments, types, this)
             is not SqlExpressionFunction { ResultSet: not null } function)
         {
             throw new SqlPlanningException("CK00001", string.Format(CultureInfo.CurrentCulture,

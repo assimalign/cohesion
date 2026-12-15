@@ -28,6 +28,7 @@ internal sealed class SqlJsonConstructor
     internal bool IsAggregate { get; }
     internal bool AbsentOnNull { get; }
     internal bool UniqueKeys { get; }
+    internal bool IsConversion => Name is "TO_JSONB" or "TO_JSON" or "ARRAY_TO_JSON";
     internal bool IsJsonb => Result.Storage.Type == DatabaseType.JsonBinary;
 
     internal Argument ArgumentAt(int index) => index < Arguments.Length ? Arguments[index] : default;

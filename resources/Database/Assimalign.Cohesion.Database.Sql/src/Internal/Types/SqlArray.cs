@@ -3,6 +3,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Text;
+using System.Threading;
 
 using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Types;
@@ -44,7 +45,8 @@ internal sealed class SqlArray
         return Create(element, array.Values, explicitCast);
     }
 
-    internal static SqlArray Create(DatabaseTypeInfo element, IList input, bool explicitCast = false)
+    internal static SqlArray Create(DatabaseTypeInfo element, IList input, bool explicitCast = false,
+        SqlBoundCast? conversion = null, CancellationToken cancellationToken = default)
     {
         CheckCount(input.Count);
         long size = 96 + 8L * input.Count;
@@ -60,7 +62,12 @@ internal sealed class SqlArray
             {
                 SqlJsonPathExecution.CheckArraySize(size + 32 + 2L * length);
             }
-            if (value is string text)
+            if (conversion is not null)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                value = SqlCastConverter.Convert(value, conversion, cancellationToken);
+            }
+            else if (value is string text)
             {
                 value = element.Type switch
                 {

@@ -85,6 +85,9 @@ internal sealed partial class SqlPlanExecutor
             {
                 case "TABLES": yield return [database, stored.Schema, stored.Name, "VIEW"]; break;
                 case "VIEWS": yield return [database, stored.Schema, stored.Name, stored.Definition, "NONE", "NO"]; break;
+                case "ELEMENT_TYPES":
+                    foreach (var row in ElementRows(database, stored.Schema, stored.Name, "VIEW", stored.Columns)) { yield return row; }
+                    break;
                 case "COLUMNS":
                     for (int i = 0; i < stored.Columns.Count; i++)
                     {
@@ -93,7 +96,7 @@ internal sealed partial class SqlPlanExecutor
                         yield return [database, stored.Schema, stored.Name, column.Name, (long)i + 1, null, "YES", SystemDataType(column.Type.Type),
                             column.Type.Type is DatabaseType.String or DatabaseType.Character ? (long?)column.Type.MaxLength : null,
                             null, SystemNumericPrecision(column.Type), SystemNumericRadix(column.Type.Type), SystemNumericScale(column.Type),
-                            SystemDateTimePrecision(column.Type.Type), "NO", null, null, null, null, null, null, "NEVER", null];
+                            SystemDateTimePrecision(column.Type.Type), "NO", null, null, null, null, null, null, "NEVER", null, ColumnIdentifier(i)];
                     }
                     break;
             }
@@ -108,6 +111,9 @@ internal sealed partial class SqlPlanExecutor
                     yield return [database, table.Schema, table.Name, "BASE TABLE"];
                     break;
 
+                case "ELEMENT_TYPES":
+                    foreach (var row in ElementRows(database, table.Schema, table.Name, "TABLE", table.Columns)) { yield return row; }
+                    break;
                 case "COLUMNS":
                     for (int ordinal = 0; ordinal < table.Columns.Count; ordinal++)
                     {
@@ -128,7 +134,7 @@ internal sealed partial class SqlPlanExecutor
                             sequence?.Options.Maximum.ToString(System.Globalization.CultureInfo.InvariantCulture),
                             sequence?.Options.Minimum.ToString(System.Globalization.CultureInfo.InvariantCulture),
                             sequence is null ? null : sequence.Options.Cycle ? "YES" : "NO",
-                            column.Generation is null ? "NEVER" : "ALWAYS", column.GenerationExpression,
+                            column.Generation is null ? "NEVER" : "ALWAYS", column.GenerationExpression, ColumnIdentifier(ordinal),
                         ];
                     }
                     break;
@@ -412,6 +418,25 @@ internal sealed partial class SqlPlanExecutor
             byte[] bytes => "X'" + Convert.ToHexString(bytes) + "'",
             _ => column.DefaultLiteral,
         };
+    }
+
+    private static string ColumnIdentifier(int ordinal) => (ordinal + 1).ToString(CultureInfo.InvariantCulture);
+
+    private static IEnumerable<object?[]> ElementRows(string database, string schema, string name, string kind,
+        IReadOnlyList<SqlCatalogColumn> columns)
+    {
+        for (int i = 0; i < columns.Count; i++)
+        {
+            if (columns[i].Type.ElementType is not { } element) { continue; }
+            string identifier = ColumnIdentifier(i);
+            yield return
+            [
+                database, schema, name, kind, identifier, SystemDataType(element.Type),
+                element.Type is DatabaseType.String or DatabaseType.Character ? (long?)element.MaxLength : null, null,
+                SystemNumericPrecision(element), SystemNumericRadix(element.Type), SystemNumericScale(element),
+                SystemDateTimePrecision(element.Type), "a" + identifier,
+            ];
+        }
     }
 
     // The catalog retains shared type identities rather than lexical SQL

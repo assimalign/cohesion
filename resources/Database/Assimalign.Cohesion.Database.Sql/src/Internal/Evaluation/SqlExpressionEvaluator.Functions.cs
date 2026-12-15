@@ -463,7 +463,7 @@ internal sealed partial class SqlExpressionEvaluator
                     TypeArguments(arguments, types, overloads);
                 }
 
-                var function = ResolveConstructorOverload(call, SqlFunctionResolver.Choose(call.FunctionName, overloads, arguments, needed ? types : default));
+                var function = ResolveConstructorOverload(call, SqlFunctionResolver.Choose(call.FunctionName, overloads, arguments, needed ? types : default, this));
                 if (!function.ReturnType.IsPseudo)
                 {
                     typed = (function, function.ReturnType.Storage.Type);
@@ -497,12 +497,12 @@ internal sealed partial class SqlExpressionEvaluator
         SqlFunctionResolver.CheckArity(call.FunctionName, overloads, arguments);
         if (!SqlFunctionResolver.NeedsArgumentTypes(overloads, arguments))
         {
-            return ResolveConstructorOverload(call, SqlFunctionResolver.Choose(call.FunctionName, overloads, arguments, default));
+            return ResolveConstructorOverload(call, SqlFunctionResolver.Choose(call.FunctionName, overloads, arguments, default, this));
         }
 
         Span<DatabaseType> types = arguments.Count <= 16 ? stackalloc DatabaseType[arguments.Count] : new DatabaseType[arguments.Count];
         TypeArguments(arguments, types, overloads);
-        return ResolveConstructorOverload(call, SqlFunctionResolver.Choose(call.FunctionName, overloads, arguments, types));
+        return ResolveConstructorOverload(call, SqlFunctionResolver.Choose(call.FunctionName, overloads, arguments, types, this));
     }
 
     /// <summary>Types a call's arguments, each once.</summary>

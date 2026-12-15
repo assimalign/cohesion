@@ -256,7 +256,15 @@ CR or LF; it also quotes a single-column `\.`. Inside quotes, quote and escape c
 prefixed with ESCAPE. FORCE_QUOTE affects non-NULL data only; headers use ordinary escaping.
 This follows PostgreSQL `src/backend/commands/copyto.c:231-250,1443-1708`.
 
-Values use the engine's actual `CAST(column AS TEXT)`, including application casts and domains.
+An array is one field. Both COPY forms apply the field rules to the complete
+PostgreSQL brace spelling, including any quotes and backslashes protecting
+elements. For example, `{"a,b",NULL,"","NULL"}` becomes
+`"{""a,b"",NULL,"""",""NULL""}"` in default CSV. A NULL array uses the COPY
+NULL marker and an empty array writes `{}`. Boolean elements use `t` and `f`.
+The PostgreSQL fixture compares UTF-8 output including record terminators for
+every supported element type. COPY FROM is unavailable for all types (CK00001).
+
+Scalar values use the engine's actual `CAST(column AS TEXT)`, including application casts and domains.
 Representation differences from PostgreSQL output functions are deliberate: BOOLEAN is
 TRUE/FALSE instead of t/f; CHAR loses trailing padding through CAST; temporal fractions can
 retain seven tick digits instead of PostgreSQL's six microsecond digits; TIMESTAMPTZ retains
@@ -1748,7 +1756,7 @@ All declared clauses have execution coverage. The boundaries below describe each
 | `ORDER BY` | Supported subset, measured | Multiple source-column/scalar-expression keys, projection aliases (bare or nested in expressions), and one-based select-list ordinals execute with ASC/DESC. Unqualified aliases take precedence over same-named source columns; qualified references bind to the source. Composes with DISTINCT, LIMIT/OFFSET, supported joins, grouped/aggregate queries, and system relations. Zero, negative, out-of-range, and non-integer numeric ordinals error; `1 + 1` remains a constant expression. Explicit NULLS FIRST/LAST and derived-table output ordering execute; GROUP BY ordinals report `CK00001`. See the ordering contract below (#1024). |
 | `IS [NOT] JSON` | Supported predicate (+0 clauses) | VALUE, ARRAY, OBJECT and SCALAR accept WITH or WITHOUT UNIQUE KEYS. JSONB input already has unique keys. |
 | `JSON_VALUE` / `JSON_QUERY` / `JSON_EXISTS` | Supported, measured (+3 clauses) | Lax and strict paths, predicates, PASSING, RETURNING, wrappers, quotes, behavior clauses and statement budgets. |
-| `CAST` | Supported subset, measured | Built-in conversions across all 19 shared types according to the [conversion matrix](#explicit-conversion-cast-1022-e3), plus application-registered casts (E3's cast registry), in projections, predicates, ordering, and DML expressions, including the SQL server/client. See the exact pair and error contract below. CAST executes in DEFAULT; CHECK still rejects CAST. |
+| `CAST` | Supported subset, measured | Built-in conversions across all 19 shared types according to the [conversion matrix](#explicit-conversion-cast-1022-e3), plus application-registered casts (E3's cast registry), in projections, predicates, ordering, and DML expressions, including the SQL server/client. See the exact pair and error contract below. CAST executes in DEFAULT. CHECK restricts casts to [array expressions](#persisting-arrays). |
 | Scalar regular-expression calls | Supported subset, measured | Five ordinary function names use the admitted ARE grammar. See [scalar regular-expression functions](#scalar-regular-expression-functions). |
 | `[NOT] SIMILAR TO` | Supported subset, measured | Whole-string match with an optional scalar ESCAPE expression. See [regular expressions](#regular-expressions). |
 | `COLLATE` | Supported subset, measured | Column and expression overrides: `binary`, `case_insensitive`, `case_accent_insensitive`, plus compatibility `invariant` with scan execution only. Effective collation governs comparisons, `LIKE`, ordering, grouping, `DISTINCT`, and unique keys. See the collation contract below. |
@@ -2348,7 +2356,7 @@ says so.
 its columns and collations resolve, each function call binds to its recorded signature
 and remains Immutable, and it is a Boolean row predicate the engine can evaluate — but
 does not apply again the rules `CREATE TABLE` and `ALTER TABLE` use to accept one,
-such as the sign operand check or the ban on `CAST`. Those rules may tighten in a
+such as the sign operand check or the restrictions on scalar `CAST`. Those rules may tighten in a
 later release; a predicate an earlier release accepted keeps opening and is
 enforced as stored, and a row it cannot evaluate fails its own statement with the
 evaluator's coded error.
@@ -2505,6 +2513,28 @@ Nullability, keys and constraints remain. Integer identity targets retain the cu
 increment. Domain/non-integer identity targets refuse. Start and allocated counter values must
 fit the target integer range; unissued reservation tails are trimmed to it before publication
 so the counter remains valid after reopen. Restart retains the existing reserved-value gap policy.
+
+Array conversion follows the assignment rule at the element boundary, including
+on empty tables. For example, `INTEGER[]` to `BIGINT[]` needs no USING.
+`TEXT[]` to `INTEGER[]` needs `USING c::INTEGER[]`. An unavailable element
+cast fails with CS02011. Missing assignment coercion uses CS02064. NULL arrays,
+empty arrays, order and NULL elements survive an element cast. An invalid or
+overflowing element aborts the statement and leaves the old rows and keys intact.
+The scalar cast registry and element ranges apply. Array elements follow
+PostgreSQL's conversion rules in several cases where scalar behavior differs. Conversion of
+NUMERIC elements to integers rounds ties away from zero. Floating-point
+elements round to the nearest even integer at a tie. BOOLEAN to TEXT uses
+lowercase `true` and `false`. BOOLEAN[] and INTEGER[] require explicit casts
+in both directions. Numeric and Boolean extraction is available from JSONB[]
+with an explicit cast. JSON[] lacks these casts. Scalar CAST rules are unchanged.
+
+A scalar never implicitly becomes a singleton array. Write
+`ALTER TABLE t ALTER c TYPE INTEGER[] USING ARRAY[c]` to wrap the old value,
+including NULL. For array input stored in TEXT, use `USING c::INTEGER[]`.
+An array converts to TEXT without USING via its brace spelling. To extract one
+element for a scalar column, write `USING c[1]`. A change to element type or
+modifiers rewrites the column. The same ownership, dependent object, index,
+constraint and atomic publication rules apply.
 
 USING does not transform a default. Defaults must independently assignment-cast to the new type;
 an incompatible default refuses even on an empty table (drop it before TYPE, then SET DEFAULT).
@@ -4639,7 +4669,8 @@ conventions, not the complete ISO view layouts. Columns below are listed in
 | `INFORMATION_SCHEMA.TABLES` | `TABLE_CATALOG`, `TABLE_SCHEMA`, `TABLE_NAME`, `TABLE_TYPE` | Stored tables (`BASE TABLE`) and persisted user views (`VIEW`) in the current database |
 | `INFORMATION_SCHEMA.VIEWS` | `TABLE_CATALOG`, `TABLE_SCHEMA`, `TABLE_NAME`, `VIEW_DEFINITION`, `CHECK_OPTION`, `IS_UPDATABLE` | Persisted canonical body; `NONE`, `NO` for every read-only view |
 | `INFORMATION_SCHEMA.SCHEMATA` | `CATALOG_NAME`, `SCHEMA_NAME`, `SCHEMA_OWNER`, `DEFAULT_CHARACTER_SET_CATALOG`, `DEFAULT_CHARACTER_SET_SCHEMA`, `DEFAULT_CHARACTER_SET_NAME`, `SQL_PATH` | Persisted namespaces, including empty namespaces and dbo, from the statement's captured catalog. The SQL standard's `SCHEMA_OWNER` names a principal. The engine has no such principal, so the column is NULL. The default character set and SQL path are also NULL. |
-| `INFORMATION_SCHEMA.COLUMNS` | `TABLE_CATALOG`, `TABLE_SCHEMA`, `TABLE_NAME`, `COLUMN_NAME`, `ORDINAL_POSITION`, `COLUMN_DEFAULT`, `IS_NULLABLE`, `DATA_TYPE`, `CHARACTER_MAXIMUM_LENGTH`, `CHARACTER_OCTET_LENGTH`, `NUMERIC_PRECISION`, `NUMERIC_PRECISION_RADIX`, `NUMERIC_SCALE`, `DATETIME_PRECISION`, `IS_IDENTITY`, `IDENTITY_GENERATION`, `IDENTITY_START`, `IDENTITY_INCREMENT`, `IDENTITY_MAXIMUM`, `IDENTITY_MINIMUM`, `IDENTITY_CYCLE`, `IS_GENERATED`, `GENERATION_EXPRESSION` | One row per live table or view column; view names, types, domains and collations are frozen, and every view column reports IS_NULLABLE = YES without body binding. Ordinals start at one and have no gap where a table column was dropped. All 19 DATA_TYPE names parse in DDL and CAST; aliases report canonical identity and modifiers. COLUMN_DEFAULT renders resolved temporal and binary literal values with typed prefixes, including defaults declared as plain strings; other defaults retain canonical SQL |
+| `INFORMATION_SCHEMA.COLUMNS` | `TABLE_CATALOG`, `TABLE_SCHEMA`, `TABLE_NAME`, `COLUMN_NAME`, `ORDINAL_POSITION`, `COLUMN_DEFAULT`, `IS_NULLABLE`, `DATA_TYPE`, `CHARACTER_MAXIMUM_LENGTH`, `CHARACTER_OCTET_LENGTH`, `NUMERIC_PRECISION`, `NUMERIC_PRECISION_RADIX`, `NUMERIC_SCALE`, `DATETIME_PRECISION`, `IS_IDENTITY`, `IDENTITY_GENERATION`, `IDENTITY_START`, `IDENTITY_INCREMENT`, `IDENTITY_MAXIMUM`, `IDENTITY_MINIMUM`, `IDENTITY_CYCLE`, `IS_GENERATED`, `GENERATION_EXPRESSION`, `DTD_IDENTIFIER` | One row per live table or view column. View names, types, domains and collations are frozen, and every view column reports IS_NULLABLE = YES without body binding. Ordinals start at one and have no gap where a table column was dropped. DATA_TYPE reports ARRAY for array columns. Scalar aliases report canonical identity and modifiers. COLUMN_DEFAULT renders resolved temporal and binary literal values with typed prefixes, including defaults declared as plain strings; other defaults retain canonical SQL |
+| `INFORMATION_SCHEMA.ELEMENT_TYPES` | `OBJECT_CATALOG`, `OBJECT_SCHEMA`, `OBJECT_NAME`, `OBJECT_TYPE`, `COLLECTION_TYPE_IDENTIFIER`, `DATA_TYPE`, `CHARACTER_MAXIMUM_LENGTH`, `CHARACTER_OCTET_LENGTH`, `NUMERIC_PRECISION`, `NUMERIC_PRECISION_RADIX`, `NUMERIC_SCALE`, `DATETIME_PRECISION`, `DTD_IDENTIFIER` | One row per array column of a table or view. The type and modifiers describe the element. |
 | `INFORMATION_SCHEMA.TABLE_CONSTRAINTS` | `CONSTRAINT_CATALOG`, `CONSTRAINT_SCHEMA`, `CONSTRAINT_NAME`, `TABLE_CATALOG`, `TABLE_SCHEMA`, `TABLE_NAME`, `CONSTRAINT_TYPE`, `IS_DEFERRABLE`, `INITIALLY_DEFERRED` | Primary keys, unique indexes/constraints, foreign keys, and explicit checks; the two timing fields report the declared foreign-key flags as `YES` or `NO`. Both are `NO` for every other constraint |
 | `INFORMATION_SCHEMA.KEY_COLUMN_USAGE` | `CONSTRAINT_CATALOG`, `CONSTRAINT_SCHEMA`, `CONSTRAINT_NAME`, `TABLE_CATALOG`, `TABLE_SCHEMA`, `TABLE_NAME`, `COLUMN_NAME`, `ORDINAL_POSITION` | One row per primary, unique, or foreign-key column, in constraint order |
 | `INFORMATION_SCHEMA.REFERENTIAL_CONSTRAINTS` | `CONSTRAINT_CATALOG`, `CONSTRAINT_SCHEMA`, `CONSTRAINT_NAME`, `UNIQUE_CONSTRAINT_CATALOG`, `UNIQUE_CONSTRAINT_SCHEMA`, `UNIQUE_CONSTRAINT_NAME`, `MATCH_OPTION`, `UPDATE_RULE`, `DELETE_RULE` | Foreign keys with the referenced key identity; `MATCH_OPTION = 'NONE'`; update and delete rules report the stored `RESTRICT`, `CASCADE`, `NO ACTION`, `SET NULL` or `SET DEFAULT` action. Omitted SQL actions default to `NO ACTION` |
@@ -4655,6 +4686,29 @@ Identifier, descriptive, expression, and `YES`/`NO` columns have shared type
 their values are nonnegative, with one-based ordinals. `IS_NULLABLE`,
 `IS_DEFERRABLE`, `INITIALLY_DEFERRED`, `IS_UNIQUE`, and `IS_PRIMARY_KEY` use
 strings `YES`/`NO`. Every non-null catalog-name column names the current database.
+
+`COLUMNS.DTD_IDENTIFIER` is the trailing column, the one-based live column
+ordinal as text. Join on catalog, schema, name and identifier.
+
+```sql
+SELECT c.table_schema, c.table_name, c.column_name, e.data_type, e.numeric_scale
+FROM information_schema.columns c JOIN information_schema.element_types e
+  ON c.table_catalog = e.object_catalog AND c.table_schema = e.object_schema
+ AND c.table_name = e.object_name AND c.dtd_identifier = e.collection_type_identifier;
+```
+
+`ELEMENT_TYPES.OBJECT_TYPE` distinguishes TABLE and VIEW. Its own
+`DTD_IDENTIFIER` prefixes the collection identifier with `a`. PostgreSQL 16
+reports TABLE for both kinds, retains dropped-column gaps and leaves element
+modifiers NULL. Cohesion reports available scalar length, precision, radix and
+scale using the same rules and uppercase type names as COLUMNS. Octet length
+is NULL. For instance, TEXT has the name CHARACTER VARYING and BYTEA has the
+name BINARY VARYING. This subset covers table and view columns only.
+
+`COHESION_SCHEMA.FUNCTIONS` retains its columns. SQL parameter and result
+declarations include the element type and `[]`. The new built-ins TO_JSON
+and ARRAY_TO_JSON each report one ANY argument and a JSON result. The binder
+requires an array for ARRAY_TO_JSON. Other system view shapes are unchanged.
 
 In `OBJECT_OWNERSHIP`, `TABLE_SCHEMA` and `TABLE_NAME` are nullable strings.
 The row source emits views first, then each table followed by its indexes, then
@@ -5755,7 +5809,8 @@ these forms.
 
 | Form | Default NULL behavior and result |
 | --- | --- |
-| `TO_JSONB(value)` | A typed SQL NULL returns SQL NULL. Other inputs become a JSONB value. |
+| `TO_JSON(value)`, `TO_JSONB(value)` | A typed SQL NULL returns SQL NULL. Other inputs become a JSON or JSONB value respectively. |
+| `ARRAY_TO_JSON(array)` | A typed SQL NULL returns SQL NULL. A present SQL array becomes a JSON array. |
 | `JSONB_BUILD_OBJECT(key, value [, key, value …])` | SQL NULL values become JSON null. The argument count must be even, including zero. |
 | `JSONB_BUILD_ARRAY([value [, …]])` | SQL NULL values become JSON null. |
 | `JSON_OBJECT(key VALUE value [, …] [null clause] [unique clause] [RETURNING type])` | `NULL ON NULL`. A colon can replace `VALUE`. |
@@ -5845,17 +5900,25 @@ clock field, calendar months and years, and can change its text with IntervalSty
 coefficient and 28-place scale can retain fewer trailing zeros than PostgreSQL's
 unconstrained numeric, including for pre-existing values whose input scale was
 discarded. PostgreSQL has SMALLINT as its smallest signed integer type. Cohesion's TINYINT
-uses the same JSON representation. SQL arrays, TIME WITH TIME ZONE and vector
-values are outside the SQL type surface. Existing Cohesion JSON depth, Unicode
-and JSONB numeric admission rules apply. The legacy text routines `to_json`,
+uses the same JSON representation. TIME WITH TIME ZONE and vector values
+are outside the constructor surface. Existing Cohesion JSON depth, Unicode
+and JSONB numeric admission rules apply. The legacy text routines
 `json_build_object`, `json_build_array`, `json_agg`, and `json_object_agg` are
 outside this constructor surface.
 
-Untyped string and NULL literals in the polymorphic `TO_JSONB` and `JSONB_AGG`
-calls need a cast (CS01006). The engine uses supplied parameter types, with a
+`ARRAY_TO_JSON(a)` and `TO_JSON(a)` produce the same compact JSON for a SQL
+array. `TO_JSONB(a)` uses JSONB formatting. This dialect has no row pretty
+printer. PostgreSQL's optional second Boolean argument to `ARRAY_TO_JSON`
+fails with CS01006 here, as does passing a non-array. Direct CAST between a
+SQL array and JSON or JSONB in either direction fails with CS02011. For output
+use a conversion function. For input use `ARRAY(query)` over scalar rows.
+Neither `jsonb_array_elements` nor `jsonb_array_elements_text` is available.
+
+Untyped string and NULL literals in the polymorphic `TO_JSON`, `TO_JSONB`,
+`ARRAY_TO_JSON` and `JSONB_AGG` calls need a cast (CS01006). The engine uses supplied parameter types, with a
 bound NULL available as SQL NULL. JSONB_BUILD_OBJECT uses CS01006 for an odd
 count. Built-in scalar constructors are immutable with the fixed formatting rules
-above. PostgreSQL catalogs TO_JSONB, JSONB_BUILD_OBJECT and JSONB_BUILD_ARRAY
+above. PostgreSQL catalogs TO_JSON, TO_JSONB, ARRAY_TO_JSON, JSONB_BUILD_OBJECT and JSONB_BUILD_ARRAY
 as stable. Cohesion admits its scalar constructors in
 stored and virtual generated expressions, DEFAULT, CHECK, partial-index
 predicates, SQL functions and views. The SQL/JSON query constructor accepts SELECT and bare VALUES. A SELECT over
@@ -6170,17 +6233,15 @@ placeholder matching. Cohesion also exposes TINYINT arrays and the JSONB-array
 key-operator form. Array creation is limited to 65,535 elements (CK02007) and
 the available statement grant (CS05067). A stored row remains subject to CS05042.
 
-Partial indexes use the identical bound expression as evidence for the new
-predicates. They infer no containment, overlap or quantified relationships.
-Partial-index predicates and scalar SQL function bodies can store the new
-syntax as canonical SQL. Existing refusals apply to array use in CHECK,
-DEFAULT, generated expressions and views, and to array SQL function signatures.
-Arrays of vectors, enums and domains, multi-dimensional types, ALTER COLUMN TYPE to
-or from arrays, direct casts between arrays and JSON or JSONB, element-level
-indexes, INFORMATION_SCHEMA element views and compiled or code-first array
-declarations remain outside the dialect. CS02096 also covers untyped empty
-constructors and unsupported CLR arrays. Other refusals use the enclosing
-syntax, binding or unsupported-feature code.
+Partial indexes require an identical bound predicate. They infer no
+containment, overlap or quantified relationships. A CHECK supplies no evidence
+for a seek, even when the query reads the table through a view.
+
+Arrays of vectors, enums and domains, domains over arrays, multidimensional
+types, element-level indexes and compiled or code-first array declarations
+remain outside the dialect. CS02096 covers untyped empty constructors and
+unsupported CLR arrays. Other refusals use the enclosing syntax, binding or
+unsupported-feature code.
 
 #### Collecting array elements
 
@@ -6218,12 +6279,41 @@ SELECT array_agg(x ORDER BY n)
 FROM unnest(ARRAY[3,NULL,1]) WITH ORDINALITY AS u(x,n);
 ~~~
 
-| Context | ARRAY(query), regexp_match and regexp_split_to_array |
+#### Persisting arrays
+
+Row expressions can use array columns, literals, constructors, casts, subscripts,
+slices, operators, quantified comparisons and scalar functions. Stored SQL uses
+the same canonical rendering and rebinding rules as scalar definitions. An
+array parameter or result retains its element type across reopen. Overloads
+such as `f(INTEGER[])` and `f(TEXT[])` have separate identities. A SQL function result must be assignable to its
+declared array type (CS03301). Write a cast for explicit-only conversion.
+
+| Context | Array expressions and restrictions |
 | --- | --- |
-| Partial index | Immutable row expressions are allowed. A single row-local `ARRAY(SELECT expr)` becomes `ARRAY[expr]`. PostgreSQL forbids subqueries here. Relational queries retain the index restriction (CS05091). |
-| Scalar SQL function | Allowed inside a scalar result. A relational array query uses the SQL query body and its volatility checks. Array signatures remain unsupported. |
-| View | Array syntax is refused (CK00001), even inside a scalar expression. |
-| CHECK, DEFAULT, generated column | Array expressions are refused (CK00001). The existing subquery checks can report CS01075, CS01076 and CS03087 respectively. |
+| Column or table CHECK | Immutable Boolean row expressions. FALSE violates the constraint (CS03038). TRUE and NULL pass. CHECK accepts casts to or from arrays, casts of subscripts and built-in casts on constructor elements. Other scalar casts retain the declaration restriction. Subqueries use CS01075 and aggregates use CS05057. |
+| DEFAULT | Variable-free scalar expressions, including brace literals and arrays returned by functions. The usual DEFAULT volatility and evaluation rules apply. Subqueries use CS01076 and aggregates use CS05013. |
+| STORED generated column | Immutable expressions of the current row. The result may itself be an array. Subqueries, aggregates and non-immutable functions use CS03087. |
+| VIRTUAL generated column | Array output, array column inputs and array syntax remain unsupported (CK00001). PostgreSQL 16 has no VIRTUAL columns. |
+| View | Array projections preserve the element descriptor, including modifiers. A replacement must preserve that descriptor (CS03033). Normal SELECT rules govern `array_agg`, `ARRAY(query)` and `unnest` in FROM. |
+| SQL function | Array parameters, scalar array results and array columns in SETOF and TABLE results. SQL query bodies can use the same aggregate, array query and FROM forms as other queries. A relational body still requires STABLE or VOLATILE. |
+| Partial index | Immutable row expressions. A single row-local `ARRAY(SELECT expr)` becomes `ARRAY[expr]`. PostgreSQL forbids subqueries here. Relational queries retain the index restriction (CS05091). |
+
+`unnest` in a scalar position uses CS01094, including in CHECK, DEFAULT and
+generation. PostgreSQL also allows set-returning functions in a SELECT list.
+Use a FROM item here. For example, this function returns an empty array for an
+empty input. A scalar subquery containing `array_agg` would return SQL NULL.
+
+```sql
+CREATE FUNCTION sorted_values(a INTEGER[]) RETURNS INTEGER[] STABLE
+RETURN ARRAY(SELECT x FROM unnest(a) AS u(x) ORDER BY x NULLS LAST);
+```
+
+All eleven scalar functions above, `regexp_match` and `regexp_split_to_array`
+are IMMUTABLE. With fixed output conventions the engine also treats
+`array_to_json`, `to_json` and `to_jsonb` as IMMUTABLE. PostgreSQL 16 marks
+`array_to_string` and those three JSON conversions STABLE. Cohesion enforces
+immutability in CHECK (CS03059), while PostgreSQL assumes it. Wrapping a STABLE
+call in an array constructor still fails the immutability check.
 
 The aggregate, array query and function scans provide no partial-index
 implication or outer-join simplification. A statement with a function scan
@@ -6627,7 +6717,7 @@ supply a floating operand, cast text to REAL or DOUBLE first.
 
 This is a deliberate ISO/IEC 9075 subset: integer conversion requires an exact
 value, declared numeric scale rounds, explicit character conversion truncates,
-and CHAR pads shorter results. CAST executes in DEFAULT; CHECK rejects it during planning.
+and CHAR pads shorter results. CAST executes in DEFAULT. CHECK restricts casts to the array forms described under [Persisting arrays](#persisting-arrays).
 CAST values in INSERT/UPDATE are converted before the existing destination-column
 storage coercion; nested arithmetic therefore sees the converted numeric value.
 

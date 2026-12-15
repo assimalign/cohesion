@@ -1445,7 +1445,7 @@ internal sealed partial class SqlExpressionEvaluator
             ref var argument = ref arguments[index];
             argument = SqlValue.FromObject(values[index]);
             if (targets is not null && targets[index] != DatabaseType.Null
-                && (targets[index] != argument.Type || targets[index] == DatabaseType.Character))
+                && (targets[index] != argument.Type || targets[index] is DatabaseType.Character or DatabaseType.Array))
             {
                 argument = SqlFunctionResolver.Coerce(argument, targets[index], call.Function, index);
             }

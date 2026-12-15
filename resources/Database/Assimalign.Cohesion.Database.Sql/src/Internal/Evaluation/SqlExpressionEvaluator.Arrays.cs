@@ -37,12 +37,27 @@ internal sealed partial class SqlExpressionEvaluator
         SqlArray.CheckCount(array.Elements.Count);
         var element = target ?? ArrayElement(array);
         var items = new SqlBoundExpression[array.Elements.Count];
+        SqlCast?[]? conversions = null;
         collation = default;
         for (int i = 0; i < items.Length; i++)
         {
             var syntax = array.Elements[i];
-            if (StaticTypeOf(syntax) == DatabaseType.Array) { throw SqlArray.Invalid(); }
+            var source = StaticTypeOf(syntax);
+            if (source == DatabaseType.Array) { throw SqlArray.Invalid(); }
             items[i] = Bind(syntax, out SqlCollationCandidate candidate);
+            // An explicit array target supplies the input type for unknown literals.
+            // Already typed elements require the same casts as a stored array.
+            if (target is not null && source != target.Type && source != DatabaseType.Null && !UntypedArrayArgument(syntax))
+            {
+                var scalar = SqlType.ForStorage(target);
+                conversions ??= _functions.Types.ResolveCasts(null, SqlType.ForStorage(ArrayType(target)));
+                if (conversions[(int)source] is null)
+                { throw SqlEvaluationException.CannotCast(SqlType.NameOf(source), scalar); }
+                if (_bindingContext == SqlBindingContext.IndexPredicate || IsVirtualGeneration)
+                { SqlPartialIndexPredicate.ValidateConversions(conversions, scalar, syntax, this, syntax.Location); }
+                items[i] = new SqlBoundCast(items[i], scalar.Name, scalar, conversions, _functions.Database,
+                    _defaultCollation, syntax.Location, source);
+            }
             collation = SqlCollationCandidate.Fold(collation, candidate);
         }
         return new SqlBoundArray(element, items, target is not null);
