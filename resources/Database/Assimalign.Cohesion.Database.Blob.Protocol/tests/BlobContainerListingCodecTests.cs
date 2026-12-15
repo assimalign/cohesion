@@ -1,6 +1,7 @@
 using System;
 using System.Buffers.Binary;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -27,8 +28,7 @@ public sealed class BlobContainerListingCodecTests
 
         BlobProtocol.Family.Supports(type).ShouldBeTrue();
         BlobProtocol.Family.Supports((ProtocolMessageType)BlobProtocolMessageType.ContainerProperties).ShouldBeTrue();
-        var capability = BlobProtocol.Family.Capabilities.ShouldHaveSingleItem();
-        capability.Name.ShouldBe("blob.container-list");
+        var capability = BlobProtocol.Family.Capabilities.Single(item => item.Name == "blob.container-list");
         capability.MessageTypes.ShouldBe(new byte[] { 75, 76 });
     }
 

@@ -40,6 +40,8 @@ public sealed partial class SqlQueryParser
         int end = CurrentTokenEnd(ref lexer);
         bool quoted = lexer.Current.Type == TokenType.QuotedIdentifier;
         string name = ParseSourceName(ref lexer);
+        if (rowsFrom && name.ToUpperInvariant() is "UNNEST" or "REGEXP_MATCHES" or "REGEXP_SPLIT_TO_TABLE")
+        { AddUnsupportedSurfaceDiagnostic(start, end, "ROWS FROM"); }
         EnterLeaf();
         if (!quoted && name == "json_table" && HasJsonTableColumns(lexer))
         {
@@ -140,7 +142,7 @@ public sealed partial class SqlQueryParser
         if (hasAs) { Advance(ref lexer); }
         anonymousList = hasAs && allowAnonymousList && lexer.Current.Type == TokenType.LeftParen;
         if (anonymousList) { return null; }
-        if (IsNameToken(ref lexer) && (hasAs || !TryReadSelectLockingStrength(lexer, out _)))
+        if (IsNameToken(ref lexer) && (hasAs || !IsJsonConstructorFormat(ref lexer) && !TryReadSelectLockingStrength(lexer, out _)))
         {
             return ParseSourceName(ref lexer);
         }

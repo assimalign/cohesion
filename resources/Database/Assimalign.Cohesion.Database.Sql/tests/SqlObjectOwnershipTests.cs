@@ -149,9 +149,11 @@ public sealed class SqlObjectOwnershipTests
             ["managed_amount", "INTEGER", "YES", "Schema", "app"], ["scratch_amount", "INTEGER", "YES", "Adhoc", null]]);
         var types = await ReadDefinitionRowsAsync(session,
             "SELECT * FROM COHESION_SCHEMA.TYPES WHERE TYPE_NAME IN ('INTEGER', 'native_domain', 'managed_amount', 'scratch_amount')",
-            ["TYPE_NAME", "BASE_TYPE", "IS_DOMAIN", "IS_SQL_DEFINED", "OWNER", "OWNING_SCHEMA"], token);
-        types.ShouldBe([["INTEGER", "INTEGER", "NO", "NO", null, null], ["native_domain", "INTEGER", "YES", "NO", null, null],
-            ["managed_amount", "INTEGER", "YES", "YES", "Schema", "app"], ["scratch_amount", "INTEGER", "YES", "YES", "Adhoc", null]]);
+            ["TYPE_NAME", "BASE_TYPE", "IS_DOMAIN", "IS_SQL_DEFINED", "OWNER", "OWNING_SCHEMA", "ALIASES"], token);
+        types.ShouldBe([["INTEGER", "INTEGER", "NO", "NO", null, null, "INT, INT4"],
+            ["native_domain", "INTEGER", "YES", "NO", null, null, null],
+            ["managed_amount", "INTEGER", "YES", "YES", "Schema", "app", null],
+            ["scratch_amount", "INTEGER", "YES", "YES", "Adhoc", null, null]]);
         (await RowsAsync(session, "SELECT SCHEMA_NAME, SCHEMA_OWNER FROM INFORMATION_SCHEMA.SCHEMATA ORDER BY SCHEMA_NAME", token))
             .ShouldBe([["dbo", null], ["managed", null], ["scratch", null]]);
     }
@@ -260,6 +262,29 @@ public sealed class SqlObjectOwnershipTests
             .ShouldBe([["quantity"]]);
         await ExecuteAsync(session, "DROP TABLE free_items", token);
         (await RowsAsync(session, indexOwner, token)).ShouldBeEmpty();
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Sql] - Script ownership protects array columns, views and overloads")]
+    public async Task ExecuteAsync_ArrayDefinitions_ShouldRequireTheirOwningSchema()
+    {
+        var token = TestTimeout.Token();
+        var builder = SqlDatabaseEngine.CreateBuilder("array-ownership");
+        builder.AddDatabase("app", database => database.Script("arrays", """
+            CREATE TABLE items (a INTEGER[] DEFAULT ARRAY[1]);
+            CREATE VIEW stored_items AS SELECT ARRAY[1] AS a;
+            CREATE FUNCTION retain(a INTEGER[]) RETURNS INTEGER[] IMMUTABLE RETURN a;
+            """));
+        await using var engine = await builder.BuildAsync(token);
+        var database = await engine.OpenDatabaseAsync("app", token);
+        await using var session = await database.CreateSessionAsync(token);
+
+        await AssertLockedAsync(session, "ALTER TABLE items ALTER a TYPE BIGINT[]", "app", token);
+        await AssertLockedAsync(session, "ALTER TABLE items ALTER a SET DEFAULT ARRAY[2]", "app", token);
+        await AssertLockedAsync(session, "CREATE OR REPLACE VIEW stored_items AS SELECT ARRAY[2] AS a", "app", token);
+        await AssertLockedAsync(session, "CREATE OR REPLACE FUNCTION retain(a INTEGER[]) RETURNS INTEGER[] IMMUTABLE RETURN a || 2", "app", token);
+        await ExecuteAsync(session, "CREATE FUNCTION retain(a TEXT[]) RETURNS TEXT[] IMMUTABLE RETURN a", token);
+        await ExecuteAsync(session, "DROP FUNCTION retain(TEXT[])", token);
+        await AssertLockedAsync(session, "DROP FUNCTION retain(INTEGER[])", "app", token);
     }
 
     private static SqlDatabaseEngineBuilder ProvisionedBuilder(string? root = null)

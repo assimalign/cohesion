@@ -228,4 +228,9 @@
   <data name="GenerationDefaultConflict" xml:space="preserve"><value>A generated column cannot specify a DEFAULT.</value></data>
   <data name="GenerationSubquery" xml:space="preserve"><value>A generation expression cannot contain a subquery.</value></data>
   <data name="ArrayClosingExpected" xml:space="preserve"><value>']' after the array elements</value></data>
+  <data name="ArraySubscriptClosingExpected" xml:space="preserve"><value>']' after the array subscript</value></data>
+  <data name="ArrayComparisonClosingExpected" xml:space="preserve"><value>')' after the comparison array</value></data>
+  <data name="JsonConstructorFormatUnsupported" xml:space="preserve">
+    <value>FORMAT JSON is not supported for JSON constructors.</value>
+  </data>
 </root>

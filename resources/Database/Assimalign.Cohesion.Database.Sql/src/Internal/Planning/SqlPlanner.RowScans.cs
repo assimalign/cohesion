@@ -85,7 +85,7 @@ internal sealed partial class SqlPlanner
                             info.ElementType.Type != facets.ElementType.Type) { throw SqlArray.Invalid(); }
                         if (facets?.ElementType is null) { facets = info; }
                     }
-                    else if (!Equals(facets, info)) { facets = null; }
+                    else if (!SqlExpressionEvaluator.SameOutputTypeInfo(facets, info)) { facets = null; }
                     if (!string.Equals(domain, name, StringComparison.OrdinalIgnoreCase)) { domain = null; facets = null; }
                 }
             }
@@ -128,9 +128,16 @@ internal sealed partial class SqlPlanner
         {
             if (source.Definitions.Count > 0)
             { throw new SqlPlanningException("CS01093", ErrorMessages.TableFunctionDefinitionList, source.Call.Location); }
-            var result = new SqlCatalogColumn(source.Alias ?? name.ToLowerInvariant(), new DatabaseTypeInfo(builtin.Type), false);
-            return new SqlRowScanPlan(name, Output([result]), [builtin.Arguments], queries, source.WithOrdinality)
-            { Builtin = builtin, Strict = true };
+            int width = builtin.Outputs.Length;
+            var results = new SqlCatalogColumn[width];
+            for (int i = 0; i < width; i++)
+            {
+                string column = width == 1 && source.Alias is not null ? source.Alias : name.ToLowerInvariant();
+                var output = builtin.Outputs[i];
+                results[i] = new SqlCatalogColumn(column, output.Type, output.IsNullable, collation: output.Collation);
+            }
+            return new SqlRowScanPlan(name, Output(results), [builtin.Arguments], queries, source.WithOrdinality)
+            { Builtin = builtin, Strict = width == 1 };
         }
 
         var (body, columns, arguments, function, conversions) = BindTableFunction(source, evaluator);

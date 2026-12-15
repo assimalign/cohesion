@@ -39,9 +39,11 @@ internal sealed class BlobClientTestHarness : IAsyncDisposable
     internal RecordingConnectionFactory Factory { get; }
     internal BlobClient Client { get; }
 
-    internal static async Task<BlobClientTestHarness> StartAsync(CancellationToken token, bool tcp = false)
+    internal static async Task<BlobClientTestHarness> StartAsync(CancellationToken token, bool tcp = false, string? rootPath = null)
     {
-        var engine = BlobDatabaseEngine.Create("blob-engine", new());
+        var options = new BlobDatabaseEngineOptions();
+        if (rootPath is not null) { options.RootPath = rootPath; }
+        var engine = BlobDatabaseEngine.Create("blob-engine", options);
         var database = await engine.CreateDatabaseAsync("app", token);
         var session = await database.CreateSessionAsync(token);
         var container = await session.CreateContainerAsync("files", token);
@@ -55,13 +57,18 @@ internal sealed class BlobClientTestHarness : IAsyncDisposable
         });
         await server.StartAsync(token);
         var factory = new RecordingConnectionFactory(tcp ? new TcpConnectionFactory() : ((InMemoryConnectionListener)listener).CreateFactory());
-        var client = BlobClient.Create(new BlobClientOptions
+        var client = CreateClient(listener, factory);
+        return new(engine, database, session, container, listener, server, factory, client);
+    }
+
+    internal BlobClient CreateClient() => CreateClient(Listener, Factory);
+
+    private static BlobClient CreateClient(IDuplexConnectionListener listener, RecordingConnectionFactory factory)
+        => BlobClient.Create(new BlobClientOptions
         {
             Settings = new DatabaseConnectionSettings { Database = "app", Principal = "tester", EndPoint = listener.EndPoint, MaxPoolSize = 1 },
             ConnectionFactory = factory
         });
-        return new(engine, database, session, container, listener, server, factory, client);
-    }
 
     public async ValueTask DisposeAsync()
     {

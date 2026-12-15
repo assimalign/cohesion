@@ -146,16 +146,24 @@ internal sealed partial class SqlPlanExecutor
             // DEFAULT text stores the original expression, without implicit column
             // coercion. Rebind that assignment, including a domain's base modifiers,
             // rather than persisting an explicit CAST that can truncate characters.
-            var casts = column.RecastDefault ? functions.Types.ResolveCasts(scope.SourceDomain(expression), target) : null;
             var source = scope.StaticTypeOf(expression);
-            bool assignmentCast = casts?[(int)source] is { Context: not SqlCastContext.Explicit };
+            var casts = column.RecastDefault || source == DatabaseType.Array
+                ? functions.Types.ResolveCasts(scope.SourceDomain(expression), target) : null;
+            bool assignmentCast = source == DatabaseType.Array
+                ? SqlPlanner.CanAssign(source, scope.ElementOf(expression)?.Type, target.Storage, casts!)
+                : target.Storage.ElementType is null && casts?[(int)source] is { Context: not SqlCastContext.Explicit };
+            if (source == DatabaseType.Array && !assignmentCast)
+            {
+                throw new SqlPlanningException("CS05013", string.Format(CultureInfo.CurrentCulture,
+                    ErrorMessages.DefaultTypeIncompatible, column.Name, source, target.Name), expression.Location);
+            }
             if (declaring)
             {
                 SqlPlanner.ValidateExpression(expression, scope);
                 SqlPlanner.ValidateDefaultType(expression, scope, column.Type.Type, column.Name, assignmentCast);
             }
-            // Only TYPE recasts defaults. Existing ordinary expression defaults keep
-            // their established CoerceForColumn behavior, including application domains.
+            // Array assignments need element casts. Ordinary scalar defaults
+            // keep their established CoerceForColumn behavior unless TYPE recast them.
             SqlBoundExpression value = scope.Bind(expression);
             if (assignmentCast)
             {
@@ -280,6 +288,7 @@ internal sealed partial class SqlPlanExecutor
     {
         null => "NULL",
         bool boolean => boolean ? "TRUE" : "FALSE",
+        SqlArray array => "'" + array.Format().Replace("'", "''", StringComparison.Ordinal) + "'",
         DateOnly date => "DATE '" + date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + "'",
         TimeOnly time => "TIME '" + time.ToString("HH:mm:ss.fffffff", CultureInfo.InvariantCulture) + "'",
         DateTime timestamp => "TIMESTAMP '" + timestamp.ToString("yyyy-MM-dd HH:mm:ss.fffffff", CultureInfo.InvariantCulture) + "'",

@@ -372,7 +372,7 @@ public sealed class SqlEnumTests
         await ExecuteAsync(session, "CREATE TABLE t(v mood)");
 
         (await RowsAsync(session, "SELECT * FROM COHESION_SCHEMA.TYPES WHERE type_name='mood'"))
-            .Single().ShouldBe(["mood", "ENUM", "NO", "YES", "Adhoc", null]);
+            .Single().ShouldBe(["mood", "ENUM", "NO", "YES", "Adhoc", null, null]);
         (await RowsAsync(session, "SELECT * FROM COHESION_SCHEMA.DOMAINS WHERE domain_name='mood'")).ShouldBeEmpty();
         var rows = await RowsAsync(session, "SELECT * FROM COHESION_SCHEMA.ENUM_LABELS ORDER BY type_name,position");
         rows[0].ShouldBe(["fixed_mood", "quiet", 1L, "Schema", "app"]);
@@ -430,7 +430,7 @@ public sealed class SqlEnumTests
     [InlineData("SELECT '{}'::mood[]", "CK00001")]
     [InlineData("SELECT ARRAY['red'::mood]", "CS02096")]
     [InlineData("SELECT json_build_array('red'::mood)", "CS01016")]
-    [InlineData("SELECT json_object('key','red'::mood)", "CS01016")]
+    [InlineData("SELECT json_object('key','red'::mood)", "CS00003")]
     [InlineData("ALTER TABLE t ALTER COLUMN v TYPE TEXT", "CK00001")]
     [InlineData("ALTER TABLE t ALTER COLUMN s TYPE mood USING s::mood", "CK00001")]
     [InlineData("DROP TYPE mood CASCADE", "CK00001")]

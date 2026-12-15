@@ -278,6 +278,7 @@ public sealed class SqlAlterTableExecutionTests
     [InlineData("RENAME TO u")]
     [InlineData("RENAME id TO key_id")]
     [InlineData("ALTER id SET DEFAULT 9")]
+    [InlineData("ALTER id TYPE INT[] USING ARRAY[id]")]
     [InlineData("ALTER id DROP NOT NULL")]
     public async Task ExecuteAsync_SchemaOwnedTable_ShouldRefuseAlter(string action)
     {

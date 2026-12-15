@@ -393,6 +393,7 @@ internal sealed class BlobDatabaseServerSession : DatabaseServerSession
                 case (ProtocolMessageType)BlobProtocolMessageType.GetProperties:
                 case (ProtocolMessageType)BlobProtocolMessageType.List:
                 case (ProtocolMessageType)BlobProtocolMessageType.ListContainers:
+                case (ProtocolMessageType)BlobProtocolMessageType.GetContainerStatistics:
                     // Soft stop permits the entire active exchange to finish, including publication.
                     if (!await ExecuteAsync(frame.Value, _lifetimeSource.Token).ConfigureAwait(false))
                     {
@@ -483,6 +484,15 @@ internal sealed class BlobDatabaseServerSession : DatabaseServerSession
                     BlobListContainersMessage.Decode(frame.Payload.Span);
                     await ListContainersAsync(session, cancellationToken).ConfigureAwait(false);
                     break;
+                case BlobProtocolMessageType.GetContainerStatistics:
+                {
+                    var request = BlobGetContainerStatisticsMessage.Decode(frame.Payload.Span);
+                    var statistics = await session.GetContainerStatisticsAsync(request.Container, cancellationToken).ConfigureAwait(false);
+                    await WriteFrameAsync((ProtocolMessageType)BlobProtocolMessageType.ContainerStatistics,
+                        new BlobContainerStatisticsMessage(statistics).Encode(), cancellationToken).ConfigureAwait(false);
+                    await CompleteAsync(1, cancellationToken).ConfigureAwait(false);
+                    break;
+                }
             }
             return true;
         }
@@ -818,6 +828,7 @@ internal sealed class BlobDatabaseServerSession : DatabaseServerSession
                 BlobProtocolMessageType.Delete => BlobDeleteMessage.Decode(frame.Payload.Span).Container,
                 BlobProtocolMessageType.GetProperties => BlobGetPropertiesMessage.Decode(frame.Payload.Span).Container,
                 BlobProtocolMessageType.List => BlobListMessage.Decode(frame.Payload.Span).Container,
+                BlobProtocolMessageType.GetContainerStatistics => BlobGetContainerStatisticsMessage.Decode(frame.Payload.Span).Container,
                 _ => string.Empty,
             };
         }

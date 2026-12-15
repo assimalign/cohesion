@@ -61,7 +61,7 @@ internal sealed partial class SqlPlanner
             var type = shape.Types[i];
             string name = shape.Names.Length == 0 ? reference.Alias ?? call.FunctionName : shape.Names[i];
             columns[i] = new SqlCatalogColumn(name, type.Storage,
-                collation: type.Storage.Type is DatabaseType.String or DatabaseType.Character ? collation : null,
+                collation: (type.Storage.ElementType ?? type.Storage).Type is DatabaseType.String or DatabaseType.Character ? collation : null,
                 domainName: type.IsDomain ? type.Name : null);
         }
         return (body, columns, arguments, function, conversions);
