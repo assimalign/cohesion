@@ -139,11 +139,12 @@ public sealed class WebApplicationServer : IWebApplicationServer
     /// </summary>
     /// <remarks>
     /// Read after <see cref="StartAsync"/> completes to obtain the bound addresses and
-    /// assigned ports. The snapshot follows <see cref="HttpConnectionListener.EndPointsWithSchemes"/>
-    /// order and preserves wildcard addresses. The server retains ownership of the listener.
+    /// assigned ports. The server returns <see cref="IHttpConnectionListener.EndPoints"/>
+    /// in listener order, preserving wildcard addresses and the schemes for direct connections.
+    /// The server retains ownership of the listener.
     /// </remarks>
     public IReadOnlyList<(System.Net.EndPoint EndPoint, HttpScheme Scheme)> EndPoints
-        => _listener is HttpConnectionListener listener ? listener.EndPointsWithSchemes : [];
+        => _listener.EndPoints;
 
     /// <summary>
     /// Gets the cap on concurrently served connections, or <see langword="null"/> when the server is

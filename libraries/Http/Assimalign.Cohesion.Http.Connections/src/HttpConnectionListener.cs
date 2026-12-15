@@ -47,36 +47,7 @@ public sealed class HttpConnectionListener : ConnectionListener<IHttpConnection>
     public override ListenerId Id { get; } = ListenerId.New();
 
     /// <inheritdoc />
-    public IReadOnlyList<EndPoint> EndPoints
-    {
-        get
-        {
-            EndPoint[] endPoints = new EndPoint[_streamListeners.Count + _multiplexedListeners.Count];
-            int index = 0;
-            foreach (var entry in _streamListeners)
-            {
-                endPoints[index++] = entry.Listener.EndPoint;
-            }
-            foreach (var entry in _multiplexedListeners)
-            {
-                endPoints[index++] = entry.Listener.EndPoint;
-            }
-            return endPoints;
-        }
-    }
-
-    /// <summary>
-    /// Gets a snapshot of the transport endpoints and the HTTP scheme served by each.
-    /// </summary>
-    /// <remarks>
-    /// Entries follow <see cref="EndPoints"/> order. After <see cref="BindAsync"/> completes,
-    /// the endpoints include any ports assigned by the operating system. A stream listener
-    /// uses <see cref="HttpScheme.Https"/> when its transport reports TLS and
-    /// <see cref="HttpScheme.Http"/> otherwise. HTTP/3 always uses HTTPS.
-    /// These schemes describe direct connections to the listeners, independently of any
-    /// scheme supplied by a request or a proxy.
-    /// </remarks>
-    public IReadOnlyList<(EndPoint EndPoint, HttpScheme Scheme)> EndPointsWithSchemes
+    public IReadOnlyList<(EndPoint EndPoint, HttpScheme Scheme)> EndPoints
     {
         get
         {

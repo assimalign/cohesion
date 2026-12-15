@@ -191,19 +191,17 @@ loops wait for `AcceptAsync` to drain them.
 
 ### Bind lifecycle, accept loops, and the live-connection model
 
-`EndPoints` reads every configured transport listener's current `EndPoint`.
-After `BindAsync` completes it contains the bound addresses, including TCP and
-QUIC ports assigned for port-zero binds. It is independent of the live connection
-collection, which can be empty when a host reports its bind. This lets any
-composition, including raw listener factories, report its endpoints without a
-separate capture mechanism.
+`IHttpConnectionListener.EndPoints` pairs each configured transport listener's current
+`EndPoint` with its `HttpScheme` for direct connections. Stream listeners come first,
+followed by HTTP/3 listeners, in registration order within each group. Streams use
+HTTPS when the transport reports TLS and HTTP otherwise. HTTP/3 always uses HTTPS.
+Request and proxy schemes do not affect the snapshot.
 
-`HttpConnectionListener.EndPointsWithSchemes` pairs each endpoint with its
-`HttpScheme` in the same order as `EndPoints`. For stream listeners a TLS security
-capability means HTTPS and other streams use HTTP. The multiplexed HTTP/3 listeners
-follow the streams and always use HTTPS. The concrete listener supplies this snapshot
-without changing the `IHttpConnectionListener` contract. It reads transport state, so
-ports assigned at bind time and wildcard addresses survive unchanged.
+After `BindAsync` completes, the snapshot preserves wildcard addresses and includes
+the TCP and QUIC ports assigned for port-zero binds. It is independent of the live
+connection collection, which can be empty when a host reports its bind. This lets
+any composition, including raw listener factories, report its endpoints without a
+separate capture mechanism.
 
 `HttpConnectionListener.BindAsync` is the explicit resource-acquisition boundary. It awaits
 `BindAsync` on every registered stream and multiplexed transport before it completes, and it does

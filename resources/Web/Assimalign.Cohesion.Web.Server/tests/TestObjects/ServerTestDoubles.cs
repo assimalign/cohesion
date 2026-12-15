@@ -33,7 +33,7 @@ internal sealed class FakeHttpConnectionListener : ConnectionListener<IHttpConne
     private int _bindCount;
     private int _acceptCount;
     private int _endPointsReadCount;
-    private IReadOnlyList<EndPoint> _endPoints = [];
+    private IReadOnlyList<(EndPoint EndPoint, HttpScheme Scheme)> _endPoints = [];
 
     public FakeHttpConnectionListener(params IHttpConnection[] connections)
     {
@@ -66,7 +66,7 @@ internal sealed class FakeHttpConnectionListener : ConnectionListener<IHttpConne
 
     public override ListenerId Id { get; } = ListenerId.New();
 
-    public IReadOnlyList<EndPoint> EndPoints
+    public IReadOnlyList<(EndPoint EndPoint, HttpScheme Scheme)> EndPoints
     {
         get
         {

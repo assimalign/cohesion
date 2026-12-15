@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics.Tracing;
 using System.IO;
-using EndPoint = System.Net.EndPoint;
 using System.Net.Sockets;
 using System.Threading;
 
@@ -38,11 +37,11 @@ internal sealed class WebServerEventSource : EventSource
     {
         if (IsEnabled(EventLevel.Informational, EventKeywords.None))
         {
-            IReadOnlyList<EndPoint> boundEndPoints = listener.EndPoints;
+            var boundEndPoints = listener.EndPoints;
             string[] endPoints = new string[boundEndPoints.Count];
             for (int index = 0; index < endPoints.Length; index++)
             {
-                endPoints[index] = boundEndPoints[index].ToString() ?? string.Empty;
+                endPoints[index] = boundEndPoints[index].EndPoint.ToString() ?? string.Empty;
             }
             ServerBound(serverId, FormatProtocols(listener.Protocols), string.Join(", ", endPoints), maxConcurrentConnections);
         }

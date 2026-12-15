@@ -83,10 +83,10 @@ client-fault, upgrade and extended-CONNECT coverage is retained; a direct-server
 No shipped assembly can inject an `IHttpConnectionListener`: the fake-listener constructor is
 internal and visible only to Web.Server.Tests.
 
-`WebApplicationServer.EndPoints` reads the concrete listener's
-[EndPointsWithSchemes](../../../../libraries/Http/Assimalign.Cohesion.Http.Connections/docs/DESIGN.md#bind-lifecycle-accept-loops-and-the-live-connection-model)
-snapshot. Read it after start to get the port assigned to each listener alongside its HTTP
-scheme. It preserves wildcard addresses. The server owns the listener, and `IWebApplicationServer`
+`WebApplicationServer.EndPoints` returns the snapshot from
+[IHttpConnectionListener.EndPoints](../../../../libraries/Http/Assimalign.Cohesion.Http.Connections/docs/DESIGN.md#bind-lifecycle-accept-loops-and-the-live-connection-model).
+Read it after start to get each bound endpoint and its HTTP scheme for direct connections.
+The snapshot preserves wildcard addresses. The server owns the listener, and `IWebApplicationServer`
 has no discovery requirement. The [Local run file](../../Assimalign.Cohesion.Web.Hosting/docs/DESIGN.md#local-run-file)
 turns IP endpoints into URLs for local clients.
 
@@ -1091,7 +1091,8 @@ feature reads for payloads happen only while the corresponding event level is en
 | 13 | ConnectionCapReached | Verbose | serverId:long, maxConcurrentConnections:int |
 | 14 | TelemetryListenerFaulted | Warning | exceptionType, exceptionMessage, suppressedCount:int |
 
-`endPoints` comma-joins `IHttpConnectionListener.EndPoints` after binding completes.
+After binding, `endPoints` contains the comma-separated `EndPoint` values from
+`IHttpConnectionListener.EndPoints`. The event omits the schemes.
 The internal `ServerBound` wrapper reads `EndPoints` only inside its Informational
 `IsEnabled` branch, so disabled diagnostics do not allocate an endpoint snapshot.
 The transport listener supplies its actual endpoint, so TCP, TLS and QUIC port-zero
