@@ -41,6 +41,11 @@ public sealed partial class SqlQueryParser
         bool quoted = lexer.Current.Type == TokenType.QuotedIdentifier;
         string name = ParseSourceName(ref lexer);
         EnterLeaf();
+        if (!quoted && name == "json_table" && HasJsonTableColumns(lexer))
+        {
+            if (rowsFrom) { AddSyntaxDiagnostic(start, end, ErrorMessages.TableFunctionExpected); }
+            return ParseJsonTable(ref lexer, start);
+        }
         int previousErrors = _parseDiagnostics.Count;
         if (ParseFunctionCallArgs(ref lexer, name, start, quoted) is not SqlFunctionCallExpression
             { Quantifier: SqlSetQuantifier.Default, Filter: null, OrderBy.Count: 0 } call ||

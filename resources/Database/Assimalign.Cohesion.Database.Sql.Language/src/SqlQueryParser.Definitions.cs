@@ -110,6 +110,10 @@ public sealed partial class SqlQueryParser
         if ((type.Equals("TIME", StringComparison.OrdinalIgnoreCase) || type.Equals("TIMESTAMP", StringComparison.OrdinalIgnoreCase)) &&
             (IsWord(ref lexer, "WITH") || IsWord(ref lexer, "WITHOUT")))
         {
+            // The following WITH or WITHOUT can introduce a JSON wrapper.
+            var next = lexer;
+            if (AdvancePastComments(ref next) && (IsWord(ref next, "WRAPPER") || IsWord(ref next, "ARRAY") ||
+                IsWord(ref next, "CONDITIONAL") || IsWord(ref next, "UNCONDITIONAL"))) { return type; }
             type = AppendTypeWord(ref lexer, type);
             if (!IsWord(ref lexer, "TIME")) { AddExpectedDiagnostic(ref lexer, "TIME in the time-zone type name"); return type; }
             type = AppendTypeWord(ref lexer, type);
