@@ -152,7 +152,7 @@ internal sealed partial class SqlPlanner
         {
             if (value is null || plan.Bindings[binding].Source.Table is not { } table) { return false; }
             var column = table.Columns[local];
-            if (column.Type.Type is DatabaseType.String or DatabaseType.Character or DatabaseType.Json &&
+            if ((column.Type.ElementType ?? column.Type).Type is DatabaseType.String or DatabaseType.Character or DatabaseType.Json &&
                 (!collation.IsIndexBacked || collation != (column.Collation ?? _catalog.DefaultCollation))) { return false; }
             if (op != SqlBinaryOperator.Equal && !IsRangeSargable(column.Type.Type)) { return false; }
             object? stored;
@@ -176,10 +176,11 @@ internal sealed partial class SqlPlanner
             if (a == b || a < 0 || b < 0) { return; }
             var leftColumn = plan.Columns[left.Ordinal];
             var rightColumn = plan.Columns[right.Ordinal];
-            if (!CanSeekJoinEquality(leftColumn.Type.Type, rightColumn.Type.Type)) { return; }
+            if (leftColumn.Type.ElementType?.Type != rightColumn.Type.ElementType?.Type ||
+                !CanSeekJoinEquality(leftColumn.Type.Type, rightColumn.Type.Type)) { return; }
             var collation = equality.Collation.Resolve(null);
-            if (leftColumn.Type.Type is DatabaseType.String or DatabaseType.Character or DatabaseType.Json ||
-                rightColumn.Type.Type is DatabaseType.String or DatabaseType.Character or DatabaseType.Json)
+            if ((leftColumn.Type.ElementType ?? leftColumn.Type).Type is DatabaseType.String or DatabaseType.Character or DatabaseType.Json ||
+                (rightColumn.Type.ElementType ?? rightColumn.Type).Type is DatabaseType.String or DatabaseType.Character or DatabaseType.Json)
             {
                 // CHAR/text cross-type comparison trims a comparand; it is not a transitive
                 // equivalence over text keys. Inference needs the same type and collation.
@@ -234,7 +235,7 @@ internal sealed partial class SqlPlanner
             case SqlBoundCast cast:
                 var source = TypeOf(cast.Operand);
                 var target = cast.Target.Storage;
-                if (source is null || cast.Target.IsDomain || target.MaxLength is not null ||
+                if (source is null or DatabaseType.Array || cast.Target.IsDomain || target.MaxLength is not null ||
                     target.Precision is not null || target.Scale is not null || !Widening(source.Value, target.Type)) { return null; }
                 var conversion = cast.Casts[(int)source.Value];
                 return conversion is null ? source == target.Type || source == DatabaseType.Null ? target.Type : null
@@ -323,7 +324,7 @@ internal sealed partial class SqlPlanner
         if (SqlFunctionResolver.IsNumeric(left.Value) && SqlFunctionResolver.IsNumeric(right.Value)) { return true; }
         if (left is DatabaseType.Date or DatabaseType.DateTime or DatabaseType.DateTimeOffset &&
             right is DatabaseType.Date or DatabaseType.DateTime or DatabaseType.DateTimeOffset) { return true; }
-        return left == right && left is DatabaseType.Boolean or DatabaseType.Binary or DatabaseType.JsonBinary
+        return left == right && left is DatabaseType.Array or DatabaseType.Boolean or DatabaseType.Binary or DatabaseType.JsonBinary
             or DatabaseType.Time or DatabaseType.TimeSpan or DatabaseType.Guid;
     }
 

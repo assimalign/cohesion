@@ -124,10 +124,10 @@ internal sealed partial class SqlPlanner
                 inferredType = scope.OutputTypeInfo(resultExpression);
             }
             var type = projection.Metadata?.TypeInfo ?? inherited?.Type ?? declaredType?.Storage
-                ?? inferredType ?? (projection.Expression as SqlCastExpression)?.TargetTypeInfo ?? new DatabaseTypeInfo(projection.Type, projection.MaxLength);
+                ?? inferredType ?? (projection.Expression as SqlCastExpression)?.TargetTypeInfo ?? projection.OutputStorage();
             // PostgreSQL parse_relation.c:1715-1721 takes metadata from the projected
             // expression. Default strength must not become a declared column override.
-            var candidate = type.Type is DatabaseType.String or DatabaseType.Character
+            var candidate = (type.ElementType ?? type).Type is DatabaseType.String or DatabaseType.Character
                 ? (projection.Metadata?.Collation ?? default).Resolve(null) : default;
             string name = names.Count == 0 ? projection.Name : names[i];
             if (string.IsNullOrWhiteSpace(name))

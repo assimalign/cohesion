@@ -174,8 +174,8 @@ public sealed class SqlJsonbOperatorTests
 
     [Theory(DisplayName = "Cohesion Test [Sql] - JSONB operators retain coded syntax, cast and type refusals")]
     [InlineData("SELECT JSONB '{}' @> ?", "CS00003")]
-    [InlineData("SELECT JSONB '{}' ?| ARRAY['a']", "CS00003")]
-    [InlineData("SELECT JSONB '{}' ?& CAST('{}' AS TEXT[])", "CK00001")]
+    [InlineData("SELECT JSONB '{}' ?| ARRAY['a']", "CS02055")]
+    [InlineData("SELECT JSONB '{}' ?& CAST('{}' AS TEXT[])", "CS02055")]
     [InlineData("SELECT JSONB '{}' @> @missing", "CS01020")]
     [InlineData("SELECT JSONB '{}' @> 'broken'::JSONB", "CS02022")]
     [InlineData("SELECT JSONB '{}' @> JSONB '1e131072'", "CS02084")]

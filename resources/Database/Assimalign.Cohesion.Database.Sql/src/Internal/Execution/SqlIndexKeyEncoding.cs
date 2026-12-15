@@ -55,7 +55,7 @@ internal static class SqlIndexKeyEncoding
             DatabaseType expected = type switch
             {
                 DatabaseType.Character or DatabaseType.Json => DatabaseType.String,
-                DatabaseType.JsonBinary => DatabaseType.Binary,
+                DatabaseType.Array or DatabaseType.JsonBinary => DatabaseType.Binary,
                 _ => type,
             };
             if (component[0] != (byte)expected || expected == DatabaseType.String &&

@@ -16,6 +16,7 @@ internal sealed class CohesionExtension : Extension
             "Cohesion",
             "Browse Cohesion tools and run queries against a selected resource.")
         {
+            Preview = true,
             InstallationTargetVersion = "[18.11,19.0)",
 #if COHESION_HOST_ARM64_ONLY
             InstallationTargetArchitecture = VisualStudioArchitecture.Arm64

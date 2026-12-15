@@ -92,7 +92,7 @@ internal sealed partial class SqlPlanExecutor
                 columns[index] = new DatabaseColumn
                 {
                     Name = projection.Name, Ordinal = index, Type = projection.Type,
-                    MaxLength = projection.MaxLength, IsNullable = projection.IsNullable,
+                    ElementType = projection.ElementType, MaxLength = projection.MaxLength, IsNullable = projection.IsNullable,
                 };
             }
             Columns = columns; _rows = rows;

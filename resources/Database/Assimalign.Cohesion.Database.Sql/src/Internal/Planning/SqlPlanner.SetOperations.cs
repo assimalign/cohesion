@@ -73,13 +73,13 @@ internal sealed partial class SqlPlanner
             // PostgreSQL parse_coerce.c:1362-1387,1455-1457: unknowns do not choose
             // a category; an all-unknown pair becomes text. Domains survive identical inputs.
             var type = a.Unknown
-                ? new DatabaseTypeInfo(b.Unknown ? DatabaseType.String : b.Type.Type)
-                : b.Unknown ? new DatabaseTypeInfo(a.Type.Type)
+                ? b.Type.Type == DatabaseType.Array ? b.Type : new DatabaseTypeInfo(b.Unknown ? DatabaseType.String : b.Type.Type)
+                : b.Unknown ? a.Type.Type == DatabaseType.Array ? a.Type : new DatabaseTypeInfo(a.Type.Type)
                 : UsingType(a.Type, b.Type, (i + 1).ToString(CultureInfo.InvariantCulture), set, setOperation: true);
             bool sameDomain = string.Equals(a.Domain, b.Domain, StringComparison.OrdinalIgnoreCase);
             if (!sameDomain) { type = new DatabaseTypeInfo(type.Type); }
             string? domain = !a.Unknown && !b.Unknown && a.Type.Type == b.Type.Type && sameDomain ? a.Domain : null;
-            var candidate = type.Type is DatabaseType.String or DatabaseType.Character
+            var candidate = (type.ElementType ?? type).Type is DatabaseType.String or DatabaseType.Character
                 ? SqlCollationCandidate.Fold(first.Projections[i].Metadata?.Collation ?? default,
                     second.Projections[i].Metadata?.Collation ?? default) : default;
             var collation = SqlBoundCollation.Of(candidate, default, _catalog.DefaultCollation);
@@ -89,7 +89,7 @@ internal sealed partial class SqlPlanner
                 Value = new SqlBoundSlot(i), Collation = collation, IsNullable = nullable,
                 HasOutputName = first.Projections[i].HasOutputName,
                 HasSynthesizedName = first.Projections[i].HasSynthesizedName,
-                MaxLength = type.MaxLength, Metadata = new SqlProjectionMetadata(candidate, null, type, domain),
+                ElementType = type.ElementType?.Type, MaxLength = type.MaxLength, Metadata = new SqlProjectionMetadata(candidate, null, type, domain),
             });
             columns.Add(new SqlCatalogColumn(projections[i].Name, type, nullable,
                 collation: candidate.Priority >= 2 ? candidate.Collation : null, domainName: domain));
@@ -173,7 +173,7 @@ internal sealed partial class SqlPlanner
             var type = ResolveCastTarget(cast, _functions.Types);
             return (type.Storage, type.IsDomain ? type.Name : null, false);
         }
-        return (new DatabaseTypeInfo(projection.Type, projection.MaxLength), null, unknown);
+        return (projection.OutputStorage(), null, unknown);
     }
 
     private SqlBoundExpression CoerceSetValue(int ordinal, DatabaseType source, DatabaseTypeInfo common, SqlExpression? unknown)

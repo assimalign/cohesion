@@ -52,7 +52,8 @@ internal sealed partial class SqlPlanner
                 HasSynthesizedName = column.Alias is null && (column.Expression is not SqlColumnReferenceExpression reference ||
                     !string.Equals(name, reference.ColumnName, StringComparison.OrdinalIgnoreCase) ||
                     evaluator.ColumnMetadata(reference).HasSynthesizedName),
-                MaxLength = evaluator.MaximumLengthOf(column.Expression), IsNullable = siblingColumn?.IsNullable ?? true,
+                MaxLength = evaluator.MaximumLengthOf(column.Expression, out var elementType),
+                ElementType = elementType, IsNullable = siblingColumn?.IsNullable ?? true,
             });
         }
         SqlBoundExpression? where = null;

@@ -1,5 +1,31 @@
 # Assimalign.Cohesion.Database.Types — Design
 
+## One-dimensional arrays
+
+`DatabaseType.Array` has tag 21. Its `DatabaseTypeInfo.ElementType` holds a scalar
+descriptor with tag 1 through 19. Null, Vector and Array are invalid element
+descriptors. Every other descriptor has a null `ElementType`. Length, precision
+and scale on the array describe its elements.
+
+A value cell starts with `15` (hex), a one-byte element tag, then a four-byte
+big-endian count from 0 through 65,535. The next `ceil(count / 8)` bytes store
+nulls. Zero-based position `i` uses bit `i % 8` of byte `i / 8`, starting at the
+least significant bit. A set bit omits that payload. Unused bits must be zero.
+The remaining payloads use the existing scalar representation in order, with
+the scalar tag omitted. Strings retain their binary collation byte. Character
+and JSON use string payloads and JSONB uses binary payloads. The reader first
+walks the null map and complete payload run before allocating a typed result.
+A null array is the ordinary single-byte NULL component. The empty INTEGER
+array is `15 04 00 00 00 00`.
+
+A B-tree component begins with Binary tag `0A`. Its unescaped body has one
+`01` and the full scalar identity component per present element, or one
+`02` per null element. The caller supplies collation and SQL equality
+normalization. The binary writer escapes each zero as `00 FF` and terminates
+the body with `00 00`. Consequently a shorter prefix sorts first, including
+the empty array, and a null element follows all present elements. The value
+cell retains the original values for delivery.
+
 ## Character identity (#1437)
 
 `DatabaseType.Character` is the shared catalog/result type byte **19**, distinct from String (9).

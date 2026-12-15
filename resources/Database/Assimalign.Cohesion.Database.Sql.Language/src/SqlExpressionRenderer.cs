@@ -418,6 +418,7 @@ public static partial class SqlExpressionRenderer
             (window.WindowName is not null ? Identifier(window.WindowName) : "(" + WindowSpecification(window.Specification!) + ")"),
         SqlFunctionCallExpression function => AggregateCall(function),
         SqlCaseExpression caseExpression => Case(caseExpression),
+        SqlArrayExpression array => "ARRAY[" + List(array.Elements) + "]",
         SqlCastExpression cast => "CAST(" + Expression(cast.Operand) + " AS " + CastTarget(cast.TargetType) + ")",
         SqlExistsExpression exists => (exists.IsNegated ? "NOT EXISTS (" : "EXISTS (") + Select(exists.Subquery) + ")",
         SqlSubqueryExpression subquery => "(" + Select(subquery.Select) + ")",

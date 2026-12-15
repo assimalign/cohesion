@@ -1,10 +1,12 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using Shouldly;
 using Xunit;
 using Assimalign.Cohesion.Connections;
+using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Graph.Client.Internal;
 using Assimalign.Cohesion.Database.Protocol;
 
@@ -14,6 +16,157 @@ namespace Assimalign.Cohesion.Database.Graph.Client.Tests;
 
 public sealed class GraphCompositeWireTests
 {
+    [Theory(DisplayName = "Cohesion Test [Graph.Client] - CLR arrays and lists return the same GQL lists locally and over the wire")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task QueryAsync_ArrayParameters_ShouldMatchListsInProcessAndOnWire(bool tcp)
+    {
+        await using var harness = await GraphClientTestHarness.StartAsync(tcp);
+        await using var session = await harness.Database.CreateSessionAsync(harness.Token);
+        await using var connection = await harness.Client.ConnectAsync(harness.Token);
+
+        await Check(new[] { 1, 2, 3 });
+        await Check(new[] { 1L, long.MaxValue });
+        await Check(new[] { "a", "b" });
+        await Check(new int?[] { 1, null, -2 });
+        await Check(new[] { 1.5, -2.25 });
+        await Check(new[] { true, false });
+        await Check(Array.Empty<int>());
+        await Compare(new int[][] { [1, 2], [], [3] }, new List<List<int>> { new() { 1, 2 }, new(), new() { 3 } });
+        await Compare(new Dictionary<string, object?> { ["items"] = new[] { 1, 2 } },
+            new Dictionary<string, object?> { ["items"] = new List<int> { 1, 2 } });
+
+        Task Check<T>(T[] values) => Compare(values, values.ToList());
+
+        async Task Compare(object array, object list)
+        {
+            const string query = "RETURN $a, $b";
+            var parameters = new Dictionary<string, object?> { ["a"] = array, ["b"] = list };
+            var request = GraphRequestEncoder.Create(query, parameters, compositeValues: true);
+            request.Parameters["a"].ShouldBe(request.Parameters["b"]);
+            await using var local = (DatabaseResultSet)await session.ExecuteAsync(query, parameters, harness.Token);
+            int count = 0;
+            await foreach (var row in local.GetRowsAsync(harness.Token))
+            {
+                count++;
+                AssertValue(row.GetValue(0), list);
+                AssertValue(row.GetValue(1), list);
+            }
+            count.ShouldBe(1);
+            var wire = (await connection.QueryAsync(query, parameters, harness.Token)).ShouldHaveSingleItem();
+            AssertValue(wire[0], list);
+            AssertValue(wire[1], list);
+        }
+
+        static void AssertValue(object? actual, object? expected)
+        {
+            if (expected is IReadOnlyDictionary<string, object?> map)
+            {
+                var result = actual.ShouldBeAssignableTo<IReadOnlyDictionary<string, object?>>()!;
+                result.Count.ShouldBe(map.Count);
+                foreach (var pair in map) { AssertValue(result[pair.Key], pair.Value); }
+            }
+            else if (expected is IList list)
+            {
+                var items = actual.ShouldBeOfType<object?[]>();
+                items.Length.ShouldBe(list.Count);
+                for (int i = 0; i < items.Length; i++) { AssertValue(items[i], list[i]); }
+            }
+            else
+            {
+                actual?.GetType().ShouldBe(expected?.GetType());
+                actual.ShouldBe(expected);
+            }
+        }
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Graph.Client] - Composite parameters reject GUID elements locally and over the wire")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task QueryAsync_GuidCompositeParameters_ShouldRejectGuidElements(bool tcp)
+    {
+        await using var harness = await GraphClientTestHarness.StartAsync(tcp);
+        await using var session = await harness.Database.CreateSessionAsync(harness.Token);
+        await using var connection = await harness.Client.ConnectAsync(harness.Token);
+        const string query = "RETURN $v";
+        const string message = "A parameter requires a supported finite graph scalar value.";
+        foreach (object list in new object[] { new[] { Guid.Empty }, new List<Guid> { Guid.Empty } })
+        {
+            await CheckRefusal(list);
+            await CheckRefusal(new Dictionary<string, object?> { ["items"] = list });
+        }
+        foreach (object list in new object[] { Array.Empty<Guid>(), new List<Guid>() })
+        {
+            var parameters = new Dictionary<string, object?> { ["v"] = list };
+            await using var local = (DatabaseResultSet)await session.ExecuteAsync(query, parameters, harness.Token);
+            int count = 0;
+            await foreach (var row in local.GetRowsAsync(harness.Token))
+            {
+                count++;
+                row.GetValue(0).ShouldBeOfType<object?[]>().ShouldBeEmpty();
+            }
+            count.ShouldBe(1);
+            var wire = (await connection.QueryAsync(query, parameters, harness.Token)).ShouldHaveSingleItem();
+            wire[0].ShouldBeOfType<object?[]>().ShouldBeEmpty();
+        }
+
+        async Task CheckRefusal(object value)
+        {
+            var parameters = new Dictionary<string, object?> { ["v"] = value };
+            var local = await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync(query, parameters, harness.Token));
+            var localDiagnostic = local.Diagnostics.ShouldHaveSingleItem();
+            localDiagnostic.Code.ShouldBe("CG03003");
+            localDiagnostic.Message.ShouldBe(message);
+
+            var wire = await Should.ThrowAsync<GraphClientException>(async () => await connection.QueryAsync(query, parameters, harness.Token));
+            wire.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
+            var wireDiagnostic = wire.Diagnostics.ShouldHaveSingleItem();
+            wireDiagnostic.Code.ShouldBe("CG03003");
+            wireDiagnostic.Message.ShouldBe(message);
+        }
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Graph.Client] - A list parameter uses list framing and scalar element tags")]
+    public void Create_ArrayParameter_ShouldWriteListBytes()
+    {
+        var parameters = new Dictionary<string, object?> { ["v"] = new int?[] { 21, null } };
+        var request = GraphRequestEncoder.Create("RETURN $v", parameters, compositeValues: true);
+        byte[] encoded = GraphProtocolExecuteMessage.Decode(request.Encode()).Parameters["v"];
+        // The value 21 belongs to the integer payload. Only component tags identify scalar types.
+        encoded.ShouldBe(new byte[]
+        {
+            1, 2, 0, 0, 0,
+            0, 5, 0, 0, 0, (byte)Types.DatabaseType.Int32, 128, 0, 0, 21,
+            0, 1, 0, 0, 0, (byte)Types.DatabaseType.Null,
+        });
+        Should.Throw<GraphClientException>(() => GraphRequestEncoder.Create("RETURN $v", parameters, compositeValues: false));
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Graph.Client] - A SQL array scalar hidden inside a list fails statement admission")]
+    public async Task Execute_NestedSqlArrayCell_ShouldRefuseEvenWhenUnused()
+    {
+        await using var harness = await GraphClientTestHarness.StartAsync();
+        await using var transport = await harness.ConnectionFactory.ConnectAsync(harness.Listener.EndPoint, harness.Token);
+        await using var channel = new ProtocolChannel(transport.AsStream(), GraphProtocol.Family, true);
+        await Send(ProtocolMessageType.Startup, new ProtocolStartupMessage(ProtocolVersion.Current, "graph", "tester")
+            { Capabilities = [GraphProtocol.CompositeValues.Name] }.Encode());
+        (await Read()).Type.ShouldBe(ProtocolMessageType.Authenticate);
+        await Send(ProtocolMessageType.AuthenticateResponse, ReadOnlyMemory<byte>.Empty);
+        channel.SetAgreement(ProtocolReadyMessage.Decode((await Read()).Payload.Span));
+
+        byte[] cell = Types.DatabaseValueCodec.EncodeComponent(new int[] { 1 });
+        byte[] raw = [1, 1, 0, 0, 0, 0, (byte)cell.Length, 0, 0, 0, .. cell];
+        await Send((ProtocolMessageType)GraphProtocolMessageType.Execute,
+            new GraphProtocolExecuteMessage("RETURN 1", new Dictionary<string, byte[]> { ["p"] = raw }).Encode());
+        var error = ProtocolErrorMessage.Decode((await Read()).Payload.Span);
+        error.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
+        error.Message.ShouldContain("CG03003", Case.Sensitive);
+
+        async Task Send(ProtocolMessageType type, ReadOnlyMemory<byte> payload)
+        { await channel.Writer.WriteFrameAsync(new(type, payload), harness.Token); await channel.Writer.FlushAsync(harness.Token); }
+        async Task<ProtocolFrame> Read() => (await channel.Reader.ReadFrameAsync(harness.Token)).ShouldNotBeNull();
+    }
+
     [Theory(DisplayName = "Cohesion Test [Graph.Client] - Comprehensions: scalar entity-list projections cross Execute over both transports")]
     [InlineData(false)]
     [InlineData(true)]
@@ -167,6 +320,12 @@ public sealed class GraphCompositeWireTests
             error.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
             error.Message.ShouldContain("CG07016", Case.Sensitive);
         }
+        var array = Types.DatabaseValueCodec.EncodeComponent(new int?[] { 1, null });
+        await Send((ProtocolMessageType)GraphProtocolMessageType.Execute,
+            new GraphProtocolExecuteMessage("RETURN $v", new Dictionary<string, byte[]> { ["v"] = array }).Encode());
+        var arrayError = ProtocolErrorMessage.Decode((await Read()).Payload.Span);
+        arrayError.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
+        arrayError.Message.ShouldContain("CG03003", Case.Sensitive);
         var vector = Types.DatabaseValueCodec.EncodeComponent(Types.DatabaseVector.Create([1f]));
         await Send((ProtocolMessageType)GraphProtocolMessageType.Execute,
             new GraphProtocolExecuteMessage("RETURN $v", new Dictionary<string, byte[]> { ["v"] = vector }).Encode());

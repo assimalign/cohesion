@@ -59,7 +59,7 @@ internal sealed class SqlResultPreparation
                     Header = EncodeHeader(resultSet, cancellationToken);
                     await foreach (DatabaseRow row in resultSet.GetRowsAsync(cancellationToken).ConfigureAwait(false))
                     {
-                        Rows.Add(EncodeRow(row, cancellationToken));
+                        Rows.Add(EncodeRow(row, cancellationToken, resultSet.Columns));
                     }
                     Completion = new ProtocolResultCompleteMessage(resultSet.AffectedCount).Encode();
                 }
@@ -79,19 +79,20 @@ internal sealed class SqlResultPreparation
 
     internal byte[] EncodeHeader(DatabaseResultSet resultSet, CancellationToken cancellationToken)
     {
-        var columns = new List<(string Name, byte Type, int? MaxLength)>(resultSet.Columns.Count);
+        var columns = new List<(string Name, byte Type, int? MaxLength, byte? ElementType)>(resultSet.Columns.Count);
         long size = 8; // Format marker and column count (SQL header format 2).
         foreach (DatabaseColumn column in resultSet.Columns)
         {
             cancellationToken.ThrowIfCancellationRequested();
             size += 9L + Encoding.UTF8.GetByteCount(column.Name);
-            columns.Add((column.Name, (byte)column.Type, column.MaxLength));
+            if (column.Type == DatabaseType.Array) { size++; }
+            columns.Add((column.Name, (byte)column.Type, column.MaxLength, (byte?)column.ElementType));
         }
         CheckFrameSize(size, ErrorMessages.ResultHeaderTooLarge);
         return new ProtocolResultHeaderMessage(columns).Encode();
     }
 
-    internal byte[] EncodeRow(DatabaseRow row, CancellationToken cancellationToken)
+    internal byte[] EncodeRow(DatabaseRow row, CancellationToken cancellationToken, IReadOnlyList<DatabaseColumn>? columns = null)
     {
         long size = MeasureRow(row, cancellationToken);
         CheckFrameSize(size, ErrorMessages.ResultRowTooLarge);
@@ -100,15 +101,37 @@ internal sealed class SqlResultPreparation
             _rowCapacity = (int)size;
             _rowWriter = new DatabaseKeyWriter(_rowCapacity);
         }
+        List<(int Offset, DatabaseType Element)>? logicalTypes = null;
         _rowWriter.Reset();
         for (int ordinal = 0; ordinal < row.FieldCount; ordinal++)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            DatabaseValueCodec.Append(_rowWriter, row.GetValue(ordinal));
+            var value = row.GetValue(ordinal);
+            // CHAR and JSON share the string payload, JSONB shares binary.
+            // Only the result descriptor distinguishes these CLR shapes.
+            if (value is Array array and not byte[] && columns?[ordinal].ElementType is { } element)
+            {
+                if (element != Types.Internal.ArrayElements.Identify(array))
+                {
+                    (logicalTypes ??= []).Add((_rowWriter.Length, element));
+                }
+            }
+            DatabaseValueCodec.Append(_rowWriter, value);
         }
         // Keep refusals ahead of delivery even if a future codec changes its size.
         CheckFrameSize(_rowWriter.Length, ErrorMessages.ResultRowTooLarge);
-        return _rowWriter.ToArray();
+        var bytes = _rowWriter.ToArray();
+        if (logicalTypes is not null)
+        {
+            foreach (var (offset, element) in logicalTypes)
+            {
+                if (!Types.Internal.ArrayElements.TrySetElementType(bytes.AsSpan(offset), element))
+                {
+                    throw new DatabaseTypeException(ErrorMessages.InvalidArray);
+                }
+            }
+        }
+        return bytes;
     }
 
     internal static DatabaseException TranslateFailure(Exception exception)

@@ -1,5 +1,27 @@
 # Database.Sql.Client — Design
 
+## Array parameters and results
+
+The Execute exchange accepts one-dimensional arrays of supported CLR
+scalars and their nullable forms. `byte[]` and byte-backed enum arrays bind
+as binary scalars. `sbyte[]` binds as an Int8 array and `byte[]?[]` represents
+binary elements. Other jagged arrays, multidimensional arrays, arrays with
+nonzero lower bounds, `object[]` and unsupported element types fail with
+`InvalidCast` and code `CK02006`.
+A cell uses tag 21, a scalar element byte, a four-byte big-endian count,
+a low-bit-first null map and tagless scalar payloads. The result header
+adds one trailing element byte only for array columns. `SqlColumn` and
+`DatabaseClientColumn` expose it as `ElementType`. MaxLength is the element
+length.
+
+A present cell always materializes as a typed array whose elements allow
+null, including empty arrays. Boolean, signed integer, floating-point,
+decimal, GUID, DateOnly, TimeOnly, DateTime, DateTimeOffset and TimeSpan
+elements use nullable value types. Text, CHAR and JSON use `string?[]`.
+Binary and JSONB use `byte[]?[]`. A null cell remains null. The indexers,
+`GetValue` and `GetFieldValue<T>` return the stored array directly. A closed
+type switch keeps materialization compatible with NativeAOT.
+
 A runtime stack refusal crosses TCP as CS05004/ExecutionFailure. The failed statement leaves the
 connection usable, and the exact authenticated server session accepts the next query (#1151).
 

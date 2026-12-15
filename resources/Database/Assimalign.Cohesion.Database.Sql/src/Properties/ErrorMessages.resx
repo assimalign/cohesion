@@ -1231,4 +1231,9 @@
   <data name="GeneratedDependency" xml:space="preserve"><value>Column '{0}' is used by generated column '{1}'. Remove the dependent generation first.</value></data>
   <data name="GeneratedReference" xml:space="preserve"><value>Foreign key '{0}' cannot assign generated column '{1}' through a referential action.</value></data>
   <data name="GenerationAssignment" xml:space="preserve"><value>Generated column '{0}' cannot be assigned an expression of type {1} to type {2}.</value></data>
+  <data name="ArrayCount" xml:space="preserve"><value>An array can contain at most 65,535 elements.</value></data>
+  <data name="InvalidArray" xml:space="preserve"><value>Invalid one-dimensional SQL array or incompatible element type.</value></data>
+  <data name="ArrayUnsupported" xml:space="preserve"><value>This operation does not support SQL arrays.</value></data>
+  <data name="EmptyArray" xml:space="preserve"><value>An empty ARRAY constructor requires an explicit array cast.</value></data>
+  <data name="InvalidArrayParameter" xml:space="preserve"><value>Invalid SQL array cell for parameter '{0}'.</value></data>
 </root>

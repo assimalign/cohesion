@@ -27,6 +27,16 @@ internal sealed class SqlJsonPathExecution : IDisposable
     private long _retained;
     private long _visits;
 
+    internal static void CheckArraySize(long bytes)
+    {
+        long budget = _planningMetrics is not null ? _planningBudget : Current?._budget ?? long.MaxValue;
+        var metrics = _planningMetrics ?? Current?.Metrics;
+        if (bytes > budget - (metrics?.HashMemoryBytes ?? 0))
+        {
+            throw SqlExecutionException.StatementMemoryBudget(budget);
+        }
+    }
+
     internal static SqlRegexCache? ActiveRegexCache
     {
         get

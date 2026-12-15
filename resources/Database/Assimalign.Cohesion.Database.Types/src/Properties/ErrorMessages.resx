@@ -29,4 +29,7 @@
   <data name="VectorDimension" xml:space="preserve"><value>CK02003: A vector dimension must be between 1 and 16,000.</value></data>
   <data name="VectorNonfinite" xml:space="preserve"><value>CK02004: Vector coordinates must be finite.</value></data>
   <data name="VectorInvalidCoordinate" xml:space="preserve"><value>CK02004: The encoded vector contains a nonfinite or noncanonical coordinate.</value></data>
+  <data name="ArrayElementInvalid" xml:space="preserve"><value>CK02006: An array requires exactly one built-in scalar element type.</value></data>
+  <data name="ArrayCount" xml:space="preserve"><value>CK02007: An array can contain at most 65,535 elements.</value></data>
+  <data name="ArrayCellMalformed" xml:space="preserve"><value>CK02008: Malformed array component.</value></data>
 </root>

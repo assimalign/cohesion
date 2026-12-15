@@ -30,6 +30,11 @@ on:
       - 'Directory.Build.targets'
       - 'tooling/Directory.Build.props'
       - 'tooling/Directory.Build.targets'
+  workflow_call:
+    inputs:
+      commit:
+        required: true
+        type: string
   workflow_dispatch:
     inputs:
       all-os:
@@ -44,20 +49,23 @@ permissions:
 # cancelled instead of holding runner slots: the organization's plan runs at most 20 jobs at once,
 # 5 of them macOS. Every main commit keeps its own run, because the run id makes its group unique.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
+  # Release calls inherit the caller's workflow name and ref. Use a dedicated prefix.
+  group: tooling-ide-${{ (inputs.commit || github.ref == 'refs/heads/main') && github.run_id || github.ref }}
   cancel-in-progress: true
 
 jobs:
   build:
     name: "${{ github.workflow }} [${{ matrix.os }}]"
-    runs-on: ${{ fromJSON(vars.CI_RUNNERS || '{}')[matrix.os] || matrix.os }}
-    timeout-minutes: 30
+    runs-on: ${{ inputs.commit && matrix.os || fromJSON(vars.CI_RUNNERS || '{}')[matrix.os] || matrix.os }}
+    # The latest five successful runs peaked at 254s on Linux. The latest five on main
+    # peaked at 335s (macOS, run 49150025334). The release test-job minimum is 45 minutes.
+    timeout-minutes: ${{ inputs.commit && 45 || 30 }}
     strategy:
       fail-fast: false
       matrix:
-        # Windows and macOS legs run on main, or on a manual run with all-os set; other pushes run
-        # Linux only, because the organization's plan runs at most 5 macOS jobs at once.
-        os: ${{ fromJSON((github.ref == 'refs/heads/main' || inputs.all-os) && '["ubuntu-latest","windows-latest","macos-latest"]' || '["ubuntu-latest"]') }}
+        # Release calls, main and manual runs with all-os use all three OSes. Other runs use
+        # Linux to stay within the organization's limit of 5 concurrent macOS jobs.
+        os: ${{ fromJSON((inputs.commit || github.ref == 'refs/heads/main' || inputs.all-os) && '["ubuntu-latest","windows-latest","macos-latest"]' || '["ubuntu-latest"]') }}
         # One leg per OS builds and tests the whole area: the inner list is a single matrix value
         # that .github/actions/build receives whole. The release inventory guard reads this list.
         projects: [[
@@ -68,6 +76,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         name: Checkout
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.commit || github.sha }}
       - uses: ./.github/actions/build
         name: Build and test
         with:

@@ -7,6 +7,15 @@ namespace Assimalign.Cohesion.Database.KeyValuePair.Protocol.Tests;
 
 public class ProtocolMessageTests
 {
+    [Fact(DisplayName = "Cohesion Test [KeyValuePair.Protocol] - Headers refuse SQL array columns")]
+    public void ResultHeader_Array_ShouldRejectEncodingAndDecoding()
+    {
+        Should.Throw<ProtocolException>(() => new ProtocolResultHeaderMessage([("a", 21)]).Encode());
+        var bytes = new ProtocolResultHeaderMessage([("a", 4)]).Encode();
+        bytes[^1] = 21;
+        Should.Throw<ProtocolException>(() => ProtocolResultHeaderMessage.Decode(bytes));
+    }
+
     [Fact(DisplayName = "Cohesion Test [Database.KeyValuePair] - Protocol: model payloads preserve legacy encoding")]
     public void Messages_EncodeDecode_ShouldRoundTrip()
     {

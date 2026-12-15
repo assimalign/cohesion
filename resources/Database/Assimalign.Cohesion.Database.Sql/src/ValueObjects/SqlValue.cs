@@ -261,6 +261,7 @@ public readonly struct SqlValue : IEquatable<SqlValue>
 
         return _type switch
         {
+            DatabaseType.Array => SqlValueComparer.Compare(_reference!, other._reference!) == 0,
             DatabaseType.Null => true,
             DatabaseType.Character => ((SqlCharacter)_reference!).Text == ((SqlCharacter)other._reference!).Text,
             DatabaseType.String => string.Equals((string)_reference!, (string)other._reference!, StringComparison.Ordinal),
@@ -285,7 +286,7 @@ public readonly struct SqlValue : IEquatable<SqlValue>
         DatabaseType.Null => 0,
         DatabaseType.Character => HashCode.Combine(_type, StringComparer.Ordinal.GetHashCode(((SqlCharacter)_reference!).Text)),
         DatabaseType.String => HashCode.Combine(_type, StringComparer.Ordinal.GetHashCode((string)_reference!)),
-        DatabaseType.JsonBinary => SqlValueComparer.GetHashCode(_reference, Collation.Binary),
+        DatabaseType.Array or DatabaseType.JsonBinary => SqlValueComparer.GetHashCode(_reference, Collation.Binary),
         DatabaseType.Binary => HashCode.Combine(_type, ((byte[])_reference!).Length),
         DatabaseType.Float32 => HashCode.Combine(_type, Read<float>()),
         DatabaseType.Float64 => HashCode.Combine(_type, Read<double>()),
@@ -300,6 +301,7 @@ public readonly struct SqlValue : IEquatable<SqlValue>
     /// <returns>The text.</returns>
     public override string ToString() => _type switch
     {
+        DatabaseType.Array => ((SqlArray)_reference!).Format(),
         DatabaseType.Null => "NULL",
         DatabaseType.Character => ((SqlCharacter)_reference!).Value,
         DatabaseType.String => (string)_reference!,
@@ -427,6 +429,7 @@ public readonly struct SqlValue : IEquatable<SqlValue>
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static SqlValue FromOtherObject(object value) => value switch
     {
+        SqlArray array => new(DatabaseType.Array, array, default),
         SqlCharacter character => new(DatabaseType.Character, character, default),
         SqlJsonbValue jsonb => new(DatabaseType.JsonBinary, jsonb, default),
         double number => new(DatabaseType.Float64, value, Pack(number)),
