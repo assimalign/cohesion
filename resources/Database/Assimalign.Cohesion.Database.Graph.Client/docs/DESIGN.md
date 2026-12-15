@@ -1,6 +1,13 @@
 # Graph client design
 
-A vector can be sent in a scalar parameter or inside a composite parameter and produces a recoverable `CG03003` statement failure.
+With composite values negotiated, the client sends a CLR array such as
+`new[] { 1, 2, 3 }` as a GQL list with the same bytes as a `List<int>`.
+This rule also applies inside lists and maps. The wire format carries element
+tags and omits the CLR collection type. A GUID inside a composite parameter
+raises `CG03003`. The codec handles `byte[]` as binary. A connection without
+composite support refuses lists locally.
+A vector parameter produces a recoverable `CG03003` statement failure.
+A SQL array tag in a result header or cell is a protocol violation.
 
 ## Savepoint lifecycle conformance (#1726, XT-5)
 

@@ -15,6 +15,7 @@ from CI or an agent skill.
 | `Pack-Release.ps1` | Strictly build and validate the release package set. |
 | `Get-CohesionVersion.ps1` | Read the canonical version from the shared MSBuild props. |
 | `Get-ReleaseMatrix.ps1` | Emit the release validation matrix from the release inventory. |
+| `Test-CohesionVsix.ps1` | Validate an editor preview archive against its expected identity, Marketplace version, host payload and target. |
 | `Update-CohesionSolutions.ps1` | Update solution project entries and dependency closures; replaces root `setup.ps1` and the compiled DevScripts module. Preserves existing folder groupings. Supports `-Check`, `-WhatIf`, and `-SolutionPath`. |
 | `Update-CohesionDependencyGraph.ps1` | Regenerate `docs/DEPENDENCIES.md`; `-Check` detects drift. |
 | `New-CohesionDomainScaffold.ps1` | Scaffold an SDK and framework producers for a resource area. |
@@ -37,6 +38,8 @@ pwsh scripts/Update-CohesionDependencyGraph.ps1
 Invoke-Pester ./scripts/tests -CI
 ```
 
-`modules/CohesionPackaging.psm1` remains the authoritative release inventory. SDKs, frameworks,
+`modules/CohesionMarketplace.psm1` queries the public gallery for the next editor preview versions
+and checks availability again before publishing. `modules/CohesionPackaging.psm1` remains the
+authoritative NuGet release inventory. SDKs, frameworks,
 libraries, CLI, and templates ship as NuGet packages. Repository checks live in `fixtures/`. Roadmap assets and work-item
 instructions stay in `.claude/skills/`, with their executable entry points here.

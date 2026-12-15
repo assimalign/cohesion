@@ -71,7 +71,8 @@ internal sealed partial class SqlPlanner
                     column.Expression is SqlFunctionCallExpression namedCall && IsAggregate(namedCall),
                 HasSynthesizedName = column.Alias is null && column.Expression is SqlColumnReferenceExpression inheritedName &&
                     evaluator.ColumnMetadata(inheritedName).HasSynthesizedName,
-                MaxLength = evaluator.MaximumLengthOf(column.Expression),
+                MaxLength = evaluator.MaximumLengthOf(column.Expression, out var elementType),
+                ElementType = elementType,
                 // A bare COUNT never returns NULL, even over no rows; every other projection may.
                 IsNullable = !(column.Expression is SqlFunctionCallExpression projected && IsAggregate(projected)
                     && aggregates[slots[projected] - select.GroupBy.Count].Function.IsNeverNull),
@@ -423,6 +424,7 @@ internal sealed partial class SqlPlanner
             (SqlLiteralExpression a, SqlLiteralExpression b) => a.LiteralType == b.LiteralType && a.Value == b.Value,
             (SqlParameterExpression a, SqlParameterExpression b) => ParameterBindings.BareName(a.ParameterName) == ParameterBindings.BareName(b.ParameterName),
             (SqlStarExpression, SqlStarExpression) => true,
+            (SqlArrayExpression, SqlArrayExpression) => true,
             // The child comparison below also requires the same number of terms.
             (SqlLogicalExpression a, SqlLogicalExpression b) => a.Operator == b.Operator,
             (SqlBinaryExpression a, SqlBinaryExpression b) => a.Operator == b.Operator,
@@ -435,6 +437,7 @@ internal sealed partial class SqlPlanner
                 && a.OrderBy.Select(key => (key.IsDescending, key.NullPlacement)).SequenceEqual(b.OrderBy.Select(key => (key.IsDescending, key.NullPlacement))),
             (SqlCollateExpression a, SqlCollateExpression b) => Collation.FromName(a.CollationName) == Collation.FromName(b.CollationName),
             (SqlCastExpression a, SqlCastExpression b) => a.TargetTypeInfo?.Type == b.TargetTypeInfo?.Type
+                && a.TargetTypeInfo?.ElementType?.Type == b.TargetTypeInfo?.ElementType?.Type
                 && a.TargetTypeInfo?.MaxLength == b.TargetTypeInfo?.MaxLength
                 && a.TargetTypeInfo?.Precision == b.TargetTypeInfo?.Precision && a.TargetTypeInfo?.Scale == b.TargetTypeInfo?.Scale
                 // A domain target is not a built-in type the parser resolved: the same domain is the same
@@ -546,6 +549,7 @@ internal sealed partial class SqlPlanner
             when _subqueryTypes.TryGetValue(expression, out var subqueryType) => subqueryType,
         SqlCollateExpression collate => GroupExpressionType(collate.Operand, columns, evaluator, grouped),
         SqlJsonFunctionExpression json => evaluator.JsonReturning(json).Storage.Type,
+        SqlArrayExpression => DatabaseType.Array,
         SqlCastExpression cast => cast.TargetTypeInfo?.Type ?? ResolveCastTarget(cast, _functions.Types).Storage.Type,
         SqlParameterExpression parameter => GroupValueType(evaluator.Evaluate(parameter, [])),
         SqlLiteralExpression literal => literal.LiteralType switch
@@ -694,6 +698,7 @@ internal sealed partial class SqlPlanner
     /// <summary>Preserves parameter type metadata without reflection.</summary>
     internal static DatabaseType GroupValueType(object? value) => value switch
     {
+        SqlArray => DatabaseType.Array,
         sbyte => DatabaseType.Int8, short => DatabaseType.Int16, int => DatabaseType.Int32, long => DatabaseType.Int64,
         float => DatabaseType.Float32, double => DatabaseType.Float64, decimal => DatabaseType.Decimal,
         string => DatabaseType.String, bool => DatabaseType.Boolean, byte[] => DatabaseType.Binary,

@@ -377,6 +377,7 @@ internal sealed partial class SqlSchemaProvisioner
     /// <exception cref="DatabaseException">The declared type does not resolve, or its storage type is not the column's.</exception>
     internal static DatabaseTypeInfo ResolveColumnType(CompiledSchemaColumn column, SqlTypeCatalog types, out string? domain)
     {
+        Schema.Internal.SqlMigrationLowering.RefuseUnsupportedColumn(column);
         domain = null;
         if (column.CustomType is not { } declared)
         {

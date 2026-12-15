@@ -1,5 +1,23 @@
 # Assimalign.Cohesion.Database.Sql.Protocol design
 
+## Array cells in Execute and results
+
+Result header format 2 retains its `-2` marker and column count. Each entry
+has a name, one type byte and a nullable Int32 maximum length (`-1` when
+absent). Only type 21 appends an element byte, from 1 through 19. The
+length describes that element. Scalar-only headers retain their exact
+bytes. Protocol negotiation, capabilities and message types are unchanged.
+
+An Execute parameter contains one complete DatabaseValueCodec cell. The
+same encoding forms a result row component. Array tag `15` (hex) precedes a
+one-byte element type, a four-byte big-endian count (0 through 65,535), a
+low-bit-first bitmap (1 for NULL) and ordinary tagless payloads for each
+present element. The map occupies one byte per eight positions, rounded
+up. A null array uses the NULL tag. Invalid element types, excessive counts,
+short maps, short runs and excess data at the parameter or row boundary
+produce protocol violations. The reader verifies the run before allocating
+its result.
+
 This independently consumable contract library owns Sql framing payloads, validation and transferred values. It references only shared Database.Protocol. The engine and client use the same CLR DTO types and family singleton; there are no duplicate DTOs or type forwarders. Model request, planner, executor, catalog, storage and server state remain engine-owned.
 
 The arrows show references:

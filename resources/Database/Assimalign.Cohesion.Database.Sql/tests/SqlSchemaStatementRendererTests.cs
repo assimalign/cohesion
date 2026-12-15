@@ -20,6 +20,14 @@ public class SqlSchemaStatementRendererTests
         foreach (var type in Enum.GetValues<DatabaseType>())
         {
             if (type is DatabaseType.Null or DatabaseType.Vector) { continue; }
+            if (type == DatabaseType.Array)
+            {
+                var array = new CompiledSchemaColumn("items", type, true, CustomType: "INT");
+                var invalid = new CompiledSchemaTable("types", "Row", [array], null, [], []);
+                Should.Throw<DatabaseException>(() => SqlSchemaStatementRenderer.CreateTable(invalid))
+                    .Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS05057");
+                continue;
+            }
             int? length = type is DatabaseType.Character or DatabaseType.String or DatabaseType.Binary ? 20 : null;
             int? precision = type == DatabaseType.Decimal ? 12 : null;
             int? scale = type == DatabaseType.Decimal ? 3 : null;

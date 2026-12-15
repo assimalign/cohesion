@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 
 using Assimalign.Cohesion.Database.Protocol;
+using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Graph.Protocol;
 
@@ -28,6 +29,7 @@ public sealed record GraphProtocolResultHeaderMessage(IReadOnlyList<(string Name
 
         foreach (var (name, type) in Columns)
         {
+            ValidateType(type);
             ProtocolPayload.WriteString(buffer, name);
             buffer.Add(type);
         }
@@ -62,9 +64,16 @@ public sealed record GraphProtocolResultHeaderMessage(IReadOnlyList<(string Name
                 throw new ProtocolException(ErrorMessages.ResultHeaderMessageDecodeProtocol2);
             }
 
+            ValidateType(payload[position]);
             columns.Add((name, payload[position++]));
         }
 
         return new GraphProtocolResultHeaderMessage(columns);
+    }
+
+    // Tag 21 is reserved for SQL arrays.
+    private static void ValidateType(byte type)
+    {
+        if ((DatabaseType)(type & 0x7f) == DatabaseType.Array) { throw new ProtocolException(ErrorMessages.ArrayUnsupported); }
     }
 }

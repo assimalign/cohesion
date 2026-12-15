@@ -91,7 +91,7 @@ internal sealed partial class SqlPlanExecutor
         SqlStatementContext statement, CancellationToken token)
     {
         var projections = scan.Columns.Select((column, index) => new SqlProjection(column.Name, index, null, column.Type.Type)
-        { IsNullable = column.IsNullable, MaxLength = column.Type.MaxLength }).ToArray();
+        { IsNullable = column.IsNullable, MaxLength = column.Type.MaxLength, ElementType = column.Type.ElementType?.Type }).ToArray();
         var inputs = await EvaluateScanInputsAsync(scan, parent, statement, token).ConfigureAwait(false);
         if (scan.Name is null) { return MaterializeProjected(projections, inputs); }
         var arguments = inputs[0];

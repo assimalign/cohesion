@@ -37,7 +37,7 @@ public abstract partial class KeyValueFunction
         if (name.Value is null) { throw new ArgumentException(ErrorMessages.FunctionNameRequired, nameof(name)); }
         if ((byte)returnType > (byte)DatabaseType.Guid)
         {
-            if (returnType == DatabaseType.Vector) { throw DatabaseException.CreateKeyValueVectorFailure(); }
+            if (returnType is DatabaseType.Vector or DatabaseType.Array) { throw DatabaseException.CreateKeyValueVectorFailure(); }
             throw new ArgumentOutOfRangeException(nameof(returnType), returnType, ErrorMessages.FunctionReturnTypeUnsupported);
         }
         if (nullBehavior is not (KeyValueNullBehavior.ReturnsNullOnNullInput or KeyValueNullBehavior.CalledOnNullInput))
@@ -49,7 +49,7 @@ public abstract partial class KeyValueFunction
         {
             if ((byte)parameter > (byte)DatabaseType.Guid)
             {
-                if (parameter == DatabaseType.Vector) { throw DatabaseException.CreateKeyValueVectorFailure(); }
+                if (parameter is DatabaseType.Vector or DatabaseType.Array) { throw DatabaseException.CreateKeyValueVectorFailure(); }
                 throw new ArgumentOutOfRangeException(nameof(parameters), parameter, ErrorMessages.FunctionParameterTypeUnsupported);
             }
         }
@@ -89,6 +89,7 @@ public abstract partial class KeyValueFunction
         {
             object? value = arguments.RawValue(index);
             if (value is null) { hasNull = true; continue; }
+            if (value is Array and not byte[]) { throw DatabaseException.CreateKeyValueVectorFailure(); }
             if (!KeyValueFunctionValues.TryGetType(value, out DatabaseType type) || type != _parameters[index])
             {
                 throw new ArgumentException(string.Format(CultureInfo.CurrentCulture,

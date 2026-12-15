@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Threading.Tasks;
 
 using Shouldly;
@@ -26,6 +27,32 @@ public sealed class KeyValueVectorWireTests
         error.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
         error.Message.ShouldStartWith("CV02017:");
         error.ConnectionUsable.ShouldBeTrue();
+        (await connection.ExistsAsync(new byte[] { 42 }, KeyValueClientTestHarness.Timeout())).ShouldBeFalse();
+        harness.Server.Sessions.ShouldHaveSingleItem().Id.ShouldBe(session);
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Database.KeyValuePair.Client] - An array parameter receives a coded refusal on the same reusable connection")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task InvokeFunctionAsync_ArrayParameter_ShouldKeepConnection(bool tcp)
+    {
+        await using var harness = await KeyValueClientTestHarness.StartAsync(tcp: tcp, configureFunctions: functions =>
+            functions.Add(KeyValueFunction.Create<byte[], byte[]>("binary", bytes => bytes)));
+        await using var connection = await harness.Client.ConnectAsync(KeyValueClientTestHarness.Timeout());
+        Guid session = harness.Server.Sessions.ShouldHaveSingleItem().Id;
+
+        foreach (Array value in new Array[] { new[] { 1 }, new int?[] { 1, null }, new[] { "s" }, new object?[] { null } })
+        {
+            var error = await Should.ThrowAsync<KeyValueClientException>(async () =>
+                await connection.InvokeFunctionAsync("binary", [value], KeyValueClientTestHarness.Timeout()));
+            error.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
+            error.Message.ShouldStartWith("CV02017:");
+            error.ConnectionUsable.ShouldBeTrue();
+        }
+        await Should.ThrowAsync<ArgumentException>(async () =>
+            await connection.InvokeFunctionAsync("binary", [new List<int> { 1 }], KeyValueClientTestHarness.Timeout()));
+        var binary = await connection.InvokeFunctionAsync("binary", [new sbyte[] { -1 }], KeyValueClientTestHarness.Timeout());
+        binary.ShouldBeOfType<byte[]>().ShouldBe(new byte[] { 255 });
         (await connection.ExistsAsync(new byte[] { 42 }, KeyValueClientTestHarness.Timeout())).ShouldBeFalse();
         harness.Server.Sessions.ShouldHaveSingleItem().Id.ShouldBe(session);
     }
