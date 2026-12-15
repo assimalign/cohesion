@@ -176,6 +176,8 @@ internal sealed partial class SqlExpressionEvaluator
         RuntimeHelpers.EnsureSufficientExecutionStack();
         return expression switch
         {
+            SqlWindowExpression window when window.Function.FunctionName.Equals("ARRAY_AGG", StringComparison.OrdinalIgnoreCase)
+                => OutputTypeInfo(window.Function),
             SqlWindowExpression window when window.Function.Arguments.Count > 0 &&
                 window.Function.FunctionName.ToUpperInvariant() is "FIRST_VALUE" or "LAST_VALUE" or "NTH_VALUE"
                 => OutputTypeInfo(window.Function.Arguments[0]),
@@ -461,7 +463,7 @@ internal sealed partial class SqlExpressionEvaluator
                     TypeArguments(arguments, types, overloads);
                 }
 
-                var function = ResolveJsonOverload(call, SqlFunctionResolver.Choose(call.FunctionName, overloads, arguments, needed ? types : default));
+                var function = ResolveConstructorOverload(call, SqlFunctionResolver.Choose(call.FunctionName, overloads, arguments, needed ? types : default));
                 if (!function.ReturnType.IsPseudo)
                 {
                     typed = (function, function.ReturnType.Storage.Type);
@@ -495,12 +497,12 @@ internal sealed partial class SqlExpressionEvaluator
         SqlFunctionResolver.CheckArity(call.FunctionName, overloads, arguments);
         if (!SqlFunctionResolver.NeedsArgumentTypes(overloads, arguments))
         {
-            return ResolveJsonOverload(call, SqlFunctionResolver.Choose(call.FunctionName, overloads, arguments, default));
+            return ResolveConstructorOverload(call, SqlFunctionResolver.Choose(call.FunctionName, overloads, arguments, default));
         }
 
         Span<DatabaseType> types = arguments.Count <= 16 ? stackalloc DatabaseType[arguments.Count] : new DatabaseType[arguments.Count];
         TypeArguments(arguments, types, overloads);
-        return ResolveJsonOverload(call, SqlFunctionResolver.Choose(call.FunctionName, overloads, arguments, types));
+        return ResolveConstructorOverload(call, SqlFunctionResolver.Choose(call.FunctionName, overloads, arguments, types));
     }
 
     /// <summary>Types a call's arguments, each once.</summary>

@@ -925,7 +925,7 @@ owner charges each shared payload once.
 Scalar, EXISTS and IN/quantified subquery caches share this admission path. Plain children
 clear their owned source cells and buffers after copying the cached values, including unread
 EXISTS rows, so completed async frames cannot keep discarded payloads alive across admission. Computed IN-list
-inputs use normal expression evaluation and retention; ARRAY subqueries remain unsupported.
+inputs use normal expression evaluation and retention. An ARRAY subquery retains its completed array as one value.
 Eligible window stages can spool partitions (#1789). Success, refusal and cancellation release the entire grant. Window-free
 queries retain their existing layouts and allocation costs. No public accumulator contract,
 compiled-schema/catalog version or wire format changed.
@@ -2898,7 +2898,7 @@ its left input (`CS01072`). Here the first outer row yields two pairs, numbered
 
 | Result declaration | Default output names |
 |---|---|
-| `generate_series`, `SETOF` a scalar type | The table alias if present, otherwise the function name |
+| `generate_series`, one-array `unnest`, `regexp_matches`, `regexp_split_to_table`, `SETOF` a scalar type | The table alias if present, otherwise the function name |
 | `TABLE(...)` | The declared column names, even for one column |
 | `SETOF record` | The names in the call's column definition list |
 
@@ -2920,12 +2920,30 @@ A missing, duplicate or mismatched record definition, a typed list after
 WITH ORDINALITY or a definition on a function with a known result reports
 `CS01093`. Multiple functions in ROWS FROM report `CK00001`. Set-returning
 calls in scalar expressions report `CS01094`, including in SELECT lists and
-WHERE. The supported functions are `generate_series` and SQL functions
-declared with TABLE or SETOF. [JSON_TABLE](#json_table) uses its own FROM syntax.
-The built-in name `generate_series` is reserved for FROM calls.
-Creating a set-returning SQL overload with that name gives `CS03301`.
-Scalar overloads with the same name remain callable in expressions. `unnest` and `regexp_split_to_table`
-are outside this subset.
+WHERE. The built-in FROM names are `generate_series`, `unnest`,
+`regexp_matches` and `regexp_split_to_table`.
+[JSON_TABLE](#json_table) uses its own FROM syntax. Creating a set-returning SQL
+overload with one of these names gives `CS03301`. Scalar overloads with
+the same names remain callable in expressions.
+
+**Array expansion** uses `unnest(a [, b, ...])`. Each argument must be a
+typed array (CS01095). A single array produces one row per element in
+subscript order, including NULL elements. A NULL or empty array produces
+no rows. Multiple arrays advance together to the longest length, padding
+shorter, empty or NULL arrays with NULL. The default column names for
+multiple inputs are all `unnest`. Supply column aliases to distinguish
+them. Ordinality counts the combined rows.
+
+~~~sql
+SELECT t.id, u.x, u.y, u.n
+FROM items AS t
+LEFT JOIN LATERAL unnest(t.a, t.b) WITH ORDINALITY AS u(x,y,n) ON TRUE;
+~~~
+
+The left join retains an input with no output rows and gives it NULL
+ordinality. Omitting LATERAL has the same effect. Use these scans directly
+in FROM. ROWS FROM around an array or regex scan reports CK00001. The
+single-function record syntax above remains available for SQL functions.
 
 **Series** use `generate_series(start, stop [, step])`. For numbers, INT,
 BIGINT and NUMERIC widen in that order across all supplied arguments. The
@@ -3861,6 +3879,7 @@ scope, as do aggregates in scalar children of UPDATE SET.
 | `AVG(expr)` | Ignores NULL arguments in both the sum and divisor. All-NULL or empty input returns NULL. | Nullable `Decimal`, including integer input |
 | `MIN(expr)` / `MAX(expr)` | Ignore NULL arguments. All-NULL or empty input returns NULL. | Nullable argument type |
 | `aggregate(DISTINCT expr)` / `aggregate(ALL expr)` | DISTINCT consumes each argument tuple once; ALL consumes every row. The aggregate's NULL rule applies. | Same as the aggregate |
+| `ARRAY_AGG(expr [ORDER BY keys])` | Retains NULL elements. Empty input returns NULL. | Nullable one-dimensional array of the input type |
 | `STRING_AGG(value, delimiter [ORDER BY keys])` | Skips NULL values; NULL delimiter is empty. Empty/all-NULL input returns NULL. | Nullable String |
 | `LISTAGG(value [, delimiter]) WITHIN GROUP (ORDER BY keys)` | Same as STRING_AGG; omitted delimiter is empty. | Nullable String |
 
@@ -3889,7 +3908,7 @@ the key's slot and declares the resolved type it had in the source scope; this a
 GROUP BY, ROLLUP, CUBE and GROUPING SETS. Aggregate result types come from their bound
 inputs' resolved types, subject to each transition's existing result contract (SUM/AVG
 return Decimal; statistical transitions keep the rules above). Thus GROUP BY and DISTINCT
-agree on a mixed key's rows and metadata. ARRAY_AGG remains unavailable (CS01016).
+agree on a mixed key's rows and metadata. ARRAY_AGG retains the resolved element type.
 A CASE/COALESCE in grouped output over aggregate results, key slots, expressions over them,
 or constants retains the existing grouped normalization: Decimal above Double above Real.
 REAL and DOUBLE reach Decimal through the runtime conversion, retaining about 7 and 15
@@ -4906,10 +4925,10 @@ their current versions. The word `similar` retains its ordinary identifier spell
 
 ### Scalar regular-expression functions
 
-All five functions use the ARE subset and admission limits above. They accept
+The scalar functions use the ARE subset and admission limits above. They accept
 positional arguments. The following signatures use `text` for TEXT (including
 CHAR coerced to TEXT) and `int` for INTEGER. Brackets enclose optional trailing
-arguments. All five are immutable and strict. A NULL in any argument yields a
+arguments. They are immutable and strict. A NULL in any argument yields a
 typed NULL.
 
 | Call | Result | Default behavior |
@@ -4939,9 +4958,32 @@ nothing. Missing occurrences leave the replacement subject intact.
 Start below 1, N below 1 (below 0 for replacement), an endoption other than 0
 or 1, and a negative subexpr report CS02090. A signature mismatch reports
 CS01006. A quoted fourth argument to `regexp_replace` selects text flags,
-even when it contains digits. Named notation and the array and set forms
-`regexp_match`, `regexp_matches`, `regexp_split_to_array` and
-`regexp_split_to_table` are outside the supported surface.
+even when it contains digits. Named notation is outside the supported surface.
+
+#### Array and set results
+
+| Call | Result |
+| --- | --- |
+| `regexp_match(text, pattern [, flags])` | TEXT[] for the first match, or SQL NULL when no match exists |
+| `regexp_matches(text, pattern [, flags])` in FROM | One TEXT[] row for the first match, or all non-overlapping matches with `g`. No match gives no rows. |
+| `regexp_split_to_array(text, pattern [, flags])` | TEXT[] of all fields, including the final field |
+| `regexp_split_to_table(text, pattern [, flags])` in FROM | One TEXT row per field, in order |
+
+The match forms give one element per capture. A group that did not
+participate produces NULL. A group that matched zero characters produces
+an empty string. Without captures the sole element is the whole match.
+The split forms discard the separators and ignore their captures. A
+nonempty separator at either end or adjacent to another separator leaves
+an empty field. A zero-width separator at the beginning, end or immediately
+after the previous separator is ignored. An empty pattern splits a nonempty
+subject into Unicode scalars. An empty subject gives one empty field.
+A NULL argument gives SQL NULL for a scalar call and no rows for a FROM
+call. Both scans accept aliases, LATERAL and WITH ORDINALITY.
+
+All four use the positional matching semantics and limits below. In
+particular, `regexp_match('ab','a|ab')` gives `{a}` here and `{ab}` on
+PostgreSQL 16. Array outputs share the 65,535-element limit and the
+statement memory and work budgets.
 
 | Flags | Effect |
 | --- | --- |
@@ -4953,7 +4995,7 @@ even when it contains digits. Named notation and the array and set forms
 | `t`, `x` | Tight (default) or expanded ARE syntax. Expanded syntax skips unescaped whitespace and line comments outside bracket expressions. |
 | `q` | Literal pattern, including any leading director or inline options. Case sensitivity still applies. Combining the final literal mode with expanded syntax or a newline mode other than `s` reports CS02085. |
 | `b`, `e` | Select PostgreSQL basic or extended syntax. A final selection of either mode reports CS02089 because the engine parses ARE and quoted patterns. |
-| `g` | All occurrences for the flags-only replacement form. Accepted with explicit N, which determines the occurrences. Other functions report CS02089. |
+| `g` | All occurrences for the flags-only replacement form. Accepted with explicit N, which determines the occurrences. Also returns all rows of `regexp_matches`. Other functions report CS02089. |
 
 Flags are case-sensitive and processed from left to right. The last choice in
 each of the case, newline, spacing and grammar families applies. An unknown
@@ -4964,7 +5006,7 @@ For a subject consisting of `a` and LF, `regexp_instr` with the pattern `$`
 returns 3 by default and 2 with `n`, as in PostgreSQL 16.
 
 **Choosing among matches.** The earliest possible starting scalar wins in all
-five functions. At that start, alternatives are tried in written order and
+forms. At that start, alternatives are tried in written order and
 each quantifier applies its own greedy or lazy preference. PostgreSQL instead
 applies the longest or shortest preference of the *whole* expression, then of
 its subexpressions in priority order. This can change every result that uses
@@ -5004,8 +5046,10 @@ be checked up front because the flags can make the entire pattern literal. A
 row-valued pattern is admitted on the first row that evaluates the strict call.
 A known NULL argument suppresses the match. For row-valued arguments, a bad
 fixed pattern can therefore surface before a row with a NULL subject is reached.
-If all inputs are fixed, binding also checks work and result size. PostgreSQL
-can skip evaluation entirely when a scan has no rows.
+For calls returning a single Boolean, integer or text value, binding also
+checks work and result size when all inputs are fixed. Array and set calls
+use the executing statement's grant and read parameter values at execution.
+PostgreSQL can skip evaluation entirely when a scan has no rows.
 
 Collation comes from the ordinary call's arguments, including subject, pattern,
 replacement and flags. Explicit COLLATE wins over column collation, with the
@@ -5021,10 +5065,10 @@ The 1,000,000-unit work limit applies to each invocation. Positional functions
 start with the same input-length charge as the operators. Before searching again,
 they also charge for input a previous match could have inspected beyond the next
 start. For each processed nonterminal replacement escape they charge one extra
-unit. Cancellation is checked between matches. The executable surface comprises
-82 measured function names. The lexical profile lists 76 function tokens, 115
-keywords and 98 clauses. These five functions and `generate_series` parse as ordinary identifiers
-followed by parentheses, preserving the canonical spelling of existing identifiers.
+unit. Cancellation is checked between matches. The lexical profile lists
+102 function names, including all four array and set regex forms. The engine
+also recognizes `generate_series` and the five non-array scalar regex functions
+through ordinary identifier-call syntax.
 
 ## Distinct predicates, Boolean tests and LIKE ESCAPE (#1111)
 
@@ -6228,13 +6272,59 @@ predicates. They infer no containment, overlap or quantified relationships.
 Partial-index predicates and scalar SQL function bodies can store the new
 syntax as canonical SQL. Existing refusals apply to array use in CHECK,
 DEFAULT, generated expressions and views, and to array SQL function signatures.
-Arrays of vectors, enums and domains, multi-dimensional types, `array_agg`,
-`ARRAY(subquery)`, `unnest`, the regex array functions, ALTER COLUMN TYPE to
+Arrays of vectors, enums and domains, multi-dimensional types, ALTER COLUMN TYPE to
 or from arrays, direct casts between arrays and JSON or JSONB, element-level
 indexes, INFORMATION_SCHEMA element views and compiled or code-first array
 declarations remain outside the dialect. CS02096 also covers untyped empty
 constructors and unsupported CLR arrays. Other refusals use the enclosing
 syntax, binding or unsupported-feature code.
+
+#### Collecting array elements
+
+`array_agg([ALL | DISTINCT] expression [ORDER BY ...]) [FILTER (WHERE ...)]`
+collects one element per accepted row, including NULL. With no accepted
+rows it returns SQL NULL. GROUP BY gives each group its own array. Supply
+a typed argument, for example `NULL::INT`. Bare NULL and untyped string
+literals are ambiguous (CS01006). Ordering inside the call defaults to
+NULLS LAST ascending and NULLS FIRST descending. DISTINCT keeps one
+NULL, orders by the argument by default, and requires any explicit order
+key to match the argument. PostgreSQL JSON lacks ordering, so DISTINCT
+on JSON or sorting the aggregate by JSON raises CS05032. JSONB is sortable.
+
+`array_agg(x) FILTER (WHERE p) OVER (PARTITION BY k ORDER BY n)` collects
+the current window frame. As in PostgreSQL 16, DISTINCT and ordering inside
+the call are unavailable with OVER (CS05032). Ordered-set and hypothetical
+forms are unsupported.
+
+`ARRAY(SELECT ...)` collects exactly one projected column (CS05013) in
+the query's output order after OFFSET and LIMIT. It retains NULL rows and
+returns a typed empty array for no rows. Scalar subquery scope and correlation
+rules apply. A VALUES list can supply the rows. The query and window
+ORDER BY clauses use the ordinary dialect defaults of NULLS FIRST ascending
+and NULLS LAST descending. Specify NULL placement to reproduce PostgreSQL's
+opposite defaults. Ordering inside `array_agg` uses PostgreSQL's defaults.
+PostgreSQL can add an extra dimension when collecting arrays. Both constructors here report CS02096
+for an array operand, including on empty input. Both enforce CK02007 for
+excess elements and CS05067 for the statement memory grant.
+
+~~~sql
+SELECT ARRAY(SELECT x FROM unnest(a) AS u(x) ORDER BY x DESC NULLS LAST LIMIT 3)
+FROM items;
+
+SELECT array_agg(x ORDER BY n)
+FROM unnest(ARRAY[3,NULL,1]) WITH ORDINALITY AS u(x,n);
+~~~
+
+| Context | ARRAY(query), regexp_match and regexp_split_to_array |
+| --- | --- |
+| Partial index | Immutable row expressions are allowed. A single row-local `ARRAY(SELECT expr)` becomes `ARRAY[expr]`. PostgreSQL forbids subqueries here. Relational queries retain the index restriction (CS05091). |
+| Scalar SQL function | Allowed inside a scalar result. A relational array query uses the SQL query body and its volatility checks. Array signatures remain unsupported. |
+| View | Array syntax is refused (CK00001), even inside a scalar expression. |
+| CHECK, DEFAULT, generated column | Array expressions are refused (CK00001). The existing subquery checks can report CS01075, CS01076 and CS03087 respectively. |
+
+The aggregate, array query and function scans provide no partial-index
+implication or outer-join simplification. A statement with a function scan
+in FROM bypasses the plan cache.
 
 PostgreSQL's grammar anchors the numeric, character and temporal spellings
 (`src/backend/parser/gram.y:14923-15016,15081-15181`, local reference clone). Every national
@@ -6640,7 +6730,7 @@ storage coercion; nested arithmetic therefore sees the converted numeric value.
 
 ## Builtin functions
 
-The tables below include the 42 original scalar names and the five scalar regular-expression functions. The full executable surface also includes aggregates and window functions. COALESCE, NULLIF, CASE, CAST and EXTRACT remain
+The tables below include the 42 original scalar names and the seven scalar regular-expression functions. The full executable surface also includes aggregates and window functions. COALESCE, NULLIF, CASE, CAST and EXTRACT remain
 evaluator special forms, outside the catalog calling convention (owner decision 66).
 SUBSTRING, TRIM and POSITION grammar normalizes to calls; directional TRIM becomes
 LTRIM or RTRIM. Applications and built-ins use the same reflection-free catalog.
@@ -6670,6 +6760,8 @@ use ordinal Unicode scalar matching.
 | RTRIM(text [, chars]) | TEXT | Strict | I | PG; default ASCII space |
 | SUBSTRING(text FROM integer [FOR integer]); SUBSTRING(text, integer [, integer]) | TEXT | Strict | I | ISO / PG; one-based, negative length fails; regex form excluded |
 | REGEXP_LIKE(text, pattern [, flags]) | BOOLEAN | Strict | I | Substring match |
+| REGEXP_MATCH(text, pattern [, flags]) | TEXT[] | Strict | I | First match or its captures, NULL when absent |
+| REGEXP_SPLIT_TO_ARRAY(text, pattern [, flags]) | TEXT[] | Strict | I | Fields between separators |
 | REGEXP_REPLACE(text, pattern, replacement [, flags]) or REGEXP_REPLACE(text, pattern, replacement, start [, N [, flags]]) | TEXT | Strict | I | First, Nth or all occurrences |
 | REGEXP_COUNT(text, pattern [, start [, flags]]) | INTEGER | Strict | I | Non-overlapping matches |
 | REGEXP_INSTR(text, pattern [, start [, N [, endoption [, flags [, subexpr]]]]]) | INTEGER | Strict | I | One-based scalar position, zero when absent |
@@ -6921,7 +7013,7 @@ and an update to any existing refusal test for that spelling.
 | `CS02086` | Error | A pattern exceeds a syntax, repetition, class or automaton limit. |
 | `CS02087` | Error | A regular-expression operand or SIMILAR TO escape has a non-text type. |
 | `CS02088` | Error | The effective collation of the match is nondeterministic. |
-| `CS02089` | Error | Unknown function flag, unsupported final regex syntax mode, or global matching requested outside REGEXP_REPLACE. |
+| `CS02089` | Error | Unknown function flag, unsupported final regex syntax mode, or global matching requested outside REGEXP_REPLACE or REGEXP_MATCHES. |
 | `CS02090` | Error | A regex function's start, occurrence, endoption or subexpression number is outside its allowed range. |
 | `CS02091` | Error | The step of `generate_series` is zero. |
 | `CS02092` | Error | The series exceeds the supported value range. |

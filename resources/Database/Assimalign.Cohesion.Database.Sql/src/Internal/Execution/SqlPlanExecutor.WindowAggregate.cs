@@ -701,5 +701,6 @@ internal sealed partial class SqlPlanExecutor
     {
         SqlStringAggregateFunction.ReleaseWindowState(accumulator);
         SqlJsonAggregateFunction.ReleaseState(accumulator);
+        SqlArrayAggregateFunction.ReleaseState(accumulator);
     }
 }

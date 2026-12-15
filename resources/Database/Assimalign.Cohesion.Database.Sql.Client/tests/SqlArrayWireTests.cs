@@ -129,6 +129,26 @@ public sealed class SqlArrayWireTests
         rows[0][0].ShouldBeOfType<int?[]>().ShouldBe(new int?[] { 1, 2 });
     }
 
+    [Theory(DisplayName = "Cohesion Test [Sql.Client] - Array parameters round-trip through ordinality and aggregation")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task QueryAsync_UnnestParameter_ShouldPreserveElementsAndMetadata(bool tcp)
+    {
+        await using var harness = await SqlClientTestHarness.StartAsync(tcp: tcp);
+        var token = SqlClientTestHarness.Timeout();
+        await using var connection = await harness.Client.ConnectAsync(token);
+        const string sql = "SELECT array_agg(x ORDER BY n) FROM unnest(@a) WITH ORDINALITY AS u(x,n)";
+        foreach (int?[] input in new int?[][] { [2, null, 1, 2], [], [null], [77, 42] })
+        {
+            var result = await connection.QueryAsync(sql, new Dictionary<string, object?> { ["a"] = input }, token);
+            result.Columns[0].Type.ShouldBe(DatabaseType.Array);
+            result.Columns[0].ElementType.ShouldBe(DatabaseType.Int32);
+            var row = result.ShouldHaveSingleItem();
+            if (input.Length == 0) { row[0].ShouldBeNull(); }
+            else { row[0].ShouldBeOfType<int?[]>().ShouldBe(input); }
+        }
+    }
+
     [Theory(DisplayName = "Cohesion Test [Sql.Client] - Array predicates and slices use the array parameter cell")]
     [InlineData(false)]
     [InlineData(true)]

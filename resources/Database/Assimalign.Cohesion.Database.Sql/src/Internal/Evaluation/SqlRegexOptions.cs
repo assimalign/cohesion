@@ -52,7 +52,7 @@ internal readonly record struct SqlRegexOptions
                     string.Format(CultureInfo.CurrentCulture, ErrorMessages.RegexFlag, flag.ToString()));
             }
         }
-        if (options.Global && functionName != "REGEXP_REPLACE")
+        if (options.Global && functionName is not ("REGEXP_REPLACE" or "REGEXP_MATCHES"))
         {
             throw new SqlPlanningException("CS02089",
                 string.Format(CultureInfo.CurrentCulture, ErrorMessages.RegexGlobalFlag, functionName));

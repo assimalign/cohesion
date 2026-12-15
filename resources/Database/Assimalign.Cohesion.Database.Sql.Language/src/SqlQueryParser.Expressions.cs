@@ -783,14 +783,30 @@ public sealed partial class SqlQueryParser
             var lookahead = lexer;
             AdvancePastComments(ref lookahead);
             if (lookahead.Current.Type == TokenType.LeftBracket) { return ParseArray(ref lexer, pos); }
-            if (lookahead.Current.Type == TokenType.LeftParen && AdvancePastComments(ref lookahead) && StartsQuery(lookahead, queryExpected: true))
+            if (lookahead.Current.Type == TokenType.LeftParen && AdvancePastComments(ref lookahead) &&
+                (StartsQuery(lookahead, queryExpected: true) || IsKeyword(ref lookahead, "VALUES")))
             {
-                RequireSkippedConstruct(pos, pos + lexer.Current.Value.Length, "ARRAY(subquery)");
                 Advance(ref lexer);
                 Advance(ref lexer);
-                SkipQueryRemainder(ref lexer);
+                var query = ParseSubquery(ref lexer, scalar: true, array: true);
                 Expect(ref lexer, TokenType.RightParen, _errorSubqueryClosingParenthesisExpected);
-                return NestingPlaceholder(pos);
+                var location = Location.Create(1, 1, pos, _lastTokenEnd);
+                if (_subqueryDepth == 0 && _declarationExpression is DeclarationExpressionKind.IndexPredicate or DeclarationExpressionKind.Function)
+                {
+                    // A single row-local projection is exactly a singleton
+                    // constructor. Its operands still undergo all the usual
+                    // column, volatility and dependency checks on persisted SQL.
+                    if (query is SqlSelectExpression
+                        {
+                            Columns: [{ Expression: var item }], From.Count: 0, Where: null, GroupBy.Count: 0,
+                            Having: null, OrderBy.Count: 0, Limit: null, Offset: null, IsDistinct: false,
+                            Windows.Count: 0, Locking: null,
+                        })
+                    { return new SqlArrayExpression([item], location); }
+                    if (_declarationExpression == DeclarationExpressionKind.Function)
+                    { _declarationExpression = DeclarationExpressionKind.FunctionQuery; }
+                }
+                return new SqlSubqueryExpression(query, location, isArray: true);
             }
         }
 

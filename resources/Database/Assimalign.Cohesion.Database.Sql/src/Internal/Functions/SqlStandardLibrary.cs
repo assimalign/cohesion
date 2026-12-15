@@ -46,6 +46,9 @@ internal static class SqlStandardLibrary
         new SqlLowerFunction(),
         new SqlLengthFunction(),
         new SqlAbsFunction(),
+        new SqlArrayAggregateFunction(SqlArrayFunction.TextElement),
+        .. SqlRegexpFunction.Overloads("REGEXP_MATCH", SqlType.ForStorage(_textArray), 2, SqlType.Text, SqlType.Text, SqlType.Text),
+        .. SqlRegexpFunction.Overloads("REGEXP_SPLIT_TO_ARRAY", SqlType.ForStorage(_textArray), 2, SqlType.Text, SqlType.Text, SqlType.Text),
         new SqlArrayFunction("CARDINALITY", 1, SqlArrayFunction.IntegerElement),
         new SqlArrayFunction("ARRAY_LENGTH", 2, SqlArrayFunction.IntegerElement),
         new SqlArrayFunction("ARRAY_POSITION", 2, SqlArrayFunction.IntegerElement),
@@ -177,7 +180,7 @@ internal static class SqlStandardLibrary
     /// <summary>Whether a function instance is one of the built-ins.</summary>
     /// <param name="function">The function.</param>
     /// <returns><see langword="true"/> for a standard-library leaf.</returns>
-    internal static bool Contains(SqlFunction function) => function is SqlJsonScalarFunction or SqlJsonAggregateFunction || Array.IndexOf(_functions, function) >= 0;
+    internal static bool Contains(SqlFunction function) => function is SqlJsonScalarFunction or SqlJsonAggregateFunction or SqlArrayAggregateFunction || Array.IndexOf(_functions, function) >= 0;
 
     // Match native identities, including the Boolean instances built through the application
     // factory. An application's own aggregate retains its specified input ordering.

@@ -220,7 +220,7 @@ structured-carrier messages remain unprefixed.
 | New | CS01092 | Missing or ambiguous row lock target in FROM |
 | New | CS01093 | Missing, misplaced, redundant or incompatible column-definition list on a table function |
 | New | CS01094 | A set-returning function appears in a scalar expression, including a SELECT target or WHERE predicate |
-| New | CS01095 | No unique supported generate_series signature matches the supplied arguments (42883 or 42725) |
+| New | CS01095 | No unique supported generate_series or unnest signature matches the supplied arguments (42883 or 42725) |
 | New | CS01096 | FORMAT JSON on a JSON constructor argument, query or output (0A000) |
 | New | CS01097 | Duplicate JSON_TABLE column or path name anywhere in the same source (42712) |
 | COHSQLE001 | CS02001 | Division or remainder by zero, including SQL/JSON path arithmetic outside a predicate (22012) |
@@ -262,15 +262,15 @@ structured-carrier messages remain unprefixed.
 | New | CS02085 | An ARE, SIMILAR TO or SQL/JSON like_regex pattern has invalid syntax or uses an unsupported construct |
 | New | CS02086 | A pattern exceeds a syntax or automaton admission limit |
 | New | CS02087 | A regex operand, SIMILAR TO pattern or escape has a non-text type |
-| New | CS02088 | The effective collation of a regular-expression operator or scalar function is nondeterministic |
-| New | CS02089 | A scalar regex or SQL/JSON like_regex flag is unknown, requests an unsupported syntax mode or requests global matching outside REGEXP_REPLACE |
+| New | CS02088 | The effective collation of a regular-expression operator or function is nondeterministic |
+| New | CS02089 | A regex or SQL/JSON like_regex flag is unknown, requests an unsupported syntax mode or requests global matching outside REGEXP_REPLACE and REGEXP_MATCHES |
 | New | CS02090 | A scalar regex start, N, endoption or subexpr value is outside its allowed range (PostgreSQL 22023) |
 | New | CS02091 | A generate_series step is zero (22023) |
 | New | CS02092 | A requested series value cannot be represented exactly or a series count or ordinal exceeds BIGINT |
 | New (#1798) | CS02093 | A referenced SQL/JSON PASSING value cannot be mapped to a path item (22023) |
 | New (#1798) | CS02094 | Invalid SQL/JSON datetime method input, source type or time precision, or a datetime outside the JSON rendering range (22031/22008) |
 | New (#1798) | CS02095 | A SQL/JSON datetime conversion or comparison requires a session time zone (0A000) |
-| New (#1796) | CS02096 | Malformed one-dimensional array input, incompatible element types, an empty constructor without a cast, or an unsupported CLR array parameter shape |
+| New (#1796) | CS02096 | Malformed one-dimensional array input, incompatible element types, an array-valued input to ARRAY(query) or array_agg, an empty constructor without a cast, or an unsupported CLR array parameter shape |
 | New | CS02097 | A JSON object constructor or aggregate received a SQL NULL, array, JSON or JSONB key (22023 or 22004) |
 | New | CS02098 | A JSON object constructor or aggregate with UNIQUE KEYS received a duplicate coerced key (22030) |
 | New | CS02099 | ARRAY_POSITION requires a non-NULL initial position when the search reaches its start argument (22004) |
