@@ -88,6 +88,8 @@ Output on first use. VS owns subsequent placement. The controls share a sticky
 The client posts notifications to that context and editor commands switch to its scheduler.
 Callbacks can interleave at awaits. Requests and panel callbacks check their originating models
 so that stale results cannot overwrite newer data. Theme resources and KnownMonikers come from VS.
+The `system` icon uses `KnownMonikers.Settings` for Graph catalog statements. The System folders
+use the same folder artwork as other branches.
 
 | View | Behavior |
 | --- | --- |
@@ -172,6 +174,7 @@ with explicit package references. `Microsoft.VisualStudio.Extensibility.Build` s
 VSIX defaults and imports `Microsoft.VSSDK.targets` from `Microsoft.VSSDK.BuildTools`.
 BuildTools auto-setup is off to avoid a duplicate import. The SDK generates the manifest from `CohesionExtension`.
 The original extension identifier is preserved. The version comes from the assembly.
+`ExtensionMetadata.Preview` explicitly sets `<Preview>true</Preview>` in the VSIX manifest.
 Two Community installation targets specify `[18.11,19.0)` with `amd64` and `arm64`.
 The VS 18.11 SDK sets the minimum compatible version. Single-RID builds narrow the manifest
 to the included architecture and force regeneration when switching architectures.
@@ -193,9 +196,29 @@ keep RID-specific restores out of the ordinary solution build. Only the executab
 `host/<rid>/`. Non-Windows builds use Windows targeting and omit the VSIX build packages and
 native publish target. Neither extension project produces a NuGet package.
 
-The [Windows CI workflow](../../../../.github/workflows/extension-visualstudio.yml) restores
-and builds the repository tasks, then builds the area solution with `CohesionIdeHostRids=win-x64`.
-The tests require the .NET 10 Windows Desktop runtime. The job uploads the x64 VSIX for seven days.
+## Marketplace previews
+
+The [release workflow](../../../../.github/workflows/release.yml) calls the
+[Windows CI workflow](../../../../.github/workflows/extension-visualstudio.yml) for a published
+GitHub Release or an `extensions_only` dispatch on `main`. It passes the verified commit and
+the next version for `Assimalign.cohesion-visualstudio`. This keeps Cohesion's major and minor
+and starts at patch zero or increments the largest published patch for that pair.
+
+`-p:CohesionMarketplaceVersion=11.0.2`, for example, sets only the extension assembly version.
+The SDK emits the CLR revision as a fourth component. After `CoreCompile` the project stamps
+the generated `obj/` manifest with the three-component number before VSSDK packages it.
+The host and the contract keep their ordinary versions.
+
+Standalone CI requests `win-x64`. A release call uses the Release defaults on `windows-latest`,
+where the MSVC Arm64 tools cross-compile the second host. Both executables and both installation
+targets must be present in one VSIX. The .NET 10 Windows Desktop tests run on x64. The workflow
+checks the archive and keeps it for seven days.
+
+The release also runs the IDE host tests on Ubuntu, Windows and macOS, including on dry runs.
+Publishing requires the extension build and the IDE host tests to pass.
+After `visual-studio-marketplace` approval, the publisher rechecks the downloaded VSIX and
+version and runs the verified `VsixPublisher.exe` with [vs-publish.json](../../vs-publish.json)
+and the [Marketplace overview](../../MARKETPLACE.md).
 
 ## Limits
 

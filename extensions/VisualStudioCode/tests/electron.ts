@@ -19,6 +19,20 @@ async function step<T>(name: string, work: () => PromiseLike<T>, timeoutMs = 60_
     }
 }
 
+async function semanticKinds(document: vscode.TextDocument): Promise<Map<string, string>> {
+    const legend = await execute<vscode.SemanticTokensLegend>("vscode.provideDocumentSemanticTokensLegend", document.uri);
+    const { data } = await execute<vscode.SemanticTokens>("vscode.provideDocumentSemanticTokens", document.uri);
+    const kinds = new Map<string, string>();
+    const text = document.getText();
+    let column = 0;
+    for (let i = 0; i < data.length; i += 5) {
+        assert.equal(data[i], 0);
+        column += data[i + 1];
+        kinds.set(text.slice(column, column + data[i + 2]), legend.tokenTypes[data[i + 3]]);
+    }
+    return kinds;
+}
+
 export async function run(): Promise<void> {
     let activatedShell: ReturnType<typeof activate>;
     try {
@@ -96,18 +110,12 @@ export async function run(): Promise<void> {
 
         await step("request semantic tokens for a bound SQL document", async () => {
             await replace("SELECT item FROM orders");
-            const legend = await execute<vscode.SemanticTokensLegend>("vscode.provideDocumentSemanticTokensLegend", document.uri);
-            const { data } = await execute<vscode.SemanticTokens>("vscode.provideDocumentSemanticTokens", document.uri);
-            const colors = new Map<string, string>();
-            let column = 0;
-            for (let i = 0; i < data.length; i += 5) {
-                assert.equal(data[i], 0);
-                column += data[i + 1];
-                colors.set(document.getText().slice(column, column + data[i + 2]), legend.tokenTypes[data[i + 3]]);
-            }
-            assert.equal(colors.get("SELECT"), "keyword");
-            assert.equal(colors.get("orders"), "type");
-            assert.equal(colors.get("item"), "property");
+            const kinds = await semanticKinds(document);
+            assert.equal(kinds.get("SELECT"), "keyword");
+            assert.equal(kinds.get("orders"), "type");
+            assert.equal(kinds.get("item"), "property");
+            await replace('SELECT * FROM "dbo"."orders" LIMIT 100;');
+            assert.equal((await semanticKinds(document)).get('"orders"'), "type");
         });
         console.log("PASS SemanticTokens_BoundSql_ShouldClassifyKeywordTableAndColumn");
 
@@ -197,6 +205,35 @@ export async function run(): Promise<void> {
             assert.equal(problems[0].source, "Cohesion Language Server");
         });
         console.log("PASS RunQuery_SavedSyntaxError_ShouldAppearOnce");
+
+        await step("expand SQL System and preview INFORMATION_SCHEMA.TABLES", async () => {
+            const system = (await shell.getChildren(database)).at(-1);
+            assert.equal(system?.label, "System");
+            assert.equal(shell.getTreeItem(system).collapsibleState, vscode.TreeItemCollapsibleState.Collapsed);
+            await shell.tree.reveal(system, { expand: true });
+            const schema = (await shell.getChildren(system)).find(node => node.label === "INFORMATION_SCHEMA");
+            assert.ok(schema);
+            await shell.tree.reveal(schema, { expand: true });
+            const view = (await shell.getChildren(schema)).find(node => node.label === "TABLES");
+            assert.ok(view?.hasChildren);
+            await shell.tree.reveal(view, { select: true, expand: true });
+            const [folder] = await shell.getChildren(view);
+            assert.equal(folder.label, "Columns");
+            assert.ok((await shell.getChildren(folder)).some(node => node.label === "TABLE_NAME"));
+            assert.ok(view.actions.some(action => action.title === "Select first 100 rows" && action.isDefault));
+
+            const count = shell.views.tabs.length;
+            await execute("cohesion.defaultAction", view);
+            assert.equal(shell.views.tabs.length, count + 1);
+            const preview = shell.views.tabs.at(-1)?.views.find(view => view.kind === "table");
+            assert.deepEqual(preview?.columns.map(column => column.name), ["TABLE_CATALOG", "TABLE_SCHEMA", "TABLE_NAME", "TABLE_TYPE"]);
+            assert.ok(preview?.rows.some(row => row[2] === "orders"));
+            const previewEditor = vscode.window.visibleTextEditors.find(({ document }) => document.languageId === "cohesion-sql"
+                && document.getText() === 'SELECT * FROM "INFORMATION_SCHEMA"."TABLES" LIMIT 100;');
+            assert.ok(previewEditor);
+            assert.equal((await semanticKinds(previewEditor.document)).get('"TABLES"'), "type");
+        });
+        console.log("PASS SqlSystem_TablesPreview_ShouldOpenQueryAndShowResults");
 
         await step("upload blobs from the picker, list and tree drop", () => checkBlobUploads(shell, roots[1]));
 

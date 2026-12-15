@@ -20,4 +20,5 @@
   <data name="KeySpacesResultInvalid" xml:space="preserve"><value>expected six-column key-space metadata</value></data>
   <data name="FunctionListResultInvalid" xml:space="preserve"><value>expected registered function signatures with valid primitive type identifiers</value></data>
   <data name="FunctionListCapabilityRequired" xml:space="preserve"><value>Function listing requires the keyvaluepair.function-list capability.</value></data>
+  <data name="ArrayUnsupported" xml:space="preserve"><value>CV02017: The key-value model does not support SQL arrays.</value></data>
 </root>

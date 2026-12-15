@@ -16,7 +16,7 @@ internal static class SqlTempRowCodec
     // Parameters can also deliver these CLR primitives without SqlValue coercion.
     private const byte byteTag = 20, ushortTag = 21, uintTag = 22, ulongTag = 23, charTag = 24;
 
-    private const byte utf8StringTag = 25, utf8CharacterTag = 26;
+    private const byte utf8StringTag = 25, utf8CharacterTag = 26, arrayTag = 27;
 
     internal static bool TryGetLength(ReadOnlySpan<object?> row, out int length)
     {
@@ -34,6 +34,7 @@ internal static class SqlTempRowCodec
                 decimal or Guid => 16,
                 string text => TextLength(text),
                 SqlCharacter character => TextLength(character.Value),
+                SqlArray array => 4 + DatabaseValueCodec.EncodeComponent(array.ToClr()).Length,
                 SqlJsonbValue jsonb => 4 + jsonb.Text.Length,
                 byte[] bytes when !SqlBinaryValue.IsApplicationValue(bytes) && bytes.Length <= int.MaxValue - 4 => 4 + bytes.Length,
                 _ => -1,
@@ -58,6 +59,7 @@ internal static class SqlTempRowCodec
                 string text => Align(22L + 2L * text.Length),
                 SqlCharacter text => 32L + Align(22L + 2L * text.Value.Length) + Align(22L + 2L * text.Text.Length),
                 byte[] binary => Align(24L + binary.Length),
+                SqlArray array => array.Size,
                 SqlJsonbValue jsonb => SqlHashJoinTable.ValueBytes(jsonb),
                 decimal or Guid or DateTimeOffset => 32,
                 _ => 24,
@@ -76,7 +78,7 @@ internal static class SqlTempRowCodec
         return TryWrite(row, bytes, out _);
     }
 
-    /// <summary>Writes into caller-owned scratch with no allocation, including for strings.</summary>
+    /// <summary>Writes into caller-owned scratch. Scalar cells require no allocation.</summary>
     internal static bool TryWrite(ReadOnlySpan<object?> row, Span<byte> destination, out int written)
     {
         written = 0;
@@ -93,6 +95,7 @@ internal static class SqlTempRowCodec
                 short => (byte)DatabaseType.Int16, int => (byte)DatabaseType.Int32, long => (byte)DatabaseType.Int64,
                 float => (byte)DatabaseType.Float32, double => (byte)DatabaseType.Float64, decimal => (byte)DatabaseType.Decimal,
                 string => (byte)DatabaseType.String, byte[] => (byte)DatabaseType.Binary,
+                SqlArray => arrayTag,
                 SqlJsonbValue => (byte)DatabaseType.JsonBinary,
                 DateOnly => (byte)DatabaseType.Date, TimeOnly => (byte)DatabaseType.Time,
                 DateTime => (byte)DatabaseType.DateTime, DateTimeOffset => (byte)DatabaseType.DateTimeOffset,
@@ -131,6 +134,11 @@ internal static class SqlTempRowCodec
                     for (int i = 0; i < 4; i++) { BinaryPrimitives.WriteInt32LittleEndian(target[(i * 4)..], parts[i]); }
                     offset += 16; break;
                 case Guid item: item.TryWriteBytes(target); offset += 16; break;
+                case SqlArray array:
+                    var cell = DatabaseValueCodec.EncodeComponent(array.ToClr());
+                    if (!Types.Internal.ArrayElements.TrySetElementType(cell, array.Element.Type)) { return false; }
+                    BinaryPrimitives.WriteInt32LittleEndian(target, cell.Length);
+                    cell.CopyTo(target[4..]); offset += 4 + cell.Length; break;
                 case SqlJsonbValue jsonb:
                     BinaryPrimitives.WriteInt32LittleEndian(target, jsonb.Text.Length);
                     jsonb.Text.CopyTo(target[4..]); offset += 4 + jsonb.Text.Length; break;
@@ -209,7 +217,7 @@ internal static class SqlTempRowCodec
                 (byte)DatabaseType.DateTimeOffset => 10,
                 (byte)DatabaseType.Decimal or (byte)DatabaseType.Guid => 16,
                 (byte)DatabaseType.String or (byte)DatabaseType.Binary or (byte)DatabaseType.JsonBinary or (byte)DatabaseType.Character
-                    or utf8StringTag or utf8CharacterTag => -1,
+                    or utf8StringTag or utf8CharacterTag or arrayTag => -1,
                 _ => -2,
             };
             if (size == -2) { return false; }
@@ -218,7 +226,19 @@ internal static class SqlTempRowCodec
                 if (bytes.Length - offset < 4) { return false; }
                 size = BinaryPrimitives.ReadInt32LittleEndian(bytes[offset..]); offset += 4;
                 if (size < 0 || size > bytes.Length - offset || (tag is (byte)DatabaseType.String or (byte)DatabaseType.Character) && (size & 1) != 0) { return false; }
-                if (tag is (byte)DatabaseType.Binary or (byte)DatabaseType.JsonBinary)
+                if (tag == arrayTag)
+                {
+                    var cell = bytes.Slice(offset, size);
+                    var element = Types.Internal.ArrayElements.ElementType(cell);
+                    if (element == DatabaseType.Null) { return false; }
+                    try
+                    {
+                        var values = (Array)DatabaseValueCodec.DecodeComponent(cell)!;
+                        result[i] = SqlArray.Create(new DatabaseTypeInfo(element), values);
+                    }
+                    catch (DatabaseTypeException) { return false; }
+                }
+                else if (tag is (byte)DatabaseType.Binary or (byte)DatabaseType.JsonBinary)
                 {
                     var binary = new byte[size];
                     bytes.Slice(offset, size).CopyTo(binary);

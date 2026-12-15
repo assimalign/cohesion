@@ -28,8 +28,14 @@ internal sealed class KeyValueExecuteExchange : DatabaseProtocolExchange<KeyValu
         {
             foreach ((string name, object? value) in parameters)
             {
+                if (value is Array and not byte[])
+                {
+                    throw new KeyValueClientException(KeyValueClientErrorKind.ExecutionFailure,
+                        ProtocolErrorCode.ExecutionFailure, ErrorMessages.ArrayUnsupported);
+                }
                 parameterWriter.Reset();
-                DatabaseValueCodec.Append(parameterWriter, value);
+                if (value is byte[] bytes) { parameterWriter.AppendBinary(bytes); }
+                else { DatabaseValueCodec.Append(parameterWriter, value); }
                 encoded[name] = parameterWriter.ToArray();
             }
         }
@@ -66,6 +72,7 @@ internal sealed class KeyValueExecuteExchange : DatabaseProtocolExchange<KeyValu
                     var decoded = new List<KeyValueProtocolColumn>(header.Columns.Count);
                     foreach ((string name, byte type) in header.Columns)
                     {
+                        if ((DatabaseType)type == DatabaseType.Array) { throw new ProtocolException(ErrorMessages.ArrayUnsupported); }
                         decoded.Add(new KeyValueProtocolColumn(name, (DatabaseType)type));
                     }
                     columns = decoded;
@@ -105,6 +112,7 @@ internal sealed class KeyValueExecuteExchange : DatabaseProtocolExchange<KeyValu
         var reader = new DatabaseKeyReader(payload);
         while (!reader.IsAtEnd)
         {
+            if (reader.PeekType() == DatabaseType.Array) { throw new ProtocolException(ErrorMessages.ArrayUnsupported); }
             values.Add(DatabaseValueCodec.Read(ref reader));
         }
         return [.. values];

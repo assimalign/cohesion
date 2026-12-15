@@ -18,11 +18,20 @@ the server opens the network session.
 
 | Model | Available operations |
 | --- | --- |
-| Sql | Open a SQL document, browse Tables and Views under each schema, or select the first 100 rows. |
-| Documents | Open an OQL document, browse collections with sampled fields and indexes, or select the first 100 documents. |
-| Graph | Open a GQL document and inspect values or paths. |
+| Sql | Open a SQL document, browse tables and views by schema, or select the first 100 rows. The System folder groups virtual views by schema and lists built-in functions and types. |
+| Documents | Open an OQL document, browse collections with sampled fields and indexes, or select the first 100 documents. The System folder lists the four catalog collections. |
+| Graph | Open a GQL document, browse graph definitions, or inspect values and paths. The System folder runs the seven catalog `SHOW` statements. |
 | KeyValue | Scan by prefix, inspect a full value, put or delete a key, and check ETags. |
 | Blob | Expand the database to list containers and view their ownership, or open a container by name. Upload several files, list blobs by prefix, and inspect, download or delete a blob. |
+
+**System** is the last, initially collapsed folder for SQL, Documents and Graph, including
+databases under **Running locally**. SQL lists the engine's virtual views from an IDE inventory
+checked against the real engine and reads column names and types from result headers.
+**Select first 100 rows** opens the SQL preview and its results. Graph's **Run** action opens
+the GQL statement and its results. **Select first 100 documents** on `COHESION_SCHEMA.FIELDS`
+opens an editable query filtered to the first collection because sampling can run across all
+collections. Use **Run Query** after choosing a collection. Key-Value and Blob System folders
+await new engine catalog calls.
 
 On a Blob container, choose **Upload files...** to open the file picker. In **Browse blobs**,
 use **Upload files** to set an optional name prefix and content type before choosing files.
@@ -32,6 +41,9 @@ blobs or cancel the batch. The list refreshes after an upload started there.
 The editor checks syntax, colors query text and offers keywords in SQL, OQL and GQL.
 Colors for built-in functions, aliases and literals work offline. Catalog names gain
 colors on the next classification after browsing or IntelliSense loads them.
+SQL and OQL suggest system query targets after `INFORMATION_SCHEMA.` or `COHESION_SCHEMA.`
+where applicable. Bare `FROM` suggests ordinary objects. The IDE caches system names per
+connection on first use and clears them on catalog refresh.
 Open a query from the tree to get suggestions from that connection's catalog. OQL suggests fields and
 nested members from the first FROM collection. Hover over a SQL table or
 column for types, or a graph label or relationship type for its property keys.

@@ -486,7 +486,7 @@ internal static class SqlCompiledSchemaValidator
         string path,
         List<SqlSchemaValidationError> errors)
     {
-        if (!Enum.IsDefined(type) || type is DatabaseType.Null or DatabaseType.Vector)
+        if (!Enum.IsDefined(type) || type is DatabaseType.Null or DatabaseType.Vector or DatabaseType.Array)
         {
             Add(errors, SqlSchemaValidationErrorCode.UnsupportedType, path,
                 string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ValidatorValidateTypeReferenceVoid, type));
@@ -532,7 +532,7 @@ internal static class SqlCompiledSchemaValidator
         string path,
         List<SqlSchemaValidationError> errors)
     {
-        if (!Enum.IsDefined(type) || type is DatabaseType.Null or DatabaseType.Vector)
+        if (!Enum.IsDefined(type) || type is DatabaseType.Null or DatabaseType.Vector or DatabaseType.Array)
         {
             Add(errors, SqlSchemaValidationErrorCode.UnsupportedType, $"{path}.type",
                 string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ValidatorValidateTypeReferenceVoid, type));

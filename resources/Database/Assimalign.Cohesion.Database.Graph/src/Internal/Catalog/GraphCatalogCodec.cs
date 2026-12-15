@@ -197,6 +197,10 @@ internal static class GraphCatalogCodec
         {
             throw new ArgumentException(ErrorMessages.GraphCatalogCodecValidateArgument2);
         }
+        if (record.Property?.Type == DatabaseType.Array || record.Constraint?.Type == DatabaseType.Array)
+        {
+            throw new GraphCatalogException("CG06006", ErrorMessages.GraphCatalogCodecValidateArgument3);
+        }
         if (record.Property?.Type is { } type && (byte)type > (byte)DatabaseType.JsonBinary)
         {
             throw new ArgumentException(ErrorMessages.GraphCatalogCodecValidateArgument3);

@@ -102,4 +102,5 @@ internal enum SqlBoundExpressionKind : byte
 
     /// <summary>An ARE or SIMILAR TO predicate.</summary>
     Regex,
+    Array,
 }

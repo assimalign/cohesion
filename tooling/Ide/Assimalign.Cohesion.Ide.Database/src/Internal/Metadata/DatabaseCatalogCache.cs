@@ -30,23 +30,52 @@ internal sealed class DatabaseCatalogCache
 
     public DatabaseCatalogCache(WireSession session) => _session = session;
 
-    public bool HasSqlCatalog => _sql is not null;
+    public bool HasSqlCatalog => _sql is not null || _names.SystemTypes.Count != 0;
+
+    public string? FirstCollection => _collections?.FirstOrDefault();
+
+    internal ImmutableDictionary<string, ImmutableArray<string>> LoadSystemTypes()
+    {
+        if (_names.SystemTypes.Count == 0)
+        {
+            _names = _names with
+            {
+                SystemTypes = _session.Model switch
+                {
+                    DatabaseModel.Sql => SqlCatalogReader.SystemViews,
+                    DatabaseModel.Documents => DocumentsCatalogReader.SystemTypes,
+                    _ => _names.SystemTypes,
+                },
+            };
+        }
+
+        return _names.SystemTypes;
+    }
 
     internal LanguageCatalog Snapshot(SqlObjectName? relation, string? collection, bool incomplete)
     {
         var sql = _sql;
+        var systemTypes = _names.SystemTypes;
         SqlObjectName? resolved = null;
-        if (relation is { } name && sql is not null)
+        if (relation is { } name)
         {
             // Even quoted names match without case. Use the catalog spelling for both
             // INFORMATION_SCHEMA filters and cache keys, including on a busy session.
             var comparer = StringComparer.OrdinalIgnoreCase;
-            var schema = sql.Schemas.FirstOrDefault(item => comparer.Equals(item.Name, name.Schema));
-            resolved = schema?.Tables.FirstOrDefault(table => comparer.Equals(table.Name.Name, name.Name))?.Name
-                ?? schema?.Views.FirstOrDefault(view => comparer.Equals(view.Name.Name, name.Name))?.Name;
+            if (systemTypes.TryGetKey(name.Schema, out var systemSchema)
+                && systemTypes[systemSchema].FirstOrDefault(view => comparer.Equals(view, name.Name)) is { } systemView)
+            {
+                resolved = new SqlObjectName(systemSchema, systemView);
+            }
+            else
+            {
+                var schema = sql?.Schemas.FirstOrDefault(item => comparer.Equals(item.Name, name.Schema));
+                resolved = schema?.Tables.FirstOrDefault(table => comparer.Equals(table.Name.Name, name.Name))?.Name
+                    ?? schema?.Views.FirstOrDefault(view => comparer.Equals(view.Name.Name, name.Name))?.Name;
+            }
         }
         return new(sql, resolved is { } key ? _columns.GetValueOrDefault(key) : null, _graph, _collections, incomplete,
-            resolved, collection is null ? null : FindDocumentFields(collection));
+            resolved, collection is null ? null : FindDocumentFields(collection), systemTypes);
     }
 
     public async ValueTask<DocumentsCatalog> GetDocumentsAsync(CancellationToken cancellationToken = default)
@@ -90,9 +119,12 @@ internal sealed class DatabaseCatalogCache
             var connection = await _session.ConnectAsync<SqlConnection>(cancellationToken).ConfigureAwait(false);
             var sql = await SqlCatalogReader.ReadAsync(connection, cancellationToken).ConfigureAwait(false);
             var comparer = StringComparer.OrdinalIgnoreCase;
-            _names = new CatalogNames(sql.Schemas.SelectMany(schema => schema.Tables.Select(table => table.Name.Name)
+            _names = _names with
+            {
+                Types = sql.Schemas.SelectMany(schema => schema.Tables.Select(table => table.Name.Name)
                     .Concat(schema.Views.Select(view => view.Name.Name))).ToImmutableHashSet(comparer),
-                ImmutableHashSet.Create<string>(comparer), sql.Functions.Select(f => f.Name).ToImmutableHashSet(comparer));
+                Functions = sql.Functions.Select(f => f.Name).ToImmutableHashSet(comparer),
+            };
             _sql = sql;
         }
         return _sql;
@@ -119,9 +151,14 @@ internal sealed class DatabaseCatalogCache
         if (!_columns.TryGetValue(name, out var columns))
         {
             var connection = await _session.ConnectAsync<SqlConnection>(cancellationToken).ConfigureAwait(false);
-            columns = await SqlCatalogReader.ReadColumnsAsync(connection, name, cancellationToken).ConfigureAwait(false);
+            columns = SqlCatalogReader.IsSystemSchema(name.Schema)
+                ? await SqlCatalogReader.ReadSystemColumnsAsync(connection, name, cancellationToken).ConfigureAwait(false)
+                : await SqlCatalogReader.ReadColumnsAsync(connection, name, cancellationToken).ConfigureAwait(false);
             _columns[name] = columns;
-            _names = _names with { Properties = _names.Properties.Union(columns.Select(column => column.Name)) };
+            _names = _names with
+            {
+                Properties = _names.Properties.WithComparer(StringComparer.OrdinalIgnoreCase).Union(columns.Select(column => column.Name)),
+            };
         }
 
         return columns;

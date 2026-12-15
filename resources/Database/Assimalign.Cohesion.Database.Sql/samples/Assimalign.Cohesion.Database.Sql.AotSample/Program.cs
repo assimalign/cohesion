@@ -434,6 +434,11 @@ internal static class Program
             [[1L,100m,100L],[2L,300m,20000L]]);
         Check("in process: persisted view with pinned call", await RowsAsync(session, "SELECT n FROM native_view"), [[5]]);
         Check("in process: VIEWS metadata", await RowsAsync(session, "SELECT CHECK_OPTION, IS_UPDATABLE FROM INFORMATION_SCHEMA.VIEWS WHERE TABLE_NAME = 'native_view'"), [["NONE", "NO"]]);
+        await session.ExecuteAsync("CREATE TABLE array_native (items INT[] PRIMARY KEY)");
+        await session.ExecuteAsync("INSERT INTO array_native VALUES (@items)",
+            new Dictionary<string, object?> { ["items"] = new int?[] { 1, null, 3 } });
+        var arrayRows = await RowsAsync(session, "SELECT items FROM array_native WHERE items = ARRAY[1,NULL,3]");
+        Check("in process array storage and lookup", arrayRows[0][0] is int?[] items && items.SequenceEqual(new int?[] { 1, null, 3 }), true);
         await session.ExecuteAsync("CREATE TABLE fixed_codes (c CHAR(3) PRIMARY KEY)");
         await session.ExecuteAsync("INSERT INTO fixed_codes VALUES ('a')");
         await session.ExecuteAsync("CREATE TABLE type_aliases (n NCHAR(3), s NVARCHAR(MAX), f DOUBLE PRECISION, d TIMESTAMP WITH TIME ZONE)");
@@ -777,6 +782,11 @@ internal static class Program
         });
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         await using SqlConnection connection = await client.ConnectAsync(timeout.Token);
+        var arrayResult = await connection.QueryAsync("SELECT items, @words FROM array_native WHERE items = @items",
+            new Dictionary<string, object?> { ["items"] = new int?[] { 1, null, 3 }, ["words"] = new string?[] { "a,b", null } }, timeout.Token);
+        Check("wire array metadata", arrayResult.Columns[0].ElementType == DatabaseType.Int32, true);
+        Check("wire nullable integers", arrayResult[0].GetFieldValue<int?[]>(0)!.SequenceEqual(new int?[] { 1, null, 3 }), true);
+        Check("wire nullable strings", arrayResult[0].GetFieldValue<string?[]>(1)!.SequenceEqual(new string?[] { "a,b", null }), true);
         using var copyCsv = new MemoryStream();
         Check("over the wire: COPY row count", await connection.CopyToAsync("COPY copy_native(flag,id) TO STDOUT (FORMAT csv, HEADER, FORCE_QUOTE *)", copyCsv, timeout.Token), 2L);
         Check("over the wire: COPY CSV and header", Encoding.UTF8.GetString(copyCsv.ToArray()), "flag,id\n\"TRUE\",\"1\"\n,\"2\"\n");

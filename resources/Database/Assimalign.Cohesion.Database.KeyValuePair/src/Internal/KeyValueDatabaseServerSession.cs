@@ -449,7 +449,10 @@ internal sealed class KeyValueDatabaseServerSession : DatabaseServerSession
 
                     for (int ordinal = 0; ordinal < row.FieldCount; ordinal++)
                     {
-                        DatabaseValueCodec.Append(rowWriter, row.GetValue(ordinal));
+                        var value = row.GetValue(ordinal);
+                        if (value is Array and not byte[]) { throw DatabaseException.CreateKeyValueVectorFailure(); }
+                        if (value is byte[] bytes) { rowWriter.AppendBinary(bytes); }
+                        else { DatabaseValueCodec.Append(rowWriter, value); }
                     }
 
                     await WriteFrameAsync((ProtocolMessageType)KeyValueProtocolMessageType.ResultRow, rowWriter.ToArray(), cancellationToken).ConfigureAwait(false);
@@ -481,6 +484,7 @@ internal sealed class KeyValueDatabaseServerSession : DatabaseServerSession
     {
         ProtocolExecuteMessage message = ProtocolExecuteMessage.Decode(payload.Span);
         Dictionary<string, object?>? parameters = null;
+        bool containsArray = false;
 
         if (message.Parameters.Count > 0)
         {
@@ -491,6 +495,7 @@ internal sealed class KeyValueDatabaseServerSession : DatabaseServerSession
                 try
                 {
                     parameters[name] = DatabaseValueCodec.DecodeComponent(encoded);
+                    containsArray |= encoded[0] == (byte)DatabaseType.Array;
                 }
                 catch (DatabaseTypeException exception)
                 {
@@ -498,6 +503,9 @@ internal sealed class KeyValueDatabaseServerSession : DatabaseServerSession
                 }
             }
         }
+
+        // The wire type is forbidden even when the command never binds this name.
+        if (containsArray) { throw DatabaseException.CreateKeyValueVectorFailure(); }
 
         // Blank text gets the command parser's coded statement failure.
         return string.IsNullOrWhiteSpace(message.Statement)

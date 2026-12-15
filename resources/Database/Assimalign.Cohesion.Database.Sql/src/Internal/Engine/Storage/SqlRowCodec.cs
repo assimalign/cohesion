@@ -57,7 +57,8 @@ internal static class SqlRowCodec
     /// <summary>
     /// The format version of the database's data storage (rows and the index
     /// trees that share its file set) this engine reads and writes, persisted in
-    /// the catalog. Format 41 records ordered INCLUDE columns and their leaf payload tuple.
+    /// the catalog. Format 44 adds array descriptors and variable-length array components.
+    /// Format 41 records ordered INCLUDE columns and their leaf payload tuple.
     /// Format 43 stores generation kinds, expressions and resolved calls in table extension 10.
     /// Format 42 introduced canonical JSONB text and indexes its structural comparison key.
     /// Format 40 stores foreign-key timing in table extension 9.
@@ -101,7 +102,7 @@ internal static class SqlRowCodec
     /// There is no upgrade path (owner decisions of 2026-10-01 and 2026-10-02;
     /// upgrades are #1152).
     /// </summary>
-    internal const int RecordSpaceFormatVersion = 43;
+    internal const int RecordSpaceFormatVersion = 44;
 
     /// <summary>
     /// The size of the fixed version-stamp header preceding the tuple payload.
@@ -247,7 +248,7 @@ internal static class SqlRowCodec
                     continue;
                 }
 
-                values[storedColumnCount] = ReadValue(ref reader, table.Columns[storedColumnCount].Type.Type);
+                values[storedColumnCount] = ReadValue(ref reader, table.Columns[storedColumnCount].Type.Type, table.Columns[storedColumnCount].Type.ElementType);
                 storedColumnCount++;
             }
 
@@ -274,6 +275,11 @@ internal static class SqlRowCodec
     /// </summary>
     internal static void AppendKeyValue(DatabaseKeyWriter writer, DatabaseType type, object? value, Collation collation)
     {
+        if (type == DatabaseType.Array && value is SqlArray array)
+        {
+            Types.Internal.ArrayElements.AppendKey(writer, array.Values, array.Element.Type, collation, AppendKeyValue);
+            return;
+        }
         if (type == DatabaseType.Character && value is not null)
         {
             writer.AppendString(value is SqlCharacter character ? character.Text : ((string)value).TrimEnd(' '), collation);
@@ -378,6 +384,7 @@ internal static class SqlRowCodec
 
         switch (type)
         {
+            case DatabaseType.Array: DatabaseValueCodec.Append(writer, ((SqlArray)value).ToClr()); break;
             case DatabaseType.Boolean: writer.AppendBoolean((bool)value); break;
             case DatabaseType.Int8: writer.AppendInt8((sbyte)value); break;
             case DatabaseType.Int16: writer.AppendInt16((short)value); break;
@@ -415,6 +422,12 @@ internal static class SqlRowCodec
     {
         var reader = new DatabaseKeyReader(source);
         var type = reader.PeekType();
+        if (type == DatabaseType.Array)
+        {
+            // Joint rewrite sizing can encounter arrays in dropped positions.
+            // The scalar length walk below assumes one tag per payload.
+            return DatabaseValueCodec.EncodeComponent(DatabaseValueCodec.Read(ref reader)).Length;
+        }
         reader.Skip(); // Validate geometry/terminators before the length-only walk.
         int fixedWidth = FixedColumnWidth(type);
         if (fixedWidth != 0) { return fixedWidth; }
@@ -434,6 +447,22 @@ internal static class SqlRowCodec
         return position;
     }
 
+    private static SqlArray ReadArray(ref DatabaseKeyReader reader, DatabaseTypeInfo element)
+    {
+        if (reader.PeekType() != DatabaseType.Array || DatabaseValueCodec.Read(ref reader) is not Array values)
+        {
+            throw new DatabaseTypeException(ErrorMessages.InvalidArray);
+        }
+        var expected = element.Type switch
+        {
+            DatabaseType.Character or DatabaseType.Json => DatabaseType.String,
+            DatabaseType.JsonBinary => DatabaseType.Binary,
+            _ => element.Type,
+        };
+        if (Types.Internal.ArrayElements.Identify(values) != expected) { throw new DatabaseTypeException(ErrorMessages.InvalidArray); }
+        return SqlArray.Create(element, values);
+    }
+
     private static byte[] ReadBinary(ref DatabaseKeyReader reader)
     {
         byte[] value = reader.ReadBinary();
@@ -450,7 +479,7 @@ internal static class SqlRowCodec
     /// <param name="type">The column's type.</param>
     /// <returns>The value.</returns>
     /// <exception cref="DatabaseTypeException">The component is malformed, truncated, or of another type.</exception>
-    internal static object? ReadValue(ref DatabaseKeyReader reader, DatabaseType type)
+    internal static object? ReadValue(ref DatabaseKeyReader reader, DatabaseType type, DatabaseTypeInfo? element = null)
     {
         if (reader.PeekType() == DatabaseType.Null)
         {
@@ -459,6 +488,7 @@ internal static class SqlRowCodec
 
         return type switch
         {
+            DatabaseType.Array when element is not null => ReadArray(ref reader, element),
             DatabaseType.Boolean => reader.ReadBoolean(),
             DatabaseType.Int8 => reader.ReadInt8(),
             DatabaseType.Int16 => reader.ReadInt16(),

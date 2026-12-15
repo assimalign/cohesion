@@ -80,8 +80,8 @@ public sealed class MetadataTests
         var domain = (await ide.ChildrenAsync(root[3], token)).ShouldHaveSingleItem();
 
         // Assert
-        root.Select(node => node.Label).ShouldBe(["dbo", "sales", "Functions", "Domains"]);
-        root.Skip(2).Select(node => node.Description).ShouldBe(["2", "1"]);
+        root.Select(node => node.Label).ShouldBe(["dbo", "sales", "Functions", "Domains", "System"]);
+        root.Skip(2).Take(2).Select(node => node.Description).ShouldBe(["2", "1"]);
         dbo.Select(node => node.Label).ShouldBe(["Tables", "Views", "Sequences"]);
         dbo.Select(node => node.Description).ShouldBe(["1", "1", "1"]);
         sales[1].Description.ShouldBe("0");
@@ -217,7 +217,7 @@ public sealed class MetadataTests
         ShouldSucceed(await ide.ExecuteAsync(new("sql", setup, database.Id), token));
 
         // Act
-        var schema = (await ide.ChildrenAsync(database, token)).ShouldHaveSingleItem();
+        var schema = (await ide.ChildrenAsync(database, token)).Single(node => node.Label == "dbo");
         var tables = (await ide.ChildrenAsync(schema, token)).Single(node => node.Label == "Tables");
         var table = (await ide.ChildrenAsync(tables, token)).ShouldHaveSingleItem();
         var columns = (await ide.ChildrenAsync(table, token)).Single(node => node.Label == "Columns");
@@ -283,7 +283,7 @@ public sealed class MetadataTests
         await ide.WaitForChangesAsync(1, token);
         var children = await ide.ChildrenAsync(database, token);
         var graphType = children[0];
-        var folders = children.Skip(1).ToArray();
+        var folders = children.Skip(1).SkipLast(1).ToArray();
         var labels = await ide.ChildrenAsync(folders[0], token);
         var relationship = (await ide.ChildrenAsync(folders[1], token)).ShouldHaveSingleItem();
         var index = (await ide.ChildrenAsync(folders[2], token)).ShouldHaveSingleItem();
@@ -296,8 +296,8 @@ public sealed class MetadataTests
         // Assert
         database.HasChildren.ShouldBeTrue();
         database.Properties.ShouldBeNull();
-        empty.Count.ShouldBe(4);
-        empty.ShouldAllBe(folder => !folder.HasChildren && folder.Description == "0");
+        empty.Count.ShouldBe(5);
+        empty.SkipLast(1).ShouldAllBe(folder => !folder.HasChildren && folder.Description == "0");
         graphType.Label.ShouldBe("Graph type");
         graphType.Icon.ShouldBe("type");
         graphType.HasChildren.ShouldBeFalse();
@@ -403,7 +403,7 @@ public sealed class MetadataTests
         var archiveSample = await ide.BranchAsync(archiveFields, token);
 
         // Assert
-        collections.Select(node => node.Label).ShouldBe(["archive", "orders'live"]);
+        collections.Select(node => node.Label).ShouldBe(["archive", "orders'live", "System"]);
         collections.ShouldAllBe(node => node.HasChildren);
         collections[1].Properties.ShouldNotBeNull().ShouldBe(
             [new ToolProperty("Catalog", "smoke"), new("Owner", "Adhoc"), new("Owning schema", "None"), new("Indexes", "2")]);
@@ -505,7 +505,7 @@ public sealed class MetadataTests
             new Dictionary<string, object?> { ["rows"] = parameter.RootElement }, token);
 
         // Act
-        var collection = (await ide.ChildrenAsync(database, token)).ShouldHaveSingleItem();
+        var collection = (await ide.ChildrenAsync(database, token)).Single(node => node.Label == "sampled");
         var folders = await ide.ChildrenAsync(collection, token);
         var fields = await ide.BranchAsync(folders.Single(node => node.Label == "Fields"), token);
 

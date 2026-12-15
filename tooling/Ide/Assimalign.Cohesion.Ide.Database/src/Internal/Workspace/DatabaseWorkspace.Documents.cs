@@ -21,7 +21,7 @@ internal sealed partial class DatabaseWorkspace
         {
             string name = collection.Name;
             ToolNodeId id = $"{_database.Id}/collections/{Uri.EscapeDataString(name)}";
-            _previews[id] = (action.Id, $"SELECT * FROM {Quote(name)} LIMIT 100;");
+            _previews[id] = new(action.Id, $"SELECT * FROM {QueryRunner.QuoteIdentifier(name)} LIMIT 100;");
             IReadOnlyList<ToolProperty>? properties = null;
             if (catalog.HasMetadata)
             {
@@ -40,6 +40,24 @@ internal sealed partial class DatabaseWorkspace
         }
 
         return children;
+    }
+
+    private IReadOnlyList<ToolNode> GetDocumentSystemChildren(ToolNodeId folder)
+    {
+        _catalog.LoadSystemTypes();
+        var action = new ToolAction("database.query.select", "Select first 100 documents", "collection", true);
+        string first = (_catalog.FirstCollection ?? "").Replace("'", "''", StringComparison.Ordinal);
+        return [.. DocumentsCatalogReader.SystemCollections.Select(collection =>
+        {
+            string name = $"{DocumentsCatalogReader.SystemSchema}.{collection.Name}";
+            ToolNodeId id = $"{folder}/{name}";
+            bool samples = collection.Name == DocumentsCatalogReader.Fields;
+            string filter = samples ? $" WHERE COLLECTION_NAME = '{first}'" : "";
+            _previews[id] = new(action.Id, $"SELECT * FROM {name}{filter} LIMIT 100;",
+                samples ? PreviewMode.QueryOnly : PreviewMode.Results);
+            return new ToolNode(id, name, "collection", false, "collection", [action],
+                Properties: Properties(("Description", collection.Description)));
+        })];
     }
 
     private (ToolNodeId Folder, string Collection, string? Path)? FindDocumentFieldNode(ToolNodeId node)

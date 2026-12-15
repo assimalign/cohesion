@@ -84,6 +84,7 @@ internal sealed class SqlFunctionResultSet
             }
             types[i] = recordList ? SqlDefinitionBinder.ResolveType(columns[i].DataType, environment, location)
                 : DeclaredType(columns[i].DataType, environment, location);
+            if (types[i].Storage.Type == DatabaseType.Array) { throw new SqlPlanningException("CK00001", ErrorMessages.ArrayUnsupported, location); }
         }
         return new(names, types);
     }
@@ -91,6 +92,7 @@ internal sealed class SqlFunctionResultSet
     private static SqlType DeclaredType(string name, SqlFunctionEnvironment environment, Location? location)
     {
         var type = SqlDefinitionBinder.ResolveType(name, environment, location);
+        if (type.Storage.Type == DatabaseType.Array) { throw new SqlPlanningException("CK00001", ErrorMessages.ArrayUnsupported, location); }
         // pg_proc stores type identities. A typmod belongs to a call's record
         // descriptor or a domain, and is discarded in a function declaration.
         return type.IsDomain ? type : SqlType.ForStorage(new DatabaseTypeInfo(type.Storage.Type));
@@ -115,7 +117,7 @@ internal sealed class SqlFunctionResultSet
             var domain = projection.Metadata?.DomainName is { } sourceName ? environment.Types.Find(sourceName) : null;
             var source = projection.Type == DatabaseType.Null ? DatabaseType.String : projection.Type;
             var casts = environment.Types.ResolveCasts(domain, target);
-            var cast = casts[(int)source];
+            var cast = source == DatabaseType.Array ? null : casts[(int)source];
             if (cast?.Context == SqlCastContext.Explicit || cast is null && source != target.Storage.Type)
             {
                 throw new SqlPlanningException(code, string.Format(CultureInfo.CurrentCulture,

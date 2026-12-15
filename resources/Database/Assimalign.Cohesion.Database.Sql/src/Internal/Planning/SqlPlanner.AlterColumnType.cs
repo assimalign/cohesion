@@ -25,6 +25,10 @@ internal sealed partial class SqlPlanner
         var previous = table.Columns[FindColumnOrdinal(table, change.Column.ColumnName)];
         if (previous.Generation is not null) { throw GeneratedAlter(previous.Name); }
         var type = ResolveColumnType(change.Column);
+        if (previous.Type.Type == DatabaseType.Array || type.Storage.Type == DatabaseType.Array)
+        {
+            throw new SqlPlanningException("CK00001", ErrorMessages.ArrayUnsupported);
+        }
         // PostgreSQL tablecmds.c:15263: the target declaration selects its collation.
         var column = new SqlCatalogColumn(previous.Name, type.Storage, previous.IsNullable,
             previous.DefaultLiteral ?? type.DefaultLiteral, ResolveColumnCollation(change.Column, type.Storage), type.IsDomain ? type.Name : null,
@@ -139,7 +143,7 @@ internal sealed partial class SqlPlanner
         SqlType target, string column, bool unknownLiteral, SqlFunctionEnvironment functions, Collation collation, bool generated = false)
     {
         var casts = functions.Types.ResolveCasts(domain, target);
-        var cast = casts[(int)source];
+        var cast = source == DatabaseType.Array ? null : casts[(int)source];
         if (source != DatabaseType.Null && !unknownLiteral &&
             (cast?.Context == SqlCastContext.Explicit || cast is null && source != target.Storage.Type))
         {

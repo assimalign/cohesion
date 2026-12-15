@@ -362,9 +362,14 @@ public sealed class LanguageTests
     }
 
     /// <summary>A query waiting for the wire handshake holds the real serial session gate.</summary>
+    /// <param name="model">The database model.</param>
+    /// <param name="language">The query language.</param>
+    /// <param name="completion">A statement with a caret marker.</param>
     /// <returns>The gate timeout check.</returns>
-    [Fact(DisplayName = "Cohesion Test [Tooling.Ide.Database] - Complete: Should return incomplete keywords while Run Query holds the gate")]
-    public async Task Complete_BusySession_ShouldReturnBeforeTwoSecondsAsync()
+    [Theory(DisplayName = "Cohesion Test [Tooling.Ide.Database] - Complete: Should return incomplete keywords while Run Query holds the gate")]
+    [InlineData("Sql", "sql", "SELECT * FROM |")]
+    [InlineData("Documents", "oql", "SELECT * FROM COHESION_SCHEMA.|")]
+    public async Task Complete_BusySession_ShouldReturnBeforeTwoSecondsAsync(string model, string language, string completion)
     {
         // Arrange
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
@@ -372,16 +377,16 @@ public sealed class LanguageTests
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
         await using var ide = new DatabaseIde(token);
-        var db = await ide.ConnectAsync("Sql", listener.LocalEndpoint.ToString()!, token);
-        var query = ide.Tool.ExecuteAsync(new("sql", "SELECT 1;", db.Id), token).AsTask();
+        var db = await ide.ConnectAsync(model, listener.LocalEndpoint.ToString()!, token);
+        var query = ide.Tool.ExecuteAsync(new(language, "SELECT id FROM orders;", db.Id), token).AsTask();
         using var client = await listener.AcceptTcpClientAsync(token);
 
         // Act
-        var classification = ide.Tool.ClassifyAsync(new("sql", "SELECT id FROM orders", db.Id), token);
+        var classification = ide.Tool.ClassifyAsync(new(language, "SELECT id FROM orders", db.Id), token);
         classification.IsCompletedSuccessfully.ShouldBeTrue();
         (await classification).Select(t => t.Kind).ShouldBe([LanguageTokenKind.Keyword, LanguageTokenKind.Keyword]);
         var watch = Stopwatch.StartNew();
-        var result = await CompleteAtMarkerAsync(ide, db, "sql", "SELECT * FROM |", token);
+        var result = await CompleteAtMarkerAsync(ide, db, language, completion, token);
         watch.Stop();
         client.Close();
         await query;
@@ -390,6 +395,85 @@ public sealed class LanguageTests
         result.IsIncomplete.ShouldBeTrue();
         result.Items.ShouldContain(item => item.Label == "SELECT");
         watch.Elapsed.ShouldBeLessThan(TimeSpan.FromSeconds(2));
+    }
+
+    /// <summary>
+    /// SQL completes system views and their columns on demand and clears their colors with the catalog.
+    /// </summary>
+    /// <returns>The SQL System language check.</returns>
+    [Fact(DisplayName = "Cohesion Test [Tooling.Ide.Database] - Language: Should complete qualified SQL system views and classify their columns")]
+    public async Task Complete_SqlSystemViews_ShouldUseQualifiedNamesAndShareCachedColumnsAsync()
+    {
+        // Arrange
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        var token = timeout.Token;
+        using var program = new DatabaseProgram();
+        var builder = SqlDatabaseEngine.CreateBuilder("ide-sql-system-language");
+        builder.Options.RootPath = program.RootPath;
+        await using var engine = await builder.AddDatabase("smoke").AddServer(program.Configure).BuildAsync(token);
+        await using var ide = new DatabaseIde(token);
+        var database = await ide.ConnectAsync("Sql", await program.StartAsync(engine, token), token);
+        const string query = "SELECT t.TABLE_NAME FROM INFORMATION_SCHEMA.TABLES AS t";
+        var document = new LanguageDocument("sql", query, database.Id);
+
+        // Act and assert
+        (await ide.Tool.AnalyzeAsync(document with { Text = "SELECT * FROM INFORMATION_SCHEMA.TABLES" }, token)).ShouldBeEmpty();
+        (await ide.Tool.ClassifyAsync(document, token)).ShouldNotContain(span => span.Kind == LanguageTokenKind.Type || span.Kind == LanguageTokenKind.Property);
+        engine.Servers.Single().Sessions.ShouldBeEmpty();
+        var iso = await CompleteAtMarkerAsync(ide, database, "sql", "SELECT * FROM INFORMATION_SCHEMA.|", token);
+        var cohesion = await CompleteAtMarkerAsync(ide, database, "sql", "SELECT * FROM \"cohesion_schema\".|", token);
+        iso.IsIncomplete.ShouldBeFalse();
+        iso.Items.ShouldContain(item => item.Label == "TABLES" && item.Kind == LanguageCompletionKind.Relation);
+        cohesion.Items.ShouldContain(item => item.Label == "FUNCTIONS" && item.Kind == LanguageCompletionKind.Relation);
+        var alias = await CompleteAtMarkerAsync(ide, database, "sql", "SELECT t.| FROM information_schema.tables AS t", token);
+        var name = await CompleteAtMarkerAsync(ide, database, "sql", "SELECT TABLES.| FROM INFORMATION_SCHEMA.TABLES", token);
+        alias.Items.Select(item => item.Label).ShouldBe(["TABLE_CATALOG", "TABLE_SCHEMA", "TABLE_NAME", "TABLE_TYPE"]);
+        name.Items.ShouldBe(alias.Items);
+
+        // Loading the ordinary catalog after the column header must preserve the system cache.
+        var bare = await CompleteAtMarkerAsync(ide, database, "sql", "SELECT * FROM |", token);
+        bare.Items.Where(item => item.Kind == LanguageCompletionKind.Schema).Select(item => item.Label).ShouldBe(["dbo"]);
+        bare.Items.ShouldNotContain(item => item.Kind == LanguageCompletionKind.Relation);
+        var spans = await ide.Tool.ClassifyAsync(document, token);
+        var names = spans.Select(span => (query.Substring(span.Start, span.Length), span.Kind));
+        names.ShouldContain(("TABLES", LanguageTokenKind.Type));
+        names.ShouldContain(("TABLE_NAME", LanguageTokenKind.Property));
+        Success(await ide.ExecuteAsync(new("sql", "CREATE TABLE orders (id INTEGER);", database.Id), token));
+        (await ide.Tool.ClassifyAsync(document, token)).ShouldNotContain(span => span.Kind == LanguageTokenKind.Type || span.Kind == LanguageTokenKind.Property);
+        (await CompleteAtMarkerAsync(ide, database, "sql", "SELECT * FROM |", token)).Items
+            .ShouldContain(item => item.Label == "orders");
+    }
+
+    /// <summary>
+    /// OQL suggests and colors system collections only when their catalog is qualified.
+    /// </summary>
+    /// <returns>The OQL System language check.</returns>
+    [Fact(DisplayName = "Cohesion Test [Tooling.Ide.Database] - Language: Should complete and classify qualified OQL system collections")]
+    public async Task Complete_OqlSystemCollections_ShouldKeepBareFromForUserCollectionsAsync()
+    {
+        // Arrange
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        var token = timeout.Token;
+        using var program = new DatabaseProgram();
+        var builder = DocumentDatabaseEngine.CreateBuilder("ide-oql-system-language");
+        builder.Options.RootPath = program.RootPath;
+        await using var engine = await builder.AddDatabase("smoke").AddServer(program.Configure).BuildAsync(token);
+        await using var ide = new DatabaseIde(token);
+        var database = await ide.ConnectAsync("Documents", await program.StartAsync(engine, token), token);
+        Success(await ide.ExecuteAsync(new("oql", "CREATE COLLECTION items;", database.Id), token));
+
+        // Act
+        var qualified = await CompleteAtMarkerAsync(ide, database, "oql", "SELECT * FROM coHESION_schema.f|", token);
+        var bare = await CompleteAtMarkerAsync(ide, database, "oql", "SELECT * FROM |", token);
+        const string query = """SELECT * FROM COHESION_SCHEMA.FIELDS; SELECT * FROM "cohesion_schema.collections";""";
+        var spans = await ide.Tool.ClassifyAsync(new("oql", query, database.Id), token);
+
+        // Assert
+        qualified.IsIncomplete.ShouldBeFalse();
+        qualified.Items.Select(item => item.Label).ShouldBe(["COLLECTIONS", "FIELDS", "INDEXES", "OBJECT_OWNERSHIP"]);
+        bare.Items.ShouldHaveSingleItem().Label.ShouldBe("items");
+        spans.Where(span => span.Kind == LanguageTokenKind.Type).Select(span => query.Substring(span.Start, span.Length))
+            .ShouldBe(["FIELDS", "\"cohesion_schema.collections\""]);
     }
 
     private static ValueTask<LanguageCompletionList> CompleteAtMarkerAsync(DatabaseIde ide, ToolNode database,

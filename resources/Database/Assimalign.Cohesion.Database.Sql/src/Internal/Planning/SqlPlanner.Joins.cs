@@ -452,6 +452,7 @@ internal sealed partial class SqlPlanner
     /// <summary>Selects the common USING type, retaining modifiers only when both inputs agree.</summary>
     private DatabaseTypeInfo UsingType(DatabaseTypeInfo left, DatabaseTypeInfo right, string name, SqlQueryExpression statement, bool setOperation = false)
     {
+        if (left.ElementType?.Type != right.ElementType?.Type) { Refuse(); }
         var common = left.Type;
         if (left.Type != right.Type)
         {
@@ -475,7 +476,7 @@ internal sealed partial class SqlPlanner
         // PostgreSQL parse_coerce.c:1648-1678: a type or typmod mismatch clears the typmod.
         return left.Type == right.Type && left.MaxLength == right.MaxLength
             && left.Precision == right.Precision && left.Scale == right.Scale
-                ? left : new DatabaseTypeInfo(common);
+                ? left : new DatabaseTypeInfo(common, elementType: left.ElementType is { } element ? new DatabaseTypeInfo(element.Type) : null);
 
         void Refuse() => throw new SqlPlanningException(setOperation ? "CS02003" : "CS01015",
             setOperation ? string.Format(CultureInfo.CurrentCulture, ErrorMessages.SetColumnTypes, name, left.Type, right.Type)
@@ -526,8 +527,9 @@ internal sealed partial class SqlPlanner
                         int candidate = equality.Left == joined ? equality.Right : equality.Right == joined ? equality.Left : -1;
                         bool inOuter = inner == 0 ? candidate >= bindings[1].Offset && candidate < columns.Count
                             : candidate >= 0 && candidate < innerBinding.Offset;
-                        if (inOuter && CanSeekJoinEquality(columns[joined].Type.Type, columns[candidate].Type.Type) &&
-                            (columns[joined].Type.Type is not (DatabaseType.String or DatabaseType.Character or DatabaseType.Json) ||
+                        if (inOuter && columns[joined].Type.ElementType?.Type == columns[candidate].Type.ElementType?.Type &&
+                            CanSeekJoinEquality(columns[joined].Type.Type, columns[candidate].Type.Type) &&
+                            ((columns[joined].Type.ElementType ?? columns[joined].Type).Type is not (DatabaseType.String or DatabaseType.Character or DatabaseType.Json) ||
                                 equality.Collation.IsIndexBacked && equality.Collation == (columns[joined].Collation ?? _catalog.DefaultCollation)))
                         {
                             outer = candidate;

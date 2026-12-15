@@ -83,6 +83,8 @@ internal static class SqlDefinitionBinder
         { throw Refuse(string.Format(CultureInfo.CurrentCulture, ErrorMessages.TableFunctionNameReserved, create.Name), create.Location); }
         var resultSet = SqlFunctionResultSet.Declare(create, environment);
         var result = resultSet?.RegistrationType ?? ResolveType(create.ReturnType, environment, create.Location);
+        if (result.Storage.Type == DatabaseType.Array || types.Any(type => type.Storage.Type == DatabaseType.Array))
+        { throw new SqlPlanningException("CK00001", ErrorMessages.ArrayUnsupported, create.Location); }
         string declaration = resultSet?.Declaration ?? TypeName(result);
         string signature = Signature(create.Name, types);
         if (create.Parameters.Select(parameter => parameter.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count() != types.Length)
@@ -159,7 +161,7 @@ internal static class SqlDefinitionBinder
             throw Refuse(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.BinderDeclareDomainSqlPlanning, create.Name), create.Location);
         }
         var type = ResolveType(create.BaseType, environment, create.Location);
-        if (type.IsDomain || type.IsPseudo)
+        if (type.IsDomain || type.IsPseudo || type.Storage.Type == DatabaseType.Array)
         {
             throw Refuse(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.BinderDeclareDomainSqlPlanning2, create.Name), create.Location);
         }

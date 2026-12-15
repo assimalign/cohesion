@@ -8,6 +8,9 @@ namespace Assimalign.Cohesion.Ide.Database.Internal;
 
 internal sealed partial class DatabaseWorkspace
 {
+    private static readonly string[] _graphSystemLabels =
+        ["Labels", "Relationship types", "Property keys", "Indexes", "Constraints", "Current graph type", "Object ownership"];
+
     private async ValueTask<IReadOnlyList<ToolNode>> GetGraphChildrenAsync(CancellationToken cancellationToken = default)
     {
         var graph = await _catalog.GetGraphAsync(cancellationToken).ConfigureAwait(false);
@@ -43,6 +46,18 @@ internal sealed partial class DatabaseWorkspace
         return children;
     }
 
+    private IReadOnlyList<ToolNode> GetGraphSystemChildren(ToolNodeId folder)
+    {
+        var action = new ToolAction("database.query.run", "Run", "system", true);
+        return [.. _graphSystemLabels.Select(label =>
+        {
+            ToolNodeId id = $"{folder}/{label.Replace(' ', '-').ToLowerInvariant()}";
+            string statement = "SHOW " + label.ToUpperInvariant();
+            _previews[id] = new(action.Id, statement, PreviewMode.QueryAndResults);
+            return new ToolNode(id, label, "system", false, "query", [action], Properties: Properties(("Statement", statement)));
+        })];
+    }
+
     private ToolNode GraphDefinitionNode(ToolNodeId folder, GraphDefinitionMetadata definition, bool relationship)
     {
         ToolNodeId id = $"{folder}/{Uri.EscapeDataString(definition.Name)}";
@@ -50,8 +65,8 @@ internal sealed partial class DatabaseWorkspace
         var action = relationship
             ? new ToolAction("database.query.matchRelationships", "Match first 100 relationships", icon, true)
             : new ToolAction("database.query.matchNodes", "Match first 100 nodes", icon, true);
-        string name = Quote(definition.Name);
-        _previews[id] = (action.Id, relationship
+        string name = QueryRunner.QuoteIdentifier(definition.Name);
+        _previews[id] = new(action.Id, relationship
             ? $"MATCH ()-[r:{name}]->() RETURN r LIMIT 100;"
             : $"MATCH (n:{name}) RETURN n LIMIT 100;");
         _catalogChildren[id] = [.. definition.Properties.Select(property =>

@@ -1,6 +1,18 @@
 # Graph engine design
 
-Graph refuses shared vectors in parameters (including lists and maps), properties, index lookups, function declarations and property or constraint metadata with `CG03003`, and uses the callback contract failure `CG05021` for a vector returned by an application function. Direct `GraphStore` callers receive `CG03003` in `ArgumentException.Data["Code"]` for a vector property or lookup key.
+Graph treats CLR arrays such as `int[]` and `string[]` like other `IList` values
+in GQL parameters and function calls. Lists can nest inside lists and maps.
+Scalar validation rejects GUIDs with `CG03003`, including GUIDs in typed lists
+and maps. Empty `Guid[]` and `List<Guid>` parameters are empty GQL lists.
+The codec reserves `byte[]` for binary data. Stored properties and
+index keys accept scalars only. A list expression can supply an individual
+scalar property through a subscript.
+
+Graph refuses `DatabaseType.Array` and `DatabaseType.Vector` declarations and
+rejects either scalar tag in a parameter with `CG03003`, including inside a list
+or map. A vector returned by an application function fails with `CG05021`.
+Direct `GraphStore` callers receive `CG03003` in `ArgumentException.Data["Code"]`
+for vector or array properties and lookup keys.
 
 ## Engine root permissions (owner decisions 115 and 121)
 

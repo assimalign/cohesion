@@ -326,6 +326,10 @@ public sealed class SqlType : IEquatable<SqlType>
     /// <returns>The built-in type.</returns>
     internal static SqlType ForStorage(DatabaseTypeInfo storage)
     {
+        if (storage.ElementType is { } element)
+        {
+            return new SqlType(ForStorage(element).Name + "[]", storage, isPseudo: false);
+        }
         if (storage.Type == DatabaseType.Character)
         {
             return storage.MaxLength is int length ? Char(length) : new SqlType("CHAR", storage, isPseudo: false);
@@ -392,6 +396,7 @@ public sealed class SqlType : IEquatable<SqlType>
     /// <returns>The SQL name, for example <c>BIGINT</c>, or <c>unknown</c>.</returns>
     internal static string NameOf(DatabaseType type)
     {
+        if (type == DatabaseType.Array) { return "ARRAY"; }
         foreach (var builtIn in BuiltIn)
         {
             if (builtIn.Storage.Type == type)

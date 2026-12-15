@@ -29,6 +29,13 @@ internal static class QueryClassifier
                 profile.Functions.ToArray().ToFrozenSet(comparer));
         });
 
+    // The GQL parser treats catalog subjects as contextual words. LABELS is also a function.
+    private static readonly FrozenSet<string> _gqlShowKeywords = new[]
+    {
+        "LABELS", "RELATIONSHIP", "TYPES", "PROPERTY", "KEYS", "INDEXES", "CONSTRAINTS",
+        "CURRENT", "GRAPH", "TYPE", "OBJECT", "OWNERSHIP",
+    }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+
     private readonly record struct Part(TokenType Type, int Start, int Length, string? Name)
     {
         internal bool FromComma { get; init; }
@@ -77,6 +84,7 @@ internal static class QueryClassifier
         {
             bool inFrom = false;
             bool inCast = false;
+            bool graphShow = document.Language == "gql" && Neighbor(parts, -1, 1).Is("SHOW");
             for (int i = 0; i < parts.Count; i++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -121,6 +129,8 @@ internal static class QueryClassifier
                     TokenType.Parameter => LanguageTokenKind.Parameter,
                     >= TokenType.Plus and <= TokenType.Tilde or TokenType.DotDot or TokenType.ColonColon
                         or TokenType.RightArrow or TokenType.LeftArrow => LanguageTokenKind.Operator,
+                    _ when graphShow && part.Type != TokenType.QuotedIdentifier && part.Name is { } name
+                        && _gqlShowKeywords.Contains(name) => LanguageTokenKind.Keyword,
                     _ when part.Name is not null => ClassifyName(parts, i, names, variables, document.Language),
                     _ => null
                 };
@@ -154,7 +164,13 @@ internal static class QueryClassifier
             }
             source = opener.Type is TokenType.LeftParen or TokenType.LeftBracket;
         }
-        if (source && names?.Types.Contains(name) == true)
+        if (source && (names?.Types.Contains(name) == true
+            || language == "oql" && word.Type == TokenType.QuotedIdentifier && names?.IsQualifiedSystemType(name) == true))
+        {
+            return LanguageTokenKind.Type;
+        }
+        if (member && (source || next.Type == TokenType.Dot) && Neighbor(parts, index, -2).Name is { } qualifier
+            && names?.IsSystemType(qualifier, name) == true)
         {
             return LanguageTokenKind.Type;
         }

@@ -6,10 +6,15 @@ internal sealed record SqlCatalog(IReadOnlyList<SqlSchemaMetadata> Schemas,
     IReadOnlyList<SqlFunctionMetadata> Functions, IReadOnlyList<SqlTypeMetadata> Types, IReadOnlyList<SqlDomainMetadata> Domains,
     IReadOnlyDictionary<(SqlObjectName Table, string Kind, string Name), SqlOwnership> Ownership);
 
+internal sealed record SqlBuiltIns(IReadOnlyList<SqlFunctionMetadata> Functions, IReadOnlyList<SqlTypeMetadata> Types);
+
 internal sealed record SqlSchemaMetadata(string Name, IReadOnlyList<SqlTableMetadata> Tables,
     IReadOnlyList<SqlViewMetadata> Views, IReadOnlyList<SqlSequenceMetadata> Sequences);
 
-internal readonly record struct SqlObjectName(string Schema, string Name);
+internal readonly record struct SqlObjectName(string Schema, string Name)
+{
+    public string QuotedName => $"{QueryRunner.QuoteIdentifier(Schema)}.{QueryRunner.QuoteIdentifier(Name)}";
+}
 
 internal sealed record SqlOwnership(string Owner, string? OwningSchema);
 
@@ -19,7 +24,7 @@ internal sealed record SqlTableDetails(IReadOnlyList<SqlColumnMetadata> Columns,
     IReadOnlyList<SqlIndexMetadata> Indexes, IReadOnlyList<SqlCheckMetadata> Checks);
 
 internal sealed record SqlColumnMetadata(string Name, long Position, string DataType, long? Length,
-    long? Precision, long? Scale, long? DateTimePrecision, bool Nullable, string? Default,
+    long? Precision, long? Scale, long? DateTimePrecision, bool? Nullable, string? Default,
     SqlIdentityMetadata? Identity);
 
 internal sealed record SqlIdentityMetadata(string? Generation, string? Start, string? Increment, string? Minimum,
@@ -44,7 +49,7 @@ internal sealed record SqlViewMetadata(SqlObjectName Name, string Definition, st
 internal sealed record SqlSequenceMetadata(string Name, string DataType, long Precision, string Start, string Increment,
     string Minimum, string Maximum, bool Cycle);
 
-internal sealed record SqlFunctionMetadata(string Name, string Kind, string ParameterTypes, string ReturnType,
+internal sealed record SqlFunctionMetadata(string Name, string Kind, string? ParameterTypes, string? ReturnType,
     string? Volatility, string? NullBehavior);
 
 internal sealed record SqlTypeMetadata(string Name, string BaseType);

@@ -24,7 +24,8 @@ namespace Assimalign.Cohesion.Database.Sql;
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Sql.SqlTypeCatalog.DebugView))]
 public sealed class SqlTypeCatalog : IReadOnlyCollection<SqlType>
 {
-    // One slot per storage type, indexed by its value: the casts a bound CAST may apply.
+    // Scalar casts are indexed by storage type. Arrays carry a separate
+    // element descriptor and use the array conversion path instead.
     private const int storageTypeCount = (int)DatabaseType.Character + 1;
 
     private readonly SqlType[] _types;
@@ -78,9 +79,9 @@ public sealed class SqlTypeCatalog : IReadOnlyCollection<SqlType>
     public SqlType? Find(string name)
     {
         ArgumentNullException.ThrowIfNull(name);
-        if (SqlTypeNames.TryResolve(name, out DatabaseType storage))
+        if (SqlTypeNames.TryResolve(name, null, null, null, out var storage))
         {
-            return SqlType.ForStorage(new DatabaseTypeInfo(storage));
+            return SqlType.ForStorage(storage);
         }
 
         return _domains.TryGetValue(name, out var domain) ? domain : null;
@@ -126,6 +127,10 @@ public sealed class SqlTypeCatalog : IReadOnlyCollection<SqlType>
     internal SqlType? Resolve(string text, out string? error)
     {
         error = null;
+        if (text.EndsWith(']') && SqlTypeNames.TryResolve(text, null, null, null, out var array))
+        {
+            return SqlType.ForStorage(array);
+        }
         if (!SqlTypeRules.TrySplit(text, out string name, out int? first, out int? second))
         {
             error = SqlTypeModifiers.ArgumentShape;

@@ -425,6 +425,11 @@ public sealed class KeyValueConnection : IAsyncDisposable
             string parameter = "p" + index.ToString(CultureInfo.InvariantCulture);
             object? value = arguments[index];
             // Encodable vectors receive the model's coded refusal from the server.
+            if (value is Array and not byte[])
+            {
+                throw new KeyValueClientException(KeyValueClientErrorKind.ExecutionFailure,
+                    ProtocolErrorCode.ExecutionFailure, ErrorMessages.ArrayUnsupported);
+            }
             if (value is not DatabaseVector && !TryGetFunctionType(value, out _))
             {
                 throw new ArgumentException(ErrorMessages.FunctionArgumentUnsupported, nameof(arguments));

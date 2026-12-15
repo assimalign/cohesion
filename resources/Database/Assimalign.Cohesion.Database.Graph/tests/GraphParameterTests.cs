@@ -17,6 +17,51 @@ namespace Assimalign.Cohesion.Database.Graph.Tests;
 
 public sealed class GraphParameterTests
 {
+    [Fact(DisplayName = "Cohesion Test [Graph] - List elements can supply scalar properties and list values stay out of records")]
+    public async Task Execute_ArrayParameter_ShouldStoreOnlyScalarElements()
+    {
+        await using var engine = GraphDatabaseEngine.Create("parameters", new());
+        var database = await engine.CreateDatabaseAsync("graph");
+        await using var session = await database.CreateSessionAsync();
+        var parameters = new Dictionary<string, object?> { ["v"] = new[] { 21, 42 } };
+        var failure = await Should.ThrowAsync<DatabaseException>(async () =>
+            await session.ExecuteAsync("INSERT (:N {p:$v})", parameters));
+        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG03003");
+        var property = await Should.ThrowAsync<DatabaseException>(async () =>
+            await database.CreateNodeAsync(session, ["N"], parameters));
+        property.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG03003");
+        Should.Throw<DatabaseException>(() => GraphPropertyType.Create("v", DatabaseType.Array)).Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG03003");
+        Should.Throw<DatabaseException>(() => GraphFunctionType.Of<int?[]>()).Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG03003");
+
+        await session.ExecuteAsync("INSERT (:N {p:$v[0]})", parameters);
+        (await RowsAsync(session, "MATCH (n:N) RETURN n.p")).ShouldHaveSingleItem()[0].ShouldBe(21);
+        using var records = database.DataStorage.GetUnitIterator(2);
+        records.MoveNext().ShouldBeTrue();
+        var bytes = records.Current.Data.ToArray();
+        // The last property is an Int32 (record tag 7), followed by its little-endian payload.
+        bytes[^5..].ShouldBe(new byte[] { 7, 21, 0, 0, 0 });
+        bytes[^5] = (byte)DatabaseType.Array;
+        Should.Throw<Assimalign.Cohesion.Database.Storage.StorageCorruptionException>(() => GraphRecordCodec.Decode(bytes));
+        records.MoveNext().ShouldBeFalse();
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Graph] - List function arguments and results accept typed CLR arrays")]
+    public async Task Execute_ListFunction_ShouldAcceptArrayValues()
+    {
+        var echo = GraphScalarFunction.Create<object, object>("echo_list", value => value);
+        var values = new int?[] { 1, null, 2 };
+        echo.Invoke(new GraphArguments([values])).ShouldBeSameAs(values);
+
+        var builder = GraphDatabaseEngine.CreateBuilder("parameters");
+        builder.Functions.Add(GraphScalarFunction.Create<object?[], long>("list_count", items => items.Length));
+        await using var engine = await builder.BuildAsync();
+        var database = await engine.CreateDatabaseAsync("graph");
+        await using var session = await database.CreateSessionAsync();
+        var row = (await RowsAsync(session, "RETURN $v, list_count($v)", new Dictionary<string, object?> { ["v"] = values })).ShouldHaveSingleItem();
+        row[0].ShouldBeOfType<object?[]>().ShouldBe(new object?[] { 1, null, 2 });
+        row[1].ShouldBe(3L);
+    }
+
     [Fact(DisplayName = "Cohesion Test [Graph] - Vector parameters, properties and typed declarations are refused")]
     public async Task Execute_VectorInput_ShouldRefuseBeforePublishingAndKeepSession()
     {

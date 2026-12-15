@@ -110,6 +110,8 @@ All Run Query messages remain available in Results.
   `changedNodes` invalidates the affected descendants. A null parent invalidates
   the whole tree. Stable item IDs let VS Code preserve expansion. Selection feeds
   Details, which shows Name and Type, ordered properties and the description.
+  The `system` icon uses the gear codicon for Graph catalog statements. System
+  folders use the standard folder codicon.
   Values wrap and can be selected and copied. Collapsing a reloadable item clears its
   branch cache. The next expansion can update the item's description and Details.
   A static context command opens a
@@ -176,9 +178,9 @@ The npm and TypeScript exception is confined to this folder. The build entry
 point is [scripts/build.mjs](../scripts/build.mjs). Strict TypeScript checks the
 extension, webviews and tests. esbuild bundles the runtime with VS Code external.
 The [compiler configuration](../tsconfig.json) also records the Node test runner
-and strict assertions in place of xUnit and Shouldly, and the independent package
-version. The extension uses `0.1.0` and `preview: true` because vsce rejects the
-Cohesion prerelease suffix. The host keeps its central version and NativeAOT build.
+and strict assertions in place of xUnit and Shouldly, and the numeric package
+version. Local builds default to `0.1.0` and `preview: true`. The host keeps its
+central version and NativeAOT build.
 
 The engine floor is 1.148.0 for the 1.148–1.150 releases. The published
 `@types/vscode` versions jump from 1.146.0 to 1.150.0. Pinning 1.146.0 avoids using
@@ -187,9 +189,11 @@ APIs newer than the minimum. esbuild includes the runtime dependency
 uses the same patched minimatch as ESLint.
 
 The [workflow](../../../.github/workflows/extension-visualstudiocode.yml) runs native Linux
-x64 and Arm64 builds on pull requests. Main and manual all-OS runs add both Windows
-and macOS architectures. Each leg prepares the existing SDK fixture feed, exercises
-the real host in VS Code and uploads one VSIX for seven days. The Electron suite
+x64 and Arm64 builds on pull requests. Main, manual all-OS runs and release calls add
+both Windows and macOS architectures. Each leg prepares the SDK fixture feed and
+packages once. The Electron launcher runs the compiled tests inside an unpacked copy
+so the picker mocks share the bundle's VS Code API. The unchanged VSIX is uploaded
+for seven days after the tests pass. The Electron suite
 starts a loopback Blob fixture alongside the SQL SampleHost to exercise multi-file
 pickers, conflict decisions, panel refresh and file drops. The workflow and
 test launcher read the default `VSCODE_TEST_VERSION` from
@@ -205,3 +209,25 @@ Keychain prompts during unattended tests.
 RID-specific .NET outputs under `_out/ide/vscode/` keep restores separate from the solution.
 The package script republishes the selected RID before copying its executable into
 `bin/`. The VSIX allowlist excludes tests, dependencies, source maps and debug symbols.
+
+## Marketplace pre-releases
+
+A published GitHub Release or an `extensions_only` dispatch on `main` starts the editor
+jobs in [release.yml](../../../.github/workflows/release.yml). They pass the verified
+commit and one version for `assimalign.cohesion-vscode` to all six native builds.
+The version uses Cohesion's major and minor with one more than the largest patch
+published for that pair across any platform. A new pair starts at zero.
+
+[package.mjs](../scripts/package.mjs) passes `COHESION_MARKETPLACE_VERSION` to the
+locked vsce API with `updatePackageJson: false`. This stamps both manifests inside
+the VSIX and leaves the checkout unchanged. The package includes the repository's
+128 px branding PNG. `preview: true` sets the gallery label. `preRelease: true`
+also writes the `Microsoft.VisualStudio.Code.PreRelease` property required by vsce.
+
+An extensions-only dispatch defaults to `dry_run=true`, runs the IDE host tests on Ubuntu,
+Windows and macOS and uploads the tested artifacts. Publishing requires all six extension builds
+and the IDE host tests to pass.
+After `visual-studio-code-marketplace` approval, the publisher rechecks each downloaded archive
+and publishes serially with `vsce publish --packagePath … --pre-release`. The target comes
+from each VSIX. The publisher installs locked dependencies with scripts disabled before
+the step that receives `VSCE_PAT`. A retry skips an already published target.
