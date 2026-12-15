@@ -8,14 +8,21 @@ namespace Assimalign.Cohesion.Database.Sql.Language;
 public sealed class SqlTableFunctionReference : SqlRelationReference
 {
     internal SqlTableFunctionReference(SqlFunctionCallExpression call, bool withOrdinality, string? alias,
-        IReadOnlyList<string> columns, IReadOnlyList<SqlFunctionParameter> definitions)
+        IReadOnlyList<string> columns, IReadOnlyList<SqlFunctionParameter> definitions, SqlJsonTablePath? jsonTable = null)
         : base(alias)
     {
         Call = call;
         WithOrdinality = withOrdinality;
         Columns = columns;
         Definitions = definitions;
+        JsonTable = jsonTable;
     }
+
+    /// <summary>
+    /// Gets the JSON_TABLE root, if present. The call arguments enumerate its selectors
+    /// and column expressions in output order for ordinary expression visitors.
+    /// </summary>
+    public SqlJsonTablePath? JsonTable { get; }
 
     /// <summary>
     /// Gets the invocation whose result supplies rows.

@@ -64,10 +64,10 @@ internal sealed partial class SqlPlanExecutor
     }
 
     private bool CanPipelineGroupInput(SqlGroupPlan plan)
-        => CanPipelineSelectRetention() && RetentionEligible(plan, RetentionCheck.Group);
+        => CanPipelineSelectRetention(plan.Input) && RetentionEligible(plan, RetentionCheck.Group);
 
     private bool CanPipelineJoinOutput(SqlJoinPlan plan)
-        => CanPipelineSelectRetention() && RetentionEligible(plan, RetentionCheck.Join);
+        => CanPipelineSelectRetention(plan) && RetentionEligible(plan, RetentionCheck.Join);
 
     private bool CanBoundSubqueryBody(SqlSubqueryBinding query)
         => query.Kind is SqlSubqueryKind.Exists or SqlSubqueryKind.Scalar
@@ -86,12 +86,16 @@ internal sealed partial class SqlPlanExecutor
         })
             && CanPipelineSelectRetention() && RetentionEligible(plan, RetentionCheck.Distinct);
 
-    private bool CanPipelineSelectRetention()
+    private bool CanPipelineSelectRetention(SqlPlan? input = null)
         => !_definitions.ForceSelectRetentionBasePath // Differential tests use the unchanged collectors.
             && RecursiveState is null // Recursive scratch retains its existing ownership and charges.
             && !_isDml // Write sources preserve their original evaluation order.
             && SqlWindowMemory.For(_metrics) is null // A window's owner keeps its existing charges.
-            && (_metrics is null || !SqlJsonPathExecution.IsStatement(_metrics)) // JSON scalar grants must not overlap new hash lifetimes.
+            // A JSON_TABLE cursor already owns a grant across each yield. Its
+            // consumer can charge the same ledger as other streaming functions.
+            // Keep the existing staging rule for scalar-only JSON statements.
+            && (_metrics is null || !SqlJsonPathExecution.IsStatement(_metrics) ||
+                input is SqlJoinPlan join && join.Bindings.Any(binding => binding.Source.Derived?.Query is SqlRowScanPlan { JsonTable: not null }))
             && _subqueryValues is not { HasCorrelatedQueries: true }; // Row preparation must remain staged.
 
     private bool InspectGroupInput(SqlGroupPlan plan)
