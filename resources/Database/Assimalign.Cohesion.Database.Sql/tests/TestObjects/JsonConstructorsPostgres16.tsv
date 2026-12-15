@@ -1,0 +1,935 @@
+array-agg-distinct-syntax	!42601
+array-distinct-repeated	[1, 2, null]
+array-format-integer-refused	!42804
+array-returning-bytea	\x5b22c3a9225d
+array-returning-char	[4]   
+array-returning-integer-refused	!42846
+bigint-max-array-aggregate	[9223372036854775807]
+bigint-max-array-aggregate-normalized	[9223372036854775807]
+bigint-max-array-value	[9223372036854775807, null]
+bigint-max-array-value-normalized	[9223372036854775807]
+bigint-max-build-array	[9223372036854775807, null]
+bigint-max-build-object-key	{"9223372036854775807": 1}
+bigint-max-build-object-value	{"v": 9223372036854775807}
+bigint-max-convert	9223372036854775807
+bigint-max-object-aggregate-key	{"9223372036854775807": 1}
+bigint-max-object-aggregate-key-text	{ "9223372036854775807" : 1 }
+bigint-max-object-aggregate-normalized	{"v": 9223372036854775807}
+bigint-max-object-aggregate-value	{ "v" : 9223372036854775807 }
+bigint-max-object-key	{"9223372036854775807" : 1}
+bigint-max-object-key-normalized	{"9223372036854775807": 1}
+bigint-max-object-value	{"v" : 9223372036854775807}
+bigint-min-array-aggregate	[-9223372036854775808]
+bigint-min-array-aggregate-normalized	[-9223372036854775808]
+bigint-min-array-value	[-9223372036854775808, null]
+bigint-min-array-value-normalized	[-9223372036854775808]
+bigint-min-build-array	[-9223372036854775808, null]
+bigint-min-build-object-key	{"-9223372036854775808": 1}
+bigint-min-build-object-value	{"v": -9223372036854775808}
+bigint-min-convert	-9223372036854775808
+bigint-min-object-aggregate-key	{"-9223372036854775808": 1}
+bigint-min-object-aggregate-key-text	{ "-9223372036854775808" : 1 }
+bigint-min-object-aggregate-normalized	{"v": -9223372036854775808}
+bigint-min-object-aggregate-value	{ "v" : -9223372036854775808 }
+bigint-min-object-key	{"-9223372036854775808" : 1}
+bigint-min-object-key-normalized	{"-9223372036854775808": 1}
+bigint-min-object-value	{"v" : -9223372036854775808}
+binary-agg-distinct-order-mismatch	!42P10
+binary-agg-distinct-text-json	!42883
+binary-agg-order-text-json	!42883
+binary-array-aggregate	["\\x00f0abff"]
+binary-array-aggregate-normalized	["\\x00f0abff"]
+binary-array-all-filter	[3, 2, null]
+binary-array-all-filter-none	NULL
+binary-array-all-group	[3, 2]
+binary-array-all-many	[3, 2, null, 1]
+binary-array-all-null-row	[null]
+binary-array-all-one	[3]
+binary-array-all-zero	NULL
+binary-array-default-filter	[3, 2, null]
+binary-array-default-filter-none	NULL
+binary-array-default-group	[3, 2]
+binary-array-default-many	[3, 2, null, 1]
+binary-array-default-null-row	[null]
+binary-array-default-one	[3]
+binary-array-default-zero	NULL
+binary-array-distinct-filter	[2, 3, null]
+binary-array-distinct-filter-none	NULL
+binary-array-distinct-group	[2, 3]
+binary-array-distinct-many	[1, 2, 3, null]
+binary-array-distinct-null-row	[null]
+binary-array-distinct-one	[3]
+binary-array-distinct-zero	NULL
+binary-array-order-asc-filter	[2, 3, null]
+binary-array-order-asc-filter-none	NULL
+binary-array-order-asc-group	[2, 3]
+binary-array-order-asc-many	[1, 2, 3, null]
+binary-array-order-asc-null-row	[null]
+binary-array-order-asc-one	[3]
+binary-array-order-asc-zero	NULL
+binary-array-order-desc-filter	[null, 3, 2]
+binary-array-order-desc-filter-none	NULL
+binary-array-order-desc-group	[3, 2]
+binary-array-order-desc-many	[null, 3, 2, 1]
+binary-array-order-desc-null-row	[null]
+binary-array-order-desc-one	[3]
+binary-array-order-desc-zero	NULL
+binary-array-order-nulls-first-filter	[null, 2, 3]
+binary-array-order-nulls-first-filter-none	NULL
+binary-array-order-nulls-first-group	[2, 3]
+binary-array-order-nulls-first-many	[null, 1, 2, 3]
+binary-array-order-nulls-first-null-row	[null]
+binary-array-order-nulls-first-one	[3]
+binary-array-order-nulls-first-zero	NULL
+binary-array-order-nulls-last-filter	[3, 2, null]
+binary-array-order-nulls-last-filter-none	NULL
+binary-array-order-nulls-last-group	[3, 2]
+binary-array-order-nulls-last-many	[3, 2, 1, null]
+binary-array-order-nulls-last-null-row	[null]
+binary-array-order-nulls-last-one	[3]
+binary-array-order-nulls-last-zero	NULL
+binary-array-value	["\\x00f0abff", null]
+binary-array-value-normalized	["\\x00f0abff"]
+binary-build-array	["\\x00f0abff", null]
+binary-build-object-key	{"\\x00f0abff": 1}
+binary-build-object-value	{"v": "\\x00f0abff"}
+binary-convert	"\\x00f0abff"
+binary-empty-array-aggregate	["\\x"]
+binary-empty-array-aggregate-normalized	["\\x"]
+binary-empty-array-value	["\\x", null]
+binary-empty-array-value-normalized	["\\x"]
+binary-empty-build-array	["\\x", null]
+binary-empty-build-object-key	{"\\x": 1}
+binary-empty-build-object-value	{"v": "\\x"}
+binary-empty-convert	"\\x"
+binary-empty-object-aggregate-key	{"\\x": 1}
+binary-empty-object-aggregate-key-text	{ "\\x" : 1 }
+binary-empty-object-aggregate-normalized	{"v": "\\x"}
+binary-empty-object-aggregate-value	{ "v" : "\\x" }
+binary-empty-object-key	{"\\x" : 1}
+binary-empty-object-key-normalized	{"\\x": 1}
+binary-empty-object-value	{"v" : "\\x"}
+binary-object-aggregate-key	{"\\x00f0abff": 1}
+binary-object-aggregate-key-text	{ "\\x00f0abff" : 1 }
+binary-object-aggregate-normalized	{"v": "\\x00f0abff"}
+binary-object-aggregate-value	{ "v" : "\\x00f0abff" }
+binary-object-distinct-filter	{"a": null, "z": 3}
+binary-object-distinct-filter-none	NULL
+binary-object-distinct-group	{"z": 3}
+binary-object-distinct-many	{"a": null, "y": 1, "z": 3}
+binary-object-distinct-null-row	{"a": null}
+binary-object-distinct-one	{"z": 3}
+binary-object-distinct-zero	NULL
+binary-object-key	{"\\x00f0abff" : 1}
+binary-object-key-normalized	{"\\x00f0abff": 1}
+binary-object-order-filter	{"a": null, "z": 3}
+binary-object-order-filter-none	NULL
+binary-object-order-group	{"z": 3}
+binary-object-order-many	{"a": null, "y": 1, "z": 3}
+binary-object-order-null-row	{"a": null}
+binary-object-order-one	{"z": 3}
+binary-object-order-zero	NULL
+binary-object-value	{"v" : "\\x00f0abff"}
+boolean-false-array-aggregate	[false]
+boolean-false-array-aggregate-normalized	[false]
+boolean-false-array-value	[false, null]
+boolean-false-array-value-normalized	[false]
+boolean-false-build-array	[false, null]
+boolean-false-build-object-key	{"false": 1}
+boolean-false-build-object-value	{"v": false}
+boolean-false-convert	false
+boolean-false-object-aggregate-key	{"false": 1}
+boolean-false-object-aggregate-key-text	{ "false" : 1 }
+boolean-false-object-aggregate-normalized	{"v": false}
+boolean-false-object-aggregate-value	{ "v" : false }
+boolean-false-object-key	{"false" : 1}
+boolean-false-object-key-normalized	{"false": 1}
+boolean-false-object-value	{"v" : false}
+boolean-true-array-aggregate	[true]
+boolean-true-array-aggregate-normalized	[true]
+boolean-true-array-value	[true, null]
+boolean-true-array-value-normalized	[true]
+boolean-true-build-array	[true, null]
+boolean-true-build-object-key	{"true": 1}
+boolean-true-build-object-value	{"v": true}
+boolean-true-convert	true
+boolean-true-object-aggregate-key	{"true": 1}
+boolean-true-object-aggregate-key-text	{ "true" : 1 }
+boolean-true-object-aggregate-normalized	{"v": true}
+boolean-true-object-aggregate-value	{ "v" : true }
+boolean-true-object-key	{"true" : 1}
+boolean-true-object-key-normalized	{"true": 1}
+boolean-true-object-value	{"v" : true}
+char-padding-array-aggregate	["λ   "]
+char-padding-array-aggregate-normalized	["λ   "]
+char-padding-array-value	["λ   ", null]
+char-padding-array-value-normalized	["λ   "]
+char-padding-build-array	["λ   ", null]
+char-padding-build-object-key	{"λ   ": 1}
+char-padding-build-object-value	{"v": "λ   "}
+char-padding-convert	"λ   "
+char-padding-object-aggregate-key	{"λ   ": 1}
+char-padding-object-aggregate-key-text	{ "λ   " : 1 }
+char-padding-object-aggregate-normalized	{"v": "λ   "}
+char-padding-object-aggregate-value	{ "v" : "λ   " }
+char-padding-object-key	{"λ   " : 1}
+char-padding-object-key-normalized	{"λ   ": 1}
+char-padding-object-value	{"v" : "λ   "}
+char-truncation-array-aggregate	["🌍a"]
+char-truncation-array-aggregate-normalized	["🌍a"]
+char-truncation-array-value	["🌍a", null]
+char-truncation-array-value-normalized	["🌍a"]
+char-truncation-build-array	["🌍a", null]
+char-truncation-build-object-key	{"🌍a": 1}
+char-truncation-build-object-value	{"v": "🌍a"}
+char-truncation-convert	"🌍a"
+char-truncation-object-aggregate-key	{"🌍a": 1}
+char-truncation-object-aggregate-key-text	{ "🌍a" : 1 }
+char-truncation-object-aggregate-normalized	{"v": "🌍a"}
+char-truncation-object-aggregate-value	{ "v" : "🌍a" }
+char-truncation-object-key	{"🌍a" : 1}
+char-truncation-object-key-normalized	{"🌍a": 1}
+char-truncation-object-value	{"v" : "🌍a"}
+date-array-aggregate	["2000-02-29"]
+date-array-aggregate-normalized	["2000-02-29"]
+date-array-value	["2000-02-29", null]
+date-array-value-normalized	["2000-02-29"]
+date-build-array	["2000-02-29", null]
+date-build-object-key	{"2000-02-29": 1}
+date-build-object-value	{"v": "2000-02-29"}
+date-convert	"2000-02-29"
+date-object-aggregate-key	{"2000-02-29": 1}
+date-object-aggregate-key-text	{ "2000-02-29" : 1 }
+date-object-aggregate-normalized	{"v": "2000-02-29"}
+date-object-aggregate-value	{ "v" : "2000-02-29" }
+date-object-key	{"2000-02-29" : 1}
+date-object-key-normalized	{"2000-02-29": 1}
+date-object-value	{"v" : "2000-02-29"}
+distinct-unicode-keys	{"A" : 1, "a" : 2, "é" : 3, "é" : 4}
+double-array-aggregate	[0.10000000000000002]
+double-array-aggregate-normalized	[0.10000000000000002]
+double-array-value	[0.10000000000000002, null]
+double-array-value-normalized	[0.10000000000000002]
+double-build-array	[0.10000000000000002, null]
+double-build-object-key	{"0.10000000000000002": 1}
+double-build-object-value	{"v": 0.10000000000000002}
+double-convert	0.10000000000000002
+double-exponent-array-aggregate	[1.25e+100]
+double-exponent-array-aggregate-normalized	[12500000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000]
+double-exponent-array-value	[1.25e+100, null]
+double-exponent-array-value-normalized	[12500000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000]
+double-exponent-build-array	[12500000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000, null]
+double-exponent-build-object-key	{"1.25e+100": 1}
+double-exponent-build-object-value	{"v": 12500000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000}
+double-exponent-convert	12500000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+double-exponent-object-aggregate-key	{"1.25e+100": 1}
+double-exponent-object-aggregate-key-text	{ "1.25e+100" : 1 }
+double-exponent-object-aggregate-normalized	{"v": 12500000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000}
+double-exponent-object-aggregate-value	{ "v" : 1.25e+100 }
+double-exponent-object-key	{"1.25e+100" : 1}
+double-exponent-object-key-normalized	{"1.25e+100": 1}
+double-exponent-object-value	{"v" : 1.25e+100}
+double-nan-array-aggregate	["NaN"]
+double-nan-array-aggregate-normalized	["NaN"]
+double-nan-array-value	["NaN", null]
+double-nan-array-value-normalized	["NaN"]
+double-nan-build-array	["NaN", null]
+double-nan-build-object-key	{"NaN": 1}
+double-nan-build-object-value	{"v": "NaN"}
+double-nan-convert	"NaN"
+double-nan-object-aggregate-key	{"NaN": 1}
+double-nan-object-aggregate-key-text	{ "NaN" : 1 }
+double-nan-object-aggregate-normalized	{"v": "NaN"}
+double-nan-object-aggregate-value	{ "v" : "NaN" }
+double-nan-object-key	{"NaN" : 1}
+double-nan-object-key-normalized	{"NaN": 1}
+double-nan-object-value	{"v" : "NaN"}
+double-negative-infinity-array-aggregate	["-Infinity"]
+double-negative-infinity-array-aggregate-normalized	["-Infinity"]
+double-negative-infinity-array-value	["-Infinity", null]
+double-negative-infinity-array-value-normalized	["-Infinity"]
+double-negative-infinity-build-array	["-Infinity", null]
+double-negative-infinity-build-object-key	{"-Infinity": 1}
+double-negative-infinity-build-object-value	{"v": "-Infinity"}
+double-negative-infinity-convert	"-Infinity"
+double-negative-infinity-object-aggregate-key	{"-Infinity": 1}
+double-negative-infinity-object-aggregate-key-text	{ "-Infinity" : 1 }
+double-negative-infinity-object-aggregate-normalized	{"v": "-Infinity"}
+double-negative-infinity-object-aggregate-value	{ "v" : "-Infinity" }
+double-negative-infinity-object-key	{"-Infinity" : 1}
+double-negative-infinity-object-key-normalized	{"-Infinity": 1}
+double-negative-infinity-object-value	{"v" : "-Infinity"}
+double-object-aggregate-key	{"0.10000000000000002": 1}
+double-object-aggregate-key-text	{ "0.10000000000000002" : 1 }
+double-object-aggregate-normalized	{"v": 0.10000000000000002}
+double-object-aggregate-value	{ "v" : 0.10000000000000002 }
+double-object-key	{"0.10000000000000002" : 1}
+double-object-key-normalized	{"0.10000000000000002": 1}
+double-object-value	{"v" : 0.10000000000000002}
+duplicate-absent-both	!22030
+duplicate-absent-first	!22030
+duplicate-absent-last	!22030
+duplicate-absent-last-survives	{"x": 2}
+duplicate-after-coercion	!22030
+duplicate-after-coercion-absent	!22030
+duplicate-binary-object	{"a": 2, "b": 3}
+duplicate-binary-object-explicit	{"a": 2, "b": 3}
+duplicate-binary-object-unique	!22030
+duplicate-build-object	{"z": 1}
+duplicate-json-null-last-survives	{"x": 2}
+duplicate-text-object	{"b" : 1, "a" : 2, "b" : 3}
+duplicate-text-object-explicit	{"b" : 1, "a" : 2, "b" : 3}
+duplicate-text-object-unique	!22030
+empty-array	[]
+empty-array-normalized	[]
+empty-build-array	[]
+empty-build-object	{}
+empty-object	{}
+empty-object-normalized	{}
+integer-max-array-aggregate	[2147483647]
+integer-max-array-aggregate-normalized	[2147483647]
+integer-max-array-value	[2147483647, null]
+integer-max-array-value-normalized	[2147483647]
+integer-max-build-array	[2147483647, null]
+integer-max-build-object-key	{"2147483647": 1}
+integer-max-build-object-value	{"v": 2147483647}
+integer-max-convert	2147483647
+integer-max-object-aggregate-key	{"2147483647": 1}
+integer-max-object-aggregate-key-text	{ "2147483647" : 1 }
+integer-max-object-aggregate-normalized	{"v": 2147483647}
+integer-max-object-aggregate-value	{ "v" : 2147483647 }
+integer-max-object-key	{"2147483647" : 1}
+integer-max-object-key-normalized	{"2147483647": 1}
+integer-max-object-value	{"v" : 2147483647}
+integer-min-array-aggregate	[-2147483648]
+integer-min-array-aggregate-normalized	[-2147483648]
+integer-min-array-value	[-2147483648, null]
+integer-min-array-value-normalized	[-2147483648]
+integer-min-build-array	[-2147483648, null]
+integer-min-build-object-key	{"-2147483648": 1}
+integer-min-build-object-value	{"v": -2147483648}
+integer-min-convert	-2147483648
+integer-min-object-aggregate-key	{"-2147483648": 1}
+integer-min-object-aggregate-key-text	{ "-2147483648" : 1 }
+integer-min-object-aggregate-normalized	{"v": -2147483648}
+integer-min-object-aggregate-value	{ "v" : -2147483648 }
+integer-min-object-key	{"-2147483648" : 1}
+integer-min-object-key-normalized	{"-2147483648": 1}
+integer-min-object-value	{"v" : -2147483648}
+interval-array-aggregate	["3 days 04:05:06.0123"]
+interval-array-aggregate-normalized	["3 days 04:05:06.0123"]
+interval-array-value	["3 days 04:05:06.0123", null]
+interval-array-value-normalized	["3 days 04:05:06.0123"]
+interval-build-array	["3 days 04:05:06.0123", null]
+interval-build-object-key	{"3 days 04:05:06.0123": 1}
+interval-build-object-value	{"v": "3 days 04:05:06.0123"}
+interval-convert	"3 days 04:05:06.0123"
+interval-object-aggregate-key	{"3 days 04:05:06.0123": 1}
+interval-object-aggregate-key-text	{ "3 days 04:05:06.0123" : 1 }
+interval-object-aggregate-normalized	{"v": "3 days 04:05:06.0123"}
+interval-object-aggregate-value	{ "v" : "3 days 04:05:06.0123" }
+interval-object-key	{"3 days 04:05:06.0123" : 1}
+interval-object-key-normalized	{"3 days 04:05:06.0123": 1}
+interval-object-value	{"v" : "3 days 04:05:06.0123"}
+interval-zero-array-aggregate	["00:00:00"]
+interval-zero-array-aggregate-normalized	["00:00:00"]
+interval-zero-array-value	["00:00:00", null]
+interval-zero-array-value-normalized	["00:00:00"]
+interval-zero-build-array	["00:00:00", null]
+interval-zero-build-object-key	{"00:00:00": 1}
+interval-zero-build-object-value	{"v": "00:00:00"}
+interval-zero-convert	"00:00:00"
+interval-zero-object-aggregate-key	{"00:00:00": 1}
+interval-zero-object-aggregate-key-text	{ "00:00:00" : 1 }
+interval-zero-object-aggregate-normalized	{"v": "00:00:00"}
+interval-zero-object-aggregate-value	{ "v" : "00:00:00" }
+interval-zero-object-key	{"00:00:00" : 1}
+interval-zero-object-key-normalized	{"00:00:00": 1}
+interval-zero-object-value	{"v" : "00:00:00"}
+invalid-key-object-absent	{}
+json-array-absent-filter	[3, 2]
+json-array-absent-filter-none	NULL
+json-array-absent-group	[3, 2]
+json-array-absent-many	[3, 2, 1]
+json-array-absent-null-row	[]
+json-array-absent-one	[3]
+json-array-absent-zero	NULL
+json-array-aggregate	[{ "long":[2e1, null], "a": 1, "a": 2 }]
+json-array-aggregate-normalized	[{"a": 2, "long": [20, null]}]
+json-array-default-filter	[3, 2]
+json-array-default-filter-none	NULL
+json-array-default-group	[3, 2]
+json-array-default-many	[3, 2, 1]
+json-array-default-null-row	[]
+json-array-default-one	[3]
+json-array-default-zero	NULL
+json-array-null-filter	[3, 2, null]
+json-array-null-filter-none	NULL
+json-array-null-group	[3, 2]
+json-array-null-many	[3, 2, null, 1]
+json-array-null-null-row	[null]
+json-array-null-one	[3]
+json-array-null-zero	NULL
+json-array-returning-binary-filter	\x5b332c20325d
+json-array-returning-binary-filter-none	NULL
+json-array-returning-binary-group	\x5b332c20325d
+json-array-returning-binary-many	\x5b332c20322c20315d
+json-array-returning-binary-null-row	\x5b5d
+json-array-returning-binary-one	\x5b335d
+json-array-returning-binary-zero	NULL
+json-array-returning-text-filter	[3, 2]
+json-array-returning-text-filter-none	NULL
+json-array-returning-text-group	[3, 2]
+json-array-returning-text-many	[3, 2, 1]
+json-array-returning-text-null-row	[]
+json-array-returning-text-one	[3]
+json-array-returning-text-zero	NULL
+json-array-value	[{ "long":[2e1, null], "a": 1, "a": 2 }, null]
+json-array-value-normalized	[{"a": 2, "long": [20, null]}]
+json-build-array	[{"a": 2, "long": [20, null]}, null]
+json-build-object-key	!22023
+json-build-object-value	{"v": {"a": 2, "long": [20, null]}}
+json-convert	{"a": 2, "long": [20, null]}
+json-null-array-absent	[null, null]
+json-null-array-aggregate	[null]
+json-null-array-aggregate-normalized	[null]
+json-null-array-value	[null, null]
+json-null-array-value-normalized	[null]
+json-null-build-array	[null, null]
+json-null-build-object-key	!22023
+json-null-build-object-value	{"v": null}
+json-null-convert	null
+json-null-object-absent	{"a" : null}
+json-null-object-aggregate-key	!22023
+json-null-object-aggregate-key-text	!22023
+json-null-object-aggregate-normalized	{"v": null}
+json-null-object-aggregate-value	{ "v" : null }
+json-null-object-key	!22023
+json-null-object-key-normalized	!22023
+json-null-object-normalized-absent	{}
+json-null-object-value	{"v" : null}
+json-object-absent-filter	{ "z" : 3, "z" : 2 }
+json-object-absent-filter-none	NULL
+json-object-absent-group	{ "z" : 3, "z" : 2 }
+json-object-absent-many	{ "z" : 3, "z" : 2, "y" : 1 }
+json-object-absent-null-row	{  }
+json-object-absent-one	{ "z" : 3 }
+json-object-absent-zero	NULL
+json-object-aggregate-key	!22023
+json-object-aggregate-key-text	!22023
+json-object-aggregate-normalized	{"v": {"a": 2, "long": [20, null]}}
+json-object-aggregate-value	{ "v" : { "long":[2e1, null], "a": 1, "a": 2 } }
+json-object-default-filter	{ "z" : 3, "z" : 2, "a" : null }
+json-object-default-filter-none	NULL
+json-object-default-group	{ "z" : 3, "z" : 2 }
+json-object-default-many	{ "z" : 3, "z" : 2, "a" : null, "y" : 1 }
+json-object-default-null-row	{ "a" : null }
+json-object-default-one	{ "z" : 3 }
+json-object-default-zero	NULL
+json-object-key	!22023
+json-object-key-normalized	!22023
+json-object-normalized-absent-filter	{"z": 2}
+json-object-normalized-absent-filter-none	NULL
+json-object-normalized-absent-group	{"z": 2}
+json-object-normalized-absent-many	{"y": 1, "z": 2}
+json-object-normalized-absent-null-row	{}
+json-object-normalized-absent-one	{"z": 3}
+json-object-normalized-absent-zero	NULL
+json-object-normalized-filter	{"a": null, "z": 2}
+json-object-normalized-filter-none	NULL
+json-object-normalized-group	{"z": 2}
+json-object-normalized-many	{"a": null, "y": 1, "z": 2}
+json-object-normalized-null-row	{"a": null}
+json-object-normalized-one	{"z": 3}
+json-object-normalized-unique-filter	!22030
+json-object-normalized-unique-filter-none	NULL
+json-object-normalized-unique-group	!22030
+json-object-normalized-unique-many	!22030
+json-object-normalized-unique-null-row	{"a": null}
+json-object-normalized-unique-one	{"z": 3}
+json-object-normalized-unique-zero	NULL
+json-object-normalized-zero	NULL
+json-object-null-filter	{ "z" : 3, "z" : 2, "a" : null }
+json-object-null-filter-none	NULL
+json-object-null-group	{ "z" : 3, "z" : 2 }
+json-object-null-many	{ "z" : 3, "z" : 2, "a" : null, "y" : 1 }
+json-object-null-null-row	{ "a" : null }
+json-object-null-one	{ "z" : 3 }
+json-object-null-zero	NULL
+json-object-unique-filter	!22030
+json-object-unique-filter-none	NULL
+json-object-unique-group	!22030
+json-object-unique-many	!22030
+json-object-unique-null-row	{ "a" : null }
+json-object-unique-one	{ "z" : 3 }
+json-object-unique-zero	NULL
+json-object-value	{"v" : { "long":[2e1, null], "a": 1, "a": 2 }}
+jsonb-array-aggregate	[{"a": 2, "long": [20, null]}]
+jsonb-array-aggregate-normalized	[{"a": 2, "long": [20, null]}]
+jsonb-array-value	[{"a": 2, "long": [20, null]}, null]
+jsonb-array-value-normalized	[{"a": 2, "long": [20, null]}]
+jsonb-build-array	[{"a": 2, "long": [20, null]}, null]
+jsonb-build-object-key	!22023
+jsonb-build-object-value	{"v": {"a": 2, "long": [20, null]}}
+jsonb-convert	{"a": 2, "long": [20, null]}
+jsonb-null-array-aggregate	[null]
+jsonb-null-array-aggregate-normalized	[null]
+jsonb-null-array-value	[null, null]
+jsonb-null-array-value-normalized	[null]
+jsonb-null-build-array	[null, null]
+jsonb-null-build-object-key	!22023
+jsonb-null-build-object-value	{"v": null}
+jsonb-null-convert	null
+jsonb-null-object-aggregate-key	!22023
+jsonb-null-object-aggregate-key-text	!22023
+jsonb-null-object-aggregate-normalized	{"v": null}
+jsonb-null-object-aggregate-value	{ "v" : null }
+jsonb-null-object-key	!22023
+jsonb-null-object-key-normalized	!22023
+jsonb-null-object-normalized-absent	{}
+jsonb-null-object-value	{"v" : null}
+jsonb-object-aggregate-key	!22023
+jsonb-object-aggregate-key-text	!22023
+jsonb-object-aggregate-normalized	{"v": {"a": 2, "long": [20, null]}}
+jsonb-object-aggregate-value	{ "v" : {"a": 2, "long": [20, null]} }
+jsonb-object-key	!22023
+jsonb-object-key-normalized	!22023
+jsonb-object-value	{"v" : {"a": 2, "long": [20, null]}}
+jsonb-string-array-aggregate	["already quoted"]
+jsonb-string-array-aggregate-normalized	["already quoted"]
+jsonb-string-array-value	["already quoted", null]
+jsonb-string-array-value-normalized	["already quoted"]
+jsonb-string-build-array	["already quoted", null]
+jsonb-string-build-object-key	!22023
+jsonb-string-build-object-value	{"v": "already quoted"}
+jsonb-string-convert	"already quoted"
+jsonb-string-object-aggregate-key	!22023
+jsonb-string-object-aggregate-key-text	!22023
+jsonb-string-object-aggregate-normalized	{"v": "already quoted"}
+jsonb-string-object-aggregate-value	{ "v" : "already quoted" }
+jsonb-string-object-key	!22023
+jsonb-string-object-key-normalized	!22023
+jsonb-string-object-value	{"v" : "already quoted"}
+nested-json-text-and-binary	[[1, {"nested": null}], {"z": [true, "true"]}]
+nested-only-outer-unique	{"x" : {"y" : 1, "y" : 2}}
+nested-shared-names	{"a" : {"a" : 42}}
+null-key-build-object	!22023
+null-key-object	!22004
+null-key-object-absent	{}
+null-key-object-absent-normalized	!22023
+null-key-object-absent-unique	!22004
+numeric-overflow-overwritten	!22003
+numeric-padded-scale-array-aggregate	[1.2000]
+numeric-padded-scale-array-aggregate-normalized	[1.2000]
+numeric-padded-scale-array-value	[1.2000, null]
+numeric-padded-scale-array-value-normalized	[1.2000]
+numeric-padded-scale-build-array	[1.2000, null]
+numeric-padded-scale-build-object-key	{"1.2000": 1}
+numeric-padded-scale-build-object-value	{"v": 1.2000}
+numeric-padded-scale-convert	1.2000
+numeric-padded-scale-object-aggregate-key	{"1.2000": 1}
+numeric-padded-scale-object-aggregate-key-text	{ "1.2000" : 1 }
+numeric-padded-scale-object-aggregate-normalized	{"v": 1.2000}
+numeric-padded-scale-object-aggregate-value	{ "v" : 1.2000 }
+numeric-padded-scale-object-key	{"1.2000" : 1}
+numeric-padded-scale-object-key-normalized	{"1.2000": 1}
+numeric-padded-scale-object-value	{"v" : 1.2000}
+numeric-scale-array-aggregate	[1.2300]
+numeric-scale-array-aggregate-normalized	[1.2300]
+numeric-scale-array-value	[1.2300, null]
+numeric-scale-array-value-normalized	[1.2300]
+numeric-scale-build-array	[1.2300, null]
+numeric-scale-build-object-key	{"1.2300": 1}
+numeric-scale-build-object-value	{"v": 1.2300}
+numeric-scale-convert	1.2300
+numeric-scale-object-aggregate-key	{"1.2300": 1}
+numeric-scale-object-aggregate-key-text	{ "1.2300" : 1 }
+numeric-scale-object-aggregate-normalized	{"v": 1.2300}
+numeric-scale-object-aggregate-value	{ "v" : 1.2300 }
+numeric-scale-object-key	{"1.2300" : 1}
+numeric-scale-object-key-normalized	{"1.2300": 1}
+numeric-scale-object-value	{"v" : 1.2300}
+numeric-tiny-array-aggregate	[0.0000000000000000000000000001]
+numeric-tiny-array-aggregate-normalized	[0.0000000000000000000000000001]
+numeric-tiny-array-value	[0.0000000000000000000000000001, null]
+numeric-tiny-array-value-normalized	[0.0000000000000000000000000001]
+numeric-tiny-build-array	[0.0000000000000000000000000001, null]
+numeric-tiny-build-object-key	{"0.0000000000000000000000000001": 1}
+numeric-tiny-build-object-value	{"v": 0.0000000000000000000000000001}
+numeric-tiny-convert	0.0000000000000000000000000001
+numeric-tiny-object-aggregate-key	{"0.0000000000000000000000000001": 1}
+numeric-tiny-object-aggregate-key-text	{ "0.0000000000000000000000000001" : 1 }
+numeric-tiny-object-aggregate-normalized	{"v": 0.0000000000000000000000000001}
+numeric-tiny-object-aggregate-value	{ "v" : 0.0000000000000000000000000001 }
+numeric-tiny-object-key	{"0.0000000000000000000000000001" : 1}
+numeric-tiny-object-key-normalized	{"0.0000000000000000000000000001": 1}
+numeric-tiny-object-value	{"v" : 0.0000000000000000000000000001}
+numeric-unconstrained-scale-array-aggregate	[1.2300]
+numeric-unconstrained-scale-array-aggregate-normalized	[1.2300]
+numeric-unconstrained-scale-array-value	[1.2300, null]
+numeric-unconstrained-scale-array-value-normalized	[1.2300]
+numeric-unconstrained-scale-build-array	[1.2300, null]
+numeric-unconstrained-scale-build-object-key	{"1.2300": 1}
+numeric-unconstrained-scale-build-object-value	{"v": 1.2300}
+numeric-unconstrained-scale-convert	1.2300
+numeric-unconstrained-scale-object-aggregate-key	{"1.2300": 1}
+numeric-unconstrained-scale-object-aggregate-key-text	{ "1.2300" : 1 }
+numeric-unconstrained-scale-object-aggregate-normalized	{"v": 1.2300}
+numeric-unconstrained-scale-object-aggregate-value	{ "v" : 1.2300 }
+numeric-unconstrained-scale-object-key	{"1.2300" : 1}
+numeric-unconstrained-scale-object-key-normalized	{"1.2300": 1}
+numeric-unconstrained-scale-object-value	{"v" : 1.2300}
+numeric-wide-array-aggregate	[79228162514264337593543950335]
+numeric-wide-array-aggregate-normalized	[79228162514264337593543950335]
+numeric-wide-array-value	[79228162514264337593543950335, null]
+numeric-wide-array-value-normalized	[79228162514264337593543950335]
+numeric-wide-build-array	[79228162514264337593543950335, null]
+numeric-wide-build-object-key	{"79228162514264337593543950335": 1}
+numeric-wide-build-object-value	{"v": 79228162514264337593543950335}
+numeric-wide-convert	79228162514264337593543950335
+numeric-wide-object-aggregate-key	{"79228162514264337593543950335": 1}
+numeric-wide-object-aggregate-key-text	{ "79228162514264337593543950335" : 1 }
+numeric-wide-object-aggregate-normalized	{"v": 79228162514264337593543950335}
+numeric-wide-object-aggregate-value	{ "v" : 79228162514264337593543950335 }
+numeric-wide-object-key	{"79228162514264337593543950335" : 1}
+numeric-wide-object-key-normalized	{"79228162514264337593543950335": 1}
+numeric-wide-object-value	{"v" : 79228162514264337593543950335}
+numeric-zero-array-aggregate	[0.00]
+numeric-zero-array-aggregate-normalized	[0.00]
+numeric-zero-array-value	[0.00, null]
+numeric-zero-array-value-normalized	[0.00]
+numeric-zero-build-array	[0.00, null]
+numeric-zero-build-object-key	{"0.00": 1}
+numeric-zero-build-object-value	{"v": 0.00}
+numeric-zero-convert	0.00
+numeric-zero-object-aggregate-key	{"0.00": 1}
+numeric-zero-object-aggregate-key-text	{ "0.00" : 1 }
+numeric-zero-object-aggregate-normalized	{"v": 0.00}
+numeric-zero-object-aggregate-value	{ "v" : 0.00 }
+numeric-zero-object-key	{"0.00" : 1}
+numeric-zero-object-key-normalized	{"0.00": 1}
+numeric-zero-object-value	{"v" : 0.00}
+object-agg-order-syntax	!42601
+object-aggregate-duplicate-absent	!22030
+object-aggregate-duplicate-normalized-absent	!22030
+object-aggregate-json-null-normalized-absent	{}
+object-aggregate-null-key-absent	!22004
+object-aggregate-null-key-normalized-absent	!22023
+object-distinct-repeated	{"a": 1}
+object-returning-text	{"é" : true}
+object-returning-varchar	{"🌍
+odd-build-object	!22023
+odd-build-object-three	!22023
+query-array-many	[1, 2, 3]
+query-array-null	[]
+query-array-one	[42]
+query-array-scalar	[42, null]
+query-array-two-columns	!42601
+query-array-values	[2, 1]
+query-array-values-two-columns	!42601
+query-array-zero	NULL
+real-array-aggregate	[123456.7]
+real-array-aggregate-normalized	[123456.7]
+real-array-value	[123456.7, null]
+real-array-value-normalized	[123456.7]
+real-build-array	[123456.7, null]
+real-build-object-key	{"123456.7": 1}
+real-build-object-value	{"v": 123456.7}
+real-convert	123456.7
+real-exponent-array-aggregate	[1e-05]
+real-exponent-array-aggregate-normalized	[0.00001]
+real-exponent-array-value	[1e-05, null]
+real-exponent-array-value-normalized	[0.00001]
+real-exponent-build-array	[0.00001, null]
+real-exponent-build-object-key	{"1e-05": 1}
+real-exponent-build-object-value	{"v": 0.00001}
+real-exponent-convert	0.00001
+real-exponent-object-aggregate-key	{"1e-05": 1}
+real-exponent-object-aggregate-key-text	{ "1e-05" : 1 }
+real-exponent-object-aggregate-normalized	{"v": 0.00001}
+real-exponent-object-aggregate-value	{ "v" : 1e-05 }
+real-exponent-object-key	{"1e-05" : 1}
+real-exponent-object-key-normalized	{"1e-05": 1}
+real-exponent-object-value	{"v" : 1e-05}
+real-infinity-array-aggregate	["Infinity"]
+real-infinity-array-aggregate-normalized	["Infinity"]
+real-infinity-array-value	["Infinity", null]
+real-infinity-array-value-normalized	["Infinity"]
+real-infinity-build-array	["Infinity", null]
+real-infinity-build-object-key	{"Infinity": 1}
+real-infinity-build-object-value	{"v": "Infinity"}
+real-infinity-convert	"Infinity"
+real-infinity-object-aggregate-key	{"Infinity": 1}
+real-infinity-object-aggregate-key-text	{ "Infinity" : 1 }
+real-infinity-object-aggregate-normalized	{"v": "Infinity"}
+real-infinity-object-aggregate-value	{ "v" : "Infinity" }
+real-infinity-object-key	{"Infinity" : 1}
+real-infinity-object-key-normalized	{"Infinity": 1}
+real-infinity-object-value	{"v" : "Infinity"}
+real-largest-array-aggregate	[3.4028235e+38]
+real-largest-array-aggregate-normalized	[340282350000000000000000000000000000000]
+real-largest-array-value	[3.4028235e+38, null]
+real-largest-array-value-normalized	[340282350000000000000000000000000000000]
+real-largest-build-array	[340282350000000000000000000000000000000, null]
+real-largest-build-object-key	{"3.4028235e+38": 1}
+real-largest-build-object-value	{"v": 340282350000000000000000000000000000000}
+real-largest-convert	340282350000000000000000000000000000000
+real-largest-object-aggregate-key	{"3.4028235e+38": 1}
+real-largest-object-aggregate-key-text	{ "3.4028235e+38" : 1 }
+real-largest-object-aggregate-normalized	{"v": 340282350000000000000000000000000000000}
+real-largest-object-aggregate-value	{ "v" : 3.4028235e+38 }
+real-largest-object-key	{"3.4028235e+38" : 1}
+real-largest-object-key-normalized	{"3.4028235e+38": 1}
+real-largest-object-value	{"v" : 3.4028235e+38}
+real-nan-array-aggregate	["NaN"]
+real-nan-array-aggregate-normalized	["NaN"]
+real-nan-array-value	["NaN", null]
+real-nan-array-value-normalized	["NaN"]
+real-nan-build-array	["NaN", null]
+real-nan-build-object-key	{"NaN": 1}
+real-nan-build-object-value	{"v": "NaN"}
+real-nan-convert	"NaN"
+real-nan-object-aggregate-key	{"NaN": 1}
+real-nan-object-aggregate-key-text	{ "NaN" : 1 }
+real-nan-object-aggregate-normalized	{"v": "NaN"}
+real-nan-object-aggregate-value	{ "v" : "NaN" }
+real-nan-object-key	{"NaN" : 1}
+real-nan-object-key-normalized	{"NaN": 1}
+real-nan-object-value	{"v" : "NaN"}
+real-negative-zero-array-aggregate	[-0]
+real-negative-zero-array-aggregate-normalized	[0]
+real-negative-zero-array-value	[-0, null]
+real-negative-zero-array-value-normalized	[0]
+real-negative-zero-build-array	[0, null]
+real-negative-zero-build-object-key	{"-0": 1}
+real-negative-zero-build-object-value	{"v": 0}
+real-negative-zero-convert	0
+real-negative-zero-object-aggregate-key	{"-0": 1}
+real-negative-zero-object-aggregate-key-text	{ "-0" : 1 }
+real-negative-zero-object-aggregate-normalized	{"v": 0}
+real-negative-zero-object-aggregate-value	{ "v" : -0 }
+real-negative-zero-object-key	{"-0" : 1}
+real-negative-zero-object-key-normalized	{"-0": 1}
+real-negative-zero-object-value	{"v" : -0}
+real-object-aggregate-key	{"123456.7": 1}
+real-object-aggregate-key-text	{ "123456.7" : 1 }
+real-object-aggregate-normalized	{"v": 123456.7}
+real-object-aggregate-value	{ "v" : 123456.7 }
+real-object-key	{"123456.7" : 1}
+real-object-key-normalized	{"123456.7": 1}
+real-object-value	{"v" : 123456.7}
+smallint-max-array-aggregate	[32767]
+smallint-max-array-aggregate-normalized	[32767]
+smallint-max-array-value	[32767, null]
+smallint-max-array-value-normalized	[32767]
+smallint-max-build-array	[32767, null]
+smallint-max-build-object-key	{"32767": 1}
+smallint-max-build-object-value	{"v": 32767}
+smallint-max-convert	32767
+smallint-max-object-aggregate-key	{"32767": 1}
+smallint-max-object-aggregate-key-text	{ "32767" : 1 }
+smallint-max-object-aggregate-normalized	{"v": 32767}
+smallint-max-object-aggregate-value	{ "v" : 32767 }
+smallint-max-object-key	{"32767" : 1}
+smallint-max-object-key-normalized	{"32767": 1}
+smallint-max-object-value	{"v" : 32767}
+smallint-min-array-aggregate	[-32768]
+smallint-min-array-aggregate-normalized	[-32768]
+smallint-min-array-value	[-32768, null]
+smallint-min-array-value-normalized	[-32768]
+smallint-min-build-array	[-32768, null]
+smallint-min-build-object-key	{"-32768": 1}
+smallint-min-build-object-value	{"v": -32768}
+smallint-min-convert	-32768
+smallint-min-object-aggregate-key	{"-32768": 1}
+smallint-min-object-aggregate-key-text	{ "-32768" : 1 }
+smallint-min-object-aggregate-normalized	{"v": -32768}
+smallint-min-object-aggregate-value	{ "v" : -32768 }
+smallint-min-object-key	{"-32768" : 1}
+smallint-min-object-key-normalized	{"-32768": 1}
+smallint-min-object-value	{"v" : -32768}
+sql-null-array	[1, 2]
+sql-null-array-absent	[1, 2]
+sql-null-array-explicit	[1, null, 2]
+sql-null-object	{"a" : null}
+sql-null-object-absent	{}
+sql-null-object-explicit	{"a" : null}
+sql-null-object-normalized-absent	{}
+text-empty-array-aggregate	[""]
+text-empty-array-aggregate-normalized	[""]
+text-empty-array-value	["", null]
+text-empty-array-value-normalized	[""]
+text-empty-build-array	["", null]
+text-empty-build-object-key	{"": 1}
+text-empty-build-object-value	{"v": ""}
+text-empty-convert	""
+text-empty-object-aggregate-key	{"": 1}
+text-empty-object-aggregate-key-text	{ "" : 1 }
+text-empty-object-aggregate-normalized	{"v": ""}
+text-empty-object-aggregate-value	{ "v" : "" }
+text-empty-object-key	{"" : 1}
+text-empty-object-key-normalized	{"": 1}
+text-empty-object-value	{"v" : ""}
+text-escaping-array-aggregate	["it's \"café\" \\ 🌍 <&>"]
+text-escaping-array-aggregate-normalized	["it's \"café\" \\ 🌍 <&>"]
+text-escaping-array-value	["it's \"café\" \\ 🌍 <&>", null]
+text-escaping-array-value-normalized	["it's \"café\" \\ 🌍 <&>"]
+text-escaping-build-array	["it's \"café\" \\ 🌍 <&>", null]
+text-escaping-build-object-key	{"it's \"café\" \\ 🌍 <&>": 1}
+text-escaping-build-object-value	{"v": "it's \"café\" \\ 🌍 <&>"}
+text-escaping-convert	"it's \"café\" \\ 🌍 <&>"
+text-escaping-object-aggregate-key	{"it's \"café\" \\ 🌍 <&>": 1}
+text-escaping-object-aggregate-key-text	{ "it's \"café\" \\ 🌍 <&>" : 1 }
+text-escaping-object-aggregate-normalized	{"v": "it's \"café\" \\ 🌍 <&>"}
+text-escaping-object-aggregate-value	{ "v" : "it's \"café\" \\ 🌍 <&>" }
+text-escaping-object-key	{"it's \"café\" \\ 🌍 <&>" : 1}
+text-escaping-object-key-normalized	{"it's \"café\" \\ 🌍 <&>": 1}
+text-escaping-object-value	{"v" : "it's \"café\" \\ 🌍 <&>"}
+text-unicode-array-aggregate	["𐐷é東京"]
+text-unicode-array-aggregate-normalized	["𐐷é東京"]
+text-unicode-array-value	["𐐷é東京", null]
+text-unicode-array-value-normalized	["𐐷é東京"]
+text-unicode-build-array	["𐐷é東京", null]
+text-unicode-build-object-key	{"𐐷é東京": 1}
+text-unicode-build-object-value	{"v": "𐐷é東京"}
+text-unicode-convert	"𐐷é東京"
+text-unicode-object-aggregate-key	{"𐐷é東京": 1}
+text-unicode-object-aggregate-key-text	{ "𐐷é東京" : 1 }
+text-unicode-object-aggregate-normalized	{"v": "𐐷é東京"}
+text-unicode-object-aggregate-value	{ "v" : "𐐷é東京" }
+text-unicode-object-key	{"𐐷é東京" : 1}
+text-unicode-object-key-normalized	{"𐐷é東京": 1}
+text-unicode-object-value	{"v" : "𐐷é東京"}
+time-array-aggregate	["12:34:56.0123"]
+time-array-aggregate-normalized	["12:34:56.0123"]
+time-array-value	["12:34:56.0123", null]
+time-array-value-normalized	["12:34:56.0123"]
+time-build-array	["12:34:56.0123", null]
+time-build-object-key	{"12:34:56.0123": 1}
+time-build-object-value	{"v": "12:34:56.0123"}
+time-convert	"12:34:56.0123"
+time-object-aggregate-key	{"12:34:56.0123": 1}
+time-object-aggregate-key-text	{ "12:34:56.0123" : 1 }
+time-object-aggregate-normalized	{"v": "12:34:56.0123"}
+time-object-aggregate-value	{ "v" : "12:34:56.0123" }
+time-object-key	{"12:34:56.0123" : 1}
+time-object-key-normalized	{"12:34:56.0123": 1}
+time-object-value	{"v" : "12:34:56.0123"}
+time-zero-array-aggregate	["00:00:00"]
+time-zero-array-aggregate-normalized	["00:00:00"]
+time-zero-array-value	["00:00:00", null]
+time-zero-array-value-normalized	["00:00:00"]
+time-zero-build-array	["00:00:00", null]
+time-zero-build-object-key	{"00:00:00": 1}
+time-zero-build-object-value	{"v": "00:00:00"}
+time-zero-convert	"00:00:00"
+time-zero-object-aggregate-key	{"00:00:00": 1}
+time-zero-object-aggregate-key-text	{ "00:00:00" : 1 }
+time-zero-object-aggregate-normalized	{"v": "00:00:00"}
+time-zero-object-aggregate-value	{ "v" : "00:00:00" }
+time-zero-object-key	{"00:00:00" : 1}
+time-zero-object-key-normalized	{"00:00:00": 1}
+time-zero-object-value	{"v" : "00:00:00"}
+timestamp-array-aggregate	["2025-01-02T03:04:05.1234"]
+timestamp-array-aggregate-normalized	["2025-01-02T03:04:05.1234"]
+timestamp-array-value	["2025-01-02T03:04:05.1234", null]
+timestamp-array-value-normalized	["2025-01-02T03:04:05.1234"]
+timestamp-build-array	["2025-01-02T03:04:05.1234", null]
+timestamp-build-object-key	{"2025-01-02T03:04:05.1234": 1}
+timestamp-build-object-value	{"v": "2025-01-02T03:04:05.1234"}
+timestamp-convert	"2025-01-02T03:04:05.1234"
+timestamp-object-aggregate-key	{"2025-01-02T03:04:05.1234": 1}
+timestamp-object-aggregate-key-text	{ "2025-01-02T03:04:05.1234" : 1 }
+timestamp-object-aggregate-normalized	{"v": "2025-01-02T03:04:05.1234"}
+timestamp-object-aggregate-value	{ "v" : "2025-01-02T03:04:05.1234" }
+timestamp-object-key	{"2025-01-02T03:04:05.1234" : 1}
+timestamp-object-key-normalized	{"2025-01-02T03:04:05.1234": 1}
+timestamp-object-value	{"v" : "2025-01-02T03:04:05.1234"}
+timestamptz-array-aggregate	["2025-01-01T21:34:05.123+00:00"]
+timestamptz-array-aggregate-normalized	["2025-01-01T21:34:05.123+00:00"]
+timestamptz-array-value	["2025-01-01T21:34:05.123+00:00", null]
+timestamptz-array-value-normalized	["2025-01-01T21:34:05.123+00:00"]
+timestamptz-build-array	["2025-01-01T21:34:05.123+00:00", null]
+timestamptz-build-object-key	{"2025-01-01T21:34:05.123+00:00": 1}
+timestamptz-build-object-value	{"v": "2025-01-01T21:34:05.123+00:00"}
+timestamptz-convert	"2025-01-01T21:34:05.123+00:00"
+timestamptz-object-aggregate-key	{"2025-01-01T21:34:05.123+00:00": 1}
+timestamptz-object-aggregate-key-text	{ "2025-01-01T21:34:05.123+00:00" : 1 }
+timestamptz-object-aggregate-normalized	{"v": "2025-01-01T21:34:05.123+00:00"}
+timestamptz-object-aggregate-value	{ "v" : "2025-01-01T21:34:05.123+00:00" }
+timestamptz-object-key	{"2025-01-01T21:34:05.123+00:00" : 1}
+timestamptz-object-key-normalized	{"2025-01-01T21:34:05.123+00:00": 1}
+timestamptz-object-value	{"v" : "2025-01-01T21:34:05.123+00:00"}
+tinyint-max-array-aggregate	[127]
+tinyint-max-array-aggregate-normalized	[127]
+tinyint-max-array-value	[127, null]
+tinyint-max-array-value-normalized	[127]
+tinyint-max-build-array	[127, null]
+tinyint-max-build-object-key	{"127": 1}
+tinyint-max-build-object-value	{"v": 127}
+tinyint-max-convert	127
+tinyint-max-object-aggregate-key	{"127": 1}
+tinyint-max-object-aggregate-key-text	{ "127" : 1 }
+tinyint-max-object-aggregate-normalized	{"v": 127}
+tinyint-max-object-aggregate-value	{ "v" : 127 }
+tinyint-max-object-key	{"127" : 1}
+tinyint-max-object-key-normalized	{"127": 1}
+tinyint-max-object-value	{"v" : 127}
+tinyint-min-array-aggregate	[-128]
+tinyint-min-array-aggregate-normalized	[-128]
+tinyint-min-array-value	[-128, null]
+tinyint-min-array-value-normalized	[-128]
+tinyint-min-build-array	[-128, null]
+tinyint-min-build-object-key	{"-128": 1}
+tinyint-min-build-object-value	{"v": -128}
+tinyint-min-convert	-128
+tinyint-min-object-aggregate-key	{"-128": 1}
+tinyint-min-object-aggregate-key-text	{ "-128" : 1 }
+tinyint-min-object-aggregate-normalized	{"v": -128}
+tinyint-min-object-aggregate-value	{ "v" : -128 }
+tinyint-min-object-key	{"-128" : 1}
+tinyint-min-object-key-normalized	{"-128": 1}
+tinyint-min-object-value	{"v" : -128}
+typed-null-aggregate	[null]
+typed-null-conversion	NULL
+unknown-null-aggregate	!42804
+unknown-null-conversion	!42804
+unknown-string-aggregate	!42804
+unknown-string-conversion	!42804
+uuid-array-aggregate	["ed862a7e-69f1-48f4-82be-ef58edb53a70"]
+uuid-array-aggregate-normalized	["ed862a7e-69f1-48f4-82be-ef58edb53a70"]
+uuid-array-value	["ed862a7e-69f1-48f4-82be-ef58edb53a70", null]
+uuid-array-value-normalized	["ed862a7e-69f1-48f4-82be-ef58edb53a70"]
+uuid-build-array	["ed862a7e-69f1-48f4-82be-ef58edb53a70", null]
+uuid-build-object-key	{"ed862a7e-69f1-48f4-82be-ef58edb53a70": 1}
+uuid-build-object-value	{"v": "ed862a7e-69f1-48f4-82be-ef58edb53a70"}
+uuid-convert	"ed862a7e-69f1-48f4-82be-ef58edb53a70"
+uuid-object-aggregate-key	{"ed862a7e-69f1-48f4-82be-ef58edb53a70": 1}
+uuid-object-aggregate-key-text	{ "ed862a7e-69f1-48f4-82be-ef58edb53a70" : 1 }
+uuid-object-aggregate-normalized	{"v": "ed862a7e-69f1-48f4-82be-ef58edb53a70"}
+uuid-object-aggregate-value	{ "v" : "ed862a7e-69f1-48f4-82be-ef58edb53a70" }
+uuid-object-key	{"ed862a7e-69f1-48f4-82be-ef58edb53a70" : 1}
+uuid-object-key-normalized	{"ed862a7e-69f1-48f4-82be-ef58edb53a70": 1}
+uuid-object-value	{"v" : "ed862a7e-69f1-48f4-82be-ef58edb53a70"}
+varchar-array-aggregate	["λ"]
+varchar-array-aggregate-normalized	["λ"]
+varchar-array-value	["λ", null]
+varchar-array-value-normalized	["λ"]
+varchar-build-array	["λ", null]
+varchar-build-object-key	{"λ": 1}
+varchar-build-object-value	{"v": "λ"}
+varchar-convert	"λ"
+varchar-object-aggregate-key	{"λ": 1}
+varchar-object-aggregate-key-text	{ "λ" : 1 }
+varchar-object-aggregate-normalized	{"v": "λ"}
+varchar-object-aggregate-value	{ "v" : "λ" }
+varchar-object-key	{"λ" : 1}
+varchar-object-key-normalized	{"λ": 1}
+varchar-object-value	{"v" : "λ"}
+window-array	[1, null]
+window-distinct-refused	!0A000
+window-empty-frame	NULL
+window-object	{ "a" : 1, "b" : 2 }
+window-object-binary	{"a": 1, "b": 2}
+window-order-refused	!0A000
+window-with-filter	[2, 3]

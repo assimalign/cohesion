@@ -33,4 +33,26 @@ public static partial class SqlExpressionRenderer
             _ => behavior.ToString().ToUpperInvariant(),
         };
     }
+    private static string JsonConstructor(SqlFunctionCallExpression call, SqlJsonConstructorOptions options, string ordering)
+    {
+        var text = new System.Text.StringBuilder(call.FunctionName).Append('(');
+        bool isObject = call.FunctionName is "JSON_OBJECT" or "JSON_OBJECTAGG";
+        for (int index = 0; index < call.Arguments.Count; index++)
+        {
+            if (index != 0) { text.Append(", "); }
+            text.Append(Expression(call.Arguments[index]));
+            if (isObject) { text.Append(" : ").Append(Expression(call.Arguments[++index])); }
+        }
+        if (ordering.Length > 0) { text.Append(' ').Append(ordering); }
+        if (options.AbsentOnNull is bool absent) { text.Append(absent ? " ABSENT ON NULL" : " NULL ON NULL"); }
+        if (options.WithUniqueKeys is bool unique) { text.Append(unique ? " WITH UNIQUE KEYS" : " WITHOUT UNIQUE KEYS"); }
+        if (options.Returning is { } returning)
+        {
+            if (call.Arguments.Count > 0) { text.Append(' '); }
+            text.Append("RETURNING ").Append(options.ReturningType is null ? Identifier(returning) : CastTarget(returning));
+        }
+        text.Append(')');
+        if (call.Filter is { } filter) { text.Append(" FILTER (WHERE ").Append(Expression(filter)).Append(')'); }
+        return text.ToString();
+    }
 }

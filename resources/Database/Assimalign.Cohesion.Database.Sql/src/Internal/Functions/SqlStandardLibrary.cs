@@ -99,6 +99,15 @@ internal static class SqlStandardLibrary
         new SqlBuiltinScalarFunction("SETVAL", [SqlType.Any, SqlType.BigInt, SqlType.Boolean], SqlType.BigInt, SqlFunctionVolatility.Volatile),
         new SqlBuiltinScalarFunction("LASTVAL", [], SqlType.BigInt, SqlFunctionVolatility.Volatile),
         new SqlBuiltinScalarFunction("GEN_RANDOM_UUID", [], SqlType.Uuid, SqlFunctionVolatility.Volatile),
+        new SqlJsonScalarFunction(new("TO_JSONB", SqlType.Jsonb)),
+        new SqlJsonScalarFunction(new("JSONB_BUILD_OBJECT", SqlType.Jsonb)),
+        new SqlJsonScalarFunction(new("JSONB_BUILD_ARRAY", SqlType.Jsonb)),
+        new SqlJsonScalarFunction(new("JSON_OBJECT", SqlType.Json)),
+        new SqlJsonScalarFunction(new("JSON_ARRAY", SqlType.Json)),
+        new SqlJsonAggregateFunction(new("JSONB_AGG", SqlType.Jsonb)),
+        new SqlJsonAggregateFunction(new("JSONB_OBJECT_AGG", SqlType.Jsonb)),
+        new SqlJsonAggregateFunction(new("JSON_OBJECTAGG", SqlType.Json)),
+        new SqlJsonAggregateFunction(new("JSON_ARRAYAGG", SqlType.Json)),
         new SqlCountFunction(rows: true),
         new SqlCountFunction(rows: false),
         new SqlSumFunction(average: false),
@@ -150,7 +159,7 @@ internal static class SqlStandardLibrary
     /// <summary>Whether a function instance is one of the built-ins.</summary>
     /// <param name="function">The function.</param>
     /// <returns><see langword="true"/> for a standard-library leaf.</returns>
-    internal static bool Contains(SqlFunction function) => Array.IndexOf(_functions, function) >= 0;
+    internal static bool Contains(SqlFunction function) => function is SqlJsonScalarFunction or SqlJsonAggregateFunction || Array.IndexOf(_functions, function) >= 0;
 
     // Match native identities, including the Boolean instances built through the application
     // factory. An application's own aggregate retains its specified input ordering.

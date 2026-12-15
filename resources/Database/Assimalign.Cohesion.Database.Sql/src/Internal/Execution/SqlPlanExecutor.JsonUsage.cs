@@ -52,7 +52,7 @@ internal sealed partial class SqlPlanExecutor
                 for (int index = 0; index < group.Aggregates.Count; index++)
                 {
                     var aggregate = group.Aggregates[index];
-                    if (JsonExpressions(aggregate.Arguments, token) || JsonExpression(aggregate.Filter, token) || JsonOrder(aggregate.OrderBy, token)) { return true; }
+                    if (aggregate.Function is SqlJsonAggregateFunction || JsonExpressions(aggregate.Arguments, token) || JsonExpression(aggregate.Filter, token) || JsonOrder(aggregate.OrderBy, token)) { return true; }
                 }
                 return JsonExpression(group.Having, token) || JsonOrder(group.OrderBy, token);
             case SqlDistinctOnPlan distinct: return PlanUsesJson(distinct.Input, token);
@@ -66,7 +66,7 @@ internal sealed partial class SqlPlanExecutor
                     {
                         if (JsonExpressions(function.Arguments, token) || JsonExpression(function.Frame?.StartOffset, token) ||
                             JsonExpression(function.Frame?.EndOffset, token) || function.Aggregate is { } aggregate &&
-                            (JsonExpressions(aggregate.Arguments, token) || JsonExpression(aggregate.Filter, token) || JsonOrder(aggregate.OrderBy, token))) { return true; }
+                            (aggregate.Function is SqlJsonAggregateFunction || JsonExpressions(aggregate.Arguments, token) || JsonExpression(aggregate.Filter, token) || JsonOrder(aggregate.OrderBy, token))) { return true; }
                     }
                 }
                 return JsonOrder(window.OrderBy, token);

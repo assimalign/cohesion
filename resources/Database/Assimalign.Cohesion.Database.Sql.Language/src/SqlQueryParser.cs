@@ -1036,6 +1036,7 @@ public sealed partial class SqlQueryParser : QueryParser
 
     private static bool IsStatementBoundaryKeyword(ref TokenLexer lexer)
     {
+        if (IsJsonConstructorFormat(ref lexer)) { return true; }
         if (lexer.Current.Type != TokenType.Keyword)
         {
             return false;

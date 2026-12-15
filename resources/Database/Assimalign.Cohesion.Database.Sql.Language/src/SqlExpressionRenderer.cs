@@ -460,15 +460,17 @@ public static partial class SqlExpressionRenderer
         string quantifier = call.Quantifier switch { SqlSetQuantifier.Distinct => "DISTINCT ", SqlSetQuantifier.All => "ALL ", _ => "" };
         string ordering = call.OrderBy.Count == 0 ? "" : "ORDER BY " + string.Join(", ", call.OrderBy.Select(key =>
             Ordering(key)));
+        if (call.JsonConstructor is { } json) { return JsonConstructor(call, json, ordering); }
         bool listaggName = call.FunctionName.Equals("LISTAGG", StringComparison.OrdinalIgnoreCase);
         bool listagg = call.HasWithinGroupOrdering;
         // A delimited mixed/upper-case LISTAGG is an ordinary call in the parser.
         // With no WITHIN GROUP keys it must stay delimited on a round trip.
+        bool delimitedJson = call.FunctionName.ToUpperInvariant() is "JSON_OBJECT" or "JSON_ARRAY" or "JSON_OBJECTAGG" or "JSON_ARRAYAGG";
         bool specialForm = SqlUnsupportedVocabulary.IsNiladicFunction(call.FunctionName) ||
             call.FunctionName.ToUpperInvariant() is "EXTRACT" or "POSITION" or "SUBSTRING" or "TRIM";
         bool nativeWindow = window && (Contains(_windowFunctions, call.FunctionName) ||
             call.FunctionName.ToUpperInvariant() is "PERCENT_RANK" or "CUME_DIST");
-        string name = nativeWindow ? call.FunctionName.ToUpperInvariant() : (listaggName && !listagg) || (specialForm &&
+        string name = nativeWindow ? call.FunctionName.ToUpperInvariant() : delimitedJson || (listaggName && !listagg) || (specialForm &&
             (call.Quantifier != SqlSetQuantifier.Default || call.OrderBy.Count > 0 || call.Filter is not null))
             ? "\"" + call.FunctionName + "\"" : FunctionName(call.FunctionName);
         return name + "(" + quantifier + Arguments(call.Arguments) +

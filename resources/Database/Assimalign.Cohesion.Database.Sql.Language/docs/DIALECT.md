@@ -3915,8 +3915,9 @@ skip NULL arguments before deduplication. Explicit `ALL` means the default. Dist
 state grows with the number of distinct values per group. Quantifiers cannot accompany
 `*` (CS00003); COUNT with several arguments still fails with CS01006.
 
-Every aggregate accepts an inner `ORDER BY`, including SUM whose result does not depend
-on ordering. Keys bind over the source row, may contain prepared subqueries, and use
+Ordinary aggregate calls accept an inner `ORDER BY`, including SUM whose result does
+not depend on ordering. The [SQL/JSON aggregate forms](#json-constructors-and-aggregates)
+have their own grammar. Keys bind over the source row, may contain prepared subqueries, and use
 ordinary expression rules: an integer is a constant, never a select-list ordinal.
 Sorting is stable, with NULL first in ASC and last in DESC. With DISTINCT, each key must
 structurally match an argument after column binding (CS05032 otherwise). Quantifiers
@@ -5700,8 +5701,132 @@ The reference is PostgreSQL 17.11's
 [scanner](https://github.com/postgres/postgres/blob/REL_17_11/src/backend/utils/adt/jsonpath_scan.l),
 [path executor](https://github.com/postgres/postgres/blob/REL_17_11/src/backend/utils/adt/jsonpath_exec.c)
 and [SQL expression evaluator](https://github.com/postgres/postgres/blob/REL_17_11/src/backend/executor/execExprInterp.c).
-JSON_TABLE, containment and question-mark operators, constructors and JSON
-aggregates are separate work.
+JSON_TABLE is outside the supported SQL/JSON subset.
+
+### JSON constructors and aggregates
+
+The constructor and aggregate semantics use PostgreSQL 16.15 as their reference.
+The SQL/JSON names are contextual. The constructors and their aggregates use
+these forms.
+
+| Form | Default NULL behavior and result |
+| --- | --- |
+| `TO_JSONB(value)` | A typed SQL NULL returns SQL NULL. Other inputs become a JSONB value. |
+| `JSONB_BUILD_OBJECT(key, value [, key, value …])` | SQL NULL values become JSON null. The argument count must be even, including zero. |
+| `JSONB_BUILD_ARRAY([value [, …]])` | SQL NULL values become JSON null. |
+| `JSON_OBJECT(key VALUE value [, …] [null clause] [unique clause] [RETURNING type])` | `NULL ON NULL`. A colon can replace `VALUE`. |
+| `JSON_ARRAY(value [, …] [null clause] [RETURNING type])` | `ABSENT ON NULL`. |
+| `JSON_ARRAY(query [RETURNING type])` | Aggregates the query's single output column in input order, omitting SQL NULL. No input rows yield SQL NULL. |
+| `JSON_OBJECTAGG(key VALUE value [null clause] [unique clause] [RETURNING type])` | `NULL ON NULL`. A colon can replace `VALUE`. |
+| `JSON_ARRAYAGG(value [ORDER BY keys] [null clause] [RETURNING type])` | `ABSENT ON NULL`. |
+| `JSONB_AGG([DISTINCT \| ALL] value [ORDER BY keys])` | SQL NULL values become JSON null. |
+| `JSONB_OBJECT_AGG([DISTINCT \| ALL] key, value [ORDER BY keys])` | SQL NULL values become JSON null. |
+
+The null clause is `NULL ON NULL` or `ABSENT ON NULL`. The uniqueness clause is
+`WITH UNIQUE [KEYS]` or `WITHOUT UNIQUE [KEYS]`. The default is `WITHOUT UNIQUE KEYS`.
+The `VALUE` and colon forms both accept compound key expressions. PostgreSQL
+requires parentheses for compound keys with `VALUE`. The ordinary JSONB
+builder calls use Cohesion's usual call limits. PostgreSQL limits ordinary
+function calls to 100 arguments. For an empty scalar object or array, only
+`RETURNING` is applicable. An empty list
+returns `{}` or `[]`. Every aggregate returns SQL NULL on zero input rows after FILTER.
+An absent-on-null aggregate with input rows but no retained members returns an
+empty object or array. A typed JSON argument containing JSON null remains a JSON
+value. PostgreSQL's JSONB object builder also omits a JSON null member under
+`ABSENT ON NULL`, including an embedded JSON or JSONB null. JSON arrays retain that
+embedded JSON null.
+
+A SQL NULL key fails with CS02097. The JSON-text scalar object constructor skips
+an absent pair's key if uniqueness is disabled. A JSON or JSONB key fails with
+CS02097 when evaluated for inclusion or uniqueness. Other keys use the same text
+spelling as the corresponding scalar value, without the value's enclosing JSON
+quotes. Key equality uses the entire coerced spelling and is independent of
+SQL collation. A duplicate fails with CS02098 when uniqueness is enabled,
+including a key whose value is omitted. The uniqueness clause checks the
+constructed object's own keys. JSON and its textual returns preserve repeated
+keys and input order. JSONB keeps the last retained value for a repeated key and
+applies the [canonical JSONB spelling](#jsonb-spelling-and-structural-comparisons).
+
+An explicit `RETURNING` accepts built-in JSON, JSONB, TEXT, VARCHAR (CHARACTER
+VARYING), CHAR (CHARACTER), and unbounded BYTEA, including the dialect's
+aliases and supported character length modifiers. SQL/JSON defaults to JSONB when a
+declared argument type is JSONB, and to JSON otherwise. BYTEA holds the UTF-8
+JSON text. VARCHAR and CHAR length modifiers use explicit cast truncation.
+Fixed CHAR also pads the result. Other RETURNING types, including domains,
+report CS01069. The `FORMAT JSON` clause on inputs, query inputs or output,
+including its optional encoding, reports CS01096. Use an explicit JSON or JSONB
+cast to embed text as parsed JSON. A typed JSONB literal also embeds its value.
+The dialect requires a cast for a JSON text literal. PostgreSQL also accepts array input forms and
+can coerce completed objects and arrays to other types when a corresponding
+explicit cast exists.
+
+All of the aggregates accept `FILTER (WHERE predicate)`, grouping and the same
+window frames as built-in aggregates. PostgreSQL's SQL/JSON aggregate grammar
+allows inner `ORDER BY` on JSON_ARRAYAGG and does not accept `DISTINCT` or `ALL`.
+The ordinary JSONB aggregate calls accept both quantifiers and inner ordering.
+Their DISTINCT keys must be aggregate arguments. SQL JSON has no ordering in
+these aggregate modifiers. With inner ordering, ASC defaults to NULLS LAST and
+DESC to NULLS FIRST. Ordinary query, subquery and window ordering still use the
+dialect's usual NULL placement. Windowed JSON aggregation accepts FILTER and
+the window clause's order. DISTINCT and aggregate ORDER BY inside a windowed
+JSON call report CS05032. Without ordering, accumulation follows the engine's
+input order, which can vary with the plan.
+
+| SQL input | JSON value and object key spelling |
+| --- | --- |
+| TINYINT, SMALLINT, INTEGER, BIGINT, NUMERIC | Exact decimal digits. NUMERIC preserves its declared scale or the available unconstrained display scale. |
+| REAL, DOUBLE PRECISION | Shortest round-trip decimal digits with PostgreSQL's notation thresholds. NaN, Infinity and -Infinity are JSON strings. |
+| BOOLEAN | `true` or `false`. |
+| TEXT, VARCHAR, CHAR | JSON strings. CHAR retains its padding. |
+| DATE, TIME, TIMESTAMP, TIMESTAMPTZ | ISO strings. Timestamps use `T`. TIMESTAMPTZ renders in UTC with `+00:00`. |
+| INTERVAL | A PostgreSQL-style day and clock string from the engine's TimeSpan. |
+| BYTEA, UUID | A lowercase hexadecimal bytea string with the `\x` prefix, or a lowercase hyphenated UUID. |
+| JSON, JSONB | Embedded JSON values. JSON text preserves its input spelling when the output is text JSON. |
+
+Finite float digits come from the .NET round-trip formatter. At a representable
+rounding boundary PostgreSQL can keep an extra digit. For example, the REAL
+input `939933568` renders as `9.399336e+08` in Cohesion JSON and
+`9.3993357e+08` in PostgreSQL JSON. Both spellings round to the same REAL.
+Cohesion uses fixed ISO dates, UTC timestamps and hex BYTEA, independent of PostgreSQL's
+DateStyle, TimeZone, extra_float_digits and bytea_output settings. TIME,
+TIMESTAMP, TIMESTAMPTZ and INTERVAL can show a seventh fractional digit because
+Cohesion stores 100 ns ticks. The date range is year 0001 through 9999, with
+finite dates and timestamps only. The INTERVAL type stores one duration. For example,
+`24:00:00` and `1 day` both format as `1 day`. PostgreSQL preserves a separate
+clock field, calendar months and years, and can change its text with IntervalStyle. SQL NUMERIC arguments use the engine's finite Decimal domain. Its 96-bit
+coefficient and 28-place scale can retain fewer trailing zeros than PostgreSQL's
+unconstrained numeric, including for pre-existing values whose input scale was
+discarded. PostgreSQL has SMALLINT as its smallest signed integer type. Cohesion's TINYINT
+uses the same JSON representation. SQL arrays, TIME WITH TIME ZONE and vector
+values are outside the SQL type surface. Existing Cohesion JSON depth, Unicode
+and JSONB numeric admission rules apply. The legacy text routines `to_json`,
+`json_build_object`, `json_build_array`, `json_agg`, and `json_object_agg` are
+outside this constructor surface.
+
+Untyped string and NULL literals in the polymorphic `TO_JSONB` and `JSONB_AGG`
+calls need a cast (CS01006). The engine uses supplied parameter types, with a
+bound NULL available as SQL NULL. JSONB_BUILD_OBJECT uses CS01006 for an odd
+count. Built-in scalar constructors are immutable with the fixed formatting rules
+above. PostgreSQL catalogs TO_JSONB, JSONB_BUILD_OBJECT and JSONB_BUILD_ARRAY
+as stable. Cohesion admits its scalar constructors in
+stored and virtual generated expressions, DEFAULT, CHECK, partial-index
+predicates, SQL functions and views. The SQL/JSON query constructor accepts SELECT and bare VALUES. A SELECT over
+a VALUES relation supports query ordering and limiting. The constructor follows
+the engine's subquery placement and query-body rules, including restrictions on
+WITH within subqueries.
+It renders as a scalar SELECT of JSON_ARRAYAGG over a derived query, with a
+single-column alias list enforcing the output width (CS05013). Scalar constructor
+arguments evaluate at execution, including parameters. Aggregates in views use
+the same state and memory grant as ad hoc queries. CS05067 refuses growth when
+the statement grant is exhausted, and cancellation can interrupt accumulation
+and normalization.
+
+Reference sources at PostgreSQL `REL_16_15` include
+[grammar](https://github.com/postgres/postgres/blob/REL_16_15/src/backend/parser/gram.y),
+[parse analysis](https://github.com/postgres/postgres/blob/REL_16_15/src/backend/parser/parse_expr.c),
+[JSON](https://github.com/postgres/postgres/blob/REL_16_15/src/backend/utils/adt/json.c),
+[JSONB](https://github.com/postgres/postgres/blob/REL_16_15/src/backend/utils/adt/jsonb.c),
+and [JSON support](https://github.com/postgres/postgres/blob/REL_16_15/src/backend/utils/adt/jsonfuncs.c).
 
 
 ## Integer bitwise operators (#1721, SQ-O2)

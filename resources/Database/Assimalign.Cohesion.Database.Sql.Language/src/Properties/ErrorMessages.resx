@@ -222,4 +222,7 @@
   <data name="GenerationConflict" xml:space="preserve"><value>A generated column cannot specify an identity or a second generation expression.</value></data>
   <data name="GenerationDefaultConflict" xml:space="preserve"><value>A generated column cannot specify a DEFAULT.</value></data>
   <data name="GenerationSubquery" xml:space="preserve"><value>A generation expression cannot contain a subquery.</value></data>
+  <data name="JsonConstructorFormatUnsupported" xml:space="preserve">
+    <value>FORMAT JSON is not supported for JSON constructors.</value>
+  </data>
 </root>

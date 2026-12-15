@@ -894,6 +894,15 @@ internal sealed partial class SqlExpressionEvaluator
             return UnsupportedFunction(call.FunctionName, call.Location);
         }
 
+        if (function is SqlJsonScalarFunction json)
+        {
+            var inputs = BindJsonConstructorArguments(call.Arguments);
+            collation = default;
+            // Parameter values must reach the constructor at execution, including a cached plan.
+            return new SqlBoundCall(json, inputs, null, new SqlBoundCollation(_defaultCollation),
+                _functions.Database, _cancellationToken, _functions.TransactionStart);
+        }
+
         if (coalesce) { alternativeTypes ??= new(); }
         var arguments = new SqlBoundExpression[call.Arguments.Count];
         var collations = new SqlCollationCandidate[arguments.Length];

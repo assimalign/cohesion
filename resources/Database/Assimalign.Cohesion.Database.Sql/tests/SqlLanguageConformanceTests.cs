@@ -1018,6 +1018,15 @@ public sealed class SqlLanguageConformanceTests
             ["MAX"] = new("MAX(age)", 45),
             ["STRING_AGG"] = new("STRING_AGG(name, ',' ORDER BY id)", "Ada,Grace,Alan"),
             ["LISTAGG"] = new("LISTAGG(name, ',') WITHIN GROUP (ORDER BY id)", "Ada,Grace,Alan"),
+            ["TO_JSONB"] = new("TO_JSONB(7)", "7"u8.ToArray(), DatabaseType.JsonBinary),
+            ["JSONB_BUILD_OBJECT"] = new("JSONB_BUILD_OBJECT('n', 7)", """{"n": 7}"""u8.ToArray(), DatabaseType.JsonBinary),
+            ["JSONB_BUILD_ARRAY"] = new("JSONB_BUILD_ARRAY(7, NULL)", "[7, null]"u8.ToArray(), DatabaseType.JsonBinary),
+            ["JSON_OBJECT"] = new("JSON_OBJECT('n' VALUE 7)", """{"n" : 7}""", DatabaseType.Json),
+            ["JSON_ARRAY"] = new("JSON_ARRAY(7, NULL)", "[7]", DatabaseType.Json),
+            ["JSONB_AGG"] = new("JSONB_AGG(age ORDER BY id)", "[36, 45, 41]"u8.ToArray(), DatabaseType.JsonBinary),
+            ["JSONB_OBJECT_AGG"] = new("JSONB_OBJECT_AGG(id, age)", """{"1": 36, "2": 45, "3": 41}"""u8.ToArray(), DatabaseType.JsonBinary),
+            ["JSON_OBJECTAGG"] = new("JSON_OBJECTAGG(id : age WITH UNIQUE KEYS RETURNING JSONB)", """{"1": 36, "2": 45, "3": 41}"""u8.ToArray(), DatabaseType.JsonBinary),
+            ["JSON_ARRAYAGG"] = new("JSON_ARRAYAGG(age ORDER BY id)", "[36, 45, 41]", DatabaseType.Json),
             ["NEXTVAL"] = new("nextval('function_sequence')", 100L, DatabaseType.Int64, "scalar_rows"),
             ["CURRVAL"] = new("currval('function_sequence')", 100L, DatabaseType.Int64, "scalar_rows"),
             ["SETVAL"] = new("setval('function_sequence', 200)", 200L, DatabaseType.Int64, "scalar_rows"),
@@ -1074,7 +1083,11 @@ public sealed class SqlLanguageConformanceTests
             result.Columns[0].Type.ShouldBe(execution.Type ?? SqlValue.FromObject(execution.Expected).Type, name);
             var rows = await ReadRowsAsync(result);
             rows.ShouldNotBeEmpty(name);
-            foreach (var row in rows) { SqlT1ScalarTests.VerifyValue(row[0], execution.Expected); }
+            foreach (var row in rows)
+            {
+                if (execution.Expected is byte[] bytes) { row[0].ShouldBeOfType<byte[]>().ShouldBe(bytes); }
+                else { SqlT1ScalarTests.VerifyValue(row[0], execution.Expected); }
+            }
         }
     }
 
