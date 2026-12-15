@@ -221,6 +221,7 @@ structured-carrier messages remain unprefixed.
 | New | CS01093 | Missing, misplaced, redundant or incompatible column-definition list on a table function |
 | New | CS01094 | A set-returning function appears in a scalar expression, including a SELECT target or WHERE predicate |
 | New | CS01095 | No unique supported generate_series signature matches the supplied arguments (42883 or 42725) |
+| New | CS01096 | FORMAT JSON on a JSON constructor argument, query or output (0A000) |
 | New | CS01097 | Duplicate JSON_TABLE column or path name anywhere in the same source (42712) |
 | COHSQLE001 | CS02001 | Division or remainder by zero, including SQL/JSON path arithmetic outside a predicate (22012) |
 | COHSQLE002 | CS02002 | Values/types — identity or standalone sequence range exhaustion (#1717) |
@@ -234,7 +235,7 @@ structured-carrier messages remain unprefixed.
 | COHSQLE046 | CS02046 | Values/types |
 | COHSQLE047 | CS02047 | Values/types |
 | COHSQLE048 | CS02048 | Values/types |
-| COHSQLE055 | CS02055 | Values/types |
+| COHSQLE055 | CS02055 | Incompatible value types, including JSONB containment and key operands, array operand or element types, and an array index, dimension or start argument of the wrong SQL type (42804) |
 | COHSQLE062 | CS02062 | Values/types |
 | COHSQLE063 | CS02063 | Values/types |
 | New (#1447) | CS02064 | Values/types — ALTER COLUMN TYPE old value, USING result, dependent DEFAULT or generation expression has no assignment cast (42804) |
@@ -270,6 +271,9 @@ structured-carrier messages remain unprefixed.
 | New (#1798) | CS02094 | Invalid SQL/JSON datetime method input, source type or time precision, or a datetime outside the JSON rendering range (22031/22008) |
 | New (#1798) | CS02095 | A SQL/JSON datetime conversion or comparison requires a session time zone (0A000) |
 | New (#1796) | CS02096 | Malformed one-dimensional array input, incompatible element types, an empty constructor without a cast, or an unsupported CLR array parameter shape |
+| New | CS02097 | A JSON object constructor or aggregate received a SQL NULL, array, JSON or JSONB key (22023 or 22004) |
+| New | CS02098 | A JSON object constructor or aggregate with UNIQUE KEYS received a duplicate coerced key (22030) |
+| New | CS02099 | ARRAY_POSITION requires a non-NULL initial position when the search reaches its start argument (22004) |
 | COHSQLE024 | CS03024 | Schema/constraints |
 | COHSQLE025 | CS03025 | Schema/constraints |
 | COHSQLE027 | CS03027 | Schema/constraints |
@@ -399,7 +403,7 @@ structured-carrier messages remain unprefixed.
 | New (#1630, SQ-P1) | CS05091 | Prohibited expression or non-immutable function in a partial-index predicate (42P17) |
 | New (#1630, SQ-P2) | CS05092 | Non-row-local ON CONFLICT inference predicate |
 | New (#1722) | CS05093 | SQL/JSON result cardinality or scalar-kind violation, invalid arithmetic or subscript operand, or item method operand that cannot be converted (22033/22034/22036/22038/2203B) |
-| New (#1722) | CS05094 | SQL/JSON path size, statement work, transient result memory or per-value JSONB normalization budget exceeded (54000) |
+| New (#1722) | CS05094 | SQL/JSON path size, statement work, transient result memory, JSONB operator work or memory, array operation work, or per-value JSONB normalization budget exceeded (54000) |
 | New (#1724, SQ-C1) | CS05095 | A streaming COPY consumer was given another statement kind |
 | New (#1724) | CS05096 | COPY TO requires the `sql.outbound-window` capability and consumer API |
 | New (#1792, SQ-J3 fix) | CS05097 | Syntactic or expanded target list exceeds 1,664 entries (54011); reports limit and attempted count |

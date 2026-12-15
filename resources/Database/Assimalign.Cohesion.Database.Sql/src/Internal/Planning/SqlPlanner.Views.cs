@@ -38,7 +38,7 @@ internal sealed partial class SqlPlanner
         var child = declaration.PlanOnce(query);
         var output = declaration.BindDerivedOutput(child, create.View.TableName, create.Columns, query).Columns;
         if (output.Any(column => column.Type.Type == DatabaseType.Array) ||
-            SqlViewQuery.Nodes(query).Any(node => node is SqlArrayExpression or SqlCastExpression { TargetTypeInfo.Type: DatabaseType.Array }))
+            SqlViewQuery.Nodes(query).Any(UsesArraySyntax))
         { throw new SqlPlanningException("CK00001", ErrorMessages.ArrayUnsupported); }
         if (output.Select(column => column.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count() != output.Count) { throw ViewError(ErrorMessages.ViewDuplicateColumns); }
         var expanded = new StringBuilder(text);

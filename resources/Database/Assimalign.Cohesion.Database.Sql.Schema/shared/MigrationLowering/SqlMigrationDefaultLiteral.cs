@@ -220,6 +220,14 @@ internal static class SqlMigrationDefaultLiteral
             function.Arguments.Concat(function.OrderBy.Select(key => key.Expression)),
         SqlCollateExpression or SqlBinaryExpression or SqlUnaryExpression or SqlDistinctExpression or SqlBooleanTestExpression or SqlIsJsonExpression or SqlIsNullExpression or SqlBetweenExpression
             or SqlInExpression or SqlQuantifiedComparisonExpression or SqlLikeExpression or SqlCaseExpression or SqlCastExpression => Operands(expression),
+        SqlArraySubscriptExpression subscript => (subscript.LowerBound, subscript.UpperBound) switch
+        {
+            ({ } lower, { } upper) => new[] { subscript.Operand, lower, upper },
+            ({ } lower, null) => new[] { subscript.Operand, lower },
+            (null, { } upper) => new[] { subscript.Operand, upper },
+            _ => new[] { subscript.Operand },
+        },
+        SqlQuantifiedArrayComparisonExpression quantified => new[] { quantified.Operand, quantified.Array },
         _ => [],
     };
 

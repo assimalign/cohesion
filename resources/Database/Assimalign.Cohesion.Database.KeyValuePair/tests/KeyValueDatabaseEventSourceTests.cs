@@ -180,7 +180,10 @@ public sealed class KeyValueDatabaseEventSourceTests
                 recovered.DataStorage.GetOwnerIndexPages(registration.ObjectId).ShouldBe(primaryPages);
                 recovered.Catalog.GetIndexRegistrations().ShouldHaveSingleItem().ShouldBe(registration);
                 await using (var reader = await recovered.CreateSessionAsync(guard.Token))
-                { (await recovered.GetAsync(reader, "k"u8.ToArray(), cancellationToken: guard.Token)).ShouldNotBeNull().Value.ToArray().ShouldBe("v"u8.ToArray()); }
+                {
+                    (await recovered.GetAsync(reader, "k"u8.ToArray(), cancellationToken: guard.Token)).ShouldNotBeNull().Value.ToArray().ShouldBe("v"u8.ToArray());
+                    await KeyValueStatisticsTests.AssertMatchesScanAsync(reader, guard.Token);
+                }
                 await recovered.DisposeAsync();
             }
         }

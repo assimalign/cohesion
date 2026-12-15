@@ -129,8 +129,17 @@
   <data name="JsonbValueBudget" xml:space="preserve">
     <value>JSONB normalization exceeds the work or memory limit for one value.</value>
   </data>
+  <data name="JsonbContainmentOperands" xml:space="preserve">
+    <value>Operator {0} requires two JSONB operands or two arrays of the same element type.</value>
+  </data>
+  <data name="JsonbExistsOperands" xml:space="preserve">
+    <value>Operator {0} requires a JSONB left operand and a text key.</value>
+  </data>
+  <data name="JsonbKeyArrayOperands" xml:space="preserve">
+    <value>Operator {0} requires a JSONB left operand and TEXT[] or a JSONB array of strings and nulls on the right.</value>
+  </data>
   <data name="JsonPathBudget" xml:space="preserve">
-    <value>SQL/JSON path work or result exceeds the statement budget.</value>
+    <value>SQL/JSON work or result exceeds the statement budget.</value>
   </data>
   <data name="JsonPathInvalid" xml:space="preserve">
     <value>Invalid SQL/JSON path syntax.</value>
@@ -1225,6 +1234,18 @@
   <data name="ArrayCount" xml:space="preserve"><value>An array can contain at most 65,535 elements.</value></data>
   <data name="InvalidArray" xml:space="preserve"><value>Invalid one-dimensional SQL array or incompatible element type.</value></data>
   <data name="ArrayUnsupported" xml:space="preserve"><value>This operation does not support SQL arrays.</value></data>
+  <data name="ArrayOperandTypes" xml:space="preserve"><value>Array operands and elements must have compatible SQL types.</value></data>
+  <data name="ArrayIndexType" xml:space="preserve"><value>An array index, dimension or start position must be coercible to INTEGER.</value></data>
+  <data name="ArrayPositionNullStart" xml:space="preserve"><value>The initial position for ARRAY_POSITION must not be NULL (SQLSTATE 22004).</value></data>
   <data name="EmptyArray" xml:space="preserve"><value>An empty ARRAY constructor requires an explicit array cast.</value></data>
   <data name="InvalidArrayParameter" xml:space="preserve"><value>Invalid SQL array cell for parameter '{0}'.</value></data>
+  <data name="JsonConstructorOrdinaryCall" xml:space="preserve"><value>ordinary function call</value></data>
+  <data name="JsonConstructorPairedArguments" xml:space="preserve"><value>alternating keys and values</value></data>
+  <data name="JsonConstructorUnknownArgument" xml:space="preserve"><value>an untyped literal</value></data>
+  <data name="JsonConstructorReturning" xml:space="preserve"><value>JSON constructors support RETURNING JSON, JSONB, TEXT, VARCHAR, CHAR or BYTEA.</value></data>
+  <data name="JsonConstructorNullKey" xml:space="preserve"><value>A JSON object key cannot be SQL NULL.</value></data>
+  <data name="JsonConstructorKeyType" xml:space="preserve"><value>A JSON object key must be a non-JSON scalar.</value></data>
+  <data name="JsonConstructorDuplicateKey" xml:space="preserve"><value>Duplicate JSON object key: {0}.</value></data>
+  <data name="JsonAggregateDistinctType" xml:space="preserve"><value>JSON has no ordering operator for DISTINCT or ORDER BY in a JSON aggregate.</value></data>
+  <data name="JsonAggregateWindowModifiers" xml:space="preserve"><value>DISTINCT and aggregate ORDER BY are not supported in windowed JSON aggregation.</value></data>
 </root>

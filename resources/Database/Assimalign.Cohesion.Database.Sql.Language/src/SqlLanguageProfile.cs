@@ -73,6 +73,13 @@ public static class SqlLanguageProfile
         "NEXTVAL", "CURRVAL", "SETVAL", "LASTVAL",
         // UUID
         "GEN_RANDOM_UUID",
+        // Array
+        "CARDINALITY", "ARRAY_LENGTH", "ARRAY_POSITION", "ARRAY_POSITIONS",
+        "ARRAY_APPEND", "ARRAY_PREPEND", "ARRAY_CAT", "ARRAY_REMOVE", "ARRAY_REPLACE",
+        "ARRAY_TO_STRING", "STRING_TO_ARRAY",
+        // JSON construction
+        "TO_JSONB", "JSONB_BUILD_OBJECT", "JSONB_BUILD_ARRAY", "JSON_OBJECT", "JSON_ARRAY",
+        "JSONB_AGG", "JSONB_OBJECT_AGG", "JSON_OBJECTAGG", "JSON_ARRAYAGG",
     ];
 
     private static readonly string[] _clauses =

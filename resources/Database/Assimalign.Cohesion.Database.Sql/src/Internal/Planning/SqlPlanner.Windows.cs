@@ -39,6 +39,10 @@ internal sealed partial class SqlPlanner
             SqlBetweenExpression x => ContainsWindow(x.Operand) || ContainsWindow(x.Low) || ContainsWindow(x.High),
             SqlLikeExpression x => ContainsWindow(x.Operand) || ContainsWindow(x.Pattern) || x.Escape is not null && ContainsWindow(x.Escape),
             SqlQuantifiedComparisonExpression x => ContainsWindow(x.Operand),
+            SqlQuantifiedArrayComparisonExpression x => ContainsWindow(x.Operand) || ContainsWindow(x.Array),
+            SqlArraySubscriptExpression x => ContainsWindow(x.Operand) ||
+                x.LowerBound is not null && ContainsWindow(x.LowerBound) || x.UpperBound is not null && ContainsWindow(x.UpperBound),
+            SqlArrayExpression x => Any(x.Elements),
             SqlInExpression x => ContainsWindow(x.Operand) || Any(x.Values),
             SqlLogicalExpression x => Any(x.Operands),
             SqlFunctionCallExpression x => Any(x.Arguments) || AnyOrder(x.OrderBy) || x.Filter is not null && ContainsWindow(x.Filter),
@@ -339,6 +343,10 @@ internal sealed partial class SqlPlanner
 
     private SqlGroupAggregate BindWindowAggregate(SqlFunctionCallExpression call, SqlExpressionEvaluator scope)
     {
+        if ((call.Quantifier == SqlSetQuantifier.Distinct || call.OrderBy.Count != 0) &&
+            _functions.Catalog.GetOverloads(call.FunctionName).FirstOrDefault() is SqlJsonAggregateFunction json &&
+            SqlFunctionResolver.AcceptsShape(json, call.Arguments))
+        { throw new SqlPlanningException("CS05032", ErrorMessages.JsonAggregateWindowModifiers, call.Location); }
         if (call.Quantifier == SqlSetQuantifier.Distinct)
         { throw new SqlUnsupportedQueryException(ErrorMessages.WindowDistinctAggregate, location: call.Location); }
         CheckCall(call, _functions.Catalog);
@@ -361,10 +369,11 @@ internal sealed partial class SqlPlanner
             arguments[0] = scope.Bind(call.Arguments[0], out collation);
             for (int i = 1; i < arguments.Length; i++) { arguments[i] = scope.Bind(call.Arguments[i]); }
         }
+        else if (function is SqlJsonAggregateFunction) { arguments = scope.BindJsonConstructorArguments(call.Arguments); collation = default; }
         else { arguments = scope.BindArguments(call.Arguments, out collation, statisticsInput: function is SqlStatisticsFunction); }
         scope.BindParameterCoercions(function, arguments, collation);
         return new(call, function, arguments, SqlFunctionResolver.CoercionTargets(function, arguments.Length), collation,
-            _functions.Database, BindOrdering(call.OrderBy, scope), [], call.Filter is null ? null : scope.BindPredicate(call.Filter))
+            _functions.Database, BindOrdering(call.OrderBy, scope, jsonAggregate: function is SqlJsonAggregateFunction), [], call.Filter is null ? null : scope.BindPredicate(call.Filter))
         { ReturnsJsonbElement = scope.ReturnsApplicationJsonbElement(function, call) };
     }
 

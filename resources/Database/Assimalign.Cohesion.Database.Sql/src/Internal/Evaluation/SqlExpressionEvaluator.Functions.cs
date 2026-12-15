@@ -180,6 +180,11 @@ internal sealed partial class SqlExpressionEvaluator
                 window.Function.FunctionName.ToUpperInvariant() is "FIRST_VALUE" or "LAST_VALUE" or "NTH_VALUE"
                 => OutputTypeInfo(window.Function.Arguments[0]),
             SqlArrayExpression array => new DatabaseTypeInfo(DatabaseType.Array, elementType: ArrayElement(array)),
+            SqlArraySubscriptExpression subscript => ElementOf(subscript.Operand) is { } element
+                ? subscript.IsSlice ? ArrayType(element) : element : null,
+            SqlBinaryExpression { Operator: SqlBinaryOperator.Concat } concat when
+                StaticTypeOf(concat.Left) == DatabaseType.Array || StaticTypeOf(concat.Right) == DatabaseType.Array
+                => ArrayType(ArrayConcatType(concat).Element),
             SqlParameterExpression parameter when TryGetParameterValue(parameter, out var value) && value is SqlArray supplied
                 => new DatabaseTypeInfo(DatabaseType.Array, elementType: supplied.Element),
             SqlColumnReferenceExpression column => ColumnMetadata(column).Type,
@@ -193,7 +198,10 @@ internal sealed partial class SqlExpressionEvaluator
             SqlFunctionCallExpression call when call.FunctionName.Equals("NULLIF", StringComparison.OrdinalIgnoreCase)
                 => call.Arguments.Count == 0 ? null : OutputTypeInfo(call.Arguments[0]),
             SqlFunctionCallExpression call when !SqlStandardLibrary.IsEvaluatorForm(call.FunctionName)
-                && ResolveFunction(call) is { ReturnType.IsPseudo: false } function => function.ReturnType.Storage,
+                && ResolveFunction(call) is { ReturnType.IsPseudo: false } function
+                => function is SqlArrayFunction && function.ReturnType.Storage.Type == DatabaseType.Array &&
+                    function.Name is not ("ARRAY_POSITIONS" or "STRING_TO_ARRAY")
+                    ? ArrayType(ArrayFunctionElement(call, function.Name)) : function.ReturnType.Storage,
             _ => null,
         };
     }
@@ -224,8 +232,8 @@ internal sealed partial class SqlExpressionEvaluator
         return common;
     }
 
-    private static bool SameOutputTypeInfo(DatabaseTypeInfo first, DatabaseTypeInfo? next)
-        => next is not null && first.Type == next.Type && first.ElementType?.Type == next.ElementType?.Type && first.MaxLength == next.MaxLength
+    internal static bool SameOutputTypeInfo(DatabaseTypeInfo? first, DatabaseTypeInfo? next)
+        => first is null ? next is null : next is not null && first.Type == next.Type && first.ElementType?.Type == next.ElementType?.Type && first.MaxLength == next.MaxLength
             && first.Precision == next.Precision && first.Scale == next.Scale;
 
     /// <summary>Preserves a domain only when every result branch has that same type identity.</summary>
@@ -323,6 +331,8 @@ internal sealed partial class SqlExpressionEvaluator
             case SqlCollateExpression collate:
                 return StaticTypeOf(collate.Operand);
             case SqlArrayExpression: return DatabaseType.Array;
+            case SqlArraySubscriptExpression subscript:
+                return subscript.IsSlice ? DatabaseType.Array : ElementOf(subscript.Operand)?.Type ?? DatabaseType.Null;
             case SqlCastExpression cast:
                 return cast.TargetTypeInfo?.Type ?? TryResolveCastTarget(cast)?.Storage.Type ?? DatabaseType.Null;
             case SqlUnaryExpression { Operator: SqlUnaryOperator.Not }:
@@ -336,8 +346,9 @@ internal sealed partial class SqlExpressionEvaluator
                     DatabaseType.Float32 => DatabaseType.Float64,
                     var type => type,
                 };
-            case SqlBinaryExpression { Operator: SqlBinaryOperator.Concat }:
-                return DatabaseType.String;
+            case SqlBinaryExpression { Operator: SqlBinaryOperator.Concat } concat:
+                return StaticTypeOf(concat.Left) == DatabaseType.Array || StaticTypeOf(concat.Right) == DatabaseType.Array
+                    ? DatabaseType.Array : DatabaseType.String;
             case SqlBinaryExpression { Operator: SqlBinaryOperator.Add or SqlBinaryOperator.Subtract or SqlBinaryOperator.Multiply
                 or SqlBinaryOperator.Divide or SqlBinaryOperator.Modulo } arithmetic:
                 return ArithmeticType(arithmetic.Operator, StaticTypeOf(arithmetic.Left), StaticTypeOf(arithmetic.Right));
@@ -347,7 +358,7 @@ internal sealed partial class SqlExpressionEvaluator
             case SqlBinaryExpression bitwise when SqlBitwise.IsBinary(bitwise.Operator):
                 return SqlBitwise.ResultType(bitwise.Operator, StaticTypeOf(bitwise.Left), StaticTypeOf(bitwise.Right));
             case SqlBinaryExpression or SqlLogicalExpression or SqlDistinctExpression or SqlBooleanTestExpression or SqlIsJsonExpression or SqlIsNullExpression or SqlBetweenExpression
-                or SqlInExpression or SqlQuantifiedComparisonExpression or SqlLikeExpression or SqlExistsExpression:
+                or SqlInExpression or SqlQuantifiedComparisonExpression or SqlQuantifiedArrayComparisonExpression or SqlLikeExpression or SqlExistsExpression:
                 return DatabaseType.Boolean;
             case SqlSubqueryExpression:
                 return _subquerySlots is not null && _subquerySlots.TryGetValue(expression, out var slot) ? slot.Type : DatabaseType.Null;
@@ -450,7 +461,7 @@ internal sealed partial class SqlExpressionEvaluator
                     TypeArguments(arguments, types, overloads);
                 }
 
-                var function = SqlFunctionResolver.Choose(call.FunctionName, overloads, arguments, needed ? types : default);
+                var function = ResolveJsonOverload(call, SqlFunctionResolver.Choose(call.FunctionName, overloads, arguments, needed ? types : default));
                 if (!function.ReturnType.IsPseudo)
                 {
                     typed = (function, function.ReturnType.Storage.Type);
@@ -484,12 +495,12 @@ internal sealed partial class SqlExpressionEvaluator
         SqlFunctionResolver.CheckArity(call.FunctionName, overloads, arguments);
         if (!SqlFunctionResolver.NeedsArgumentTypes(overloads, arguments))
         {
-            return SqlFunctionResolver.Choose(call.FunctionName, overloads, arguments, default);
+            return ResolveJsonOverload(call, SqlFunctionResolver.Choose(call.FunctionName, overloads, arguments, default));
         }
 
         Span<DatabaseType> types = arguments.Count <= 16 ? stackalloc DatabaseType[arguments.Count] : new DatabaseType[arguments.Count];
         TypeArguments(arguments, types, overloads);
-        return SqlFunctionResolver.Choose(call.FunctionName, overloads, arguments, types);
+        return ResolveJsonOverload(call, SqlFunctionResolver.Choose(call.FunctionName, overloads, arguments, types));
     }
 
     /// <summary>Types a call's arguments, each once.</summary>

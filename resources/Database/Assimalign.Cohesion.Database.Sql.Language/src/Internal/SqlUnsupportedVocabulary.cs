@@ -40,8 +40,6 @@ internal static class SqlUnsupportedVocabulary
         new("COLLATION", "user-defined collations (CREATE COLLATION)", SqlWordPosition.Rule),
         new("FULLTEXT", "collation-aware full-text indexes", SqlWordPosition.Rule),
         new("WITHIN", "WITHIN GROUP", SqlWordPosition.Rule),
-        new("ANY", "ANY array comparison", SqlWordPosition.Rule),
-        new("SOME", "SOME array comparison", SqlWordPosition.Rule),
     ];
 
     /// <summary>Whether a name is a recognized function that does not execute.</summary>

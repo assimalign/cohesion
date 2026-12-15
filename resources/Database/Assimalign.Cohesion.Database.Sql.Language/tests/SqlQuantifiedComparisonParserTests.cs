@@ -41,9 +41,6 @@ public sealed class SqlQuantifiedComparisonParserTests
     [InlineData("UPDATE t SET a = 1 = ANY (SELECT b FROM u);", "SUBQUERY in UPDATE")]
     [InlineData("INSERT INTO t VALUES (1 = SOME (SELECT b FROM u));", "SUBQUERY in INSERT VALUES")]
     [InlineData("DELETE FROM t RETURNING 1 = ALL (SELECT b FROM u);", "SUBQUERY in RETURNING")]
-    [InlineData("SELECT 1 = ANY (1, 2);", "ANY array comparison")]
-    [InlineData("SELECT 1 = ALL (@values);", "ALL array comparison")]
-    [InlineData("SELECT 1 = SOME ((@values));", "SOME array comparison")]
     [InlineData("SELECT (1,2) = ANY (SELECT a,b FROM t);", "row")]
     public void Parse_ExcludedForm_ShouldRetainUnsupportedDiagnostic(string sql, string construct)
     {

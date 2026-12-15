@@ -248,6 +248,8 @@ public sealed class SqlFunctionArityTests : IDisposable
 
         // These names use ordinary identifier-call syntax so persisted identifiers remain bare.
         declared.UnionWith(["REGEXP_LIKE", "REGEXP_COUNT", "REGEXP_INSTR", "REGEXP_REPLACE", "REGEXP_SUBSTR"]);
+        declared.UnionWith(["CARDINALITY", "ARRAY_LENGTH", "ARRAY_POSITION", "ARRAY_POSITIONS", "ARRAY_APPEND",
+            "ARRAY_PREPEND", "ARRAY_CAT", "ARRAY_REMOVE", "ARRAY_REPLACE", "ARRAY_TO_STRING", "STRING_TO_ARRAY"]);
 
         // Act
         var functions = SqlFunctionCatalog.Standard.ToArray();
@@ -271,7 +273,7 @@ public sealed class SqlFunctionArityTests : IDisposable
                     stateFailure.Diagnostics.Single().Code.ShouldBe("CS04069");
                     continue;
                 }
-                var values = function.Parameters.Select((parameter, index) => SqlValue.FromObject(
+                var values = function is SqlArrayFunction ? ArrayInputs(function) : function.Parameters.Select((parameter, index) => SqlValue.FromObject(
                     function.Name == "DATE_TRUNC" ? index == 0 ? (object)"day" : new DateOnly(2024, 1, 1) :
                     parameter == SqlType.Integer ? (object)1 :
                     parameter == SqlType.Text ? (object)"x" : 2L)).ToArray();
@@ -284,6 +286,19 @@ public sealed class SqlFunctionArityTests : IDisposable
             string arguments = string.Join(", ", Enumerable.Repeat("-1", count));
             Should.NotThrow(() => evaluator.Evaluate(ParseProjection($"COALESCE({arguments})"), []), $"COALESCE/{count}");
         }
+    }
+
+    private static SqlValue[] ArrayInputs(SqlFunction function)
+    {
+        var array = SqlArray.Create(SqlArrayFunction.IntegerElement, new int?[] { 1, null, 2 });
+        return function.Parameters.Select((_, index) => SqlValue.FromObject(function.Name switch
+        {
+            "STRING_TO_ARRAY" => index == 0 ? "a,b" : ",",
+            "ARRAY_CAT" => array,
+            "ARRAY_PREPEND" => index == 1 ? array : (object)1,
+            "ARRAY_TO_STRING" => index == 0 ? array : (object)",",
+            _ => index == 0 ? array : (object)1,
+        })).ToArray();
     }
 
     /// <summary>
@@ -307,15 +322,22 @@ public sealed class SqlFunctionArityTests : IDisposable
             {
                 "STRING_AGG" => "STRING_AGG(CAST(age AS TEXT), ',' ORDER BY age)",
                 "LISTAGG" => "LISTAGG(CAST(age AS TEXT), ',') WITHIN GROUP (ORDER BY age)",
+                "JSONB_AGG" => "JSONB_AGG(age ORDER BY age)::TEXT",
+                "JSONB_OBJECT_AGG" => "JSONB_OBJECT_AGG(age, age)::TEXT",
+                "JSON_ARRAYAGG" => "JSON_ARRAYAGG(age ORDER BY age)",
+                "JSON_OBJECTAGG" => "JSON_OBJECTAGG(age : age RETURNING JSONB)::TEXT",
                 "BOOL_AND" or "BOOL_OR" or "EVERY" => $"{name}(age > 0)",
                 "STDDEV" or "STDDEV_POP" or "STDDEV_SAMP" or "VARIANCE" or "VAR_POP" or "VAR_SAMP" => $"{name}(1)",
                 _ => $"{name}(age)",
             }))} FROM t;")).ShouldHaveSingleItem();
 
         // Assert: AVG, COUNT, MAX, MIN, SUM over 36, -45 and 41.
-        aggregates.ShouldBe(["AVG", "BOOL_AND", "BOOL_OR", "COUNT", "EVERY", "LISTAGG", "MAX", "MIN",
+        aggregates.ShouldBe(["AVG", "BOOL_AND", "BOOL_OR", "COUNT", "EVERY",
+            "JSONB_AGG", "JSONB_OBJECT_AGG", "JSON_ARRAYAGG", "JSON_OBJECTAGG", "LISTAGG", "MAX", "MIN",
             "STDDEV", "STDDEV_POP", "STDDEV_SAMP", "STRING_AGG", "SUM", "VARIANCE", "VAR_POP", "VAR_SAMP"]);
-        row.ShouldBe(new object?[] { 32m / 3m, false, true, 3L, false, "-45,36,41", 41, -45,
+        row.ShouldBe(new object?[] { 32m / 3m, false, true, 3L, false, "[-45, 36, 41]",
+            """{"36": 36, "41": 41, "-45": -45}""", "[-45, 36, 41]", """{"36": 36, "41": 41, "-45": -45}""",
+            "-45,36,41", 41, -45,
             0m, 0m, 0m, "-45,36,41", 32m, 0m, 0m, 0m });
     }
 

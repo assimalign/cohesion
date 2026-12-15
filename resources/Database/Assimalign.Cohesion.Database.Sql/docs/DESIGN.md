@@ -34,6 +34,61 @@ The engine reads the row to recover original elements from a lossy key.
 Hash joins, grouping, DISTINCT and set operations use the same scalar
 comparison and hashing rules for each element.
 
+## Array subscripts, predicates and functions
+
+Subscripts and quantified comparisons have separate language and bound nodes.
+Array construction, type names, and quantified subqueries keep their own grammar.
+The new nodes expose their children to validation, correlation, aggregation,
+ordering and the mirrored migration walk. Slice bounds clamp to the value's
+one-based extent. Array subscripts and search use PostgreSQL
+[REL_16_15](https://github.com/postgres/postgres/tree/REL_16_15) as the reference.
+A separate pair of PostgreSQL fixture files covers scalar types, array states,
+mixed numeric types, the comparison folds and JSONB text-array key operands.
+
+The binder resolves the array element type and binds comparison collation once.
+Containment and overlap reuse scalar identity and ignore NULL elements during
+matching. Quantified comparisons stop after the first deciding comparison and
+return the empty OR or AND identity before applying scalar NULL propagation.
+`= ANY (array)` is residual. The existing seek paths use a single equality
+prefix or range, and a separate ordinary comparison can still choose one.
+No seek key is derived from the current array parameter. The array functions
+register in the scalar library. Their binding retains the resolved element type
+even when the runtime array and all appended or prepended elements are NULL.
+An explicit NULL start raises CS02099 (22004) when `array_position` reaches
+its start argument.
+
+Partial-index implication accepts structural identity after column binding.
+Constructors, subscript bounds, collation, resolved element types, function forms
+and quantifiers participate in identity. Array predicates provide no inferred
+range or containment relationship. A mandatory restriction can prove that a
+nullable input contributes no passing null-extended row under these rules.
+
+| Expression | NULL rejection when a source operand becomes NULL |
+| --- | --- |
+| `@>`, `<@`, `&&`, JSONB `?`, `?\|`, `?&` | Either operand. |
+| `x op ANY (a)`, `x op SOME (a)` | Both array and scalar positions. An empty array still gives false with a NULL scalar. |
+| `x op ALL (a)` | Array position. An empty array gives true even with a NULL scalar. |
+| `a[i]` and `a[i:j]` | The array and each supplied bound propagate NULL through a strict comparison or IS NOT NULL. |
+| Array `\|\|` | Either operand can be NULL and yield a present array. Two null-extended array operands produce NULL. |
+
+The flat two-input LEFT path can become INNER when the complete WHERE term
+proves rejection and evaluating the absent row has no other work that could
+fail. The simplification recognizes direct strict and quantified comparisons and
+simple subscript or same-column array-concat NULL tests. More complex Boolean
+terms, potentially failing comparands and normalized join trees keep their
+written boundary. This preserves work and errors that evaluating a synthesized
+row could otherwise expose.
+
+Result construction charges the existing scalar statement ledger for work,
+live buffers and the result. The count check uses CK02007, grant exhaustion
+uses CS05067 and excessive scanning work uses CS05094. The builder observes
+cancellation while examining or copying elements, and releases temporary grants
+on completion or failure. The row collector or consumer owns a returned value.
+Storage format 44 and the existing array cell and catalog descriptors carry the
+results. Partial predicates and scalar SQL function bodies persist canonical
+expression text. Table CHECK, DEFAULT, generation and view admission retain
+their array refusals.
+
 ## Set-operation and nested-loop stage spooling (#1789)
 
 The combined window/set/join, shared-CTE, CTAS and INSERT SELECT corpus pins an independently
@@ -3309,11 +3364,10 @@ for compared incompatible non-NULL values and left explicit COLLATE precedence.
 The Boolean result carries no text collation. Child width validation reuses CS05013;
 name errors retain CS01015. No diagnostic identity is allocated.
 Query walkers include the body for functions, aggregate levels, CTE reachability,
-view equivalence and provisioning admission. Row values, arrays and the previously
-excluded expression positions stay excluded. ANY/SOME retain their contextual
-vocabulary rows for array refusals and stable persisted identifier quoting, so
-no persisted contract or wire version changes. No public interface, construction
-bridge, assembly grant or project reference is added.
+view equivalence and provisioning admission. The subquery form retains its
+existing position restrictions. ANY and SOME remain contextual names and
+keep their persisted identifier quoting. Array comparisons use a separate
+expression node and the scalar rules described above.
 
 ## WITH RECURSIVE binding and fixpoints (#1719, SQ-R1/SQ-R2)
 
@@ -10251,6 +10305,43 @@ A key-only projection cannot recover the original scale. Heap and INCLUDE payloa
 retain it, as do spilled hash groups and sort rows. The dialect specifies how to
 apply the count, type, member and number comparisons in order.
 
+## JSONB containment and existence
+
+Containment and existence bind to ordinary binary expression nodes and return
+BOOLEAN with strict SQL NULL propagation. Binding checks operand SQL types as
+for JSONB comparisons. Evaluation reads admitted JSONB cells and gets each
+parameter through its existing bound operand. The JSONB key-array signature
+accepts strings and JSON null entries, which correspond to PostgreSQL's text
+array elements and skipped nulls.
+
+Containment compares canonical object members with a merge walk in their
+decoded length and UTF-8 order. It searches arrays for an independent match
+for each required element and descends only through matching containers. The
+root scalar exception searches only the immediate children of a root array.
+Canonical escaping makes byte equality sufficient for two JSONB strings.
+Canonical decimal numbers drop their display scale when matched, the same
+numeric identity used by the structural comparator. Existence checks names
+and string elements with ordinal equality. [PostgreSQL 16.15 `jsonb_op.c`](https://github.com/postgres/postgres/blob/REL_16_15/src/backend/utils/adt/jsonb_op.c#L19-L149) · [PostgreSQL 16.15 `JsonbDeepContains`](https://github.com/postgres/postgres/blob/REL_16_15/src/backend/utils/adt/jsonb_util.c#L1057-L1295).
+
+The statement's SQL/JSON scope reserves document and comparison workspace
+and releases it when the operator returns. Document bytes, visited elements
+and comparison lengths count toward the shared one-million-visit work limit. That limit also
+bounds repeated array searches, and work charging checks cancellation. The
+JSONB reader's 128-level limit bounds recursion through both operands.
+
+The syntax renderer writes the operator with its generic precedence. The same
+canonical SQL fields persist the expression for views, defaults, generation,
+CHECK, partial predicates and SQL function bodies. Partial-index implication
+compares the bound operator and both operands through existing expression
+identity, including representation and parameter provenance. Seek predicates,
+comparison inference and join keys admit only their existing comparison
+operators. A JSONB operator inside an ordinary comparison operand also stays
+in the residual. The function binder retains this information for SQL function
+bodies and propagates it through stored calls, so constant folding and index
+bound evaluation leave those calls to execution. Identical predicate identity can make a partial index eligible
+for a separate seek key. The existing plan cache's operator whitelist routes
+these expressions through ordinary binding and execution.
+
 ## SQL/JSON path execution (#1722, #1798)
 
 `SqlJsonFunctionExpression.Passing` holds ordered pairs of names and SQL
@@ -10348,6 +10439,38 @@ method cases in the engine test suite derive their expectations from
 [PostgreSQL 17.11 path execution](https://github.com/postgres/postgres/blob/REL_17_11/src/backend/utils/adt/jsonpath_exec.c)
 and [SQL behavior evaluation](https://github.com/postgres/postgres/blob/REL_17_11/src/backend/executor/execExprInterp.c).
 
+
+## JSON constructors and aggregates
+
+A SQL/JSON call carries its clauses in the function-call node. The ordinary
+argument, ordering and FILTER walks serve grouping, binding, persisted call
+identities and migration lowering. JSON_ARRAY with a subquery lowers to a
+scalar subquery over JSON_ARRAYAGG. Its derived column list enforces one output
+column after projection expansion.
+
+The function catalog exposes native scalar and aggregate signatures. Binding
+resolves the JSON return family and records the input types and decimal scale
+needed to serialize each argument. Explicit output types use the same
+character width rules as explicit casts. SQL arguments stay in the normal
+execution tree. Parameter contents are never folded into constructor plans.
+The selected aggregate uses the regular grouping and window stages, including
+their ordering, DISTINCT and FILTER paths. Structural comparison includes the
+constructor clauses so that different output and null policies keep separate
+states.
+
+The writer keeps SQL text spelling for JSON results, uses the existing
+normalizer for JSONB results, and tracks coerced keys with ordinal equality
+when uniqueness is requested. A group owns the writer and key set. The
+statement ledger admits builder growth, retained keys, final rendering and
+JSONB normalization scratch. State is released after group completion or
+window frame replacement, and statement teardown releases outstanding charges.
+The normalizer retains its independent per-value admission cap.
+
+The writer reads each SQL array's element descriptor, including its decimal
+scale and JSON identity, and passes elements through scalar serialization. It
+charges each element visit to the statement work limit. The existing builder and
+scalar conversion reservations cover the output and scratch, and array keys
+raise CS02097 when evaluated.
 
 ## JSON access (#1722, SQ-N1)
 

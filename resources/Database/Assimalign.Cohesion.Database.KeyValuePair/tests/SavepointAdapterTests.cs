@@ -66,5 +66,6 @@ public sealed class SavepointAdapterTests
         // Assert
         (await image.GetAsync(reader, new byte[] { 1 }))!.Value.Value.ToArray().ShouldBe(new byte[] { commit ? (byte)3 : (byte)0 });
         (await image.GetAsync(reader, new byte[] { 2 })).HasValue.ShouldBe(commit);
+        await KeyValueStatisticsTests.AssertMatchesScanAsync(reader, CancellationToken.None);
     }
 }

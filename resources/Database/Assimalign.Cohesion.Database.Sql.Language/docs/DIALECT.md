@@ -2101,13 +2101,14 @@ Lexical errors are reported too. A string literal, quoted identifier or block
 comment without its closing delimiter would otherwise run to the end of the text
 as one token and swallow the clauses after it: `DELETE FROM t /* WHERE id = 1;`
 deleted every row. Each reports `CS00003` at its opening delimiter. A character
-outside the dialect, such as `?`, `§`, a backtick or a zero-width space,
+outside the dialect, such as a stray `?`, `§`, a backtick or a zero-width space,
 lexes as `TokenType.Unrecognized` and reports one `CS00003` at the character
 (#1101). It used to lex as a one-character identifier, so `SELECT * FROM t ?` bound
 `?` as an alias and ran, and `SELECT ? FROM t` returned a column named `?`. The
 statement now keeps only its command type: no alias, column or `NULL` placeholder
 is built around the character. An operand `?` receives the shared supported-form
-message, as does `:name`; a trailing stray `?` retains the generic character message.
+message, as does `:name`. A trailing stray `?` retains the generic character message.
+Infix `?` tests JSONB existence.
 A non-ASCII decimal digit, such as Arabic-Indic `٣` or fullwidth `１`, is a character
 outside the dialect too:
 only ASCII digits make a numeric literal. It used to lex as an integer, parse
@@ -3915,8 +3916,9 @@ skip NULL arguments before deduplication. Explicit `ALL` means the default. Dist
 state grows with the number of distinct values per group. Quantifiers cannot accompany
 `*` (CS00003); COUNT with several arguments still fails with CS01006.
 
-Every aggregate accepts an inner `ORDER BY`, including SUM whose result does not depend
-on ordering. Keys bind over the source row, may contain prepared subqueries, and use
+Ordinary aggregate calls accept an inner `ORDER BY`, including SUM whose result does
+not depend on ordering. The [SQL/JSON aggregate forms](#json-constructors-and-aggregates)
+have their own grammar. Keys bind over the source row, may contain prepared subqueries, and use
 ordinary expression rules: an integer is a constant, never a select-list ordinal.
 Sorting is stable, with NULL first in ASC and last in DESC. With DISTINCT, each key must
 structurally match an argument after column binding (CS05032 otherwise). Quantifiers
@@ -4125,10 +4127,11 @@ run once per statement, correlated children per outer frame. Child projection
 evaluation is not guaranteed to stop at a deciding comparison. Lazy CASE, COALESCE
 and Boolean branches skip unvisited correlated children.
 
-The existing 32-level subquery and whole-expression depth limits apply. Row values,
-quantified array comparisons and quantified subqueries in UPDATE SET, INSERT VALUES, RETURNING and
-LIMIT/OFFSET remain excluded. CHECK and DEFAULT refuse every subquery form. Row-value syntax retains CS00003; quantified array comparisons remain unsupported. ANY/SOME remain contextual identifier spellings and keep their
-existing canonical quoting. No disk or wire format changes.
+The existing 32-level subquery and whole-expression depth limits apply. Quantified
+subqueries in UPDATE SET, INSERT VALUES, RETURNING and LIMIT/OFFSET remain excluded.
+CHECK and DEFAULT refuse every subquery form. Row-value syntax retains CS00003.
+ANY and SOME remain contextual identifier spellings and keep their canonical quoting.
+[Quantified array comparisons](#one-dimensional-arrays) use the expression operand grammar.
 
 ## Subqueries and query-source inserts (#1021)
 
@@ -4738,8 +4741,15 @@ are ignored; normalized duplicates fail with CS01023, including on BEGIN, COMMIT
 and ROLLBACK, before transaction state changes. Unbound references fail
 with CS01020 before any row is read or written, including empty inputs. SQL
 GROUP BY compares parameter references by bare name. Operand `?` and `:name`
-report one CS00003 at their complete span and name the supported forms; a trailing
-stray `?` keeps its generic message. SQL `expr::type` uses the CAST target grammar and renders as `CAST(expr AS type)`.
+report CS00003 at their span and name the supported forms. A trailing stray `?`
+keeps its generic message, and numbered question-mark placeholders such as `?1`
+remain invalid. SQL recognizes `?`, `?|` and `?&` between expressions and
+recognizes `@>` and `<@` alongside named or positional parameters. For example,
+`a @> @p`, `a@>@p`, `@p @> a`, `a <@ @p` and `a<@@p` all use containment operators.
+`a<@p` still compares `a` with the parameter `@p` using `<`. Put a space after
+`<@` before a bare identifier or number. Each multi-character operator uses
+contiguous punctuation. SQL `expr::type` uses the CAST target grammar and renders
+as `CAST(expr AS type)`.
 ParameterConformanceTests, ParameterBindingTests and SqlParameterWireTests cover
 these rules without changing SQL request payloads.
 
@@ -4748,16 +4758,16 @@ these rules without changing SQL request payloads.
 | `OR`, then `AND` | Left |
 | `NOT` | Prefix |
 | `IS` tests and distinct predicates | Postfix tests and nonassociative binary predicates |
-| `=`, `<>`, `<`, `>`, `<=`, `>=` | Nonassociative |
+| `=`, `<>`, `<`, `>`, `<=`, `>=` | Nonassociative. A completed quantified comparison can feed a following comparison. |
 | `[NOT] BETWEEN`, `[NOT] IN`, `[NOT] LIKE`, `[NOT] ILIKE`, `[NOT] SIMILAR TO` | Nonassociative, except completed IN forms |
 | `ESCAPE` | Pattern predicate modifier |
-| Concatenation, bitwise operators including prefix `~`, JSON arrows, `~`, `~*`, `!~`, `!~*` | Generic operator level, binary forms associate left |
+| `\|\|`, bitwise operators including prefix `~`, JSON arrows, `@>`, `<@`, `&&`, `?`, `?\|`, `?&`, `~`, `~*`, `!~`, `!~*` | Generic operator level, binary forms associate left |
 | Binary `+`, `-` | Left |
 | `*`, `/`, `%` | Left |
 | `^` | Left |
 | `COLLATE` | Left |
 | Unary `-`, `+` | Prefix |
-| Postfix cast `::`, primary expressions | Tightest |
+| Postfix cast `::`, array subscript `[ ]`, primary expressions | Tightest. Parenthesize a cast result before subscripting it. |
 
 This follows PostgreSQL's [operator precedence](https://www.postgresql.org/docs/16/sql-syntax-lexical.html#SQL-PRECEDENCE).
 Compared with the earlier ladder, IS moves below comparison, BETWEEN/IN/LIKE
@@ -5324,6 +5334,64 @@ effective collation. PostgreSQL has no ordinary JSON equality operator.
 
 These rules follow PostgreSQL 16.15. [Container and scalar comparison and object ordering](https://github.com/postgres/postgres/blob/7d3e000c5961a544302072058a1184e9a588837b/src/backend/utils/adt/jsonb_util.c#L193-L306) · [Numeric input and JSONB output](https://github.com/postgres/postgres/blob/7d3e000c5961a544302072058a1184e9a588837b/src/backend/utils/adt/jsonb.c#L390-L620) · [String escaping](https://github.com/postgres/postgres/blob/7d3e000c5961a544302072058a1184e9a588837b/src/backend/utils/adt/json.c#L1635-L1694).
 
+### JSONB containment and existence
+
+| Form | Result |
+| --- | --- |
+| `doc @> candidate` | The JSONB document contains the JSONB candidate |
+| `candidate <@ doc` | The JSONB candidate is contained in the JSONB document |
+| `doc ? key` | The JSONB document has the text key or string at its root |
+| `doc ?\| keys` | The JSONB document has at least one of the supplied keys |
+| `doc ?& keys` | The JSONB document has all of the supplied keys |
+
+All five return BOOLEAN and propagate SQL NULL from either operand. For
+containment, an object matches each right-hand key and recursively contains its
+value. An array matches each right-hand array element against any containing
+element. Order and duplicates are irrelevant, and the same left element can
+match more than one right element. An array can also contain a scalar at the
+root by matching an immediate element. Nested comparisons require matching
+kinds, so `JSONB '{"a":[1]}' @> JSONB '{"a":1}'` is false. Scalar containment
+requires equality within the same kind. Numbers compare by exact numeric value,
+and strings compare by their decoded code points. JSON null is a scalar value
+distinct from SQL NULL. [PostgreSQL 16.15 `jsonb_op.c`](https://github.com/postgres/postgres/blob/REL_16_15/src/backend/utils/adt/jsonb_op.c#L19-L149) · [PostgreSQL 16.15 `JsonbDeepContains`](https://github.com/postgres/postgres/blob/REL_16_15/src/backend/utils/adt/jsonb_util.c#L1057-L1295).
+
+Existence checks object keys, string elements of root arrays and root string
+scalars. Matching is case-sensitive, uses the decoded Unicode spelling and
+ignores SQL text collation. Key matches do not descend into containers or
+inspect object values. `?` accepts TEXT and CHAR with the ordinary CHAR-to-text
+trailing-space rule. For `?|` and `?&`, use `TEXT[]` such as `ARRAY['a','b',NULL]`.
+Character arrays use the ordinary conversion to text. The engine also accepts
+its JSONB-array form, such as `JSONB '["a","b",null]'`. Null entries are skipped,
+so an empty or all-null array yields false for `?|` and true for `?&`.
+A non-array JSONB value or entries other than strings and JSON null raise CS02055.
+Array operands to `@>` and `<@` follow the [SQL array rules](#one-dimensional-arrays).
+
+JSONB positions follow the ordinary JSONB comparison rule. A literal of SQL
+type TEXT or a value of type JSON requires an explicit conversion to JSONB.
+Use a JSONB typed literal, a cast, a JSONB column or another expression that
+returns JSONB. For example, `CAST(@document AS JSONB) @> CAST(@candidate AS JSONB)`
+accepts two text parameters. PostgreSQL can infer JSONB for an untyped string literal in
+these positions. Wrong SQL operand types raise CS02055. A typed SQL NULL must
+have an accepted operand type.
+
+The operators associate left on the same generic rung as `||`, the JSON arrows
+and binary bitwise operators. They bind more tightly than comparisons and less
+tightly than binary addition and subtraction. Thus `doc ? a || b` groups as
+`(doc ? a) || b`. The PostgreSQL 16.15 scanner classifies all these spellings
+as `Op`, and the grammar places `Op` and `OPERATOR` on one left-associative rung.
+[PostgreSQL 16.15 `scan.l`](https://github.com/postgres/postgres/blob/REL_16_15/src/backend/parser/scan.l#L372-L382) · [PostgreSQL 16.15 `gram.y`](https://github.com/postgres/postgres/blob/REL_16_15/src/backend/parser/gram.y#L840-L866).
+
+The existing expression rules apply to CHECK, generated columns, defaults,
+views, partial-index predicates and SQL function bodies. CHECK declarations
+follow the dialect's cast restrictions and can use JSONB columns or immutable
+functions that return JSONB. The operators evaluate as residual predicates.
+An identical bound predicate can establish
+partial-index membership when an ordinary key comparison supplies seek bounds.
+A stronger containment condition supplies no implication proof.
+Cohesion charges document reading and each search to the statement work and
+memory budgets (CS05094), observes cancellation during traversal and applies
+the JSONB admission limit of 128 levels.
+
 ### IS JSON
 
 `expression IS [NOT] JSON [VALUE | ARRAY | OBJECT | SCALAR] [WITH UNIQUE [KEYS] | WITHOUT UNIQUE [KEYS]]`
@@ -5634,8 +5702,134 @@ The reference is PostgreSQL 17.11's
 [scanner](https://github.com/postgres/postgres/blob/REL_17_11/src/backend/utils/adt/jsonpath_scan.l),
 [path executor](https://github.com/postgres/postgres/blob/REL_17_11/src/backend/utils/adt/jsonpath_exec.c)
 and [SQL expression evaluator](https://github.com/postgres/postgres/blob/REL_17_11/src/backend/executor/execExprInterp.c).
-Containment and question-mark operators, constructors and JSON aggregates
-are separate work.
+### JSON constructors and aggregates
+
+The constructor and aggregate semantics use PostgreSQL 16.15 as their reference.
+The SQL/JSON names are contextual. The constructors and their aggregates use
+these forms.
+
+| Form | Default NULL behavior and result |
+| --- | --- |
+| `TO_JSONB(value)` | A typed SQL NULL returns SQL NULL. Other inputs become a JSONB value. |
+| `JSONB_BUILD_OBJECT(key, value [, key, value …])` | SQL NULL values become JSON null. The argument count must be even, including zero. |
+| `JSONB_BUILD_ARRAY([value [, …]])` | SQL NULL values become JSON null. |
+| `JSON_OBJECT(key VALUE value [, …] [null clause] [unique clause] [RETURNING type])` | `NULL ON NULL`. A colon can replace `VALUE`. |
+| `JSON_ARRAY(value [, …] [null clause] [RETURNING type])` | `ABSENT ON NULL`. |
+| `JSON_ARRAY(query [RETURNING type])` | Aggregates the query's single output column in input order, omitting SQL NULL. No input rows yield SQL NULL. |
+| `JSON_OBJECTAGG(key VALUE value [null clause] [unique clause] [RETURNING type])` | `NULL ON NULL`. A colon can replace `VALUE`. |
+| `JSON_ARRAYAGG(value [ORDER BY keys] [null clause] [RETURNING type])` | `ABSENT ON NULL`. |
+| `JSONB_AGG([DISTINCT \| ALL] value [ORDER BY keys])` | SQL NULL values become JSON null. |
+| `JSONB_OBJECT_AGG([DISTINCT \| ALL] key, value [ORDER BY keys])` | SQL NULL values become JSON null. |
+
+The null clause is `NULL ON NULL` or `ABSENT ON NULL`. The uniqueness clause is
+`WITH UNIQUE [KEYS]` or `WITHOUT UNIQUE [KEYS]`. The default is `WITHOUT UNIQUE KEYS`.
+The `VALUE` and colon forms both accept compound key expressions. PostgreSQL
+requires parentheses for compound keys with `VALUE`. The ordinary JSONB
+builder calls use Cohesion's usual call limits. PostgreSQL limits ordinary
+function calls to 100 arguments. For an empty scalar object or array, only
+`RETURNING` is applicable. An empty list
+returns `{}` or `[]`. Every aggregate returns SQL NULL on zero input rows after FILTER.
+An absent-on-null aggregate with input rows but no retained members returns an
+empty object or array. A typed JSON argument containing JSON null remains a JSON
+value. PostgreSQL's JSONB object builder also omits a JSON null member under
+`ABSENT ON NULL`, including an embedded JSON or JSONB null. JSON arrays retain that
+embedded JSON null.
+
+A SQL array value becomes a JSON array in element order. The element type
+determines scalar conversion, and NULL elements become JSON null even under
+`ABSENT ON NULL`. An empty SQL array becomes `[]`. A SQL NULL array follows the
+constructor's NULL policy in the table.
+
+A SQL NULL key fails with CS02097. The JSON-text scalar object constructor skips
+an absent pair's key if uniqueness is disabled. An array, JSON or JSONB key fails with
+CS02097 when evaluated for inclusion or uniqueness. Other keys use the same text
+spelling as the corresponding scalar value, without the value's enclosing JSON
+quotes. Key equality uses the entire coerced spelling and is independent of
+SQL collation. A duplicate fails with CS02098 when uniqueness is enabled,
+including a key whose value is omitted. The uniqueness clause checks the
+constructed object's own keys. JSON and its textual returns preserve repeated
+keys and input order. JSONB keeps the last retained value for a repeated key and
+applies the [canonical JSONB spelling](#jsonb-spelling-and-structural-comparisons).
+
+An explicit `RETURNING` accepts built-in JSON, JSONB, TEXT, VARCHAR (CHARACTER
+VARYING), CHAR (CHARACTER), and unbounded BYTEA, including the dialect's
+aliases and supported character length modifiers. SQL/JSON defaults to JSONB when a
+declared argument type is JSONB, and to JSON otherwise. BYTEA holds the UTF-8
+JSON text. VARCHAR and CHAR length modifiers use explicit cast truncation.
+Fixed CHAR also pads the result. Other RETURNING types, including domains,
+report CS01069. The `FORMAT JSON` clause on inputs, query inputs or output,
+including its optional encoding, reports CS01096. Use an explicit JSON or JSONB
+cast to embed text as parsed JSON. A typed JSONB literal also embeds its value.
+The dialect requires a cast for a JSON text literal. PostgreSQL can coerce
+completed objects and arrays to other types when a corresponding explicit cast exists.
+
+All of the aggregates accept `FILTER (WHERE predicate)`, grouping and the same
+window frames as built-in aggregates. PostgreSQL's SQL/JSON aggregate grammar
+allows inner `ORDER BY` on JSON_ARRAYAGG and does not accept `DISTINCT` or `ALL`.
+The ordinary JSONB aggregate calls accept both quantifiers and inner ordering.
+Their DISTINCT keys must be aggregate arguments. SQL JSON has no ordering in
+these aggregate modifiers. With inner ordering, ASC defaults to NULLS LAST and
+DESC to NULLS FIRST. Ordinary query, subquery and window ordering still use the
+dialect's usual NULL placement. Windowed JSON aggregation accepts FILTER and
+the window clause's order. DISTINCT and aggregate ORDER BY inside a windowed
+JSON call report CS05032. Without ordering, accumulation follows the engine's
+input order, which can vary with the plan.
+
+| SQL input | JSON value and object key spelling |
+| --- | --- |
+| TINYINT, SMALLINT, INTEGER, BIGINT, NUMERIC | Exact decimal digits. NUMERIC preserves its declared scale or the available unconstrained display scale. |
+| REAL, DOUBLE PRECISION | Shortest round-trip decimal digits with PostgreSQL's notation thresholds. NaN, Infinity and -Infinity are JSON strings. |
+| BOOLEAN | `true` or `false`. |
+| TEXT, VARCHAR, CHAR | JSON strings. CHAR retains its padding. |
+| DATE, TIME, TIMESTAMP, TIMESTAMPTZ | ISO strings. Timestamps use `T`. TIMESTAMPTZ renders in UTC with `+00:00`. |
+| INTERVAL | A PostgreSQL-style day and clock string from the engine's TimeSpan. |
+| BYTEA, UUID | A lowercase hexadecimal bytea string with the `\x` prefix, or a lowercase hyphenated UUID. |
+| JSON, JSONB | Embedded JSON values. JSON text preserves its input spelling when the output is text JSON. |
+
+Finite float digits come from the .NET round-trip formatter. At a representable
+rounding boundary PostgreSQL can keep an extra digit. For example, the REAL
+input `939933568` renders as `9.399336e+08` in Cohesion JSON and
+`9.3993357e+08` in PostgreSQL JSON. Both spellings round to the same REAL.
+Cohesion uses fixed ISO dates, UTC timestamps and hex BYTEA, independent of PostgreSQL's
+DateStyle, TimeZone, extra_float_digits and bytea_output settings. TIME,
+TIMESTAMP, TIMESTAMPTZ and INTERVAL can show a seventh fractional digit because
+Cohesion stores 100 ns ticks. The date range is year 0001 through 9999, with
+finite dates and timestamps only. The INTERVAL type stores one duration. For example,
+`24:00:00` and `1 day` both format as `1 day`. PostgreSQL preserves a separate
+clock field, calendar months and years, and can change its text with IntervalStyle. SQL NUMERIC arguments use the engine's finite Decimal domain. Its 96-bit
+coefficient and 28-place scale can retain fewer trailing zeros than PostgreSQL's
+unconstrained numeric, including for pre-existing values whose input scale was
+discarded. PostgreSQL has SMALLINT as its smallest signed integer type. Cohesion's TINYINT
+uses the same JSON representation. SQL arrays, TIME WITH TIME ZONE and vector
+values are outside the SQL type surface. Existing Cohesion JSON depth, Unicode
+and JSONB numeric admission rules apply. The legacy text routines `to_json`,
+`json_build_object`, `json_build_array`, `json_agg`, and `json_object_agg` are
+outside this constructor surface.
+
+Untyped string and NULL literals in the polymorphic `TO_JSONB` and `JSONB_AGG`
+calls need a cast (CS01006). The engine uses supplied parameter types, with a
+bound NULL available as SQL NULL. JSONB_BUILD_OBJECT uses CS01006 for an odd
+count. Built-in scalar constructors are immutable with the fixed formatting rules
+above. PostgreSQL catalogs TO_JSONB, JSONB_BUILD_OBJECT and JSONB_BUILD_ARRAY
+as stable. Cohesion admits its scalar constructors in
+stored and virtual generated expressions, DEFAULT, CHECK, partial-index
+predicates, SQL functions and views. The SQL/JSON query constructor accepts SELECT and bare VALUES. A SELECT over
+a VALUES relation supports query ordering and limiting. The constructor follows
+the engine's subquery placement and query-body rules, including restrictions on
+WITH within subqueries.
+It renders as a scalar SELECT of JSON_ARRAYAGG over a derived query, with a
+single-column alias list enforcing the output width (CS05013). Scalar constructor
+arguments evaluate at execution, including parameters. Aggregates in views use
+the same state and memory grant as ad hoc queries. CS05067 refuses growth when
+the statement grant is exhausted, and cancellation can interrupt accumulation
+and normalization.
+
+Reference sources at PostgreSQL `REL_16_15` include
+[grammar](https://github.com/postgres/postgres/blob/REL_16_15/src/backend/parser/gram.y),
+[parse analysis](https://github.com/postgres/postgres/blob/REL_16_15/src/backend/parser/parse_expr.c),
+[JSON](https://github.com/postgres/postgres/blob/REL_16_15/src/backend/utils/adt/json.c),
+[JSONB](https://github.com/postgres/postgres/blob/REL_16_15/src/backend/utils/adt/jsonb.c),
+and [JSON support](https://github.com/postgres/postgres/blob/REL_16_15/src/backend/utils/adt/jsonfuncs.c).
 
 ### JSON_TABLE
 
@@ -5956,17 +6150,91 @@ Length breaks a tie. SQL NULL rules apply to a null array. ORDER BY,
 DISTINCT, GROUP BY, hash joins, set operations, B-tree, UNIQUE and PRIMARY
 KEY use this identity.
 
-The parser and binder refuse nested arrays, explicit input bounds, multiple
-dimensions, vector, enum and domain elements, subscripts, slices, quantified
-array comparisons, concatenation, containment and overlap operators, array
-functions, `array_agg`, `ARRAY(subquery)` and `unnest`. CHECK, DEFAULT,
-generated array expressions, array view outputs, SQL function signatures,
-ALTER COLUMN TYPE involving arrays and direct casts between arrays and JSON
-or JSONB are unsupported. Array element views in INFORMATION_SCHEMA and
-compiled or code-first array declarations are outside the dialect. CS02096
-covers malformed text, incompatible elements, untyped empty constructors and
-unsupported CLR array shapes supplied as in-process parameters.
-Other refusals use the enclosing syntax, binding or unsupported-feature code.
+An array column can be subscripted directly. Parenthesize a computed array
+expression, as in `(ARRAY[1,2,3])[2]` or `(@p)[1:2]`. An element access returns
+NULL for a NULL array, a NULL index, an empty array or an out-of-range index.
+A slice has inclusive bounds. Omission selects the corresponding end of the array,
+so `a[:j]`, `a[i:]` and `a[:]` are valid. A supplied NULL bound returns NULL.
+Bounds are clipped to the existing extent, and a reversed or disjoint interval
+returns an empty array. Every nonempty slice starts at 1. Bounds use assignment
+coercion to INTEGER. Chaining two bracket pairs in a single subscript or assigning
+to a subscript in UPDATE raises CK00001. Use parentheses to apply a separate
+subscript to a slice result.
+
+The six standard comparison operators accept `x op ANY (a)` and `x op ALL (a)`.
+`SOME` is a synonym for `ANY`. A NULL array yields NULL. An empty array yields
+false for ANY and true for ALL, including with a NULL scalar. For a nonempty
+array, ANY returns true on the first true comparison and ALL returns false on
+the first false comparison. If no comparison decides the result, a NULL
+comparison yields NULL. The Boolean result carries no collation. Array parameters
+work with the same syntax, including `x = ANY (@p)`. Quantified array comparisons
+run as residual predicates. Separate ordinary seek conditions can still use indexes.
+
+| Operator | Array behavior |
+| --- | --- |
+| `a @> b` | Every element of `b` appears in `a`. |
+| `a <@ b` | Every element of `a` appears in `b`. |
+| `a && b` | The arrays share an element. |
+| `a \|\| b` | Concatenate two arrays or append or prepend an element. |
+
+Containment and overlap require matching element types and use scalar equality
+under the effective collation. Duplicates are ignored. A NULL element matches
+nothing, including another NULL element. Each predicate propagates a NULL array.
+`@>` and `<@` also accept pairs of JSONB values. A mix of JSONB and SQL arrays,
+or incompatible SQL operands, raises CS02055.
+
+Concatenation resolves compatible types to a common element type. Given an array
+operand, an untyped string on the other side is array input and an untyped NULL
+is a NULL array. In array-to-array concatenation, a NULL or empty array is an
+identity for a present array, and two NULL arrays yield NULL. An explicitly
+typed scalar NULL appends or prepends a NULL element. A NULL array paired with
+a typed element produces a singleton, including when the element is NULL.
+Prepend preserves the input's lower bound of 1, as PostgreSQL 16 does for
+arrays that start at 1.
+
+| Function | Result |
+| --- | --- |
+| `cardinality(a)` | Element count, including NULL elements. An empty array gives zero. |
+| `array_length(a, dimension)` | Length of dimension 1. An empty array, a NULL dimension or any other dimension gives NULL. |
+| `array_position(a, value [, start])` | First matching one-based index at or after `start`, or NULL. Positions less than 1 start at 1. |
+| `array_positions(a, value)` | An INTEGER array of all matching indexes in increasing order. A present array without a match gives an empty array. |
+| `array_append(a, value)`, `array_prepend(value, a)`, `array_cat(a, b)` | The three concatenation forms, selected explicitly. |
+| `array_remove(a, value)`, `array_replace(a, value, replacement)` | Remove all matches or replace each in its original position. |
+| `array_to_string(a, delimiter [, null_string])` | Join element output spellings with a delimiter. Skip NULL elements unless a non-NULL placeholder is supplied. A NULL delimiter gives NULL. |
+| `string_to_array(text, delimiter [, null_string])` | Split literal delimiter occurrences, replacing fields equal to a supplied non-NULL placeholder with NULL. A NULL delimiter splits into Unicode characters, an empty delimiter makes one field, and empty input gives an empty array. A NULL input gives NULL. |
+
+Search, remove and replace use NULL-safe equality. Their scalar arguments can
+supply the element type when the array argument is an untyped literal. For `array_position`, a
+NULL array or empty array gives NULL. Searching for NULL in a present array
+without NULL elements also gives NULL. Once a search needs a start position,
+an explicit NULL start raises CS02099 / 22004. `array_positions` and all
+other array-reading functions in the table propagate a NULL array except
+append, prepend and cat, which follow their concatenation rules.
+
+The reference is PostgreSQL [REL_16_15](https://github.com/postgres/postgres/tree/REL_16_15).
+Cohesion has one dimension and lower bound 1. Nested arrays and explicit input
+bounds raise CS02096 or the enclosing syntax code. Array predicates and search
+also use the existing Cohesion text comparison for JSON elements, which
+PostgreSQL JSON lacks. Cohesion treats VARCHAR and TEXT as the same storage
+type, including for array operator resolution. Implicit scalar casts, temporal
+input and output, collation precedence and element formatting follow the
+existing Cohesion scalar dialect. String splitting uses ordinal delimiter and
+placeholder matching. Cohesion also exposes TINYINT arrays and the JSONB-array
+key-operator form. Array creation is limited to 65,535 elements (CK02007) and
+the available statement grant (CS05067). A stored row remains subject to CS05042.
+
+Partial indexes use the identical bound expression as evidence for the new
+predicates. They infer no containment, overlap or quantified relationships.
+Partial-index predicates and scalar SQL function bodies can store the new
+syntax as canonical SQL. Existing refusals apply to array use in CHECK,
+DEFAULT, generated expressions and views, and to array SQL function signatures.
+Arrays of vectors, enums and domains, multi-dimensional types, `array_agg`,
+`ARRAY(subquery)`, `unnest`, the regex array functions, ALTER COLUMN TYPE to
+or from arrays, direct casts between arrays and JSON or JSONB, element-level
+indexes, INFORMATION_SCHEMA element views and compiled or code-first array
+declarations remain outside the dialect. CS02096 also covers untyped empty
+constructors and unsupported CLR arrays. Other refusals use the enclosing
+syntax, binding or unsupported-feature code.
 
 PostgreSQL's grammar anchors the numeric, character and temporal spellings
 (`src/backend/parser/gram.y:14923-15016,15081-15181`, local reference clone). Every national
@@ -6736,7 +7004,7 @@ operator outside the profile's keywords that a dedicated rule recognizes and
 rejects with `CK00001`: `[NOT] MATERIALIZED`, `SEARCH`/`CYCLE`,
 SELECT-tail `FOR NO KEY UPDATE` / `FOR KEY SHARE`,
 `CREATE COLLATION`, `CREATE FULLTEXT`, and
-`WITHIN GROUP` after a non-LISTAGG call, LISTAGG ON OVERFLOW (contextual), the `ANY`/`SOME` (and `ALL`) array comparisons,
+`WITHIN GROUP` after a non-LISTAGG call, LISTAGG ON OVERFLOW (contextual),
 plus `PERCENT` and `WITH TIES` after
 FETCH or TOP. The sequence words `SEQUENCE`, `MINVALUE`, `MAXVALUE`, `CYCLE`, `CACHE` and
 `RESTART` are profile keywords since sequence DDL executes (#1717); only the recursive-CTE
@@ -6748,9 +7016,8 @@ refusal is a dedicated parser rule. RECURSIVE is a profile keyword, rejected wit
 executable window and datetime names live in the profile. Profile keywords
 that start an unsupported form by another rule, such as `LEFT` or `CROSS`, need no entry.
 A recognized construct is skipped once it is reported, so the text after it adds
-no second diagnostic: `= ANY (array_operand)` no longer parses as a call to a
-function named `ANY`, and `WITHIN`
-is no longer read as a column alias. `SqlKeywordDispositionTests` (Sql.Language)
+no second diagnostic. For example, the refused `WITHIN GROUP` clause is
+consumed in full. `SqlKeywordDispositionTests` (Sql.Language)
 holds one case per word. It fails when a keyword or table entry is added without
 one, so the item that adds a word adds its case in the same change. It also fails
 when an entry's diagnostic does not name the construct the table records for it.

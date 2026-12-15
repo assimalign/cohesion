@@ -344,24 +344,17 @@ and explicit-transaction cases are regression guards, not proof of that session 
   key is stored in the record (not only in the index) so recovery scrubs and
   integrity checks are self-describing. The entry-space format version is
   catalog-persisted and gated at open (below); there is no upgrade machinery.
-- **Entry-space format 3 (#1808), gated in both directions.** The marker
-  describes the whole data file set: the entry records and the primary index
-  tree that rides it. The engine opens and validates the catalog before opening
-  the data set, so a catalog refusal cannot apply data recovery (#1270).
-  Format 3 keeps the entry records and gives the primary tree its own page owner. Its
-  index uses `Database.Indexing`'s B-tree page format 3 (#1809; entries ordered
-  by key, entry location and writer) instead of format 1 (ordered by key alone).
-  The engine stamps the marker at creation before it registers the primary
-  index, and at open, before it attaches the index or recovery writes anything,
-  it refuses any database that registers a primary index on a marker other than
-  3 — "Database 'x' uses entry-space format 1, but this engine supports only
-  format 3. …" with the export, drop and recreate remedy, or the newer-engine
-  remedy for a higher marker. (A catalog that registers no primary index is a
-  creation interrupted before the registration; nothing was written through it,
-  so the open bootstraps the index and stamps 3.) The bump also fences the other
-  direction: an engine before #1194 rejects a marker newer than its own 1, so it
-  refuses a format-3 database before it attaches the tree instead of misreading
-  it. **Behind the marker, the index manager checks the tree itself**: it reads
+- **Entry-space format 4, gated in both directions.** The catalog marker covers
+  entry records, the primary index and the [statistics record](#database-statistics).
+  The engine writes the marker before registering the primary tree and checks it
+  before opening the data set for writes. A registered primary index requires
+  exactly format 4. Refusal carries `CV06107` and the existing export, drop and
+  recreate remedy for an older file or the newer-engine remedy for a higher
+  marker. Earlier engines also reject format 4, so they cannot change entries
+  without updating the totals. An absent or earlier marker without a registered
+  tree indicates an interrupted creation. Since no user writes were possible,
+  open can finish bootstrap and stamp 4. There is no upgrade path.
+  **Behind the marker, the index manager checks the tree itself.** It reads
   the root page's B-tree page format when the instance attaches the
   registration, and a tree the marker does not describe is refused with
   `DatabaseException` "Database 'x' cannot be opened. CK06101: Index … uses
@@ -672,11 +665,59 @@ entry and uses the existing query result frames. The catalog reflects the curren
 engine's registrations. Reopening a database under the same registrations produces
 the same signatures.
 
-The index and storage metadata track physical pages and versions. They provide no
-exact live-entry count. The shared recovery pass visits versions without exposing a
-live-version tally to this model. Recovering an exact count within this engine would
-require a separate traversal or a persisted aggregate. Database statistics are therefore
-outside the catalog surface.
+## Database statistics
+
+`KeyValueStatisticsRequest` uses the read-only `KeyValueOperation.KeySpaces`
+category. The typed executor and the negotiated `Statistics` message return
+the same [one-row result](COMMANDS.md#database-statistics). The request reads
+a fresh committed snapshot plus the issuing transaction's net changes, including
+under Snapshot isolation. Like key-space discovery, this observation refreshes
+each time. Ordinary entry reads retain their transaction isolation. All totals
+are per database.
+
+**On disk.** The first data page of the data file set belongs to owner zero.
+Bootstrap places a single fixed 32-byte record at page 1, slot 0 in the primary
+root's durable bracket. The first 16 bytes are zero writer and deleter stamps.
+They keep the record permanently outside version reclamation. The two remaining
+little-endian Int64 fields hold the number of records without a deleter and their
+combined key and value lengths before tuple encoding. User records belong to
+owner 1. The statistics record has no primary posting. A registered tree with
+a missing or malformed record fails the open as corruption.
+
+**Writes and recovery.** The existing key lock and latest-version check supply the
+old lengths. Inside the existing apply gate each successful statement adjusts
+that one slot in the same physical transaction as its entry and index mutations.
+Inserting adds one entry and its payload. Replacing adds only the difference in
+value lengths. Deleting subtracts one entry and its payload. A conditional miss
+or absent delete never enters the bracket. No TTL or expiration mechanism exists.
+The measure excludes escaping, stamps, old versions, indexes, unused space,
+catalog and journal bytes. A nonempty key makes every insert increase it.
+
+The physical totals include in-flight versions. Statement failure restores the
+page pre-image. During rollback, partial undo and crash recovery the record-space
+adapter subtracts a removed version only if it has no deleter, and adds back a
+version whose deleter is cleared. Each adjustment shares the undoing bracket.
+This also handles an aborted writer that replaced its own value several times,
+regardless of scrub order. Purging a tombstoned version contributes zero.
+Existing WAL replay, checkpoint anchors and stamp checks make repeated recovery
+idempotent. After the kernel's normal scrub a point read of the fixed slot seeds
+the committed totals. The counter needs no entry or index traversal at open.
+
+**Visibility.** A writer accumulates two signed deltas. Explicit transactions
+record their previous deltas in the undo ledger, so failed statements and
+savepoint rollback restore the prior pair. Whole rollback publishes nothing.
+Commit registers the pair before it enters the coordinator. When the manager
+removes the sequence from its active set a new snapshot can see the entries,
+even if the committing caller has yet to resume. Until the pair transfers to
+the committed totals, snapshot visibility determines whether it contributes.
+When no commit is pending, a reader takes the two totals directly. During
+overlap the reader checks only the in-memory set of committing writers against
+a fresh manager snapshot. It never reads rows, indexes or version history.
+Concurrent publishers use atomic additions. A generation check makes a reader
+retry across a transfer, so it can never double count or split a pair.
+The additional work per write is constant in the number of entries and
+versions. The delta belongs to one writer. Its publication adds no shared
+commit gate or durability wait.
 
 ## The key-value server runtime (`KeyValueDatabaseServer`)
 
@@ -1543,18 +1584,14 @@ The Catalog component is part of `Assimalign.Cohesion.Database.KeyValuePair`, wi
 
 #### Catalog: Design intent
 
-The smallest catalog in the model family, on purpose. A key-value database's only
-durable metadata is what re-attaches it on open: the primary index's physical
-registration and the entry-space format version. Everything else a relational
-catalog carries (schemas, tables, columns, constraint descriptions) has no
-key-value counterpart — the parent issue's design note ("do not hide catalog and
-security semantics behind a raw dictionary metaphor") is honored by making the
-catalog **explicit and small**, not by inventing relational ceremony for a model
-that has none.
+The catalog stores the primary index's physical registration and the entry-space
+format version. Live entry totals belong to the data file's transaction boundary.
+Key uniqueness is enforced by the primary tree. The catalog needs no schema,
+table or column descriptions.
 
 #### Catalog: Primary-tree identity (#1808)
 
-Entry-space format 3 separates the primary tree's physical owner from entry/key-space owner 1.
+Entry-space format 3 separated the primary tree's physical owner from entry/key-space owner 1.
 The tree gets a reserved monotonic storage sequence and the catalog persists that identity in
 its registration. Key-space introspection continues to expose logical key-space id 1. Earlier
 entry-space markers are refused through the recovered read-only gate before any write. There
@@ -1588,8 +1625,14 @@ converge on two reopens to the exact registered primary owner and its readable e
   the marker to the model's own vocabulary. The marker describes the whole data
   file set, entry records and the primary index tree that rides it, so #1194's
   B-tree page format 2 (entries ordered by key, entry location and writer) made
-  it 2 although the records did not change. The engine writes the marker at
-  creation, before it registers the primary index, and refuses a database that
+  it 2 although the records did not change. Format 3 gave the primary tree its
+  own page owner (#1808). Format 4 adds the owner-zero statistics record.
+  Format 3 has room on that page but no maintained totals. Neither the file
+  header's page counts nor the B-tree's versioned postings determine which
+  entries are live. Reconstructing the totals would require inspecting every
+  version. A writer that ignored the record would also leave stale totals.
+  The engine writes the marker before it registers the primary index at
+  creation. It refuses a database that
   registers one on any other version, older or newer; there is no upgrade
   machinery (owner decision of 2026-10-02; #1152). An absent marker reads as 1.
   Bumping the marker, rather than relying only on `Database.Indexing`'s own page

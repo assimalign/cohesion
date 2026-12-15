@@ -384,6 +384,12 @@ internal sealed partial class SqlExpressionEvaluator
                 return EvaluateCase((SqlBoundCase)expression, row, copySharedBinary);
             case SqlBoundExpressionKind.Array:
                 return EvaluateArray((SqlBoundArray)expression, row);
+            case SqlBoundExpressionKind.ArraySubscript:
+                return EvaluateArraySubscript((SqlBoundArraySubscript)expression, row, copySharedBinary);
+            case SqlBoundExpressionKind.ArrayCall:
+                return EvaluateArrayCall((SqlBoundArrayCall)expression, row);
+            case SqlBoundExpressionKind.QuantifiedArrayComparison:
+                return EvaluateQuantifiedArrayComparison((SqlBoundQuantifiedArrayComparison)expression, row);
             case SqlBoundExpressionKind.Cast:
                 return EvaluateCast((SqlBoundCast)expression, row, copySharedBinary);
             case SqlBoundExpressionKind.DomainArgument:
@@ -601,7 +607,7 @@ internal sealed partial class SqlExpressionEvaluator
     private SqlCollationCandidate FindCollation(SqlExpression? expression, bool bound)
     {
         RuntimeHelpers.EnsureSufficientExecutionStack();
-        if (expression is null || expression is SqlQuantifiedComparisonExpression)
+        if (expression is null || expression is SqlQuantifiedComparisonExpression or SqlQuantifiedArrayComparisonExpression)
         {
             return default;
         }
@@ -620,6 +626,10 @@ internal sealed partial class SqlExpressionEvaluator
     {
         if (expression is SqlJsonFunctionExpression) { return new SqlCollationCandidate(_defaultCollation, 1); }
         if (expression is SqlIsJsonExpression) { return default; }
+        if (expression is SqlArraySubscriptExpression subscript) { return FindCollation(subscript.Operand, bound); }
+        if (expression is SqlBinaryExpression array && ArrayComparison(array.Operator)) { return default; }
+        if (expression is SqlFunctionCallExpression arrayCall && SqlArrayFunction.IsName(arrayCall.FunctionName) &&
+            StaticCallType(arrayCall) is not (DatabaseType.Array or DatabaseType.String)) { return default; }
         if (expression is SqlBinaryExpression json && SqlJsonAccess.IsOperator(json.Operator))
         { return json.Operator == SqlBinaryOperator.JsonTextAccess ? FindCollation(json.Right, bound) : default; }
         if (expression is SqlWindowExpression window)
@@ -949,6 +959,12 @@ internal sealed partial class SqlExpressionEvaluator
 
         try
         {
+            if (ArrayComparison(binary.Operator) && leftValue is SqlArray first && rightValue is SqlArray second)
+            {
+                bool reversed = binary.Operator == SqlBinaryOperator.JsonContainedBy;
+                return Box(SqlArrayOperations.Contains(reversed ? second : first, reversed ? first : second,
+                    binary.Operator == SqlBinaryOperator.ArrayOverlap, collation, SqlJsonPathExecution.ForExpression(_cancellationToken)));
+            }
             return binary.Operator switch
             {
                 SqlBinaryOperator.Equal => Box(Compare(leftValue, rightValue, collation) == 0),
@@ -960,6 +976,9 @@ internal sealed partial class SqlExpressionEvaluator
                 SqlBinaryOperator.Add or SqlBinaryOperator.Subtract or SqlBinaryOperator.Multiply
                     or SqlBinaryOperator.Divide or SqlBinaryOperator.Modulo => Arithmetic(binary.Operator, leftValue, rightValue),
                 SqlBinaryOperator.Concat => SqlCastText.Format(leftValue) + SqlCastText.Format(rightValue),
+                SqlBinaryOperator.JsonContains or SqlBinaryOperator.JsonContainedBy or SqlBinaryOperator.JsonExists
+                    or SqlBinaryOperator.JsonExistsAny or SqlBinaryOperator.JsonExistsAll => Box(SqlJsonbOperators.Evaluate(
+                        binary.Operator, leftValue, rightValue, binary.Location, SqlJsonPathExecution.ForExpression(_cancellationToken))),
                 _ => throw new SqlPlanningException("CS05013", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.EvaluatorEvaluateBinarySqlPlanning, binary.Operator), binary.Location),
             };
         }
@@ -1133,21 +1152,23 @@ internal sealed partial class SqlExpressionEvaluator
             _cancellationToken.ThrowIfCancellationRequested();
             if (candidate is null) { unknown = true; continue; }
             int comparison = Compare(value, candidate, expression.Collation.Resolve(_subqueryValues));
-            bool matches = expression.Operator switch
-            {
-                SqlBinaryOperator.Equal => comparison == 0,
-                SqlBinaryOperator.NotEqual => comparison != 0,
-                SqlBinaryOperator.LessThan => comparison < 0,
-                SqlBinaryOperator.LessOrEqual => comparison <= 0,
-                SqlBinaryOperator.GreaterThan => comparison > 0,
-                SqlBinaryOperator.GreaterOrEqual => comparison >= 0,
-                _ => throw new SqlPlanningException("CS05013", string.Format(CultureInfo.CurrentCulture,
-                    ErrorMessages.EvaluatorEvaluateBinarySqlPlanning, expression.Operator), expression.Location),
-            };
+            bool matches = ComparisonMatches(expression.Operator, comparison, expression.Location);
             if (matches != expression.All) { return Box(matches); }
         }
         return unknown ? null : Box(expression.All);
     }
+
+    private static bool ComparisonMatches(SqlBinaryOperator op, int comparison, Location? location) => op switch
+    {
+        SqlBinaryOperator.Equal => comparison == 0,
+        SqlBinaryOperator.NotEqual => comparison != 0,
+        SqlBinaryOperator.LessThan => comparison < 0,
+        SqlBinaryOperator.LessOrEqual => comparison <= 0,
+        SqlBinaryOperator.GreaterThan => comparison > 0,
+        SqlBinaryOperator.GreaterOrEqual => comparison >= 0,
+        _ => throw new SqlPlanningException("CS05013", string.Format(CultureInfo.CurrentCulture,
+            ErrorMessages.EvaluatorEvaluateBinarySqlPlanning, op), location),
+    };
 
     private object? EvaluateInSubquery(SqlBoundInSubquery expression, object?[] row)
     {

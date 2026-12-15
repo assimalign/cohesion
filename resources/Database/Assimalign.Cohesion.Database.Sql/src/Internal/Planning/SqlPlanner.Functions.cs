@@ -251,8 +251,10 @@ internal sealed partial class SqlPlanner
         { throw new SqlPlanningException("CS05076", string.Format(CultureInfo.CurrentCulture, ErrorMessages.WindowRequiresOver, bare.FunctionName), expression.Location); }
         RecordSequenceUsage(expression);
         _containsLike |= expression is SqlLikeExpression;
-        if (expression is SqlLikeExpression { IsSimilar: true } ||
-            expression is SqlBinaryExpression binary && SqlBoundRegex.IsOperator(binary.Operator))
+        if (expression is SqlLikeExpression { IsSimilar: true } or SqlArraySubscriptExpression or SqlQuantifiedArrayComparisonExpression ||
+            expression is SqlBinaryExpression binary && (SqlBoundRegex.IsOperator(binary.Operator) || SqlJsonbOperators.IsOperator(binary.Operator) ||
+                binary.Operator == SqlBinaryOperator.ArrayOverlap) ||
+            expression is SqlFunctionCallExpression arrayCall && SqlArrayFunction.IsName(arrayCall.FunctionName))
         { _containsJsonPath = true; }
         if (expression is SqlJsonFunctionExpression json)
         { _containsJsonPath = true; SqlExpressionEvaluator.BindJsonPath(json, _parameters); }
@@ -411,6 +413,10 @@ internal sealed partial class SqlPlanner
         else if (catalog.TryGetOverloads(call.FunctionName, out var overloads))
         {
             SqlFunctionResolver.CheckArity(call.FunctionName, overloads, call.Arguments);
+            if (overloads[0] is SqlJsonScalarFunction jsonScalar && SqlFunctionResolver.AcceptsShape(jsonScalar, call.Arguments))
+            { jsonScalar.Constructor.CheckCall(call); }
+            if (overloads[0] is SqlJsonAggregateFunction jsonAggregate && SqlFunctionResolver.AcceptsShape(jsonAggregate, call.Arguments))
+            { jsonAggregate.Constructor.CheckCall(call); }
         }
         else if (!SqlStandardLibrary.IsDeclaredName(call.FunctionName))
         {
