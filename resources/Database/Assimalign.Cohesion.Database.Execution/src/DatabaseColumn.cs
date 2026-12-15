@@ -22,6 +22,11 @@ public sealed class DatabaseColumn
     /// </summary>
     public required DatabaseType Type { get; init; }
 
+    /// <summary>
+    /// Gets the scalar element type of an array column.
+    /// </summary>
+    public DatabaseType? ElementType { get; init; }
+
     /// <summary>Gets the declared character or binary length; null for an unbounded or computed value.</summary>
     public int? MaxLength { get; init; }
 

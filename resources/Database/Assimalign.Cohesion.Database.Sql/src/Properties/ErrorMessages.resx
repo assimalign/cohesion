@@ -1240,4 +1240,9 @@
   <data name="JsonConstructorDuplicateKey" xml:space="preserve"><value>Duplicate JSON object key: {0}.</value></data>
   <data name="JsonAggregateDistinctType" xml:space="preserve"><value>JSON has no ordering operator for DISTINCT or ORDER BY in a JSON aggregate.</value></data>
   <data name="JsonAggregateWindowModifiers" xml:space="preserve"><value>DISTINCT and aggregate ORDER BY are not supported in windowed JSON aggregation.</value></data>
+  <data name="ArrayCount" xml:space="preserve"><value>An array can contain at most 65,535 elements.</value></data>
+  <data name="InvalidArray" xml:space="preserve"><value>Invalid one-dimensional SQL array or incompatible element type.</value></data>
+  <data name="ArrayUnsupported" xml:space="preserve"><value>This operation does not support SQL arrays.</value></data>
+  <data name="EmptyArray" xml:space="preserve"><value>An empty ARRAY constructor requires an explicit array cast.</value></data>
+  <data name="InvalidArrayParameter" xml:space="preserve"><value>Invalid SQL array cell for parameter '{0}'.</value></data>
 </root>

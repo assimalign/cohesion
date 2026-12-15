@@ -55,6 +55,10 @@ public sealed class GraphFunctionReviewTests
         children[1].ShouldBeSameAs(deep);
         wide[^1].ShouldBeSameAs(leaf);
         leaf["value"].ShouldBeSameAs(vector);
+        var array = new int?[] { 1, null };
+        leaf["value"] = array;
+        function.Invoke(new GraphArguments([])).ShouldBeSameAs(entity);
+        leaf["value"].ShouldBeSameAs(array);
     }
 
     [Theory(DisplayName = "Cohesion Test [Graph] - Functions: application timeout and I/O receive callback diagnostics")]

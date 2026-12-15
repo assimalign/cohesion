@@ -2,6 +2,7 @@
     <PropertyGroup>
         <RootNamespace>Assimalign.Cohesion.VisualStudio</RootNamespace>
         <IsPackable>false</IsPackable>
+        <AssemblyVersion Condition="'$(CohesionMarketplaceVersion)' != ''">$(CohesionMarketplaceVersion)</AssemblyVersion>
         <!-- Extensibility.Build supplies the VSIX defaults and imports Microsoft.VSSDK.targets.
              Turning on BuildTools auto-setup here would import the same targets twice. -->
         <VSSDKBuildToolsAutoSetup>false</VSSDKBuildToolsAutoSetup>
@@ -39,6 +40,15 @@
         <Content Include="@(_HostRid->'obj\$(Configuration)\host\%(Identity)\Assimalign.Cohesion.Ide.Host.exe')"
                  CopyToOutputDirectory="PreserveNewest" IncludeInVSIX="true" />
     </ItemGroup>
+    <!-- The SDK generator always emits the CLR's fourth version component. Keep the
+         Marketplace identity at three components before VSSDK consumes the manifest. -->
+    <Target Name="StampCohesionMarketplaceVersion" AfterTargets="CoreCompile"
+            Condition="'$(CohesionMarketplaceVersion)' != '' and '$(DesignTimeBuild)' != 'true'">
+        <XmlPoke XmlInputPath="$(IntermediateOutputPath)extension.vsixmanifest"
+                 Namespaces="&lt;Namespace Prefix='vsix' Uri='http://schemas.microsoft.com/developer/vsx-schema/2011' /&gt;"
+                 Query="/vsix:PackageManifest/vsix:Metadata/vsix:Identity/@Version"
+                 Value="$(CohesionMarketplaceVersion)" />
+    </Target>
     <Target Name="PublishCohesionIdeHost" BeforeTargets="PrepareForBuild"
             Condition="'$(OS)' == 'Windows_NT' and '$(DesignTimeBuild)' != 'true'">
         <Error Condition="'%(_HostRid.Identity)' != 'win-x64' and '%(_HostRid.Identity)' != 'win-arm64'"

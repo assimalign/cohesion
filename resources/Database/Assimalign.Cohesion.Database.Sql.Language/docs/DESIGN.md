@@ -107,7 +107,7 @@ covers default ORDER BY against default indexes on primary keys and filtered nul
 persisted contract; earlier artifacts are refused, with no upgrade reader.
 
 
-The current record-space format is 43; index predicates are persisted by Sql, independently
+The current record-space format is 44; index predicates are persisted by Sql, independently
 of this parser assembly. Earlier catalog formats are refused without conversion.
 
 
@@ -243,7 +243,7 @@ CREATE/ALTER/DROP SEQUENCE use sealed statement leaves and a closed option list 
 
 ## Sequence catalog review (#1717)
 
-DIALECT.md distinguishes format 27's TYPE default-assignment flag from current format 43's
+DIALECT.md distinguishes format 27's TYPE default-assignment flag from current format 44's
 sequence records. Existing-sequence relation collisions use CS03070 (42P07) and identify the
 existing kind; table-on-table collisions retain their existing identity. The engine conformance
 regressions exercise CREATE TABLE, CTAS, RENAME and CREATE VIEW at this boundary. Sequence SQL
@@ -1046,7 +1046,13 @@ MAX means unbounded only on VARCHAR, NVARCHAR and VARBINARY. NCHAR, NATIONAL CHA
 retain #1437's padded Character identity. Every temporal precision, including 7, and INTERVAL
 field qualifiers retain #1438's CK00001, because their semantics are not enforced. CS00004
 stays retired for domains. BIT, SMALLDATETIME and TIME WITH TIME ZONE have CS00005 reasons
-and replacements; arrays use CK00001. The planner consumes resolved column types directly.
+and replacements. The planner consumes resolved column types directly.
+
+The declaration and cast parser binds one array suffix to the resolved scalar
+descriptor. It consumes and discards a declared size. Nested dimensions and
+unresolved element types use CK00001. `SqlArrayExpression` retains constructor
+operands in source order. Binding determines the common element type or takes
+it from a cast. An empty constructor without a cast raises CS02096.
 The preflight scan skips complete temporal WITH TIME ZONE suffixes so they cannot become CTE
 diagnostics. It walks the whole parenthesized modifier list, including malformed arguments and
 nested parentheses, without validating it. Shared declaration/CAST parsing alone reports CS00005
@@ -1552,7 +1558,7 @@ missing/wrong-container results, JSON null and SQL NULL remain distinct. The dia
 specifies extraction, Unicode conversion and numeric/Boolean cast rules and PostgreSQL
 source anchors. JSONB casts and assignments normalize to canonical UTF-8. Arrow and
 path access preserve the selected canonical spelling. JSON keeps the input text.
-SQL format 43 stores JSONB comparison keys in structural order. Scalar JSONB roots
+SQL format 44 stores JSONB comparison keys in structural order. Scalar JSONB roots
 return NULL for array indexes 0 and -1. PostgreSQL can index its scalar wrapper there.
 
 Canonical rendering writes arrows and an explicit predicate kind. The binder carries

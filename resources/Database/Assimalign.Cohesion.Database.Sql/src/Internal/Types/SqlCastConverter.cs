@@ -35,6 +35,16 @@ internal static class SqlCastConverter
         object? converted = null;
         if (value is not null)
         {
+            if (cast.Target.Storage.Type == DatabaseType.Array)
+            {
+                if (cast.SourceType is DatabaseType.Json or DatabaseType.JsonBinary) { throw SqlArray.Invalid(); }
+                return SqlArray.ConvertTo(value, cast.Target.Storage, !cast.Assignment);
+            }
+            if (value is SqlArray array)
+            {
+                if (cast.Target.Storage.Type is not (DatabaseType.String or DatabaseType.Character)) { throw SqlArray.Invalid(); }
+                return ApplyModifiers(array.Format(), cast.Target.Storage, !cast.Assignment);
+            }
             var source = DispatchType(cast.SourceType, StorageTypeOf(value));
             SqlCast? registered = source == DatabaseType.Null ? null : cast.Casts[(int)source];
             if (registered is null && source != DatabaseType.Null && source != cast.Target.Storage.Type)

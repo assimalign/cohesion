@@ -141,7 +141,7 @@ internal sealed partial class SqlExpressionEvaluator
             case SqlBoundCall call: return SqlStandardLibrary.Contains(call.Function) &&
                 call.Function.Volatility == SqlFunctionVolatility.Immutable && All(call.Arguments, scalar);
             case SqlBoundCast cast:
-                return !cast.Target.IsDomain &&
+                return !cast.Target.IsDomain && cast.SourceType != DatabaseType.Array &&
                     (cast.Casts[(int)cast.SourceType] is not { } conversion || SqlStandardCasts.Contains(conversion)) &&
                     IsRegexConstant(cast.Operand, scalar);
             case SqlBoundCase conditional:

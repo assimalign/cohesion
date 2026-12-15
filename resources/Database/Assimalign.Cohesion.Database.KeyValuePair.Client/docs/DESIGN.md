@@ -74,7 +74,10 @@ Keys and values remain byte-oriented and use `DatabaseValueCodec` binary
 components. Typed serialization belongs to consumers; public client entry/range
 types remain independent from engine request types.
 
-A vector argument to `InvokeFunctionAsync` receives the server's `CV02017` refusal, and the same connection can execute another command.
+`InvokeFunctionAsync` copies values assignable to `byte[]` as binary. The
+client refuses other CLR arrays with `CV02017` before sending the command.
+Unsupported collections such as `List<int>` raise `ArgumentException`.
+A vector receives `CV02017` from the server. The connection stays usable.
 
 ## Conditional outcomes
 

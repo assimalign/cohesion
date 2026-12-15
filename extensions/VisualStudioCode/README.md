@@ -1,5 +1,12 @@
 # Cohesion for VS Code
 
+Browse a running Cohesion database, edit SQL, OQL or GQL and inspect results beside
+the editor. This preview requires VS Code 1.148 or later. It includes a native host
+for Windows, Linux or macOS on x64 or Arm64. In SSH, WSL and Dev Containers the
+host runs on the workspace machine.
+
+## Browse and query
+
 Open **Cohesion** in the Activity Bar. Expand **Running locally** to browse a Database
 program started in the Local environment. Click a database for Details, then choose the
 inline play button to open a query. **Run Action...** on the context menu lists every
@@ -8,7 +15,9 @@ action. For manual connections, use the play button on **Connections**.
 In a SQL query, enter `SELECT 42 AS answer, 'x' AS label`. Click **Run** above the first
 line, use the editor play button, or press **Ctrl+K Ctrl+Alt+Q** (**Cmd+K Cmd+Alt+Q**
 on macOS). Select text first to run only that portion. Open a query from the tree to
-choose its target. See [Using Cohesion](docs/OVERVIEW.md) for results and settings.
+choose its target and get completion suggestions from that database. In **Cohesion
+Results**, use **Load more** for the next page or **JSON** to inspect the loaded rows.
+See [Using Cohesion](docs/OVERVIEW.md) for connection settings and keyboard commands.
 
 For a Blob database, open a container by name and choose **Upload files...** from
 its actions. Use **Browse blobs → Upload files** for an optional name prefix or
@@ -85,6 +94,6 @@ Install from VSIX...**. Select the platform of the workspace host for remote use
 | `darwin-x64` | `osx-x64` |
 | `darwin-arm64` | `osx-arm64` |
 
-This preview has its own version, `0.1.0`. The VS Code packager rejects the prerelease
-suffix in the Cohesion version. See [Design](docs/DESIGN.md) for the protocol,
-build exceptions and packaging checks.
+Local builds default to `0.1.0`. To package a specific preview, set
+`COHESION_MARKETPLACE_VERSION` to a numeric version such as `11.0.2` before packaging.
+See [Design](docs/DESIGN.md) for the protocol, release process and packaging checks.

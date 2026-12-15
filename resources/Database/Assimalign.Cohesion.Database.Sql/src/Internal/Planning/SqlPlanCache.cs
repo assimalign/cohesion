@@ -36,7 +36,7 @@ internal sealed class SqlPlanCache
     internal int Weight => Size().Weight;
     internal void Clear() => Volatile.Write(ref _directory, null);
 
-    internal readonly record struct Parameter(string Name, DatabaseType Type);
+    internal readonly record struct Parameter(string Name, DatabaseType Type, DatabaseType ElementType = DatabaseType.Null);
 
     internal readonly record struct Key(string Text, Parameter[] Parameters,
         (ulong Definition, ulong Storage) Generation, SqlFunctionEnvironment Functions)
@@ -79,7 +79,8 @@ internal sealed class SqlPlanCache
             {
                 var type = SqlPlanner.GroupValueType(pair.Value);
                 if (type == DatabaseType.Null && pair.Value is not null) { return false; }
-                signature[i++] = new(pair.Key, type);
+                var elementType = pair.Value is SqlArray array ? array.Element.Type : DatabaseType.Null;
+                signature[i++] = new(pair.Key, type, elementType);
             }
         }
         key = new(text, signature, generation, functions);

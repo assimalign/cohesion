@@ -155,6 +155,8 @@ internal sealed partial class SqlExpressionEvaluator
                 var boundCall = BindCall(call, out collation, requireBoolean, statisticsInput);
                 return statisticsInput && SqlStandardLibrary.IsCoalesce(call.FunctionName)
                     ? ConvertStatisticsAlternative(call, boundCall) : boundCall;
+            case SqlArrayExpression array:
+                return BindArray(array, null, out collation);
             case SqlCastExpression cast:
                 return BindCast(cast, out collation, statisticsInput);
             case SqlCollateExpression collate:
@@ -256,6 +258,10 @@ internal sealed partial class SqlExpressionEvaluator
         }
         if (binary.Operator == SqlBinaryOperator.Concat)
         {
+            if (StaticTypeOf(binary.Left) == DatabaseType.Array || StaticTypeOf(binary.Right) == DatabaseType.Array)
+            {
+                throw new SqlPlanningException("CK00001", ErrorMessages.ArrayUnsupported, binary.Location);
+            }
             // Concatenation uses the registered JSONB-to-text cast and its canonical spelling.
             left = JsonBinaryToText(binary.Left, left);
             right = JsonBinaryToText(binary.Right, right);
@@ -309,7 +315,13 @@ internal sealed partial class SqlExpressionEvaluator
     [MethodImpl(MethodImplOptions.NoInlining)]
     private SqlBoundExpression BindCharacterComparand(SqlExpression syntax, SqlBoundExpression bound, SqlExpression other)
     {
-        return BindCharacterComparand(syntax, bound, StaticTypeOf(other));
+        var type = StaticTypeOf(other);
+        if (type == DatabaseType.Array && bound is SqlBoundConstant { Value: string input } &&
+            syntax is SqlLiteralExpression && OutputTypeInfo(other) is { } target)
+        {
+            return new SqlBoundConstant(SqlArray.ConvertTo(input, target, false));
+        }
+        return BindCharacterComparand(syntax, bound, type);
     }
 
     private static SqlBoundExpression BindCharacterComparand(SqlExpression syntax, SqlBoundExpression bound, DatabaseType otherType)
@@ -453,6 +465,10 @@ internal sealed partial class SqlExpressionEvaluator
     [MethodImpl(MethodImplOptions.NoInlining)]
     private SqlBoundExpression BindCast(SqlCastExpression cast, out SqlCollationCandidate collation, bool statisticsInput)
     {
+        if (cast.Operand is SqlArrayExpression array && cast.TargetTypeInfo?.ElementType is { } element)
+        {
+            return BindArray(array, element, out collation);
+        }
         var operand = Bind(cast.Operand, out SqlCollationCandidate operandCollation, statisticsInput: statisticsInput);
         if (cast.TargetType.Equals("REGCLASS", StringComparison.OrdinalIgnoreCase))
         { collation = default; return new SqlBoundSequence("REGCLASS", [operand]); }

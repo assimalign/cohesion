@@ -1,0 +1,12 @@
+{
+  "categories": ["database", "coding", "programming languages"],
+  "identity": {
+    "internalName": "cohesion-visualstudio"
+  },
+  "overview": "MARKETPLACE.md",
+  "priceCategory": "free",
+  "publisher": "Assimalign",
+  "private": false,
+  "qna": true,
+  "repo": "https://github.com/assimalign/cohesion"
+}

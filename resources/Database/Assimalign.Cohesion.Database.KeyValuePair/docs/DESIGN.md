@@ -583,7 +583,12 @@ Statement-snapshot registration without kernel contexts remains a follow-up.
 
 ## Typed execution and the wire command grammar
 
-Key-value commands and typed scalar functions refuse vector parameters and declarations with `CV02017`, including unused wire parameters, and the session remains ready for the next command.
+Keys and values are binary. Scalar functions accept `byte[]` and compatible
+binary buffers. Other CLR arrays used as operands or function arguments
+fail with `CV02017`. Unused CLR array entries in the in-process command map
+are ignored. The server rejects a SQL array or vector scalar on the wire
+with `CV02017` even under an unused name. Function declarations also reject
+both types. The session stays ready for the next command.
 
 `KeyValueDatabaseSession` derives from `DatabaseExecutionSession<KeyValueRequest>`.
 It accepts typed commands only; the request root has no statement or parameter map.

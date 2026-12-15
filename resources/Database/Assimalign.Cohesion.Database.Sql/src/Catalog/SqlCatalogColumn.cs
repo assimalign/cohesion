@@ -53,7 +53,7 @@ public sealed class SqlCatalogColumn
             throw new SqlCatalogException("CS05057",
                 string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ColumnStorageUnsupported, type.Type));
         }
-        if (collation is not null && type.Type is not (DatabaseType.String or DatabaseType.Character))
+        if (collation is not null && (type.ElementType ?? type).Type is not (DatabaseType.String or DatabaseType.Character))
         {
             throw new ArgumentException(ErrorMessages.SqlCatalogColumnArgument, nameof(collation));
         }

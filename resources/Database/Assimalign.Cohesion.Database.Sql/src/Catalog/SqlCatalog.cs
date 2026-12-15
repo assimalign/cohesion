@@ -1825,8 +1825,9 @@ public sealed partial class SqlCatalog
         foreach (var column in table.Columns)
         {
             writer.AppendString(column.Name, Collation.Binary)
-                  .AppendInt8((sbyte)column.Type.Type)
-                  .AppendInt32(column.Type.MaxLength ?? -1)
+                  .AppendInt8((sbyte)column.Type.Type);
+            if (column.Type.ElementType is { } element) { writer.AppendInt8((sbyte)element.Type); }
+            writer.AppendInt32(column.Type.MaxLength ?? -1)
                   .AppendInt32(column.Type.Precision ?? -1)
                   .AppendInt32(column.Type.Scale ?? -1)
                   .AppendBoolean(column.IsNullable);
@@ -1973,6 +1974,7 @@ public sealed partial class SqlCatalog
         {
             string columnName = reader.ReadString(out _);
             var type = (DatabaseType)reader.ReadInt8();
+            var elementType = type == DatabaseType.Array ? (DatabaseType)reader.ReadInt8() : DatabaseType.Null;
             int maxLength = reader.ReadInt32();
             int precision = reader.ReadInt32();
             int scale = reader.ReadInt32();
@@ -1994,7 +1996,9 @@ public sealed partial class SqlCatalog
                     type,
                     maxLength < 0 ? null : maxLength,
                     precision < 0 ? null : precision,
-                    scale < 0 ? null : scale),
+                    scale < 0 ? null : scale,
+                    type == DatabaseType.Array ? new DatabaseTypeInfo(elementType, maxLength < 0 ? null : maxLength,
+                        precision < 0 ? null : precision, scale < 0 ? null : scale) : null),
                 nullable,
                 defaultLiteral));
         }

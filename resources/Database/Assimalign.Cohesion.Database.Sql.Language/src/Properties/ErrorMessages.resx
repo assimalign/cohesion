@@ -76,7 +76,7 @@
   <data name="SqlQueryParserParseIdentityVoid2" xml:space="preserve"><value>Duplicate IDENTITY INCREMENT option.</value></data>
   <data name="SqlQueryParserParseIdentityVoid3" xml:space="preserve"><value>Expected IDENTITY START or INCREMENT option.</value></data>
   <data name="QueryParserParseIdentityIntegerVoid" xml:space="preserve"><value>IDENTITY requires a signed 64-bit integer literal.</value></data>
-  <data name="SqlQueryParserParseDefinitionTypeVoid" xml:space="preserve"><value>Array types are not supported; use a scalar type.</value></data>
+  <data name="SqlQueryParserParseDefinitionTypeVoid" xml:space="preserve"><value>Array types require one dimension and a built-in scalar element type.</value></data>
   <data name="QueryParserParseIntervalQualifierVoid" xml:space="preserve"><value>Invalid INTERVAL field range '{0} TO {1}'.</value></data>
   <data name="SqlQueryParserParseCreateFunctionVoid" xml:space="preserve"><value>Function volatility may be declared only once.</value></data>
   <data name="SqlQueryParserParseCreateFunctionVoid2" xml:space="preserve"><value>Function null behavior may be declared only once.</value></data>
@@ -225,4 +225,5 @@
   <data name="JsonConstructorFormatUnsupported" xml:space="preserve">
     <value>FORMAT JSON is not supported for JSON constructors.</value>
   </data>
+  <data name="ArrayClosingExpected" xml:space="preserve"><value>']' after the array elements</value></data>
 </root>
