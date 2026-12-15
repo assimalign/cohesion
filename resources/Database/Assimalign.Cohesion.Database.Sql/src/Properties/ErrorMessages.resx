@@ -245,7 +245,7 @@
   <data name="SequencePersistedUnsupported" xml:space="preserve"><value>Sequence operations in persisted DEFAULT, CHECK, view and SQL function expressions are not supported.</value></data>
   <data name="SequenceSetvalBounds" xml:space="preserve"><value>The setval value is outside the sequence bounds.</value></data>
   <data name="SequenceChanged" xml:space="preserve"><value>The sequence was dropped or changed; resolve its current catalog description.</value></data>
-  <data name="SequenceRecordTooLarge" xml:space="preserve"><value>The sequence definition exceeds the catalog record limit.</value></data>
+  <data name="SequenceRecordTooLarge" xml:space="preserve"><value>The sequence definition exceeds the catalog record limit of 8,092 bytes.</value></data>
   <data name="SequenceRecordMalformed" xml:space="preserve"><value>Sequence catalog metadata or reservation is malformed.</value></data>
   <data name="IdentityAlreadyDeclared" xml:space="preserve"><value>a table may have only one identity column</value></data>
   <data name="IdentityZeroIncrement" xml:space="preserve"><value>INCREMENT must not be zero</value></data>
@@ -532,7 +532,7 @@
   <data name="ScriptParameterCountMismatch" xml:space="preserve"><value>The requested parameter count does not match the function being removed.</value></data>
   <data name="ScriptIdentityChanged" xml:space="preserve"><value>A declared script checksum, statement count or typed schema identity changed.</value></data>
   <data name="ScriptPrefixRegressed" xml:space="preserve"><value>A declared script checksum, statement count or original generation changed, or its completed prefix regressed.</value></data>
-  <data name="ScriptReceiptTooLarge" xml:space="preserve"><value>Declared script receipt exceeds the catalog record limit.</value></data>
+  <data name="ScriptReceiptTooLarge" xml:space="preserve"><value>The receipt for script '{0}' needs {1} bytes. The catalog record limit is {2} bytes. The prefix that fits contains {3} objects in {4} completed statements.</value></data>
   <data name="ScriptPublicationMismatch" xml:space="preserve"><value>The statement target, script identity or expected preceding receipt state does not match this publication.</value></data>
   <data name="StoredRowDecodeFailed" xml:space="preserve"><value>Row of table '{0}.{1}' (object {2}) does not decode: {3}</value></data>
   <data name="StatementMemoryBudgetExceeded" xml:space="preserve">
@@ -1117,7 +1117,7 @@
   <data name="SqlObjectNameInvalid" xml:space="preserve"><value>A SQL object name must contain a non-whitespace character.</value></data>
   <data name="RetainedDroppedColumnHint" xml:space="preserve"><value>It keeps the physical positions of {0} dropped columns, which are never reused (#1241); RewriteTableAsync compacts them, or recreate the table and copy its rows (CREATE TABLE, INSERT ... SELECT).</value></data>
   <data name="CatalogIndexSubject" xml:space="preserve"><value>index '{0}'</value></data>
-  <data name="CatalogRegistrationsSubject" xml:space="preserve"><value>the database's {0} index registrations</value></data>
+  <data name="IndexRegistrationInvalid" xml:space="preserve"><value>Invalid index registration or inconsistent index description, root, owner or publication order.</value></data>
   <data name="StartupFrameExpected" xml:space="preserve"><value>Expected a startup frame but received {0}.</value></data>
   <data name="ProtocolVersionUnsupported" xml:space="preserve"><value>Protocol major version {0} is not supported; the server speaks {1}.</value></data>
   <data name="HandshakeDatabaseMissing" xml:space="preserve"><value>The server's engine has no database named '{0}'.</value></data>

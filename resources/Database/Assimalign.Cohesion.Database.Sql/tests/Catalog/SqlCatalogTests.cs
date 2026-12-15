@@ -9,6 +9,7 @@ using Xunit;
 
 using Assimalign.Cohesion.Database.Indexing;
 using Assimalign.Cohesion.Database.Sql.Storage;
+using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Storage.Units;
 using Assimalign.Cohesion.Database.Types;
 
@@ -359,6 +360,31 @@ public partial class SqlCatalogTests
         loaded[0].Definition.IsUnique.ShouldBeTrue();
         loaded[0].RootPageId.ShouldBe(registrations[0].RootPageId);
         loaded[1].ObjectId.ShouldBe(2UL);
+
+        // A missing or duplicate slot must refuse open before any tree can attach.
+        var records = new List<(PageId Page, int Slot, byte[] Bytes)>();
+        using (var iterator = harness.Storage.GetUnitIterator())
+        {
+            while (iterator.MoveNext())
+            {
+                var unit = iterator.Current;
+                var reader = new DatabaseKeyReader(unit.Data.Span);
+                if (reader.ReadInt32() == 22) { records.Add((unit.PageId, unit.SlotIndex, unit.Data.ToArray())); }
+            }
+        }
+        records.Count.ShouldBe(2);
+        using (var remove = harness.Storage.BeginTransaction())
+        {
+            harness.Storage.DeleteRow(remove, records[1].Page, records[1].Slot);
+            remove.Commit();
+        }
+        Should.Throw<SqlCatalogException>(() => Reopen(harness)).Diagnostics.Single().Code.ShouldBe("CS06059");
+        using (var duplicate = harness.Storage.BeginTransaction())
+        {
+            harness.Storage.InsertRow(duplicate, records[0].Bytes);
+            duplicate.Commit();
+        }
+        Should.Throw<SqlCatalogException>(() => Reopen(harness)).Diagnostics.Single().Code.ShouldBe("CS06059");
     }
 
     [Fact(DisplayName = "Cohesion Test [Sql.Catalog] - Growth: many tables relocate records and reload cleanly")]

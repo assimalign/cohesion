@@ -372,7 +372,7 @@ structured-carrier messages remain unprefixed.
 | COHSQLE032 | CS05032 | Execution/budgets |
 | COHSQLE036 | CS05036 | Repeated target modification by ON CONFLICT or MERGE |
 | COHSQLE040 | CS05040 | Execution/budgets |
-| COHSQLE042 | CS05042 | An execution limit is exceeded, including when one row version’s encoded index payload exceeds 1,024 bytes (54000) |
+| COHSQLE042 | CS05042 | An execution limit is exceeded, including an 8,092-byte catalog definition or script receipt limit or a 1,024-byte encoded index payload limit per row version (54000) |
 | COHSQLE043 | CS05043 | Execution/budgets |
 | COHSQLE045 | CS05045 | Execution/budgets |
 | COHSQLE057 | CS05057 | Execution/budgets |
@@ -409,7 +409,7 @@ structured-carrier messages remain unprefixed.
 | New (#1792, SQ-J3 fix) | CS05097 | Syntactic or expanded target list exceeds 1,664 entries (54011); reports limit and attempted count |
 | New | CS05098 | Deferred foreign-key checks and their rollback records exceed the transaction memory budget |
 | New | CS05099 | The deterministic work charge for one regular-expression evaluation exceeds its limit |
-| COHSQLE041 | CS06041 | A SQL storage or durability operation fails, including when the database record-space marker differs from the supported format 44. The marker check precedes any file write |
+| COHSQLE041 | CS06041 | A SQL storage or durability operation fails, including when the database record-space marker differs from the supported format 46. The marker check precedes any file write |
 | COHSQLE058 | CS06058 | Storage/durability |
 
 SQLSTATE meanings remain those in [the SQL dialect](../../Assimalign.Cohesion.Database.Sql.Language/docs/DIALECT.md); the Cohesion identities changed, not ISO/PostgreSQL SQLSTATE values.

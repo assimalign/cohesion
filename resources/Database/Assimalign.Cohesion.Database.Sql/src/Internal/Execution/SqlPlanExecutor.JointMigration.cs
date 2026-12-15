@@ -158,8 +158,8 @@ internal sealed partial class SqlPlanExecutor
             var tableIndexes = indexes.Where(index => index.TableObjectId == table.ObjectId).ToArray();
             if (old is not null)
             {
-                // GetIndexes follows the durable registration vector, including after
-                // Load; physical catalog slots and declared/preserved lists need not.
+                // GetIndexes follows the durable registration order after reopen.
+                // Physical catalog slots can appear in a different order.
                 // Preserve surviving names' relative order, then append additions in
                 // plan order. Selection and declared/drop precedence remain unchanged.
                 var order = _catalog.GetIndexes(old.ObjectId).Select((index, ordinal) => (index.Name, ordinal))

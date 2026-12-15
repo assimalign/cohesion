@@ -157,6 +157,7 @@ internal sealed partial class SqlDeclaredDatabase
                     {
                         throw new SqlSchemaMigrationException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.DatabaseApplyScriptsAsyncFailure2, script.Name, index.IndexName));
                     }
+                    if (receipt.ExpectedObject.Length == 0) { SqlCatalog.CheckScriptReceipt(receipt, string.Empty, generationAdvance: 0); }
                     var result = await session.ExecuteScriptAsync(script.Statements[position], receipt, cancellationToken).ConfigureAwait(false);
                     if (result is DatabaseResultSet rows) { await rows.DisposeAsync().ConfigureAwait(false); }
                     if (result.Status != DatabaseResultStatus.Success)

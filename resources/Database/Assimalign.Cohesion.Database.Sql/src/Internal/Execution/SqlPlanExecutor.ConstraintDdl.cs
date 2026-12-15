@@ -140,6 +140,10 @@ internal sealed partial class SqlPlanExecutor
             }
         }
 
+        if (replaceExisting && publication is not null && indexes.Count != 0)
+        {
+            SqlCatalog.CheckScriptReceipt(publication, SqlObjectIdentity.Table(table.Schema, table.Name), generationAdvance: 1);
+        }
         var created = new List<string>();
         int commitsBeforePublication = statement.Metrics.SelfCommits;
         try
