@@ -54,6 +54,15 @@ internal sealed partial class SqlExpressionEvaluator
         }
         object? first = EvaluateCore(form.Arguments[0], row);
         object? second = EvaluateCore(form.Arguments[1], row);
+        if (form.Name is "ENUM_FIRST" or "ENUM_LAST")
+        {
+            var type = (SqlEnumDefinition)second!;
+            if (type.Labels.Count == 0)
+            {
+                throw new SqlExecutionException("CS02113", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.EnumEmpty, type.Name));
+            }
+            return type.Read((form.Name == "ENUM_FIRST" ? type.Labels[0] : type.Labels[^1]).Id);
+        }
         if (form.Name == "EXTRACT")
         {
             return first is null || second is null ? null : SqlTemporalFunctions.Extract((string)first, second);

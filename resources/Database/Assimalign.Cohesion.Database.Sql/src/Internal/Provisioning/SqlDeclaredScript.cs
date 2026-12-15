@@ -61,6 +61,7 @@ internal sealed class SqlDeclaredScript
         SqlCreateFunctionExpression function => "F:" + SqlDefinitionBinder.Signature(function.Name, function.Parameters.Select((parameter, index) => resolveType(parameter.DataType, index))),
         SqlDropFunctionExpression function => "F:" + SqlDefinitionBinder.Signature(function.Name, function.ParameterTypes.Select(resolveType)),
         SqlCreateEnumExpression type => SqlDefinitionBinder.DomainKey(type.Name),
+        SqlAlterEnumExpression type => SqlDefinitionBinder.DomainKey(type.Name),
         SqlDropTypeExpression drop => SqlDefinitionBinder.DropTypeKey(drop.Names),
         SqlCreateDomainExpression domain => SqlDefinitionBinder.DomainKey(domain.Name),
         SqlDropDomainExpression domain => SqlDefinitionBinder.DomainKey(domain.Name),

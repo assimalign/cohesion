@@ -379,19 +379,50 @@ public sealed partial class SqlQueryParser
         {
             while (true)
             {
-                if (lexer.Current.Type != TokenType.String)
-                {
-                    AddExpectedDiagnostic(ref lexer, "an enum label in single quotes");
-                    break;
-                }
-                labels.Add(UnquoteStringLiteral(CurrentText(ref lexer)));
-                Advance(ref lexer);
+                labels.Add(ParseEnumLabel(ref lexer));
                 if (lexer.Current.Type != TokenType.Comma) { break; }
                 Advance(ref lexer);
             }
         }
         Expect(ref lexer, TokenType.RightParen, "')'");
         return new SqlCreateEnumExpression(name, labels, Location.Create(1, 1, pos, _lastTokenEnd));
+    }
+
+    private SqlAlterEnumExpression ParseAlterType(ref TokenLexer lexer, int pos)
+    {
+        Advance(ref lexer);
+        string name = ParseDefinitionName(ref lexer, "a type name");
+        bool rename = IsWord(ref lexer, "RENAME");
+        ExpectWord(ref lexer, rename ? "RENAME" : "ADD");
+        ExpectWord(ref lexer, "VALUE");
+        bool guard = !rename && ParseExistenceGuard(ref lexer, notExists: true);
+        string? oldLabel = null;
+        if (rename)
+        {
+            oldLabel = ParseEnumLabel(ref lexer);
+            ExpectWord(ref lexer, "TO");
+        }
+        string label = ParseEnumLabel(ref lexer);
+        string? neighbor = null;
+        bool after = !rename && IsWord(ref lexer, "AFTER");
+        if (after || !rename && IsWord(ref lexer, "BEFORE"))
+        {
+            Advance(ref lexer);
+            neighbor = ParseEnumLabel(ref lexer);
+        }
+        return new SqlAlterEnumExpression(name, label, oldLabel, guard, neighbor, after, Location.Create(1, 1, pos, _lastTokenEnd));
+    }
+
+    private string ParseEnumLabel(ref TokenLexer lexer)
+    {
+        if (lexer.Current.Type != TokenType.String)
+        {
+            AddExpectedDiagnostic(ref lexer, "an enum label in single quotes");
+            return string.Empty;
+        }
+        string label = UnquoteStringLiteral(CurrentText(ref lexer));
+        Advance(ref lexer);
+        return label;
     }
 
     private SqlDropTypeExpression ParseDropType(ref TokenLexer lexer, int pos)

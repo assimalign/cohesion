@@ -68,9 +68,8 @@ internal static class SqlMigrationDefaultLiteral
             return false;
         }
 
-        // CREATE TYPE and DROP TYPE are statement leaves. Neither contributes
-        // scalar children to the shared DEFAULT walk.
-        if (statement is SqlQueryStatement { SqlExpression: SqlCreateEnumExpression or SqlDropTypeExpression } ||
+        // Type DDL statements have no scalar children in a DEFAULT expression.
+        if (statement is SqlQueryStatement { SqlExpression: SqlCreateEnumExpression or SqlAlterEnumExpression or SqlDropTypeExpression } ||
             statement is not SqlQueryStatement { SqlExpression: SqlSelectExpression select } ||
             select.Where is null || select.IsDistinct || select.Columns.Count != 1 ||
             select.Columns[0] is not { Expression: SqlStarExpression, Alias: null } ||

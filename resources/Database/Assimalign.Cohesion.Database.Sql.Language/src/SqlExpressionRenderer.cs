@@ -35,7 +35,20 @@ public static partial class SqlExpressionRenderer
 {
     internal static string Render(SqlCreateEnumExpression query)
         => "CREATE TYPE " + Identifier(query.Name) + " AS ENUM (" +
-            string.Join(", ", query.Labels.Select(label => "'" + label.Replace("'", "''") + "'")) + ")";
+            string.Join(", ", query.Labels.Select(EnumLabel)) + ")";
+
+    private static string EnumLabel(string label) => "'" + label.Replace("'", "''") + "'";
+
+    internal static string Render(SqlAlterEnumExpression query)
+    {
+        string prefix = "ALTER TYPE " + Identifier(query.Name);
+        if (query.OldLabel is { } old)
+        {
+            return prefix + " RENAME VALUE " + EnumLabel(old) + " TO " + EnumLabel(query.NewLabel);
+        }
+        return prefix + " ADD VALUE " + (query.IfNotExists ? "IF NOT EXISTS " : "") + EnumLabel(query.NewLabel) +
+            (query.Neighbor is { } neighbor ? (query.IsAfter ? " AFTER " : " BEFORE ") + EnumLabel(neighbor) : "");
+    }
 
     internal static string Render(SqlDropTypeExpression query)
         => "DROP TYPE " + (query.IfExists ? "IF EXISTS " : "") + string.Join(", ", query.Names.Select(Identifier)) + " RESTRICT";

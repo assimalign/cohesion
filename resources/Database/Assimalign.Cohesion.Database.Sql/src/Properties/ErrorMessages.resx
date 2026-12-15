@@ -1231,6 +1231,12 @@
   <data name="EnumLabelInvalid" xml:space="preserve"><value>An enum label must contain at most 63 UTF-8 bytes and no zero byte.</value></data>
   <data name="EnumLabelDuplicate" xml:space="preserve"><value>Duplicate enum label '{0}'.</value></data>
   <data name="EnumOrderLimit" xml:space="preserve"><value>The enum order key would exceed 32 bytes.</value></data>
+  <data name="EnumLabelMissing" xml:space="preserve"><value>Enum {0} has no label '{1}'.</value></data>
+  <data name="EnumTypeRequired" xml:space="preserve"><value>Type '{0}' is not an enum.</value></data>
+  <data name="EnumRenameDependent" xml:space="preserve"><value>Cannot rename label '{0}' of enum {1} because {2} depends on it.</value></data>
+  <data name="EnumEmpty" xml:space="preserve"><value>Enum {0} contains no values.</value></data>
+  <data name="EnumRangeUnsupported" xml:space="preserve"><value>ENUM_RANGE requires arrays of enums, which are unsupported.</value></data>
+  <data name="EnumAlterConflict" xml:space="preserve"><value>The catalog changed while preparing ALTER TYPE.</value></data>
   <data name="EnumLabelUnknown" xml:space="preserve"><value>Invalid input value for enum {0} (22P02) — '{1}'.</value></data>
   <data name="EnumMismatch" xml:space="preserve"><value>An enum requires a label or a value of the same enum type.</value></data>
   <data name="EnumTypeMissing" xml:space="preserve"><value>Enum type '{0}' does not exist.</value></data>

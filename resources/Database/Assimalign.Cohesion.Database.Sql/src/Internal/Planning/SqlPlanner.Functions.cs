@@ -344,6 +344,8 @@ internal sealed partial class SqlPlanner
             if (!SqlStandardLibrary.IsEvaluatorForm(call.FunctionName) && !catalog.TryGetOverloads(call.FunctionName, out _) &&
                 !SqlStandardLibrary.IsDeclaredName(call.FunctionName))
             {
+                if (call.FunctionName.Equals("ENUM_RANGE", StringComparison.OrdinalIgnoreCase))
+                { throw new SqlPlanningException("CK00001", ErrorMessages.EnumRangeUnsupported, call.Location); }
                 // The likeliest cause in a declared schema: the function was not registered on this engine.
                 throw new SqlPlanningException("CS01016",
                     string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ValidateDeclaredCallsSqlPlanning, call.FunctionName), call.Location);
@@ -411,6 +413,10 @@ internal sealed partial class SqlPlanner
         else if (catalog.TryGetOverloads(call.FunctionName, out var overloads))
         {
             SqlFunctionResolver.CheckArity(call.FunctionName, overloads, call.Arguments);
+        }
+        else if (call.FunctionName.Equals("ENUM_RANGE", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new SqlPlanningException("CK00001", ErrorMessages.EnumRangeUnsupported, call.Location);
         }
         else if (!SqlStandardLibrary.IsDeclaredName(call.FunctionName))
         {

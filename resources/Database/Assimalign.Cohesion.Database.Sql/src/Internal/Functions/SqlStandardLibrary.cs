@@ -90,6 +90,8 @@ internal static class SqlStandardLibrary
         new SqlBuiltinScalarFunction("LOCALTIMESTAMP", [], SqlType.Timestamp, SqlFunctionVolatility.Stable),
         new SqlBuiltinScalarFunction("NOW", [], SqlType.TimestampTz, SqlFunctionVolatility.Stable),
         new SqlBuiltinScalarFunction("DATE_TRUNC", [SqlType.Text, SqlType.AnyElement], SqlType.AnyElement),
+        new SqlBuiltinScalarFunction("ENUM_FIRST", [SqlType.Any], SqlType.Text, SqlFunctionVolatility.Stable, SqlNullBehavior.CalledOnNullInput),
+        new SqlBuiltinScalarFunction("ENUM_LAST", [SqlType.Any], SqlType.Text, SqlFunctionVolatility.Stable, SqlNullBehavior.CalledOnNullInput),
         new SqlBuiltinScalarFunction("NEXTVAL", [SqlType.Any], SqlType.BigInt, SqlFunctionVolatility.Volatile),
         new SqlBuiltinScalarFunction("CURRVAL", [SqlType.Any], SqlType.BigInt, SqlFunctionVolatility.Volatile),
         new SqlBuiltinScalarFunction("SETVAL", [SqlType.Any, SqlType.BigInt], SqlType.BigInt, SqlFunctionVolatility.Volatile),

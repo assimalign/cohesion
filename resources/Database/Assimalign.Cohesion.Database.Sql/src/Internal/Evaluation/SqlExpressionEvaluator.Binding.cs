@@ -976,6 +976,19 @@ internal sealed partial class SqlExpressionEvaluator
                 SqlBoundCollation.Of(collation, default, _defaultCollation));
         }
 
+        if (function is SqlBuiltinScalarFunction { Name: "ENUM_FIRST" or "ENUM_LAST" })
+        {
+            // PostgreSQL anyenum requires the enum itself, including for a typed NULL.
+            if (OutputDomainName(call.Arguments[0]) is not { } name ||
+                !_functions.Types.TryGetDomain(name, out var type) || !type.IsEnum)
+            {
+                throw SqlEvaluationException.FunctionArgumentTypeMismatch(call.FunctionName,
+                    SqlType.NameOf(StaticTypeOf(call.Arguments[0])), function.Name + "(enum)");
+            }
+            // Evaluate the operand even though only its declared type selects the endpoint.
+            return new SqlBoundSpecialForm(function.Name, [arguments[0], new SqlBoundConstant(type.Enum)], default);
+        }
+
         var scalar = (SqlScalarFunction)function!;
         if (_functions.Types.HasEnums && scalar is SqlExpressionFunction)
         {

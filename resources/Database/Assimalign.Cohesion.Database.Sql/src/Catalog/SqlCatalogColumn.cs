@@ -172,5 +172,12 @@ public sealed class SqlCatalogColumn
         }
     }
 
+    internal SqlCatalogColumn WithEnum(SqlEnumDefinition definition)
+    {
+        var copy = (SqlCatalogColumn)MemberwiseClone();
+        copy._domain = new EnumColumn(DomainName!, definition);
+        return copy;
+    }
+
     private sealed record EnumColumn(string Name, SqlEnumDefinition Definition);
 }

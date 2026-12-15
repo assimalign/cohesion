@@ -1018,6 +1018,8 @@ public sealed class SqlLanguageConformanceTests
             ["MAX"] = new("MAX(age)", 45),
             ["STRING_AGG"] = new("STRING_AGG(name, ',' ORDER BY id)", "Ada,Grace,Alan"),
             ["LISTAGG"] = new("LISTAGG(name, ',') WITHIN GROUP (ORDER BY id)", "Ada,Grace,Alan"),
+            ["ENUM_FIRST"] = new("enum_first(NULL::direction)", "north"),
+            ["ENUM_LAST"] = new("enum_last(NULL::direction)", "east"),
             ["NEXTVAL"] = new("nextval('function_sequence')", 100L, DatabaseType.Int64, "scalar_rows"),
             ["CURRVAL"] = new("currval('function_sequence')", 100L, DatabaseType.Int64, "scalar_rows"),
             ["SETVAL"] = new("setval('function_sequence', 200)", 200L, DatabaseType.Int64, "scalar_rows"),
@@ -1064,6 +1066,7 @@ public sealed class SqlLanguageConformanceTests
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         foreach (string setup in _seed) { await ExecuteAsync(session, setup); }
 
+        await ExecuteAsync(session, "CREATE TYPE direction AS ENUM ('north', 'east');");
         await ExecuteAsync(session, "CREATE SEQUENCE function_sequence START 100;");
         await ExecuteAsync(session, "CREATE TABLE scalar_rows (s TEXT, i BIGINT, n DECIMAL, d DATE);");
         await ExecuteAsync(session, "INSERT INTO scalar_rows VALUES ('A😀b', -2, 2.5, DATE '2024-03-04');");

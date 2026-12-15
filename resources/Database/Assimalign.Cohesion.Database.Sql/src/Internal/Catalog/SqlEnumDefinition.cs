@@ -64,11 +64,8 @@ internal sealed class SqlEnumDefinition
         var ids = new Dictionary<string, int>(StringComparer.Ordinal);
         foreach (string text in labels.Order(StringComparer.Ordinal))
         {
-            if (!IsValid(text)) { throw new SqlCatalogException("CS02110", ErrorMessages.EnumLabelInvalid); }
-            if (!ids.TryAdd(text, ids.Count + 1))
-            {
-                throw new SqlCatalogException("CS03050", string.Format(CultureInfo.CurrentCulture, ErrorMessages.EnumLabelDuplicate, text));
-            }
+            Validate(text);
+            if (!ids.TryAdd(text, ids.Count + 1)) { throw Duplicate(text); }
         }
 
         // Bisect in declaration order so a large initial list stays shallow.
@@ -86,6 +83,51 @@ internal sealed class SqlEnumDefinition
             Fill(start, middle, lower, key);
             Fill(middle + 1, end, key, upper);
         }
+    }
+
+    private static void Validate(string text)
+    {
+        if (!IsValid(text)) { throw new SqlCatalogException("CS02110", ErrorMessages.EnumLabelInvalid); }
+    }
+
+    private static SqlCatalogException Duplicate(string text)
+        => new("CS03050", string.Format(CultureInfo.CurrentCulture, ErrorMessages.EnumLabelDuplicate, text));
+
+    private int Position(string text)
+    {
+        for (int i = 0; i < Labels.Count; i++)
+        {
+            if (Labels[i].Text == text) { return i; }
+        }
+        throw new SqlCatalogException("CS02112", string.Format(CultureInfo.CurrentCulture, ErrorMessages.EnumLabelMissing, Name, text));
+    }
+
+    // REL_16_6 pg_enum.c checks duplicates before resolving the neighbor.
+    internal SqlEnumDefinition Add(string text, bool ifNotExists, string? neighbor, bool after)
+    {
+        Validate(text);
+        if (_byText.ContainsKey(text))
+        {
+            if (ifNotExists) { return this; }
+            throw Duplicate(text);
+        }
+        int position = neighbor is null ? Labels.Count : Position(neighbor) + (after ? 1 : 0);
+        byte[] key = Between(position == 0 ? default : Labels[position - 1].Key.Span,
+            position == Labels.Count ? default : Labels[position].Key.Span);
+        int id = Labels.Count == 0 ? 1 : checked(_byId.Keys.Max() + 1);
+        var labels = Labels.ToList();
+        labels.Insert(position, new SqlEnumLabel(id, text, key));
+        return new SqlEnumDefinition(Name, labels);
+    }
+
+    internal SqlEnumDefinition Rename(string oldLabel, string text)
+    {
+        Validate(text);
+        int position = Position(oldLabel);
+        if (_byText.ContainsKey(text)) { throw Duplicate(text); }
+        var labels = Labels.ToArray();
+        labels[position] = labels[position] with { Text = text };
+        return new SqlEnumDefinition(Name, labels);
     }
 
     // Base-256 fractions have no trailing zero. Missing digits on the left

@@ -195,7 +195,7 @@ internal sealed partial class SqlPlanner
         {
             SqlCreateSequenceExpression or SqlAlterSequenceExpression or SqlDropSequenceExpression => new SqlSequencePlan(expression),
             SqlCreateFunctionExpression or SqlDropFunctionExpression or SqlCreateDomainExpression or SqlDropDomainExpression
-                or SqlCreateEnumExpression or SqlDropTypeExpression
+                or SqlCreateEnumExpression or SqlAlterEnumExpression or SqlDropTypeExpression
                 => new SqlDefinitionPlan(expression),
             SqlQueryBodyExpression query => PlanQuery(query),
             SqlInsertExpression insert => PlanInsert(insert),

@@ -60,7 +60,7 @@ public static class SqlLanguageProfile
         // Conditional expressions
         "COALESCE", "NULLIF", "GREATEST", "LEAST",
         // Type
-        "CAST",
+        "CAST", "ENUM_FIRST", "ENUM_LAST",
         // String
         "UPPER", "LOWER", "LENGTH", "CHAR_LENGTH", "CHARACTER_LENGTH",
         "TRIM", "LTRIM", "RTRIM", "SUBSTRING", "REPLACE", "CONCAT", "CONCAT_WS",
