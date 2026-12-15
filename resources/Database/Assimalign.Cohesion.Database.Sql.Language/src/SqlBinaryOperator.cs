@@ -87,12 +87,12 @@ public enum SqlBinaryOperator
     RegexNotMatchInsensitive,
 
     /// <summary>
-    /// JSONB containment (<c>@&gt;</c>).
+    /// JSONB or array containment (<c>@&gt;</c>).
     /// </summary>
     JsonContains,
 
     /// <summary>
-    /// JSONB inverse containment (<c>&lt;@</c>).
+    /// JSONB or array inverse containment (<c>&lt;@</c>).
     /// </summary>
     JsonContainedBy,
 
@@ -110,4 +110,7 @@ public enum SqlBinaryOperator
     /// JSONB existence of all supplied strings or keys (<c>?&amp;</c>).
     /// </summary>
     JsonExistsAll,
+
+    /// <summary>Tests whether two arrays share an element (<c>&amp;&amp;</c>).</summary>
+    ArrayOverlap,
 }

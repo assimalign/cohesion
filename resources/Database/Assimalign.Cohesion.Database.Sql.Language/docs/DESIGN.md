@@ -736,10 +736,12 @@ The query-operand grammar and SOME alias follow PostgreSQL
 src/backend/parser/gram.y:15677-15688,17022-17024.
 Rendering and tree dumps retain the whole body, including set operations.
 SqlClauses.QuantifiedComparison adds one measured profile clause beside Subquery.
-ANY/SOME remain contextual words in the recognized vocabulary for array refusals;
-their existing canonical identifier quoting stays stable. Row values retain the
-existing syntax refusal. Quantified operands in scalar-only assignment, INSERT VALUES and count positions retain CK00001. DIALECT.md
-specifies truth tables, comparison rules and materialization. No format changes.
+ANY and SOME remain contextual words and keep their canonical identifier quoting.
+SqlQuantifiedArrayComparisonExpression retains an expression operand in place of a query.
+SqlArraySubscriptExpression records an element access or a slice with optional bounds.
+Row values retain the existing syntax refusal. Quantified subqueries in scalar-only
+assignment, INSERT VALUES and count positions retain CK00001. DIALECT.md specifies
+truth tables, comparison rules and materialization.
 
 ## Derived relation AST (#1113, part b)
 

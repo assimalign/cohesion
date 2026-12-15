@@ -39,6 +39,10 @@ internal sealed partial class SqlPlanner
             SqlBetweenExpression x => ContainsWindow(x.Operand) || ContainsWindow(x.Low) || ContainsWindow(x.High),
             SqlLikeExpression x => ContainsWindow(x.Operand) || ContainsWindow(x.Pattern) || x.Escape is not null && ContainsWindow(x.Escape),
             SqlQuantifiedComparisonExpression x => ContainsWindow(x.Operand),
+            SqlQuantifiedArrayComparisonExpression x => ContainsWindow(x.Operand) || ContainsWindow(x.Array),
+            SqlArraySubscriptExpression x => ContainsWindow(x.Operand) ||
+                x.LowerBound is not null && ContainsWindow(x.LowerBound) || x.UpperBound is not null && ContainsWindow(x.UpperBound),
+            SqlArrayExpression x => Any(x.Elements),
             SqlInExpression x => ContainsWindow(x.Operand) || Any(x.Values),
             SqlLogicalExpression x => Any(x.Operands),
             SqlFunctionCallExpression x => Any(x.Arguments) || AnyOrder(x.OrderBy) || x.Filter is not null && ContainsWindow(x.Filter),

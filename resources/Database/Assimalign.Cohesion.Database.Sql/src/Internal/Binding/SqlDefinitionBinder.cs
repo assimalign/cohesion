@@ -296,7 +296,7 @@ internal static class SqlDefinitionBinder
         }
         var expression = SqlPersistedExpression.Load(function.Body, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.FunctionSubject, function.Name));
         bool usesJsonbOperators = SqlViewQuery.Nodes(expression).Any(static node =>
-            node is SqlBinaryExpression binary && SqlJsonbOperators.IsOperator(binary.Operator)) ||
+            SqlPlanner.UsesArraySyntax(node) || node is SqlBinaryExpression binary && SqlJsonbOperators.IsOperator(binary.Operator)) ||
             CallsJsonbOperator(function.BodyFunctionCalls, environment) ||
             result.Check is SqlExpressionFunction { UsesJsonbOperators: true } ||
             types.Any(static type => type.Check is SqlExpressionFunction { UsesJsonbOperators: true });

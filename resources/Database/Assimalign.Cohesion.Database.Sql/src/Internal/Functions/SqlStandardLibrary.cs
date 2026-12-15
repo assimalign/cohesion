@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 
 using Assimalign.Cohesion.Database.Sql.Language;
+using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql.Internal;
 
@@ -34,6 +35,9 @@ internal static class SqlStandardLibrary
     /// <summary>The accepted call forms of <c>COALESCE</c>, as a diagnostic shows them.</summary>
     internal const string CoalesceUsage = "COALESCE(value [, value ...])";
 
+    private static readonly DatabaseTypeInfo _textArray = new(DatabaseType.Array, elementType: SqlArrayFunction.TextElement);
+    private static readonly DatabaseTypeInfo _integerArray = new(DatabaseType.Array, elementType: SqlArrayFunction.IntegerElement);
+
     // The built-ins, stateless and shared by every engine. Registration order is the order a
     // diagnostic lists overloads in: COUNT(*) before COUNT(value), as before.
     private static readonly SqlFunction[] _functions =
@@ -42,6 +46,20 @@ internal static class SqlStandardLibrary
         new SqlLowerFunction(),
         new SqlLengthFunction(),
         new SqlAbsFunction(),
+        new SqlArrayFunction("CARDINALITY", 1, SqlArrayFunction.IntegerElement),
+        new SqlArrayFunction("ARRAY_LENGTH", 2, SqlArrayFunction.IntegerElement),
+        new SqlArrayFunction("ARRAY_POSITION", 2, SqlArrayFunction.IntegerElement),
+        new SqlArrayFunction("ARRAY_POSITION", 3, SqlArrayFunction.IntegerElement),
+        new SqlArrayFunction("ARRAY_POSITIONS", 2, _integerArray),
+        new SqlArrayFunction("ARRAY_APPEND", 2, _textArray),
+        new SqlArrayFunction("ARRAY_PREPEND", 2, _textArray),
+        new SqlArrayFunction("ARRAY_CAT", 2, _textArray),
+        new SqlArrayFunction("ARRAY_REMOVE", 2, _textArray),
+        new SqlArrayFunction("ARRAY_REPLACE", 3, _textArray),
+        new SqlArrayFunction("ARRAY_TO_STRING", 2, SqlArrayFunction.TextElement),
+        new SqlArrayFunction("ARRAY_TO_STRING", 3, SqlArrayFunction.TextElement),
+        new SqlArrayFunction("STRING_TO_ARRAY", 2, _textArray),
+        new SqlArrayFunction("STRING_TO_ARRAY", 3, _textArray),
         new SqlBuiltinScalarFunction("CHAR_LENGTH", [SqlType.Text], SqlType.BigInt),
         new SqlBuiltinScalarFunction("CHARACTER_LENGTH", [SqlType.Text], SqlType.BigInt),
         new SqlBuiltinScalarFunction("TRIM", [SqlType.Text], SqlType.Text),

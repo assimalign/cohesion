@@ -34,6 +34,61 @@ The engine reads the row to recover original elements from a lossy key.
 Hash joins, grouping, DISTINCT and set operations use the same scalar
 comparison and hashing rules for each element.
 
+## Array subscripts, predicates and functions
+
+Subscripts and quantified comparisons have separate language and bound nodes.
+Array construction, type names, and quantified subqueries keep their own grammar.
+The new nodes expose their children to validation, correlation, aggregation,
+ordering and the mirrored migration walk. Slice bounds clamp to the value's
+one-based extent. Array subscripts and search use PostgreSQL
+[REL_16_15](https://github.com/postgres/postgres/tree/REL_16_15) as the reference.
+A separate pair of PostgreSQL fixture files covers scalar types, array states,
+mixed numeric types, the comparison folds and JSONB text-array key operands.
+
+The binder resolves the array element type and binds comparison collation once.
+Containment and overlap reuse scalar identity and ignore NULL elements during
+matching. Quantified comparisons stop after the first deciding comparison and
+return the empty OR or AND identity before applying scalar NULL propagation.
+`= ANY (array)` is residual. The existing seek paths use a single equality
+prefix or range, and a separate ordinary comparison can still choose one.
+No seek key is derived from the current array parameter. The array functions
+register in the scalar library. Their binding retains the resolved element type
+even when the runtime array and all appended or prepended elements are NULL.
+An explicit NULL start raises CS02099 (22004) when `array_position` reaches
+its start argument.
+
+Partial-index implication accepts structural identity after column binding.
+Constructors, subscript bounds, collation, resolved element types, function forms
+and quantifiers participate in identity. Array predicates provide no inferred
+range or containment relationship. A mandatory restriction can prove that a
+nullable input contributes no passing null-extended row under these rules.
+
+| Expression | NULL rejection when a source operand becomes NULL |
+| --- | --- |
+| `@>`, `<@`, `&&`, JSONB `?`, `?\|`, `?&` | Either operand. |
+| `x op ANY (a)`, `x op SOME (a)` | Both array and scalar positions. An empty array still gives false with a NULL scalar. |
+| `x op ALL (a)` | Array position. An empty array gives true even with a NULL scalar. |
+| `a[i]` and `a[i:j]` | The array and each supplied bound propagate NULL through a strict comparison or IS NOT NULL. |
+| Array `\|\|` | Either operand can be NULL and yield a present array. Two null-extended array operands produce NULL. |
+
+The flat two-input LEFT path can become INNER when the complete WHERE term
+proves rejection and evaluating the absent row has no other work that could
+fail. The simplification recognizes direct strict and quantified comparisons and
+simple subscript or same-column array-concat NULL tests. More complex Boolean
+terms, potentially failing comparands and normalized join trees keep their
+written boundary. This preserves work and errors that evaluating a synthesized
+row could otherwise expose.
+
+Result construction charges the existing scalar statement ledger for work,
+live buffers and the result. The count check uses CK02007, grant exhaustion
+uses CS05067 and excessive scanning work uses CS05094. The builder observes
+cancellation while examining or copying elements, and releases temporary grants
+on completion or failure. The row collector or consumer owns a returned value.
+Storage format 44 and the existing array cell and catalog descriptors carry the
+results. Partial predicates and scalar SQL function bodies persist canonical
+expression text. Table CHECK, DEFAULT, generation and view admission retain
+their array refusals.
+
 ## Set-operation and nested-loop stage spooling (#1789)
 
 The combined window/set/join, shared-CTE, CTAS and INSERT SELECT corpus pins an independently
@@ -3309,11 +3364,10 @@ for compared incompatible non-NULL values and left explicit COLLATE precedence.
 The Boolean result carries no text collation. Child width validation reuses CS05013;
 name errors retain CS01015. No diagnostic identity is allocated.
 Query walkers include the body for functions, aggregate levels, CTE reachability,
-view equivalence and provisioning admission. Row values, arrays and the previously
-excluded expression positions stay excluded. ANY/SOME retain their contextual
-vocabulary rows for array refusals and stable persisted identifier quoting, so
-no persisted contract or wire version changes. No public interface, construction
-bridge, assembly grant or project reference is added.
+view equivalence and provisioning admission. The subquery form retains its
+existing position restrictions. ANY and SOME remain contextual names and
+keep their persisted identifier quoting. Array comparisons use a separate
+expression node and the scalar rules described above.
 
 ## WITH RECURSIVE binding and fixpoints (#1719, SQ-R1/SQ-R2)
 
@@ -10411,6 +10465,12 @@ statement ledger admits builder growth, retained keys, final rendering and
 JSONB normalization scratch. State is released after group completion or
 window frame replacement, and statement teardown releases outstanding charges.
 The normalizer retains its independent per-value admission cap.
+
+The writer reads each SQL array's element descriptor, including its decimal
+scale and JSON identity, and passes elements through scalar serialization. It
+charges each element visit to the statement work limit. The existing builder and
+scalar conversion reservations cover the output and scratch, and array keys
+raise CS02097 when evaluated.
 
 ## JSON access (#1722, SQ-N1)
 
