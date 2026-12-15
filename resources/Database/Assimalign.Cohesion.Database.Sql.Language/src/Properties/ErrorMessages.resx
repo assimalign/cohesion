@@ -26,6 +26,11 @@
   <data name="ExpressionRendererSelectNotSupported" xml:space="preserve"><value>Join type '{0}' has no SQL spelling.</value></data>
   <data name="ParserParseGroupingExpressionVoid2" xml:space="preserve"><value>SQL select-list ordinals in GROUP BY are not supported; use the source grouping expression. Ordinals are supported only in ORDER BY.</value></data>
   <data name="AddTypeModifierDiagnosticDiagnostic" xml:space="preserve"><value>{0}: {1}</value></data>
+  <data name="JsonTableDuplicateName" xml:space="preserve"><value>JSON_TABLE column and path names must be unique.</value></data>
+  <data name="JsonTableOrdinality" xml:space="preserve"><value>Each JSON_TABLE path allows one FOR ORDINALITY column.</value></data>
+  <data name="JsonTablePathLiteral" xml:space="preserve"><value>JSON_TABLE paths require a string literal.</value></data>
+  <data name="JsonTablePlan" xml:space="preserve"><value>JSON_TABLE does not support PLAN or PLAN DEFAULT.</value></data>
+  <data name="JsonTableSource" xml:space="preserve"><value>JSON_TABLE requires a FROM source with its columns declared inside COLUMNS.</value></data>
   <data name="JsonBehaviorInvalid" xml:space="preserve">
     <value>Invalid SQL/JSON behavior clause.</value>
   </data>

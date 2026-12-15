@@ -9,11 +9,9 @@ namespace Assimalign.Cohesion.Database.KeyValuePair;
 /// </summary>
 /// <remarks>
 /// The key-value model has no query language: a request is a typed operation with its operands,
-/// and <see cref="Operation"/> names which one. A session executes these through its typed execute
-/// member, the only execute member it has. The command grammar (<c>docs/COMMANDS.md</c>) is the
-/// wire encoding of these requests: the model's wire server parses each command it receives into
-/// the same request types, so both paths execute identically. All seven leaves live in this
-/// assembly, so the constructor is <c>private protected</c>.
+/// and <see cref="Operation"/> names its category. A session executes requests through its typed
+/// execute member. The wire server maps command text and dedicated request messages to those
+/// same request types. The constructor is limited to request types in this assembly.
 /// </remarks>
 public abstract class KeyValueRequest : DatabaseRequest
 {

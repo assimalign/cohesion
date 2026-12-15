@@ -31,3 +31,9 @@ letters/digits/underscores). Default is refused by engine and client function bo
 It adds one public top-level type (with its generated nested JSON converter) without adding frames, capabilities, protocol versions or references.
 The engine owns function metadata/resolution and the client owns CALL construction; both use
 this shared name grammar. No function implementation or catalog enters this contract package.
+
+## Function listing capability
+
+Startup and Ready negotiate `keyvaluepair.function-list` for `ListFunctions` (64).
+`KeyValueListFunctionsMessage` validates the empty request payload. Responses reuse
+ResultHeader, ResultRow and ResultComplete. See the [wire specification](../../Assimalign.Cohesion.Database.KeyValuePair/docs/WIRE-PROTOCOL.md#catalog-reads).

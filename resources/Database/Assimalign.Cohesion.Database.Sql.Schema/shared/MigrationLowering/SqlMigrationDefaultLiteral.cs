@@ -115,7 +115,7 @@ internal static class SqlMigrationDefaultLiteral
                     // overload of the same name in an argument still needs its slot.
                     foreach (var node in Nodes(function.Call))
                     {
-                        if (!ReferenceEquals(node, function.Call) || !IsBuiltinTableFunction(function.Call.FunctionName))
+                        if (!ReferenceEquals(node, function.Call) || function.JsonTable is null && !IsBuiltinTableFunction(function.Call.FunctionName))
                         { yield return node; }
                     }
                 }

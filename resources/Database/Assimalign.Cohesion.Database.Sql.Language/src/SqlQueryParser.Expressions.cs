@@ -1075,6 +1075,12 @@ public sealed partial class SqlQueryParser
     {
         if (!quoted || name == name.ToLowerInvariant())
         {
+            if (!quoted && name.Equals("JSON_TABLE", StringComparison.OrdinalIgnoreCase) && HasJsonTableColumns(lexer))
+            {
+                AddSyntaxDiagnostic(pos, pos + name.Length, ErrorMessages.JsonTableSource, "CS01094");
+                SkipParenthesized(ref lexer);
+                return new SqlLiteralExpression("NULL", SqlLiteralType.Null, Location.Create(1, 1, pos, _lastTokenEnd));
+            }
             if (!quoted && (name.Equals("JSON_VALUE", StringComparison.OrdinalIgnoreCase) || name.Equals("JSON_QUERY", StringComparison.OrdinalIgnoreCase) || name.Equals("JSON_EXISTS", StringComparison.OrdinalIgnoreCase)))
             { return ParseJsonFunction(ref lexer, name.ToUpperInvariant(), pos); }
             if (SqlUnsupportedVocabulary.IsNiladicFunction(name)) { return ParseNiladic(ref lexer, name, pos); }
