@@ -83,6 +83,13 @@ client-fault, upgrade and extended-CONNECT coverage is retained; a direct-server
 No shipped assembly can inject an `IHttpConnectionListener`: the fake-listener constructor is
 internal and visible only to Web.Server.Tests.
 
+`WebApplicationServer.EndPoints` reads the concrete listener's
+[EndPointsWithSchemes](../../../../libraries/Http/Assimalign.Cohesion.Http.Connections/docs/DESIGN.md#bind-lifecycle-accept-loops-and-the-live-connection-model)
+snapshot. Read it after start to get the port assigned to each listener alongside its HTTP
+scheme. It preserves wildcard addresses. The server owns the listener, and `IWebApplicationServer`
+has no discovery requirement. The [Local run file](../../Assimalign.Cohesion.Web.Hosting/docs/DESIGN.md#local-run-file)
+turns IP endpoints into URLs for local clients.
+
 The server adds its five reserved feature slots to `Listener.ExchangeFeatureCapacity` and rounds
 once using `RoundExchangeFeatureCapacity` to the ordinary dictionary growth sequence (3, 7, 17,
 37, 89, 197, 431, 919). The reserve covers request telemetry, starting/response-client-fault,
@@ -98,8 +105,7 @@ it never disposes the server. Direct usage is shown in [OVERVIEW.md](OVERVIEW.md
 **Compatibility with 10.0.0-preview.1 (decision 15).** Making the formerly internal server public is
 additive, and `UseServer<TServer>` relaxes its constraint from `IWebApplicationServer, IHostService`
 to `IWebApplicationServer`. Server EventSource, Meter and ActivitySource now use
-`Assimalign.Cohesion.Web.Server`; none of their former names shipped in preview.1. Web.Hosting raises no
-events of its own. Existing feature contracts keep their namespaces.
+`Assimalign.Cohesion.Web.Server`; none of their former names shipped in preview.1. Existing feature contracts keep their namespaces.
 
 ## Why the contracts share one package
 
@@ -1120,9 +1126,9 @@ a proxy it is the proxy. Pipeline failures belong to
 [ErrorHandling](../../Assimalign.Cohesion.Web.ErrorHandling/docs/DESIGN.md#diagnostics), while
 pre-dispatch rejections and protocol/client-fault classifications belong to Http.Connections.
 
-Web.Hosting raises no events of its own. Each
-assembly keeps a local `EventThrottle`; no throttle instance, source provider or shipped visibility
-grant crosses an assembly boundary. The entry-point host's default `Assimalign.Cohesion.Web.`
+Web.Hosting reports [Local run file operations](../../Assimalign.Cohesion.Web.Hosting/docs/DESIGN.md#diagnostics)
+on its own source. The server keeps its `EventThrottle` local. No throttle instance, source provider
+or shipped visibility grant crosses an assembly boundary. The entry-point host's default `Assimalign.Cohesion.Web.`
 forwarding prefix covers this provider, while
 an application constructing this server directly chooses its own diagnostics listeners.
 

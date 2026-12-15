@@ -95,6 +95,13 @@ internal static class HttpServerConfiguration
     public const string DefaultSectionKey = "Http";
 
     /// <summary>
+    /// Only an explicit Boolean false disables the Local run file. An unrecognized value leaves
+    /// discovery enabled, just as it does for Database programs.
+    /// </summary>
+    internal static bool IsConnectionFileEnabled(IConfiguration configuration)
+        => !bool.TryParse(configuration["Cohesion:ConnectionFile"], out bool enabled) || enabled;
+
+    /// <summary>
     /// The endpoint an entry-point application (<c>WebApplication.CreateBuilder(args)</c>) binds
     /// when neither its code nor its configuration declares a listener: HTTP/1.1 on
     /// <c>127.0.0.1:5000</c>, loopback only, so an unconfigured application is never exposed

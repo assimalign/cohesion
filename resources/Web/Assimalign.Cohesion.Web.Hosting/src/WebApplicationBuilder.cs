@@ -12,9 +12,10 @@ using Assimalign.Cohesion.Configuration.CommandLine;
 using Assimalign.Cohesion.Configuration.Json;
 using Assimalign.Cohesion.DependencyInjection;
 using Assimalign.Cohesion.FileSystem;
+using Assimalign.Cohesion.Hosting;
+using Assimalign.Cohesion.Hosting.Internal;
 using Assimalign.Cohesion.Http;
 using Assimalign.Cohesion.Http.Connections;
-using Assimalign.Cohesion.Hosting;
 using Assimalign.Cohesion.Internal;
 using Assimalign.Cohesion.Logging;
 using Assimalign.Cohesion.Web.Hosting.Internal;
@@ -65,6 +66,9 @@ public sealed class WebApplicationBuilder : IWebApplicationBuilder, IHostBuilder
     /// its configuration declares a listener. Tests substitute an ephemeral port.
     /// </summary>
     internal IPEndPoint DevelopmentEndPoint { get; set; } = HttpServerConfiguration.DevelopmentEndPoint;
+
+    // Tests isolate publication and the stale-file sweep from the user's run directory.
+    internal string? ConnectionFileDirectory { get; set; }
 
     public WebApplicationBuilder(WebApplicationOptions options)
         : this(options, args: null)
@@ -232,7 +236,14 @@ public sealed class WebApplicationBuilder : IWebApplicationBuilder, IHostBuilder
             ShutdownTimeout = _options.ShutdownTimeout,
             StartupTimeout = _options.StartupTimeout,
         };
-        WebApplication app = new WebApplication(_context, applicationOptions);
+        ConnectionFilePublisher? publisher = null;
+        if (_isEntryPoint && Environment.IsLocal()
+            && HttpServerConfiguration.IsConnectionFileEnabled(Configuration)
+            && (ConnectionFileDirectory ?? ConnectionFile.DefaultDirectory) is { } directory)
+        {
+            publisher = new ConnectionFilePublisher(directory);
+        }
+        WebApplication app = new WebApplication(_context, applicationOptions, publisher);
 
         Services.AddSingleton<IHostEnvironment>(Environment);
         Services.AddSingleton<IConfiguration>(Configuration);

@@ -73,6 +73,7 @@ public class HttpTransportEventSourceTests
 
         // Assert
         ((IPEndPoint)transport.EndPoint).Port.ShouldBeGreaterThan(0);
+        listener.EndPointsWithSchemes.ShouldHaveSingleItem().ShouldBe((transport.EndPoint, HttpScheme.Http));
         AssertEndPointBound(GetBoundEvents(events, listener.Id).ShouldHaveSingleItem(), listener.Id, "http", transport.EndPoint, "1.1");
     }
 
@@ -98,6 +99,8 @@ public class HttpTransportEventSourceTests
         // Assert
         EventWrittenEventArgs[] bound = GetBoundEvents(events, listener.Id);
         bound.Length.ShouldBe(3);
+        listener.EndPointsWithSchemes.ShouldBe([
+            (http2.EndPoint, HttpScheme.Https), (http1.EndPoint, HttpScheme.Https), (combined.EndPoint, HttpScheme.Https)]);
         AssertEndPointBound(bound[0], listener.Id, "https", http2.EndPoint, "2");
         AssertEndPointBound(bound[1], listener.Id, "https", http1.EndPoint, "1.1");
         AssertEndPointBound(bound[2], listener.Id, "https", combined.EndPoint, "1.1, 2");
@@ -177,6 +180,7 @@ public class HttpTransportEventSourceTests
 
         // Assert
         ((IPEndPoint)quic.EndPoint).Port.ShouldBeGreaterThan(0);
+        listener.EndPointsWithSchemes.ShouldBe([(tcp.EndPoint, HttpScheme.Http), (quic.EndPoint, HttpScheme.Https)]);
         EventWrittenEventArgs[] bound = GetBoundEvents(events, listener.Id);
         bound.Length.ShouldBe(2);
         AssertEndPointBound(bound[0], listener.Id, "http", tcp.EndPoint, "1.1");

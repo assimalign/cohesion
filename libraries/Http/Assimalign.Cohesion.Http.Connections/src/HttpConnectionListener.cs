@@ -66,6 +66,37 @@ public sealed class HttpConnectionListener : ConnectionListener<IHttpConnection>
     }
 
     /// <summary>
+    /// Gets a snapshot of the transport endpoints and the HTTP scheme served by each.
+    /// </summary>
+    /// <remarks>
+    /// Entries follow <see cref="EndPoints"/> order. After <see cref="BindAsync"/> completes,
+    /// the endpoints include any ports assigned by the operating system. A stream listener
+    /// uses <see cref="HttpScheme.Https"/> when its transport reports TLS and
+    /// <see cref="HttpScheme.Http"/> otherwise. HTTP/3 always uses HTTPS.
+    /// These schemes describe direct connections to the listeners, independently of any
+    /// scheme supplied by a request or a proxy.
+    /// </remarks>
+    public IReadOnlyList<(EndPoint EndPoint, HttpScheme Scheme)> EndPointsWithSchemes
+    {
+        get
+        {
+            var endpoints = new (EndPoint, HttpScheme)[_streamListeners.Count + _multiplexedListeners.Count];
+            int index = 0;
+            foreach (var entry in _streamListeners)
+            {
+                HttpScheme scheme = entry.Listener.Capabilities.Security == ConnectionSecurity.Tls
+                    ? HttpScheme.Https : HttpScheme.Http;
+                endpoints[index++] = (entry.Listener.EndPoint, scheme);
+            }
+            foreach (var entry in _multiplexedListeners)
+            {
+                endpoints[index++] = (entry.Listener.EndPoint, HttpScheme.Https);
+            }
+            return endpoints;
+        }
+    }
+
+    /// <summary>
     /// Initializes a new HTTP connection listener, materializing every registered listener
     /// (factory registrations are invoked and capability-validated here).
     /// </summary>

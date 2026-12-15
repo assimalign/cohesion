@@ -197,6 +197,14 @@ QUIC ports assigned for port-zero binds. It is independent of the live connectio
 collection, which can be empty when a host reports its bind. This lets any
 composition, including raw listener factories, report its endpoints without a
 separate capture mechanism.
+
+`HttpConnectionListener.EndPointsWithSchemes` pairs each endpoint with its
+`HttpScheme` in the same order as `EndPoints`. For stream listeners a TLS security
+capability means HTTPS and other streams use HTTP. The multiplexed HTTP/3 listeners
+follow the streams and always use HTTPS. The concrete listener supplies this snapshot
+without changing the `IHttpConnectionListener` contract. It reads transport state, so
+ports assigned at bind time and wildcard addresses survive unchanged.
+
 `HttpConnectionListener.BindAsync` is the explicit resource-acquisition boundary. It awaits
 `BindAsync` on every registered stream and multiplexed transport before it completes, and it does
 not start any accept loop. Binding is idempotent. If a later transport fails to bind, the aggregate

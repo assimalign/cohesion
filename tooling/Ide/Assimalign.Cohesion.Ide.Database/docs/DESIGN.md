@@ -60,13 +60,15 @@ start no scans. **Refresh** (`database.local.refresh`) scans immediately and ret
 
 Each [Local Database program](../../../../resources/Database/Assimalign.Cohesion.Database.Hosting/docs/DESIGN.md#local-connection-file)
 publishes a [version 1 connection file](../../../../assets/schemas/cohesion.run.json)
-in `~/.cohesion/run/`. The tool links the internal `ConnectionFiles` module from
-Database.Hosting, so both sides use the same format and process checks without loading
-the hosting assembly. The snapshot lists databases open when the program started.
+in `~/.cohesion/run/`. The tool links Hosting's internal
+[RunFiles module](../../../../libraries/Hosting/Assimalign.Cohesion.Hosting/shared/RunFiles)
+to share the format and process checks without loading the hosting assembly.
+The snapshot lists databases open when the program started.
 
-Each scan reads `*.json` files up to 64 KiB. It skips symbolic links and, on Unix,
+Each scan reads `*.json` files up to 1 MiB. It skips symbolic links and, on Unix,
 files writable by the group or others. All resource kinds count toward the limit of 64.
-The parser skips other kinds and ignores unknown properties. Each `database` resource
+The tool selects only `database` resources. It skips `web` and unknown kinds, even
+in a mixed file, and ignores unknown properties. Each `database` resource
 can have up to 16 endpoints and 256 databases. Strings are limited to 512 characters.
 Application, engine and database names must contain a non-whitespace character.
 Malformed files and other schema versions stay on disk.

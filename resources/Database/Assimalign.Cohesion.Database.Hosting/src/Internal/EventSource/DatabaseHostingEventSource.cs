@@ -4,6 +4,7 @@ using System.Diagnostics.Tracing;
 using System.IO;
 
 using Assimalign.Cohesion.Database.Storage;
+using Assimalign.Cohesion.Hosting.Internal;
 
 namespace Assimalign.Cohesion.Database.Hosting.Internal;
 
@@ -243,14 +244,8 @@ internal sealed class DatabaseHostingEventSource : EventSource
     {
         if (IsEnabled(EventLevel.Warning, EventKeywords.None))
         {
-            // File-system messages can include the user profile or even a failing parent directory.
-            string message = exception.Message.Replace(directory + Path.DirectorySeparatorChar, string.Empty, StringComparison.Ordinal)
-                .Replace(directory, "run", StringComparison.Ordinal);
-            if (message.Contains(Path.DirectorySeparatorChar) || message.Contains(Path.AltDirectorySeparatorChar))
-            {
-                message = "The local connection file path is unavailable.";
-            }
-            ConnectionFileFailed(operation, exception.GetType().FullName ?? exception.GetType().Name, message);
+            ConnectionFileFailed(operation, exception.GetType().FullName ?? exception.GetType().Name,
+                ConnectionFile.GetFailureMessage(exception, directory));
         }
     }
 

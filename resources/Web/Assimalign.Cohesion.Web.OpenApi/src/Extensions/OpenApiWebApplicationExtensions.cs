@@ -6,6 +6,7 @@ using Assimalign.Cohesion.OpenApi;
 using Assimalign.Cohesion.OpenApi.Integration;
 using Assimalign.Cohesion.Web.OpenApi.Internal;
 using Assimalign.Cohesion.Web.Routing;
+using Assimalign.Cohesion.Web.Routing.Metadata;
 
 namespace Assimalign.Cohesion.Web.OpenApi;
 
@@ -65,7 +66,8 @@ public static class OpenApiWebApplicationExtensions
         /// exception boundary.
         /// </para>
         /// <para>
-        /// The document route is itself excluded from the description. Requests reach it only through
+        /// The document route carries <see cref="OpenApiDocumentMetadata"/> and is excluded
+        /// from the description. Requests reach it only through
         /// <c>UseRouting</c>, like every route.
         /// </para>
         /// </remarks>
@@ -80,6 +82,7 @@ public static class OpenApiWebApplicationExtensions
         /// <summary>
         /// Maps a <c>GET</c> route that serves the application's OpenAPI document for a given OpenAPI line,
         /// for example a 3.0 rendition beside the 3.1 default for tools that do not read 3.1 yet.
+        /// The route carries <see cref="OpenApiDocumentMetadata"/> for the selected format.
         /// </summary>
         /// <param name="pattern">
         /// The route pattern. A pattern ending in <c>.yaml</c> or <c>.yml</c> serves YAML
@@ -105,12 +108,15 @@ public static class OpenApiWebApplicationExtensions
             }
 
             OpenApiDocumentFeature feature = GetFeature(builder.Context);
+            OpenApiFormat format = GetFormat(pattern);
             OpenApiDocumentEndpoint endpoint = new(
                 new WebOpenApiDescriptionProvider(builder.Context, feature.Options),
                 specVersion,
-                GetFormat(pattern));
+                format);
 
-            return builder.Map(HttpMethod.Get, pattern, endpoint.InvokeAsync).ExcludeFromDescription();
+            return builder.Map(HttpMethod.Get, pattern, endpoint.InvokeAsync)
+                .WithMetadata(format == OpenApiFormat.Yaml ? OpenApiDocumentMetadata.Yaml : OpenApiDocumentMetadata.Json)
+                .ExcludeFromDescription();
         }
     }
 
