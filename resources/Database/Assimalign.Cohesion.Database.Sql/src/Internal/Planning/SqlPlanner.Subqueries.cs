@@ -109,6 +109,7 @@ internal sealed partial class SqlPlanner
         List<SqlSubqueryBinding> queries, SqlSelectExpression? owner, SqlTableReference? dml,
         ref SqlCorrelationScope? scope, bool deferred, string? countClause = null)
     {
+        if (source is SqlSubqueryExpression { IsArray: true }) { kind = SqlSubqueryKind.Array; }
         if (_subqueryDepth >= 32)
         {
             throw new SqlUnsupportedQueryException(ErrorMessages.SubqueryNestingDepth, location: source.Location);
@@ -134,7 +135,7 @@ internal sealed partial class SqlPlanner
         try
         {
             child = PlanQuery(query);
-            if (kind == SqlSubqueryKind.Scalar)
+            if (kind is SqlSubqueryKind.Scalar or SqlSubqueryKind.Array || kind == SqlSubqueryKind.Set && _functions.Types.HasEnums)
             {
                 var column = BindDerivedOutput(child, "scalar", [], query).Columns[0];
                 typeInfo = column.Type;
@@ -167,16 +168,23 @@ internal sealed partial class SqlPlanner
             if (dependency != scope.Id) { parentDependencies?.Add(dependency); }
         }
         var projections = SubqueryProjections(child);
-        if (kind is SqlSubqueryKind.Scalar or SqlSubqueryKind.Set && projections.Count != 1)
+        if (kind is SqlSubqueryKind.Scalar or SqlSubqueryKind.Array or SqlSubqueryKind.Set && projections.Count != 1)
         {
             throw new SqlPlanningException("CS05013", string.Format(CultureInfo.CurrentCulture,
-                ErrorMessages.SubqueryColumnCount, kind == SqlSubqueryKind.Scalar ? "Scalar" : source is SqlQuantifiedComparisonExpression quantified ? quantified.Quantifier.ToString().ToUpperInvariant() : "IN", projections.Count), source.Location);
+                ErrorMessages.SubqueryColumnCount, kind == SqlSubqueryKind.Scalar ? "Scalar" : kind == SqlSubqueryKind.Array ? "ARRAY" : source is SqlQuantifiedComparisonExpression quantified ? quantified.Quantifier.ToString().ToUpperInvariant() : "IN", projections.Count), source.Location);
         }
         var type = kind == SqlSubqueryKind.Exists ? DatabaseType.Boolean : projections[0].Type;
+        if (kind == SqlSubqueryKind.Array)
+        {
+            if (type == DatabaseType.Array || domainName is not null) { throw SqlArray.Invalid(); }
+            var element = type == DatabaseType.Null ? SqlArrayFunction.TextElement : typeInfo!;
+            typeInfo = new DatabaseTypeInfo(DatabaseType.Array, elementType: element);
+            type = DatabaseType.Array;
+        }
         var collation = kind == SqlSubqueryKind.Exists ? _catalog.DefaultCollation : SubqueryCollation(child);
         var slot = new SqlSubquerySlot(_subquerySlotCount++, kind, collation, type, typeInfo, domainName);
         // The slot keeps the membership element type; the predicate itself produces BOOLEAN.
-        _subqueryTypes[source] = kind == SqlSubqueryKind.Scalar ? type : DatabaseType.Boolean;
+        _subqueryTypes[source] = kind is SqlSubqueryKind.Scalar or SqlSubqueryKind.Array ? type : DatabaseType.Boolean;
         _subquerySlots[source] = slot;
         var binding = new SqlSubqueryBinding(child, slot.Id, type, slot, kind, negated,
             scope.Id, dependencies.Count > 0, deferred)

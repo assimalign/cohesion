@@ -152,7 +152,7 @@ internal sealed partial class SqlPlanExecutor
                 path.Seek.Index.KeyOrders, _catalog.DefaultCollation, values);
             var reader = new DatabaseKeyReader(cursor.CurrentPayload.Span);
             foreach (int ordinal in path.IncludedOrdinals)
-            { values[ordinal] = SqlRowCodec.ReadValue(ref reader, table.Columns[ordinal].Type.Type, table.Columns[ordinal].Type.ElementType); }
+            { values[ordinal] = SqlRowCodec.ReadColumn(ref reader, table.Columns[ordinal]); }
             if (!reader.IsAtEnd) { throw new DatabaseTypeException(ErrorMessages.CoveredIndexTupleInvalid); }
             return values;
         }

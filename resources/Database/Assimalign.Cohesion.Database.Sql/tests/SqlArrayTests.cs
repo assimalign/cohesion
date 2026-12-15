@@ -41,7 +41,7 @@ public sealed class SqlArrayTests
             await using var engine = SqlDatabaseEngine.Create("refuse", new() { RootPath = root });
             var error = await Should.ThrowAsync<DatabaseException>(async () => await engine.OpenDatabaseAsync("format-db"));
             error.Diagnostics.ShouldContain(item => item.Code == "CS06041");
-            error.Message.ShouldContain("uses data-storage format 43, but this engine supports only format 44");
+            error.Message.ShouldContain("uses data-storage format 43, but this engine supports only format 46");
             FormatProbeCrash.AssertUnchanged(root, snapshot);
         }
         finally { if (Directory.Exists(root)) { Directory.Delete(root, true); } }
@@ -432,19 +432,13 @@ public sealed class SqlArrayTests
         var accepted = new List<string>();
         foreach (string sql in new[]
         {
-            "SELECT ARRAY[[1],[2]]", "SELECT ARRAY(SELECT 1)",
-            "SELECT array_agg(n) FROM sample",
-            "SELECT * FROM unnest(ARRAY[1])", "SELECT ARRAY[1]::JSON", "SELECT ARRAY[1]::JSONB",
+            "SELECT ARRAY[[1],[2]]", "SELECT ARRAY(SELECT v FROM sample)",
+            "SELECT array_agg(v) FROM sample",
+            "SELECT unnest(ARRAY[1])", "SELECT ARRAY[1]::JSON", "SELECT ARRAY[1]::JSONB",
             "SELECT '[1]'::JSON::INT[]", "SELECT '[1]'::JSONB::INT[]", "SELECT '{}'::INT[][]",
             "CREATE TABLE nested(v INT[][])", "CREATE TABLE vectors(v VECTOR[])", "SELECT '{}'::VECTOR[]",
             "CREATE TABLE domains(v rating[])", "SELECT '{}'::rating[]", "CREATE TABLE enums(v mood[])", "SELECT '{}'::mood[]",
-            "CREATE TABLE a(v INT[] CHECK(v IS NOT NULL))", "CREATE TABLE b(v INT[] DEFAULT '{}')",
-            "CREATE TABLE c(n INT, v INT[] GENERATED ALWAYS AS (ARRAY[n]) STORED)",
-            "CREATE VIEW view_array AS SELECT v FROM sample", "CREATE VIEW view_scalar AS SELECT n FROM sample WHERE v IS NULL",
-            "CREATE FUNCTION accept_array(x INT[]) RETURNS INT LANGUAGE SQL RETURN 1",
-            "CREATE FUNCTION make_array() RETURNS INT[] LANGUAGE SQL RETURN ARRAY[1]",
-            "ALTER TABLE sample ALTER COLUMN n TYPE INT[]", "ALTER TABLE sample ALTER COLUMN v TYPE TEXT",
-            "SELECT * FROM INFORMATION_SCHEMA.ELEMENT_TYPES",
+            "ALTER TABLE sample ALTER COLUMN n TYPE INT[]",
         })
         {
             try

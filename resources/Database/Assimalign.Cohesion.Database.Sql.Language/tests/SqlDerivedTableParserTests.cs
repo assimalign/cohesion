@@ -36,6 +36,7 @@ public sealed class SqlDerivedTableParserTests
     [InlineData("SELECT d.v FROM a, lateral (SELECT a.v) d(v)")]
     [InlineData("SELECT d.v FROM a JOIN LATERAL (SELECT a.v) d(v) ON d.v = a.v")]
     [InlineData("SELECT d.v FROM a LEFT OUTER JOIN LATERAL ((SELECT a.v) UNION ALL SELECT 2) d(v) ON TRUE")]
+    [InlineData("SELECT d.v FROM a CROSS JOIN LATERAL ((VALUES (a.v), (NULL))) d(v)")]
     [InlineData("SELECT g.v FROM p, (a CROSS JOIN LATERAL (SELECT p.id) d(v)) g", "(a CROSS JOIN LATERAL (SELECT p.id) AS d (v)) AS g")]
     public void Parse_LateralRelation_ShouldKeepCanonicalShape(string sql, string expected = "LATERAL (")
     {

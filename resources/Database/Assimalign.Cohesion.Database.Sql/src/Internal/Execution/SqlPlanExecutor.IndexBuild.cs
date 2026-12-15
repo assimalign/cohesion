@@ -66,8 +66,7 @@ internal sealed partial class SqlPlanExecutor
             await CheckpointReplacementCopyAsync(statement, journalStart, cancellationToken).ConfigureAwait(false);
             // A root never moves on splits. Capture once, outside the row-bracket loop;
             // per-bracket costing must not walk/allocate the whole database directory.
-            var registration = _indexManager.ExportRegistrations(includePrepared: true)
-                .Single(value => value.ObjectId == table.ObjectId && value.Definition.Name == definition.Name);
+            var registration = _indexManager.Registration(table.ObjectId, definition.Name, includePrepared: physicalOwner != 0);
             long root = registration.RootPageId;
             ulong owner = _indexManager.PageOwner(registration);
             long processed = 0;
@@ -177,13 +176,7 @@ internal sealed partial class SqlPlanExecutor
         }
     }
 
-    // Unpublished trees are never published by unrelated DDL.
-    // A crash discards their directory entries; the pending operation rebuilds them.
-    // This snapshot may miss a concurrent publication. The catalog merges only
-    // this statement's added descriptions under its publication lock.
-    private IReadOnlyList<BTreeIndexRegistration> PublishedRegistrations(IReadOnlyList<SqlCatalogIndex> added, bool includePrepared = false)
-        => _indexManager.ExportRegistrations(includePrepared).Where(registration =>
-            _catalog.TryGetIndex(registration.ObjectId, registration.Definition.Name, out _) ||
-            added.Any(index => index.TableObjectId == registration.ObjectId &&
-                string.Equals(index.Name, registration.Definition.Name, StringComparison.OrdinalIgnoreCase))).ToArray();
+    // The caller holds the affected table grants. Capture just those trees.
+    private BTreeIndexRegistration[] PublishedRegistrations(IReadOnlyList<SqlCatalogIndex> added, bool includePrepared = false)
+        => added.Select(index => _indexManager.Registration(index.TableObjectId, index.Name, includePrepared)).ToArray();
 }

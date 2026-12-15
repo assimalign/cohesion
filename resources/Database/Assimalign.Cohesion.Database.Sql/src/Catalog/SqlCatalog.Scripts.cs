@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Text.Json;
 using System.Threading;
@@ -140,13 +141,33 @@ public sealed partial class SqlCatalog
         {
             throw new SqlCatalogException("CS03201", ErrorMessages.ScriptPrefixRegressed);
         }
+        var record = EncodeScript(receipt, existing?.Value);
+        return new DefinitionSlot<SqlCatalogScript>(receipt, UpsertRecord(transaction, existing?.Location, record));
+    }
+
+    private static byte[] EncodeScript(SqlCatalogScript receipt, SqlCatalogScript? previous)
+    {
         var record = new DatabaseKeyWriter().AppendInt32(12)
             .AppendString(JsonSerializer.Serialize(receipt, SqlCatalogJsonContext.Default.SqlCatalogScript), Collation.Binary).ToArray();
         if (record.Length > SlottedPage.MaxRecordSize)
         {
-            throw new SqlCatalogException("CS05042", ErrorMessages.ScriptReceiptTooLarge);
+            throw new SqlCatalogException("CS05042", string.Format(CultureInfo.CurrentCulture,
+                ErrorMessages.ScriptReceiptTooLarge, receipt.Name, record.Length, SlottedPage.MaxRecordSize,
+                previous?.Objects.Count ?? 0, previous?.CompletedStatements ?? 0));
         }
-        return new DefinitionSlot<SqlCatalogScript>(receipt, UpsertRecord(transaction, existing?.Location, record));
+        return record;
+    }
+
+    // Data writes and owner reservations can commit before the receipt. Check
+    // the final prefix before the first durable effect, including the digits
+    // of the generation that publication will write.
+    internal static void CheckScriptReceipt(SqlCatalogScriptPublication publication, string actualObject,
+        ulong generationAdvance, bool createsObject = false)
+    {
+        if (publication.ExpectedGeneration > ulong.MaxValue - generationAdvance)
+        { throw new SqlCatalogException("CS05042", ErrorMessages.CatalogCommitCatalogChangeSqlCatalog); }
+        _ = EncodeScript(CreateScriptReceipt(publication, publication.ExpectedGeneration + generationAdvance,
+            actualObject, createsObject, false), publication.Previous);
     }
 
     private void ValidateScriptPublication(SqlCatalogScriptPublication publication, string actualObject)

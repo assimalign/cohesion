@@ -83,6 +83,9 @@ internal sealed class SqlBuiltinScalarFunction : SqlScalarFunction
         }
         switch (Name)
         {
+            // Only SQL binding supplies the enum descriptor, including for typed NULL.
+            case "ENUM_FIRST": case "ENUM_LAST":
+                throw SqlEvaluationException.FunctionArgumentTypeMismatch(Name, SqlType.NameOf(args[0].Type), Name + "(enum)");
             case "CURRENT_DATE": return DateOnly.FromDateTime(args.Context.TransactionStart!.Value.UtcDateTime);
             case "CURRENT_TIME": case "LOCALTIME": return TimeOnly.FromDateTime(args.Context.TransactionStart!.Value.UtcDateTime);
             case "CURRENT_TIMESTAMP": case "NOW": return args.Context.TransactionStart!.Value.ToUniversalTime();

@@ -12,7 +12,7 @@ internal sealed class SqlStringAggregateFunction : SqlAggregateFunction
         : base(name, delimiter ? [SqlType.Text, SqlType.Text] : [SqlType.Text], SqlType.Text,
             nullBehavior: SqlNullBehavior.CalledOnNullInput)
     {
-        Usage = name + (delimiter ? "(value, delimiter) (delimiter must be a string constant or parameter)" : "(value) WITHIN GROUP (ORDER BY key)");
+        Usage = name + (delimiter ? "(value, delimiter) (delimiter must be a string constant, a parameter or an enum label)" : "(value) WITHIN GROUP (ORDER BY key)");
     }
 
     protected override SqlAggregateAccumulator CreateAccumulatorCore(scoped in SqlFunctionContext context)

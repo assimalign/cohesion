@@ -199,6 +199,7 @@ internal static class SqlPredicateImplication
             (SqlBoundIsNull q, SqlBoundIsNull p) => q.IsNegated == p.IsNegated && Same(q.Operand, p.Operand, offset),
             (SqlBoundBooleanTest q, SqlBoundBooleanTest p) => q.IsNegated == p.IsNegated && q.TruthValue == p.TruthValue && Same(q.Operand, p.Operand, offset),
             (SqlBoundUnary q, SqlBoundUnary p) => q.Operator == p.Operator && q.Operator != SqlUnaryOperator.Not && Same(q.Operand, p.Operand, offset),
+            (SqlBoundRegexpCall { Function.Name: "REGEXP_MATCH" or "REGEXP_SPLIT_TO_ARRAY" }, _) => false,
             (SqlBoundCall q, SqlBoundCall p) => ReferenceEquals(q.Function, p.Function) && q.Function.Volatility == SqlFunctionVolatility.Immutable &&
                 SameCollation(q.Collation, p.Collation) && (q.Targets ?? []).SequenceEqual(p.Targets ?? []) && SameList(q.Arguments, p.Arguments, offset),
             (SqlBoundCast q, SqlBoundCast p) => (q.Target.Storage.Type == DatabaseType.Array

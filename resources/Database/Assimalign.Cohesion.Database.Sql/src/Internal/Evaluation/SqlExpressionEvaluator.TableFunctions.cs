@@ -17,7 +17,7 @@ internal sealed partial class SqlExpressionEvaluator
         // A scalar SELECT exposes the engine's widened projection. For a
         // literal calculation we can recover the width without resolving any
         // of the SELECT's private column bindings in the caller.
-        if (expression is SqlSubqueryExpression { Select: SqlSelectExpression { Columns: [{ Expression: { } result }] } } &&
+        if (expression is SqlSubqueryExpression { IsArray: false, Select: SqlSelectExpression { Columns: [{ Expression: { } result }] } } &&
             IsIntegerCalculation(result)) { return DatabaseType.Int32; }
         if (TrySignedIntegerLiteral(expression, out _)) { return DatabaseType.Int32; }
         if (expression is SqlUnaryExpression { Operator: SqlUnaryOperator.Negate or SqlUnaryOperator.Plus } unary)
@@ -68,9 +68,9 @@ internal sealed partial class SqlExpressionEvaluator
                 ? DatabaseType.Null : TableArgumentType(arguments[i]);
         }
         if (overloads.Length > 1 && Array.IndexOf(types, DatabaseType.Null) >= 0)
-        { SqlFunctionResolver.PreferStringInputs(overloads, arguments, types); }
+        { SqlFunctionResolver.PreferStringInputs(overloads, arguments, types, this); }
 
-        if (SqlFunctionResolver.Choose(call.FunctionName, overloads, arguments, types)
+        if (SqlFunctionResolver.Choose(call.FunctionName, overloads, arguments, types, this)
             is not SqlExpressionFunction { ResultSet: not null } function)
         {
             throw new SqlPlanningException("CK00001", string.Format(CultureInfo.CurrentCulture,

@@ -129,6 +129,26 @@ public sealed class SqlArrayWireTests
         rows[0][0].ShouldBeOfType<int?[]>().ShouldBe(new int?[] { 1, 2 });
     }
 
+    [Theory(DisplayName = "Cohesion Test [Sql.Client] - Array parameters round-trip through ordinality and aggregation")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task QueryAsync_UnnestParameter_ShouldPreserveElementsAndMetadata(bool tcp)
+    {
+        await using var harness = await SqlClientTestHarness.StartAsync(tcp: tcp);
+        var token = SqlClientTestHarness.Timeout();
+        await using var connection = await harness.Client.ConnectAsync(token);
+        const string sql = "SELECT array_agg(x ORDER BY n) FROM unnest(@a) WITH ORDINALITY AS u(x,n)";
+        foreach (int?[] input in new int?[][] { [2, null, 1, 2], [], [null], [77, 42] })
+        {
+            var result = await connection.QueryAsync(sql, new Dictionary<string, object?> { ["a"] = input }, token);
+            result.Columns[0].Type.ShouldBe(DatabaseType.Array);
+            result.Columns[0].ElementType.ShouldBe(DatabaseType.Int32);
+            var row = result.ShouldHaveSingleItem();
+            if (input.Length == 0) { row[0].ShouldBeNull(); }
+            else { row[0].ShouldBeOfType<int?[]>().ShouldBe(input); }
+        }
+    }
+
     [Theory(DisplayName = "Cohesion Test [Sql.Client] - Array predicates and slices use the array parameter cell")]
     [InlineData(false)]
     [InlineData(true)]
@@ -161,5 +181,30 @@ public sealed class SqlArrayWireTests
             row[2].ShouldBeOfType<int?[]>().ShouldBe(slice);
             row[3].ShouldBe(true);
         }
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Sql.Client] - Array views and SQL functions preserve the element type over both transports")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task QueryAsync_ArrayViewAndFunction_ShouldRetainMetadata(bool tcp)
+    {
+        await using var harness = await SqlClientTestHarness.StartAsync(tcp: tcp);
+        var token = SqlClientTestHarness.Timeout(30);
+        await using var connection = await harness.Client.ConnectAsync(token);
+        await connection.ExecuteAsync("CREATE VIEW entries AS SELECT ARRAY[3,NULL,5] AS a", cancellationToken: token);
+        await connection.ExecuteAsync("CREATE FUNCTION add_item(a INT[]) RETURNS INT[] IMMUTABLE RETURN array_append(a,7)", cancellationToken: token);
+
+        var result = await connection.QueryAsync("SELECT a, add_item(a), add_item(@p) FROM entries",
+            new Dictionary<string, object?> { ["p"] = new int?[] { null, 9 } }, token);
+
+        foreach (var column in result.Columns)
+        {
+            column.Type.ShouldBe(DatabaseType.Array);
+            column.ElementType.ShouldBe(DatabaseType.Int32);
+        }
+        var row = result.ShouldHaveSingleItem();
+        row[0].ShouldBeOfType<int?[]>().ShouldBe(new int?[] { 3, null, 5 });
+        row[1].ShouldBeOfType<int?[]>().ShouldBe(new int?[] { 3, null, 5, 7 });
+        row[2].ShouldBeOfType<int?[]>().ShouldBe(new int?[] { null, 9, 7 });
     }
 }

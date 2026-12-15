@@ -341,6 +341,8 @@ internal sealed partial class SqlPlanner
         if (function.JsonTable is { } root) { return Output(JsonColumnNames(root).ToArray()); }
         if (function.Definitions.Count > 0)
         { return Output(function.Definitions.Select(column => column.Name).ToArray()); }
+        if (call.Arguments.Count > 1 && call.FunctionName.Equals("UNNEST", StringComparison.OrdinalIgnoreCase))
+        { return Output(Enumerable.Repeat("unnest", call.Arguments.Count).ToArray()); }
         if (SqlTableFunctions.IsRegistered(call.FunctionName)) { return Output([]); }
         if (!_functions.Catalog.TryGetOverloads(call.FunctionName, out var overloads)) { return []; }
 

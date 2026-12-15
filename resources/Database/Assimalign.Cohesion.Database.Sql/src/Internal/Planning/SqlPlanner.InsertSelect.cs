@@ -10,6 +10,8 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 
 internal sealed partial class SqlPlanner
 {
+    private bool _inferringEnumAssignment;
+
     /// <summary>
     /// Validates the source shape before execution, including queries that return
     /// no rows. Value-dependent conversions are checked by the shared insert path.
@@ -17,7 +19,10 @@ internal sealed partial class SqlPlanner
     private SqlInsertSelectPlan PlanInsertSelect(SqlCatalogTable table, IReadOnlyList<int> targetOrdinals,
         SqlQueryBodyExpression source, SqlIdentityOverride overriding, bool implicitList)
     {
-        var plan = PlanQuery(source);
+        SqlPlan plan;
+        _inferringEnumAssignment = _functions.Types.HasEnums && table.Columns.Any(column => column.Enum is not null);
+        try { plan = PlanQuery(source); }
+        finally { _inferringEnumAssignment = false; }
         var projections = InsertSourceProjections(plan);
         if (table.HasGeneratedColumns && implicitList && projections.Count < targetOrdinals.Count)
         {
@@ -37,6 +42,12 @@ internal sealed partial class SqlPlanner
                 throw SqlPlanningException.IdentityViolation(target.Name, ErrorMessages.IdentityInsertForbidden);
             }
             var sourceType = projections[i].Type;
+            if (target.Enum is { } enumeration && sourceType != DatabaseType.Null &&
+                projections[i].Expression is not (SqlLiteralExpression { LiteralType: SqlLiteralType.String } or SqlParameterExpression) &&
+                (projections[i].Metadata?.DomainName is not { } name || _functions.Types.Find(name)?.Enum != enumeration))
+            {
+                throw SqlEnumOperations.Mismatch().At(source.Location);
+            }
             if (!CanAssignInsertType(sourceType, target.Type.Type))
             {
                 throw new SqlPlanningException("CS05013",

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 
 using Assimalign.Cohesion.Database.Sql.Language;
@@ -25,6 +26,7 @@ internal static class SqlStandardCasts
     private const SqlCastContext implicitContext = SqlCastContext.Implicit;
 
     private static readonly SqlCast[] _casts = Create();
+    private static readonly SqlCast[] _elementCasts = CreateElementCasts();
 
     /// <summary>Registers the built-in casts through the public registration path.</summary>
     /// <param name="types">The collection.</param>
@@ -39,7 +41,44 @@ internal static class SqlStandardCasts
     /// <summary>Whether a cast instance is one of the built-ins.</summary>
     /// <param name="cast">The cast.</param>
     /// <returns><see langword="true"/> for a standard cast.</returns>
-    internal static bool Contains(SqlCast cast) => Array.IndexOf(_casts, cast) >= 0;
+    internal static bool Contains(SqlCast cast) => Array.IndexOf(_casts, cast) >= 0 || Array.IndexOf(_elementCasts, cast) >= 0;
+
+    // REL_16_15 pg_cast.dat has explicit bool/int4 casts and numeric
+    // extraction from jsonb only. Keep scalar registry behavior unchanged.
+    internal static SqlCast? ElementCast(DatabaseType source, DatabaseType target, SqlCast? registered)
+    {
+        if (registered is not null && !Contains(registered)) { return registered; }
+        if (source == DatabaseType.Json && target is not (DatabaseType.String or DatabaseType.Character or DatabaseType.JsonBinary))
+        { return null; }
+        foreach (var conversion in _elementCasts)
+        {
+            if (conversion.Source.Storage.Type == source && conversion.Target.Storage.Type == target)
+            { return conversion; }
+        }
+        return registered;
+    }
+
+    private static SqlCast[] CreateElementCasts()
+    {
+        var conversions = new List<SqlCast>
+        {
+            SqlCast.Create<bool, int>(SqlType.Boolean, SqlType.Integer, static value => value ? 1 : 0, explicitContext),
+            SqlCast.Create<int, bool>(SqlType.Integer, SqlType.Boolean, static value => value != 0, explicitContext),
+        };
+        foreach (var cast in _casts)
+        {
+            if (cast.Source.Storage.Type is DatabaseType.Decimal or DatabaseType.Float32 or DatabaseType.Float64 &&
+                cast.Target.Storage.Type is DatabaseType.Int8 or DatabaseType.Int16 or DatabaseType.Int32 or DatabaseType.Int64)
+            {
+                conversions.Add(new SqlCast(cast.Source, cast.Target, cast.Context, value => cast.Apply(RoundForInteger(value))));
+            }
+            else if (cast.Source.Storage.Type == DatabaseType.Boolean && cast.Target.Storage.Type is DatabaseType.String or DatabaseType.Character)
+            {
+                conversions.Add(new SqlCast(cast.Source, cast.Target, cast.Context, static value => (bool)value ? "true" : "false"));
+            }
+        }
+        return conversions.ToArray();
+    }
 
     /// <summary>Built-in implicit casts at an alternative boundary; unknown literals use input casts too.</summary>
     internal static SqlCast?[] AlternativeCasts(DatabaseType target, bool unknown)
@@ -226,6 +265,16 @@ internal static class SqlStandardCasts
         SqlCast.Create<TimeSpan, TimeOnly>(SqlType.Interval, SqlType.Time, static value => value.Ticks >= 0 && value.Ticks < TimeSpan.TicksPerDay
             ? new TimeOnly(value.Ticks) : throw new InvalidCastException(ErrorMessages.CastIntervalTimeRange), assignmentContext),
     ];
+
+    // PostgreSQL numeric.c rounds ties away from zero and float.c uses rint.
+    // Array elements and relational function outputs round before range checks.
+    private static object RoundForInteger(object value) => value switch
+    {
+        decimal number => decimal.Round(number, MidpointRounding.AwayFromZero),
+        float number => MathF.Round(number),
+        double number => Math.Round(number),
+        _ => value,
+    };
 
     /// <summary>Refuses a fractional value for an integer target: truncation is not supported.</summary>
     private static decimal Whole(decimal value)

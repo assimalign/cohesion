@@ -68,7 +68,9 @@ internal static class SqlMigrationDefaultLiteral
             return false;
         }
 
-        if (statement is not SqlQueryStatement { SqlExpression: SqlSelectExpression select } ||
+        // Type DDL statements have no scalar children in a DEFAULT expression.
+        if (statement is SqlQueryStatement { SqlExpression: SqlCreateEnumExpression or SqlAlterEnumExpression or SqlDropTypeExpression } ||
+            statement is not SqlQueryStatement { SqlExpression: SqlSelectExpression select } ||
             select.Where is null || select.IsDistinct || select.Columns.Count != 1 ||
             select.Columns[0] is not { Expression: SqlStarExpression, Alias: null } ||
             select.From is not [{ Table: SqlTableReference { TableName: carrierTable, SchemaName: null, Alias: null }, Joins.Count: 0 }] ||
@@ -87,7 +89,7 @@ internal static class SqlMigrationDefaultLiteral
     // The migration assembly has no SQL engine reference. Supply the registry
     // predicate locally to the shared walk. DEFAULT still rejects subqueries.
     private static Func<string, bool> IsBuiltinTableFunction =>
-        static name => string.Equals(name, "generate_series", StringComparison.OrdinalIgnoreCase);
+        static name => name.ToUpperInvariant() is "GENERATE_SERIES" or "UNNEST" or "REGEXP_MATCHES" or "REGEXP_SPLIT_TO_TABLE";
 
     // One deterministic traversal for persisted calls, including CTEs, set operands,
     // derived bodies and scalar/set/EXISTS subqueries.

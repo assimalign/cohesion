@@ -308,10 +308,19 @@ public sealed partial class SqlQueryParser
             if (IsWord(ref lexer, "BETWEEN"))
             {
                 Advance(ref lexer);
+                bool symmetric = IsWord(ref lexer, "SYMMETRIC");
+                if (symmetric) { Advance(ref lexer); }
                 var low = ParseOperand(ref lexer, OperandRule.Restricted);
                 ExpectKeyword(ref lexer, "AND", "AND between the BETWEEN bounds");
                 var high = ParseOperand(ref lexer, OperandRule.PatternOperand);
-                left = Nest(ref lexer, new SqlBetweenExpression(left, low, high, notBefore, Location.Create(1, 1, pos, pos)));
+                var location = Location.Create(1, 1, pos, pos);
+                var forward = new SqlBetweenExpression(left, low, high, notBefore, location);
+                // PostgreSQL combines both orientations with OR. Negation
+                // distributes over them as two NOT BETWEEN predicates with AND.
+                left = Nest(ref lexer, symmetric
+                    ? new SqlLogicalExpression(notBefore ? SqlLogicalOperator.And : SqlLogicalOperator.Or,
+                        [forward, new SqlBetweenExpression(left, high, low, notBefore, location)], forward.Depth, location)
+                    : forward);
             }
             else if (IsWord(ref lexer, "IN"))
             {
@@ -374,7 +383,7 @@ public sealed partial class SqlQueryParser
             Advance(ref lexer);
 
             // Check if it's a subquery: IN (SELECT ...)
-            if (!IsAtEnd(ref lexer) && StartsQuery(lexer))
+            if (!IsAtEnd(ref lexer) && StartsQuery(lexer, expression: true))
             {
                 var subquery = ParseSubquery(ref lexer);
                 Expect(ref lexer, TokenType.RightParen, _errorInSubqueryClosingParenthesisExpected);
@@ -783,14 +792,30 @@ public sealed partial class SqlQueryParser
             var lookahead = lexer;
             AdvancePastComments(ref lookahead);
             if (lookahead.Current.Type == TokenType.LeftBracket) { return ParseArray(ref lexer, pos); }
-            if (lookahead.Current.Type == TokenType.LeftParen && AdvancePastComments(ref lookahead) && StartsQuery(lookahead, queryExpected: true))
+            if (lookahead.Current.Type == TokenType.LeftParen && AdvancePastComments(ref lookahead) &&
+                (StartsQuery(lookahead, queryExpected: true) || IsKeyword(ref lookahead, "VALUES")))
             {
-                RequireSkippedConstruct(pos, pos + lexer.Current.Value.Length, "ARRAY(subquery)");
                 Advance(ref lexer);
                 Advance(ref lexer);
-                SkipQueryRemainder(ref lexer);
+                var query = ParseSubquery(ref lexer, scalar: true, array: true);
                 Expect(ref lexer, TokenType.RightParen, _errorSubqueryClosingParenthesisExpected);
-                return NestingPlaceholder(pos);
+                var location = Location.Create(1, 1, pos, _lastTokenEnd);
+                if (_subqueryDepth == 0 && _declarationExpression is DeclarationExpressionKind.IndexPredicate or DeclarationExpressionKind.Function)
+                {
+                    // A single row-local projection is exactly a singleton
+                    // constructor. Its operands still undergo all the usual
+                    // column, volatility and dependency checks on persisted SQL.
+                    if (query is SqlSelectExpression
+                        {
+                            Columns: [{ Expression: var item }], From.Count: 0, Where: null, GroupBy.Count: 0,
+                            Having: null, OrderBy.Count: 0, Limit: null, Offset: null, IsDistinct: false,
+                            Windows.Count: 0, Locking: null,
+                        })
+                    { return new SqlArrayExpression([item], location); }
+                    if (_declarationExpression == DeclarationExpressionKind.Function)
+                    { _declarationExpression = DeclarationExpressionKind.FunctionQuery; }
+                }
+                return new SqlSubqueryExpression(query, location, isArray: true);
             }
         }
 
@@ -942,7 +967,7 @@ public sealed partial class SqlQueryParser
 
             // Subquery: (SELECT ...). Its parentheses are its syntax, not grouping: the
             // subquery is a node, which ParseSubquery counts as a level of the tree.
-            if (!IsAtEnd(ref lexer) && StartsQuery(lexer))
+            if (!IsAtEnd(ref lexer) && StartsQuery(lexer, expression: true))
             {
                 var subSelect = ParseSubquery(ref lexer, scalar: true);
                 Expect(ref lexer, TokenType.RightParen, _errorSubqueryClosingParenthesisExpected);
