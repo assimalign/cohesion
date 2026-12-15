@@ -14,6 +14,19 @@ namespace Assimalign.Cohesion.Database.Graph.Client.Tests;
 
 public sealed class GraphFunctionWireTests
 {
+    [Theory(DisplayName = "Cohesion Test [Graph.Client] - A list function receives CLR arrays as GQL lists")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task QueryAsync_ListFunction_ShouldReceiveArrayElements(bool tcp)
+    {
+        await using var harness = await GraphClientTestHarness.StartAsync(tcp, functions =>
+            functions.Add(GraphScalarFunction.Create<object?[], long>("list_count", items => items.Length)));
+        await using var connection = await harness.Client.ConnectAsync(harness.Token);
+        var parameters = new Dictionary<string, object?> { ["p"] = new int?[] { 1, null, 2 } };
+        var row = (await connection.QueryAsync("RETURN list_count($p), size($p)", parameters, harness.Token)).ShouldHaveSingleItem();
+        row.ToArray().ShouldBe(new object?[] { 3L, 3L });
+    }
+
     [Theory(DisplayName = "Cohesion Test [Graph.Client] - The server refuses vector parameters and reuses the connection")]
     [InlineData(false)]
     [InlineData(true)]

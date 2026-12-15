@@ -269,6 +269,7 @@ internal static class KeyValueCommandParser
             throw Error("CV01017", string.Format(CultureInfo.CurrentCulture, ErrorMessages.ParameterMissing, name));
         }
 
+        if (value is Array and not byte[]) { throw DatabaseException.CreateKeyValueVectorFailure(); }
         return value;
     }
 

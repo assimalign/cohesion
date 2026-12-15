@@ -308,7 +308,11 @@ The dependency direction remains engine → Catalog → Storage → shared kerne
 
 ## Request parameters (#1102)
 
-Documents refuses shared vector parameters and function return types with `CD02008`, including client-side parameter encoding for its JSON-only wire representation.
+Use a `JsonElement` to pass a JSON array. Evaluating a CLR array or list
+as a parameter value fails with `CD02008`. In process, an unused parameter
+or a projection over an empty collection skips this check. The JSON client
+encodes every entry before sending the request. Shared vectors and SQL
+array or vector function declarations are refused with `CD02008`.
 
 The session copies the caller map once per execution with Execution's stateless shared
 source, inside the operation bracket so a failure retains the usual transaction-abort

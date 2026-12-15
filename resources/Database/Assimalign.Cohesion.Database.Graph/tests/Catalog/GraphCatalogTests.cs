@@ -32,6 +32,24 @@ public sealed class GraphCatalogTests
         await database.Coordinator.CommitAsync(context);
     }
 
+    [Fact(DisplayName = "Cohesion Test [Graph] - The catalog refuses array properties and constraints before publication")]
+    public async Task SavePropertyKeyAsync_ArrayType_ShouldRefusePropertyAndConstraint()
+    {
+        await using var database = new TestDatabase();
+        var context = await database.Coordinator.BeginAsync(IsolationLevel.Snapshot);
+        var label = new GraphLabelMetadata(Guid.NewGuid(), "Item");
+        await database.Catalog.SaveLabelAsync(label, context);
+        var property = await Should.ThrowAsync<GraphCatalogException>(async () => await database.Catalog.SavePropertyKeyAsync(
+            new GraphPropertyKeyMetadata(label.Id, "v", DatabaseType.Array), context));
+        property.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG03003");
+        var constraint = await Should.ThrowAsync<GraphCatalogException>(async () => await database.Catalog.CreateConstraintAsync(
+            new GraphConstraintMetadata(label.Id, "v_type", "v", DatabaseType.Array), context));
+        constraint.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG03003");
+        database.Catalog.GetPropertyKeys(label.Id, context.Snapshot).ShouldBeEmpty();
+        database.Catalog.GetConstraints(label.Id, context.Snapshot).ShouldBeEmpty();
+        await database.Coordinator.CommitAsync(context);
+    }
+
     [Fact]
     public async Task Discovery_ShouldPersistDistinctLabelsTypesPropertiesAndIndexes()
     {

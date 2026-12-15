@@ -28,7 +28,11 @@ internal sealed class SqlExecuteExchange : DatabaseProtocolExchange<DatabaseClie
             foreach ((string name, object? value) in parameters)
             {
                 parameterWriter.Reset();
-                DatabaseValueCodec.Append(parameterWriter, value);
+                try { DatabaseValueCodec.Append(parameterWriter, value); }
+                catch (DatabaseTypeException exception) when (value is Array)
+                {
+                    throw new SqlClientException(SqlClientErrorKind.InvalidCast, ProtocolErrorCode.Internal, exception.Message, exception);
+                }
                 encoded[name] = parameterWriter.ToArray();
             }
         }
@@ -60,17 +64,17 @@ internal sealed class SqlExecuteExchange : DatabaseProtocolExchange<DatabaseClie
                     hasResultFrames = true;
                     ProtocolResultHeaderMessage header = ProtocolResultHeaderMessage.Decode(frame.Payload.Span);
                     var decoded = new List<DatabaseClientColumn>(header.Columns.Count);
-                    foreach ((string name, byte type, int? maxLength) in header.Columns)
+                    foreach ((string name, byte type, int? maxLength, byte? elementType) in header.Columns)
                     {
                         if ((DatabaseType)type == DatabaseType.Vector) { throw new ProtocolException(ErrorMessages.VectorResultUnsupported); }
-                        decoded.Add(new DatabaseClientColumn(name, (DatabaseType)type, maxLength));
+                        decoded.Add(new DatabaseClientColumn(name, (DatabaseType)type, maxLength, (DatabaseType?)elementType));
                     }
                     columns = decoded;
                     break;
                 }
                 case (byte)SqlProtocolMessageType.ResultRow:
                     hasResultFrames = true;
-                    rows.Add(DecodeRow(frame.Payload.Span, columns.Count));
+                    rows.Add(DecodeRow(frame.Payload.Span, columns));
                     break;
                 case (byte)SqlProtocolMessageType.ResultComplete:
                 {
@@ -99,17 +103,55 @@ internal sealed class SqlExecuteExchange : DatabaseProtocolExchange<DatabaseClie
         }
     }
 
-    private static object?[] DecodeRow(ReadOnlySpan<byte> payload, int columnCount)
+    internal static object?[] DecodeRow(ReadOnlySpan<byte> payload, IReadOnlyList<DatabaseClientColumn> columns)
     {
-        var values = new List<object?>(columnCount);
-        var reader = new DatabaseKeyReader(payload);
-        while (!reader.IsAtEnd)
+        try
         {
-            if (reader.PeekType() == DatabaseType.Vector) { throw new ProtocolException(ErrorMessages.VectorResultUnsupported); }
-            values.Add(DatabaseValueCodec.Read(ref reader));
+            var values = new object?[columns.Count];
+            var reader = new DatabaseKeyReader(payload);
+            for (int i = 0; i < columns.Count; i++)
+            {
+                var tag = reader.PeekType();
+                if (tag == DatabaseType.Vector) { throw new ProtocolException(ErrorMessages.VectorResultUnsupported); }
+                if (tag != DatabaseType.Null && (tag == DatabaseType.Array) != (columns[i].Type == DatabaseType.Array))
+                {
+                    throw new ProtocolException(ErrorMessages.InvalidRow);
+                }
+                values[i] = DatabaseValueCodec.Read(ref reader);
+                if (tag == DatabaseType.Array && !MatchesElement(values[i], columns[i].ElementType))
+                {
+                    throw new ProtocolException(ErrorMessages.InvalidRow);
+                }
+            }
+            if (!reader.IsAtEnd) { throw new ProtocolException(ErrorMessages.InvalidRow); }
+            return values;
         }
-        return [.. values];
+        catch (Exception exception) when (exception is DatabaseTypeException or ArgumentException or OverflowException or FormatException)
+        {
+            throw new ProtocolException(ErrorMessages.InvalidRow, exception);
+        }
     }
+
+    private static bool MatchesElement(object? value, DatabaseType? element) => element switch
+    {
+        DatabaseType.Boolean => value is bool?[],
+        DatabaseType.Int8 => value is sbyte?[],
+        DatabaseType.Int16 => value is short?[],
+        DatabaseType.Int32 => value is int?[],
+        DatabaseType.Int64 => value is long?[],
+        DatabaseType.Float32 => value is float?[],
+        DatabaseType.Float64 => value is double?[],
+        DatabaseType.Decimal => value is decimal?[],
+        DatabaseType.Character or DatabaseType.String or DatabaseType.Json => value is string[],
+        DatabaseType.Binary or DatabaseType.JsonBinary => value is byte[][],
+        DatabaseType.Date => value is DateOnly?[],
+        DatabaseType.Time => value is TimeOnly?[],
+        DatabaseType.DateTime => value is DateTime?[],
+        DatabaseType.DateTimeOffset => value is DateTimeOffset?[],
+        DatabaseType.TimeSpan => value is TimeSpan?[],
+        DatabaseType.Guid => value is Guid?[],
+        _ => false,
+    };
 
     private sealed class DebugView
     {

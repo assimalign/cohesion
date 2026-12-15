@@ -12,6 +12,24 @@ namespace Assimalign.Cohesion.Database.Graph.Catalog.Tests;
 
 public sealed class GraphCatalogTypeTests
 {
+    [Theory(DisplayName = "Cohesion Test [Graph.Catalog] - SQL arrays cannot be stored in property or constraint records")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Codec_ArrayRecord_ShouldRefuseBothDirections(bool constraint)
+    {
+        var id = Guid.NewGuid();
+        CatalogRecord Record(DatabaseType type) => constraint
+            ? new(constraint: new(id, "typed", "p", type))
+            : new(property: new(id, "p", type, true));
+        var writer = new TransactionSequence(7);
+        Should.Throw<GraphCatalogException>(() => GraphCatalogCodec.Encode(Record(DatabaseType.Array), writer))
+            .Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG06006");
+        byte[] data = GraphCatalogCodec.Encode(Record(DatabaseType.Int32), writer);
+        data[constraint ? ^1 : ^2] = (byte)DatabaseType.Array;
+        Should.Throw<GraphCatalogException>(() => GraphCatalogCodec.Decode(data))
+            .Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG06006");
+    }
+
     [Theory(DisplayName = "Cohesion Test [Graph.Catalog] - Graph types: every new kind round-trips only at v6")]
     [InlineData(6)]
     [InlineData(7)]

@@ -61,6 +61,11 @@ internal static class SqlTempSortKeyCodec
         {
             case sbyte or short or int or long or float or double or decimal:
                 AppendNumber(writer, value); return true;
+            case SqlArray array:
+                var component = new DatabaseKeyWriter();
+                SqlRowCodec.AppendKeyValue(component, DatabaseType.Array, array, collation);
+                writer.Write(component.WrittenSpan);
+                return true;
             case string text: return TryAppendText(writer, text, collation);
             case SqlCharacter character: return TryAppendText(writer, character.Text, collation);
             case SqlJsonbValue jsonb: AppendEscaped(writer, jsonb.Key); return true;

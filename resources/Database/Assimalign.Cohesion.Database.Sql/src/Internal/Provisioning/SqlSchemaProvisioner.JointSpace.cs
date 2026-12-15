@@ -410,6 +410,7 @@ internal sealed partial class SqlSchemaProvisioner
         // limit bounds every row whose insertion can succeed, including user casts.
         if (key && column.Type.Type == DatabaseType.JsonBinary && old.Type.Type != DatabaseType.JsonBinary)
         { return checked(nulls + nonNull * BTreeIndex.MaxKeyLength); }
+        if (old.Type.Type == DatabaseType.Array) { throw new SqlPlanningException("CK00001", ErrorMessages.ArrayUnsupported); }
         if (conversion.Casts[(int)old.Type.Type] is { } cast && !SqlStandardCasts.Contains(cast))
         {
             // NULL never invokes a cast. Opaque output stays 1x, with the known

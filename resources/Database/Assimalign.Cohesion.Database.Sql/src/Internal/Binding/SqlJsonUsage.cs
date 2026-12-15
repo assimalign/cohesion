@@ -17,6 +17,7 @@ internal static class SqlJsonUsage
         // and follow the exact bound function/domain version retained by the plan.
         switch (expression)
         {
+            case SqlBoundArray or SqlBoundCast { Target.Storage.Type: DatabaseType.Array }:
             case SqlBoundJsonFunction or SqlBoundRegex: return true;
             case SqlBoundBinary binary: return Child(binary.Left) || Child(binary.Right);
             case SqlBoundUnary unary: return Child(unary.Operand);
@@ -77,7 +78,8 @@ internal static class SqlJsonUsage
     {
         RuntimeHelpers.EnsureSufficientExecutionStack();
         if (expression is null) { return false; }
-        if (expression is SqlJsonFunctionExpression or SqlLikeExpression { IsSimilar: true } ||
+        if (expression is SqlArrayExpression or SqlCastExpression { TargetTypeInfo.Type: DatabaseType.Array } or
+            SqlJsonFunctionExpression or SqlLikeExpression { IsSimilar: true } ||
             expression is SqlBinaryExpression binary && SqlBoundRegex.IsOperator(binary.Operator)) { return true; }
         if (expression is SqlCastExpression cast && FunctionContains(functions.Types.Resolve(cast.TargetType, out _)?.Check, collation, token)) { return true; }
         if (expression is SqlFunctionCallExpression call && functions.Catalog.TryGetOverloads(call.FunctionName, out var overloads))

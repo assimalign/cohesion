@@ -422,17 +422,18 @@ internal sealed class GraphDatabaseServerSession : DatabaseServerSession
         // Result-shape validation has no AST of its own; retain this exchange's complete text span.
         _statementLocation = Location.Create(1, 1 + message.Statement.Count(character => character == '\n'), 0, message.Statement.Length);
         Dictionary<string, object?>? parameters = null;
+        bool containsArray = false;
 
         if (message.Parameters.Count > 0)
         {
+            bool composite = _channel!.Capabilities.Contains(GraphProtocol.CompositeValues.Name);
             parameters = new Dictionary<string, object?>(message.Parameters.Count);
 
             foreach ((string name, byte[] encoded) in message.Parameters)
             {
                 try
                 {
-                    parameters[name] = _channel!.Capabilities.Contains(GraphProtocol.CompositeValues.Name)
-                        ? GraphCompositeEncoding.DecodeParameter(encoded) : DatabaseValueCodec.DecodeComponent(encoded);
+                    parameters[name] = GraphCompositeEncoding.DecodeParameter(encoded, composite, ref containsArray);
                 }
                 catch (DatabaseTypeException exception)
                 {
@@ -472,11 +473,11 @@ internal sealed class GraphDatabaseServerSession : DatabaseServerSession
             DatabaseResult result;
             try
             {
-                result = paths
-                ? await _databaseSession!.ExecuteStatementAsync(
-                    () => ParsePathsRequest(message.Statement, parameters), cancellationToken).ConfigureAwait(false)
-                : await _databaseSession!.ExecuteStatementAsync(
-                    () => ParseScalarRequest(message.Statement, parameters), cancellationToken).ConfigureAwait(false);
+                result = await _databaseSession!.ExecuteStatementAsync(() =>
+                {
+                    if (containsArray) { throw new GraphPlanningException("CG03003", ErrorMessages.VectorUnsupported); }
+                    return paths ? ParsePathsRequest(message.Statement, parameters) : ParseScalarRequest(message.Statement, parameters);
+                }, cancellationToken).ConfigureAwait(false);
             }
             finally
             {

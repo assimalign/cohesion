@@ -110,7 +110,8 @@ internal sealed partial class SqlPlanner
                         Metadata = CaptureProjectionMetadata(candidate,
                             UnwrapCollation(column.Expression) is SqlColumnReferenceExpression projectedColumn ? evaluator.ColumnMetadata(projectedColumn) : null,
                             column.Expression, evaluator),
-                        MaxLength = evaluator.MaximumLengthOf(column.Expression),
+                        MaxLength = evaluator.MaximumLengthOf(column.Expression, out var elementType),
+                        ElementType = elementType,
                         IsNullable = column.Expression is not SqlColumnReferenceExpression nullableColumn || evaluator.ColumnMetadata(nullableColumn).IsNullable });
             }
         }

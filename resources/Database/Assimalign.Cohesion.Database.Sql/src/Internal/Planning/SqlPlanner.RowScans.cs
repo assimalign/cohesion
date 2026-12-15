@@ -77,7 +77,13 @@ internal sealed partial class SqlPlanner
                 if (i == 0) { facets = info; domain = name; }
                 else
                 {
-                    if (!Equals(facets, info)) { facets = null; }
+                    if (type == DatabaseType.Array)
+                    {
+                        if (info?.ElementType is not null && facets?.ElementType is not null &&
+                            info.ElementType.Type != facets.ElementType.Type) { throw SqlArray.Invalid(); }
+                        if (facets?.ElementType is null) { facets = info; }
+                    }
+                    else if (!Equals(facets, info)) { facets = null; }
                     if (!string.Equals(domain, name, StringComparison.OrdinalIgnoreCase)) { domain = null; facets = null; }
                 }
             }
@@ -86,7 +92,7 @@ internal sealed partial class SqlPlanner
             for (int i = 0; i < rows.Length; i++)
             {
                 rows[i][column] = evaluator.BindRowValue(source.Rows[i][column], type, out var candidate);
-                if (type is DatabaseType.Character or DatabaseType.String) { collation = SqlCollationCandidate.Fold(collation, candidate); }
+                if ((facets?.ElementType?.Type ?? type) is DatabaseType.Character or DatabaseType.String) { collation = SqlCollationCandidate.Fold(collation, candidate); }
             }
             columns[column] = new SqlCatalogColumn("column" + (column + 1).ToString(CultureInfo.InvariantCulture),
                 facets?.Type == type ? facets : new DatabaseTypeInfo(type),

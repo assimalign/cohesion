@@ -15,6 +15,7 @@ using Assimalign.Cohesion.Database.Sql.Language;
 using Assimalign.Cohesion.Database.Sql.Storage;
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Types;
+using Assimalign.Cohesion.Database.Types.Internal;
 
 /// <summary>
 /// Executes SQL statements: the planner binds the parsed AST against the catalog,
@@ -44,12 +45,25 @@ internal sealed partial class SqlQueryExecutor
     }
 
     internal static IReadOnlyDictionary<string, object?>? NormalizeParameters(IReadOnlyDictionary<string, object?>? parameters)
-        => ParameterBindings.Normalize(parameters, name =>
+    {
+        var normalized = ParameterBindings.Normalize(parameters, name =>
             new SqlPlanningException("CS01023", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.NormalizeParametersSqlPlanning, name)),
             static value =>
             {
                 if (value is DatabaseVector) { throw new SqlExecutionException(SqlExecutionException.UnsupportedCode, ErrorMessages.VectorParameterUnsupported); }
             });
+        if (normalized is Dictionary<string, object?> snapshot)
+        {
+            foreach (var pair in snapshot)
+            {
+                if (pair.Value is Array array && (array is not byte[] bytes || !ArrayElements.IsBinaryScalar(bytes)))
+                {
+                    snapshot[pair.Key] = SqlArray.FromParameter(array);
+                }
+            }
+        }
+        return normalized;
+    }
 
     internal SqlCatalogSnapshot CaptureCatalogSnapshot()
     {

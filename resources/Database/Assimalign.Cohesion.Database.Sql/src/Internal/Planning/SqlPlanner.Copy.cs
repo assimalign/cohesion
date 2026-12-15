@@ -40,7 +40,7 @@ internal sealed partial class SqlPlanner
             var (type, domain, _) = SetColumn(projection, source);
             var candidate = projection.Metadata?.Collation ?? default;
             columns[i] = new SqlCatalogColumn(ordinals[i], type, projection.IsNullable,
-                collation: type.Type is DatabaseType.String or DatabaseType.Character && candidate.Priority >= 2
+                collation: (type.ElementType ?? type).Type is DatabaseType.String or DatabaseType.Character && candidate.Priority >= 2
                     ? candidate.Collation : null, domainName: domain);
         }
         return SqlQueryExecutor.BindCopyCasts(columns, ordinals, output.Select(p => p.Name).ToArray(),

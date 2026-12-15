@@ -1,6 +1,10 @@
 # Documents client design
 
-The JSON parameter encoder refuses `DatabaseVector` with `CD02008` before sending the request, so the connection can serve the next statement.
+The JSON parameter encoder writes a `JsonElement` array as JSON. It checks
+every entry, including unused parameters, before sending the request.
+CLR arrays and `DatabaseVector` produce `CD02008`. Other unsupported CLR
+values such as `List<int>` raise `ArgumentException`. The connection stays
+available for the next statement.
 
 A runtime stack refusal crosses TCP as CD05021/ExecutionFailure. The failed statement leaves the
 connection open, and the exact authenticated server session accepts the next query (#1803).

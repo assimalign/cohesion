@@ -53,7 +53,8 @@ internal sealed partial class SqlPlanner
                     column.Expression is SqlFunctionCallExpression namedCall && IsAggregate(namedCall),
                 HasSynthesizedName = column.Alias is null && column.Expression is SqlColumnReferenceExpression inheritedName &&
                     evaluator.ColumnMetadata(inheritedName).HasSynthesizedName,
-                MaxLength = evaluator.MaximumLengthOf(column.Expression),
+                MaxLength = evaluator.MaximumLengthOf(column.Expression, out var elementType),
+                ElementType = elementType,
                 // A bare COUNT never returns NULL, even over no rows; every other projection may.
                 IsNullable = !(column.Expression is SqlFunctionCallExpression grouping && IsGrouping(grouping)) &&
                     !(column.Expression is SqlFunctionCallExpression projected && IsAggregate(projected)
