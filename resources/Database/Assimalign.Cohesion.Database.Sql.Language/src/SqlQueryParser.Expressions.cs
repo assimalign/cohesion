@@ -1120,6 +1120,8 @@ public sealed partial class SqlQueryParser
             }
             if (!quoted && (name.Equals("JSON_VALUE", StringComparison.OrdinalIgnoreCase) || name.Equals("JSON_QUERY", StringComparison.OrdinalIgnoreCase) || name.Equals("JSON_EXISTS", StringComparison.OrdinalIgnoreCase)))
             { return ParseJsonFunction(ref lexer, name.ToUpperInvariant(), pos); }
+            if (!quoted && name.ToUpperInvariant() is "JSON_OBJECT" or "JSON_ARRAY" or "JSON_OBJECTAGG" or "JSON_ARRAYAGG")
+            { return ParseJsonConstructor(ref lexer, name.ToUpperInvariant(), pos); }
             if (SqlUnsupportedVocabulary.IsNiladicFunction(name)) { return ParseNiladic(ref lexer, name, pos); }
             if (name.ToUpperInvariant() is "SUBSTRING" or "TRIM" or "POSITION" or "EXTRACT")
             {
@@ -1233,7 +1235,7 @@ public sealed partial class SqlQueryParser
         int end = CurrentTokenEnd(ref lexer);
         Expect(ref lexer, TokenType.RightParen, "')' after FILTER condition");
         return new SqlFunctionCallExpression(call.FunctionName, call.Arguments,
-            Location.Create(1, 1, call.Location?.Start ?? 0, end), call.Quantifier, call.OrderBy, call.HasWithinGroupOrdering, filter);
+            Location.Create(1, 1, call.Location?.Start ?? 0, end), call.Quantifier, call.OrderBy, call.HasWithinGroupOrdering, filter, call.JsonConstructor);
     }
 
     private void ParseAggregateOrdering(ref TokenLexer lexer, List<SqlOrderByColumn> ordering)

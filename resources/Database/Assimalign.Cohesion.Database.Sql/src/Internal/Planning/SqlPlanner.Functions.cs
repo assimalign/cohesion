@@ -411,6 +411,10 @@ internal sealed partial class SqlPlanner
         else if (catalog.TryGetOverloads(call.FunctionName, out var overloads))
         {
             SqlFunctionResolver.CheckArity(call.FunctionName, overloads, call.Arguments);
+            if (overloads[0] is SqlJsonScalarFunction jsonScalar && SqlFunctionResolver.AcceptsShape(jsonScalar, call.Arguments))
+            { jsonScalar.Constructor.CheckCall(call); }
+            if (overloads[0] is SqlJsonAggregateFunction jsonAggregate && SqlFunctionResolver.AcceptsShape(jsonAggregate, call.Arguments))
+            { jsonAggregate.Constructor.CheckCall(call); }
         }
         else if (!SqlStandardLibrary.IsDeclaredName(call.FunctionName))
         {

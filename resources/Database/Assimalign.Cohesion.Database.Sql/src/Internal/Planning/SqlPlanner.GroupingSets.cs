@@ -144,6 +144,11 @@ internal sealed partial class SqlPlanner
                 arguments[0] = sourceScope.Bind(call.Arguments[0], out collation);
                 for (int j = 1; j < arguments.Length; j++) { arguments[j] = sourceScope.Bind(call.Arguments[j]); }
             }
+            else if (function is SqlJsonAggregateFunction)
+            {
+                arguments = sourceScope.BindJsonConstructorArguments(call.Arguments);
+                collation = default;
+            }
             else
             {
                 arguments = sourceScope.BindArguments(call.Arguments, out collation,
@@ -151,7 +156,7 @@ internal sealed partial class SqlPlanner
             }
             sourceScope.BindParameterCoercions(function, arguments, collation);
             boundAggregates[i] = new SqlGroupAggregate(call, function, arguments,
-                SqlFunctionResolver.CoercionTargets(function, arguments.Length), collation, _functions.Database, BindOrdering(call.OrderBy, sourceScope),
+                SqlFunctionResolver.CoercionTargets(function, arguments.Length), collation, _functions.Database, BindOrdering(call.OrderBy, sourceScope, jsonAggregate: function is SqlJsonAggregateFunction),
                 call.Quantifier == SqlSetQuantifier.Distinct ? call.Arguments.Select(sourceScope.BindCollation).ToArray() : [],
                 call.Filter is null ? null : sourceScope.BindPredicate(call.Filter))
             { ReturnsJsonbElement = evaluator.ReturnsApplicationJsonbElement(function, call) };

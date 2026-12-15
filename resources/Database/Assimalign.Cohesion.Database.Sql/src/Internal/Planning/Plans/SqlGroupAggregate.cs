@@ -52,8 +52,12 @@ internal sealed class SqlGroupAggregate
     // spill encoders see the finished group, including a group with no input.
     internal object? Finish(SqlAggregateAccumulator accumulator, CancellationToken token)
     {
-        var value = accumulator.Finish(token).ToObject();
-        return ReturnsJsonbElement ? Function.JsonbElementResult(value) : value;
+        try
+        {
+            var value = accumulator.Finish(token).ToObject();
+            return ReturnsJsonbElement ? Function.JsonbElementResult(value) : value;
+        }
+        finally { SqlJsonAggregateFunction.ReleaseState(accumulator); }
     }
 
     /// <summary>Gets each DISTINCT argument's own comparison collation.</summary>

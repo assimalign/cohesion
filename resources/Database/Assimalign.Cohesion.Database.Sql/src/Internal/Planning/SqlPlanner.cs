@@ -411,7 +411,7 @@ internal sealed partial class SqlPlanner
     /// <param name="orderBy">The keys.</param>
     /// <param name="scope">The ordering scope (<see cref="SqlExpressionEvaluator.ForOrdering"/>).</param>
     /// <returns>The bound keys.</returns>
-    private static IReadOnlyList<SqlBoundOrdering> BindOrdering(IReadOnlyList<SqlOrderByColumn> orderBy, SqlExpressionEvaluator scope)
+    private static IReadOnlyList<SqlBoundOrdering> BindOrdering(IReadOnlyList<SqlOrderByColumn> orderBy, SqlExpressionEvaluator scope, bool jsonAggregate = false)
     {
         if (orderBy.Count == 0)
         {
@@ -423,7 +423,11 @@ internal sealed partial class SqlPlanner
         {
             if (scope.HasOutputValues) { ValidateOrderingCalls(orderBy[index].Expression, scope); }
             var key = scope.Bind(orderBy[index].Expression, out SqlBoundCollation collation);
-            ordering[index] = new SqlBoundOrdering(key, orderBy[index].IsDescending, NullsFirst(orderBy[index]), collation);
+            var syntax = orderBy[index];
+            if (jsonAggregate && scope.StaticTypeOf(syntax.Expression) == DatabaseType.Json)
+            { throw new SqlPlanningException("CS05032", ErrorMessages.JsonAggregateDistinctType, syntax.Expression.Location); }
+            bool nullsFirst = jsonAggregate && syntax.NullPlacement == SqlNullPlacement.Default ? syntax.IsDescending : NullsFirst(syntax);
+            ordering[index] = new SqlBoundOrdering(key, syntax.IsDescending, nullsFirst, collation);
         }
 
         return ordering;

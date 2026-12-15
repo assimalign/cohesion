@@ -307,15 +307,22 @@ public sealed class SqlFunctionArityTests : IDisposable
             {
                 "STRING_AGG" => "STRING_AGG(CAST(age AS TEXT), ',' ORDER BY age)",
                 "LISTAGG" => "LISTAGG(CAST(age AS TEXT), ',') WITHIN GROUP (ORDER BY age)",
+                "JSONB_AGG" => "JSONB_AGG(age ORDER BY age)::TEXT",
+                "JSONB_OBJECT_AGG" => "JSONB_OBJECT_AGG(age, age)::TEXT",
+                "JSON_ARRAYAGG" => "JSON_ARRAYAGG(age ORDER BY age)",
+                "JSON_OBJECTAGG" => "JSON_OBJECTAGG(age : age RETURNING JSONB)::TEXT",
                 "BOOL_AND" or "BOOL_OR" or "EVERY" => $"{name}(age > 0)",
                 "STDDEV" or "STDDEV_POP" or "STDDEV_SAMP" or "VARIANCE" or "VAR_POP" or "VAR_SAMP" => $"{name}(1)",
                 _ => $"{name}(age)",
             }))} FROM t;")).ShouldHaveSingleItem();
 
         // Assert: AVG, COUNT, MAX, MIN, SUM over 36, -45 and 41.
-        aggregates.ShouldBe(["AVG", "BOOL_AND", "BOOL_OR", "COUNT", "EVERY", "LISTAGG", "MAX", "MIN",
+        aggregates.ShouldBe(["AVG", "BOOL_AND", "BOOL_OR", "COUNT", "EVERY",
+            "JSONB_AGG", "JSONB_OBJECT_AGG", "JSON_ARRAYAGG", "JSON_OBJECTAGG", "LISTAGG", "MAX", "MIN",
             "STDDEV", "STDDEV_POP", "STDDEV_SAMP", "STRING_AGG", "SUM", "VARIANCE", "VAR_POP", "VAR_SAMP"]);
-        row.ShouldBe(new object?[] { 32m / 3m, false, true, 3L, false, "-45,36,41", 41, -45,
+        row.ShouldBe(new object?[] { 32m / 3m, false, true, 3L, false, "[-45, 36, 41]",
+            """{"36": 36, "41": 41, "-45": -45}""", "[-45, 36, 41]", """{"36": 36, "41": 41, "-45": -45}""",
+            "-45,36,41", 41, -45,
             0m, 0m, 0m, "-45,36,41", 32m, 0m, 0m, 0m });
     }
 

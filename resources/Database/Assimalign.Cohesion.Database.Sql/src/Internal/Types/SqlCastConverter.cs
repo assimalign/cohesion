@@ -317,9 +317,10 @@ internal static class SqlCastConverter
         }
 
         long scale = (point < 0 ? 0L : source.Length - point - 1L) - exponent;
+        int displayScale = (int)Math.Clamp(targetScale ?? scale, 0L, maxDecimalScale);
         string digits = point < 0 ? source : source.Remove(point, 1);
         digits = digits.TrimStart('0');
-        if (digits.Length == 0) { return 0m; }
+        if (digits.Length == 0) { return new decimal(0, 0, 0, false, (byte)displayScale); }
 
         if (targetScale is int roundedScale && scale > roundedScale)
         {
@@ -327,11 +328,11 @@ internal static class SqlCastConverter
             // when the first discarded digit is at least five, independently of the sign.
             // Work in the input's digits: a large exponent must not allocate padding.
             long keep = digits.Length - (scale - roundedScale);
-            if (keep < 0) { return 0m; }
+            if (keep < 0) { return new decimal(0, 0, 0, false, (byte)displayScale); }
             bool carry = digits[(int)keep] >= '5';
             if (keep == 0)
             {
-                if (!carry) { return 0m; }
+                if (!carry) { return new decimal(0, 0, 0, false, (byte)displayScale); }
                 digits = "1";
             }
             else
@@ -358,6 +359,13 @@ internal static class SqlCastConverter
         // Parse only the integer coefficient: this cannot silently round.
         decimal coefficient = decimal.Parse(digits, NumberStyles.None, CultureInfo.InvariantCulture);
         while (scale < 0)
+        {
+            coefficient *= 10m;
+            scale++;
+        }
+        // Removing insignificant zeros admits the exact value within the Decimal
+        // range. Restore its display scale as far as the 96-bit coefficient permits.
+        while (scale < displayScale && coefficient <= decimal.MaxValue / 10m)
         {
             coefficient *= 10m;
             scale++;

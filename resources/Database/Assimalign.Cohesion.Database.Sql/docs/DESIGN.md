@@ -10386,6 +10386,32 @@ method cases in the engine test suite derive their expectations from
 and [SQL behavior evaluation](https://github.com/postgres/postgres/blob/REL_17_11/src/backend/executor/execExprInterp.c).
 
 
+## JSON constructors and aggregates
+
+A SQL/JSON call carries its clauses in the function-call node. The ordinary
+argument, ordering and FILTER walks serve grouping, binding, persisted call
+identities and migration lowering. JSON_ARRAY with a subquery lowers to a
+scalar subquery over JSON_ARRAYAGG. Its derived column list enforces one output
+column after projection expansion.
+
+The function catalog exposes native scalar and aggregate signatures. Binding
+resolves the JSON return family and records the input types and decimal scale
+needed to serialize each argument. Explicit output types use the same
+character width rules as explicit casts. SQL arguments stay in the normal
+execution tree. Parameter contents are never folded into constructor plans.
+The selected aggregate uses the regular grouping and window stages, including
+their ordering, DISTINCT and FILTER paths. Structural comparison includes the
+constructor clauses so that different output and null policies keep separate
+states.
+
+The writer keeps SQL text spelling for JSON results, uses the existing
+normalizer for JSONB results, and tracks coerced keys with ordinal equality
+when uniqueness is requested. A group owns the writer and key set. The
+statement ledger admits builder growth, retained keys, final rendering and
+JSONB normalization scratch. State is released after group completion or
+window frame replacement, and statement teardown releases outstanding charges.
+The normalizer retains its independent per-value admission cap.
+
 ## JSON access (#1722, SQ-N1)
 
 The existing SqlBinaryExpression gains JsonAccess and JsonTextAccess operators at the

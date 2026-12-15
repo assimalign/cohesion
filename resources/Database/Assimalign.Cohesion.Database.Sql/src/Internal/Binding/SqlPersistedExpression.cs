@@ -405,7 +405,7 @@ internal static class SqlPersistedExpression
         (SqlFunctionCallExpression a, SqlFunctionCallExpression b) =>
             Same(a.FunctionName, b.FunctionName) && a.Arguments.Count == b.Arguments.Count &&
             (a.Quantifier == SqlSetQuantifier.Distinct) == (b.Quantifier == SqlSetQuantifier.Distinct) &&
-            a.HasWithinGroupOrdering == b.HasWithinGroupOrdering &&
+            a.HasWithinGroupOrdering == b.HasWithinGroupOrdering && SameJsonConstructor(a.JsonConstructor, b.JsonConstructor) &&
             (a.Filter is null) == (b.Filter is null) &&
             SameList(a.OrderBy, b.OrderBy, (x, y) => x.IsDescending == y.IsDescending && x.NullPlacement == y.NullPlacement),
         (SqlCaseExpression a, SqlCaseExpression b) => (a.Input is null) == (b.Input is null) &&
@@ -419,6 +419,13 @@ internal static class SqlPersistedExpression
             a.Quantifier == b.Quantifier && SameQuery(a.Subquery, b.Subquery),
         _ => false,
     };
+
+    internal static bool SameJsonConstructor(SqlJsonConstructorOptions? left, SqlJsonConstructorOptions? right)
+        => left is null ? right is null : right is not null &&
+            left.AbsentOnNull == right.AbsentOnNull && left.WithUniqueKeys == right.WithUniqueKeys &&
+            (left.ReturningType is { } x && right.ReturningType is { } y
+                ? x.Type == y.Type && x.MaxLength == y.MaxLength && x.Precision == y.Precision && x.Scale == y.Scale
+                : left.ReturningType is null && right.ReturningType is null && Same(left.Returning, right.Returning));
 
     internal static bool SameJsonFunction(SqlJsonFunctionExpression a, SqlJsonFunctionExpression b)
         => a.Kind == b.Kind && a.Wrapper == b.Wrapper && a.OmitQuotes == b.OmitQuotes && a.OnEmpty == b.OnEmpty && a.OnError == b.OnError &&

@@ -221,6 +221,7 @@ structured-carrier messages remain unprefixed.
 | New | CS01093 | Missing, misplaced, redundant or incompatible column-definition list on a table function |
 | New | CS01094 | A set-returning function appears in a scalar expression, including a SELECT target or WHERE predicate |
 | New | CS01095 | No unique supported generate_series signature matches the supplied arguments (42883 or 42725) |
+| New | CS01096 | FORMAT JSON on a JSON constructor argument, query or output (0A000) |
 | New | CS01097 | Duplicate JSON_TABLE column or path name anywhere in the same source (42712) |
 | COHSQLE001 | CS02001 | Division or remainder by zero, including SQL/JSON path arithmetic outside a predicate (22012) |
 | COHSQLE002 | CS02002 | Values/types — identity or standalone sequence range exhaustion (#1717) |
@@ -270,6 +271,8 @@ structured-carrier messages remain unprefixed.
 | New (#1798) | CS02094 | Invalid SQL/JSON datetime method input, source type or time precision, or a datetime outside the JSON rendering range (22031/22008) |
 | New (#1798) | CS02095 | A SQL/JSON datetime conversion or comparison requires a session time zone (0A000) |
 | New (#1796) | CS02096 | Malformed one-dimensional array input, incompatible element types, an empty constructor without a cast, or an unsupported CLR array parameter shape |
+| New | CS02097 | A JSON object constructor or aggregate received a SQL NULL key or a JSON or JSONB key (22023 or 22004) |
+| New | CS02098 | A JSON object constructor or aggregate with UNIQUE KEYS received a duplicate coerced key (22030) |
 | COHSQLE024 | CS03024 | Schema/constraints |
 | COHSQLE025 | CS03025 | Schema/constraints |
 | COHSQLE027 | CS03027 | Schema/constraints |
