@@ -401,7 +401,7 @@ internal sealed partial class BlobCatalog
         {
             return null;
         }
-        var result = Find(versions, snapshot, record => record.Container?.Name == name);
+        var result = Find(versions, snapshot);
         if (versions.Count == 0)
         {
             Retire(versions);
@@ -415,7 +415,7 @@ internal sealed partial class BlobCatalog
         {
             return null;
         }
-        var result = Find(versions, snapshot, record => record.Blob is { } blob && blob.ContainerId == containerId && blob.Name == name);
+        var result = Find(versions, snapshot);
         if (versions.Count == 0)
         {
             Retire(versions);
@@ -423,18 +423,18 @@ internal sealed partial class BlobCatalog
         return result;
     }
 
-    private Found? Find(Versions versions, TransactionSnapshot snapshot, Func<CatalogRecord, bool> matches)
+    private Found? Find(Versions versions, TransactionSnapshot snapshot)
     {
         // Lock order: model writer lock, catalog monitor, storage page latches.
         // Undo closes each storage page latch before entering this monitor; this monitor never spans gate acquisition or a lock wait. Maintenance runs after the purge gate exits.
         long before = _recordReadCount;
-        var result = Select(versions, snapshot, matches);
+        var result = Select(versions, snapshot, versions.Matches);
         // Three reads suffice for a current lookup, including cleanup and an undone head.
         int probes = (int)Math.Min(versions.Count, Math.Max(0L, 3 - (_recordReadCount - before)));
         for (int i = 0; i < probes; i++)
         {
             var candidate = versions.NextSweep()!;
-            if (Read(candidate, matches) is null) { versions.Remove(candidate); }
+            if (Read(candidate, versions.Matches) is null) { versions.Remove(candidate); }
         }
         return result;
     }

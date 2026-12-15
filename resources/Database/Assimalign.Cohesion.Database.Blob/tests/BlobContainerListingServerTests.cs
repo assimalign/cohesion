@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 
 using Shouldly;
@@ -105,7 +106,8 @@ public sealed class BlobContainerListingServerTests
     public async Task ListContainers_ManyContainers_ShouldStreamWithinServerAllocationBudget()
     {
         const int count = 5_000;
-        const int bytesPerRow = 2_048;
+        const int bytesPerRow = 768;
+        const int samples = 3;
         var token = TestTimeout.Token(60);
         var builder = BlobDatabaseEngine.CreateBuilder("many-containers");
         builder.Options.MaintenanceInterval = TimeSpan.FromHours(1);
@@ -118,6 +120,20 @@ public sealed class BlobContainerListingServerTests
         });
         await using var engine = await builder.BuildAsync(token);
         var database = await engine.OpenDatabaseAsync("app", token);
+
+        // Use the smallest sample to limit incidental allocations from the runtime.
+        long minimum = long.MaxValue;
+        for (int sample = 0; sample < samples; sample++)
+        {
+            minimum = Math.Min(minimum, await MeasureListingAsync(engine, database, count, token));
+        }
+
+        _output.WriteLine($"Server allocated {minimum} bytes while sending {count - 1} rows and completion (minimum of {samples} samples).");
+        minimum.ShouldBeLessThanOrEqualTo((long)(count - 1) * bytesPerRow);
+    }
+
+    private static async Task<long> MeasureListingAsync(BlobDatabaseEngine engine, BlobDatabase database, int count, CancellationToken token)
+    {
         // Authenticate and Ready each write and flush. Flush six pauses after the first row is sent.
         await using var listener = new BlockingOutputListener(blockedFlush: 6, continueAfterRelease: true);
         await using var server = BlobDatabaseServer.Create(engine, new() { Listener = listener });
@@ -127,7 +143,8 @@ public sealed class BlobContainerListingServerTests
         var transport = await listener.Accepted.WaitAsync(token);
 
         long reads = database.Catalog.RecordReadCount;
-        long start = GC.GetTotalAllocatedBytes(precise: true);
+        var allocationEnd = new TaskCompletionSource<long>(TaskCreationOptions.RunContinuationsAsynchronously);
+        long start;
         await peer.SendAsync(BlobProtocolMessageType.ListContainers);
         await transport.Blocked.WaitAsync(token);
         try
@@ -136,12 +153,18 @@ public sealed class BlobContainerListingServerTests
             first.Type.ShouldBe((ProtocolMessageType)BlobProtocolMessageType.ContainerProperties);
             BlobContainerPropertiesMessage.Decode(first.Payload.Span).Properties.Name.ShouldBe("row-00000");
             (database.Catalog.RecordReadCount - reads).ShouldBeInRange(1, 3);
+
+            // The non-parallel collection isolates the process counter from other tests.
+            // The in-memory pipe can accept the remaining rows while the peer waits.
+            transport.ObserveNextInputRead(() => allocationEnd.TrySetResult(GC.GetTotalAllocatedBytes(precise: true)));
+            start = GC.GetTotalAllocatedBytes(precise: true);
         }
         finally
         {
             transport.ReleaseOutput();
         }
 
+        long allocated = await allocationEnd.Task.WaitAsync(token) - start;
         int rows = 1;
         while (true)
         {
@@ -154,10 +177,8 @@ public sealed class BlobContainerListingServerTests
             frame.Type.ShouldBe((ProtocolMessageType)BlobProtocolMessageType.ContainerProperties);
             rows++;
         }
-        long allocated = GC.GetTotalAllocatedBytes(precise: true) - start;
         rows.ShouldBe(count);
-        _output.WriteLine($"Server and raw frame reader allocated {allocated} bytes for {rows} rows.");
-        allocated.ShouldBeLessThanOrEqualTo((long)count * bytesPerRow);
+        return allocated;
     }
 
     private static async Task<IReadOnlyList<BlobContainerProperties>> ListAsync(BlobProtocolClient peer)

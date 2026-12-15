@@ -57,6 +57,7 @@ internal sealed class BlockingOutputListener : DuplexConnectionListener
         private readonly TaskCompletionSource _blocked = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly TaskCompletionSource _aborted = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly TaskCompletionSource _released = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private Action? _nextInputRead;
         private int _aborts;
         private int _disposals;
         private int _pendingOperations;
@@ -106,6 +107,8 @@ internal sealed class BlockingOutputListener : DuplexConnectionListener
 
         internal void ReleaseOutput() => _released.TrySetResult();
 
+        internal void ObserveNextInputRead(Action observe) => Volatile.Write(ref _nextInputRead, observe);
+
         private async Task BlockAsync(CancellationToken cancellationToken = default)
         {
             Interlocked.Increment(ref _pendingOperations);
@@ -136,6 +139,7 @@ internal sealed class BlockingOutputListener : DuplexConnectionListener
                 {
                     throw new ObjectDisposedException("Controlled closed transport");
                 }
+                Interlocked.Exchange(ref _owner._nextInputRead, null)?.Invoke();
                 return _inner.ReadAsync(cancellationToken);
             }
         }
