@@ -57,7 +57,8 @@ internal static class SqlRowCodec
     /// <summary>
     /// The format version of the database's data storage (rows and the index
     /// trees that share its file set) this engine reads and writes, persisted in
-    /// the catalog. Format 45 adds enum label IDs and immutable index order keys.
+    /// the catalog. Format 46 stores one ordered registration per physical index.
+    /// Format 45 added enum label IDs and immutable index order keys.
     /// Format 44 adds array descriptors and variable-length array components.
     /// Format 41 records ordered INCLUDE columns and their leaf payload tuple.
     /// Format 43 stores generation kinds, expressions and resolved calls in table extension 10.
@@ -103,7 +104,7 @@ internal static class SqlRowCodec
     /// There is no upgrade path (owner decisions of 2026-10-01 and 2026-10-02;
     /// upgrades are #1152).
     /// </summary>
-    internal const int RecordSpaceFormatVersion = 45;
+    internal const int RecordSpaceFormatVersion = 46;
 
     /// <summary>
     /// The size of the fixed version-stamp header preceding the tuple payload.

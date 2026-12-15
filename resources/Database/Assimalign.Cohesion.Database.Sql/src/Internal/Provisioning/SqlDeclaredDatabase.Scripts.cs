@@ -162,6 +162,7 @@ internal sealed partial class SqlDeclaredDatabase
                                 string.Format(CultureInfo.CurrentCulture, ErrorMessages.ScriptIndexNameCollision,
                                     existingIndex.Name, indexedTable.Schema, indexedTable.Name), index.Location);
                         }
+                        if (receipt.ExpectedObject.Length == 0) { SqlCatalog.CheckScriptReceipt(receipt, string.Empty, generationAdvance: 0); }
                         var result = await session.ExecuteScriptAsync(request, receipt, cancellationToken).ConfigureAwait(false);
                         if (result is DatabaseResultSet rows) { await rows.DisposeAsync().ConfigureAwait(false); }
                         if (result.Status != DatabaseResultStatus.Success)

@@ -36,12 +36,6 @@ public sealed partial class SqlCatalog
     }
     internal Func<BTreeIndexRegistration, ulong>? IndexPageOwner { get; set; }
     internal Func<BTreeIndexRegistration, bool>? IndexOwnerKnown { get; set; }
-    private readonly Dictionary<long, ulong> _registrationOwners = new();
-    internal ulong PhysicalIndexOwner(BTreeIndexRegistration registration)
-    {
-        ulong live = IndexPageOwner?.Invoke(registration) ?? registration.ObjectId;
-        return live != registration.ObjectId ? live : _registrationOwners.GetValueOrDefault(registration.RootPageId, live);
-    }
     internal ulong NextReservedIdentity { get { lock (_sync) { return _nextObjectId; } } }
     internal bool IsOwnerPrepared(ulong owner)
     { lock (_sync) { return _preparedTruncateOwners.Contains(owner); } }
@@ -144,14 +138,12 @@ public sealed partial class SqlCatalog
     private Action StageIndexRetirements(StorageTransaction transaction, IEnumerable<BTreeIndexRegistration> removed, int additionalOwners = 0,
         TransactionSequence? publicationMarker = null)
     {
-        var owners = removed.Select(registration => (Registration: registration,
-            Owner: IndexPageOwner?.Invoke(registration) ?? registration.ObjectId))
-            .Where(item => item.Owner != item.Registration.ObjectId).ToArray();
-        var intents = owners.Select(item =>
+        var intents = removed.Select(tree =>
         {
-            var table = _tables.Values.Single(slot => slot.Table.ObjectId == item.Registration.ObjectId).Table;
-            var location = _storage.InsertRow(transaction, item.Owner, SqlReclamationRecord.Encode(item.Owner, table.Schema, table.Name));
-            return (item.Owner, Intent: new SqlReclamationIntent(location.PageId, location.SlotIndex));
+            var table = FindTableByObjectId(tree.ObjectId)!;
+            ulong owner = PhysicalIndexOwner(tree);
+            var location = _storage.InsertRow(transaction, owner, SqlReclamationRecord.Encode(owner, table.Schema, table.Name));
+            return (Owner: owner, Intent: new SqlReclamationIntent(location.PageId, location.SlotIndex));
         }).ToArray();
         _pendingReclamations.EnsureCapacity(_pendingReclamations.Count + intents.Length + additionalOwners);
         ulong[] hidden = publicationMarker is null ? [] : intents.Select(item => item.Owner).ToArray();
