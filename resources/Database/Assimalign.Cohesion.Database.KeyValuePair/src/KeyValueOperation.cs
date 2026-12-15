@@ -1,8 +1,7 @@
 namespace Assimalign.Cohesion.Database.KeyValuePair;
 
 /// <summary>
-/// The key-value model's operation vocabulary — the commands the engine
-/// executes (see <c>docs/COMMANDS.md</c> for the text grammar they ride on).
+/// Identifies the operation categories of the key-value engine's typed requests.
 /// </summary>
 public enum KeyValueOperation : byte
 {
@@ -24,6 +23,6 @@ public enum KeyValueOperation : byte
     /// <summary>Read-only discovery of the database's key spaces and catalog metadata.</summary>
     KeySpaces,
 
-    /// <summary>Invokes one registered scalar function.</summary>
+    /// <summary>Invokes a registered scalar function or lists the registered signatures.</summary>
     Function,
 }

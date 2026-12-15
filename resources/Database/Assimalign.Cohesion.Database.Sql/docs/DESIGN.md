@@ -2692,6 +2692,59 @@ and `executor/nodeValuesscan.c`, and the stepping rules in
 can rewind a tuplestore. The forward cursor here regenerates each series
 from its inputs to keep scan memory independent of its length.
 
+### JSON_TABLE scans
+
+`SqlTableFunctionReference.JsonTable` describes a row selector, its direct
+columns and its nested selectors. The root selector holds the document,
+PASSING operands and table error policy. A null column expression denotes
+FOR ORDINALITY. Each other column uses the existing SQL/JSON expression
+for VALUE, QUERY or EXISTS. The parser derives omitted paths from the
+original names before aliasing. A flat list of the same expressions in
+`Call.Arguments` exposes document, variables and defaults to the ordinary
+walks for scope, function dependencies and volatility. Walkers skip the
+synthetic call itself. The migration walk sees the same operands.
+
+`BindJsonTable` binds paths and conversions with the scalar binder. Each
+level gets an output offset and an INTEGER ordinal local to that selector.
+The planner assigns direct columns first and then child groups in written
+order. The row scan carries evaluated input slots for PASSING followed by
+the document. A correlated FunctionScan fills them from the current left
+frame. Independent rescans reuse the arguments and open fresh cursors.
+The plan cache only admits plain table references as FROM leaves, so these
+statements miss admission. Parameter values never determine the scan shape.
+EXPLAIN and EXPLAIN ANALYZE use the usual FunctionScan node and counters.
+Views and SQL functions use the existing canonical renderer and rebind
+after reopening without storing a new catalog representation.
+
+`ScanJsonTable` retains the admitted document and a sequence per active
+selector. Each sequence finishes before exposing its first item so a
+suppressed structural error can discard a partial result. One active item
+and ordinal per level identify the columns to evaluate against each output
+row. Traversal visits one sibling at a time. Inactive columns remain NULL.
+When no sibling yields a row, the parent yields once. The shared scalar
+evaluator receives the current item directly, preserving its JSON kind,
+the typed variables, behavior expressions and RETURNING conversions.
+Each active column evaluates PASSING in the same frame as the scan,
+except when the executor has prepared subqueries and released their
+slots. Those scans use the prepared values throughout. Only row
+selectors consult the root error policy.
+
+`SqlJsonPathExecution` charges the statement for input values, the admitted
+document, active levels, path items, variable conversions and current row and
+payload. Nested cursors release their own reservations in finally blocks
+because joins can close suspended cursors out of order. Path work, advances
+and column evaluations share the statement visit counter and cancellation
+token. Eligible joins and groups can consume this cursor directly while
+its JSON grant is active. Retained results, groups and sorts continue to
+pay their own charges. LIMIT can close the scan between outputs.
+
+The [dialect](../../Assimalign.Cohesion.Database.Sql.Language/docs/DIALECT.md#json_table)
+records PostgreSQL 17.11 defaults and differences. The PostgreSQL 16
+fixture in `tests/TestObjects/JsonTablePostgres16.sql` pairs engine SQL
+with lateral path queries, an outer join for each child group and UNION ALL
+for siblings. Its header maps each rewrite to the corresponding parser or
+executor function. The replay compares ordered cells and mapped errors.
+
 ## RIGHT normalization and grouped namespaces (#1525, SQ-J1)
 
 RIGHT [OUTER] JOIN executes by swapping physical children and applying LEFT's ON and

@@ -485,13 +485,24 @@ internal static class SqlPersistedExpression
                 (SqlTableReference a, SqlTableReference b) => Same(a.TableName, b.TableName) && Same(a.SchemaName, b.SchemaName),
                 (SqlJoinedTableReference a, SqlJoinedTableReference b) => SameJoinItem(a.Item, b.Item),
                 (SqlTableFunctionReference a, SqlTableFunctionReference b) => a.WithOrdinality == b.WithOrdinality &&
-                    AreEquivalent(a.Call, b.Call) && SameList(a.Columns, b.Columns, Same) &&
+                    SameJsonTable(a.JsonTable, b.JsonTable) && AreEquivalent(a.Call, b.Call) && SameList(a.Columns, b.Columns, Same) &&
                     SameList(a.Definitions, b.Definitions, (x, y) => Same(x.Name, y.Name) && Same(x.DataType, y.DataType)),
                 (SqlValuesReference a, SqlValuesReference b) => a.IsLateral == b.IsLateral && SameList(a.Columns, b.Columns, Same) &&
                     SameList(a.Rows, b.Rows, (x, y) => SameList(x, y, AreEquivalent)),
                 (SqlDerivedTableReference a, SqlDerivedTableReference b) => a.IsLateral == b.IsLateral && SameQuery(a.Query, b.Query) && SameList(a.Columns, b.Columns, Same),
                 _ => false,
             };
+
+    // Call equivalence checks the selectors and column programs. Also compare
+    // the level boundaries, ordinal positions and names omitted by that walk.
+    private static bool SameJsonTable(SqlJsonTablePath? left, SqlJsonTablePath? right)
+    {
+        if (left is null || right is null) { return left is null && right is null; }
+        RuntimeHelpers.EnsureSufficientExecutionStack();
+        return Same(left.Name, right.Name) &&
+            SameList(left.Columns, right.Columns, static (a, b) => Same(a.Name, b.Name) && (a.Expression is null) == (b.Expression is null)) &&
+            SameList(left.Nested, right.Nested, SameJsonTable);
+    }
 
     private static bool SameJoinItem(SqlFromItem left, SqlFromItem right)
     {

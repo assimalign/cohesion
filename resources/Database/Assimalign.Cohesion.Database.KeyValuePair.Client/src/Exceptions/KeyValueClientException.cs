@@ -64,14 +64,14 @@ public sealed class KeyValueClientException : Exception
 
     /// <summary>
     /// Indicates whether the failure left the connection usable. Command-level
-    /// failures (parse, execution, transaction abort) keep the session ready;
-    /// connection, protocol, and capacity failures break it.
+    /// failures, completed malformed results and local capability refusals allow reuse.
     /// </summary>
     public bool ConnectionUsable => Kind is KeyValueClientErrorKind.ParseFailure
         or KeyValueClientErrorKind.ExecutionFailure
         or KeyValueClientErrorKind.TransactionAborted
         or KeyValueClientErrorKind.NotAuthorized
-        or KeyValueClientErrorKind.MalformedResult;
+        or KeyValueClientErrorKind.MalformedResult
+        or KeyValueClientErrorKind.UnsupportedCapability;
 
     /// <summary>
     /// Translates a shared-core <see cref="DatabaseClientException"/> into a

@@ -15,7 +15,7 @@ internal sealed partial class SqlPlanExecutor
     // rewind the cursor over those same values, including volatile operands.
     private Task<List<object?[]>> PrepareJoinRelationAsync(SqlDerivedRelation relation,
         SqlStatementContext statement, CancellationToken token)
-        => relation.Query is SqlRowScanPlan { Builtin: not null } scan
+        => relation.Query is SqlRowScanPlan { StreamsRows: true } scan
             ? EvaluateScanInputsAsync(scan, _subqueryValues, statement, token)
             : MaterializeRelationAsync(relation, statement, token);
 
@@ -54,7 +54,14 @@ internal sealed partial class SqlPlanExecutor
         }
     }
 
-    private static IEnumerable<object?[]> ScanFunction(SqlRowScanPlan scan, object?[] arguments, CancellationToken token)
+    private static IEnumerable<object?[]> ScanFunction(SqlRowScanPlan scan, object?[] arguments,
+        SqlSubqueryValues? frame, SqlStatementContext statement, CancellationToken token)
+        => scan.JsonTable is { } table
+            ? SqlExpressionEvaluator.ForExecution(frame, token, transactionStart: statement.TransactionStart)
+                .ScanJsonTable(table, scan.Columns.Length, arguments, scan.Queries.Count != 0)
+            : ScanSeries(scan, arguments, token);
+
+    private static IEnumerable<object?[]> ScanSeries(SqlRowScanPlan scan, object?[] arguments, CancellationToken token)
     {
         if (scan.Strict && Array.IndexOf(arguments, null) >= 0) { yield break; }
         long position = 0;
@@ -70,10 +77,10 @@ internal sealed partial class SqlPlanExecutor
     private async IAsyncEnumerable<object?[]> ReadRecursiveScanAsync(SqlRowScanPlan scan, SqlSubqueryValues? frame,
         SqlStatementContext statement, [EnumeratorCancellation] CancellationToken token)
     {
-        if (scan.Builtin is not null)
+        if (scan.StreamsRows)
         {
             var inputs = await EvaluateScanInputsAsync(scan, frame, statement, token).ConfigureAwait(false);
-            foreach (var row in ScanFunction(scan, inputs[0], token)) { yield return row; }
+            foreach (var row in ScanFunction(scan, inputs[0], frame, statement, token)) { yield return row; }
             yield break;
         }
         await using var result = (SqlMaterializedResultSet)await ExecuteRowScanAsync(scan, frame, statement, token).ConfigureAwait(false);
@@ -133,7 +140,7 @@ internal sealed partial class SqlPlanExecutor
     private static bool HasStreamingFunction(SqlJoinPlan plan)
     {
         for (int i = 0; i < plan.Bindings.Count; i++)
-        { if (plan.Bindings[i].Source.Derived?.Query is SqlRowScanPlan { Builtin: not null }) { return true; } }
+        { if (plan.Bindings[i].Source.Derived?.Query is SqlRowScanPlan { StreamsRows: true }) { return true; } }
         return false;
     }
 
