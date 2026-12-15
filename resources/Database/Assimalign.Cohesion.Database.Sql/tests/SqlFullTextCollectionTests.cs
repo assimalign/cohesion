@@ -31,10 +31,34 @@ public sealed class SqlFullTextCollectionTests
         var database = await engine.CreateDatabaseAsync("search", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         await ExecuteAsync(session, "CREATE TYPE token_label AS ENUM ('cat','dog','fox','red','blue','bird','stone','cloud','oak','lake','moon','rain')");
+        await ReplayAsync(session, "FullTextCollectionsPostgres16_15.tsv", 432);
+    }
+
+    /// <summary>
+    /// Checks five enum expressions in every search function and operator position.
+    /// PostgreSQL evaluates the same input cast to text wherever Cohesion accepts the enum.
+    /// </summary>
+    /// <returns>The asynchronous replay.</returns>
+    [Fact(DisplayName = "Cohesion Test [Sql] - Enum search inputs match PostgreSQL label analysis or the declared SQL refusal")]
+    public async Task ExecuteAsync_EnumSearchPositions_ShouldMatchReference()
+    {
+        await using var engine = CreateEngine();
+        var database = await engine.CreateDatabaseAsync("search", CancellationToken.None);
+        await using var session = await database.CreateSessionAsync(CancellationToken.None);
+        await ExecuteAsync(session, "CREATE TYPE token_label AS ENUM ('Cats','Running','english','simple')");
+        await ExecuteAsync(session, "CREATE DOMAIN token_domain AS token_label");
+        await ExecuteAsync(session, "CREATE TABLE words(id INT, term token_label, label token_domain)");
+        await ExecuteAsync(session, "INSERT INTO words VALUES (1,'Cats','Running'), (2,'Running','Cats'), (3,'english','simple')");
+
+        await ReplayAsync(session, "FullTextEnumsPostgres16_15.tsv", 255);
+    }
+
+    private static async Task ReplayAsync(SqlDatabaseSession session, string fixture, int expectedCount, [CallerFilePath] string file = "")
+    {
         var seen = new HashSet<string>();
         var failures = new List<string>();
 
-        foreach (string line in File.ReadLines(Fixture()))
+        foreach (string line in File.ReadLines(Path.Combine(Path.GetDirectoryName(file)!, "TestObjects", fixture)))
         {
             var fields = line.Split('\t');
             string sql = fields[0], postgres = fields[1];
@@ -48,16 +72,14 @@ public sealed class SqlFullTextCollectionTests
             }
             catch (DatabaseException error)
             {
+                (error.GetBaseException() is System.InvalidCastException).ShouldBeFalse(sql);
                 actual = "!" + error.Diagnostics.FirstOrDefault()?.Code;
             }
             if (actual != expected) { failures.Add($"{sql} expected {expected}, got {actual}"); }
         }
 
         failures.ShouldBeEmpty();
-        seen.Count.ShouldBe(432);
-
-        static string Fixture([CallerFilePath] string file = "")
-            => Path.Combine(Path.GetDirectoryName(file)!, "TestObjects", "FullTextCollectionsPostgres16_15.tsv");
+        seen.Count.ShouldBe(expectedCount);
     }
 
     /// <summary>
@@ -152,6 +174,31 @@ public sealed class SqlFullTextCollectionTests
     }
 
     /// <summary>
+    /// Checks label analysis against PostgreSQL with the enum input cast to text.
+    /// </summary>
+    /// <param name="sql">The expression to evaluate without a cast to text.</param>
+    /// <param name="expected">The search value or SQL NULL.</param>
+    /// <returns>The asynchronous check.</returns>
+    [Theory(DisplayName = "Cohesion Test [Sql] - Search functions analyze enum labels and propagate NULL")]
+    [InlineData("SELECT to_tsvector(NULL::mood)", null)]
+    [InlineData("SELECT to_tsquery(state) FROM items", "'dog'")]
+    [InlineData("SELECT websearch_to_tsquery(state) FROM items", "'dog'")]
+    [InlineData("SELECT phraseto_tsquery(enum_first(NULL::mood))", "'cat'")]
+    public async Task ExecuteAsync_EnumInput_ShouldAnalyzeLabel(string sql, string? expected)
+    {
+        await using var engine = CreateEngine();
+        var database = await engine.CreateDatabaseAsync("search", CancellationToken.None);
+        await using var session = await database.CreateSessionAsync(CancellationToken.None);
+        await ExecuteAsync(session, "CREATE TYPE mood AS ENUM ('cat','dog')");
+        await ExecuteAsync(session, "CREATE TABLE items(state mood)");
+        await ExecuteAsync(session, "INSERT INTO items VALUES ('dog')");
+
+        var rows = await RowsAsync(session, sql);
+
+        rows.Single().Single().ShouldBe(expected);
+    }
+
+    /// <summary>
     /// Checks refusal before execution, even for typed nulls and empty inputs.
     /// </summary>
     /// <param name="sql">The statement to bind.</param>
@@ -169,10 +216,6 @@ public sealed class SqlFullTextCollectionTests
     [InlineData("SELECT 'dog'::text && tsquery 'cat'", "CS01006")]
     [InlineData("SELECT tsquery 'cat' && tsvector 'cat'", "CS01006")]
     [InlineData("SELECT to_tsvector(NULL::text[])", "CS01006")]
-    [InlineData("SELECT to_tsvector(NULL::mood)", "CS01006")]
-    [InlineData("SELECT to_tsquery(state) FROM items", "CS01006")]
-    [InlineData("SELECT websearch_to_tsquery(state) FROM items", "CS01006")]
-    [InlineData("SELECT phraseto_tsquery(enum_first(NULL::mood))", "CS01006")]
     [InlineData("SELECT -tsquery 'cat'", "CS02003")]
     // PostgreSQL 16.15 rejects a query in a Boolean position (42804).
     [InlineData("SELECT 1 WHERE tsquery 'cat' && tsquery 'dog'", "CS02003")]
@@ -185,6 +228,11 @@ public sealed class SqlFullTextCollectionTests
     [InlineData("SELECT to_jsonb(CASE WHEN FALSE THEN tsquery 'cat' END)", "CS05100")]
     [InlineData("SELECT ARRAY(SELECT tsquery 'cat')", "CS05100")]
     [InlineData("SELECT array_agg(NULL::tsquery) FROM items", "CS05100")]
+    [InlineData("SELECT array_agg(to_tsquery(state)) FROM items GROUP BY GROUPING SETS (())", "CS05100")]
+    [InlineData("SELECT jsonb_agg(to_tsvector(state)) FROM items GROUP BY GROUPING SETS (())", "CS05100")]
+    [InlineData("SELECT jsonb_agg(to_tsquery(state)) OVER () FROM items", "CS05100")]
+    [InlineData("SELECT json_array(q) FROM (SELECT to_tsquery(state) AS q FROM items) s GROUP BY q", "CS05100")]
+    [InlineData("SELECT ARRAY[q] FROM (SELECT to_tsquery(state) AS q FROM items) s GROUP BY GROUPING SETS ((q),())", "CS05100")]
     [InlineData("SELECT array_agg(to_tsvector('cat')) OVER () FROM items", "CS05100")]
     [InlineData("SELECT to_json((SELECT tsquery 'cat'))", "CS05100")]
     [InlineData("SELECT to_jsonb(NULL::tsvector)", "CS05100")]

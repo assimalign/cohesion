@@ -56,7 +56,7 @@ internal sealed partial class SqlExpressionEvaluator
         var types = new Dictionary<SqlExpression, DatabaseType>();
         for (int index = 0; index < operands.Length; index++)
         {
-            operands[index] = BindAlternativeOperand(syntax[index], out SqlCollationCandidate _, false, types, jsonPosition: true);
+            operands[index] = BindJsonInput(syntax[index], out _, false, types);
             CheckCollectionElement(operands[index]);
         }
         return operands;

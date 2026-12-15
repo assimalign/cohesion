@@ -64,8 +64,11 @@ checks. A mixed pair fails with the search signature error CS01006 in either
 order. Reusable plans rebind these operators. Derived columns and scalar
 subqueries carry the search kind through their text slots. Array and JSON
 construction check that kind during binding, including before aggregation on
-empty input (CS05100). Enum metadata similarly distinguishes labels from
-plain text in search calls and FULLTEXT index keys.
+empty input (CS05100). Search constructors and the text operand of
+`text @@ query` use `BindTextArgument` to analyze enum labels. Configuration
+names require constants and reject even folded enum literals (CS05102).
+Vector and query operands retain their own type checks. FULLTEXT keys
+still require character columns (CS05103).
 
 A single-table AND term with matching analyzer and an independent query
 can supply a posting scan. Ordinary ordered, covering, costing and join
@@ -207,6 +210,17 @@ extra snapshot capture. Table records, heap pages and index pages do not
 change. Newly planned expressions see
 the new labels and the stable enum_first and enum_last functions use the
 argument's declared enum even for NULL.
+
+An enum and TEXT both have the String storage descriptor. The binder looks
+up the SQL type of the whole argument, including a domain's base enum.
+`BindTextArgument` uses the existing cast to TEXT at a text input.
+`BindParameterCoercions` applies it before CHAR bounds and domain checks.
+Groups, grouping sets and windows share `BindAggregateArguments`. Ordering
+expressions bind independently, preserving declaration order. Function
+result validation checks the enum identity as well as the storage tag.
+The argument reader checks evaluated values before the String fast path,
+and JSON operators check text results before reading them as keys or
+documents. An unexpected enum raises CS02055 with the expression name.
 
 ## Array storage and ordering in format 44
 
@@ -4661,8 +4675,9 @@ flowchart LR
   Scalar modifiers and DISTINCT keys outside the argument list fail with CS05032.
   STRING_AGG and ISO LISTAGG are ordinary catalog aggregates with nullable Text results,
   called on NULL input: skip NULL values, omit NULL delimiters, and trim Character inputs.
-  JSON needs an explicit text CAST. Delimiters are literals or parameters. Their StringBuilder
-  limit is checked on every append and during ordered buffering before sorting. Result
+  JSON needs an explicit text CAST. Delimiters are literals, parameters or enum expressions.
+  Before sorting, the length check excludes the longest delimiter because the first
+  sorted row will omit its delimiter. Each append checks the exact length. Result
   collation comes only from the value argument. All walks and persisted equivalence include
   ordering/quantifiers, while collation derivation excludes sort keys. Format 22 fences the
   new function identifier quoting; no old-format reader or boundary grant is introduced.

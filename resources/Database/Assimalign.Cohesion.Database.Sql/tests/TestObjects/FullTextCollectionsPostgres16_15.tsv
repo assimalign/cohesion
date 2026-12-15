@@ -178,18 +178,18 @@ SELECT phraseto_tsquery(array_to_string(ARRAY['oak','rain'],' ')) && to_tsquery(
 SELECT phraseto_tsquery(array_to_string(ARRAY['rain','stone'],' ')) && to_tsquery('fox')	'rain' <-> 'stone' & 'fox'	-
 SELECT phraseto_tsquery(array_to_string(ARRAY['red','moon'],' ')) && to_tsquery('red')	'red' <-> 'moon' & 'red'	-
 SELECT phraseto_tsquery(array_to_string(ARRAY['stone','fox'],' ')) && to_tsquery('stone')	'stone' <-> 'fox' & 'stone'	-
-SELECT plainto_tsquery('bird'::token_label)	!42883	-
-SELECT plainto_tsquery('blue'::token_label)	!42883	-
-SELECT plainto_tsquery('cat'::token_label)	!42883	-
-SELECT plainto_tsquery('cloud'::token_label)	!42883	-
-SELECT plainto_tsquery('dog'::token_label)	!42883	-
-SELECT plainto_tsquery('fox'::token_label)	!42883	-
-SELECT plainto_tsquery('lake'::token_label)	!42883	-
-SELECT plainto_tsquery('moon'::token_label)	!42883	-
-SELECT plainto_tsquery('oak'::token_label)	!42883	-
-SELECT plainto_tsquery('rain'::token_label)	!42883	-
-SELECT plainto_tsquery('red'::token_label)	!42883	-
-SELECT plainto_tsquery('stone'::token_label)	!42883	-
+SELECT plainto_tsquery('bird'::token_label)	!42883	'bird'
+SELECT plainto_tsquery('blue'::token_label)	!42883	'blue'
+SELECT plainto_tsquery('cat'::token_label)	!42883	'cat'
+SELECT plainto_tsquery('cloud'::token_label)	!42883	'cloud'
+SELECT plainto_tsquery('dog'::token_label)	!42883	'dog'
+SELECT plainto_tsquery('fox'::token_label)	!42883	'fox'
+SELECT plainto_tsquery('lake'::token_label)	!42883	'lake'
+SELECT plainto_tsquery('moon'::token_label)	!42883	'moon'
+SELECT plainto_tsquery('oak'::token_label)	!42883	'oak'
+SELECT plainto_tsquery('rain'::token_label)	!42883	'rain'
+SELECT plainto_tsquery('red'::token_label)	!42883	'red'
+SELECT plainto_tsquery('stone'::token_label)	!42883	'stone'
 SELECT to_jsonb(!!to_tsquery('bird'))	"!'bird'"	!CS05100
 SELECT to_jsonb(!!to_tsquery('blue'))	"!'blue'"	!CS05100
 SELECT to_jsonb(!!to_tsquery('cat'))	"!'cat'"	!CS05100
@@ -251,40 +251,40 @@ SELECT to_tsquery(ARRAY['rain'])	!42883	-
 SELECT to_tsquery(ARRAY['red'])	!42883	-
 SELECT to_tsquery(ARRAY['stone'])	!42883	-
 SELECT to_tsvector('bird') @@ (plainto_tsquery('bird') || !!to_tsquery('cloud'))	true	-
-SELECT to_tsvector('bird'::token_label)	!42883	-
+SELECT to_tsvector('bird'::token_label)	!42883	'bird':1
 SELECT to_tsvector('bird'::token_label::text) @@ to_tsquery('bird'::token_label::text)	true	-
 SELECT to_tsvector('blue') @@ (plainto_tsquery('lake') || !!to_tsquery('dog'))	true	-
-SELECT to_tsvector('blue'::token_label)	!42883	-
+SELECT to_tsvector('blue'::token_label)	!42883	'blue':1
 SELECT to_tsvector('blue'::token_label::text) @@ to_tsquery('lake'::token_label::text)	false	-
 SELECT to_tsvector('cat') @@ (plainto_tsquery('cat') || !!to_tsquery('blue'))	true	-
-SELECT to_tsvector('cat'::token_label)	!42883	-
+SELECT to_tsvector('cat'::token_label)	!42883	'cat':1
 SELECT to_tsvector('cat'::token_label::text) @@ to_tsquery('cat'::token_label::text)	true	-
 SELECT to_tsvector('cloud') @@ (plainto_tsquery('rain') || !!to_tsquery('oak'))	true	-
-SELECT to_tsvector('cloud'::token_label)	!42883	-
+SELECT to_tsvector('cloud'::token_label)	!42883	'cloud':1
 SELECT to_tsvector('cloud'::token_label::text) @@ to_tsquery('rain'::token_label::text)	false	-
 SELECT to_tsvector('dog') @@ (plainto_tsquery('dog') || !!to_tsquery('lake'))	true	-
-SELECT to_tsvector('dog'::token_label)	!42883	-
+SELECT to_tsvector('dog'::token_label)	!42883	'dog':1
 SELECT to_tsvector('dog'::token_label::text) @@ to_tsquery('dog'::token_label::text)	true	-
 SELECT to_tsvector('fox') @@ (plainto_tsquery('blue') || !!to_tsquery('cat'))	true	-
-SELECT to_tsvector('fox'::token_label)	!42883	-
+SELECT to_tsvector('fox'::token_label)	!42883	'fox':1
 SELECT to_tsvector('fox'::token_label::text) @@ to_tsquery('blue'::token_label::text)	false	-
 SELECT to_tsvector('lake') @@ (plainto_tsquery('moon') || !!to_tsquery('red'))	true	-
-SELECT to_tsvector('lake'::token_label)	!42883	-
+SELECT to_tsvector('lake'::token_label)	!42883	'lake':1
 SELECT to_tsvector('lake'::token_label::text) @@ to_tsquery('moon'::token_label::text)	false	-
 SELECT to_tsvector('moon') @@ (plainto_tsquery('cloud') || !!to_tsquery('bird'))	true	-
-SELECT to_tsvector('moon'::token_label)	!42883	-
+SELECT to_tsvector('moon'::token_label)	!42883	'moon':1
 SELECT to_tsvector('moon'::token_label::text) @@ to_tsquery('cloud'::token_label::text)	false	-
 SELECT to_tsvector('oak') @@ (plainto_tsquery('oak') || !!to_tsquery('rain'))	true	-
-SELECT to_tsvector('oak'::token_label)	!42883	-
+SELECT to_tsvector('oak'::token_label)	!42883	'oak':1
 SELECT to_tsvector('oak'::token_label::text) @@ to_tsquery('oak'::token_label::text)	true	-
 SELECT to_tsvector('rain') @@ (plainto_tsquery('fox') || !!to_tsquery('stone'))	true	-
-SELECT to_tsvector('rain'::token_label)	!42883	-
+SELECT to_tsvector('rain'::token_label)	!42883	'rain':1
 SELECT to_tsvector('rain'::token_label::text) @@ to_tsquery('fox'::token_label::text)	false	-
 SELECT to_tsvector('red') @@ (plainto_tsquery('red') || !!to_tsquery('moon'))	true	-
-SELECT to_tsvector('red'::token_label)	!42883	-
+SELECT to_tsvector('red'::token_label)	!42883	'red':1
 SELECT to_tsvector('red'::token_label::text) @@ to_tsquery('red'::token_label::text)	true	-
 SELECT to_tsvector('stone') @@ (plainto_tsquery('stone') || !!to_tsquery('fox'))	true	-
-SELECT to_tsvector('stone'::token_label)	!42883	-
+SELECT to_tsvector('stone'::token_label)	!42883	'stone':1
 SELECT to_tsvector('stone'::token_label::text) @@ to_tsquery('stone'::token_label::text)	true	-
 SELECT to_tsvector(ARRAY['bird','cloud'])	!42883	-
 SELECT to_tsvector(ARRAY['blue','dog'])	!42883	-

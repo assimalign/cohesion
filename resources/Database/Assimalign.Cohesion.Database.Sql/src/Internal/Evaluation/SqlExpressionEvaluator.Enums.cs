@@ -13,7 +13,22 @@ internal sealed partial class SqlExpressionEvaluator
     internal SqlEnumDefinition? EnumType(SqlExpression expression)
         => EnumByName(OutputDomainName(expression));
 
-    private SqlEnumDefinition? EnumByName(string? name)
+    // TEXT and an enum share a storage descriptor. Only the consumer knows
+    // whether to keep the ordered value or request the label. Convert the
+    // complete expression here, after resolving alternatives and overloads.
+    internal SqlBoundExpression BindTextArgument(SqlExpression syntax, SqlBoundExpression value)
+    {
+        if (!_functions.Types.HasEnums || EnumType(syntax) is null) { return value; }
+        if (value is SqlBoundConstant { Value: SqlEnumValue label })
+        {
+            string text = SqlCastText.Format(label);
+            return value is SqlBoundParameterConstant ? new SqlBoundParameterConstant(text) : new SqlBoundConstant(text);
+        }
+        return new SqlBoundCast(value, "TEXT", SqlType.Text, ResolveExpressionCasts(syntax, null, SqlType.Text, syntax.Location),
+            _functions.Database, _defaultCollation, syntax.Location, DatabaseType.String);
+    }
+
+    internal SqlEnumDefinition? EnumByName(string? name)
         => name is not null && _functions.Types.TryGetDomain(name, out var type) ? type.Enum : null;
 
     // Visit each branch only once. Looking first for an enum and then again

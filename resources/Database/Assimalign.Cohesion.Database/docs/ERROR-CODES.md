@@ -236,7 +236,7 @@ structured-carrier messages remain unprefixed.
 | COHSQLE046 | CS02046 | Values/types |
 | COHSQLE047 | CS02047 | Values/types |
 | COHSQLE048 | CS02048 | Values/types |
-| COHSQLE055 | CS02055 | Incompatible value types, including distinct enums, JSONB containment and key operands, array operand or element types, and an array index, dimension or start argument of the wrong SQL type (42804) |
+| COHSQLE055 | CS02055 | Incompatible value types, including distinct enums, COLLATE on an enum, an undeclared enum result, JSONB containment and key operands, array operand or element types, and an array index, dimension or start argument of the wrong SQL type (42804) |
 | COHSQLE062 | CS02062 | Values/types |
 | COHSQLE063 | CS02063 | Values/types |
 | New (#1447) | CS02064 | ALTER COLUMN TYPE old value, USING result, dependent DEFAULT or generation expression lacks an assignment cast, including an array element coercion (42804) |

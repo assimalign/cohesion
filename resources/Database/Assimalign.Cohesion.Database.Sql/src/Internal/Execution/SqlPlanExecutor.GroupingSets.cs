@@ -381,8 +381,7 @@ internal sealed partial class SqlPlanExecutor
         if (aggregate.Function is SqlStringAggregateFunction)
         {
             memory?.Reserve(tuple.Sum(SqlHashJoinTable.ValueBytes));
-            state.StringLength += ((string)tuple[0]!).Length + (state.StringCount++ == 0 || tuple.Length == 1 ? 0 : ((string?)tuple[1])?.Length ?? 0);
-            SqlBuiltinScalarFunction.CheckLength(state.StringLength);
+            state.CheckOrderedLength(tuple);
         }
         state.Inputs.Add(retained);
     }

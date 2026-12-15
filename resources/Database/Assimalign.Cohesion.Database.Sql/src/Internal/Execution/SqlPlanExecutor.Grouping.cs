@@ -206,7 +206,7 @@ internal sealed partial class SqlPlanExecutor
                         var ordered = SortRows(state.Inputs, state.Ordering, evaluator, cancellationToken);
                         long orderedBytes = AdmitSelectRows(ordered, cancellationToken, includeWindow: true);
                         if (ChargesAdditionalSelectBuffers && aggregates[i].Function is SqlStringAggregateFunction)
-                        { state.StringLength = 0; state.StringCount = 0; }
+                        { state.StringLength = 0; state.HasString = false; }
                         try
                         {
                             foreach (var values in ordered)
@@ -443,7 +443,7 @@ internal sealed partial class SqlPlanExecutor
                             var ordered = SortRows(state.Inputs, state.Ordering, evaluator, cancellationToken);
                             long orderedBytes = AdmitSelectRows(ordered, cancellationToken, includeWindow: true);
                             if (ChargesAdditionalSelectBuffers && aggregates[i].Function is SqlStringAggregateFunction)
-                            { state.StringLength = 0; state.StringCount = 0; }
+                            { state.StringLength = 0; state.HasString = false; }
                             try
                             {
                                 foreach (var values in ordered)
@@ -593,7 +593,19 @@ internal sealed partial class SqlPlanExecutor
         internal readonly List<object?[]>? Inputs;
         internal readonly IReadOnlyList<SqlBoundOrdering> Ordering;
         internal long StringLength;
-        internal long StringCount;
+        internal bool HasString;
+        private int _longestDelimiter;
+
+        internal void CheckOrderedLength(object?[] tuple)
+        {
+            // The first sorted value omits its own delimiter. While buffering,
+            // only the length excluding the longest delimiter is guaranteed.
+            // The accumulator checks the exact length in sorted order.
+            int delimiter = tuple.Length == 1 ? 0 : ((string?)tuple[1])?.Length ?? 0;
+            _longestDelimiter = Math.Max(_longestDelimiter, delimiter);
+            StringLength += ((string)tuple[0]!).Length + (long)delimiter;
+            SqlBuiltinScalarFunction.CheckLength(StringLength - _longestDelimiter);
+        }
 
         internal GroupAggregateState(SqlAggregateAccumulator accumulator, SqlGroupAggregate aggregate, SqlSubqueryValues? subqueries)
         {
@@ -702,9 +714,7 @@ internal sealed partial class SqlPlanExecutor
         }
         if (aggregate.Function is SqlStringAggregateFunction)
         {
-            state.StringLength += ((string)tuple[0]!).Length + (state.StringCount++ == 0 || tuple.Length == 1 ? 0 : ((string?)tuple[1])?.Length ?? 0);
-            // Check while buffering, before sorting or allocating a group's output builder.
-            SqlBuiltinScalarFunction.CheckLength(state.StringLength);
+            state.CheckOrderedLength(tuple);
         }
         if (state is SpilledOrderedFrame frame) { frame.Add(row); return 0; }
         // Charge the evaluated payload, including computed keys, before the buffer owns it.
@@ -780,11 +790,11 @@ internal sealed partial class SqlPlanExecutor
         else
         {
             long characters = ((string)values[0].ToObject()!).Length
-                + (state.StringCount == 0 || values.Length == 1 ? 0 : ((string?)values[1].ToObject())?.Length ?? 0);
+                + (!state.HasString || values.Length == 1 ? 0 : ((string?)values[1].ToObject())?.Length ?? 0);
             SqlBuiltinScalarFunction.CheckLength(state.StringLength + characters);
             if (skip?.Invoke("aggregate-string", metrics) != true)
             { metrics.ReservePlainSelectMemory(2L * characters, budget); reserved += 2L * characters; }
-            state.StringLength += characters; state.StringCount++;
+            state.StringLength += characters; state.HasString = true;
         }
 
         return credit;
@@ -911,7 +921,7 @@ internal sealed partial class SqlPlanExecutor
         for (int i = 0; i < values.Length; i++)
         {
             ref var value = ref values[i];
-            value = SqlValue.FromObject(evaluator.Evaluate(arguments[i], row));
+            value = SqlValue.FromArgument(evaluator.Evaluate(arguments[i], row), aggregate.Function, i);
             if (targets is not null && targets[i] != DatabaseType.Null
                 && (targets[i] != value.Type || targets[i] == DatabaseType.Character))
             {

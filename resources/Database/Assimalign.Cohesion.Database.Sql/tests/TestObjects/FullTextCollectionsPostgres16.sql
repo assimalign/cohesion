@@ -1,5 +1,5 @@
 -- PostgreSQL 16.15. Use psql -XqAt -v ON_ERROR_STOP=1 -F '<tab>' -f FullTextCollectionsPostgres16.sql
--- Columns hold SQL, PostgreSQL text or !SQLSTATE, and any explicit Cohesion refusal.
+-- Columns hold SQL, PostgreSQL text or !SQLSTATE, and the Cohesion override (refusal or PostgreSQL label analysis).
 BEGIN;
 CREATE TEMP TABLE words (term text);
 INSERT INTO words VALUES ('cat'), ('dog'), ('fox'), ('red'), ('blue'), ('bird'),
@@ -44,8 +44,8 @@ WITH shuffled AS (
   ($q$ts_rank_cd(to_tsvector(%1$L),to_tsquery(%3$L) || to_tsquery(%2$L)) > 0$q$, NULL),
   ($q$to_tsvector(ARRAY[%1$L,%2$L])$q$, NULL),
   ($q$to_tsquery(ARRAY[%1$L])$q$, NULL),
-  ($q$to_tsvector(%1$L::token_label)$q$, NULL),
-  ($q$plainto_tsquery(%1$L::token_label)$q$, NULL),
+  ($q$to_tsvector(%1$L::token_label%4$s)$q$, NULL),
+  ($q$plainto_tsquery(%1$L::token_label%4$s)$q$, NULL),
   ($q$to_tsquery(%1$L) && ARRAY[%2$L]$q$, NULL),
   ($q$ARRAY[%1$L] && to_tsquery(%2$L)$q$, NULL),
   ($q$to_tsquery(%1$L) || ARRAY[%2$L]$q$, NULL),
@@ -59,7 +59,10 @@ WITH shuffled AS (
   ($q$jsonb_build_object('v',to_tsvector(%1$L))$q$, '!CS05100'),
   ($q$to_jsonb(!!to_tsquery(%1$L))$q$, '!CS05100')
 ), cases AS (
-  SELECT format(pattern,x,y,z) AS expression, refusal FROM inputs CROSS JOIN templates
+  SELECT format(pattern,x,y,z,'') AS expression, format(pattern,x,y,z,'::text') AS with_cast, refusal
+  FROM inputs CROSS JOIN templates
 )
-SELECT 'SELECT ' || expression, pg_temp.answer(expression), coalesce(refusal, '-') FROM cases ORDER BY expression COLLATE "C";
+SELECT 'SELECT ' || expression, pg_temp.answer(expression),
+       CASE WHEN with_cast <> expression THEN pg_temp.answer(with_cast) ELSE coalesce(refusal, '-') END
+FROM cases ORDER BY expression COLLATE "C";
 ROLLBACK;

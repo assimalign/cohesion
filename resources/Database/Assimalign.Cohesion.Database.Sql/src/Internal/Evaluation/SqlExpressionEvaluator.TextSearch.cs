@@ -97,9 +97,9 @@ internal sealed partial class SqlExpressionEvaluator
             {
                 return new SqlBoundSpecialForm("@@", [SearchLiteral(binary.Right, right, false), SearchLiteral(binary.Left, left, true)], default);
             }
-            if (!IsVector(left) && IsQuery(right) && (!_functions.Types.HasEnums || EnumType(binary.Left) is null) &&
+            if (!IsVector(left) && IsQuery(right) &&
                 StaticTypeOf(binary.Left) is DatabaseType.Null or DatabaseType.Character or DatabaseType.String)
-            { left = new SqlBoundSpecialForm("TO_TSVECTOR", [left], default); }
+            { left = new SqlBoundSpecialForm("TO_TSVECTOR", [BindTextArgument(binary.Left, left)], default); }
             return new SqlBoundSpecialForm("@@", [SearchLiteral(binary.Left, left, false), SearchLiteral(binary.Right, right, true)], default);
         }
 
@@ -115,16 +115,6 @@ internal sealed partial class SqlExpressionEvaluator
     private SqlBoundSpecialForm BindSearchFunction(SqlFunctionCallExpression call, SqlBuiltinScalarFunction function,
         SqlBoundExpression[] arguments)
     {
-        // Enum labels share TEXT storage. A typed NULL must fail resolution too.
-        if (_functions.Types.HasEnums)
-        {
-            foreach (var argument in call.Arguments)
-            {
-                if (EnumType(argument) is not null)
-                { throw new SqlPlanningException("CS01006", ErrorMessages.TextOperandInvalid, argument.Location); }
-            }
-        }
-
         if (function.Name is "TS_RANK" or "TS_RANK_CD")
         {
             int first = function.ParameterAt(0) == SqlType.RankWeights ? 1 : 0;
@@ -137,10 +127,12 @@ internal sealed partial class SqlExpressionEvaluator
             { throw new SqlPlanningException("CS01006", ErrorMessages.TextOperandInvalid, call.Location); }
             if (arguments.Length == 2)
             {
-                if (arguments[0] is not SqlBoundConstant constant)
+                // A folded enum literal still has a named type, even when its label is a valid configuration.
+                if (arguments[0] is not SqlBoundConstant constant || _functions.Types.HasEnums && EnumType(call.Arguments[0]) is not null)
                 { throw new SqlPlanningException("CS05102", ErrorMessages.TextConfigConstant, call.Location); }
                 if (constant.Value is string config) { SqlTextSearch.Analyzer(config); }
             }
+            arguments[^1] = BindTextArgument(call.Arguments[^1], arguments[^1]);
         }
         return new SqlBoundSpecialForm(function.Name, arguments, default);
     }
