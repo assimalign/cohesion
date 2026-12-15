@@ -1051,6 +1051,8 @@ public sealed class SqlLanguageConformanceTests
             ["LAST_VALUE"] = new("LAST_VALUE(i) OVER()", -2L, DatabaseType.Int64, "scalar_rows"),
             ["NTH_VALUE"] = new("NTH_VALUE(i,1) OVER()", -2L, DatabaseType.Int64, "scalar_rows"),
             ["COALESCE"] = new("COALESCE(NULL, 7)", 7L),
+            ["GREATEST"] = new("GREATEST(NULL, 3, 7)", 7),
+            ["LEAST"] = new("LEAST(3, NULL, 7)", 3),
             ["CAST"] = new("CAST('42' AS INT)", 42),
             ["UPPER"] = new("UPPER('Ada')", "ADA"),
             ["LOWER"] = new("LOWER('Ada')", "ada"),

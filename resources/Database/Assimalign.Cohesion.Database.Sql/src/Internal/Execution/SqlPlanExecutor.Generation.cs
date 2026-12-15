@@ -38,7 +38,9 @@ internal sealed partial class SqlPlanExecutor
         SqlPersistedExpression.Bind(expression, scope, declaring: declaration is not null);
         SqlPlanner.ValidateExpression(expression, scope);
         var target = (column.DomainName is { } name ? functions.Types.Find(name) : null) ?? SqlType.ForStorage(column.Type);
-        var value = SqlPlanner.BindAssignment(scope.Bind(expression), scope.StaticTypeOf(expression), scope.SourceDomain(expression),
+        var operand = scope.Bind(expression);
+        if (target.Enum is { } type) { operand = scope.BindEnum(expression, operand, type); }
+        var value = SqlPlanner.BindAssignment(operand, scope.StaticTypeOf(expression), scope.SourceDomain(expression),
             target, column.Name, expression is SqlLiteralExpression { LiteralType: SqlLiteralType.String or SqlLiteralType.Null },
             functions, collation, target.Storage.ElementType is null ? null : scope.ElementOf(expression), generated: true);
         if (isVirtual && functions.Types.HasApplicationCasts)

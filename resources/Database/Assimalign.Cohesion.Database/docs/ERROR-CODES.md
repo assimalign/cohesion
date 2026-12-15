@@ -230,12 +230,12 @@ structured-carrier messages remain unprefixed.
 | COHSQLE011 | CS02011 | Unsupported cast, including incompatible array elements and direct casts between SQL arrays and JSON or JSONB. The latter include a conversion hint. |
 | COHSQLE012 | CS02012 | Values/types |
 | COHSQLE018 | CS02018 | Invalid ordering ordinal, CAST declaration or row count. A NULL, negative or noninteger count names LIMIT, OFFSET, FETCH or TOP |
-| COHSQLE022 | CS02022 | Values/types |
+| COHSQLE022 | CS02022 | Invalid text representation, including an unknown enum label (22P02) |
 | COHSQLE034 | CS02034 | A LIKE, ILIKE or SIMILAR TO escape is neither empty nor one Unicode scalar, or a LIKE or ILIKE pattern ends with its escape character |
 | COHSQLE046 | CS02046 | Values/types |
 | COHSQLE047 | CS02047 | Values/types |
 | COHSQLE048 | CS02048 | Values/types |
-| COHSQLE055 | CS02055 | Incompatible value types, including JSONB containment and key operands, array operand or element types, and an array index, dimension or start argument of the wrong SQL type (42804) |
+| COHSQLE055 | CS02055 | Incompatible value types, including distinct enums, COLLATE on an enum, an undeclared enum result, JSONB containment and key operands, array operand or element types, and an array index, dimension or start argument of the wrong SQL type (42804) |
 | COHSQLE062 | CS02062 | Values/types |
 | COHSQLE063 | CS02063 | Values/types |
 | New (#1447) | CS02064 | ALTER COLUMN TYPE old value, USING result, dependent DEFAULT or generation expression lacks an assignment cast, including an array element coercion (42804) |
@@ -274,6 +274,8 @@ structured-carrier messages remain unprefixed.
 | New | CS02097 | A JSON object constructor or aggregate received a SQL NULL, array, JSON or JSONB key (22023 or 22004) |
 | New | CS02098 | A JSON object constructor or aggregate with UNIQUE KEYS received a duplicate coerced key (22030) |
 | New | CS02099 | ARRAY_POSITION requires a non-NULL initial position when the search reaches its start argument (22004) |
+| New | CS02110 | An enum label exceeds 63 UTF-8 bytes or contains a zero byte (42602). |
+| New | CS02111 | No enum order key fits between the neighbors within 32 bytes (54000). |
 | COHSQLE024 | CS03024 | Schema/constraints |
 | COHSQLE025 | CS03025 | Schema/constraints |
 | COHSQLE027 | CS03027 | Schema/constraints |
@@ -286,7 +288,7 @@ structured-carrier messages remain unprefixed.
 | COHSQLE038 | CS03038 | Schema/constraints |
 | COHSQLE039 | CS03039 | A foreign-key check fails at the statement, SET CONSTRAINTS IMMEDIATE, or commit (23503) |
 | COHSQLE049 | CS03049 | Schema/constraints |
-| COHSQLE050 | CS03050 | Schema/constraints |
+| COHSQLE050 | CS03050 | Duplicate definition, including a repeated enum label |
 | COHSQLE053 | CS03053 | Schema/constraints |
 | COHSQLE054 | CS03054 | Invalid foreign-key definition, including actions that would assign a generated referencing column. |
 | COHSQLE056 | CS03056 | A dependent schema object prevents the requested column change, including DROP or TYPE on a generation input of either kind. A joint migration that would remove or retype a generated column or its inputs, or rewrite their table, reports this dependency under CS03105. This includes a joint migration removing a column from a retained INCLUDE index and a SQL column drop retiring a unique index required by a foreign key. |

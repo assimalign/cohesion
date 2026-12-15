@@ -308,10 +308,19 @@ public sealed partial class SqlQueryParser
             if (IsWord(ref lexer, "BETWEEN"))
             {
                 Advance(ref lexer);
+                bool symmetric = IsWord(ref lexer, "SYMMETRIC");
+                if (symmetric) { Advance(ref lexer); }
                 var low = ParseOperand(ref lexer, OperandRule.Restricted);
                 ExpectKeyword(ref lexer, "AND", "AND between the BETWEEN bounds");
                 var high = ParseOperand(ref lexer, OperandRule.PatternOperand);
-                left = Nest(ref lexer, new SqlBetweenExpression(left, low, high, notBefore, Location.Create(1, 1, pos, pos)));
+                var location = Location.Create(1, 1, pos, pos);
+                var forward = new SqlBetweenExpression(left, low, high, notBefore, location);
+                // PostgreSQL combines both orientations with OR. Negation
+                // distributes over them as two NOT BETWEEN predicates with AND.
+                left = Nest(ref lexer, symmetric
+                    ? new SqlLogicalExpression(notBefore ? SqlLogicalOperator.And : SqlLogicalOperator.Or,
+                        [forward, new SqlBetweenExpression(left, high, low, notBefore, location)], forward.Depth, location)
+                    : forward);
             }
             else if (IsWord(ref lexer, "IN"))
             {
@@ -374,7 +383,7 @@ public sealed partial class SqlQueryParser
             Advance(ref lexer);
 
             // Check if it's a subquery: IN (SELECT ...)
-            if (!IsAtEnd(ref lexer) && StartsQuery(lexer))
+            if (!IsAtEnd(ref lexer) && StartsQuery(lexer, expression: true))
             {
                 var subquery = ParseSubquery(ref lexer);
                 Expect(ref lexer, TokenType.RightParen, _errorInSubqueryClosingParenthesisExpected);
@@ -958,7 +967,7 @@ public sealed partial class SqlQueryParser
 
             // Subquery: (SELECT ...). Its parentheses are its syntax, not grouping: the
             // subquery is a node, which ParseSubquery counts as a level of the tree.
-            if (!IsAtEnd(ref lexer) && StartsQuery(lexer))
+            if (!IsAtEnd(ref lexer) && StartsQuery(lexer, expression: true))
             {
                 var subSelect = ParseSubquery(ref lexer, scalar: true);
                 Expect(ref lexer, TokenType.RightParen, _errorSubqueryClosingParenthesisExpected);

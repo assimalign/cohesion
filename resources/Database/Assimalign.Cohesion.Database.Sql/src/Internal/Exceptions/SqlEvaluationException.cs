@@ -122,6 +122,10 @@ internal sealed class SqlEvaluationException : DatabaseException
     /// <summary>A CAST input has invalid text representation (PostgreSQL SQLSTATE 22P02).</summary>
     internal const string InvalidTextRepresentationCode = "CS02022";
 
+    internal static SqlEvaluationException InvalidEnumLabel(string name, string label)
+        => new(InvalidTextRepresentationCode, string.Format(CultureInfo.CurrentCulture,
+            ErrorMessages.EnumLabelUnknown, name, label), null);
+
     /// <summary>A column that disallows NULL received it (SQLSTATE 23502, not_null_violation).</summary>
     internal const string NotNullViolationCode = "CS03024";
 

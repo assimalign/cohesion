@@ -68,7 +68,10 @@ internal static class SqlMigrationDefaultLiteral
             return false;
         }
 
-        if (statement is not SqlQueryStatement { SqlExpression: SqlSelectExpression select } ||
+        // CREATE TYPE and DROP TYPE are statement leaves. Neither contributes
+        // scalar children to the shared DEFAULT walk.
+        if (statement is SqlQueryStatement { SqlExpression: SqlCreateEnumExpression or SqlDropTypeExpression } ||
+            statement is not SqlQueryStatement { SqlExpression: SqlSelectExpression select } ||
             select.Where is null || select.IsDistinct || select.Columns.Count != 1 ||
             select.Columns[0] is not { Expression: SqlStarExpression, Alias: null } ||
             select.From is not [{ Table: SqlTableReference { TableName: carrierTable, SchemaName: null, Alias: null }, Joins.Count: 0 }] ||

@@ -18,7 +18,7 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 /// T1 signatures reject incompatible inputs while planning, before reading any row (#1120).
 /// </para>
 /// <para>
-/// The special forms (<c>COALESCE</c>, <c>NULLIF</c>, <c>CASE</c>, <c>CAST</c>, <c>EXTRACT</c>) are
+/// The special forms (<c>COALESCE</c>, <c>GREATEST</c>, <c>LEAST</c>, <c>NULLIF</c>, <c>CASE</c>, <c>CAST</c>, <c>EXTRACT</c>) are
 /// not functions: they stay evaluator nodes, as in PostgreSQL's grammar, because a calling
 /// convention that evaluates every argument first would change which errors surface (owner decision
 /// 66). The evaluator executes these forms directly.
@@ -31,9 +31,6 @@ internal static class SqlStandardLibrary
 
     /// <summary>The name of <c>COALESCE</c>, the special form the evaluator computes lazily.</summary>
     internal const string Coalesce = "COALESCE";
-
-    /// <summary>The accepted call forms of <c>COALESCE</c>, as a diagnostic shows them.</summary>
-    internal const string CoalesceUsage = "COALESCE(value [, value ...])";
 
     private static readonly DatabaseTypeInfo _textArray = new(DatabaseType.Array, elementType: SqlArrayFunction.TextElement);
     private static readonly DatabaseTypeInfo _integerArray = new(DatabaseType.Array, elementType: SqlArrayFunction.IntegerElement);
@@ -158,7 +155,7 @@ internal static class SqlStandardLibrary
     ];
 
     /// <summary>The special forms: grammar, never catalog functions.</summary>
-    private static readonly string[] _specialForms = ["COALESCE", "NULLIF", "GROUPING", "GROUPING_ID", "CASE", "CAST", "EXTRACT"];
+    private static readonly string[] _specialForms = ["COALESCE", "NULLIF", "GREATEST", "LEAST", "GROUPING", "GROUPING_ID", "CASE", "CAST", "EXTRACT"];
 
     /// <summary>
     /// Words the dialect gives a meaning that is not a call of a catalog function: quantifiers, and
@@ -166,7 +163,10 @@ internal static class SqlStandardLibrary
     /// </summary>
     private static readonly string[] _reservedWords = ["ANY", "SOME", "LOCALTIME", "LOCALTIMESTAMP"];
 
-    internal static bool IsEvaluatorForm(string name) => IsCoalesce(name) ||
+    internal static bool IsCommonTypeForm(string name) => IsCoalesce(name) ||
+        name.Equals("GREATEST", StringComparison.OrdinalIgnoreCase) || name.Equals("LEAST", StringComparison.OrdinalIgnoreCase);
+
+    internal static bool IsEvaluatorForm(string name) => IsCommonTypeForm(name) ||
         name.Equals("NULLIF", StringComparison.OrdinalIgnoreCase) || name.Equals("EXTRACT", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Registers the built-ins through the public registration path.</summary>

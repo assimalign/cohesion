@@ -54,6 +54,8 @@ public sealed class SqlFunctionArityTests : IDisposable
     [InlineData("SELECT ABS(1, 2), UPPER(), COALESCE() FROM t;", "ABS")]
     [InlineData("SELECT UPPER() FROM t;", "UPPER")]
     [InlineData("SELECT COALESCE() FROM t;", "COALESCE")]
+    [InlineData("SELECT GREATEST() FROM t;", "GREATEST")]
+    [InlineData("SELECT LEAST(*) FROM t;", "LEAST")]
     [InlineData("SELECT LOWER(name, name) FROM t;", "LOWER")]
     [InlineData("SELECT LENGTH() FROM t;", "LENGTH")]
     [InlineData("SELECT UPPER(*) FROM t;", "UPPER")]

@@ -35,6 +35,18 @@ internal static class SqlCastConverter
         object? converted = null;
         if (value is not null)
         {
+            if (cast.Target.Enum is { } definition)
+            {
+                value = definition.Convert(value);
+            }
+            else if (value is SqlEnumValue label)
+            {
+                if (cast.Target.Storage.Type is not (DatabaseType.String or DatabaseType.Character))
+                {
+                    throw SqlEnumOperations.Mismatch();
+                }
+                value = label.Label.Text;
+            }
             if (cast.Target.Storage.Type == DatabaseType.Array)
             {
                 if (cast.SourceType is DatabaseType.Json or DatabaseType.JsonBinary)
@@ -243,7 +255,7 @@ internal static class SqlCastConverter
     {
         SqlCharacter => DatabaseType.Character,
         SqlJsonbValue => DatabaseType.JsonBinary,
-        string => DatabaseType.String,
+        string or SqlEnumValue => DatabaseType.String,
         long => DatabaseType.Int64,
         int => DatabaseType.Int32,
         decimal => DatabaseType.Decimal,

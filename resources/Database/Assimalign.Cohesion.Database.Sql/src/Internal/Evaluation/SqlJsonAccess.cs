@@ -73,7 +73,7 @@ internal static class SqlJsonAccess
     {
         if (source == DatabaseType.JsonBinary) { value = SqlJsonbValue.Normalize(value); }
         using var document = ReadExtraction(value);
-        var selected = Select(document.RootElement, selector, isIndex);
+        var selected = Select(document.RootElement, selector, isIndex, asText);
         return selected is null ? null : Serialize(selected.Value, source, asText);
     }
 
@@ -98,12 +98,21 @@ internal static class SqlJsonAccess
         catch { document.Dispose(); throw; } // This method owns the DOM until it returns.
     }
 
-    internal static JsonElement? Select(JsonElement container, object selector, bool isIndex)
+    // JSON operators consume expression results directly, outside the function ABI.
+    internal static string TextInput(object value, string expression) => value switch
+    {
+        string text => text,
+        SqlCharacter character => character.Text,
+        SqlEnumValue label => throw SqlEnumOperations.UnexpectedResult(expression, label, SqlType.Text),
+        _ => throw Signature(),
+    };
+
+    internal static JsonElement? Select(JsonElement container, object selector, bool isIndex, bool asText)
     {
         JsonElement selected;
         if (!isIndex)
         {
-            string name = selector is SqlCharacter character ? character.Text : (string)selector;
+            string name = TextInput(selector, asText ? "->>" : "->");
             // TryGetProperty follows PostgreSQL's last duplicate member wins rule.
             if (container.ValueKind != JsonValueKind.Object) { return null; }
             try
@@ -211,7 +220,7 @@ internal static class SqlJsonAccess
     {
         try
         {
-            string text = value is SqlCharacter character ? character.Text : (string)value;
+            string text = TextInput(value, "IS JSON");
             var reader = new Utf8JsonReader(_utf8.GetBytes(text), new JsonReaderOptions { MaxDepth = 128 });
             if (!reader.Read()) { return false; }
             bool matches = kind switch

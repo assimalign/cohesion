@@ -221,7 +221,7 @@ internal static class SqlPartialIndexPredicate
                 uint alternatives = conditional.ElseResult is null ? 1u : RuntimeTypes(conditional.ElseResult, scope);
                 foreach (var clause in conditional.WhenClauses) { alternatives |= RuntimeTypes(clause.Result, scope); }
                 return alternatives;
-            case SqlFunctionCallExpression call when SqlStandardLibrary.IsCoalesce(call.FunctionName) ||
+            case SqlFunctionCallExpression call when SqlStandardLibrary.IsCommonTypeForm(call.FunctionName) ||
                 call.FunctionName.Equals("NULLIF", StringComparison.OrdinalIgnoreCase):
                 uint arguments = 1u;
                 foreach (var argument in call.Arguments) { arguments |= RuntimeTypes(argument, scope); }

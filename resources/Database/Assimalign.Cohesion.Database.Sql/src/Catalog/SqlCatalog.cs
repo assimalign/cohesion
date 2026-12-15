@@ -512,6 +512,7 @@ public sealed partial class SqlCatalog
                 var owned = StageOwnedSequences(transaction, null, table, ref next);
                 CommitCatalogChange(transaction, next, publication, actualObject: SqlObjectIdentity.Table(schema, name), createsObject: true);
                 owned();
+                BindEnums(table);
                 _tables[(schema, name)] = new TableSlot(table, location);
             }
 
@@ -1386,6 +1387,18 @@ public sealed partial class SqlCatalog
 
     // ── Persistence ────────────────────────────────────────────────────
 
+    private void BindEnums(SqlCatalogTable table)
+    {
+        if (_domains.Count == 0) { return; }
+        foreach (var column in table.Columns)
+        {
+            if (column.DomainName is { } name && _domains.TryGetValue(name, out var type))
+            {
+                column.BindEnum(type.Value.Enum ?? (_domains.TryGetValue(type.Value.BaseType, out var parent) ? parent.Value.Enum : null));
+            }
+        }
+    }
+
     private void Load()
     {
         ThrowIfOffline();
@@ -1555,6 +1568,9 @@ public sealed partial class SqlCatalog
             }
         }
 
+        // Kinds 1 and 11 may be scanned in either order. Bind the immutable
+        // descriptor before publishing any table or decoding a physical row.
+        foreach (var slot in _tables.Values) { BindEnums(slot.Table); }
         var tablesById = _tables.Values.ToDictionary(slot => slot.Table.ObjectId, slot => slot.Table);
 
         if (_tables.Values.Any(slot => _pendingReclamations.ContainsKey(slot.Table.ObjectId)))
@@ -1652,6 +1668,7 @@ public sealed partial class SqlCatalog
             CommitCatalogChange(transaction, next, publication: publication, actualObject: SqlObjectIdentity.Table(updated.Schema, updated.Name));
             retireTrees();
             owned();
+            BindEnums(updated);
             _tables[(updated.Schema, updated.Name)] = new TableSlot(updated, location);
             if (remaining is not null)
             {
@@ -2621,6 +2638,7 @@ public sealed partial class SqlCatalog
                 _pendingReclamations.Remove(table.ObjectId);
                 _preparedTruncateOwners.Remove(table.ObjectId);
             }
+            BindEnums(table);
             _tables[(table.Schema, table.Name)] = new TableSlot(table, tableLocation);
             foreach (IndexSlot slot in slots)
             {

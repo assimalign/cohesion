@@ -195,6 +195,7 @@ internal sealed partial class SqlPlanner
         {
             SqlCreateSequenceExpression or SqlAlterSequenceExpression or SqlDropSequenceExpression => new SqlSequencePlan(expression),
             SqlCreateFunctionExpression or SqlDropFunctionExpression or SqlCreateDomainExpression or SqlDropDomainExpression
+                or SqlCreateEnumExpression or SqlDropTypeExpression
                 => new SqlDefinitionPlan(expression),
             SqlQueryBodyExpression query => PlanQuery(query),
             SqlInsertExpression insert => PlanInsert(insert),
@@ -794,7 +795,7 @@ internal sealed partial class SqlPlanner
                 value = SqlCharacter.Input(value, DatabaseType.Character);
             }
             object? storageValue = SqlPlanExecutor.CoerceForColumn(value, table.Columns[ordinal]);
-            if (value is string && storageValue is SqlArray) { value = storageValue; }
+            if (value is string && storageValue is SqlArray or SqlEnumValue) { value = storageValue; }
             // A rounded bound can exclude qualifying rows before residual evaluation
             // (e.g. an INT key > CAST('1.5' AS DECIMAL) must still include 2).
             if (value is not null && storageValue is not null &&
@@ -972,6 +973,10 @@ internal sealed partial class SqlPlanner
                     ValidateIgnoredIdentityInput(table.Columns[targetOrdinals[ordinal]], ScopelessEvaluator.StaticTypeOf(expression), value, expression);
                     value = SqlBoundDefaultItem.Instance;
                 }
+                if (expression is not SqlDefaultExpression && table.Columns[targetOrdinals[ordinal]].Enum is { } type)
+                {
+                    value = ScopelessEvaluator.BindEnum(expression, value, type);
+                }
                 bound[ordinal] = value;
             }
 
@@ -1100,7 +1105,9 @@ internal sealed partial class SqlPlanner
                 throw new SqlPlanningException("CS05017", ErrorMessages.SqlPlannerPlanUpdateSqlPlanning, assignment.Value.Location ?? update.Location);
             }
             ValidateExpression(assignment.Value, evaluator, _subqueryTypes);
-            assignments.Add((ordinal, evaluator.Bind(assignment.Value)));
+            var value = evaluator.Bind(assignment.Value);
+            assignments.Add((ordinal, table.Columns[ordinal].Enum is { } type
+                ? evaluator.BindEnum(assignment.Value, value, type) : value));
         }
 
         SqlBoundExpression? where = null;
@@ -1181,7 +1188,7 @@ internal sealed partial class SqlPlanner
             // PRIMARY KEY columns are implicitly NOT NULL.
             bool nullable = definition.IsNullable && !definition.IsPrimaryKey && identity is null;
             columns.Add(new SqlCatalogColumn(definition.ColumnName, typeInfo, nullable, defaultLiteral,
-                ResolveColumnCollation(definition, typeInfo), type.IsDomain ? type.Name : null, DefaultCalls(defaultLiteral), identity));
+                ResolveColumnCollation(definition, typeInfo), type.IsDomain ? type.Name : null, DefaultCalls(defaultLiteral), identity) { Enum = type.Enum });
 
             if (definition.IsPrimaryKey)
             {
@@ -1204,7 +1211,7 @@ internal sealed partial class SqlPlanner
             var column = columns[i];
             if (primaryKey.Contains(column.Name, StringComparer.OrdinalIgnoreCase))
             {
-                columns[i] = new SqlCatalogColumn(column.Name, column.Type, false, column.DefaultLiteral, column.Collation, column.DomainName, column.DefaultFunctionCalls, column.Identity, column.MissingValueLiteral) { RecastDefault = column.RecastDefault };
+                columns[i] = new SqlCatalogColumn(column.Name, column.Type, false, column.DefaultLiteral, column.Collation, column.DomainName, column.DefaultFunctionCalls, column.Identity, column.MissingValueLiteral) { RecastDefault = column.RecastDefault, Enum = column.Enum };
             }
         }
         if (generated)
@@ -1546,7 +1553,7 @@ internal sealed partial class SqlPlanner
         var column = new SqlCatalogColumn(change.Column.ColumnName, type.Storage,
             change.Column.IsNullable, defaultText,
             collation, type.IsDomain ? type.Name : null,
-            DefaultCalls(defaultText), previous.Identity, previous.MissingValueLiteral) { RecastDefault = previous.RecastDefault };
+            DefaultCalls(defaultText), previous.Identity, previous.MissingValueLiteral) { RecastDefault = previous.RecastDefault, Enum = previous.Enum };
         return RequiresColumnRewrite(previous, column)
             ? PlanColumnRewrite(table, column, type, null, reference, recastDefault: false)
             : new SqlAlterColumnPlan(table, column);
@@ -1565,7 +1572,7 @@ internal sealed partial class SqlPlanner
             ? ResolveDefaultLiteral(add.Column, $"{schema}.{table}") : null;
         var column = new SqlCatalogColumn(add.Column.ColumnName, type.Storage,
             add.Column.IsNullable && !add.Column.IsPrimaryKey && identity is null, defaultLiteral,
-            ResolveColumnCollation(add.Column, type.Storage), type.IsDomain ? type.Name : null, DefaultCalls(defaultLiteral), identity);
+            ResolveColumnCollation(add.Column, type.Storage), type.IsDomain ? type.Name : null, DefaultCalls(defaultLiteral), identity) { Enum = type.Enum };
         if (add.Column.GenerationExpression is { } expression)
         {
             var provisional = new SqlCatalogTable(current.ObjectId, schema, table, [.. current.Columns, column]);
@@ -1886,7 +1893,7 @@ internal sealed partial class SqlPlanner
         {
             switch (expression)
             {
-                case SqlFunctionCallExpression call when SqlStandardLibrary.IsCoalesce(call.FunctionName):
+                case SqlFunctionCallExpression call when SqlStandardLibrary.IsCommonTypeForm(call.FunctionName):
                     foreach (var argument in call.Arguments) { ValidatePair(argument); }
                     return true;
                 case SqlFunctionCallExpression call when call.FunctionName.Equals("NULLIF", StringComparison.OrdinalIgnoreCase):

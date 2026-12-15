@@ -15,6 +15,7 @@ internal static class SqlCastText
     // uuid.c:108-145 and bytea.c:275-290 for their hyphenated and hex forms.
     internal static string Format(object value) => value switch
     {
+        SqlEnumValue label => label.Label.Text,
         SqlCharacter character => character.Text,
         string text => text,
         bool boolean => boolean ? "TRUE" : "FALSE",

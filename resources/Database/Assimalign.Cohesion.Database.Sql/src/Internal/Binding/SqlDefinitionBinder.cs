@@ -58,7 +58,8 @@ internal static class SqlDefinitionBinder
         return identity[3..(start - 1)].Replace("\"\"", "\"") + "(" + string.Join(", ", types) + ")";
     }
     private static string TypeIdentity(SqlType type)
-        => type.IsPseudo ? SqlObjectIdentity.Quote(type.Name)
+        => type.Enum is { } definition ? SqlObjectIdentity.Quote(definition.Name.ToUpperInvariant())
+            : type.IsPseudo ? SqlObjectIdentity.Quote(type.Name)
             : type.Storage.ElementType is { } element ? ((int)element.Type).ToString(CultureInfo.InvariantCulture) + "[]"
             : ((int)type.Storage.Type).ToString(CultureInfo.InvariantCulture);
 
@@ -66,6 +67,7 @@ internal static class SqlDefinitionBinder
         => type.IsDomain ? SqlObjectIdentity.Quote(type.Name) : type.Name;
 
     internal static string DomainKey(string name) => SqlObjectIdentity.Domain(name.ToUpperInvariant());
+    internal static string DropTypeKey(IReadOnlyList<string> names) => string.Join(",", names.Select(DomainKey));
 
     internal static SqlType ResolveType(string name, SqlFunctionEnvironment environment, Location? location = null)
         => environment.Types.Resolve(name, out string? error) is { } type && error is null
@@ -149,6 +151,20 @@ internal static class SqlDefinitionBinder
             schema is null ? DatabaseObjectOwner.Adhoc : DatabaseObjectOwner.Schema, schema, calls);
     }
 
+    internal static SqlCatalogDomain Declare(SqlCreateEnumExpression create, SqlFunctionEnvironment environment, string? schema)
+    {
+        if (environment.Types.Find(create.Name) is not null)
+        {
+            throw new SqlPlanningException("CS03050", string.Format(CultureInfo.CurrentCulture,
+                ErrorMessages.BinderDeclareDomainSqlPlanning, create.Name), create.Location);
+        }
+        try { SqlTypeRules.ValidateSqlDomainName(create.Name); }
+        catch (ArgumentException failure) { throw Refuse(failure.Message, create.Location); }
+        return new SqlCatalogDomain(create.Name, "ENUM", null, false, null, null, [],
+            schema is null ? DatabaseObjectOwner.Adhoc : DatabaseObjectOwner.Schema, schema)
+            { Enum = SqlEnumDefinition.Create(create.Name, create.Labels) };
+    }
+
     internal static SqlCatalogDomain Declare(SqlCreateDomainExpression create, SqlFunctionEnvironment environment, Collation collation, string? schema)
     {
         try { return DeclareDomain(create, environment, collation, schema); }
@@ -163,7 +179,7 @@ internal static class SqlDefinitionBinder
             throw Refuse(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.BinderDeclareDomainSqlPlanning, create.Name), create.Location);
         }
         var type = ResolveType(create.BaseType, environment, create.Location);
-        if (type.IsDomain || type.IsPseudo || type.Storage.Type == DatabaseType.Array)
+        if (type.IsDomain && !type.IsEnum || type.IsPseudo || type.Storage.Type == DatabaseType.Array)
         {
             throw Refuse(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.BinderDeclareDomainSqlPlanning2, create.Name), create.Location);
         }
@@ -179,7 +195,7 @@ internal static class SqlDefinitionBinder
             literal = SqlPersistedExpression.Canonicalize(value, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.DomainDefaultSubject, create.Name));
             if (value is not SqlLiteralExpression { LiteralType: SqlLiteralType.Null })
             {
-                var column = new SqlCatalogColumn(create.Name, type.Storage, !create.IsNotNull, literal);
+                var column = new SqlCatalogColumn(create.Name, type.Storage, !create.IsNotNull, literal) { Enum = type.Enum };
                 _ = SqlPlanExecutor.ResolveDefault(column, SqlPersistedExpression.LoadDefaultValue(literal, create.Name));
             }
         }
@@ -188,7 +204,7 @@ internal static class SqlDefinitionBinder
         var dependencies = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         if (create.Check is { } predicate)
         {
-            var column = new SqlCatalogColumn("VALUE", type.Storage);
+            var column = new SqlCatalogColumn("VALUE", type.Storage, domainName: type.IsEnum ? type.Name : null) { Enum = type.Enum };
             var table = new SqlCatalogTable(0, SqlPlanner.DefaultSchema, create.Name, [column]);
             SqlPlanExecutor.ValidateCheck(predicate, table, collation, environment, SqlBindingContext.Domain);
             var scope = new SqlExpressionEvaluator([column], null, defaultCollation: collation, functions: environment,
@@ -197,6 +213,7 @@ internal static class SqlDefinitionBinder
             calls = FunctionCalls(predicate, scope);
             check = SqlPersistedExpression.Canonicalize(predicate, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.DomainCheckSubject, create.Name));
         }
+        if (type.IsEnum) { dependencies.Add(DomainKey(type.Name)); }
         return new SqlCatalogDomain(create.Name, type.Name, literal, create.IsNotNull, create.ConstraintName, check,
             dependencies.Order(StringComparer.Ordinal).ToArray(), schema is null ? DatabaseObjectOwner.Adhoc : DatabaseObjectOwner.Schema, schema, calls, []);
     }
@@ -387,6 +404,9 @@ internal static class SqlDefinitionBinder
         SqlExpressionEvaluator scope, SqlFunctionEnvironment environment, Collation collation)
     {
         var value = scope.Bind(expression);
+        if (result.Enum is { } type) { return scope.BindEnum(expression, value, type); }
+        if (result.Storage.Type is DatabaseType.String or DatabaseType.Character)
+        { value = scope.BindTextArgument(expression, value); }
         var source = scope.StaticTypeOf(expression);
         return BindArrayResult(name, result, source, source == DatabaseType.Array ? scope.ElementOf(expression)?.Type : null,
             value, environment, collation, expression.Location) ?? value;
@@ -412,6 +432,7 @@ internal static class SqlDefinitionBinder
 
     internal static SqlType Bind(SqlCatalogDomain domain, SqlFunctionEnvironment environment, Collation collation, CancellationToken cancellationToken)
     {
+        if (domain.Enum is { } definition) { return SqlType.CreateEnum(definition); }
         var type = ResolveType(domain.BaseType, environment, FragmentLocation(domain.CheckExpression ?? domain.BaseType));
         SqlExpressionFunction? check = null;
         if (domain.CheckExpression is not null || domain.IsNotNull)

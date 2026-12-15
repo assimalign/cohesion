@@ -29,7 +29,7 @@ internal sealed partial class SqlExpressionEvaluator
         // A completed all-NULL grouped alternative keeps its Null result contract
         // when another grouped alternative reads it, just as a native extrema slot does.
         if (alternative && !jsonPosition && _typing?.GroupedOutput == true && type == DatabaseType.String
-            && (expression is SqlCaseExpression || expression is SqlFunctionCallExpression call && SqlStandardLibrary.IsCoalesce(call.FunctionName))
+            && (expression is SqlCaseExpression || expression is SqlFunctionCallExpression call && SqlStandardLibrary.IsCommonTypeForm(call.FunctionName))
             && StaticTypeOf(expression) == DatabaseType.Null)
         { type = DatabaseType.Null; }
         if (types is not null) { types[expression] = type; }
@@ -52,7 +52,7 @@ internal sealed partial class SqlExpressionEvaluator
                 var type = conditional.ElseResult is null ? DatabaseType.Null : AlternativeResultType(conditional.ElseResult, alternative: true, types, jsonPosition);
                 foreach (var clause in conditional.WhenClauses) { type = Common(type, AlternativeResultType(clause.Result, alternative: true, types, jsonPosition), clause.Result); }
                 return type == DatabaseType.Null ? DatabaseType.String : type;
-            case SqlFunctionCallExpression call when SqlStandardLibrary.IsCoalesce(call.FunctionName):
+            case SqlFunctionCallExpression call when SqlStandardLibrary.IsCommonTypeForm(call.FunctionName):
                 var common = DatabaseType.Null;
                 foreach (var argument in call.Arguments) { common = Common(common, AlternativeResultType(argument, alternative: true, types, jsonPosition), argument); }
                 return common == DatabaseType.Null ? DatabaseType.String : common;
@@ -205,7 +205,7 @@ internal sealed partial class SqlExpressionEvaluator
         switch (expression)
         {
             case SqlCaseExpression conditional: return BindCase(conditional, out collation, false, statisticsInput, types, jsonPosition);
-            case SqlFunctionCallExpression call when SqlStandardLibrary.IsCoalesce(call.FunctionName)
+            case SqlFunctionCallExpression call when SqlStandardLibrary.IsCommonTypeForm(call.FunctionName)
                 || call.FunctionName.Equals("NULLIF", StringComparison.OrdinalIgnoreCase):
                 return BindCall(call, out collation, false, statisticsInput, types, jsonPosition);
             case SqlCollateExpression collate:

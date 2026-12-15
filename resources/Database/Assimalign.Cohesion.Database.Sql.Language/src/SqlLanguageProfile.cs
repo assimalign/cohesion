@@ -57,8 +57,8 @@ public static class SqlLanguageProfile
         "GROUPING", "GROUPING_ID",
         // Window functions
         "ROW_NUMBER", "RANK", "DENSE_RANK", "PERCENT_RANK", "CUME_DIST", "NTILE", "LAG", "LEAD", "FIRST_VALUE", "LAST_VALUE", "NTH_VALUE",
-        // Null handling
-        "COALESCE", "NULLIF",
+        // Conditional expressions
+        "COALESCE", "NULLIF", "GREATEST", "LEAST",
         // Type
         "CAST",
         // String

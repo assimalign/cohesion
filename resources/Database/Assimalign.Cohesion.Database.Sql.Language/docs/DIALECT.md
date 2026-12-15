@@ -287,8 +287,8 @@ SELECT INTO fails with CS01077, `COPY (SELECT INTO) is not supported`. A utility
 fails with CS01078, `COPY query must not be a utility command`. Both messages follow
 the PostgreSQL 16.15 backend check. Its grammar also rejects direct utility commands
 before that check. PostgreSQL executes INSERT, UPDATE and DELETE with RETURNING and permits a
-data-modifying CTE in the source. These forms receive CK00001 here. Standalone VALUES
-has no query production in this dialect and receives CK00001. EXPLAIN COPY retains CK00001.
+data-modifying CTE in the source. These forms receive CK00001 here. COPY of standalone VALUES
+receives CK00001. Use a SELECT over a VALUES source instead. EXPLAIN COPY retains CK00001.
 [PostgreSQL COPY grammar](https://github.com/postgres/postgres/blob/7d3e000c5961a544302072058a1184e9a588837b/src/backend/parser/gram.y#L3323-L3338),
 [query planning and refusals](https://github.com/postgres/postgres/blob/7d3e000c5961a544302072058a1184e9a588837b/src/backend/commands/copyto.c#L450-L570).
 
@@ -373,7 +373,7 @@ Canonical SQL omits ASC, ASC's NULLS FIRST and DESC's NULLS LAST. PRIMARY KEY an
 constraint column lists reject these options with CS00003. Index expressions remain excluded. The profile adds CREATE INDEX KEY ORDER (+1 declared clause).
 
 Format 36 introduced ASC NULLS FIRST as the default key order (#1787). Current
-catalog/record-space format 44 stores each key’s effective order in index extension 3 or 4;
+catalog/record-space format 45 stores each key’s effective order in index extension 3 or 4;
 compiled-schema v12 carries KeyOrders. The language, catalog and compiled enums use zero for
 ASC NULLS FIRST; an omitted or zero-filled KeyOrders vector has that default. PRIMARY KEY and
 UNIQUE-constraint indexes also take it. Format 41 and earlier databases and v11 and earlier
@@ -563,7 +563,7 @@ NULL-containing partial keys neither conflict nor take uniqueness locks, includi
 COHESION_SCHEMA.INDEXES and its nonstandard INFORMATION_SCHEMA.INDEXES alias expose nullable
 canonical PREDICATE text per key column. Views over these relations retain that text. Partial
 unique indexes are excluded from TABLE_CONSTRAINTS because their uniqueness is conditional.
-Current SQL record-space format is 44 and compiled-schema format is v12; earlier files and
+Current SQL record-space format is 45 and compiled-schema format is v12; earlier files and
 artifacts are refused with the existing coded format gates and no upgrade reader.
 
 
@@ -634,7 +634,7 @@ ON DELETE and ON UPDATE can appear in either order, once each; omitted actions i
 mean NO ACTION. Canonical constraint SQL renders ON DELETE before ON UPDATE. Duplicate actions
 and incomplete actions report CS00003. Action column lists remain CK00001.
 
-Catalog format 44 and compiled-schema v12 retain OnUpdate; INFORMATION_SCHEMA.REFERENTIAL_CONSTRAINTS
+Catalog format 45 and compiled-schema v12 retain OnUpdate; INFORMATION_SCHEMA.REFERENTIAL_CONSTRAINTS
 and views over it report the stored UPDATE_RULE. CompiledSchemaConstraint exposes the action;
 the typed References builder keeps its existing declaration and defaults update metadata to NO ACTION.
 Declared provisioning scripts may carry the SQL clause and persistent views over its metadata.
@@ -958,7 +958,7 @@ executor/nodeWindowAgg.c:734-770,3674-3697,3860-3935. No live PostgreSQL compari
 | CS02077 | Bitwise operand outside SMALLINT/INTEGER/BIGINT (42804) |
 | CS02078 | Invalid JSON access/assignment input, encoding, Unicode conversion or depth (22032) |
 | CS02079 | JSON kind cannot convert to the requested numeric/Boolean type (22023) |
-| CS02080 | Incompatible declared CASE/COALESCE alternatives (42804/42846) |
+| CS02080 | Incompatible declared CASE, COALESCE, GREATEST or LEAST alternatives (42804/42846) |
 | CS05086 | Offset RANGE requires exactly one ordering key (42P20) |
 | CS05087 | GROUPS requires ORDER BY (42P20) |
 | CS05088 | NULL treatment on an incompatible function (42601) |
@@ -2221,7 +2221,7 @@ a call without OVER fails at binding with CS05076.
 **Function arguments (#1189).** A call to an executable function must pass a number
 of arguments its signature accepts (the table under
 [Builtin functions](#builtin-functions)): `UPPER`, `LOWER`, `LENGTH` and `ABS` take
-exactly one, `COALESCE` one or more, COUNT/SUM/AVG/MIN/MAX exactly one, STRING_AGG two, LISTAGG one or two, and only `COUNT`
+exactly one, `COALESCE`, `GREATEST` and `LEAST` one or more, COUNT/SUM/AVG/MIN/MAX exactly one, STRING_AGG two, LISTAGG one or two, and only `COUNT`
 accepts `*`. Any other call fails while planning with `CS01006`, a
 `DatabaseException` (`ExecutionFailure` on the wire), in every position the
 unknown-function check covers: projections, `VALUES`, `UPDATE ... SET`, predicates
@@ -2684,7 +2684,7 @@ conformance corpus covers owner retention, constraint failures, mixed publicatio
 SQL format 35 introduced separate tree ownership and durable per-table classification; format 34
 introduced the Joint/ kind-9 meaning. Format 37 introduced mandatory joint publication for every deferred
 job and fenced all per-step 49a intents. Format 38 introduced chunked hash-only applied-schema history
-(kind 20), atomically with every kind-6 publication, and never shipped on its own. Format 39 added physical per-index owners (registration kind 21). Format 40 added constraint timing in table extension 9. Format 41 added included index columns. Format 42 introduced canonical JSONB values and structural index keys. Format 43 added stored generation metadata in table extension 10. Current format 44 adds the element tag for array columns.
+(kind 20), atomically with every kind-6 publication, and never shipped on its own. Format 39 added physical per-index owners (registration kind 21). Format 40 added constraint timing in table extension 9. Format 41 added included index columns. Format 42 introduced canonical JSONB values and structural index keys. Format 43 added stored generation metadata in table extension 10. Format 44 added the element tag for array columns. Current format 45 adds enum label IDs and immutable order keys.
 Opening any earlier format, including 41, reports CS06041 before any write. Compiled-schema v12 and wire messages are unchanged.
 SQL format 27 introduced the per-column TYPE default-assignment flag in table extension 7; older files
 refuse without an upgrade reader. Compiled-schema v8 was unchanged by SQ-A.
@@ -3000,7 +3000,15 @@ Both the alias and the list of names are optional. Without renaming, the
 columns are `column1`, `column2` and so on. Every row must have the same
 nonzero width. Unequal widths and DEFAULT report `CS00003`. A reference
 to a preceding FROM item requires explicit LATERAL (`CS01073` if omitted).
-Standalone VALUES statements remain outside this grammar.
+In a standalone `SELECT` or `VALUES` statement, `VALUES` can also supply a
+query operand, including a scalar subquery, `IN`, `EXISTS`, a quantified
+comparison or a set operation. It uses the same row source as
+`SELECT * FROM (VALUES ...)`. This query syntax does not extend to `WITH`,
+`EXPLAIN`, `COPY`, DDL or data modifications. `INSERT ... VALUES` and
+`INSERT ... SELECT ... FROM (VALUES ...)` retain their own syntax. In the
+latter form each source column resolves its type before assignment. To
+insert enum labels from that source, cast at least one label in the column
+to the enum type.
 
 ~~~sql
 SELECT column1, column2 FROM (VALUES (NULL, 1), (NULL, 2.5));
@@ -3086,7 +3094,7 @@ column1 is an authored identifier and remains valid. Existing wire-visible colum
 are unchanged. Stored, derived, persisted-view and system inputs all participate.
 In stored views, a same-name AS alias over a synthesized source can also have come from
 older frozen star expansion. That ambiguous stored shape conservatively requires a fresh alias;
-current format 44 has no record of which spelling was authored.
+current format 45 has no record of which spelling was authored.
 The same ambiguity affects an older explicit view column list whose name matches
 an unnamed expression's generated name: CREATE VIEW legacy(column1) AS SELECT CAST(1 AS BIGINT)
 stored only SELECT CAST(1 AS BIGINT) and the catalog name column1. NATURAL conservatively
@@ -3410,6 +3418,13 @@ grouping combines NULL keys. Ordering places NULL first ascending and last desce
 by default; per-key NULLS FIRST/LAST overrides that placement independently of the
 non-NULL value order.
 
+`x BETWEEN a AND b` combines `x >= a` and `x <= b` with SQL AND. A false
+comparison decides the result even when the other bound is NULL. For example,
+`3 BETWEEN NULL AND 2` is false and its negation is true. A CHECK accepts an
+unknown result. A WHERE clause or partial index includes only true results.
+`BETWEEN SYMMETRIC` accepts either ordering of the bounds. With a NULL bound,
+both `BETWEEN SYMMETRIC` and `NOT BETWEEN SYMMETRIC` return NULL.
+
 - **Binary:** unsigned byte-by-byte lexicographic order. The first differing
   byte decides; a proper prefix sorts before its extension. Equality requires
   identical content and length, including empty values; there is no padding.
@@ -3508,7 +3523,7 @@ database is refused too. Format 6 (#1241) keeps format 5's rows and index trees
 but records each table's dropped-column positions in the catalog and decodes
 rows through them, so a format-5 database is refused too. The engine has no
 upgrade path (#1152). It refuses to
-open a database on any format except 44 with an error that names
+open a database on any format except 45 with an error that names
 the database, the format it found and the format it supports. The check reads
 only the database's catalog and runs before the engine opens the data files, so
 a refused open never touches them. If either journal needs replay, catalog and data format checks use Storage's
@@ -3520,7 +3535,7 @@ its data with the engine that wrote it (which can still open it), drop the
 database (`DropDatabaseAsync`), create it again and reload the data. A database
 whose creation was interrupted before its format was recorded reads as format 1
 and needs only the drop and create. Upgrading databases across format versions
-is tracked by #1152. Format 29 added owned-sequence metadata to format 28's shared sequence records and retained TYPE default assignment coercion. Format 30 added foreign-key ON UPDATE metadata; new databases use format 44, storing canonical JSONB values, structural index keys, foreign-key timing and per-index owners and retaining partial predicates and directed keys and fencing SQL/JSON function spelling; earlier files are refused. Recoverable table rewrite and dropped-ordinal compaction (#1265) reuse its existing records and TRUNCATE publication contract. SqlDatabase.RewriteTableAsync is a C# maintenance operation on the provisioning worker; it adds no SQL statement. Read-only snapshots retain the original layout until they end. Writers bound to a retired table, including old snapshot transactions reading it inside DML, abort retryably with CS04006; retry the entire transaction. FK probes against a replacement their probe snapshot cannot see also abort with CS04006, including after a parent rename. Empty DML input, MATCH SIMPLE null keys and self-keys satisfied by the same input do not probe a parent and do not trigger this refusal. Read-committed ON CONFLICT checks its refreshed probe snapshot after arbitration. Format 26 fenced changed temporal DEFAULT and frozen missing-value text (#1422). Format 25 admits distinct predicates, Boolean tests and LIKE ESCAPE in persisted expressions and views; format 24 admits explicit NULL placement in
+is tracked by #1152. Format 29 added owned-sequence metadata to format 28's shared sequence records and retained TYPE default assignment coercion. Format 30 added foreign-key ON UPDATE metadata; new databases use format 45, storing canonical JSONB values, structural index keys, foreign-key timing and per-index owners and retaining partial predicates and directed keys and fencing SQL/JSON function spelling; earlier files are refused. Recoverable table rewrite and dropped-ordinal compaction (#1265) reuse its existing records and TRUNCATE publication contract. SqlDatabase.RewriteTableAsync is a C# maintenance operation on the provisioning worker; it adds no SQL statement. Read-only snapshots retain the original layout until they end. Writers bound to a retired table, including old snapshot transactions reading it inside DML, abort retryably with CS04006; retry the entire transaction. FK probes against a replacement their probe snapshot cannot see also abort with CS04006, including after a parent rename. Empty DML input, MATCH SIMPLE null keys and self-keys satisfied by the same input do not probe a parent and do not trigger this refusal. Read-committed ON CONFLICT checks its refreshed probe snapshot after arbitration. Format 26 fenced changed temporal DEFAULT and frozen missing-value text (#1422). Format 25 admits distinct predicates, Boolean tests and LIKE ESCAPE in persisted expressions and views; format 24 admits explicit NULL placement in
 stored view bodies; earlier formats are refused at open, with no upgrade reader.
 
 From format 4 on, the catalog stores the format marker in a record that engines
@@ -3984,18 +3999,22 @@ STRING_AGG(value, delimiter [ORDER BY keys]) uses PostgreSQL spelling; ISO LISTA
 LISTAGG permits DISTINCT, requires WITHIN GROUP, and cannot also have an inner ORDER BY
 (CS00003), including when its name is written as the quoted lower-case `"listagg"`, which
 names the same function. Any other quoted spelling, such as `"LISTAGG"`, is an ordinary call:
-it may parse, but the planner refuses it without WITHIN GROUP keys. An omitted LISTAGG delimiter is empty. The delimiter must be a string literal,
-NULL literal, or parameter known at plan time; a column/expression delimiter is CK00001.
-Both arguments must be String or Character; CHAR is trimmed on conversion to text.
+it may parse, but the planner refuses it without WITHIN GROUP keys. An omitted LISTAGG
+delimiter is empty. A delimiter may be a string literal, NULL literal, parameter or
+enum expression. Each value after the first uses its own row's delimiter in aggregate
+order. Other column or expression delimiters raise CK00001. Both arguments accept
+String, Character and enum labels. Conversion to text trims CHAR padding.
 JSON and other types fail with CS01006 and require CAST(... AS TEXT). NULL values are
 skipped; a NULL delimiter contributes nothing. Empty/all-NULL input returns NULL; a
 single value has no leading/trailing delimiter. The nullable String result takes its
 collation from the value alone, independently of the delimiter and ordering keys.
 
 STRING_AGG/LISTAGG use StringBuilder and fail with CS02002 as soon as the output would
-exceed 1,048,576 UTF-16 units. Ordered calls check while buffering, before sorting. Ordered
-DISTINCT calls retain one representative per equivalence class, selected in sorted input
-order, so case-insensitive aggregation preserves one input spelling.
+exceed 1,048,576 UTF-16 units. Ordered calls check the minimum possible length
+before sorting and the exact length as they append each value. Ordered DISTINCT
+calls retain one representative per equivalence class, selected in sorted input
+order. A case-insensitive text argument retains one spelling. An enum argument
+retains each distinct label, including labels differing only by case.
 
 Deferred frame modes and value modifiers, non-LISTAGG WITHIN GROUP, and LISTAGG ON OVERFLOW
 (including ERROR and TRUNCATE) retain CK00001. ON OVERFLOW is matched contextually
@@ -4004,8 +4023,8 @@ FILTER adds one named clause; the T1 modifiers add none.
 
 Reference behavior: PostgreSQL src/backend/parser/gram.y:16017-16129,
 parse_agg.c:189-203,231-233 and parse_func.c:324-341; executor/nodeAgg.c:832-834,888-898;
-utils/adt/varlena.c:4331-4366,4506-4515. Cohesion restricts the delimiter to a literal or
-parameter and also provides ISO LISTAGG.
+utils/adt/varlena.c:4331-4366,4506-4515. Cohesion also provides ISO LISTAGG and
+restricts non-enum delimiters to literals and parameters.
 
 ## Grouping sets and subtotal masks (#1720, SQ-H2)
 
@@ -4654,10 +4673,11 @@ Derived tables, CTE bodies and UPDATE/DELETE subqueries use this capture; future
 this binding rule when their syntax becomes executable. Their current admission boundaries
 remain as stated above.
 
-The every-relation conformance theory seeds a domain with `CREATE DOMAIN`. Its self-join
+The every-relation conformance theory seeds a domain and an enum. Its self-join
 key is the first (catalog-name) column for SCHEMATA, TABLES, COLUMNS, TABLE_CONSTRAINTS,
 KEY_COLUMN_USAGE, REFERENTIAL_CONSTRAINTS, CHECK_CONSTRAINTS, INDEXES and OBJECT_OWNERSHIP;
-FUNCTIONS, TYPES and DOMAINS use IS_SQL_DEFINED. Equality preserves each key's multiplicity:
+FUNCTIONS, TYPES and DOMAINS use IS_SQL_DEFINED. ENUM_LABELS uses TYPE_NAME.
+Equality preserves each key's multiplicity:
 for key groups of size k the self join yields the sum of k squared rows. Catalog-name keys
 are constant within the database and therefore yield n squared rows. Function/type/domain
 names are not constant and are deliberately not used as that cross-product key.
@@ -4680,9 +4700,10 @@ conventions, not the complete ISO view layouts. Columns below are listed in
 | `INFORMATION_SCHEMA.REFERENTIAL_CONSTRAINTS` | `CONSTRAINT_CATALOG`, `CONSTRAINT_SCHEMA`, `CONSTRAINT_NAME`, `UNIQUE_CONSTRAINT_CATALOG`, `UNIQUE_CONSTRAINT_SCHEMA`, `UNIQUE_CONSTRAINT_NAME`, `MATCH_OPTION`, `UPDATE_RULE`, `DELETE_RULE` | Foreign keys with the referenced key identity; `MATCH_OPTION = 'NONE'`; update and delete rules report the stored `RESTRICT`, `CASCADE`, `NO ACTION`, `SET NULL` or `SET DEFAULT` action. Omitted SQL actions default to `NO ACTION` |
 | `INFORMATION_SCHEMA.CHECK_CONSTRAINTS` | `CONSTRAINT_CATALOG`, `CONSTRAINT_SCHEMA`, `CONSTRAINT_NAME`, `CHECK_CLAUSE` | Explicit checks; `CHECK_CLAUSE` is the persisted canonical predicate (see [Persisted definitions are canonical](#persisted-definitions-are-canonical)) |
 | `COHESION_SCHEMA.INDEXES` | `TABLE_CATALOG`, `TABLE_SCHEMA`, `TABLE_NAME`, `INDEX_NAME`, `COLUMN_NAME`, `ORDINAL_POSITION`, `IS_UNIQUE`, `IS_PRIMARY_KEY`, `PREDICATE`, `DIRECTION`, `NULL_PLACEMENT` | One row per key followed by one row per included column in declaration order. DIRECTION is INCLUDE for a payload column and DESC or NULL for a key. NULL_PLACEMENT is LAST for ASC NULLS LAST, FIRST for DESC NULLS FIRST and NULL otherwise |
-| `COHESION_SCHEMA.OBJECT_OWNERSHIP` | `TABLE_CATALOG`, `TABLE_SCHEMA`, `TABLE_NAME`, `OBJECT_TYPE`, `OBJECT_NAME`, `OWNER`, `OWNING_SCHEMA` | One row per table, view, index, SQL namespace, SQL-defined function overload, SQL-defined domain, and sequence. |
+| `COHESION_SCHEMA.OBJECT_OWNERSHIP` | `TABLE_CATALOG`, `TABLE_SCHEMA`, `TABLE_NAME`, `OBJECT_TYPE`, `OBJECT_NAME`, `OWNER`, `OWNING_SCHEMA` | One row per table, view, index, SQL namespace, SQL-defined function overload, SQL-defined domain, enum type, and sequence. |
 | `COHESION_SCHEMA.FUNCTIONS` | `FUNCTION_NAME`, `FUNCTION_KIND`, `PARAMETER_TYPES`, `PARAMETER_COUNT`, `RETURN_TYPE`, `VOLATILITY`, `NULL_BEHAVIOR`, `IS_BUILT_IN`, `IS_SQL_DEFINED`, `OWNER`, `OWNING_SCHEMA` | This Cohesion extension lists one row per function overload in the engine's catalog and one per special form. Built-ins come first in registration order. `FUNCTION_KIND` is `SCALAR`, `TABLE`, `AGGREGATE` or `SPECIAL FORM`. A SQL-defined set-returning function has kind TABLE and its canonical TABLE or SETOF declaration in `RETURN_TYPE`. The separate built-in table function registry has no rows here. `PARAMETER_TYPES` lists the parameter types (`TEXT ...` for a variadic tail, `*` for an aggregate called as `name(*)`, empty for none). `VOLATILITY` is `IMMUTABLE`, `STABLE` or `VOLATILE` for a scalar or SQL table function and NULL for an aggregate, which is never folded or admitted in a CHECK. `NULL_BEHAVIOR` is `RETURNS NULL ON NULL INPUT` or `CALLED ON NULL INPUT`. A special form's type, count, volatility and NULL-behavior columns are NULL. Native rows are frozen at engine build. SQL-defined rows come from the statement catalog image. |
-| `COHESION_SCHEMA.TYPES` | `TYPE_NAME`, `BASE_TYPE`, `IS_DOMAIN`, `IS_SQL_DEFINED`, `OWNER`, `OWNING_SCHEMA`, `ALIASES` | Built-in types and domains plus SQL domains in the catalog image |
+| `COHESION_SCHEMA.TYPES` | `TYPE_NAME`, `BASE_TYPE`, `IS_DOMAIN`, `IS_SQL_DEFINED`, `OWNER`, `OWNING_SCHEMA`, `ALIASES` | Native types and domains plus SQL domains and enums in the catalog image |
+| `COHESION_SCHEMA.ENUM_LABELS` | `TYPE_NAME`, `LABEL`, `POSITION`, `OWNER`, `OWNING_SCHEMA` | Enum labels in declaration order with one-based positions. |
 | `COHESION_SCHEMA.DOMAINS` | `DOMAIN_NAME`, `BASE_TYPE`, `IS_SQL_DEFINED`, `OWNER`, `OWNING_SCHEMA` | Native domains and SQL domains in the catalog image |
 
 Identifier, descriptive, expression, and `YES`/`NO` columns have shared type
@@ -4726,6 +4747,7 @@ captured catalog's order. Use `ORDER BY` for a particular sort across catalog im
 | `INDEX` | Table namespace | Table name | Index name |
 | `SCHEMA` | Namespace | NULL | Namespace |
 | `FUNCTION` | NULL | NULL | Function name followed by its parenthesized `FUNCTIONS.PARAMETER_TYPES`, such as `adjust(INTEGER, CHAR(3))` |
+| `TYPE` | NULL | NULL | Enum type name |
 | `DOMAIN` | NULL | NULL | Domain name |
 | `SEQUENCE` | Sequence namespace | Owning table name or NULL for a standalone sequence | Sequence name |
 
@@ -5212,7 +5234,7 @@ and `parse_expr.c:2541-2560,3085-3105`.
 
 These forms are storable in CHECK, parenthesized DEFAULT, domain definitions,
 SQL function bodies and views. Canonical CHECK text is exposed by
-INFORMATION_SCHEMA.CHECK_CONSTRAINTS. SQL record-space format 44 refuses older files;
+INFORMATION_SCHEMA.CHECK_CONSTRAINTS. SQL record-space format 45 refuses older files;
 there is no upgrade reader. No named clause is added; the profile count does not change.
 ESCAPE and UNKNOWN stay contextual. ISNULL and NOTNULL are recognized in
 postfix position and refused with one CK00001; explicit AS aliases and ordinary
@@ -5430,7 +5452,7 @@ seeks use this structural order. GROUP BY and DISTINCT can return a stored spell
 their input equivalence class. They keep the first representative encountered by the
 execution plan. PostgreSQL also permits an input representative, with its choice depending
 on its plan. WHERE equality and range bounds can use a JSONB index regardless of the scale
-in the search value. The structural key cannot reconstruct display scale. SQL format 44
+in the search value. The structural key cannot reconstruct display scale. SQL format 45
 stores the normalized text and the new index key bytes. Older files, including format 41,
 are refused with CS06041. InMemory and TCP deliver JSONB as canonical UTF-8 in the existing
 binary cell. JSON keeps its raw text and its engine-defined text comparison with the
@@ -6189,6 +6211,103 @@ DOUBLE column. Bind such approximate values as parameters. A negated integer
 literal is read as one signed literal, so `-9223372036854775808` is the BIGINT
 minimum. Inside `CAST` an unrepresentable literal stays a CAST failure.
 
+## Enumerated types
+
+```sql
+CREATE TYPE mood AS ENUM ('quiet', 'busy', 'asleep');
+CREATE TYPE empty_mood AS ENUM ();
+CREATE TABLE readings (id INT PRIMARY KEY, state mood DEFAULT 'quiet');
+INSERT INTO readings VALUES (1, 'busy');
+SELECT state::text FROM readings WHERE state < 'asleep' ORDER BY state;
+DROP TABLE readings;
+DROP TYPE IF EXISTS mood, empty_mood RESTRICT;
+```
+
+`CREATE TYPE name AS ENUM ( [ 'label' [, ...] ] )` takes string literals.
+Double an embedded single quote. A label can be empty or contain whitespace.
+Labels are case-sensitive regardless of the database collation. The maximum
+is 63 UTF-8 bytes, with no zero byte (CS02110). Repeating a label is CS03050.
+These rules follow PostgreSQL REL_16_6, `commands/typecmds.c` (DefineEnum),
+`catalog/pg_enum.c` (EnumValuesCreate) and `utils/adt/enum.c` (enum_in).
+
+Order comes from the declaration. In the example, `quiet < busy`.
+Comparisons, grouping, DISTINCT, set operations, MIN/MAX, and index scans
+use that order. An ordinary string literal or a text parameter takes the
+enum type in an assignment or comparison. Use `CAST(text_expression AS mood)`
+for typed text and `state::text` for the label. Unknown labels, including
+wrong case, raise CS02022 (22P02). Comparisons with a different enum type,
+numeric operand or typed text raise CS02055. A common type cannot combine
+an enum with a number (CS02080). CASE branches, COALESCE, GREATEST,
+LEAST, VALUES and set operations can combine one enum type with untyped
+labels and NULL. GREATEST and LEAST ignore NULL arguments and return NULL
+if all arguments are NULL. Their results retain the enum type, as do NULLIF
+and the aggregate and window forms of MIN and MAX. Typed text requires an
+explicit cast. IN and IS DISTINCT FROM use enum equality. In a subquery,
+a bare string or NULL projected by SELECT has already resolved to text.
+Concatenation emits the label.
+Result metadata uses String and rows expose strings in process and on the
+wire. Both forms of COPY TO export label text.
+
+`DROP TYPE [IF EXISTS] name [, ...] [RESTRICT]` checks the entire list
+before removing any type. A reference from a column, domain, function,
+view or stored expression prevents removal (CS03302). Startup scripts own
+their declarations and session DDL cannot drop them (CS03066).
+`COHESION_SCHEMA.ENUM_LABELS` gives one-based positions. In
+`COHESION_SCHEMA.TYPES`, BASE_TYPE is ENUM, IS_DOMAIN is NO and IS_SQL_DEFINED
+is YES. INFORMATION_SCHEMA.COLUMNS reports USER-DEFINED. This view has no UDT
+name or schema columns.
+
+### Enum arguments and results
+
+At a text input the binder converts the complete enum expression to its label.
+This includes domains over enums, conditional expressions, scalar subqueries
+and function results. SQL NULL stays NULL. A text domain checks the converted
+label. An expression that unexpectedly returns an internal enum value for a
+declared text result raises CS02055 and names the expression.
+
+| Family | Cohesion | PostgreSQL 16 |
+|---|---|---|
+| Comparisons, `BETWEEN`, grouping, ordering, `MIN`, `MAX`, value windows and common-type forms | Preserve the enum and declaration order. Incompatible comparisons raise CS02055. | Same for matching enums and untyped labels. |
+| `COLLATE` | CS02055 on an enum. Cast to text first to collate labels. | Refuses the enum (42804). |
+| Scalar and set-returning functions, including regex and array text arguments, SQL-defined text parameters and domains over text | Use the label before parameter checks. An enum parameter keeps its named type. | A text parameter generally needs `::text` (42883). Explicit casts to text domains work. |
+| `STRING_AGG` and `LISTAGG`, including DISTINCT, ordered, filtered and window calls | Use labels for both value and delimiter. DISTINCT compares enum labels exactly. An enum sort key keeps declaration order. `LISTAGG` requires `WITHIN GROUP`. | `STRING_AGG` needs `::text` for either argument (42883). No `LISTAGG`. |
+| Text concatenation (`\|\|`), `CONCAT` and `CONCAT_WS` | Use labels, including the separator. A JSONB operand in text concatenation uses its canonical spelling. | Accepts `enum \|\| text` and variadic enum values. Refuses two enums, JSONB with enum, or an enum separator (42883). |
+| `LIKE`, `ILIKE`, `SIMILAR TO` and regex operators | Use labels for input, pattern and escape where applicable. Usual pattern and escape rules apply. | Requires a text cast (42883). |
+| `IS JSON` and SQL/JSON functions including `JSON_TABLE` | Test or parse the label as document text. Text variables and defaults use labels. Path syntax still requires a literal or a supported parameter. | `IS JSON` requires a text cast (42804). Version 16 lacks these SQL/JSON query functions and `JSON_TABLE`. |
+| JSON and JSONB constructors and aggregates | Serialize enum values as JSON strings and use labels as object keys. NULL keys raise CS02097. | Also uses labels and refuses NULL keys. |
+| JSON and JSONB `->`, `->>` and JSONB `?` | Use the label as a key, even for numeric labels. An enum cannot supply the JSON or JSONB document. | Requires a text cast for an enum key (42883). |
+| JSONB `?\|`, `?&`, `@>` and `<@` | A single enum cannot supply a key collection or JSONB operand (CS02055). | Also refuses a scalar enum (42883). |
+| PostgreSQL JSON paths and deletion (`#>`, `#>>`, `-`, `#-`) | No such JSON overloads. The path spellings raise CS00003. Subtraction with an enum raises CS02055. `#-` parses as bitwise XOR and negation (CS02003 for an enum). | Supports these operations with the appropriate types, refuses a scalar enum (42883). |
+| Array elements, searches and replacements | Refuse enum elements at binding (CS02096). Cast the elements to text to build a text array. | Supports arrays of enums. |
+| Sequence name arguments and `::regclass` | Look up the label as a sequence name. | Requires explicit conversion of an enum through text. |
+
+### Limits and differences from PostgreSQL
+
+- Type names follow the same flat, case-insensitive namespace and reserved
+  name rules as domains. Schema qualification is unsupported. DROP TYPE is
+  limited to enums. Use DROP DOMAIN for domains.
+- CREATE TYPE and DROP TYPE self-commit. Inside an explicit transaction
+  both return CS04003 without changing the catalog. CASCADE is unsupported (CK00001).
+- The complete definition must fit one catalog record (CS05042). Order
+  keys are bounded at 32 bytes (CS02111). ALTER TYPE, enum support functions,
+  composite types, range types and arrays of enums are unsupported.
+- SQL-defined domains over an enum, stored generated columns, defaults,
+  CHECK, partial indexes, views and SQL function signatures are supported.
+  Virtual generated columns retain the domain restriction (CS03090).
+  ALTER COLUMN TYPE to or from an enum is unsupported (CK00001).
+  Named array element types such as mood[] are unsupported (CK00001).
+  Array constructors and functions reject enum elements, search values and
+  replacements at bind time (CS02096). Typed schema declarations and
+  migrations reject columns that resolve to SQL enums with CS05057 before
+  applying any DDL. CLR enums retain numeric storage over compatible built-in
+  types and domains.
+- Row constructors are unsupported, including comparisons involving enums.
+  `ROW(m, id) < ROW('busy', 2)` and row-wise IS DISTINCT FROM raise CS01016.
+  The implicit form `(m, id) = ('busy', 2)` raises CS00003.
+- COPY FROM is unsupported (CK00001). Ascending order defaults to NULLS FIRST
+  and descending order to NULLS LAST, opposite to PostgreSQL. Specify NULL
+  placement for portability.
+
 ## Type names (the `SqlTypeNames` table)
 
 | SQL names | Shared type identity |
@@ -6651,7 +6770,7 @@ now truncates character values, and all four paths round NUMERIC to its scale.
 A target that is a built-in type name resolves through `SqlTypeNames` into
 `DatabaseTypeInfo`, with the shared declaration modifier checks: every built-in
 type is a valid target. Any other name is left to the engine's type catalog (a
-domain, or `CS02010` while planning). Which conversions exist is the engine's
+domain or enum, or `CS02010` while planning). Which conversions exist is the engine's
 **cast registry** (phase E3), PostgreSQL's `pg_cast` (`castfunc`, `castcontext`): the
 engine's own conversions and an application's casts, to and from its domains and
 between built-in types the engine does not convert, are entries of the same
@@ -6826,7 +6945,7 @@ storage coercion; nested arithmetic therefore sees the converted numeric value.
 
 ## Builtin functions
 
-The tables below include the 42 original scalar names and the seven scalar regular-expression functions. The full executable surface also includes aggregates and window functions. COALESCE, NULLIF, CASE, CAST and EXTRACT remain
+The tables below include the 42 original scalar names and the seven scalar regular-expression functions. The full executable surface also includes aggregates and window functions. COALESCE, GREATEST, LEAST, NULLIF, CASE, CAST and EXTRACT are
 evaluator special forms, outside the catalog calling convention (owner decision 66).
 SUBSTRING, TRIM and POSITION grammar normalizes to calls; directional TRIM becomes
 LTRIM or RTRIM. Applications and built-ins use the same reflection-free catalog.
@@ -6845,6 +6964,8 @@ use ordinal Unicode scalar matching.
 | Function and signature | Result | NULL rule | Volatility | Origin / deviations |
 | --- | --- | --- | --- | --- |
 | COALESCE(value [, value ...]) | Common alternative type | First non-NULL; lazy | I | ISO / PG; permits one operand |
+| GREATEST(value [, value ...]) | Common argument type | Largest non-NULL argument, NULL if none | I | PG |
+| LEAST(value [, value ...]) | Common argument type | Smallest non-NULL argument, NULL if none | I | PG |
 | NULLIF(a, b) | Type of a | NULL if equal; otherwise a | I | ISO / PG |
 | UPPER(text) | TEXT | Strict | I | ISO / PG; invariant case conversion |
 | LOWER(text) | TEXT | Strict | I | ISO / PG; invariant case conversion |
@@ -7402,7 +7523,7 @@ and carry an empty call list. Call vectors were introduced in format 10. Table, 
 and column identities use the existing dependency list in the function record.
 Set-returning definitions keep the canonical TABLE or SETOF declaration in the
 function's existing return type field and the SELECT in the body field.
-The current record-space format is 44, with no compatibility reader.
+The current record-space format is 45, with no compatibility reader.
 Format 28 adds the internal sequence definition and reservation records (#1717). Relation-name
 collisions involving an existing sequence use CS03070 (42P07), as sequence creation does for any
 occupied relation name; the diagnostic names the existing kind. Table-on-table collisions retain
@@ -7581,7 +7702,7 @@ SQL does not infer it from a CLR exception type. This follows PostgreSQL datetim
 REAL and DOUBLE text retain CS02022 / 22P02 for malformed input and CS02002 / 22003
 for overflow/underflow. Floating assignment rejects 1,000 and overflowing 1e400, as CAST does.
 
-Catalog format 44 and compiled-schema v12 refuse earlier definitions rather than reinterpret
+Catalog format 45 and compiled-schema v12 refuse earlier definitions rather than reinterpret
 retained default text. Format-25 INTERVAL defaults such as '12' (formerly days) and
 '2.03:04:05.1234567' are never rebound by this engine. A catalog refusal carries CS06041;
 a schema refusal uses InvalidDocument at schema.format. Export with the writing engine,

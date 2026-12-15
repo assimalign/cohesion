@@ -36,7 +36,7 @@ internal sealed class SqlExpressionFunction : SqlScalarFunction
         {
             _defaultBody = new SqlBindingEntry<SqlBoundExpression>(token => bindBody!(bodyCollation!, token));
         }
-        _result = new SqlCatalogColumn(name, returnType.Storage);
+        _result = new SqlCatalogColumn(name, returnType.Storage) { Enum = returnType.Enum };
         _resultCheckTarget = returnType.Check is { } check && SqlFunctionResolver.CoercionTargets(check, 1) is { } targets
             ? targets[0] : DatabaseType.Null;
         _notNullCheck = notNullCheck;

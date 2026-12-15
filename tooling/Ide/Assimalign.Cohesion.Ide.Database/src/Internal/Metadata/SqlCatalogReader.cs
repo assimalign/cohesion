@@ -21,7 +21,7 @@ internal static class SqlCatalogReader
         ImmutableDictionary.Create<string, ImmutableArray<string>>(StringComparer.OrdinalIgnoreCase)
             .Add(InformationSchema, ["CHECK_CONSTRAINTS", "COLUMNS", "ELEMENT_TYPES", "INDEXES", "KEY_COLUMN_USAGE", "REFERENTIAL_CONSTRAINTS",
                 "SCHEMATA", "SEQUENCES", "TABLES", "TABLE_CONSTRAINTS", "VIEWS"])
-            .Add(CohesionSchema, ["DOMAINS", "FUNCTIONS", "INDEXES", "OBJECT_OWNERSHIP", "TYPES"]);
+            .Add(CohesionSchema, ["DOMAINS", "ENUM_LABELS", "FUNCTIONS", "INDEXES", "OBJECT_OWNERSHIP", "TYPES"]);
 
     internal static bool IsSystemSchema(string? schema) => string.Equals(schema, InformationSchema, StringComparison.OrdinalIgnoreCase)
         || string.Equals(schema, CohesionSchema, StringComparison.OrdinalIgnoreCase);

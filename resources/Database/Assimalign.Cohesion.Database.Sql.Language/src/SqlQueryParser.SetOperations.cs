@@ -7,7 +7,7 @@ namespace Assimalign.Cohesion.Database.Sql.Language;
 
 public sealed partial class SqlQueryParser
 {
-    private bool StartsQuery(TokenLexer lexer, bool queryExpected = false)
+    private bool StartsQuery(TokenLexer lexer, bool queryExpected = false, bool expression = false)
     {
         int depth = _parenthesisDepth;
         int wrappers = 0;
@@ -19,7 +19,10 @@ public sealed partial class SqlQueryParser
             wrappers++;
             if (!AdvancePastComments(ref lexer)) { return false; }
         }
-        if (!IsKeyword(ref lexer, "SELECT") && !IsKeyword(ref lexer, "WITH")) { return false; }
+        // In scalar and IN expressions, let the query grammar diagnose a disallowed
+        // VALUES operand. Falling back to the expression grammar would parse it as a call.
+        bool values = (_allowValuesQuery || expression) && IsKeyword(ref lexer, "VALUES");
+        if (!values && !IsKeyword(ref lexer, "SELECT") && !IsKeyword(ref lexer, "WITH")) { return false; }
         if (queryExpected || wrappers == 0) { return true; }
 
         // PostgreSQL gram.y:15645,15899,15916: grouped subqueries also serve as
@@ -97,6 +100,17 @@ public sealed partial class SqlQueryParser
     private SqlQueryBodyExpression ParseQueryOperand(ref TokenLexer lexer, bool topLevel, bool copySource)
     {
         if (IsKeyword(ref lexer, "SELECT")) { return ParseSelect(ref lexer, copySource); }
+        if (_allowValuesQuery && IsKeyword(ref lexer, "VALUES"))
+        {
+            // Use the same column resolution and row scan as SELECT * FROM (VALUES ...).
+            int start = lexer.Current.Position;
+            // A star with no source span marks an aliased join group for LATERAL binding and rendering.
+            var star = new SqlStarExpression(Location.Create(1, 1, start, CurrentTokenEnd(ref lexer)));
+            var values = new SqlValuesReference(ParseValuesRows(ref lexer), false, null, []);
+            return new SqlSelectExpression([new SqlSelectColumn(star, null)],
+                [new SqlFromItem(values, [])], null, [], null, [], null, null, false, null,
+                Location.Create(1, 1, start, _lastTokenEnd));
+        }
         if (IsKeyword(ref lexer, "WITH"))
         {
             RequireSkippedConstruct(lexer.Current.Position, CurrentTokenEnd(ref lexer), "WITH inside a subquery or derived table");

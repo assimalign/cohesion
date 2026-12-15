@@ -16,7 +16,7 @@ internal static class SqlTempRowCodec
     // Parameters can also deliver these CLR primitives without SqlValue coercion.
     private const byte byteTag = 20, ushortTag = 21, uintTag = 22, ulongTag = 23, charTag = 24;
 
-    private const byte utf8StringTag = 25, utf8CharacterTag = 26, arrayTag = 27;
+    private const byte utf8StringTag = 25, utf8CharacterTag = 26, arrayTag = 27, enumTag = 28;
 
     internal static bool TryGetLength(ReadOnlySpan<object?> row, out int length)
     {
@@ -34,6 +34,8 @@ internal static class SqlTempRowCodec
                 decimal or Guid => 16,
                 string text => TextLength(text),
                 SqlCharacter character => TextLength(character.Value),
+                SqlEnumValue label => 10 + Encoding.UTF8.GetByteCount(label.TypeName) +
+                    Encoding.UTF8.GetByteCount(label.Label.Text) + label.Label.Key.Length,
                 SqlArray array => 4 + DatabaseValueCodec.EncodeComponent(array.ToClr()).Length,
                 SqlJsonbValue jsonb => 4 + jsonb.Text.Length,
                 byte[] bytes when !SqlBinaryValue.IsApplicationValue(bytes) && bytes.Length <= int.MaxValue - 4 => 4 + bytes.Length,
@@ -59,6 +61,7 @@ internal static class SqlTempRowCodec
                 string text => Align(22L + 2L * text.Length),
                 SqlCharacter text => 32L + Align(22L + 2L * text.Value.Length) + Align(22L + 2L * text.Text.Length),
                 byte[] binary => Align(24L + binary.Length),
+                SqlEnumValue label => SqlHashJoinTable.ValueBytes(label),
                 SqlArray array => array.Size,
                 SqlJsonbValue jsonb => SqlHashJoinTable.ValueBytes(jsonb),
                 decimal or Guid or DateTimeOffset => 32,
@@ -95,6 +98,7 @@ internal static class SqlTempRowCodec
                 short => (byte)DatabaseType.Int16, int => (byte)DatabaseType.Int32, long => (byte)DatabaseType.Int64,
                 float => (byte)DatabaseType.Float32, double => (byte)DatabaseType.Float64, decimal => (byte)DatabaseType.Decimal,
                 string => (byte)DatabaseType.String, byte[] => (byte)DatabaseType.Binary,
+                SqlEnumValue => enumTag,
                 SqlArray => arrayTag,
                 SqlJsonbValue => (byte)DatabaseType.JsonBinary,
                 DateOnly => (byte)DatabaseType.Date, TimeOnly => (byte)DatabaseType.Time,
@@ -134,6 +138,20 @@ internal static class SqlTempRowCodec
                     for (int i = 0; i < 4; i++) { BinaryPrimitives.WriteInt32LittleEndian(target[(i * 4)..], parts[i]); }
                     offset += 16; break;
                 case Guid item: item.TryWriteBytes(target); offset += 16; break;
+                case SqlEnumValue label:
+                    // Temporary rows can be read without a table descriptor.
+                    // Retain the type, ID, key and display label together.
+                    int keyLength = label.Label.Key.Length;
+                    int textLength = Encoding.UTF8.GetBytes(label.Label.Text, target[10..]);
+                    int nameLength = Encoding.UTF8.GetBytes(label.TypeName, target[(10 + textLength)..]);
+                    int total = 10 + textLength + nameLength + keyLength;
+                    BinaryPrimitives.WriteInt32LittleEndian(target, total - 4);
+                    BinaryPrimitives.WriteInt32LittleEndian(target[4..], label.Label.Id);
+                    target[8] = (byte)keyLength;
+                    target[9] = (byte)textLength;
+                    label.Label.Key.Span.CopyTo(target[(total - keyLength)..]);
+                    offset += total;
+                    break;
                 case SqlArray array:
                     var cell = DatabaseValueCodec.EncodeComponent(array.ToClr());
                     if (!Types.Internal.ArrayElements.TrySetElementType(cell, array.Element.Type)) { return false; }
@@ -217,7 +235,7 @@ internal static class SqlTempRowCodec
                 (byte)DatabaseType.DateTimeOffset => 10,
                 (byte)DatabaseType.Decimal or (byte)DatabaseType.Guid => 16,
                 (byte)DatabaseType.String or (byte)DatabaseType.Binary or (byte)DatabaseType.JsonBinary or (byte)DatabaseType.Character
-                    or utf8StringTag or utf8CharacterTag or arrayTag => -1,
+                    or utf8StringTag or utf8CharacterTag or arrayTag or enumTag => -1,
                 _ => -2,
             };
             if (size == -2) { return false; }
@@ -226,7 +244,21 @@ internal static class SqlTempRowCodec
                 if (bytes.Length - offset < 4) { return false; }
                 size = BinaryPrimitives.ReadInt32LittleEndian(bytes[offset..]); offset += 4;
                 if (size < 0 || size > bytes.Length - offset || (tag is (byte)DatabaseType.String or (byte)DatabaseType.Character) && (size & 1) != 0) { return false; }
-                if (tag == arrayTag)
+                if (tag == enumTag)
+                {
+                    var cell = bytes.Slice(offset, size);
+                    if (size < 8) { return false; }
+                    int id = BinaryPrimitives.ReadInt32LittleEndian(cell);
+                    int keyLength = cell[4], textLength = cell[5];
+                    if (id <= 0 || keyLength is 0 or > SqlEnumDefinition.MaxKeyLength || cell[^1] == 0 ||
+                        textLength > 63 || size <= 6 + keyLength + textLength) { return false; }
+                    var text = cell.Slice(6, textLength);
+                    var name = cell[(6 + textLength)..^keyLength];
+                    if (!Utf8.IsValid(text) || !Utf8.IsValid(name)) { return false; }
+                    result[i] = new SqlEnumValue(Encoding.UTF8.GetString(name),
+                        new SqlEnumLabel(id, Encoding.UTF8.GetString(text), cell[^keyLength..].ToArray()));
+                }
+                else if (tag == arrayTag)
                 {
                     var cell = bytes.Slice(offset, size);
                     var element = Types.Internal.ArrayElements.ElementType(cell);

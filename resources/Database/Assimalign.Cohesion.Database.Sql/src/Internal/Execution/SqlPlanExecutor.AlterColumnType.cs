@@ -82,7 +82,7 @@ internal sealed partial class SqlPlanExecutor
         {
             var value = i == ordinal ? column : columns[i];
             columns[i] = new SqlCatalogColumn(value.Name, value.Type, value.IsNullable, value.DefaultLiteral,
-                value.Collation, value.DomainName, value.DefaultFunctionCalls, value.Identity) { RecastDefault = value.RecastDefault, Generation = value.Generation };
+                value.Collation, value.DomainName, value.DefaultFunctionCalls, value.Identity) { RecastDefault = value.RecastDefault, Generation = value.Generation, Enum = value.Enum };
         }
         var definition = new SqlCatalogTable(plan.Table.ObjectId, plan.Table.Schema, plan.Table.Name, columns,
             plan.Table.PrimaryKeyColumns, plan.Table.Owner, plan.Table.OwningSchema, plan.Table.Constraints);
