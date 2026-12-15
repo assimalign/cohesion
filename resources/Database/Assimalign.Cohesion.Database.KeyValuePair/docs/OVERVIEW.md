@@ -134,10 +134,9 @@ Persists exactly what re-attaches a key-value database on open:
   page id) of the database's primary key index, exported by the index manager and
   re-persisted at the engine's persistence points (a backstop: the B+Tree keeps its
   root page fixed through splits since #1159).
-- **Entry-space format version** — the data-storage layout marker (entry records
-  and the primary index tree, 2 since #1194); neither is self-describing across
-  format changes, so the engine reads this at open and refuses any format but its
-  own.
+- **Entry-space format version** — format 4 covers entry records, the primary
+  index tree and the fixed statistics record. The engine checks it before
+  attaching the primary tree and refuses a registered tree on any other version.
 
 #### Catalog: Scope
 

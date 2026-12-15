@@ -97,6 +97,22 @@ Without it, the client raises `KeyValueClientException` with kind `UnsupportedCa
 and code `ExecutionFailure` before admitting an exchange. The connection stays usable,
 including for `GetKeySpacesAsync`.
 
+## Database statistics
+
+`GetStatisticsAsync` returns one `KeyValueClientStatistics` value. Startup offers
+`keyvaluepair.statistics` independently of function listing. Without agreement,
+the connection refuses locally with `UnsupportedCapability`. With agreement it
+sends an empty `Statistics` request for the connected database. After ResultComplete
+the client checks affected count `-1`, the two ordered Int64 columns, one row
+and two nonnegative Int64 values. Invalid shapes raise `MalformedResult`. Both
+refusals leave the connection usable.
+
+The [engine counter](../../Assimalign.Cohesion.Database.KeyValuePair/docs/DESIGN.md#database-statistics)
+returns a fresh committed count plus any changes pending in this session.
+`ApproximateBytes` sums raw live key and value lengths. It excludes encoding,
+version history, indexes and storage overhead. The engine updates a fixed record
+with entry writes, and the client never requests a scan.
+
 ## Conditional outcomes
 
 An etag mismatch is a first-class outcome: conditional put returns
@@ -245,7 +261,7 @@ framing, handshake and model messages are unchanged.
 
 ## Coded command failures (#1105)
 
-The shared core negotiates protocol 2.1 and offers `keyvaluepair.function-list`.
+The shared core negotiates protocol 2.1 and offers `keyvaluepair.function-list` and `keyvaluepair.statistics`.
 Empty command text is sent to the server for coded ParseFailure (CV00001), as other
 command grammar refusals are. The client retains the coded statement Error text and
 its existing terminal-response reuse policy.

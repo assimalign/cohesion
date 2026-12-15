@@ -19,4 +19,8 @@ public enum KeyValueProtocolMessageType : byte
     /// Lists registered scalar function signatures for the connected database.
     /// </summary>
     ListFunctions = 64,
+    /// <summary>
+    /// Requests live entry statistics for the connected database.
+    /// </summary>
+    Statistics = 65,
 }

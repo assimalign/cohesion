@@ -371,6 +371,7 @@ internal sealed class KeyValueDatabaseServerSession : DatabaseServerSession
             {
                 case (ProtocolMessageType)KeyValueProtocolMessageType.Execute:
                 case (ProtocolMessageType)KeyValueProtocolMessageType.ListFunctions:
+                case (ProtocolMessageType)KeyValueProtocolMessageType.Statistics:
                     // Executions run on the session lifetime token, not the soft-stop
                     // token: a drain lets in-flight statements finish.
                     await ExecuteAsync(frame.Value, rowWriter, _lifetimeSource.Token).ConfigureAwait(false);
@@ -401,6 +402,11 @@ internal sealed class KeyValueDatabaseServerSession : DatabaseServerSession
             {
                 KeyValueListFunctionsMessage.Decode(frame.Payload.Span);
                 result = await _databaseSession!.ExecuteAsync(new KeyValueFunctionsRequest(), cancellationToken).ConfigureAwait(false);
+            }
+            else if (frame.Type == (ProtocolMessageType)KeyValueProtocolMessageType.Statistics)
+            {
+                KeyValueStatisticsMessage.Decode(frame.Payload.Span);
+                result = await _databaseSession!.ExecuteAsync(new KeyValueStatisticsRequest(), cancellationToken).ConfigureAwait(false);
             }
             else
             {
