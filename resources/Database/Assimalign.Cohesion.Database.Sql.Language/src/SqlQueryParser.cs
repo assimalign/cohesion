@@ -57,6 +57,7 @@ public sealed partial class SqlQueryParser : QueryParser
         _targetListDiagnostic = -1;
         _mergeSourceRecovery = null;
         _windowFunctionDiagnostics?.Clear();
+        _jsonExistenceOperatorPositions?.Clear();
         _implicitAlias = null;
         _parseDiagnostics.Clear();
 
@@ -360,6 +361,7 @@ public sealed partial class SqlQueryParser : QueryParser
 
     private bool _sawSemicolon;
     private bool _sawUnrecognizedCharacter;
+    private HashSet<int>? _jsonExistenceOperatorPositions;
     private int _lastTokenEnd;
     private int _targetListDiagnostic = -1;
     private (int Position, int DiagnosticCount)? _mergeSourceRecovery;
@@ -566,6 +568,8 @@ public sealed partial class SqlQueryParser : QueryParser
                     break;
                 case TokenType.Unrecognized when value.SequenceEqual("#") || value.SequenceEqual("^"):
                     // SQL parses these characters at their operator precedence levels.
+                    break;
+                case TokenType.Unrecognized when _jsonExistenceOperatorPositions?.Contains(position) == true:
                     break;
                 case TokenType.Unrecognized:
                     _sawUnrecognizedCharacter = true;

@@ -518,16 +518,18 @@ internal sealed partial class SqlPlanner
         foreach (var index in indexes.OrderBy(candidate => candidate.Name, StringComparer.OrdinalIgnoreCase))
         {
             string? proof = null;
+            bool containsJsonbOperator = false;
             if (index.Predicate is not null)
             {
-                if (restrictions is null || ProvePartialIndex(table, index, restrictions, offset) is not { } proven) { continue; }
+                if (restrictions is null || ProvePartialIndex(table, index, restrictions, out containsJsonbOperator, offset) is not { } proven) { continue; }
                 proof = proven;
             }
             var seek = TryBuildSeek(table, index, predicates, out int prefixLength, out bool hasRange);
 
             if (seek is null)
             {
-                if (proof is null) { continue; }
+                // JSONB operators prove membership only. A separate index key must supply the access.
+                if (proof is null || containsJsonbOperator) { continue; }
                 seek = new SqlIndexSeekPath(index, [], null, null);
             }
 
@@ -749,8 +751,7 @@ internal sealed partial class SqlPlanner
         bool columnOnLeft = true, SqlExpressionEvaluator? scope = null)
     {
         var evaluator = scope ?? new SqlExpressionEvaluator(table.Columns, _parameters, defaultCollation: _catalog.DefaultCollation, functions: _functions, cancellationToken: _cancellationToken);
-        // A comparand that calls a volatile function can change between the plan and a row.
-        if (evaluator.ReferencesTableColumn(comparand) || ContainsVolatileCall(comparand))
+        if (evaluator.ReferencesTableColumn(comparand) || RequiresRuntimeEvaluation(comparand, indexBound: true))
         {
             return;
         }
@@ -2115,19 +2116,21 @@ internal sealed partial class SqlPlanner
     }
 
     /// <summary>
-    /// Whether an expression calls a <see cref="SqlFunctionVolatility.Volatile"/> function, or one
-    /// that does not resolve, outside a subquery: its value can change between the plan and a row,
-    /// so it never bounds an index seek.
+    /// Finds volatile or unresolved operations outside subqueries. For a seek bound, also
+    /// keeps JSONB operators in the residual, even inside an ordinary comparison operand.
     /// </summary>
-    private bool ContainsVolatileCall(SqlExpression expression)
+    private bool RequiresRuntimeEvaluation(SqlExpression expression, bool indexBound = false)
     {
         RuntimeHelpers.EnsureSufficientExecutionStack();
         if (expression is SqlNextValueExpression || expression is SqlCastExpression { TargetType: "REGCLASS" }) { return true; }
+        if (indexBound && expression is SqlBinaryExpression binary && SqlJsonbOperators.IsOperator(binary.Operator)) { return true; }
         if (expression is SqlFunctionCallExpression call && !SqlStandardLibrary.IsEvaluatorForm(call.FunctionName))
         {
             try
             {
-                if (ScopelessEvaluator.ResolveFunction(call) is not { Volatility: not SqlFunctionVolatility.Volatile })
+                var function = ScopelessEvaluator.ResolveFunction(call);
+                if (function is not { Volatility: not SqlFunctionVolatility.Volatile } ||
+                    indexBound && function is SqlExpressionFunction { UsesJsonbOperators: true })
                 {
                     return true;
                 }
@@ -2140,7 +2143,7 @@ internal sealed partial class SqlPlanner
 
         foreach (var child in Children(expression))
         {
-            if (ContainsVolatileCall(child))
+            if (RequiresRuntimeEvaluation(child, indexBound))
             {
                 return true;
             }

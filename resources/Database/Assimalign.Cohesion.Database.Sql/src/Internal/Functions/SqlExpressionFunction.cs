@@ -48,6 +48,7 @@ internal sealed class SqlExpressionFunction : SqlScalarFunction
     internal SqlFunctionQuery? Query { get; init; }
     internal SqlFunctionResultSet? ResultSet { get; init; }
     internal bool ReadsRelation { get; init; }
+    internal bool UsesJsonbOperators { get; init; }
 
     // Scope discovery must never compile a second collation or wait for a callback.
     internal SqlBoundExpression? PreparedBody(Collation collation)
