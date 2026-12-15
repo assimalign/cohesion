@@ -359,7 +359,7 @@ public sealed class SqlEnumTests
         await ExecuteAsync(session, "CREATE TABLE t(v mood)");
 
         (await RowsAsync(session, "SELECT * FROM COHESION_SCHEMA.TYPES WHERE type_name='mood'"))
-            .Single().ShouldBe(["mood", "ENUM", "NO", "YES", "Adhoc", null]);
+            .Single().ShouldBe(["mood", "ENUM", "NO", "YES", "Adhoc", null, null]);
         (await RowsAsync(session, "SELECT * FROM COHESION_SCHEMA.DOMAINS WHERE domain_name='mood'")).ShouldBeEmpty();
         var rows = await RowsAsync(session, "SELECT * FROM COHESION_SCHEMA.ENUM_LABELS ORDER BY type_name,position");
         rows[0].ShouldBe(["fixed_mood", "quiet", 1L, "Schema", "app"]);

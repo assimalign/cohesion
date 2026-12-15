@@ -7,6 +7,8 @@ using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Sql.Internal;
+using Assimalign.Cohesion.Database.Sql.Language;
+using Assimalign.Cohesion.Database.Sql.Language.Internal;
 using Assimalign.Cohesion.Database.Sql.Schema;
 using Assimalign.Cohesion.Database.Transactions;
 using Assimalign.Cohesion.Database.Types;
@@ -19,6 +21,59 @@ namespace Assimalign.Cohesion.Database.Sql.Tests;
 /// <summary>Exercises the virtual catalog relations through ordinary SQL sessions.</summary>
 public sealed class SqlSystemViewTests
 {
+    [Fact(DisplayName = "Cohesion Test [Sql] - System views: type aliases cover every built-in spelling")]
+    public async Task ExecuteAsync_TypesView_ShouldListEachParserSpellingOnceAsync()
+    {
+        var token = TestTimeout.Token();
+        await using var engine = CreateEngine();
+        var database = await engine.CreateDatabaseAsync("app", token);
+        await using var session = await database.CreateSessionAsync(token);
+
+        await using var result = (await session.ExecuteAsync("SELECT * FROM COHESION_SCHEMA.TYPES", cancellationToken: token))
+            .ShouldBeAssignableTo<DatabaseResultSet>();
+        var rows = await ReadRowsAsync(result);
+
+        result.Columns.Select(column => column.Name)
+            .ShouldBe(["TYPE_NAME", "BASE_TYPE", "IS_DOMAIN", "IS_SQL_DEFINED", "OWNER", "OWNING_SCHEMA", "ALIASES"]);
+        result.Columns[^1].Type.ShouldBe(DatabaseType.String);
+        result.Columns[^1].IsNullable.ShouldBeTrue();
+        rows.Single(row => Equals(row[0], "TEXT"))[^1].ShouldBe(
+            "VARCHAR, NVARCHAR, CHARACTER VARYING, CHAR VARYING, NCHAR VARYING, NATIONAL CHAR VARYING, NATIONAL CHARACTER VARYING");
+        rows.Single(row => Equals(row[0], "DATE"))[^1].ShouldBeNull();
+
+        var parser = new SqlQueryParser();
+        var spellings = new HashSet<string>(StringComparer.Ordinal);
+        var types = new HashSet<DatabaseType>();
+        foreach (var row in rows)
+        {
+            string canonical = row[0].ShouldBeOfType<string>();
+            var type = ParseType(canonical);
+            types.Add(type.Type).ShouldBeTrue(canonical);
+            spellings.Add(canonical).ShouldBeTrue(canonical);
+            if (row[^1] is not string aliases) { continue; }
+            foreach (string alias in aliases.Split(", ", StringSplitOptions.None))
+            {
+                spellings.Add(alias).ShouldBeTrue(alias);
+                ParseType(alias).ShouldBe(type, alias);
+            }
+        }
+
+        var expected = new List<string> { "CHAR(1)" };
+        foreach (var type in Enum.GetValues<DatabaseType>())
+        {
+            foreach (string name in SqlTypeModifiers.TypeNames(type)) { expected.Add(name); }
+        }
+        spellings.Order(StringComparer.Ordinal).ShouldBe(expected.Order(StringComparer.Ordinal));
+
+        (DatabaseType Type, int? Length, int? Precision, int? Scale) ParseType(string name)
+        {
+            var statement = parser.Parse($"CREATE TABLE t (v {name});");
+            statement.Diagnostics.Select(diagnostic => diagnostic.Message).ShouldBeEmpty(name);
+            var type = statement.Expression.ShouldBeOfType<SqlCreateTableExpression>().Columns[0].ResolvedType.ShouldNotBeNull(name);
+            return (type.Type, type.MaxLength, type.Precision, type.Scale);
+        }
+    }
+
     /// <summary>Ad-hoc and compiled objects share the ISO surface and retain their ownership separately.</summary>
     /// <returns>The asynchronous test operation.</returns>
     [Fact(DisplayName = "Cohesion Test [SqlEngine] - System views: Ad-hoc and compiled objects retain distinct ownership")]

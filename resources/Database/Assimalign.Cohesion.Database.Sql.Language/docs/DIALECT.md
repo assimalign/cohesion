@@ -506,9 +506,12 @@ A partial UNIQUE index enforces only matching non-NULL keys; any NULL key compon
 duplicates. It cannot enforce a primary key or serve as a foreign-key target. Ordinary unique
 indexes keep their existing NULL semantics. UPDATE, UPDATE FROM, ON CONFLICT DO UPDATE, MERGE,
 referential actions, DELETE/USING, TRUNCATE, rewrites and identity backfill maintain the subset.
-Dropping a predicate/key column drops its partial index. TYPE on a predicate column refuses
-CS03083, including widening that needs no conversion; drop/recreate the index around the change.
-Compiled-schema migration plans drop and recreate partial indexes around type-facet changes.
+Dropping a predicate/key column through SQL drops its partial index. `ALTER TABLE ... ALTER
+COLUMN ... TYPE` on a predicate column fails with CS03083, including widening. To make that
+change through SQL, drop and recreate the index around it. Compiled-schema migrations drop
+and recreate declared partial indexes around type-facet changes. When a typed deployment changes
+the storage type of a column used by an ad hoc partial predicate, it rebinds the predicate and
+rebuilds the tree. If rebinding fails, the deployment reports CS03105 with cause CS03083.
 RENAME preserves the expression.
 
 **Conservative implication.** Mandatory AND conjuncts on both sides are matched after binding
@@ -4695,7 +4698,7 @@ conventions, not the complete ISO view layouts. Columns below are listed in
 | `COHESION_SCHEMA.INDEXES` | `TABLE_CATALOG`, `TABLE_SCHEMA`, `TABLE_NAME`, `INDEX_NAME`, `COLUMN_NAME`, `ORDINAL_POSITION`, `IS_UNIQUE`, `IS_PRIMARY_KEY`, `PREDICATE`, `DIRECTION`, `NULL_PLACEMENT` | One row per key followed by one row per included column in declaration order. DIRECTION is INCLUDE for a payload column and DESC or NULL for a key. NULL_PLACEMENT is LAST for ASC NULLS LAST, FIRST for DESC NULLS FIRST and NULL otherwise |
 | `COHESION_SCHEMA.OBJECT_OWNERSHIP` | `TABLE_CATALOG`, `TABLE_SCHEMA`, `TABLE_NAME`, `OBJECT_TYPE`, `OBJECT_NAME`, `OWNER`, `OWNING_SCHEMA` | One row per table, view, index, SQL namespace, SQL-defined function overload, SQL-defined domain, enum type, and sequence. |
 | `COHESION_SCHEMA.FUNCTIONS` | `FUNCTION_NAME`, `FUNCTION_KIND`, `PARAMETER_TYPES`, `PARAMETER_COUNT`, `RETURN_TYPE`, `VOLATILITY`, `NULL_BEHAVIOR`, `IS_BUILT_IN`, `IS_SQL_DEFINED`, `OWNER`, `OWNING_SCHEMA` | This Cohesion extension lists one row per function overload in the engine's catalog and one per special form. Built-ins come first in registration order. `FUNCTION_KIND` is `SCALAR`, `TABLE`, `AGGREGATE` or `SPECIAL FORM`. A SQL-defined set-returning function has kind TABLE and its canonical TABLE or SETOF declaration in `RETURN_TYPE`. The separate built-in table function registry has no rows here. `PARAMETER_TYPES` lists the parameter types (`TEXT ...` for a variadic tail, `*` for an aggregate called as `name(*)`, empty for none). `VOLATILITY` is `IMMUTABLE`, `STABLE` or `VOLATILE` for a scalar or SQL table function and NULL for an aggregate, which is never folded or admitted in a CHECK. `NULL_BEHAVIOR` is `RETURNS NULL ON NULL INPUT` or `CALLED ON NULL INPUT`. A special form's type, count, volatility and NULL-behavior columns are NULL. Native rows are frozen at engine build. SQL-defined rows come from the statement catalog image. |
-| `COHESION_SCHEMA.TYPES` | `TYPE_NAME`, `BASE_TYPE`, `IS_DOMAIN`, `IS_SQL_DEFINED`, `OWNER`, `OWNING_SCHEMA` | Native types and domains plus SQL domains and enums in the catalog image |
+| `COHESION_SCHEMA.TYPES` | `TYPE_NAME`, `BASE_TYPE`, `IS_DOMAIN`, `IS_SQL_DEFINED`, `OWNER`, `OWNING_SCHEMA`, `ALIASES` | Built-in types and domains plus SQL domains and enums in the catalog image |
 | `COHESION_SCHEMA.ENUM_LABELS` | `TYPE_NAME`, `LABEL`, `POSITION`, `OWNER`, `OWNING_SCHEMA` | Enum labels in declaration order with one-based positions. |
 | `COHESION_SCHEMA.DOMAINS` | `DOMAIN_NAME`, `BASE_TYPE`, `IS_SQL_DEFINED`, `OWNER`, `OWNING_SCHEMA` | Native domains and SQL domains in the catalog image |
 
@@ -4754,8 +4757,11 @@ row. Constraints are part of their table's definition and share its lock. Their
 physical indexes, where present, have index rows.
 
 `FUNCTIONS`, `DOMAINS`, and `TYPES` report the same ownership for SQL-defined objects.
-Both trailing columns are nullable strings and are NULL for built-ins, engine
-registrations, and special forms.
+`OWNER` and `OWNING_SCHEMA` are nullable strings and are NULL for built-ins, engine
+registrations, and special forms. The trailing nullable text column `TYPES.ALIASES`
+lists the other [type names](#type-names-the-sqltypenames-table) accepted by the parser,
+separated by commas in a stable order. It is NULL for domains and built-in types
+with no aliases. Spellings use their bare forms, so `FLOAT` appears on the `DOUBLE` row.
 
 Ad hoc DDL that tries to change a schema-owned definition is subject to the
 ownership check (`CS03066`). A secondary index created ad hoc on a schema-owned

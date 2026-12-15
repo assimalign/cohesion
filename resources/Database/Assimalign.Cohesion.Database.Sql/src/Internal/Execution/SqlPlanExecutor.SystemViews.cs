@@ -8,6 +8,7 @@ using System.Threading;
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Sql.Language;
+using Assimalign.Cohesion.Database.Sql.Language.Internal;
 using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql.Internal;
@@ -315,20 +316,36 @@ internal sealed partial class SqlPlanExecutor
             {
                 if (type.IsDomain) { yield return [type.Name, type.BaseType!.Name, "NO", null, null]; }
             }
-            else { yield return [type.Name, type.BaseType?.Name ?? type.Name, type.IsDomain ? "YES" : "NO", "NO", null, null]; }
+            else
+            {
+                yield return [type.Name, type.BaseType?.Name ?? type.Name, type.IsDomain ? "YES" : "NO", "NO", null, null,
+                    type.IsDomain ? null : TypeAliases(type)];
+            }
         }
         foreach (var domain in snapshot.Domains)
         {
             string owner = SystemOwner(domain.Owner);
             if (domain.Enum is not null)
             {
-                if (!domainsOnly) { yield return [domain.Name, "ENUM", "NO", "YES", owner, domain.OwningSchema]; }
+                if (!domainsOnly) { yield return [domain.Name, "ENUM", "NO", "YES", owner, domain.OwningSchema, null]; }
                 continue;
             }
             yield return domainsOnly
                 ? [domain.Name, domain.BaseType, "YES", owner, domain.OwningSchema]
-                : [domain.Name, domain.BaseType, "YES", "YES", owner, domain.OwningSchema];
+                : [domain.Name, domain.BaseType, "YES", "YES", owner, domain.OwningSchema, null];
         }
+    }
+
+    private static string? TypeAliases(SqlType type)
+    {
+        var aliases = new StringBuilder();
+        foreach (string name in SqlTypeModifiers.TypeNames(type.Storage.Type))
+        {
+            if (name == type.Name) { continue; }
+            if (aliases.Length != 0) { aliases.Append(", "); }
+            aliases.Append(name);
+        }
+        return aliases.Length == 0 ? null : aliases.ToString();
     }
 
     /// <summary>Frozen native overloads, persisted SQL overloads from the catalog snapshot, and special forms.</summary>
