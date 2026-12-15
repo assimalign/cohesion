@@ -8,9 +8,16 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 
 internal sealed partial class SqlExpressionEvaluator
 {
+    private void RejectEnumElement(SqlExpression expression)
+    {
+        if (_functions.Types.HasEnums && EnumType(expression) is not null)
+        { throw SqlArray.Invalid().At(expression.Location); }
+    }
+
     private SqlArrayAggregateFunction ResolveArrayAggregate(SqlFunctionCallExpression call)
     {
         var input = call.Arguments[0];
+        RejectEnumElement(input);
         var type = StaticTypeOf(input);
         if (type == DatabaseType.Null || UntypedArrayArgument(input))
         { throw SqlEvaluationException.FunctionArgumentTypeMismatch(call.FunctionName, ErrorMessages.ArrayAggregateUnknown, "ARRAY_AGG(value)"); }
@@ -26,6 +33,7 @@ internal sealed partial class SqlExpressionEvaluator
         DatabaseType type = DatabaseType.Null;
         foreach (var element in array.Elements)
         {
+            RejectEnumElement(element);
             type = CombineRowType(type, element);
             if (type == DatabaseType.Array || SourceDomain(element) is not null) { throw SqlArray.Invalid(); }
         }
@@ -42,6 +50,7 @@ internal sealed partial class SqlExpressionEvaluator
         for (int i = 0; i < items.Length; i++)
         {
             var syntax = array.Elements[i];
+            if (target is not null) { RejectEnumElement(syntax); }
             var source = StaticTypeOf(syntax);
             if (source == DatabaseType.Array) { throw SqlArray.Invalid(); }
             items[i] = Bind(syntax, out SqlCollationCandidate candidate);
@@ -163,6 +172,8 @@ internal sealed partial class SqlExpressionEvaluator
         var element = RequireArray(syntax.Array, new DatabaseTypeInfo(type == DatabaseType.Null ? DatabaseType.String : type));
         var operand = Bind(syntax.Operand, out SqlCollationCandidate leftCollation);
         var array = ApplyArrayType(syntax.Array, Bind(syntax.Array, out SqlCollationCandidate rightCollation), element);
+        if (_functions.Types.HasEnums && EnumType(syntax.Operand) is not null)
+        { throw SqlEnumOperations.Mismatch().At(syntax.Operand.Location); }
         if (UntypedArrayArgument(syntax.Operand))
         {
             operand = BindArrayScalar(syntax.Operand, operand, new DatabaseTypeInfo(element.Type), type);
@@ -221,6 +232,7 @@ internal sealed partial class SqlExpressionEvaluator
     private DatabaseTypeInfo? ScalarElement(SqlExpression syntax)
     {
         if (UntypedArrayArgument(syntax)) { return null; }
+        RejectEnumElement(syntax);
         var type = StaticTypeOf(syntax);
         if (type == DatabaseType.Int64) { type = TableArgumentType(syntax); }
         if (type == DatabaseType.Array) { throw SqlArray.Invalid().At(syntax.Location); }
@@ -247,6 +259,8 @@ internal sealed partial class SqlExpressionEvaluator
         if (name == "STRING_TO_ARRAY") { return SqlArrayFunction.TextElement; }
         if (name == "ARRAY_CAT")
         {
+            RejectEnumElement(args[0]);
+            RejectEnumElement(args[1]);
             var known = ElementOf(args[0]) ?? ElementOf(args[1]) ?? SqlArrayFunction.TextElement;
             return CommonArrayElement(RequireArray(args[0], known), RequireArray(args[1], known), call);
         }
@@ -274,7 +288,7 @@ internal sealed partial class SqlExpressionEvaluator
             {
                 var type = StaticTypeOf(syntax[i]);
                 if (type != DatabaseType.Null && !IsArrayText(type)) { throw ArrayOperandError(syntax[i]); }
-                args[i] = BindArrayScalar(syntax[i], args[i], SqlArrayFunction.TextElement, type);
+                args[i] = BindArrayScalar(syntax[i], BindTextArgument(syntax[i], args[i]), SqlArrayFunction.TextElement, type);
             }
             else if (name == "ARRAY_LENGTH" && i == 1 || name == "ARRAY_POSITION" && i == 2)
             {

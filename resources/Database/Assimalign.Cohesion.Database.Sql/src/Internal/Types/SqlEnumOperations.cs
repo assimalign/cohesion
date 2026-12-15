@@ -24,6 +24,10 @@ internal static class SqlEnumOperations
         return type.Find(text) ?? throw SqlEvaluationException.InvalidEnumLabel(type.Name, text);
     }
 
+    internal static SqlExecutionException UnexpectedResult(string expression, SqlEnumValue label, SqlType expected)
+        => new(SqlExecutionException.DatatypeMismatchCode, string.Format(System.Globalization.CultureInfo.CurrentCulture,
+            ErrorMessages.UnexpectedEnumResult, expression, label.TypeName, expected.Name));
+
     internal static SqlPlanningException Mismatch()
         => new(SqlExecutionException.DatatypeMismatchCode, ErrorMessages.EnumMismatch);
 }

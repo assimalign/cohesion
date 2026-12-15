@@ -3999,18 +3999,22 @@ STRING_AGG(value, delimiter [ORDER BY keys]) uses PostgreSQL spelling; ISO LISTA
 LISTAGG permits DISTINCT, requires WITHIN GROUP, and cannot also have an inner ORDER BY
 (CS00003), including when its name is written as the quoted lower-case `"listagg"`, which
 names the same function. Any other quoted spelling, such as `"LISTAGG"`, is an ordinary call:
-it may parse, but the planner refuses it without WITHIN GROUP keys. An omitted LISTAGG delimiter is empty. The delimiter must be a string literal,
-NULL literal, or parameter known at plan time; a column/expression delimiter is CK00001.
-Both arguments must be String or Character; CHAR is trimmed on conversion to text.
+it may parse, but the planner refuses it without WITHIN GROUP keys. An omitted LISTAGG
+delimiter is empty. A delimiter may be a string literal, NULL literal, parameter or
+enum expression. Each value after the first uses its own row's delimiter in aggregate
+order. Other column or expression delimiters raise CK00001. Both arguments accept
+String, Character and enum labels. Conversion to text trims CHAR padding.
 JSON and other types fail with CS01006 and require CAST(... AS TEXT). NULL values are
 skipped; a NULL delimiter contributes nothing. Empty/all-NULL input returns NULL; a
 single value has no leading/trailing delimiter. The nullable String result takes its
 collation from the value alone, independently of the delimiter and ordering keys.
 
 STRING_AGG/LISTAGG use StringBuilder and fail with CS02002 as soon as the output would
-exceed 1,048,576 UTF-16 units. Ordered calls check while buffering, before sorting. Ordered
-DISTINCT calls retain one representative per equivalence class, selected in sorted input
-order, so case-insensitive aggregation preserves one input spelling.
+exceed 1,048,576 UTF-16 units. Ordered calls check the minimum possible length
+before sorting and the exact length as they append each value. Ordered DISTINCT
+calls retain one representative per equivalence class, selected in sorted input
+order. A case-insensitive text argument retains one spelling. An enum argument
+retains each distinct label, including labels differing only by case.
 
 Deferred frame modes and value modifiers, non-LISTAGG WITHIN GROUP, and LISTAGG ON OVERFLOW
 (including ERROR and TRUNCATE) retain CK00001. ON OVERFLOW is matched contextually
@@ -4019,8 +4023,8 @@ FILTER adds one named clause; the T1 modifiers add none.
 
 Reference behavior: PostgreSQL src/backend/parser/gram.y:16017-16129,
 parse_agg.c:189-203,231-233 and parse_func.c:324-341; executor/nodeAgg.c:832-834,888-898;
-utils/adt/varlena.c:4331-4366,4506-4515. Cohesion restricts the delimiter to a literal or
-parameter and also provides ISO LISTAGG.
+utils/adt/varlena.c:4331-4366,4506-4515. Cohesion also provides ISO LISTAGG and
+restricts non-enum delimiters to literals and parameters.
 
 ## Grouping sets and subtotal masks (#1720, SQ-H2)
 
@@ -6278,6 +6282,30 @@ their declarations and session DDL cannot alter or drop them (CS03066).
 is YES. INFORMATION_SCHEMA.COLUMNS reports USER-DEFINED. This view has no UDT
 name or schema columns.
 
+### Enum arguments and results
+
+At a text input the binder converts the complete enum expression to its label.
+This includes domains over enums, conditional expressions, scalar subqueries
+and function results. SQL NULL stays NULL. A text domain checks the converted
+label. An expression that unexpectedly returns an internal enum value for a
+declared text result raises CS02055 and names the expression.
+
+| Family | Cohesion | PostgreSQL 16 |
+|---|---|---|
+| Comparisons, `BETWEEN`, grouping, ordering, `MIN`, `MAX`, value windows and common-type forms | Preserve the enum and declaration order. Incompatible comparisons raise CS02055. | Same for matching enums and untyped labels. |
+| `COLLATE` | CS02055 on an enum. Cast to text first to collate labels. | Refuses the enum (42804). |
+| Scalar and set-returning functions, including regex and array text arguments, SQL-defined text parameters and domains over text | Use the label before parameter checks. An enum parameter keeps its named type. | A text parameter generally needs `::text` (42883). Explicit casts to text domains work. |
+| `STRING_AGG` and `LISTAGG`, including DISTINCT, ordered, filtered and window calls | Use labels for both value and delimiter. DISTINCT compares enum labels exactly. An enum sort key keeps declaration order. `LISTAGG` requires `WITHIN GROUP`. | `STRING_AGG` needs `::text` for either argument (42883). No `LISTAGG`. |
+| Text concatenation (`\|\|`), `CONCAT` and `CONCAT_WS` | Use labels, including the separator. A JSONB operand in text concatenation uses its canonical spelling. | Accepts `enum \|\| text` and variadic enum values. Refuses two enums, JSONB with enum, or an enum separator (42883). |
+| `LIKE`, `ILIKE`, `SIMILAR TO` and regex operators | Use labels for input, pattern and escape where applicable. Usual pattern and escape rules apply. | Requires a text cast (42883). |
+| `IS JSON` and SQL/JSON functions including `JSON_TABLE` | Test or parse the label as document text. Text variables and defaults use labels. Path syntax still requires a literal or a supported parameter. | `IS JSON` requires a text cast (42804). Version 16 lacks these SQL/JSON query functions and `JSON_TABLE`. |
+| JSON and JSONB constructors and aggregates | Serialize enum values as JSON strings and use labels as object keys. NULL keys raise CS02097. | Also uses labels and refuses NULL keys. |
+| JSON and JSONB `->`, `->>` and JSONB `?` | Use the label as a key, even for numeric labels. An enum cannot supply the JSON or JSONB document. | Requires a text cast for an enum key (42883). |
+| JSONB `?\|`, `?&`, `@>` and `<@` | A single enum cannot supply a key collection or JSONB operand (CS02055). | Also refuses a scalar enum (42883). |
+| PostgreSQL JSON paths and deletion (`#>`, `#>>`, `-`, `#-`) | No such JSON overloads. The path spellings raise CS00003. Subtraction with an enum raises CS02055. `#-` parses as bitwise XOR and negation (CS02003 for an enum). | Supports these operations with the appropriate types, refuses a scalar enum (42883). |
+| Array elements, searches and replacements | Refuse enum elements at binding (CS02096). Cast the elements to text to build a text array. | Supports arrays of enums. |
+| Sequence name arguments and `::regclass` | Look up the label as a sequence name. | Requires explicit conversion of an enum through text. |
+
 ### Limits and differences from PostgreSQL
 
 - Type names follow the same flat, case-insensitive namespace and reserved
@@ -6309,16 +6337,17 @@ name or schema columns.
   Virtual generated columns retain the domain restriction (CS03090).
   ALTER COLUMN TYPE to or from an enum is unsupported (CK00001).
   Named array element types such as mood[] are unsupported (CK00001).
-  ARRAY with an enum element raises CS02096. Typed schema declarations and
+  Array constructors and functions reject enum elements, search values and
+  replacements at bind time (CS02096). Typed schema declarations and
   migrations reject columns that resolve to SQL enums with CS05057 before
   applying any DDL. CLR enums retain numeric storage over compatible built-in
   types and domains.
 - Row constructors are unsupported, including comparisons involving enums.
   `ROW(m, id) < ROW('busy', 2)` and row-wise IS DISTINCT FROM raise CS01016.
   The implicit form `(m, id) = ('busy', 2)` raises CS00003.
-- JSON constructors are unavailable (CS01016). COPY FROM is unsupported
-  (CK00001). Ascending order defaults to NULLS FIRST and descending order to
-  NULLS LAST, opposite to PostgreSQL. Specify NULL placement for portability.
+- COPY FROM is unsupported (CK00001). Ascending order defaults to NULLS FIRST
+  and descending order to NULLS LAST, opposite to PostgreSQL. Specify NULL
+  placement for portability.
 
 ## Type names (the `SqlTypeNames` table)
 

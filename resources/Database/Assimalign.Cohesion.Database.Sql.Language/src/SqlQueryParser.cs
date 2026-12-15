@@ -357,8 +357,8 @@ public sealed partial class SqlQueryParser : QueryParser
 
     private bool _sawSemicolon;
     private bool _sawUnrecognizedCharacter;
-    private bool _allowValuesQuery;
     private HashSet<int>? _jsonExistenceOperatorPositions;
+    private bool _allowValuesQuery;
     private int _lastTokenEnd;
     private int _targetListDiagnostic = -1;
     private (int Position, int DiagnosticCount)? _mergeSourceRecovery;

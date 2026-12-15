@@ -26,12 +26,14 @@ internal static class SqlArrayOperations
             "ARRAY_APPEND" => Concatenate(array, null, element, work, args[1], append: true),
             "ARRAY_PREPEND" => Concatenate(null, args[1] as SqlArray, element, work, args[0], prepend: true),
             "ARRAY_CAT" => Concatenate(array, args[1] as SqlArray, element, work),
-            "ARRAY_TO_STRING" => array is not null && args[1] is string delimiter
-                ? JoinText(array, delimiter, args.Length == 3 ? (string?)args[2] : null, work) : null,
-            "STRING_TO_ARRAY" => args[0] is string text
-                ? SplitText(text, (string?)args[1], args.Length == 3 ? (string?)args[2] : null, work) : null,
+            "ARRAY_TO_STRING" => array is not null && Text(args[1]) is { } delimiter
+                ? JoinText(array, delimiter, args.Length == 3 ? Text(args[2]) : null, work) : null,
+            "STRING_TO_ARRAY" => Text(args[0]) is { } text
+                ? SplitText(text, Text(args[1]), args.Length == 3 ? Text(args[2]) : null, work) : null,
             _ => throw new ArgumentOutOfRangeException(nameof(name)),
         };
+
+        static string? Text(object? value) => value is null ? null : SqlCastText.Format(value);
     }
 
     internal static int? Index(object? value) => value is null ? null : Convert.ToInt32(value is decimal number ? decimal.Round(number, 0, MidpointRounding.AwayFromZero) : value, CultureInfo.InvariantCulture);
