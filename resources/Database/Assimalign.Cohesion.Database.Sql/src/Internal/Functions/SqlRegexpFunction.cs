@@ -100,15 +100,13 @@ internal sealed class SqlRegexpFunction : SqlScalarFunction
         IEnumerable<object?> Scan(object?[] values, CancellationToken token)
         {
             token.ThrowIfCancellationRequested();
-            var options = values.Length == 3 ? SqlRegexOptions.Parse(Text(values[2]!), name) : default;
+            var options = values.Length == 3 ? SqlRegexOptions.Parse(SqlCastText.Format(values[2]!), name) : default;
             var active = SqlJsonPathExecution.ActiveRegexCache;
             using var standalone = active is null ? new SqlRegexCache(null, 64L * 1024 * 1024, token) : null;
             var cache = active ?? standalone!;
-            var compiled = cache.GetScalar(Text(values[1]!), options, positions: true);
-            foreach (var item in cache.Scan(compiled, Text(values[0]!), split, options.Global)) { yield return item; }
+            var compiled = cache.GetScalar(SqlCastText.Format(values[1]!), options, positions: true);
+            foreach (var item in cache.Scan(compiled, SqlCastText.Format(values[0]!), split, options.Global)) { yield return item; }
         }
-
-        static string Text(object input) => input is SqlCharacter character ? character.Text : (string)input;
     }
 
     private int Number(scoped in SqlArguments arguments, int index, int fallback)

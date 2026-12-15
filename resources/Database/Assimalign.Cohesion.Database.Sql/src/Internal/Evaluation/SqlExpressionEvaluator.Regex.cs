@@ -105,7 +105,7 @@ internal sealed partial class SqlExpressionEvaluator
             if (deferParameters && HasRegexParameter(arguments[index])) { continue; }
             if (!TryRegexConstant(arguments[index], out var value, scalar: true)) { continue; }
             if (value is null) { return; }
-            fixedValues[index] = value;
+            fixedValues[index] = deferParameters && value is SqlEnumValue label ? label.Label.Text : value;
         }
         if (collation.IsFixed) { SqlRegexCache.ValidateCollation(collation.Resolve(null)); }
         for (int index = 2; index < arguments.Length; index++)

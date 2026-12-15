@@ -1247,15 +1247,6 @@
   <data name="ArrayPositionNullStart" xml:space="preserve"><value>The initial position for ARRAY_POSITION must not be NULL (SQLSTATE 22004).</value></data>
   <data name="EmptyArray" xml:space="preserve"><value>An empty ARRAY constructor requires an explicit array cast.</value></data>
   <data name="InvalidArrayParameter" xml:space="preserve"><value>Invalid SQL array cell for parameter '{0}'.</value></data>
-  <data name="EnumCatalogInvalid" xml:space="preserve"><value>Invalid enum label identifier, text or order key.</value></data>
-  <data name="EnumLabelInvalid" xml:space="preserve"><value>An enum label must contain at most 63 UTF-8 bytes and no zero byte.</value></data>
-  <data name="EnumLabelDuplicate" xml:space="preserve"><value>Duplicate enum label '{0}'.</value></data>
-  <data name="EnumOrderLimit" xml:space="preserve"><value>The enum order key would exceed 32 bytes.</value></data>
-  <data name="EnumLabelUnknown" xml:space="preserve"><value>Invalid input value for enum {0} (22P02) — '{1}'.</value></data>
-  <data name="EnumMismatch" xml:space="preserve"><value>An enum requires a label or a value of the same enum type.</value></data>
-  <data name="EnumTypeMissing" xml:space="preserve"><value>Enum type '{0}' does not exist.</value></data>
-  <data name="EnumAlterUnsupported" xml:space="preserve"><value>Changing the type of an enum column or converting a column to an enum is unsupported.</value></data>
-  <data name="EnumColumnUnsupported" xml:space="preserve"><value>SQL enum columns are unsupported in compiled schemas.</value></data>
   <data name="JsonConstructorOrdinaryCall" xml:space="preserve"><value>ordinary function call</value></data>
   <data name="JsonConstructorPairedArguments" xml:space="preserve"><value>alternating keys and values</value></data>
   <data name="JsonConstructorUnknownArgument" xml:space="preserve"><value>an untyped literal</value></data>
@@ -1265,4 +1256,13 @@
   <data name="JsonConstructorDuplicateKey" xml:space="preserve"><value>Duplicate JSON object key: {0}.</value></data>
   <data name="JsonAggregateDistinctType" xml:space="preserve"><value>JSON has no ordering operator for DISTINCT or ORDER BY in this aggregate.</value></data>
   <data name="JsonAggregateWindowModifiers" xml:space="preserve"><value>DISTINCT and aggregate ORDER BY are not supported in windowed JSON or array aggregation.</value></data>
+  <data name="EnumCatalogInvalid" xml:space="preserve"><value>Invalid enum label identifier, text or order key.</value></data>
+  <data name="EnumLabelInvalid" xml:space="preserve"><value>An enum label must contain at most 63 UTF-8 bytes and no zero byte.</value></data>
+  <data name="EnumLabelDuplicate" xml:space="preserve"><value>Duplicate enum label '{0}'.</value></data>
+  <data name="EnumOrderLimit" xml:space="preserve"><value>The enum order key would exceed 32 bytes.</value></data>
+  <data name="EnumLabelUnknown" xml:space="preserve"><value>Invalid input value for enum {0} (22P02) — '{1}'.</value></data>
+  <data name="EnumMismatch" xml:space="preserve"><value>An enum requires a label or a value of the same enum type.</value></data>
+  <data name="EnumTypeMissing" xml:space="preserve"><value>Enum type '{0}' does not exist.</value></data>
+  <data name="EnumAlterUnsupported" xml:space="preserve"><value>Changing the type of an enum column or converting a column to an enum is unsupported.</value></data>
+  <data name="EnumColumnUnsupported" xml:space="preserve"><value>SQL enum columns are unsupported in compiled schemas.</value></data>
 </root>

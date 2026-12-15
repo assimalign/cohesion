@@ -1018,6 +1018,13 @@ internal sealed partial class SqlExpressionEvaluator
         }
 
         var scalar = (SqlScalarFunction)function!;
+        if (scalar is SqlArrayFunction)
+        {
+            var element = ArrayFunctionElement(call, scalar.Name);
+            var arrayCollation = SqlBoundCollation.Of(SqlCollationCandidate.Fold(collations), default, _defaultCollation);
+            collation = scalar.ReturnType.Storage.Type is DatabaseType.Array or DatabaseType.String ? collation : default;
+            return BindArrayCall(scalar.Name, call.Arguments, arguments, element, arrayCollation, call);
+        }
         if (_functions.Types.HasEnums && scalar is SqlExpressionFunction)
         {
             for (int index = 0; index < arguments.Length; index++)
@@ -1027,13 +1034,6 @@ internal sealed partial class SqlExpressionEvaluator
                     arguments[index] = BindEnum(call.Arguments[index], arguments[index], target);
                 }
             }
-        }
-        if (scalar is SqlArrayFunction)
-        {
-            var element = ArrayFunctionElement(call, scalar.Name);
-            var arrayCollation = SqlBoundCollation.Of(SqlCollationCandidate.Fold(collations), default, _defaultCollation);
-            collation = scalar.ReturnType.Storage.Type is DatabaseType.Array or DatabaseType.String ? collation : default;
-            return BindArrayCall(scalar.Name, call.Arguments, arguments, element, arrayCollation, call);
         }
         bool fixedArguments = AreFixed(arguments, out bool parameterDependent);
         var callCollation = SqlBoundCollation.Of(collation, default, _defaultCollation);

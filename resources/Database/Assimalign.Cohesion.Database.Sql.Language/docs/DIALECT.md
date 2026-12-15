@@ -4698,7 +4698,7 @@ conventions, not the complete ISO view layouts. Columns below are listed in
 | `COHESION_SCHEMA.INDEXES` | `TABLE_CATALOG`, `TABLE_SCHEMA`, `TABLE_NAME`, `INDEX_NAME`, `COLUMN_NAME`, `ORDINAL_POSITION`, `IS_UNIQUE`, `IS_PRIMARY_KEY`, `PREDICATE`, `DIRECTION`, `NULL_PLACEMENT` | One row per key followed by one row per included column in declaration order. DIRECTION is INCLUDE for a payload column and DESC or NULL for a key. NULL_PLACEMENT is LAST for ASC NULLS LAST, FIRST for DESC NULLS FIRST and NULL otherwise |
 | `COHESION_SCHEMA.OBJECT_OWNERSHIP` | `TABLE_CATALOG`, `TABLE_SCHEMA`, `TABLE_NAME`, `OBJECT_TYPE`, `OBJECT_NAME`, `OWNER`, `OWNING_SCHEMA` | One row per table, view, index, SQL namespace, SQL-defined function overload, SQL-defined domain, enum type, and sequence. |
 | `COHESION_SCHEMA.FUNCTIONS` | `FUNCTION_NAME`, `FUNCTION_KIND`, `PARAMETER_TYPES`, `PARAMETER_COUNT`, `RETURN_TYPE`, `VOLATILITY`, `NULL_BEHAVIOR`, `IS_BUILT_IN`, `IS_SQL_DEFINED`, `OWNER`, `OWNING_SCHEMA` | This Cohesion extension lists one row per function overload in the engine's catalog and one per special form. Built-ins come first in registration order. `FUNCTION_KIND` is `SCALAR`, `TABLE`, `AGGREGATE` or `SPECIAL FORM`. A SQL-defined set-returning function has kind TABLE and its canonical TABLE or SETOF declaration in `RETURN_TYPE`. The separate built-in table function registry has no rows here. `PARAMETER_TYPES` lists the parameter types (`TEXT ...` for a variadic tail, `*` for an aggregate called as `name(*)`, empty for none). `VOLATILITY` is `IMMUTABLE`, `STABLE` or `VOLATILE` for a scalar or SQL table function and NULL for an aggregate, which is never folded or admitted in a CHECK. `NULL_BEHAVIOR` is `RETURNS NULL ON NULL INPUT` or `CALLED ON NULL INPUT`. A special form's type, count, volatility and NULL-behavior columns are NULL. Native rows are frozen at engine build. SQL-defined rows come from the statement catalog image. |
-| `COHESION_SCHEMA.TYPES` | `TYPE_NAME`, `BASE_TYPE`, `IS_DOMAIN`, `IS_SQL_DEFINED`, `OWNER`, `OWNING_SCHEMA`, `ALIASES` | Built-in types and domains plus SQL domains and enums in the catalog image |
+| `COHESION_SCHEMA.TYPES` | `TYPE_NAME`, `BASE_TYPE`, `IS_DOMAIN`, `IS_SQL_DEFINED`, `OWNER`, `OWNING_SCHEMA`, `ALIASES` | Native types and domains plus SQL domains and enums in the catalog image |
 | `COHESION_SCHEMA.ENUM_LABELS` | `TYPE_NAME`, `LABEL`, `POSITION`, `OWNER`, `OWNING_SCHEMA` | Enum labels in declaration order with one-based positions. |
 | `COHESION_SCHEMA.DOMAINS` | `DOMAIN_NAME`, `BASE_TYPE`, `IS_SQL_DEFINED`, `OWNER`, `OWNING_SCHEMA` | Native domains and SQL domains in the catalog image |
 
@@ -6268,14 +6268,16 @@ name or schema columns.
   Virtual generated columns retain the domain restriction (CS03090).
   ALTER COLUMN TYPE to or from an enum is unsupported (CK00001).
   Named array element types such as mood[] are unsupported (CK00001).
-  ARRAY with an enum element raises CS02096. Typed schema declarations and
+  Array constructors and functions reject enum elements, search values and
+  replacements at bind time (CS02096). Typed schema declarations and
   migrations reject columns that resolve to SQL enums with CS05057 before
   applying any DDL. CLR enums retain numeric storage over compatible built-in
   types and domains.
 - Row constructors are unsupported, including comparisons involving enums.
   `ROW(m, id) < ROW('busy', 2)` and row-wise IS DISTINCT FROM raise CS01016.
   The implicit form `(m, id) = ('busy', 2)` raises CS00003.
-- JSON constructors are unavailable (CS01016). COPY FROM is unsupported
+- Array and regular-expression functions use the label for `TEXT` arguments,
+  and JSON constructors serialize enum values as JSON strings. COPY FROM is unsupported
   (CK00001). Ascending order defaults to NULLS FIRST and descending order to
   NULLS LAST, opposite to PostgreSQL. Specify NULL placement for portability.
 

@@ -250,6 +250,10 @@ internal sealed partial class SqlExpressionEvaluator
             case SqlWindowExpression window when window.Function.Arguments.Count > 0 &&
                 window.Function.FunctionName.ToUpperInvariant() is "FIRST_VALUE" or "LAST_VALUE" or "NTH_VALUE":
                 return OutputDomainName(window.Function.Arguments[0]);
+            case SqlWindowExpression window when _functions.Types.HasEnums && window.Function.Arguments.Count > 0 &&
+                window.Function.FunctionName.ToUpperInvariant() is "LAG" or "LEAD":
+                var args = window.Function.Arguments;
+                return (EnumType(args[0]) ?? (args.Count == 3 ? EnumType(args[2]) : null))?.Name;
             case SqlColumnReferenceExpression column: return ColumnMetadata(column).DomainName;
             case SqlCastExpression cast: return TryResolveCastTarget(cast) is { IsDomain: true } domain ? domain.Name : null;
             case SqlJsonFunctionExpression json: return JsonReturning(json) is { IsDomain: true } jsonDomain ? jsonDomain.Name : null;

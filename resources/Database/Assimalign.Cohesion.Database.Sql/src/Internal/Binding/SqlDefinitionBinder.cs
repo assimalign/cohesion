@@ -128,8 +128,7 @@ internal static class SqlDefinitionBinder
                 bindingContext: SqlBindingContext.Function, foldConstants: false);
             SqlPersistedExpression.Bind(create.Body, scope, declaring: true);
             SqlPlanner.ValidateExpression(create.Body, scope);
-            var bound = BindResult(create.Name, result, create.Body, scope, scopeEnvironment, collation);
-            if (result.Enum is { } type) { _ = scope.BindEnum(create.Body, bound, type); }
+            _ = BindResult(create.Name, result, create.Body, scope, scopeEnvironment, collation);
             dependencies = Dependencies(create.Body, scope, volatility);
             calls = FunctionCalls(create.Body, scope);
             body = SqlPersistedExpression.Canonicalize(create.Body, string.Format(CultureInfo.CurrentCulture, ErrorMessages.FunctionSubject, create.Name));
@@ -405,6 +404,7 @@ internal static class SqlDefinitionBinder
         SqlExpressionEvaluator scope, SqlFunctionEnvironment environment, Collation collation)
     {
         var value = scope.Bind(expression);
+        if (result.Enum is { } type) { return scope.BindEnum(expression, value, type); }
         var source = scope.StaticTypeOf(expression);
         return BindArrayResult(name, result, source, source == DatabaseType.Array ? scope.ElementOf(expression)?.Type : null,
             value, environment, collation, expression.Location) ?? value;
