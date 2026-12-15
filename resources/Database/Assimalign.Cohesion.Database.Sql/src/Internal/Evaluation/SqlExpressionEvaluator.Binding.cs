@@ -153,7 +153,7 @@ internal sealed partial class SqlExpressionEvaluator
                 return statisticsInput ? ConvertStatisticsAlternative(conditional, boundCase) : boundCase;
             case SqlFunctionCallExpression call:
                 var boundCall = BindCall(call, out collation, requireBoolean, statisticsInput);
-                return statisticsInput && SqlStandardLibrary.IsCoalesce(call.FunctionName)
+                return statisticsInput && SqlStandardLibrary.IsCommonTypeForm(call.FunctionName)
                     ? ConvertStatisticsAlternative(call, boundCall) : boundCall;
             case SqlArrayExpression array:
                 return BindArray(array, null, out collation);
@@ -279,7 +279,7 @@ internal sealed partial class SqlExpressionEvaluator
                 foreach (var clause in conditional.WhenClauses) { ValidateBitwiseAlternative(clause.Result, op, shiftCount); }
                 if (conditional.ElseResult is not null) { ValidateBitwiseAlternative(conditional.ElseResult, op, shiftCount); }
                 break;
-            case SqlFunctionCallExpression call when SqlStandardLibrary.IsCoalesce(call.FunctionName):
+            case SqlFunctionCallExpression call when SqlStandardLibrary.IsCommonTypeForm(call.FunctionName):
                 foreach (var argument in call.Arguments) { ValidateBitwiseAlternative(argument, op, shiftCount); }
                 break;
             case SqlFunctionCallExpression call when call.FunctionName.Equals("NULLIF", StringComparison.OrdinalIgnoreCase) && call.Arguments.Count > 0:
@@ -301,6 +301,10 @@ internal sealed partial class SqlExpressionEvaluator
     [MethodImpl(MethodImplOptions.NoInlining)]
     private SqlBoundExpression BindCharacterComparand(SqlExpression syntax, SqlBoundExpression bound, SqlExpression other)
     {
+        if (_functions.Types.HasEnums && EnumType(other) is { } enumeration)
+        {
+            return BindEnum(syntax, bound, enumeration);
+        }
         var type = StaticTypeOf(other);
         if (type == DatabaseType.Array && bound is SqlBoundConstant { Value: string input } &&
             syntax is SqlLiteralExpression && OutputTypeInfo(other) is { } target)
@@ -469,6 +473,21 @@ internal sealed partial class SqlExpressionEvaluator
             return CastTargetFailure(cast, _functions.Types);
         }
 
+        if (_functions.Types.HasEnums)
+        {
+            var source = EnumType(cast.Operand);
+            if (source is not null && (target.Enum is not null && target.Enum != source ||
+                target.Storage.Type is not (DatabaseType.String or DatabaseType.Character)) ||
+                target.Enum is not null && StaticTypeOf(cast.Operand) is not (DatabaseType.Null or DatabaseType.String))
+            {
+                throw SqlEnumOperations.Mismatch().At(cast.Location);
+            }
+            if (target.Enum is { } type && cast.Operand is SqlLiteralExpression { LiteralType: SqlLiteralType.String } text)
+            {
+                var value = type.Convert(text.Value);
+                if (target.IsEnum) { return new SqlBoundConstant(value); }
+            }
+        }
         var bound = new SqlBoundCast(operand, cast.TargetType, target, ResolveExpressionCasts(cast.Operand, SourceDomain(cast.Operand), target, cast.Location),
             _functions.Database, _defaultCollation, cast.Location, StaticTypeOf(cast.Operand));
         // PostgreSQL parse_coerce.c:233-249 converts an unknown string constant while
@@ -674,6 +693,23 @@ internal sealed partial class SqlExpressionEvaluator
         }
     }
 
+    private SqlBoundExpression BindSubqueryComparand(SqlExpression syntax, SqlBoundExpression value, SqlSubquerySlot slot)
+    {
+        if (_functions.Types.HasEnums)
+        {
+            if (slot.DomainName is { } name && _functions.Types.Find(name)?.Enum is { } type)
+            {
+                return BindEnum(syntax, value, type);
+            }
+            // A subquery output has already resolved its unknown literals, including a bare NULL, to text.
+            if (EnumType(syntax) is not null)
+            {
+                throw SqlEnumOperations.Mismatch().At(syntax.Location);
+            }
+        }
+        return BindCharacterComparand(syntax, value, slot.Type);
+    }
+
     [MethodImpl(MethodImplOptions.NoInlining)]
     private SqlBoundExpression BindQuantifiedComparison(SqlQuantifiedComparisonExpression expression,
         out SqlCollationCandidate collation, bool statisticsInput)
@@ -684,7 +720,7 @@ internal sealed partial class SqlExpressionEvaluator
         {
             return NotMaterialized(expression.Location);
         }
-        operand = BindCharacterComparand(expression.Operand, operand, slot.Type);
+        operand = BindSubqueryComparand(expression.Operand, operand, slot);
         return slot.BindComparison(new SqlBoundQuantifiedComparison(operand, slot.Id, expression.Operator,
             expression.Quantifier == SqlComparisonQuantifier.All,
             SqlBoundCollation.Of(operandCollation, new SqlCollationCandidate(slot.Collation, 2), _defaultCollation),
@@ -714,7 +750,7 @@ internal sealed partial class SqlExpressionEvaluator
                 return NotMaterialized(membership.Location);
             }
 
-            operand = BindCharacterComparand(membership.Operand, operand, slot.Type);
+            operand = BindSubqueryComparand(membership.Operand, operand, slot);
             // Every value of one subquery carries the subquery column's collation.
             return slot.BindComparison(new SqlBoundInSubquery(operand, slot.Id,
                 SqlBoundCollation.Of(operandCollation, new SqlCollationCandidate(slot.Collation, 2), _defaultCollation),
@@ -748,16 +784,19 @@ internal sealed partial class SqlExpressionEvaluator
 
         collation = CollationOf(membership, collations);
         if (comparisonType == DatabaseType.Null) { comparisonType = DatabaseType.String; }
-        if (nonColumnCount == candidates.Length && nonColumnCount != 1)
+        var commonOperand = operand;
+        bool grouped = nonColumnCount > 1 && (!_functions.Types.HasEnums ||
+            TryBindEnumGroup(membership.Operand, values, referencesColumn, candidates, ref commonOperand));
+        if (candidates.Length == 0 || grouped && nonColumnCount == candidates.Length)
         {
-            return new SqlBoundIn(operand, candidates, comparisons, comparisonType, membership.IsNegated);
+            return new SqlBoundIn(commonOperand, candidates, comparisons, comparisonType, membership.IsNegated);
         }
 
         // PostgreSQL parse_expr.c:1163-1176 groups only non-Var candidates, and only
         // when there are at least two. Each remaining comparison binds independently
         // (:1273-1279), just as the corresponding = OR = / <> AND <> expression does.
         var terms = new List<SqlBoundExpression>();
-        if (nonColumnCount > 1)
+        if (grouped)
         {
             var commonCandidates = new SqlBoundExpression[nonColumnCount];
             var commonCollations = new SqlBoundCollation[nonColumnCount];
@@ -768,11 +807,11 @@ internal sealed partial class SqlExpressionEvaluator
                 commonCandidates[commonIndex] = candidates[index];
                 commonCollations[commonIndex++] = comparisons[index];
             }
-            terms.Add(new SqlBoundIn(operand, commonCandidates, commonCollations, comparisonType, membership.IsNegated));
+            terms.Add(new SqlBoundIn(commonOperand, commonCandidates, commonCollations, comparisonType, membership.IsNegated));
         }
         for (int index = 0; index < candidates.Length; index++)
         {
-            if (nonColumnCount > 1 && !referencesColumn[index]) { continue; }
+            if (grouped && !referencesColumn[index]) { continue; }
             var left = BindCharacterComparand(membership.Operand, operand, values[index]);
             var right = BindCharacterComparand(values[index], candidates[index], membership.Operand);
             terms.Add(new SqlBoundBinary(membership.IsNegated ? SqlBinaryOperator.NotEqual : SqlBinaryOperator.Equal,
@@ -802,6 +841,7 @@ internal sealed partial class SqlExpressionEvaluator
 
         // CASE conditions select a result; their collation does not describe that result.
         var resultType = GroupedAlternativeBindingType(conditional, AlternativeResultType(conditional, types: alternativeTypes, jsonPosition: jsonPosition), jsonPosition);
+        var enumType = _functions.Types.HasEnums ? EnumType(conditional) : null;
         var clauses = conditional.WhenClauses;
         var whens = new SqlBoundWhen[clauses.Count];
         var results = new SqlCollationCandidate[clauses.Count + (conditional.ElseResult is null ? 0 : 1)];
@@ -810,10 +850,15 @@ internal sealed partial class SqlExpressionEvaluator
             var condition = Bind(clauses[index].Condition, out SqlCollationCandidate conditionCollation, requireBoolean: input is null, statisticsInput: statisticsInput);
             if (conditional.Input is not null)
             {
+                // A simple CASE fixes its input type before binding WHEN comparisons.
+                // Even a bare string or NULL input is already text at this point.
+                if (_functions.Types.HasEnums && EnumType(clauses[index].Condition) is not null && EnumType(conditional.Input) is null)
+                { throw SqlEnumOperations.Mismatch().At(clauses[index].Condition.Location); }
                 condition = BindCharacterComparand(clauses[index].Condition, condition, conditional.Input);
             }
             var result = BindAlternativeOperand(clauses[index].Result, out results[index], statisticsInput, alternativeTypes, jsonPosition);
-            result = CoerceAlternative(clauses[index].Result, result, resultType, alternativeTypes, jsonPosition);
+            result = enumType is null ? CoerceAlternative(clauses[index].Result, result, resultType, alternativeTypes, jsonPosition)
+                : BindEnum(clauses[index].Result, result, enumType);
             whens[index] = new SqlBoundWhen(condition, result,
                 input is null ? default : SqlBoundCollation.Of(inputCollation, conditionCollation, _defaultCollation), clauses[index].Condition.Location);
         }
@@ -822,7 +867,8 @@ internal sealed partial class SqlExpressionEvaluator
         if (conditional.ElseResult is not null)
         {
             elseResult = BindAlternativeOperand(conditional.ElseResult, out results[^1], statisticsInput, alternativeTypes, jsonPosition);
-            elseResult = CoerceAlternative(conditional.ElseResult, elseResult, resultType, alternativeTypes, jsonPosition);
+            elseResult = enumType is null ? CoerceAlternative(conditional.ElseResult, elseResult, resultType, alternativeTypes, jsonPosition)
+                : BindEnum(conditional.ElseResult, elseResult, enumType);
         }
 
         collation = resultType is DatabaseType.String or DatabaseType.Character
@@ -856,7 +902,8 @@ internal sealed partial class SqlExpressionEvaluator
             collation = default;
             return grouping;
         }
-        if (SqlStandardLibrary.IsEvaluatorForm(call.FunctionName) && !SqlStandardLibrary.IsCoalesce(call.FunctionName))
+        bool commonType = SqlStandardLibrary.IsCommonTypeForm(call.FunctionName);
+        if (!commonType && SqlStandardLibrary.IsEvaluatorForm(call.FunctionName))
         {
             ValidateEvaluatorForm(call);
             var operands = BindArguments(call.Arguments, out var specialCollation, statisticsInput, alternativeTypes, jsonPosition);
@@ -864,15 +911,20 @@ internal sealed partial class SqlExpressionEvaluator
             // NULLIF uses equality's CHAR identity for untyped text, while returning the
             // original first value. PostgreSQL: src/backend/parser/parse_expr.c:1083.
             bool nullIf = call.FunctionName.Equals("NULLIF", StringComparison.OrdinalIgnoreCase);
+            if (nullIf && _functions.Types.HasEnums && (EnumType(call.Arguments[0]) ?? EnumType(call.Arguments[1])) is { } enumType)
+            {
+                operands[0] = BindEnum(call.Arguments[0], operands[0], enumType);
+                operands[1] = BindEnum(call.Arguments[1], operands[1], enumType);
+                return new SqlBoundSpecialForm("NULLIF", operands, specialCollation, false, false);
+            }
             bool firstCharacter = nullIf && !ReferenceEquals(operands[0], BindCharacterComparand(call.Arguments[0], operands[0], call.Arguments[1]));
             bool secondCharacter = nullIf && !ReferenceEquals(operands[1], BindCharacterComparand(call.Arguments[1], operands[1], call.Arguments[0]));
             return new SqlBoundSpecialForm(call.FunctionName.ToUpperInvariant(), operands, specialCollation, firstCharacter, secondCharacter);
         }
-        bool coalesce = SqlStandardLibrary.IsCoalesce(call.FunctionName);
         SqlFunction? function = null;
         try
         {
-            if (coalesce)
+            if (commonType)
             {
                 CheckEvaluatorForm(call);
             }
@@ -887,7 +939,7 @@ internal sealed partial class SqlExpressionEvaluator
             return ResolutionFailure(exception);
         }
 
-        if (!coalesce && function is not SqlScalarFunction)
+        if (!commonType && function is not SqlScalarFunction)
         {
             // A name outside the catalog (a declared name that does not execute yet, such as NULLIF,
             // or an unknown name in a tree that was never planned), or an aggregate outside the
@@ -896,25 +948,45 @@ internal sealed partial class SqlExpressionEvaluator
             return UnsupportedFunction(call.FunctionName, call.Location);
         }
 
-        if (coalesce) { alternativeTypes ??= new(); }
+        if (commonType) { alternativeTypes ??= new(); }
         var arguments = new SqlBoundExpression[call.Arguments.Count];
         var collations = new SqlCollationCandidate[arguments.Length];
         for (int index = 0; index < arguments.Length; index++)
         {
             arguments[index] = alternativeTypes is not null ? BindAlternativeOperand(call.Arguments[index], out collations[index], statisticsInput, alternativeTypes, jsonPosition)
-                : Bind(call.Arguments[index], out collations[index], requireBoolean && coalesce, statisticsInput: statisticsInput);
+                : Bind(call.Arguments[index], out collations[index], requireBoolean && commonType, statisticsInput: statisticsInput);
         }
 
         collation = CollationOf(call, collations);
-        if (coalesce)
+        if (commonType)
         {
             var resultType = GroupedAlternativeBindingType(call, AlternativeResultType(call, types: alternativeTypes, jsonPosition: jsonPosition), jsonPosition);
-            for (int index = 0; index < arguments.Length; index++) { arguments[index] = CoerceAlternative(call.Arguments[index], arguments[index], resultType, alternativeTypes!, jsonPosition); }
+            var target = _functions.Types.HasEnums ? EnumType(call) : null;
+            for (int index = 0; index < arguments.Length; index++)
+            {
+                arguments[index] = target is null ? CoerceAlternative(call.Arguments[index], arguments[index], resultType, alternativeTypes!, jsonPosition)
+                    : BindEnum(call.Arguments[index], arguments[index], target);
+            }
             if (resultType is not (DatabaseType.String or DatabaseType.Character)) { collation = default; }
-            return new SqlBoundCoalesce(arguments, requireBoolean ? DatabaseType.Boolean : resultType);
+            if (SqlStandardLibrary.IsCoalesce(call.FunctionName))
+            {
+                return new SqlBoundCoalesce(arguments, requireBoolean ? DatabaseType.Boolean : resultType);
+            }
+            return new SqlBoundSpecialForm(call.FunctionName.ToUpperInvariant(), arguments,
+                SqlBoundCollation.Of(collation, default, _defaultCollation));
         }
 
         var scalar = (SqlScalarFunction)function!;
+        if (_functions.Types.HasEnums && scalar is SqlExpressionFunction)
+        {
+            for (int index = 0; index < arguments.Length; index++)
+            {
+                if (scalar.ParameterAt(index).Enum is { } target)
+                {
+                    arguments[index] = BindEnum(call.Arguments[index], arguments[index], target);
+                }
+            }
+        }
         bool fixedArguments = AreFixed(arguments, out bool parameterDependent);
         var callCollation = SqlBoundCollation.Of(collation, default, _defaultCollation);
         BindParameterCoercions(scalar, arguments, callCollation);

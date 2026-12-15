@@ -245,6 +245,31 @@ public sealed partial class SqlCatalog
         SqlCatalogScriptPublication? publication)
         => DropDefinitionAsync(_domains, name, cancellationToken, publication, SqlObjectIdentity.Domain(name));
 
+    internal ValueTask DropEnumsAsync(IReadOnlyList<string> names, string target,
+        SqlCatalogScriptPublication? publication, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        lock (_sync)
+        {
+            ThrowIfOffline();
+            using var admission = TransactionCheckpointInterlock.ForStorage(_storage).Enter("SqlCatalog",
+                cancellationToken: cancellationToken, waitForAdmission: false);
+            using var transaction = _storage.BeginTransaction("SqlCatalog");
+            foreach (string name in names)
+            {
+                if (!_domains.TryGetValue(name, out var slot) || slot.Value.Enum is null)
+                {
+                    throw new SqlCatalogException("CS01052", string.Format(System.Globalization.CultureInfo.CurrentCulture,
+                        ErrorMessages.EnumTypeMissing, name));
+                }
+                _storage.DeleteRow(transaction, slot.Location.PageId, slot.Location.SlotIndex);
+            }
+            CommitCatalogChange(transaction, publication: publication, actualObject: target);
+            foreach (string name in names) { _domains.Remove(name); }
+        }
+        return default;
+    }
+
     private ValueTask CreateDefinitionAsync<T>(Dictionary<string, DefinitionSlot<T>> directory, string key, T value,
         int kind, JsonTypeInfo<T> typeInfo, CancellationToken cancellationToken, SqlCatalogScriptPublication? publication, string actualObject)
     {
@@ -325,6 +350,11 @@ public sealed partial class SqlCatalog
             {
                 var value = JsonSerializer.Deserialize(json, SqlCatalogJsonContext.Default.SqlCatalogDomain)
                     ?? throw new SqlCatalogException("CS06059", ErrorMessages.SqlCatalogLoadDefinitionSqlCatalog3);
+                if (value.Enum is { } definition && (definition.Name != value.Name || value.BaseType != "ENUM" ||
+                    value.CheckExpression is not null || value.DefaultLiteral is not null || value.IsNotNull))
+                {
+                    throw new SqlCatalogException("CS06059", ErrorMessages.EnumCatalogInvalid);
+                }
                 if (!_domains.TryAdd(value.Name, new DefinitionSlot<SqlCatalogDomain>(value, location)))
                 {
                     throw new SqlCatalogException("CS06059", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SqlCatalogLoadDefinitionSqlCatalog4, value.Name));

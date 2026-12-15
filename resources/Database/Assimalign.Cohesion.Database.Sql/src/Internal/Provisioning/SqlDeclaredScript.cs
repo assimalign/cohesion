@@ -60,6 +60,8 @@ internal sealed class SqlDeclaredScript
         SqlDropIndexExpression index => SqlObjectIdentity.Index(index.Table.SchemaName ?? SqlPlanner.DefaultSchema, index.Table.TableName, index.IndexName),
         SqlCreateFunctionExpression function => "F:" + SqlDefinitionBinder.Signature(function.Name, function.Parameters.Select((parameter, index) => resolveType(parameter.DataType, index))),
         SqlDropFunctionExpression function => "F:" + SqlDefinitionBinder.Signature(function.Name, function.ParameterTypes.Select(resolveType)),
+        SqlCreateEnumExpression type => SqlDefinitionBinder.DomainKey(type.Name),
+        SqlDropTypeExpression drop => SqlDefinitionBinder.DropTypeKey(drop.Names),
         SqlCreateDomainExpression domain => SqlDefinitionBinder.DomainKey(domain.Name),
         SqlDropDomainExpression domain => SqlDefinitionBinder.DomainKey(domain.Name),
         _ => string.Empty,

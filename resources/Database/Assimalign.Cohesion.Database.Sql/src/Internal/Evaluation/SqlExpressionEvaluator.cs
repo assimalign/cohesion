@@ -1069,14 +1069,13 @@ internal sealed partial class SqlExpressionEvaluator
         object? lower = EvaluateCore(expression.Low, row);
         object? upper = EvaluateCore(expression.High, row);
 
-        if (lowValue is null || highValue is null || lower is null || upper is null)
-        {
-            return null;
-        }
-
-        bool between = Compare(lowValue, lower, expression.LowCollation.Resolve(_subqueryValues)) >= 0
-            && Compare(highValue, upper, expression.HighCollation.Resolve(_subqueryValues)) <= 0;
-        return Box(between != expression.IsNegated);
+        // A false comparison decides the conjunction even if its peer is unknown.
+        bool? aboveLow = lowValue is null || lower is null ? null
+            : Compare(lowValue, lower, expression.LowCollation.Resolve(_subqueryValues)) >= 0;
+        if (aboveLow is false) { return Box(expression.IsNegated); }
+        bool? belowHigh = highValue is null || upper is null ? null
+            : Compare(highValue, upper, expression.HighCollation.Resolve(_subqueryValues)) <= 0;
+        return (aboveLow & belowHigh) is bool between ? Box(between != expression.IsNegated) : null;
     }
 
     private object? EvaluateIn(SqlBoundIn expression, object?[] row)

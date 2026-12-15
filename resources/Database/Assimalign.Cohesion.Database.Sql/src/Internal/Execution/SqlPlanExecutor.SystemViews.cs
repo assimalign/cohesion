@@ -43,6 +43,7 @@ internal sealed partial class SqlPlanExecutor
             "OBJECT_OWNERSHIP" => EnumerateOwnershipRows(snapshot, statement.DatabaseName, cancellationToken),
             SqlSystemViews.FunctionsView => EnumerateFunctionRows(_definitions.Functions.Catalog, snapshot),
             "TYPES" => EnumerateTypeRows(false, snapshot),
+            "ENUM_LABELS" => EnumerateEnumLabels(snapshot),
             "DOMAINS" => EnumerateTypeRows(true, snapshot),
             _ => EnumerateSystemViewRows(view, statement, cancellationToken),
         } : EnumerateSystemViewRows(view, statement, cancellationToken);
@@ -90,7 +91,8 @@ internal sealed partial class SqlPlanExecutor
                     {
                         var column = stored.Columns[i];
                         // PostgreSQL view attributes have no NOT NULL constraint (information_schema.sql:674-676).
-                        yield return [database, stored.Schema, stored.Name, column.Name, (long)i + 1, null, "YES", SystemDataType(column.Type.Type),
+                        yield return [database, stored.Schema, stored.Name, column.Name, (long)i + 1, null, "YES", column.DomainName is { } typeName && _definitions.Functions.Types.Find(typeName)?.Enum is not null
+                                ? "USER-DEFINED" : SystemDataType(column.Type.Type),
                             column.Type.Type is DatabaseType.String or DatabaseType.Character ? (long?)column.Type.MaxLength : null,
                             null, SystemNumericPrecision(column.Type), SystemNumericRadix(column.Type.Type), SystemNumericScale(column.Type),
                             SystemDateTimePrecision(column.Type.Type), "NO", null, null, null, null, null, null, "NEVER", null];
@@ -116,7 +118,8 @@ internal sealed partial class SqlPlanExecutor
                         yield return
                         [
                             database, table.Schema, table.Name, column.Name, (long)ordinal + 1,
-                            SystemColumnDefault(column), column.IsNullable ? "YES" : "NO", SystemDataType(column.Type.Type),
+                            SystemColumnDefault(column), column.IsNullable ? "YES" : "NO", column.DomainName is { } typeName && _definitions.Functions.Types.Find(typeName)?.Enum is not null
+                                ? "USER-DEFINED" : SystemDataType(column.Type.Type),
                             column.Type.Type is DatabaseType.String or DatabaseType.Character ? (long?)column.Type.MaxLength : null,
                             null, // No character-set byte bound is stored in the catalog.
                             SystemNumericPrecision(column.Type), SystemNumericRadix(column.Type.Type), SystemNumericScale(column.Type),
@@ -269,7 +272,7 @@ internal sealed partial class SqlPlanExecutor
         foreach (var domain in catalog.Domains)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            yield return [database, null, null, "DOMAIN", domain.Name, SystemOwner(domain.Owner), domain.OwningSchema];
+            yield return [database, null, null, domain.Enum is null ? "DOMAIN" : "TYPE", domain.Name, SystemOwner(domain.Owner), domain.OwningSchema];
         }
 
         Dictionary<ulong, SqlCatalogTable>? tablesById = null;
@@ -281,6 +284,19 @@ internal sealed partial class SqlPlanExecutor
                 : (tablesById ??= catalog.Tables.ToDictionary(table => table.ObjectId)).GetValueOrDefault(sequence.OwnerTableId);
             yield return [database, sequence.Schema, owner?.Name, "SEQUENCE", sequence.Name,
                 SystemOwner(owner?.Owner ?? DatabaseObjectOwner.Adhoc), owner?.OwningSchema];
+        }
+    }
+
+    private static IEnumerable<object?[]> EnumerateEnumLabels(SqlCatalogSnapshot snapshot)
+    {
+        foreach (var type in snapshot.Domains)
+        {
+            if (type.Enum is not { } definition) { continue; }
+            long position = 0;
+            foreach (var label in definition.Labels)
+            {
+                yield return [type.Name, label.Text, ++position, SystemOwner(type.Owner), type.OwningSchema];
+            }
         }
     }
 
@@ -298,6 +314,11 @@ internal sealed partial class SqlPlanExecutor
         foreach (var domain in snapshot.Domains)
         {
             string owner = SystemOwner(domain.Owner);
+            if (domain.Enum is not null)
+            {
+                if (!domainsOnly) { yield return [domain.Name, "ENUM", "NO", "YES", owner, domain.OwningSchema]; }
+                continue;
+            }
             yield return domainsOnly
                 ? [domain.Name, domain.BaseType, "YES", owner, domain.OwningSchema]
                 : [domain.Name, domain.BaseType, "YES", "YES", owner, domain.OwningSchema];

@@ -134,7 +134,7 @@ internal sealed partial class SqlPlanner
         try
         {
             child = PlanQuery(query);
-            if (kind == SqlSubqueryKind.Scalar)
+            if (kind == SqlSubqueryKind.Scalar || kind == SqlSubqueryKind.Set && _functions.Types.HasEnums)
             {
                 var column = BindDerivedOutput(child, "scalar", [], query).Columns[0];
                 typeInfo = column.Type;

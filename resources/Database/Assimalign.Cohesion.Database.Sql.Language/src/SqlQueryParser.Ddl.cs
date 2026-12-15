@@ -55,6 +55,7 @@ public sealed partial class SqlQueryParser
         {
             return ParseCreateFunction(ref lexer, pos, orReplace: false);
         }
+        if (IsWord(ref lexer, "TYPE")) { return ParseCreateType(ref lexer, pos); }
         if (IsKeyword(ref lexer, "DOMAIN"))
         {
             return ParseCreateDomain(ref lexer, pos);
@@ -847,6 +848,7 @@ public sealed partial class SqlQueryParser
         {
             return ParseDropFunction(ref lexer, pos);
         }
+        if (IsWord(ref lexer, "TYPE")) { return ParseDropType(ref lexer, pos); }
         if (IsKeyword(ref lexer, "DOMAIN"))
         {
             return ParseDropDomain(ref lexer, pos);

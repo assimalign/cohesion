@@ -517,7 +517,7 @@ internal sealed partial class SqlPlanner
         {
             case SqlCaseExpression: return true;
             case SqlFunctionCallExpression call:
-                if (SqlStandardLibrary.IsCoalesce(call.FunctionName)) { return true; }
+                if (SqlStandardLibrary.IsCommonTypeForm(call.FunctionName)) { return true; }
                 for (int index = 0; index < call.Arguments.Count; index++)
                 { if (HasAlternativeResult(call.Arguments[index])) { return true; } }
                 return false;
@@ -568,8 +568,8 @@ internal sealed partial class SqlPlanner
         },
         SqlNextValueExpression => DatabaseType.Int64,
         SqlFunctionCallExpression call when SqlSequenceExecution.IsFunction(call.FunctionName) => DatabaseType.Int64,
-        SqlFunctionCallExpression call when SqlStandardLibrary.IsCoalesce(call.FunctionName)
-            => grouped ? CoalesceGroupType(call, columns, evaluator) : evaluator.StaticTypeOf(call),
+        SqlFunctionCallExpression call when SqlStandardLibrary.IsCommonTypeForm(call.FunctionName)
+            => grouped ? CommonArgumentType(call, columns, evaluator) : evaluator.StaticTypeOf(call),
         SqlFunctionCallExpression call when call.FunctionName.Equals("NULLIF", StringComparison.OrdinalIgnoreCase)
             => GroupExpressionType(call.Arguments[0], columns, evaluator, grouped),
         SqlFunctionCallExpression call when SqlStandardLibrary.IsEvaluatorForm(call.FunctionName) => evaluator.StaticCallType(call),
@@ -652,8 +652,8 @@ internal sealed partial class SqlPlanner
         return CommonGroupType(type, elseType);
     }
 
-    /// <summary>Finds the common type of COALESCE's arguments, in order.</summary>
-    private DatabaseType CoalesceGroupType(SqlFunctionCallExpression call, IReadOnlyList<SqlCatalogColumn> columns,
+    /// <summary>Finds the common type of the arguments in order.</summary>
+    private DatabaseType CommonArgumentType(SqlFunctionCallExpression call, IReadOnlyList<SqlCatalogColumn> columns,
         SqlExpressionEvaluator evaluator)
     {
         var resolved = evaluator.StaticTypeOf(call);
@@ -701,7 +701,7 @@ internal sealed partial class SqlPlanner
         SqlArray => DatabaseType.Array,
         sbyte => DatabaseType.Int8, short => DatabaseType.Int16, int => DatabaseType.Int32, long => DatabaseType.Int64,
         float => DatabaseType.Float32, double => DatabaseType.Float64, decimal => DatabaseType.Decimal,
-        string => DatabaseType.String, bool => DatabaseType.Boolean, byte[] => DatabaseType.Binary,
+        string or SqlEnumValue => DatabaseType.String, bool => DatabaseType.Boolean, byte[] => DatabaseType.Binary,
         DateOnly => DatabaseType.Date, TimeOnly => DatabaseType.Time, DateTime => DatabaseType.DateTime,
         DateTimeOffset => DatabaseType.DateTimeOffset, TimeSpan => DatabaseType.TimeSpan, Guid => DatabaseType.Guid,
         _ => DatabaseType.Null,

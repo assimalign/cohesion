@@ -49,6 +49,8 @@ internal static class SqlSystemViews
             Text("IS_BUILT_IN"), Text("IS_SQL_DEFINED"), Text("OWNER", true), Text("OWNING_SCHEMA", true)),
         Cohesion("TYPES", Text("TYPE_NAME"), Text("BASE_TYPE"), Text("IS_DOMAIN"), Text("IS_SQL_DEFINED"),
             Text("OWNER", true), Text("OWNING_SCHEMA", true)),
+        Cohesion("ENUM_LABELS", Text("TYPE_NAME"), Text("LABEL"), Number("POSITION"),
+            Text("OWNER"), Text("OWNING_SCHEMA", true)),
         Cohesion("DOMAINS", Text("DOMAIN_NAME"), Text("BASE_TYPE"), Text("IS_SQL_DEFINED"),
             Text("OWNER", true), Text("OWNING_SCHEMA", true)),
     ];

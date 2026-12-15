@@ -109,10 +109,14 @@ public sealed partial class SqlQueryParser : QueryParser
             (IsAtEnd(ref lexer) || lexer.Current.Type == TokenType.Semicolon);
         int firstTokenPosition = lexer.Current.Position;
         string firstToken = CurrentText(ref lexer);
+        // Only standalone queries admit VALUES as a query operand. Other statements
+        // have their own source grammar, including INSERT VALUES and FROM (VALUES ...).
+        _allowValuesQuery = lexer.Current.Type == TokenType.LeftParen || IsKeyword(ref lexer, "SELECT") || IsKeyword(ref lexer, "VALUES");
         bool cursorLock = IsWord(ref lexer, "DECLARE") && RejectLockingCursor(lexer);
         SqlQueryExpression expression;
 
-        if (IsWord(ref lexer, "COPY")) { expression = ParseCopy(ref lexer); }
+        if (_allowValuesQuery) { expression = ParseQueryExpression(ref lexer, topLevel: true); }
+        else if (IsWord(ref lexer, "COPY")) { expression = ParseCopy(ref lexer); }
         else if (IsWord(ref lexer, "SET") && NextWord(lexer, "CONSTRAINTS"))
         {
             expression = ParseSetConstraints(ref lexer);
@@ -141,10 +145,6 @@ public sealed partial class SqlQueryParser : QueryParser
             else if (keyword.Equals("EXPLAIN", StringComparison.OrdinalIgnoreCase))
             {
                 expression = ParseExplain(ref lexer);
-            }
-            else if (keyword.Equals("SELECT", StringComparison.OrdinalIgnoreCase))
-            {
-                expression = ParseQueryExpression(ref lexer, topLevel: true);
             }
             else if (keyword.Equals("INSERT", StringComparison.OrdinalIgnoreCase))
             {
@@ -192,10 +192,6 @@ public sealed partial class SqlQueryParser : QueryParser
                 // consume remaining tokens so we track semicolons
                 ConsumeRemaining(ref lexer);
             }
-        }
-        else if (lexer.Current.Type == TokenType.LeftParen)
-        {
-            expression = ParseQueryExpression(ref lexer, topLevel: true);
         }
         else if (IsWord(ref lexer, "START"))
         {
@@ -360,6 +356,7 @@ public sealed partial class SqlQueryParser : QueryParser
 
     private bool _sawSemicolon;
     private bool _sawUnrecognizedCharacter;
+    private bool _allowValuesQuery;
     private int _lastTokenEnd;
     private int _targetListDiagnostic = -1;
     private (int Position, int DiagnosticCount)? _mergeSourceRecovery;

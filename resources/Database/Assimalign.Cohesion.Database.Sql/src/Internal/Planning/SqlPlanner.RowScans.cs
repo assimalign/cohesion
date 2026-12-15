@@ -67,6 +67,7 @@ internal sealed partial class SqlPlanner
         {
             var type = DatabaseType.Null;
             DatabaseTypeInfo? facets = null;
+            SqlEnumDefinition? enumType = null;
             string? domain = null;
             for (int i = 0; i < rows.Length; i++)
             {
@@ -74,6 +75,7 @@ internal sealed partial class SqlPlanner
                 type = evaluator.CombineRowType(type, cell);
                 var info = evaluator.OutputTypeInfo(cell);
                 var name = evaluator.OutputDomainName(cell);
+                if (name is not null && _functions.Types.HasEnums) { enumType ??= _functions.Types.Find(name)?.Enum; }
                 if (i == 0) { facets = info; domain = name; }
                 else
                 {
@@ -92,6 +94,11 @@ internal sealed partial class SqlPlanner
             for (int i = 0; i < rows.Length; i++)
             {
                 rows[i][column] = evaluator.BindRowValue(source.Rows[i][column], type, out var candidate);
+                if (enumType is not null)
+                {
+                    rows[i][column] = evaluator.BindEnum(source.Rows[i][column], rows[i][column], enumType);
+                    domain ??= enumType.Name;
+                }
                 if ((facets?.ElementType?.Type ?? type) is DatabaseType.Character or DatabaseType.String) { collation = SqlCollationCandidate.Fold(collation, candidate); }
             }
             columns[column] = new SqlCatalogColumn("column" + (column + 1).ToString(CultureInfo.InvariantCulture),

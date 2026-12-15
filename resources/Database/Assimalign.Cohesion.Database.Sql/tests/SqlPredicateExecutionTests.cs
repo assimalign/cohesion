@@ -56,6 +56,35 @@ public sealed class SqlPredicateExecutionTests
         rows.ShouldHaveSingleItem().ShouldBe(new object?[] { isTrue, !isTrue, isFalse, !isFalse, isUnknown, !isUnknown });
     }
 
+    [Theory(DisplayName = "Cohesion Test [Sql] - BETWEEN with a NULL bound matches PostgreSQL 16 for INT and TEXT joins")]
+    [InlineData("n", "2")]
+    [InlineData("t", "'m'")]
+    public async Task Execute_BetweenNullBound_ShouldCombineBothComparisons(string column, string pivot)
+    {
+        await using var engine = CreateEngine();
+        var db = await engine.CreateDatabaseAsync("db");
+        await using var session = await db.CreateSessionAsync();
+        await ExecuteAsync(session, "CREATE TABLE bounds(id INT PRIMARY KEY, n INT, t TEXT)");
+        await ExecuteAsync(session, "INSERT INTO bounds VALUES (1,3,'z'),(2,NULL,NULL),(3,2,'m'),(4,1,'a')");
+        string x = "x." + column, y = "y." + column;
+        var rows = await RowsAsync(session, $"""
+            SELECT x.id, {x} BETWEEN {y} AND {pivot}, {x} NOT BETWEEN {y} AND {pivot},
+                   {x} BETWEEN {pivot} AND {y}, {x} NOT BETWEEN {pivot} AND {y}
+            FROM bounds x CROSS JOIN bounds y WHERE y.id=2 ORDER BY x.id
+            """);
+        rows.Count.ShouldBe(4);
+        rows[0].ShouldBe([1, false, true, null, null]);
+        rows[1].ShouldBe([2, null, null, null, null]);
+        rows[2].ShouldBe([3, null, null, null, null]);
+        rows[3].ShouldBe([4, null, null, false, true]);
+        var symmetric = await RowsAsync(session, $"""
+            SELECT {x} BETWEEN SYMMETRIC {y} AND {pivot}, {x} NOT BETWEEN SYMMETRIC {pivot} AND {y}
+            FROM bounds x CROSS JOIN bounds y WHERE y.id=2
+            """);
+        symmetric.Count.ShouldBe(4);
+        foreach (var row in symmetric) { row.ShouldBe([null, null]); }
+    }
+
     [Theory(DisplayName = "Cohesion Test [Sql] - Predicates: every PostgreSQL precedence boundary executes")]
     [InlineData("TRUE OR FALSE AND FALSE", true)]
     [InlineData("TRUE AND NOT FALSE", true)]
@@ -327,7 +356,7 @@ public sealed class SqlPredicateExecutionTests
         var error = await Should.ThrowAsync<SqlDataStorageFormatException>(async () => await reopened.OpenDatabaseAsync("db", CancellationToken.None));
         // Assert
         error.Message.ShouldContain("uses data-storage format 24", Case.Sensitive);
-        error.Message.ShouldContain("supports only format 44", Case.Sensitive);
+        error.Message.ShouldContain("supports only format 45", Case.Sensitive);
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql] - Persisted predicates: equality distinguishes truth, negation and ESCAPE")]

@@ -2285,6 +2285,11 @@ internal sealed partial class SqlPlanExecutor
             {
                 value = column.Type.Type == DatabaseType.Character ? character.Value : character.Text;
             }
+            if (column.Enum is { } definition) { return definition.Convert(value); }
+            if (value is SqlEnumValue && column.Type.Type is not (DatabaseType.String or DatabaseType.Character))
+            {
+                throw SqlEnumOperations.Mismatch();
+            }
             if (column.Type.Type == DatabaseType.Array) { return SqlArray.ConvertTo(value, column.Type, explicitCast); }
             if (value is SqlArray) { throw SqlArray.Invalid(); }
             object converted = column.Type.Type switch

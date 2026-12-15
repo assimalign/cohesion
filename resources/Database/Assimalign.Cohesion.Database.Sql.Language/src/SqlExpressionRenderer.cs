@@ -33,6 +33,13 @@ namespace Assimalign.Cohesion.Database.Sql.Language;
 /// </remarks>
 public static partial class SqlExpressionRenderer
 {
+    internal static string Render(SqlCreateEnumExpression query)
+        => "CREATE TYPE " + Identifier(query.Name) + " AS ENUM (" +
+            string.Join(", ", query.Labels.Select(label => "'" + label.Replace("'", "''") + "'")) + ")";
+
+    internal static string Render(SqlDropTypeExpression query)
+        => "DROP TYPE " + (query.IfExists ? "IF EXISTS " : "") + string.Join(", ", query.Names.Select(Identifier)) + " RESTRICT";
+
     /// <summary>Renders an ALTER COLUMN TYPE, generation, identity or ADD CONSTRAINT operation as canonical SQL without a terminator.</summary>
     /// <param name="query">The parsed statement.</param>
     /// <returns>The canonical alteration.</returns>

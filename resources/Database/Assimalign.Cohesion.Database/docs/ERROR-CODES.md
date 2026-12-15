@@ -228,12 +228,12 @@ structured-carrier messages remain unprefixed.
 | COHSQLE011 | CS02011 | Values/types |
 | COHSQLE012 | CS02012 | Values/types |
 | COHSQLE018 | CS02018 | Invalid ordering ordinal, CAST declaration or row count. A NULL, negative or noninteger count names LIMIT, OFFSET, FETCH or TOP |
-| COHSQLE022 | CS02022 | Values/types |
+| COHSQLE022 | CS02022 | Invalid text representation, including an unknown enum label (22P02) |
 | COHSQLE034 | CS02034 | A LIKE, ILIKE or SIMILAR TO escape is neither empty nor one Unicode scalar, or a LIKE or ILIKE pattern ends with its escape character |
 | COHSQLE046 | CS02046 | Values/types |
 | COHSQLE047 | CS02047 | Values/types |
 | COHSQLE048 | CS02048 | Values/types |
-| COHSQLE055 | CS02055 | Values/types |
+| COHSQLE055 | CS02055 | Incompatible types, including distinct enums (42804) |
 | COHSQLE062 | CS02062 | Values/types |
 | COHSQLE063 | CS02063 | Values/types |
 | New (#1447) | CS02064 | Values/types — ALTER COLUMN TYPE old value, USING result, dependent DEFAULT or generation expression has no assignment cast (42804) |
@@ -269,6 +269,8 @@ structured-carrier messages remain unprefixed.
 | New (#1798) | CS02094 | Invalid SQL/JSON datetime method input, source type or time precision, or a datetime outside the JSON rendering range (22031/22008) |
 | New (#1798) | CS02095 | A SQL/JSON datetime conversion or comparison requires a session time zone (0A000) |
 | New (#1796) | CS02096 | Malformed one-dimensional array input, incompatible element types, an empty constructor without a cast, or an unsupported CLR array parameter shape |
+| New | CS02110 | An enum label exceeds 63 UTF-8 bytes or contains a zero byte (42602). |
+| New | CS02111 | No enum order key fits between the neighbors within 32 bytes (54000). |
 | COHSQLE024 | CS03024 | Schema/constraints |
 | COHSQLE025 | CS03025 | Schema/constraints |
 | COHSQLE027 | CS03027 | Schema/constraints |
@@ -281,7 +283,7 @@ structured-carrier messages remain unprefixed.
 | COHSQLE038 | CS03038 | Schema/constraints |
 | COHSQLE039 | CS03039 | A foreign-key check fails at the statement, SET CONSTRAINTS IMMEDIATE, or commit (23503) |
 | COHSQLE049 | CS03049 | Schema/constraints |
-| COHSQLE050 | CS03050 | Schema/constraints |
+| COHSQLE050 | CS03050 | Duplicate definition, including a repeated enum label |
 | COHSQLE053 | CS03053 | Schema/constraints |
 | COHSQLE054 | CS03054 | Invalid foreign-key definition, including actions that would assign a generated referencing column. |
 | COHSQLE056 | CS03056 | A dependent schema object prevents the requested column change, including DROP or TYPE on a generation input of either kind. A joint migration that would remove or retype a generated column or its inputs, or rewrite their table, reports this dependency under CS03105. This includes a joint migration removing a column from a retained INCLUDE index and a SQL column drop retiring a unique index required by a foreign key. |

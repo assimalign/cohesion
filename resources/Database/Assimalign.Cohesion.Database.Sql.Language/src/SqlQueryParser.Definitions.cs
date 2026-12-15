@@ -367,6 +367,49 @@ public sealed partial class SqlQueryParser
         return new SqlDropFunctionExpression(name, types, Location.Create(1, 1, pos, _lastTokenEnd));
     }
 
+    private SqlCreateEnumExpression ParseCreateType(ref TokenLexer lexer, int pos)
+    {
+        Advance(ref lexer);
+        string name = ParseDefinitionName(ref lexer, "a type name");
+        ExpectKeyword(ref lexer, "AS", "AS ENUM");
+        if (IsWord(ref lexer, "ENUM")) { Advance(ref lexer); }
+        else { AddExpectedDiagnostic(ref lexer, "ENUM"); }
+        var labels = new List<string>();
+        if (Expect(ref lexer, TokenType.LeftParen, "'('") && lexer.Current.Type != TokenType.RightParen)
+        {
+            while (true)
+            {
+                if (lexer.Current.Type != TokenType.String)
+                {
+                    AddExpectedDiagnostic(ref lexer, "an enum label in single quotes");
+                    break;
+                }
+                labels.Add(UnquoteStringLiteral(CurrentText(ref lexer)));
+                Advance(ref lexer);
+                if (lexer.Current.Type != TokenType.Comma) { break; }
+                Advance(ref lexer);
+            }
+        }
+        Expect(ref lexer, TokenType.RightParen, "')'");
+        return new SqlCreateEnumExpression(name, labels, Location.Create(1, 1, pos, _lastTokenEnd));
+    }
+
+    private SqlDropTypeExpression ParseDropType(ref TokenLexer lexer, int pos)
+    {
+        Advance(ref lexer);
+        bool ifExists = ParseExistenceGuard(ref lexer, notExists: false);
+        var names = new List<string>();
+        while (true)
+        {
+            names.Add(ParseDefinitionName(ref lexer, "a type name"));
+            if (lexer.Current.Type != TokenType.Comma) { break; }
+            Advance(ref lexer);
+        }
+        if (IsWord(ref lexer, "RESTRICT")) { Advance(ref lexer); }
+        else if (IsWord(ref lexer, "CASCADE")) { RejectIdentityConstruct(ref lexer, "DROP TYPE CASCADE"); }
+        return new SqlDropTypeExpression(names, ifExists, Location.Create(1, 1, pos, _lastTokenEnd));
+    }
+
     private SqlCreateDomainExpression ParseCreateDomain(ref TokenLexer lexer, int pos)
     {
         Advance(ref lexer);

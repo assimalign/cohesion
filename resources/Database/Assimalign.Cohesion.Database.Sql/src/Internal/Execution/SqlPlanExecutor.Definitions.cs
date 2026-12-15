@@ -41,6 +41,34 @@ internal sealed partial class SqlPlanExecutor
                 await SelfCommitAsync(statement, (statement.ScriptReceipt is null ? _catalog.CreateFunctionAsync(definition, cancellationToken) : _catalog.CreateFunctionAsync(definition, statement.ScriptReceipt, cancellationToken))).ConfigureAwait(false);
                 break;
             }
+            case SqlCreateEnumExpression create:
+            {
+                var definition = SqlDefinitionBinder.Declare(create, environment, statement.ProvisioningSchema);
+                await SelfCommitAsync(statement, statement.ScriptReceipt is null
+                    ? _catalog.CreateDomainAsync(definition, cancellationToken)
+                    : _catalog.CreateDomainAsync(definition, statement.ScriptReceipt, cancellationToken)).ConfigureAwait(false);
+                break;
+            }
+            case SqlDropTypeExpression drop:
+            {
+                var names = new List<string>();
+                foreach (string name in drop.Names.Distinct(StringComparer.OrdinalIgnoreCase))
+                {
+                    var type = _catalog.Domains.FirstOrDefault(item => item.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
+                    if (type?.Enum is null)
+                    {
+                        if (drop.IfExists && environment.Types.Find(name) is null) { continue; }
+                        throw new SqlPlanningException("CS01052", string.Format(System.Globalization.CultureInfo.CurrentCulture,
+                            ErrorMessages.EnumTypeMissing, name), drop.Location);
+                    }
+                    CheckDefinitionOwner(type.Name, type.Owner, type.OwningSchema, statement);
+                    EnsureNoDependents(SqlDefinitionBinder.DomainKey(name));
+                    names.Add(type.Name);
+                }
+                await SelfCommitAsync(statement, _catalog.DropEnumsAsync(names, SqlDefinitionBinder.DropTypeKey(drop.Names),
+                    statement.ScriptReceipt, cancellationToken)).ConfigureAwait(false);
+                break;
+            }
             case SqlCreateDomainExpression create:
             {
                 var definition = SqlDefinitionBinder.Declare(create, environment, _catalog.DefaultCollation, statement.ProvisioningSchema);
@@ -69,7 +97,7 @@ internal sealed partial class SqlPlanExecutor
             }
             case SqlDropDomainExpression drop:
             {
-                var definition = _catalog.Domains.FirstOrDefault(domain => domain.Name.Equals(drop.Name, StringComparison.OrdinalIgnoreCase));
+                var definition = _catalog.Domains.FirstOrDefault(domain => domain.Enum is null && domain.Name.Equals(drop.Name, StringComparison.OrdinalIgnoreCase));
                 if (definition is null)
                 {
                     if (environment.Types.Find(drop.Name) is not null)

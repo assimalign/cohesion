@@ -36,6 +36,22 @@ internal sealed partial class SqlExpressionEvaluator
 
     private object? EvaluateSpecialForm(SqlBoundSpecialForm form, object?[] row, bool copySharedBinary)
     {
+        if (form.Name is "GREATEST" or "LEAST")
+        {
+            var collation = form.Collation.Resolve(_subqueryValues);
+            int direction = form.Name == "GREATEST" ? 1 : -1;
+            object? best = null;
+            foreach (var argument in form.Arguments)
+            {
+                var value = EvaluateCore(argument, row);
+                if (value is null) { continue; }
+                if (best is null || Math.Sign(Compare(value, best, collation)) == direction)
+                {
+                    best = value;
+                }
+            }
+            return Deliver(best, copySharedBinary);
+        }
         object? first = EvaluateCore(form.Arguments[0], row);
         object? second = EvaluateCore(form.Arguments[1], row);
         if (form.Name == "EXTRACT")

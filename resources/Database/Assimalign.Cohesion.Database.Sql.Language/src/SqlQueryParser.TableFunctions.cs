@@ -98,6 +98,15 @@ public sealed partial class SqlQueryParser
 
     private SqlValuesReference ParseValuesReference(ref TokenLexer lexer, bool lateral)
     {
+        var rows = ParseValuesRows(ref lexer);
+        SkipToClosingParenthesis(ref lexer);
+        string? alias = ParseSourceAlias(ref lexer, allowAnonymousList: false, out _);
+        return new SqlValuesReference(rows, lateral, alias,
+            alias is not null && lexer.Current.Type == TokenType.LeftParen ? ParseSourceColumns(ref lexer) : []);
+    }
+
+    private IReadOnlyList<IReadOnlyList<SqlExpression>> ParseValuesRows(ref TokenLexer lexer)
+    {
         var rows = new List<IReadOnlyList<SqlExpression>>();
         do
         {
@@ -117,10 +126,7 @@ public sealed partial class SqlQueryParser
             }
             rows.Add(row.AsReadOnly());
         } while (lexer.Current.Type == TokenType.Comma);
-        SkipToClosingParenthesis(ref lexer);
-        string? alias = ParseSourceAlias(ref lexer, allowAnonymousList: false, out _);
-        return new SqlValuesReference(rows.AsReadOnly(), lateral, alias,
-            alias is not null && lexer.Current.Type == TokenType.LeftParen ? ParseSourceColumns(ref lexer) : []);
+        return rows.AsReadOnly();
     }
 
     private string? ParseSourceAlias(ref TokenLexer lexer, bool allowAnonymousList, out bool anonymousList)

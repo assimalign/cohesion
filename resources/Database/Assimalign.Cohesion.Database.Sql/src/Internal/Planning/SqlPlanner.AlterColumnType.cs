@@ -47,6 +47,10 @@ internal sealed partial class SqlPlanner
     {
         int ordinal = FindColumnOrdinal(table, column.Name);
         var previous = table.Columns[ordinal];
+        if (previous.Enum is not null || target.Enum is not null)
+        {
+            throw new SqlPlanningException("CK00001", ErrorMessages.EnumAlterUnsupported);
+        }
         var scope = new SqlExpressionEvaluator(table.Columns, _parameters, defaultCollation: _catalog.DefaultCollation,
             functions: _functions, cancellationToken: _cancellationToken,
             relation: reference);

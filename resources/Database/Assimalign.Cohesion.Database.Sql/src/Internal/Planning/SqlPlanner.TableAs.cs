@@ -49,7 +49,8 @@ internal sealed partial class SqlPlanner
                     return new SqlCatalogColumn(column.Name,
                         column.Type.Type == DatabaseType.Null ? new DatabaseTypeInfo(DatabaseType.String) : column.Type,
                         defaultLiteral: defaultLiteral, collation: column.Collation, domainName: column.DomainName,
-                        defaultFunctionCalls: domainDefinition?.DefaultFunctionCalls ?? DefaultCalls(defaultLiteral));
+                        defaultFunctionCalls: domainDefinition?.DefaultFunctionCalls ?? DefaultCalls(defaultLiteral))
+                        { Enum = column.DomainName is { } name ? _functions.Types.Find(name)?.Enum : null };
                 }).ToArray();
             return new(schema, create.Table.TableName, columns, child, create.WithData, create.IfNotExists);
         }

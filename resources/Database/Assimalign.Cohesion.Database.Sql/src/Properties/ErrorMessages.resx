@@ -1131,7 +1131,7 @@
   <data name="GroupingSetsNesting" xml:space="preserve"><value>GROUPING SETS cannot be nested inside ROLLUP or CUBE.</value></data>
   <data name="WindowFrameWorkLimit" xml:space="preserve"><value>Window frame recomputation exceeded the statement limit of {0} input visits.</value></data>
   <data name="RecursiveReaderCountExceeded" xml:space="preserve"><value>The CTE '{0}' opened more readers than its execution plan counted.</value></data>
-  <data name="AlternativesMismatch" xml:space="preserve"><value>CASE/COALESCE alternatives require compatible types; found {0} and {1}.</value></data>
+  <data name="AlternativesMismatch" xml:space="preserve"><value>This expression requires compatible types but received {0} and {1}.</value></data>
   <data name="JointIndexShapeInvalid" xml:space="preserve">
     <value>A prepared migration source index has invalid page geometry or ownership.</value>
   </data>
@@ -1227,4 +1227,13 @@
   <data name="ArrayUnsupported" xml:space="preserve"><value>This operation does not support SQL arrays.</value></data>
   <data name="EmptyArray" xml:space="preserve"><value>An empty ARRAY constructor requires an explicit array cast.</value></data>
   <data name="InvalidArrayParameter" xml:space="preserve"><value>Invalid SQL array cell for parameter '{0}'.</value></data>
+  <data name="EnumCatalogInvalid" xml:space="preserve"><value>Invalid enum label identifier, text or order key.</value></data>
+  <data name="EnumLabelInvalid" xml:space="preserve"><value>An enum label must contain at most 63 UTF-8 bytes and no zero byte.</value></data>
+  <data name="EnumLabelDuplicate" xml:space="preserve"><value>Duplicate enum label '{0}'.</value></data>
+  <data name="EnumOrderLimit" xml:space="preserve"><value>The enum order key would exceed 32 bytes.</value></data>
+  <data name="EnumLabelUnknown" xml:space="preserve"><value>Invalid input value for enum {0} (22P02) — '{1}'.</value></data>
+  <data name="EnumMismatch" xml:space="preserve"><value>An enum requires a label or a value of the same enum type.</value></data>
+  <data name="EnumTypeMissing" xml:space="preserve"><value>Enum type '{0}' does not exist.</value></data>
+  <data name="EnumAlterUnsupported" xml:space="preserve"><value>Changing the type of an enum column or converting a column to an enum is unsupported.</value></data>
+  <data name="EnumColumnUnsupported" xml:space="preserve"><value>SQL enum columns are unsupported in compiled schemas.</value></data>
 </root>
