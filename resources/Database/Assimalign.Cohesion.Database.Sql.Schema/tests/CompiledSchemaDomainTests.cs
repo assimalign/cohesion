@@ -93,6 +93,9 @@ public sealed class CompiledSchemaDomainTests
     [InlineData("email; DROP TABLE x")]
     [InlineData("1email")]
     [InlineData("VARCHAR(x)")]
+    [InlineData("INTEGER[]")]
+    [InlineData("TEXT ARRAY")]
+    [InlineData("VARCHAR(8)[]")]
     [InlineData("DECIMAL(18, 2, 1)")]
     [InlineData("\"email\"")]
     public void Column_WithMalformedSqlType_ShouldBeRefused(string sqlType)

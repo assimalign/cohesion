@@ -34,6 +34,12 @@ public sealed class KeyValueCatalogClientTests
         ("is_unique", (byte)DatabaseType.Boolean),
     ];
 
+    private static readonly (string Name, byte Type)[] _statisticsColumns =
+    [
+        ("entry_count", (byte)DatabaseType.Int64),
+        ("approximate_bytes", (byte)DatabaseType.Int64),
+    ];
+
     private static readonly (string Name, byte Type)[] _functionColumns =
     [
         ("name", (byte)DatabaseType.String),
@@ -181,6 +187,86 @@ public sealed class KeyValueCatalogClientTests
         await peer.WaitAsync(token);
     }
 
+    [Theory(DisplayName = "Cohesion Test [KeyValuePair.Client] - A listing-only peer gets no statistics request and can still serve KEYSPACES")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task GetStatisticsAsync_OlderPeer_ShouldRefuseBeforeSending(bool tcp)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+        var token = timeout.Token;
+        await using var listener = CreateListener(tcp);
+        await listener.BindAsync(token);
+        await using var client = CreateClient(listener);
+        var family = new ProtocolMessageFamily("KeyValuePair",
+            [new ProtocolCapability("keyvaluepair.function-list", 64)], null, 5, 6, 7, 8, 9, 64);
+        Task peer = ServeAsync(listener, family, async channel =>
+        {
+            await ExpectKeySpacesAsync(channel, token);
+            await WriteResultAsync(channel, _keySpaceColumns, KeySpaceRow(), token);
+        }, token);
+        await using var connection = await client.ConnectAsync(token);
+
+        var error = await Should.ThrowAsync<KeyValueClientException>(async () => await connection.GetStatisticsAsync(token));
+
+        error.Kind.ShouldBe(KeyValueClientErrorKind.UnsupportedCapability);
+        error.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
+        error.ConnectionUsable.ShouldBeTrue();
+        connection.IsOpen.ShouldBeTrue();
+        (await connection.GetKeySpacesAsync(token)).ShouldHaveSingleItem().DatabaseName.ShouldBe(databaseName);
+        await peer.WaitAsync(token);
+    }
+
+    [Theory(DisplayName = "Cohesion Test [KeyValuePair.Client] - Invalid statistics results are fully consumed before refusal")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task GetStatisticsAsync_MalformedResults_ShouldKeepConnection(bool tcp)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+        var token = timeout.Token;
+        await using var listener = CreateListener(tcp);
+        await listener.BindAsync(token);
+        await using var client = CreateClient(listener);
+        var wrongType = _statisticsColumns.ToArray();
+        wrongType[0].Type = (byte)DatabaseType.Int32;
+        (IReadOnlyList<(string Name, byte Type)> Columns, object?[] Row, int Count, long Affected)[] malformed =
+        [
+            (_statisticsColumns.Reverse().ToArray(), [1L, 2L], 1, -1),
+            (wrongType, [1L, 2L], 1, -1),
+            (_statisticsColumns, [1L], 1, -1),
+            (_statisticsColumns, [1, 2L], 1, -1),
+            (_statisticsColumns, [1L, null], 1, -1),
+            (_statisticsColumns, [-1L, 2L], 1, -1),
+            (_statisticsColumns, [1L, -2L], 1, -1),
+            (_statisticsColumns, [1L, 2L], 0, -1),
+            (_statisticsColumns, [1L, 2L], 2, -1),
+            (_statisticsColumns, [1L, 2L], 1, 0),
+        ];
+        Task peer = ServeAsync(listener, KeyValueProtocol.Family, async channel =>
+        {
+            foreach (var (columns, row, count, affected) in malformed)
+            {
+                await ExpectStatisticsAsync(channel, token);
+                await WriteResultAsync(channel, columns, row, token, affected, count);
+            }
+
+            await ExpectStatisticsAsync(channel, token);
+            await WriteResultAsync(channel, _statisticsColumns, [3_000_000_000L, 10_000_000_000L], token);
+        }, token);
+        await using var connection = await client.ConnectAsync(token);
+
+        for (int index = 0; index < malformed.Length; index++)
+        {
+            var error = await Should.ThrowAsync<KeyValueClientException>(async () => await connection.GetStatisticsAsync(token));
+            error.Kind.ShouldBe(KeyValueClientErrorKind.MalformedResult);
+            error.ConnectionUsable.ShouldBeTrue();
+            connection.IsOpen.ShouldBeTrue();
+        }
+
+        var result = await connection.GetStatisticsAsync(token);
+        (result.EntryCount, result.ApproximateBytes).ShouldBe((3_000_000_000L, 10_000_000_000L));
+        await peer.WaitAsync(token);
+    }
+
     private static ValueTask<KeyValueDatabaseEngine> BuildEngineAsync(string root, bool registerFunctions, CancellationToken token)
     {
         var builder = KeyValueDatabaseEngine.CreateBuilder("catalog");
@@ -212,24 +298,42 @@ public sealed class KeyValueCatalogClientTests
         var rolledBack = "rolled-back"u8.ToArray();
         var value = "updated"u8.ToArray();
 
+        await AssertStatisticsAsync(reopened ? 1 : 0, reopened ? 11 : 0);
         if (!reopened)
         {
-            await connection.PutAsync(kept, "initial"u8.ToArray(), token);
+            await connection.PutAsync(kept, "old"u8.ToArray(), token);
+            await AssertStatisticsAsync(1, 7);
             await connection.PutAsync(kept, value, token);
+            await AssertStatisticsAsync(1, 11);
             await connection.PutAsync(removed, value, token);
+            await AssertStatisticsAsync(2, 25);
             (await connection.TryDeleteAsync(removed, token)).ShouldBeTrue();
+            await AssertStatisticsAsync(1, 11);
+            (await connection.TryDeleteAsync(removed, token)).ShouldBeFalse();
+            await AssertStatisticsAsync(1, 11);
             await AssertCatalogRowsAsync(session, connection, registerFunctions, token);
 
             await using var transaction = await session.BeginTransactionAsync(token);
             await database.PutAsync(session, rolledBack, value, cancellationToken: token);
             await AssertCatalogRowsAsync(session, connection, registerFunctions, token);
+            (await connection.GetStatisticsAsync(token)).EntryCount.ShouldBe(1);
             await transaction.RollbackAsync(token);
+            await AssertStatisticsAsync(1, 11);
             await AssertCatalogRowsAsync(session, connection, registerFunctions, token);
         }
 
         (await connection.GetAsync(kept, token)).ShouldNotBeNull().Value.ToArray().ShouldBe(value);
         (await connection.ExistsAsync(removed, token)).ShouldBeFalse();
         (await connection.ExistsAsync(rolledBack, token)).ShouldBeFalse();
+
+        async Task AssertStatisticsAsync(long entries, long bytes)
+        {
+            var expected = (await ReadRowsAsync(session, new KeyValueStatisticsRequest(),
+                row => (row.GetInt64(0), row.GetInt64(1)), token)).ShouldHaveSingleItem();
+            expected.ShouldBe((entries, bytes));
+            var actual = await connection.GetStatisticsAsync(token);
+            (actual.EntryCount, actual.ApproximateBytes).ShouldBe(expected);
+        }
     }
 
     private static async Task AssertCatalogRowsAsync(KeyValueDatabaseSession session, KeyValueConnection connection,
@@ -237,7 +341,7 @@ public sealed class KeyValueCatalogClientTests
     {
         var keySpaces = await ReadRowsAsync(session, new KeyValueKeySpacesRequest(),
             row => (row.GetString(0), row.GetInt64(1), row.GetInt32(2), row.GetString(3), row.GetString(4), row.GetBoolean(5)), token);
-        keySpaces.ShouldHaveSingleItem().ShouldBe((databaseName, 1L, 3, "key", "BTree", true));
+        keySpaces.ShouldHaveSingleItem().ShouldBe((databaseName, 1L, 4, "key", "BTree", true));
         var clientSpaces = await connection.GetKeySpacesAsync(token);
         clientSpaces.Select(row => ((string?)row.DatabaseName, row.KeySpaceId, row.EntrySpaceFormatVersion,
             (string?)row.PrimaryIndexName, (string?)row.IndexKind, row.IsUnique)).ShouldBe(keySpaces);
@@ -302,6 +406,7 @@ public sealed class KeyValueCatalogClientTests
         startup.Type.ShouldBe(ProtocolMessageType.Startup);
         var offer = ProtocolStartupMessage.Decode(startup.Payload.Span);
         offer.Capabilities.ShouldContain("keyvaluepair.function-list");
+        offer.Capabilities.ShouldContain("keyvaluepair.statistics");
         await WriteFrameAsync(channel, ProtocolMessageType.Authenticate, ReadOnlyMemory<byte>.Empty, token);
         (await channel.Reader.ReadFrameAsync(token)).ShouldNotBeNull().Type.ShouldBe(ProtocolMessageType.AuthenticateResponse);
         var ready = channel.Negotiate(offer.Version, offer.Capabilities);
@@ -325,10 +430,17 @@ public sealed class KeyValueCatalogClientTests
         frame.Payload.IsEmpty.ShouldBeTrue();
     }
 
-    private static object?[] KeySpaceRow() => [databaseName, 1L, 3, "key", "BTree", true];
+    private static async Task ExpectStatisticsAsync(ProtocolChannel channel, CancellationToken token)
+    {
+        var frame = (await channel.Reader.ReadFrameAsync(token)).ShouldNotBeNull();
+        frame.Type.ShouldBe((ProtocolMessageType)KeyValueProtocolMessageType.Statistics);
+        frame.Payload.IsEmpty.ShouldBeTrue();
+    }
+
+    private static object?[] KeySpaceRow() => [databaseName, 1L, 4, "key", "BTree", true];
 
     private static async Task WriteResultAsync(ProtocolChannel channel, IReadOnlyList<(string Name, byte Type)> columns,
-        object?[] row, CancellationToken token, long affected = -1)
+        object?[] row, CancellationToken token, long affected = -1, int rowCount = 1)
     {
         var header = new ProtocolResultHeaderMessage(columns);
         await WriteFrameAsync(channel, (ProtocolMessageType)KeyValueProtocolMessageType.ResultHeader, header.Encode(), token);
@@ -337,7 +449,10 @@ public sealed class KeyValueCatalogClientTests
         {
             DatabaseValueCodec.Append(writer, value);
         }
-        await WriteFrameAsync(channel, (ProtocolMessageType)KeyValueProtocolMessageType.ResultRow, writer.ToArray(), token);
+        for (int index = 0; index < rowCount; index++)
+        {
+            await WriteFrameAsync(channel, (ProtocolMessageType)KeyValueProtocolMessageType.ResultRow, writer.ToArray(), token);
+        }
         await WriteFrameAsync(channel, (ProtocolMessageType)KeyValueProtocolMessageType.ResultComplete,
             new ProtocolResultCompleteMessage(affected).Encode(), token);
     }

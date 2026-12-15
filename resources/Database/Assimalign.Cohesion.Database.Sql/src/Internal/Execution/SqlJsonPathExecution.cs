@@ -20,7 +20,7 @@ internal sealed class SqlJsonPathExecution : IDisposable
     // Only a statement using regex replaces its direct metrics reference with a cache.
     // Both scalar facilities continue charging the same ledger, and JSON-only scopes keep their size.
     private object? _ledger;
-    private SqlStatementMetrics? Metrics => _ledger is SqlRegexCache cache ? cache.Metrics : (SqlStatementMetrics?)_ledger;
+    private SqlStatementMetrics? Metrics => _ledger is SqlRegexCache cache ? cache.Metrics : _ledger as SqlStatementMetrics;
     private readonly long _budget;
     private readonly CancellationToken _cancellationToken;
     private long _reserved;
@@ -54,8 +54,8 @@ internal sealed class SqlJsonPathExecution : IDisposable
         => _statements.TryGetValue(metrics, out var work) ? work._ledger as SqlRegexCache : null;
 
     internal SqlJsonPathExecution(SqlStatementMetrics? metrics = null, long budget = 64L * 1024 * 1024,
-        CancellationToken cancellationToken = default)
-    { _ledger = metrics; _budget = budget; _cancellationToken = cancellationToken; _previous = Current; }
+        CancellationToken cancellationToken = default, SqlJsonPathExecution? constructorStatement = null)
+    { _ledger = constructorStatement is null ? metrics : constructorStatement; _budget = budget; _cancellationToken = cancellationToken; _previous = Current; }
 
     internal static SqlJsonPathExecution? Current => _current.Value;
     internal static bool IsStatement(SqlStatementMetrics metrics) => Current?.Metrics == metrics;
@@ -74,6 +74,7 @@ internal sealed class SqlJsonPathExecution : IDisposable
     internal long Reserved => _reserved;
     internal long Retained => _retained;
     internal void Enter() { _previous = Current; _current.Value = this; }
+    internal CancellationToken CancellationToken => _cancellationToken;
     internal void CheckCancellation() => _cancellationToken.ThrowIfCancellationRequested();
     internal void Visit() => Visit(1);
     internal void Visit(long units)
@@ -88,8 +89,32 @@ internal sealed class SqlJsonPathExecution : IDisposable
     {
         if (bytes < 0 || bytes > _budget - (Metrics is { } metrics ? metrics.HashMemoryBytes - metrics.PlainSelectMemoryBytes : _reserved + _retained))
         { throw new SqlExecutionException("CS05094", ErrorMessages.JsonPathBudget); }
-        Metrics?.ReserveHashMemory(bytes, _budget); _reserved += bytes;
+        if (_ledger is SqlJsonPathExecution statement) { statement.ReserveConstructor(bytes); }
+        else { Metrics?.ReserveHashMemory(bytes, _budget); }
+        _reserved += bytes;
     }
+
+    internal void ReserveArray(long bytes)
+    {
+        if (bytes > _budget - (Metrics?.HashMemoryBytes ?? _reserved + _retained))
+        { throw SqlExecutionException.StatementMemoryBudget(_budget); }
+        Metrics?.ReserveHashMemory(bytes, _budget);
+        _reserved += bytes;
+    }
+
+    // Constructor state uses the ordinary statement grant, including plain SELECT bytes.
+    // A JSONB normalization also keeps its independent per-value admission limit.
+    internal void ReserveConstructor(long bytes)
+    {
+        if (bytes == 0) { return; }
+        Metrics?.ReserveHashMemory(bytes, _budget);
+        _retained += bytes;
+    }
+    internal void ReleaseConstructor(long bytes)
+    {
+        if (bytes != 0) { ReleaseRetainedTo(_retained - bytes); }
+    }
+
     internal void ReserveConversion(SqlType target, object? value)
     {
         if (value is null) { return; }
@@ -101,7 +126,11 @@ internal sealed class SqlJsonPathExecution : IDisposable
         Reserve(128 + multiplier * length);
     }
     internal void ReleaseTo(long reserved)
-    { Metrics?.ReleaseHashMemory(_reserved - reserved); _reserved = reserved; }
+    {
+        if (_ledger is SqlJsonPathExecution statement) { statement.ReleaseConstructor(_reserved - reserved); }
+        else { Metrics?.ReleaseHashMemory(_reserved - reserved); }
+        _reserved = reserved;
+    }
     internal void Release(long bytes) => ReleaseTo(_reserved - bytes);
     // Values cached on first variable lookup outlive individual predicate frames.
     internal void RetainSince(long reserved)

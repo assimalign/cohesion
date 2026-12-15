@@ -45,4 +45,14 @@ public enum BlobProtocolMessageType : byte
     /// Carries the name and ownership of one container.
     /// </summary>
     ContainerProperties = 76,
+
+    /// <summary>
+    /// Requests statistics for one container in the handshake database.
+    /// </summary>
+    GetContainerStatistics = 77,
+
+    /// <summary>
+    /// Carries the aggregate statistics for the requested container.
+    /// </summary>
+    ContainerStatistics = 78,
 }

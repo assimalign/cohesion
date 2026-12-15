@@ -25,13 +25,15 @@ public sealed class SqlFunctionCallExpression : SqlExpression
     /// <param name="orderBy">The input ordering.</param>
     /// <param name="hasWithinGroupOrdering">Whether the ordering was written in WITHIN GROUP.</param>
     /// <param name="filter">The optional aggregate FILTER condition.</param>
+    /// <param name="jsonConstructor">The clauses of a SQL/JSON constructor, if applicable.</param>
     internal SqlFunctionCallExpression(string functionName, IReadOnlyList<SqlExpression> arguments, Location? location,
         SqlSetQuantifier quantifier = SqlSetQuantifier.Default, IReadOnlyList<SqlOrderByColumn>? orderBy = null,
-        bool hasWithinGroupOrdering = false, SqlExpression? filter = null)
+        bool hasWithinGroupOrdering = false, SqlExpression? filter = null, SqlJsonConstructorOptions? jsonConstructor = null)
         : base(location)
     {
         FunctionName = functionName;
-        _arguments = filter is null ? arguments : new FilteredArguments(arguments, filter);
+        _arguments = jsonConstructor is not null ? new JsonCallArguments(arguments, filter, jsonConstructor)
+            : filter is not null ? new FilteredArguments(arguments, filter) : arguments;
         Quantifier = quantifier;
         OrderBy = orderBy ?? [];
         HasWithinGroupOrdering = hasWithinGroupOrdering;
@@ -47,6 +49,11 @@ public sealed class SqlFunctionCallExpression : SqlExpression
     /// <summary>Gets the condition evaluated before this aggregate's input expressions.</summary>
     public SqlExpression? Filter => (_arguments as FilteredArguments)?.Filter;
 
+    /// <summary>
+    /// Gets the SQL/JSON constructor clauses, or null for an ordinary call.
+    /// </summary>
+    public SqlJsonConstructorOptions? JsonConstructor => (_arguments as JsonCallArguments)?.Options;
+
     /// <summary>Gets the ordered input keys, also used for LISTAGG WITHIN GROUP.</summary>
     public IReadOnlyList<SqlOrderByColumn> OrderBy { get; }
 
@@ -61,9 +68,12 @@ public sealed class SqlFunctionCallExpression : SqlExpression
     /// <summary>
     /// Gets the list of arguments passed to the function.
     /// </summary>
-    public IReadOnlyList<SqlExpression> Arguments => _arguments is FilteredArguments filtered ? filtered.Arguments : (IReadOnlyList<SqlExpression>)_arguments;
+    public IReadOnlyList<SqlExpression> Arguments => _arguments is FilteredArguments clauses ? clauses.Arguments : (IReadOnlyList<SqlExpression>)_arguments;
 
-    private sealed record FilteredArguments(IReadOnlyList<SqlExpression> Arguments, SqlExpression Filter);
+    private record FilteredArguments(IReadOnlyList<SqlExpression> Arguments, SqlExpression? Filter);
+
+    private sealed record JsonCallArguments(IReadOnlyList<SqlExpression> Arguments, SqlExpression? Filter, SqlJsonConstructorOptions Options)
+        : FilteredArguments(Arguments, Filter);
 
     private sealed class DebugView
     {
@@ -76,6 +86,7 @@ public sealed class SqlFunctionCallExpression : SqlExpression
 
         public global::Assimalign.Cohesion.Database.Sql.Language.SqlSetQuantifier Quantifier => _target.Quantifier;
         public SqlExpression? Filter => _target.Filter;
+        public SqlJsonConstructorOptions? JsonConstructor => _target.JsonConstructor;
         public global::System.Collections.Generic.IReadOnlyList<global::Assimalign.Cohesion.Database.Sql.Language.SqlOrderByColumn> OrderBy => _target.OrderBy;
         public bool HasWithinGroupOrdering => _target.HasWithinGroupOrdering;
         public string FunctionName => _target.FunctionName;

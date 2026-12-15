@@ -27,6 +27,24 @@ public static class SqlMigrationScriptGenerator
         SqlCompiledSchema? currentSchema = null)
         => GenerateCore(plan, currentSchema);
 
+    internal static SqlMigrationScript RenderTableDropIndexes(SqlMigrationScript script, SqlJointMigrationPlan plan)
+    {
+        if (plan.DroppedIndexes.Count == 0) { return script; }
+        var steps = script.Steps.ToArray();
+        for (int i = 0; i < steps.Length; i++)
+        {
+            var step = steps[i];
+            if (step.Operation.Kind != SqlSchemaMigrationOperationKind.DropTable ||
+                !plan.DroppedIndexes.TryGetValue(step.Operation.ObjectName, out var indexes) || indexes.Count == 0)
+            { continue; }
+
+            string comments = string.Concat(indexes.Select(index =>
+                $"-- Drops index {SqlObjectIdentity.Quote(index.Name).ReplaceLineEndings("\\n")} ({index.Owner})\n"));
+            steps[i] = new SqlMigrationScriptStep(step.Operation, comments + step.StatementText, step.RollbackStatementText);
+        }
+        return new SqlMigrationScript(script.Plan, steps);
+    }
+
     private static SqlMigrationScript GenerateCore(SqlSchemaMigrationPlan plan, SqlCompiledSchema? currentSchema)
     {
         ArgumentNullException.ThrowIfNull(plan);

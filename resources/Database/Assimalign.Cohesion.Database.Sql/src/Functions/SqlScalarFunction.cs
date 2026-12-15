@@ -155,7 +155,7 @@ public abstract class SqlScalarFunction : SqlFunction
         CancellationToken cancellationToken, DateTimeOffset? transactionStart = null)
     {
         var argument = SqlValue.FromObject(value);
-        if (target != DatabaseType.Null && (target != argument.Type || target == DatabaseType.Character))
+        if (target != DatabaseType.Null && (target != argument.Type || target is DatabaseType.Character or DatabaseType.Array))
         {
             argument = SqlFunctionResolver.Coerce(argument, target, this, 0);
         }

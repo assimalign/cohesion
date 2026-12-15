@@ -19,7 +19,7 @@ internal static class SqlCatalogReader
     // this inventory against the engine's registry and bind each view over TCP.
     internal static ImmutableDictionary<string, ImmutableArray<string>> SystemViews { get; } =
         ImmutableDictionary.Create<string, ImmutableArray<string>>(StringComparer.OrdinalIgnoreCase)
-            .Add(InformationSchema, ["CHECK_CONSTRAINTS", "COLUMNS", "INDEXES", "KEY_COLUMN_USAGE", "REFERENTIAL_CONSTRAINTS",
+            .Add(InformationSchema, ["CHECK_CONSTRAINTS", "COLUMNS", "ELEMENT_TYPES", "INDEXES", "KEY_COLUMN_USAGE", "REFERENTIAL_CONSTRAINTS",
                 "SCHEMATA", "SEQUENCES", "TABLES", "TABLE_CONSTRAINTS", "VIEWS"])
             .Add(CohesionSchema, ["DOMAINS", "ENUM_LABELS", "FUNCTIONS", "INDEXES", "OBJECT_OWNERSHIP", "TYPES"]);
 

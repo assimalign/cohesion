@@ -465,7 +465,7 @@ public sealed class SqlCastMatrixTests
             { "2024-01-04", "null", "\\x", "00112233-4455-6677-8899-aabbccddeeff", "2.5" });
         var check = await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync(
             "CREATE TABLE checked_cast (d TEXT CHECK (CAST(d AS DATE) > DATE '2024-01-01'));", cancellationToken: CancellationToken.None));
-        check.Message.ShouldBe("CHECK requires deterministic row expressions without parameters, subqueries, or casts.");
+        check.Message.ShouldBe("CHECK requires deterministic row expressions without parameters or subqueries and permits casts only in array expressions.");
     }
 
     private static async Task<List<object?>> ReadAsync(DatabaseResultSet result)

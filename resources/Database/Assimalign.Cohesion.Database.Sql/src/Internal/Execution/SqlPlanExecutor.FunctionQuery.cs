@@ -56,6 +56,6 @@ internal sealed partial class SqlPlanExecutor
         // MaterializeSubqueryAsync owns the cursors, scalar cardinality check and
         // memory reservations. Do not allow cleanup to outlive this invocation.
         var values = child.MaterializeSubqueryAsync(binding, execution.Statement, token).GetAwaiter().GetResult();
-        return values[0];
+        return query.ArrayResult is { } cast ? SqlCastConverter.Convert(values[0], cast, token) : values[0];
     }
 }

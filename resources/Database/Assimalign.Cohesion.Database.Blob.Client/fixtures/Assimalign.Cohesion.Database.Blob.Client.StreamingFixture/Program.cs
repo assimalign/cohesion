@@ -81,9 +81,14 @@ internal static class Program
                 throw new InvalidDataException("Upload did not preserve the length or bounded source read size.");
             }
             var properties = await connection.GetPropertiesAsync("objects", "payload", token);
-            if (properties?.Length != blobLength || properties?.ContentType != "application/test-pattern")
+            if (properties is not { } blob || blob.Length != blobLength || blob.ContentType != "application/test-pattern")
             {
                 throw new InvalidDataException("Committed wire metadata differs from the uploaded object.");
+            }
+            var statistics = await connection.GetContainerStatisticsAsync("objects", token);
+            if (statistics.BlobCount != 1 || statistics.TotalBytes != blobLength || statistics.LastModified != blob.ModifiedAt)
+            {
+                throw new InvalidDataException("Wire container statistics differ from the committed object metadata.");
             }
             await using var download = await connection.DownloadAsync("objects", "payload", token);
             var buffer = new byte[64 * 1024];

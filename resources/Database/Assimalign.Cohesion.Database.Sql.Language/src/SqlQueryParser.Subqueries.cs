@@ -14,7 +14,7 @@ public sealed partial class SqlQueryParser
     private enum SubqueryContext : byte { Any, InsertValue, UpdateValue, Limit, Offset, Fetch, Top }
     private SubqueryContext _subqueryContext;
     private bool _insideRefusedCountSubquery;
-    private List<(int Start, int End)>? _dmlScalarQueries;
+    private List<(int Start, int End)>? _acceptedScalarQueries;
 
     private void SkipQueryRemainder(ref TokenLexer lexer)
     {
@@ -28,9 +28,10 @@ public sealed partial class SqlQueryParser
         }
     }
 
-    private SqlQueryBodyExpression ParseSubquery(ref TokenLexer lexer, bool scalar = false)
+    private SqlQueryBodyExpression ParseSubquery(ref TokenLexer lexer, bool scalar = false, bool array = false)
     {
-        if (_declarationExpression != DeclarationExpressionKind.None)
+        if (_declarationExpression is DeclarationExpressionKind.Check or DeclarationExpressionKind.ColumnDefault or
+            DeclarationExpressionKind.DomainDefault or DeclarationExpressionKind.Generation)
         {
             // Like PostgreSQL transformSubLink, reject the use site before analyzing the query.
             int start = lexer.Current.Position;
@@ -111,13 +112,23 @@ public sealed partial class SqlQueryParser
         _insideRefusedCountSubquery = refusedCount;
         try
         {
-            var query = ParseQueryExpression(ref lexer);
-            if (scalar && context is (SubqueryContext.UpdateValue or SubqueryContext.InsertValue)
+            SqlQueryBodyExpression query;
+            if (array && IsKeyword(ref lexer, "VALUES"))
+            {
+                var values = new SqlValuesReference(ParseValuesRows(ref lexer), false, "array_values", []);
+                query = new SqlSelectExpression([new(new SqlStarExpression(null), null)], [new(values, [])],
+                    null, [], null, [], null, null, false, null, Location.Create(1, 1, queryStart, _lastTokenEnd));
+                ParseQueryTail(ref lexer, query, topLevel: false);
+            }
+            else { query = ParseQueryExpression(ref lexer); }
+            bool definition = array && _subqueryDepth == 1 && _declarationExpression is
+                DeclarationExpressionKind.IndexPredicate or DeclarationExpressionKind.Function or DeclarationExpressionKind.FunctionQuery;
+            if ((definition || scalar && context is (SubqueryContext.UpdateValue or SubqueryContext.InsertValue))
                 && lexer.Current.Type == TokenType.RightParen)
             {
                 // The capability scan can pass every SELECT in this particular scalar body.
                 // It still sees SELECTs in earlier or later predicate subqueries and syntax recovery.
-                (_dmlScalarQueries ??= []).Add((queryStart, lexer.Current.Position));
+                (_acceptedScalarQueries ??= []).Add((queryStart, lexer.Current.Position));
             }
             return query;
         }
@@ -144,9 +155,9 @@ public sealed partial class SqlQueryParser
         }
     }
 
-    private bool WithinDmlScalarQuery(int position, ref int index)
+    private bool WithinAcceptedScalarQuery(int position, ref int index)
     {
-        if (_dmlScalarQueries is not { } queries) { return false; }
+        if (_acceptedScalarQueries is not { } queries) { return false; }
         // Disjoint bodies are recorded in source order. Advance once across any multi-row VALUES list.
         while (index < queries.Count && queries[index].End <= position) { index++; }
         return index < queries.Count && queries[index].Start <= position;

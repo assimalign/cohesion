@@ -144,6 +144,10 @@ internal sealed partial class SqlExpressionEvaluator
                 return BindBetween(between, out collation, statisticsInput);
             case SqlQuantifiedComparisonExpression quantified:
                 return BindQuantifiedComparison(quantified, out collation, statisticsInput);
+            case SqlQuantifiedArrayComparisonExpression quantified:
+                return BindQuantifiedArrayComparison(quantified, out collation);
+            case SqlArraySubscriptExpression subscript:
+                return BindArraySubscript(subscript, out collation);
             case SqlInExpression membership:
                 return BindIn(membership, out collation, statisticsInput);
             case SqlLikeExpression like:
@@ -236,6 +240,31 @@ internal sealed partial class SqlExpressionEvaluator
         }
         var left = Bind(binary.Left, out SqlCollationCandidate leftCollation, statisticsInput: statisticsInput);
         var right = Bind(binary.Right, out SqlCollationCandidate rightCollation, statisticsInput: statisticsInput);
+        if (binary.Operator == SqlBinaryOperator.ArrayOverlap || ArrayComparison(binary.Operator) &&
+            (StaticTypeOf(binary.Left) == DatabaseType.Array || StaticTypeOf(binary.Right) == DatabaseType.Array))
+        {
+            collation = default;
+            return BindArrayComparison(binary, left, right, leftCollation, rightCollation);
+        }
+        if (SqlJsonbOperators.IsOperator(binary.Operator))
+        {
+            var leftType = StaticTypeOf(binary.Left);
+            var rightType = StaticTypeOf(binary.Right);
+            bool validRight = rightType == DatabaseType.Null || binary.Operator switch
+            {
+                SqlBinaryOperator.JsonExists => rightType is DatabaseType.String or DatabaseType.Character,
+                SqlBinaryOperator.JsonExistsAny or SqlBinaryOperator.JsonExistsAll => rightType == DatabaseType.JsonBinary
+                    || ElementOf(binary.Right)?.Type is DatabaseType.String or DatabaseType.Character,
+                _ => rightType == DatabaseType.JsonBinary,
+            };
+            if (leftType is not (DatabaseType.JsonBinary or DatabaseType.Null) || !validRight ||
+                leftType == DatabaseType.Null && left is SqlBoundParameter { Value: not null } ||
+                rightType == DatabaseType.Null && right is SqlBoundParameter { Value: not null })
+            { throw SqlJsonbOperators.InvalidOperands(binary.Operator, binary.Location); }
+
+            collation = default;
+            return new SqlBoundBinary(binary.Operator, left, right, new SqlBoundCollation(Collation.Binary), binary.Location);
+        }
         if (binary.Operator is SqlBinaryOperator.Equal or SqlBinaryOperator.NotEqual or SqlBinaryOperator.LessThan
             or SqlBinaryOperator.LessOrEqual or SqlBinaryOperator.GreaterThan or SqlBinaryOperator.GreaterOrEqual)
         {
@@ -246,7 +275,10 @@ internal sealed partial class SqlExpressionEvaluator
         {
             if (StaticTypeOf(binary.Left) == DatabaseType.Array || StaticTypeOf(binary.Right) == DatabaseType.Array)
             {
-                throw new SqlPlanningException("CK00001", ErrorMessages.ArrayUnsupported, binary.Location);
+                var (name, element) = ArrayConcatType(binary);
+                collation = SqlCollationCandidate.Fold(leftCollation, rightCollation);
+                return BindArrayCall(name, [binary.Left, binary.Right], [left, right], element,
+                    SqlBoundCollation.Of(collation, default, _defaultCollation), binary, concat: true);
             }
             // Concatenation uses the registered JSONB-to-text cast and its canonical spelling.
             left = JsonBinaryToText(binary.Left, left);
@@ -948,6 +980,15 @@ internal sealed partial class SqlExpressionEvaluator
             return UnsupportedFunction(call.FunctionName, call.Location);
         }
 
+        if (function is SqlJsonScalarFunction json)
+        {
+            var inputs = BindJsonConstructorArguments(call.Arguments);
+            collation = default;
+            // Parameter values must reach the constructor at execution, including a cached plan.
+            return new SqlBoundCall(json, inputs, null, new SqlBoundCollation(_defaultCollation),
+                _functions.Database, _cancellationToken, _functions.TransactionStart);
+        }
+
         if (commonType) { alternativeTypes ??= new(); }
         var arguments = new SqlBoundExpression[call.Arguments.Count];
         var collations = new SqlCollationCandidate[arguments.Length];
@@ -1000,6 +1041,13 @@ internal sealed partial class SqlExpressionEvaluator
                 }
             }
         }
+        if (scalar is SqlArrayFunction)
+        {
+            var element = ArrayFunctionElement(call, scalar.Name);
+            var arrayCollation = SqlBoundCollation.Of(SqlCollationCandidate.Fold(collations), default, _defaultCollation);
+            collation = scalar.ReturnType.Storage.Type is DatabaseType.Array or DatabaseType.String ? collation : default;
+            return BindArrayCall(scalar.Name, call.Arguments, arguments, element, arrayCollation, call);
+        }
         bool fixedArguments = AreFixed(arguments, out bool parameterDependent);
         var callCollation = SqlBoundCollation.Of(collation, default, _defaultCollation);
         BindParameterCoercions(scalar, arguments, callCollation);
@@ -1011,6 +1059,7 @@ internal sealed partial class SqlExpressionEvaluator
             callCollation, _functions.Database, _cancellationToken, _functions.TransactionStart)
         { ReturnsJsonbElement = ReturnsApplicationJsonbElement(scalar, call) };
         return (_foldConstants || _validatingIgnoredIdentityInput) && scalar.Volatility == SqlFunctionVolatility.Immutable && fixedArguments
+            && scalar is not SqlExpressionFunction { UsesJsonbOperators: true }
             ? Fold(bound, parameterDependent) : bound;
     }
 
