@@ -119,7 +119,7 @@ internal readonly struct SqlFunctionNesting
                     if (relation is SqlDerivedTableReference derived) { VisitQuery(derived.Query, path.Subquery()); }
                     else if (relation is SqlTableFunctionReference function)
                     {
-                        if (SqlTableFunctions.IsRegistered(function.Call.FunctionName))
+                        if (function.JsonTable is not null || SqlTableFunctions.IsRegistered(function.Call.FunctionName))
                         {
                             foreach (var argument in function.Call.Arguments) { Visit(argument, path.Descend()); }
                         }
