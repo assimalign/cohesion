@@ -87,7 +87,7 @@ internal static class SqlMigrationDefaultLiteral
     // The migration assembly has no SQL engine reference. Supply the registry
     // predicate locally to the shared walk. DEFAULT still rejects subqueries.
     private static Func<string, bool> IsBuiltinTableFunction =>
-        static name => string.Equals(name, "generate_series", StringComparison.OrdinalIgnoreCase);
+        static name => name.ToUpperInvariant() is "GENERATE_SERIES" or "UNNEST" or "REGEXP_MATCHES" or "REGEXP_SPLIT_TO_TABLE";
 
     // One deterministic traversal for persisted calls, including CTEs, set operands,
     // derived bodies and scalar/set/EXISTS subqueries.

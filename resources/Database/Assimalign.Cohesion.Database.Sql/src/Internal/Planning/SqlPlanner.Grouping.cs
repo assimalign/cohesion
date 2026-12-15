@@ -162,7 +162,7 @@ internal sealed partial class SqlPlanner
             }
             sourceScope.BindParameterCoercions(function, arguments, collation);
             boundAggregates[i] = new SqlGroupAggregate(call, function, arguments,
-                SqlFunctionResolver.CoercionTargets(function, arguments.Length), collation, _functions.Database, BindOrdering(call.OrderBy, sourceScope, jsonAggregate: function is SqlJsonAggregateFunction),
+                SqlFunctionResolver.CoercionTargets(function, arguments.Length), collation, _functions.Database, BindOrdering(call.OrderBy, sourceScope, collectionAggregate: function is SqlJsonAggregateFunction or SqlArrayAggregateFunction),
                 call.Quantifier == SqlSetQuantifier.Distinct ? call.Arguments.Select(sourceScope.BindCollation).ToArray() : [],
                 call.Filter is null ? null : sourceScope.BindPredicate(call.Filter))
             { ReturnsJsonbElement = evaluator.ReturnsApplicationJsonbElement(function, call) };
@@ -421,7 +421,7 @@ internal sealed partial class SqlPlanner
             // Repeated subqueries in one scope share a group key when their complete bodies
             // match structurally. The ordinary child comparison still binds scalar operands.
             (SqlWindowExpression a, SqlWindowExpression b) => SqlPersistedExpression.AreEquivalent(a, b),
-            (SqlSubqueryExpression a, SqlSubqueryExpression b) => SqlPersistedExpression.SameQuery(a.Select, b.Select),
+            (SqlSubqueryExpression a, SqlSubqueryExpression b) => a.IsArray == b.IsArray && SqlPersistedExpression.SameQuery(a.Select, b.Select),
             (SqlExistsExpression a, SqlExistsExpression b) => a.IsNegated == b.IsNegated && SqlPersistedExpression.SameQuery(a.Subquery, b.Subquery),
             (SqlQuantifiedComparisonExpression a, SqlQuantifiedComparisonExpression b) => a.Operator == b.Operator &&
                 a.Quantifier == b.Quantifier && SqlPersistedExpression.SameQuery(a.Subquery, b.Subquery),

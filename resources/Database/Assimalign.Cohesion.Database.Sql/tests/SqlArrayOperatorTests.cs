@@ -181,7 +181,7 @@ public sealed class SqlArrayOperatorTests
 
     [Theory(DisplayName = "Cohesion Test [Sql] - Array refusals retain structured diagnostics")]
     [InlineData("SELECT (ARRAY[1])[1][1]", "CK00001")]
-    [InlineData("SELECT ARRAY(SELECT 1)", "CK00001")]
+    [InlineData("SELECT ARRAY(SELECT ARRAY[1])", "CS02096")]
     [InlineData("SELECT '{}'::INT[][]", "CK00001")]
     [InlineData("SELECT ARRAY[1] || ARRAY[ARRAY[1]]", "CS02096")]
     [InlineData("SELECT '[0:1]={1,2}'::INT[] || 3", "CS02096")]

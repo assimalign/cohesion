@@ -1000,6 +1000,12 @@ public sealed class SqlLanguageConformanceTests
         var cases = new Dictionary<string, FunctionCase>(StringComparer.OrdinalIgnoreCase)
         {
             ["GENERATE_SERIES"] = new("g", 1, Source: "generate_series(1,1) g"),
+            ["UNNEST"] = new("v", 2, Source: "unnest(ARRAY[2]) AS u(v)"),
+            ["ARRAY_AGG"] = new("array_agg(v ORDER BY n)::TEXT", "{2,NULL}", Source: "unnest(ARRAY[2,NULL]) WITH ORDINALITY u(v,n)"),
+            ["REGEXP_MATCH"] = new("regexp_match('Ada','(d)a')::TEXT", "{d}"),
+            ["REGEXP_MATCHES"] = new("v::TEXT", "{d}", Source: "regexp_matches('Ada','(d)a') u(v)"),
+            ["REGEXP_SPLIT_TO_ARRAY"] = new("regexp_split_to_array('Ada','d')::TEXT", "{A,a}"),
+            ["REGEXP_SPLIT_TO_TABLE"] = new("v", "Ada", Source: "regexp_split_to_table('Ada',',') u(v)"),
             ["COUNT"] = new("COUNT(*)", 3L),
             ["SUM"] = new("SUM(age)", 122m),
             ["AVG"] = new("AVG(age)", 122m / 3m),

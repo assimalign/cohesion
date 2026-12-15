@@ -428,7 +428,7 @@ public static partial class SqlExpressionRenderer
             (subscript.UpperBound is null ? "" : Expression(subscript.UpperBound)) + "]",
         SqlCastExpression cast => "CAST(" + Expression(cast.Operand) + " AS " + CastTarget(cast.TargetType) + ")",
         SqlExistsExpression exists => (exists.IsNegated ? "NOT EXISTS (" : "EXISTS (") + Select(exists.Subquery) + ")",
-        SqlSubqueryExpression subquery => "(" + Select(subquery.Select) + ")",
+        SqlSubqueryExpression subquery => (subquery.IsArray ? "ARRAY(" : "(") + Select(subquery.Select) + ")",
         _ => throw new NotSupportedException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SqlExpressionRendererNodeNotSupported, expression.GetType().Name)),
     };
 

@@ -683,7 +683,7 @@ internal sealed partial class SqlExpressionEvaluator
     /// </param>
     private static SqlCollationCandidate SubqueryCollation(SqlSubquerySlot slot, SqlCollationCandidate unmaterialized) => slot.Kind switch
     {
-        SqlSubqueryKind.Scalar => new(slot.Collation, 2),
+        SqlSubqueryKind.Scalar or SqlSubqueryKind.Array => new(slot.Collation, 2),
         SqlSubqueryKind.Exists => default,
         _ => SqlCollationCandidate.Deferred(new SqlCollationSubqueryTerm(slot.Id, slot.Collation, unmaterialized)),
     };

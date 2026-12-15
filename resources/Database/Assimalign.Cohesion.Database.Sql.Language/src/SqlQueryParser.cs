@@ -49,7 +49,7 @@ public sealed partial class SqlQueryParser : QueryParser
         _sawUnrecognizedCharacter = false;
         _lastTokenEnd = 0;
         _subqueryDepth = 0;
-        _dmlScalarQueries = null;
+        _acceptedScalarQueries = null;
         _expressionDepth = 0;
         _parenthesisDepth = 0;
         _deepestNesting = 0;
@@ -1251,8 +1251,8 @@ public sealed partial class SqlQueryParser : QueryParser
 
             if (TryFindUnsupportedSubqueryForm(lexer, firstToken.Equals("WITH", StringComparison.OrdinalIgnoreCase) ? "SELECT" : firstToken, previousToken,
                 insertValues, dmlWhere, returning, onConflictUpdate, out clause) &&
-                !(clause is (updateValueSubqueryClause or insertValueSubqueryClause) &&
-                    WithinDmlScalarQuery(lexer.Current.Position, ref dmlScalarIndex)))
+                !(clause is (updateValueSubqueryClause or insertValueSubqueryClause or "SUBQUERY in CREATE") &&
+                    WithinAcceptedScalarQuery(lexer.Current.Position, ref dmlScalarIndex)))
             {
                 location = tokenLocation;
                 return true;

@@ -63,7 +63,17 @@ internal sealed partial class SqlPlanExecutor
             token.ThrowIfCancellationRequested();
             if (scan.Ordinality && position == long.MaxValue)
             { throw new SqlExecutionException("CS02092", ErrorMessages.SeriesOverflow); }
-            yield return scan.Ordinality ? [value, ++position] : [value];
+            if (scan.Builtin.Outputs.Length > 1)
+            {
+                var row = (object?[])value!;
+                if (scan.Ordinality)
+                {
+                    Array.Resize(ref row, row.Length + 1);
+                    row[^1] = ++position;
+                }
+                yield return row;
+            }
+            else { yield return scan.Ordinality ? [value, ++position] : [value]; }
         }
     }
 

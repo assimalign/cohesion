@@ -12,6 +12,9 @@ internal sealed class SqlArrayFunction : SqlScalarFunction
     internal static bool IsName(string name)
         => name.Equals("CARDINALITY", StringComparison.OrdinalIgnoreCase) ||
             name.Equals("STRING_TO_ARRAY", StringComparison.OrdinalIgnoreCase) ||
+            name.Equals("REGEXP_MATCH", StringComparison.OrdinalIgnoreCase) ||
+            name.Equals("REGEXP_SPLIT_TO_ARRAY", StringComparison.OrdinalIgnoreCase) ||
+            name.Equals("ARRAY_AGG", StringComparison.OrdinalIgnoreCase) ||
             name.StartsWith("ARRAY_", StringComparison.OrdinalIgnoreCase) && name.ToUpperInvariant() is
                 "ARRAY_LENGTH" or "ARRAY_POSITION" or "ARRAY_POSITIONS" or "ARRAY_APPEND" or "ARRAY_PREPEND" or
                 "ARRAY_CAT" or "ARRAY_REMOVE" or "ARRAY_REPLACE" or "ARRAY_TO_STRING";

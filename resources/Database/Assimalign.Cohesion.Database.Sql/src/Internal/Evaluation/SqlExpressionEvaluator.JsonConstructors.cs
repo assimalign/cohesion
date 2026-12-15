@@ -7,8 +7,9 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 
 internal sealed partial class SqlExpressionEvaluator
 {
-    private SqlFunction ResolveJsonOverload(SqlFunctionCallExpression call, SqlFunction function) => function switch
+    private SqlFunction ResolveConstructorOverload(SqlFunctionCallExpression call, SqlFunction function) => function switch
     {
+        SqlArrayAggregateFunction => ResolveArrayAggregate(call),
         SqlJsonScalarFunction scalar => new SqlJsonScalarFunction(ResolveJsonConstructor(call, scalar.Constructor)),
         SqlJsonAggregateFunction aggregate => new SqlJsonAggregateFunction(ResolveJsonConstructor(call, aggregate.Constructor)),
         _ => function,

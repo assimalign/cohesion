@@ -8,6 +8,18 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 
 internal sealed partial class SqlExpressionEvaluator
 {
+    private SqlArrayAggregateFunction ResolveArrayAggregate(SqlFunctionCallExpression call)
+    {
+        var input = call.Arguments[0];
+        var type = StaticTypeOf(input);
+        if (type == DatabaseType.Null || UntypedArrayArgument(input))
+        { throw SqlEvaluationException.FunctionArgumentTypeMismatch(call.FunctionName, ErrorMessages.ArrayAggregateUnknown, "ARRAY_AGG(value)"); }
+        if (type == DatabaseType.Array || SourceDomain(input) is not null) { throw SqlArray.Invalid(); }
+        if (type == DatabaseType.Json && call.Quantifier == SqlSetQuantifier.Distinct)
+        { throw new SqlPlanningException("CS05032", ErrorMessages.JsonAggregateDistinctType, input.Location); }
+        return new SqlArrayAggregateFunction(OutputTypeInfo(input) ?? new DatabaseTypeInfo(type));
+    }
+
     private DatabaseTypeInfo ArrayElement(SqlArrayExpression array)
     {
         if (array.Elements.Count == 0) { throw new SqlPlanningException(SqlArray.InvalidCode, ErrorMessages.EmptyArray, array.Location); }
@@ -56,7 +68,7 @@ internal sealed partial class SqlExpressionEvaluator
     private static bool UntypedArrayArgument(SqlExpression syntax)
         => syntax is SqlLiteralExpression { LiteralType: SqlLiteralType.Null or SqlLiteralType.String };
 
-    private DatabaseTypeInfo? ElementOf(SqlExpression syntax)
+    internal DatabaseTypeInfo? ElementOf(SqlExpression syntax)
     {
         if (_projectionSources is not null && _projectionSources.TryGetValue(syntax, out var output) && output.ElementType is { } element)
         { return new DatabaseTypeInfo(element); }
@@ -314,6 +326,7 @@ internal sealed partial class SqlExpressionEvaluator
     }
 
     private static bool BuildsArray(SqlBoundExpression expression) => expression is SqlBoundArray or SqlBoundArrayCall
+        or SqlBoundRegexpCall { Function.ReturnType.Storage.Type: DatabaseType.Array }
         or SqlBoundArraySubscript { IsSlice: true } or SqlBoundCast { Target.Storage.Type: DatabaseType.Array };
 
     private object? EvaluateQuantifiedArrayComparison(SqlBoundQuantifiedArrayComparison expression, object?[] row)

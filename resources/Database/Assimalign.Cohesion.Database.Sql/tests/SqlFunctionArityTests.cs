@@ -256,7 +256,7 @@ public sealed class SqlFunctionArityTests : IDisposable
 
         // Assert
         functions.Select(function => function.Name).Distinct().ShouldBe(
-            declared.Where(name => !SqlPlanner.IsWindowFunction(name)).Except(SqlStandardLibrary.SpecialForms, StringComparer.OrdinalIgnoreCase), ignoreOrder: true);
+            declared.Where(name => !SqlPlanner.IsWindowFunction(name) && !SqlTableFunctions.IsRegistered(name)).Except(SqlStandardLibrary.SpecialForms, StringComparer.OrdinalIgnoreCase), ignoreOrder: true);
         functions.Distinct().Count().ShouldBe(functions.Length);
         SqlFunctionCatalog.Standard.GetOverloads("COALESCE").ShouldBeEmpty();
         foreach (var function in functions)
@@ -322,6 +322,7 @@ public sealed class SqlFunctionArityTests : IDisposable
             {
                 "STRING_AGG" => "STRING_AGG(CAST(age AS TEXT), ',' ORDER BY age)",
                 "LISTAGG" => "LISTAGG(CAST(age AS TEXT), ',') WITHIN GROUP (ORDER BY age)",
+                "ARRAY_AGG" => "ARRAY_AGG(age ORDER BY age)::TEXT",
                 "JSONB_AGG" => "JSONB_AGG(age ORDER BY age)::TEXT",
                 "JSONB_OBJECT_AGG" => "JSONB_OBJECT_AGG(age, age)::TEXT",
                 "JSON_ARRAYAGG" => "JSON_ARRAYAGG(age ORDER BY age)",
@@ -332,10 +333,10 @@ public sealed class SqlFunctionArityTests : IDisposable
             }))} FROM t;")).ShouldHaveSingleItem();
 
         // Assert: AVG, COUNT, MAX, MIN, SUM over 36, -45 and 41.
-        aggregates.ShouldBe(["AVG", "BOOL_AND", "BOOL_OR", "COUNT", "EVERY",
+        aggregates.ShouldBe(["ARRAY_AGG", "AVG", "BOOL_AND", "BOOL_OR", "COUNT", "EVERY",
             "JSONB_AGG", "JSONB_OBJECT_AGG", "JSON_ARRAYAGG", "JSON_OBJECTAGG", "LISTAGG", "MAX", "MIN",
             "STDDEV", "STDDEV_POP", "STDDEV_SAMP", "STRING_AGG", "SUM", "VARIANCE", "VAR_POP", "VAR_SAMP"]);
-        row.ShouldBe(new object?[] { 32m / 3m, false, true, 3L, false, "[-45, 36, 41]",
+        row.ShouldBe(new object?[] { "{-45,36,41}", 32m / 3m, false, true, 3L, false, "[-45, 36, 41]",
             """{"36": 36, "41": 41, "-45": -45}""", "[-45, 36, 41]", """{"36": 36, "41": 41, "-45": -45}""",
             "-45,36,41", 41, -45,
             0m, 0m, 0m, "-45,36,41", 32m, 0m, 0m, 0m });

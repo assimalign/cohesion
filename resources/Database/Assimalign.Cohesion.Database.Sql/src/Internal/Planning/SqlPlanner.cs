@@ -411,7 +411,7 @@ internal sealed partial class SqlPlanner
     /// <param name="orderBy">The keys.</param>
     /// <param name="scope">The ordering scope (<see cref="SqlExpressionEvaluator.ForOrdering"/>).</param>
     /// <returns>The bound keys.</returns>
-    private static IReadOnlyList<SqlBoundOrdering> BindOrdering(IReadOnlyList<SqlOrderByColumn> orderBy, SqlExpressionEvaluator scope, bool jsonAggregate = false)
+    private static IReadOnlyList<SqlBoundOrdering> BindOrdering(IReadOnlyList<SqlOrderByColumn> orderBy, SqlExpressionEvaluator scope, bool collectionAggregate = false)
     {
         if (orderBy.Count == 0)
         {
@@ -424,9 +424,9 @@ internal sealed partial class SqlPlanner
             if (scope.HasOutputValues) { ValidateOrderingCalls(orderBy[index].Expression, scope); }
             var key = scope.Bind(orderBy[index].Expression, out SqlBoundCollation collation);
             var syntax = orderBy[index];
-            if (jsonAggregate && scope.StaticTypeOf(syntax.Expression) == DatabaseType.Json)
+            if (collectionAggregate && scope.StaticTypeOf(syntax.Expression) == DatabaseType.Json)
             { throw new SqlPlanningException("CS05032", ErrorMessages.JsonAggregateDistinctType, syntax.Expression.Location); }
-            bool nullsFirst = jsonAggregate && syntax.NullPlacement == SqlNullPlacement.Default ? syntax.IsDescending : NullsFirst(syntax);
+            bool nullsFirst = collectionAggregate && syntax.NullPlacement == SqlNullPlacement.Default ? syntax.IsDescending : NullsFirst(syntax);
             ordering[index] = new SqlBoundOrdering(key, syntax.IsDescending, nullsFirst, collation);
         }
 
@@ -497,7 +497,7 @@ internal sealed partial class SqlPlanner
         if (HasPartialIndexes(indexes))
         {
             scope ??= new SqlExpressionEvaluator(table.Columns, _parameters, defaultCollation: _catalog.DefaultCollation,
-                functions: _functions, cancellationToken: _cancellationToken, foldConstants: false);
+                subquerySlots: _subquerySlots, functions: _functions, cancellationToken: _cancellationToken, foldConstants: false);
             restrictions = conjuncts.Select(scope.BindPredicate).ToArray();
         }
         return SelectAccessPath(table, predicates, indexes, restrictions);
@@ -1239,7 +1239,7 @@ internal sealed partial class SqlPlanner
     }
 
     internal static bool UsesArraySyntax(SqlExpression expression) =>
-        expression is SqlArrayExpression or SqlArraySubscriptExpression or SqlQuantifiedArrayComparisonExpression
+        expression is SqlArrayExpression or SqlSubqueryExpression { IsArray: true } or SqlArraySubscriptExpression or SqlQuantifiedArrayComparisonExpression
             or SqlCastExpression { TargetTypeInfo.Type: DatabaseType.Array }
             or SqlBinaryExpression { Operator: SqlBinaryOperator.ArrayOverlap } ||
         expression is SqlFunctionCallExpression call && SqlArrayFunction.IsName(call.FunctionName);

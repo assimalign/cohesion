@@ -220,11 +220,11 @@ internal static class SqlArrayOperations
         }
     }
 
-    private sealed class Result : IDisposable
+    internal sealed class Result : IDisposable
     {
         private readonly DatabaseTypeInfo _element;
         private readonly SqlJsonPathExecution _work;
-        private readonly long _mark;
+        private long _owned;
         private readonly List<object?> _items;
         private long _valueBytes = 96;
 
@@ -233,10 +233,17 @@ internal static class SqlArrayOperations
             SqlArray.CheckCount(capacity);
             _element = element;
             _work = work;
-            _mark = work.Reserved;
-            work.ReserveArray(_valueBytes + 8L * capacity);
+            Reserve(_valueBytes + 8L * capacity);
             try { _items = new List<object?>(capacity); }
-            catch (OutOfMemoryException) { work.ReleaseTo(_mark); throw; }
+            catch (OutOfMemoryException) { Dispose(); throw; }
+        }
+
+        // Groups can grow and finish in any order. Release only this builder's
+        // reservations, even when another group has grown in the meantime.
+        private void Reserve(long bytes)
+        {
+            _work.ReserveArray(bytes);
+            _owned += bytes;
         }
 
         internal void Add(object? value)
@@ -255,25 +262,33 @@ internal static class SqlArrayOperations
         {
             _work.Visit();
             SqlArray.CheckCount(_items.Count + 1);
-            _work.ReserveArray(bytes);
+            Reserve(bytes);
             _valueBytes += bytes;
             if (_items.Count == _items.Capacity)
             {
                 int previous = _items.Capacity;
                 int capacity = Math.Min(SqlArray.MaximumCount, Math.Max(4, previous * 2));
-                _work.ReserveArray(8L * capacity);
+                Reserve(8L * capacity);
                 _items.Capacity = capacity;
                 _work.Release(8L * previous);
+                _owned -= 8L * previous;
             }
         }
 
         internal SqlArray Complete()
         {
             _work.CheckCancellation();
-            _work.ReserveArray(8L * _items.Count);
-            return SqlArray.FromResult(_element, _items.ToArray(), _valueBytes + 8L * _items.Count);
+            // A growing window can request more than one immutable snapshot.
+            long bytes = 8L * _items.Count;
+            _work.ReserveArray(bytes);
+            try { return SqlArray.FromResult(_element, _items.ToArray(), _valueBytes + bytes); }
+            finally { _work.Release(bytes); }
         }
 
-        public void Dispose() => _work.ReleaseTo(_mark);
+        public void Dispose()
+        {
+            _work.Release(_owned);
+            _owned = 0;
+        }
     }
 }

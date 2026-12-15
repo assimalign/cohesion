@@ -40,6 +40,8 @@ public sealed partial class SqlQueryParser
         int end = CurrentTokenEnd(ref lexer);
         bool quoted = lexer.Current.Type == TokenType.QuotedIdentifier;
         string name = ParseSourceName(ref lexer);
+        if (rowsFrom && name.ToUpperInvariant() is "UNNEST" or "REGEXP_MATCHES" or "REGEXP_SPLIT_TO_TABLE")
+        { AddUnsupportedSurfaceDiagnostic(start, end, "ROWS FROM"); }
         EnterLeaf();
         int previousErrors = _parseDiagnostics.Count;
         if (ParseFunctionCallArgs(ref lexer, name, start, quoted) is not SqlFunctionCallExpression
