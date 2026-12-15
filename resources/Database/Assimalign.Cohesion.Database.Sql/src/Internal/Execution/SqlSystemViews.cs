@@ -48,7 +48,7 @@ internal static class SqlSystemViews
             Number("PARAMETER_COUNT", true), Text("RETURN_TYPE", true), Text("VOLATILITY", true), Text("NULL_BEHAVIOR", true),
             Text("IS_BUILT_IN"), Text("IS_SQL_DEFINED"), Text("OWNER", true), Text("OWNING_SCHEMA", true)),
         Cohesion("TYPES", Text("TYPE_NAME"), Text("BASE_TYPE"), Text("IS_DOMAIN"), Text("IS_SQL_DEFINED"),
-            Text("OWNER", true), Text("OWNING_SCHEMA", true)),
+            Text("OWNER", true), Text("OWNING_SCHEMA", true), Text("ALIASES", true)),
         Cohesion("DOMAINS", Text("DOMAIN_NAME"), Text("BASE_TYPE"), Text("IS_SQL_DEFINED"),
             Text("OWNER", true), Text("OWNING_SCHEMA", true)),
     ];

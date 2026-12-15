@@ -149,9 +149,11 @@ public sealed class SqlObjectOwnershipTests
             ["managed_amount", "INTEGER", "YES", "Schema", "app"], ["scratch_amount", "INTEGER", "YES", "Adhoc", null]]);
         var types = await ReadDefinitionRowsAsync(session,
             "SELECT * FROM COHESION_SCHEMA.TYPES WHERE TYPE_NAME IN ('INTEGER', 'native_domain', 'managed_amount', 'scratch_amount')",
-            ["TYPE_NAME", "BASE_TYPE", "IS_DOMAIN", "IS_SQL_DEFINED", "OWNER", "OWNING_SCHEMA"], token);
-        types.ShouldBe([["INTEGER", "INTEGER", "NO", "NO", null, null], ["native_domain", "INTEGER", "YES", "NO", null, null],
-            ["managed_amount", "INTEGER", "YES", "YES", "Schema", "app"], ["scratch_amount", "INTEGER", "YES", "YES", "Adhoc", null]]);
+            ["TYPE_NAME", "BASE_TYPE", "IS_DOMAIN", "IS_SQL_DEFINED", "OWNER", "OWNING_SCHEMA", "ALIASES"], token);
+        types.ShouldBe([["INTEGER", "INTEGER", "NO", "NO", null, null, "INT, INT4"],
+            ["native_domain", "INTEGER", "YES", "NO", null, null, null],
+            ["managed_amount", "INTEGER", "YES", "YES", "Schema", "app", null],
+            ["scratch_amount", "INTEGER", "YES", "YES", "Adhoc", null, null]]);
         (await RowsAsync(session, "SELECT SCHEMA_NAME, SCHEMA_OWNER FROM INFORMATION_SCHEMA.SCHEMATA ORDER BY SCHEMA_NAME", token))
             .ShouldBe([["dbo", null], ["managed", null], ["scratch", null]]);
     }

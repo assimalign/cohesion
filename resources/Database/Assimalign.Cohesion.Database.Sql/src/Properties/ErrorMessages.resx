@@ -605,6 +605,7 @@
   <data name="CatalogDropColumnCoreAsyncSqlCatalog" xml:space="preserve"><value>Column '{0}' is part of the primary key of '{1}.{2}' and cannot be dropped.</value></data>
   <data name="CatalogDropColumnCoreAsyncSqlCatalog2" xml:space="preserve"><value>Column '{0}' is referenced by constraint '{1}'. Drop the constraint first.</value></data>
   <data name="CatalogDropColumnCoreAsyncSqlCatalog3" xml:space="preserve"><value>Column '{0}' is referenced by index '{1}' on '{2}.{3}'. Drop the index first.</value></data>
+  <data name="AdhocIndexColumnDependency" xml:space="preserve"><value>Column '{0}' is referenced by ad hoc index '{1}' on '{2}.{3}'. Drop the index first with {4}</value></data>
   <data name="CatalogDropColumnCoreAsyncSqlCatalog4" xml:space="preserve"><value>Cannot drop the last column of '{0}.{1}'.</value></data>
   <data name="CatalogCreateIndexCoreAsyncSqlCatalog" xml:space="preserve"><value>No table with object id {0} exists.</value></data>
   <data name="CatalogCreateIndexCoreAsyncSqlCatalog2" xml:space="preserve"><value>Index '{0}': table '{1}.{2}' has no column named '{3}'.</value></data>
@@ -896,7 +897,9 @@
   <data name="DatabaseValidateScriptsAsyncFailure4" xml:space="preserve"><value>CS03201: Declared script '{0}' records object ownership inconsistent with its completed CREATE statements.</value></data>
   <data name="DatabaseValidateScriptsAsyncFailure5" xml:space="preserve"><value>CS03202: Declared script '{0}' is not completely recorded with its checksum.</value></data>
   <data name="DatabaseApplyScriptsAsyncFailure" xml:space="preserve"><value>CS03204: Script '{0}' cannot adopt existing table '{1}'.</value></data>
-  <data name="DatabaseApplyScriptsAsyncFailure2" xml:space="preserve"><value>CS03204: Script '{0}' cannot adopt existing index '{1}'.</value></data>
+  <data name="ScriptIndexNameCollision" xml:space="preserve"><value>Cannot adopt existing index '{0}' on '{1}.{2}'.</value></data>
+  <data name="ScriptStatementFailure" xml:space="preserve"><value>Script '{0}', statement {1} failed. {2}</value></data>
+  <data name="AppliedSchemaScriptFailure" xml:space="preserve"><value>Typed schema '{0}' was applied. {1}</value></data>
   <data name="DatabaseApplyScriptsAsyncFailure3" xml:space="preserve"><value>CS03204: Script '{0}', statement {1} failed.</value></data>
   <data name="DatabaseApplyScriptsAsyncFailure4" xml:space="preserve"><value>CS03201: Script '{0}', statement {1} did not publish its expected receipt.</value></data>
   <data name="DeclaredDatabaseScriptTargetFailure" xml:space="preserve"><value>CS03201: Script '{0}', statement {1}: cannot resolve type '{2}' while validating its function target.</value></data>
