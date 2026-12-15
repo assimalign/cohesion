@@ -300,7 +300,7 @@ internal sealed partial class SqlPlanExecutor
                             }
                             candidates = hashes[level]!.Probe(outer, cancellationToken);
                         }
-                        else if (inner.Source.Derived?.Query is SqlRowScanPlan { Builtin: not null })
+                        else if (inner.Source.Derived?.Query is SqlRowScanPlan { StreamsRows: true })
                         { candidates = ReadInput(innerBinding); }
                         else if (accesses[level] is not { } access)
                         {
@@ -412,8 +412,8 @@ internal sealed partial class SqlPlanExecutor
         {
             { Table: { } table } => Scan(table, statement, cancellationToken).Select(row => row.Values),
             { View: { } view } => ReadSystemRelation(view, statement, cancellationToken),
-            { Derived: { Query: SqlRowScanPlan { Builtin: not null } scan } function }
-                => ScanFunction(scan, derivedRows![function][0], cancellationToken),
+            { Derived: { Query: SqlRowScanPlan { StreamsRows: true } scan } function }
+                => ScanFunction(scan, derivedRows![function][0], _subqueryValues, statement, cancellationToken),
             { Derived: { } derived } => SqlSpilledResultSet.ReadRelation(derivedRows![derived], statement.Metrics, _definitions.StatementMemoryBudget, cancellationToken),
             _ => throw new SqlExecutionException(SqlExecutionException.InternalErrorCode, ErrorMessages.RelationSourceUnknown),
         };

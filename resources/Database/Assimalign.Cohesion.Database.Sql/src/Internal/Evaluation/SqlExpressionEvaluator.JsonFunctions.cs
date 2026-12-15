@@ -121,59 +121,49 @@ internal sealed partial class SqlExpressionEvaluator
         }
     }
 
-    private object? EvaluateJsonFunction(SqlBoundJsonFunction bound, object?[] row)
+    private object? EvaluateJsonFunction(SqlBoundJsonFunction bound, object?[] row,
+        JsonElement item = default, SqlBoundJsonFunction? table = null, object?[]? inputs = null)
     {
         var json = bound.Syntax;
+        // A table column starts from the already admitted row item. A domain
+        // over JSON is known to be a query column only after type resolution.
+        var kind = table is not null && json.Kind == SqlJsonFunctionKind.Value &&
+            bound.Conversion.Target.Storage.Type is DatabaseType.Json or DatabaseType.JsonBinary
+            ? SqlJsonFunctionKind.Query : json.Kind;
         // PostgreSQL execExpr.c:4762-4789,4817-4865: NULL skips path execution,
         // then undergoes domain coercion. Input conversion precedes path handling.
-        var input = EvaluateCore(bound.Context, row);
-        if (input is null && !bound.Conversion.Target.IsDomain) { return null; }
+        var input = table is null ? EvaluateCore(bound.Context, row) : null;
+        if (table is null && input is null && !bound.Conversion.Target.IsDomain) { return null; }
         var work = SqlJsonPathExecution.ForExpression(_cancellationToken);
         long reserved = work.Reserved;
         long retained = work.Retained;
         try
         {
-            if (input is null) { return NullInput(); }
-            using var source = ReadJsonPathContext(input, work);
+            if (table is null && input is null) { return NullInput(); }
+            using var source = input is null ? null : ReadJsonPathContext(input, work);
             if (bound.Path is null) { return NullInput(); }
-            Dictionary<string, SqlJsonPath.Variable>? variables = null;
-            if (bound.Passing.Length != 0)
-            {
-                work.Reserve(128L + bound.Passing.Length * 128L);
-                variables = new Dictionary<string, SqlJsonPath.Variable>(StringComparer.Ordinal);
-                for (int index = 0; index < bound.Passing.Length; index++)
-                {
-                    work.Visit();
-                    var syntax = json.Passing[index];
-                    var argument = bound.Passing[index];
-                    var value = EvaluateCore(argument.Value, row);
-                    // PostgreSQL evaluates every argument, then resolves a name
-                    // to its first occurrence in the ordered argument list.
-                    if (!variables.ContainsKey(syntax.Name))
-                    { variables.Add(syntax.Name, new SqlJsonPath.Variable(value, argument.Type, argument.DecimalScale, syntax.Value.Location)); }
-                }
-            }
+            var variables = JsonVariables(table ?? bound, row, work, inputs);
             List<JsonElement> items;
             object? result;
             try
             {
                 var target = bound.Conversion.Target;
-                bool renderTemporal = json.Kind == SqlJsonFunctionKind.Query || json.Kind == SqlJsonFunctionKind.Value &&
+                bool renderTemporal = kind == SqlJsonFunctionKind.Query || kind == SqlJsonFunctionKind.Value &&
                     (target.Storage.Type is DatabaseType.Json or DatabaseType.JsonBinary) && !target.IsDomain;
-                items = bound.Path.Evaluate(source.RootElement, work, json.Kind == SqlJsonFunctionKind.Exists, variables,
+                items = bound.Path.Evaluate(source?.RootElement ?? item, work, kind == SqlJsonFunctionKind.Exists, variables,
                     out var firstTemporal, renderTemporal);
-                if (json.Kind == SqlJsonFunctionKind.Exists) { return Box(items.Count != 0); }
+                if (kind == SqlJsonFunctionKind.Exists) { return Exists(items.Count != 0); }
                 if (items.Count == 0) { result = null; }
                 else
                 {
-                    bool wrap = json.Kind == SqlJsonFunctionKind.Query && (json.Wrapper == SqlJsonWrapper.Unconditional
+                    bool wrap = kind == SqlJsonFunctionKind.Query && (json.Wrapper == SqlJsonWrapper.Unconditional
                         || json.Wrapper == SqlJsonWrapper.Conditional && items.Count > 1);
-                    if (!wrap && (items.Count != 1 || json.Kind == SqlJsonFunctionKind.Value && items[0].ValueKind is JsonValueKind.Object or JsonValueKind.Array))
+                    if (!wrap && (items.Count != 1 || kind == SqlJsonFunctionKind.Value && items[0].ValueKind is JsonValueKind.Object or JsonValueKind.Array))
                     { throw new SqlExecutionException("CS05093", ErrorMessages.JsonPathCardinality); }
                     result = ConvertResult(items, wrap, firstTemporal);
                 }
             }
-            catch (DatabaseException failure) when (Handles(failure))
+            catch (DatabaseException failure) when (HandlesJsonError(failure))
             { return Behavior(json.OnError, bound.ErrorDefault, failure); }
             // ERROR ON EMPTY and default evaluation/coercion errors are outside
             // ON ERROR (execExprInterp.c:5047-5089,5266-5304).
@@ -186,7 +176,7 @@ internal sealed partial class SqlExpressionEvaluator
         object? NullInput()
         {
             try { return Convert(null); }
-            catch (DatabaseException failure) when (Handles(failure))
+            catch (DatabaseException failure) when (HandlesJsonError(failure))
             { return Behavior(json.OnError, bound.ErrorDefault, failure); }
         }
 
@@ -195,9 +185,9 @@ internal sealed partial class SqlExpressionEvaluator
             var target = bound.Conversion.Target.Storage.Type;
             bool jsonTarget = target is DatabaseType.Json or DatabaseType.JsonBinary;
             string? text;
-            if (json.Kind == SqlJsonFunctionKind.Value && items[0].ValueKind == JsonValueKind.Null)
+            if (kind == SqlJsonFunctionKind.Value && items[0].ValueKind == JsonValueKind.Null)
             { return Convert(null); }
-            if (json.Kind == SqlJsonFunctionKind.Value && (!jsonTarget || bound.Conversion.Target.IsDomain))
+            if (kind == SqlJsonFunctionKind.Value && (!jsonTarget || bound.Conversion.Target.IsDomain))
             {
                 var scalar = items[0];
                 text = firstTemporal is not null ? SqlJsonPath.TemporalOutput(firstTemporal, target) : scalar.ValueKind switch
@@ -216,13 +206,20 @@ internal sealed partial class SqlExpressionEvaluator
             // the same I/O conversion even for a numeric-looking JSON string.
             return Convert(text);
         }
+        // ExecEvalJsonCoercion special-cases INTEGER and its domains.
+        object? Exists(bool found)
+        {
+            var target = bound.Conversion.Target;
+            if (target.Storage.Type == DatabaseType.Boolean && !target.IsDomain) { return Box(found); }
+            return Convert(target.Storage.Type == DatabaseType.Int32 ? found ? "1" : "0" : found ? "true" : "false");
+        }
         object? Behavior(SqlJsonBehavior behavior, SqlBoundExpression? expression, DatabaseException failure)
             => behavior switch
             {
                 SqlJsonBehavior.Error => throw failure,
                 SqlJsonBehavior.Default => Default(expression!),
-                SqlJsonBehavior.True => _true,
-                SqlJsonBehavior.False => _false,
+                SqlJsonBehavior.True => Exists(true),
+                SqlJsonBehavior.False => Exists(false),
                 SqlJsonBehavior.EmptyArray => Convert("[]"),
                 SqlJsonBehavior.EmptyObject => Convert("{}"),
                 _ => Convert(null),
@@ -263,7 +260,7 @@ internal sealed partial class SqlExpressionEvaluator
             work.Reserve(value is byte[] binary ? binary.LongLength * 6 + 256 : ((string)value).Length * 12L + 256);
             using var source = SqlJsonAccess.ReadExtraction(value);
             bool coercion = cast.Target.Storage.Type != DatabaseType.JsonBinary || cast.Target.IsDomain;
-            string text = coercion && (json.Kind == SqlJsonFunctionKind.Value || json.OmitQuotes) && source.RootElement.ValueKind == JsonValueKind.String
+            string text = coercion && (kind == SqlJsonFunctionKind.Value || json.OmitQuotes) && source.RootElement.ValueKind == JsonValueKind.String
                 ? source.RootElement.GetString()! : SqlJsonSerialization.Render([source.RootElement], false, work);
             return Convert(text);
         }
@@ -272,16 +269,40 @@ internal sealed partial class SqlExpressionEvaluator
             work.ReserveConversion(bound.Conversion.Target, text);
             return ConvertJsonInput(text, bound.Conversion, _cancellationToken);
         }
-        static bool Handles(DatabaseException failure)
+    }
+
+    private Dictionary<string, SqlJsonPath.Variable>? JsonVariables(SqlBoundJsonFunction bound,
+        object?[] row, SqlJsonPathExecution work, object?[]? inputs)
+    {
+        Dictionary<string, SqlJsonPath.Variable>? variables = null;
+        if (bound.Passing.Length != 0)
         {
-            foreach (var diagnostic in failure.Diagnostics)
+            work.Reserve(128L + bound.Passing.Length * 128L);
+            variables = new Dictionary<string, SqlJsonPath.Variable>(StringComparer.Ordinal);
+            for (int index = 0; index < bound.Passing.Length; index++)
             {
-                if (diagnostic.Code is "CS02093" or "CS02095") { return false; }
-                if (diagnostic.Code == "CS05093") { return true; }
-                if (diagnostic.Code?.StartsWith("CS02", StringComparison.Ordinal) == true || diagnostic.Code == "CS03038") { return true; }
+                work.Visit();
+                var syntax = bound.Syntax.Passing[index];
+                var argument = bound.Passing[index];
+                var value = inputs is null ? EvaluateCore(argument.Value, row) : inputs[index];
+                // PostgreSQL evaluates every argument, then resolves a name
+                // to its first occurrence in the ordered argument list.
+                if (!variables.ContainsKey(syntax.Name))
+                { variables.Add(syntax.Name, new SqlJsonPath.Variable(value, argument.Type, argument.DecimalScale, syntax.Value.Location)); }
             }
-            return false;
         }
+        return variables;
+    }
+
+    private static bool HandlesJsonError(DatabaseException failure)
+    {
+        foreach (var diagnostic in failure.Diagnostics)
+        {
+            if (diagnostic.Code is "CS02093" or "CS02095") { return false; }
+            if (diagnostic.Code == "CS05093") { return true; }
+            if (diagnostic.Code?.StartsWith("CS02", StringComparison.Ordinal) == true || diagnostic.Code == "CS03038") { return true; }
+        }
+        return false;
     }
 
     internal static void ValidateJsonPassingContext(object input, SqlBoundJsonFunction json, System.Threading.CancellationToken token)
