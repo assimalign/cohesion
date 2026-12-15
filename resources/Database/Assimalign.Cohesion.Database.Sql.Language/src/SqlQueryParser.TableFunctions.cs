@@ -43,6 +43,11 @@ public sealed partial class SqlQueryParser
         if (rowsFrom && name.ToUpperInvariant() is "UNNEST" or "REGEXP_MATCHES" or "REGEXP_SPLIT_TO_TABLE")
         { AddUnsupportedSurfaceDiagnostic(start, end, "ROWS FROM"); }
         EnterLeaf();
+        if (!quoted && name == "json_table" && HasJsonTableColumns(lexer))
+        {
+            if (rowsFrom) { AddSyntaxDiagnostic(start, end, ErrorMessages.TableFunctionExpected); }
+            return ParseJsonTable(ref lexer, start);
+        }
         int previousErrors = _parseDiagnostics.Count;
         if (ParseFunctionCallArgs(ref lexer, name, start, quoted) is not SqlFunctionCallExpression
             { Quantifier: SqlSetQuantifier.Default, Filter: null, OrderBy.Count: 0 } call ||
