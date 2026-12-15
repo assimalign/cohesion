@@ -914,6 +914,7 @@ public static partial class SqlExpressionRenderer
         }
         if (relation is SqlTableFunctionReference function)
         {
+            if (function.JsonTable is { } root) { return JsonTable(root) + SourceAlias(function.Alias, function.Columns); }
             string call = SourceIdentifier(function.Call.FunctionName) + "(" + Arguments(function.Call.Arguments) + ")";
             if (function.Definitions.Count > 0)
             {

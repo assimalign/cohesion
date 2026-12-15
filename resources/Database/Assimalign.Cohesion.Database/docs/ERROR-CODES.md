@@ -59,7 +59,7 @@ error and has no production diagnostic code.
 
 | Previous code | Code | Condition family |
 |---|---|---|
-| COHDBL001 | CK00001 | Unsupported language clause, including a direct LATERAL source item in UPDATE FROM, DELETE USING or MERGE USING |
+| COHDBL001 | CK00001 | Unsupported language clause, including JSON_TABLE PLAN or PLAN DEFAULT and a direct LATERAL source item in UPDATE FROM, DELETE USING or MERGE USING |
 | New (#1789, EN-X1) | CK05001 | Engine temporary physical-byte quota exceeded |
 | New (#1789, EN-X1) | CK05002 | Statement temporary physical-byte quota exceeded |
 | New (#1789, EN-X1) | CK05003 | Temporary page would cross the engine free-space reserve |
@@ -193,7 +193,7 @@ structured-carrier messages remain unprefixed.
 | New (#1526, SQ-W1) | CS01065 | Unknown window or forward WINDOW reference (42704) |
 | New (#1526, SQ-W1) | CS01066 | Copied window overrides PARTITION BY/ORDER BY or copies an explicit frame (42P20) |
 | New (#1722, SQ-N1) | CS01067 | Invalid JSON access or IS JSON operand signature (42883) |
-| New (#1722, SQ-N2) | CS01068 | SQL/JSON path is not a string constant or parameter (42804) |
+| New (#1722, SQ-N2) | CS01068 | SQL/JSON path requires a string constant or parameter. JSON_TABLE paths require string literals (42804) |
 | New (#1722, SQ-N2) | CS01069 | Invalid SQL/JSON context, path, DEFAULT or RETURNING signature (42804) |
 | New (#1724, SQ-C1) | CS01070 | Invalid, duplicate or incompatible COPY option |
 | New (#1724, SQ-C1) | CS01071 | Duplicate COPY output column or FORCE_QUOTE column outside the export |
@@ -222,6 +222,7 @@ structured-carrier messages remain unprefixed.
 | New | CS01094 | A set-returning function appears in a scalar expression, including a SELECT target or WHERE predicate |
 | New | CS01095 | No unique supported generate_series or unnest signature matches the supplied arguments (42883 or 42725) |
 | New | CS01096 | FORMAT JSON on a JSON constructor argument, query or output (0A000) |
+| New | CS01097 | Duplicate JSON_TABLE column or path name anywhere in the same source (42712) |
 | COHSQLE001 | CS02001 | Division or remainder by zero, including SQL/JSON path arithmetic outside a predicate (22012) |
 | COHSQLE002 | CS02002 | Values/types — identity or standalone sequence range exhaustion (#1717) |
 | COHSQLE003 | CS02003 | Values/types |

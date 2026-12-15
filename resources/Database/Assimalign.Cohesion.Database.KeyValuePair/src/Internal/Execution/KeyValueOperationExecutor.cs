@@ -107,6 +107,14 @@ internal sealed class KeyValueOperationExecutor
         new DatabaseColumn { Name = "is_unique", Ordinal = 5, Type = DatabaseType.Boolean },
     ];
 
+    private static readonly IReadOnlyList<DatabaseColumn> _functionColumns =
+    [
+        new DatabaseColumn { Name = "name", Ordinal = 0, Type = DatabaseType.String },
+        new DatabaseColumn { Name = "parameter_types", Ordinal = 1, Type = DatabaseType.Binary },
+        new DatabaseColumn { Name = "return_type", Ordinal = 2, Type = DatabaseType.Int8 },
+        new DatabaseColumn { Name = "called_on_null_input", Ordinal = 3, Type = DatabaseType.Boolean },
+    ];
+
     private readonly DatabaseName _databaseName;
     private readonly KeyValueCatalog _catalog;
     private readonly KeyValueFunctionCatalog _functions;
@@ -132,6 +140,7 @@ internal sealed class KeyValueOperationExecutor
         return request switch
         {
             KeyValueKeySpacesRequest => ExecuteKeySpaces(cancellationToken),
+            KeyValueFunctionsRequest => ExecuteFunctions(cancellationToken),
             KeyValueFunctionRequest call => ExecuteFunction(call, cancellationToken),
             KeyValueGetRequest get => await ExecuteGetAsync(get, context, cancellationToken).ConfigureAwait(false),
             KeyValueExistsRequest exists => await ExecuteExistsAsync(exists, context, cancellationToken).ConfigureAwait(false),
@@ -155,6 +164,30 @@ internal sealed class KeyValueOperationExecutor
     }
 
     // ── Reads ──────────────────────────────────────────────────────────
+
+    private DatabaseResult ExecuteFunctions(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var rows = new List<object?[]>(_functions.Count);
+
+        foreach (KeyValueFunction function in _functions)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var signature = function.ParameterTypes;
+            var parameterTypes = new byte[signature.Length];
+            for (int index = 0; index < parameterTypes.Length; index++)
+            {
+                parameterTypes[index] = (byte)signature[index];
+            }
+
+            rows.Add([
+                function.Name.ToString(), parameterTypes, (sbyte)function.ReturnType,
+                function.NullBehavior == KeyValueNullBehavior.CalledOnNullInput,
+            ]);
+        }
+
+        return new KeyValueMaterializedResultSet(_functionColumns, rows);
+    }
 
     private DatabaseResult ExecuteKeySpaces(CancellationToken cancellationToken)
     {

@@ -177,7 +177,7 @@ internal sealed partial class SqlPlanner
             ValidateCallModifiers(function.Call, _functions.Catalog);
             foreach (var argument in function.Call.Arguments)
             { ValidateFunctionCalls(argument, allowNextValue: false, outer: outer.Descend()); }
-            if (!SqlTableFunctions.IsRegistered(function.Call.FunctionName)) { outer.Descend().Record(function.Call, this); }
+            if (function.JsonTable is null && !SqlTableFunctions.IsRegistered(function.Call.FunctionName)) { outer.Descend().Record(function.Call, this); }
         }
         else if (relation is SqlValuesReference values)
         {
