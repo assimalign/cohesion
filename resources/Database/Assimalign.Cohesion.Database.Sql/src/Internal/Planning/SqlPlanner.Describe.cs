@@ -164,6 +164,7 @@ internal sealed partial class SqlPlanner
                 SqlDefinitionPlan { Expression: SqlCreateFunctionExpression p } => p.Name,
                 SqlDefinitionPlan { Expression: SqlDropFunctionExpression p } => p.Name,
                 SqlDefinitionPlan { Expression: SqlCreateEnumExpression p } => p.Name,
+                SqlDefinitionPlan { Expression: SqlAlterEnumExpression p } => p.Name,
                 SqlDefinitionPlan { Expression: SqlDropTypeExpression p } => string.Join(", ", p.Names),
                 SqlDefinitionPlan { Expression: SqlCreateDomainExpression p } => p.Name,
                 SqlDefinitionPlan { Expression: SqlDropDomainExpression p } => p.Name,

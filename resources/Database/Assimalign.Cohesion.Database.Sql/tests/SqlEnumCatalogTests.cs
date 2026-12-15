@@ -261,6 +261,7 @@ public sealed class SqlEnumCatalogTests
             "CURRENT_DATE" or "CURRENT_TIME" or "CURRENT_TIMESTAMP" or "LOCALTIME" or "LOCALTIMESTAMP" or
                 "NOW" or "LASTVAL" or "GEN_RANDOM_UUID" => [],
             "NEXTVAL" or "CURRVAL" => ["'sad'"],
+            "ENUM_FIRST" or "ENUM_LAST" => ["NULL::mood"],
             "SETVAL" => count == 2 ? ["'sad'", "1"] : ["'sad'", "1", "TRUE"],
             "DATE_TRUNC" => ["'day'", "TIMESTAMP '2000-01-01 00:00:00'"],
             "COUNT" when count == 0 => [],

@@ -4702,8 +4702,8 @@ conventions, not the complete ISO view layouts. Columns below are listed in
 | `COHESION_SCHEMA.INDEXES` | `TABLE_CATALOG`, `TABLE_SCHEMA`, `TABLE_NAME`, `INDEX_NAME`, `COLUMN_NAME`, `ORDINAL_POSITION`, `IS_UNIQUE`, `IS_PRIMARY_KEY`, `PREDICATE`, `DIRECTION`, `NULL_PLACEMENT` | One row per key followed by one row per included column in declaration order. DIRECTION is INCLUDE for a payload column and DESC or NULL for a key. NULL_PLACEMENT is LAST for ASC NULLS LAST, FIRST for DESC NULLS FIRST and NULL otherwise |
 | `COHESION_SCHEMA.OBJECT_OWNERSHIP` | `TABLE_CATALOG`, `TABLE_SCHEMA`, `TABLE_NAME`, `OBJECT_TYPE`, `OBJECT_NAME`, `OWNER`, `OWNING_SCHEMA` | One row per table, view, index, SQL namespace, SQL-defined function overload, SQL-defined domain, enum type, and sequence. |
 | `COHESION_SCHEMA.FUNCTIONS` | `FUNCTION_NAME`, `FUNCTION_KIND`, `PARAMETER_TYPES`, `PARAMETER_COUNT`, `RETURN_TYPE`, `VOLATILITY`, `NULL_BEHAVIOR`, `IS_BUILT_IN`, `IS_SQL_DEFINED`, `OWNER`, `OWNING_SCHEMA` | This Cohesion extension lists one row per function overload in the engine's catalog and one per special form. Built-ins come first in registration order. `FUNCTION_KIND` is `SCALAR`, `TABLE`, `AGGREGATE` or `SPECIAL FORM`. A SQL-defined set-returning function has kind TABLE and its canonical TABLE or SETOF declaration in `RETURN_TYPE`. The separate built-in table function registry has no rows here. `PARAMETER_TYPES` lists the parameter types (`TEXT ...` for a variadic tail, `*` for an aggregate called as `name(*)`, empty for none). `VOLATILITY` is `IMMUTABLE`, `STABLE` or `VOLATILE` for a scalar or SQL table function and NULL for an aggregate, which is never folded or admitted in a CHECK. `NULL_BEHAVIOR` is `RETURNS NULL ON NULL INPUT` or `CALLED ON NULL INPUT`. A special form's type, count, volatility and NULL-behavior columns are NULL. Native rows are frozen at engine build. SQL-defined rows come from the statement catalog image. |
-| `COHESION_SCHEMA.TYPES` | `TYPE_NAME`, `BASE_TYPE`, `IS_DOMAIN`, `IS_SQL_DEFINED`, `OWNER`, `OWNING_SCHEMA`, `ALIASES` | Native types and domains plus SQL domains and enums in the catalog image |
-| `COHESION_SCHEMA.ENUM_LABELS` | `TYPE_NAME`, `LABEL`, `POSITION`, `OWNER`, `OWNING_SCHEMA` | Enum labels in declaration order with one-based positions. |
+| `COHESION_SCHEMA.TYPES` | `TYPE_NAME`, `BASE_TYPE`, `IS_DOMAIN`, `IS_SQL_DEFINED`, `OWNER`, `OWNING_SCHEMA`, `ALIASES` | Built-in types and domains plus SQL domains and enums in the catalog image |
+| `COHESION_SCHEMA.ENUM_LABELS` | `TYPE_NAME`, `LABEL`, `POSITION`, `OWNER`, `OWNING_SCHEMA` | Enum labels in current sort order with one-based positions. |
 | `COHESION_SCHEMA.DOMAINS` | `DOMAIN_NAME`, `BASE_TYPE`, `IS_SQL_DEFINED`, `OWNER`, `OWNING_SCHEMA` | Native domains and SQL domains in the catalog image |
 
 Identifier, descriptive, expression, and `YES`/`NO` columns have shared type
@@ -6218,7 +6218,11 @@ CREATE TYPE mood AS ENUM ('quiet', 'busy', 'asleep');
 CREATE TYPE empty_mood AS ENUM ();
 CREATE TABLE readings (id INT PRIMARY KEY, state mood DEFAULT 'quiet');
 INSERT INTO readings VALUES (1, 'busy');
+ALTER TYPE mood ADD VALUE IF NOT EXISTS 'awake' BEFORE 'busy';
+ALTER TYPE mood ADD VALUE 'tired' AFTER 'busy';
+ALTER TYPE mood RENAME VALUE 'busy' TO 'active';
 SELECT state::text FROM readings WHERE state < 'asleep' ORDER BY state;
+SELECT enum_first(NULL::mood), enum_last(NULL::mood);
 DROP TABLE readings;
 DROP TYPE IF EXISTS mood, empty_mood RESTRICT;
 ```
@@ -6248,10 +6252,31 @@ Concatenation emits the label.
 Result metadata uses String and rows expose strings in process and on the
 wire. Both forms of COPY TO export label text.
 
+`ALTER TYPE name ADD VALUE [IF NOT EXISTS] 'label' [BEFORE 'neighbor' | AFTER 'neighbor']`
+inserts immediately before or after an existing label. Omitting the position
+appends the label, including on an empty enum. The label rules above apply.
+`IF NOT EXISTS` skips a duplicate without checking the neighbor or changing
+the order. It issues no notice.
+
+`ALTER TYPE name RENAME VALUE 'old' TO 'new'` changes the spelling returned
+for existing rows. It preserves equality, order and indexes. The new name
+must be unused, even when it matches the old name (CS03050). A missing
+neighbor or old label raises CS02112 (22023). A missing type raises CS01052,
+and a domain or built-in type raises CS01110 (42809). After a rename the old
+spelling raises CS02022 in conversions. The reference is PostgreSQL REL_16_6
+`commands/typecmds.c` (AlterEnum) and `catalog/pg_enum.c` (AddEnumLabel and
+RenameEnumLabel).
+
+`enum_first(value)` and `enum_last(value)` return the first and last values
+of the argument's enum type, including for a typed NULL. An empty enum
+raises CS02113 (55000). Passing a domain over an enum or any other
+non-enum argument raises CS01006.
+See PostgreSQL REL_16_6 `utils/adt/enum.c` (enum_first and enum_last).
+
 `DROP TYPE [IF EXISTS] name [, ...] [RESTRICT]` checks the entire list
 before removing any type. A reference from a column, domain, function,
 view or stored expression prevents removal (CS03302). Startup scripts own
-their declarations and session DDL cannot drop them (CS03066).
+their declarations and session DDL cannot alter or drop them (CS03066).
 `COHESION_SCHEMA.ENUM_LABELS` gives one-based positions. In
 `COHESION_SCHEMA.TYPES`, BASE_TYPE is ENUM, IS_DOMAIN is NO and IS_SQL_DEFINED
 is YES. INFORMATION_SCHEMA.COLUMNS reports USER-DEFINED. This view has no UDT
@@ -6286,11 +6311,27 @@ declared text result raises CS02055 and names the expression.
 - Type names follow the same flat, case-insensitive namespace and reserved
   name rules as domains. Schema qualification is unsupported. DROP TYPE is
   limited to enums. Use DROP DOMAIN for domains.
-- CREATE TYPE and DROP TYPE self-commit. Inside an explicit transaction
-  both return CS04003 without changing the catalog. CASCADE is unsupported (CK00001).
-- The complete definition must fit one catalog record (CS05042). Order
-  keys are bounded at 32 bytes (CS02111). ALTER TYPE, enum support functions,
-  composite types, range types and arrays of enums are unsupported.
+- CREATE TYPE, ALTER TYPE and DROP TYPE self-commit. In an explicit
+  transaction they return CS04003 without changing the catalog. PostgreSQL
+  permits transactional ALTER TYPE but a newly added value of an existing
+  enum is unusable until commit. CASCADE is unsupported (CK00001).
+- Only ADD VALUE and RENAME VALUE are supported. PostgreSQL can renumber
+  labels. Here keys never change and a full 32-byte gap raises CS02111.
+  The complete definition must fit one catalog record (CS05042), which
+  can limit repeated additions sooner.
+- PostgreSQL stores resolved enum constants by identity. Here a DEFAULT,
+  frozen ADD COLUMN value, CHECK, generated expression, partial-index
+  predicate, view, SQL function body or domain expression retains SQL text.
+  RENAME VALUE refuses with CS03302 and names the dependent when it uses
+  the enum and contains the old string literal. This check is conservative
+  when the same literal also denotes ordinary text in that expression.
+  A generated column or partial index can also depend on the spelling
+  through a text conversion or function call. RENAME VALUE conservatively
+  refuses these cases to preserve stored results and index membership.
+  Remove or change that dependency before renaming.
+- Composite types, range types and arrays of enums are unsupported.
+  Both forms of enum_range (one or two arguments) require an array of
+  enum values and raise CK00001.
 - SQL-defined domains over an enum, stored generated columns, defaults,
   CHECK, partial indexes, views and SQL function signatures are supported.
   Virtual generated columns retain the domain restriction (CS03090).

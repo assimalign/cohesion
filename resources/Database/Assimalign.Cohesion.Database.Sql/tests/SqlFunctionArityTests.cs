@@ -268,6 +268,13 @@ public sealed class SqlFunctionArityTests : IDisposable
             function.Usage.ShouldStartWith($"{function.Name}(", Case.Sensitive);
             if (function.Kind == SqlFunctionKind.Scalar)
             {
+                if (function.Name is "ENUM_FIRST" or "ENUM_LAST")
+                {
+                    var failure = Should.Throw<DatabaseException>(() => ((SqlScalarFunction)function).Invoke(new SqlArguments(
+                        [SqlValue.FromObject(2L)], new SqlFunctionContext(default, null, CancellationToken.None, SqlT1ScalarTests.Instant))));
+                    failure.Diagnostics.Single().Code.ShouldBe("CS01006");
+                    continue;
+                }
                 if (SqlSequenceExecution.IsFunction(function.Name))
                 {
                     var stateFailure = Should.Throw<DatabaseException>(() => ((SqlScalarFunction)function).Invoke(new SqlArguments(

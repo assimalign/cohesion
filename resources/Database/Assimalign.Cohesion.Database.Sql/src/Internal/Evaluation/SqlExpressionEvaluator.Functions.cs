@@ -277,7 +277,12 @@ internal sealed partial class SqlExpressionEvaluator
             case SqlWindowExpression window when _functions.Types.HasEnums && IsExtremum(window.Function):
                 return EnumType(window.Function.Arguments[0])?.Name;
             case SqlFunctionCallExpression call when !SqlStandardLibrary.IsEvaluatorForm(call.FunctionName):
-                return ResolveFunction(call) is { ReturnType.IsDomain: true } function ? function.ReturnType.Name : null;
+                return ResolveFunction(call) switch
+                {
+                    SqlBuiltinScalarFunction { Name: "ENUM_FIRST" or "ENUM_LAST" } => OutputDomainName(call.Arguments[0]),
+                    { ReturnType.IsDomain: true } function => function.ReturnType.Name,
+                    _ => null,
+                };
             default: return null;
         }
     }

@@ -504,6 +504,7 @@ public sealed partial class SqlQueryParser
         var pos = lexer.Current.Position;
         Advance(ref lexer); // consume ALTER
         if (IsWord(ref lexer, "SEQUENCE")) { return ParseSequence(ref lexer, pos, alter: true); }
+        if (IsWord(ref lexer, "TYPE")) { return ParseAlterType(ref lexer, pos); }
 
         // TABLE is required: ALTER INDEX ix RENAME TO iy used to report IX as the
         // unsupported ALTER TABLE action.

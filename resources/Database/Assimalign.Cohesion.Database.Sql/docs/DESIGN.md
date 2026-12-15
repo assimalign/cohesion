@@ -41,6 +41,41 @@ NULL placement transforms. Covered reads binary-search the catalog keys.
 Spilled sorts use the same byte order. Only result delivery and conversions
 to text discard the SQL identity.
 
+ADD VALUE takes the gap immediately to the left or right of the named
+neighbor, or the open upper gap for an append. The ID is one above the
+largest stored ID. Starting with two labels (keys 40 and 80 in hexadecimal),
+254 successive insertions just after the first label fit. The 255th needs
+a 33rd byte. The one-page record limit can be reached earlier (CS05042).
+PostgreSQL REL_16_6 pg_enum.c can renumber float sort positions, since its
+indexes use enum OIDs. Reordering existing binary keys here would require
+an index rewrite.
+
+RENAME VALUE copies the label with new text and preserves its ID and key.
+Stored expressions persist canonical SQL and resolved call identities.
+A bound constant containing an ID lasts only as long as the plan. To avoid
+changing meaning on rebind, the executor follows type, column, domain,
+view and function dependencies, then checks for the exact quoted token.
+A matching DEFAULT, frozen missing value, CHECK, generation expression,
+partial-index predicate, view, SQL function or domain default or CHECK
+blocks the rename with CS03302 naming the dependent. The test is
+conservative within a dependent expression. It also protects stored
+generation and partial-index membership when a cast, concatenation,
+pattern match or function can observe the spelling. Independent enums can reuse
+the same spelling. Plain column references remain valid.
+
+Both changes use the exclusive definition lease and the same explicit
+transaction refusal and ownership checks as other type DDL. The executor
+prepares the replacement bindings before writing. Under the catalog lock
+a single transaction replaces kind 11, advances the DDL generation and
+records any script receipt. Publication swaps in the new definition,
+in-memory table descriptors (including domains over the enum) and binding
+cache. Until the old type catalog becomes unreachable, statements already
+using it can recover its pre-ALTER image. Ordinary stored queries need no
+extra snapshot capture. Table records, heap pages and index pages do not
+change. Newly planned expressions see
+the new labels and the stable enum_first and enum_last functions use the
+argument's declared enum even for NULL.
+
 An enum and TEXT both have the String storage descriptor. The binder looks
 up the SQL type of the whole argument, including a domain's base enum.
 `BindTextArgument` uses the existing cast to TEXT at a text input.

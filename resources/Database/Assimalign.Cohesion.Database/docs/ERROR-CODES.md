@@ -223,6 +223,7 @@ structured-carrier messages remain unprefixed.
 | New | CS01095 | No unique supported generate_series or unnest signature matches the supplied arguments (42883 or 42725) |
 | New | CS01096 | FORMAT JSON on a JSON constructor argument, query or output (0A000) |
 | New | CS01097 | Duplicate JSON_TABLE column or path name anywhere in the same source (42712) |
+| New | CS01110 | ALTER TYPE requires an enum and the named type is a domain or built-in type (42809) |
 | COHSQLE001 | CS02001 | Division or remainder by zero, including SQL/JSON path arithmetic outside a predicate (22012) |
 | COHSQLE002 | CS02002 | Values/types — identity or standalone sequence range exhaustion (#1717) |
 | COHSQLE003 | CS02003 | Values/types |
@@ -276,6 +277,8 @@ structured-carrier messages remain unprefixed.
 | New | CS02099 | ARRAY_POSITION requires a non-NULL initial position when the search reaches its start argument (22004) |
 | New | CS02110 | An enum label exceeds 63 UTF-8 bytes or contains a zero byte (42602). |
 | New | CS02111 | No enum order key fits between the neighbors within 32 bytes (54000). |
+| New | CS02112 | ALTER TYPE names a missing neighbor or a missing label to rename (22023). |
+| New | CS02113 | ENUM_FIRST or ENUM_LAST on an empty enum (55000). |
 | COHSQLE024 | CS03024 | Schema/constraints |
 | COHSQLE025 | CS03025 | Schema/constraints |
 | COHSQLE027 | CS03027 | Schema/constraints |

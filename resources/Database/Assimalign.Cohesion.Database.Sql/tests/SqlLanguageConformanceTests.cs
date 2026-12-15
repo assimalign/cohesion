@@ -1024,6 +1024,8 @@ public sealed class SqlLanguageConformanceTests
             ["MAX"] = new("MAX(age)", 45),
             ["STRING_AGG"] = new("STRING_AGG(name, ',' ORDER BY id)", "Ada,Grace,Alan"),
             ["LISTAGG"] = new("LISTAGG(name, ',') WITHIN GROUP (ORDER BY id)", "Ada,Grace,Alan"),
+            ["ENUM_FIRST"] = new("enum_first(NULL::direction)", "north"),
+            ["ENUM_LAST"] = new("enum_last(NULL::direction)", "east"),
             ["TO_JSON"] = new("TO_JSON(7)", "7", DatabaseType.Json),
             ["ARRAY_TO_JSON"] = new("ARRAY_TO_JSON(ARRAY[1,NULL])", "[1,null]", DatabaseType.Json),
             ["TO_JSONB"] = new("TO_JSONB(7)", "7"u8.ToArray(), DatabaseType.JsonBinary),
@@ -1092,6 +1094,7 @@ public sealed class SqlLanguageConformanceTests
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         foreach (string setup in _seed) { await ExecuteAsync(session, setup); }
 
+        await ExecuteAsync(session, "CREATE TYPE direction AS ENUM ('north', 'east');");
         await ExecuteAsync(session, "CREATE SEQUENCE function_sequence START 100;");
         await ExecuteAsync(session, "CREATE TABLE scalar_rows (s TEXT, i BIGINT, n DECIMAL, d DATE);");
         await ExecuteAsync(session, "INSERT INTO scalar_rows VALUES ('A😀b', -2, 2.5, DATE '2024-03-04');");

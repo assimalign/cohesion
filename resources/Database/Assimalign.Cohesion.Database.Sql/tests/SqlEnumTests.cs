@@ -28,16 +28,18 @@ public sealed class SqlEnumTests
     private static string Fixture(string name, [CallerFilePath] string file = "")
         => Path.Combine(Path.GetDirectoryName(file)!, "TestObjects", name);
 
-    [Fact(DisplayName = "Cohesion Test [Sql] - Enum SQL matches PostgreSQL labels, order and refusals")]
-    public async Task Execute_EnumCases_ShouldMatchPostgres()
+    [Theory(DisplayName = "Cohesion Test [Sql] - Enum SQL matches PostgreSQL labels, order and refusals")]
+    [InlineData("EnumTypesPostgres16", 630)]
+    [InlineData("EnumAlterPostgres16", 722)]
+    public async Task Execute_EnumCases_ShouldMatchPostgres(string fixture, int cases)
     {
         await using var engine = SqlDatabaseEngine.Create("enum", new());
         var database = await engine.CreateDatabaseAsync("db");
         await using var session = await database.CreateSessionAsync();
-        var expected = File.ReadAllLines(Fixture("EnumTypesPostgres16.tsv"));
+        var expected = File.ReadAllLines(Fixture(fixture + ".tsv"));
         var failures = new List<string>();
         int count = 0;
-        foreach (string line in File.ReadLines(Fixture("EnumTypesPostgres16.sql")))
+        foreach (string line in File.ReadLines(Fixture(fixture + ".sql")))
         {
             if (!line.StartsWith("SELECT '", StringComparison.Ordinal)) { continue; }
             string[] parts = line.Split("$q$");
@@ -51,6 +53,12 @@ public sealed class SqlEnumTests
                 _ when name is "row-less" or "row-distinct" => "!CS01016",
                 _ when name == "row-equal" => "!CS00003",
                 "!42804" when name is "greatest-invalid-number" or "least-invalid-number" => "!CS02080",
+                "!42704" => "!CS01052",
+                "!42809" => "!CS01110",
+                "!22023" => "!CS02112",
+                "!42710" => "!CS03050",
+                "!55000" => "!CS02113",
+                "!42883" when fixture == "EnumAlterPostgres16" => "!CS01006",
                 "!42601" when name is "values-width" or "values-insert-row-width" => "!CS00003",
                 "!42601" or "!42P10" => "!CS05013",
                 "!21000" when name == "values-scalar-many" => "!CS02046",
@@ -93,7 +101,7 @@ public sealed class SqlEnumTests
             if (actual != wanted) { failures.Add($"{name} expected [{wanted}], got [{actual}] for {sql}"); }
         }
         count.ShouldBe(expected.Length);
-        count.ShouldBe(630);
+        count.ShouldBe(cases);
         failures.ShouldBeEmpty(string.Join("\n", failures));
     }
 
@@ -292,13 +300,18 @@ public sealed class SqlEnumTests
         await session.ExecuteAsync("UPDATE events SET state = @value WHERE state = @old", parameters);
         (await RowsAsync(session, "SELECT state FROM events ORDER BY id DESC")).Select(row => row[0]).ShouldBe(["red", "zulu"]);
         (await RowsAsync(session, "SELECT echo_state('zulu') < 'red'")).Single()[0].ShouldBe(true);
+        (await RowsAsync(session, "SELECT 'amber'::mood < 'blue'")).Single()[0].ShouldBe(true);
         await RefusesAsync(session, "DROP TYPE mood", "CS03066");
+        await RefusesAsync(session, "ALTER TYPE mood ADD VALUE 'green'", "CS03066");
+        await RefusesAsync(session, "ALTER TYPE mood RENAME VALUE 'blue' TO 'green'", "CS03066");
 
         static SqlDatabaseEngineBuilder Builder()
         {
             var builder = SqlDatabaseEngine.CreateBuilder("enum");
             builder.AddDatabase("app", db => db.Script("types",
-                create + "; CREATE FUNCTION echo_state(x mood) RETURNS mood IMMUTABLE RETURN x;"));
+                create + "; ALTER TYPE mood ADD VALUE 'yellow' BEFORE 'blue';" +
+                " ALTER TYPE mood ADD VALUE IF NOT EXISTS 'yellow'; ALTER TYPE mood RENAME VALUE 'yellow' TO 'amber';" +
+                " CREATE FUNCTION echo_state(x mood) RETURNS mood IMMUTABLE RETURN x;"));
             return builder;
         }
     }
@@ -400,11 +413,15 @@ public sealed class SqlEnumTests
         await using var session = await db.CreateSessionAsync();
         await ExecuteAsync(session, create);
         await ExecuteAsync(session, "BEGIN");
-        foreach (string ddl in new[] { "DROP TYPE mood", "CREATE TYPE other_mood AS ENUM ()" })
+        ulong generation = db.Catalog.DdlGeneration;
+        foreach (string ddl in new[] { "DROP TYPE mood", "CREATE TYPE other_mood AS ENUM ()",
+            "ALTER TYPE mood ADD VALUE 'green'", "ALTER TYPE mood RENAME VALUE 'red' TO 'cyan'" })
         {
             (await ExecuteAsync(session, ddl)).Diagnostics.Single().Code.ShouldBe("CS04003");
         }
         await ExecuteAsync(session, "ROLLBACK");
+        db.Catalog.DdlGeneration.ShouldBe(generation);
+        await RefusesAsync(session, "SELECT 'green'::mood", "CS02022");
         (await RowsAsync(session, "SELECT 'red'::mood")).Single()[0].ShouldBe("red");
     }
 
@@ -497,6 +514,15 @@ public sealed class SqlEnumTests
     [InlineData("ALTER TABLE t ALTER COLUMN v TYPE TEXT", "CK00001")]
     [InlineData("ALTER TABLE t ALTER COLUMN s TYPE mood USING s::mood", "CK00001")]
     [InlineData("DROP TYPE mood CASCADE", "CK00001")]
+    [InlineData("SELECT enum_range(NULL::mood)", "CK00001")]
+    [InlineData("SELECT enum_range(NULL::mood, 'red'::mood)", "CK00001")]
+    [InlineData("ALTER TYPE mood ADD VALUE 'zulu'", "CS03050")]
+    [InlineData("ALTER TYPE mood RENAME VALUE 'missing' TO 'blue'", "CS02112")]
+    [InlineData("ALTER TYPE mood ADD VALUE 'n' AFTER 'Blue'", "CS02112")]
+    [InlineData("ALTER TYPE mood ADD VALUE 'a\0b'", "CS02110")]
+    [InlineData("ALTER TYPE mood RENAME VALUE 'red' TO 'a\0b'", "CS02110")]
+    [InlineData("ALTER TYPE text ADD VALUE 'green'", "CS01110")]
+    [InlineData("ALTER TYPE missing ADD VALUE 'green'", "CS01052")]
     [InlineData("DROP TYPE missing", "CS01052")]
     [InlineData("INSERT INTO t(v) VALUES (1)", "CS02055")]
     [InlineData("INSERT INTO t(v) VALUES ('red'::TEXT)", "CS02055")]
@@ -582,7 +608,7 @@ public sealed class SqlEnumTests
         failure.Diagnostics.Single().Code.ShouldBe("CS05057");
     }
 
-    private static async Task<DatabaseException> RefusesAsync(SqlDatabaseSession session, string sql, string code)
+    internal static async Task<DatabaseException> RefusesAsync(SqlDatabaseSession session, string sql, string code)
     {
         var error = await Should.ThrowAsync<DatabaseException>(async () =>
         {
