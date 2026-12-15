@@ -174,6 +174,7 @@ public sealed class KeyValueStorageOperationsTests
         reopened.ShouldNotBeSameAs(database);
         reopened.IsOffline.ShouldBeFalse();
         keys.Order(StringComparer.Ordinal).ShouldBe(recordSurvives ? ["kept", "unconfirmed"] : ["kept"]);
+        await KeyValueStatisticsTests.AssertMatchesScanAsync(observer, CancellationToken.None);
     }
 
     /// <summary>

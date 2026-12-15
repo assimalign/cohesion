@@ -129,15 +129,17 @@ internal sealed class FaultInjectingJournalStorageStrategy : KeyValueStorageStra
     }
 
     // Copy flushed live files before source cleanup, preserving crash-recovery input.
-    internal void CopyDatabase(string source, string target)
+    internal void CopyDatabase(string source, string target, long? dataJournalLength = null)
     {
         lock (_sync)
         {
             foreach (bool catalog in new[] { false, true })
             {
                 var files = _storages[Key(source, catalog)];
+                var journal = Copy(files.Journal, new FaultInjectingStream());
+                if (!catalog && dataJournalLength is { } length) { journal.SetLength(length); }
                 _storages[Key(target, catalog)] = new Files(Copy(files.Data, new MemoryStream()),
-                    Copy(files.Journal, new FaultInjectingStream()), Copy(files.Backup, new MemoryStream()));
+                    journal, Copy(files.Backup, new MemoryStream()));
             }
         }
     }

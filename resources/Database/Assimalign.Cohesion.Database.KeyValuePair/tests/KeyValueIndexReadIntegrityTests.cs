@@ -62,6 +62,9 @@ public sealed class KeyValueIndexReadIntegrityTests
                 return wrapper == 1 ? coded : new AggregateException(new InvalidOperationException("Cleanup failed."), coded);
             };
         }
+        // Reading the totals must not fetch the evicted entry page.
+        (await KeyValueStatisticsTests.ReadAsync(session, TestTimeout.Token())).ShouldBe((2L, 16L));
+        faults.RottenPageReads.ShouldBe(0);
         var failure = await Should.ThrowAsync<DatabaseCorruptionException>(() => database.GetAsync(session, Bytes("bravo"), TestTimeout.Token()).AsTask());
         long rottenReads = faults.RottenPageReads;
         faults.RottenPage = null;
