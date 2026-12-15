@@ -425,12 +425,92 @@ public sealed class SqlEnumTests
         (await RowsAsync(session, "SELECT 'red'::mood")).Single()[0].ShouldBe("red");
     }
 
+    [Fact(DisplayName = "Cohesion Test [Sql] - JSON and JSONB constructors emit enum labels as strings")]
+    public async Task Query_EnumJson_ShouldSerializeLabel()
+    {
+        await using var engine = SqlDatabaseEngine.Create("enum", new());
+        var db = await engine.CreateDatabaseAsync("db");
+        await using var session = await db.CreateSessionAsync();
+        await ExecuteAsync(session, create);
+        var row = (await RowsAsync(session, "SELECT JSON_OBJECT('key' VALUE 'red'::mood), to_jsonb('red'::mood)")).Single();
+        row[0].ShouldBe("{\"key\" : \"red\"}");
+        row[1].ShouldBeOfType<byte[]>().ShouldBe("\"red\""u8.ToArray());
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Sql] - Enum array elements refuse during binding")]
+    [InlineData("ARRAY[COALESCE(v,'blue')]")]
+    [InlineData("ARRAY[v]::TEXT[]")]
+    [InlineData("ARRAY(SELECT echo_mood(v) FROM t)")]
+    [InlineData("ARRAY(SELECT LAG(v) OVER (ORDER BY v) FROM t)")]
+    [InlineData("v = ANY(ARRAY[COALESCE(v,'blue')])")]
+    [InlineData("array_agg(v)")]
+    [InlineData("array_agg(COALESCE(v,'blue'))")]
+    [InlineData("array_agg(CASE WHEN v IS NULL THEN 'blue' ELSE v END)")]
+    [InlineData("array_agg(LEAST(v,'red'))")]
+    [InlineData("array_agg(GREATEST(v,'red'))")]
+    [InlineData("array_agg(NULLIF(v,'blue'))")]
+    [InlineData("array_agg((SELECT 'red'::mood))")]
+    [InlineData("array_agg(echo_mood(v))")]
+    [InlineData("array_agg(COALESCE(v,'blue')) OVER ()")]
+    [InlineData("array_agg(MIN(v)) OVER ()")]
+    [InlineData("array_append(ARRAY['blue'], 'red'::mood)")]
+    [InlineData("array_prepend(v, ARRAY['blue'])")]
+    [InlineData("ARRAY['blue'] || v")]
+    [InlineData("v || ARRAY['blue']")]
+    [InlineData("array_cat(ARRAY['blue'], ARRAY[echo_mood(v)])")]
+    [InlineData("array_cat(ARRAY['blue'], v)")]
+    [InlineData("array_cat(LEAST(v,'red'), ARRAY['blue'])")]
+    [InlineData("array_position(ARRAY['red'], v)")]
+    [InlineData("array_positions(ARRAY['red'], v)")]
+    [InlineData("array_remove(ARRAY['red'], v)")]
+    [InlineData("array_replace(ARRAY['red'], v, 'blue')")]
+    [InlineData("array_replace(ARRAY['red'], 'red', v)")]
+    [InlineData("array_append(ARRAY['blue'], LEAD('blue', 1, v) OVER (ORDER BY v))")]
+    public async Task Plan_EnumArrayElement_ShouldRefuse(string expression)
+    {
+        await using var engine = SqlDatabaseEngine.Create("enum", new());
+        var db = await engine.CreateDatabaseAsync("db");
+        await using var session = await db.CreateSessionAsync();
+        await ExecuteAsync(session, create);
+        await ExecuteAsync(session, "CREATE TABLE t(v mood)");
+        await ExecuteAsync(session, "CREATE FUNCTION echo_mood(x mood) RETURNS mood IMMUTABLE RETURN x");
+        await RefusesAsync(session, $"EXPLAIN SELECT {expression} FROM t", "CS02096");
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Sql] - Array and regexp text arguments use the enum label")]
+    [InlineData("SELECT array_to_string(ARRAY['a','b'], 'red'::mood)", "aredb")]
+    [InlineData("SELECT array_to_string(ARRAY['a',NULL], ',', v) FROM t", "a,red")]
+    [InlineData("SELECT string_to_array(COALESCE(v,'blue'), 'e')::text FROM t", "{r,d}")]
+    [InlineData("SELECT string_to_array('aredb', v)::text FROM t", "{a,b}")]
+    [InlineData("SELECT string_to_array('a,red', ',', 'red'::mood)::text", "{a,NULL}")]
+    [InlineData("SELECT m::text FROM regexp_matches('red'::mood, '(.)') u(m)", "{r}")]
+    [InlineData("SELECT m::text FROM t, regexp_matches('red', NULLIF(v,'blue')) u(m)", "{red}")]
+    [InlineData("SELECT x FROM t, regexp_split_to_table(LEAST(v,'red'), 'e') u(x)", "r", "d")]
+    [InlineData("SELECT x FROM regexp_split_to_table('aredb', 'red'::mood) u(x)", "a", "b")]
+    [InlineData("SELECT regexp_match('red','red'::mood)::text", "{red}")]
+    [InlineData("SELECT regexp_split_to_array('aredb','red'::mood)::text", "{a,b}")]
+    [InlineData("SELECT array_agg(v::text)::text FROM t", "{red}")]
+    public async Task Query_EnumTextArgument_ShouldUseLabel(string sql, params string[] expected)
+    {
+        await using var engine = SqlDatabaseEngine.Create("enum", new());
+        var db = await engine.CreateDatabaseAsync("db");
+        await using var session = await db.CreateSessionAsync();
+        await ExecuteAsync(session, create);
+        await ExecuteAsync(session, "CREATE TABLE t(v mood)");
+        await ExecuteAsync(session, "INSERT INTO t VALUES ('red')");
+        var rows = await RowsAsync(session, sql);
+        rows.Select(row => row.Single().ShouldBeOfType<string>()).ShouldBe(expected);
+    }
+
     [Theory(DisplayName = "Cohesion Test [Sql] - Unsupported enum operations refuse with stable codes")]
     [InlineData("CREATE TABLE lists(xs mood[])", "CK00001")]
     [InlineData("SELECT '{}'::mood[]", "CK00001")]
     [InlineData("SELECT ARRAY['red'::mood]", "CS02096")]
     [InlineData("SELECT json_build_array('red'::mood)", "CS01016")]
-    [InlineData("SELECT json_object('key','red'::mood)", "CS00003")]
+    [InlineData("EXPLAIN SELECT v = ANY(ARRAY['red']) FROM t", "CS02055")]
+    [InlineData("EXPLAIN SELECT v = ALL(ARRAY['red']) FROM t", "CS02055")]
+    [InlineData("EXPLAIN SELECT * FROM regexp_matches('red','r','red'::mood)", "CS02089")]
+    [InlineData("EXPLAIN SELECT * FROM regexp_split_to_table('red','e','red'::mood)", "CS02089")]
     [InlineData("ALTER TABLE t ALTER COLUMN v TYPE TEXT", "CK00001")]
     [InlineData("ALTER TABLE t ALTER COLUMN s TYPE mood USING s::mood", "CK00001")]
     [InlineData("DROP TYPE mood CASCADE", "CK00001")]
