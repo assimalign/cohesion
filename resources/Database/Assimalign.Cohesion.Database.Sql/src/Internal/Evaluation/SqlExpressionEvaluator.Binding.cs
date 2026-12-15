@@ -236,6 +236,20 @@ internal sealed partial class SqlExpressionEvaluator
         }
         var left = Bind(binary.Left, out SqlCollationCandidate leftCollation, statisticsInput: statisticsInput);
         var right = Bind(binary.Right, out SqlCollationCandidate rightCollation, statisticsInput: statisticsInput);
+        if (SqlJsonbOperators.IsOperator(binary.Operator))
+        {
+            var leftType = StaticTypeOf(binary.Left);
+            var rightType = StaticTypeOf(binary.Right);
+            bool validRight = rightType == DatabaseType.Null || (binary.Operator == SqlBinaryOperator.JsonExists
+                ? rightType is DatabaseType.String or DatabaseType.Character : rightType == DatabaseType.JsonBinary);
+            if (leftType is not (DatabaseType.JsonBinary or DatabaseType.Null) || !validRight ||
+                leftType == DatabaseType.Null && left is SqlBoundParameter { Value: not null } ||
+                rightType == DatabaseType.Null && right is SqlBoundParameter { Value: not null })
+            { throw SqlJsonbOperators.InvalidOperands(binary.Operator, binary.Location); }
+
+            collation = default;
+            return new SqlBoundBinary(binary.Operator, left, right, new SqlBoundCollation(Collation.Binary), binary.Location);
+        }
         if (binary.Operator is SqlBinaryOperator.Equal or SqlBinaryOperator.NotEqual or SqlBinaryOperator.LessThan
             or SqlBinaryOperator.LessOrEqual or SqlBinaryOperator.GreaterThan or SqlBinaryOperator.GreaterOrEqual)
         {
@@ -998,6 +1012,7 @@ internal sealed partial class SqlExpressionEvaluator
             callCollation, _functions.Database, _cancellationToken, _functions.TransactionStart)
         { ReturnsJsonbElement = ReturnsApplicationJsonbElement(scalar, call) };
         return (_foldConstants || _validatingIgnoredIdentityInput) && scalar.Volatility == SqlFunctionVolatility.Immutable && fixedArguments
+            && scalar is not SqlExpressionFunction { UsesJsonbOperators: true }
             ? Fold(bound, parameterDependent) : bound;
     }
 

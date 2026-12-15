@@ -1725,7 +1725,7 @@ All declared clauses have execution coverage. The boundaries below describe each
 | CREATE / ALTER / DROP SEQUENCE | Supported, measured | Standalone integer sequences, guarded DDL, all documented options, restart and list drops; see the sequence contract above. |
 | NEXT VALUE FOR | Supported, measured | Per-row sequence value sharing in SELECT, VALUES and SET; refused in RETURNING with CS03076, following Microsoft's OUTPUT exclusion. nextval/currval/setval/lastval remain volatile BIGINT functions. |
 | `EXPLAIN` | Supported extension, measured | SELECT, INSERT (including query sources), UPDATE, DELETE or MERGE returns the chosen plan as ordinary rows without executing it. Plain EXPLAIN remains nonexecuting. SELECT-only `EXPLAIN ANALYZE` executes the query and reports actual candidate work (#1522); data changes, including WITH data changes, normally fail `CS05057` (0A000), retaining the earlier `CS04021` read-only catalog refusal where applicable. Sequence DDL is also describable (#1717); other DDL, transaction control and nested EXPLAIN report `CK00001`. Standalone ANALYZE remains unsupported. |
-| `FROM function(...)` | Supported subset, measured | `generate_series` and set-returning SQL functions accept optional LATERAL, WITH ORDINALITY and aliases. Only SETOF record calls take typed column lists. See [Table functions and VALUES in FROM](#table-functions-and-values-in-from). |
+| `FROM function(...)` | Supported subset, measured | `generate_series` and set-returning SQL functions accept optional LATERAL, WITH ORDINALITY and aliases. Only SETOF record calls take typed column lists. [JSON_TABLE](#json_table) declares its own columns and per-path ordinality. See [Table functions and VALUES in FROM](#table-functions-and-values-in-from). |
 | `FROM (VALUES ...)` | Supported, measured | Equal-width expression rows, optional LATERAL, optional alias and optional leading column names. |
 | Multiple functions in `ROWS FROM` | Recognized, unsupported | `CK00001`. A single call may have an inner record definition. |
 | Set-returning calls in scalar positions | Unsupported | `CS01094`, including in a SELECT list and WHERE. |
@@ -2101,13 +2101,14 @@ Lexical errors are reported too. A string literal, quoted identifier or block
 comment without its closing delimiter would otherwise run to the end of the text
 as one token and swallow the clauses after it: `DELETE FROM t /* WHERE id = 1;`
 deleted every row. Each reports `CS00003` at its opening delimiter. A character
-outside the dialect, such as `?`, `§`, a backtick or a zero-width space,
+outside the dialect, such as a stray `?`, `§`, a backtick or a zero-width space,
 lexes as `TokenType.Unrecognized` and reports one `CS00003` at the character
 (#1101). It used to lex as a one-character identifier, so `SELECT * FROM t ?` bound
 `?` as an alias and ran, and `SELECT ? FROM t` returned a column named `?`. The
 statement now keeps only its command type: no alias, column or `NULL` placeholder
 is built around the character. An operand `?` receives the shared supported-form
-message, as does `:name`; a trailing stray `?` retains the generic character message.
+message, as does `:name`. A trailing stray `?` retains the generic character message.
+Infix `?` tests JSONB existence.
 A non-ASCII decimal digit, such as Arabic-Indic `٣` or fullwidth `１`, is a character
 outside the dialect too:
 only ASCII digits make a numeric literal. It used to lex as an integer, parse
@@ -2920,7 +2921,8 @@ WITH ORDINALITY or a definition on a function with a known result reports
 `CS01093`. Multiple functions in ROWS FROM report `CK00001`. Set-returning
 calls in scalar expressions report `CS01094`, including in SELECT lists and
 WHERE. The supported functions are `generate_series` and SQL functions
-declared with TABLE or SETOF. The built-in name is reserved for FROM calls.
+declared with TABLE or SETOF. [JSON_TABLE](#json_table) uses its own FROM syntax.
+The built-in name `generate_series` is reserved for FROM calls.
 Creating a set-returning SQL overload with that name gives `CS03301`.
 Scalar overloads with the same name remain callable in expressions. `unnest` and `regexp_split_to_table`
 are outside this subset.
@@ -4755,8 +4757,15 @@ are ignored; normalized duplicates fail with CS01023, including on BEGIN, COMMIT
 and ROLLBACK, before transaction state changes. Unbound references fail
 with CS01020 before any row is read or written, including empty inputs. SQL
 GROUP BY compares parameter references by bare name. Operand `?` and `:name`
-report one CS00003 at their complete span and name the supported forms; a trailing
-stray `?` keeps its generic message. SQL `expr::type` uses the CAST target grammar and renders as `CAST(expr AS type)`.
+report CS00003 at their span and name the supported forms. A trailing stray `?`
+keeps its generic message, and numbered question-mark placeholders such as `?1`
+remain invalid. SQL recognizes `?`, `?|` and `?&` between expressions and
+recognizes `@>` and `<@` alongside named or positional parameters. For example,
+`a @> @p`, `a@>@p`, `@p @> a`, `a <@ @p` and `a<@@p` all use JSONB operators.
+`a<@p` still compares `a` with the parameter `@p` using `<`. Put a space after
+`<@` before a bare identifier or number. Each multi-character operator uses
+contiguous punctuation. SQL `expr::type` uses the CAST target grammar and renders
+as `CAST(expr AS type)`.
 ParameterConformanceTests, ParameterBindingTests and SqlParameterWireTests cover
 these rules without changing SQL request payloads.
 
@@ -4768,7 +4777,7 @@ these rules without changing SQL request payloads.
 | `=`, `<>`, `<`, `>`, `<=`, `>=` | Nonassociative |
 | `[NOT] BETWEEN`, `[NOT] IN`, `[NOT] LIKE`, `[NOT] ILIKE`, `[NOT] SIMILAR TO` | Nonassociative, except completed IN forms |
 | `ESCAPE` | Pattern predicate modifier |
-| Concatenation, bitwise operators including prefix `~`, JSON arrows, `~`, `~*`, `!~`, `!~*` | Generic operator level, binary forms associate left |
+| `\|\|`, bitwise operators including prefix `~`, JSON arrows, `@>`, `<@`, `?`, `?\|`, `?&`, `~`, `~*`, `!~`, `!~*` | Generic operator level, binary forms associate left |
 | Binary `+`, `-` | Left |
 | `*`, `/`, `%` | Left |
 | `^` | Left |
@@ -5341,6 +5350,64 @@ effective collation. PostgreSQL has no ordinary JSON equality operator.
 
 These rules follow PostgreSQL 16.15. [Container and scalar comparison and object ordering](https://github.com/postgres/postgres/blob/7d3e000c5961a544302072058a1184e9a588837b/src/backend/utils/adt/jsonb_util.c#L193-L306) · [Numeric input and JSONB output](https://github.com/postgres/postgres/blob/7d3e000c5961a544302072058a1184e9a588837b/src/backend/utils/adt/jsonb.c#L390-L620) · [String escaping](https://github.com/postgres/postgres/blob/7d3e000c5961a544302072058a1184e9a588837b/src/backend/utils/adt/json.c#L1635-L1694).
 
+### JSONB containment and existence
+
+| Form | Result |
+| --- | --- |
+| `doc @> candidate` | The JSONB document contains the JSONB candidate |
+| `candidate <@ doc` | The JSONB candidate is contained in the JSONB document |
+| `doc ? key` | The JSONB document has the text key or string at its root |
+| `doc ?\| keys` | The JSONB document has at least one of the supplied keys |
+| `doc ?& keys` | The JSONB document has all of the supplied keys |
+
+All five return BOOLEAN and propagate SQL NULL from either operand. For
+containment, an object matches each right-hand key and recursively contains its
+value. An array matches each right-hand array element against any containing
+element. Order and duplicates are irrelevant, and the same left element can
+match more than one right element. An array can also contain a scalar at the
+root by matching an immediate element. Nested comparisons require matching
+kinds, so `JSONB '{"a":[1]}' @> JSONB '{"a":1}'` is false. Scalar containment
+requires equality within the same kind. Numbers compare by exact numeric value,
+and strings compare by their decoded code points. JSON null is a scalar value
+distinct from SQL NULL. [PostgreSQL 16.15 `jsonb_op.c`](https://github.com/postgres/postgres/blob/REL_16_15/src/backend/utils/adt/jsonb_op.c#L19-L149) · [PostgreSQL 16.15 `JsonbDeepContains`](https://github.com/postgres/postgres/blob/REL_16_15/src/backend/utils/adt/jsonb_util.c#L1057-L1295).
+
+Existence checks object keys, string elements of root arrays and root string
+scalars. Matching is case-sensitive, uses the decoded Unicode spelling and
+ignores SQL text collation. Key matches do not descend into containers or
+inspect object values. `?` accepts TEXT and CHAR with the ordinary CHAR-to-text
+trailing-space rule. For `?|` and `?&`, Cohesion uses a JSONB array whose entries
+are strings or JSON null, such as `JSONB '["a","b",null]'`. PostgreSQL uses a
+SQL `text[]` for the same operations. The Cohesion dialect reports CS00003 for
+the SQL array constructor `ARRAY[...]` and CK00001 for the `TEXT[]` cast target. Null entries
+are skipped, so an empty or all-null array yields false for `?|` and true for
+`?&`. A non-array JSONB value or any other entry kind raises CS02055.
+
+JSONB positions follow the ordinary JSONB comparison rule. A literal of SQL
+type TEXT or a value of type JSON requires an explicit conversion to JSONB.
+Use a JSONB typed literal, a cast, a JSONB column or another expression that
+returns JSONB. For example, `CAST(@document AS JSONB) @> CAST(@candidate AS JSONB)`
+accepts two text parameters. PostgreSQL can infer JSONB for an untyped string literal in
+these positions. Wrong SQL operand types raise CS02055. A typed SQL NULL must
+have an accepted operand type.
+
+The operators associate left on the same generic rung as `||`, the JSON arrows
+and binary bitwise operators. They bind more tightly than comparisons and less
+tightly than binary addition and subtraction. Thus `doc ? a || b` groups as
+`(doc ? a) || b`. The PostgreSQL 16.15 scanner classifies all these spellings
+as `Op`, and the grammar places `Op` and `OPERATOR` on one left-associative rung.
+[PostgreSQL 16.15 `scan.l`](https://github.com/postgres/postgres/blob/REL_16_15/src/backend/parser/scan.l#L372-L382) · [PostgreSQL 16.15 `gram.y`](https://github.com/postgres/postgres/blob/REL_16_15/src/backend/parser/gram.y#L840-L866).
+
+The existing expression rules apply to CHECK, generated columns, defaults,
+views, partial-index predicates and SQL function bodies. CHECK declarations
+follow the dialect's cast restrictions and can use JSONB columns or immutable
+functions that return JSONB. The operators evaluate as residual predicates.
+An identical bound predicate can establish
+partial-index membership when an ordinary key comparison supplies seek bounds.
+A stronger containment condition supplies no implication proof.
+Cohesion charges document reading and each search to the statement work and
+memory budgets (CS05094), observes cancellation during traversal and applies
+the JSONB admission limit of 128 levels.
+
 ### IS JSON
 
 `expression IS [NOT] JSON [VALUE | ARRAY | OBJECT | SCALAR] [WITH UNIQUE [KEYS] | WITHOUT UNIQUE [KEYS]]`
@@ -5651,9 +5718,107 @@ The reference is PostgreSQL 17.11's
 [scanner](https://github.com/postgres/postgres/blob/REL_17_11/src/backend/utils/adt/jsonpath_scan.l),
 [path executor](https://github.com/postgres/postgres/blob/REL_17_11/src/backend/utils/adt/jsonpath_exec.c)
 and [SQL expression evaluator](https://github.com/postgres/postgres/blob/REL_17_11/src/backend/executor/execExprInterp.c).
-JSON_TABLE, containment and question-mark operators, constructors and JSON
-aggregates are separate work.
+Containment and question-mark operators, constructors and JSON aggregates
+are separate work.
 
+### JSON_TABLE
+
+A JSON_TABLE in FROM expands a document into typed rows. Each path is a
+string literal. SQL parameters can supply the document, PASSING values and
+DEFAULT expressions. The document accepts the same character, JSON, JSONB
+and SQL NULL inputs as the [path functions](#sqljson-path-functions-1722-1798).
+
+~~~sql
+[LATERAL] JSON_TABLE(
+  context [FORMAT JSON], 'row path' [AS path_name]
+  [PASSING expression AS name [, ...]]
+  COLUMNS (column [, ...])
+  [{EMPTY [ARRAY] | ERROR} ON ERROR]
+) [[AS] alias [(column_alias [, ...])]]
+
+column =
+    name FOR ORDINALITY
+  | name type [FORMAT JSON] [PATH 'path'] [wrapper] [quotes]
+      [behavior ON EMPTY] [behavior ON ERROR]
+  | name type EXISTS [PATH 'path'] [{TRUE | FALSE | UNKNOWN | ERROR} ON ERROR]
+  | NESTED [PATH] 'path' [AS path_name] COLUMNS (column [, ...])
+
+wrapper = WITHOUT [ARRAY] WRAPPER
+        | WITH [CONDITIONAL | UNCONDITIONAL] [ARRAY] WRAPPER
+quotes  = {KEEP | OMIT} QUOTES [ON SCALAR STRING]
+~~~
+
+For example, this query keeps orders even when no item meets the threshold.
+The position counts matching items within each document.
+
+~~~sql
+SELECT d.id, jt.position, jt.sku, jt.qty
+FROM orders d
+LEFT JOIN JSON_TABLE(d.doc, '$.items[*]?(@.qty >= $min)'
+    PASSING d.minimum AS min
+    COLUMNS (position FOR ORDINALITY, sku TEXT, qty INT)) AS jt ON TRUE
+ORDER BY d.id, jt.position;
+~~~
+
+- The context and PASSING expressions see preceding FROM items with or
+  without LATERAL. A dependency starts a new scan for each left row.
+  Forward references give `CS01015`. Correlation across RIGHT or FULL
+  gives `CS01072`. PASSING bindings are visible to every path.
+- Each row path item starts a row. SQL NULL and an empty root sequence
+  give no rows. JSON null is an item. Paths default to lax. Table-level
+  `EMPTY ON ERROR` (also `EMPTY ARRAY ON ERROR`) discards the **whole**
+  failed row sequence, even after earlier matches. `ERROR ON ERROR`
+  propagates row path errors at every depth. Both settings leave column
+  behavior unchanged. Invalid path syntax, document conversion, SQL input
+  evaluation, missing variables, budgets and cancellation escape either policy.
+- One FOR ORDINALITY column per path gives an INTEGER starting at one.
+  Each child starts again for each parent. A parent repeats for its child
+  rows. Sibling paths append their rows in declaration order with SQL NULL
+  in the other siblings' columns, including their ordinalities. If the
+  whole sibling group is empty the parent survives once with NULL children.
+  This applies recursively within the expression nesting limit. At each
+  level direct columns precede all nested groups in the output.
+- Path and column names share one namespace across the entire source
+  (`CS01097` for duplicates). An unnamed root reserves `json_table_path_0`.
+  An omitted column PATH selects a single member of the current row item
+  named by the declared column. Thus `Price` selects `$."price"` and
+  `"A.b"` selects `$."A.b"`. Output aliases have no effect on selection.
+  Use FOR ORDINALITY inside COLUMNS. A second typed list after the alias
+  gives `CS01093`. PLAN and PLAN DEFAULT give `CK00001`.
+
+| Column | Evaluation and defaults |
+| --- | --- |
+| Ordinary typed column | JSON_VALUE with the declared RETURNING type. Both clauses default to NULL and allow NULL, ERROR or DEFAULT expression. |
+| FORMAT JSON, JSON or JSONB type, or explicit wrapper or quotes | JSON_QUERY. Both clauses default to NULL and additionally allow EMPTY [ARRAY] and EMPTY OBJECT. The defaults are WITHOUT WRAPPER and KEEP QUOTES. WITH alone means unconditional. CONDITIONAL wraps multiple items. An empty sequence still uses ON EMPTY. OMIT QUOTES requires WITHOUT WRAPPER. |
+| EXISTS | JSON_EXISTS with FALSE ON ERROR and no ON EMPTY. UNKNOWN gives SQL NULL. INTEGER uses 1 and 0. Other types use Boolean result conversion. |
+
+Types use the same names, aliases, modifiers, registered domains and input
+checks as JSON_VALUE RETURNING. The built-in families are BOOLEAN,
+TINYINT, SMALLINT, INTEGER, BIGINT, REAL, FLOAT / DOUBLE PRECISION,
+DECIMAL / NUMERIC, CHAR, VARCHAR, TEXT, BINARY, VARBINARY, BYTEA / BLOB,
+DATE, TIME, TIMESTAMP, TIMESTAMPTZ, INTERVAL, UUID, JSON and JSONB.
+Existing one-dimensional array types follow the same RETURNING conversion
+rules. No PostgreSQL record or JSON-to-SQL array population is added.
+Domains over JSON and JSONB use query semantics. DEFAULT restrictions,
+conversion failures and all path and scalar differences described above
+apply equally to these columns.
+
+The reference is PostgreSQL 17.11's [grammar](https://github.com/postgres/postgres/blob/REL_17_11/src/backend/parser/gram.y#L14138-L14283),
+[column transformation](https://github.com/postgres/postgres/blob/REL_17_11/src/backend/parser/parse_jsontable.c#L251-L446),
+[executor](https://github.com/postgres/postgres/blob/REL_17_11/src/backend/utils/adt/jsonpath_exec.c#L4241-L4480)
+and [SQL rendering](https://github.com/postgres/postgres/blob/REL_17_11/src/backend/utils/adt/ruleutils.c#L11779-L11943).
+The engine uses contextual syntax, its existing SQL identifier and type
+rules and its PASSING expression syntax without per-value FORMAT or ENCODING.
+It evaluates PASSING before the document for row selectors and again
+for each active typed column. If the inputs include a SQL subquery, the
+engine reuses the prepared argument values for columns. In this case
+PostgreSQL can evaluate volatile arguments more often. The forward cursor can stop at
+LIMIT before evaluating later columns or sibling paths. PostgreSQL's
+TableFuncScan fills a tuplestore first. Each requested row path still
+finishes before its first row. The statement memory and work limits above
+cover retained sequences, nested expansion and output evaluation.
+Views and SQL functions store the same canonical query text as for other
+table functions.
 
 ## Integer bitwise operators (#1721, SQ-O2)
 

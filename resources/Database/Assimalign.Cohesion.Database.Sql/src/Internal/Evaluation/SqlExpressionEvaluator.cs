@@ -960,6 +960,9 @@ internal sealed partial class SqlExpressionEvaluator
                 SqlBinaryOperator.Add or SqlBinaryOperator.Subtract or SqlBinaryOperator.Multiply
                     or SqlBinaryOperator.Divide or SqlBinaryOperator.Modulo => Arithmetic(binary.Operator, leftValue, rightValue),
                 SqlBinaryOperator.Concat => SqlCastText.Format(leftValue) + SqlCastText.Format(rightValue),
+                SqlBinaryOperator.JsonContains or SqlBinaryOperator.JsonContainedBy or SqlBinaryOperator.JsonExists
+                    or SqlBinaryOperator.JsonExistsAny or SqlBinaryOperator.JsonExistsAll => Box(SqlJsonbOperators.Evaluate(
+                        binary.Operator, leftValue, rightValue, binary.Location, SqlJsonPathExecution.ForExpression(_cancellationToken))),
                 _ => throw new SqlPlanningException("CS05013", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.EvaluatorEvaluateBinarySqlPlanning, binary.Operator), binary.Location),
             };
         }

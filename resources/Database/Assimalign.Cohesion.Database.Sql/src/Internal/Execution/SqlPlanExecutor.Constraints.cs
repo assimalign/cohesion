@@ -1510,7 +1510,9 @@ internal sealed partial class SqlPlanExecutor
             bool boolean = expression switch
             {
                 SqlLogicalExpression => true,
-                SqlBinaryExpression binary => SqlBoundRegex.IsOperator(binary.Operator) || binary.Operator is SqlBinaryOperator.Equal or SqlBinaryOperator.NotEqual or SqlBinaryOperator.LessThan or SqlBinaryOperator.GreaterThan or SqlBinaryOperator.LessOrEqual or SqlBinaryOperator.GreaterOrEqual,
+                SqlBinaryExpression binary => SqlBoundRegex.IsOperator(binary.Operator) || SqlJsonbOperators.IsOperator(binary.Operator)
+                    || binary.Operator is SqlBinaryOperator.Equal or SqlBinaryOperator.NotEqual or SqlBinaryOperator.LessThan
+                        or SqlBinaryOperator.GreaterThan or SqlBinaryOperator.LessOrEqual or SqlBinaryOperator.GreaterOrEqual,
                 SqlUnaryExpression unary => unary.Operator == SqlUnaryOperator.Not,
                 SqlDistinctExpression or SqlBooleanTestExpression or SqlIsJsonExpression or SqlIsNullExpression or SqlBetweenExpression or SqlInExpression or SqlLikeExpression => true,
                 SqlLiteralExpression literal => literal.LiteralType is SqlLiteralType.Boolean or SqlLiteralType.Null

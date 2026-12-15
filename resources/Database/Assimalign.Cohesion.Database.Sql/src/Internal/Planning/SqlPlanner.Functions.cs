@@ -177,7 +177,7 @@ internal sealed partial class SqlPlanner
             ValidateCallModifiers(function.Call, _functions.Catalog);
             foreach (var argument in function.Call.Arguments)
             { ValidateFunctionCalls(argument, allowNextValue: false, outer: outer.Descend()); }
-            if (!SqlTableFunctions.IsRegistered(function.Call.FunctionName)) { outer.Descend().Record(function.Call, this); }
+            if (function.JsonTable is null && !SqlTableFunctions.IsRegistered(function.Call.FunctionName)) { outer.Descend().Record(function.Call, this); }
         }
         else if (relation is SqlValuesReference values)
         {
@@ -252,7 +252,7 @@ internal sealed partial class SqlPlanner
         RecordSequenceUsage(expression);
         _containsLike |= expression is SqlLikeExpression;
         if (expression is SqlLikeExpression { IsSimilar: true } ||
-            expression is SqlBinaryExpression binary && SqlBoundRegex.IsOperator(binary.Operator))
+            expression is SqlBinaryExpression binary && (SqlBoundRegex.IsOperator(binary.Operator) || SqlJsonbOperators.IsOperator(binary.Operator)))
         { _containsJsonPath = true; }
         if (expression is SqlJsonFunctionExpression json)
         { _containsJsonPath = true; SqlExpressionEvaluator.BindJsonPath(json, _parameters); }

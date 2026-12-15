@@ -59,7 +59,7 @@ error and has no production diagnostic code.
 
 | Previous code | Code | Condition family |
 |---|---|---|
-| COHDBL001 | CK00001 | Unsupported language clause, including a direct LATERAL source item in UPDATE FROM, DELETE USING or MERGE USING |
+| COHDBL001 | CK00001 | Unsupported language clause, including JSON_TABLE PLAN or PLAN DEFAULT and a direct LATERAL source item in UPDATE FROM, DELETE USING or MERGE USING |
 | New (#1789, EN-X1) | CK05001 | Engine temporary physical-byte quota exceeded |
 | New (#1789, EN-X1) | CK05002 | Statement temporary physical-byte quota exceeded |
 | New (#1789, EN-X1) | CK05003 | Temporary page would cross the engine free-space reserve |
@@ -193,7 +193,7 @@ structured-carrier messages remain unprefixed.
 | New (#1526, SQ-W1) | CS01065 | Unknown window or forward WINDOW reference (42704) |
 | New (#1526, SQ-W1) | CS01066 | Copied window overrides PARTITION BY/ORDER BY or copies an explicit frame (42P20) |
 | New (#1722, SQ-N1) | CS01067 | Invalid JSON access or IS JSON operand signature (42883) |
-| New (#1722, SQ-N2) | CS01068 | SQL/JSON path is not a string constant or parameter (42804) |
+| New (#1722, SQ-N2) | CS01068 | SQL/JSON path requires a string constant or parameter. JSON_TABLE paths require string literals (42804) |
 | New (#1722, SQ-N2) | CS01069 | Invalid SQL/JSON context, path, DEFAULT or RETURNING signature (42804) |
 | New (#1724, SQ-C1) | CS01070 | Invalid, duplicate or incompatible COPY option |
 | New (#1724, SQ-C1) | CS01071 | Duplicate COPY output column or FORCE_QUOTE column outside the export |
@@ -221,6 +221,7 @@ structured-carrier messages remain unprefixed.
 | New | CS01093 | Missing, misplaced, redundant or incompatible column-definition list on a table function |
 | New | CS01094 | A set-returning function appears in a scalar expression, including a SELECT target or WHERE predicate |
 | New | CS01095 | No unique supported generate_series signature matches the supplied arguments (42883 or 42725) |
+| New | CS01097 | Duplicate JSON_TABLE column or path name anywhere in the same source (42712) |
 | COHSQLE001 | CS02001 | Division or remainder by zero, including SQL/JSON path arithmetic outside a predicate (22012) |
 | COHSQLE002 | CS02002 | Values/types — identity or standalone sequence range exhaustion (#1717) |
 | COHSQLE003 | CS02003 | Values/types |
@@ -233,7 +234,7 @@ structured-carrier messages remain unprefixed.
 | COHSQLE046 | CS02046 | Values/types |
 | COHSQLE047 | CS02047 | Values/types |
 | COHSQLE048 | CS02048 | Values/types |
-| COHSQLE055 | CS02055 | Incompatible types, including distinct enums (42804) |
+| COHSQLE055 | CS02055 | Incompatible value types, including distinct enums and a JSONB containment or existence operand with the wrong SQL type or key-array shape (42804) |
 | COHSQLE062 | CS02062 | Values/types |
 | COHSQLE063 | CS02063 | Values/types |
 | New (#1447) | CS02064 | Values/types — ALTER COLUMN TYPE old value, USING result, dependent DEFAULT or generation expression has no assignment cast (42804) |
@@ -400,7 +401,7 @@ structured-carrier messages remain unprefixed.
 | New (#1630, SQ-P1) | CS05091 | Prohibited expression or non-immutable function in a partial-index predicate (42P17) |
 | New (#1630, SQ-P2) | CS05092 | Non-row-local ON CONFLICT inference predicate |
 | New (#1722) | CS05093 | SQL/JSON result cardinality or scalar-kind violation, invalid arithmetic or subscript operand, or item method operand that cannot be converted (22033/22034/22036/22038/2203B) |
-| New (#1722) | CS05094 | SQL/JSON path size, statement work, transient result memory or per-value JSONB normalization budget exceeded (54000) |
+| New (#1722) | CS05094 | SQL/JSON path size, statement work, transient result memory, JSONB operator work or memory, or per-value JSONB normalization budget exceeded (54000) |
 | New (#1724, SQ-C1) | CS05095 | A streaming COPY consumer was given another statement kind |
 | New (#1724) | CS05096 | COPY TO requires the `sql.outbound-window` capability and consumer API |
 | New (#1792, SQ-J3 fix) | CS05097 | Syntactic or expanded target list exceeds 1,664 entries (54011); reports limit and attempted count |

@@ -129,8 +129,17 @@
   <data name="JsonbValueBudget" xml:space="preserve">
     <value>JSONB normalization exceeds the work or memory limit for one value.</value>
   </data>
+  <data name="JsonbContainmentOperands" xml:space="preserve">
+    <value>Operator {0} requires two JSONB operands.</value>
+  </data>
+  <data name="JsonbExistsOperands" xml:space="preserve">
+    <value>Operator {0} requires a JSONB left operand and a text key.</value>
+  </data>
+  <data name="JsonbKeyArrayOperands" xml:space="preserve">
+    <value>Operator {0} requires a JSONB left operand and a JSONB array of strings and nulls on the right.</value>
+  </data>
   <data name="JsonPathBudget" xml:space="preserve">
-    <value>SQL/JSON path work or result exceeds the statement budget.</value>
+    <value>SQL/JSON work or result exceeds the statement budget.</value>
   </data>
   <data name="JsonPathInvalid" xml:space="preserve">
     <value>Invalid SQL/JSON path syntax.</value>

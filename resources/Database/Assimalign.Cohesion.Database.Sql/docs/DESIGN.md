@@ -2673,6 +2673,59 @@ and `executor/nodeValuesscan.c`, and the stepping rules in
 can rewind a tuplestore. The forward cursor here regenerates each series
 from its inputs to keep scan memory independent of its length.
 
+### JSON_TABLE scans
+
+`SqlTableFunctionReference.JsonTable` describes a row selector, its direct
+columns and its nested selectors. The root selector holds the document,
+PASSING operands and table error policy. A null column expression denotes
+FOR ORDINALITY. Each other column uses the existing SQL/JSON expression
+for VALUE, QUERY or EXISTS. The parser derives omitted paths from the
+original names before aliasing. A flat list of the same expressions in
+`Call.Arguments` exposes document, variables and defaults to the ordinary
+walks for scope, function dependencies and volatility. Walkers skip the
+synthetic call itself. The migration walk sees the same operands.
+
+`BindJsonTable` binds paths and conversions with the scalar binder. Each
+level gets an output offset and an INTEGER ordinal local to that selector.
+The planner assigns direct columns first and then child groups in written
+order. The row scan carries evaluated input slots for PASSING followed by
+the document. A correlated FunctionScan fills them from the current left
+frame. Independent rescans reuse the arguments and open fresh cursors.
+The plan cache only admits plain table references as FROM leaves, so these
+statements miss admission. Parameter values never determine the scan shape.
+EXPLAIN and EXPLAIN ANALYZE use the usual FunctionScan node and counters.
+Views and SQL functions use the existing canonical renderer and rebind
+after reopening without storing a new catalog representation.
+
+`ScanJsonTable` retains the admitted document and a sequence per active
+selector. Each sequence finishes before exposing its first item so a
+suppressed structural error can discard a partial result. One active item
+and ordinal per level identify the columns to evaluate against each output
+row. Traversal visits one sibling at a time. Inactive columns remain NULL.
+When no sibling yields a row, the parent yields once. The shared scalar
+evaluator receives the current item directly, preserving its JSON kind,
+the typed variables, behavior expressions and RETURNING conversions.
+Each active column evaluates PASSING in the same frame as the scan,
+except when the executor has prepared subqueries and released their
+slots. Those scans use the prepared values throughout. Only row
+selectors consult the root error policy.
+
+`SqlJsonPathExecution` charges the statement for input values, the admitted
+document, active levels, path items, variable conversions and current row and
+payload. Nested cursors release their own reservations in finally blocks
+because joins can close suspended cursors out of order. Path work, advances
+and column evaluations share the statement visit counter and cancellation
+token. Eligible joins and groups can consume this cursor directly while
+its JSON grant is active. Retained results, groups and sorts continue to
+pay their own charges. LIMIT can close the scan between outputs.
+
+The [dialect](../../Assimalign.Cohesion.Database.Sql.Language/docs/DIALECT.md#json_table)
+records PostgreSQL 17.11 defaults and differences. The PostgreSQL 16
+fixture in `tests/TestObjects/JsonTablePostgres16.sql` pairs engine SQL
+with lateral path queries, an outer join for each child group and UNION ALL
+for siblings. Its header maps each rewrite to the corresponding parser or
+executor function. The replay compares ordered cells and mapped errors.
+
 ## RIGHT normalization and grouped namespaces (#1525, SQ-J1)
 
 RIGHT [OUTER] JOIN executes by swapping physical children and applying LEFT's ON and
@@ -10234,6 +10287,43 @@ the same key. A primary or unique constraint rejects a second equivalent value.
 A key-only projection cannot recover the original scale. Heap and INCLUDE payloads
 retain it, as do spilled hash groups and sort rows. The dialect specifies how to
 apply the count, type, member and number comparisons in order.
+
+## JSONB containment and existence
+
+Containment and existence bind to ordinary binary expression nodes and return
+BOOLEAN with strict SQL NULL propagation. Binding checks operand SQL types as
+for JSONB comparisons. Evaluation reads admitted JSONB cells and gets each
+parameter through its existing bound operand. The JSONB key-array signature
+accepts strings and JSON null entries, which correspond to PostgreSQL's text
+array elements and skipped nulls.
+
+Containment compares canonical object members with a merge walk in their
+decoded length and UTF-8 order. It searches arrays for an independent match
+for each required element and descends only through matching containers. The
+root scalar exception searches only the immediate children of a root array.
+Canonical escaping makes byte equality sufficient for two JSONB strings.
+Canonical decimal numbers drop their display scale when matched, the same
+numeric identity used by the structural comparator. Existence checks names
+and string elements with ordinal equality. [PostgreSQL 16.15 `jsonb_op.c`](https://github.com/postgres/postgres/blob/REL_16_15/src/backend/utils/adt/jsonb_op.c#L19-L149) · [PostgreSQL 16.15 `JsonbDeepContains`](https://github.com/postgres/postgres/blob/REL_16_15/src/backend/utils/adt/jsonb_util.c#L1057-L1295).
+
+The statement's SQL/JSON scope reserves document and comparison workspace
+and releases it when the operator returns. Document bytes, visited elements
+and comparison lengths count toward the shared one-million-visit work limit. That limit also
+bounds repeated array searches, and work charging checks cancellation. The
+JSONB reader's 128-level limit bounds recursion through both operands.
+
+The syntax renderer writes the operator with its generic precedence. The same
+canonical SQL fields persist the expression for views, defaults, generation,
+CHECK, partial predicates and SQL function bodies. Partial-index implication
+compares the bound operator and both operands through existing expression
+identity, including representation and parameter provenance. Seek predicates,
+comparison inference and join keys admit only their existing comparison
+operators. A JSONB operator inside an ordinary comparison operand also stays
+in the residual. The function binder retains this information for SQL function
+bodies and propagates it through stored calls, so constant folding and index
+bound evaluation leave those calls to execution. Identical predicate identity can make a partial index eligible
+for a separate seek key. The existing plan cache's operator whitelist routes
+these expressions through ordinary binding and execution.
 
 ## SQL/JSON path execution (#1722, #1798)
 
