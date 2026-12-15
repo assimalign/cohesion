@@ -355,6 +355,119 @@ conformance corpora. The named tests include injected undo failure, lock-wait wa
 counter-driven non-parallel races against root rollback/disposal; adapter tests cover copied
 live crash images with and without the enclosing commit.
 
+## Full-text search
+
+```sql
+CREATE INDEX [IF NOT EXISTS] name ON t USING FULLTEXT (col [, col ...])
+    [WITH (config = 'english')]
+
+SELECT id, ts_rank(to_tsvector(body), plainto_tsquery('red fox')) AS score
+FROM articles
+WHERE to_tsvector(body) @@ plainto_tsquery('red fox')
+ORDER BY score DESC LIMIT 10
+```
+
+This access method is specific to this engine. FULLTEXT and config remain valid
+identifiers. Each of 1–32 distinct keys must be a character-string column
+(CS05103 for a wrong type or too many columns). UNIQUE, expressions, ASC,
+DESC, NULLS FIRST/LAST, INCLUDE, WHERE and unrecognized or nonliteral options
+are syntax errors (CS00003). Both index and function configurations accept
+`simple` and `english` without accent folding. The default is fixed at
+`english`, matching pg_catalog.english on the PostgreSQL 16.15 reference
+server. There is no session setting. An unknown name reports CS05101 and a
+nonconstant function configuration reports CS05102.
+
+The index views in INFORMATION_SCHEMA and COHESION_SCHEMA report one row
+per key with DIRECTION `FULLTEXT (english)` or `FULLTEXT (simple)` and NULL
+NULL_PLACEMENT. DROP INDEX and DROP TABLE retire the owner. TRUNCATE leaves
+an empty index. RENAME COLUMN updates names. DROP COLUMN requires dropping
+a dependent index first (CS03056). A type rewrite rebuilds postings and
+rejects a change to a non-character key (CS05103) after ordinary conversion checks. Script ownership applies
+to indexes (CS03066). A catalog record exceeding 8,092 encoded bytes reports CS05042.
+An unavailable stored analyzer version prevents open (CS06062).
+
+### Expressions
+
+`tsvector` and `tsquery` live in expressions. SELECT and the wire return
+their PostgreSQL text representation, including escaped quotes, positions,
+weights and operator parentheses. `tsvector 'cat:1A'`, `'cat'::tsquery` and
+`CAST(x AS tsvector)` parse input syntax directly, with no text analysis.
+Column, domain, array element, function argument and result declarations
+and casts in declaration expressions refuse these types (CS05100).
+There is no new stored type. Invalid operand combinations report CS01006.
+All these functions and operators propagate SQL NULL.
+
+| Expression | Result |
+| --- | --- |
+| `to_tsvector([config,] text)` | Analyzed, sorted lexemes with positions |
+| `to_tsquery([config,] text)` | Analyzed query with &amp;, &#124;, !, grouping, phrase distances, prefix * and weight restrictions |
+| `plainto_tsquery([config,] text)` | Conjunction of surviving terms |
+| `phraseto_tsquery([config,] text)` | Phrase preserving gaps for removed words |
+| `websearch_to_tsquery([config,] text)` | Web syntax with double-quoted phrases, OR and minus exclusion |
+| `vector @@ query`, `query @@ vector` | Boolean match. `text @@ query` analyzes the text with the default configuration |
+| `q && r`, `q \|\| r`, `!!q`, `q <-> r` | Query conjunction, disjunction, negation and one-position phrase |
+| `ts_rank([weights,] vector, query [, normalization])` | Single-precision relevance |
+| `ts_rank_cd([weights,] vector, query [, normalization])` | Single-precision cover density |
+
+Use a REAL array in D, C, B, A order (defaults 0.1, 0.2, 0.4, 1).
+Normalization is a bit mask. Bits 1 and 2 account for logarithmic and
+linear document length, 4 for harmonic extent distance (cover density),
+8 and 16 for unique lexemes and their logarithm, 32 for rank/(rank+1).
+The replay tolerance for either score is 0.000001 absolute. An empty query
+matches nothing. CS05104 means malformed input, CS05105 invalid distance or
+weight, CS05108 a short weight array and CS05109 a NULL entry.
+
+### Tokenization and limits
+
+The shared analyzers split words on punctuation. PostgreSQL has additional
+token classes for compounds, mail, numbers, hosts, markup and paths. Six
+English differences were observed in a separate 16-input probe. These are
+examples. Other inputs may also differ.
+
+| Input | PostgreSQL 16.15 | Here |
+| --- | --- | --- |
+| state-of-the-art | 'art':5 'state':2 'state-of-the-art':1 | 'art':4 'state':1 |
+| cat-dog | 'cat':2 'cat-dog':1 'dog':3 | 'cat':1 'dog':2 |
+| co-operate | 'co':2 'co-oper':1 'oper':3 | 'co':1 'oper':2 |
+| e-mail | 'e':2 'e-mail':1 'mail':3 | 'e':1 'mail':2 |
+| cats@example.com | 'cats@example.com':1 | 'cat':1 'com':3 'exampl':2 |
+| 3.14 | '3.14':1 | '14':2 '3':1 |
+
+There is no separate raw row text limit beyond SQL storage. Each column
+is analyzed independently. Analysis skips raw tokens of 2,047 UTF-8 bytes
+or more. English bypasses stemming above 1,000 raw bytes and for ASCII
+digit-bearing tokens. Indexed lexemes may occupy at most 1,024 UTF-8 bytes
+(CS05110 on build or write). A vector payload fits 1,048,575 bytes, positions
+saturate at 16,383 and each lexeme retains 255 analyzed positions or
+256 explicit positions. The posting format admits up to 355,626 distinct
+terms per vector and 520 payload bytes per term. The vector limits keep
+analysis within both bounds. Input
+vector and query terms fit 2,046 bytes. A query operand must start below
+byte 1,048,575 including preceding terminators (CS05106 for size limits).
+Phrase distances range from 0 through 16,384. Query nesting stops at 4,096
+(CS05107). Statement memory exhaustion reports CS05067.
+
+### Index selection
+
+For a single stored table, an AND conjunct can probe postings when its
+vector is to_tsvector of exactly one indexed column with the same configuration
+and the query is independent of the row (including parameterized constructors).
+Either match order works. Each key has its own position space. Concatenated
+columns, mismatched configurations, row-dependent queries and matches under
+SQL OR or NOT use ordinary expression evaluation. A query without a positive
+anchor or a prefix exceeding 128 populated terms or 1,024 visits falls back
+to a scan. The engine checks the complete predicate on fetched visible rows.
+
+EXPLAIN shows FullTextIndexScan or FullTextTopK and the index name.
+The latter needs a single-key index, the match as the entire predicate,
+one descending ORDER BY on two-argument ts_rank or ts_rank_cd with the
+same vector and structurally matching query (including a projected alias),
+and LIMIT fitting a positive signed 32-bit count. DISTINCT, OFFSET,
+subqueries, volatile projections, grouping, windows and joins preclude
+this optimization. Other orderings, weights and normalization use ordinary
+sorting. A bounded search that cannot finish never returns a partial page.
+Specify a secondary key for deterministic ordering of equal scores.
+
 ## Per-column index order (#1631, SQ-K1; #1787, SQ-K4)
 
 CREATE [UNIQUE] INDEX accepts column [ASC | DESC] [NULLS { FIRST | LAST }] on each key,
@@ -365,7 +478,7 @@ Canonical SQL omits ASC, ASC's NULLS FIRST and DESC's NULLS LAST. PRIMARY KEY an
 constraint column lists reject these options with CS00003. Index expressions remain excluded. The profile adds CREATE INDEX KEY ORDER (+1 declared clause).
 
 Format 36 introduced ASC NULLS FIRST as the default key order (#1787). Current
-catalog/record-space format 46 stores each key’s effective order in index extension 3 or 4;
+catalog/record-space format 47 stores each key’s effective order in index extension 3 or 4;
 compiled-schema v12 carries KeyOrders. The language, catalog and compiled enums use zero for
 ASC NULLS FIRST; an omitted or zero-filled KeyOrders vector has that default. PRIMARY KEY and
 UNIQUE-constraint indexes also take it. Format 41 and earlier databases and v11 and earlier
@@ -552,7 +665,7 @@ NULL-containing partial keys neither conflict nor take uniqueness locks, includi
 COHESION_SCHEMA.INDEXES and its nonstandard INFORMATION_SCHEMA.INDEXES alias expose nullable
 canonical PREDICATE text per key column. Views over these relations retain that text. Partial
 unique indexes are excluded from TABLE_CONSTRAINTS because their uniqueness is conditional.
-Current SQL record-space format is 46 and compiled-schema format is v12; earlier files and
+Current SQL record-space format is 47 and compiled-schema format is v12; earlier files and
 artifacts are refused with the existing coded format gates and no upgrade reader.
 
 
@@ -623,7 +736,7 @@ ON DELETE and ON UPDATE can appear in either order, once each; omitted actions i
 mean NO ACTION. Canonical constraint SQL renders ON DELETE before ON UPDATE. Duplicate actions
 and incomplete actions report CS00003. Action column lists remain CK00001.
 
-Catalog format 46 and compiled-schema v12 retain OnUpdate; INFORMATION_SCHEMA.REFERENTIAL_CONSTRAINTS
+Catalog format 47 and compiled-schema v12 retain OnUpdate; INFORMATION_SCHEMA.REFERENTIAL_CONSTRAINTS
 and views over it report the stored UPDATE_RULE. CompiledSchemaConstraint exposes the action;
 the typed References builder keeps its existing declaration and defaults update metadata to NO ACTION.
 Declared provisioning scripts may carry the SQL clause and persistent views over its metadata.
@@ -1693,8 +1806,8 @@ measured SUBQUERY clause. CREATE OR REPLACE FUNCTION, LANGUAGE SQL and BEGIN ATO
 no named clause or reserved word.
 Table and query exports share the COPY TO STDOUT clause. Table functions and VALUES
 sources use the existing FROM, JOIN, VALUES and LATERAL clauses. The profile remains
-**98/98**. Including `generate_series`, 82 built-in names have execution coverage.
-The lexer keeps 76 function tokens and 115 keywords.
+**98/98**. Including `generate_series`, 93 built-in names have execution coverage.
+The lexer keeps 87 function tokens and 115 keywords.
 The UNIQUE KEYS modifier of IS JSON uses existing expression syntax (+0 declared clauses).
 Phase 22 measured 33 of 49.
 The earlier 32/48 figure included `JOIN`, `GROUP BY`, `HAVING`, and `SUBQUERY`,
@@ -1742,7 +1855,7 @@ All declared clauses have execution coverage. The boundaries below describe each
 | `DROP TABLE` | Supported | `IF EXISTS`; returns after catalog unpublication, with page reclamation asynchronous after older readers finish; the name may be recreated immediately |
 | `CREATE SCHEMA` | Supported subset, measured | `CREATE SCHEMA [IF NOT EXISTS] name` persists an empty SQL namespace; AUTHORIZATION and nested schema elements report named `CK00001` errors. Namespace names compare without case and keep their stored spelling. |
 | `DROP SCHEMA` | Supported subset, measured | `DROP SCHEMA [IF EXISTS] name [RESTRICT \| CASCADE]`; omission means RESTRICT. CASCADE removes contained tables/indexes and incoming foreign keys atomically, retaining external child tables. Compiled ownership blocks the operation. `dbo` cannot be dropped. |
-| `CREATE INDEX` | Supported | `CREATE [UNIQUE] INDEX [IF NOT EXISTS] <name> ON <table> (<column> [ASC \| DESC] [NULLS FIRST \| LAST] [, ...]) [INCLUDE (<column> [, ...])] [WHERE <predicate>]`. See [Included columns](#included-columns) for payload limits. |
+| `CREATE INDEX` | Supported | `CREATE [UNIQUE] INDEX [IF NOT EXISTS] <name> ON <table> (<column> [ASC \| DESC] [NULLS FIRST \| LAST] [, ...]) [INCLUDE (<column> [, ...])] [WHERE <predicate>]`. See [Included columns](#included-columns) for payload limits and [Full-text search](#full-text-search) for USING FULLTEXT. |
 | `DROP INDEX` | Supported | `DROP INDEX [IF EXISTS] <name> ON <table>` — the `ON <table>` qualifier is required: index names are scoped per table |
 | `CASE` | Supported, measured | Simple and searched forms, multiple branches, `ELSE`, implicit null result, and row expressions; alternatives resolve one common type, with ELSE considered first. Incompatible declared alternatives refuse with CS02080 (42804/42846), including skipped branches; see the common-type contract below (#1788). |
 | `ORDER BY` | Supported subset, measured | Multiple source-column/scalar-expression keys, projection aliases (bare or nested in expressions), and one-based select-list ordinals execute with ASC/DESC. Unqualified aliases take precedence over same-named source columns; qualified references bind to the source. Composes with DISTINCT, LIMIT/OFFSET, supported joins, grouped/aggregate queries, and system relations. Zero, negative, out-of-range, and non-integer numeric ordinals error; `1 + 1` remains a constant expression. Explicit NULLS FIRST/LAST and derived-table output ordering execute; GROUP BY ordinals report `CK00001`. See the ordering contract below (#1024). |
@@ -2650,7 +2763,7 @@ conformance corpus covers owner retention, constraint failures, mixed publicatio
 SQL format 35 introduced separate tree ownership and durable per-table classification; format 34
 introduced the Joint/ kind-9 meaning. Format 37 introduced mandatory joint publication for every deferred
 job and fenced all per-step 49a intents. Format 38 introduced chunked hash-only applied-schema history
-(kind 20), atomically with every kind-6 publication, and never shipped on its own. Format 39 added physical per-index owners (registration kind 21). Format 40 added constraint timing in table extension 9. Format 41 added included index columns. Format 42 introduced canonical JSONB values and structural index keys. Format 43 added stored generation metadata in table extension 10. Format 44 added the element tag for array columns. Format 45 added enum label IDs and immutable order keys. Current format 46 stores each index registration separately.
+(kind 20), atomically with every kind-6 publication, and never shipped on its own. Format 39 added physical per-index owners (registration kind 21). Format 40 added constraint timing in table extension 9. Format 41 added included index columns. Format 42 introduced canonical JSONB values and structural index keys. Format 43 added stored generation metadata in table extension 10. Format 44 added the element tag for array columns. Format 45 added enum label IDs and immutable order keys. Format 46 stored each index registration separately. Current format 47 adds posting registrations and versioned analyzer descriptors.
 Opening any earlier format, including 41, reports CS06041 before any write. Compiled-schema v12 and wire messages are unchanged.
 SQL format 27 introduced the per-column TYPE default-assignment flag in table extension 7; older files
 refuse without an upgrade reader. Compiled-schema v8 was unchanged by SQ-A.
@@ -3042,7 +3155,7 @@ column1 is an authored identifier and remains valid. Existing wire-visible colum
 are unchanged. Stored, derived, persisted-view and system inputs all participate.
 In stored views, a same-name AS alias over a synthesized source can also have come from
 older frozen star expansion. That ambiguous stored shape conservatively requires a fresh alias;
-current format 46 has no record of which spelling was authored.
+current format 47 has no record of which spelling was authored.
 The same ambiguity affects an older explicit view column list whose name matches
 an unnamed expression's generated name: CREATE VIEW legacy(column1) AS SELECT CAST(1 AS BIGINT)
 stored only SELECT CAST(1 AS BIGINT) and the catalog name column1. NATURAL conservatively
@@ -3240,7 +3353,7 @@ copied on delivery, as are unmatched LEFT outer values used in multiple results.
 
 Capability preflight skips advertised clauses and reports the first unadvertised
 one. USING and LATERAL can precede a located refusal for FOR KEY SHARE. MERGE INTO ... USING
-binds and explains; DELETE ... USING executes; CREATE INDEX ... USING remains a syntax error.
+binds and explains; DELETE ... USING executes; CREATE INDEX ... USING accepts FULLTEXT.
 
 ## MERGE syntax, binding and execution (#1715, SQ-M1/SQ-M2/SQ-M3)
 
@@ -3360,7 +3473,7 @@ optimizer/path/joinrels.c:1165-1179 in the local reference clone.
 ## Catalog size limits
 
 A single catalog record can hold **8,092 encoded bytes**. The following limits
-apply in SQL storage format 46. Name lengths, quoting, expressions and other
+apply in SQL storage format 47. Name lengths, quoting, expressions and other
 metadata affect encoded sizes.
 
 | Metadata | How the catalog stores it | Limit from a single record |
@@ -3498,7 +3611,7 @@ database is refused too. Format 6 (#1241) keeps format 5's rows and index trees
 but records each table's dropped-column positions in the catalog and decodes
 rows through them, so a format-5 database is refused too. The engine has no
 upgrade path (#1152). It refuses to
-open a database on any format except 46 with an error that names
+open a database on any format except 47 with an error that names
 the database, the format it found and the format it supports. The check reads
 only the database's catalog and runs before the engine opens the data files, so
 a refused open never touches them. If either journal needs replay, catalog and data format checks use Storage's
@@ -3510,7 +3623,7 @@ its data with the engine that wrote it (which can still open it), drop the
 database (`DropDatabaseAsync`), create it again and reload the data. A database
 whose creation was interrupted before its format was recorded reads as format 1
 and needs only the drop and create. Upgrading databases across format versions
-is tracked by #1152. Format 29 added owned-sequence metadata to format 28's shared sequence records and retained TYPE default assignment coercion. Format 30 added foreign-key ON UPDATE metadata; new databases use format 46, storing canonical JSONB values, structural index keys, foreign-key timing and per-index owners and retaining partial predicates and directed keys and fencing SQL/JSON function spelling; earlier files are refused. Recoverable table rewrite and dropped-ordinal compaction (#1265) reuse its existing records and TRUNCATE publication contract. SqlDatabase.RewriteTableAsync is a C# maintenance operation on the provisioning worker; it adds no SQL statement. Read-only snapshots retain the original layout until they end. Writers bound to a retired table, including old snapshot transactions reading it inside DML, abort retryably with CS04006; retry the entire transaction. FK probes against a replacement their probe snapshot cannot see also abort with CS04006, including after a parent rename. Empty DML input, MATCH SIMPLE null keys and self-keys satisfied by the same input do not probe a parent and do not trigger this refusal. Read-committed ON CONFLICT checks its refreshed probe snapshot after arbitration. Format 26 fenced changed temporal DEFAULT and frozen missing-value text (#1422). Format 25 admits distinct predicates, Boolean tests and LIKE ESCAPE in persisted expressions and views; format 24 admits explicit NULL placement in
+is tracked by #1152. Format 29 added owned-sequence metadata to format 28's shared sequence records and retained TYPE default assignment coercion. Format 30 added foreign-key ON UPDATE metadata; new databases use format 47, storing canonical JSONB values, structural index keys, foreign-key timing and per-index owners and retaining partial predicates and directed keys and fencing SQL/JSON function spelling; earlier files are refused. Recoverable table rewrite and dropped-ordinal compaction (#1265) reuse its existing records and TRUNCATE publication contract. SqlDatabase.RewriteTableAsync is a C# maintenance operation on the provisioning worker; it adds no SQL statement. Read-only snapshots retain the original layout until they end. Writers bound to a retired table, including old snapshot transactions reading it inside DML, abort retryably with CS04006; retry the entire transaction. FK probes against a replacement their probe snapshot cannot see also abort with CS04006, including after a parent rename. Empty DML input, MATCH SIMPLE null keys and self-keys satisfied by the same input do not probe a parent and do not trigger this refusal. Read-committed ON CONFLICT checks its refreshed probe snapshot after arbitration. Format 26 fenced changed temporal DEFAULT and frozen missing-value text (#1422). Format 25 admits distinct predicates, Boolean tests and LIKE ESCAPE in persisted expressions and views; format 24 admits explicit NULL placement in
 stored view bodies; earlier formats are refused at open, with no upgrade reader.
 
 From format 4 on, the catalog stores the format marker in a record that engines
@@ -5057,7 +5170,7 @@ start with the same input-length charge as the operators. Before searching again
 they also charge for input a previous match could have inspected beyond the next
 start. For each processed nonterminal replacement escape they charge one extra
 unit. Cancellation is checked between matches. The executable surface comprises
-82 measured function names. The lexical profile lists 76 function tokens, 115
+93 measured function names. The lexical profile lists 87 function tokens, 115
 keywords and 98 clauses. These five functions and `generate_series` parse as ordinary identifiers
 followed by parentheses, preserving the canonical spelling of existing identifiers.
 
@@ -5143,7 +5256,7 @@ and `parse_expr.c:2541-2560,3085-3105`.
 
 These forms are storable in CHECK, parenthesized DEFAULT, domain definitions,
 SQL function bodies and views. Canonical CHECK text is exposed by
-INFORMATION_SCHEMA.CHECK_CONSTRAINTS. SQL record-space format 46 refuses older files;
+INFORMATION_SCHEMA.CHECK_CONSTRAINTS. SQL record-space format 47 refuses older files;
 there is no upgrade reader. No named clause is added; the profile count does not change.
 ESCAPE and UNKNOWN stay contextual. ISNULL and NOTNULL are recognized in
 postfix position and refused with one CK00001; explicit AS aliases and ordinary
@@ -5361,7 +5474,7 @@ seeks use this structural order. GROUP BY and DISTINCT can return a stored spell
 their input equivalence class. They keep the first representative encountered by the
 execution plan. PostgreSQL also permits an input representative, with its choice depending
 on its plan. WHERE equality and range bounds can use a JSONB index regardless of the scale
-in the search value. The structural key cannot reconstruct display scale. SQL format 46
+in the search value. The structural key cannot reconstruct display scale. SQL format 47
 stores the normalized text and the new index key bytes. Older files, including format 41,
 are refused with CS06041. InMemory and TCP deliver JSONB as canonical UTF-8 in the existing
 binary cell. JSON keeps its raw text and its engine-defined text comparison with the
@@ -7107,7 +7220,7 @@ and carry an empty call list. Call vectors were introduced in format 10. Table, 
 and column identities use the existing dependency list in the function record.
 Set-returning definitions keep the canonical TABLE or SETOF declaration in the
 function's existing return type field and the SELECT in the body field.
-The current record-space format is 46, with no compatibility reader.
+The current record-space format is 47, with no compatibility reader.
 Format 28 adds the internal sequence definition and reservation records (#1717). Relation-name
 collisions involving an existing sequence use CS03070 (42P07), as sequence creation does for any
 occupied relation name; the diagnostic names the existing kind. Table-on-table collisions retain
@@ -7286,7 +7399,7 @@ SQL does not infer it from a CLR exception type. This follows PostgreSQL datetim
 REAL and DOUBLE text retain CS02022 / 22P02 for malformed input and CS02002 / 22003
 for overflow/underflow. Floating assignment rejects 1,000 and overflowing 1e400, as CAST does.
 
-Catalog format 46 and compiled-schema v12 refuse earlier definitions rather than reinterpret
+Catalog format 47 and compiled-schema v12 refuse earlier definitions rather than reinterpret
 retained default text. Format-25 INTERVAL defaults such as '12' (formerly days) and
 '2.03:04:05.1234567' are never rebound by this engine. A catalog refusal carries CS06041;
 a schema refusal uses InvalidDocument at schema.format. Export with the writing engine,

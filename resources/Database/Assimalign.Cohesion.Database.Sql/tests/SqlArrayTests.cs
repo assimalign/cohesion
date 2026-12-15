@@ -41,7 +41,7 @@ public sealed class SqlArrayTests
             await using var engine = SqlDatabaseEngine.Create("refuse", new() { RootPath = root });
             var error = await Should.ThrowAsync<DatabaseException>(async () => await engine.OpenDatabaseAsync("format-db"));
             error.Diagnostics.ShouldContain(item => item.Code == "CS06041");
-            error.Message.ShouldContain("uses data-storage format 43, but this engine supports only format 46");
+            error.Message.ShouldContain("uses data-storage format 43, but this engine supports only format 47");
             FormatProbeCrash.AssertUnchanged(root, snapshot);
         }
         finally { if (Directory.Exists(root)) { Directory.Delete(root, true); } }

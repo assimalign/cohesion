@@ -85,4 +85,19 @@ public enum SqlBinaryOperator
 
     /// <summary>Negated case-insensitive regular-expression match (<c>!~*</c>).</summary>
     RegexNotMatchInsensitive,
+
+    /// <summary>
+    /// Full-text match (@@).
+    /// </summary>
+    TextMatch,
+
+    /// <summary>
+    /// Query conjunction (&amp;&amp;).
+    /// </summary>
+    QueryAnd,
+
+    /// <summary>
+    /// Query phrase (&lt;-&gt;).
+    /// </summary>
+    QueryPhrase,
 }

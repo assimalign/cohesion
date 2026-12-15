@@ -7,6 +7,13 @@ using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql.Catalog;
 
+internal enum SqlSearchValue : byte
+{
+    None,
+    Vector,
+    Query,
+}
+
 /// <summary>
 /// The catalog's description of one column: name, shared type identity, nullability,
 /// optional canonical default expression, optional collation override, and the domain it was declared
@@ -133,6 +140,9 @@ public sealed class SqlCatalogColumn
     // Bind-time provenance only; stored table identifiers are always authored names.
     [System.Diagnostics.DebuggerBrowsable(System.Diagnostics.DebuggerBrowsableState.Never)]
     internal bool HasSynthesizedName { get; init; }
+
+    // Derived output only. View binding recovers the type from the stored query.
+    internal SqlSearchValue SearchValue { get; init; }
 
     /// <summary>Gets the frozen ADD COLUMN value for physically absent fields, independent of the current insert default.</summary>
     public string? MissingValueLiteral { get; }

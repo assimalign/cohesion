@@ -1242,4 +1242,17 @@
   <data name="EnumTypeMissing" xml:space="preserve"><value>Enum type '{0}' does not exist.</value></data>
   <data name="EnumAlterUnsupported" xml:space="preserve"><value>Changing the type of an enum column or converting a column to an enum is unsupported.</value></data>
   <data name="EnumColumnUnsupported" xml:space="preserve"><value>SQL enum columns are unsupported in compiled schemas.</value></data>
+  <data name="TextConfigUnknown" xml:space="preserve"><value>Unknown full-text configuration. Expected english or simple.</value></data>
+  <data name="TextConfigConstant" xml:space="preserve"><value>The text search configuration must be a constant.</value></data>
+  <data name="TextIndexColumns" xml:space="preserve"><value>FULLTEXT requires one to 32 distinct stored string columns.</value></data>
+  <data name="TextOperandInvalid" xml:space="preserve"><value>Invalid operand types for text search.</value></data>
+  <data name="TextVectorSyntax" xml:space="preserve"><value>Invalid input syntax for tsvector.</value></data>
+  <data name="TextWeightsNull" xml:space="preserve"><value>Rank weights cannot contain nulls.</value></data>
+  <data name="TextWeightsDimension" xml:space="preserve"><value>At least four weights in one dimension are required.</value></data>
+  <data name="TextTermLimit" xml:space="preserve"><value>The text search term exceeds the size limit.</value></data>
+  <data name="TextIndexTermLimit" xml:space="preserve"><value>FULLTEXT terms cannot exceed 1024 UTF-8 bytes.</value></data>
+  <data name="TextAnalyzerVersion" xml:space="preserve"><value>The stored full-text analyzer or its version is unavailable.</value></data>
+  <data name="TextIndexUnavailable" xml:space="preserve"><value>The full-text index is unavailable.</value></data>
+  <data name="TextScanBudget" xml:space="preserve"><value>Full-text search exceeded the SQL statement memory budget.</value></data>
+  <data name="TextExpressionOnly" xml:space="preserve"><value>TSVECTOR and TSQUERY are expression values only.</value></data>
 </root>

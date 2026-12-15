@@ -43,6 +43,8 @@ internal sealed partial class SqlPlanner
             var columns = BindDerivedOutput(child, create.Table.TableName, create.Columns, create.Query).Columns
                 .Select(column =>
                 {
+                    if (column.SearchValue != SqlSearchValue.None)
+                    { throw new SqlPlanningException("CS05100", ErrorMessages.TextExpressionOnly, create.Location); }
                     string? defaultLiteral = column.DomainName is { } domain ? _functions.Types.Find(domain)?.DefaultLiteral : null;
                     var domainDefinition = column.DomainName is null ? null : _catalog.Domains.FirstOrDefault(domain =>
                         domain.Name.Equals(column.DomainName, StringComparison.OrdinalIgnoreCase));

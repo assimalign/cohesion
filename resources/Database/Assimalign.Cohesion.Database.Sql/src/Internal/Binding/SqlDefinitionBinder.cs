@@ -65,6 +65,13 @@ internal static class SqlDefinitionBinder
     internal static string DomainKey(string name) => SqlObjectIdentity.Domain(name.ToUpperInvariant());
     internal static string DropTypeKey(IReadOnlyList<string> names) => string.Join(",", names.Select(DomainKey));
 
+    internal static SqlType ResolveExpressionType(SqlCastExpression cast, SqlFunctionEnvironment environment)
+    {
+        if (cast.TargetType.Equals("TSVECTOR", StringComparison.OrdinalIgnoreCase)) { return SqlType.TsVector; }
+        if (cast.TargetType.Equals("TSQUERY", StringComparison.OrdinalIgnoreCase)) { return SqlType.TsQuery; }
+        return ResolveType(cast.TargetType, environment, cast.Location);
+    }
+
     internal static SqlType ResolveType(string name, SqlFunctionEnvironment environment, Location? location = null)
         => environment.Types.Resolve(name, out string? error) is { } type && error is null
             ? type : throw Refuse(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.BinderResolveTypeSqlPlanning, name, error ?? ErrorMessages.UnknownTypeDetail), location ?? FragmentLocation(name));
@@ -468,7 +475,7 @@ internal static class SqlDefinitionBinder
                 }
                 dependencies.Add(Key(function));
             }
-            if (node is SqlCastExpression cast && ResolveType(cast.TargetType, scope.Functions, cast.Location) is { IsDomain: true } domain)
+            if (node is SqlCastExpression cast && ResolveExpressionType(cast, scope.Functions) is { IsDomain: true } domain)
             {
                 if (UnresolvedDomainReason(domain) is { } reason)
                 {

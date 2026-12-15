@@ -103,8 +103,17 @@ internal sealed partial class SqlPlanExecutor
                 {
                     foreach (var index in indexes)
                     {
-                        await _indexManager.CreateIndexAsync(statement.Transaction, index.TableObjectId,
-                            new IndexDefinition(index.Name, IndexKind.BTree, index.IsUnique), cancellationToken, treeOwners[index]).ConfigureAwait(false);
+                        var definition = new IndexDefinition(index.Name, index.Kind, index.IsUnique);
+                        if (index.Analyzer is not null)
+                        {
+                            await _indexManager.CreatePostingAsync(statement.Transaction, index.TableObjectId, treeOwners[index],
+                                definition, false, cancellationToken).ConfigureAwait(false);
+                        }
+                        else
+                        {
+                            await _indexManager.CreateIndexAsync(statement.Transaction, index.TableObjectId,
+                                definition, cancellationToken, treeOwners[index]).ConfigureAwait(false);
+                        }
                         created.Add(index);
                     }
                     return true;
@@ -180,7 +189,7 @@ internal sealed partial class SqlPlanExecutor
         SqlCatalogIndex[] descriptions, SqlStatementContext statement, Func<object?[], object?[]>? transform,
         CancellationToken cancellationToken)
     {
-        var indexes = descriptions.Select(description =>
+        var indexes = descriptions.Where(description => description.Analyzer is null).Select(description =>
         {
             _indexManager.TryGetIndex(description.TableObjectId, description.Name, out var index);
             if (description.Predicate is not null) { _definitions.GetIndexPredicate(replacement, description, cancellationToken); }
@@ -307,6 +316,14 @@ internal sealed partial class SqlPlanExecutor
             processed += batch.Count;
             statement.ProvisioningProgress?.Invoke(processed, null);
             RewriteStage?.Invoke("Copied", processed);
+        }
+        foreach (var description in descriptions)
+        {
+            if (description.Analyzer is null) { continue; }
+            if (!_indexManager.TryGetPosting(replacement.ObjectId, description.Name, out var posting))
+            { throw new SqlExecutionException(SqlExecutionException.InternalErrorCode, ErrorMessages.TextIndexUnavailable); }
+            var ordinals = description.ColumnNames.Select(name => FindColumnOrdinal(replacement, name)).ToArray();
+            await BuildPostingsAsync(replacement, description, posting, ordinals, statement, false, cancellationToken).ConfigureAwait(false);
         }
         foreach (var index in indexes)
         {

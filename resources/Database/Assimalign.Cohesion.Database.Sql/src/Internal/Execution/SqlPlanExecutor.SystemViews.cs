@@ -217,6 +217,7 @@ internal sealed partial class SqlPlanExecutor
                             [
                                 database, table.Schema, table.Name, index.Name, index.ColumnNames[ordinal], (long)ordinal + 1,
                                 index.IsUnique ? "YES" : "NO", index.IsPrimaryKey ? "YES" : "NO", index.Predicate,
+                                index.Analyzer is { } analyzer ? "FULLTEXT (" + analyzer.Name + ")" :
                                 ((int)index.KeyOrders[ordinal] & 2) != 0 ? "DESC" : null,
                                 index.KeyOrders[ordinal] == SqlCatalogIndexKeyOrder.AscendingNullsLast ? "LAST" :
                                     index.KeyOrders[ordinal] == SqlCatalogIndexKeyOrder.DescendingNullsFirst ? "FIRST" : null,

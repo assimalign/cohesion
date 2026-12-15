@@ -514,6 +514,13 @@ public ref struct TokenLexer
                 return new Token(TokenType.Ampersand, _source[start.._pos], start);
 
             case '@':
+                // A doubled sigil cannot begin a parameter. Keep the following
+                // identifier intact even when there is no intervening whitespace.
+                if (next == '@')
+                {
+                    _pos += 2;
+                    return new Token(TokenType.Parameter, _source[start.._pos], start);
+                }
                 _pos++;
                 while (_pos < _source.Length && (char.IsLetterOrDigit(_source[_pos]) || _source[_pos] == '_'))
                 {

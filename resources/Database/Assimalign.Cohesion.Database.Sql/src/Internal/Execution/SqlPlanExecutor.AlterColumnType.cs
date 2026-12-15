@@ -39,6 +39,13 @@ internal sealed partial class SqlPlanExecutor
         }
         foreach (var index in _catalog.GetIndexes(plan.Table.ObjectId))
         {
+            if (index.Analyzer is not null)
+            {
+                if (index.ColumnNames.Contains(column.Name, StringComparer.OrdinalIgnoreCase) &&
+                    column.Type.Type is not (DatabaseType.String or DatabaseType.Character))
+                { throw new SqlPlanningException("CS05103", ErrorMessages.TextIndexColumns); }
+                continue;
+            }
             if (index.PredicateColumns.Contains(column.Name, StringComparer.OrdinalIgnoreCase))
             { throw new SqlPlanningException("CS03083", string.Format(CultureInfo.CurrentCulture, ErrorMessages.PartialPredicateTypeChange, column.Name, index.Name)); }
             if (index.ColumnNames.Contains(column.Name, StringComparer.OrdinalIgnoreCase) &&

@@ -2115,13 +2115,17 @@ public sealed partial class SqlCatalog
         }
 
         AppendOwnership(ref writer, index.Owner, index.OwningSchema);
-        writer.AppendInt32(index.IncludedColumns.Count == 0 ? 3 : 4).AppendBoolean(index.IsPrimaryKey);
+        writer.AppendInt32(index.Analyzer is not null ? 5 : index.IncludedColumns.Count == 0 ? 3 : 4).AppendBoolean(index.IsPrimaryKey);
         AppendOptionalString(ref writer, index.Predicate);
         writer.AppendInt32(index.PredicateColumns.Count);
         foreach (string column in index.PredicateColumns) { writer.AppendString(column, Collation.Binary); }
         writer.AppendInt32(index.PredicateFunctionCalls.Count);
         foreach (string call in index.PredicateFunctionCalls) { writer.AppendString(call, Collation.Binary); }
         foreach (var order in index.KeyOrders) { writer.AppendInt8((sbyte)order); }
+        if (index.Analyzer is { } descriptor)
+        {
+            writer.AppendString(descriptor.Name, Collation.Binary).AppendInt32(descriptor.Version).AppendBoolean(descriptor.FoldAccents);
+        }
         if (index.IncludedColumns.Count != 0)
         {
             writer.AppendInt32(index.IncludedColumns.Count);
@@ -2145,7 +2149,7 @@ public sealed partial class SqlCatalog
 
         var (owner, owningSchema) = ReadOwnership(ref reader, allowTrailing: true);
         int version = reader.ReadInt32();
-        if (version is not (3 or 4))
+        if (version is not (3 or 4 or 5))
         {
             throw new SqlCatalogException("CS06060", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SqlCatalogDecodeIndexSqlCatalog, version));
         }
@@ -2159,6 +2163,14 @@ public sealed partial class SqlCatalog
         for (int i = 0; i < calls; i++) { functionCalls.Add(reader.ReadString(out _)); }
         var keyOrders = new SqlCatalogIndexKeyOrder[columnCount];
         for (int i = 0; i < columnCount; i++) { keyOrders[i] = (SqlCatalogIndexKeyOrder)reader.ReadInt8(); }
+        SqlCatalogAnalyzer? analyzer = null;
+        if (version == 5)
+        {
+            analyzer = new SqlCatalogAnalyzer(reader.ReadString(out _), reader.ReadInt32(), reader.ReadBoolean());
+            if (isUnique || predicate is not null || columnCount is < 1 or > 32 || analyzer.FoldAccents ||
+                columns.Distinct(StringComparer.OrdinalIgnoreCase).Count() != columnCount || keyOrders.Any(order => order != 0))
+            { throw new SqlCatalogException("CS06059", ErrorMessages.IndexRegistrationInvalid); }
+        }
         string[] includedColumns = [];
         if (version == 4)
         {
@@ -2177,7 +2189,7 @@ public sealed partial class SqlCatalog
         try
         {
             return new SqlCatalogIndex(tableObjectId, name, columns, isUnique, owner, owningSchema, isPrimaryKey,
-                predicate, predicateColumns, functionCalls, keyOrders) { IncludedColumns = includedColumns };
+                predicate, predicateColumns, functionCalls, keyOrders) { IncludedColumns = includedColumns, Analyzer = analyzer };
         }
         catch (SqlCatalogException failure) when (failure.Diagnostics.Any(diagnostic => diagnostic.Code == "CS03086"))
         {

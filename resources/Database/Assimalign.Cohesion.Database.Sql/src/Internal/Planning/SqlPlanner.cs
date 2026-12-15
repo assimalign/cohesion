@@ -518,6 +518,7 @@ internal sealed partial class SqlPlanner
 
         foreach (var index in indexes.OrderBy(candidate => candidate.Name, StringComparer.OrdinalIgnoreCase))
         {
+            if (index.Analyzer is not null) { continue; }
             string? proof = null;
             if (index.Predicate is not null)
             {
@@ -1398,9 +1399,19 @@ internal sealed partial class SqlPlanner
         SqlNamespaces.Require(_catalog, create.Table.SchemaName ?? DefaultSchema);
         var table = ResolveTable(create.Table);
 
+        var analyzer = create.FullTextConfig is null ? null : SqlTextSearch.Describe(create.FullTextConfig);
+        if (analyzer is not null && (create.Columns.Count > 32 || create.Columns.Distinct(StringComparer.OrdinalIgnoreCase).Count() != create.Columns.Count))
+        { throw new SqlPlanningException("CS05103", ErrorMessages.TextIndexColumns, create.Location); }
         foreach (string column in create.Columns)
         {
             int ordinal = FindColumnOrdinal(table, column);
+            if (analyzer is not null)
+            {
+                RequireStoredKey(table.Columns[ordinal]);
+                if (table.Columns[ordinal].Type.Type is not (DatabaseType.String or DatabaseType.Character))
+                { throw new SqlPlanningException("CS05103", ErrorMessages.TextIndexColumns, create.Location); }
+                continue;
+            }
             RequireStoredKey(table.Columns[ordinal]);
             if ((table.Columns[ordinal].Type.ElementType ?? table.Columns[ordinal].Type).Type is DatabaseType.String or DatabaseType.Character or DatabaseType.Json
                 && !(table.Columns[ordinal].Collation ?? _catalog.DefaultCollation).IsIndexBacked)
@@ -1423,7 +1434,7 @@ internal sealed partial class SqlPlanner
         }
 
         var partial = create.Predicate is null ? null : SqlPartialIndexPredicate.Declare(table, create, _catalog.DefaultCollation, _functions);
-        return new SqlCreateIndexPlan(table, create.IndexName, create.Columns, create.IsUnique, create.IfNotExists, create.KeyOrders.Select(order => (SqlCatalogIndexKeyOrder)order).ToArray(), included, partial);
+        return new SqlCreateIndexPlan(table, create.IndexName, create.Columns, create.IsUnique, create.IfNotExists, create.KeyOrders.Select(order => (SqlCatalogIndexKeyOrder)order).ToArray(), included, partial, analyzer);
     }
 
     private SqlDropIndexPlan PlanDropIndex(SqlDropIndexExpression drop)
@@ -1640,6 +1651,8 @@ internal sealed partial class SqlPlanner
     /// <exception cref="SqlEvaluationException">The name is neither a built-in type nor a registered domain (<c>CS02010</c>).</exception>
     internal static SqlType ResolveCastTarget(SqlCastExpression cast, SqlTypeCatalog types)
     {
+        if (cast.TargetType.Equals("TSVECTOR", StringComparison.OrdinalIgnoreCase)) { return SqlType.TsVector; }
+        if (cast.TargetType.Equals("TSQUERY", StringComparison.OrdinalIgnoreCase)) { return SqlType.TsQuery; }
         if (cast.TargetType.Equals("REGCLASS", StringComparison.OrdinalIgnoreCase)) { return SqlType.BigInt; }
         if (cast.TargetTypeInfo is { } builtIn)
         {
@@ -2035,7 +2048,7 @@ internal sealed partial class SqlPlanner
             SqlLogicalExpression => DatabaseType.Boolean,
             SqlJsonFunctionExpression jsonFunction => evaluator.JsonReturning(jsonFunction).Storage.Type,
             SqlBinaryExpression json when SqlJsonAccess.IsOperator(json.Operator) => evaluator.StaticTypeOf(json),
-            SqlBinaryExpression { Operator: SqlBinaryOperator.Concat } => DatabaseType.String,
+            SqlBinaryExpression { Operator: SqlBinaryOperator.Concat or SqlBinaryOperator.QueryAnd or SqlBinaryOperator.QueryPhrase } => DatabaseType.String,
             SqlBinaryExpression bitwise when SqlBitwise.IsBinary(bitwise.Operator) => evaluator.StaticTypeOf(bitwise),
             SqlUnaryExpression { Operator: SqlUnaryOperator.BitwiseNot } bitwise => evaluator.StaticTypeOf(bitwise),
             SqlBinaryExpression { Operator: not (SqlBinaryOperator.Add or SqlBinaryOperator.Subtract or SqlBinaryOperator.Multiply

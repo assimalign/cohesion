@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 
+using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Sql.Language;
 using Assimalign.Cohesion.Database.Language;
 using Assimalign.Cohesion.Database.Types;
@@ -236,6 +237,12 @@ internal sealed partial class SqlExpressionEvaluator
         }
         var left = Bind(binary.Left, out SqlCollationCandidate leftCollation, statisticsInput: statisticsInput);
         var right = Bind(binary.Right, out SqlCollationCandidate rightCollation, statisticsInput: statisticsInput);
+        if (binary.Operator is SqlBinaryOperator.TextMatch or SqlBinaryOperator.QueryAnd or SqlBinaryOperator.QueryPhrase ||
+            binary.Operator == SqlBinaryOperator.Concat && (IsQuery(left) || IsQuery(right)))
+        {
+            collation = default;
+            return BindSearchOperator(binary, left, right);
+        }
         if (binary.Operator is SqlBinaryOperator.Equal or SqlBinaryOperator.NotEqual or SqlBinaryOperator.LessThan
             or SqlBinaryOperator.LessOrEqual or SqlBinaryOperator.GreaterThan or SqlBinaryOperator.GreaterOrEqual)
         {
@@ -460,6 +467,14 @@ internal sealed partial class SqlExpressionEvaluator
             return BindArray(array, element, out collation);
         }
         var operand = Bind(cast.Operand, out SqlCollationCandidate operandCollation, statisticsInput: statisticsInput);
+        if (cast.TargetType.Equals("TSVECTOR", StringComparison.OrdinalIgnoreCase) ||
+            cast.TargetType.Equals("TSQUERY", StringComparison.OrdinalIgnoreCase))
+        {
+            collation = default;
+            if (StaticTypeOf(cast.Operand) is not (DatabaseType.Null or DatabaseType.String or DatabaseType.Character))
+            { throw new SqlPlanningException("CS01006", ErrorMessages.TextOperandInvalid, cast.Location); }
+            return new SqlBoundSpecialForm(cast.TargetType.ToUpperInvariant(), [operand], default);
+        }
         if (cast.TargetType.Equals("REGCLASS", StringComparison.OrdinalIgnoreCase))
         { collation = default; return new SqlBoundSequence("REGCLASS", [operand]); }
         collation = CollationOf(cast, [operandCollation]);
@@ -614,7 +629,13 @@ internal sealed partial class SqlExpressionEvaluator
     {
         if (_columns[ordinal].Generation is not { IsVirtual: true } generation)
         {
-            return new SqlBoundColumn(ordinal + GenerationOffset);
+            var input = new SqlBoundColumn(ordinal + GenerationOffset);
+            return _columns[ordinal].SearchValue switch
+            {
+                SqlSearchValue.Vector => new SqlBoundSpecialForm("TSVECTOR", [input], default),
+                SqlSearchValue.Query => new SqlBoundSpecialForm("TSQUERY", [input], default),
+                _ => input,
+            };
         }
 
         // Rebind the canonical, pinned program in its own namespace, shifting
@@ -669,6 +690,8 @@ internal sealed partial class SqlExpressionEvaluator
         }
         var operand = Bind(unary.Operand, out SqlCollationCandidate operandCollation, requireBoolean: unary.Operator == SqlUnaryOperator.Not, statisticsInput: statisticsInput);
         collation = CollationOf(unary, [operandCollation]);
+        if (unary.Operator == SqlUnaryOperator.QueryNot)
+        { return new SqlBoundSpecialForm("!!", [SearchLiteral(unary.Operand, operand, query: true)], default); }
         var bound = new SqlBoundUnary(unary.Operator, operand, unary.Location);
 
         // A sign over a constant is a constant, as PostgreSQL's grammar reads "-5" as the constant
@@ -989,6 +1012,8 @@ internal sealed partial class SqlExpressionEvaluator
             return new SqlBoundSpecialForm(function.Name, [arguments[0], new SqlBoundConstant(type.Enum)], default);
         }
 
+        if (function is SqlBuiltinScalarFunction builtin && IsSearchFunction(builtin.Name))
+        { return BindSearchFunction(call, builtin, arguments); }
         var scalar = (SqlScalarFunction)function!;
         if (_functions.Types.HasEnums && scalar is SqlExpressionFunction)
         {

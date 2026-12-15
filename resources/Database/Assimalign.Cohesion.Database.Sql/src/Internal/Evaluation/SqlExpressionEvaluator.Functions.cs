@@ -345,7 +345,7 @@ internal sealed partial class SqlExpressionEvaluator
                     DatabaseType.Float32 => DatabaseType.Float64,
                     var type => type,
                 };
-            case SqlBinaryExpression { Operator: SqlBinaryOperator.Concat }:
+            case SqlBinaryExpression { Operator: SqlBinaryOperator.Concat or SqlBinaryOperator.QueryAnd or SqlBinaryOperator.QueryPhrase }:
                 return DatabaseType.String;
             case SqlBinaryExpression { Operator: SqlBinaryOperator.Add or SqlBinaryOperator.Subtract or SqlBinaryOperator.Multiply
                 or SqlBinaryOperator.Divide or SqlBinaryOperator.Modulo } arithmetic:

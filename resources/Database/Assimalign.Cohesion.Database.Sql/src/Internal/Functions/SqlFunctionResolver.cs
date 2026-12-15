@@ -455,9 +455,10 @@ internal static class SqlFunctionResolver
 
             // Regex position arguments are int4. The SQL parser represents their signed
             // integer literals as unary negation (normally typed BIGINT by this dialect).
-            if (overload is SqlRegexpFunction && parameter == SqlType.Integer && argument == DatabaseType.Int64 &&
+            if (overload is SqlRegexpFunction or SqlBuiltinScalarFunction { Name: "TS_RANK" or "TS_RANK_CD" } && parameter == SqlType.Integer && argument == DatabaseType.Int64 &&
                 SqlExpressionEvaluator.TrySignedIntegerLiteral(arguments[index], out _)) { continue; }
 
+            if (parameter == SqlType.RankWeights && arguments[index] is SqlLiteralExpression { LiteralType: SqlLiteralType.String }) { continue; }
             int distance = Distance(argument, parameter.Storage.Type);
             if (distance < 0)
             {

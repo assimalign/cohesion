@@ -24,7 +24,7 @@ internal sealed partial class SqlPlanner
         if (!relationOutput && !_inferringCopyOutput) { return null; }
         SqlType? declared = expression is null || !relationOutput ? null : UnwrapCollation(expression) switch
         {
-            SqlCastExpression cast => SqlDefinitionBinder.ResolveType(cast.TargetType, _functions, cast.Location),
+            SqlCastExpression cast => SqlDefinitionBinder.ResolveExpressionType(cast, _functions),
             SqlJsonFunctionExpression json => evaluator!.JsonReturning(json),
             SqlFunctionCallExpression call when !SqlStandardLibrary.IsEvaluatorForm(call.FunctionName) => evaluator!.ResolveFunction(call)?.ReturnType,
             _ => null,
@@ -106,7 +106,7 @@ internal sealed partial class SqlPlanner
             if (projection.Expression is { } projected)
             {
                 var value = UnwrapCollation(projected);
-                if (value is SqlCastExpression cast) { declaredType = SqlDefinitionBinder.ResolveType(cast.TargetType, _functions, cast.Location); }
+                if (value is SqlCastExpression cast) { declaredType = SqlDefinitionBinder.ResolveExpressionType(cast, _functions); }
                 else if (value is SqlJsonFunctionExpression json) { declaredType = (scope ?? ScopelessEvaluator).JsonReturning(json); }
                 else if (value is SqlFunctionCallExpression call && !SqlStandardLibrary.IsEvaluatorForm(call.FunctionName))
                 {
@@ -140,6 +140,7 @@ internal sealed partial class SqlPlanner
                 collation: candidate.Priority >= 2 ? candidate.Collation : null,
                 domainName: projection.Metadata?.DomainName ?? inherited?.DomainName ?? (declaredType is { IsDomain: true } ? declaredType.Name : null))
             {
+                SearchValue = inherited?.SearchValue ?? SqlExpressionEvaluator.SearchOutput(projection.Value, declaredType),
                 HasSynthesizedName = (names.Count == 0 || storedNames && name == projection.Name) &&
                     (!projection.HasOutputName || projection.HasSynthesizedName),
             };

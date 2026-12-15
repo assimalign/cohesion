@@ -19,6 +19,7 @@ internal sealed partial class SqlPlanner
         IReadOnlyList<SqlProjection> projections, IReadOnlyList<SqlBoundOrdering> ordering,
         SqlBoundExpression? where, SqlExpressionEvaluator evaluator)
     {
+        if (SelectTextAccess(table, select, projections, ordering, where) is { } text) { return text; }
         var original = SelectAccessPath(table, select.Where, HasOuterAccessScope ? evaluator : null, out var predicates);
         if (original is SqlIndexSeekPath { Index.IsUnique: true } unique && unique.EqualityValues.Count == unique.Index.ColumnNames.Count)
         { return original; }
@@ -90,6 +91,7 @@ internal sealed partial class SqlPlanner
         out SqlIndexSeekPath? seek, out string? proof, out bool reverse)
     {
         seek = null; proof = null; reverse = false;
+        if (index.Analyzer is not null) { return false; }
         if (original is SqlIndexSeekPath chosen)
         {
             if (ReferenceEquals(chosen.Index, index)) { seek = chosen; }

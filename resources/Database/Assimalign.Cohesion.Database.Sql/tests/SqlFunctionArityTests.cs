@@ -282,6 +282,11 @@ public sealed class SqlFunctionArityTests : IDisposable
                 }
                 var values = function.Parameters.Select((parameter, index) => SqlValue.FromObject(
                     function.Name == "DATE_TRUNC" ? index == 0 ? (object)"day" : new DateOnly(2024, 1, 1) :
+                    parameter == SqlType.TsVector ? (object)"x:1" :
+                    parameter == SqlType.TsQuery ? (object)"x" :
+                    parameter == SqlType.RankWeights ? (object)SqlArray.FromParameter(new float[] { 0.1f, 0.2f, 0.4f, 1 }) :
+                    index == 0 && function.Parameters.Count == 2 &&
+                        (function.ReturnType == SqlType.TsVector || function.ReturnType == SqlType.TsQuery) ? (object)"simple" :
                     parameter == SqlType.Integer ? (object)1 :
                     parameter == SqlType.Text ? (object)"x" : 2L)).ToArray();
                 Should.NotThrow(() => ((SqlScalarFunction)function).Invoke(new SqlArguments(values,

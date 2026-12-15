@@ -1,0 +1,1035 @@
+SELECT !!'!cat'::tsquery	!!'cat'
+SELECT !!'!fox & cat'::tsquery	!( !'fox' & 'cat' )
+SELECT !!''::tsquery	
+SELECT !!'ca:*'::tsquery	!'ca':*
+SELECT !!'cat & dog'::tsquery	!( 'cat' & 'dog' )
+SELECT !!'cat <-> dog'::tsquery	!( 'cat' <-> 'dog' )
+SELECT !!'cat'::tsquery	!'cat'
+SELECT !!'cat:A'::tsquery	!'cat':A
+SELECT !!'cat:DC'::tsquery	!'cat':CD
+SELECT !!'dog <2> fox'::tsquery	!( 'dog' <2> 'fox' )
+SELECT !!'fox | dog'::tsquery	!( 'fox' | 'dog' )
+SELECT !!NULL::tsquery	NULL
+SELECT '!cat'::tsquery	!'cat'
+SELECT '!cat'::tsquery && 'fox'::tsquery	!'cat' & 'fox'
+SELECT '!cat'::tsquery <-> 'fox'::tsquery	!'cat' <-> 'fox'
+SELECT '!cat'::tsquery @@ ''::tsvector	true
+SELECT '!cat'::tsquery @@ 'Cat:1'::tsvector	true
+SELECT '!cat'::tsquery @@ 'cat dog'::tsvector	false
+SELECT '!cat'::tsquery @@ 'cat:1,2,5 dog:3 fox:8'::tsvector	false
+SELECT '!cat'::tsquery @@ 'cat:1A dog:2B,4C fox:3D'::tsvector	false
+SELECT '!cat'::tsquery @@ 'cat:4 fox:2'::tsvector	false
+SELECT '!cat'::tsquery @@ 'fox:1,3,5 dog:2,4'::tsvector	true
+SELECT '!cat'::tsquery @@ NULL::tsvector	NULL
+SELECT '!cat'::tsquery || 'fox'::tsquery	!'cat' | 'fox'
+SELECT '!fox & cat'::tsquery	!'fox' & 'cat'
+SELECT '!fox & cat'::tsquery && 'fox'::tsquery	!'fox' & 'cat' & 'fox'
+SELECT '!fox & cat'::tsquery <-> 'fox'::tsquery	( !'fox' & 'cat' ) <-> 'fox'
+SELECT '!fox & cat'::tsquery @@ ''::tsvector	false
+SELECT '!fox & cat'::tsquery @@ 'Cat:1'::tsvector	false
+SELECT '!fox & cat'::tsquery @@ 'cat dog'::tsvector	true
+SELECT '!fox & cat'::tsquery @@ 'cat:1,2,5 dog:3 fox:8'::tsvector	false
+SELECT '!fox & cat'::tsquery @@ 'cat:1A dog:2B,4C fox:3D'::tsvector	false
+SELECT '!fox & cat'::tsquery @@ 'cat:4 fox:2'::tsvector	false
+SELECT '!fox & cat'::tsquery @@ 'fox:1,3,5 dog:2,4'::tsvector	false
+SELECT '!fox & cat'::tsquery @@ NULL::tsvector	NULL
+SELECT '!fox & cat'::tsquery || 'fox'::tsquery	!'fox' & 'cat' | 'fox'
+SELECT ''::tsquery	
+SELECT ''::tsquery && 'fox'::tsquery	'fox'
+SELECT ''::tsquery <-> 'fox'::tsquery	'fox'
+SELECT ''::tsquery @@ ''::tsvector	false
+SELECT ''::tsquery @@ 'Cat:1'::tsvector	false
+SELECT ''::tsquery @@ 'cat dog'::tsvector	false
+SELECT ''::tsquery @@ 'cat:1,2,5 dog:3 fox:8'::tsvector	false
+SELECT ''::tsquery @@ 'cat:1A dog:2B,4C fox:3D'::tsvector	false
+SELECT ''::tsquery @@ 'cat:4 fox:2'::tsvector	false
+SELECT ''::tsquery @@ 'fox:1,3,5 dog:2,4'::tsvector	false
+SELECT ''::tsquery @@ NULL::tsvector	NULL
+SELECT ''::tsquery || 'fox'::tsquery	'fox'
+SELECT ''::tsvector	
+SELECT ''::tsvector @@ '!cat'::tsquery	true
+SELECT ''::tsvector @@ '!fox & cat'::tsquery	false
+SELECT ''::tsvector @@ ''::tsquery	false
+SELECT ''::tsvector @@ 'ca:*'::tsquery	false
+SELECT ''::tsvector @@ 'cat & dog'::tsquery	false
+SELECT ''::tsvector @@ 'cat <-> dog'::tsquery	false
+SELECT ''::tsvector @@ 'cat'::tsquery	false
+SELECT ''::tsvector @@ 'cat:A'::tsquery	false
+SELECT ''::tsvector @@ 'cat:DC'::tsquery	false
+SELECT ''::tsvector @@ 'dog <2> fox'::tsquery	false
+SELECT ''::tsvector @@ 'fox | dog'::tsquery	false
+SELECT ''::tsvector @@ NULL::tsquery	NULL
+SELECT 'Cat:1'::tsvector	'Cat':1
+SELECT 'Cat:1'::tsvector @@ '!cat'::tsquery	true
+SELECT 'Cat:1'::tsvector @@ '!fox & cat'::tsquery	false
+SELECT 'Cat:1'::tsvector @@ ''::tsquery	false
+SELECT 'Cat:1'::tsvector @@ 'ca:*'::tsquery	false
+SELECT 'Cat:1'::tsvector @@ 'cat & dog'::tsquery	false
+SELECT 'Cat:1'::tsvector @@ 'cat <-> dog'::tsquery	false
+SELECT 'Cat:1'::tsvector @@ 'cat'::tsquery	false
+SELECT 'Cat:1'::tsvector @@ 'cat:A'::tsquery	false
+SELECT 'Cat:1'::tsvector @@ 'cat:DC'::tsquery	false
+SELECT 'Cat:1'::tsvector @@ 'dog <2> fox'::tsquery	false
+SELECT 'Cat:1'::tsvector @@ 'fox | dog'::tsquery	false
+SELECT 'Cat:1'::tsvector @@ NULL::tsquery	NULL
+SELECT 'a:0'::tsvector	!42601
+SELECT 'a:1* b:13d a:2A c:3c'::tsvector	'a':1A,2A 'b':13 'c':3C
+SELECT 'a:1,'::tsvector	!42601
+SELECT 'a:1A,2B,3C,4D,16382,16383,16384A,20000B'::tsvector	'a':1A,2B,3C,4,16382,16383
+SELECT 'a:3X'::tsvector	!42601
+SELECT 'ca:*'::tsquery	'ca':*
+SELECT 'ca:*'::tsquery && 'fox'::tsquery	'ca':* & 'fox'
+SELECT 'ca:*'::tsquery <-> 'fox'::tsquery	'ca':* <-> 'fox'
+SELECT 'ca:*'::tsquery @@ ''::tsvector	false
+SELECT 'ca:*'::tsquery @@ 'Cat:1'::tsvector	false
+SELECT 'ca:*'::tsquery @@ 'cat dog'::tsvector	true
+SELECT 'ca:*'::tsquery @@ 'cat:1,2,5 dog:3 fox:8'::tsvector	true
+SELECT 'ca:*'::tsquery @@ 'cat:1A dog:2B,4C fox:3D'::tsvector	true
+SELECT 'ca:*'::tsquery @@ 'cat:4 fox:2'::tsvector	true
+SELECT 'ca:*'::tsquery @@ 'fox:1,3,5 dog:2,4'::tsvector	false
+SELECT 'ca:*'::tsquery @@ NULL::tsvector	NULL
+SELECT 'ca:*'::tsquery || 'fox'::tsquery	'ca':* | 'fox'
+SELECT 'cat & dog'::tsquery	'cat' & 'dog'
+SELECT 'cat & dog'::tsquery && 'fox'::tsquery	'cat' & 'dog' & 'fox'
+SELECT 'cat & dog'::tsquery <-> 'fox'::tsquery	( 'cat' & 'dog' ) <-> 'fox'
+SELECT 'cat & dog'::tsquery @@ ''::tsvector	false
+SELECT 'cat & dog'::tsquery @@ 'Cat:1'::tsvector	false
+SELECT 'cat & dog'::tsquery @@ 'cat dog'::tsvector	true
+SELECT 'cat & dog'::tsquery @@ 'cat:1,2,5 dog:3 fox:8'::tsvector	true
+SELECT 'cat & dog'::tsquery @@ 'cat:1A dog:2B,4C fox:3D'::tsvector	true
+SELECT 'cat & dog'::tsquery @@ 'cat:4 fox:2'::tsvector	false
+SELECT 'cat & dog'::tsquery @@ 'fox:1,3,5 dog:2,4'::tsvector	false
+SELECT 'cat & dog'::tsquery @@ NULL::tsvector	NULL
+SELECT 'cat & dog'::tsquery || 'fox'::tsquery	'cat' & 'dog' | 'fox'
+SELECT 'cat <-> dog'::tsquery	'cat' <-> 'dog'
+SELECT 'cat <-> dog'::tsquery && 'fox'::tsquery	'cat' <-> 'dog' & 'fox'
+SELECT 'cat <-> dog'::tsquery <-> 'fox'::tsquery	'cat' <-> 'dog' <-> 'fox'
+SELECT 'cat <-> dog'::tsquery @@ ''::tsvector	false
+SELECT 'cat <-> dog'::tsquery @@ 'Cat:1'::tsvector	false
+SELECT 'cat <-> dog'::tsquery @@ 'cat dog'::tsvector	false
+SELECT 'cat <-> dog'::tsquery @@ 'cat:1,2,5 dog:3 fox:8'::tsvector	true
+SELECT 'cat <-> dog'::tsquery @@ 'cat:1A dog:2B,4C fox:3D'::tsvector	true
+SELECT 'cat <-> dog'::tsquery @@ 'cat:4 fox:2'::tsvector	false
+SELECT 'cat <-> dog'::tsquery @@ 'fox:1,3,5 dog:2,4'::tsvector	false
+SELECT 'cat <-> dog'::tsquery @@ NULL::tsvector	NULL
+SELECT 'cat <-> dog'::tsquery || 'fox'::tsquery	'cat' <-> 'dog' | 'fox'
+SELECT 'cat dog'::tsvector	'cat' 'dog'
+SELECT 'cat dog'::tsvector @@ '!cat'::tsquery	false
+SELECT 'cat dog'::tsvector @@ '!fox & cat'::tsquery	true
+SELECT 'cat dog'::tsvector @@ ''::tsquery	false
+SELECT 'cat dog'::tsvector @@ 'ca:*'::tsquery	true
+SELECT 'cat dog'::tsvector @@ 'cat & dog'::tsquery	true
+SELECT 'cat dog'::tsvector @@ 'cat <-> dog'::tsquery	false
+SELECT 'cat dog'::tsvector @@ 'cat'::tsquery	true
+SELECT 'cat dog'::tsvector @@ 'cat:A'::tsquery	true
+SELECT 'cat dog'::tsvector @@ 'cat:DC'::tsquery	true
+SELECT 'cat dog'::tsvector @@ 'dog <2> fox'::tsquery	false
+SELECT 'cat dog'::tsvector @@ 'fox | dog'::tsquery	true
+SELECT 'cat dog'::tsvector @@ NULL::tsquery	NULL
+SELECT 'cat'::tsquery	'cat'
+SELECT 'cat'::tsquery && 'fox'::tsquery	'cat' & 'fox'
+SELECT 'cat'::tsquery <-> 'fox'::tsquery	'cat' <-> 'fox'
+SELECT 'cat'::tsquery @@ ''::tsvector	false
+SELECT 'cat'::tsquery @@ 'Cat:1'::tsvector	false
+SELECT 'cat'::tsquery @@ 'cat dog'::tsvector	true
+SELECT 'cat'::tsquery @@ 'cat:1,2,5 dog:3 fox:8'::tsvector	true
+SELECT 'cat'::tsquery @@ 'cat:1A dog:2B,4C fox:3D'::tsvector	true
+SELECT 'cat'::tsquery @@ 'cat:4 fox:2'::tsvector	true
+SELECT 'cat'::tsquery @@ 'fox:1,3,5 dog:2,4'::tsvector	false
+SELECT 'cat'::tsquery @@ NULL::tsvector	NULL
+SELECT 'cat'::tsquery || 'fox'::tsquery	'cat' | 'fox'
+SELECT 'cat:1,2,5 dog:3 fox:8'::tsvector	'cat':1,2,5 'dog':3 'fox':8
+SELECT 'cat:1,2,5 dog:3 fox:8'::tsvector @@ '!cat'::tsquery	false
+SELECT 'cat:1,2,5 dog:3 fox:8'::tsvector @@ '!fox & cat'::tsquery	false
+SELECT 'cat:1,2,5 dog:3 fox:8'::tsvector @@ ''::tsquery	false
+SELECT 'cat:1,2,5 dog:3 fox:8'::tsvector @@ 'ca:*'::tsquery	true
+SELECT 'cat:1,2,5 dog:3 fox:8'::tsvector @@ 'cat & dog'::tsquery	true
+SELECT 'cat:1,2,5 dog:3 fox:8'::tsvector @@ 'cat <-> dog'::tsquery	true
+SELECT 'cat:1,2,5 dog:3 fox:8'::tsvector @@ 'cat'::tsquery	true
+SELECT 'cat:1,2,5 dog:3 fox:8'::tsvector @@ 'cat:A'::tsquery	false
+SELECT 'cat:1,2,5 dog:3 fox:8'::tsvector @@ 'cat:DC'::tsquery	true
+SELECT 'cat:1,2,5 dog:3 fox:8'::tsvector @@ 'dog <2> fox'::tsquery	false
+SELECT 'cat:1,2,5 dog:3 fox:8'::tsvector @@ 'fox | dog'::tsquery	true
+SELECT 'cat:1,2,5 dog:3 fox:8'::tsvector @@ NULL::tsquery	NULL
+SELECT 'cat:1A dog:2B,4C fox:3D'::tsvector	'cat':1A 'dog':2B,4C 'fox':3
+SELECT 'cat:1A dog:2B,4C fox:3D'::tsvector @@ '!cat'::tsquery	false
+SELECT 'cat:1A dog:2B,4C fox:3D'::tsvector @@ '!fox & cat'::tsquery	false
+SELECT 'cat:1A dog:2B,4C fox:3D'::tsvector @@ ''::tsquery	false
+SELECT 'cat:1A dog:2B,4C fox:3D'::tsvector @@ 'ca:*'::tsquery	true
+SELECT 'cat:1A dog:2B,4C fox:3D'::tsvector @@ 'cat & dog'::tsquery	true
+SELECT 'cat:1A dog:2B,4C fox:3D'::tsvector @@ 'cat <-> dog'::tsquery	true
+SELECT 'cat:1A dog:2B,4C fox:3D'::tsvector @@ 'cat'::tsquery	true
+SELECT 'cat:1A dog:2B,4C fox:3D'::tsvector @@ 'cat:A'::tsquery	true
+SELECT 'cat:1A dog:2B,4C fox:3D'::tsvector @@ 'cat:DC'::tsquery	false
+SELECT 'cat:1A dog:2B,4C fox:3D'::tsvector @@ 'dog <2> fox'::tsquery	false
+SELECT 'cat:1A dog:2B,4C fox:3D'::tsvector @@ 'fox | dog'::tsquery	true
+SELECT 'cat:1A dog:2B,4C fox:3D'::tsvector @@ NULL::tsquery	NULL
+SELECT 'cat:4 fox:2'::tsvector	'cat':4 'fox':2
+SELECT 'cat:4 fox:2'::tsvector @@ '!cat'::tsquery	false
+SELECT 'cat:4 fox:2'::tsvector @@ '!fox & cat'::tsquery	false
+SELECT 'cat:4 fox:2'::tsvector @@ ''::tsquery	false
+SELECT 'cat:4 fox:2'::tsvector @@ 'ca:*'::tsquery	true
+SELECT 'cat:4 fox:2'::tsvector @@ 'cat & dog'::tsquery	false
+SELECT 'cat:4 fox:2'::tsvector @@ 'cat <-> dog'::tsquery	false
+SELECT 'cat:4 fox:2'::tsvector @@ 'cat'::tsquery	true
+SELECT 'cat:4 fox:2'::tsvector @@ 'cat:A'::tsquery	false
+SELECT 'cat:4 fox:2'::tsvector @@ 'cat:DC'::tsquery	true
+SELECT 'cat:4 fox:2'::tsvector @@ 'dog <2> fox'::tsquery	false
+SELECT 'cat:4 fox:2'::tsvector @@ 'fox | dog'::tsquery	true
+SELECT 'cat:4 fox:2'::tsvector @@ NULL::tsquery	NULL
+SELECT 'cat:A'::tsquery	'cat':A
+SELECT 'cat:A'::tsquery && 'fox'::tsquery	'cat':A & 'fox'
+SELECT 'cat:A'::tsquery <-> 'fox'::tsquery	'cat':A <-> 'fox'
+SELECT 'cat:A'::tsquery @@ ''::tsvector	false
+SELECT 'cat:A'::tsquery @@ 'Cat:1'::tsvector	false
+SELECT 'cat:A'::tsquery @@ 'cat dog'::tsvector	true
+SELECT 'cat:A'::tsquery @@ 'cat:1,2,5 dog:3 fox:8'::tsvector	false
+SELECT 'cat:A'::tsquery @@ 'cat:1A dog:2B,4C fox:3D'::tsvector	true
+SELECT 'cat:A'::tsquery @@ 'cat:4 fox:2'::tsvector	false
+SELECT 'cat:A'::tsquery @@ 'fox:1,3,5 dog:2,4'::tsvector	false
+SELECT 'cat:A'::tsquery @@ NULL::tsvector	NULL
+SELECT 'cat:A'::tsquery || 'fox'::tsquery	'cat':A | 'fox'
+SELECT 'cat:DC'::tsquery	'cat':CD
+SELECT 'cat:DC'::tsquery && 'fox'::tsquery	'cat':CD & 'fox'
+SELECT 'cat:DC'::tsquery <-> 'fox'::tsquery	'cat':CD <-> 'fox'
+SELECT 'cat:DC'::tsquery @@ ''::tsvector	false
+SELECT 'cat:DC'::tsquery @@ 'Cat:1'::tsvector	false
+SELECT 'cat:DC'::tsquery @@ 'cat dog'::tsvector	true
+SELECT 'cat:DC'::tsquery @@ 'cat:1,2,5 dog:3 fox:8'::tsvector	true
+SELECT 'cat:DC'::tsquery @@ 'cat:1A dog:2B,4C fox:3D'::tsvector	false
+SELECT 'cat:DC'::tsquery @@ 'cat:4 fox:2'::tsvector	true
+SELECT 'cat:DC'::tsquery @@ 'fox:1,3,5 dog:2,4'::tsvector	false
+SELECT 'cat:DC'::tsquery @@ NULL::tsvector	NULL
+SELECT 'cat:DC'::tsquery || 'fox'::tsquery	'cat':CD | 'fox'
+SELECT 'cats'::text @@ to_tsquery('cat')	true
+SELECT 'dog <2> fox'::tsquery	'dog' <2> 'fox'
+SELECT 'dog <2> fox'::tsquery && 'fox'::tsquery	'dog' <2> 'fox' & 'fox'
+SELECT 'dog <2> fox'::tsquery <-> 'fox'::tsquery	'dog' <2> 'fox' <-> 'fox'
+SELECT 'dog <2> fox'::tsquery @@ ''::tsvector	false
+SELECT 'dog <2> fox'::tsquery @@ 'Cat:1'::tsvector	false
+SELECT 'dog <2> fox'::tsquery @@ 'cat dog'::tsvector	false
+SELECT 'dog <2> fox'::tsquery @@ 'cat:1,2,5 dog:3 fox:8'::tsvector	false
+SELECT 'dog <2> fox'::tsquery @@ 'cat:1A dog:2B,4C fox:3D'::tsvector	false
+SELECT 'dog <2> fox'::tsquery @@ 'cat:4 fox:2'::tsvector	false
+SELECT 'dog <2> fox'::tsquery @@ 'fox:1,3,5 dog:2,4'::tsvector	false
+SELECT 'dog <2> fox'::tsquery @@ NULL::tsvector	NULL
+SELECT 'dog <2> fox'::tsquery || 'fox'::tsquery	'dog' <2> 'fox' | 'fox'
+SELECT 'foo &'::tsquery	!42601
+SELECT 'fox <16385> dog'::tsquery	!22023
+SELECT 'fox | dog'::tsquery	'fox' | 'dog'
+SELECT 'fox | dog'::tsquery && 'fox'::tsquery	( 'fox' | 'dog' ) & 'fox'
+SELECT 'fox | dog'::tsquery <-> 'fox'::tsquery	( 'fox' | 'dog' ) <-> 'fox'
+SELECT 'fox | dog'::tsquery @@ ''::tsvector	false
+SELECT 'fox | dog'::tsquery @@ 'Cat:1'::tsvector	false
+SELECT 'fox | dog'::tsquery @@ 'cat dog'::tsvector	true
+SELECT 'fox | dog'::tsquery @@ 'cat:1,2,5 dog:3 fox:8'::tsvector	true
+SELECT 'fox | dog'::tsquery @@ 'cat:1A dog:2B,4C fox:3D'::tsvector	true
+SELECT 'fox | dog'::tsquery @@ 'cat:4 fox:2'::tsvector	true
+SELECT 'fox | dog'::tsquery @@ 'fox:1,3,5 dog:2,4'::tsvector	true
+SELECT 'fox | dog'::tsquery @@ NULL::tsvector	NULL
+SELECT 'fox | dog'::tsquery || 'fox'::tsquery	'fox' | 'dog' | 'fox'
+SELECT 'fox:1,3,5 dog:2,4'::tsvector	'dog':2,4 'fox':1,3,5
+SELECT 'fox:1,3,5 dog:2,4'::tsvector @@ '!cat'::tsquery	true
+SELECT 'fox:1,3,5 dog:2,4'::tsvector @@ '!fox & cat'::tsquery	false
+SELECT 'fox:1,3,5 dog:2,4'::tsvector @@ ''::tsquery	false
+SELECT 'fox:1,3,5 dog:2,4'::tsvector @@ 'ca:*'::tsquery	false
+SELECT 'fox:1,3,5 dog:2,4'::tsvector @@ 'cat & dog'::tsquery	false
+SELECT 'fox:1,3,5 dog:2,4'::tsvector @@ 'cat <-> dog'::tsquery	false
+SELECT 'fox:1,3,5 dog:2,4'::tsvector @@ 'cat'::tsquery	false
+SELECT 'fox:1,3,5 dog:2,4'::tsvector @@ 'cat:A'::tsquery	false
+SELECT 'fox:1,3,5 dog:2,4'::tsvector @@ 'cat:DC'::tsquery	false
+SELECT 'fox:1,3,5 dog:2,4'::tsvector @@ 'dog <2> fox'::tsquery	false
+SELECT 'fox:1,3,5 dog:2,4'::tsvector @@ 'fox | dog'::tsquery	true
+SELECT 'fox:1,3,5 dog:2,4'::tsvector @@ NULL::tsquery	NULL
+SELECT 't:1AA'::tsvector	!42601
+SELECT 't:1ab'::tsvector	!42601
+SELECT 't:1d*'::tsvector	't':1A
+SELECT 't:1ddc'::tsvector	't':1C
+SELECT 'x:1 x:16383,16383A'::tsvector	'x':1,16383
+SELECT 'x:1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64,65,66,67,68,69,70,71,72,73,74,75,76,77,78,79,80,81,82,83,84,85,86,87,88,89,90,91,92,93,94,95,96,97,98,99,100,101,102,103,104,105,106,107,108,109,110,111,112,113,114,115,116,117,118,119,120,121,122,123,124,125,126,127,128,129,130,131,132,133,134,135,136,137,138,139,140,141,142,143,144,145,146,147,148,149,150,151,152,153,154,155,156,157,158,159,160,161,162,163,164,165,166,167,168,169,170,171,172,173,174,175,176,177,178,179,180,181,182,183,184,185,186,187,188,189,190,191,192,193,194,195,196,197,198,199,200,201,202,203,204,205,206,207,208,209,210,211,212,213,214,215,216,217,218,219,220,221,222,223,224,225,226,227,228,229,230,231,232,233,234,235,236,237,238,239,240,241,242,243,244,245,246,247,248,249,250,251,252,253,254,255 x:256B,256A'::tsvector	'x':1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64,65,66,67,68,69,70,71,72,73,74,75,76,77,78,79,80,81,82,83,84,85,86,87,88,89,90,91,92,93,94,95,96,97,98,99,100,101,102,103,104,105,106,107,108,109,110,111,112,113,114,115,116,117,118,119,120,121,122,123,124,125,126,127,128,129,130,131,132,133,134,135,136,137,138,139,140,141,142,143,144,145,146,147,148,149,150,151,152,153,154,155,156,157,158,159,160,161,162,163,164,165,166,167,168,169,170,171,172,173,174,175,176,177,178,179,180,181,182,183,184,185,186,187,188,189,190,191,192,193,194,195,196,197,198,199,200,201,202,203,204,205,206,207,208,209,210,211,212,213,214,215,216,217,218,219,220,221,222,223,224,225,226,227,228,229,230,231,232,233,234,235,236,237,238,239,240,241,242,243,244,245,246,247,248,249,250,251,252,253,254,255,256B
+SELECT 'x:16383A,16383B,1,2,3,4,5'::tsvector	'x':1,2,3,4,5,16383B
+SELECT 'z:2,1 a z:2A'::tsvector	'a' 'z':1,2A
+SELECT NULL::tsquery	NULL
+SELECT NULL::tsquery && 'fox'::tsquery	NULL
+SELECT NULL::tsquery <-> 'fox'::tsquery	NULL
+SELECT NULL::tsquery @@ ''::tsvector	NULL
+SELECT NULL::tsquery @@ 'Cat:1'::tsvector	NULL
+SELECT NULL::tsquery @@ 'cat dog'::tsvector	NULL
+SELECT NULL::tsquery @@ 'cat:1,2,5 dog:3 fox:8'::tsvector	NULL
+SELECT NULL::tsquery @@ 'cat:1A dog:2B,4C fox:3D'::tsvector	NULL
+SELECT NULL::tsquery @@ 'cat:4 fox:2'::tsvector	NULL
+SELECT NULL::tsquery @@ 'fox:1,3,5 dog:2,4'::tsvector	NULL
+SELECT NULL::tsquery @@ NULL::tsvector	NULL
+SELECT NULL::tsquery || 'fox'::tsquery	NULL
+SELECT NULL::tsvector	NULL
+SELECT NULL::tsvector @@ '!cat'::tsquery	NULL
+SELECT NULL::tsvector @@ '!fox & cat'::tsquery	NULL
+SELECT NULL::tsvector @@ ''::tsquery	NULL
+SELECT NULL::tsvector @@ 'ca:*'::tsquery	NULL
+SELECT NULL::tsvector @@ 'cat & dog'::tsquery	NULL
+SELECT NULL::tsvector @@ 'cat <-> dog'::tsquery	NULL
+SELECT NULL::tsvector @@ 'cat'::tsquery	NULL
+SELECT NULL::tsvector @@ 'cat:A'::tsquery	NULL
+SELECT NULL::tsvector @@ 'cat:DC'::tsquery	NULL
+SELECT NULL::tsvector @@ 'dog <2> fox'::tsquery	NULL
+SELECT NULL::tsvector @@ 'fox | dog'::tsquery	NULL
+SELECT NULL::tsvector @@ NULL::tsquery	NULL
+SELECT cast('foo:2C bar:4' as tsvector)	'bar':4 'foo':2C
+SELECT cast('fox | cat' as tsquery)	'fox' | 'cat'
+SELECT phraseto_tsquery('')	
+SELECT phraseto_tsquery('123 456')	'123' <-> '456'
+SELECT phraseto_tsquery('Birds flying')	'bird' <-> 'fli'
+SELECT phraseto_tsquery('Dogs running jumped')	'dog' <-> 'run' <-> 'jump'
+SELECT phraseto_tsquery('The fox and a cat')	'fox' <3> 'cat'
+SELECT phraseto_tsquery('a an the')	
+SELECT phraseto_tsquery('café CAFÉ naïve')	'café' <-> 'café' <-> 'naïv'
+SELECT phraseto_tsquery('cat cat cat')	'cat' <-> 'cat' <-> 'cat'
+SELECT phraseto_tsquery('english', '')	
+SELECT phraseto_tsquery('english', '123 456')	'123' <-> '456'
+SELECT phraseto_tsquery('english', 'Birds flying')	'bird' <-> 'fli'
+SELECT phraseto_tsquery('english', 'Dogs running jumped')	'dog' <-> 'run' <-> 'jump'
+SELECT phraseto_tsquery('english', 'The fox and a cat')	'fox' <3> 'cat'
+SELECT phraseto_tsquery('english', 'a an the')	
+SELECT phraseto_tsquery('english', 'café CAFÉ naïve')	'café' <-> 'café' <-> 'naïv'
+SELECT phraseto_tsquery('english', 'cat cat cat')	'cat' <-> 'cat' <-> 'cat'
+SELECT phraseto_tsquery('english', 'fox the quick cat')	'fox' <2> 'quick' <-> 'cat'
+SELECT phraseto_tsquery('english', 'one, two!')	'one' <-> 'two'
+SELECT phraseto_tsquery('english', 'quiet fox')	'quiet' <-> 'fox'
+SELECT phraseto_tsquery('english', 'red red BLUE')	'red' <-> 'red' <-> 'blue'
+SELECT phraseto_tsquery('english', '東京')	'東京'
+SELECT phraseto_tsquery('english', NULL)	NULL
+SELECT phraseto_tsquery('fox the quick cat')	'fox' <2> 'quick' <-> 'cat'
+SELECT phraseto_tsquery('missing','fox')	!42704
+SELECT phraseto_tsquery('one, two!')	'one' <-> 'two'
+SELECT phraseto_tsquery('quiet fox')	'quiet' <-> 'fox'
+SELECT phraseto_tsquery('red red BLUE')	'red' <-> 'red' <-> 'blue'
+SELECT phraseto_tsquery('simple', '')	
+SELECT phraseto_tsquery('simple', '123 456')	'123' <-> '456'
+SELECT phraseto_tsquery('simple', 'Birds flying')	'birds' <-> 'flying'
+SELECT phraseto_tsquery('simple', 'Dogs running jumped')	'dogs' <-> 'running' <-> 'jumped'
+SELECT phraseto_tsquery('simple', 'The fox and a cat')	'the' <-> 'fox' <-> 'and' <-> 'a' <-> 'cat'
+SELECT phraseto_tsquery('simple', 'a an the')	'a' <-> 'an' <-> 'the'
+SELECT phraseto_tsquery('simple', 'café CAFÉ naïve')	'café' <-> 'café' <-> 'naïve'
+SELECT phraseto_tsquery('simple', 'cat cat cat')	'cat' <-> 'cat' <-> 'cat'
+SELECT phraseto_tsquery('simple', 'fox the quick cat')	'fox' <-> 'the' <-> 'quick' <-> 'cat'
+SELECT phraseto_tsquery('simple', 'one, two!')	'one' <-> 'two'
+SELECT phraseto_tsquery('simple', 'quiet fox')	'quiet' <-> 'fox'
+SELECT phraseto_tsquery('simple', 'red red BLUE')	'red' <-> 'red' <-> 'blue'
+SELECT phraseto_tsquery('simple', '東京')	'東京'
+SELECT phraseto_tsquery('simple', NULL)	NULL
+SELECT phraseto_tsquery('東京')	'東京'
+SELECT phraseto_tsquery(NULL)	NULL
+SELECT plainto_tsquery('')	
+SELECT plainto_tsquery('123 456')	'123' & '456'
+SELECT plainto_tsquery('Birds flying')	'bird' & 'fli'
+SELECT plainto_tsquery('Dogs running jumped')	'dog' & 'run' & 'jump'
+SELECT plainto_tsquery('The fox and a cat')	'fox' & 'cat'
+SELECT plainto_tsquery('a an the')	
+SELECT plainto_tsquery('café CAFÉ naïve')	'café' & 'café' & 'naïv'
+SELECT plainto_tsquery('cat cat cat')	'cat' & 'cat' & 'cat'
+SELECT plainto_tsquery('english', '')	
+SELECT plainto_tsquery('english', '123 456')	'123' & '456'
+SELECT plainto_tsquery('english', 'Birds flying')	'bird' & 'fli'
+SELECT plainto_tsquery('english', 'Dogs running jumped')	'dog' & 'run' & 'jump'
+SELECT plainto_tsquery('english', 'The fox and a cat')	'fox' & 'cat'
+SELECT plainto_tsquery('english', 'a an the')	
+SELECT plainto_tsquery('english', 'café CAFÉ naïve')	'café' & 'café' & 'naïv'
+SELECT plainto_tsquery('english', 'cat cat cat')	'cat' & 'cat' & 'cat'
+SELECT plainto_tsquery('english', 'fox the quick cat')	'fox' & 'quick' & 'cat'
+SELECT plainto_tsquery('english', 'one, two!')	'one' & 'two'
+SELECT plainto_tsquery('english', 'quiet fox')	'quiet' & 'fox'
+SELECT plainto_tsquery('english', 'red red BLUE')	'red' & 'red' & 'blue'
+SELECT plainto_tsquery('english', '東京')	'東京'
+SELECT plainto_tsquery('english', NULL)	NULL
+SELECT plainto_tsquery('fox the quick cat')	'fox' & 'quick' & 'cat'
+SELECT plainto_tsquery('missing','fox')	!42704
+SELECT plainto_tsquery('one, two!')	'one' & 'two'
+SELECT plainto_tsquery('quiet fox')	'quiet' & 'fox'
+SELECT plainto_tsquery('red red BLUE')	'red' & 'red' & 'blue'
+SELECT plainto_tsquery('simple', '')	
+SELECT plainto_tsquery('simple', '123 456')	'123' & '456'
+SELECT plainto_tsquery('simple', 'Birds flying')	'birds' & 'flying'
+SELECT plainto_tsquery('simple', 'Dogs running jumped')	'dogs' & 'running' & 'jumped'
+SELECT plainto_tsquery('simple', 'The fox and a cat')	'the' & 'fox' & 'and' & 'a' & 'cat'
+SELECT plainto_tsquery('simple', 'a an the')	'a' & 'an' & 'the'
+SELECT plainto_tsquery('simple', 'café CAFÉ naïve')	'café' & 'café' & 'naïve'
+SELECT plainto_tsquery('simple', 'cat cat cat')	'cat' & 'cat' & 'cat'
+SELECT plainto_tsquery('simple', 'fox the quick cat')	'fox' & 'the' & 'quick' & 'cat'
+SELECT plainto_tsquery('simple', 'one, two!')	'one' & 'two'
+SELECT plainto_tsquery('simple', 'quiet fox')	'quiet' & 'fox'
+SELECT plainto_tsquery('simple', 'red red BLUE')	'red' & 'red' & 'blue'
+SELECT plainto_tsquery('simple', '東京')	'東京'
+SELECT plainto_tsquery('simple', NULL)	NULL
+SELECT plainto_tsquery('東京')	'東京'
+SELECT plainto_tsquery(NULL)	NULL
+SELECT to_tsquery('!!fox')	!!'fox'
+SELECT to_tsquery('!dog')	!'dog'
+SELECT to_tsquery('''fox'' <-> ''cat''')	'fox' <-> 'cat'
+SELECT to_tsquery('''red fox''')	'red' <-> 'fox'
+SELECT to_tsquery('')	
+SELECT to_tsquery('(dog')	!42601
+SELECT to_tsquery('(fox | cat) <2> dog')	( 'fox' | 'cat' ) <2> 'dog'
+SELECT to_tsquery('cat')	'cat'
+SELECT to_tsquery('cat:BA*')	'cat':*AB
+SELECT to_tsquery('dog <16385> cat')	!22023
+SELECT to_tsquery('english', '!!fox')	!!'fox'
+SELECT to_tsquery('english', '!dog')	!'dog'
+SELECT to_tsquery('english', '''fox'' <-> ''cat''')	'fox' <-> 'cat'
+SELECT to_tsquery('english', '''red fox''')	'red' <-> 'fox'
+SELECT to_tsquery('english', '')	
+SELECT to_tsquery('english', '(dog')	!42601
+SELECT to_tsquery('english', '(fox | cat) <2> dog')	( 'fox' | 'cat' ) <2> 'dog'
+SELECT to_tsquery('english', 'cat:BA*')	'cat':*AB
+SELECT to_tsquery('english', 'dog <16385> cat')	!22023
+SELECT to_tsquery('english', 'foo bar')	!42601
+SELECT to_tsquery('english', 'fox & cat')	'fox' & 'cat'
+SELECT to_tsquery('english', 'fox &')	!42601
+SELECT to_tsquery('english', 'fox <-> the <-> cat')	'fox' <2> 'cat'
+SELECT to_tsquery('english', 'fox <0> fox')	'fox' <0> 'fox'
+SELECT to_tsquery('english', 'fox | dog & !bird')	'fox' | 'dog' & !'bird'
+SELECT to_tsquery('english', 'fox:D')	'fox':D
+SELECT to_tsquery('english', 'running:*')	'run':*
+SELECT to_tsquery('english', 'the & an')	
+SELECT to_tsquery('english', NULL)	NULL
+SELECT to_tsquery('foo bar')	!42601
+SELECT to_tsquery('fox & cat')	'fox' & 'cat'
+SELECT to_tsquery('fox &')	!42601
+SELECT to_tsquery('fox <-> the <-> cat')	'fox' <2> 'cat'
+SELECT to_tsquery('fox <0> fox')	'fox' <0> 'fox'
+SELECT to_tsquery('fox | dog & !bird')	'fox' | 'dog' & !'bird'
+SELECT to_tsquery('fox:D')	'fox':D
+SELECT to_tsquery('missing','cat')	!42704
+SELECT to_tsquery('running:*')	'run':*
+SELECT to_tsquery('simple', '!!fox')	!!'fox'
+SELECT to_tsquery('simple', '!dog')	!'dog'
+SELECT to_tsquery('simple', '''fox'' <-> ''cat''')	'fox' <-> 'cat'
+SELECT to_tsquery('simple', '''red fox''')	'red' <-> 'fox'
+SELECT to_tsquery('simple', '')	
+SELECT to_tsquery('simple', '(dog')	!42601
+SELECT to_tsquery('simple', '(fox | cat) <2> dog')	( 'fox' | 'cat' ) <2> 'dog'
+SELECT to_tsquery('simple', 'cat:BA*')	'cat':*AB
+SELECT to_tsquery('simple', 'dog <16385> cat')	!22023
+SELECT to_tsquery('simple', 'foo bar')	!42601
+SELECT to_tsquery('simple', 'fox & cat')	'fox' & 'cat'
+SELECT to_tsquery('simple', 'fox &')	!42601
+SELECT to_tsquery('simple', 'fox <-> the <-> cat')	'fox' <-> 'the' <-> 'cat'
+SELECT to_tsquery('simple', 'fox <0> fox')	'fox' <0> 'fox'
+SELECT to_tsquery('simple', 'fox | dog & !bird')	'fox' | 'dog' & !'bird'
+SELECT to_tsquery('simple', 'fox:D')	'fox':D
+SELECT to_tsquery('simple', 'running:*')	'running':*
+SELECT to_tsquery('simple', 'the & an')	'the' & 'an'
+SELECT to_tsquery('simple', NULL)	NULL
+SELECT to_tsquery('the & an')	
+SELECT to_tsquery(NULL)	NULL
+SELECT to_tsvector('')	
+SELECT to_tsvector('123 456')	'123':1 '456':2
+SELECT to_tsvector('Birds flying')	'bird':1 'fli':2
+SELECT to_tsvector('Dogs running jumped')	'dog':1 'jump':3 'run':2
+SELECT to_tsvector('The fox and a cat')	'cat':5 'fox':2
+SELECT to_tsvector('a an the')	
+SELECT to_tsvector('café CAFÉ naïve')	'café':1,2 'naïv':3
+SELECT to_tsvector('cat cat cat')	'cat':1,2,3
+SELECT to_tsvector('cat')	'cat':1
+SELECT to_tsvector('cats') @@ 'cat'	true
+SELECT to_tsvector('english', '')	
+SELECT to_tsvector('english', '123 456')	'123':1 '456':2
+SELECT to_tsvector('english', 'Birds flying')	'bird':1 'fli':2
+SELECT to_tsvector('english', 'Dogs running jumped')	'dog':1 'jump':3 'run':2
+SELECT to_tsvector('english', 'The fox and a cat')	'cat':5 'fox':2
+SELECT to_tsvector('english', 'a an the')	
+SELECT to_tsvector('english', 'café CAFÉ naïve')	'café':1,2 'naïv':3
+SELECT to_tsvector('english', 'cat cat cat')	'cat':1,2,3
+SELECT to_tsvector('english', 'fox the quick cat')	'cat':4 'fox':1 'quick':3
+SELECT to_tsvector('english', 'one, two!')	'one':1 'two':2
+SELECT to_tsvector('english', 'quiet fox')	'fox':2 'quiet':1
+SELECT to_tsvector('english', 'red red BLUE')	'blue':3 'red':1,2
+SELECT to_tsvector('english', '東京')	'東京':1
+SELECT to_tsvector('english', NULL)	NULL
+SELECT to_tsvector('fox the quick cat')	'cat':4 'fox':1 'quick':3
+SELECT to_tsvector('missing','fox')	!42704
+SELECT to_tsvector('one, two!')	'one':1 'two':2
+SELECT to_tsvector('quiet fox')	'fox':2 'quiet':1
+SELECT to_tsvector('red red BLUE')	'blue':3 'red':1,2
+SELECT to_tsvector('simple', '')	
+SELECT to_tsvector('simple', '123 456')	'123':1 '456':2
+SELECT to_tsvector('simple', 'Birds flying')	'birds':1 'flying':2
+SELECT to_tsvector('simple', 'Dogs running jumped')	'dogs':1 'jumped':3 'running':2
+SELECT to_tsvector('simple', 'The fox and a cat')	'a':4 'and':3 'cat':5 'fox':2 'the':1
+SELECT to_tsvector('simple', 'a an the')	'a':1 'an':2 'the':3
+SELECT to_tsvector('simple', 'café CAFÉ naïve')	'café':1,2 'naïve':3
+SELECT to_tsvector('simple', 'cat cat cat')	'cat':1,2,3
+SELECT to_tsvector('simple', 'fox the quick cat')	'cat':4 'fox':1 'quick':3 'the':2
+SELECT to_tsvector('simple', 'one, two!')	'one':1 'two':2
+SELECT to_tsvector('simple', 'quiet fox')	'fox':2 'quiet':1
+SELECT to_tsvector('simple', 'red red BLUE')	'blue':3 'red':1,2
+SELECT to_tsvector('simple', '東京')	'東京':1
+SELECT to_tsvector('simple', NULL)	NULL
+SELECT to_tsvector('東京')	'東京':1
+SELECT to_tsvector(NULL)	NULL
+SELECT ts_rank('cat:1'::tsvector,NULL::tsquery)	NULL
+SELECT ts_rank('cat:1,2,5 dog:3 fox:8'::tsvector,'ca:*'::tsquery)	0.082745634
+SELECT ts_rank('cat:1,2,5 dog:3 fox:8'::tsvector,'ca:*'::tsquery,-1)	0.0010658753
+SELECT ts_rank('cat:1,2,5 dog:3 fox:8'::tsvector,'ca:*'::tsquery,0)	0.082745634
+SELECT ts_rank('cat:1,2,5 dog:3 fox:8'::tsvector,'ca:*'::tsquery,1)	0.03201038
+SELECT ts_rank('cat:1,2,5 dog:3 fox:8'::tsvector,'ca:*'::tsquery,16)	0.041372817
+SELECT ts_rank('cat:1,2,5 dog:3 fox:8'::tsvector,'ca:*'::tsquery,2)	0.016549127
+SELECT ts_rank('cat:1,2,5 dog:3 fox:8'::tsvector,'ca:*'::tsquery,32)	0.07642204
+SELECT ts_rank('cat:1,2,5 dog:3 fox:8'::tsvector,'ca:*'::tsquery,4)	0.082745634
+SELECT ts_rank('cat:1,2,5 dog:3 fox:8'::tsvector,'ca:*'::tsquery,63)	0.0010658753
+SELECT ts_rank('cat:1,2,5 dog:3 fox:8'::tsvector,'ca:*'::tsquery,8)	0.027581878
+SELECT ts_rank('cat:1,2,5 dog:3 fox:8'::tsvector,'cat & dog'::tsquery)	0.26784056
+SELECT ts_rank('cat:1,2,5 dog:3 fox:8'::tsvector,'cat & dog'::tsquery,-1)	0.0034419412
+SELECT ts_rank('cat:1,2,5 dog:3 fox:8'::tsvector,'cat & dog'::tsquery,0)	0.26784056
+SELECT ts_rank('cat:1,2,5 dog:3 fox:8'::tsvector,'cat & dog'::tsquery,1)	0.103614874
+SELECT ts_rank('cat:1,2,5 dog:3 fox:8'::tsvector,'cat & dog'::tsquery,16)	0.13392028
+SELECT ts_rank('cat:1,2,5 dog:3 fox:8'::tsvector,'cat & dog'::tsquery,2)	0.053568114
+SELECT ts_rank('cat:1,2,5 dog:3 fox:8'::tsvector,'cat & dog'::tsquery,32)	0.21125728
+SELECT ts_rank('cat:1,2,5 dog:3 fox:8'::tsvector,'cat & dog'::tsquery,4)	0.26784056
+SELECT ts_rank('cat:1,2,5 dog:3 fox:8'::tsvector,'cat & dog'::tsquery,63)	0.0034419412
+SELECT ts_rank('cat:1,2,5 dog:3 fox:8'::tsvector,'cat & dog'::tsquery,8)	0.08928019
+SELECT ts_rank('cat:1,2,5 dog:3 fox:8'::tsvector,'cat'::tsquery)	0.082745634
+SELECT ts_rank('cat:1,2,5 dog:3 fox:8'::tsvector,'cat'::tsquery,-1)	0.0010658753
+SELECT ts_rank('cat:1,2,5 dog:3 fox:8'::tsvector,'cat'::tsquery,0)	0.082745634
+SELECT ts_rank('cat:1,2,5 dog:3 fox:8'::tsvector,'cat'::tsquery,1)	0.03201038
+SELECT ts_rank('cat:1,2,5 dog:3 fox:8'::tsvector,'cat'::tsquery,16)	0.041372817
+SELECT ts_rank('cat:1,2,5 dog:3 fox:8'::tsvector,'cat'::tsquery,2)	0.016549127
+SELECT ts_rank('cat:1,2,5 dog:3 fox:8'::tsvector,'cat'::tsquery,32)	0.07642204
+SELECT ts_rank('cat:1,2,5 dog:3 fox:8'::tsvector,'cat'::tsquery,4)	0.082745634
+SELECT ts_rank('cat:1,2,5 dog:3 fox:8'::tsvector,'cat'::tsquery,63)	0.0010658753
+SELECT ts_rank('cat:1,2,5 dog:3 fox:8'::tsvector,'cat'::tsquery,8)	0.027581878
+SELECT ts_rank('cat:1,2,5 dog:3 fox:8'::tsvector,'dog <2> fox'::tsquery)	0.09148999
+SELECT ts_rank('cat:1,2,5 dog:3 fox:8'::tsvector,'dog <2> fox'::tsquery,-1)	0.0011783817
+SELECT ts_rank('cat:1,2,5 dog:3 fox:8'::tsvector,'dog <2> fox'::tsquery,0)	0.09148999
+SELECT ts_rank('cat:1,2,5 dog:3 fox:8'::tsvector,'dog <2> fox'::tsquery,1)	0.03539316
+SELECT ts_rank('cat:1,2,5 dog:3 fox:8'::tsvector,'dog <2> fox'::tsquery,16)	0.045744997
+SELECT ts_rank('cat:1,2,5 dog:3 fox:8'::tsvector,'dog <2> fox'::tsquery,2)	0.018297998
+SELECT ts_rank('cat:1,2,5 dog:3 fox:8'::tsvector,'dog <2> fox'::tsquery,32)	0.08382119
+SELECT ts_rank('cat:1,2,5 dog:3 fox:8'::tsvector,'dog <2> fox'::tsquery,4)	0.09148999
+SELECT ts_rank('cat:1,2,5 dog:3 fox:8'::tsvector,'dog <2> fox'::tsquery,63)	0.0011783817
+SELECT ts_rank('cat:1,2,5 dog:3 fox:8'::tsvector,'dog <2> fox'::tsquery,8)	0.030496664
+SELECT ts_rank('cat:1A dog:2B,4C fox:3D'::tsvector,'ca:*'::tsquery)	0.6079271
+SELECT ts_rank('cat:1A dog:2B,4C fox:3D'::tsvector,'ca:*'::tsquery,-1)	0.01079144
+SELECT ts_rank('cat:1A dog:2B,4C fox:3D'::tsvector,'ca:*'::tsquery,0)	0.6079271
+SELECT ts_rank('cat:1A dog:2B,4C fox:3D'::tsvector,'ca:*'::tsquery,1)	0.26181996
+SELECT ts_rank('cat:1A dog:2B,4C fox:3D'::tsvector,'ca:*'::tsquery,16)	0.30396354
+SELECT ts_rank('cat:1A dog:2B,4C fox:3D'::tsvector,'ca:*'::tsquery,2)	0.15198177
+SELECT ts_rank('cat:1A dog:2B,4C fox:3D'::tsvector,'ca:*'::tsquery,32)	0.37808126
+SELECT ts_rank('cat:1A dog:2B,4C fox:3D'::tsvector,'ca:*'::tsquery,4)	0.6079271
+SELECT ts_rank('cat:1A dog:2B,4C fox:3D'::tsvector,'ca:*'::tsquery,63)	0.01079144
+SELECT ts_rank('cat:1A dog:2B,4C fox:3D'::tsvector,'ca:*'::tsquery,8)	0.20264237
+SELECT ts_rank('cat:1A dog:2B,4C fox:3D'::tsvector,'cat & dog'::tsquery)	0.78928226
+SELECT ts_rank('cat:1A dog:2B,4C fox:3D'::tsvector,'cat & dog'::tsquery,-1)	0.013965752
+SELECT ts_rank('cat:1A dog:2B,4C fox:3D'::tsvector,'cat & dog'::tsquery,0)	0.78928226
+SELECT ts_rank('cat:1A dog:2B,4C fox:3D'::tsvector,'cat & dog'::tsquery,1)	0.33992538
+SELECT ts_rank('cat:1A dog:2B,4C fox:3D'::tsvector,'cat & dog'::tsquery,16)	0.39464113
+SELECT ts_rank('cat:1A dog:2B,4C fox:3D'::tsvector,'cat & dog'::tsquery,2)	0.19732057
+SELECT ts_rank('cat:1A dog:2B,4C fox:3D'::tsvector,'cat & dog'::tsquery,32)	0.44111666
+SELECT ts_rank('cat:1A dog:2B,4C fox:3D'::tsvector,'cat & dog'::tsquery,4)	0.78928226
+SELECT ts_rank('cat:1A dog:2B,4C fox:3D'::tsvector,'cat & dog'::tsquery,63)	0.013965752
+SELECT ts_rank('cat:1A dog:2B,4C fox:3D'::tsvector,'cat & dog'::tsquery,8)	0.2630941
+SELECT ts_rank('cat:1A dog:2B,4C fox:3D'::tsvector,'cat'::tsquery)	0.6079271
+SELECT ts_rank('cat:1A dog:2B,4C fox:3D'::tsvector,'cat'::tsquery,-1)	0.01079144
+SELECT ts_rank('cat:1A dog:2B,4C fox:3D'::tsvector,'cat'::tsquery,0)	0.6079271
+SELECT ts_rank('cat:1A dog:2B,4C fox:3D'::tsvector,'cat'::tsquery,1)	0.26181996
+SELECT ts_rank('cat:1A dog:2B,4C fox:3D'::tsvector,'cat'::tsquery,16)	0.30396354
+SELECT ts_rank('cat:1A dog:2B,4C fox:3D'::tsvector,'cat'::tsquery,2)	0.15198177
+SELECT ts_rank('cat:1A dog:2B,4C fox:3D'::tsvector,'cat'::tsquery,32)	0.37808126
+SELECT ts_rank('cat:1A dog:2B,4C fox:3D'::tsvector,'cat'::tsquery,4)	0.6079271
+SELECT ts_rank('cat:1A dog:2B,4C fox:3D'::tsvector,'cat'::tsquery,63)	0.01079144
+SELECT ts_rank('cat:1A dog:2B,4C fox:3D'::tsvector,'cat'::tsquery,8)	0.20264237
+SELECT ts_rank('cat:1A dog:2B,4C fox:3D'::tsvector,'dog <2> fox'::tsquery)	0.3105803
+SELECT ts_rank('cat:1A dog:2B,4C fox:3D'::tsvector,'dog <2> fox'::tsquery,-1)	0.0055424296
+SELECT ts_rank('cat:1A dog:2B,4C fox:3D'::tsvector,'dog <2> fox'::tsquery,0)	0.3105803
+SELECT ts_rank('cat:1A dog:2B,4C fox:3D'::tsvector,'dog <2> fox'::tsquery,1)	0.13375966
+SELECT ts_rank('cat:1A dog:2B,4C fox:3D'::tsvector,'dog <2> fox'::tsquery,16)	0.15529016
+SELECT ts_rank('cat:1A dog:2B,4C fox:3D'::tsvector,'dog <2> fox'::tsquery,2)	0.07764508
+SELECT ts_rank('cat:1A dog:2B,4C fox:3D'::tsvector,'dog <2> fox'::tsquery,32)	0.23697925
+SELECT ts_rank('cat:1A dog:2B,4C fox:3D'::tsvector,'dog <2> fox'::tsquery,4)	0.3105803
+SELECT ts_rank('cat:1A dog:2B,4C fox:3D'::tsvector,'dog <2> fox'::tsquery,63)	0.0055424296
+SELECT ts_rank('cat:1A dog:2B,4C fox:3D'::tsvector,'dog <2> fox'::tsquery,8)	0.10352677
+SELECT ts_rank('{0.1,0.2,0.4,1}',tsvector 'x:1',tsquery 'x')	0.06079271
+SELECT ts_rank(ARRAY[-1,0,1,0.5]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'ca:*'::tsquery)	0.082745634
+SELECT ts_rank(ARRAY[-1,0,1,0.5]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'ca:*'::tsquery,-1)	0.0010658753
+SELECT ts_rank(ARRAY[-1,0,1,0.5]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'ca:*'::tsquery,0)	0.082745634
+SELECT ts_rank(ARRAY[-1,0,1,0.5]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'ca:*'::tsquery,1)	0.03201038
+SELECT ts_rank(ARRAY[-1,0,1,0.5]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'ca:*'::tsquery,16)	0.041372817
+SELECT ts_rank(ARRAY[-1,0,1,0.5]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'ca:*'::tsquery,2)	0.016549127
+SELECT ts_rank(ARRAY[-1,0,1,0.5]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'ca:*'::tsquery,32)	0.07642204
+SELECT ts_rank(ARRAY[-1,0,1,0.5]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'ca:*'::tsquery,4)	0.082745634
+SELECT ts_rank(ARRAY[-1,0,1,0.5]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'ca:*'::tsquery,63)	0.0010658753
+SELECT ts_rank(ARRAY[-1,0,1,0.5]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'ca:*'::tsquery,8)	0.027581878
+SELECT ts_rank(ARRAY[-1,0,1,0.5]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'cat & dog'::tsquery)	0.26784056
+SELECT ts_rank(ARRAY[-1,0,1,0.5]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'cat & dog'::tsquery,-1)	0.0034419412
+SELECT ts_rank(ARRAY[-1,0,1,0.5]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'cat & dog'::tsquery,0)	0.26784056
+SELECT ts_rank(ARRAY[-1,0,1,0.5]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'cat & dog'::tsquery,1)	0.103614874
+SELECT ts_rank(ARRAY[-1,0,1,0.5]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'cat & dog'::tsquery,16)	0.13392028
+SELECT ts_rank(ARRAY[-1,0,1,0.5]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'cat & dog'::tsquery,2)	0.053568114
+SELECT ts_rank(ARRAY[-1,0,1,0.5]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'cat & dog'::tsquery,32)	0.21125728
+SELECT ts_rank(ARRAY[-1,0,1,0.5]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'cat & dog'::tsquery,4)	0.26784056
+SELECT ts_rank(ARRAY[-1,0,1,0.5]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'cat & dog'::tsquery,63)	0.0034419412
+SELECT ts_rank(ARRAY[-1,0,1,0.5]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'cat & dog'::tsquery,8)	0.08928019
+SELECT ts_rank(ARRAY[-1,0,1,0.5]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'cat'::tsquery)	0.082745634
+SELECT ts_rank(ARRAY[-1,0,1,0.5]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'cat'::tsquery,-1)	0.0010658753
+SELECT ts_rank(ARRAY[-1,0,1,0.5]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'cat'::tsquery,0)	0.082745634
+SELECT ts_rank(ARRAY[-1,0,1,0.5]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'cat'::tsquery,1)	0.03201038
+SELECT ts_rank(ARRAY[-1,0,1,0.5]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'cat'::tsquery,16)	0.041372817
+SELECT ts_rank(ARRAY[-1,0,1,0.5]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'cat'::tsquery,2)	0.016549127
+SELECT ts_rank(ARRAY[-1,0,1,0.5]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'cat'::tsquery,32)	0.07642204
+SELECT ts_rank(ARRAY[-1,0,1,0.5]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'cat'::tsquery,4)	0.082745634
+SELECT ts_rank(ARRAY[-1,0,1,0.5]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'cat'::tsquery,63)	0.0010658753
+SELECT ts_rank(ARRAY[-1,0,1,0.5]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'cat'::tsquery,8)	0.027581878
+SELECT ts_rank(ARRAY[-1,0,1,0.5]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'dog <2> fox'::tsquery)	0.09148999
+SELECT ts_rank(ARRAY[-1,0,1,0.5]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'dog <2> fox'::tsquery,-1)	0.0011783817
+SELECT ts_rank(ARRAY[-1,0,1,0.5]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'dog <2> fox'::tsquery,0)	0.09148999
+SELECT ts_rank(ARRAY[-1,0,1,0.5]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'dog <2> fox'::tsquery,1)	0.03539316
+SELECT ts_rank(ARRAY[-1,0,1,0.5]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'dog <2> fox'::tsquery,16)	0.045744997
+SELECT ts_rank(ARRAY[-1,0,1,0.5]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'dog <2> fox'::tsquery,2)	0.018297998
+SELECT ts_rank(ARRAY[-1,0,1,0.5]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'dog <2> fox'::tsquery,32)	0.08382119
+SELECT ts_rank(ARRAY[-1,0,1,0.5]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'dog <2> fox'::tsquery,4)	0.09148999
+SELECT ts_rank(ARRAY[-1,0,1,0.5]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'dog <2> fox'::tsquery,63)	0.0011783817
+SELECT ts_rank(ARRAY[-1,0,1,0.5]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'dog <2> fox'::tsquery,8)	0.030496664
+SELECT ts_rank(ARRAY[-1,0,1,0.5]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'ca:*'::tsquery)	0.30396354
+SELECT ts_rank(ARRAY[-1,0,1,0.5]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'ca:*'::tsquery,-1)	0.0054249917
+SELECT ts_rank(ARRAY[-1,0,1,0.5]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'ca:*'::tsquery,0)	0.30396354
+SELECT ts_rank(ARRAY[-1,0,1,0.5]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'ca:*'::tsquery,1)	0.13090998
+SELECT ts_rank(ARRAY[-1,0,1,0.5]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'ca:*'::tsquery,16)	0.15198177
+SELECT ts_rank(ARRAY[-1,0,1,0.5]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'ca:*'::tsquery,2)	0.075990885
+SELECT ts_rank(ARRAY[-1,0,1,0.5]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'ca:*'::tsquery,32)	0.23310739
+SELECT ts_rank(ARRAY[-1,0,1,0.5]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'ca:*'::tsquery,4)	0.30396354
+SELECT ts_rank(ARRAY[-1,0,1,0.5]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'ca:*'::tsquery,63)	0.0054249917
+SELECT ts_rank(ARRAY[-1,0,1,0.5]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'ca:*'::tsquery,8)	0.10132118
+SELECT ts_rank(ARRAY[-1,0,1,0.5]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'cat & dog'::tsquery)	0.70076555
+SELECT ts_rank(ARRAY[-1,0,1,0.5]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'cat & dog'::tsquery,-1)	0.012418967
+SELECT ts_rank(ARRAY[-1,0,1,0.5]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'cat & dog'::tsquery,0)	0.70076555
+SELECT ts_rank(ARRAY[-1,0,1,0.5]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'cat & dog'::tsquery,1)	0.3018033
+SELECT ts_rank(ARRAY[-1,0,1,0.5]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'cat & dog'::tsquery,16)	0.35038278
+SELECT ts_rank(ARRAY[-1,0,1,0.5]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'cat & dog'::tsquery,2)	0.17519139
+SELECT ts_rank(ARRAY[-1,0,1,0.5]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'cat & dog'::tsquery,32)	0.41202947
+SELECT ts_rank(ARRAY[-1,0,1,0.5]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'cat & dog'::tsquery,4)	0.70076555
+SELECT ts_rank(ARRAY[-1,0,1,0.5]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'cat & dog'::tsquery,63)	0.012418967
+SELECT ts_rank(ARRAY[-1,0,1,0.5]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'cat & dog'::tsquery,8)	0.23358852
+SELECT ts_rank(ARRAY[-1,0,1,0.5]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'cat'::tsquery)	0.30396354
+SELECT ts_rank(ARRAY[-1,0,1,0.5]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'cat'::tsquery,-1)	0.0054249917
+SELECT ts_rank(ARRAY[-1,0,1,0.5]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'cat'::tsquery,0)	0.30396354
+SELECT ts_rank(ARRAY[-1,0,1,0.5]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'cat'::tsquery,1)	0.13090998
+SELECT ts_rank(ARRAY[-1,0,1,0.5]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'cat'::tsquery,16)	0.15198177
+SELECT ts_rank(ARRAY[-1,0,1,0.5]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'cat'::tsquery,2)	0.075990885
+SELECT ts_rank(ARRAY[-1,0,1,0.5]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'cat'::tsquery,32)	0.23310739
+SELECT ts_rank(ARRAY[-1,0,1,0.5]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'cat'::tsquery,4)	0.30396354
+SELECT ts_rank(ARRAY[-1,0,1,0.5]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'cat'::tsquery,63)	0.0054249917
+SELECT ts_rank(ARRAY[-1,0,1,0.5]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'cat'::tsquery,8)	0.10132118
+SELECT ts_rank(ARRAY[-1,0,1,0.5]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'dog <2> fox'::tsquery)	0.3133919
+SELECT ts_rank(ARRAY[-1,0,1,0.5]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'dog <2> fox'::tsquery,-1)	0.0055923224
+SELECT ts_rank(ARRAY[-1,0,1,0.5]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'dog <2> fox'::tsquery,0)	0.3133919
+SELECT ts_rank(ARRAY[-1,0,1,0.5]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'dog <2> fox'::tsquery,1)	0.13497055
+SELECT ts_rank(ARRAY[-1,0,1,0.5]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'dog <2> fox'::tsquery,16)	0.15669595
+SELECT ts_rank(ARRAY[-1,0,1,0.5]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'dog <2> fox'::tsquery,2)	0.07834797
+SELECT ts_rank(ARRAY[-1,0,1,0.5]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'dog <2> fox'::tsquery,32)	0.23861262
+SELECT ts_rank(ARRAY[-1,0,1,0.5]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'dog <2> fox'::tsquery,4)	0.3133919
+SELECT ts_rank(ARRAY[-1,0,1,0.5]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'dog <2> fox'::tsquery,63)	0.0055923224
+SELECT ts_rank(ARRAY[-1,0,1,0.5]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'dog <2> fox'::tsquery,8)	0.104463965
+SELECT ts_rank(ARRAY[0,1,1,0,NULL]::real[],'cat:1'::tsvector,'cat'::tsquery)	!22004
+SELECT ts_rank(ARRAY[0,1,2,0]::real[],'cat:1'::tsvector,'cat'::tsquery)	!22023
+SELECT ts_rank(ARRAY[0,NULL,1,0]::real[],'cat:1'::tsvector,'cat'::tsquery)	!22004
+SELECT ts_rank(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'ca:*'::tsquery)	0.16549127
+SELECT ts_rank(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'ca:*'::tsquery,-1)	0.002129481
+SELECT ts_rank(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'ca:*'::tsquery,0)	0.16549127
+SELECT ts_rank(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'ca:*'::tsquery,1)	0.06402076
+SELECT ts_rank(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'ca:*'::tsquery,16)	0.082745634
+SELECT ts_rank(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'ca:*'::tsquery,2)	0.033098254
+SELECT ts_rank(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'ca:*'::tsquery,32)	0.14199272
+SELECT ts_rank(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'ca:*'::tsquery,4)	0.16549127
+SELECT ts_rank(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'ca:*'::tsquery,63)	0.002129481
+SELECT ts_rank(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'ca:*'::tsquery,8)	0.055163756
+SELECT ts_rank(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'cat & dog'::tsquery)	0.4829985
+SELECT ts_rank(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'cat & dog'::tsquery,-1)	0.0061897594
+SELECT ts_rank(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'cat & dog'::tsquery,0)	0.4829985
+SELECT ts_rank(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'cat & dog'::tsquery,1)	0.18684933
+SELECT ts_rank(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'cat & dog'::tsquery,16)	0.24149925
+SELECT ts_rank(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'cat & dog'::tsquery,2)	0.0965997
+SELECT ts_rank(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'cat & dog'::tsquery,32)	0.32569048
+SELECT ts_rank(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'cat & dog'::tsquery,4)	0.4829985
+SELECT ts_rank(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'cat & dog'::tsquery,63)	0.0061897594
+SELECT ts_rank(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'cat & dog'::tsquery,8)	0.16099949
+SELECT ts_rank(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'cat'::tsquery)	0.16549127
+SELECT ts_rank(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'cat'::tsquery,-1)	0.002129481
+SELECT ts_rank(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'cat'::tsquery,0)	0.16549127
+SELECT ts_rank(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'cat'::tsquery,1)	0.06402076
+SELECT ts_rank(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'cat'::tsquery,16)	0.082745634
+SELECT ts_rank(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'cat'::tsquery,2)	0.033098254
+SELECT ts_rank(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'cat'::tsquery,32)	0.14199272
+SELECT ts_rank(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'cat'::tsquery,4)	0.16549127
+SELECT ts_rank(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'cat'::tsquery,63)	0.002129481
+SELECT ts_rank(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'cat'::tsquery,8)	0.055163756
+SELECT ts_rank(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'dog <2> fox'::tsquery)	0.18297999
+SELECT ts_rank(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'dog <2> fox'::tsquery,-1)	0.0023539898
+SELECT ts_rank(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'dog <2> fox'::tsquery,0)	0.18297999
+SELECT ts_rank(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'dog <2> fox'::tsquery,1)	0.07078632
+SELECT ts_rank(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'dog <2> fox'::tsquery,16)	0.09148999
+SELECT ts_rank(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'dog <2> fox'::tsquery,2)	0.036595996
+SELECT ts_rank(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'dog <2> fox'::tsquery,32)	0.15467717
+SELECT ts_rank(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'dog <2> fox'::tsquery,4)	0.18297999
+SELECT ts_rank(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'dog <2> fox'::tsquery,63)	0.0023539898
+SELECT ts_rank(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'dog <2> fox'::tsquery,8)	0.06099333
+SELECT ts_rank(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'ca:*'::tsquery)	0.48634169
+SELECT ts_rank(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'ca:*'::tsquery,-1)	0.008651825
+SELECT ts_rank(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'ca:*'::tsquery,0)	0.48634169
+SELECT ts_rank(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'ca:*'::tsquery,1)	0.20945597
+SELECT ts_rank(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'ca:*'::tsquery,16)	0.24317084
+SELECT ts_rank(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'ca:*'::tsquery,2)	0.12158542
+SELECT ts_rank(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'ca:*'::tsquery,32)	0.32720718
+SELECT ts_rank(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'ca:*'::tsquery,4)	0.48634169
+SELECT ts_rank(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'ca:*'::tsquery,63)	0.008651825
+SELECT ts_rank(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'ca:*'::tsquery,8)	0.16211389
+SELECT ts_rank(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'cat & dog'::tsquery)	0.83608216
+SELECT ts_rank(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'cat & dog'::tsquery,-1)	0.014781602
+SELECT ts_rank(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'cat & dog'::tsquery,0)	0.83608216
+SELECT ts_rank(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'cat & dog'::tsquery,1)	0.360081
+SELECT ts_rank(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'cat & dog'::tsquery,16)	0.41804108
+SELECT ts_rank(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'cat & dog'::tsquery,2)	0.20902054
+SELECT ts_rank(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'cat & dog'::tsquery,32)	0.45536205
+SELECT ts_rank(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'cat & dog'::tsquery,4)	0.83608216
+SELECT ts_rank(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'cat & dog'::tsquery,63)	0.014781602
+SELECT ts_rank(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'cat & dog'::tsquery,8)	0.27869406
+SELECT ts_rank(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'cat'::tsquery)	0.48634169
+SELECT ts_rank(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'cat'::tsquery,-1)	0.008651825
+SELECT ts_rank(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'cat'::tsquery,0)	0.48634169
+SELECT ts_rank(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'cat'::tsquery,1)	0.20945597
+SELECT ts_rank(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'cat'::tsquery,16)	0.24317084
+SELECT ts_rank(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'cat'::tsquery,2)	0.12158542
+SELECT ts_rank(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'cat'::tsquery,32)	0.32720718
+SELECT ts_rank(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'cat'::tsquery,4)	0.48634169
+SELECT ts_rank(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'cat'::tsquery,63)	0.008651825
+SELECT ts_rank(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'cat'::tsquery,8)	0.16211389
+SELECT ts_rank(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'dog <2> fox'::tsquery)	0.5027182
+SELECT ts_rank(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'dog <2> fox'::tsquery,-1)	0.008940552
+SELECT ts_rank(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'dog <2> fox'::tsquery,0)	0.5027182
+SELECT ts_rank(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'dog <2> fox'::tsquery,1)	0.21650895
+SELECT ts_rank(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'dog <2> fox'::tsquery,16)	0.2513591
+SELECT ts_rank(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'dog <2> fox'::tsquery,2)	0.12567955
+SELECT ts_rank(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'dog <2> fox'::tsquery,32)	0.33453923
+SELECT ts_rank(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'dog <2> fox'::tsquery,4)	0.5027182
+SELECT ts_rank(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'dog <2> fox'::tsquery,63)	0.008940552
+SELECT ts_rank(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'dog <2> fox'::tsquery,8)	0.16757274
+SELECT ts_rank(ARRAY[1,2]::real[],'cat:1'::tsvector,'cat'::tsquery)	!2202E
+SELECT ts_rank(NULL::real[],'cat:1'::tsvector,'cat'::tsquery)	NULL
+SELECT ts_rank(NULL::tsvector,'cat'::tsquery)	NULL
+SELECT ts_rank_cd('cat:1'::tsvector,NULL::tsquery)	NULL
+SELECT ts_rank_cd('cat:1,2,5 dog:3 fox:8'::tsvector,'ca:*'::tsquery)	0.3
+SELECT ts_rank_cd('cat:1,2,5 dog:3 fox:8'::tsvector,'ca:*'::tsquery,-1)	0.002474354
+SELECT ts_rank_cd('cat:1,2,5 dog:3 fox:8'::tsvector,'ca:*'::tsquery,0)	0.3
+SELECT ts_rank_cd('cat:1,2,5 dog:3 fox:8'::tsvector,'ca:*'::tsquery,1)	0.16743319
+SELECT ts_rank_cd('cat:1,2,5 dog:3 fox:8'::tsvector,'ca:*'::tsquery,16)	0.15
+SELECT ts_rank_cd('cat:1,2,5 dog:3 fox:8'::tsvector,'ca:*'::tsquery,2)	0.060000002
+SELECT ts_rank_cd('cat:1,2,5 dog:3 fox:8'::tsvector,'ca:*'::tsquery,32)	0.23076923
+SELECT ts_rank_cd('cat:1,2,5 dog:3 fox:8'::tsvector,'ca:*'::tsquery,4)	0.13333334
+SELECT ts_rank_cd('cat:1,2,5 dog:3 fox:8'::tsvector,'ca:*'::tsquery,63)	0.002474354
+SELECT ts_rank_cd('cat:1,2,5 dog:3 fox:8'::tsvector,'ca:*'::tsquery,8)	0.1
+SELECT ts_rank_cd('cat:1,2,5 dog:3 fox:8'::tsvector,'cat & dog'::tsquery)	0.15
+SELECT ts_rank_cd('cat:1,2,5 dog:3 fox:8'::tsvector,'cat & dog'::tsquery,-1)	0.00092931994
+SELECT ts_rank_cd('cat:1,2,5 dog:3 fox:8'::tsvector,'cat & dog'::tsquery,0)	0.15
+SELECT ts_rank_cd('cat:1,2,5 dog:3 fox:8'::tsvector,'cat & dog'::tsquery,1)	0.08371659
+SELECT ts_rank_cd('cat:1,2,5 dog:3 fox:8'::tsvector,'cat & dog'::tsquery,16)	0.075
+SELECT ts_rank_cd('cat:1,2,5 dog:3 fox:8'::tsvector,'cat & dog'::tsquery,2)	0.030000001
+SELECT ts_rank_cd('cat:1,2,5 dog:3 fox:8'::tsvector,'cat & dog'::tsquery,32)	0.13043478
+SELECT ts_rank_cd('cat:1,2,5 dog:3 fox:8'::tsvector,'cat & dog'::tsquery,4)	0.05
+SELECT ts_rank_cd('cat:1,2,5 dog:3 fox:8'::tsvector,'cat & dog'::tsquery,63)	0.00092931994
+SELECT ts_rank_cd('cat:1,2,5 dog:3 fox:8'::tsvector,'cat & dog'::tsquery,8)	0.05
+SELECT ts_rank_cd('cat:1,2,5 dog:3 fox:8'::tsvector,'cat'::tsquery)	0.3
+SELECT ts_rank_cd('cat:1,2,5 dog:3 fox:8'::tsvector,'cat'::tsquery,-1)	0.002474354
+SELECT ts_rank_cd('cat:1,2,5 dog:3 fox:8'::tsvector,'cat'::tsquery,0)	0.3
+SELECT ts_rank_cd('cat:1,2,5 dog:3 fox:8'::tsvector,'cat'::tsquery,1)	0.16743319
+SELECT ts_rank_cd('cat:1,2,5 dog:3 fox:8'::tsvector,'cat'::tsquery,16)	0.15
+SELECT ts_rank_cd('cat:1,2,5 dog:3 fox:8'::tsvector,'cat'::tsquery,2)	0.060000002
+SELECT ts_rank_cd('cat:1,2,5 dog:3 fox:8'::tsvector,'cat'::tsquery,32)	0.23076923
+SELECT ts_rank_cd('cat:1,2,5 dog:3 fox:8'::tsvector,'cat'::tsquery,4)	0.13333334
+SELECT ts_rank_cd('cat:1,2,5 dog:3 fox:8'::tsvector,'cat'::tsquery,63)	0.002474354
+SELECT ts_rank_cd('cat:1,2,5 dog:3 fox:8'::tsvector,'cat'::tsquery,8)	0.1
+SELECT ts_rank_cd('cat:1,2,5 dog:3 fox:8'::tsvector,'dog <2> fox'::tsquery)	0
+SELECT ts_rank_cd('cat:1,2,5 dog:3 fox:8'::tsvector,'dog <2> fox'::tsquery,-1)	0
+SELECT ts_rank_cd('cat:1,2,5 dog:3 fox:8'::tsvector,'dog <2> fox'::tsquery,0)	0
+SELECT ts_rank_cd('cat:1,2,5 dog:3 fox:8'::tsvector,'dog <2> fox'::tsquery,1)	0
+SELECT ts_rank_cd('cat:1,2,5 dog:3 fox:8'::tsvector,'dog <2> fox'::tsquery,16)	0
+SELECT ts_rank_cd('cat:1,2,5 dog:3 fox:8'::tsvector,'dog <2> fox'::tsquery,2)	0
+SELECT ts_rank_cd('cat:1,2,5 dog:3 fox:8'::tsvector,'dog <2> fox'::tsquery,32)	0
+SELECT ts_rank_cd('cat:1,2,5 dog:3 fox:8'::tsvector,'dog <2> fox'::tsquery,4)	0
+SELECT ts_rank_cd('cat:1,2,5 dog:3 fox:8'::tsvector,'dog <2> fox'::tsquery,63)	0
+SELECT ts_rank_cd('cat:1,2,5 dog:3 fox:8'::tsvector,'dog <2> fox'::tsquery,8)	0
+SELECT ts_rank_cd('cat:1A dog:2B,4C fox:3D'::tsvector,'ca:*'::tsquery)	1
+SELECT ts_rank_cd('cat:1A dog:2B,4C fox:3D'::tsvector,'ca:*'::tsquery,-1)	0.02523563
+SELECT ts_rank_cd('cat:1A dog:2B,4C fox:3D'::tsvector,'ca:*'::tsquery,0)	1
+SELECT ts_rank_cd('cat:1A dog:2B,4C fox:3D'::tsvector,'ca:*'::tsquery,1)	0.6213349
+SELECT ts_rank_cd('cat:1A dog:2B,4C fox:3D'::tsvector,'ca:*'::tsquery,16)	0.5
+SELECT ts_rank_cd('cat:1A dog:2B,4C fox:3D'::tsvector,'ca:*'::tsquery,2)	0.25
+SELECT ts_rank_cd('cat:1A dog:2B,4C fox:3D'::tsvector,'ca:*'::tsquery,32)	0.5
+SELECT ts_rank_cd('cat:1A dog:2B,4C fox:3D'::tsvector,'ca:*'::tsquery,4)	1
+SELECT ts_rank_cd('cat:1A dog:2B,4C fox:3D'::tsvector,'ca:*'::tsquery,63)	0.02523563
+SELECT ts_rank_cd('cat:1A dog:2B,4C fox:3D'::tsvector,'ca:*'::tsquery,8)	0.33333334
+SELECT ts_rank_cd('cat:1A dog:2B,4C fox:3D'::tsvector,'cat & dog'::tsquery)	0.5714286
+SELECT ts_rank_cd('cat:1A dog:2B,4C fox:3D'::tsvector,'cat & dog'::tsquery,-1)	0.014578027
+SELECT ts_rank_cd('cat:1A dog:2B,4C fox:3D'::tsvector,'cat & dog'::tsquery,0)	0.5714286
+SELECT ts_rank_cd('cat:1A dog:2B,4C fox:3D'::tsvector,'cat & dog'::tsquery,1)	0.35504854
+SELECT ts_rank_cd('cat:1A dog:2B,4C fox:3D'::tsvector,'cat & dog'::tsquery,16)	0.2857143
+SELECT ts_rank_cd('cat:1A dog:2B,4C fox:3D'::tsvector,'cat & dog'::tsquery,2)	0.14285715
+SELECT ts_rank_cd('cat:1A dog:2B,4C fox:3D'::tsvector,'cat & dog'::tsquery,32)	0.36363637
+SELECT ts_rank_cd('cat:1A dog:2B,4C fox:3D'::tsvector,'cat & dog'::tsquery,4)	0.5714286
+SELECT ts_rank_cd('cat:1A dog:2B,4C fox:3D'::tsvector,'cat & dog'::tsquery,63)	0.014578027
+SELECT ts_rank_cd('cat:1A dog:2B,4C fox:3D'::tsvector,'cat & dog'::tsquery,8)	0.1904762
+SELECT ts_rank_cd('cat:1A dog:2B,4C fox:3D'::tsvector,'cat'::tsquery)	1
+SELECT ts_rank_cd('cat:1A dog:2B,4C fox:3D'::tsvector,'cat'::tsquery,-1)	0.02523563
+SELECT ts_rank_cd('cat:1A dog:2B,4C fox:3D'::tsvector,'cat'::tsquery,0)	1
+SELECT ts_rank_cd('cat:1A dog:2B,4C fox:3D'::tsvector,'cat'::tsquery,1)	0.6213349
+SELECT ts_rank_cd('cat:1A dog:2B,4C fox:3D'::tsvector,'cat'::tsquery,16)	0.5
+SELECT ts_rank_cd('cat:1A dog:2B,4C fox:3D'::tsvector,'cat'::tsquery,2)	0.25
+SELECT ts_rank_cd('cat:1A dog:2B,4C fox:3D'::tsvector,'cat'::tsquery,32)	0.5
+SELECT ts_rank_cd('cat:1A dog:2B,4C fox:3D'::tsvector,'cat'::tsquery,4)	1
+SELECT ts_rank_cd('cat:1A dog:2B,4C fox:3D'::tsvector,'cat'::tsquery,63)	0.02523563
+SELECT ts_rank_cd('cat:1A dog:2B,4C fox:3D'::tsvector,'cat'::tsquery,8)	0.33333334
+SELECT ts_rank_cd('cat:1A dog:2B,4C fox:3D'::tsvector,'dog <2> fox'::tsquery)	0
+SELECT ts_rank_cd('cat:1A dog:2B,4C fox:3D'::tsvector,'dog <2> fox'::tsquery,-1)	0
+SELECT ts_rank_cd('cat:1A dog:2B,4C fox:3D'::tsvector,'dog <2> fox'::tsquery,0)	0
+SELECT ts_rank_cd('cat:1A dog:2B,4C fox:3D'::tsvector,'dog <2> fox'::tsquery,1)	0
+SELECT ts_rank_cd('cat:1A dog:2B,4C fox:3D'::tsvector,'dog <2> fox'::tsquery,16)	0
+SELECT ts_rank_cd('cat:1A dog:2B,4C fox:3D'::tsvector,'dog <2> fox'::tsquery,2)	0
+SELECT ts_rank_cd('cat:1A dog:2B,4C fox:3D'::tsvector,'dog <2> fox'::tsquery,32)	0
+SELECT ts_rank_cd('cat:1A dog:2B,4C fox:3D'::tsvector,'dog <2> fox'::tsquery,4)	0
+SELECT ts_rank_cd('cat:1A dog:2B,4C fox:3D'::tsvector,'dog <2> fox'::tsquery,63)	0
+SELECT ts_rank_cd('cat:1A dog:2B,4C fox:3D'::tsvector,'dog <2> fox'::tsquery,8)	0
+SELECT ts_rank_cd(ARRAY[-1,0,1,0.5]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'ca:*'::tsquery)	0.3
+SELECT ts_rank_cd(ARRAY[-1,0,1,0.5]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'ca:*'::tsquery,-1)	0.002474354
+SELECT ts_rank_cd(ARRAY[-1,0,1,0.5]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'ca:*'::tsquery,0)	0.3
+SELECT ts_rank_cd(ARRAY[-1,0,1,0.5]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'ca:*'::tsquery,1)	0.16743319
+SELECT ts_rank_cd(ARRAY[-1,0,1,0.5]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'ca:*'::tsquery,16)	0.15
+SELECT ts_rank_cd(ARRAY[-1,0,1,0.5]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'ca:*'::tsquery,2)	0.060000002
+SELECT ts_rank_cd(ARRAY[-1,0,1,0.5]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'ca:*'::tsquery,32)	0.23076923
+SELECT ts_rank_cd(ARRAY[-1,0,1,0.5]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'ca:*'::tsquery,4)	0.13333334
+SELECT ts_rank_cd(ARRAY[-1,0,1,0.5]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'ca:*'::tsquery,63)	0.002474354
+SELECT ts_rank_cd(ARRAY[-1,0,1,0.5]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'ca:*'::tsquery,8)	0.1
+SELECT ts_rank_cd(ARRAY[-1,0,1,0.5]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'cat & dog'::tsquery)	0.15
+SELECT ts_rank_cd(ARRAY[-1,0,1,0.5]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'cat & dog'::tsquery,-1)	0.00092931994
+SELECT ts_rank_cd(ARRAY[-1,0,1,0.5]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'cat & dog'::tsquery,0)	0.15
+SELECT ts_rank_cd(ARRAY[-1,0,1,0.5]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'cat & dog'::tsquery,1)	0.08371659
+SELECT ts_rank_cd(ARRAY[-1,0,1,0.5]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'cat & dog'::tsquery,16)	0.075
+SELECT ts_rank_cd(ARRAY[-1,0,1,0.5]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'cat & dog'::tsquery,2)	0.030000001
+SELECT ts_rank_cd(ARRAY[-1,0,1,0.5]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'cat & dog'::tsquery,32)	0.13043478
+SELECT ts_rank_cd(ARRAY[-1,0,1,0.5]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'cat & dog'::tsquery,4)	0.05
+SELECT ts_rank_cd(ARRAY[-1,0,1,0.5]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'cat & dog'::tsquery,63)	0.00092931994
+SELECT ts_rank_cd(ARRAY[-1,0,1,0.5]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'cat & dog'::tsquery,8)	0.05
+SELECT ts_rank_cd(ARRAY[-1,0,1,0.5]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'cat'::tsquery)	0.3
+SELECT ts_rank_cd(ARRAY[-1,0,1,0.5]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'cat'::tsquery,-1)	0.002474354
+SELECT ts_rank_cd(ARRAY[-1,0,1,0.5]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'cat'::tsquery,0)	0.3
+SELECT ts_rank_cd(ARRAY[-1,0,1,0.5]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'cat'::tsquery,1)	0.16743319
+SELECT ts_rank_cd(ARRAY[-1,0,1,0.5]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'cat'::tsquery,16)	0.15
+SELECT ts_rank_cd(ARRAY[-1,0,1,0.5]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'cat'::tsquery,2)	0.060000002
+SELECT ts_rank_cd(ARRAY[-1,0,1,0.5]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'cat'::tsquery,32)	0.23076923
+SELECT ts_rank_cd(ARRAY[-1,0,1,0.5]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'cat'::tsquery,4)	0.13333334
+SELECT ts_rank_cd(ARRAY[-1,0,1,0.5]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'cat'::tsquery,63)	0.002474354
+SELECT ts_rank_cd(ARRAY[-1,0,1,0.5]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'cat'::tsquery,8)	0.1
+SELECT ts_rank_cd(ARRAY[-1,0,1,0.5]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'dog <2> fox'::tsquery)	0
+SELECT ts_rank_cd(ARRAY[-1,0,1,0.5]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'dog <2> fox'::tsquery,-1)	0
+SELECT ts_rank_cd(ARRAY[-1,0,1,0.5]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'dog <2> fox'::tsquery,0)	0
+SELECT ts_rank_cd(ARRAY[-1,0,1,0.5]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'dog <2> fox'::tsquery,1)	0
+SELECT ts_rank_cd(ARRAY[-1,0,1,0.5]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'dog <2> fox'::tsquery,16)	0
+SELECT ts_rank_cd(ARRAY[-1,0,1,0.5]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'dog <2> fox'::tsquery,2)	0
+SELECT ts_rank_cd(ARRAY[-1,0,1,0.5]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'dog <2> fox'::tsquery,32)	0
+SELECT ts_rank_cd(ARRAY[-1,0,1,0.5]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'dog <2> fox'::tsquery,4)	0
+SELECT ts_rank_cd(ARRAY[-1,0,1,0.5]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'dog <2> fox'::tsquery,63)	0
+SELECT ts_rank_cd(ARRAY[-1,0,1,0.5]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'dog <2> fox'::tsquery,8)	0
+SELECT ts_rank_cd(ARRAY[-1,0,1,0.5]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'ca:*'::tsquery)	0.5
+SELECT ts_rank_cd(ARRAY[-1,0,1,0.5]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'ca:*'::tsquery,-1)	0.01277906
+SELECT ts_rank_cd(ARRAY[-1,0,1,0.5]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'ca:*'::tsquery,0)	0.5
+SELECT ts_rank_cd(ARRAY[-1,0,1,0.5]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'ca:*'::tsquery,1)	0.31066746
+SELECT ts_rank_cd(ARRAY[-1,0,1,0.5]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'ca:*'::tsquery,16)	0.25
+SELECT ts_rank_cd(ARRAY[-1,0,1,0.5]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'ca:*'::tsquery,2)	0.125
+SELECT ts_rank_cd(ARRAY[-1,0,1,0.5]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'ca:*'::tsquery,32)	0.33333334
+SELECT ts_rank_cd(ARRAY[-1,0,1,0.5]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'ca:*'::tsquery,4)	0.5
+SELECT ts_rank_cd(ARRAY[-1,0,1,0.5]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'ca:*'::tsquery,63)	0.01277906
+SELECT ts_rank_cd(ARRAY[-1,0,1,0.5]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'ca:*'::tsquery,8)	0.16666667
+SELECT ts_rank_cd(ARRAY[-1,0,1,0.5]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'cat & dog'::tsquery)	0.6666667
+SELECT ts_rank_cd(ARRAY[-1,0,1,0.5]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'cat & dog'::tsquery,-1)	0.016966473
+SELECT ts_rank_cd(ARRAY[-1,0,1,0.5]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'cat & dog'::tsquery,0)	0.6666667
+SELECT ts_rank_cd(ARRAY[-1,0,1,0.5]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'cat & dog'::tsquery,1)	0.41422328
+SELECT ts_rank_cd(ARRAY[-1,0,1,0.5]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'cat & dog'::tsquery,16)	0.33333334
+SELECT ts_rank_cd(ARRAY[-1,0,1,0.5]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'cat & dog'::tsquery,2)	0.16666667
+SELECT ts_rank_cd(ARRAY[-1,0,1,0.5]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'cat & dog'::tsquery,32)	0.4
+SELECT ts_rank_cd(ARRAY[-1,0,1,0.5]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'cat & dog'::tsquery,4)	0.6666667
+SELECT ts_rank_cd(ARRAY[-1,0,1,0.5]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'cat & dog'::tsquery,63)	0.016966473
+SELECT ts_rank_cd(ARRAY[-1,0,1,0.5]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'cat & dog'::tsquery,8)	0.22222222
+SELECT ts_rank_cd(ARRAY[-1,0,1,0.5]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'cat'::tsquery)	0.5
+SELECT ts_rank_cd(ARRAY[-1,0,1,0.5]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'cat'::tsquery,-1)	0.01277906
+SELECT ts_rank_cd(ARRAY[-1,0,1,0.5]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'cat'::tsquery,0)	0.5
+SELECT ts_rank_cd(ARRAY[-1,0,1,0.5]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'cat'::tsquery,1)	0.31066746
+SELECT ts_rank_cd(ARRAY[-1,0,1,0.5]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'cat'::tsquery,16)	0.25
+SELECT ts_rank_cd(ARRAY[-1,0,1,0.5]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'cat'::tsquery,2)	0.125
+SELECT ts_rank_cd(ARRAY[-1,0,1,0.5]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'cat'::tsquery,32)	0.33333334
+SELECT ts_rank_cd(ARRAY[-1,0,1,0.5]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'cat'::tsquery,4)	0.5
+SELECT ts_rank_cd(ARRAY[-1,0,1,0.5]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'cat'::tsquery,63)	0.01277906
+SELECT ts_rank_cd(ARRAY[-1,0,1,0.5]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'cat'::tsquery,8)	0.16666667
+SELECT ts_rank_cd(ARRAY[-1,0,1,0.5]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'dog <2> fox'::tsquery)	0
+SELECT ts_rank_cd(ARRAY[-1,0,1,0.5]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'dog <2> fox'::tsquery,-1)	0
+SELECT ts_rank_cd(ARRAY[-1,0,1,0.5]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'dog <2> fox'::tsquery,0)	0
+SELECT ts_rank_cd(ARRAY[-1,0,1,0.5]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'dog <2> fox'::tsquery,1)	0
+SELECT ts_rank_cd(ARRAY[-1,0,1,0.5]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'dog <2> fox'::tsquery,16)	0
+SELECT ts_rank_cd(ARRAY[-1,0,1,0.5]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'dog <2> fox'::tsquery,2)	0
+SELECT ts_rank_cd(ARRAY[-1,0,1,0.5]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'dog <2> fox'::tsquery,32)	0
+SELECT ts_rank_cd(ARRAY[-1,0,1,0.5]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'dog <2> fox'::tsquery,4)	0
+SELECT ts_rank_cd(ARRAY[-1,0,1,0.5]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'dog <2> fox'::tsquery,63)	0
+SELECT ts_rank_cd(ARRAY[-1,0,1,0.5]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'dog <2> fox'::tsquery,8)	0
+SELECT ts_rank_cd(ARRAY[0,1,1,0,NULL]::real[],'cat:1'::tsvector,'cat'::tsquery)	!22004
+SELECT ts_rank_cd(ARRAY[0,1,2,0]::real[],'cat:1'::tsvector,'cat'::tsquery)	!22023
+SELECT ts_rank_cd(ARRAY[0,NULL,1,0]::real[],'cat:1'::tsvector,'cat'::tsquery)	!22004
+SELECT ts_rank_cd(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'ca:*'::tsquery)	0.6
+SELECT ts_rank_cd(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'ca:*'::tsquery,-1)	0.0049364935
+SELECT ts_rank_cd(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'ca:*'::tsquery,0)	0.6
+SELECT ts_rank_cd(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'ca:*'::tsquery,1)	0.33486637
+SELECT ts_rank_cd(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'ca:*'::tsquery,16)	0.3
+SELECT ts_rank_cd(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'ca:*'::tsquery,2)	0.120000005
+SELECT ts_rank_cd(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'ca:*'::tsquery,32)	0.375
+SELECT ts_rank_cd(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'ca:*'::tsquery,4)	0.26666668
+SELECT ts_rank_cd(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'ca:*'::tsquery,63)	0.0049364935
+SELECT ts_rank_cd(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'ca:*'::tsquery,8)	0.2
+SELECT ts_rank_cd(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'cat & dog'::tsquery)	0.3
+SELECT ts_rank_cd(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'cat & dog'::tsquery,-1)	0.0018569143
+SELECT ts_rank_cd(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'cat & dog'::tsquery,0)	0.3
+SELECT ts_rank_cd(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'cat & dog'::tsquery,1)	0.16743319
+SELECT ts_rank_cd(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'cat & dog'::tsquery,16)	0.15
+SELECT ts_rank_cd(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'cat & dog'::tsquery,2)	0.060000002
+SELECT ts_rank_cd(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'cat & dog'::tsquery,32)	0.23076923
+SELECT ts_rank_cd(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'cat & dog'::tsquery,4)	0.1
+SELECT ts_rank_cd(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'cat & dog'::tsquery,63)	0.0018569143
+SELECT ts_rank_cd(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'cat & dog'::tsquery,8)	0.1
+SELECT ts_rank_cd(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'cat'::tsquery)	0.6
+SELECT ts_rank_cd(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'cat'::tsquery,-1)	0.0049364935
+SELECT ts_rank_cd(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'cat'::tsquery,0)	0.6
+SELECT ts_rank_cd(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'cat'::tsquery,1)	0.33486637
+SELECT ts_rank_cd(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'cat'::tsquery,16)	0.3
+SELECT ts_rank_cd(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'cat'::tsquery,2)	0.120000005
+SELECT ts_rank_cd(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'cat'::tsquery,32)	0.375
+SELECT ts_rank_cd(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'cat'::tsquery,4)	0.26666668
+SELECT ts_rank_cd(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'cat'::tsquery,63)	0.0049364935
+SELECT ts_rank_cd(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'cat'::tsquery,8)	0.2
+SELECT ts_rank_cd(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'dog <2> fox'::tsquery)	0
+SELECT ts_rank_cd(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'dog <2> fox'::tsquery,-1)	0
+SELECT ts_rank_cd(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'dog <2> fox'::tsquery,0)	0
+SELECT ts_rank_cd(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'dog <2> fox'::tsquery,1)	0
+SELECT ts_rank_cd(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'dog <2> fox'::tsquery,16)	0
+SELECT ts_rank_cd(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'dog <2> fox'::tsquery,2)	0
+SELECT ts_rank_cd(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'dog <2> fox'::tsquery,32)	0
+SELECT ts_rank_cd(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'dog <2> fox'::tsquery,4)	0
+SELECT ts_rank_cd(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'dog <2> fox'::tsquery,63)	0
+SELECT ts_rank_cd(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1,2,5 dog:3 fox:8'::tsvector,'dog <2> fox'::tsquery,8)	0
+SELECT ts_rank_cd(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'ca:*'::tsquery)	0.8
+SELECT ts_rank_cd(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'ca:*'::tsquery,-1)	0.020290917
+SELECT ts_rank_cd(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'ca:*'::tsquery,0)	0.8
+SELECT ts_rank_cd(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'ca:*'::tsquery,1)	0.49706796
+SELECT ts_rank_cd(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'ca:*'::tsquery,16)	0.4
+SELECT ts_rank_cd(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'ca:*'::tsquery,2)	0.2
+SELECT ts_rank_cd(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'ca:*'::tsquery,32)	0.44444445
+SELECT ts_rank_cd(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'ca:*'::tsquery,4)	0.8
+SELECT ts_rank_cd(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'ca:*'::tsquery,63)	0.020290917
+SELECT ts_rank_cd(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'ca:*'::tsquery,8)	0.26666668
+SELECT ts_rank_cd(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'cat & dog'::tsquery)	0.6857143
+SELECT ts_rank_cd(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'cat & dog'::tsquery,-1)	0.017442776
+SELECT ts_rank_cd(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'cat & dog'::tsquery,0)	0.6857143
+SELECT ts_rank_cd(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'cat & dog'::tsquery,1)	0.42605826
+SELECT ts_rank_cd(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'cat & dog'::tsquery,16)	0.34285715
+SELECT ts_rank_cd(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'cat & dog'::tsquery,2)	0.17142858
+SELECT ts_rank_cd(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'cat & dog'::tsquery,32)	0.40677968
+SELECT ts_rank_cd(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'cat & dog'::tsquery,4)	0.6857143
+SELECT ts_rank_cd(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'cat & dog'::tsquery,63)	0.017442776
+SELECT ts_rank_cd(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'cat & dog'::tsquery,8)	0.22857143
+SELECT ts_rank_cd(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'cat'::tsquery)	0.8
+SELECT ts_rank_cd(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'cat'::tsquery,-1)	0.020290917
+SELECT ts_rank_cd(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'cat'::tsquery,0)	0.8
+SELECT ts_rank_cd(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'cat'::tsquery,1)	0.49706796
+SELECT ts_rank_cd(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'cat'::tsquery,16)	0.4
+SELECT ts_rank_cd(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'cat'::tsquery,2)	0.2
+SELECT ts_rank_cd(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'cat'::tsquery,32)	0.44444445
+SELECT ts_rank_cd(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'cat'::tsquery,4)	0.8
+SELECT ts_rank_cd(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'cat'::tsquery,63)	0.020290917
+SELECT ts_rank_cd(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'cat'::tsquery,8)	0.26666668
+SELECT ts_rank_cd(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'dog <2> fox'::tsquery)	0
+SELECT ts_rank_cd(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'dog <2> fox'::tsquery,-1)	0
+SELECT ts_rank_cd(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'dog <2> fox'::tsquery,0)	0
+SELECT ts_rank_cd(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'dog <2> fox'::tsquery,1)	0
+SELECT ts_rank_cd(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'dog <2> fox'::tsquery,16)	0
+SELECT ts_rank_cd(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'dog <2> fox'::tsquery,2)	0
+SELECT ts_rank_cd(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'dog <2> fox'::tsquery,32)	0
+SELECT ts_rank_cd(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'dog <2> fox'::tsquery,4)	0
+SELECT ts_rank_cd(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'dog <2> fox'::tsquery,63)	0
+SELECT ts_rank_cd(ARRAY[0.2,0.3,0.6,0.8]::real[], 'cat:1A dog:2B,4C fox:3D'::tsvector,'dog <2> fox'::tsquery,8)	0
+SELECT ts_rank_cd(ARRAY[1,2]::real[],'cat:1'::tsvector,'cat'::tsquery)	!2202E
+SELECT ts_rank_cd(NULL::real[],'cat:1'::tsvector,'cat'::tsquery)	NULL
+SELECT ts_rank_cd(NULL::tsvector,'cat'::tsquery)	NULL
+SELECT tsquery '''a b'' & ''you''''re'''	'a b' & 'you''re'
+SELECT tsvector '''a b'':2A ''you''''re'':3'	'a b':2A 'you''re':3
+SELECT websearch_to_tsquery('"fox')	'fox'
+SELECT websearch_to_tsquery('"red fox" -dog')	'red' <-> 'fox' & !'dog'
+SELECT websearch_to_tsquery('"red the cat" or dog')	'red' <2> 'cat' | 'dog'
+SELECT websearch_to_tsquery('')	
+SELECT websearch_to_tsquery('-dog')	!'dog'
+SELECT websearch_to_tsquery('123 456')	'123' & '456'
+SELECT websearch_to_tsquery('Birds flying')	'bird' & 'fli'
+SELECT websearch_to_tsquery('Dogs running jumped')	'dog' & 'run' & 'jump'
+SELECT websearch_to_tsquery('The fox and a cat')	'fox' & 'cat'
+SELECT websearch_to_tsquery('a an the')	
+SELECT websearch_to_tsquery('café CAFÉ naïve')	'café' & 'café' & 'naïv'
+SELECT websearch_to_tsquery('cat & ()')	'cat'
+SELECT websearch_to_tsquery('cat cat cat')	'cat' & 'cat' & 'cat'
+SELECT websearch_to_tsquery('english', '"fox')	'fox'
+SELECT websearch_to_tsquery('english', '"red fox" -dog')	'red' <-> 'fox' & !'dog'
+SELECT websearch_to_tsquery('english', '"red the cat" or dog')	'red' <2> 'cat' | 'dog'
+SELECT websearch_to_tsquery('english', '')	
+SELECT websearch_to_tsquery('english', '-dog')	!'dog'
+SELECT websearch_to_tsquery('english', '123 456')	'123' & '456'
+SELECT websearch_to_tsquery('english', 'Birds flying')	'bird' & 'fli'
+SELECT websearch_to_tsquery('english', 'Dogs running jumped')	'dog' & 'run' & 'jump'
+SELECT websearch_to_tsquery('english', 'The fox and a cat')	'fox' & 'cat'
+SELECT websearch_to_tsquery('english', 'a an the')	
+SELECT websearch_to_tsquery('english', 'café CAFÉ naïve')	'café' & 'café' & 'naïv'
+SELECT websearch_to_tsquery('english', 'cat & ()')	'cat'
+SELECT websearch_to_tsquery('english', 'cat cat cat')	'cat' & 'cat' & 'cat'
+SELECT websearch_to_tsquery('english', 'fox -dog -bird')	'fox' & !'dog' & !'bird'
+SELECT websearch_to_tsquery('english', 'fox OR "running dogs"')	'fox' | 'run' <-> 'dog'
+SELECT websearch_to_tsquery('english', 'fox OR cat')	'fox' | 'cat'
+SELECT websearch_to_tsquery('english', 'fox the quick cat')	'fox' & 'quick' & 'cat'
+SELECT websearch_to_tsquery('english', 'one, two!')	'one' & 'two'
+SELECT websearch_to_tsquery('english', 'quiet fox')	'quiet' & 'fox'
+SELECT websearch_to_tsquery('english', 'red red BLUE')	'red' & 'red' & 'blue'
+SELECT websearch_to_tsquery('english', 'the or a')	
+SELECT websearch_to_tsquery('english', '東京')	'東京'
+SELECT websearch_to_tsquery('english', NULL)	NULL
+SELECT websearch_to_tsquery('fox -dog -bird')	'fox' & !'dog' & !'bird'
+SELECT websearch_to_tsquery('fox OR "running dogs"')	'fox' | 'run' <-> 'dog'
+SELECT websearch_to_tsquery('fox OR cat')	'fox' | 'cat'
+SELECT websearch_to_tsquery('fox the quick cat')	'fox' & 'quick' & 'cat'
+SELECT websearch_to_tsquery('missing','fox')	!42704
+SELECT websearch_to_tsquery('one, two!')	'one' & 'two'
+SELECT websearch_to_tsquery('quiet fox')	'quiet' & 'fox'
+SELECT websearch_to_tsquery('red red BLUE')	'red' & 'red' & 'blue'
+SELECT websearch_to_tsquery('simple', '"fox')	'fox'
+SELECT websearch_to_tsquery('simple', '"red fox" -dog')	'red' <-> 'fox' & !'dog'
+SELECT websearch_to_tsquery('simple', '"red the cat" or dog')	'red' <-> 'the' <-> 'cat' | 'dog'
+SELECT websearch_to_tsquery('simple', '')	
+SELECT websearch_to_tsquery('simple', '-dog')	!'dog'
+SELECT websearch_to_tsquery('simple', '123 456')	'123' & '456'
+SELECT websearch_to_tsquery('simple', 'Birds flying')	'birds' & 'flying'
+SELECT websearch_to_tsquery('simple', 'Dogs running jumped')	'dogs' & 'running' & 'jumped'
+SELECT websearch_to_tsquery('simple', 'The fox and a cat')	'the' & 'fox' & 'and' & 'a' & 'cat'
+SELECT websearch_to_tsquery('simple', 'a an the')	'a' & 'an' & 'the'
+SELECT websearch_to_tsquery('simple', 'café CAFÉ naïve')	'café' & 'café' & 'naïve'
+SELECT websearch_to_tsquery('simple', 'cat & ()')	'cat'
+SELECT websearch_to_tsquery('simple', 'cat cat cat')	'cat' & 'cat' & 'cat'
+SELECT websearch_to_tsquery('simple', 'fox -dog -bird')	'fox' & !'dog' & !'bird'
+SELECT websearch_to_tsquery('simple', 'fox OR "running dogs"')	'fox' | 'running' <-> 'dogs'
+SELECT websearch_to_tsquery('simple', 'fox OR cat')	'fox' | 'cat'
+SELECT websearch_to_tsquery('simple', 'fox the quick cat')	'fox' & 'the' & 'quick' & 'cat'
+SELECT websearch_to_tsquery('simple', 'one, two!')	'one' & 'two'
+SELECT websearch_to_tsquery('simple', 'quiet fox')	'quiet' & 'fox'
+SELECT websearch_to_tsquery('simple', 'red red BLUE')	'red' & 'red' & 'blue'
+SELECT websearch_to_tsquery('simple', 'the or a')	'the' | 'a'
+SELECT websearch_to_tsquery('simple', '東京')	'東京'
+SELECT websearch_to_tsquery('simple', NULL)	NULL
+SELECT websearch_to_tsquery('the or a')	
+SELECT websearch_to_tsquery('東京')	'東京'
+SELECT websearch_to_tsquery(NULL)	NULL

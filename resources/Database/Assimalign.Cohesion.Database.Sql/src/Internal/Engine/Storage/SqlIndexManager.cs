@@ -49,11 +49,24 @@ internal sealed class SqlIndexManager
             {
                 if (owner == 0 || owner >= nextIdentity || forbiddenOwners.Contains(owner) || !treeOwners.Add(owner))
                 { throw new StorageCorruptionException(root.Id, ErrorMessages.JointIndexShapeInvalid); }
-                var manager = CreatePhysical([registration with { ObjectId = owner }]);
+                var name = registration.Definition.Name;
+                Entry entry;
+                if (registration.Definition.Kind == IndexKind.Posting)
+                {
+                    var manager = CreatePhysical();
+                    var directory = PostingIndexManager.Create(manager, [new PostingIndexRegistration(owner, name, registration.RootPageId)]);
+                    directory.TryGetIndex(owner, name, out var postings);
+                    entry = new Entry(manager, registration, null, directory, postings);
+                }
+                else
+                {
+                    var manager = CreatePhysical([registration with { ObjectId = owner }]);
+                    manager.TryGetIndex(owner, name, out var tree);
+                    entry = new Entry(manager, registration, tree);
+                }
                 _owners.Add(registration.RootPageId, owner);
-                manager.TryGetIndex(owner, registration.Definition.Name, out var tree);
-                _alternate.Add(Key(registration.ObjectId, registration.Definition.Name), new Entry(manager, registration, tree));
-                AddMaintenance(manager, owner);
+                _alternate.Add(Key(registration.ObjectId, name), entry);
+                AddMaintenance(entry.Manager, owner);
             }
         }
     }
@@ -73,6 +86,44 @@ internal sealed class SqlIndexManager
             // namespace or a wait while holding the coordinator's apply gate.
             LockManager = null, PruneBound = _options.PruneBound, ExistingIndexes = indexes,
         });
+
+    internal async ValueTask<PostingIndex> CreatePostingAsync(TransactionContext transaction, ulong table,
+        ulong owner, IndexDefinition definition, bool prepared, CancellationToken token)
+    {
+        var manager = CreatePhysical();
+        var directory = PostingIndexManager.Create(manager);
+        var postings = await directory.CreateIndexAsync(transaction, owner, definition.Name, token).ConfigureAwait(false);
+        var registration = new BTreeIndexRegistration(table, definition, directory.ExportRegistrations().Single().RootPageId);
+        var entry = new Entry(manager, registration, null, directory, postings);
+        lock (_sync)
+        {
+            (prepared ? _prepared : _alternate).Add(Key(table, definition.Name), entry);
+            if (prepared) { PreparePublication(); }
+            else { AddMaintenance(manager, owner); }
+            _owners.Add(registration.RootPageId, owner);
+        }
+        return postings;
+    }
+
+    internal void MarkPostingBuild(ulong table, string name, bool prepared, TransactionSequence writer)
+    {
+        lock (_sync)
+        {
+            var entries = prepared ? _prepared : _alternate;
+            var key = Key(table, name);
+            entries[key] = entries[key] with { Builder = writer };
+        }
+    }
+
+    internal bool TryGetPosting(ulong table, string name, out PostingIndex index, TransactionSnapshot? snapshot = null)
+    {
+        lock (_sync)
+        {
+            var entry = _alternate.GetValueOrDefault(Key(table, name));
+            index = entry?.Posting!;
+            return index is not null && (snapshot is null || snapshot.IsVisible(entry!.Builder));
+        }
+    }
 
     internal async ValueTask<BTreeIndex> CreateIndexAsync(TransactionContext transaction, ulong table,
         IndexDefinition definition, CancellationToken token = default, ulong physicalOwner = 0)
@@ -115,7 +166,7 @@ internal sealed class SqlIndexManager
     {
         lock (_sync)
         {
-            if (_alternate.TryGetValue(Key(table, name), out var entry)) { tree = entry.Tree; return true; }
+            if (_alternate.TryGetValue(Key(table, name), out var entry) && entry.Tree is not null) { tree = entry.Tree; return true; }
             tree = null!;
             return false;
         }
@@ -125,7 +176,7 @@ internal sealed class SqlIndexManager
     {
         lock (_sync)
         {
-            if (_prepared.TryGetValue(Key(table, name), out var entry)) { tree = entry.Tree; return true; }
+            if (_prepared.TryGetValue(Key(table, name), out var entry) && entry.Tree is not null) { tree = entry.Tree; return true; }
             tree = null!;
             return false;
         }
@@ -228,7 +279,8 @@ internal sealed class SqlIndexManager
         // the catalog while holding the directory monitor, including failure cleanup.
         if (owner == 0) { return default; }
         _abandonOwner(owner);
-        return removed.Manager.DropIndexAsync(transaction, owner, name, token);
+        return removed.Directory is { } directory ? directory.DropIndexAsync(transaction, owner, name, token)
+            : removed.Manager.DropIndexAsync(transaction, owner, name, token);
     }
 
     // The round-robin cursor needs a dense list. Move the last entry into a
@@ -298,7 +350,8 @@ internal sealed class SqlIndexManager
         return count;
     }
 
-    private sealed record Entry(BTreeIndexManager Manager, BTreeIndexRegistration Registration, BTreeIndex Tree);
+    private sealed record Entry(BTreeIndexManager Manager, BTreeIndexRegistration Registration, BTreeIndex? Tree,
+        PostingIndexManager? Directory = null, PostingIndex? Posting = null, TransactionSequence Builder = default);
 
     private sealed class DebugView
     {

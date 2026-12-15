@@ -399,8 +399,17 @@ internal sealed partial class SqlPlanExecutor
                 journalStart = _storage.JournalLength - 38; // Include this bracket's already appended Begin frame.
                 foreach (var index in roots)
                 {
-                    await _indexManager.CreateIndexAsync(statement.Transaction, index.TableObjectId,
-                        new IndexDefinition(index.Name, IndexKind.BTree, index.IsUnique), cancellationToken, rootOwners[index]).ConfigureAwait(false);
+                    var definition = new IndexDefinition(index.Name, index.Kind, index.IsUnique);
+                    if (index.Analyzer is not null)
+                    {
+                        await _indexManager.CreatePostingAsync(statement.Transaction, index.TableObjectId, rootOwners[index],
+                            definition, false, cancellationToken).ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        await _indexManager.CreateIndexAsync(statement.Transaction, index.TableObjectId,
+                            definition, cancellationToken, rootOwners[index]).ConfigureAwait(false);
+                    }
                     created.Add(index);
                 }
                 statement.AddCopyAllocations(allocationStart);
@@ -416,7 +425,7 @@ internal sealed partial class SqlPlanExecutor
                         _catalog.ReserveJointTreeOwner(item.Shape, cancellationToken), statement, cancellationToken).ConfigureAwait(false);
                     reservedTrees.Add(owner);
                     stage("BeforeTreeBuild");
-                    await BuildDeferredIndexAsync(item.Shape, new IndexDefinition(index.Name, IndexKind.BTree, index.IsUnique),
+                    await BuildDeferredIndexAsync(item.Shape, new IndexDefinition(index.Name, index.Kind, index.IsUnique),
                         index.ColumnNames.Select(name => FindColumnOrdinal(item.Shape, name)).ToArray(), statement,
                         () => { }, cancellationToken, index, owner).ConfigureAwait(false);
                     stage("AfterTreeBuild");
@@ -642,7 +651,7 @@ internal sealed partial class SqlPlanExecutor
 
     private static bool SameJointIndex(SqlCatalogIndex index, SqlCatalogIndex old)
         => old.Name.Equals(index.Name, StringComparison.OrdinalIgnoreCase) && old.IsUnique == index.IsUnique &&
-            old.IsPrimaryKey == index.IsPrimaryKey && old.Predicate == index.Predicate && old.KeyOrders.SequenceEqual(index.KeyOrders) &&
+            old.Analyzer == index.Analyzer && old.IsPrimaryKey == index.IsPrimaryKey && old.Predicate == index.Predicate && old.KeyOrders.SequenceEqual(index.KeyOrders) &&
             old.ColumnNames.SequenceEqual(index.ColumnNames, StringComparer.OrdinalIgnoreCase) &&
             old.IncludedColumns.SequenceEqual(index.IncludedColumns, StringComparer.OrdinalIgnoreCase);
 }

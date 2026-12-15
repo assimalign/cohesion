@@ -241,7 +241,7 @@ internal sealed partial class SqlPlanner
     {
         RuntimeHelpers.EnsureSufficientExecutionStack();
         if (outputs?.ContainsKey(expression) == true) { return; } // Output dependencies were captured at projection binding.
-        if (expression is SqlCastExpression cast && SqlDefinitionBinder.ResolveType(cast.TargetType, _functions, cast.Location) is { IsDomain: true } domain)
+        if (expression is SqlCastExpression cast && SqlDefinitionBinder.ResolveExpressionType(cast, _functions) is { IsDomain: true } domain)
         { ViewDefinitionBinding!.Dependencies.Add(SqlDefinitionBinder.DomainKey(domain.Name)); }
         if (expression is SqlJsonFunctionExpression json && scope.JsonReturning(json) is { IsDomain: true } jsonDomain)
         { ViewDefinitionBinding!.Dependencies.Add(SqlDefinitionBinder.DomainKey(jsonDomain.Name)); }

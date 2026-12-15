@@ -42,7 +42,7 @@ public sealed partial class SqlCatalog
             {
                 if (!_tableNames.ContainsKey(group.Key) ||
                     !_indexes.TryGetValue((group.Key, tree.Definition.Name), out var slot) ||
-                    slot.Index.IsUnique != tree.Definition.IsUnique || !roots.Add(tree.RootPageId) ||
+                    slot.Index.Kind != tree.Definition.Kind || slot.Index.IsUnique != tree.Definition.IsUnique || !roots.Add(tree.RootPageId) ||
                     !owners.Add(PhysicalIndexOwner(tree)))
                 { throw new SqlCatalogException("CS06059", ErrorMessages.IndexRegistrationInvalid); }
                 indexes[position++] = slot.Index;

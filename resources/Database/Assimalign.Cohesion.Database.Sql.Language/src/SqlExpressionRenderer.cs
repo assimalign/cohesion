@@ -111,13 +111,15 @@ public static partial class SqlExpressionRenderer
         ArgumentNullException.ThrowIfNull(query);
         return "CREATE " + (query.IsUnique ? "UNIQUE " : "") + "INDEX " +
             (query.IfNotExists ? "IF NOT EXISTS " : "") + Identifier(query.IndexName) +
-            " ON " + SequenceName(query.Table) + " (" + string.Join(", ", query.Columns.Select((column, i) => Identifier(column) + (query.KeyOrders[i] switch
+            " ON " + SequenceName(query.Table) + (query.FullTextConfig is null ? "" : " USING FULLTEXT") +
+            " (" + string.Join(", ", query.Columns.Select((column, i) => Identifier(column) + (query.KeyOrders[i] switch
             {
                 SqlIndexKeyOrder.AscendingNullsLast => " NULLS LAST",
                 SqlIndexKeyOrder.DescendingNullsLast => " DESC",
                 SqlIndexKeyOrder.DescendingNullsFirst => " DESC NULLS FIRST",
                 _ => "",
             }))) + ")" +
+            (query.FullTextConfig is null ? "" : " WITH (config = '" + query.FullTextConfig.Replace("'", "''", StringComparison.Ordinal) + "')") +
             (query.IncludedColumns.Count == 0 ? "" : " INCLUDE (" + string.Join(", ", query.IncludedColumns.Select(Identifier)) + ")") +
             (query.Predicate is null ? "" : " WHERE " + Render(query.Predicate));
     }
@@ -515,14 +517,14 @@ public static partial class SqlExpressionRenderer
         SqlQuantifiedComparisonExpression => comparisonLevel,
         SqlBetweenExpression or SqlInExpression or SqlLikeExpression => predicateLevel,
         SqlBinaryExpression { Operator: SqlBinaryOperator.Add or SqlBinaryOperator.Subtract } => additiveLevel,
-        SqlBinaryExpression { Operator: SqlBinaryOperator.Concat } => concatLevel,
+        SqlBinaryExpression { Operator: SqlBinaryOperator.Concat or SqlBinaryOperator.QueryAnd or SqlBinaryOperator.QueryPhrase or SqlBinaryOperator.TextMatch } => concatLevel,
         SqlBinaryExpression { Operator: SqlBinaryOperator.Multiply or SqlBinaryOperator.Divide or SqlBinaryOperator.Modulo } => multiplicativeLevel,
         SqlBinaryExpression { Operator: SqlBinaryOperator.BitwiseAnd or SqlBinaryOperator.BitwiseOr
             or SqlBinaryOperator.BitwiseXor or SqlBinaryOperator.ShiftLeft or SqlBinaryOperator.ShiftRight
             or SqlBinaryOperator.JsonAccess or SqlBinaryOperator.JsonTextAccess or SqlBinaryOperator.RegexMatch
             or SqlBinaryOperator.RegexMatchInsensitive or SqlBinaryOperator.RegexNotMatch or SqlBinaryOperator.RegexNotMatchInsensitive } => concatLevel,
         SqlBinaryExpression binary => throw new NotSupportedException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ExpressionRendererLevelNotSupported, binary.Operator)),
-        SqlUnaryExpression { Operator: SqlUnaryOperator.BitwiseNot } => concatLevel,
+        SqlUnaryExpression { Operator: SqlUnaryOperator.BitwiseNot or SqlUnaryOperator.QueryNot } => concatLevel,
         SqlUnaryExpression => unaryLevel,
         SqlCollateExpression => collateLevel,
         _ => primaryLevel,
@@ -575,6 +577,9 @@ public static partial class SqlExpressionRenderer
         SqlBinaryOperator.Multiply => "*",
         SqlBinaryOperator.Divide => "/",
         SqlBinaryOperator.Modulo => "%",
+        SqlBinaryOperator.TextMatch => "@@",
+        SqlBinaryOperator.QueryAnd => "&&",
+        SqlBinaryOperator.QueryPhrase => "<->",
         SqlBinaryOperator.Concat => "||",
         SqlBinaryOperator.BitwiseAnd => "&",
         SqlBinaryOperator.BitwiseOr => "|",
@@ -607,6 +612,7 @@ public static partial class SqlExpressionRenderer
             return "NOT " + (operand.StartsWith("EXISTS (", StringComparison.Ordinal) ? "(" + operand + ")" : operand);
         }
 
+        if (unary.Operator == SqlUnaryOperator.QueryNot) { return "!!" + Operand(unary.Operand, additiveLevel); }
         if (unary.Operator == SqlUnaryOperator.BitwiseNot)
         {
             // An equal-level operand needs grouping: ~(a & b), not ~a & b.

@@ -419,6 +419,11 @@ public sealed class SqlType : IEquatable<SqlType>
         return "unknown";
     }
 
+    // Expression-only descriptors. Keep them outside BuiltIn and the storage type resolver.
+    internal static SqlType TsVector { get; } = Create("TSVECTOR", DatabaseType.String);
+    internal static SqlType TsQuery { get; } = Create("TSQUERY", DatabaseType.String);
+    internal static SqlType RankWeights { get; } = ForStorage(new DatabaseTypeInfo(DatabaseType.Array, elementType: Real.Storage));
+
     private static SqlType Create(string name, DatabaseType type) => new(name, new DatabaseTypeInfo(type), isPseudo: false);
 
     private sealed class DebugView
