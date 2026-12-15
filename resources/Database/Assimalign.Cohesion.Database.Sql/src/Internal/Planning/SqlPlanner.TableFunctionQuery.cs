@@ -38,12 +38,13 @@ internal sealed partial class SqlPlanner
             var expression = call.Arguments[i];
             if (target.Storage.Type == DatabaseType.Boolean && SqlExpressionEvaluator.TryBooleanLiteral(expression, out bool flag))
             { arguments[i] = new SqlBoundConstant(flag); continue; }
-            if (target.IsDomain || target.Storage.Type == DatabaseType.Character) { continue; }
+            if (target.IsDomain || target.Storage.Type == DatabaseType.Character ||
+                target == SqlType.Text && _functions.Types.HasEnums && evaluator.EnumType(expression) is not null) { continue; }
             arguments[i] = new SqlBoundCast(arguments[i], target.Name, target,
                 _functions.Types.ResolveCasts(null, target), _functions.Database, collation,
                 expression.Location, evaluator.StaticTypeOf(expression), assignment: true);
         }
-        evaluator.BindParameterCoercions(function, arguments, input);
+        evaluator.BindParameterCoercions(function, call.Arguments, arguments, input);
 
         // Preserve the statement image, but leave the caller's CTEs and column
         // bindings outside the SQL definition. Re-enter catalog capture for any
@@ -61,7 +62,7 @@ internal sealed partial class SqlPlanner
             var type = shape.Types[i];
             string name = shape.Names.Length == 0 ? reference.Alias ?? call.FunctionName : shape.Names[i];
             columns[i] = new SqlCatalogColumn(name, type.Storage,
-                collation: type.Storage.Type is DatabaseType.String or DatabaseType.Character ? collation : null,
+                collation: (type.Storage.ElementType ?? type.Storage).Type is DatabaseType.String or DatabaseType.Character ? collation : null,
                 domainName: type.IsDomain ? type.Name : null);
         }
         return (body, columns, arguments, function, conversions);

@@ -58,6 +58,10 @@ internal sealed partial class SqlPlanExecutor
         {
             if (_indexManager.TryGetIndex(index.TableObjectId, index.Name, out var tree)) { retiredIndexes.Add(index, tree); }
         }
+        if (statement.ScriptReceipt is { } receipt)
+        {
+            SqlCatalog.CheckScriptReceipt(receipt, actualObject, generationAdvance: definitionChange ? 1UL : 0UL);
+        }
         var replacements = _catalog.ReserveStorageReplacement(previous, named, describe, cancellationToken);
         var mapping = previous.Select((table, index) => (table.ObjectId, Replacement: replacements[index]))
             .ToDictionary(pair => pair.ObjectId, pair => pair.Replacement);

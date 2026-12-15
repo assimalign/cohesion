@@ -9,6 +9,12 @@ namespace Assimalign.Cohesion.Database.Sql.Catalog;
 /// <summary>A persisted SQL domain definition.</summary>
 public sealed class SqlCatalogDomain
 {
+    // A non-null descriptor, including one with no labels, selects the enum variant of kind 11.
+    [System.Text.Json.Serialization.JsonInclude]
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    [System.Diagnostics.DebuggerBrowsable(System.Diagnostics.DebuggerBrowsableState.Never)]
+    internal SqlEnumDefinition? Enum { get; init; }
+
     /// <summary>Creates immutable domain metadata.</summary>
     /// <param name="name">The SQL name.</param>
     /// <param name="baseType">The canonical base SQL type.</param>

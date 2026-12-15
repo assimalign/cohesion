@@ -14,9 +14,11 @@ public sealed class SqlSubqueryExpression : SqlExpression
     /// </summary>
     /// <param name="select">The query body forming the subquery.</param>
     /// <param name="location">The source location.</param>
-    internal SqlSubqueryExpression(SqlQueryBodyExpression select, Location? location)
+    /// <param name="isArray">Whether to collect the projected values into an array.</param>
+    internal SqlSubqueryExpression(SqlQueryBodyExpression select, Location? location, bool isArray = false)
         : base(location)
     {
+        IsArray = isArray;
         Select = select;
         Depth = 1 + select.ExpressionDepth;
     }
@@ -25,6 +27,11 @@ public sealed class SqlSubqueryExpression : SqlExpression
     /// Gets the SELECT or set-operation body forming the subquery.
     /// </summary>
     public SqlQueryBodyExpression Select { get; }
+
+    /// <summary>
+    /// Gets whether this is an <c>ARRAY(query)</c> constructor.
+    /// </summary>
+    public bool IsArray { get; }
 
     private sealed class DebugView
     {

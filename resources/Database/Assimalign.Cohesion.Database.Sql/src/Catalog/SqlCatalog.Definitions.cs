@@ -27,13 +27,7 @@ public sealed partial class SqlCatalog
     {
         cancellationToken.ThrowIfCancellationRequested();
         string key = replacement.Signature;
-        byte[] record = new DatabaseKeyWriter().AppendInt32(functionRecordKind)
-            .AppendString(JsonSerializer.Serialize(replacement, SqlCatalogJsonContext.Default.SqlCatalogFunction), Collation.Binary).ToArray();
-        if (record.Length > SlottedPage.MaxRecordSize)
-        {
-            throw new SqlCatalogException("CS05042", string.Format(System.Globalization.CultureInfo.CurrentCulture,
-                ErrorMessages.CreateDefinitionAsyncSqlCatalog, key, SlottedPage.MaxRecordSize));
-        }
+        byte[] record = EncodeDefinition(key, replacement, functionRecordKind, SqlCatalogJsonContext.Default.SqlCatalogFunction);
         lock (_sync)
         {
             ThrowIfOffline();
@@ -245,15 +239,115 @@ public sealed partial class SqlCatalog
         SqlCatalogScriptPublication? publication)
         => DropDefinitionAsync(_domains, name, cancellationToken, publication, SqlObjectIdentity.Domain(name));
 
-    private ValueTask CreateDefinitionAsync<T>(Dictionary<string, DefinitionSlot<T>> directory, string key, T value,
-        int kind, JsonTypeInfo<T> typeInfo, CancellationToken cancellationToken, SqlCatalogScriptPublication? publication, string actualObject)
+    // Only statements already holding the retired type environment need the
+    // pre-ALTER table descriptors. Keep the image alive exactly as long as
+    // those bindings, without capturing a catalog on every ordinary query.
+    internal sealed class EnumBinding
+    {
+        internal SqlCatalogSnapshot? RetiredImage { get; set; }
+    }
+
+    internal SqlCatalogSnapshot? RetiredEnumImage(EnumBinding binding)
+    {
+        lock (_sync) { return binding.RetiredImage; }
+    }
+
+    internal ValueTask AlterEnumAsync(SqlCatalogDomain previous, SqlCatalogDomain replacement, EnumBinding binding, ulong generation,
+        SqlCatalogScriptPublication? publication, Action publish, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        string name = previous.Name;
+        bool changed = !ReferenceEquals(previous, replacement);
+        byte[]? record = changed ? EncodeDefinition(name, replacement, domainRecordKind, SqlCatalogJsonContext.Default.SqlCatalogDomain) : null;
+        lock (_sync)
+        {
+            ThrowIfOffline();
+            if (_ddlGeneration != generation || !_domains.TryGetValue(name, out var slot) || !ReferenceEquals(slot.Value, previous))
+            {
+                throw new SqlCatalogException("CS04064", ErrorMessages.EnumAlterConflict);
+            }
+
+            // Keep descriptors held by older statements immutable. Only the kind 11
+            // record changes on disk. A domain column also points at its base enum.
+            var tables = new List<TableSlot>();
+            if (changed)
+            {
+                foreach (var entry in _tables.Values)
+                {
+                    var table = entry.Table;
+                    if (!table.Columns.Any(column => column.Enum == previous.Enum)) { continue; }
+                    var columns = table.Columns.Select(column => column.Enum == previous.Enum
+                        ? column.WithEnum(replacement.Enum!) : column).ToArray();
+                    var updated = new SqlCatalogTable(table.ObjectId, table.Schema, table.Name, columns, table.PrimaryKeyColumns,
+                        table.Owner, table.OwningSchema, table.Constraints, table.DroppedColumnOrdinals);
+                    tables.Add(entry with { Table = updated });
+                }
+            }
+            using var admission = TransactionCheckpointInterlock.ForStorage(_storage).Enter("SqlCatalog",
+                cancellationToken: cancellationToken, waitForAdmission: false);
+            using var transaction = _storage.BeginTransaction("SqlCatalog");
+            var next = record is null ? slot : new DefinitionSlot<SqlCatalogDomain>(replacement, UpsertRecord(transaction, slot.Location, record));
+            // Joined readers check the identity of their table descriptors.
+            // These versions still describe the same physical owners and layout.
+            var before = changed ? CaptureSnapshot() : null;
+            var kept = PrepareKeptReadVersions(tables.Select(entry => entry.Table).ToArray());
+            try
+            {
+                CommitCatalogChange(transaction, publication: publication, actualObject: SqlObjectIdentity.Domain(name));
+            }
+            catch
+            {
+                foreach (var table in kept) { _keptReadVersions.Remove(table); }
+                throw;
+            }
+            binding.RetiredImage = before;
+            _domains[name] = next;
+            foreach (var entry in tables) { _tables[(entry.Table.Schema, entry.Table.Name)] = entry; }
+            publish();
+        }
+        return default;
+    }
+
+    internal ValueTask DropEnumsAsync(IReadOnlyList<string> names, string target,
+        SqlCatalogScriptPublication? publication, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        lock (_sync)
+        {
+            ThrowIfOffline();
+            using var admission = TransactionCheckpointInterlock.ForStorage(_storage).Enter("SqlCatalog",
+                cancellationToken: cancellationToken, waitForAdmission: false);
+            using var transaction = _storage.BeginTransaction("SqlCatalog");
+            foreach (string name in names)
+            {
+                if (!_domains.TryGetValue(name, out var slot) || slot.Value.Enum is null)
+                {
+                    throw new SqlCatalogException("CS01052", string.Format(System.Globalization.CultureInfo.CurrentCulture,
+                        ErrorMessages.EnumTypeMissing, name));
+                }
+                _storage.DeleteRow(transaction, slot.Location.PageId, slot.Location.SlotIndex);
+            }
+            CommitCatalogChange(transaction, publication: publication, actualObject: target);
+            foreach (string name in names) { _domains.Remove(name); }
+        }
+        return default;
+    }
+
+    private static byte[] EncodeDefinition<T>(string key, T value, int kind, JsonTypeInfo<T> typeInfo)
+    {
         byte[] record = new DatabaseKeyWriter().AppendInt32(kind).AppendString(JsonSerializer.Serialize(value, typeInfo), Collation.Binary).ToArray();
         if (record.Length > SlottedPage.MaxRecordSize)
         {
             throw new SqlCatalogException("CS05042", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.CreateDefinitionAsyncSqlCatalog, key, SlottedPage.MaxRecordSize));
         }
+        return record;
+    }
+
+    private ValueTask CreateDefinitionAsync<T>(Dictionary<string, DefinitionSlot<T>> directory, string key, T value,
+        int kind, JsonTypeInfo<T> typeInfo, CancellationToken cancellationToken, SqlCatalogScriptPublication? publication, string actualObject)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        byte[] record = EncodeDefinition(key, value, kind, typeInfo);
 
         lock (_sync)
         {
@@ -325,6 +419,11 @@ public sealed partial class SqlCatalog
             {
                 var value = JsonSerializer.Deserialize(json, SqlCatalogJsonContext.Default.SqlCatalogDomain)
                     ?? throw new SqlCatalogException("CS06059", ErrorMessages.SqlCatalogLoadDefinitionSqlCatalog3);
+                if (value.Enum is { } definition && (definition.Name != value.Name || value.BaseType != "ENUM" ||
+                    value.CheckExpression is not null || value.DefaultLiteral is not null || value.IsNotNull))
+                {
+                    throw new SqlCatalogException("CS06059", ErrorMessages.EnumCatalogInvalid);
+                }
                 if (!_domains.TryAdd(value.Name, new DefinitionSlot<SqlCatalogDomain>(value, location)))
                 {
                     throw new SqlCatalogException("CS06059", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SqlCatalogLoadDefinitionSqlCatalog4, value.Name));

@@ -198,6 +198,11 @@ internal sealed partial class SqlPlanner
 
             void Coerce(int index)
             {
+                if (_functions.Types.HasEnums && argumentScope.EnumType(window) is { } enumeration)
+                {
+                    arguments[index] = argumentScope.BindEnum(call.Arguments[index], arguments[index], enumeration);
+                    return;
+                }
                 var source = argumentScope.StaticTypeOf(window.Function.Arguments[index]);
                 if (source == type || source == DatabaseType.Null) { return; }
                 var target = SqlType.ForStorage(new DatabaseTypeInfo(type));
@@ -344,8 +349,8 @@ internal sealed partial class SqlPlanner
     private SqlGroupAggregate BindWindowAggregate(SqlFunctionCallExpression call, SqlExpressionEvaluator scope)
     {
         if ((call.Quantifier == SqlSetQuantifier.Distinct || call.OrderBy.Count != 0) &&
-            _functions.Catalog.GetOverloads(call.FunctionName).FirstOrDefault() is SqlJsonAggregateFunction json &&
-            SqlFunctionResolver.AcceptsShape(json, call.Arguments))
+            _functions.Catalog.GetOverloads(call.FunctionName).FirstOrDefault() is SqlAggregateFunction collection &&
+            collection is SqlJsonAggregateFunction or SqlArrayAggregateFunction && SqlFunctionResolver.AcceptsShape(collection, call.Arguments))
         { throw new SqlPlanningException("CS05032", ErrorMessages.JsonAggregateWindowModifiers, call.Location); }
         if (call.Quantifier == SqlSetQuantifier.Distinct)
         { throw new SqlUnsupportedQueryException(ErrorMessages.WindowDistinctAggregate, location: call.Location); }
@@ -358,22 +363,9 @@ internal sealed partial class SqlPlanner
         if (call.FunctionName.Equals("LISTAGG", StringComparison.OrdinalIgnoreCase) && (!call.HasWithinGroupOrdering || call.OrderBy.Count == 0))
         { throw new SqlPlanningException("CS00003", ErrorMessages.ListaggRequiresWithinGroup, call.Location); }
         var function = (SqlAggregateFunction)scope.ResolveFunction(call)!;
-        SqlBoundExpression[] arguments;
-        SqlBoundCollation collation;
-        if (function is SqlStringAggregateFunction)
-        {
-            if (call.Arguments.Count > 1 && call.Arguments[1] is not
-                (SqlLiteralExpression { LiteralType: SqlLiteralType.String or SqlLiteralType.Null } or SqlParameterExpression))
-            { throw new SqlUnsupportedQueryException(ErrorMessages.StringAggregateDelimiter, location: call.Arguments[1].Location); }
-            arguments = new SqlBoundExpression[call.Arguments.Count];
-            arguments[0] = scope.Bind(call.Arguments[0], out collation);
-            for (int i = 1; i < arguments.Length; i++) { arguments[i] = scope.Bind(call.Arguments[i]); }
-        }
-        else if (function is SqlJsonAggregateFunction) { arguments = scope.BindJsonConstructorArguments(call.Arguments); collation = default; }
-        else { arguments = scope.BindArguments(call.Arguments, out collation, statisticsInput: function is SqlStatisticsFunction); }
-        scope.BindParameterCoercions(function, arguments, collation);
+        var arguments = scope.BindAggregateArguments(call, function, out var collation);
         return new(call, function, arguments, SqlFunctionResolver.CoercionTargets(function, arguments.Length), collation,
-            _functions.Database, BindOrdering(call.OrderBy, scope, jsonAggregate: function is SqlJsonAggregateFunction), [], call.Filter is null ? null : scope.BindPredicate(call.Filter))
+            _functions.Database, BindOrdering(call.OrderBy, scope, collectionAggregate: function is SqlJsonAggregateFunction or SqlArrayAggregateFunction), [], call.Filter is null ? null : scope.BindPredicate(call.Filter))
         { ReturnsJsonbElement = scope.ReturnsApplicationJsonbElement(function, call) };
     }
 

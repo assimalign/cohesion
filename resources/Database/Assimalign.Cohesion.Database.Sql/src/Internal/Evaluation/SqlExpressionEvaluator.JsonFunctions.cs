@@ -40,13 +40,13 @@ internal sealed partial class SqlExpressionEvaluator
         var contextType = JsonOperandType(json.Context, types: types);
         if (contextType is not (DatabaseType.String or DatabaseType.Character or DatabaseType.Json or DatabaseType.JsonBinary or DatabaseType.Null))
         { throw new SqlPlanningException("CS01069", ErrorMessages.JsonFunctionSignature, json.Context.Location); }
-        var context = BindAlternativeOperand(json.Context, out SqlCollationCandidate _, statisticsInput, types, jsonPosition: true);
+        var context = BindJsonInput(json.Context, out _, statisticsInput, types);
         var passing = json.Passing.Count == 0 ? [] : new (SqlBoundExpression Value, DatabaseType Type, int? DecimalScale)[json.Passing.Count];
         for (int index = 0; index < passing.Length; index++)
         {
             var argument = json.Passing[index].Value;
             var type = JsonOperandType(argument, types: types);
-            passing[index] = (BindAlternativeOperand(argument, out SqlCollationCandidate _, statisticsInput, types, jsonPosition: true),
+            passing[index] = (BindJsonInput(argument, out _, statisticsInput, types),
                 type, type == DatabaseType.Decimal ? OutputTypeInfo(argument)?.Scale : null);
         }
         var target = JsonReturning(json);
@@ -66,7 +66,7 @@ internal sealed partial class SqlExpressionEvaluator
             ValidateDefault(syntax);
             var defaultTypes = new Dictionary<SqlExpression, DatabaseType>();
             var sourceType = JsonOperandType(syntax, types: defaultTypes);
-            var value = BindAlternativeOperand(syntax, out SqlCollationCandidate candidate, statisticsInput, defaultTypes, jsonPosition: true);
+            var value = BindJsonInput(syntax, out var candidate, statisticsInput, defaultTypes);
             if (target.Storage.Type is DatabaseType.String or DatabaseType.Character && candidate.Collation is { } declared && declared != _defaultCollation)
             { throw new SqlPlanningException("CS01069", ErrorMessages.JsonFunctionSignature, syntax.Location); }
             var conversions = ResolveExpressionCasts(syntax, SourceDomain(syntax), target, syntax.Location);
@@ -242,7 +242,7 @@ internal sealed partial class SqlExpressionEvaluator
                     if (defaultInput is not null && conversion.Target.Storage.Type == DatabaseType.JsonBinary &&
                         conversion.SourceType is DatabaseType.String or DatabaseType.Character or DatabaseType.Json)
                     {
-                        string raw = defaultInput is SqlCharacter fixedText ? fixedText.Text : (string)defaultInput;
+                        string raw = SqlJsonAccess.TextInput(defaultInput, "JSON DEFAULT");
                         work.Reserve(raw.Length * 12L + 256);
                         using var parsed = SqlJsonAccess.ReadExtraction(raw);
                         defaultInput = SqlJsonSerialization.Render([parsed.RootElement], false, work);
@@ -318,8 +318,8 @@ internal sealed partial class SqlExpressionEvaluator
 
     private static JsonDocument ReadJsonPathContext(object input, SqlJsonPathExecution work)
     {
-        if (input is SqlCharacter character) { input = character.Text; }
         if (input is SqlJsonbValue jsonb) { input = jsonb.Text; }
+        else if (input is not byte[]) { input = SqlJsonAccess.TextInput(input, "SQL/JSON"); }
         work.Reserve(input is byte[] bytes ? bytes.LongLength * 6 + 256 : ((string)input).Length * 12L + 256);
         var source = SqlJsonAccess.ReadExtraction(input);
         // JSONB admission checks every input value, including overwritten duplicate members.

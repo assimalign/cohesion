@@ -15,7 +15,10 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 // versions belong to the calling statement, including after TRUNCATE or a view replacement.
 internal sealed record SqlFunctionQuery(SqlSubqueryExpression Body, SqlTableReference Parameters,
     IReadOnlyList<string> Names, SqlType[] Types, IReadOnlyDictionary<SqlFunctionCallExpression, string> Pins,
-    SqlFunctionNesting ViewNesting);
+    SqlFunctionNesting ViewNesting)
+{
+    internal SqlBoundCast? ArrayResult { get; init; }
+}
 
 internal sealed partial class SqlPlanner
 {
@@ -91,15 +94,22 @@ internal sealed partial class SqlPlanner
         var image = new ViewImage(snapshot ?? catalog.CaptureSnapshot(), new SqlBindingEntry<SqlFunctionEnvironment>(environment));
         using var nesting = new SqlFunctionNesting.PlanningScope(SqlQueryParserOptions.MaximumExpressionNestingLimit);
         var plan = PlanFunctionQuery(catalog, image, query, catalog.DefaultCollation, binding, token, resultSet is not null);
+        SqlBoundCast? arrayResult = null;
         if (resultSet is { IsRecord: false })
         {
             resultSet.BindOutputs(function.Name, QueryOutput(plan.Query).Projections, environment, catalog.DefaultCollation,
                 body.Location, recordList: false);
         }
+        else if (resultSet is null)
+        {
+            var target = SqlDefinitionBinder.ResolveType(function.ReturnType, environment, body.Location);
+            arrayResult = SqlDefinitionBinder.BindArrayResult(function.Name, target, plan.Type,
+                plan.UseSite.TypeInfo?.ElementType?.Type, null, environment, catalog.DefaultCollation, body.Location);
+        }
         ValidateQueryVolatility(function.Name, environment, SqlDefinitionBinder.Volatility(function.Volatility),
             function.BodyFunctionCalls, binding.Dependencies, image.Snapshot.Views,
             readsRelation: resultSet is null || ReadsCatalogRelation(binding));
-        return query with { ViewNesting = nesting.Measured };
+        return query with { ViewNesting = nesting.Measured, ArrayResult = arrayResult };
     }
 
     internal static void ValidateViewReplacement(SqlCatalog catalog, SqlCatalogView proposed, SqlFunctionEnvironment environment)
@@ -163,7 +173,7 @@ internal sealed partial class SqlPlanner
         Collation collation, ViewBinding binding, CancellationToken token, bool returnsSet = false)
     {
         var columns = query.Names.Select((name, i) => new SqlCatalogColumn(name, query.Types[i].Storage,
-            collation: query.Types[i].Storage.Type is DatabaseType.String or DatabaseType.Character ? collation : null,
+            collation: (query.Types[i].Storage.ElementType ?? query.Types[i].Storage).Type is DatabaseType.String or DatabaseType.Character ? collation : null,
             domainName: query.Types[i].IsDomain ? query.Types[i].Name : null)).ToArray();
         var planner = new SqlPlanner(catalog, null, image.Functions.Get(token).WithViewCalls(query.Pins), token);
         planner.ViewImageState = image;

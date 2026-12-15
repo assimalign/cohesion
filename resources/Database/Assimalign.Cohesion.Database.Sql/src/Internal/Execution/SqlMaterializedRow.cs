@@ -24,7 +24,7 @@ internal sealed class SqlMaterializedRow : DatabaseRow
     // The public row accessor gives each caller an independently mutable byte array.
     internal static object? ReadValue(DatabaseRow row, int ordinal, DatabaseType type)
     {
-        if (type == DatabaseType.Array && row is SqlMaterializedRow source) { return source._values[ordinal]; }
+        if (row is SqlMaterializedRow source && (type == DatabaseType.Array || source._values[ordinal] is SqlEnumValue)) { return source._values[ordinal]; }
         if (type == DatabaseType.JsonBinary)
         {
             object? value = row is SqlMaterializedRow materialized ? materialized._values[ordinal] : row.GetValue(ordinal);
@@ -71,7 +71,8 @@ internal sealed class SqlMaterializedRow : DatabaseRow
 
     /// <inheritdoc />
     protected override object? GetValueCore(int ordinal)
-        => _values[ordinal] is SqlArray array ? array.ToClr()
+        => _values[ordinal] is SqlEnumValue label ? label.Label.Text
+            : _values[ordinal] is SqlArray array ? array.ToClr()
             : _values[ordinal] is SqlJsonbValue jsonb ? (byte[])jsonb.Text.Clone() : SqlCharacter.Output(_values[ordinal]);
 
     private object RequireValue(int ordinal)
