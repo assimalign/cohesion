@@ -22,7 +22,10 @@ internal static class ScriptSplitter
             throw ToolException.Create(ToolErrorCode.InvalidParams, ErrorMessages.SelectionInvalid);
         }
 
-        return Split(request.Language, request.Text, start, end, cancellationToken);
+        // A caret has no selected text. Database queries still run the complete script.
+        return start == end
+            ? Split(request.Language, request.Text, 0, request.Text.Length, cancellationToken)
+            : Split(request.Language, request.Text, start, end, cancellationToken);
     }
 
     internal static List<ScriptStatement> Split(string language, string text, int start, int end,

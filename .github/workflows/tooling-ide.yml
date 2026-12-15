@@ -5,6 +5,8 @@ on:
       - 'tooling/Ide/**'
       - 'libraries/Connections/Assimalign.Cohesion.Connections.Tcp/**'
       - 'resources/Database/**'
+      - 'resources/Web/**'
+      - 'libraries/OpenApi/**'
       - 'libraries/Hosting/Assimalign.Cohesion.Hosting/shared/RunFiles/**'
       - 'assets/schemas/cohesion.run.json'
       - 'build/**'
@@ -21,6 +23,8 @@ on:
       - 'tooling/Ide/**'
       - 'libraries/Connections/Assimalign.Cohesion.Connections.Tcp/**'
       - 'resources/Database/**'
+      - 'resources/Web/**'
+      - 'libraries/OpenApi/**'
       - 'libraries/Hosting/Assimalign.Cohesion.Hosting/shared/RunFiles/**'
       - 'assets/schemas/cohesion.run.json'
       - 'build/**'
@@ -73,7 +77,8 @@ jobs:
         projects: [[
           'Assimalign.Cohesion.Ide',
           'Assimalign.Cohesion.Ide.Database',
-          'Assimalign.Cohesion.Ide.Host'
+          'Assimalign.Cohesion.Ide.Host',
+          'Assimalign.Cohesion.Ide.Web'
         ]]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

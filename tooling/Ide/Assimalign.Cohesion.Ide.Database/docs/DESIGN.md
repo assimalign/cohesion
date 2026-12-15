@@ -286,7 +286,8 @@ publishes no partial results.
 ### Query execution
 
 `database.query.new` opens a document with the database id and `sql`, `oql` or `gql`. File names
-and extensions play no role. Selection offsets form a half-open UTF-16 range. The shared
+and extensions play no role. A nonempty selection forms a half-open UTF-16 range.
+Equal offsets describe a caret and execute the full script, just like omitted offsets. The shared
 `TokenLexer` sees the selection as typed, including CR and nested comments. Only GQL enables
 left arrows. A semicolon token stays with its statement, and blank segments are ignored.
 Trimming adjusts the start position before adding parser and wire offsets. A diagnostic with
