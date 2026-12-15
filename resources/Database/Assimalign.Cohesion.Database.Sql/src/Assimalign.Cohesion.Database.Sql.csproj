@@ -34,4 +34,7 @@
 			ObjectNamespace="Assimalign.Cohesion.Database.Sql" ObjectAccessModifier="public"
 			ObjectHasImplicitOperators="true" ObjectHasIsValidMethod="true" ObjectComparison="OrdinalIgnoreCase" />
 	</ItemGroup>
+	<ItemGroup>
+		<CohesionSharedSource Include="Assimalign.Cohesion.Database.Types" Module="Arrays" />
+	</ItemGroup>
 </Project>

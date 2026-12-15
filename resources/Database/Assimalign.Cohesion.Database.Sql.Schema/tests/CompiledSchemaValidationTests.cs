@@ -11,11 +11,28 @@ namespace Assimalign.Cohesion.Database.Sql.Schema.Tests;
 
 public class CompiledSchemaValidationTests
 {
-    [Fact(DisplayName = "Cohesion Test [Database] - Compiled schema validation rejects vector columns and domains")]
-    public void Create_VectorColumnAndDomain_ShouldReportUnsupportedTypes()
+    private sealed record ArrayRow(int Id, int?[] Values);
+
+    [Fact(DisplayName = "Cohesion Test [Database] - Code-first array columns retain the unsupported type diagnostic")]
+    public void Compile_ArrayColumn_ShouldRefuseClrDeclaration()
     {
-        var table = new CompiledSchemaTable("items", "Row", [new CompiledSchemaColumn("v", DatabaseType.Vector, true)], null, [], []);
-        var domain = new CompiledSchemaType("embedding", DatabaseType.Vector, null, null);
+        var failure = Should.Throw<SqlSchemaValidationException>(() => SqlSchema.Compile("arrays", database =>
+            database.Table<ArrayRow>("items", table =>
+            {
+                table.Key(row => row.Id);
+                table.Column(row => row.Values);
+            })));
+        failure.Errors.ShouldContain(error => error.Code == SqlSchemaValidationErrorCode.UnsupportedType &&
+            error.Declaration.Contains("Values"));
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Database] - Compiled schema validation rejects vector and array columns and domains")]
+    [InlineData(DatabaseType.Vector)]
+    [InlineData(DatabaseType.Array)]
+    public void Create_UnsupportedColumnAndDomain_ShouldReportUnsupportedTypes(DatabaseType type)
+    {
+        var table = new CompiledSchemaTable("items", "Row", [new CompiledSchemaColumn("v", type, true)], null, [], []);
+        var domain = new CompiledSchemaType("embedding", type, null, null);
         var failure = Should.Throw<SqlSchemaValidationException>(() => new SqlCompiledSchema(
             SqlCompiledSchema.CurrentFormat, "items", false, [domain], [table], []));
         failure.Errors.ShouldContain(error => error.Code == SqlSchemaValidationErrorCode.UnsupportedType && error.Declaration.Contains("embedding"));

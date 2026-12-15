@@ -1,5 +1,7 @@
 using System;
 
+using Assimalign.Cohesion.Database.Types.Internal;
+
 namespace Assimalign.Cohesion.Database.Types;
 
 /// <summary>
@@ -43,7 +45,7 @@ public static class DatabaseValueCodec
             case double typed: writer.AppendFloat64(typed); break;
             case decimal typed: writer.AppendDecimal(typed); break;
             case string typed: writer.AppendString(typed, Collation.Binary); break;
-            case byte[] typed: writer.AppendBinary(typed); break;
+            case byte[] typed when ArrayElements.IsBinaryScalar(typed): writer.AppendBinary(typed); break;
             case DateOnly typed: writer.AppendDate(typed); break;
             case TimeOnly typed: writer.AppendTime(typed); break;
             case DateTime typed: writer.AppendDateTime(typed); break;
@@ -51,6 +53,9 @@ public static class DatabaseValueCodec
             case TimeSpan typed: writer.AppendTimeSpan(typed); break;
             case Guid typed: writer.AppendGuid(typed); break;
             case DatabaseVector typed: writer.AppendVector(typed); break;
+            case Array array:
+                ArrayComponentEncoding.Append(writer, array);
+                break;
             default:
                 throw new DatabaseTypeException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.DatabaseValueCodecAppendDatabaseType, value.GetType()));
         }
@@ -83,6 +88,7 @@ public static class DatabaseValueCodec
             DatabaseType.DateTimeOffset => reader.ReadDateTimeOffset(),
             DatabaseType.TimeSpan => reader.ReadTimeSpan(),
             DatabaseType.Guid => reader.ReadGuid(),
+            DatabaseType.Array => reader.ReadArray(),
             DatabaseType.Vector => reader.ReadVector(),
             var other => throw new DatabaseTypeException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.DatabaseValueCodecReadDatabaseType, other)),
         };

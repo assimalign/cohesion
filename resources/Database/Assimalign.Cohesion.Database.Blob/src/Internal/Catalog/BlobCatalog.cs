@@ -446,12 +446,37 @@ internal sealed partial class BlobCatalog
     }
 
     private Found? FindContainerVersion(string name, TransactionSnapshot snapshot, CancellationToken cancellationToken = default)
-        => _containers.TryGetValue(name, out var versions) ? Find(versions, snapshot, cancellationToken) : null;
+    {
+        if (!_containers.TryGetValue(name, out var versions))
+        {
+            return null;
+        }
+        // Selection validates or retires the sole reference. Only a container with history
+        // has any other references for the rotating cleanup probes to check.
+        var result = versions.Count == 1
+            ? Select(versions, snapshot, cancellationToken)
+            : FindWithSweep(versions, snapshot, cancellationToken);
+        if (versions.Count == 0)
+        {
+            Retire(versions);
+        }
+        return result;
+    }
 
     private Found? FindBlobVersion(Guid containerId, string name, TransactionSnapshot snapshot)
         => _blobsByContainer.GetValueOrDefault(containerId)?.GetValueOrDefault(name) is { } versions ? Find(versions, snapshot) : null;
 
     private Found? Find(Versions versions, TransactionSnapshot snapshot, CancellationToken cancellationToken = default)
+    {
+        var result = FindWithSweep(versions, snapshot, cancellationToken);
+        if (versions.Count == 0)
+        {
+            Retire(versions);
+        }
+        return result;
+    }
+
+    private Found? FindWithSweep(Versions versions, TransactionSnapshot snapshot, CancellationToken cancellationToken = default)
     {
         // Lock order: model writer lock, catalog monitor, storage page latches.
         // Undo closes each storage page latch before entering this monitor; this monitor never spans gate acquisition or a lock wait. Maintenance runs after the purge gate exits.
@@ -464,10 +489,6 @@ internal sealed partial class BlobCatalog
             cancellationToken.ThrowIfCancellationRequested();
             var candidate = versions.NextSweep()!;
             if (Read(candidate, versions.Matches) is null) { versions.Remove(candidate); }
-        }
-        if (versions.Count == 0)
-        {
-            Retire(versions);
         }
         return result;
     }
@@ -526,8 +547,10 @@ internal sealed partial class BlobCatalog
     private bool IsAborted(TransactionSequence writer)
     {
         if (_coordinator.VersionStore.PendingAbortedPurges.Contains(writer.Value)) { return true; }
-        foreach (var context in _coordinator.GetOpenContexts())
+        var contexts = _coordinator.GetOpenContexts();
+        for (int i = 0; i < contexts.Count; i++)
         {
+            var context = contexts[i];
             if (context.Sequence == writer)
             {
                 return context.State is TransactionState.RolledBack or TransactionState.Faulted;

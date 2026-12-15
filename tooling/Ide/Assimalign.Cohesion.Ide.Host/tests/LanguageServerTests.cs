@@ -260,7 +260,8 @@ public sealed class LanguageServerTests
     {
         // Arrange
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-        string name = $"cohesion-test-{Guid.NewGuid():N}";
+        // Keep the Unix socket path within the macOS limit when TMPDIR is long.
+        string name = Guid.NewGuid().ToString("N")[..16];
         int sessions = 0;
         var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var listener = LanguageEndpoint.ListenPipeAsync(name, async (stream, token) =>

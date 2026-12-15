@@ -29,6 +29,7 @@ internal static class SqlValueComparer
         DateOnly or DateTime or DateTimeOffset => 3,
         byte[] => 4,
         SqlJsonbValue => 14,
+        SqlArray => 15,
         bool => 5,
         TimeOnly => 6,
         TimeSpan => 7,
@@ -45,6 +46,7 @@ internal static class SqlValueComparer
     /// <summary>Compares two non-null values using the resolved string collation.</summary>
     internal static int Compare(object left, object right, Collation? collation = null)
     {
+        if (left is SqlArray firstArray && right is SqlArray secondArray) { return firstArray.Compare(secondArray, collation); }
         if (left is SqlCharacter firstCharacter) { left = firstCharacter.Text; }
         if (right is SqlCharacter secondCharacter) { right = secondCharacter.Text; }
         if (left is DateOnly firstDate && right is DateTime or DateTimeOffset) { left = firstDate.ToDateTime(TimeOnly.MinValue); }
@@ -130,6 +132,7 @@ internal static class SqlValueComparer
         {
             return 0;
         }
+        if (value is SqlArray array) { return array.Hash(collation); }
         if (IsNumber(value))
         {
             (BigInteger Numerator, BigInteger Denominator) fraction;

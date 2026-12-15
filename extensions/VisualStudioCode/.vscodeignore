@@ -8,5 +8,6 @@
 !dist/extension.js
 !dist/web.js
 !dist/web.css
+!bin/cohesion.png
 !bin/Assimalign.Cohesion.Ide.Host
 !bin/Assimalign.Cohesion.Ide.Host.exe

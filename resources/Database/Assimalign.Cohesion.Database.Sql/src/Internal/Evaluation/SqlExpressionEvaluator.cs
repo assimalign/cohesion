@@ -382,6 +382,8 @@ internal sealed partial class SqlExpressionEvaluator
                 return EvaluateLike((SqlBoundLike)expression, row);
             case SqlBoundExpressionKind.Case:
                 return EvaluateCase((SqlBoundCase)expression, row, copySharedBinary);
+            case SqlBoundExpressionKind.Array:
+                return EvaluateArray((SqlBoundArray)expression, row);
             case SqlBoundExpressionKind.Cast:
                 return EvaluateCast((SqlBoundCast)expression, row, copySharedBinary);
             case SqlBoundExpressionKind.DomainArgument:

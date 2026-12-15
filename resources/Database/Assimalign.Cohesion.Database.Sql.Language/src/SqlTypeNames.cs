@@ -29,6 +29,20 @@ public static class SqlTypeNames
     {
         ArgumentNullException.ThrowIfNull(name);
 
+        if (TryArrayName(name, out var scalar))
+        {
+            typeInfo = null!;
+            if (scalar.Contains('[') || TryArrayName(scalar, out _)) { return false; }
+            if (scalar.Contains('('))
+            {
+                if (length.HasValue || precision.HasValue || scale.HasValue ||
+                    !SqlTypeModifiers.TrySplit(scalar, out scalar, out length, out scale)) { return false; }
+            }
+            if (!TryResolve(scalar, length, precision, scale, out var element)) { return false; }
+            typeInfo = new DatabaseTypeInfo(DatabaseType.Array, elementType: element);
+            return true;
+        }
+
         DatabaseType? type = SqlTypeModifiers.StorageType(name);
 
         if (type is null)
@@ -70,6 +84,28 @@ public static class SqlTypeNames
         typeInfo = new DatabaseTypeInfo(type.Value, type == DatabaseType.Character ? length ?? 1 : length, precision,
             SqlTypeModifiers.NormalizeScale(type, precision, scale));
         return true;
+    }
+
+    private static bool TryArrayName(string name, out string scalar)
+    {
+        scalar = name.TrimEnd();
+        bool bracket = scalar.EndsWith(']');
+        if (bracket)
+        {
+            int start = scalar.LastIndexOf('[');
+            if (start <= 0) { return false; }
+            foreach (char c in scalar.AsSpan(start + 1, scalar.Length - start - 2).Trim())
+            {
+                if (!char.IsAsciiDigit(c)) { return false; }
+            }
+            scalar = scalar[..start].TrimEnd();
+        }
+        if (scalar.Length > 5 && char.IsWhiteSpace(scalar[^6]) && scalar.EndsWith("ARRAY", StringComparison.OrdinalIgnoreCase))
+        {
+            scalar = scalar[..^5].TrimEnd();
+            return true;
+        }
+        return bracket;
     }
 
     /// <summary>

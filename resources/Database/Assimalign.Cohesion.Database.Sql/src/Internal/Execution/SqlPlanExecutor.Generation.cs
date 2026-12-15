@@ -20,6 +20,8 @@ internal sealed partial class SqlPlanExecutor
         bool isVirtual = false, int offset = 0)
     {
         var column = table.Columns[ordinal];
+        if (column.Type.Type == DatabaseType.Array) { throw new SqlPlanningException("CK00001", ErrorMessages.ArrayUnsupported); }
+        if (declaration is not null) { SqlPlanner.RefuseStoredArray(declaration, table.Columns); }
         isVirtual |= column.IsVirtual;
         if (isVirtual && column.DomainName is not null) { throw VirtualExpression(); }
         var expression = declaration ?? SqlPersistedExpression.Load(column.Generation!.Text, column.Name);

@@ -3,6 +3,8 @@ on:
   push:
     paths:
       - 'extensions/VisualStudioCode/**'
+      - 'assets/branding/nuget/**'
+      - 'scripts/Test-CohesionVsix.ps1'
       - 'tooling/Ide/**'
       - 'libraries/Connections/Assimalign.Cohesion.Connections.Tcp/**'
       - 'resources/Database/**'
@@ -22,6 +24,8 @@ on:
   pull_request:
     paths:
       - 'extensions/VisualStudioCode/**'
+      - 'assets/branding/nuget/**'
+      - 'scripts/Test-CohesionVsix.ps1'
       - 'tooling/Ide/**'
       - 'libraries/Connections/Assimalign.Cohesion.Connections.Tcp/**'
       - 'resources/Database/**'
@@ -38,6 +42,14 @@ on:
       - 'Directory.Build.targets'
       - 'tooling/Directory.Build.*'
       - 'resources/Directory.Build.*'
+  workflow_call:
+    inputs:
+      commit:
+        required: true
+        type: string
+      marketplace_version:
+        required: true
+        type: string
   workflow_dispatch:
     inputs:
       all-os:
@@ -49,13 +61,13 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
+  group: extension-vscode-${{ (inputs.commit || github.ref == 'refs/heads/main') && github.run_id || github.ref }}
   cancel-in-progress: true
 
 jobs:
   build:
     name: "${{ github.workflow }} [${{ matrix.os }}]"
-    runs-on: ${{ fromJSON(vars.CI_RUNNERS || '{}')[matrix.os] || matrix.os }}
+    runs-on: ${{ inputs.commit && matrix.os || fromJSON(vars.CI_RUNNERS || '{}')[matrix.os] || matrix.os }}
     timeout-minutes: 60
     defaults:
       run:
@@ -65,18 +77,20 @@ jobs:
       fail-fast: false
       matrix:
         # Native runners exercise both the extension and the executable for each VSIX.
-        os: ${{ fromJSON((github.ref == 'refs/heads/main' || inputs.all-os) && '["ubuntu-latest","ubuntu-24.04-arm","windows-latest","windows-11-arm","macos-latest","macos-15-intel"]' || '["ubuntu-latest","ubuntu-24.04-arm"]') }}
+        os: ${{ fromJSON((inputs.commit || github.ref == 'refs/heads/main' || inputs.all-os) && '["ubuntu-latest","ubuntu-24.04-arm","windows-latest","windows-11-arm","macos-latest","macos-15-intel"]' || '["ubuntu-latest","ubuntu-24.04-arm"]') }}
         # The release inventory tracks the .NET project packaged by the npm build.
         projects: ['Assimalign.Cohesion.Ide.Host']
     env:
       area: 'tooling'
       category: 'Ide'
       project: ${{ matrix.projects }}
+      COHESION_MARKETPLACE_VERSION: ${{ inputs.marketplace_version }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          ref: ${{ inputs.commit || github.sha }}
 
       - name: Install the repository SDK
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
@@ -103,12 +117,25 @@ jobs:
 
       - name: Build repository tasks and prepare the SampleHost SDK and runtime packs
         working-directory: .
-        run: ./scripts/Install-Local.ps1 -Configuration Release -SkipLibraries
+        # A stable release has no .local version. Use the clean-runner fixture bootstrap.
+        run: ./scripts/Install-Local.ps1 -Configuration Release -SkipLibraries -UseCanonicalVersion:([bool]$env:COHESION_MARKETPLACE_VERSION)
 
-      - name: Publish the native host
-        env: &host
+      - name: Package the native host and extension
+        id: package
+        env:
           COHESION_IDE_HOST_PROJECT: ../../${{ env.area }}/${{ env.category }}/${{ env.project }}/src/${{ env.project }}.csproj
-        run: npm run publish-host
+        run: |
+          $target = node -p "process.platform + '-' + process.arch"
+          $version = $env:COHESION_MARKETPLACE_VERSION
+          if (!$version) { $version = (Get-Content package.json -Raw | ConvertFrom-Json).version }
+          npm run package -- --target $target
+          if ($LASTEXITCODE -ne 0) { throw "Packaging $target failed." }
+
+          $path = "cohesion-vscode-$target-$version.vsix"
+          ../../scripts/Test-CohesionVsix.ps1 -Path $path -Version $version -Target $target
+          [IO.Compression.ZipFile]::ExtractToDirectory((Resolve-Path $path).Path, "$env:RUNNER_TEMP/vsix")
+          "target=$target" >> $env:GITHUB_OUTPUT
+          "path=$path" >> $env:GITHUB_OUTPUT
 
       - name: Set the VS Code test version
         run: Get-Content tests/vscode-test.env >> $env:GITHUB_ENV
@@ -119,23 +146,22 @@ jobs:
           path: extensions/VisualStudioCode/.vscode-test
           key: vscode-test-${{ runner.os }}-${{ runner.arch }}-${{ env.VSCODE_TEST_VERSION }}
 
+      # npm test compiled the tests. Run them against the unpacked VSIX, including its own host.
       - name: VS Code end-to-end tests
         timeout-minutes: 15
+        env:
+          COHESION_VSCODE_EXTENSION_PATH: ${{ runner.temp }}/vsix/extension
         run: |
           if ($IsLinux) {
-            xvfb-run -a npm run test:e2e
+            xvfb-run -a node tests/launch.mjs
           } else {
-            npm run test:e2e
+            node tests/launch.mjs
           }
-
-      - name: Package the platform VSIX
-        env: *host
-        run: npm run package -- --target $(node -p "process.platform + '-' + process.arch")
 
       - name: Upload the VSIX
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: Cohesion-VSCode-${{ matrix.os }}
-          path: extensions/VisualStudioCode/*.vsix
+          name: Cohesion-VSCode-${{ inputs.commit && steps.package.outputs.target || matrix.os }}
+          path: extensions/VisualStudioCode/${{ steps.package.outputs.path }}
           if-no-files-found: error
           retention-days: 7

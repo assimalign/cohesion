@@ -1199,6 +1199,7 @@ internal sealed partial class SqlPlanExecutor
     internal static IReadOnlyList<string> ValidateCheck(SqlExpression expression, SqlCatalogTable table, Collation defaultCollation,
         SqlFunctionEnvironment functions, SqlBindingContext bindingContext = SqlBindingContext.Table, bool validateQualifiers = true)
     {
+        SqlPlanner.RefuseStoredArray(expression, table.Columns);
         var scope = new SqlExpressionEvaluator(table.Columns, null, defaultCollation: defaultCollation, functions: functions,
             bindingContext: bindingContext, foldConstants: false);
         SqlPlanner.ValidateExpression(expression, scope);

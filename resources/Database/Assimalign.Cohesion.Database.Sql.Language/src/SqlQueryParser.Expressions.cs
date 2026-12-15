@@ -693,6 +693,24 @@ public sealed partial class SqlQueryParser
         }
     }
 
+    private SqlExpression ParseArray(ref TokenLexer lexer, int start)
+    {
+        Advance(ref lexer);
+        Advance(ref lexer);
+        var elements = new List<SqlExpression>();
+        if (lexer.Current.Type != TokenType.RightBracket)
+        {
+            while (!NestingExceeded)
+            {
+                elements.Add(ParseOperand(ref lexer, OperandRule.Expression));
+                if (lexer.Current.Type != TokenType.Comma) { break; }
+                Advance(ref lexer);
+            }
+        }
+        Expect(ref lexer, TokenType.RightBracket, ErrorMessages.ArrayClosingExpected);
+        return new SqlArrayExpression(elements.AsReadOnly(), Location.Create(1, 1, start, _lastTokenEnd));
+    }
+
     private SqlExpression ParsePrimary(ref TokenLexer lexer)
     {
         var pos = lexer.Current.Position;
@@ -704,6 +722,13 @@ public sealed partial class SqlQueryParser
         if (IsAtEnd(ref lexer))
         {
             return MissingExpression(ref lexer, pos);
+        }
+
+        if (IsWord(ref lexer, "ARRAY"))
+        {
+            var lookahead = lexer;
+            AdvancePastComments(ref lookahead);
+            if (lookahead.Current.Type == TokenType.LeftBracket) { return ParseArray(ref lexer, pos); }
         }
 
         if (IsWord(ref lexer, "NEXT") && StartsNextValue(lexer)) { return ParseNextValue(ref lexer, pos); }

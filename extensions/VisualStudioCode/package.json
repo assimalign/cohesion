@@ -5,6 +5,7 @@
   "publisher": "assimalign",
   "version": "0.1.0",
   "preview": true,
+  "icon": "bin/cohesion.png",
   "license": "MIT",
   "repository": {
     "type": "git",

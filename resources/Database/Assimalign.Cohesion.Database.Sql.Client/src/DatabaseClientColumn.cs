@@ -6,5 +6,6 @@ namespace Assimalign.Cohesion.Database.Sql.Client;
 /// <param name="Name">The column name.</param>
 /// <param name="Type">The column's shared type identity.</param>
 /// <param name="MaxLength">The declared character or binary length; null if unbounded or computed.</param>
-public sealed record DatabaseClientColumn(string Name, DatabaseType Type, int? MaxLength = null);
+/// <param name="ElementType">The element type of an array column.</param>
+public sealed record DatabaseClientColumn(string Name, DatabaseType Type, int? MaxLength = null, DatabaseType? ElementType = null);
 

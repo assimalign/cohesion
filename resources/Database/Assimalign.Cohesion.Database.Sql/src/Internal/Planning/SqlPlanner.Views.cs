@@ -37,6 +37,9 @@ internal sealed partial class SqlPlanner
         declaration.ViewDefinitionBinding = binding;
         var child = declaration.PlanOnce(query);
         var output = declaration.BindDerivedOutput(child, create.View.TableName, create.Columns, query).Columns;
+        if (output.Any(column => column.Type.Type == DatabaseType.Array) ||
+            SqlViewQuery.Nodes(query).Any(node => node is SqlArrayExpression or SqlCastExpression { TargetTypeInfo.Type: DatabaseType.Array }))
+        { throw new SqlPlanningException("CK00001", ErrorMessages.ArrayUnsupported); }
         if (output.Select(column => column.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count() != output.Count) { throw ViewError(ErrorMessages.ViewDuplicateColumns); }
         var expanded = new StringBuilder(text);
         foreach (var edit in binding.Edits.OrderByDescending(pair => pair.Key)) { expanded.Remove(edit.Key, edit.Value.Length).Insert(edit.Key, edit.Value.Text); }
@@ -299,6 +302,7 @@ internal sealed partial class SqlPlanner
     {
         if (ViewDefinitionBinding is not { } binding || source.Table is not { } table) { return; }
         var column = table.Columns[ordinal];
+        if (column.Type.Type == DatabaseType.Array) { throw new SqlPlanningException("CK00001", ErrorMessages.ArrayUnsupported); }
         string identity = SqlObjectIdentity.Column(table.ObjectId, column.Name);
         if (binding.Owner is { } owner && !owner.Dependencies.Contains(identity, StringComparer.OrdinalIgnoreCase))
         { throw new SqlPlanningException("CS03033", string.Format(CultureInfo.CurrentCulture, ErrorMessages.ViewColumnChanged, owner.Schema, owner.Name)); }

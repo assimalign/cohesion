@@ -396,6 +396,7 @@ internal sealed class KeyValueDatabaseServerSession : DatabaseServerSession
     {
         ProtocolExecuteMessage message = ProtocolExecuteMessage.Decode(frame.Payload.Span);
         Dictionary<string, object?>? parameters = null;
+        bool containsArray = false;
 
         if (message.Parameters.Count > 0)
         {
@@ -406,6 +407,7 @@ internal sealed class KeyValueDatabaseServerSession : DatabaseServerSession
                 try
                 {
                     parameters[name] = DatabaseValueCodec.DecodeComponent(encoded);
+                    containsArray |= encoded[0] == (byte)DatabaseType.Array;
                 }
                 catch (DatabaseTypeException exception)
                 {
@@ -420,6 +422,8 @@ internal sealed class KeyValueDatabaseServerSession : DatabaseServerSession
 
         try
         {
+            // The wire type is forbidden even when the command never binds this name.
+            if (containsArray) { throw DatabaseException.CreateKeyValueVectorFailure(); }
             // The wire reports empty text as a coded statement parse failure. The internal text
             // entry retains its existing argument-validation and cancellation precedence.
             result = string.IsNullOrWhiteSpace(message.Statement)
@@ -468,7 +472,10 @@ internal sealed class KeyValueDatabaseServerSession : DatabaseServerSession
 
                     for (int ordinal = 0; ordinal < row.FieldCount; ordinal++)
                     {
-                        DatabaseValueCodec.Append(rowWriter, row.GetValue(ordinal));
+                        var value = row.GetValue(ordinal);
+                        if (value is Array and not byte[]) { throw DatabaseException.CreateKeyValueVectorFailure(); }
+                        if (value is byte[] bytes) { rowWriter.AppendBinary(bytes); }
+                        else { DatabaseValueCodec.Append(rowWriter, value); }
                     }
 
                     await WriteFrameAsync((ProtocolMessageType)KeyValueProtocolMessageType.ResultRow, rowWriter.ToArray(), cancellationToken).ConfigureAwait(false);

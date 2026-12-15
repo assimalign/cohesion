@@ -23,7 +23,8 @@ internal static class GraphRequestEncoder
                 if (value is System.Collections.IList and not byte[] or IReadOnlyDictionary<string, object?>)
                 { throw new GraphClientException(ProtocolErrorCode.ExecutionFailure, ErrorMessages.CompositeCapabilityRequired); }
                 writer.Reset();
-                DatabaseValueCodec.Append(writer, value);
+                if (value is byte[] bytes) { writer.AppendBinary(bytes); }
+                else { DatabaseValueCodec.Append(writer, value); }
                 encoded.Add(name, writer.ToArray());
             }
         }
