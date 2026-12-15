@@ -34,7 +34,7 @@ not an edge.
 | Library areas | 21 |
 | Resource areas | 18 |
 | Declared project references | 596 |
-| Declared shared-source links | 87 |
+| Declared shared-source links | 89 |
 
 ## Ambiguous project names
 

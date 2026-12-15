@@ -58,7 +58,7 @@ public sealed partial class DocumentCatalog
     /// <returns>The database's metadata catalog.</returns>
     /// <exception cref="ArgumentNullException">An argument is null.</exception>
     /// <exception cref="DocumentCatalogException">Persisted catalog metadata is malformed or unsupported.</exception>
-    /// <exception cref="IndexFormatException">An index tree is in another B-tree page format.</exception>
+    /// <exception cref="IndexFormatException">A tree or full-text index uses an unsupported page format.</exception>
     /// <exception cref="StorageCorruptionException">A registration or unknown index-owner page fails integrity verification.</exception>
     public static DocumentCatalog Open(DocumentStorage storage, TransactionCoordinator coordinator)
     {
@@ -111,17 +111,14 @@ public sealed partial class DocumentCatalog
     }
 
     /// <summary>
-    /// Checks that every index tree the storage registers is in the B-tree page format
-    /// this engine reads (<see cref="BTreeIndexManager.FormatVersion"/>), reading
-    /// metadata kind/version headers, registrations and each tree's root page. An engine calls it before the
-    /// coordinator's recovery scrub, so a database whose indexes it cannot read is
-    /// refused before anything is written to it; <see cref="Open"/> checks again as it
-    /// attaches the trees. Registration records carry no MVCC stamps, so they read the
-    /// same before and after the scrub.
+    /// Checks catalog headers, index registrations and the formats of live B+Trees
+    /// and full-text indexes. The engine calls this before recovery writes any pages.
+    /// <see cref="Open"/> checks again as it attaches the indexes. Registration records
+    /// carry no MVCC stamps, so they read the same before and after the recovery scrub.
     /// </summary>
     /// <param name="storage">The storage that holds the index registrations and trees.</param>
     /// <exception cref="ArgumentNullException"><paramref name="storage"/> is null.</exception>
-    /// <exception cref="IndexFormatException">An index tree is in another B-tree page format.</exception>
+    /// <exception cref="IndexFormatException">A tree or full-text index uses an unsupported page format.</exception>
     /// <exception cref="DocumentCatalogException">A metadata header or index registration is malformed or unsupported.</exception>
     public static void EnsureIndexFormat(DocumentStorage storage)
     {
@@ -146,7 +143,9 @@ public sealed partial class DocumentCatalog
                 }
             }
         }
-        BTreeIndexManager.EnsureFormat(storage, registrations.Where(entry => entry.Registration.RootPageId > 0).Select(entry => entry.Registration));
+        var live = registrations.Where(entry => entry.Registration.RootPageId > 0).Select(entry => entry.Registration);
+        BTreeIndexManager.EnsureFormat(storage, live.Where(item => item.Definition.Kind == IndexKind.BTree));
+        PostingIndexManager.EnsureFormat(storage, live.Where(item => item.Definition.Kind == IndexKind.Posting).Select(PostingRegistration));
     }
 
     /// <summary>Finds a collection visible through a snapshot.</summary>
@@ -361,7 +360,8 @@ public sealed partial class DocumentCatalog
     /// <exception cref="ArgumentNullException"><paramref name="context"/> is null.</exception>
     /// <exception cref="ArgumentException">The document identity, name, or length is invalid.</exception>
     /// <exception cref="InvalidOperationException"><paramref name="context"/> is not active.</exception>
-    /// <exception cref="DocumentCatalogException">An indexed scalar of the document encodes beyond the index key limit.</exception>
+    /// <exception cref="DocumentCatalogException">An indexed scalar, full-text term or text vector exceeds
+    /// its index limit, or the required analyzer is unavailable.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled before the physical application.</exception>
     /// <exception cref="TransactionAbortedException">The transaction ended, or its end began, before the mutation was applied.</exception>
     public async ValueTask SaveDocumentAsync(DocumentCatalogEntry document, TransactionContext context, CancellationToken cancellationToken = default)
@@ -389,6 +389,7 @@ public sealed partial class DocumentCatalog
     /// <returns>A task representing the operation.</returns>
     /// <remarks>The caller tombstones the content chain in the same logical transaction.</remarks>
     /// <exception cref="ArgumentNullException"><paramref name="name"/> or <paramref name="context"/> is null.</exception>
+    /// <exception cref="DocumentCatalogException">The catalog cannot extract the existing document's index keys or full-text terms.</exception>
     /// <exception cref="InvalidOperationException"><paramref name="context"/> is not active.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled before the physical application.</exception>
     /// <exception cref="TransactionAbortedException">The transaction ended, or its end began, before the mutation was applied.</exception>

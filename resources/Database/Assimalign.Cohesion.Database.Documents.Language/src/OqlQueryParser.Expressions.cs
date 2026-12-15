@@ -340,10 +340,17 @@ public sealed partial class OqlQueryParser
                 List<OqlExpression> arguments = [];
                 if (Current.Type != TokenType.RightParen)
                 {
-                    do { arguments.Add(ParseExpression()); } while (!Failed && Take(TokenType.Comma));
+                    do
+                    {
+                        var argument = Current;
+                        arguments.Add(function == "SEARCH" && arguments.Count == 2 ? SearchOption("index") : ParseExpression());
+                        if (!Failed && function == "SEARCH" && arguments.Count == 2 &&
+                            arguments[1] is not (OqlLiteralExpression { Value: string } or OqlParameterExpression))
+                        { Error("CD02029", ErrorMessages.SearchArgument, argument); }
+                    } while (!Failed && Take(TokenType.Comma));
                 }
 
-                Expect(TokenType.RightParen, "')'");
+                if (!Failed) { Expect(TokenType.RightParen, "')'"); }
                 var definition = OqlFunctions.Find(function);
                 if (!Failed && definition is null && !_allowUnregisteredFunctions)
                 {
@@ -425,6 +432,32 @@ public sealed partial class OqlQueryParser
         }
         Error("CD00002", ErrorMessages.OqlQueryParserParsePrimaryVoid7, start);
         return new OqlLiteralExpression(null, Span(start, start));
+    }
+
+    // Double quotes denote strings only in these two JSON option objects.
+    private OqlObjectExpression SearchOption(string key)
+    {
+        var start = Current;
+        if (Take(TokenType.LeftBrace) && StringValue() is string name && name == key && Take(TokenType.Colon))
+        {
+            var token = Current;
+            if (StringValue() is string value && Take(TokenType.RightBrace))
+            {
+                var literal = new OqlLiteralExpression(value, Span(token, token));
+                return new OqlObjectExpression([new(key, literal)], Span(start, Previous));
+            }
+        }
+        Error("CD02029", string.Format(CultureInfo.CurrentCulture, ErrorMessages.SearchOption, key), Current);
+        return new OqlObjectExpression([], Span(start, start));
+
+        string? StringValue()
+        {
+            var token = Current;
+            if (Take(TokenType.String)) { return Unquote(token.Text); }
+            if (Take(TokenType.QuotedIdentifier))
+            { return token.Text[1..^1].Replace("\"\"", "\"", StringComparison.Ordinal); }
+            return null;
+        }
     }
 
     private OqlPathExpression ParseDocumentPath()
