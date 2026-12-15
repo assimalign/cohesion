@@ -57,7 +57,6 @@ internal sealed class BlockingOutputListener : DuplexConnectionListener
         private readonly TaskCompletionSource _blocked = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly TaskCompletionSource _aborted = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly TaskCompletionSource _released = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        private Action? _nextInputRead;
         private int _aborts;
         private int _disposals;
         private int _pendingOperations;
@@ -78,6 +77,7 @@ internal sealed class BlockingOutputListener : DuplexConnectionListener
         internal int Disposals => Volatile.Read(ref _disposals);
         internal int PendingOperations => Volatile.Read(ref _pendingOperations);
         internal int Flushes => Volatile.Read(ref _flushes);
+        internal Action<int>? AfterFlush { get; set; }
         internal int Completions => Volatile.Read(ref _completions);
         internal bool FlushTokenCanBeCanceled { get; private set; }
         public override ConnectionId Id => _inner.Id;
@@ -106,8 +106,6 @@ internal sealed class BlockingOutputListener : DuplexConnectionListener
         }
 
         internal void ReleaseOutput() => _released.TrySetResult();
-
-        internal void ObserveNextInputRead(Action observe) => Volatile.Write(ref _nextInputRead, observe);
 
         private async Task BlockAsync(CancellationToken cancellationToken = default)
         {
@@ -139,7 +137,6 @@ internal sealed class BlockingOutputListener : DuplexConnectionListener
                 {
                     throw new ObjectDisposedException("Controlled closed transport");
                 }
-                Interlocked.Exchange(ref _owner._nextInputRead, null)?.Invoke();
                 return _inner.ReadAsync(cancellationToken);
             }
         }
@@ -167,7 +164,8 @@ internal sealed class BlockingOutputListener : DuplexConnectionListener
             public override async ValueTask<FlushResult> FlushAsync(CancellationToken cancellationToken = default)
             {
                 _owner.FlushTokenCanBeCanceled = cancellationToken.CanBeCanceled;
-                if (Interlocked.Increment(ref _owner._flushes) == Math.Abs(_blockedFlush))
+                int flush = Interlocked.Increment(ref _owner._flushes);
+                if (flush == Math.Abs(_blockedFlush))
                 {
                     await _owner.BlockAsync(_blockedFlush < 0 ? cancellationToken : CancellationToken.None);
                     if (!_continueAfterRelease)
@@ -175,7 +173,9 @@ internal sealed class BlockingOutputListener : DuplexConnectionListener
                         throw new ConnectionAbortedException("The controlled transport was aborted during its flush.");
                     }
                 }
-                return await _inner.FlushAsync(cancellationToken);
+                var result = await _inner.FlushAsync(cancellationToken);
+                _owner.AfterFlush?.Invoke(flush);
+                return result;
             }
 
             public override async ValueTask CompleteAsync(Exception? exception = null)

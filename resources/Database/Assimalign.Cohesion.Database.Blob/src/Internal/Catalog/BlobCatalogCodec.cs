@@ -63,26 +63,25 @@ internal static class BlobCatalogCodec
     {
         try
         {
-            // Decode from the existing record buffer, including the variable-length fields.
-            ReadBytes(ref bytes, RecordVersionStamp.HeaderSize);
-            byte kind = ReadBytes(ref bytes, sizeof(byte))[0];
-            byte version = ReadBytes(ref bytes, sizeof(byte))[0];
+            // The storage read already owns a copy. Consume it in place, in BinaryWriter order.
+            var header = Take(ref bytes, RecordVersionStamp.HeaderSize + 2);
+            byte kind = header[^2];
+            byte version = header[^1];
             if (version != 1)
             {
                 throw new BlobCatalogException("CB06006", string.Format(CultureInfo.CurrentCulture,
                     ErrorMessages.CatalogFormatUnsupported, version)) { IsFormatRefusal = true };
             }
-            const int identityLength = 16;
-            if (bytes.Length < identityLength)
+            if (bytes.Length < 16)
             {
                 throw new BlobCatalogException("CB06006", ErrorMessages.BlobCatalogCodecDecodeBlobCatalog);
             }
-            var id = new Guid(ReadBytes(ref bytes, identityLength));
+            var id = new Guid(Take(ref bytes, 16));
             string name = ReadString(ref bytes) ?? throw new BlobCatalogException("CB06006", ErrorMessages.BlobCatalogCodecDecodeBlobCatalog2);
             CatalogRecord result;
             if (kind == 1)
             {
-                var owner = (DatabaseObjectOwner)ReadBytes(ref bytes, sizeof(byte))[0];
+                var owner = (DatabaseObjectOwner)Take(ref bytes, 1)[0];
                 string? schema = ReadString(ref bytes);
                 if (owner is not (DatabaseObjectOwner.Adhoc or DatabaseObjectOwner.Schema)
                     || (owner == DatabaseObjectOwner.Schema && string.IsNullOrWhiteSpace(schema)))
@@ -93,13 +92,13 @@ internal static class BlobCatalogCodec
             }
             else if (kind == 2)
             {
-                long length = BinaryPrimitives.ReadInt64LittleEndian(ReadBytes(ref bytes, sizeof(long)));
+                long length = BinaryPrimitives.ReadInt64LittleEndian(Take(ref bytes, sizeof(long)));
                 string? contentType = ReadString(ref bytes);
-                ulong etag = BinaryPrimitives.ReadUInt64LittleEndian(ReadBytes(ref bytes, sizeof(ulong)));
+                ulong etag = BinaryPrimitives.ReadUInt64LittleEndian(Take(ref bytes, sizeof(ulong)));
                 var created = ReadTime(ref bytes);
                 var modified = ReadTime(ref bytes);
-                uint checksum = BinaryPrimitives.ReadUInt32LittleEndian(ReadBytes(ref bytes, sizeof(uint)));
-                ulong head = BinaryPrimitives.ReadUInt64LittleEndian(ReadBytes(ref bytes, sizeof(ulong)));
+                uint checksum = BinaryPrimitives.ReadUInt32LittleEndian(Take(ref bytes, sizeof(uint)));
+                ulong head = BinaryPrimitives.ReadUInt64LittleEndian(Take(ref bytes, sizeof(ulong)));
                 if (length < 0 || ((length == 0) != (head == 0)))
                 {
                     throw new BlobCatalogException("CB06006", ErrorMessages.BlobCatalogCodecDecodeBlobCatalog4);
@@ -134,20 +133,17 @@ internal static class BlobCatalogCodec
         writer.Write(bytes);
     }
 
-    private static ReadOnlySpan<byte> ReadBytes(ref ReadOnlySpan<byte> bytes, int length)
+    private static ReadOnlySpan<byte> Take(ref ReadOnlySpan<byte> bytes, int count)
     {
-        if (length > bytes.Length)
-        {
-            throw new EndOfStreamException();
-        }
-        var field = bytes[..length];
-        bytes = bytes[length..];
+        if (bytes.Length < count) { throw new EndOfStreamException(); }
+        var field = bytes[..count];
+        bytes = bytes[count..];
         return field;
     }
 
     private static string? ReadString(ref ReadOnlySpan<byte> bytes)
     {
-        int length = BinaryPrimitives.ReadInt32LittleEndian(ReadBytes(ref bytes, sizeof(int)));
+        int length = BinaryPrimitives.ReadInt32LittleEndian(Take(ref bytes, sizeof(int)));
         if (length == -1)
         {
             return null;
@@ -156,7 +152,7 @@ internal static class BlobCatalogCodec
         {
             throw new BlobCatalogException("CB06006", ErrorMessages.BlobCatalogCodecReadStringBlobCatalog);
         }
-        return _utf8.GetString(ReadBytes(ref bytes, length));
+        return _utf8.GetString(Take(ref bytes, length));
     }
 
     private static void WriteTime(BinaryWriter writer, DateTimeOffset time)
@@ -167,8 +163,8 @@ internal static class BlobCatalogCodec
 
     private static DateTimeOffset ReadTime(ref ReadOnlySpan<byte> bytes)
     {
-        var utc = new DateTimeOffset(BinaryPrimitives.ReadInt64LittleEndian(ReadBytes(ref bytes, sizeof(long))), TimeSpan.Zero);
-        short offsetMinutes = BinaryPrimitives.ReadInt16LittleEndian(ReadBytes(ref bytes, sizeof(short)));
-        return utc.ToOffset(TimeSpan.FromMinutes(offsetMinutes));
+        long ticks = BinaryPrimitives.ReadInt64LittleEndian(Take(ref bytes, sizeof(long)));
+        short minutes = BinaryPrimitives.ReadInt16LittleEndian(Take(ref bytes, sizeof(short)));
+        return new DateTimeOffset(ticks, TimeSpan.Zero).ToOffset(TimeSpan.FromMinutes(minutes));
     }
 }
