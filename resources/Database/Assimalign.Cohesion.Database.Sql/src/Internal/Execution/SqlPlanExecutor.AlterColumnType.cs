@@ -42,7 +42,7 @@ internal sealed partial class SqlPlanExecutor
             if (index.PredicateColumns.Contains(column.Name, StringComparer.OrdinalIgnoreCase))
             { throw new SqlPlanningException("CS03083", string.Format(CultureInfo.CurrentCulture, ErrorMessages.PartialPredicateTypeChange, column.Name, index.Name)); }
             if (index.ColumnNames.Contains(column.Name, StringComparer.OrdinalIgnoreCase) &&
-                column.Type.Type is DatabaseType.String or DatabaseType.Character &&
+                (column.Type.ElementType ?? column.Type).Type is DatabaseType.String or DatabaseType.Character &&
                 !(column.Collation ?? _catalog.DefaultCollation).IsIndexBacked)
             {
                 throw new SqlExecutionException(SqlExecutionException.UnsupportedCode,
@@ -136,18 +136,7 @@ internal sealed partial class SqlPlanExecutor
                 {
                     var source = child.Columns[FindColumnOrdinal(child, constraint.Columns[i])];
                     var target = parent.Columns[FindColumnOrdinal(parent, constraint.ReferencedColumns![i])];
-                    // Match the engine's FK declaration compatibility contract.
-                    if (source.Type.Type != target.Type.Type)
-                    {
-                        throw new SqlExecutionException(SqlExecutionException.DatatypeMismatchCode,
-                            string.Format(CultureInfo.CurrentCulture, ErrorMessages.ForeignKeyColumnTypes, constraint.Name));
-                    }
-                    if (source.Type.Type is DatabaseType.String or DatabaseType.Character &&
-                        (source.Collation ?? _catalog.DefaultCollation) != (target.Collation ?? _catalog.DefaultCollation))
-                    {
-                        throw new SqlExecutionException(SqlExecutionException.CollationMismatchCode,
-                            string.Format(CultureInfo.CurrentCulture, ErrorMessages.ForeignKeyColumnCollations, constraint.Name));
-                    }
+                    ValidateReferenceTypes(source, target, constraint.Name);
                 }
             }
         }

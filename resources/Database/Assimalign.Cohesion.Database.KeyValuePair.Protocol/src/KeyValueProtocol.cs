@@ -7,8 +7,11 @@ public static partial class KeyValueProtocol
 {
     /// <summary>Gets the family bound to every KeyValuePair protocol connection.</summary>
     public static ProtocolMessageFamily Family { get; } = new("KeyValuePair",
-        [new ProtocolCapability("keyvaluepair.function-list", (byte)KeyValueProtocolMessageType.ListFunctions)], null,
-        5, 6, 7, 8, 9, (byte)KeyValueProtocolMessageType.ListFunctions);
+        [
+            new ProtocolCapability("keyvaluepair.function-list", (byte)KeyValueProtocolMessageType.ListFunctions),
+            new ProtocolCapability("keyvaluepair.statistics", (byte)KeyValueProtocolMessageType.Statistics),
+        ], null,
+        5, 6, 7, 8, 9, (byte)KeyValueProtocolMessageType.ListFunctions, (byte)KeyValueProtocolMessageType.Statistics);
 
     extension(ProtocolMessageType)
     {

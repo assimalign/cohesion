@@ -70,6 +70,168 @@ The engine reads the row to recover original elements from a lossy key.
 Hash joins, grouping, DISTINCT and set operations use the same scalar
 comparison and hashing rules for each element.
 
+## Collecting arrays and scanning their elements
+
+The reference is PostgreSQL [REL_16_15](https://github.com/postgres/postgres/tree/REL_16_15/src/backend).
+The transition and final functions in `utils/adt/array_userfuncs.c` retain
+NULL inputs and distinguish a missing transition state from an empty array.
+`SqlArrayAggregateFunction` resolves the input descriptor before the first
+row. A non-strict accumulator starts a builder on the first accepted row.
+The grouping and window operators perform FILTER, duplicate elimination
+and ordering just as they do for JSON aggregates. DISTINCT without explicit
+ordering sorts the retained argument slot. In growing window frames each
+snapshot has independent storage. Replacing a frame releases its builder.
+
+`SqlSubqueryExpression.IsArray` selects array reduction for a one-column
+subquery. The same scope walk, slot numbering and execution frames as a
+scalar subquery preserve correlation. This reduction reads all output rows
+after sorting and pagination and returns an empty typed array on zero rows.
+It never uses the scalar two-row shortcut. Array arguments and projected
+array columns would require a second dimension and fail with CS02096.
+
+Both reductions share `SqlArrayOperations.Result`. It checks CK02007 before
+growth, charges each visit and reserves the retained payload, backing slots,
+replacement capacity and final snapshot against the statement grant.
+Interleaved groups release their own byte counts. The surrounding frame or
+result owns each completed value and statement teardown releases outstanding
+reservations on cancellation or failure. Exceeding the grant reports CS05067.
+
+The function registry binds `unnest` to one nullable column per array,
+including each element's type modifiers and collation. The scan advances
+the inputs in lockstep, padding exhausted arrays with NULL until the longest
+one ends. This follows `array_unnest` in `utils/adt/arrayfuncs.c` and the
+multi-argument expansion in `parser/parse_clause.c`. One ordinality counter
+belongs to the combined scan. Placement follows the FROM-only subset of
+`parser/parse_func.c`. The plan cache admits only ordinary table references
+in FROM and JOIN, so these scans rebind on each execution.
+
+The positional ARE matcher supplies both captures and split offsets for
+`regexp_match`, `regexp_matches`, `regexp_split_to_array` and
+`regexp_split_to_table`. One cursor holds the encoded subject and scalar
+offset vector under the regex cache's grant. Its work counter survives
+suspension while a nested scan uses the same cache. The split cursor follows
+`setup_regexp_matches` in `utils/adt/regexp.c` for zero-width separators.
+Both set forms stream through the existing lateral and independent scans.
+
+No null rejection or partial-index implication is inferred from these forms.
+For immutable index predicates and scalar SQL bodies a row-local
+`ARRAY(SELECT expression)` can use the existing singleton constructor.
+More general array queries use the query scope of a view or SQL function
+and remain forbidden in index definitions, CHECK, DEFAULT and generation.
+Catalog, storage and wire representations are unchanged.
+
+## Array subscripts, predicates and functions
+
+Subscripts and quantified comparisons have separate language and bound nodes.
+Array construction, type names, and quantified subqueries keep their own grammar.
+The new nodes expose their children to validation, correlation, aggregation,
+ordering and the mirrored migration walk. Slice bounds clamp to the value's
+one-based extent. Array subscripts and search use PostgreSQL
+[REL_16_15](https://github.com/postgres/postgres/tree/REL_16_15) as the reference.
+A separate pair of PostgreSQL fixture files covers scalar types, array states,
+mixed numeric types, the comparison folds and JSONB text-array key operands.
+
+The binder resolves the array element type and binds comparison collation once.
+Containment and overlap reuse scalar identity and ignore NULL elements during
+matching. Quantified comparisons stop after the first deciding comparison and
+return the empty OR or AND identity before applying scalar NULL propagation.
+`= ANY (array)` is residual. The existing seek paths use a single equality
+prefix or range, and a separate ordinary comparison can still choose one.
+No seek key is derived from the current array parameter. The array functions
+register in the scalar library. Their binding retains the resolved element type
+even when the runtime array and all appended or prepended elements are NULL.
+An explicit NULL start raises CS02099 (22004) when `array_position` reaches
+its start argument.
+
+Partial-index implication accepts structural identity after column binding.
+Constructors, subscript bounds, collation, resolved element types, function forms
+and quantifiers participate in identity. Array predicates provide no inferred
+range or containment relationship. A mandatory restriction can prove that a
+nullable input contributes no passing null-extended row under these rules.
+
+| Expression | NULL rejection when a source operand becomes NULL |
+| --- | --- |
+| `@>`, `<@`, `&&`, JSONB `?`, `?\|`, `?&` | Either operand. |
+| `x op ANY (a)`, `x op SOME (a)` | Both array and scalar positions. An empty array still gives false with a NULL scalar. |
+| `x op ALL (a)` | Array position. An empty array gives true even with a NULL scalar. |
+| `a[i]` and `a[i:j]` | The array and each supplied bound propagate NULL through a strict comparison or IS NOT NULL. |
+| Array `\|\|` | Either operand can be NULL and yield a present array. Two null-extended array operands produce NULL. |
+
+The flat two-input LEFT path can become INNER when the complete WHERE term
+proves rejection and evaluating the absent row has no other work that could
+fail. The simplification recognizes direct strict and quantified comparisons and
+simple subscript or same-column array-concat NULL tests. More complex Boolean
+terms, potentially failing comparands and normalized join trees keep their
+written boundary. This preserves work and errors that evaluating a synthesized
+row could otherwise expose.
+
+Result construction charges the existing scalar statement ledger for work,
+live buffers and the result. The count check uses CK02007, grant exhaustion
+uses CS05067 and excessive scanning work uses CS05094. The builder observes
+cancellation while examining or copying elements, and releases temporary grants
+on completion or failure. The row collector or consumer owns a returned value.
+Storage format 44 and the existing array cell and catalog descriptors carry the
+results.
+
+## Persisted array expressions
+
+`SqlPersistedExpression` renders the existing expression nodes and reparses
+their canonical text. The CHECK, DEFAULT and STORED generation binders apply
+their own scope and volatility checks. They bind recorded calls again when
+opening the table. Rebinding a CHECK preserves the distinction between a
+declaration restriction and an invalid stored expression. VIRTUAL generation
+retains its array restriction. The frozen value of an added array column uses
+a quoted array literal with SQL apostrophes doubled. The missing-value binder
+uses the full element descriptor. A later SET DEFAULT affects new rows only.
+
+A view freezes the derived column descriptor, including its element and
+modifiers. Both expansion and replacement compare the complete output type.
+The normal view expansion path supplies column dependencies and plan validity.
+SQL function records use canonical type names. Overload identities append
+`[]` to the numeric element type identity, keeping scalar identities unchanged.
+Widening an array argument considers the element type. Recorded calls select
+the same overload after a closer overload is added. No CHECK feeds predicate
+implication, NULL rejection or the plan cache.
+
+### Type changes and publication
+
+The assignment check in `SqlPlanner` follows PostgreSQL REL_16_15
+[`ATPrepAlterColumnType`](https://github.com/postgres/postgres/blob/REL_16_15/src/backend/commands/tablecmds.c#L12451).
+An array source carries its element descriptor from the old column or the
+bound USING expression. Binding checks the element cast before scanning rows,
+even when the input is empty. A default undergoes its own assignment check.
+The existing scalar cast slots describe the target element. Array binding
+selects the explicit BOOLEAN and INTEGER conversions and distinguishes JSON
+from JSONB extraction according to [pg_cast.dat](https://github.com/postgres/postgres/blob/REL_16_15/src/include/catalog/pg_cast.dat).
+`SqlCastConverter`
+converts non-NULL elements in order and enforces the target modifiers. Array
+input and output to text use the array grammar and formatter.
+
+A changed element descriptor forces the shared table rewrite. The exclusive
+lock, candidate owner, index rebuild, constraint checks, publication and
+reclamation follow the scalar path. Any conversion error abandons the candidate.
+The crash-image test exercises INT[] to BIGINT[] with a default, CHECK and
+unique key across copy checkpoints, cancellation and publication. Each recovered
+image has one complete owner and the corresponding rows, descriptor and keys.
+
+### Output and discovery
+
+COPY TO first renders the whole array using the rules of
+[`array_out`](https://github.com/postgres/postgres/blob/REL_16_15/src/backend/utils/adt/arrayfuncs.c#L1041).
+`SqlCopyEncoder` then escapes the field for
+[text or CSV](https://github.com/postgres/postgres/blob/REL_16_15/src/backend/commands/copyto.c#L995).
+The fixture stores the actual COPY stream as hex, including its last newline.
+The JSON constructor writer visits typed elements directly. Its conversion
+forms share the traversal for [JSON](https://github.com/postgres/postgres/blob/REL_16_15/src/backend/utils/adt/json.c#L712)
+and [JSONB](https://github.com/postgres/postgres/blob/REL_16_15/src/backend/utils/adt/jsonb.c#L1200).
+SQL NULL arrays propagate and NULL elements become JSON null.
+
+The [element_types view](https://github.com/postgres/postgres/blob/REL_16_15/src/backend/catalog/information_schema.sql#L2719)
+supplies the identifier convention. COLUMNS and ELEMENT_TYPES use the same
+captured catalog, live ordinal and scalar metadata functions for both table
+and view rows. No query body needs to execute for discovery. SQL function
+declarations remain visible through COHESION_SCHEMA.FUNCTIONS.
+
 ## Set-operation and nested-loop stage spooling (#1789)
 
 The combined window/set/join, shared-CTE, CTAS and INSERT SELECT corpus pins an independently
@@ -1853,7 +2015,7 @@ owner charges each shared payload once.
 Scalar, EXISTS and IN/quantified subquery caches share this admission path. Plain children
 clear their owned source cells and buffers after copying the cached values, including unread
 EXISTS rows, so completed async frames cannot keep discarded payloads alive across admission. Computed IN-list
-inputs use normal expression evaluation and retention; ARRAY subqueries remain unsupported.
+inputs use normal expression evaluation and retention. An ARRAY subquery retains its completed array as one value.
 Eligible window stages can spool partitions (#1789). Success, refusal and cancellation release the entire grant. Window-free
 queries retain their existing layouts and allocation costs. No public accumulator contract,
 compiled-schema/catalog version or wire format changed.
@@ -2640,9 +2802,9 @@ source, including ordinality if reached. Too many aliases give CS05013.
 ### Built-in function scans
 
 `SqlTableFunctions` maps a FROM-only name to a binder. Each binder supplies
-typed argument expressions, one output type, a forward cursor factory and
-optionally an exact count. This internal registry has one entry,
-`SqlGenerateSeries.Bind`. A NULL argument gives an empty scan. Invalid or
+typed argument expressions, output descriptors, a forward cursor factory
+and optionally an exact count. In addition to the [array and regex scans](#collecting-arrays-and-scanning-their-elements),
+the registry provides `SqlGenerateSeries.Bind`. A NULL series argument gives an empty scan. Invalid or
 ambiguous signatures give CS01095. Integer, BIGINT and NUMERIC arguments
 widen in that order with a default step of one. TIMESTAMP takes a mandatory
 fixed-duration INTERVAL. A zero step gives CS02091 in either direction.
@@ -3345,11 +3507,10 @@ for compared incompatible non-NULL values and left explicit COLLATE precedence.
 The Boolean result carries no text collation. Child width validation reuses CS05013;
 name errors retain CS01015. No diagnostic identity is allocated.
 Query walkers include the body for functions, aggregate levels, CTE reachability,
-view equivalence and provisioning admission. Row values, arrays and the previously
-excluded expression positions stay excluded. ANY/SOME retain their contextual
-vocabulary rows for array refusals and stable persisted identifier quoting, so
-no persisted contract or wire version changes. No public interface, construction
-bridge, assembly grant or project reference is added.
+view equivalence and provisioning admission. The subquery form retains its
+existing position restrictions. ANY and SOME remain contextual names and
+keep their persisted identifier quoting. Array comparisons use a separate
+expression node and the scalar rules described above.
 
 ## WITH RECURSIVE binding and fixpoints (#1719, SQ-R1/SQ-R2)
 
@@ -8903,8 +9064,8 @@ and add it again" as the only remedy.
   as a failure that each use raises, as before. No write, read or DML statement parses
   catalog text or reconverts a literal DEFAULT; `BindCount` lets tests prove it.
 - **Binding is not re-validation.** DDL accepts a CHECK through
-  `SqlPlanExecutor.ValidateCheck`: binding, plus the declaration rules (no casts,
-  no sign over an operand the plan types as non-numeric). Loading binds it through
+  `SqlPlanExecutor.ValidateCheck`. It binds the expression, restricts casts to array
+  expressions and requires numeric operands for signs. Loading binds it through
   `BindPersistedCheck`: columns and collations resolve (`SqlPersistedExpression.Bind`),
   every call binds to its recorded identity and is still Immutable, the predicate is a
   row expression (no parameter, subquery, `*` or aggregate) and a
@@ -9097,8 +9258,8 @@ the in-process message. SQL and Graph compose `CODE: message` for ExecutionFailu
 [negotiated diagnostics](../../Assimalign.Cohesion.Database.Protocol/docs/DESIGN.md#negotiated-statement-diagnostics-1105) add structured delivery.
 
 `QueryLanguageProfile.Functions` lists executable function tokens. SQL resolves the
-five scalar regular-expression names through its catalog as ordinary identifier calls
-and `generate_series` through the internal FROM binder. Recognized non-executing
+seven scalar regular-expression names through its catalog as ordinary identifier calls
+and `generate_series`, `unnest`, `regexp_matches` and `regexp_split_to_table` through the internal FROM binder. Recognized non-executing
 functions live in each language's unsupported vocabulary and report CK00001 at parse time.
 The single function guard in each engine's execution-conformance suite requires live evidence
 for every declared name and rejects evidence for undeclared names. OQL's
@@ -10423,6 +10584,38 @@ method cases in the engine test suite derive their expectations from
 and [SQL behavior evaluation](https://github.com/postgres/postgres/blob/REL_17_11/src/backend/executor/execExprInterp.c).
 
 
+## JSON constructors and aggregates
+
+A SQL/JSON call carries its clauses in the function-call node. The ordinary
+argument, ordering and FILTER walks serve grouping, binding, persisted call
+identities and migration lowering. JSON_ARRAY with a subquery lowers to a
+scalar subquery over JSON_ARRAYAGG. Its derived column list enforces one output
+column after projection expansion.
+
+The function catalog exposes native scalar and aggregate signatures. Binding
+resolves the JSON return family and records the input types and decimal scale
+needed to serialize each argument. Explicit output types use the same
+character width rules as explicit casts. SQL arguments stay in the normal
+execution tree. Parameter contents are never folded into constructor plans.
+The selected aggregate uses the regular grouping and window stages, including
+their ordering, DISTINCT and FILTER paths. Structural comparison includes the
+constructor clauses so that different output and null policies keep separate
+states.
+
+The writer keeps SQL text spelling for JSON results, uses the existing
+normalizer for JSONB results, and tracks coerced keys with ordinal equality
+when uniqueness is requested. A group owns the writer and key set. The
+statement ledger admits builder growth, retained keys, final rendering and
+JSONB normalization scratch. State is released after group completion or
+window frame replacement, and statement teardown releases outstanding charges.
+The normalizer retains its independent per-value admission cap.
+
+The writer reads each SQL array's element descriptor, including its decimal
+scale and JSON identity, and passes elements through scalar serialization. It
+charges each element visit to the statement work limit. The existing builder and
+scalar conversion reservations cover the output and scratch, and array keys
+raise CS02097 when evaluated.
+
 ## JSON access (#1722, SQ-N1)
 
 The existing SqlBinaryExpression gains JsonAccess and JsonTextAccess operators at the
@@ -10643,10 +10836,11 @@ after a match. This work limit is independent of elapsed time and of the
 statement memory grant. Insufficient grant raises CS05067. Existing EXPLAIN
 operators describe scans and filters that consume these Boolean expressions.
 
-The five scalar regex functions register 21 ordinary, strict, immutable catalog
+The seven scalar regex functions register 25 ordinary, strict, immutable catalog
 overloads. The bound call keeps the function's source location. Binding admits
-fixed patterns and flags before opening a scan, and evaluates fully fixed calls
-to check their work and output bounds. Classifying a pattern as fixed may use
+fixed patterns and flags before opening a scan. Calls returning arrays or sets
+evaluate parameter values and build results at execution. The other scalar
+functions also check work and output bounds when all arguments are fixed. Classifying a pattern as fixed may use
 the value produced by ordinary immutable folding. The classifier evaluates
 only built-in immutable operations and standard conversions. At execution, a row-dependent call uses
 the active statement's regex cache, including in a persisted expression. The

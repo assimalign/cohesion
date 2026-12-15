@@ -97,6 +97,7 @@
   <data name="RegexWorkLimit" xml:space="preserve"><value>Regular-expression matching exceeds the work limit for this input and pattern.</value></data>
   <data name="LikeWorkLimit" xml:space="preserve"><value>LIKE with invariant collation exceeded its work limit for the input and pattern. Simplify the pattern or use an index-backed collation.</value></data>
   <data name="RegexFlag" xml:space="preserve"><value>Invalid regular expression option '{0}'.</value></data>
+  <data name="RegexScanArguments" xml:space="preserve"><value>Expected a text subject, pattern and optional flags.</value></data>
   <data name="RegexGlobalFlag" xml:space="preserve"><value>{0} does not support the global option.</value></data>
   <data name="RegexUnsupportedFlag" xml:space="preserve"><value>Regular expression syntax mode '{0}' is unsupported.</value></data>
   <data name="RegexArgument" xml:space="preserve"><value>Invalid value for regular expression parameter '{0}' ({1}).</value></data>
@@ -130,13 +131,13 @@
     <value>JSONB normalization exceeds the work or memory limit for one value.</value>
   </data>
   <data name="JsonbContainmentOperands" xml:space="preserve">
-    <value>Operator {0} requires two JSONB operands.</value>
+    <value>Operator {0} requires two JSONB operands or two arrays of the same element type.</value>
   </data>
   <data name="JsonbExistsOperands" xml:space="preserve">
     <value>Operator {0} requires a JSONB left operand and a text key.</value>
   </data>
   <data name="JsonbKeyArrayOperands" xml:space="preserve">
-    <value>Operator {0} requires a JSONB left operand and a JSONB array of strings and nulls on the right.</value>
+    <value>Operator {0} requires a JSONB left operand and TEXT[] or a JSONB array of strings and nulls on the right.</value>
   </data>
   <data name="JsonPathBudget" xml:space="preserve">
     <value>SQL/JSON work or result exceeds the statement budget.</value>
@@ -318,7 +319,7 @@
   <data name="ForeignKeyColumnTypes" xml:space="preserve"><value>FOREIGN KEY '{0}' requires matching column types.</value></data>
   <data name="ForeignKeyColumnCollations" xml:space="preserve"><value>FOREIGN KEY '{0}' requires matching column collations.</value></data>
   <data name="ForeignKeyUniqueRequired" xml:space="preserve"><value>FOREIGN KEY '{0}' must reference a primary key or unique index.</value></data>
-  <data name="CheckExpressionInvalid" xml:space="preserve"><value>CHECK requires deterministic row expressions without parameters, subqueries, or casts.</value></data>
+  <data name="CheckExpressionInvalid" xml:space="preserve"><value>CHECK requires deterministic row expressions without parameters or subqueries and permits casts only in array expressions.</value></data>
   <data name="CheckFunctionUnsupported" xml:space="preserve"><value>Function '{0}' is not supported in CHECK.</value></data>
   <data name="CheckFunctionVolatility" xml:space="preserve"><value>Function '{0}' is {1}, and a CHECK admits only IMMUTABLE functions. Register the function as SqlFunctionVolatility.Immutable if its result depends on nothing but its arguments.</value></data>
   <data name="PlanNotExecutable" xml:space="preserve"><value>Plan {0} is not executable.</value></data>
@@ -1231,9 +1232,16 @@
   <data name="GeneratedDependency" xml:space="preserve"><value>Column '{0}' is used by generated column '{1}'. Remove the dependent generation first.</value></data>
   <data name="GeneratedReference" xml:space="preserve"><value>Foreign key '{0}' cannot assign generated column '{1}' through a referential action.</value></data>
   <data name="GenerationAssignment" xml:space="preserve"><value>Generated column '{0}' cannot be assigned an expression of type {1} to type {2}.</value></data>
+  <data name="ArrayAggregateUnknown" xml:space="preserve"><value>ARRAY_AGG requires a typed argument.</value></data>
+  <data name="UnnestArguments" xml:space="preserve"><value>UNNEST requires one or more typed arrays.</value></data>
   <data name="ArrayCount" xml:space="preserve"><value>An array can contain at most 65,535 elements.</value></data>
   <data name="InvalidArray" xml:space="preserve"><value>Invalid one-dimensional SQL array or incompatible element type.</value></data>
+  <data name="ArrayJsonCast" xml:space="preserve"><value>Cannot cast an array directly to JSON or JSONB. Use array_to_json or to_json for JSON and to_jsonb for JSONB.</value></data>
+  <data name="JsonArrayCast" xml:space="preserve"><value>Cannot cast JSON or JSONB directly to an array. Construct the array from scalar values with ARRAY(SELECT ...). The reverse conversion uses array_to_json or to_jsonb.</value></data>
   <data name="ArrayUnsupported" xml:space="preserve"><value>This operation does not support SQL arrays.</value></data>
+  <data name="ArrayOperandTypes" xml:space="preserve"><value>Array operands and elements must have compatible SQL types.</value></data>
+  <data name="ArrayIndexType" xml:space="preserve"><value>An array index, dimension or start position must be coercible to INTEGER.</value></data>
+  <data name="ArrayPositionNullStart" xml:space="preserve"><value>The initial position for ARRAY_POSITION must not be NULL (SQLSTATE 22004).</value></data>
   <data name="EmptyArray" xml:space="preserve"><value>An empty ARRAY constructor requires an explicit array cast.</value></data>
   <data name="InvalidArrayParameter" xml:space="preserve"><value>Invalid SQL array cell for parameter '{0}'.</value></data>
   <data name="EnumCatalogInvalid" xml:space="preserve"><value>Invalid enum label identifier, text or order key.</value></data>
@@ -1245,4 +1253,13 @@
   <data name="EnumTypeMissing" xml:space="preserve"><value>Enum type '{0}' does not exist.</value></data>
   <data name="EnumAlterUnsupported" xml:space="preserve"><value>Changing the type of an enum column or converting a column to an enum is unsupported.</value></data>
   <data name="EnumColumnUnsupported" xml:space="preserve"><value>SQL enum columns are unsupported in compiled schemas.</value></data>
+  <data name="JsonConstructorOrdinaryCall" xml:space="preserve"><value>ordinary function call</value></data>
+  <data name="JsonConstructorPairedArguments" xml:space="preserve"><value>alternating keys and values</value></data>
+  <data name="JsonConstructorUnknownArgument" xml:space="preserve"><value>an untyped literal</value></data>
+  <data name="JsonConstructorReturning" xml:space="preserve"><value>JSON constructors support RETURNING JSON, JSONB, TEXT, VARCHAR, CHAR or BYTEA.</value></data>
+  <data name="JsonConstructorNullKey" xml:space="preserve"><value>A JSON object key cannot be SQL NULL.</value></data>
+  <data name="JsonConstructorKeyType" xml:space="preserve"><value>A JSON object key must be a non-JSON scalar.</value></data>
+  <data name="JsonConstructorDuplicateKey" xml:space="preserve"><value>Duplicate JSON object key: {0}.</value></data>
+  <data name="JsonAggregateDistinctType" xml:space="preserve"><value>JSON has no ordering operator for DISTINCT or ORDER BY in this aggregate.</value></data>
+  <data name="JsonAggregateWindowModifiers" xml:space="preserve"><value>DISTINCT and aggregate ORDER BY are not supported in windowed JSON or array aggregation.</value></data>
 </root>

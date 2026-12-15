@@ -186,21 +186,17 @@ public sealed class SqlParseStrictnessTests
         error.Message.ShouldBe($"The {construct} clause is not supported by the SQL surface of this database model.");
     }
 
-    [Fact(DisplayName = "Cohesion Test [Sql.Language] - Strictness: a skipped construct after the scan's clause is reported once by the parser")]
-    public void Parse_SecondSkippedConstruct_ShouldReportEachOnce()
+    [Fact(DisplayName = "Cohesion Test [Sql.Language] - Array quantifiers parse in a conjunction")]
+    public void Parse_ArrayQuantifiersInConjunction_ShouldRetainBothTerms()
     {
-        // Arrange: the preflight scan reports only the first clause, ANY.
-        const string sql = "SELECT a FROM t WHERE a = ANY (1) AND b = ALL (2);";
+        const string sql = "SELECT a FROM t WHERE a = ANY (ARRAY[1]) AND b = ALL (ARRAY[2]);";
 
-        // Act
-        var errors = Errors(Parse(sql));
+        var statement = Parse(sql);
+        var where = statement.SqlExpression.ShouldBeOfType<SqlSelectExpression>().Where.ShouldBeOfType<SqlLogicalExpression>();
 
-        // Assert
-        errors.Select(error => (error.Code, error.Message)).ShouldBe(
-        [
-            ("CK00001", "The ALL array comparison clause is not supported by the SQL surface of this database model."),
-            ("CK00001", "The ANY array comparison clause is not supported by the SQL surface of this database model."),
-        ], ignoreOrder: true);
+        Errors(statement).ShouldBeEmpty();
+        where.Operands.Select(term => term.ShouldBeOfType<SqlQuantifiedArrayComparisonExpression>().Quantifier)
+            .ShouldBe([SqlComparisonQuantifier.Any, SqlComparisonQuantifier.All]);
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql.Language] - SELECT: Invalid set quantifiers and missing targets report their location")]

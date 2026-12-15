@@ -302,7 +302,7 @@ public sealed partial class SqlQueryParser
         else
         {
             ExpectKeyword(ref lexer, "RETURN", "RETURN and one expression (SQL expression bodies only)");
-            body = ParseExpression(ref lexer);
+            body = ParseDeclarationExpression(ref lexer, DeclarationExpressionKind.Function);
         }
         if (atomic)
         {

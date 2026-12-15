@@ -256,7 +256,15 @@ CR or LF; it also quotes a single-column `\.`. Inside quotes, quote and escape c
 prefixed with ESCAPE. FORCE_QUOTE affects non-NULL data only; headers use ordinary escaping.
 This follows PostgreSQL `src/backend/commands/copyto.c:231-250,1443-1708`.
 
-Values use the engine's actual `CAST(column AS TEXT)`, including application casts and domains.
+An array is one field. Both COPY forms apply the field rules to the complete
+PostgreSQL brace spelling, including any quotes and backslashes protecting
+elements. For example, `{"a,b",NULL,"","NULL"}` becomes
+`"{""a,b"",NULL,"""",""NULL""}"` in default CSV. A NULL array uses the COPY
+NULL marker and an empty array writes `{}`. Boolean elements use `t` and `f`.
+The PostgreSQL fixture compares UTF-8 output including record terminators for
+every supported element type. COPY FROM is unavailable for all types (CK00001).
+
+Scalar values use the engine's actual `CAST(column AS TEXT)`, including application casts and domains.
 Representation differences from PostgreSQL output functions are deliberate: BOOLEAN is
 TRUE/FALSE instead of t/f; CHAR loses trailing padding through CAST; temporal fractions can
 retain seven tick digits instead of PostgreSQL's six microsecond digits; TIMESTAMPTZ retains
@@ -925,7 +933,7 @@ owner charges each shared payload once.
 Scalar, EXISTS and IN/quantified subquery caches share this admission path. Plain children
 clear their owned source cells and buffers after copying the cached values, including unread
 EXISTS rows, so completed async frames cannot keep discarded payloads alive across admission. Computed IN-list
-inputs use normal expression evaluation and retention; ARRAY subqueries remain unsupported.
+inputs use normal expression evaluation and retention. An ARRAY subquery retains its completed array as one value.
 Eligible window stages can spool partitions (#1789). Success, refusal and cancellation release the entire grant. Window-free
 queries retain their existing layouts and allocation costs. No public accumulator contract,
 compiled-schema/catalog version or wire format changed.
@@ -1748,7 +1756,7 @@ All declared clauses have execution coverage. The boundaries below describe each
 | `ORDER BY` | Supported subset, measured | Multiple source-column/scalar-expression keys, projection aliases (bare or nested in expressions), and one-based select-list ordinals execute with ASC/DESC. Unqualified aliases take precedence over same-named source columns; qualified references bind to the source. Composes with DISTINCT, LIMIT/OFFSET, supported joins, grouped/aggregate queries, and system relations. Zero, negative, out-of-range, and non-integer numeric ordinals error; `1 + 1` remains a constant expression. Explicit NULLS FIRST/LAST and derived-table output ordering execute; GROUP BY ordinals report `CK00001`. See the ordering contract below (#1024). |
 | `IS [NOT] JSON` | Supported predicate (+0 clauses) | VALUE, ARRAY, OBJECT and SCALAR accept WITH or WITHOUT UNIQUE KEYS. JSONB input already has unique keys. |
 | `JSON_VALUE` / `JSON_QUERY` / `JSON_EXISTS` | Supported, measured (+3 clauses) | Lax and strict paths, predicates, PASSING, RETURNING, wrappers, quotes, behavior clauses and statement budgets. |
-| `CAST` | Supported subset, measured | Built-in conversions across all 19 shared types according to the [conversion matrix](#explicit-conversion-cast-1022-e3), plus application-registered casts (E3's cast registry), in projections, predicates, ordering, and DML expressions, including the SQL server/client. See the exact pair and error contract below. CAST executes in DEFAULT; CHECK still rejects CAST. |
+| `CAST` | Supported subset, measured | Built-in conversions across all 19 shared types according to the [conversion matrix](#explicit-conversion-cast-1022-e3), plus application-registered casts (E3's cast registry), in projections, predicates, ordering, and DML expressions, including the SQL server/client. See the exact pair and error contract below. CAST executes in DEFAULT. CHECK restricts casts to [array expressions](#persisting-arrays). |
 | Scalar regular-expression calls | Supported subset, measured | Five ordinary function names use the admitted ARE grammar. See [scalar regular-expression functions](#scalar-regular-expression-functions). |
 | `[NOT] SIMILAR TO` | Supported subset, measured | Whole-string match with an optional scalar ESCAPE expression. See [regular expressions](#regular-expressions). |
 | `COLLATE` | Supported subset, measured | Column and expression overrides: `binary`, `case_insensitive`, `case_accent_insensitive`, plus compatibility `invariant` with scan execution only. Effective collation governs comparisons, `LIKE`, ordering, grouping, `DISTINCT`, and unique keys. See the collation contract below. |
@@ -2348,7 +2356,7 @@ says so.
 its columns and collations resolve, each function call binds to its recorded signature
 and remains Immutable, and it is a Boolean row predicate the engine can evaluate — but
 does not apply again the rules `CREATE TABLE` and `ALTER TABLE` use to accept one,
-such as the sign operand check or the ban on `CAST`. Those rules may tighten in a
+such as the sign operand check or the restrictions on scalar `CAST`. Those rules may tighten in a
 later release; a predicate an earlier release accepted keeps opening and is
 enforced as stored, and a row it cannot evaluate fails its own statement with the
 evaluator's coded error.
@@ -2505,6 +2513,28 @@ Nullability, keys and constraints remain. Integer identity targets retain the cu
 increment. Domain/non-integer identity targets refuse. Start and allocated counter values must
 fit the target integer range; unissued reservation tails are trimmed to it before publication
 so the counter remains valid after reopen. Restart retains the existing reserved-value gap policy.
+
+Array conversion follows the assignment rule at the element boundary, including
+on empty tables. For example, `INTEGER[]` to `BIGINT[]` needs no USING.
+`TEXT[]` to `INTEGER[]` needs `USING c::INTEGER[]`. An unavailable element
+cast fails with CS02011. Missing assignment coercion uses CS02064. NULL arrays,
+empty arrays, order and NULL elements survive an element cast. An invalid or
+overflowing element aborts the statement and leaves the old rows and keys intact.
+The scalar cast registry and element ranges apply. Array elements follow
+PostgreSQL's conversion rules in several cases where scalar behavior differs. Conversion of
+NUMERIC elements to integers rounds ties away from zero. Floating-point
+elements round to the nearest even integer at a tie. BOOLEAN to TEXT uses
+lowercase `true` and `false`. BOOLEAN[] and INTEGER[] require explicit casts
+in both directions. Numeric and Boolean extraction is available from JSONB[]
+with an explicit cast. JSON[] lacks these casts. Scalar CAST rules are unchanged.
+
+A scalar never implicitly becomes a singleton array. Write
+`ALTER TABLE t ALTER c TYPE INTEGER[] USING ARRAY[c]` to wrap the old value,
+including NULL. For array input stored in TEXT, use `USING c::INTEGER[]`.
+An array converts to TEXT without USING via its brace spelling. To extract one
+element for a scalar column, write `USING c[1]`. A change to element type or
+modifiers rewrites the column. The same ownership, dependent object, index,
+constraint and atomic publication rules apply.
 
 USING does not transform a default. Defaults must independently assignment-cast to the new type;
 an incompatible default refuses even on an empty table (drop it before TYPE, then SET DEFAULT).
@@ -2898,7 +2928,7 @@ its left input (`CS01072`). Here the first outer row yields two pairs, numbered
 
 | Result declaration | Default output names |
 |---|---|
-| `generate_series`, `SETOF` a scalar type | The table alias if present, otherwise the function name |
+| `generate_series`, one-array `unnest`, `regexp_matches`, `regexp_split_to_table`, `SETOF` a scalar type | The table alias if present, otherwise the function name |
 | `TABLE(...)` | The declared column names, even for one column |
 | `SETOF record` | The names in the call's column definition list |
 
@@ -2920,12 +2950,30 @@ A missing, duplicate or mismatched record definition, a typed list after
 WITH ORDINALITY or a definition on a function with a known result reports
 `CS01093`. Multiple functions in ROWS FROM report `CK00001`. Set-returning
 calls in scalar expressions report `CS01094`, including in SELECT lists and
-WHERE. The supported functions are `generate_series` and SQL functions
-declared with TABLE or SETOF. [JSON_TABLE](#json_table) uses its own FROM syntax.
-The built-in name `generate_series` is reserved for FROM calls.
-Creating a set-returning SQL overload with that name gives `CS03301`.
-Scalar overloads with the same name remain callable in expressions. `unnest` and `regexp_split_to_table`
-are outside this subset.
+WHERE. The built-in FROM names are `generate_series`, `unnest`,
+`regexp_matches` and `regexp_split_to_table`.
+[JSON_TABLE](#json_table) uses its own FROM syntax. Creating a set-returning SQL
+overload with one of these names gives `CS03301`. Scalar overloads with
+the same names remain callable in expressions.
+
+**Array expansion** uses `unnest(a [, b, ...])`. Each argument must be a
+typed array (CS01095). A single array produces one row per element in
+subscript order, including NULL elements. A NULL or empty array produces
+no rows. Multiple arrays advance together to the longest length, padding
+shorter, empty or NULL arrays with NULL. The default column names for
+multiple inputs are all `unnest`. Supply column aliases to distinguish
+them. Ordinality counts the combined rows.
+
+~~~sql
+SELECT t.id, u.x, u.y, u.n
+FROM items AS t
+LEFT JOIN LATERAL unnest(t.a, t.b) WITH ORDINALITY AS u(x,y,n) ON TRUE;
+~~~
+
+The left join retains an input with no output rows and gives it NULL
+ordinality. Omitting LATERAL has the same effect. Use these scans directly
+in FROM. ROWS FROM around an array or regex scan reports CK00001. The
+single-function record syntax above remains available for SQL functions.
 
 **Series** use `generate_series(start, stop [, step])`. For numbers, INT,
 BIGINT and NUMERIC widen in that order across all supplied arguments. The
@@ -3876,6 +3924,7 @@ scope, as do aggregates in scalar children of UPDATE SET.
 | `AVG(expr)` | Ignores NULL arguments in both the sum and divisor. All-NULL or empty input returns NULL. | Nullable `Decimal`, including integer input |
 | `MIN(expr)` / `MAX(expr)` | Ignore NULL arguments. All-NULL or empty input returns NULL. | Nullable argument type |
 | `aggregate(DISTINCT expr)` / `aggregate(ALL expr)` | DISTINCT consumes each argument tuple once; ALL consumes every row. The aggregate's NULL rule applies. | Same as the aggregate |
+| `ARRAY_AGG(expr [ORDER BY keys])` | Retains NULL elements. Empty input returns NULL. | Nullable one-dimensional array of the input type |
 | `STRING_AGG(value, delimiter [ORDER BY keys])` | Skips NULL values; NULL delimiter is empty. Empty/all-NULL input returns NULL. | Nullable String |
 | `LISTAGG(value [, delimiter]) WITHIN GROUP (ORDER BY keys)` | Same as STRING_AGG; omitted delimiter is empty. | Nullable String |
 
@@ -3904,7 +3953,7 @@ the key's slot and declares the resolved type it had in the source scope; this a
 GROUP BY, ROLLUP, CUBE and GROUPING SETS. Aggregate result types come from their bound
 inputs' resolved types, subject to each transition's existing result contract (SUM/AVG
 return Decimal; statistical transitions keep the rules above). Thus GROUP BY and DISTINCT
-agree on a mixed key's rows and metadata. ARRAY_AGG remains unavailable (CS01016).
+agree on a mixed key's rows and metadata. ARRAY_AGG retains the resolved element type.
 A CASE/COALESCE in grouped output over aggregate results, key slots, expressions over them,
 or constants retains the existing grouped normalization: Decimal above Double above Real.
 REAL and DOUBLE reach Decimal through the runtime conversion, retaining about 7 and 15
@@ -3931,8 +3980,9 @@ skip NULL arguments before deduplication. Explicit `ALL` means the default. Dist
 state grows with the number of distinct values per group. Quantifiers cannot accompany
 `*` (CS00003); COUNT with several arguments still fails with CS01006.
 
-Every aggregate accepts an inner `ORDER BY`, including SUM whose result does not depend
-on ordering. Keys bind over the source row, may contain prepared subqueries, and use
+Ordinary aggregate calls accept an inner `ORDER BY`, including SUM whose result does
+not depend on ordering. The [SQL/JSON aggregate forms](#json-constructors-and-aggregates)
+have their own grammar. Keys bind over the source row, may contain prepared subqueries, and use
 ordinary expression rules: an integer is a constant, never a select-list ordinal.
 Sorting is stable, with NULL first in ASC and last in DESC. With DISTINCT, each key must
 structurally match an argument after column binding (CS05032 otherwise). Quantifiers
@@ -4141,10 +4191,11 @@ run once per statement, correlated children per outer frame. Child projection
 evaluation is not guaranteed to stop at a deciding comparison. Lazy CASE, COALESCE
 and Boolean branches skip unvisited correlated children.
 
-The existing 32-level subquery and whole-expression depth limits apply. Row values,
-quantified array comparisons and quantified subqueries in UPDATE SET, INSERT VALUES, RETURNING and
-LIMIT/OFFSET remain excluded. CHECK and DEFAULT refuse every subquery form. Row-value syntax retains CS00003; quantified array comparisons remain unsupported. ANY/SOME remain contextual identifier spellings and keep their
-existing canonical quoting. No disk or wire format changes.
+The existing 32-level subquery and whole-expression depth limits apply. Quantified
+subqueries in UPDATE SET, INSERT VALUES, RETURNING and LIMIT/OFFSET remain excluded.
+CHECK and DEFAULT refuse every subquery form. Row-value syntax retains CS00003.
+ANY and SOME remain contextual identifier spellings and keep their canonical quoting.
+[Quantified array comparisons](#one-dimensional-arrays) use the expression operand grammar.
 
 ## Subqueries and query-source inserts (#1021)
 
@@ -4635,7 +4686,8 @@ conventions, not the complete ISO view layouts. Columns below are listed in
 | `INFORMATION_SCHEMA.TABLES` | `TABLE_CATALOG`, `TABLE_SCHEMA`, `TABLE_NAME`, `TABLE_TYPE` | Stored tables (`BASE TABLE`) and persisted user views (`VIEW`) in the current database |
 | `INFORMATION_SCHEMA.VIEWS` | `TABLE_CATALOG`, `TABLE_SCHEMA`, `TABLE_NAME`, `VIEW_DEFINITION`, `CHECK_OPTION`, `IS_UPDATABLE` | Persisted canonical body; `NONE`, `NO` for every read-only view |
 | `INFORMATION_SCHEMA.SCHEMATA` | `CATALOG_NAME`, `SCHEMA_NAME`, `SCHEMA_OWNER`, `DEFAULT_CHARACTER_SET_CATALOG`, `DEFAULT_CHARACTER_SET_SCHEMA`, `DEFAULT_CHARACTER_SET_NAME`, `SQL_PATH` | Persisted namespaces, including empty namespaces and dbo, from the statement's captured catalog. The SQL standard's `SCHEMA_OWNER` names a principal. The engine has no such principal, so the column is NULL. The default character set and SQL path are also NULL. |
-| `INFORMATION_SCHEMA.COLUMNS` | `TABLE_CATALOG`, `TABLE_SCHEMA`, `TABLE_NAME`, `COLUMN_NAME`, `ORDINAL_POSITION`, `COLUMN_DEFAULT`, `IS_NULLABLE`, `DATA_TYPE`, `CHARACTER_MAXIMUM_LENGTH`, `CHARACTER_OCTET_LENGTH`, `NUMERIC_PRECISION`, `NUMERIC_PRECISION_RADIX`, `NUMERIC_SCALE`, `DATETIME_PRECISION`, `IS_IDENTITY`, `IDENTITY_GENERATION`, `IDENTITY_START`, `IDENTITY_INCREMENT`, `IDENTITY_MAXIMUM`, `IDENTITY_MINIMUM`, `IDENTITY_CYCLE`, `IS_GENERATED`, `GENERATION_EXPRESSION` | One row per live table or view column; view names, types, domains and collations are frozen, and every view column reports IS_NULLABLE = YES without body binding. Ordinals start at one and have no gap where a table column was dropped. All 19 DATA_TYPE names parse in DDL and CAST; aliases report canonical identity and modifiers. COLUMN_DEFAULT renders resolved temporal and binary literal values with typed prefixes, including defaults declared as plain strings; other defaults retain canonical SQL |
+| `INFORMATION_SCHEMA.COLUMNS` | `TABLE_CATALOG`, `TABLE_SCHEMA`, `TABLE_NAME`, `COLUMN_NAME`, `ORDINAL_POSITION`, `COLUMN_DEFAULT`, `IS_NULLABLE`, `DATA_TYPE`, `CHARACTER_MAXIMUM_LENGTH`, `CHARACTER_OCTET_LENGTH`, `NUMERIC_PRECISION`, `NUMERIC_PRECISION_RADIX`, `NUMERIC_SCALE`, `DATETIME_PRECISION`, `IS_IDENTITY`, `IDENTITY_GENERATION`, `IDENTITY_START`, `IDENTITY_INCREMENT`, `IDENTITY_MAXIMUM`, `IDENTITY_MINIMUM`, `IDENTITY_CYCLE`, `IS_GENERATED`, `GENERATION_EXPRESSION`, `DTD_IDENTIFIER` | One row per live table or view column. View names, types, domains and collations are frozen, and every view column reports IS_NULLABLE = YES without body binding. Ordinals start at one and have no gap where a table column was dropped. DATA_TYPE reports ARRAY for array columns. Scalar aliases report canonical identity and modifiers. COLUMN_DEFAULT renders resolved temporal and binary literal values with typed prefixes, including defaults declared as plain strings; other defaults retain canonical SQL |
+| `INFORMATION_SCHEMA.ELEMENT_TYPES` | `OBJECT_CATALOG`, `OBJECT_SCHEMA`, `OBJECT_NAME`, `OBJECT_TYPE`, `COLLECTION_TYPE_IDENTIFIER`, `DATA_TYPE`, `CHARACTER_MAXIMUM_LENGTH`, `CHARACTER_OCTET_LENGTH`, `NUMERIC_PRECISION`, `NUMERIC_PRECISION_RADIX`, `NUMERIC_SCALE`, `DATETIME_PRECISION`, `DTD_IDENTIFIER` | One row per array column of a table or view. The type and modifiers describe the element. |
 | `INFORMATION_SCHEMA.TABLE_CONSTRAINTS` | `CONSTRAINT_CATALOG`, `CONSTRAINT_SCHEMA`, `CONSTRAINT_NAME`, `TABLE_CATALOG`, `TABLE_SCHEMA`, `TABLE_NAME`, `CONSTRAINT_TYPE`, `IS_DEFERRABLE`, `INITIALLY_DEFERRED` | Primary keys, unique indexes/constraints, foreign keys, and explicit checks; the two timing fields report the declared foreign-key flags as `YES` or `NO`. Both are `NO` for every other constraint |
 | `INFORMATION_SCHEMA.KEY_COLUMN_USAGE` | `CONSTRAINT_CATALOG`, `CONSTRAINT_SCHEMA`, `CONSTRAINT_NAME`, `TABLE_CATALOG`, `TABLE_SCHEMA`, `TABLE_NAME`, `COLUMN_NAME`, `ORDINAL_POSITION` | One row per primary, unique, or foreign-key column, in constraint order |
 | `INFORMATION_SCHEMA.REFERENTIAL_CONSTRAINTS` | `CONSTRAINT_CATALOG`, `CONSTRAINT_SCHEMA`, `CONSTRAINT_NAME`, `UNIQUE_CONSTRAINT_CATALOG`, `UNIQUE_CONSTRAINT_SCHEMA`, `UNIQUE_CONSTRAINT_NAME`, `MATCH_OPTION`, `UPDATE_RULE`, `DELETE_RULE` | Foreign keys with the referenced key identity; `MATCH_OPTION = 'NONE'`; update and delete rules report the stored `RESTRICT`, `CASCADE`, `NO ACTION`, `SET NULL` or `SET DEFAULT` action. Omitted SQL actions default to `NO ACTION` |
@@ -4652,6 +4704,29 @@ Identifier, descriptive, expression, and `YES`/`NO` columns have shared type
 their values are nonnegative, with one-based ordinals. `IS_NULLABLE`,
 `IS_DEFERRABLE`, `INITIALLY_DEFERRED`, `IS_UNIQUE`, and `IS_PRIMARY_KEY` use
 strings `YES`/`NO`. Every non-null catalog-name column names the current database.
+
+`COLUMNS.DTD_IDENTIFIER` is the trailing column, the one-based live column
+ordinal as text. Join on catalog, schema, name and identifier.
+
+```sql
+SELECT c.table_schema, c.table_name, c.column_name, e.data_type, e.numeric_scale
+FROM information_schema.columns c JOIN information_schema.element_types e
+  ON c.table_catalog = e.object_catalog AND c.table_schema = e.object_schema
+ AND c.table_name = e.object_name AND c.dtd_identifier = e.collection_type_identifier;
+```
+
+`ELEMENT_TYPES.OBJECT_TYPE` distinguishes TABLE and VIEW. Its own
+`DTD_IDENTIFIER` prefixes the collection identifier with `a`. PostgreSQL 16
+reports TABLE for both kinds, retains dropped-column gaps and leaves element
+modifiers NULL. Cohesion reports available scalar length, precision, radix and
+scale using the same rules and uppercase type names as COLUMNS. Octet length
+is NULL. For instance, TEXT has the name CHARACTER VARYING and BYTEA has the
+name BINARY VARYING. This subset covers table and view columns only.
+
+`COHESION_SCHEMA.FUNCTIONS` retains its columns. SQL parameter and result
+declarations include the element type and `[]`. The new built-ins TO_JSON
+and ARRAY_TO_JSON each report one ANY argument and a JSON result. The binder
+requires an array for ARRAY_TO_JSON. Other system view shapes are unchanged.
 
 In `OBJECT_OWNERSHIP`, `TABLE_SCHEMA` and `TABLE_NAME` are nullable strings.
 The row source emits views first, then each table followed by its indexes, then
@@ -4761,7 +4836,7 @@ report CS00003 at their span and name the supported forms. A trailing stray `?`
 keeps its generic message, and numbered question-mark placeholders such as `?1`
 remain invalid. SQL recognizes `?`, `?|` and `?&` between expressions and
 recognizes `@>` and `<@` alongside named or positional parameters. For example,
-`a @> @p`, `a@>@p`, `@p @> a`, `a <@ @p` and `a<@@p` all use JSONB operators.
+`a @> @p`, `a@>@p`, `@p @> a`, `a <@ @p` and `a<@@p` all use containment operators.
 `a<@p` still compares `a` with the parameter `@p` using `<`. Put a space after
 `<@` before a bare identifier or number. Each multi-character operator uses
 contiguous punctuation. SQL `expr::type` uses the CAST target grammar and renders
@@ -4774,16 +4849,16 @@ these rules without changing SQL request payloads.
 | `OR`, then `AND` | Left |
 | `NOT` | Prefix |
 | `IS` tests and distinct predicates | Postfix tests and nonassociative binary predicates |
-| `=`, `<>`, `<`, `>`, `<=`, `>=` | Nonassociative |
+| `=`, `<>`, `<`, `>`, `<=`, `>=` | Nonassociative. A completed quantified comparison can feed a following comparison. |
 | `[NOT] BETWEEN`, `[NOT] IN`, `[NOT] LIKE`, `[NOT] ILIKE`, `[NOT] SIMILAR TO` | Nonassociative, except completed IN forms |
 | `ESCAPE` | Pattern predicate modifier |
-| `\|\|`, bitwise operators including prefix `~`, JSON arrows, `@>`, `<@`, `?`, `?\|`, `?&`, `~`, `~*`, `!~`, `!~*` | Generic operator level, binary forms associate left |
+| `\|\|`, bitwise operators including prefix `~`, JSON arrows, `@>`, `<@`, `&&`, `?`, `?\|`, `?&`, `~`, `~*`, `!~`, `!~*` | Generic operator level, binary forms associate left |
 | Binary `+`, `-` | Left |
 | `*`, `/`, `%` | Left |
 | `^` | Left |
 | `COLLATE` | Left |
 | Unary `-`, `+` | Prefix |
-| Postfix cast `::`, primary expressions | Tightest |
+| Postfix cast `::`, array subscript `[ ]`, primary expressions | Tightest. Parenthesize a cast result before subscripting it. |
 
 This follows PostgreSQL's [operator precedence](https://www.postgresql.org/docs/16/sql-syntax-lexical.html#SQL-PRECEDENCE).
 Compared with the earlier ladder, IS moves below comparison, BETWEEN/IN/LIKE
@@ -4922,10 +4997,10 @@ their current versions. The word `similar` retains its ordinary identifier spell
 
 ### Scalar regular-expression functions
 
-All five functions use the ARE subset and admission limits above. They accept
+The scalar functions use the ARE subset and admission limits above. They accept
 positional arguments. The following signatures use `text` for TEXT (including
 CHAR coerced to TEXT) and `int` for INTEGER. Brackets enclose optional trailing
-arguments. All five are immutable and strict. A NULL in any argument yields a
+arguments. They are immutable and strict. A NULL in any argument yields a
 typed NULL.
 
 | Call | Result | Default behavior |
@@ -4955,9 +5030,32 @@ nothing. Missing occurrences leave the replacement subject intact.
 Start below 1, N below 1 (below 0 for replacement), an endoption other than 0
 or 1, and a negative subexpr report CS02090. A signature mismatch reports
 CS01006. A quoted fourth argument to `regexp_replace` selects text flags,
-even when it contains digits. Named notation and the array and set forms
-`regexp_match`, `regexp_matches`, `regexp_split_to_array` and
-`regexp_split_to_table` are outside the supported surface.
+even when it contains digits. Named notation is outside the supported surface.
+
+#### Array and set results
+
+| Call | Result |
+| --- | --- |
+| `regexp_match(text, pattern [, flags])` | TEXT[] for the first match, or SQL NULL when no match exists |
+| `regexp_matches(text, pattern [, flags])` in FROM | One TEXT[] row for the first match, or all non-overlapping matches with `g`. No match gives no rows. |
+| `regexp_split_to_array(text, pattern [, flags])` | TEXT[] of all fields, including the final field |
+| `regexp_split_to_table(text, pattern [, flags])` in FROM | One TEXT row per field, in order |
+
+The match forms give one element per capture. A group that did not
+participate produces NULL. A group that matched zero characters produces
+an empty string. Without captures the sole element is the whole match.
+The split forms discard the separators and ignore their captures. A
+nonempty separator at either end or adjacent to another separator leaves
+an empty field. A zero-width separator at the beginning, end or immediately
+after the previous separator is ignored. An empty pattern splits a nonempty
+subject into Unicode scalars. An empty subject gives one empty field.
+A NULL argument gives SQL NULL for a scalar call and no rows for a FROM
+call. Both scans accept aliases, LATERAL and WITH ORDINALITY.
+
+All four use the positional matching semantics and limits below. In
+particular, `regexp_match('ab','a|ab')` gives `{a}` here and `{ab}` on
+PostgreSQL 16. Array outputs share the 65,535-element limit and the
+statement memory and work budgets.
 
 | Flags | Effect |
 | --- | --- |
@@ -4969,7 +5067,7 @@ even when it contains digits. Named notation and the array and set forms
 | `t`, `x` | Tight (default) or expanded ARE syntax. Expanded syntax skips unescaped whitespace and line comments outside bracket expressions. |
 | `q` | Literal pattern, including any leading director or inline options. Case sensitivity still applies. Combining the final literal mode with expanded syntax or a newline mode other than `s` reports CS02085. |
 | `b`, `e` | Select PostgreSQL basic or extended syntax. A final selection of either mode reports CS02089 because the engine parses ARE and quoted patterns. |
-| `g` | All occurrences for the flags-only replacement form. Accepted with explicit N, which determines the occurrences. Other functions report CS02089. |
+| `g` | All occurrences for the flags-only replacement form. Accepted with explicit N, which determines the occurrences. Also returns all rows of `regexp_matches`. Other functions report CS02089. |
 
 Flags are case-sensitive and processed from left to right. The last choice in
 each of the case, newline, spacing and grammar families applies. An unknown
@@ -4980,7 +5078,7 @@ For a subject consisting of `a` and LF, `regexp_instr` with the pattern `$`
 returns 3 by default and 2 with `n`, as in PostgreSQL 16.
 
 **Choosing among matches.** The earliest possible starting scalar wins in all
-five functions. At that start, alternatives are tried in written order and
+forms. At that start, alternatives are tried in written order and
 each quantifier applies its own greedy or lazy preference. PostgreSQL instead
 applies the longest or shortest preference of the *whole* expression, then of
 its subexpressions in priority order. This can change every result that uses
@@ -5020,8 +5118,10 @@ be checked up front because the flags can make the entire pattern literal. A
 row-valued pattern is admitted on the first row that evaluates the strict call.
 A known NULL argument suppresses the match. For row-valued arguments, a bad
 fixed pattern can therefore surface before a row with a NULL subject is reached.
-If all inputs are fixed, binding also checks work and result size. PostgreSQL
-can skip evaluation entirely when a scan has no rows.
+For calls returning a single Boolean, integer or text value, binding also
+checks work and result size when all inputs are fixed. Array and set calls
+use the executing statement's grant and read parameter values at execution.
+PostgreSQL can skip evaluation entirely when a scan has no rows.
 
 Collation comes from the ordinary call's arguments, including subject, pattern,
 replacement and flags. Explicit COLLATE wins over column collation, with the
@@ -5037,10 +5137,10 @@ The 1,000,000-unit work limit applies to each invocation. Positional functions
 start with the same input-length charge as the operators. Before searching again,
 they also charge for input a previous match could have inspected beyond the next
 start. For each processed nonterminal replacement escape they charge one extra
-unit. Cancellation is checked between matches. The executable surface comprises
-82 measured function names. The lexical profile lists 76 function tokens, 115
-keywords and 98 clauses. These five functions and `generate_series` parse as ordinary identifiers
-followed by parentheses, preserving the canonical spelling of existing identifiers.
+unit. Cancellation is checked between matches. The lexical profile lists
+102 function names, including all four array and set regex forms. The engine
+also recognizes `generate_series` and the five non-array scalar regex functions
+through ordinary identifier-call syntax.
 
 ## Distinct predicates, Boolean tests and LIKE ESCAPE (#1111)
 
@@ -5375,12 +5475,12 @@ Existence checks object keys, string elements of root arrays and root string
 scalars. Matching is case-sensitive, uses the decoded Unicode spelling and
 ignores SQL text collation. Key matches do not descend into containers or
 inspect object values. `?` accepts TEXT and CHAR with the ordinary CHAR-to-text
-trailing-space rule. For `?|` and `?&`, Cohesion uses a JSONB array whose entries
-are strings or JSON null, such as `JSONB '["a","b",null]'`. PostgreSQL uses a
-SQL `text[]` for the same operations. The Cohesion dialect reports CS00003 for
-the SQL array constructor `ARRAY[...]` and CK00001 for the `TEXT[]` cast target. Null entries
-are skipped, so an empty or all-null array yields false for `?|` and true for
-`?&`. A non-array JSONB value or any other entry kind raises CS02055.
+trailing-space rule. For `?|` and `?&`, use `TEXT[]` such as `ARRAY['a','b',NULL]`.
+Character arrays use the ordinary conversion to text. The engine also accepts
+its JSONB-array form, such as `JSONB '["a","b",null]'`. Null entries are skipped,
+so an empty or all-null array yields false for `?|` and true for `?&`.
+A non-array JSONB value or entries other than strings and JSON null raise CS02055.
+Array operands to `@>` and `<@` follow the [SQL array rules](#one-dimensional-arrays).
 
 JSONB positions follow the ordinary JSONB comparison rule. A literal of SQL
 type TEXT or a value of type JSON requires an explicit conversion to JSONB.
@@ -5718,8 +5818,143 @@ The reference is PostgreSQL 17.11's
 [scanner](https://github.com/postgres/postgres/blob/REL_17_11/src/backend/utils/adt/jsonpath_scan.l),
 [path executor](https://github.com/postgres/postgres/blob/REL_17_11/src/backend/utils/adt/jsonpath_exec.c)
 and [SQL expression evaluator](https://github.com/postgres/postgres/blob/REL_17_11/src/backend/executor/execExprInterp.c).
-Containment and question-mark operators, constructors and JSON aggregates
-are separate work.
+### JSON constructors and aggregates
+
+The constructor and aggregate semantics use PostgreSQL 16.15 as their reference.
+The SQL/JSON names are contextual. The constructors and their aggregates use
+these forms.
+
+| Form | Default NULL behavior and result |
+| --- | --- |
+| `TO_JSON(value)`, `TO_JSONB(value)` | A typed SQL NULL returns SQL NULL. Other inputs become a JSON or JSONB value respectively. |
+| `ARRAY_TO_JSON(array)` | A typed SQL NULL returns SQL NULL. A present SQL array becomes a JSON array. |
+| `JSONB_BUILD_OBJECT(key, value [, key, value …])` | SQL NULL values become JSON null. The argument count must be even, including zero. |
+| `JSONB_BUILD_ARRAY([value [, …]])` | SQL NULL values become JSON null. |
+| `JSON_OBJECT(key VALUE value [, …] [null clause] [unique clause] [RETURNING type])` | `NULL ON NULL`. A colon can replace `VALUE`. |
+| `JSON_ARRAY(value [, …] [null clause] [RETURNING type])` | `ABSENT ON NULL`. |
+| `JSON_ARRAY(query [RETURNING type])` | Aggregates the query's single output column in input order, omitting SQL NULL. No input rows yield SQL NULL. |
+| `JSON_OBJECTAGG(key VALUE value [null clause] [unique clause] [RETURNING type])` | `NULL ON NULL`. A colon can replace `VALUE`. |
+| `JSON_ARRAYAGG(value [ORDER BY keys] [null clause] [RETURNING type])` | `ABSENT ON NULL`. |
+| `JSONB_AGG([DISTINCT \| ALL] value [ORDER BY keys])` | SQL NULL values become JSON null. |
+| `JSONB_OBJECT_AGG([DISTINCT \| ALL] key, value [ORDER BY keys])` | SQL NULL values become JSON null. |
+
+The null clause is `NULL ON NULL` or `ABSENT ON NULL`. The uniqueness clause is
+`WITH UNIQUE [KEYS]` or `WITHOUT UNIQUE [KEYS]`. The default is `WITHOUT UNIQUE KEYS`.
+The `VALUE` and colon forms both accept compound key expressions. PostgreSQL
+requires parentheses for compound keys with `VALUE`. The ordinary JSONB
+builder calls use Cohesion's usual call limits. PostgreSQL limits ordinary
+function calls to 100 arguments. For an empty scalar object or array, only
+`RETURNING` is applicable. An empty list
+returns `{}` or `[]`. Every aggregate returns SQL NULL on zero input rows after FILTER.
+An absent-on-null aggregate with input rows but no retained members returns an
+empty object or array. A typed JSON argument containing JSON null remains a JSON
+value. PostgreSQL's JSONB object builder also omits a JSON null member under
+`ABSENT ON NULL`, including an embedded JSON or JSONB null. JSON arrays retain that
+embedded JSON null.
+
+A SQL array value becomes a JSON array in element order. The element type
+determines scalar conversion, and NULL elements become JSON null even under
+`ABSENT ON NULL`. An empty SQL array becomes `[]`. A SQL NULL array follows the
+constructor's NULL policy in the table.
+
+A SQL NULL key fails with CS02097. The JSON-text scalar object constructor skips
+an absent pair's key if uniqueness is disabled. An array, JSON or JSONB key fails with
+CS02097 when evaluated for inclusion or uniqueness. Other keys use the same text
+spelling as the corresponding scalar value, without the value's enclosing JSON
+quotes. Key equality uses the entire coerced spelling and is independent of
+SQL collation. A duplicate fails with CS02098 when uniqueness is enabled,
+including a key whose value is omitted. The uniqueness clause checks the
+constructed object's own keys. JSON and its textual returns preserve repeated
+keys and input order. JSONB keeps the last retained value for a repeated key and
+applies the [canonical JSONB spelling](#jsonb-spelling-and-structural-comparisons).
+
+An explicit `RETURNING` accepts built-in JSON, JSONB, TEXT, VARCHAR (CHARACTER
+VARYING), CHAR (CHARACTER), and unbounded BYTEA, including the dialect's
+aliases and supported character length modifiers. SQL/JSON defaults to JSONB when a
+declared argument type is JSONB, and to JSON otherwise. BYTEA holds the UTF-8
+JSON text. VARCHAR and CHAR length modifiers use explicit cast truncation.
+Fixed CHAR also pads the result. Other RETURNING types, including domains,
+report CS01069. The `FORMAT JSON` clause on inputs, query inputs or output,
+including its optional encoding, reports CS01096. Use an explicit JSON or JSONB
+cast to embed text as parsed JSON. A typed JSONB literal also embeds its value.
+The dialect requires a cast for a JSON text literal. PostgreSQL can coerce
+completed objects and arrays to other types when a corresponding explicit cast exists.
+
+All of the aggregates accept `FILTER (WHERE predicate)`, grouping and the same
+window frames as built-in aggregates. PostgreSQL's SQL/JSON aggregate grammar
+allows inner `ORDER BY` on JSON_ARRAYAGG and does not accept `DISTINCT` or `ALL`.
+The ordinary JSONB aggregate calls accept both quantifiers and inner ordering.
+Their DISTINCT keys must be aggregate arguments. SQL JSON has no ordering in
+these aggregate modifiers. With inner ordering, ASC defaults to NULLS LAST and
+DESC to NULLS FIRST. Ordinary query, subquery and window ordering still use the
+dialect's usual NULL placement. Windowed JSON aggregation accepts FILTER and
+the window clause's order. DISTINCT and aggregate ORDER BY inside a windowed
+JSON call report CS05032. Without ordering, accumulation follows the engine's
+input order, which can vary with the plan.
+
+| SQL input | JSON value and object key spelling |
+| --- | --- |
+| TINYINT, SMALLINT, INTEGER, BIGINT, NUMERIC | Exact decimal digits. NUMERIC preserves its declared scale or the available unconstrained display scale. |
+| REAL, DOUBLE PRECISION | Shortest round-trip decimal digits with PostgreSQL's notation thresholds. NaN, Infinity and -Infinity are JSON strings. |
+| BOOLEAN | `true` or `false`. |
+| TEXT, VARCHAR, CHAR | JSON strings. CHAR retains its padding. |
+| DATE, TIME, TIMESTAMP, TIMESTAMPTZ | ISO strings. Timestamps use `T`. TIMESTAMPTZ renders in UTC with `+00:00`. |
+| INTERVAL | A PostgreSQL-style day and clock string from the engine's TimeSpan. |
+| BYTEA, UUID | A lowercase hexadecimal bytea string with the `\x` prefix, or a lowercase hyphenated UUID. |
+| JSON, JSONB | Embedded JSON values. JSON text preserves its input spelling when the output is text JSON. |
+
+Finite float digits come from the .NET round-trip formatter. At a representable
+rounding boundary PostgreSQL can keep an extra digit. For example, the REAL
+input `939933568` renders as `9.399336e+08` in Cohesion JSON and
+`9.3993357e+08` in PostgreSQL JSON. Both spellings round to the same REAL.
+Cohesion uses fixed ISO dates, UTC timestamps and hex BYTEA, independent of PostgreSQL's
+DateStyle, TimeZone, extra_float_digits and bytea_output settings. TIME,
+TIMESTAMP, TIMESTAMPTZ and INTERVAL can show a seventh fractional digit because
+Cohesion stores 100 ns ticks. The date range is year 0001 through 9999, with
+finite dates and timestamps only. The INTERVAL type stores one duration. For example,
+`24:00:00` and `1 day` both format as `1 day`. PostgreSQL preserves a separate
+clock field, calendar months and years, and can change its text with IntervalStyle. SQL NUMERIC arguments use the engine's finite Decimal domain. Its 96-bit
+coefficient and 28-place scale can retain fewer trailing zeros than PostgreSQL's
+unconstrained numeric, including for pre-existing values whose input scale was
+discarded. PostgreSQL has SMALLINT as its smallest signed integer type. Cohesion's TINYINT
+uses the same JSON representation. TIME WITH TIME ZONE and vector values
+are outside the constructor surface. Existing Cohesion JSON depth, Unicode
+and JSONB numeric admission rules apply. The legacy text routines
+`json_build_object`, `json_build_array`, `json_agg`, and `json_object_agg` are
+outside this constructor surface.
+
+`ARRAY_TO_JSON(a)` and `TO_JSON(a)` produce the same compact JSON for a SQL
+array. `TO_JSONB(a)` uses JSONB formatting. This dialect has no row pretty
+printer. PostgreSQL's optional second Boolean argument to `ARRAY_TO_JSON`
+fails with CS01006 here, as does passing a non-array. Direct CAST between a
+SQL array and JSON or JSONB in either direction fails with CS02011. For output
+use a conversion function. For input use `ARRAY(query)` over scalar rows.
+Neither `jsonb_array_elements` nor `jsonb_array_elements_text` is available.
+
+Untyped string and NULL literals in the polymorphic `TO_JSON`, `TO_JSONB`,
+`ARRAY_TO_JSON` and `JSONB_AGG` calls need a cast (CS01006). The engine uses supplied parameter types, with a
+bound NULL available as SQL NULL. JSONB_BUILD_OBJECT uses CS01006 for an odd
+count. Built-in scalar constructors are immutable with the fixed formatting rules
+above. PostgreSQL catalogs TO_JSON, TO_JSONB, ARRAY_TO_JSON, JSONB_BUILD_OBJECT and JSONB_BUILD_ARRAY
+as stable. Cohesion admits its scalar constructors in
+stored and virtual generated expressions, DEFAULT, CHECK, partial-index
+predicates, SQL functions and views. The SQL/JSON query constructor accepts SELECT and bare VALUES. A SELECT over
+a VALUES relation supports query ordering and limiting. The constructor follows
+the engine's subquery placement and query-body rules, including restrictions on
+WITH within subqueries.
+It renders as a scalar SELECT of JSON_ARRAYAGG over a derived query, with a
+single-column alias list enforcing the output width (CS05013). Scalar constructor
+arguments evaluate at execution, including parameters. Aggregates in views use
+the same state and memory grant as ad hoc queries. CS05067 refuses growth when
+the statement grant is exhausted, and cancellation can interrupt accumulation
+and normalization.
+
+Reference sources at PostgreSQL `REL_16_15` include
+[grammar](https://github.com/postgres/postgres/blob/REL_16_15/src/backend/parser/gram.y),
+[parse analysis](https://github.com/postgres/postgres/blob/REL_16_15/src/backend/parser/parse_expr.c),
+[JSON](https://github.com/postgres/postgres/blob/REL_16_15/src/backend/utils/adt/json.c),
+[JSONB](https://github.com/postgres/postgres/blob/REL_16_15/src/backend/utils/adt/jsonb.c),
+and [JSON support](https://github.com/postgres/postgres/blob/REL_16_15/src/backend/utils/adt/jsonfuncs.c).
 
 ### JSON_TABLE
 
@@ -6112,17 +6347,164 @@ Length breaks a tie. SQL NULL rules apply to a null array. ORDER BY,
 DISTINCT, GROUP BY, hash joins, set operations, B-tree, UNIQUE and PRIMARY
 KEY use this identity.
 
-The parser and binder refuse nested arrays, explicit input bounds, multiple
-dimensions, vector, enum and domain elements, subscripts, slices, quantified
-array comparisons, concatenation, containment and overlap operators, array
-functions, `array_agg`, `ARRAY(subquery)` and `unnest`. CHECK, DEFAULT,
-generated array expressions, array view outputs, SQL function signatures,
-ALTER COLUMN TYPE involving arrays and direct casts between arrays and JSON
-or JSONB are unsupported. Array element views in INFORMATION_SCHEMA and
-compiled or code-first array declarations are outside the dialect. CS02096
-covers malformed text, incompatible elements, untyped empty constructors and
-unsupported CLR array shapes supplied as in-process parameters.
-Other refusals use the enclosing syntax, binding or unsupported-feature code.
+An array column can be subscripted directly. Parenthesize a computed array
+expression, as in `(ARRAY[1,2,3])[2]` or `(@p)[1:2]`. An element access returns
+NULL for a NULL array, a NULL index, an empty array or an out-of-range index.
+A slice has inclusive bounds. Omission selects the corresponding end of the array,
+so `a[:j]`, `a[i:]` and `a[:]` are valid. A supplied NULL bound returns NULL.
+Bounds are clipped to the existing extent, and a reversed or disjoint interval
+returns an empty array. Every nonempty slice starts at 1. Bounds use assignment
+coercion to INTEGER. Chaining two bracket pairs in a single subscript or assigning
+to a subscript in UPDATE raises CK00001. Use parentheses to apply a separate
+subscript to a slice result.
+
+The six standard comparison operators accept `x op ANY (a)` and `x op ALL (a)`.
+`SOME` is a synonym for `ANY`. A NULL array yields NULL. An empty array yields
+false for ANY and true for ALL, including with a NULL scalar. For a nonempty
+array, ANY returns true on the first true comparison and ALL returns false on
+the first false comparison. If no comparison decides the result, a NULL
+comparison yields NULL. The Boolean result carries no collation. Array parameters
+work with the same syntax, including `x = ANY (@p)`. Quantified array comparisons
+run as residual predicates. Separate ordinary seek conditions can still use indexes.
+
+| Operator | Array behavior |
+| --- | --- |
+| `a @> b` | Every element of `b` appears in `a`. |
+| `a <@ b` | Every element of `a` appears in `b`. |
+| `a && b` | The arrays share an element. |
+| `a \|\| b` | Concatenate two arrays or append or prepend an element. |
+
+Containment and overlap require matching element types and use scalar equality
+under the effective collation. Duplicates are ignored. A NULL element matches
+nothing, including another NULL element. Each predicate propagates a NULL array.
+`@>` and `<@` also accept pairs of JSONB values. A mix of JSONB and SQL arrays,
+or incompatible SQL operands, raises CS02055.
+
+Concatenation resolves compatible types to a common element type. Given an array
+operand, an untyped string on the other side is array input and an untyped NULL
+is a NULL array. In array-to-array concatenation, a NULL or empty array is an
+identity for a present array, and two NULL arrays yield NULL. An explicitly
+typed scalar NULL appends or prepends a NULL element. A NULL array paired with
+a typed element produces a singleton, including when the element is NULL.
+Prepend preserves the input's lower bound of 1, as PostgreSQL 16 does for
+arrays that start at 1.
+
+| Function | Result |
+| --- | --- |
+| `cardinality(a)` | Element count, including NULL elements. An empty array gives zero. |
+| `array_length(a, dimension)` | Length of dimension 1. An empty array, a NULL dimension or any other dimension gives NULL. |
+| `array_position(a, value [, start])` | First matching one-based index at or after `start`, or NULL. Positions less than 1 start at 1. |
+| `array_positions(a, value)` | An INTEGER array of all matching indexes in increasing order. A present array without a match gives an empty array. |
+| `array_append(a, value)`, `array_prepend(value, a)`, `array_cat(a, b)` | The three concatenation forms, selected explicitly. |
+| `array_remove(a, value)`, `array_replace(a, value, replacement)` | Remove all matches or replace each in its original position. |
+| `array_to_string(a, delimiter [, null_string])` | Join element output spellings with a delimiter. Skip NULL elements unless a non-NULL placeholder is supplied. A NULL delimiter gives NULL. |
+| `string_to_array(text, delimiter [, null_string])` | Split literal delimiter occurrences, replacing fields equal to a supplied non-NULL placeholder with NULL. A NULL delimiter splits into Unicode characters, an empty delimiter makes one field, and empty input gives an empty array. A NULL input gives NULL. |
+
+Search, remove and replace use NULL-safe equality. Their scalar arguments can
+supply the element type when the array argument is an untyped literal. For `array_position`, a
+NULL array or empty array gives NULL. Searching for NULL in a present array
+without NULL elements also gives NULL. Once a search needs a start position,
+an explicit NULL start raises CS02099 / 22004. `array_positions` and all
+other array-reading functions in the table propagate a NULL array except
+append, prepend and cat, which follow their concatenation rules.
+
+The reference is PostgreSQL [REL_16_15](https://github.com/postgres/postgres/tree/REL_16_15).
+Cohesion has one dimension and lower bound 1. Nested arrays and explicit input
+bounds raise CS02096 or the enclosing syntax code. Array predicates and search
+also use the existing Cohesion text comparison for JSON elements, which
+PostgreSQL JSON lacks. Cohesion treats VARCHAR and TEXT as the same storage
+type, including for array operator resolution. Implicit scalar casts, temporal
+input and output, collation precedence and element formatting follow the
+existing Cohesion scalar dialect. String splitting uses ordinal delimiter and
+placeholder matching. Cohesion also exposes TINYINT arrays and the JSONB-array
+key-operator form. Array creation is limited to 65,535 elements (CK02007) and
+the available statement grant (CS05067). A stored row remains subject to CS05042.
+
+Partial indexes require an identical bound predicate. They infer no
+containment, overlap or quantified relationships. A CHECK supplies no evidence
+for a seek, even when the query reads the table through a view.
+
+Arrays of vectors, enums and domains, domains over arrays, multidimensional
+types, element-level indexes and compiled or code-first array declarations
+remain outside the dialect. CS02096 covers untyped empty constructors and
+unsupported CLR arrays. Other refusals use the enclosing syntax, binding or
+unsupported-feature code.
+
+#### Collecting array elements
+
+`array_agg([ALL | DISTINCT] expression [ORDER BY ...]) [FILTER (WHERE ...)]`
+collects one element per accepted row, including NULL. With no accepted
+rows it returns SQL NULL. GROUP BY gives each group its own array. Supply
+a typed argument, for example `NULL::INT`. Bare NULL and untyped string
+literals are ambiguous (CS01006). Ordering inside the call defaults to
+NULLS LAST ascending and NULLS FIRST descending. DISTINCT keeps one
+NULL, orders by the argument by default, and requires any explicit order
+key to match the argument. PostgreSQL JSON lacks ordering, so DISTINCT
+on JSON or sorting the aggregate by JSON raises CS05032. JSONB is sortable.
+
+`array_agg(x) FILTER (WHERE p) OVER (PARTITION BY k ORDER BY n)` collects
+the current window frame. As in PostgreSQL 16, DISTINCT and ordering inside
+the call are unavailable with OVER (CS05032). Ordered-set and hypothetical
+forms are unsupported.
+
+`ARRAY(SELECT ...)` collects exactly one projected column (CS05013) in
+the query's output order after OFFSET and LIMIT. It retains NULL rows and
+returns a typed empty array for no rows. Scalar subquery scope and correlation
+rules apply. A VALUES list can supply the rows. The query and window
+ORDER BY clauses use the ordinary dialect defaults of NULLS FIRST ascending
+and NULLS LAST descending. Specify NULL placement to reproduce PostgreSQL's
+opposite defaults. Ordering inside `array_agg` uses PostgreSQL's defaults.
+PostgreSQL can add an extra dimension when collecting arrays. Both constructors here report CS02096
+for an array operand, including on empty input. Both enforce CK02007 for
+excess elements and CS05067 for the statement memory grant.
+
+~~~sql
+SELECT ARRAY(SELECT x FROM unnest(a) AS u(x) ORDER BY x DESC NULLS LAST LIMIT 3)
+FROM items;
+
+SELECT array_agg(x ORDER BY n)
+FROM unnest(ARRAY[3,NULL,1]) WITH ORDINALITY AS u(x,n);
+~~~
+
+#### Persisting arrays
+
+Row expressions can use array columns, literals, constructors, casts, subscripts,
+slices, operators, quantified comparisons and scalar functions. Stored SQL uses
+the same canonical rendering and rebinding rules as scalar definitions. An
+array parameter or result retains its element type across reopen. Overloads
+such as `f(INTEGER[])` and `f(TEXT[])` have separate identities. A SQL function result must be assignable to its
+declared array type (CS03301). Write a cast for explicit-only conversion.
+
+| Context | Array expressions and restrictions |
+| --- | --- |
+| Column or table CHECK | Immutable Boolean row expressions. FALSE violates the constraint (CS03038). TRUE and NULL pass. CHECK accepts casts to or from arrays, casts of subscripts and built-in casts on constructor elements. Other scalar casts retain the declaration restriction. Subqueries use CS01075 and aggregates use CS05057. |
+| DEFAULT | Variable-free scalar expressions, including brace literals and arrays returned by functions. The usual DEFAULT volatility and evaluation rules apply. Subqueries use CS01076 and aggregates use CS05013. |
+| STORED generated column | Immutable expressions of the current row. The result may itself be an array. Subqueries, aggregates and non-immutable functions use CS03087. |
+| VIRTUAL generated column | Array output, array column inputs and array syntax remain unsupported (CK00001). PostgreSQL 16 has no VIRTUAL columns. |
+| View | Array projections preserve the element descriptor, including modifiers. A replacement must preserve that descriptor (CS03033). Normal SELECT rules govern `array_agg`, `ARRAY(query)` and `unnest` in FROM. |
+| SQL function | Array parameters, scalar array results and array columns in SETOF and TABLE results. SQL query bodies can use the same aggregate, array query and FROM forms as other queries. A relational body still requires STABLE or VOLATILE. |
+| Partial index | Immutable row expressions. A single row-local `ARRAY(SELECT expr)` becomes `ARRAY[expr]`. PostgreSQL forbids subqueries here. Relational queries retain the index restriction (CS05091). |
+
+`unnest` in a scalar position uses CS01094, including in CHECK, DEFAULT and
+generation. PostgreSQL also allows set-returning functions in a SELECT list.
+Use a FROM item here. For example, this function returns an empty array for an
+empty input. A scalar subquery containing `array_agg` would return SQL NULL.
+
+```sql
+CREATE FUNCTION sorted_values(a INTEGER[]) RETURNS INTEGER[] STABLE
+RETURN ARRAY(SELECT x FROM unnest(a) AS u(x) ORDER BY x NULLS LAST);
+```
+
+All eleven scalar functions above, `regexp_match` and `regexp_split_to_array`
+are IMMUTABLE. With fixed output conventions the engine also treats
+`array_to_json`, `to_json` and `to_jsonb` as IMMUTABLE. PostgreSQL 16 marks
+`array_to_string` and those three JSON conversions STABLE. Cohesion enforces
+immutability in CHECK (CS03059), while PostgreSQL assumes it. Wrapping a STABLE
+call in an array constructor still fails the immutability check.
+
+The aggregate, array query and function scans provide no partial-index
+implication or outer-join simplification. A statement with a function scan
+in FROM bypasses the plan cache.
 
 PostgreSQL's grammar anchors the numeric, character and temporal spellings
 (`src/backend/parser/gram.y:14923-15016,15081-15181`, local reference clone). Every national
@@ -6522,13 +6904,13 @@ supply a floating operand, cast text to REAL or DOUBLE first.
 
 This is a deliberate ISO/IEC 9075 subset: integer conversion requires an exact
 value, declared numeric scale rounds, explicit character conversion truncates,
-and CHAR pads shorter results. CAST executes in DEFAULT; CHECK rejects it during planning.
+and CHAR pads shorter results. CAST executes in DEFAULT. CHECK restricts casts to the array forms described under [Persisting arrays](#persisting-arrays).
 CAST values in INSERT/UPDATE are converted before the existing destination-column
 storage coercion; nested arithmetic therefore sees the converted numeric value.
 
 ## Builtin functions
 
-The tables below include the 42 original scalar names and the five scalar regular-expression functions. The full executable surface also includes aggregates and window functions. COALESCE, GREATEST, LEAST, NULLIF, CASE, CAST and EXTRACT are
+The tables below include the 42 original scalar names and the seven scalar regular-expression functions. The full executable surface also includes aggregates and window functions. COALESCE, GREATEST, LEAST, NULLIF, CASE, CAST and EXTRACT are
 evaluator special forms, outside the catalog calling convention (owner decision 66).
 SUBSTRING, TRIM and POSITION grammar normalizes to calls; directional TRIM becomes
 LTRIM or RTRIM. Applications and built-ins use the same reflection-free catalog.
@@ -6560,6 +6942,8 @@ use ordinal Unicode scalar matching.
 | RTRIM(text [, chars]) | TEXT | Strict | I | PG; default ASCII space |
 | SUBSTRING(text FROM integer [FOR integer]); SUBSTRING(text, integer [, integer]) | TEXT | Strict | I | ISO / PG; one-based, negative length fails; regex form excluded |
 | REGEXP_LIKE(text, pattern [, flags]) | BOOLEAN | Strict | I | Substring match |
+| REGEXP_MATCH(text, pattern [, flags]) | TEXT[] | Strict | I | First match or its captures, NULL when absent |
+| REGEXP_SPLIT_TO_ARRAY(text, pattern [, flags]) | TEXT[] | Strict | I | Fields between separators |
 | REGEXP_REPLACE(text, pattern, replacement [, flags]) or REGEXP_REPLACE(text, pattern, replacement, start [, N [, flags]]) | TEXT | Strict | I | First, Nth or all occurrences |
 | REGEXP_COUNT(text, pattern [, start [, flags]]) | INTEGER | Strict | I | Non-overlapping matches |
 | REGEXP_INSTR(text, pattern [, start [, N [, endoption [, flags [, subexpr]]]]]) | INTEGER | Strict | I | One-based scalar position, zero when absent |
@@ -6811,7 +7195,7 @@ and an update to any existing refusal test for that spelling.
 | `CS02086` | Error | A pattern exceeds a syntax, repetition, class or automaton limit. |
 | `CS02087` | Error | A regular-expression operand or SIMILAR TO escape has a non-text type. |
 | `CS02088` | Error | The effective collation of the match is nondeterministic. |
-| `CS02089` | Error | Unknown function flag, unsupported final regex syntax mode, or global matching requested outside REGEXP_REPLACE. |
+| `CS02089` | Error | Unknown function flag, unsupported final regex syntax mode, or global matching requested outside REGEXP_REPLACE or REGEXP_MATCHES. |
 | `CS02090` | Error | A regex function's start, occurrence, endoption or subexpression number is outside its allowed range. |
 | `CS02091` | Error | The step of `generate_series` is zero. |
 | `CS02092` | Error | The series exceeds the supported value range. |
@@ -6894,7 +7278,7 @@ operator outside the profile's keywords that a dedicated rule recognizes and
 rejects with `CK00001`: `[NOT] MATERIALIZED`, `SEARCH`/`CYCLE`,
 SELECT-tail `FOR NO KEY UPDATE` / `FOR KEY SHARE`,
 `CREATE COLLATION`, `CREATE FULLTEXT`, and
-`WITHIN GROUP` after a non-LISTAGG call, LISTAGG ON OVERFLOW (contextual), the `ANY`/`SOME` (and `ALL`) array comparisons,
+`WITHIN GROUP` after a non-LISTAGG call, LISTAGG ON OVERFLOW (contextual),
 plus `PERCENT` and `WITH TIES` after
 FETCH or TOP. The sequence words `SEQUENCE`, `MINVALUE`, `MAXVALUE`, `CYCLE`, `CACHE` and
 `RESTART` are profile keywords since sequence DDL executes (#1717); only the recursive-CTE
@@ -6906,9 +7290,8 @@ refusal is a dedicated parser rule. RECURSIVE is a profile keyword, rejected wit
 executable window and datetime names live in the profile. Profile keywords
 that start an unsupported form by another rule, such as `LEFT` or `CROSS`, need no entry.
 A recognized construct is skipped once it is reported, so the text after it adds
-no second diagnostic: `= ANY (array_operand)` no longer parses as a call to a
-function named `ANY`, and `WITHIN`
-is no longer read as a column alias. `SqlKeywordDispositionTests` (Sql.Language)
+no second diagnostic. For example, the refused `WITHIN GROUP` clause is
+consumed in full. `SqlKeywordDispositionTests` (Sql.Language)
 holds one case per word. It fails when a keyword or table entry is added without
 one, so the item that adds a word adds its case in the same change. It also fails
 when an entry's diagnostic does not name the construct the table records for it.

@@ -413,7 +413,7 @@ public sealed class SqlEnumTests
     [InlineData("SELECT '{}'::mood[]", "CK00001")]
     [InlineData("SELECT ARRAY['red'::mood]", "CS02096")]
     [InlineData("SELECT json_build_array('red'::mood)", "CS01016")]
-    [InlineData("SELECT json_object('key','red'::mood)", "CS01016")]
+    [InlineData("SELECT json_object('key','red'::mood)", "CS00003")]
     [InlineData("ALTER TABLE t ALTER COLUMN v TYPE TEXT", "CK00001")]
     [InlineData("ALTER TABLE t ALTER COLUMN s TYPE mood USING s::mood", "CK00001")]
     [InlineData("DROP TYPE mood CASCADE", "CK00001")]

@@ -47,6 +47,9 @@ public sealed class KeyValueConnection : IAsyncDisposable
     private static readonly string _functionListCapability = KeyValueProtocol.Family.Capabilities
         .Single(capability => capability.MessageTypes.Contains((byte)KeyValueProtocolMessageType.ListFunctions)).Name;
 
+    private static readonly string _statisticsCapability = KeyValueProtocol.Family.Capabilities
+        .Single(capability => capability.MessageTypes.Contains((byte)KeyValueProtocolMessageType.Statistics)).Name;
+
     private readonly DatabaseConnection _connection;
     // Operation diagnostics may finish after disposal has returned the shared lease.
     private readonly string _database;
@@ -396,6 +399,47 @@ public sealed class KeyValueConnection : IAsyncDisposable
         }
 
         return functions;
+    }
+
+    /// <summary>
+    /// Reads the live entry count and combined key and value lengths for the connected database.
+    /// </summary>
+    /// <param name="cancellationToken">Cancellation token for the operation.</param>
+    /// <returns>The statistics captured for this request.</returns>
+    /// <exception cref="ObjectDisposedException">This connection was disposed.</exception>
+    /// <exception cref="InvalidOperationException">Another command is active on the connection.</exception>
+    /// <exception cref="OperationCanceledException">The operation was canceled.</exception>
+    /// <exception cref="KeyValueClientException">
+    /// The exchange failed or returned malformed statistics. A missing capability reports
+    /// <see cref="KeyValueClientErrorKind.UnsupportedCapability"/> before sending a request.
+    /// </exception>
+    public async ValueTask<KeyValueClientStatistics> GetStatisticsAsync(CancellationToken cancellationToken = default)
+    {
+        const string operation = nameof(KeyValueProtocolMessageType.Statistics);
+
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!_connection.Capabilities.Contains(_statisticsCapability, StringComparer.Ordinal))
+        {
+            throw new KeyValueClientException(KeyValueClientErrorKind.UnsupportedCapability,
+                ProtocolErrorCode.ExecutionFailure, ErrorMessages.StatisticsCapabilityRequired);
+        }
+
+        var request = new ProtocolFrame((ProtocolMessageType)KeyValueProtocolMessageType.Statistics,
+            new KeyValueStatisticsMessage().Encode());
+        var result = await ExecuteCoreAsync(operation, null, cancellationToken, request).ConfigureAwait(false);
+
+        if (result.AffectedCount != -1 || result.Columns is not
+            [
+                { Name: "entry_count", Type: DatabaseType.Int64 },
+                { Name: "approximate_bytes", Type: DatabaseType.Int64 },
+            ] || result.Rows is not [[long entryCount, long approximateBytes]]
+            || entryCount < 0 || approximateBytes < 0)
+        {
+            throw MalformedResult(operation, ErrorMessages.StatisticsResultInvalid);
+        }
+
+        return new KeyValueClientStatistics(entryCount, approximateBytes);
     }
 
     /// <summary>Invokes a registered scalar over the existing Execute/result frames.</summary>

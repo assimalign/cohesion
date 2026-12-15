@@ -512,7 +512,7 @@ internal sealed class SqlBoundTableCache
                 // Numeric/binary values decode independently of today's assignment
                 // bounds; DDL checks visible rows and DML checks new assignments.
                 // Character assignment retains its established trimming/padding.
-                var storageType = new DatabaseTypeInfo(column.Type.Type,
+                var storageType = column.Type.ElementType is not null ? column.Type : new DatabaseTypeInfo(column.Type.Type,
                     column.Type.Type is DatabaseType.String or DatabaseType.Character ? column.Type.MaxLength : null, scale: column.Type.Scale);
                 var frozen = new SqlCatalogColumn(column.Name, storageType, true, text, column.Collation) { Enum = column.Enum };
                 if (!SqlPersistedExpression.IsDefaultLiteral(SqlPersistedExpression.Load(text, "Missing value")))

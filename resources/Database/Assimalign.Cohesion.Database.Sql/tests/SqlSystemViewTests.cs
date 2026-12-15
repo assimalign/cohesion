@@ -250,6 +250,7 @@ public sealed class SqlSystemViewTests
     [Theory(DisplayName = "Cohesion Test [SqlEngine] - System views: DML, DDL, and name collisions share the read-only diagnostic")]
     [InlineData("INFORMATION_SCHEMA.TABLES")]
     [InlineData("INFORMATION_SCHEMA.COLUMNS")]
+    [InlineData("INFORMATION_SCHEMA.ELEMENT_TYPES")]
     [InlineData("INFORMATION_SCHEMA.TABLE_CONSTRAINTS")]
     [InlineData("INFORMATION_SCHEMA.KEY_COLUMN_USAGE")]
     [InlineData("INFORMATION_SCHEMA.REFERENTIAL_CONSTRAINTS")]

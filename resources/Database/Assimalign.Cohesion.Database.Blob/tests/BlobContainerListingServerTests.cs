@@ -101,6 +101,23 @@ public sealed class BlobContainerListingServerTests
         (await peer.ReadAsync()).ShouldBeNull();
     }
 
+    [Theory(DisplayName = "Cohesion Test [Blob] - Container statistics: Unnegotiated or invalid requests fail at the protocol boundary")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task GetContainerStatistics_WithoutCapabilityOrWithMalformedPayload_ShouldReturnProtocolViolation(bool negotiate)
+    {
+        await using var harness = await BlobServerHarness.StartAsync();
+        await using var peer = await harness.DialAsync();
+        await peer.HandshakeAsync(containerListing: true, containerStatistics: negotiate);
+
+        byte[] payload = new BlobGetContainerStatisticsMessage(BlobServerHarness.ContainerName).Encode();
+        await peer.SendAsync(BlobProtocolMessageType.GetContainerStatistics, negotiate ? payload.AsMemory(0, payload.Length - 1) : payload);
+
+        var error = await peer.ExpectAsync(ProtocolMessageType.Error);
+        ProtocolErrorMessage.Decode(error.Payload.Span).Code.ShouldBe(ProtocolErrorCode.ProtocolViolation);
+        (await peer.ReadAsync()).ShouldBeNull();
+    }
+
     [Fact(DisplayName = "Cohesion Test [Blob] - Container listing: Five thousand rows stream without reading ahead of a blocked write")]
     public async Task ListContainers_ManyContainers_ShouldStreamWithinServerAllocationBudget()
     {
@@ -120,6 +137,11 @@ public sealed class BlobContainerListingServerTests
         });
         await using var engine = await builder.BuildAsync(token);
         var database = await engine.OpenDatabaseAsync("app", token);
+        await using (var writer = await database.CreateSessionAsync(token))
+        {
+            var container = await writer.GetContainerAsync("row-00000", token);
+            await using var first = await container.OpenWriteAsync("first", cancellationToken: token);
+        }
         // Each frame flushes on write and again explicitly. Authenticate and Ready precede the rows.
         const int firstRowFlush = 6;
         const int secondRowFlush = firstRowFlush + 2;

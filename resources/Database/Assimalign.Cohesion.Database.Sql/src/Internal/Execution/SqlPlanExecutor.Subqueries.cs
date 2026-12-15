@@ -49,6 +49,21 @@ internal sealed partial class SqlPlanExecutor
             ? MaterializeWindowSubqueryAsync(query, statement, cancellationToken, memory)
             : MaterializePlainSubqueryAsync(query, statement, cancellationToken);
 
+    // The array is one value in its owning frame. Keep the child's original
+    // order and do not apply the two-row scalar cardinality shortcut.
+    private static async Task<SqlArray> CollectArrayAsync(SqlSubqueryBinding query, DatabaseResultSet result,
+        CancellationToken token)
+    {
+        using var items = new SqlArrayOperations.Result(query.UseSite.TypeInfo!.ElementType!,
+            SqlJsonPathExecution.ForExpression(token), 0);
+        await foreach (var row in result.GetRowsAsync(token).ConfigureAwait(false))
+        {
+            token.ThrowIfCancellationRequested();
+            items.Add(SqlMaterializedRow.ReadValue(row, 0, result.Columns[0].Type));
+        }
+        return items.Complete();
+    }
+
     private async Task<object?[]> MaterializePlainSubqueryAsync(SqlSubqueryBinding query, SqlStatementContext statement,
         CancellationToken cancellationToken)
     {
@@ -78,21 +93,29 @@ internal sealed partial class SqlPlanExecutor
                     { resultBytes += spilled.ReserveReader(statement.Metrics, _definitions.StatementMemoryBudget); }
                     if (!boundedBody && result is SqlMaterializedResultSet body)
                     { _definitions.ObserveSelectRetention?.Invoke("subquery-body", false, body.Rows.Count); }
-                    bool found = false;
-                    await foreach (var row in result.GetRowsAsync(cancellationToken).ConfigureAwait(false))
+                    if (query.Kind == SqlSubqueryKind.Array)
                     {
-                        cancellationToken.ThrowIfCancellationRequested();
-                        if (query.Kind == SqlSubqueryKind.Scalar && found)
-                        {
-                            throw new SqlExecutionException(SqlExecutionException.CardinalityCode, ErrorMessages.ScalarSubqueryCardinality);
-                        }
-                        found = true;
-                        if (query.Kind == SqlSubqueryKind.Exists) { break; }
-                        var value = SqlMaterializedRow.ReadValue(row, 0, result.Columns[0].Type);
-                        AppendMembership(result, rows, value, ref retainedBytes, query, statement, cancellationToken);
+                        var array = await CollectArrayAsync(query, result, cancellationToken).ConfigureAwait(false);
+                        AppendMembership(result, rows, array, ref retainedBytes, query, statement, cancellationToken);
                     }
-                    if (query.Kind == SqlSubqueryKind.Exists) { rows.Add(query.IsNegated ? !found : found); }
-                    else if (query.Kind == SqlSubqueryKind.Scalar && !found) { rows.Add(null); }
+                    else
+                    {
+                        bool found = false;
+                        await foreach (var row in result.GetRowsAsync(cancellationToken).ConfigureAwait(false))
+                        {
+                            cancellationToken.ThrowIfCancellationRequested();
+                            if (query.Kind == SqlSubqueryKind.Scalar && found)
+                            {
+                                throw new SqlExecutionException(SqlExecutionException.CardinalityCode, ErrorMessages.ScalarSubqueryCardinality);
+                            }
+                            found = true;
+                            if (query.Kind == SqlSubqueryKind.Exists) { break; }
+                            var value = SqlMaterializedRow.ReadValue(row, 0, result.Columns[0].Type);
+                            AppendMembership(result, rows, value, ref retainedBytes, query, statement, cancellationToken);
+                        }
+                        if (query.Kind == SqlSubqueryKind.Exists) { rows.Add(query.IsNegated ? !found : found); }
+                        else if (query.Kind == SqlSubqueryKind.Scalar && !found) { rows.Add(null); }
+                    }
                     // Completed async frames can retain a disposed child, especially when
                     // EXISTS stopped enumeration early. Only the copied values belong to
                     // the statement cache; drop the child's owned source cells and buffer
@@ -163,6 +186,12 @@ internal sealed partial class SqlPlanExecutor
                         for (int i = 0; i < adopted; i++) { memory.ReleaseRow(materialized.Rows[i]); }
                         DrainMembership(rows, query, statement, failure, cancellationToken);
                     }
+                }
+                if (query.Kind == SqlSubqueryKind.Array)
+                {
+                    object?[] array = [await CollectArrayAsync(query, result, cancellationToken).ConfigureAwait(false)];
+                    memory.RetainResult(array, transient: query.IsCorrelated);
+                    return array;
                 }
                 bool found = false;
                 await foreach (var row in result.GetRowsAsync(cancellationToken).ConfigureAwait(false))

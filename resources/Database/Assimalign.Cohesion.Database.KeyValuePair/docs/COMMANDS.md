@@ -191,6 +191,28 @@ scalar function registry. `ListFunctions` has its own message identifier and lea
 the text grammar unchanged. A client connected without the capability raises
 `KeyValueClientErrorKind.UnsupportedCapability` before sending a listing request.
 
+## Database statistics
+
+Execute a parameterless `KeyValueStatisticsRequest` in the session or call
+`KeyValueConnection.GetStatisticsAsync`. The client sends the empty `Statistics`
+message only after negotiating `keyvaluepair.statistics`. An older peer receives
+no request. The client reports `UnsupportedCapability` and the connection stays usable.
+There is no text verb or database selector.
+
+The result has affected count `-1` and one row with two non-null columns in order.
+
+| Column | Type | Meaning |
+|---|---|---|
+| `entry_count` | int64 | Number of live entries in the connected database |
+| `approximate_bytes` | int64 | Sum of each live key's and value's lengths in bytes before encoding |
+
+Each request takes a fresh view of committed data and includes the session's own
+pending changes, even in an explicit transaction. Other sessions' pending changes
+are invisible. Rollback discards the changes and a savepoint rollback retains only
+the earlier writes. Replacing a value changes the byte total by the length difference.
+Deleted and superseded entries, stamps, encoding, indexes, page overhead and journals
+contribute no bytes. Entries have no expiration time.
+
 ## Non-goals
 
 - No `BEGIN`/`COMMIT`/`ROLLBACK` verbs — explicit transaction control over the

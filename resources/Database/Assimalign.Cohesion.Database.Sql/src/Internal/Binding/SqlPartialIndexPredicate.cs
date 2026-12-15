@@ -102,7 +102,9 @@ internal static class SqlPartialIndexPredicate
         void Collect(SqlExpression node)
         {
             RuntimeHelpers.EnsureSufficientExecutionStack();
-            usesJsonb |= node is SqlBinaryExpression binary && SqlJsonbOperators.IsOperator(binary.Operator);
+            usesJsonb |= SqlPlanner.UsesArraySyntax(node) || node is SqlBinaryExpression binary &&
+                (SqlJsonbOperators.IsOperator(binary.Operator) || binary.Operator == SqlBinaryOperator.Concat &&
+                    scope.StaticTypeOf(binary) == DatabaseType.Array);
             if (node is SqlColumnReferenceExpression column) { columns.Add(table.Columns[scope.ResolveColumn(column)].Name); }
             foreach (var child in SqlPlanner.Children(node)) { Collect(child); }
         }
@@ -156,6 +158,13 @@ internal static class SqlPartialIndexPredicate
             { slots |= 1u << (int)SqlCastConverter.DispatchType(DatabaseType.Null, (DatabaseType)type); }
         }
         var operandType = scope.StaticTypeOf(operand);
+        if (target.Storage.ElementType is not null)
+        {
+            // Array input consumes text directly. An array conversion dispatches
+            // on the source element, whose conversion must also be immutable.
+            slots = operandType != DatabaseType.Array ? 0 :
+                scope.ElementOf(operand) is { } element ? 1u << (int)element.Type : uint.MaxValue;
+        }
         if (operandType is DatabaseType.Json or DatabaseType.JsonBinary)
         { slots |= 1u << (int)SqlCastConverter.DispatchType(operandType, operandType); }
         for (int slot = 0; slot < conversions.Length; slot++)

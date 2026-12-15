@@ -168,14 +168,22 @@ public sealed class SqlTypeCatalog : IReadOnlyCollection<SqlType>
     /// <returns>The casts, one slot per storage type.</returns>
     internal SqlCast?[] ResolveCasts(SqlType? sourceDomain, SqlType target)
     {
+        // Array casts dispatch on each non-NULL element. Whole text inputs go
+        // through the array input parser and never consult these scalar slots.
+        var elementType = target.Storage.ElementType is { } element ? SqlType.ForStorage(element) : null;
         var casts = new SqlCast?[storageTypeCount];
         for (int storage = 1; storage < casts.Length; storage++)
         {
-            casts[storage] = ResolveCast(sourceDomain, (DatabaseType)storage, target);
+            casts[storage] = elementType is null
+                ? ResolveCast(sourceDomain, (DatabaseType)storage, target)
+                : ResolveElementCast((DatabaseType)storage, elementType);
         }
 
         return casts;
     }
+
+    internal SqlCast? ResolveElementCast(DatabaseType source, SqlType element)
+        => SqlStandardCasts.ElementCast(source, element.Storage.Type, ResolveCast(null, source, element));
 
     /// <summary>
     /// The cast a <c>CAST</c> to a target applies to a value of one storage type: for a source domain

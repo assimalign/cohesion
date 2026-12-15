@@ -127,8 +127,8 @@ public sealed class SqlKeywordDispositionTests
         ["SIMILAR"] = Parses("SELECT a FROM t WHERE a SIMILAR TO 'x%'"),
         ["LIKE"] = Parses("SELECT a FROM t WHERE a LIKE 'x%'"),
         ["IS"] = Parses("SELECT a FROM t WHERE a IS NULL"),
-        ["ANY"] = Parses("SELECT a FROM t WHERE a = ANY (SELECT b FROM u)"),
-        ["SOME"] = Parses("SELECT a FROM t WHERE a = SOME (SELECT b FROM u)"),
+        ["ANY"] = Parses("SELECT a FROM t WHERE a = ANY (ARRAY[1,2])"),
+        ["SOME"] = Parses("SELECT a FROM t WHERE a = SOME (ARRAY[1,2])"),
         // Literals
         ["NULL"] = Parses("SELECT a FROM t WHERE a IS NULL"),
         ["TRUE"] = Parses("SELECT a FROM t WHERE b = TRUE"),
@@ -258,6 +258,7 @@ public sealed class SqlKeywordDispositionTests
     private static string[] Words()
         => SqlLanguageProfile.Instance.Keywords.ToArray()
             .Concat(SqlUnsupportedVocabulary.Words.Select(word => word.Spelling))
+            .Concat(new[] { "ANY", "SOME" })
             .Concat(new[] { "ILIKE", "SIMILAR", "CEILING", "CONCAT", "CURRENT_DATE", "CURRENT_TIME", "CURRENT_TIMESTAMP", "EXTRACT", "FLOOR", "LOCALTIME", "LOCALTIMESTAMP", "FIRST_VALUE", "LAST_VALUE", "NTH_VALUE", "LTRIM", "MOD", "NOW", "NULLIF", "POWER", "REPLACE", "ROUND", "RTRIM", "SQRT", "SUBSTRING", "TRIM" })
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToArray();

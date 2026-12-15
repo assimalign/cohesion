@@ -603,6 +603,10 @@ internal sealed partial class SqlPlanExecutor
                 Distinct = new(new GroupKeyComparer(aggregate.ArgumentCollations.Select(collation => collation.Resolve(subqueries)).ToArray()));
             }
             Ordering = aggregate.OrderBy.Count == 0 ? [] : aggregate.OrderBy.Select((key, i) => key with { Key = new SqlBoundSlot(aggregate.Arguments.Length + i) }).ToArray();
+            // PostgreSQL sorts DISTINCT aggregate arguments even without
+            // an explicit ordering. Reuse the evaluated argument for that key.
+            if (Ordering.Count == 0 && Distinct is not null && aggregate.Function is SqlArrayAggregateFunction)
+            { Ordering = [new SqlBoundOrdering(new SqlBoundSlot(0), false, false, aggregate.ArgumentCollations[0])]; }
             if (Ordering.Count > 0) { Inputs = new List<object?[]>(); }
         }
 

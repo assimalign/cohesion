@@ -4,6 +4,7 @@ using System.Threading.Tasks;
 
 namespace Assimalign.Cohesion.Database.KeyValuePair;
 
+using Assimalign.Cohesion.Database.KeyValuePair.Internal;
 using Assimalign.Cohesion.Database.Transactions;
 
 /// <summary>
@@ -65,6 +66,8 @@ public sealed class KeyValueDatabaseTransaction : DatabaseTransaction
     /// </summary>
     internal TransactionContext Context => KernelContext;
 
+    internal KeyValueStatisticsDelta StatisticsDelta { get; } = new(explicitTransaction: true);
+
     /// <summary>Gets the number of admitted commands still running (observability for tests and diagnostics).</summary>
     internal int RunningCommands => RunningOperations;
 
@@ -105,7 +108,7 @@ public sealed class KeyValueDatabaseTransaction : DatabaseTransaction
     {
         try
         {
-            await KernelCoordinator.CommitAsync(KernelContext).ConfigureAwait(false);
+            await _database.Statistics.CommitAsync(KernelCoordinator, KernelContext, StatisticsDelta.Value).ConfigureAwait(false);
         }
         catch (Exception error)
         {

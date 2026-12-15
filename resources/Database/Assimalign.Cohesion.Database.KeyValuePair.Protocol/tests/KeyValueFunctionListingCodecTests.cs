@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -33,7 +34,7 @@ public sealed class KeyValueFunctionListingCodecTests
     [InlineData(true)]
     public async Task ListFunctions_CapabilityAgreement_ShouldGateTheRequest(bool negotiate)
     {
-        var capability = KeyValueProtocol.Family.Capabilities.ShouldHaveSingleItem();
+        var capability = KeyValueProtocol.Family.Capabilities.Single(item => item.Name == "keyvaluepair.function-list");
         capability.Name.ShouldBe("keyvaluepair.function-list");
         capability.MessageTypes.ShouldBe(new byte[] { 64 });
         using var stream = new MemoryStream();

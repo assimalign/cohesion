@@ -264,7 +264,7 @@ public sealed class KeyValueDatabaseSession : DatabaseExecutionSession<KeyValueR
                 // The scope captures the command's snapshot after the pin began, so the pin's floor
                 // is at or below the command's (#1363). It runs under the transaction's own context,
                 // as the Sql session's statements do.
-                var scope = new KeyValueStatementContext(transaction.Context, _coordinator);
+                var scope = new KeyValueStatementContext(transaction.Context, _coordinator, transaction.StatisticsDelta);
                 return await _executor.ExecuteAsync(request, scope, cancellationToken).ConfigureAwait(false);
             }
             catch (TransactionDeadlockException exception)
@@ -296,10 +296,12 @@ public sealed class KeyValueDatabaseSession : DatabaseExecutionSession<KeyValueR
 
         try
         {
-            var scope = new KeyValueStatementContext(context, _coordinator);
+            var delta = request is KeyValuePutRequest or KeyValueDeleteRequest
+                ? new KeyValueStatisticsDelta(explicitTransaction: false) : null;
+            var scope = new KeyValueStatementContext(context, _coordinator, delta);
             var result = await _executor.ExecuteAsync(request, scope, cancellationToken).ConfigureAwait(false);
             // Execution completed: auto-commit owns the end from here, as in every model.
-            await _coordinator.CommitAsync(context).ConfigureAwait(false);
+            await _database.Statistics.CommitAsync(_coordinator, context, delta?.Value ?? default).ConfigureAwait(false);
             return result;
         }
         catch (TransactionCommitUnconfirmedException exception)

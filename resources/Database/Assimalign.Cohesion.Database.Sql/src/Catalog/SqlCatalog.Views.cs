@@ -134,6 +134,7 @@ public sealed partial class SqlCatalog
 
     private static bool SameViewColumn(SqlCatalogColumn left, SqlCatalogColumn right)
         => left.Name.Equals(right.Name, StringComparison.Ordinal) && left.Type.Type == right.Type.Type &&
+            left.Type.ElementType?.Type == right.Type.ElementType?.Type &&
             left.Type.MaxLength == right.Type.MaxLength && left.Type.Precision == right.Type.Precision && left.Type.Scale == right.Type.Scale &&
             left.Collation == right.Collation && string.Equals(left.DomainName, right.DomainName, StringComparison.OrdinalIgnoreCase);
 

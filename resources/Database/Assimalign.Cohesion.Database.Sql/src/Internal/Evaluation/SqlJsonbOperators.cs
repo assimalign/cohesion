@@ -6,6 +6,7 @@ using System.Text.Json;
 
 using Assimalign.Cohesion.Database.Language;
 using Assimalign.Cohesion.Database.Sql.Language;
+using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql.Internal;
 
@@ -16,6 +17,8 @@ internal static class SqlJsonbOperators
 {
     internal static bool IsOperator(SqlBinaryOperator op) => op is SqlBinaryOperator.JsonContains or SqlBinaryOperator.JsonContainedBy
         or SqlBinaryOperator.JsonExists or SqlBinaryOperator.JsonExistsAny or SqlBinaryOperator.JsonExistsAll;
+
+    internal static bool UsesKeys(SqlBinaryOperator op) => op is SqlBinaryOperator.JsonExistsAny or SqlBinaryOperator.JsonExistsAll;
 
     internal static string Text(SqlBinaryOperator op) => op switch
     {
@@ -42,7 +45,8 @@ internal static class SqlJsonbOperators
     internal static bool Evaluate(SqlBinaryOperator op, object left, object right, Location? location, SqlJsonPathExecution work)
     {
         if (left is not SqlJsonbValue json || (op == SqlBinaryOperator.JsonExists
-            ? right is not (string or SqlCharacter) : right is not SqlJsonbValue))
+            ? right is not (string or SqlCharacter) : right is not SqlJsonbValue &&
+                !(UsesKeys(op) && right is SqlArray { Element.Type: DatabaseType.String or DatabaseType.Character })))
         { throw InvalidOperands(op, location); }
 
         long reserved = work.Reserved;
@@ -55,6 +59,23 @@ internal static class SqlJsonbOperators
                 // NameEquals and ValueEquals may transcode a UTF-16 key to UTF-8.
                 work.Reserve(128L + 4L * key.Length);
                 return Exists(first.RootElement, key, work);
+            }
+
+            if (right is SqlArray keys)
+            {
+                bool all = op == SqlBinaryOperator.JsonExistsAll;
+                foreach (var value in keys.Values)
+                {
+                    work.Visit();
+                    if (value is null) { continue; }
+                    string key = value is SqlCharacter character ? character.Text : (string)value;
+                    long keyReserved = work.Reserved;
+                    work.Reserve(128L + 4L * key.Length);
+                    bool exists = Exists(first.RootElement, key, work);
+                    work.ReleaseTo(keyReserved);
+                    if (exists != all) { return exists; }
+                }
+                return all;
             }
 
             using var second = Read((SqlJsonbValue)right, work);
