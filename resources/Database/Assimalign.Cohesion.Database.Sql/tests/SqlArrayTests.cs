@@ -433,9 +433,7 @@ public sealed class SqlArrayTests
         foreach (string sql in new[]
         {
             "SELECT ARRAY[[1],[2]]", "SELECT ARRAY(SELECT 1)",
-            "SELECT v[1] FROM sample", "SELECT v[1:2] FROM sample", "SELECT 1=ANY(ARRAY[1])", "SELECT 1=ALL(ARRAY[1])",
-            "SELECT ARRAY[1] || ARRAY[2]", "SELECT ARRAY[1] @> ARRAY[1]", "SELECT ARRAY[1] <@ ARRAY[1]",
-            "SELECT ARRAY[1] && ARRAY[1]", "SELECT array_length(ARRAY[1],1)", "SELECT array_agg(n) FROM sample",
+            "SELECT array_agg(n) FROM sample",
             "SELECT * FROM unnest(ARRAY[1])", "SELECT ARRAY[1]::JSON", "SELECT ARRAY[1]::JSONB",
             "SELECT '[1]'::JSON::INT[]", "SELECT '[1]'::JSONB::INT[]", "SELECT '{}'::INT[][]",
             "CREATE TABLE nested(v INT[][])", "CREATE TABLE vectors(v VECTOR[])", "SELECT '{}'::VECTOR[]",

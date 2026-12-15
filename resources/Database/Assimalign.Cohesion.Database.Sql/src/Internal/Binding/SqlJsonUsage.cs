@@ -17,9 +17,11 @@ internal static class SqlJsonUsage
         // and follow the exact bound function/domain version retained by the plan.
         switch (expression)
         {
-            case SqlBoundArray or SqlBoundCast { Target.Storage.Type: DatabaseType.Array }:
+            case SqlBoundArray or SqlBoundArrayCall or SqlBoundArraySubscript or SqlBoundQuantifiedArrayComparison
+                or SqlBoundCast { Target.Storage.Type: DatabaseType.Array }:
             case SqlBoundJsonFunction or SqlBoundRegex: return true;
-            case SqlBoundBinary binary: return SqlJsonbOperators.IsOperator(binary.Operator) || Child(binary.Left) || Child(binary.Right);
+            case SqlBoundBinary binary: return SqlJsonbOperators.IsOperator(binary.Operator) ||
+                binary.Operator == SqlBinaryOperator.ArrayOverlap || Child(binary.Left) || Child(binary.Right);
             case SqlBoundUnary unary: return Child(unary.Operand);
             case SqlBoundLogical logical: return Children(logical.Operands);
             case SqlBoundBitwise bitwise: return Child(bitwise.Left) || Child(bitwise.Right);
@@ -78,8 +80,7 @@ internal static class SqlJsonUsage
     {
         RuntimeHelpers.EnsureSufficientExecutionStack();
         if (expression is null) { return false; }
-        if (expression is SqlArrayExpression or SqlCastExpression { TargetTypeInfo.Type: DatabaseType.Array } or
-            SqlJsonFunctionExpression or SqlLikeExpression { IsSimilar: true } ||
+        if (SqlPlanner.UsesArraySyntax(expression) || expression is SqlJsonFunctionExpression or SqlLikeExpression { IsSimilar: true } ||
             expression is SqlBinaryExpression binary && (SqlBoundRegex.IsOperator(binary.Operator) || SqlJsonbOperators.IsOperator(binary.Operator)))
         { return true; }
         if (expression is SqlCastExpression cast && FunctionContains(functions.Types.Resolve(cast.TargetType, out _)?.Check, collation, token)) { return true; }

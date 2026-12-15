@@ -21,7 +21,7 @@ public sealed partial class SqlQueryParser
     //   ParseAddition            → ParseMultiplication ((+|-) ParseMultiplication)*
     //   ParseMultiplication     → ParsePower ((*|/|%) ParsePower)*
     //   ParsePower              → ParseCollate (^ ParseCollate)*
-    //   ParseUnary              → (-|+) ParseUnary | ~ ParseAddition | ParsePrimary (:: type)*
+    //   ParseUnary              → (-|+) ParseUnary | ~ ParseAddition | ParsePrimary [subscript] (:: type)*
     //                            (prefix ~ has PostgreSQL's generic-operator precedence;
     //                            a + before an uncast numeric literal stays part of the literal)
     //   ParseCollate            → ParseUnary (COLLATE name)*
@@ -263,7 +263,8 @@ public sealed partial class SqlQueryParser
                 var right = ParseOperand(ref lexer, arithmetic.Item2);
                 int end = generic && (IsRegexOperator(arithmeticOperator) || arithmeticOperator is
                     SqlBinaryOperator.JsonContains or SqlBinaryOperator.JsonContainedBy or SqlBinaryOperator.JsonExists
-                    or SqlBinaryOperator.JsonExistsAny or SqlBinaryOperator.JsonExistsAll) ? pos + operatorWidth + extraTokens : pos;
+                    or SqlBinaryOperator.JsonExistsAny or SqlBinaryOperator.JsonExistsAll or SqlBinaryOperator.ArrayOverlap)
+                    ? pos + operatorWidth + extraTokens : pos;
                 left = Nest(ref lexer, new SqlBinaryExpression(left, arithmeticOperator, right, Location.Create(1, 1, pos, end)));
                 previous = 0;
                 continue;
@@ -287,7 +288,7 @@ public sealed partial class SqlQueryParser
                     TryPeekToken(lexer, out string quantifierNext, out _) && quantifierNext == "(")
                 {
                     left = ParseQuantifiedComparison(ref lexer, left, op.Value, pos);
-                    previous = 0; // A parenthesized sublink is complete, like IN (query).
+                    previous = 0; // A parenthesized quantifier is complete, like IN (query).
                 }
                 else
                 {
@@ -404,18 +405,16 @@ public sealed partial class SqlQueryParser
     private SqlExpression ParseQuantifiedComparison(ref TokenLexer lexer, SqlExpression operand,
         SqlBinaryOperator comparison, int position)
     {
-        int start = lexer.Current.Position;
-        string word = CurrentText(ref lexer).ToUpperInvariant();
         var quantifier = IsWord(ref lexer, "ALL") ? SqlComparisonQuantifier.All :
             IsWord(ref lexer, "SOME") ? SqlComparisonQuantifier.Some : SqlComparisonQuantifier.Any;
         Advance(ref lexer);
         Expect(ref lexer, TokenType.LeftParen, "'(' after comparison quantifier");
-        if (IsAtEnd(ref lexer) || !StartsQuery(lexer, queryExpected: true))
+        if (IsAtEnd(ref lexer) || !StartsQuery(lexer))
         {
-            RequireSkippedConstruct(start, start + word.Length, $"{word} array comparison");
-            SkipQueryRemainder(ref lexer);
-            Expect(ref lexer, TokenType.RightParen, _errorSubqueryClosingParenthesisExpected);
-            return operand;
+            var array = ParseOperand(ref lexer, OperandRule.Expression);
+            Expect(ref lexer, TokenType.RightParen, ErrorMessages.ArrayComparisonClosingExpected);
+            return Nest(ref lexer, new SqlQuantifiedArrayComparisonExpression(operand, comparison, quantifier, array,
+                Location.Create(1, 1, position, _lastTokenEnd)));
         }
         var query = ParseSubquery(ref lexer);
         Expect(ref lexer, TokenType.RightParen, _errorSubqueryClosingParenthesisExpected);
@@ -486,7 +485,12 @@ public sealed partial class SqlQueryParser
                 };
                 return true;
             case TokenType.Concat: op = SqlBinaryOperator.Concat; return true;
-            case TokenType.Ampersand: op = SqlBinaryOperator.BitwiseAnd; return true;
+            case TokenType.Ampersand:
+                int ampersandEnd = lexer.Current.Position + 1;
+                bool overlap = lexer.MoveNext() && lexer.Current.Type == TokenType.Ampersand && lexer.Current.Position == ampersandEnd;
+                extraTokens = overlap ? 1 : 0;
+                op = overlap ? SqlBinaryOperator.ArrayOverlap : SqlBinaryOperator.BitwiseAnd;
+                return true;
             case TokenType.Pipe: op = SqlBinaryOperator.BitwiseOr; return true;
             case TokenType.Unrecognized when lexer.Current.Value.SequenceEqual("#"):
                 op = SqlBinaryOperator.BitwiseXor; return true;
@@ -675,7 +679,11 @@ public sealed partial class SqlQueryParser
                 Location.Create(1, 1, pos, pos + 1)));
         }
 
-        return ParsePostfixCasts(ref lexer, ParsePrimary(ref lexer));
+        bool grouped = lexer.Current.Type == TokenType.LeftParen;
+        var primary = ParsePrimary(ref lexer);
+        if (grouped || primary is SqlColumnReferenceExpression or SqlParameterExpression)
+        { primary = ParseArraySubscripts(ref lexer, primary); }
+        return ParsePostfixCasts(ref lexer, primary);
     }
 
     /// <summary>
@@ -775,6 +783,15 @@ public sealed partial class SqlQueryParser
             var lookahead = lexer;
             AdvancePastComments(ref lookahead);
             if (lookahead.Current.Type == TokenType.LeftBracket) { return ParseArray(ref lexer, pos); }
+            if (lookahead.Current.Type == TokenType.LeftParen && AdvancePastComments(ref lookahead) && StartsQuery(lookahead, queryExpected: true))
+            {
+                RequireSkippedConstruct(pos, pos + lexer.Current.Value.Length, "ARRAY(subquery)");
+                Advance(ref lexer);
+                Advance(ref lexer);
+                SkipQueryRemainder(ref lexer);
+                Expect(ref lexer, TokenType.RightParen, _errorSubqueryClosingParenthesisExpected);
+                return NestingPlaceholder(pos);
+            }
         }
 
         if (IsWord(ref lexer, "NEXT") && StartsNextValue(lexer)) { return ParseNextValue(ref lexer, pos); }

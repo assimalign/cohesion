@@ -34,7 +34,9 @@ internal sealed class SqlJsonConstructorWriter : IDisposable
     {
         _work.CheckCancellation();
         if (_constructor.AbsentOnNull && value.IsNull) { return; }
-        StartValue();
+        // PostgreSQL's text aggregate starts subsequent SQL arrays on a new line.
+        bool arrayOnNewLine = _constructor.IsAggregate && !_constructor.IsJsonb && value.Type == DatabaseType.Array;
+        StartValue(arrayOnNewLine ? ", \n " : ", ");
         AppendValue(value, _constructor.ArgumentAt(index));
     }
 
@@ -50,7 +52,8 @@ internal sealed class SqlJsonConstructorWriter : IDisposable
         if (key.IsNull) { throw new SqlExecutionException("CS02097", ErrorMessages.JsonConstructorNullKey); }
         if (skipKey) { return; }
 
-        if (keyType.Type is DatabaseType.Json or DatabaseType.JsonBinary || key.Type == DatabaseType.JsonBinary)
+        if (keyType.Type is DatabaseType.Json or DatabaseType.JsonBinary or DatabaseType.Array ||
+            key.Type is DatabaseType.JsonBinary or DatabaseType.Array)
         { throw new SqlExecutionException("CS02097", ErrorMessages.JsonConstructorKeyType); }
 
         object input = key.ToObject()!;
@@ -116,9 +119,9 @@ internal sealed class SqlJsonConstructorWriter : IDisposable
         _ => false,
     };
 
-    private void StartValue()
+    private void StartValue(string separator = ", ")
     {
-        if (_hasValues) { Append(", "); }
+        if (_hasValues) { Append(separator); }
         else if (_text is null) { Append(Opening); }
         _hasValues = true;
     }
@@ -151,6 +154,7 @@ internal sealed class SqlJsonConstructorWriter : IDisposable
     {
         if (value.IsNull) { Append("null"); return; }
         object input = value.ToObject()!;
+        if (input is SqlArray array) { AppendArray(array); return; }
         if (type.Type == DatabaseType.Json && input is string json) { Append(json); return; }
 
         long temporary = ConversionBytes(input, type);
@@ -165,6 +169,19 @@ internal sealed class SqlJsonConstructorWriter : IDisposable
             else { AppendQuoted(text); }
         }
         finally { _work.ReleaseConstructor(temporary); }
+    }
+
+    private void AppendArray(SqlArray array)
+    {
+        var element = new SqlJsonConstructor.Argument(array.Element.Type, array.Element.Scale);
+        Append("[");
+        for (int index = 0; index < array.Values.Length; index++)
+        {
+            _work.Visit();
+            if (index != 0) { Append(","); }
+            AppendValue(SqlValue.FromObject(array.Values[index]), element);
+        }
+        Append("]");
     }
 
     private static long ConversionBytes(object value, SqlJsonConstructor.Argument type) => value switch

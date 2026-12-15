@@ -93,6 +93,15 @@ internal sealed class SqlJsonPathExecution : IDisposable
         else { Metrics?.ReserveHashMemory(bytes, _budget); }
         _reserved += bytes;
     }
+
+    internal void ReserveArray(long bytes)
+    {
+        if (bytes > _budget - (Metrics?.HashMemoryBytes ?? _reserved + _retained))
+        { throw SqlExecutionException.StatementMemoryBudget(_budget); }
+        Metrics?.ReserveHashMemory(bytes, _budget);
+        _reserved += bytes;
+    }
+
     // Constructor state uses the ordinary statement grant, including plain SELECT bytes.
     // A JSONB normalization also keeps its independent per-value admission limit.
     internal void ReserveConstructor(long bytes)

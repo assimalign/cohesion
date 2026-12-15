@@ -390,6 +390,11 @@ internal static class SqlPersistedExpression
             Same(a.ColumnName, b.ColumnName) && Same(a.TableAlias, b.TableAlias) && Same(a.SchemaName, b.SchemaName),
         (SqlParameterExpression a, SqlParameterExpression b) => Same(a.ParameterName, b.ParameterName),
         (SqlStarExpression, SqlStarExpression) => true,
+        (SqlArrayExpression, SqlArrayExpression) => true,
+        (SqlArraySubscriptExpression a, SqlArraySubscriptExpression b) => a.IsSlice == b.IsSlice &&
+            (a.LowerBound is null) == (b.LowerBound is null) && (a.UpperBound is null) == (b.UpperBound is null),
+        (SqlQuantifiedArrayComparisonExpression a, SqlQuantifiedArrayComparisonExpression b) =>
+            a.Operator == b.Operator && a.Quantifier == b.Quantifier,
         (SqlQualifiedStarExpression a, SqlQualifiedStarExpression b) => Same(a.TableName, b.TableName) && Same(a.SchemaName, b.SchemaName),
         (SqlDistinctExpression a, SqlDistinctExpression b) => a.IsNegated == b.IsNegated,
         (SqlBooleanTestExpression a, SqlBooleanTestExpression b) => a.IsNegated == b.IsNegated && a.TruthValue == b.TruthValue,
@@ -411,7 +416,7 @@ internal static class SqlPersistedExpression
         (SqlCaseExpression a, SqlCaseExpression b) => (a.Input is null) == (b.Input is null) &&
             (a.ElseResult is null) == (b.ElseResult is null) && a.WhenClauses.Count == b.WhenClauses.Count,
         (SqlCastExpression a, SqlCastExpression b) => a.TargetTypeInfo is { } x && b.TargetTypeInfo is { } y
-            ? x.Type == y.Type && x.MaxLength == y.MaxLength && x.Precision == y.Precision && x.Scale == y.Scale
+            ? SqlExpressionEvaluator.SameOutputTypeInfo(x, y)
             : a.TargetTypeInfo is null && b.TargetTypeInfo is null && SqlTypeRules.SameTypeName(a.TargetType, b.TargetType),
         (SqlExistsExpression a, SqlExistsExpression b) => a.IsNegated == b.IsNegated && SameQuery(a.Subquery, b.Subquery),
         (SqlSubqueryExpression a, SqlSubqueryExpression b) => SameQuery(a.Select, b.Select),

@@ -117,6 +117,7 @@ public sealed class SqlJsonConstructorExecutionTests
 
     [Theory(DisplayName = "Cohesion Test [Sql] - JSON aggregation charges the statement at its grant boundary")]
     [InlineData("JSON_ARRAYAGG(RPAD(CAST(id AS TEXT), 256, 'x') ORDER BY id DESC RETURNING JSONB)")]
+    [InlineData("JSON_ARRAYAGG(ARRAY[RPAD(CAST(id AS TEXT), 256, 'x'), NULL] ORDER BY id DESC RETURNING JSONB)")]
     [InlineData("JSON_OBJECTAGG(RPAD(CAST(id AS TEXT), 256, 'x') : id WITH UNIQUE KEYS)")]
     [InlineData("JSON_OBJECTAGG(RPAD(CAST(id AS TEXT), 256, 'x') : id WITH UNIQUE KEYS) OVER ()")]
     public async Task ExecuteAsync_JsonAggregateMemory_ShouldRefuseAndReleaseAtBoundary(string aggregate)
@@ -143,6 +144,20 @@ public sealed class SqlJsonConstructorExecutionTests
             metrics.HashMemoryBytes.ShouldBe(0);
             return metrics.PeakHashMemoryBytes;
         }
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Sql] - JSON conversion charges visits for SQL array elements")]
+    public void Evaluate_JsonArrayConversion_ShouldStopAtStatementVisitCap()
+    {
+        using var work = new SqlJsonPathExecution();
+        work.Enter();
+        work.Visit(SqlStatementMetrics.StatementWorkVisitLimit - 2);
+
+        var failure = Should.Throw<DatabaseException>(() => SqlJsonPathMethodsTests.Evaluate("JSON_ARRAY(ARRAY[1,NULL,2])"));
+
+        failure.Diagnostics[0].Code.ShouldBe("CS05094");
+        work.Visits.ShouldBe(SqlStatementMetrics.StatementWorkVisitLimit);
+        work.Retained.ShouldBe(0);
     }
 
     [Fact(DisplayName = "Cohesion Test [Sql] - Cancellation during a JSON transition releases its accumulated state")]

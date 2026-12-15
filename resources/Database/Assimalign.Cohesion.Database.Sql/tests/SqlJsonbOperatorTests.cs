@@ -174,8 +174,7 @@ public sealed class SqlJsonbOperatorTests
 
     [Theory(DisplayName = "Cohesion Test [Sql] - JSONB operators retain coded syntax, cast and type refusals")]
     [InlineData("SELECT JSONB '{}' @> ?", "CS00003")]
-    [InlineData("SELECT JSONB '{}' ?| ARRAY['a']", "CS02055")]
-    [InlineData("SELECT JSONB '{}' ?& CAST('{}' AS TEXT[])", "CS02055")]
+    [InlineData("SELECT JSONB '{}' ?| ARRAY[1]", "CS02055")]
     [InlineData("SELECT JSONB '{}' @> @missing", "CS01020")]
     [InlineData("SELECT JSONB '{}' @> 'broken'::JSONB", "CS02022")]
     [InlineData("SELECT JSONB '{}' @> JSONB '1e131072'", "CS02084")]
@@ -208,6 +207,16 @@ public sealed class SqlJsonbOperatorTests
     {
         SqlJsonPathMethodsTests.Evaluate("""JSONB '{"a":1}' ? ('A' COLLATE case_insensitive)""").ShouldBe(false);
         SqlJsonPathMethodsTests.Evaluate("""JSONB '{"a":1}' ? CAST('a' AS CHAR(3))""").ShouldBe(true);
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Sql] - JSONB key operators accept text arrays")]
+    [InlineData("JSONB '{}' ?| ARRAY['a']", false)]
+    [InlineData("JSONB '{}' ?& CAST('{}' AS TEXT[])", true)]
+    [InlineData("JSONB '{\"a\":1}' ?& ARRAY['a',NULL]", true)]
+    [InlineData("JSONB '{}' ?| NULL::TEXT[]", null)]
+    public void Evaluate_TextArrayKeys_ShouldSkipNullElements(string sql, bool? expected)
+    {
+        SqlJsonPathMethodsTests.Evaluate(sql).ShouldBe(expected);
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql] - JSONB comparison reserves memory for its documents")]

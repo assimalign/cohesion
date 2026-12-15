@@ -529,6 +529,8 @@ internal sealed partial class SqlPlanner
             case SqlBetweenExpression between: return ContainsGrouping(between.Operand) || ContainsGrouping(between.Low) || ContainsGrouping(between.High);
             case SqlLikeExpression like: return ContainsGrouping(like.Operand) || ContainsGrouping(like.Pattern) || like.Escape is not null && ContainsGrouping(like.Escape);
             case SqlQuantifiedComparisonExpression quantified: return ContainsGrouping(quantified.Operand);
+            case SqlArrayExpression or SqlArraySubscriptExpression or SqlQuantifiedArrayComparisonExpression:
+                return Children(expression).Any(ContainsGrouping);
             case SqlInExpression member:
                 if (ContainsGrouping(member.Operand)) { return true; }
                 for (int i = 0; i < (member.Values?.Count ?? 0); i++) { if (ContainsGrouping(member.Values![i])) { return true; } }

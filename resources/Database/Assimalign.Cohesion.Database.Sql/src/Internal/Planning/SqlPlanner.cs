@@ -1238,10 +1238,16 @@ internal sealed partial class SqlPlanner
         return ResolveDefaultLiteral(definition.DefaultValue, type, definition.ColumnName, table);
     }
 
+    internal static bool UsesArraySyntax(SqlExpression expression) =>
+        expression is SqlArrayExpression or SqlArraySubscriptExpression or SqlQuantifiedArrayComparisonExpression
+            or SqlCastExpression { TargetTypeInfo.Type: DatabaseType.Array }
+            or SqlBinaryExpression { Operator: SqlBinaryOperator.ArrayOverlap } ||
+        expression is SqlFunctionCallExpression call && SqlArrayFunction.IsName(call.FunctionName);
+
     internal static void RefuseStoredArray(SqlExpression expression, IReadOnlyList<SqlCatalogColumn>? columns = null)
     {
         RuntimeHelpers.EnsureSufficientExecutionStack();
-        if (expression is SqlArrayExpression or SqlCastExpression { TargetTypeInfo.Type: DatabaseType.Array })
+        if (UsesArraySyntax(expression))
         {
             throw new SqlPlanningException("CK00001", ErrorMessages.ArrayUnsupported, expression.Location);
         }
@@ -2033,12 +2039,13 @@ internal sealed partial class SqlPlanner
             SqlLogicalExpression => DatabaseType.Boolean,
             SqlJsonFunctionExpression jsonFunction => evaluator.JsonReturning(jsonFunction).Storage.Type,
             SqlBinaryExpression json when SqlJsonAccess.IsOperator(json.Operator) => evaluator.StaticTypeOf(json),
-            SqlBinaryExpression { Operator: SqlBinaryOperator.Concat } => DatabaseType.String,
+            SqlBinaryExpression { Operator: SqlBinaryOperator.Concat } concat => evaluator.StaticTypeOf(concat),
+            SqlArraySubscriptExpression subscript => evaluator.StaticTypeOf(subscript),
             SqlBinaryExpression bitwise when SqlBitwise.IsBinary(bitwise.Operator) => evaluator.StaticTypeOf(bitwise),
             SqlUnaryExpression { Operator: SqlUnaryOperator.BitwiseNot } bitwise => evaluator.StaticTypeOf(bitwise),
             SqlBinaryExpression { Operator: not (SqlBinaryOperator.Add or SqlBinaryOperator.Subtract or SqlBinaryOperator.Multiply
                 or SqlBinaryOperator.Divide or SqlBinaryOperator.Modulo) } => DatabaseType.Boolean,
-            SqlDistinctExpression or SqlBooleanTestExpression or SqlIsJsonExpression or SqlIsNullExpression or SqlBetweenExpression or SqlInExpression or SqlQuantifiedComparisonExpression or SqlLikeExpression or SqlExistsExpression => DatabaseType.Boolean,
+            SqlDistinctExpression or SqlBooleanTestExpression or SqlIsJsonExpression or SqlIsNullExpression or SqlBetweenExpression or SqlInExpression or SqlQuantifiedComparisonExpression or SqlQuantifiedArrayComparisonExpression or SqlLikeExpression or SqlExistsExpression => DatabaseType.Boolean,
             SqlSubqueryExpression when boundSubqueries is not null && boundSubqueries.TryGetValue(expression, out var type) => type,
             // A scalar call's resolved result type: UPPER and LOWER take their argument's type, so
             // UPPER over text is text. CAST's binder fallback also types aggregate results.
@@ -2121,20 +2128,24 @@ internal sealed partial class SqlPlanner
 
     /// <summary>
     /// Finds volatile or unresolved operations outside subqueries. For a seek bound, also
-    /// keeps JSONB operators in the residual, even inside an ordinary comparison operand.
+    /// keeps budgeted scalar operators in the residual, even inside an ordinary comparison operand.
     /// </summary>
     private bool RequiresRuntimeEvaluation(SqlExpression expression, bool indexBound = false)
     {
         RuntimeHelpers.EnsureSufficientExecutionStack();
         if (expression is SqlNextValueExpression || expression is SqlCastExpression { TargetType: "REGCLASS" }) { return true; }
-        if (indexBound && expression is SqlBinaryExpression binary && SqlJsonbOperators.IsOperator(binary.Operator)) { return true; }
+        if (indexBound && (expression is SqlArraySubscriptExpression or SqlQuantifiedArrayComparisonExpression ||
+            expression is SqlBinaryExpression binary && (SqlJsonbOperators.IsOperator(binary.Operator) ||
+                binary.Operator == SqlBinaryOperator.ArrayOverlap || binary.Operator == SqlBinaryOperator.Concat &&
+                (ArrayInput(binary.Left) || ArrayInput(binary.Right)))))
+        { return true; }
         if (expression is SqlFunctionCallExpression call && !SqlStandardLibrary.IsEvaluatorForm(call.FunctionName))
         {
             try
             {
                 var function = ScopelessEvaluator.ResolveFunction(call);
                 if (function is not { Volatility: not SqlFunctionVolatility.Volatile } ||
-                    indexBound && function is SqlExpressionFunction { UsesJsonbOperators: true })
+                    indexBound && function is SqlArrayFunction or SqlExpressionFunction { UsesJsonbOperators: true })
                 {
                     return true;
                 }
@@ -2154,6 +2165,9 @@ internal sealed partial class SqlPlanner
         }
 
         return false;
+
+        bool ArrayInput(SqlExpression operand) => UsesArraySyntax(operand) || operand is SqlParameterExpression &&
+            ScopelessEvaluator.StaticTypeOf(operand) == DatabaseType.Array;
     }
 
     /// <summary>Finds conversions even when wrapped in an unsupported DDL default expression.</summary>
@@ -2194,6 +2208,14 @@ internal sealed partial class SqlPlanner
             function.Arguments.Concat(function.OrderBy.Select(key => key.Expression)),
         SqlCollateExpression or SqlBinaryExpression or SqlUnaryExpression or SqlDistinctExpression or SqlBooleanTestExpression or SqlIsJsonExpression or SqlIsNullExpression or SqlBetweenExpression
             or SqlInExpression or SqlQuantifiedComparisonExpression or SqlLikeExpression or SqlCaseExpression or SqlCastExpression => Operands(expression),
+        SqlArraySubscriptExpression subscript => (subscript.LowerBound, subscript.UpperBound) switch
+        {
+            ({ } lower, { } upper) => new[] { subscript.Operand, lower, upper },
+            ({ } lower, null) => new[] { subscript.Operand, lower },
+            (null, { } upper) => new[] { subscript.Operand, upper },
+            _ => new[] { subscript.Operand },
+        },
+        SqlQuantifiedArrayComparisonExpression quantified => new[] { quantified.Operand, quantified.Array },
         _ => [],
     };
 

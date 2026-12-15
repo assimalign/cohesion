@@ -1052,6 +1052,17 @@ public sealed class SqlLanguageConformanceTests
             ["REGEXP_INSTR"] = new("regexp_instr('Ada', 'd')", 2),
             ["REGEXP_REPLACE"] = new("regexp_replace('Ada', 'a', '!', 'ig')", "!d!"),
             ["REGEXP_SUBSTR"] = new("regexp_substr('Ada', '(d)a', 1, 1, '', 1)", "d"),
+            ["CARDINALITY"] = new("cardinality(ARRAY[1,NULL])", 2),
+            ["ARRAY_LENGTH"] = new("array_length(ARRAY[1,2],1)", 2),
+            ["ARRAY_POSITION"] = new("array_position(ARRAY[2,1,2],2,2)", 3),
+            ["ARRAY_POSITIONS"] = new("array_positions(ARRAY[2,1,2],2)::TEXT", "{1,3}"),
+            ["ARRAY_APPEND"] = new("array_append(ARRAY[1],2)::TEXT", "{1,2}"),
+            ["ARRAY_PREPEND"] = new("array_prepend(1,ARRAY[2])::TEXT", "{1,2}"),
+            ["ARRAY_CAT"] = new("array_cat(ARRAY[1],ARRAY[2])::TEXT", "{1,2}"),
+            ["ARRAY_REMOVE"] = new("array_remove(ARRAY[1,NULL,2],NULL)::TEXT", "{1,2}"),
+            ["ARRAY_REPLACE"] = new("array_replace(ARRAY[1,NULL],NULL,2)::TEXT", "{1,2}"),
+            ["ARRAY_TO_STRING"] = new("array_to_string(ARRAY[1,NULL,2],',','-')", "1,-,2"),
+            ["STRING_TO_ARRAY"] = new("string_to_array('a,b',',')::TEXT", "{a,b}"),
             ["ABS"] = new("ABS(-2)", 2L),
         };
         foreach (var item in SqlT1ScalarTests.Cases())

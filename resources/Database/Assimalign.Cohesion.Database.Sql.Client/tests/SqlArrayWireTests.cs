@@ -128,4 +128,38 @@ public sealed class SqlArrayWireTests
         rows[0].GetFieldValue<int?[]>(0).ShouldBeSameAs(rows[0]["v"]);
         rows[0][0].ShouldBeOfType<int?[]>().ShouldBe(new int?[] { 1, 2 });
     }
+
+    [Theory(DisplayName = "Cohesion Test [Sql.Client] - Array predicates and slices use the array parameter cell")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task QueryAsync_ArrayParameter_ShouldCompareAndSlice(bool tcp)
+    {
+        await using var harness = await SqlClientTestHarness.StartAsync(tcp: tcp);
+        var token = SqlClientTestHarness.Timeout();
+        await using var connection = await harness.Client.ConnectAsync(token);
+        const string sql = "SELECT 2 = ANY (@p), @p @> ARRAY[2,2], (@p)[2:3], JSONB '{\"a\":1}' ?& @keys";
+        var cases = new (int?[] Array, bool? Any, bool Contains, int?[] Slice)[]
+        {
+            ([1, null, 2, 2], true, true, [null, 2]),
+            ([1, null, 3], null, false, [null, 3]),
+            ([], false, false, []),
+        };
+
+        foreach (var (array, any, contains, slice) in cases)
+        {
+            var rows = await connection.QueryAsync(sql, new Dictionary<string, object?>
+            {
+                ["p"] = array,
+                ["keys"] = new string?[] { "a", null },
+            }, token);
+
+            var row = rows.ShouldHaveSingleItem();
+            row[0].ShouldBe(any);
+            row[1].ShouldBe(contains);
+            rows.Columns[2].Type.ShouldBe(DatabaseType.Array);
+            rows.Columns[2].ElementType.ShouldBe(DatabaseType.Int32);
+            row[2].ShouldBeOfType<int?[]>().ShouldBe(slice);
+            row[3].ShouldBe(true);
+        }
+    }
 }
