@@ -25,6 +25,7 @@ public sealed class SqlAdhocIndexDeploymentTests
 {
     private const string indexName = "adhoc_ix";
     private const string declaredIndexName = "schema_ix";
+    private const string dropAdhocIndex = """DROP INDEX "adhoc_ix" ON "dbo"."items";""";
     private const string integerRows = "(1, 7, 2), (2, 7, 1), (3, 8, 4)";
     private const string decimalRows = "(1, 7, 2.40), (2, 7, 1.96), (3, 8, 4.30)";
     private const string textRows = "(1, 7, 'bb'), (2, 7, 'aa'), (3, 8, 'zz')";
@@ -111,18 +112,40 @@ public sealed class SqlAdhocIndexDeploymentTests
         await AssertReopenedIndexAsync(deployment, index, rebuilt, [1], target);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Sql] - Build: INTEGER widening currently refuses an ad hoc partial predicate dependency")]
-    public async Task BuildAsync_WidenedPartialPredicateColumn_CurrentlyRefusesBeforeRebuildAsync()
+    [Theory(DisplayName = "Cohesion Test [Sql] - Build: INTEGER widening should rebind an ad hoc partial predicate and rebuild its tree")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task BuildAsync_WidenedPartialPredicateColumn_ShouldRebindAndRebuildAsync(bool changesOverload)
+    {
+        using var deployment = new Deployment(changesOverload
+            ? [SqlScalarFunction.Create("index_eligible", static (int value) => value >= 2, SqlFunctionVolatility.Immutable),
+                SqlScalarFunction.Create("index_eligible", static (long value) => value == 1L, SqlFunctionVolatility.Immutable)]
+            : []);
+        var index = changesOverload ? EligibilityIndex() : Index("partial");
+        var original = await SeedAsync(deployment, index, integerRows, Declare<int>());
+        var target = Declare<long>(allowDestructiveChanges: false);
+        int[] matches = changesOverload ? [2] : [1];
+
+        var rebuilt = await AssertRewriteAsync(deployment, target, index, original, matches, DatabaseType.Int64, [2L, 1L, 4L]);
+
+        await AssertReopenedIndexAsync(deployment, index, rebuilt, matches, target);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Sql] - Build: INTEGER widening should refuse an ad hoc partial predicate that no longer binds")]
+    public async Task BuildAsync_WidenedPartialPredicateWithoutMatchingOverload_ShouldRefuseAsync()
     {
         // Arrange
-        using var deployment = new Deployment();
+        using var deployment = new Deployment(
+            SqlScalarFunction.Create("index_eligible", static (int value) => value >= 2, SqlFunctionVolatility.Immutable));
         var source = Declare<int>();
-        var index = Index("partial");
+        var index = EligibilityIndex();
         var original = await SeedAsync(deployment, index, integerRows, source);
 
         // Act / Assert
-        // Pin the current refusal even though the widening preserves this predicate's meaning.
-        AssertIndexDependencyRefusal(await AssertPlanningRefusalAsync(deployment, Declare<long>(allowDestructiveChanges: false)), "CS03083");
+        var failure = await AssertPlanningRefusalAsync(deployment, Declare<long>(allowDestructiveChanges: false));
+        AssertIndexDependencyRefusal(failure, "CS03083");
+        var binding = failure.InnerException!.InnerException!.InnerException.ShouldBeAssignableTo<DatabaseException>();
+        binding.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS01006");
         await AssertReopenedIndexAsync(deployment, index, original, [1], source);
     }
 
@@ -157,18 +180,43 @@ public sealed class SqlAdhocIndexDeploymentTests
         var source = Declare<int>();
         var index = Index(kind);
         var original = await SeedAsync(deployment, index, integerRows, source);
-        var target = SqlSchema.Create("app", schema =>
-        {
-            schema.AllowDestructiveChanges();
-            schema.Table<Item<int>>("items", table => { table.Column(row => row.Id); table.Column(row => row.Bucket); });
-        });
+        var target = DeclareWithoutAmount();
 
         // Act / Assert
-        AssertIndexDependencyRefusal(await AssertPlanningRefusalAsync(deployment, target), "CS03056");
+        AssertAdhocIndexDropRefusal(await AssertPlanningRefusalAsync(deployment, target));
         await AssertReopenedIndexAsync(deployment, index, original, [1], source);
+
+        await using var engine = await deployment.BuildAsync();
+        var database = await engine.OpenDatabaseAsync("app", deployment.Token);
+        await using var session = await database.CreateSessionAsync(deployment.Token);
+        (await session.ExecuteAsync(dropAdhocIndex, cancellationToken: deployment.Token)).Status.ShouldBe(DatabaseResultStatus.Success);
+        (await database.ApplySchemaAsync(target.Compile(), deployment.Token)).OperationCount.ShouldBe(1);
+        await database.VerifySchemaAsync(target.Compile(), deployment.Token);
     }
 
-    [Theory(DisplayName = "Cohesion Test [Sql] - Build: changing a typed column name currently plans drop and add, and deployment refuses")]
+    [Fact(DisplayName = "Cohesion Test [Sql] - Build: an index declared in a script should report its dependency without ad hoc wording")]
+    public async Task BuildAsync_DroppedColumnUnderScriptIndex_ShouldReportSchemaOwnedDependencyAsync()
+    {
+        using var deployment = new Deployment();
+        var source = Declare<int>();
+        var index = Index("partial");
+        await using (var engine = await deployment.BuildAsync(source, ("add_index", CreateIndexSql(index, declaredIndexName))))
+        {
+            var database = await engine.OpenDatabaseAsync("app", deployment.Token);
+            await AssertDeclaredIndexAsync(database, index, deployment.Token);
+        }
+
+        var failure = await AssertPlanningRefusalAsync(deployment, DeclareWithoutAmount());
+
+        const string message = "Column 'Amount' is referenced by index 'schema_ix' on 'dbo.items'. Drop the index first.";
+        failure.Diagnostics.ShouldHaveSingleItem().Message.ShouldNotBeNull().ShouldContain(message, Case.Sensitive);
+        failure.Message.ShouldNotContain("ad hoc", Case.Sensitive);
+        var cause = failure.InnerException!.InnerException.ShouldBeOfType<SqlCatalogException>();
+        cause.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS03056");
+        cause.Message.ShouldBe(message);
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Sql] - Build: a typed member rename should report the blocking ad hoc index")]
     [InlineData("single", true)]
     [InlineData("composite", true)]
     [InlineData("partial", true)]
@@ -177,7 +225,7 @@ public sealed class SqlAdhocIndexDeploymentTests
     [InlineData("composite", false)]
     [InlineData("partial", false)]
     [InlineData("unique", false)]
-    public async Task BuildAsync_RenamedTypedMember_CurrentlyRefusesDropAndAddAsync(string kind, bool required)
+    public async Task BuildAsync_RenamedTypedMember_ShouldReportIndexDependencyAsync(string kind, bool required)
     {
         // Arrange
         using var deployment = new Deployment();
@@ -185,24 +233,13 @@ public sealed class SqlAdhocIndexDeploymentTests
         var index = Index(kind);
         var original = await SeedAsync(deployment, index, integerRows, source);
         var target = required ? DeclareRenamed<int>() : DeclareRenamed<int?>();
-        // Pin the current name-based diff, which cannot carry the index dependency to the replacement member.
+        // The typed diff still represents the rename as a drop and an add.
         var plan = SqlSchemaMigrationPlanner.Plan(source.Compile(), target.Compile());
         plan.Operations.ShouldContain(step => step.Kind == SqlSchemaMigrationOperationKind.DropColumn && step.ObjectName == "Amount");
         plan.Operations.ShouldContain(step => step.Kind == SqlSchemaMigrationOperationKind.AddColumn && step.ObjectName == "Quantity");
 
         // Act / Assert
-        var failure = await AssertPlanningRefusalAsync(deployment, target);
-        if (required)
-        {
-            // The renderer refuses the new non-null column before the index dependency check.
-            failure.Message.ShouldContain("items.Quantity", Case.Sensitive);
-            failure.Message.ShouldContain("adding a non-nullable column requires a non-null literal default or a backfill", Case.Sensitive);
-            failure.InnerException!.InnerException.ShouldBeOfType<SqlSchemaMigrationException>().Diagnostics.ShouldBeEmpty();
-        }
-        else
-        {
-            AssertIndexDependencyRefusal(failure, "CS03056");
-        }
+        AssertAdhocIndexDropRefusal(await AssertPlanningRefusalAsync(deployment, target));
         await AssertReopenedIndexAsync(deployment, index, original, [1], source);
     }
 
@@ -231,27 +268,44 @@ public sealed class SqlAdhocIndexDeploymentTests
         await AssertReopenedIndexAsync(deployment, renamed, original, [1]);
     }
 
-    [Theory(DisplayName = "Cohesion Test [Sql] - Build: an authorized table omission currently removes its ad hoc index without a separate index operation")]
+    [Theory(DisplayName = "Cohesion Test [Sql] - Apply schema: an authorized table drop lists the indexes it removes")]
     [InlineData("single")]
     [InlineData("composite")]
     [InlineData("partial")]
     [InlineData("unique")]
-    public async Task BuildAsync_OmittedTable_CurrentlyDropsAdhocIndexWithTableAsync(string kind)
+    public async Task ApplySchemaAsync_OmittedTable_ShouldListDroppedIndexesAndOwnersAsync(string kind)
     {
         // Arrange
         using var deployment = new Deployment();
-        var source = Declare<int>();
+        var source = Declare<int>(table =>
+        {
+            table.Column(row => row.Note);
+            table.Index(row => row.Note);
+        });
         var index = Index(kind);
         await SeedAsync(deployment, index, integerRows, source);
         var target = SqlSchema.Create("app", schema => schema.AllowDestructiveChanges());
 
         // Act / Assert
-        // Pin that opting into the table drop also removes the operational index without listing it in the plan.
-        SqlSchemaMigrationPlanner.Plan(source.Compile(), target.Compile()).Operations.ShouldHaveSingleItem()
-            .Kind.ShouldBe(SqlSchemaMigrationOperationKind.DropTable);
-        await using (var engine = await deployment.BuildAsync(target))
+        await using (var engine = await deployment.BuildAsync())
         {
             var database = await engine.OpenDatabaseAsync("app", deployment.Token);
+            var steps = new List<SqlMigrationScriptStep>();
+            IReadOnlyList<SqlCatalogIndex>? droppedIndexes = null;
+            database.SchemaProvisioner.BeforeJointPublication = step =>
+            {
+                steps.Add(step);
+                droppedIndexes = database.SchemaProvisioner.Deferred?.JointPlan.DroppedIndexes["items"];
+            };
+            (await database.ApplySchemaAsync(target.Compile(), deployment.Token)).OperationCount.ShouldBe(1);
+
+            droppedIndexes.ShouldNotBeNull().Select(entry => (entry.Name, entry.Owner))
+                .ShouldBe([("IX_items_Note", DatabaseObjectOwner.Schema), (indexName, DatabaseObjectOwner.Adhoc)], ignoreOrder: true);
+            var rendered = steps.ShouldHaveSingleItem();
+            rendered.Operation.Kind.ShouldBe(SqlSchemaMigrationOperationKind.DropTable);
+            rendered.StatementText.ShouldContain("-- Drops index \"adhoc_ix\" (Adhoc)\n", Case.Sensitive);
+            rendered.StatementText.ShouldContain("-- Drops index \"IX_items_Note\" (Schema)\n", Case.Sensitive);
+            rendered.StatementText.ShouldEndWith("DROP TABLE IF EXISTS dbo.items;");
             await database.VerifySchemaAsync(target.Compile(), deployment.Token);
             await AssertDroppedTableAsync(database, index, deployment.Token);
         }
@@ -380,30 +434,36 @@ public sealed class SqlAdhocIndexDeploymentTests
         }
     }
 
-    [Theory(DisplayName = "Cohesion Test [Sql] - Build: a declared index script currently reports an ad hoc name collision only in the message")]
-    [InlineData("single")]
-    [InlineData("composite")]
-    [InlineData("partial")]
-    [InlineData("unique")]
-    public async Task BuildAsync_ScriptIndexNameCollision_CurrentlyReportsCodeOnlyInMessageAsync(string kind)
+    [Theory(DisplayName = "Cohesion Test [Sql] - Build: a declared index script should report an ad hoc name collision as a diagnostic")]
+    [InlineData("single", true)]
+    [InlineData("composite", true)]
+    [InlineData("partial", true)]
+    [InlineData("unique", true)]
+    [InlineData("single", false)]
+    public async Task BuildAsync_ScriptIndexNameCollision_ShouldReportStructuredRefusalAsync(string kind, bool typed)
     {
         // Arrange
         using var deployment = new Deployment();
-        var source = Declare<int>();
+        var source = typed ? Declare<int>() : null;
+        (string Name, string Text)[] scripts = typed ? [] : [("create_items", createItems)];
         var index = Index(kind);
-        var original = await SeedAsync(deployment, index, integerRows, source);
+        var original = await SeedAsync(deployment, index, integerRows, source, scripts);
 
         // Act
         var failure = await Should.ThrowAsync<SqlSchemaMigrationException>(async () =>
         {
-            await using var engine = await deployment.BuildAsync(source, ("add_items_index", CreateIndexSql(index, indexName)));
+            await using var engine = await deployment.BuildAsync(source, [.. scripts, ("add_items_index", CreateIndexSql(index, indexName))]);
         });
 
         // Assert
-        // Pin the current missing structured diagnostic for a startup script's name collision.
-        failure.Message.ShouldStartWith("CS03204:");
-        failure.Message.ShouldContain(indexName, Case.Sensitive);
-        failure.Diagnostics.ShouldBeEmpty();
+        const string message = "Cannot adopt existing index 'adhoc_ix' on 'dbo.items'.";
+        var diagnostic = failure.Diagnostics.ShouldHaveSingleItem();
+        diagnostic.Code.ShouldBe("CS03204");
+        diagnostic.Severity.ShouldBe(DiagnosticSeverity.Error);
+        diagnostic.Location.ShouldBe(DiagnosticLocation.Absolute);
+        diagnostic.Message.ShouldBe(message);
+        const string statement = "Script 'add_items_index', statement 1 failed. " + message;
+        failure.Message.ShouldBe(typed ? "Typed schema 'app' was applied. " + statement : "CS03204: " + statement);
         await AssertReopenedIndexAsync(deployment, index, original, [1], source);
     }
 
@@ -457,8 +517,8 @@ public sealed class SqlAdhocIndexDeploymentTests
         await AssertReopenedIndexAsync(deployment, index, original, [1, 4], target);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Sql] - Build: the typed schema currently publishes before a seed script violates an ad hoc unique index")]
-    public async Task BuildAsync_SeedViolatesAdhocUniqueIndex_CurrentlyLeavesTypedChangePublishedAsync()
+    [Fact(DisplayName = "Cohesion Test [Sql] - Build: a seed failure should name the applied schema and the failed statement")]
+    public async Task BuildAsync_SeedViolatesAdhocUniqueIndex_ShouldReportAppliedSchemaAndStatementAsync()
     {
         // Arrange
         using var deployment = new Deployment();
@@ -470,18 +530,20 @@ public sealed class SqlAdhocIndexDeploymentTests
         var failure = await SqlConstraintAssertions.ThrowAsync(async () =>
         {
             await using var engine = await deployment.BuildAsync(target, ("seed_items",
-                "INSERT INTO items (Id, Bucket, Amount) VALUES (4, 7, 5), (5, 7, 2)"));
+                "UPDATE items SET Note = 20 WHERE Id = 1; INSERT INTO items (Id, Bucket, Amount) VALUES (4, 7, 5), (5, 7, 2)"));
         });
 
         // Assert
-        // Pin the current partial deployment: the typed change commits first, and the failed INSERT rolls back both rows.
+        failure.Message.ShouldBe("Typed schema 'app' was applied. Script 'seed_items', statement 2 failed. " +
+            "UNIQUE constraint 'adhoc_ix' on 'dbo.items' was violated by a duplicate key.");
         failure.ConstraintName.ShouldBe(indexName);
         await using var reopened = await deployment.BuildAsync();
         var database = await reopened.OpenDatabaseAsync("app", deployment.Token);
         await database.VerifySchemaAsync(target.Compile(), deployment.Token);
         Items(database).FindColumn("Note").ShouldNotBeNull();
         await using var session = await database.CreateSessionAsync(deployment.Token);
-        (await RowsAsync(session, "SELECT Id FROM items ORDER BY Id", deployment.Token)).Select(row => row[0]).ShouldBe([1, 2, 3]);
+        (await RowsAsync(session, "SELECT Id, Note FROM items ORDER BY Id", deployment.Token))
+            .ShouldBe([[1, 20], [2, null], [3, null]]);
         (await AssertAdhocIndexAsync(database, index, [1], deployment.Token)).ShouldBe(original);
     }
 
@@ -555,6 +617,12 @@ public sealed class SqlAdhocIndexDeploymentTests
 
     private static SqlSchema DeclareWithNote() => Declare<int>(table => table.Column(row => row.Note));
 
+    private static SqlSchema DeclareWithoutAmount() => SqlSchema.Create("app", schema =>
+    {
+        schema.AllowDestructiveChanges();
+        schema.Table<Item<int>>("items", table => { table.Column(row => row.Id); table.Column(row => row.Bucket); });
+    });
+
     private static SqlSchema DeclareDecimal(string sqlType) => Declare<decimal>(table => table.Column(row => row.Amount, sqlType));
 
     private static SqlSchema DeclareRenamed<T>() => SqlSchema.Create("app", schema =>
@@ -580,6 +648,9 @@ public sealed class SqlAdhocIndexDeploymentTests
             _ => throw new ArgumentOutOfRangeException(nameof(kind)),
         };
     }
+
+    private static IndexShape EligibilityIndex()
+        => Index("partial") with { Predicate = "index_eligible(Amount)", Filter = "Bucket = 7 AND index_eligible(Amount)" };
 
     private static async Task<BTreeIndexRegistration> SeedAsync(Deployment deployment, IndexShape index, string rows, SqlSchema? schema,
         params (string Name, string Text)[] scripts)
@@ -638,6 +709,17 @@ public sealed class SqlAdhocIndexDeploymentTests
         cause.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe(causeCode);
         failure.Message.ShouldContain(indexName, Case.Sensitive);
         failure.Message.ShouldContain("Amount", Case.Sensitive);
+    }
+
+    private static void AssertAdhocIndexDropRefusal(SqlSchemaMigrationException failure)
+    {
+        const string message = "Column 'Amount' is referenced by ad hoc index 'adhoc_ix' on 'dbo.items'. Drop the index first with " + dropAdhocIndex;
+        var cause = failure.InnerException!.InnerException.ShouldBeOfType<SqlCatalogException>();
+        var diagnostic = cause.Diagnostics.ShouldHaveSingleItem();
+        diagnostic.Code.ShouldBe("CS03056");
+        diagnostic.Message.ShouldBe(message);
+        failure.Message.ShouldContain(message, Case.Sensitive);
+        failure.Diagnostics.ShouldHaveSingleItem().Message.ShouldBe(failure.Message);
     }
 
     private static async Task AssertReopenedIndexAsync(Deployment deployment, IndexShape index, BTreeIndexRegistration expected,
@@ -777,6 +859,9 @@ public sealed class SqlAdhocIndexDeploymentTests
     {
         private readonly DirectoryInfo _directory = Directory.CreateTempSubdirectory("cohesion-sql-adhoc-index-");
         private readonly CancellationTokenSource _timeout = new(TimeSpan.FromSeconds(45));
+        private readonly SqlScalarFunction[] _functions;
+
+        internal Deployment(params SqlScalarFunction[] functions) => _functions = functions;
 
         public CancellationToken Token => _timeout.Token;
 
@@ -784,6 +869,7 @@ public sealed class SqlAdhocIndexDeploymentTests
         {
             var builder = SqlDatabaseEngine.CreateBuilder("adhoc-index");
             builder.Options.RootPath = _directory.FullName;
+            foreach (var function in _functions) { builder.Functions.Add(function); }
             if (schema is not null || scripts.Length != 0)
             {
                 builder.AddDatabase("app", database =>

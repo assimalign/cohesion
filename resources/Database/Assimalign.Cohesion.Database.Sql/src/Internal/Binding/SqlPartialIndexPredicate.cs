@@ -22,8 +22,26 @@ internal static class SqlPartialIndexPredicate
 
     internal static SqlCatalogIndex Declare(SqlCatalogTable table, string name, IReadOnlyList<string> keys, bool unique,
         SqlExpression expression, Collation collation, SqlFunctionEnvironment functions)
+        => Declare(table, name, keys, unique, expression, Scope(table, collation, functions, CancellationToken.None));
+
+    internal static SqlCatalogIndex Rebind(SqlCatalogTable table, SqlCatalogIndex index, Collation collation,
+        SqlFunctionEnvironment functions, CancellationToken cancellationToken)
     {
-        var scope = Scope(table, collation, functions, CancellationToken.None);
+        var expression = SqlPersistedExpression.Load(index.Predicate!, index.Name);
+        var scope = Scope(table, collation, functions, cancellationToken);
+        var binding = Declare(table, index.Name, index.ColumnNames, index.IsUnique, expression, scope);
+        if (UnavailableRegistration(expression, scope) is { } unavailable)
+        {
+            throw SqlEvaluationException.UnregisteredFunction(new SqlUnresolvedDefinition(index.Name, unavailable.Signature, unavailable.Reason));
+        }
+        return new SqlCatalogIndex(table.ObjectId, index.Name, index.ColumnNames, index.IsUnique, index.Owner, index.OwningSchema,
+            predicate: binding.Predicate, predicateColumns: binding.PredicateColumns, predicateFunctionCalls: binding.PredicateFunctionCalls,
+            keyOrders: index.KeyOrders) { IncludedColumns = index.IncludedColumns };
+    }
+
+    private static SqlCatalogIndex Declare(SqlCatalogTable table, string name, IReadOnlyList<string> keys, bool unique,
+        SqlExpression expression, SqlExpressionEvaluator scope)
+    {
         Validate(expression, table, scope);
         SqlPlanner.ValidateExpression(expression, scope);
         RequireBoolean(expression, scope);

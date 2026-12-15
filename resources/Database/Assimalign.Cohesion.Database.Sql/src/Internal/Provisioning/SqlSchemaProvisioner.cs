@@ -187,6 +187,7 @@ internal sealed partial class SqlSchemaProvisioner
             SqlMigrationScript script;
             try
             {
+                ValidateAdhocIndexDependencies(plan);
                 script = SqlMigrationScriptGenerator.Generate(renderedPlan, current);
             }
             catch (DatabaseException refusal) { throw PlanningRefusal(schema, renderedPlan.Operations.Count, refusal); }

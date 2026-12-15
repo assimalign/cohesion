@@ -43,7 +43,6 @@ public sealed class SqlExecutionDiagnosticTests
                 nameof(ErrorMessages.DatabaseValidateScriptsAsyncFailure4) => "CS03201",
                 nameof(ErrorMessages.DatabaseValidateScriptsAsyncFailure5) => "CS03202",
                 nameof(ErrorMessages.DatabaseApplyScriptsAsyncFailure) => "CS03204",
-                nameof(ErrorMessages.DatabaseApplyScriptsAsyncFailure2) => "CS03204",
                 nameof(ErrorMessages.DatabaseApplyScriptsAsyncFailure3) => "CS03204",
                 nameof(ErrorMessages.DatabaseApplyScriptsAsyncFailure4) => "CS03201",
                 nameof(ErrorMessages.DeclaredDatabaseScriptTargetFailure) => "CS03201",
