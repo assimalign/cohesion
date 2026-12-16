@@ -263,7 +263,7 @@ $script:CohesionReleaseLibrary = @(
     'resources/Database/Assimalign.Cohesion.Database.Testing'
     'resources/Database/Assimalign.Cohesion.Database.Transactions'
     'resources/Database/Assimalign.Cohesion.Database.Types'
-    'resources/Database/Assimalign.Cohesion.Database.Spatial'
+    'resources/Database/Assimalign.Cohesion.Database.Types.Spatial'
     'resources/Database/Assimalign.Cohesion.Database.Types.Text'
 
     # resources/EmailHub
