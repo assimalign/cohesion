@@ -165,19 +165,14 @@ The physical provider's link policy and Windows specifics are in its own `docs/D
 **Decision:** `Merge` stays a navigation helper, its bugs fixed, and each provider owns the
 containment check for its own namespace. Recorded for #1180.
 
-- **`Merge` keeps navigating.** It is public API with callers that rely on climbing above the
-  base: `IFileSystemDirectory.Exists` and `CreateSubdirectory` (the `FileSystemExtensions`
-  members) merge a caller's `../sibling` onto a subdirectory's path, which is legitimate as long
-  as the provider then keeps the result inside its root, and Core's own tests pin
-  `Merge("C:/users/path1/path2", "../../johndoe")`. Making `Merge` refuse to leave its base
-  would break that navigation for every caller to fix a problem only providers have.
-- **`Merge`'s own bugs are fixed regardless.** Its prefix test now requires a segment boundary
-  and is ordinal (a culture-aware match can succeed across ignorable characters with a matched
-  length that does not line up with a separator, so it cannot decide a boundary); it honors
-  `ignoreCase`, which it used to ignore. A leading `..` can no longer remove the base's root —
-  it used to, so `Merge("/srv/public", "../../../x")` returned the relative path `x` — and a
-  merged path keeps its root exactly instead of doubling it into a UNC-shaped `//srv/...`. Only
-  an exact `..` segment counts as a parent reference, so `..config` is an ordinary name.
+- **`Merge` allows navigation above the base.** The `FileSystemExtensions` members
+  `IFileSystemDirectory.Exists` and `CreateSubdirectory` can merge a caller's `../sibling` onto a
+  subdirectory's path as long as the provider keeps the result inside its root. For example,
+  `FileSystemPath.Parse("C:/users/path1/path2").Merge("../../johndoe")` returns `C:/users/johndoe`.
+- **`Merge` preserves the root.** `FileSystemPath.Parse("/srv/public").Merge("../../../x")`
+  throws `ArgumentException` because the third parent segment would climb above `/`. Only an
+  exact `..` segment refers to a parent, so `..config` is an ordinary name. The prefix comparison
+  is ordinal and requires a segment boundary. Pass `ignoreCase: true` to ignore case.
 - **Rejected: a containment flag on `Merge`, or a public lexical `TryResolveWithin` on
   `FileSystemPath`.** A lexical check in a platform-neutral path type is the wrong primitive for
   host paths. Windows maps a final `NUL` segment to the `\\.\NUL` device and trims trailing dots
