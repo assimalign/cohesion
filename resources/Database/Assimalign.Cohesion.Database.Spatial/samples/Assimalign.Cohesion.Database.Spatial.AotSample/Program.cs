@@ -20,18 +20,18 @@ var index = SpatialCellIndex.CreateGeography(radius: 1);
 var keys = index.Cover(seam);
 var query = DatabaseGeography.Parse("POINT(180 0)");
 var nearest = await index.NearestAsync(query.Geometry.Coordinates[0], query.Srid, 1, 64,
-    Scan, (_, token) => new(Sphere.Distance(query, seam, 1, token)!.Value));
+    Scan, (_, token) => new(SphericalGeography.Distance(query, seam, 1, token)!.Value));
 if (keys.Length == 0 || index.Ranges(keys).Length == 0 || keys[0].EncodeKey().Length != 8 ||
     nearest.LimitReached || nearest.Matches.Length != 1 || nearest.Matches[0] != (7UL, 0.0) ||
-    !Sphere.IsValid(geography, out _) || !Sphere.Within(DatabaseGeography.Parse("POINT(180 0)"), seam) ||
-    Math.Abs(Sphere.Length(seam, 1) - Math.PI / 90) > 1e-15 ||
-    Math.Abs(Wgs84.Distance(origin, antipode)!.Value - 20003931.458625354) > 1.5e-8 ||
-    Wgs84.Area(geography) <= 0 || !Planar.IsValid(region, out _) || Planar.Area(region) != 32 || Planar.Length(line) != 5 ||
-    Planar.Distance(region, point) != 1 || !Planar.Disjoint(region, point) ||
-    !Planar.WithinDistance(region, point, 1) || Planar.Within(point, region) ||
-    !Planar.Contains(region, DatabaseGeometry.Parse("SRID=4326;POINT(5 5)")) ||
-    Planar.Intersects(line, point) || !Planar.Intersects(line, region) ||
-    Planar.Envelope(region)?.Max != new DatabaseCoordinate(6, 6) ||
+    !SphericalGeography.IsValid(geography, out _) || !SphericalGeography.Within(DatabaseGeography.Parse("POINT(180 0)"), seam) ||
+    Math.Abs(SphericalGeography.Length(seam, 1) - Math.PI / 90) > 1e-15 ||
+    Math.Abs(Wgs84Geography.Distance(origin, antipode)!.Value - 20003931.458625354) > 1.5e-8 ||
+    Wgs84Geography.Area(geography) <= 0 || !PlanarGeometry.IsValid(region, out _) || PlanarGeometry.Area(region) != 32 || PlanarGeometry.Length(line) != 5 ||
+    PlanarGeometry.Distance(region, point) != 1 || !PlanarGeometry.Disjoint(region, point) ||
+    !PlanarGeometry.WithinDistance(region, point, 1) || PlanarGeometry.Within(point, region) ||
+    !PlanarGeometry.Contains(region, DatabaseGeometry.Parse("SRID=4326;POINT(5 5)")) ||
+    PlanarGeometry.Intersects(line, point) || !PlanarGeometry.Intersects(line, region) ||
+    PlanarGeometry.Envelope(region)?.Max != new DatabaseCoordinate(6, 6) ||
     !DatabaseGeometry.FromGeoJson(shapes.ToGeoJson()).Equals(shapes) ||
     !DatabaseGeometry.FromGeoJson(clockwise.ToGeoJson()).Equals(clockwise) ||
     !DatabaseGeography.FromGeoJson(geography.ToGeoJson()).Equals(geography) ||
@@ -43,7 +43,7 @@ if (keys.Length == 0 || index.Ranges(keys).Length == 0 || keys[0].EncodeKey().Le
 }
 try
 {
-    Planar.Distance(shapes, region);
+    PlanarGeometry.Distance(shapes, region);
     return 1;
 }
 catch (SpatialException error) when (error.Code == SpatialErrorCode.MixedSrid)

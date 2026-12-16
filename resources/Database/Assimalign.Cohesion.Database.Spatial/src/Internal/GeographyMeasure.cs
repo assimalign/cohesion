@@ -18,7 +18,7 @@ internal static class GeographyMeasure
         void Visit(DatabaseGeometry shape)
         {
             token.ThrowIfCancellationRequested();
-            if (shape.Kind == GeometryKind.Polygon)
+            if (shape.Kind == DatabaseGeometryKind.Polygon)
             {
                 var rings = SphericalSet.Rings(shape, token);
                 if (!area) { return; }
@@ -31,7 +31,7 @@ internal static class GeographyMeasure
                 }
                 return;
             }
-            if (shape.Kind == GeometryKind.LineString)
+            if (shape.Kind == DatabaseGeometryKind.LineString)
             {
                 var edges = SphericalSet.Path(shape, token);
                 if (area) { return; }

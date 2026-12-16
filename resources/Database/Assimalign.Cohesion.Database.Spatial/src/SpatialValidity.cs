@@ -3,7 +3,7 @@ namespace Assimalign.Cohesion.Database.Spatial;
 /// <summary>
 /// The first topological validity condition observed during a depth-first inspection.
 /// </summary>
-public enum GeometryValidity
+public enum SpatialValidity
 {
     /// <summary>
     /// The shape satisfies the validity rules of the selected model.

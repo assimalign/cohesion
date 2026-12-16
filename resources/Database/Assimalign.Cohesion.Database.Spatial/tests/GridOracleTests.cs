@@ -37,14 +37,14 @@ public sealed class GridOracleTests
             Convert.ToHexString(geometry.ToWkb()).ShouldBe(row[1]);
             var grid = new GridOracle(geometry);
             grid.Validity.ToString().ShouldBe(row[2]);
-            Planar.IsValid(geometry, out var reason).ShouldBe(grid.Validity == GeometryValidity.Valid);
+            PlanarGeometry.IsValid(geometry, out var reason).ShouldBe(grid.Validity == SpatialValidity.Valid);
             reason.ShouldBe(grid.Validity);
-            if (reason == GeometryValidity.Valid)
+            if (reason == SpatialValidity.Valid)
             {
                 grid.Area.ShouldBe(Number(row[3]));
                 grid.Length.ShouldBe(Number(row[4]), 1e-12);
-                Planar.Area(geometry).ShouldBe(grid.Area);
-                Planar.Length(geometry).ShouldBe(grid.Length, 1e-12);
+                PlanarGeometry.Area(geometry).ShouldBe(grid.Area);
+                PlanarGeometry.Length(geometry).ShouldBe(grid.Length, 1e-12);
             }
             shapes.Add(geometry);
         }
@@ -57,13 +57,13 @@ public sealed class GridOracleTests
             var b = shapes[int.Parse(row[1], CultureInfo.InvariantCulture)];
             var radius = Number(row[7]);
             Verify(a, b, (int)(4 * radius), count++);
-            if (row[2] == "-") { Planar.Distance(a, b).ShouldBeNull(); }
-            else { Planar.Distance(a, b)!.Value.ShouldBe(Number(row[2]), 1e-12); }
-            Planar.Intersects(a, b).ShouldBe(row[3] == "1");
-            Planar.Within(a, b).ShouldBe(row[4] == "1");
-            Planar.Contains(a, b).ShouldBe(row[5] == "1");
-            Planar.Disjoint(a, b).ShouldBe(row[6] == "1");
-            Planar.WithinDistance(a, b, radius).ShouldBe(row[8] == "1");
+            if (row[2] == "-") { PlanarGeometry.Distance(a, b).ShouldBeNull(); }
+            else { PlanarGeometry.Distance(a, b)!.Value.ShouldBe(Number(row[2]), 1e-12); }
+            PlanarGeometry.Intersects(a, b).ShouldBe(row[3] == "1");
+            PlanarGeometry.Within(a, b).ShouldBe(row[4] == "1");
+            PlanarGeometry.Contains(a, b).ShouldBe(row[5] == "1");
+            PlanarGeometry.Disjoint(a, b).ShouldBe(row[6] == "1");
+            PlanarGeometry.WithinDistance(a, b, radius).ShouldBe(row[8] == "1");
         }
         count.ShouldBe(512);
 
@@ -82,16 +82,16 @@ public sealed class GridOracleTests
         bool intersects = squared == 0;
         double? distance = squared.HasValue ? Math.Sqrt(squared.Value) / 4 : null;
         string context = string.Create(CultureInfo.InvariantCulture, $"Pair {index}, {a} and {b}, radius {quarterRadius}/4");
-        Planar.IsValid(a, out var reason).ShouldBe(left.Validity == GeometryValidity.Valid, context);
+        PlanarGeometry.IsValid(a, out var reason).ShouldBe(left.Validity == SpatialValidity.Valid, context);
         reason.ShouldBe(left.Validity, context);
-        Planar.Area(a).ShouldBe(left.Area, 1e-12, context);
-        Planar.Length(a).ShouldBe(left.Length, 1e-12, context);
-        Planar.Intersects(a, b).ShouldBe(intersects, context);
-        Planar.Disjoint(a, b).ShouldBe(!intersects, context);
-        Planar.Within(a, b).ShouldBe(within, context);
-        Planar.Contains(a, b).ShouldBe(contains, context);
-        Planar.WithinDistance(a, b, quarterRadius / 4d).ShouldBe(squared <= quarterRadius * quarterRadius, context);
-        if (distance.HasValue) { Planar.Distance(a, b)!.Value.ShouldBe(distance.Value, 1e-12, context); }
-        else { Planar.Distance(a, b).ShouldBeNull(context); }
+        PlanarGeometry.Area(a).ShouldBe(left.Area, 1e-12, context);
+        PlanarGeometry.Length(a).ShouldBe(left.Length, 1e-12, context);
+        PlanarGeometry.Intersects(a, b).ShouldBe(intersects, context);
+        PlanarGeometry.Disjoint(a, b).ShouldBe(!intersects, context);
+        PlanarGeometry.Within(a, b).ShouldBe(within, context);
+        PlanarGeometry.Contains(a, b).ShouldBe(contains, context);
+        PlanarGeometry.WithinDistance(a, b, quarterRadius / 4d).ShouldBe(squared <= quarterRadius * quarterRadius, context);
+        if (distance.HasValue) { PlanarGeometry.Distance(a, b)!.Value.ShouldBe(distance.Value, 1e-12, context); }
+        else { PlanarGeometry.Distance(a, b).ShouldBeNull(context); }
     }
 }
