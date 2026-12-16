@@ -7,7 +7,9 @@ using Assimalign.Cohesion.Content.Bmff.Internal;
 
 namespace Assimalign.Cohesion.Content.Bmff;
 
-/// <summary>The file brand and compatible-brand declarations.</summary>
+/// <summary>
+/// Represents the major brand, minor version and compatible brands in a file type box (<c>ftyp</c>).
+/// </summary>
 [global::System.Diagnostics.DebuggerDisplay("{DebuggerDisplay,nq}")]
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(DebugView))]
 public sealed class FileTypeBox : BmffBox
@@ -24,16 +26,15 @@ public sealed class FileTypeBox : BmffBox
     public override BmffBoxType BoxType => BmffBoxType.FileType;
     /// <summary>Gets or sets the major brand FourCC.</summary>
     public uint MajorBrand { get; set; }
-    /// <summary>Gets or sets the minor version integer (the legacy property name is retained).</summary>
-    public uint MinorBrand { get; set; }
+    /// <summary>
+    /// Gets or sets the unsigned 32-bit <c>minor_version</c> for the major brand (ISO/IEC 14496-12 § 4.3).
+    /// </summary>
+    public uint MinorVersion { get; set; }
     /// <summary>Gets or sets compatible-brand FourCCs.</summary>
     public uint[] CompatibleBrands { get => _compatibleBrands; set => _compatibleBrands = value ?? Array.Empty<uint>(); }
     /// <summary>Formats the major brand as four ISO-8859-1 characters.</summary>
     /// <returns>The brand text.</returns>
     public string GetMajorBrand() => FourCC.FromUInt32(MajorBrand).ToString();
-    /// <summary>Formats the legacy minor-brand value as four ISO-8859-1 characters.</summary>
-    /// <returns>The raw text, not the numeric minor version.</returns>
-    public string GetMinorBrand() => FourCC.FromUInt32(MinorBrand).ToString();
     /// <summary>Formats each compatible brand.</summary>
     /// <returns>The brand strings.</returns>
     public string[] GetCompatibleBrands()
@@ -62,7 +63,7 @@ public sealed class FileTypeBox : BmffBox
         }
         Span<byte> bytes = stackalloc byte[4];
         MajorBrand = BmffBinary.ReadField(stream, bytes).ReadUInt32BigEndian();
-        MinorBrand = BmffBinary.ReadField(stream, bytes).ReadUInt32BigEndian();
+        MinorVersion = BmffBinary.ReadField(stream, bytes).ReadUInt32BigEndian();
         _compatibleBrands = new uint[(int)(stream.Remaining / 4)];
         for (var index = 0; index < _compatibleBrands.Length; index++)
         {
@@ -75,7 +76,7 @@ public sealed class FileTypeBox : BmffBox
         Span<byte> bytes = stackalloc byte[4];
         BinaryPrimitives.WriteUInt32BigEndian(bytes, MajorBrand);
         stream.Write(bytes);
-        BinaryPrimitives.WriteUInt32BigEndian(bytes, MinorBrand);
+        BinaryPrimitives.WriteUInt32BigEndian(bytes, MinorVersion);
         stream.Write(bytes);
         foreach (var brand in _compatibleBrands)
         {
@@ -93,8 +94,7 @@ public sealed class FileTypeBox : BmffBox
     protected internal override void WriteDescription(TextWriter writer)
     {
         base.WriteDescription(writer);
-        writer.Write(System.FormattableString.Invariant($" major={GetMajorBrand()}"));
-        writer.Write(System.FormattableString.Invariant($" minor={MinorBrand} brands=["));
+        writer.Write(System.FormattableString.Invariant($" major={GetMajorBrand()} minor-version={MinorVersion} brands=["));
         for (var index = 0; index < CompatibleBrands.Length; index++)
         {
             if (index != 0) { writer.Write(','); }
@@ -114,7 +114,10 @@ public sealed class FileTypeBox : BmffBox
 
         public BmffBoxType BoxType => _target.BoxType;
         public uint MajorBrand => _target.MajorBrand;
-        public uint MinorBrand => _target.MinorBrand;
+        /// <summary>
+        /// Gets the file type box's numeric minor version.
+        /// </summary>
+        public uint MinorVersion => _target.MinorVersion;
         public uint[] CompatibleBrands => _target.CompatibleBrands;
         public bool IsLeaf => _target.IsLeaf;
         public bool IsComposite => _target.IsComposite;
