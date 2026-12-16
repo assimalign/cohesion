@@ -7135,7 +7135,8 @@ LTRIM or RTRIM. Applications and built-ins use the same reflection-free catalog.
 Arity and argument-type errors report CS01006 while planning, including empty
 inputs. The message names the accepted signatures.
 
-UPPER, LOWER and LENGTH take TEXT through the same conversions as CHAR_LENGTH.
+UPPER, LOWER, LENGTH, CHAR_LENGTH and CHARACTER_LENGTH take one TEXT argument.
+POSITION and STRPOS apply the same conversions to both TEXT arguments.
 VARCHAR supplies text directly. Enum labels and the text representations of
 TSVECTOR and TSQUERY also qualify. LENGTH has no binary or lexeme-count overload.
 ABS has a separate signature for each numeric type and returns that same type.
@@ -7163,8 +7164,8 @@ use ordinal Unicode scalar matching.
 | UPPER(text) | TEXT | Strict | I | ISO / PG; invariant case conversion |
 | LOWER(text) | TEXT | Strict | I | ISO / PG; invariant case conversion |
 | LENGTH(text) | INTEGER | Strict | I | Counts Unicode scalars |
-| CHAR_LENGTH(text) | BIGINT | Strict | I | ISO / PG; Unicode scalars |
-| CHARACTER_LENGTH(text) | BIGINT | Strict | I | ISO / PG; Unicode scalars |
+| CHAR_LENGTH(text) | INTEGER | Strict | I | ISO / PG, counts Unicode scalars |
+| CHARACTER_LENGTH(text) | INTEGER | Strict | I | ISO / PG, counts Unicode scalars |
 | TRIM(text [, chars]); TRIM([LEADING/TRAILING/BOTH] [chars] FROM text) | TEXT | Strict | I | ISO / PG; default ASCII space |
 | LTRIM(text [, chars]) | TEXT | Strict | I | PG; default ASCII space |
 | RTRIM(text [, chars]) | TEXT | Strict | I | PG; default ASCII space |
@@ -7179,8 +7180,8 @@ use ordinal Unicode scalar matching.
 | REPLACE(text, from_text, to_text) | TEXT | Strict | I | PG; empty search leaves input unchanged |
 | CONCAT(value [, value ...]) | TEXT | Skip NULLs; all NULLs gives empty text | I | PG; uses the existing CAST-to-TEXT formatter, including BOOLEAN TRUE/FALSE |
 | CONCAT_WS(separator, value [, value ...]) | TEXT | NULL separator gives NULL; skip other NULLs | I | PG; uses the existing CAST-to-TEXT formatter, including BOOLEAN TRUE/FALSE |
-| POSITION(sub IN text) | BIGINT | Strict | I | ISO / PG; one-based scalar position, zero when absent |
-| STRPOS(text, sub) | BIGINT | Strict | I | PG; POSITION with reversed arguments |
+| POSITION(sub IN text) | INTEGER | Strict | I | ISO / PG, one-based scalar position or zero when absent |
+| STRPOS(text, sub) | INTEGER | Strict | I | PG, POSITION with reversed arguments |
 | LEFT(text, integer) | TEXT | Strict | I | PG; negative count omits trailing scalars |
 | RIGHT(text, integer) | TEXT | Strict | I | PG; negative count omits leading scalars |
 | LPAD(text, integer [, fill]) | TEXT | Strict | I | PG; nonpositive length gives empty text; default space |

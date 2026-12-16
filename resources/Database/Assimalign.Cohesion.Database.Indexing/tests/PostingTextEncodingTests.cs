@@ -94,7 +94,7 @@ public sealed class PostingTextEncodingTests
                 var result = index.FindTopK(snapshot, query, 3, normalization: flags, coverDensity: cover);
                 result.StoppedAtBound.ShouldBeFalse();
                 float expected = cover ? query.RankCoverDensity(vector, flags) : query.Rank(vector, flags);
-                result.Matches.ShouldBe(new[] { (7UL, expected, false) });
+                result.Matches.ShouldBe(new PostingMatch[] { new(7, expected, false) });
             }
         }
         foreach (var flags in new[] { TextRankNormalization.UniqueWordCount, TextRankNormalization.LogUniqueWordCount })

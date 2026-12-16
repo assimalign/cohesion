@@ -58,6 +58,6 @@ public sealed class SqlT1StringLimitTests
         await using var result = (await session.ExecuteAsync("SELECT CHAR_LENGTH(LPAD('😀', 524288, '😀')), CHAR_LENGTH(RPAD('😀', 524288, '😀')), CHAR_LENGTH(REPLACE(LPAD('a', 1024, 'a'), 'a', LPAD('b', 1024, 'b'))), CHAR_LENGTH(CONCAT(LPAD('a', 524288), LPAD('b', 524288))), LPAD('x', 2147483647, ''), RPAD('x', 2147483647, '') FROM t", cancellationToken: CancellationToken.None)).ShouldBeAssignableTo<DatabaseResultSet>();
 
         // Assert
-        (await SqlT1ScalarTests.ReadAsync(result)).ShouldBe([[524288L, 524288L, 1048576L, 1048576L, "x", "x"]]);
+        (await SqlT1ScalarTests.ReadAsync(result)).ShouldBe([[524288, 524288, 1048576, 1048576, "x", "x"]]);
     }
 }

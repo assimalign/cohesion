@@ -597,12 +597,17 @@ references are present and the lower bound **strictly exceeds** the k-th
 exact distance, or all cells are exhausted. Equality must continue since
 a smaller reference can still win a tie.
 
-Keep a max-heap of the best k ordered by (binary64 distance, unsigned
-reference), including positive infinity for overflow. Replace the worst
-entry in place and track membership only for those k references. Once
+`SpatialCellIndex.NearestAsync` returns a `SpatialNearestResult`. Its `Matches`
+array contains distinct `SpatialNearestMatch` values in ascending distance
+and then ascending unsigned entry reference order. Each distance comes from
+the exact callback in the units of the configured spatial metric.
+
+Keep a max-heap of the best k matches, including positive infinity for
+overflow. Replace the worst entry in place and track membership only
+for those k references. Once
 evicted, an entry cannot beat the improving cut-off on a later occurrence.
-The same version must have the same distance throughout. A candidate limit
-counts every visible cursor entry, including repetitions. Reaching it
+The same version must have the same distance throughout. `Candidates`
+counts every visible cursor entry, including repetitions. Reaching the limit
 stops enumeration immediately and returns `LimitReached` with the current
 partial result, even if that entry happened to be last. Zero k skips the
 scan, as does a zero limit, which flags incompleteness for positive k.

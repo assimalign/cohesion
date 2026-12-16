@@ -45,8 +45,8 @@ public sealed class PostingBulkBuildSkewedPerformanceTests
             $"{corpus.Documents.Sum(row => row.Length)} postings. " +
             $"Sorted bulk build {bulk.Seconds:F3} s, {bulk.Pages} pages. Document inserts {inserted.Seconds:F3} s, {inserted.Pages} pages.");
 
-        var bulkHits = new (ulong, float, bool)[Documents];
-        var insertHits = new (ulong, float, bool)[Documents];
+        var bulkHits = new PostingMatch[Documents];
+        var insertHits = new PostingMatch[Documents];
         for (int shape = 0; shape < expressions.Length; shape++)
         {
             var query = TextQuery.ParseLiteral(expressions[shape]);
@@ -74,7 +74,7 @@ public sealed class PostingBulkBuildSkewedPerformanceTests
                 $"sorted bulk median {(bulkTimes[2] + bulkTimes[3]) / 2:F3} ms, " +
                 $"document inserts median {(insertTimes[2] + insertTimes[3]) / 2:F3} ms.");
 
-            async Task<(int Count, double Milliseconds)> SampleAsync(PostingIndex index, (ulong, float, bool)[] hits)
+            async Task<(int Count, double Milliseconds)> SampleAsync(PostingIndex index, PostingMatch[] hits)
             {
                 // Group the sub-millisecond AND measurements to reduce scheduler and timer noise.
                 int count = 0;
@@ -228,7 +228,7 @@ public sealed class PostingBulkBuildSkewedPerformanceTests
     }
 
     private static async Task<(int Count, double Milliseconds)> ReadAsync(PostingIndex index, TransactionSnapshot reader,
-        TextQuery query, int k, (ulong, float, bool)[] hits)
+        TextQuery query, int k, PostingMatch[] hits)
     {
         const int visitLimit = 100_000_000, memoryLimit = 128 * 1024 * 1024;
         long start = Stopwatch.GetTimestamp();
@@ -239,7 +239,7 @@ public sealed class PostingBulkBuildSkewedPerformanceTests
             await using var scan = index.OpenScan(reader, query, visitLimit: visitLimit, memoryLimitBytes: memoryLimit);
             while (await scan.MoveNextAsync())
             {
-                hits[count++] = (scan.CurrentEntryReference, 0, scan.RequiresRecheck);
+                hits[count++] = new(scan.CurrentEntryReference, 0, scan.RequiresRecheck);
             }
             stopped = scan.StoppedAtBound;
         }

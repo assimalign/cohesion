@@ -48,12 +48,13 @@ public sealed partial class HnswIndex
     /// <param name="k">Maximum number of results. Zero returns empty.</param>
     /// <param name="efSearch">Base-layer search breadth, from 1 through 4,096. Defaults to 200.</param>
     /// <param name="cancellationToken">Cancels latch acquisition or traversal.</param>
-    /// <returns>Owned reference and distance pairs. A bounded search can return fewer than k.</returns>
+    /// <returns>Owned memory containing <see cref="VectorMatch"/> values. A bounded search can return fewer than k.</returns>
     /// <exception cref="IndexException">The query has a different dimension (CK02005).</exception>
+    /// <exception cref="IndexCorruptionException">A graph page read during traversal is damaged.</exception>
     /// <exception cref="ArgumentOutOfRangeException">k is negative or the search breadth is outside its range.</exception>
     /// <exception cref="ArgumentNullException">The query or snapshot is null.</exception>
     /// <exception cref="OperationCanceledException">Cancellation was requested.</exception>
-    public ReadOnlyMemory<(ulong EntryReference, double Distance)> Search(TransactionSnapshot snapshot, DatabaseVector query,
+    public ReadOnlyMemory<VectorMatch> Search(TransactionSnapshot snapshot, DatabaseVector query,
         int k, int efSearch = DefaultEfSearch, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(snapshot);

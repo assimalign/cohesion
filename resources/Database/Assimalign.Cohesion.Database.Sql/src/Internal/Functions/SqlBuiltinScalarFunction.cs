@@ -122,8 +122,8 @@ internal sealed class SqlBuiltinScalarFunction : SqlScalarFunction
                 string input = args.GetString(0);
                 CheckLength(input.Length);
                 return Name == "UPPER" ? input.ToUpperInvariant() : input.ToLowerInvariant();
-            case "LENGTH": return CountCharacters(args.GetString(0), args.Context.CancellationToken);
-            case "CHAR_LENGTH": case "CHARACTER_LENGTH": return (long)CountCharacters(args.GetString(0), args.Context.CancellationToken);
+            case "LENGTH": case "CHAR_LENGTH": case "CHARACTER_LENGTH":
+                return CountCharacters(args.GetString(0), args.Context.CancellationToken);
             case "ABS":
                 return ReturnType.Storage.Type switch
                 {
@@ -371,14 +371,14 @@ internal sealed class SqlBuiltinScalarFunction : SqlScalarFunction
         return builder.ToString();
     }
 
-    private static long Position(string text, string pattern, CancellationToken cancellationToken)
+    private static int Position(string text, string pattern, CancellationToken cancellationToken)
     {
         var source = Runes(text, cancellationToken);
         var search = Runes(pattern, cancellationToken);
         for (int index = 0; index <= source.Length - search.Length; index++)
         {
             ObserveCancellation(index, cancellationToken);
-            if (source.AsSpan(index, search.Length).SequenceEqual(search)) { return (long)index + 1; }
+            if (source.AsSpan(index, search.Length).SequenceEqual(search)) { return index + 1; }
         }
         return 0;
     }

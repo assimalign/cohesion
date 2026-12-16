@@ -51,8 +51,8 @@ Cancellation passes to the enumerator and is checked before enumeration, between
 candidates and at completion. Failure or cancellation disposes the enumerator.
 
 For n candidates the scan uses O(n log(k + 1)) comparisons plus O(min(k, n) log(min(k, n) + 1))
-to sort. The heap grows on demand to at most k slots, each containing a reference number
-and a distance (16 bytes total). A caller can reserve `32L * k` bytes of array payload
+to sort. The heap grows on demand to at most k slots, each containing a 16-byte
+`VectorMatch` with the entry reference and distance. A caller can reserve `32L * k` bytes of array payload
 for both arrays during a resize, plus fixed overhead for two array headers, the heap
 and the async operation. The returned read-only memory shares the final array, whose
 payload is at most `16L * k` bytes. Candidate vectors never enter the production heap.
@@ -514,8 +514,13 @@ A separate pinned-reader case with concurrent replacements, abort and prune
 recorded 220 read holds. Its longest hold was 0.0055 ms.
 
 `FindTopK` visits all candidates within the supplied limits. A bounded heap
-keeps the best k, ordered by descending score and then ascending unsigned entry
-reference. Physical posting counts include active writes and retained versions.
+keeps the best k `PostingMatch` values and sorts them in place by descending rank
+and then ascending unsigned entry reference. Each match carries its recheck flag.
+`PostingTopKResult.Matches` holds the sorted array, trimmed to the number of
+matches when needed. If `StoppedAtBound` is true, the array covers only the
+candidates scored before the visit or memory limit stopped the search.
+
+Physical posting counts include active writes and retained versions.
 They are approximate statistics for choosing the leading operand at a snapshot.
 Neither text rank uses corpus frequency, total document count or average length.
 The visible positions and default weight scales supply the frequency/proximity
@@ -723,8 +728,9 @@ Search uses a sorted array of pending and expanded candidates. An upper layer ta
 at most m greedy expansions. The base takes at most ef_search expansions, with up to
 2m + 2 edges examined per expansion. Distance comes from `VectorDistance`, including for
 neighbor selection. The result heap considers every newly measured visible element in the
-base layer. It orders pairs exactly as `ExactVectorSearch` does, by ascending binary64
-distance and then ascending unsigned reference. Empty graphs and k=0 return empty.
+base layer. `HnswIndex.Search` and `ExactVectorSearch.FindNearestAsync` both return
+`ReadOnlyMemory<VectorMatch>` in ascending binary64 distance and then ascending
+unsigned reference order. Empty graphs and k=0 return empty.
 Dimension mismatch raises CK02005 even on an empty graph or with k=0. Negative k or
 ef_search outside 1–4,096 raises `ArgumentOutOfRangeException`. The default ef_search
 is 200. At most min(k, ef_search) results are returned. With fewer visible elements,
@@ -946,7 +952,7 @@ acquire the write latch between steps and while the caller filters a batch.
 | --- | --- |
 | `HnswIndex.OpenScan(snapshot, query, maxVisits, maxMemoryBytes, efSearch, cancellationToken)` | Opens a scan with a step breadth and lifetime resource limits. |
 | `HnswScan` | Owns the traversal state across caller-filtered batches. |
-| `HnswScan.ReadBatchAsync(maxCount, cancellationToken)` | Reads up to maxCount owned pairs and resumes traversal when more candidates are needed. |
+| `HnswScan.ReadBatchAsync(maxCount, cancellationToken)` | Returns up to maxCount matches in owned `ReadOnlyMemory<VectorMatch>` and resumes traversal when more candidates are needed. |
 | `HnswScan.StoppedAtBound` | Distinguishes a truncated traversal from exhaustion of the reachable graph. |
 | `HnswScan.DisposeAsync()` | Releases retained state when the caller stops early. |
 

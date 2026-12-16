@@ -14,8 +14,8 @@ namespace Assimalign.Cohesion.Database.Indexing;
 /// </summary>
 /// <remarks>
 /// Apply the query predicate to each returned batch. Keep the caller's statement pin until disposal.
-/// Each new exploration step may discover neighbors preceding the last pair already returned.
-/// The scan omits these late pairs to preserve strict order. One reader at a time may advance
+/// Each new exploration step may discover neighbors preceding the last match already returned.
+/// The scan omits these late matches to preserve strict order. One reader at a time may advance
 /// or dispose a scan. The snapshot owner collects its targets before mutating the index.
 /// </remarks>
 [DebuggerDisplay("StoppedAtBound = {StoppedAtBound}")]
@@ -75,14 +75,15 @@ public sealed class HnswScan : IAsyncDisposable
     /// <summary>
     /// Reads a batch of neighbors, resuming exploration when the previous ranked set has drained.
     /// </summary>
-    /// <param name="maxCount">Positive maximum number of pairs in this batch.</param>
+    /// <param name="maxCount">Positive maximum number of matches to return.</param>
     /// <param name="cancellationToken">Cancels latch acquisition and this read in addition to the token supplied at opening.</param>
-    /// <returns>Up to the requested count in strict order across batches. An empty batch ends the scan.</returns>
+    /// <returns>Owned memory containing <see cref="VectorMatch"/> values in strict order across reads.
+    /// Empty memory marks the end of the scan.</returns>
     /// <exception cref="ArgumentOutOfRangeException">The batch limit is zero or negative.</exception>
     /// <exception cref="ObjectDisposedException">The scan has been disposed.</exception>
     /// <exception cref="IndexCorruptionException">A graph page read during traversal is damaged. The scan is disposed.</exception>
     /// <exception cref="OperationCanceledException">Either token was canceled. The scan is disposed.</exception>
-    public ValueTask<ReadOnlyMemory<(ulong EntryReference, double Distance)>> ReadBatchAsync(int maxCount,
+    public ValueTask<ReadOnlyMemory<VectorMatch>> ReadBatchAsync(int maxCount,
         CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(_state is null, this);

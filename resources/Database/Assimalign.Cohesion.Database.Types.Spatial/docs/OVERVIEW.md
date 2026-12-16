@@ -116,8 +116,10 @@ must fit.
 scan and an exact distance callback. Return visible unsigned references from
 the scan and use the corresponding `Distance` operation on the pinned value.
 The search expands cell neighbourhoods until every unseen distance must
-exceed the current k-th result. Equal distances sort by ascending reference.
-A true `LimitReached` means the result can be incomplete. Increase the budget
+exceed the current k-th result. The returned `SpatialNearestResult` contains
+an array of `SpatialNearestMatch` values and the number of candidates consumed.
+Equal distances sort by ascending reference. A true `LimitReached` means
+the result can be incomplete. Increase the budget
 or use a full scan when a complete answer is required.
 
 Persist the key format version, coordinate system, SRID, planar extent or

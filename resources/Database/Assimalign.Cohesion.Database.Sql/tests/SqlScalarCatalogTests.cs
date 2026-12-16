@@ -58,22 +58,32 @@ public sealed partial class SqlScalarCatalogTests
         SqlType[] numeric = [SqlType.TinyInt, SqlType.SmallInt, SqlType.Integer, SqlType.BigInt, SqlType.Real, SqlType.Double, SqlType.Numeric];
 
         // Act and assert
-        foreach (string name in new[] { "UPPER", "LOWER", "LENGTH", "ABS" })
+        foreach (string name in new[] { "UPPER", "LOWER", "LENGTH", "CHAR_LENGTH", "CHARACTER_LENGTH", "POSITION", "STRPOS", "ABS" })
         {
             var functions = catalog.GetOverloads(name);
-            functions.Select(f => f.Parameters.Single()).ShouldBe(name == "ABS" ? numeric : [SqlType.Text]);
+            if (name == "ABS")
+            {
+                functions.Select(f => f.Parameters.Single()).ShouldBe(numeric);
+            }
+            else
+            {
+                SqlType[] parameters = name is "POSITION" or "STRPOS" ? [SqlType.Text, SqlType.Text] : [SqlType.Text];
+                functions.ShouldHaveSingleItem().Parameters.ShouldBe(parameters);
+            }
             foreach (var function in functions)
             {
                 function.ShouldBeOfType<SqlBuiltinScalarFunction>();
                 function.ResultRule.ShouldBe(SqlResultRule.Declared);
-                function.ReturnType.ShouldBe(name == "LENGTH" ? SqlType.Integer : function.Parameters[0]);
+                function.ReturnType.ShouldBe(name is "UPPER" or "LOWER" or "ABS" ? function.Parameters[0] : SqlType.Integer);
                 function.Volatility.ShouldBe(SqlFunctionVolatility.Immutable);
                 function.NullBehavior.ShouldBe(SqlNullBehavior.ReturnsNullOnNullInput);
             }
         }
     }
 
-    // PostgreSQL 16.4 returned the column type and ordered values or a SQLSTATE.
+    // PostgreSQL 16 returned the column type and ordered values or a SQLSTATE. The
+    // parameterized CHAR_LENGTH, CHARACTER_LENGTH, POSITION and STRPOS rows are derived
+    // from the recorded LENGTH rows and the PostgreSQL 16 signatures.
     // @p represents $1 with the corresponding input type, untyped for NULL.
     [Fact(DisplayName = "Cohesion Test [Sql] - Scalar signatures match PostgreSQL values, types and diagnostics with explicit dialect differences")]
     public async Task Execute_ScalarStatements_ShouldMatchRecordedAnswers()
@@ -82,7 +92,7 @@ public sealed partial class SqlScalarCatalogTests
         await using var engine = SqlDatabaseEngine.Create("scalar-catalog", new());
         await using var session = await (await engine.CreateDatabaseAsync("db")).CreateSessionAsync();
         var lines = File.ReadAllLines(FixturePath());
-        lines.Length.ShouldBe(380);
+        lines.Length.ShouldBe(774);
         int differences = 0;
 
         // Act and assert in order. DDL establishes the inputs for subsequent reads and writes.
@@ -93,6 +103,7 @@ public sealed partial class SqlScalarCatalogTests
             string reference = fields[2] switch
             {
                 "42883" => "CS01006",
+                "42601" => "CS00003",
                 "22003" => "CS02002",
                 "23514" => "CS03038",
                 "42704" => "CS02010",
@@ -107,7 +118,7 @@ public sealed partial class SqlScalarCatalogTests
                 actual.ShouldNotBe(reference, line);
             }
         }
-        differences.ShouldBe(32);
+        differences.ShouldBe(62);
     }
 
     private sealed class NiladicFunction : SqlScalarFunction
