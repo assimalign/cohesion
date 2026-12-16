@@ -25,11 +25,13 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Sql.Internal.SqlSchemaProvisioner.DebugView))]
 internal sealed partial class SqlSchemaProvisioner
 {
-    private static CompiledSchemaReferentialAction CompiledDeleteAction(SqlCatalogReferentialAction action) => action switch
+    private static CompiledSchemaReferentialAction CompiledDeleteAction(SqlCatalogConstraint constraint) => constraint.Kind == SqlCatalogConstraintKind.Check
+        ? CompiledSchemaReferentialAction.NoAction : constraint.OnDelete switch
     {
+        SqlCatalogReferentialAction.NoAction => CompiledSchemaReferentialAction.NoAction,
         SqlCatalogReferentialAction.Restrict => CompiledSchemaReferentialAction.Restrict,
         SqlCatalogReferentialAction.Cascade => CompiledSchemaReferentialAction.Cascade,
-        _ => throw new SqlSchemaMigrationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.CompiledDeleteActionInvalid, action)),
+        _ => throw new SqlSchemaMigrationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.CompiledDeleteActionInvalid, constraint.OnDelete)),
     };
 
     private static CompiledSchemaReferentialAction CompiledUpdateAction(SqlCatalogReferentialAction action) => action switch
@@ -46,7 +48,6 @@ internal sealed partial class SqlSchemaProvisioner
     private readonly SqlCatalog _catalog;
     private readonly SemaphoreSlim _applyGate = new(1, 1);
     private string? _validatedHash;
-    private bool _validatedQualifiers;
     private string? _formatCheckedStateDocument;
     private string? _formatCheckedPendingDocument;
 
@@ -456,10 +457,9 @@ internal sealed partial class SqlSchemaProvisioner
     /// <param name="defaultCollation">The collation of the database the schema is for.</param>
     /// <param name="functions">The engine's function catalog and the database.</param>
     /// <param name="parserOptions">The engine's parser options.</param>
-    /// <param name="validateQualifiers">True for a new or changed schema hash; false before the catalog is known or when the hash was already applied.</param>
     /// <exception cref="DatabaseException">A declared DEFAULT or CHECK does not bind; the message names its table and column or constraint.</exception>
     internal static void BindDeclaredChecks(SqlCompiledSchema schema, Collation defaultCollation, SqlFunctionEnvironment functions,
-        SqlQueryParserOptions parserOptions, bool validateQualifiers = true)
+        SqlQueryParserOptions parserOptions)
     {
         foreach (CompiledSchemaTable table in schema.Tables)
         {
@@ -511,7 +511,7 @@ internal sealed partial class SqlSchemaProvisioner
                 {
                     var predicate = SqlPersistedExpression.ParseDeclaration(constraint.Expression?.CanonicalText ?? string.Empty, parserOptions);
                     SqlPlanner.ValidateDeclaredCalls(predicate, functions.Catalog);
-                    SqlPlanExecutor.ValidateCheck(predicate, shape, defaultCollation, functions, validateQualifiers: validateQualifiers);
+                    SqlPlanExecutor.ValidateCheck(predicate, shape, defaultCollation, functions);
                 }
                 catch (DatabaseException exception)
                 {
@@ -633,7 +633,7 @@ internal sealed partial class SqlSchemaProvisioner
                     constraint.Kind == SqlCatalogConstraintKind.Reference ? CompiledSchemaConstraintKind.Reference : CompiledSchemaConstraintKind.Check,
                     constraint.Columns, constraint.ReferencedTable, constraint.ReferencedColumns,
                     constraint.CheckExpression is null ? null : new CompiledSchemaExpression(DeclaredCheckText(desiredTable, constraint)),
-                    CompiledDeleteAction(constraint.OnDelete), CompiledUpdateAction(constraint.OnUpdate))).ToArray()));
+                    CompiledDeleteAction(constraint), CompiledUpdateAction(constraint.OnUpdate))).ToArray()));
         }
 
         return new SqlCompiledSchema(
@@ -727,7 +727,7 @@ internal sealed partial class SqlSchemaProvisioner
                     !NamesEqual(persisted.ReferencedColumns, constraint.ReferencedColumns) ||
                     !string.Equals(persisted.ReferencedTable, constraint.ReferencedObject, StringComparison.OrdinalIgnoreCase) ||
                     (persisted.Kind == SqlCatalogConstraintKind.Reference && !string.Equals(persisted.ReferencedSchema, SqlPlanner.DefaultSchema, StringComparison.OrdinalIgnoreCase)) ||
-                    persisted.IsDeferrable || CompiledDeleteAction(persisted.OnDelete) != constraint.OnDelete ||
+                    persisted.IsDeferrable || CompiledDeleteAction(persisted) != constraint.OnDelete ||
                     CompiledUpdateAction(persisted.OnUpdate) != constraint.OnUpdate ||
                     !string.Equals(persisted.CheckExpression, CanonicalCheck(constraint.Expression?.CanonicalText), StringComparison.Ordinal))
                 {
@@ -1034,8 +1034,7 @@ internal sealed partial class SqlSchemaProvisioner
 
     private void ValidateSupportedSchema(SqlCompiledSchema schema)
     {
-        bool validateQualifiers = !string.Equals(_catalog.SchemaState?.ContentHash, schema.Hash, StringComparison.Ordinal);
-        if (string.Equals(_validatedHash, schema.Hash, StringComparison.Ordinal) && (!validateQualifiers || _validatedQualifiers))
+        if (string.Equals(_validatedHash, schema.Hash, StringComparison.Ordinal))
         {
             return;
         }
@@ -1052,23 +1051,11 @@ internal sealed partial class SqlSchemaProvisioner
                 string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ValidateSupportedSchemaFailure2, Describe(), schema.Name, unsupported));
         }
 
-        // Phase 3 bound all declaration rules except qualifier identity. An already-applied
-        // hash keeps the older qualifier contract, just like its stored CHECK predicates.
-        // A new or changed hash must pass the strict rules before any migration step runs.
-        if (!validateQualifiers && _database.Engine.FindDeclaration(_database.Name) is { Schema: { } declared } &&
-            string.Equals(declared.Hash, schema.Hash, StringComparison.Ordinal))
-        {
-            _validatedHash = schema.Hash;
-            _validatedQualifiers = false;
-            return;
-        }
-
         try
         {
             BindDeclaredTypes(schema, _database.Definitions.Functions.Types);
-            BindDeclaredChecks(schema, _catalog.DefaultCollation, _database.Definitions.Functions, _database.Engine.ParserOptions, validateQualifiers);
+            BindDeclaredChecks(schema, _catalog.DefaultCollation, _database.Definitions.Functions, _database.Engine.ParserOptions);
             _validatedHash = schema.Hash;
-            _validatedQualifiers = validateQualifiers;
         }
         catch (DatabaseException invalid)
         {

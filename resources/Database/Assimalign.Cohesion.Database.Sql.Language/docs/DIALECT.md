@@ -518,8 +518,8 @@ Canonical SQL omits ASC, ASC's NULLS FIRST and DESC's NULLS LAST. PRIMARY KEY an
 constraint column lists reject these options with CS00003. Index expressions remain excluded. The profile adds CREATE INDEX KEY ORDER (+1 declared clause).
 
 Format 36 introduced ASC NULLS FIRST as the default key order (#1787). Current
-catalog/record-space format 47 stores each key’s effective order in index extension 3 or 4;
-compiled-schema v12 carries KeyOrders. The language, catalog and compiled enums use zero for
+catalog/record-space format 48 stores each key’s effective order in B-tree index extension 4.
+Compiled schema v13 carries KeyOrders. The language, catalog and compiled enums use zero for
 ASC NULLS FIRST; an omitted or zero-filled KeyOrders vector has that default. PRIMARY KEY and
 UNIQUE-constraint indexes also take it. Format 41 and earlier databases and v11 and earlier
 artifacts are refused before any write, including unclean journals, without conversion.
@@ -567,7 +567,7 @@ remain future work. Existing InMemory and TCP result/EXPLAIN exchanges carry thi
 stores the values of `a` and `b` in declaration order on each qualifying leaf entry.
 Key comparison, ordering and uniqueness use only the declared keys. Partial predicates
 determine which rows have entries.
-SQL record-space format 41 introduced persisted names for included columns. Compiled-schema v12 represents key columns only.
+SQL record-space format 41 introduced persisted names for included columns. Compiled-schema v13 represents key columns only.
 
 | Condition | Result |
 |---|---|
@@ -708,7 +708,7 @@ NULL-containing partial keys neither conflict nor take uniqueness locks, includi
 COHESION_SCHEMA.INDEXES and its nonstandard INFORMATION_SCHEMA.INDEXES alias expose nullable
 canonical PREDICATE text per key column. Views over these relations retain that text. Partial
 unique indexes are excluded from TABLE_CONSTRAINTS because their uniqueness is conditional.
-Current SQL record-space format is 47 and compiled-schema format is v12; earlier files and
+Current SQL record-space format is 48 and compiled-schema format is v13; earlier files and
 artifacts are refused with the existing coded format gates and no upgrade reader.
 
 
@@ -779,7 +779,7 @@ ON DELETE and ON UPDATE can appear in either order, once each; omitted actions i
 mean NO ACTION. Canonical constraint SQL renders ON DELETE before ON UPDATE. Duplicate actions
 and incomplete actions report CS00003. Action column lists remain CK00001.
 
-Catalog format 47 and compiled-schema v12 retain OnUpdate; INFORMATION_SCHEMA.REFERENTIAL_CONSTRAINTS
+Catalog format 48 and compiled-schema v13 retain OnUpdate; INFORMATION_SCHEMA.REFERENTIAL_CONSTRAINTS
 and views over it report the stored UPDATE_RULE. CompiledSchemaConstraint exposes the action;
 the typed References builder keeps its existing declaration and defaults update metadata to NO ACTION.
 Declared provisioning scripts may carry the SQL clause and persistent views over its metadata.
@@ -1621,9 +1621,9 @@ column order does not matter, and duplicate inference names collapse to that set
 unique index reports CS03035 naming the target and table. ON CONSTRAINT accepts any
 unique index name on this table, including a user constraint name, a generated primary-key
 name read from INFORMATION_SCHEMA.TABLE_CONSTRAINTS, and a standalone CREATE UNIQUE INDEX
-name: the catalog reports all of them as constraints. Unknown names, CHECK and FOREIGN KEY
-names, and a legacy primary-key declaration without an index report CS03035; the legacy
-case names its absent index explicitly. DO UPDATE requires a target and reports this at
+name. The catalog reports all of them as constraints. Unknown names, CHECK and FOREIGN KEY
+names report CS03035. A database catalog with primary-key columns requires an enforcing
+index at open. DO UPDATE requires a target and reports this at
 planning time with CS03035. Untargeted DO NOTHING arbitrates on all unique indexes; with
 no unique indexes it inserts normally. Conflicts outside an explicit target still fail
 ordinary unique enforcement. If index-only DDL creates, drops or replaces unique indexes while the
@@ -1907,7 +1907,7 @@ All declared clauses have execution coverage. The boundaries below describe each
 | `CAST` | Supported subset, measured | Built-in conversions across all 19 shared types according to the [conversion matrix](#explicit-conversion-cast-1022-e3), plus application-registered casts (E3's cast registry), in projections, predicates, ordering, and DML expressions, including the SQL server/client. See the exact pair and error contract below. CAST executes in DEFAULT. CHECK restricts casts to [array expressions](#persisting-arrays). |
 | Scalar regular-expression calls | Supported subset, measured | Five ordinary function names use the admitted ARE grammar. See [scalar regular-expression functions](#scalar-regular-expression-functions). |
 | `[NOT] SIMILAR TO` | Supported subset, measured | Whole-string match with an optional scalar ESCAPE expression. See [regular expressions](#regular-expressions). |
-| `COLLATE` | Supported subset, measured | Column and expression overrides: `binary`, `case_insensitive`, `case_accent_insensitive`, plus compatibility `invariant` with scan execution only. Effective collation governs comparisons, `LIKE`, ordering, grouping, `DISTINCT`, and unique keys. See the collation contract below. |
+| `COLLATE` | Supported subset, measured | Column and expression overrides support `binary`, `case_insensitive` and `case_accent_insensitive`. Effective collation governs comparisons, `LIKE`, ordering, grouping, `DISTINCT` and unique keys. See the collation contract below. |
 | `JOIN` / `USING` / `LATERAL` | Supported subset, measured | N-way INNER (or bare JOIN), LEFT [OUTER], RIGHT [OUTER], FULL [OUTER], CROSS and comma joins over all SELECT sources, with parenthesized join groups. INNER/LEFT/RIGHT/FULL require ON or USING. CROSS accepts neither. FULL requires hash-compatible conditions (CS05070 otherwise). NATURAL and qualified SELECT wildcards execute. A LATERAL subquery, a LATERAL VALUES list or a table function can read preceding FROM items through comma, INNER, LEFT and CROSS joins. See the precise contract below. |
 | `GROUP BY` / `HAVING` | Supported subset, measured | One or more grouping expressions; `WHERE` filters input rows and `HAVING` filters groups after aggregation. Composes with supported N-way joins, `ORDER BY`, `LIMIT`, and `OFFSET`, including server/client execution. Ungrouped, unaggregated projected columns are errors. `DISTINCT`/`ALL` and aggregate input `ORDER BY` execute; STRING_AGG and LISTAGG concatenate text. GROUPING SETS, ROLLUP, CUBE, empty sets and GROUPING masks execute; aggregate windows execute; other ordered-set aggregates report `CK00001`. |
 | Subqueries / `INSERT ... SELECT` | Supported subset, measured | Correlated and uncorrelated scalar, `IN`/`NOT IN`, `EXISTS`/`NOT EXISTS`, and scalar `op ANY`, `op SOME` or `op ALL` queries in supported SELECT expressions and UPDATE/DELETE WHERE predicates, plus aliased derived tables and transactional insert-source queries. Each body may be a set operation (#1114). All use the outer statement snapshot; nesting is limited to 32 subquery levels, within the statement's expression nesting limit (256 levels by default, `CS00006`). Scalar subqueries execute in UPDATE SET, INSERT VALUES and LIMIT/OFFSET/FETCH/TOP counts. CHECK and DEFAULT permanently refuse subqueries with `CS01075` and `CS01076` respectively. See the subquery contract below. |
@@ -2227,9 +2227,8 @@ supplies NULL; each expression default uses the delete transaction's clock. Uniq
 remain equal. SET DEFAULT uses the ordinary DEFAULT assignment
 path for identity columns: both BY DEFAULT and GENERATED ALWAYS identities allocate a new value
 from their owned sequence, as PostgreSQL's SET DEFAULT does. PostgreSQL-style column lists after SET NULL/SET DEFAULT
-report CK00001. Compiled foreign keys retain RESTRICT/CASCADE for ON DELETE and expose all five
-ON UPDATE actions. SQL record-space format 20 gates the new persisted
-referential-action values; format 19 and earlier are refused with the recreate remedy.
+report CK00001. Compiled foreign keys support NO ACTION, RESTRICT and CASCADE for ON DELETE
+and all five ON UPDATE actions. Both actions default to NO ACTION.
 
 ## Statement completeness (#1068)
 
@@ -2828,9 +2827,11 @@ trees and retains its heap and published indexes. The SqlJointTypeMigrationTests
 conformance corpus covers owner retention, constraint failures, mixed publication and crash images.
 SQL format 35 introduced separate tree ownership and durable per-table classification; format 34
 introduced the Joint/ kind-9 meaning. Format 37 introduced mandatory joint publication for every deferred
-job and fenced all per-step 49a intents. Format 38 introduced chunked hash-only applied-schema history
-(kind 20), atomically with every kind-6 publication, and never shipped on its own. Format 39 added physical per-index owners (registration kind 21). Format 40 added constraint timing in table extension 9. Format 41 added included index columns. Format 42 introduced canonical JSONB values and structural index keys. Format 43 added stored generation metadata in table extension 10. Format 44 added the element tag for array columns. Format 45 added enum label IDs and immutable order keys. Format 46 stored each index registration separately. Current format 47 adds posting registrations and versioned analyzer descriptors.
-Opening any earlier format, including 41, reports CS06041 before any write. Compiled-schema v12 and wire messages are unchanged.
+introduced the Joint/ kind-9 meaning. Format 37 introduced mandatory joint publication for every deferred
+job. Current format 48
+stores history in kind 3 and one registration per index in kind 16. Table extension 10
+carries constraint timing and stored generation metadata. Posting indexes record the analyzer
+descriptor. A different version reports CS06041 before any write. Compiled schemas use v13.
 SQL format 27 introduced the per-column TYPE default-assignment flag in table extension 7; older files
 refuse without an upgrade reader. Compiled-schema v8 was unchanged by SQ-A.
 Compiled-schema v11 was unchanged by SQ-A3.
@@ -3042,11 +3043,6 @@ folds to an existing key; its enforcing index uses the same transform. A seek
 is eligible only when the predicate and index use matching, index-backed
 collations. An explicit override that differs from the index uses a scan.
 
-Compatibility `invariant` is **not index-backed**: its linguistic comparison
-cannot be represented by the supported byte transforms. Predicates using it
-scan even when another collation has an index on the column; declaring an index
-or index-backed constraint under `invariant` is rejected.
-
 Unknown names, culture-aware collations, user-defined `CREATE COLLATION`,
 session overrides, and collation-aware full-text indexes report `CK00001` or
 an explicit execution error. Full linguistic collation is deferred to #1026.
@@ -3237,15 +3233,9 @@ compound output names, views and both star forms;
 an explicit alias or column-alias list clears it. A stored table column literally named
 column1 is an authored identifier and remains valid. Existing wire-visible columnN names
 are unchanged. Stored, derived, persisted-view and system inputs all participate.
-In stored views, a same-name AS alias over a synthesized source can also have come from
-older frozen star expansion. That ambiguous stored shape conservatively requires a fresh alias;
-current format 47 has no record of which spelling was authored.
-The same ambiguity affects an older explicit view column list whose name matches
-an unnamed expression's generated name: CREATE VIEW legacy(column1) AS SELECT CAST(1 AS BIGINT)
-stored only SELECT CAST(1 AS BIGINT) and the catalog name column1. NATURAL conservatively
-refuses that input with CS01015, even though the original list was authored. Wrap the view in
-a derived query with an explicit column-alias list, or recreate it: new views retain the list
-in the stored body.
+A stored view with both authored and generated names can contain an explicit same-name
+alias over a synthesized source. NATURAL JOIN treats that output as synthesized
+(CS01015). Use a distinct alias or a derived query with an explicit column list.
 Dropped columns are absent from the catalog output. PostgreSQL
 src/backend/parser/parse_clause.c:1242-1274 supplies the common-name algorithm; unlike its
 strcmp, Cohesion uses its case-insensitive identifier rule. Zero common names lower INNER
@@ -3557,7 +3547,7 @@ optimizer/path/joinrels.c:1165-1179 in the local reference clone.
 ## Catalog size limits
 
 A single catalog record can hold **8,092 encoded bytes**. The following limits
-apply in SQL storage format 47. Name lengths, quoting, expressions and other
+apply in SQL storage format 48. Name lengths, quoting, expressions and other
 metadata affect encoded sizes.
 
 | Metadata | How the catalog stores it | Limit from a single record |
@@ -3695,7 +3685,7 @@ database is refused too. Format 6 (#1241) keeps format 5's rows and index trees
 but records each table's dropped-column positions in the catalog and decodes
 rows through them, so a format-5 database is refused too. The engine has no
 upgrade path (#1152). It refuses to
-open a database on any format except 47 with an error that names
+open a database on any format except 48 with an error that names
 the database, the format it found and the format it supports. The check reads
 only the database's catalog and runs before the engine opens the data files, so
 a refused open never touches them. If either journal needs replay, catalog and data format checks use Storage's
@@ -3704,16 +3694,13 @@ Clean and crashed databases are left byte-identical, including their journals. S
 B-tree page format 3 (#1809) is required; format-2 trees are refused with CK06101
 through that same preflight, without changing the model marker. To move an older database to the current engine, export
 its data with the engine that wrote it (which can still open it), drop the
-database (`DropDatabaseAsync`), create it again and reload the data. A database
-whose creation was interrupted before its format was recorded reads as format 1
-and needs only the drop and create. Upgrading databases across format versions
-is tracked by #1152. Format 29 added owned-sequence metadata to format 28's shared sequence records and retained TYPE default assignment coercion. Format 30 added foreign-key ON UPDATE metadata; new databases use format 47, storing canonical JSONB values, structural index keys, foreign-key timing and per-index owners and retaining partial predicates and directed keys and fencing SQL/JSON function spelling; earlier files are refused. Recoverable table rewrite and dropped-ordinal compaction (#1265) reuse its existing records and TRUNCATE publication contract. SqlDatabase.RewriteTableAsync is a C# maintenance operation on the provisioning worker; it adds no SQL statement. Read-only snapshots retain the original layout until they end. Writers bound to a retired table, including old snapshot transactions reading it inside DML, abort retryably with CS04006; retry the entire transaction. FK probes against a replacement their probe snapshot cannot see also abort with CS04006, including after a parent rename. Empty DML input, MATCH SIMPLE null keys and self-keys satisfied by the same input do not probe a parent and do not trigger this refusal. Read-committed ON CONFLICT checks its refreshed probe snapshot after arbitration. Format 26 fenced changed temporal DEFAULT and frozen missing-value text (#1422). Format 25 admits distinct predicates, Boolean tests and LIKE ESCAPE in persisted expressions and views; format 24 admits explicit NULL placement in
+database (`DropDatabaseAsync`), create it again and reload the data. An existing
+database requires its format marker. Only a proven interrupted creation may finish
+initializing its catalog.
+Format 29 added owned-sequence metadata to format 28's shared sequence records and retained TYPE default assignment coercion. Format 30 added foreign-key ON UPDATE metadata; new databases use format 48, storing canonical JSONB values, structural index keys, foreign-key timing and per-index owners and retaining partial predicates and directed keys and fencing SQL/JSON function spelling; earlier files are refused. Recoverable table rewrite and dropped-ordinal compaction (#1265) reuse its existing records and TRUNCATE publication contract. SqlDatabase.RewriteTableAsync is a C# maintenance operation on the provisioning worker; it adds no SQL statement. Read-only snapshots retain the original layout until they end. Writers bound to a retired table, including old snapshot transactions reading it inside DML, abort retryably with CS04006; retry the entire transaction. FK probes against a replacement their probe snapshot cannot see also abort with CS04006, including after a parent rename. Empty DML input, MATCH SIMPLE null keys and self-keys satisfied by the same input do not probe a parent and do not trigger this refusal. Read-committed ON CONFLICT checks its refreshed probe snapshot after arbitration. Format 26 fenced changed temporal DEFAULT and frozen missing-value text (#1422). Format 25 admits distinct predicates, Boolean tests and LIKE ESCAPE in persisted expressions and views; format 24 admits explicit NULL placement in
 stored view bodies; earlier formats are refused at open, with no upgrade reader.
 
-From format 4 on, the catalog stores the format marker in a record that engines
-before format 4 do not recognize, so those engines refuse to open a format-4
-database instead of writing index keys that this rule's seeks and `UNIQUE`
-checks would miss.
+The catalog stores one kind-8 record for the SQL format marker.
 
 This closes the key-identity gap behind the mapper's `COHMAP003` key exclusion;
 the mapper's own review stays with #1008. No external conformance suite applies;
@@ -5373,32 +5360,16 @@ and wildcards before collation normalization;
 only literal comparisons are normalized. Wildcards advance over the original input
 scalars, including combining marks and scalars whose normalized spelling expands
 (like_match.c:193-221). Case folding or accent removal therefore cannot
-change an escape into a wildcard or erase it. All four collations support scalar
+change an escape into a wildcard or erase it. All three collations support scalar
 escapes and scalar `_`; CHAR left operands keep their stored padding while CHAR
-patterns use their text conversion. Invariant literals use collation-aware suffix,
-prefix and middle searches with match lengths where scalar ends are independent.
-An independent terminal literal after `%` checks the suffix directly, including
-when the preceding text contains combining or ignored scalars.
-Single-run ASCII letter/digit predicates also check isolated prefixes when a search
-misses at a combining boundary. Other combining/contextual literals retain exhaustive scalar
-boundaries, including reordered Thai/Lao prefixes (like_match.c:289-311).
-Invariant matching has a work budget of 64 × (input UTF-16 length + 1) × (raw pattern
-UTF-16 length + 1), computed with checked 64-bit arithmetic. Each search transition and boundary probe costs one unit; each
-linguistic comparison/search additionally costs the sum of its span lengths (at least
-one unit); successful anchors charge only through the matched prefix, and an independent
-prefix failure after boundary analysis charges the literal extent. Each zero-initialized 32-bit visited-state word costs one unit, charged
-before allocation. Exhaustion raises located CS05040 as an ExecutionFailure and leaves
-the connection usable; LIKE and NOT LIKE both fail rather than returning an estimate.
-This is a deliberate resource limit on linguistic matching (#1166). Other collations
-keep their O(input × pattern) search. The iterative matcher observes the executing
-statement's cancellation token inside row-time matching and has no data-dependent recursion.
-Binary, case-insensitive and independent invariant literals without ignorables
-keep only the last `%`. Other paths keep the first visited boundary inline per
+patterns use their text conversion. The iterative matcher observes the executing
+statement's cancellation token inside row-time matching. Search takes O(input × pattern)
+work. Binary and case-insensitive matching keep only the last `%`.
+Accent-insensitive matching keeps the first visited boundary inline per
 token, expanding to at most
 tokens × (input length + 1) bits when additional starts arrive.
 Accent-insensitive literals map normalized ends to original scalar boundaries and
-coalesce ignored-mark continuations. A final linguistic literal compares the complete
-remaining text once, so a long exact match does not spend its budget probing prefixes.
+coalesce ignored-mark continuations.
 Constant patterns are cached in the bound node; dynamic patterns compile per
 evaluation. No Regex, reflection or runtime
 expression compilation is used. PostgreSQL anchors: `like_match.c:162-168,428-453,473-476`
@@ -5406,7 +5377,7 @@ and `parse_expr.c:2541-2560,3085-3105`.
 
 These forms are storable in CHECK, parenthesized DEFAULT, domain definitions,
 SQL function bodies and views. Canonical CHECK text is exposed by
-INFORMATION_SCHEMA.CHECK_CONSTRAINTS. SQL record-space format 47 refuses older files;
+INFORMATION_SCHEMA.CHECK_CONSTRAINTS. SQL record-space format 48 refuses older files;
 there is no upgrade reader. No named clause is added; the profile count does not change.
 ESCAPE and UNKNOWN stay contextual. ISNULL and NOTNULL are recognized in
 postfix position and refused with one CK00001; explicit AS aliases and ordinary
@@ -5424,20 +5395,16 @@ mapping, then matches ordinally, following PostgreSQL's builtin C.UTF-8 rule. Th
 comes from the .NET globalization implementation and is not pinned to Unicode 17.0.
 Thus sigma Σ and final sigma ς remain distinct, as do long s ſ and s; É matches é,
 ΟΣ matches οσ, and the Kelvin sign K matches k as LOWER does.
-case_insensitive, case_accent_insensitive and invariant are nondeterministic. PostgreSQL
+case_insensitive and case_accent_insensitive are nondeterministic. PostgreSQL
 refuses ILIKE under nondeterministic collations; Cohesion extends it to match
 case-insensitively under each collation's own equality. The two index-backed insensitive
 collations retain their pinned transforms, including accent removal for the latter.
-Invariant uses its existing linguistic comparer with CompareOptions.IgnoreCase,
-preserving canonical equivalence: é matches decomposed é, as invariant equality does.
-ΟΣ matches ος and σ matches ς. The comparer distinguishes İ from i, while İ matches
-the single-scalar wildcard _. Invariant retains its globalization refusal.
 The database default, column and explicit
 COLLATE candidates resolve exactly as for LIKE, including ESCAPE and subquery collations.
 For example 'É' COLLATE binary ILIKE 'e' is FALSE, while the same expression under
 case_accent_insensitive is TRUE. No invariant uppercasing overrides these choices.
-The existing CS02034 escape failure and CS05040 linguistic work budget apply to both
-forms. Fixed patterns compile once; dynamic patterns compile when evaluated.
+CS02034 reports invalid escapes in both forms. Fixed patterns compile once.
+Dynamic patterns compile when evaluated.
 
 expr::type accepts every CAST target, including modifiers, multiword names and quoted
 domains. It binds tighter than unary signs and all binary operators and chains left to
@@ -5624,7 +5591,7 @@ seeks use this structural order. GROUP BY and DISTINCT can return a stored spell
 their input equivalence class. They keep the first representative encountered by the
 execution plan. PostgreSQL also permits an input representative, with its choice depending
 on its plan. WHERE equality and range bounds can use a JSONB index regardless of the scale
-in the search value. The structural key cannot reconstruct display scale. SQL format 47
+in the search value. The structural key cannot reconstruct display scale. SQL format 48
 stores the normalized text and the new index key bytes. Older files, including format 41,
 are refused with CS06041. InMemory and TCP deliver JSONB as canonical UTF-8 in the existing
 binary cell. JSON keeps its raw text and its engine-defined text comparison with the
@@ -6897,9 +6864,8 @@ lengths can compare equal under the index's collation.
   values for CHAR (TEXT/VARCHAR LENGTH also counts Unicode scalars, #1120).
   LIKE sees the stored padded left operand; its pattern is text, so a CHAR pattern is stripped.
   Thus CHAR(3) 'a' fails LIKE 'a', but matches LIKE 'a  ' and LIKE 'a%'. There is no separate
-  pattern operator class or OCTET_LENGTH builtin in this dialect. The compatibility invariant
-  collation's LIKE wildcard advances Unicode scalars, as do the three index-backed collations
-  advance Unicode scalars. PostgreSQL's bpchar pattern
+  pattern operator class or OCTET_LENGTH builtin in this dialect. The LIKE wildcard
+  advances by Unicode scalar under all three collations. PostgreSQL's bpchar pattern
   ordering operators trim spaces too; they do not define LIKE's input conversion.
   Native scalar and aggregate CHAR arguments apply their declared lengths even when an argument
   is already CHAR, before STRICT skips a NULL row. A native domain check also receives the
@@ -7432,7 +7398,6 @@ and an update to any existing refusal test for that spelling.
 | `CS03031` | Error | DROP SCHEMA targets dbo, which code-first provisioning requires |
 | `CS05032` | Error | DISTINCT/ALL/input ORDER BY on a scalar function, or DISTINCT input ordering whose keys are absent from the arguments (PostgreSQL 42809 / 42P10) |
 | `CS03033` | Error | Invalid persisted view declaration/replacement, changed recorded column identity, oversized view record, or otherwise uncoded stored-body binding failure |
-| `CS05040` | Error | Invariant LIKE, ILIKE or their NOT forms exceeded its polynomial work budget; located ExecutionFailure leaves the connection usable (#1166) |
 | `CS06041` | Error | Storage/index operation failed (I/O SQLSTATE 58030); ExecutionFailure preserves the connection and aborts an explicit transaction (#1364) |
 | `CS05042` | Error | An encoded row, index key, included-column payload or catalog definition exceeds its size limit, or catalog DDL generation is exhausted (SQLSTATE 54000, program_limit_exceeded); the statement writes nothing and an explicit transaction remains active (#1266, #1653) |
 | `CS05043` | Error | Server-side statement timeout (SQLSTATE 57014, query_canceled); failed statement changes and new lock resources are rolled back/released, and the session and explicit transaction remain usable (#1231) |
@@ -7586,7 +7551,7 @@ values use `TRUE`/`FALSE`, and null uses `NULL`. Temporal values and GUIDs use i
 text converted to the column type. Enums use their numeric storage values.
 `table.DefaultSql(selector, sqlLiteral)` is the escape hatch for a raw supported SQL literal,
 for example `DefaultSql(row => row.Placed, "DATE '2026-01-01'")`. All supported typed literal forms are accepted. Both declarations store the rendered literal text in the
-`cohesion/database-schema/v12` document, so equal text gives the same hash. This format records CHAR separately from VARCHAR and normalizes
+`cohesion/database-schema/v13` document, so equal text gives the same hash. This format records CHAR separately from VARCHAR and normalizes
 an omitted decimal scale to zero when precision is present. Earlier artifacts, applied markers
 and pending targets are refused before hash comparison (SqlSchemaValidationException,
 InvalidDocument at schema.format; COHDBSDK206 for SDK migration input). Rebuild artifacts and
@@ -7740,7 +7705,7 @@ and carry an empty call list. Call vectors were introduced in format 10. Table, 
 and column identities use the existing dependency list in the function record.
 Set-returning definitions keep the canonical TABLE or SETOF declaration in the
 function's existing return type field and the SELECT in the body field.
-The current record-space format is 47, with no compatibility reader.
+The current record-space format is 48, with no compatibility reader.
 Format 28 adds the internal sequence definition and reservation records (#1717). Relation-name
 collisions involving an existing sequence use CS03070 (42P07), as sequence creation does for any
 occupied relation name; the diagnostic names the existing kind. Table-on-table collisions retain
@@ -7919,7 +7884,7 @@ SQL does not infer it from a CLR exception type. This follows PostgreSQL datetim
 REAL and DOUBLE text retain CS02022 / 22P02 for malformed input and CS02002 / 22003
 for overflow/underflow. Floating assignment rejects 1,000 and overflowing 1e400, as CAST does.
 
-Catalog format 47 and compiled-schema v12 refuse earlier definitions rather than reinterpret
+Catalog format 48 and compiled-schema v13 refuse earlier definitions rather than reinterpret
 retained default text. Format-25 INTERVAL defaults such as '12' (formerly days) and
 '2.03:04:05.1234567' are never rebound by this engine. A catalog refusal carries CS06041;
 a schema refusal uses InvalidDocument at schema.format. Export with the writing engine,

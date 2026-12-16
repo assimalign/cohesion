@@ -2,6 +2,7 @@ using System;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -17,6 +18,8 @@ namespace Assimalign.Cohesion.Database.Sql.Tests;
 
 public sealed partial class SqlStoredGenerationTests
 {
+    private static string TestDirectory([CallerFilePath] string file = "") => Path.GetDirectoryName(file)!;
+
     [Fact(DisplayName = "Cohesion Test [Sql] - PostgreSQL stored generation cases preserve columns, types, rows and mapped refusals")]
     public async Task Execute_PostgresCases_ShouldMatchExpectedResults()
     {

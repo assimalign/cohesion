@@ -711,7 +711,6 @@ public sealed class SqlExpressionDepthExecutionTests : IDisposable
 
     [Theory(DisplayName = "Cohesion Test [SqlEngine] - Nesting: both LIKE collations match long patterns on a small thread")]
     [InlineData("binary", "%a")]
-    [InlineData("invariant", "%a")]
     public void LikeMatches_DeepPattern_ShouldCompleteWithoutRecursion(string collation, string step)
     {
         // Arrange

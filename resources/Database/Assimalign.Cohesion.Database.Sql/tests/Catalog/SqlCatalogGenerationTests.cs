@@ -260,7 +260,7 @@ public sealed class SqlCatalogGenerationTests
     }
 
     [Fact(DisplayName = "Cohesion Test [Sql.Catalog] - Counter format: a counter without generation is refused")]
-    public void Open_PreGenerationCounter_ShouldRefuseUnsupportedFormat()
+    public void Open_CounterMissingGeneration_ShouldReportCorruption()
     {
         // Arrange
         using var storage = SqlStorage.Create(new MemoryStream(), new MemoryStream(), new MemoryStream(), "old-counter");
@@ -273,7 +273,7 @@ public sealed class SqlCatalogGenerationTests
         }
 
         // Act / Assert
-        Should.Throw<SqlCatalogException>(() => SqlCatalog.Open(storage)).Message.ShouldContain("record-space format 8");
+        Should.Throw<SqlCatalogException>(() => SqlCatalog.Open(storage)).Message.ShouldContain("Malformed catalog counter record");
     }
 
     [Fact(DisplayName = "Cohesion Test [Sql.Catalog] - Schema state: conflicting chunk generations are refused")]

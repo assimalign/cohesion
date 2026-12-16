@@ -123,7 +123,7 @@ public sealed partial class SqlCatalog
             }
             using var checkpointAdmission3 = TransactionCheckpointInterlock.ForStorage(_storage).Enter("SqlCatalog", cancellationToken: cancellationToken, waitForAdmission: false);
             using var transaction = _storage.BeginTransaction("SqlCatalog");
-            var record = new DatabaseKeyWriter().AppendInt32(13).AppendString(state.ContentHash, Collation.Binary).AppendInt64((long)state.Generation).ToArray();
+            var record = new DatabaseKeyWriter().AppendInt32(scriptStateRecordKind).AppendString(state.ContentHash, Collation.Binary).AppendInt64((long)state.Generation).ToArray();
             var location = UpsertRecord(transaction, _scriptStateLocation, record);
             transaction.Commit();
             _scriptStateLocation = location;
@@ -147,7 +147,7 @@ public sealed partial class SqlCatalog
 
     private static byte[] EncodeScript(SqlCatalogScript receipt, SqlCatalogScript? previous)
     {
-        var record = new DatabaseKeyWriter().AppendInt32(12)
+        var record = new DatabaseKeyWriter().AppendInt32(scriptRecordKind)
             .AppendString(JsonSerializer.Serialize(receipt, SqlCatalogJsonContext.Default.SqlCatalogScript), Collation.Binary).ToArray();
         if (record.Length > SlottedPage.MaxRecordSize)
         {

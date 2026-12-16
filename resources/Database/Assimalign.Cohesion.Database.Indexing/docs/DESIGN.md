@@ -1238,13 +1238,12 @@ This is the same design center as FoundationDB tuples and MySQL/InnoDB memcmp-ab
 `CaseInsensitive`, and `CaseAccentInsensitive` produce deterministic transformed
 UTF-8 keys. Equivalent spellings have identical bytes, equality, content hashes,
 and unique-lock identities; original spelling never breaks a collation tie.
-`Invariant` is explicitly not index-backed and key construction rejects it. The
-owning model must resolve index collation and seek eligibility; the B+Tree itself
+The owning model resolves index collation and seek eligibility. The B+Tree itself
 continues to compare raw bytes.
 
 ## The B+Tree implementation
 
-The legacy-page refusal fixture recomputes valid storage format-4 checksums after rewriting
+The page refusal fixture recomputes valid storage format 5 checksums after rewriting
 node bodies (#1160). It uses the public BCL CRC-32C primitive in test code, so format tests
 reach the B-tree format fence without disabling page integrity checks or granting access
 to storage internals.
@@ -1770,8 +1769,8 @@ upgrades are #1152). How each model surfaces the refusal:
 
 | Model | Where its open checks | Error |
 |---|---|---|
-| SQL | Its catalog's data-storage format marker, bumped from 4 to 5 by #1194 (current format 47 adds versioned full-text analyzer descriptions and posting roots, format 46 stored one registration per index, format 45 added enum label IDs and index order keys, format 44 added array columns and keys, format 43 added stored generation expressions, format 42 changed JSONB keys; format 41 added SQL INCLUDE metadata, #1739; format 37 required every deferred plan to publish jointly, #1778; format 36 changed default key order, #1787; format 35 separated tree ownership, #1777; format 32 introduced directed keys, #1631), before the data file set opens; then the attach check, before recovery | `SqlDataStorageFormatException` "uses data-storage format 4, but this engine supports only format 47"; a marker that does not describe its trees, the attach check's `CK06101` |
-| Key-value | Its catalog's entry-space format marker, current version 4 with a separate primary-tree owner (#1808) and database totals, before the attach; then the attach check, before recovery | `DatabaseException` "uses entry-space format 1, but this engine supports only format 4"; a marker that does not describe its tree, "Database 'x' cannot be opened. CK06101: …" |
+| SQL | The kind-8 SQL catalog marker requires the current format 48 before the data file set opens. Attachment checks tree roots before recovery. | `SqlDataStorageFormatException` reports CS06041 for a version mismatch and includes CK06101 for an incompatible tree. |
+| Key-value | The entry-space marker requires version 5. Attachment checks the primary tree before recovery. | `DatabaseException` reports CV06107 for a version mismatch and CK06101 for an incompatible tree. |
 | Document | `DocumentCatalog.EnsureIndexFormat`, before the recovery scrub; the attach check again in the catalog's open | "Database 'x' cannot be opened. CK06101: …" |
 | Graph | `GraphStore.EnsureIndexFormat`, before the recovery scrub; the attach check again in the store's open | the same |
 

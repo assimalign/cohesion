@@ -315,27 +315,16 @@ public sealed class KeyValueDatabase : DatabaseInstance
     }
 
     /// <summary>
-    /// The format gate: refuses a database whose catalog marker is not this engine's
-    /// entry-space format (<see cref="KeyValueRecordCodec.EntrySpaceFormatVersion"/>),
-    /// before the primary index is attached or recovery writes anything. An engine
-    /// before #1194 refuses this engine's databases the same way, because it rejects a
-    /// marker newer than its own.
+    /// Checks the entry-space marker before attaching the primary index or replaying data.
+    /// Only a new catalog with neither a marker nor a registration can bootstrap unstamped.
     /// </summary>
-    /// <remarks>
-    /// A catalog that registers no primary index describes a creation interrupted
-    /// before the registration persisted. Nothing can have been written through such
-    /// a database, since every write goes through the primary index, so the open goes
-    /// on to bootstrap the index and stamp the current marker, whatever older or absent
-    /// marker it read (an absent marker reads as 1). Every other database must carry
-    /// exactly the current marker: this engine stamps it before it registers the index.
-    /// </remarks>
     /// <exception cref="DatabaseException">The database is on another entry-space format.</exception>
     internal static void ThrowIfFormatIsNotCurrent(string name, KeyValueCatalog catalog)
     {
         int version = catalog.EntrySpaceFormatVersion;
         int current = KeyValueRecordCodec.EntrySpaceFormatVersion;
 
-        if (version == current || (version < current && catalog.GetIndexRegistrations().Count == 0))
+        if (version == current || (!catalog.HasFormatMarker && catalog.GetIndexRegistrations().Count == 0))
         {
             return;
         }

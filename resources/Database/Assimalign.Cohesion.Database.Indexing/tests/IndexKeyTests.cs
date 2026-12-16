@@ -27,10 +27,6 @@ public class IndexKeyTests
     public void FromString_BinaryValues_ShouldKeepDifferentCaseDistinct()
         => IndexKey.FromString("Alice", Collation.Binary).Equals(IndexKey.FromString("alice", Collation.Binary)).ShouldBeFalse();
 
-    [Fact(DisplayName = "Cohesion Test [Database.Indexing] - IndexKey: non-index-backed collation is rejected")]
-    public void FromString_Invariant_ShouldReject()
-        => Should.Throw<DatabaseTypeException>(() => IndexKey.FromString("Alice", Collation.Invariant));
-
     [Fact(DisplayName = "Cohesion Test [Database] - IndexKey: Signed encoding preserves numeric order")]
     public void FromInt64_MixedSignValues_ShouldPreserveNumericOrder()
     {

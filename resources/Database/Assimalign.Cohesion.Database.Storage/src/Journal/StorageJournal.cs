@@ -36,7 +36,7 @@ using static Assimalign.Cohesion.Database.Storage.Internal.StorageRecoveryJourna
 /// stream. A transaction's first modification of a page since the last checkpoint
 /// appends the page's full image; commit appends the changed bytes of every modified
 /// page (a page delta, or a committed full image when most of the page changed) followed
-/// by the commit record (storage format 3, #1253). In durable storage modes this record must
+/// by the commit record (storage format 5). In durable storage modes this record must
 /// be durable (<see cref="EnsureDurable"/>) before the commit is acknowledged — the write-ahead
 /// rule. In those modes a page may be written to the data file only after the journal is
 /// durable up to that page's LSN, which the buffer pool enforces through the same
@@ -93,15 +93,11 @@ using static Assimalign.Cohesion.Database.Storage.Internal.StorageRecoveryJourna
 /// A frame whose checksum verifies but whose version byte is not <see cref="currentVersion"/>
 /// is not a torn tail: it was written whole, in a format this engine does not read, and
 /// stopping the scan there would silently drop it and every record after it. The read
-/// refuses it with <see cref="StorageFormatException"/> instead (storage format 2, #1251).
-/// Frame version 4 (storage format 3, #1253) keeps version 3's CRC-32C, so a frame of storage
-/// format 2 verifies and is refused by this check; a frame of storage format 1 (IEEE CRC) fails
-/// its checksum and reads as a torn tail. Either way the data file's own format fence
-/// (<see cref="StorageFileHeader.CurrentFormatVersion"/>) refuses such a file set before its
-/// journal is read.
+/// refuses it with <see cref="StorageFormatException"/>. Frame version 5 covers the record
+/// numbers used in recovery. The data file header gates the whole file set before replay.
 /// </para>
 /// <para>
-/// <b>Page records (storage format 3, #1253).</b> A storage journals the full image of a page
+/// <b>Page records (storage format 5).</b> A storage journals the full image of a page
 /// once per checkpoint interval, on the page's first change since the last checkpoint, and at
 /// commit only the byte runs that changed (<see cref="JournalRecordType.PageDelta"/>), or a
 /// committed full image when the delta passes half a page. Payloads are byte runs
@@ -594,7 +590,7 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="type"/> is not a page-image type.</exception>
     /// <exception cref="ArgumentException"><paramref name="image"/> is not a page.</exception>
     /// <remarks>
-    /// The image is encoded as its non-zero byte runs (storage format 3, #1253): the free gap of
+    /// The image is encoded as its non-zero byte runs (storage format 5): the free gap of
     /// a slotted or B-tree page is not journaled, and neither are the LSN and checksum fields. A
     /// <see cref="JournalRecordType.CommittedPageImage"/> takes its base LSN from the image's own
     /// LSN field: the LSN of the last record applied to the page before this one.

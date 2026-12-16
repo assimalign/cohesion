@@ -9,7 +9,7 @@ an allocation failure cannot orphan a marker. Kernel creation also unwinds its m
 or model registration fails. This is the common kernel consumer surface for all models. Existing internal marker identities remain internal. GetUndoFailureCode supplies their
 structured CK04 identity without message parsing, and IsPartialUndoPending reads the shared
 lifecycle's existing flag without taking another monitor. The root transaction supplies names
-and the session read fence. Markers remain in memory; storage stays at format 4.
+and the session read fence. Markers remain in memory. Storage uses format 5.
 
 Linked model probes now call this surface instead of UnsafeAccessor for create/release/undo and
 failure classification. Only physical-batch fault/reader observation remains a test-only accessor.
@@ -197,7 +197,7 @@ Markers have no durable identities. Partial undo uses the existing physical WAL 
 root-writer stamps. A later root commit makes the remaining prefix and preceding undo durable
 in journal order; without a root commit, recovery scrubs every remaining effect of that writer,
 including after a crash mid-undo or checkpoint truncation. The substrate needs no format
-change: storage stays at format 4. Record, page, WAL, journal-frame and recovery layouts are
+change: storage stays at format 5. Record, page, WAL, journal-frame and recovery layouts are
 unchanged; markers and ledger positions exist only in memory.
 
 The internal structured `TransactionUndoException.Code` carries these substrate conditions

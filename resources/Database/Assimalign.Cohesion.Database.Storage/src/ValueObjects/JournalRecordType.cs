@@ -4,19 +4,12 @@ namespace Assimalign.Cohesion.Database.Storage;
 /// Identifies the kind of a journal (write-ahead log) record.
 /// </summary>
 /// <remarks>
-/// <para>
-/// Values are persisted on disk, so they are append-only and never renumbered. Values 6 and 7
-/// were the before-image and after-image of storage formats 1 and 2, which journaled two full
-/// 8 KiB images of every page each storage transaction touched; storage format 3 (#1253)
-/// retired them, and they are never reused.
-/// </para>
-/// <para>
-/// The three page records of format 3 split by what recovery may do with them:
+/// Frame version 5 identifies the persisted record numbers. Recovery distinguishes
+/// three kinds of page record.
 /// <see cref="FullPageImage"/> is the page as it stood before a transaction changed it and is
 /// applied whatever became of that transaction; <see cref="PageDelta"/> and
 /// <see cref="CommittedPageImage"/> describe a transaction's changes and are applied only when its
 /// commit record is in the journal.
-/// </para>
 /// </remarks>
 public enum JournalRecordType : byte
 {
@@ -58,7 +51,7 @@ public enum JournalRecordType : byte
     /// repairs a page whose write a crash tore. The payload is the page's non-zero byte runs (its
     /// free gap elided); the LSN and checksum fields are not carried.
     /// </summary>
-    FullPageImage = 8,
+    FullPageImage = 6,
 
     /// <summary>
     /// The bytes a committed transaction changed in a page, appended at commit time: the LSN of the
@@ -67,7 +60,7 @@ public enum JournalRecordType : byte
     /// rebuilt page carries exactly the base LSN; any other LSN is a gap in the page's chain, which
     /// fails recovery as corruption.
     /// </summary>
-    PageDelta = 9,
+    PageDelta = 7,
 
     /// <summary>
     /// The full image of a page after a committed transaction's changes, appended at commit time in
@@ -77,5 +70,5 @@ public enum JournalRecordType : byte
     /// <see cref="FullPageImage"/>, recovery applies it only when the transaction's commit record is
     /// in the journal and the rebuilt page carries the base LSN.
     /// </summary>
-    CommittedPageImage = 10,
+    CommittedPageImage = 8,
 }

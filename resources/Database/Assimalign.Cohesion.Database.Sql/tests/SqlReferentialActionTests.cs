@@ -63,11 +63,11 @@ public sealed class SqlReferentialActionTests
         (await Rows(session, "SELECT id FROM p WHERE id = 1")).ShouldBeEmpty();
     }
 
-    [Theory(DisplayName = "Cohesion Test [Sql] - Compiled schemas: new catalog delete actions cannot collapse to RESTRICT")]
+    [Theory(DisplayName = "Cohesion Test [Sql] - Compiled schemas preserve NO ACTION and refuse unsupported delete actions")]
     [InlineData(SqlCatalogReferentialAction.NoAction)]
     [InlineData(SqlCatalogReferentialAction.SetNull)]
     [InlineData(SqlCatalogReferentialAction.SetDefault)]
-    public async Task ApplySchema_UnsupportedCatalogAction_ShouldRefuse(SqlCatalogReferentialAction action)
+    public async Task ApplySchema_DefaultDeleteAction_ShouldMatchOnlyNoAction(SqlCatalogReferentialAction action)
     {
         // Arrange
         await using var engine = SqlDatabaseEngine.Create("compiled-actions", new());
@@ -80,14 +80,21 @@ public sealed class SqlReferentialActionTests
         ], []);
         await database.ApplySchemaAsync(schema, CancellationToken.None);
         database.Catalog.TryGetTable("dbo", "c", out var table).ShouldBeTrue();
+        table.Constraints.Single().OnDelete.ShouldBe(SqlCatalogReferentialAction.NoAction);
         var changed = new SqlCatalogTable(table.ObjectId, table.Schema, table.Name, table.Columns, table.PrimaryKeyColumns,
             table.Owner, table.OwningSchema,
             [new SqlCatalogConstraint("fk_c", SqlCatalogConstraintKind.Reference, ["pid"], "dbo", "p", ["id"], onDelete: action)], table.DroppedColumnOrdinals);
         await database.Catalog.PublishTableAsync(changed, [], [], replaceExisting: true, cancellationToken: CancellationToken.None);
 
         // Act / Assert
+        if (action == SqlCatalogReferentialAction.NoAction)
+        {
+            var result = await database.ApplySchemaAsync(schema, CancellationToken.None);
+            result.OperationCount.ShouldBe(0);
+            return;
+        }
         var failure = await Should.ThrowAsync<SqlSchemaMigrationException>(() => database.ApplySchemaAsync(schema, CancellationToken.None).AsTask());
-        failure.Message.ShouldContain("RESTRICT and CASCADE", Case.Sensitive);
+        failure.Message.ShouldContain("NO ACTION, RESTRICT and CASCADE", Case.Sensitive);
     }
 
     [Fact(DisplayName = "Cohesion Test [Sql] - SET NULL: composite references preserve snapshots and index versions")]

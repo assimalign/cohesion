@@ -207,7 +207,7 @@ cause and page id, naming the database and page, and advising restoration from a
 backup. Its structured diagnostic crosses the existing wire execution-failure path; a
 failed read never becomes an absent row, document, node, key or blob. Legitimate slot
 reclamation still reads as absence. Create/open failures receive the same translation
-from the root lifecycle after the model has released its resources. Storage format 4
+from the root lifecycle after the model has released its resources. Storage format 5
 reserves zero headers for entirely zero pages and identifies reclaimed pages separately.
 
 Corruption translation searches coded inner exceptions and every aggregate branch with

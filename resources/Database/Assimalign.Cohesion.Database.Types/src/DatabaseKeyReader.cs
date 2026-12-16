@@ -89,21 +89,8 @@ public ref struct DatabaseKeyReader
                 KeyComponentEncoding.SkipDecimal(_source, ref _position);
                 break;
             case DatabaseType.String:
-                var collation = Collation.FromId(Take());
+                Collation.FromId(Take());
                 KeyComponentEncoding.SkipEscaped(_source, ref _position);
-                if (!collation.IsIndexBacked)
-                {
-                    // A legacy invariant key: the original bytes follow the sort key,
-                    // length-prefixed (see ReadString).
-                    int length = BinaryPrimitives.ReadInt32BigEndian(TakeSpan(sizeof(int)));
-                    if (length < 0 || length > _source.Length - _position)
-                    {
-                        throw new DatabaseTypeException(ErrorMessages.DatabaseKeyReaderSkipDatabaseType);
-                    }
-
-                    _position += length;
-                }
-
                 break;
             case DatabaseType.Binary:
                 KeyComponentEncoding.SkipEscaped(_source, ref _position);
@@ -282,26 +269,7 @@ public ref struct DatabaseKeyReader
     private string ReadStringPayload(out Collation collation)
     {
         collation = Collation.FromId(Take());
-
-        if (collation.IsIndexBacked)
-        {
-            return Encoding.UTF8.GetString(KeyComponentEncoding.ReadEscaped(_source, ref _position));
-        }
-
-        // Compatibility decoding for previously written legacy invariant keys.
-        // New writers reject this non-index-backed collation.
-        // Skip the order-defining sort key; the original bytes follow, length-prefixed.
-        KeyComponentEncoding.ReadEscaped(_source, ref _position);
-        int length = BinaryPrimitives.ReadInt32BigEndian(TakeSpan(sizeof(int)));
-
-        if (length < 0 || length > _source.Length - _position)
-        {
-            throw new DatabaseTypeException(ErrorMessages.DatabaseKeyReaderSkipDatabaseType);
-        }
-
-        string value = Encoding.UTF8.GetString(_source.Slice(_position, length));
-        _position += length;
-        return value;
+        return Encoding.UTF8.GetString(KeyComponentEncoding.ReadEscaped(_source, ref _position));
     }
 
     /// <summary>

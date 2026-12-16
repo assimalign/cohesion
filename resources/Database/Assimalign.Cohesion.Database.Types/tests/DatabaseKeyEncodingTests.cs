@@ -84,17 +84,6 @@ public class DatabaseKeyEncodingTests
             value => Encode(w => w.AppendString(value, Collation.Binary)));
     }
 
-    [Fact(DisplayName = "Cohesion Test [Database.Types] - Encoding: legacy invariant collation is not index-backed")]
-    public void AppendString_InvariantCollation_ShouldRejectWithoutChangingWriter()
-    {
-        var writer = new DatabaseKeyWriter().AppendInt32(42);
-        byte[] original = writer.ToArray();
-
-        Should.Throw<DatabaseTypeException>(() => writer.AppendString("apple", Collation.Invariant))
-            .Message.ShouldContain("not index-backed", Case.Sensitive);
-        writer.ToArray().ShouldBe(original);
-    }
-
     [Fact(DisplayName = "Cohesion Test [Database.Types] - Encoding: string prefix relationships survive encoding")]
     public void AppendString_PrefixPairs_ShouldOrderPrefixFirst()
     {
@@ -297,11 +286,11 @@ public class DatabaseKeyEncodingTests
         }
     }
 
-    /// <summary>One component of every type the writer appends, and the legacy invariant string.</summary>
+    /// <summary>One component of every type the writer appends.</summary>
     public static TheoryData<string> SkippableComponents => new()
     {
         "null", "boolean", "int8", "int16", "int32", "int64", "float32", "float64", "decimal-zero", "decimal-positive",
-        "decimal-negative", "string-binary", "string-folded", "string-legacy-invariant", "binary", "date", "time",
+        "decimal-negative", "string-binary", "string-folded", "binary", "date", "time",
         "datetime", "datetimeoffset", "timespan", "guid", "vector",
     };
 
@@ -356,7 +345,7 @@ public class DatabaseKeyEncodingTests
     [InlineData(new byte[] { (byte)DatabaseType.String, 0, (byte)'a', (byte)'b' }, "unterminated variable-length component")]
     [InlineData(new byte[] { (byte)DatabaseType.Binary, (byte)'a', 0 }, "truncated escape sequence")]
     [InlineData(new byte[] { (byte)DatabaseType.Binary, (byte)'a', 0, 0x07 }, "invalid escape marker 0x07")]
-    [InlineData(new byte[] { (byte)DatabaseType.String, 1, (byte)'a', 0, 0, 0, 0, 0, 9, (byte)'a' }, "invalid string payload length")]
+    [InlineData(new byte[] { (byte)DatabaseType.String, 1 }, "Unknown collation identifier 1")]
     [InlineData(new byte[] { (byte)DatabaseType.Decimal, 7 }, "invalid decimal sign byte 0x07")]
     [InlineData(new byte[] { (byte)DatabaseType.Decimal, 2 }, "truncated decimal exponent")]
     [InlineData(new byte[] { (byte)DatabaseType.Decimal, 2, 65, 3, 4 }, "unterminated decimal digits")]
@@ -386,11 +375,6 @@ public class DatabaseKeyEncodingTests
         "decimal-negative" => Encode(w => w.AppendDecimal(-0.000123m)),
         "string-binary" => Encode(w => w.AppendString("embedded\0zero and ünïcode", Collation.Binary)),
         "string-folded" => Encode(w => w.AppendString("Café", Collation.CaseAccentInsensitive)),
-        // What a writer before the invariant collation was retired left behind: the tag,
-        // the invariant collation, an escaped sort key, then the original bytes,
-        // length-prefixed (see ReadString). Writers refuse to produce it today.
-        "string-legacy-invariant" => [(byte)DatabaseType.String, Collation.Invariant.Id,
-            (byte)'a', 0x00, 0xFF, (byte)'b', 0x00, 0x00, 0, 0, 0, 3, (byte)'a', 0x00, (byte)'b'],
         "binary" => Encode(w => w.AppendBinary(new byte[] { 0x00, 0xFF, 0x00, 0x01 })),
         "date" => Encode(w => w.AppendDate(new DateOnly(2026, 10, 4))),
         "time" => Encode(w => w.AppendTime(new TimeOnly(23, 59, 58))),

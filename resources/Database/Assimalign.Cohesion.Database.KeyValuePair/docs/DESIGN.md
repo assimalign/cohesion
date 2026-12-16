@@ -120,7 +120,7 @@ Incomplete undo is different: CK04009 fences every statement except ROLLBACK TO 
 outer retained scope and whole ROLLBACK; reads cannot observe partially undone own work. The
 root reports Faulted while the kernel remains Active and retryable. Pre-canceled controls change
 no scope; admitted undo ignores later cancellation. Root ends/disposal drain it. No disk or wire
-format changes are needed (storage 4); rollback-on-pool-return discards every named scope.
+format changes are needed (storage format 5). Rollback-on-pool-return discards every named scope.
 
 A direct transaction refusal or commit probes disposal/offline state outside root state before
 reporting a live partial-undo fence. Memory-only create/release allocation faults retain the
@@ -152,7 +152,7 @@ Replacement tombstones, newly created primary postings and uniqueness key locks 
 the same shared reverse ledger, leaving pre-marker mappings and CAS stamps intact. Key-space
 catalog DDL retains its existing independent transaction posture; no syntax is added here.
 
-Markers remain memory-only. Storage stays at format 4; no model record, catalog, index or wire
+Markers remain memory-only. Storage uses format 5. This requires no model record, catalog, index or wire
 format changes. Named controls and language/session admission are provided by XT-4. The engine tests
 exercise real writes before/after a marker, undo, write-again and copied live crash images with
 and without the root commit. The reader probe requires both pinned Snapshot and fresh READ COMMITTED
@@ -344,16 +344,12 @@ and explicit-transaction cases are regression guards, not proof of that session 
   key is stored in the record (not only in the index) so recovery scrubs and
   integrity checks are self-describing. The entry-space format version is
   catalog-persisted and gated at open (below); there is no upgrade machinery.
-- **Entry-space format 4, gated in both directions.** The catalog marker covers
-  entry records, the primary index and the [statistics record](#database-statistics).
-  The engine writes the marker before registering the primary tree and checks it
-  before opening the data set for writes. A registered primary index requires
-  exactly format 4. Refusal carries `CV06107` and the existing export, drop and
-  recreate remedy for an older file or the newer-engine remedy for a higher
-  marker. Earlier engines also reject format 4, so they cannot change entries
-  without updating the totals. An absent or earlier marker without a registered
-  tree indicates an interrupted creation. Since no user writes were possible,
-  open can finish bootstrap and stamp 4. There is no upgrade path.
+- **Entry-space format 5.** The catalog marker covers entry records, the
+  primary index and the [statistics record](#database-statistics).
+  The engine writes the marker before registering the primary tree and checks
+  it before opening the data set for writes. Only a new catalog with no marker
+  and no registered primary tree may be initialized. A different version or a
+  missing marker on a registered tree reports `CV06107`.
   **Behind the marker, the index manager checks the tree itself.** It reads
   the root page's B-tree page format when the instance attaches the
   registration, and a tree the marker does not describe is refused with
@@ -1144,7 +1140,7 @@ cause and page id, naming the database and page, and advising restoration from a
 backup. Its structured diagnostic crosses the existing wire execution-failure path; a
 failed read never becomes an absent row, document, node, key or blob. Legitimate slot
 reclamation still reads as absence. Create/open failures receive the same translation
-from the root lifecycle after the model has released its resources. Storage format 4
+from the root lifecycle after the model has released its resources. Storage format 5
 reserves zero headers for entirely zero pages and identifies reclaimed pages separately.
 
 Corruption translation searches coded inner exceptions and every aggregate branch with
@@ -1619,27 +1615,10 @@ converge on two reopens to the exact registered primary owner and its readable e
   place when it fits and relocated when it grows. The registration codec remains model-owned; SQL format 40 also persists an explicit index-to-table/owner map; a
   shared registration-codec helper is deliberately not extracted yet (two
   instances, both trivial — the extraction threshold is the third model).
-- **Format version named `EntrySpaceFormatVersion`, not `RecordSpaceFormatVersion`.**
-  The key-value model was born on format 1 (MVCC-stamped entries in the key
-  space's page chain, indexed by a tree of B-tree page format 1); the name scopes
-  the marker to the model's own vocabulary. The marker describes the whole data
-  file set, entry records and the primary index tree that rides it, so #1194's
-  B-tree page format 2 (entries ordered by key, entry location and writer) made
-  it 2 although the records did not change. Format 3 gave the primary tree its
-  own page owner (#1808). Format 4 adds the owner-zero statistics record.
-  Format 3 has room on that page but no maintained totals. Neither the file
-  header's page counts nor the B-tree's versioned postings determine which
-  entries are live. Reconstructing the totals would require inspecting every
-  version. A writer that ignored the record would also leave stale totals.
-  The engine writes the marker before it registers the primary index at
-  creation. It refuses a database that
-  registers one on any other version, older or newer; there is no upgrade
-  machinery (owner decision of 2026-10-02; #1152). An absent marker reads as 1.
-  Bumping the marker, rather than relying only on `Database.Indexing`'s own page
-  stamp (which it checks on the tree's root when the engine attaches the
-  registration this catalog persists), is what fences engines from before #1194:
-  they reject a marker newer than 1 but cannot read the page stamp. The catalog
-  itself is unchanged: the marker is an opaque integer here.
+- **Entry-space version.** `EntrySpaceFormatVersion` identifies the entry records,
+  primary tree with a dedicated page owner and owner-zero statistics record.
+  The catalog tracks the presence of the marker separately from its numeric value.
+  Indexing verifies the tree's page format when the engine attaches the registration.
 
 #### Catalog: Query-time introspection captures (C2)
 

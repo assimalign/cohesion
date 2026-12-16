@@ -63,7 +63,7 @@ public partial class SqlCatalogTests
         byte[] record;
         if (scenario <= 3)
         {
-            record = new DatabaseKeyWriter().AppendInt32(19).AppendInt64(scenario == 0 ? 999 : (long)sequence.ObjectId)
+            record = new DatabaseKeyWriter().AppendInt32(4).AppendInt64(scenario == 0 ? 999 : (long)sequence.ObjectId)
                 .AppendInt64(scenario == 1 ? 0 : scenario == 2 ? 101 : 32).AppendBoolean(true).ToArray();
         }
         else
@@ -145,7 +145,7 @@ public partial class SqlCatalogTests
             while (iterator.MoveNext())
             {
                 var reader = new DatabaseKeyReader(iterator.Current.Data.Span);
-                if (reader.ReadInt32() == 19 && (ulong)reader.ReadInt64() == id) { return iterator.Current.Data.ToArray(); }
+                if (reader.ReadInt32() == 4 && (ulong)reader.ReadInt64() == id) { return iterator.Current.Data.ToArray(); }
             }
             return [];
         }

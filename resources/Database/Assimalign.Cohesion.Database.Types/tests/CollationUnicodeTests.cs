@@ -39,7 +39,6 @@ public class CollationUnicodeTests
         Collation collation = Collation.FromId(id);
 
         // Act / Assert: equality, canonical text, byte keys, and hashes share one transform.
-        collation.IsIndexBacked.ShouldBeTrue();
         collation.Normalize(input).ShouldBe(expected);
         collation.Normalize(expected).ShouldBe(expected);
         collation.GetSortKey(input).ShouldBe(Encoding.UTF8.GetBytes(expected));
@@ -96,12 +95,13 @@ public class CollationUnicodeTests
         };
         start.ArgumentList.Add("test");
         start.ArgumentList.Add(Path.Combine(Path.GetDirectoryName(SourcePath())!, "Assimalign.Cohesion.Database.Types.Tests.csproj"));
+        start.ArgumentList.Add("-m:2");
         start.ArgumentList.Add("--no-build");
         start.ArgumentList.Add("--no-restore");
         start.ArgumentList.Add("--configuration");
         start.ArgumentList.Add(new DirectoryInfo(AppContext.BaseDirectory).Parent!.Name);
         start.ArgumentList.Add("--filter");
-        start.ArgumentList.Add("FullyQualifiedName~Normalize_PinnedUnicode|FullyQualifiedName~Compare_ByteTransforms|FullyQualifiedName~InvariantGlobalization_LegacyCollation");
+        start.ArgumentList.Add("FullyQualifiedName~Normalize_PinnedUnicode|FullyQualifiedName~Compare_ByteTransforms");
         start.Environment["DOTNET_SYSTEM_GLOBALIZATION_INVARIANT"] = "1";
         start.Environment["DOTNET_CLI_UI_LANGUAGE"] = "en";
 
@@ -125,16 +125,6 @@ public class CollationUnicodeTests
         // Assert
         process.ExitCode.ShouldBe(0, output + errors);
         output.ShouldContain("Passed", Case.Sensitive);
-    }
-
-    [Fact(DisplayName = "Cohesion Test [Database.Types] - Collation: legacy linguistic operations fail loudly under invariant globalization")]
-    public void InvariantGlobalization_LegacyCollation_ShouldRejectInsteadOfChangingMeaning()
-    {
-        if (Environment.GetEnvironmentVariable("DOTNET_SYSTEM_GLOBALIZATION_INVARIANT") == "1")
-        {
-            Should.Throw<DatabaseTypeException>(() => Collation.Invariant.Compare("apple", "Apple"));
-            Should.Throw<DatabaseTypeException>(() => Collation.Invariant.GetHashCode("apple"));
-        }
     }
 
     private static string SourcePath([CallerFilePath] string path = "") => path;

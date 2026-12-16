@@ -60,13 +60,15 @@ public sealed class KeyValueCatalog
     private (PageId PageId, int SlotIndex)? _formatLocation;
     private IReadOnlyList<BTreeIndexRegistration> _registrations = Array.Empty<BTreeIndexRegistration>();
 
+    internal bool HasFormatMarker => _formatLocation is not null;
+
     private KeyValueCatalog(KeyValueStorage storage)
     {
         _storage = storage;
     }
 
     /// <summary>
-    /// Gets the data file set's entry-space format marker. Format 4 covers the entry
+    /// Gets the data file set's entry-space format marker. Format 5 covers the entry
     /// records, primary tree and database totals. An absent marker reads as 1.
     /// A registered primary tree requires the engine's current version at open.
     /// </summary>

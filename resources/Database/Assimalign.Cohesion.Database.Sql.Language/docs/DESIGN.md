@@ -103,7 +103,7 @@ directions and zero retained sort rows (see DIALECT). NULL placement is ignored 
 keys proven non-NULL by declarations, equality prefixes, mandatory local NULL rejection or a
 proven partial predicate. Strict comparison NULL rejection shares SQ-P2's rule, including
 parameter operands; OR/NOT and outer NULL extension provide no proof. The live corpus also
-covers default ORDER BY against default indexes on primary keys and filtered nullable keys. Catalog 38 and compiled v12 fence the
+covers default ORDER BY against default indexes on primary keys and filtered nullable keys. SQL format 48 and compiled schema v13 fence the
 persisted contract; earlier artifacts are refused, with no upgrade reader.
 
 
@@ -127,7 +127,7 @@ The binder selects string or array concatenation, or disjunction for two
 full-text queries. The renderer needs only the spelling and precedence.
 No search word becomes reserved.
 
-The current record-space format is 47. Sql persists index predicates independently
+The current record-space format is 48. Sql persists index predicates independently
 of this parser assembly. Earlier catalog formats are refused without conversion.
 
 
@@ -138,7 +138,7 @@ and before the optional predicate. INCLUDE is contextual. The parser shares the 
 parenthesized column-name grammar used by INSERT. The renderer quotes each identifier
 and writes the clause in the same position. The key and key-order lists continue to
 describe only comparison keys. SQL format 41 introduced catalog storage for the included names.
-Compiled-schema v12 has no INCLUDE field. The profile measures CREATE INDEX INCLUDE separately.
+Compiled-schema v13 has no INCLUDE field. The profile measures CREATE INDEX INCLUDE separately.
 
 ## Partial index grammar (#1630, SQ-P1/SQ-P2)
 
@@ -263,7 +263,7 @@ CREATE/ALTER/DROP SEQUENCE use sealed statement leaves and a closed option list 
 
 ## Sequence catalog review (#1717)
 
-DIALECT.md distinguishes format 27's TYPE default-assignment flag from current format 47's
+DIALECT.md distinguishes format 27's TYPE default-assignment flag from current format 48's
 sequence records. Existing-sequence relation collisions use CS03070 (42P07) and identify the
 existing kind; table-on-table collisions retain their existing identity. The engine conformance
 regressions exercise CREATE TABLE, CTAS, RENAME and CREATE VIEW at this boundary. Sequence SQL
@@ -1577,7 +1577,7 @@ missing/wrong-container results, JSON null and SQL NULL remain distinct. The dia
 specifies extraction, Unicode conversion and numeric/Boolean cast rules and PostgreSQL
 source anchors. JSONB casts and assignments normalize to canonical UTF-8. Arrow and
 path access preserve the selected canonical spelling. JSON keeps the input text.
-SQL format 47 stores JSONB comparison keys in structural order. Scalar JSONB roots
+SQL format 48 stores JSONB comparison keys in structural order. Scalar JSONB roots
 return NULL for array indexes 0 and -1. PostgreSQL can index its scalar wrapper there.
 
 Canonical rendering writes arrows and an explicit predicate kind. The binder carries
@@ -1628,7 +1628,7 @@ these spellings retain their canonical SQL. Including `generate_series`, there a
 and 98 declared clauses.
 The existing function-call node and renderer handle views, CHECK constraints,
 defaults and partial-index predicates. SQL record-space format 40 and
-compiled-schema v12 continue to read these representations.
+compiled-schema v13 continue to read these representations.
 
 ## Integer bitwise operators (#1721, SQ-O2)
 
@@ -1680,10 +1680,8 @@ and ORDER BY +1 trees. Cast lookahead keeps +1::TEXT and + 1::TEXT at the sign r
 so both fail with CS02003 after casting, as unary minus does; +1::INT remains 1.
 Binary ILIKE follows LOWER(x) LIKE LOWER(p) with the engine's runtime ToLowerInvariant
 mapping: Σ differs from ς, ſ differs from s, É matches é and ΟΣ matches οσ.
-The other three collations extend PostgreSQL's nondeterministic-collation refusal with
-case-insensitive matching under their own equality. Invariant uses CompareOptions.IgnoreCase:
-ΟΣ matches ος, canonical é/é equivalence follows invariant equality, and İ differs from i
-while still matching _. The two index-backed insensitive transforms remain unchanged.
+The other two collations extend PostgreSQL's nondeterministic-collation support with
+case-insensitive matching under their own equality.
 PostgreSQL src/backend/parser/gram.y:904-914 supplies precedence; like.c:186-221 supplies
 determinism admission and lowercasing. The shared lexer is unchanged. All three language profiles
 pin ::, adjacent colons and ~~* token sequences; GQL labels retain their colon grammar.

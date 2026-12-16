@@ -127,19 +127,6 @@ internal sealed partial class SqlPlanExecutor
             indexes.Add(new SqlCatalogIndex(table.ObjectId, $"PrimaryKey_{table.Name}", table.PrimaryKeyColumns, true, table.Owner, table.OwningSchema, isPrimaryKey: true));
         }
 
-        foreach (var metadata in indexes)
-        {
-            foreach (string name in metadata.ColumnNames)
-            {
-                var column = table.Columns[FindColumnOrdinal(table, name)];
-                if (column.Type.Type is Types.DatabaseType.String or Types.DatabaseType.Character or Types.DatabaseType.Json
-                    && !(column.Collation ?? _catalog.DefaultCollation).IsIndexBacked)
-                {
-                    throw new SqlExecutionException(SqlExecutionException.UnsupportedCode, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ConstraintCollationUnsupported, name));
-                }
-            }
-        }
-
         if (replaceExisting && publication is not null && indexes.Count != 0)
         {
             SqlCatalog.CheckScriptReceipt(publication, SqlObjectIdentity.Table(table.Schema, table.Name), generationAdvance: 1);

@@ -68,7 +68,7 @@ internal static partial class SqlDiagnosticAssertions
         "CS03049" or "CS03050" or "CS03053" or "CS03054" or "CS03056" or
         "CS03059" or "CS03061" or "CS03065" or "CS03066" or "CS04021" or
         "CS04044" or "CS04064" or "CS05004" or "CS05007" or "CS05013" or
-        "CS05017" or "CS05032" or "CS05036" or "CS05040" or "CS05042" or
+        "CS05017" or "CS05032" or "CS05036" or "CS05042" or
         "CS05043" or "CS05045" or "CS05057" or "CS05060" or "CS05067" or
         "CS06041" or "CS06058";
 

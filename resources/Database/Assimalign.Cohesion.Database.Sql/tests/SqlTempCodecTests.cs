@@ -304,9 +304,6 @@ public sealed class SqlTempCodecTests
         SqlTempRowCodec.TryEncode([new object()], out var unsupported).ShouldBeFalse(); unsupported.ShouldBeEmpty();
         SqlTempSortKeyCodec.TryEncode([new object()], binary, new byte[1], out unsupported).ShouldBeFalse(); unsupported.ShouldBeEmpty();
         SqlTempSortKeyCodec.TryEncode([row[0]], binary, new byte[1], out unsupported).ShouldBeFalse(); unsupported.ShouldBeEmpty();
-        SqlTempSortKeyCodec.TryEncode(["a"], [new(false, true, Collation.Invariant)], new byte[1], out unsupported).ShouldBeFalse();
-        SqlTempSortKeyCodec.TryEncode([null], [new(false, true, Collation.Invariant)], new byte[1], out unsupported).ShouldBeTrue();
-        SqlTempSortKeyCodec.TryEncode([1], [new(false, true, Collation.Invariant)], new byte[1], out _).ShouldBeTrue();
         SqlTempSortKeyCodec.TryEncode([1], [], [], out unsupported).ShouldBeFalse();
         SqlTempRowCodec.TryWrite(row, new byte[1], out int written).ShouldBeFalse(); written.ShouldBe(0);
         SqlTempRowCodec.TryEncode(row, out var bytes).ShouldBeTrue();

@@ -220,8 +220,8 @@ internal static class SqlCompiledSchemaValidator
                     continue;
                 }
 
-                if (constraint.OnDelete is not (CompiledSchemaReferentialAction.Restrict or CompiledSchemaReferentialAction.Cascade) ||
-                    (constraint.Kind == CompiledSchemaConstraintKind.Check && constraint.OnDelete != CompiledSchemaReferentialAction.Restrict))
+                if (constraint.OnDelete is not (CompiledSchemaReferentialAction.NoAction or CompiledSchemaReferentialAction.Restrict or CompiledSchemaReferentialAction.Cascade) ||
+                    (constraint.Kind == CompiledSchemaConstraintKind.Check && constraint.OnDelete != CompiledSchemaReferentialAction.NoAction))
                 {
                     Add(errors, SqlSchemaValidationErrorCode.InvalidDocument, $"{path}.onDelete",
                         ErrorMessages.ValidatorValidateTableConstraintsVoid4);

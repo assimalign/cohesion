@@ -18,13 +18,13 @@ their opt-in; Build holds online with CS03405 and explicit apply throws CS03105 
 Index DDL defaults to ASC NULLS FIRST and DESC NULLS LAST, matching ORDER BY (#1787).
 Typed declarations of deferrable foreign keys are not available yet.
 
-Default nullable indexes can remove sorts in both directions. SQL format 40 and compiled-schema
-v12 introduced the current NULL placement meanings. SQL format 47 also persists the ordered
+Default nullable indexes can remove sorts in both directions. When key orders are
+omitted, SQL and compiled schema v13 both use ASC NULLS FIRST. SQL format 48 stores the ordered
 columns of an INCLUDE index. A single-table SELECT whose filter, projection and ordering are
 covered can read the versioned index alone. EXPLAIN ANALYZE reports the entries read and base
 rows fetched on IndexOnlyScan.
 
-CREATE INDEX supports USING FULLTEXT on character columns. Format 47 adds
+CREATE INDEX supports USING FULLTEXT on character columns. Format 48 stores
 posting roots and versioned analyzer descriptions. A matching to_tsvector
 expression can use the index for @@ and descending rank queries with LIMIT.
 See the [SQL dialect](../../Assimalign.Cohesion.Database.Sql.Language/docs/DIALECT.md#full-text-search)
@@ -174,8 +174,8 @@ shared storage, with DDL flowing through this assembly's relational Catalog comp
   `CS05007`. One function instance serves every session, so it must be thread-safe. A
   `SELECT` without `FROM` returns one row, so `SELECT f(x)` tries a function directly (#1373). A compiled schema's
   `table.Check(name, sql)` binds to the frozen catalog before the build touches any file
-  (`CS03101` when it does not); a schema that is new or changed also has every CHECK
-  qualifier validated, while an already-applied schema keeps its recorded binding (#1191). A stored CHECK whose function a later build no longer
+  (`CS03101` when it does not). Both applied and new schemas require valid CHECK
+  qualifiers. A stored CHECK whose function a later build no longer
   registers, or registers with a result that no longer fits, does not stop its database from
   opening: its reads proceed, each write that would
   evaluate it fails with `CS01009`, and an engine that declares the database fails its build
@@ -199,7 +199,7 @@ shared storage, with DDL flowing through this assembly's relational Catalog comp
   strings, and ignores trailing spaces for comparison, grouping and index keys. CHAR-to-text
   casts and concatenation strip padding; LENGTH ignores it, while LIKE sees padded input.
   Domains and function parameters/results preserve their CHAR lengths. Compiled schemas use
-  format v12; result-header format 2 carries Character identity and the declared length.
+  format v13; result-header format 2 carries Character identity and the declared length.
 - **SQL definitions and declared scripts (E4)** — database-local SQL functions use the same
   bound expression evaluator and scalar ABI as registered functions. SQL domains share type
   resolution and write enforcement with registered domains. Canonical definitions, dependencies,
@@ -339,7 +339,7 @@ physical index registrations exported by `Database.Indexing`.
 
 - **Fixed-length characters** — columns retain Character identity and length; domains and
   function signatures retain CHAR(n). The [current record-space format](../../Assimalign.Cohesion.Database.Sql/docs/DESIGN.md#execution-model)
-  retains this identity and trimmed index keys; applied and pending compiled documents use schema format v12.
+  retains this identity and trimmed index keys; applied and pending compiled documents use schema format v13.
 
 - **Metadata model** — table descriptions with stable `ObjectId`s, ordered columns
   typed by the shared type system (`DatabaseTypeInfo`), nullability, default
@@ -542,7 +542,7 @@ and SDK extraction therefore retain identical ArgumentException text and the `va
 without a resource lookup on successful rendering. SQL explanatory message fragments also use
 resources. SDK compiler identifiers remain `COHDBSDK`; embedded runtime identities use `CK00001`
 for language syntax and `CS03101` for unsupported principal declarations. Schema format remains
-`cohesion/database-schema/v12`; SQLSTATE, wire, diagnostics carriers and public APIs are unchanged.
+`cohesion/database-schema/v13`; SQLSTATE, wire, diagnostics carriers and public APIs are unchanged.
 
 
 The shared Types module also binds modifier-refusal templates to each consumer's own generated

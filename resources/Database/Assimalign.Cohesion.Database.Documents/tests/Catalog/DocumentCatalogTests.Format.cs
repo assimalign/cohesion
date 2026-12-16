@@ -111,6 +111,24 @@ public sealed partial class DocumentCatalogTests
         metadata.GetHashCode().ShouldBe(default(DocumentIndexMetadata).GetHashCode());
     }
 
+    [Fact(DisplayName = "Cohesion Test [Documents.Catalog] - The catalog preserves an unquoted property name with punctuation")]
+    public async Task Open_UnquotedPropertyName_ShouldPreserveIndexPathAsync()
+    {
+        // Arrange
+        await using var fixture = await Fixture.Create();
+        await fixture.CreateIndex("by_code", "postal-code");
+
+        // Act
+        DocumentCatalog.EnsureIndexFormat(fixture.Storage);
+        var reopened = DocumentCatalog.Open(fixture.Storage, fixture.Coordinator);
+        var reader = await fixture.Coordinator.BeginAsync(IsolationLevel.Snapshot);
+
+        // Assert
+        var index = reopened.GetIndexes(fixture.Collection.Id, reader.Snapshot).ShouldHaveSingleItem();
+        index.Paths.ShouldBe(["postal-code"]);
+        await fixture.Coordinator.CommitAsync(reader);
+    }
+
     [Fact(DisplayName = "Cohesion Test [Documents.Catalog] - Composite UNIQUE records round trip on reopen (#1135)")]
     public async Task Open_CompositeUniqueIndex_ShouldRoundTripV4RecordsAsync()
     {

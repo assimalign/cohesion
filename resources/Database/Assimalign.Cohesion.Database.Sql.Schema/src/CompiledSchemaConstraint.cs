@@ -12,7 +12,7 @@ namespace Assimalign.Cohesion.Database.Sql.Schema;
 /// <param name="ReferencedObject">The referenced object, when applicable.</param>
 /// <param name="ReferencedColumns">The referenced columns.</param>
 /// <param name="Expression">The SQL scalar-expression text for a check, when applicable.</param>
-/// <param name="OnDelete">The foreign-key delete action, defaulting to restriction.</param>
+/// <param name="OnDelete">The foreign-key delete action, defaulting to NO ACTION.</param>
 /// <param name="OnUpdate">The foreign-key update action, defaulting to NO ACTION.</param>
 public sealed record CompiledSchemaConstraint(
     string Name,
@@ -21,8 +21,8 @@ public sealed record CompiledSchemaConstraint(
     string? ReferencedObject,
     IReadOnlyList<string> ReferencedColumns,
     CompiledSchemaExpression? Expression = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
-    CompiledSchemaReferentialAction OnDelete = CompiledSchemaReferentialAction.Restrict,
+    [property: JsonRequired]
+    CompiledSchemaReferentialAction OnDelete = CompiledSchemaReferentialAction.NoAction,
     CompiledSchemaReferentialAction OnUpdate = CompiledSchemaReferentialAction.NoAction)
 {
     /// <summary>

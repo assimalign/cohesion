@@ -20,10 +20,10 @@ internal static class KeyValueRecordCodec
 {
     /// <summary>
     /// The catalog marker for the entry records, primary tree and database totals.
-    /// Format 4 keeps the separate primary-tree owner and adds one record under owner zero.
+    /// Format 5 uses a separate primary-tree owner and stores totals under owner zero.
     /// A registered tree requires this exact version at open.
     /// </summary>
-    internal const int EntrySpaceFormatVersion = 4;
+    internal const int EntrySpaceFormatVersion = 5;
 
     /// <summary>
     /// The size of the fixed version-stamp header preceding the tuple payload.

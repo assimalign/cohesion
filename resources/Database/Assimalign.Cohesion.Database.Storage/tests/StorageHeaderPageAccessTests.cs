@@ -12,7 +12,7 @@ using Assimalign.Cohesion.Database.Storage.Units;
 namespace Assimalign.Cohesion.Database.Storage.Tests;
 
 /// <summary>
-/// Page 0 is the file header (storage format 2). The storage rewrites its header slots in place,
+/// Page 0 is the file header (storage format 5). The storage rewrites its header slots in place,
 /// outside the buffer pool, so a pooled copy of page 0 would be stale after the next header write,
 /// and a write-back or a replayed journal image of one would roll both slots back. Nothing reaches
 /// it as a data page: not a pin, an overwrite pin, a free, a transactional write, nor recovery.

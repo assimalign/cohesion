@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
-using System.IO.Compression;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Text;
@@ -29,23 +28,6 @@ public sealed class SqlArrayTests
         => Path.Combine(Path.GetDirectoryName(file)!, "TestObjects", name);
 
     private static string Unhex(string value) => Encoding.UTF8.GetString(Convert.FromHexString(value));
-
-    [Fact(DisplayName = "Cohesion Test [Sql] - A format 43 heap and index survive refusal unchanged")]
-    public async Task Open_PreviousArrayFormat_ShouldRefuseWithoutMutation()
-    {
-        string root = Path.Combine(Path.GetTempPath(), "arrays-" + Guid.NewGuid().ToString("N"));
-        try
-        {
-            ZipFile.ExtractToDirectory(Fixture("ArrayFormat43.zip"), root);
-            var snapshot = FormatProbeCrash.Snapshot(root);
-            await using var engine = SqlDatabaseEngine.Create("refuse", new() { RootPath = root });
-            var error = await Should.ThrowAsync<DatabaseException>(async () => await engine.OpenDatabaseAsync("format-db"));
-            error.Diagnostics.ShouldContain(item => item.Code == "CS06041");
-            error.Message.ShouldContain("uses data-storage format 43, but this engine supports only format 47");
-            FormatProbeCrash.AssertUnchanged(root, snapshot);
-        }
-        finally { if (Directory.Exists(root)) { Directory.Delete(root, true); } }
-    }
 
     [Fact(DisplayName = "Cohesion Test [Sql] - Array input and output agree with PostgreSQL 16")]
     public async Task Cast_ArrayText_ShouldMatchPostgres()

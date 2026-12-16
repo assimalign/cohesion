@@ -26,7 +26,7 @@ public sealed class SqlRegexExecutionTests
     [InlineData("1 !~ 'p'", "!~", "CS02087")]
     [InlineData("s SIMILAR TO 'a' ESCAPE 0", "SIMILAR", "CS02087")]
     [InlineData("s ~ ('a'::JSON)", "~", "CS02087")]
-    [InlineData("s COLLATE invariant ~ 'a'", "~", "CS02088")]
+    [InlineData("s COLLATE case_insensitive ~ 'a'", "~", "CS02088")]
     [InlineData("s ~ 'a' COLLATE case_insensitive", "~", "CS02088")]
     [InlineData("s SIMILAR TO '%' COLLATE case_accent_insensitive", "SIMILAR", "CS02088")]
     public async Task Execute_InvalidConstant_ShouldRefuseBeforeScanAsync(string expression, string op, string code)
@@ -254,10 +254,10 @@ public sealed class SqlRegexExecutionTests
     [InlineData("regexp_count(s, 'a', -1)", "CS02090")]
     [InlineData("regexp_substr(s, 'a', 1, 0)", "CS02090")]
     [InlineData("regexp_substr(s, 'a', 1, 1, '', -1)", "CS02090")]
-    [InlineData("regexp_like(s COLLATE invariant, 'a')", "CS02088")]
+    [InlineData("regexp_like(s COLLATE case_insensitive, 'a')", "CS02088")]
     [InlineData("regexp_count(s, 'a' COLLATE case_insensitive)", "CS02088")]
-    [InlineData("regexp_like(s, 'a', 'i' COLLATE invariant)", "CS02088")]
-    [InlineData("regexp_replace(s, 'a', 'x' COLLATE invariant)", "CS02088")]
+    [InlineData("regexp_like(s, 'a', 'i' COLLATE case_insensitive)", "CS02088")]
+    [InlineData("regexp_replace(s, 'a', 'x' COLLATE case_insensitive)", "CS02088")]
     [InlineData("regexp_like(s)", "CS01006")]
     [InlineData("regexp_count(s, 'a', TRUE)", "CS01006")]
     public async Task Execute_InvalidRegexFunctionArgument_ShouldRefuseBeforeScan(string expression, string code)
@@ -309,9 +309,9 @@ public sealed class SqlRegexExecutionTests
 
         // Act
         var result = await SqlPredicateExecutionTests.RowsAsync(session,
-            "SELECT regexp_like('a' COLLATE binary, 'a' COLLATE invariant)");
+            "SELECT regexp_like('a' COLLATE binary, 'a' COLLATE case_insensitive)");
         var error = await Should.ThrowAsync<DatabaseException>(() => SqlPredicateExecutionTests.RowsAsync(session,
-            "SELECT regexp_like('a' COLLATE invariant, 'a' COLLATE binary)"));
+            "SELECT regexp_like('a' COLLATE case_insensitive, 'a' COLLATE binary)"));
 
         // Assert
         result.ShouldHaveSingleItem().ShouldBe(new object?[] { true });
